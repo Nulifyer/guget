@@ -119,7 +119,7 @@ func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/></ItemGroup></Project>`)
 	m.selectPackageByName("A")
 	row := selectedRow(m)
-	mr := m.nugetModelRow(row)
+	mr := m.nugetDetailRow(row)
 	if mr.Ecosystem != ecosystem.NuGet || mr.Name != "A" || len(mr.Refs) != 1 || mr.Dep.Spec != "1.0.0" {
 		t.Fatalf("converted row = %+v", mr)
 	}

@@ -187,8 +187,8 @@ func viaTag(via ecosystem.Via) string {
 
 // requestedText is the Requested column: the spec in effect, which for a
 // version from a catalog, property, or the workspace is the shared entry's.
-// Vendored files show their version.
-func (r *ecoRow) requestedText() (text, tag string) {
+// Vendored files show their version. A NuGet exact pin is followed by "pin".
+func requestedText(r *model.Row) (text, tag string) {
 	text = r.Dep.Spec
 	switch {
 	case r.Dep.Role == ecosystem.RoleVendored:
@@ -198,14 +198,19 @@ func (r *ecoRow) requestedText() (text, tag string) {
 		}
 	case r.Diverged && r.Current != "" && r.Newest != "":
 		// An All Projects row whose projects are at different versions:
-		// the oldest and the newest, as NuGet's rows show them.
+		// the oldest and the newest.
 		text = shortVersion(r.Current) + "–" + shortVersion(r.Newest)
 	case r.Dep.Via != "" && r.Dep.EffectiveSpec != "":
 		text = r.Dep.EffectiveSpec
 	}
 	text = shortVersion(text)
+	if r.Ecosystem == ecosystem.NuGet && r.Dep.Pinned && !r.Diverged {
+		// Only NuGet's list has marked exact pins; the other ecosystems'
+		// pins show in their spec ("=1.2.3", "==1.2.3").
+		text += " pin"
+	}
 	switch {
-	case r.readOnly():
+	case r.ReadOnly():
 		tag = "ro"
 	default:
 		tag = viaTag(r.Dep.Via)
@@ -253,27 +258,67 @@ func (r *ecoRow) status(row packageRow) (string, style.Style) {
 	return "✓", styleGreen
 }
 
-// availableParts styles the Available column: the version the spec allows,
-// and the latest in parentheses when it is newer.
-func (r *ecoRow) availableParts() (target, stable string) {
+// blockersTag follows the Available column's target when the update waits
+// for other packages' updates first.
+const blockersTag = " [deps]"
+
+// availableParts styles the Available column: the version the update target
+// chooses, and the latest in parentheses when it is newer. Yellow or purple
+// is an update and green the version in use; in a row whose projects are at
+// different versions, muted is a version older than the newest of them.
+func availableParts(r *model.Row) (target, stable string) {
 	target = styleSubtle.Render("-")
 	if r.Target != "" {
 		s := styleGreen
 		if r.Update != "" {
 			s = styleYellow
 		}
+		if r.Diverged {
+			s = availableStyle(r, r.Target, styleYellow)
+		}
 		target = s.Render(shortVersion(r.Target))
+		if len(r.Blockers) > 0 {
+			target += styleYellow.Render(blockersTag)
+		} else if r.Ecosystem == ecosystem.NuGet {
+			// NuGet's rows have always drawn the tag's empty span; the
+			// golden frames hold those bytes.
+			target += styleYellow.Render("")
+		}
 	}
 	if r.Stable != "" {
-		stable = styleMuted.Render("(") + stylePurple.Render(shortVersion(r.Stable)) + styleMuted.Render(")")
+		stable = styleMuted.Render("(") + availableStyle(r, r.Stable, stylePurple).Render(shortVersion(r.Stable)) + styleMuted.Render(")")
 	}
 	return target, stable
 }
 
-func (r *ecoRow) availableText() string {
+// availableStyle is update for a version newer than the row's (the newest
+// of a diverged row's), green for the same version, and muted for an older
+// one.
+func availableStyle(r *model.Row, version string, update style.Style) style.Style {
+	in := r.Current
+	if r.Diverged {
+		in = r.Newest
+	}
+	if in == "" {
+		return update
+	}
+	c, ok := r.Versioning().Compare(version, in)
+	switch {
+	case !ok || c > 0:
+		return update
+	case c < 0:
+		return styleMuted
+	}
+	return styleGreen
+}
+
+func availableText(r *model.Row) string {
 	text := "-"
 	if r.Target != "" {
 		text = shortVersion(r.Target)
+		if len(r.Blockers) > 0 {
+			text += blockersTag
+		}
 	}
 	if r.Stable != "" {
 		text += " (" + shortVersion(r.Stable) + ")"

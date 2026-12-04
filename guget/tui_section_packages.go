@@ -8,38 +8,26 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
+// currentVersionText is the Requested column's plain text, tag included.
 func currentVersionText(row packageRow) string {
-	if row.eco != nil {
-		text, tag := row.eco.requestedText()
-		if tag != "" {
-			return text + " " + tag
-		}
-		return text
+	text, tag := requestedText(row.model())
+	if tag != "" {
+		return text + " " + tag
 	}
-	if row.diverged {
-		return row.oldest.String() + "–" + row.ref.Version.String()
-	}
-	if row.ref.Requested != "" {
-		if row.ref.Locked {
-			return row.ref.Requested + " pin"
-		}
-		return row.ref.Requested
-	}
-	if row.ref.Locked {
-		return row.ref.Version.String() + " pin"
-	}
-	return row.ref.Version.String()
+	return text
 }
 
-// availableVersions returns what the Available column shows for row: the
-// update-target policy's choice and, when it differs, the stable policy's
-// (the a key's). A version older than the one in use is never shown, so
-// either can be nil: a reference on a preview is not offered the older stable.
+// availableVersions returns what the Available column shows for a NuGet
+// row: the update-target policy's choice and, when it differs, the stable
+// policy's (the a key's). A version older than the one in use is never shown,
+// so either can be nil: a reference on a preview is not offered the older
+// stable. nugetModelRow carries them into the model's Target and Stable.
 func availableVersions(row packageRow) (target, stable *PackageVersion) {
 	if !row.olderThanInUse(row.latestCompatible) {
 		target = row.latestCompatible
@@ -53,55 +41,13 @@ func availableVersions(row packageRow) (target, stable *PackageVersion) {
 
 // availableVersionText returns the plain text for the merged available column.
 func availableVersionText(row packageRow) string {
-	if row.eco != nil {
-		return row.eco.availableText()
-	}
-	target, stable := availableVersions(row)
-	available := "-"
-	if target != nil {
-		available = target.SemVer.String() + availableDependencyMarker(row)
-	}
-	if stable != nil {
-		available += " (" + stable.SemVer.String() + ")"
-	}
-	return available
-}
-
-func availableDependencyMarker(row packageRow) string {
-	if len(row.updateRequirements) > 0 {
-		return " [deps]"
-	}
-	return ""
+	return availableText(row.model())
 }
 
 // availableVersionParts returns the styled update target and, when the stable
 // policy chooses differently, that choice in parentheses (empty otherwise).
 func availableVersionParts(row packageRow) (target, stable string) {
-	if row.eco != nil {
-		return row.eco.availableParts()
-	}
-	// Yellow or purple is an update, green is the version in use. Muted is a
-	// version between the versions of a row whose projects differ.
-	versionStyle := func(v SemVer, update style.Style) style.Style {
-		switch {
-		case v.IsNewerThan(row.ref.Version):
-			return update
-		case row.ref.Version.IsNewerThan(v):
-			return styleMuted
-		default:
-			return styleGreen
-		}
-	}
-	targetVersion, stableVersion := availableVersions(row)
-	target = styleSubtle.Render("-")
-	if targetVersion != nil {
-		target = versionStyle(targetVersion.SemVer, styleYellow).Render(targetVersion.SemVer.String()) +
-			styleYellow.Render(availableDependencyMarker(row))
-	}
-	if stableVersion != nil {
-		stable = styleMuted.Render("(") + versionStyle(stableVersion.SemVer, stylePurple).Render(stableVersion.SemVer.String()) + styleMuted.Render(")")
-	}
-	return target, stable
+	return availableParts(row.model())
 }
 
 // renderAvailableVersion returns the styled string for the merged available column.
@@ -136,25 +82,30 @@ func renderAvailableCell(row packageRow, width int) string {
 }
 
 func renderCurrentVersion(row packageRow, width int) string {
-	if row.eco != nil {
-		text, tag := row.eco.requestedText()
+	return renderRequestedCell(row.model(), width)
+}
+
+// renderRequestedCell draws the Requested column of r in width cells. A row
+// whose projects are at different versions shows the oldest and, in
+// yellow, the newest.
+func renderRequestedCell(r *model.Row, width int) string {
+	text, tag := requestedText(r)
+	tagStyle := styleMuted
+	if tag == "cat" {
+		tagStyle = styleCyan
+	}
+	if r.Diverged && r.Current != "" && r.Newest != "" {
+		cell := styleSubtle.Render(shortVersion(r.Current)) + styleMuted.Render("–") + styleYellow.Render(shortVersion(r.Newest))
 		if tag == "" {
-			return padRight(styleSubtle.Render(truncate(text, max(1, width-1))), width)
+			return padRight(truncate(cell, max(1, width-1)), width)
 		}
-		tagStyle := styleMuted
-		if tag == "cat" {
-			tagStyle = styleCyan
-		}
-		text = truncate(text, max(1, width-2-len(tag)))
-		return padRight(styleSubtle.Render(text)+" "+tagStyle.Render(tag), width)
+		return padRight(truncate(cell, max(1, width-2-len(tag)))+" "+tagStyle.Render(tag), width)
 	}
-	if row.diverged {
-		low := styleSubtle.Render(row.oldest.String())
-		sep := styleMuted.Render("–")
-		high := styleYellow.Render(row.ref.Version.String())
-		return padRight(truncate(low+sep+high, max(1, width-1)), width)
+	if tag == "" {
+		return padRight(styleSubtle.Render(truncate(text, max(1, width-1))), width)
 	}
-	return padRight(styleSubtle.Render(truncate(currentVersionText(row), max(1, width-1))), width)
+	text = truncate(text, max(1, width-2-len(tag)))
+	return padRight(styleSubtle.Render(text)+" "+tagStyle.Render(tag), width)
 }
 
 type packageColumnLayout struct {
@@ -449,6 +400,10 @@ func (m *App) assessRow(row *packageRow, refs []PackageReference, targets set.Se
 	assessment := assessPackage(row.info, refs, targets, m.updateTarget)
 	row.latestCompatible = assessment.Candidate
 	row.latestStable = assessment.Latest
+	row.latestStableCompat = ecosystem.CompatUnknown
+	if row.latestStable != nil && !versionCompatible(*row.latestStable, targets) {
+		row.latestStableCompat = ecosystem.Incompatible
+	}
 	row.updateTarget = assessment.Target
 	row.vulnerable = len(reportedAdvisories(assessment.Advisories, projects)) > 0
 	row.deprecated = assessment.Deprecated()
@@ -512,34 +467,38 @@ func tallySeparator(tallies string) string {
 // cannot edit, a dim tag for a dependency that is not a regular one, and the
 // lock tag while the lockfile is behind the request.
 func renderPackageName(row packageRow, width int, selected bool) string {
+	return renderNameCell(row.model(), width, selected)
+}
+
+func renderNameCell(r *model.Row, width int, selected bool) string {
 	nameStyle := styleText
 	var tags []string // styled
 	tagsW := 0
-	if row.eco != nil {
-		if tag := roleTag(row.eco.Dep.Role); tag != "" {
-			tags = append(tags, styleMuted.Render(tag))
-			tagsW += 1 + len(tag)
-		}
-		if row.eco.LockBehind {
-			tags = append(tags, styleYellow.Render(lockBehindTag))
-			tagsW += 1 + len(lockBehindTag)
-		}
-		if row.eco.readOnly() {
-			nameStyle = styleSubtle
-		}
+	if tag := roleTag(r.Dep.Role); tag != "" {
+		tags = append(tags, styleMuted.Render(tag))
+		tagsW += 1 + len(tag)
+	}
+	if r.LockBehind {
+		tags = append(tags, styleYellow.Render(lockBehindTag))
+		tagsW += 1 + len(lockBehindTag)
+	}
+	if r.ReadOnly() {
+		nameStyle = styleSubtle
 	}
 	if selected {
 		nameStyle = styleAccentBold
 	}
+	// A module path or Maven coordinate keeps its distinguishing tail; a
+	// dotted name such as a NuGet ID loses its end.
 	fit := truncate
-	if row.eco != nil {
+	if strings.ContainsAny(r.Name, "/:") {
 		fit = truncateName
 	}
 	room := width - 1 - tagsW
 	if len(tags) == 0 || room < 4 {
-		return padRight(nameStyle.Render(fit(row.ref.Name, width-1)), width)
+		return padRight(nameStyle.Render(fit(r.Name, width-1)), width)
 	}
-	return padRight(nameStyle.Render(fit(row.ref.Name, room))+" "+strings.Join(tags, " "), width)
+	return padRight(nameStyle.Render(fit(r.Name, room))+" "+strings.Join(tags, " "), width)
 }
 
 // rebuildPackageRows builds the rows of the selected project, or in All
@@ -685,6 +644,10 @@ func (m *App) nugetPackageRows() []packageRow {
 			}
 			row.updateRequirements = m.indexedUpdateDependencyRequirements(row.ref.Name, row.latestCompatible, scopeSelected, dependencyReferences)
 		}
+	}
+	for i := range rows {
+		converted := nugetModelRow(rows[i])
+		rows[i].nuget = &converted
 	}
 
 	return m.sortedPackageRows(rows)

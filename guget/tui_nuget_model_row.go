@@ -1,182 +1,136 @@
 package main
 
 import (
-	"errors"
-	"path/filepath"
-	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/model"
-	"github.com/nulifyer/guget/internal/updates"
 )
 
-// This file is a temporary converter from a NuGet packageRow to model.Row,
-// so the detail panel's shared sections (tui_detail.go) read NuGet rows the
-// way they read every other ecosystem's. It fills only what those sections
-// read. It goes away when NuGet loads through its adapter into the shared
-// workspace (design/wave2.md §5, step 9g).
+// This file is the temporary converter from a NuGet packageRow to the
+// model's row, so the list's columns, status, and sort read one row type for
+// every ecosystem. It goes away when NuGet loads through its adapter into
+// the shared workspace (design/wave2.md, step 9g).
 
-// nugetDetailAdapter gives converted rows NuGet's Info and Versioning. It
-// never loads, assesses, or edits anything.
-var nugetDetailAdapter = nuget.New(nuget.Options{})
+// nugetRowAdapter gives converted rows NuGet's version rules. With no Runner
+// it never starts a process.
+var nugetRowAdapter = nuget.New(nuget.Options{})
 
-// nugetModelRow is row as model.Row. In a project, its one reference is the
-// selected project's declaration; in All Projects, every project's
-// declaration of the package.
-func (m *App) nugetModelRow(row packageRow) model.Row {
-	var refs []model.Ref
-	var dep ecosystem.Dependency
-	if sel := m.selectedProject(); sel != nil {
-		dep = nugetDependency(sel, row.ref)
-		dep.Notes = nugetReferenceNotes(sel, row.ref)
-		refs = []model.Ref{nugetModelRef(sel, dep)}
-	} else {
-		refs = m.nugetDeclarationRefs(row.ref.Name)
-		// The merged row's own declaration names the package at its
-		// newest version, as the list's row does.
-		dep = ecosystem.Dependency{Name: row.ref.Name, Kind: "PackageReference", Spec: row.ref.Version.String(), EffectiveSpec: row.ref.Version.String()}
-	}
-	if len(refs) == 0 {
-		refs = []model.Ref{nugetModelRef(&ParsedProject{}, dep)}
-	}
-
-	mr := model.Row{
-		Ecosystem: ecosystem.NuGet,
-		Name:      row.ref.Name,
-		Refs:      refs,
-		Dep:       dep,
-		Source:    row.source,
-		Newest:    row.ref.Version.String(),
-		Diverged:  row.diverged,
-	}
-	current := row.effectiveVersion()
-	if current.IsValid() {
-		mr.Current = current.String()
-	}
-
+// model is the row as the model sees it: the other ecosystems' own row, or
+// NuGet's converted one. A NuGet row the list built carries its conversion;
+// any other is converted here.
+func (r *packageRow) model() *model.Row {
 	switch {
-	case row.loading:
-		mr.State = model.Loading
-	case errors.Is(row.err, errNoCommonVersion):
-		mr.State = model.NoCommonVersion
-	case row.err != nil:
-		mr.State = model.Failed
-		mr.Problem = row.err.Error()
+	case r.eco != nil:
+		return &r.eco.Row
+	case r.nuget != nil:
+		return r.nuget
 	}
-	if row.deprecation != nil && row.deprecation.PackageDeprecation != nil {
-		mr.Deprecated = row.deprecation.Message
-	}
-	for _, install := range row.unusable {
-		mr.Unusable = append(mr.Unusable, model.Unusable{Version: install.version, Project: install.project})
-	}
-
-	mr.Offer = nugetOffer(row)
-	if c := mr.Offer.Candidate; c != "" && !row.olderThanInUse(row.latestCompatible) {
-		mr.Target = c
-	}
-	mr.Update = mr.Offer.Update
-	// A NuGet reference names one version, so only target frameworks hold
-	// a newer version back from u: the one a writes is the skipped one.
-	mr.Stable = mr.Offer.Skipped
-	return mr
+	row := nugetModelRow(*r)
+	return &row
 }
 
-// nugetOffer is row's assessment as updates.Choose's result.
-func nugetOffer(row packageRow) updates.Offer {
-	var o updates.Offer
-	current := row.effectiveVersion()
-	change := func(to SemVer) ecosystem.Change {
-		if !current.IsValid() {
-			return ecosystem.ChangeUnknown
-		}
-		return ecosystem.UpdateType(nugetversion.Versioning{}, current.String(), to.String())
-	}
-	if row.latestCompatible != nil {
-		o.Candidate = row.latestCompatible.SemVer.String()
-	}
-	if row.updateTarget != nil {
-		o.Update = row.updateTarget.SemVer.String()
-		o.UpdateChange = change(row.updateTarget.SemVer)
-	}
-	if row.latestStable != nil {
-		o.Latest = row.latestStable.SemVer.String()
-		if !current.IsValid() || row.latestStable.SemVer.IsNewerThan(current) {
-			o.LatestUpdate = o.Latest
-			o.LatestChange = change(row.latestStable.SemVer)
-		}
-	}
-	if skipped := row.skippedStable(); skipped != nil {
-		o.Skipped = skipped.SemVer.String()
-		o.LatestCompat = ecosystem.Incompatible
-	}
-	return o
-}
-
-// nugetDeclarationRefs is every project's declaration of the package
-// named name, in project order. Names compare as NuGet compares IDs.
-func (m *App) nugetDeclarationRefs(name string) []model.Ref {
-	var refs []model.Ref
-	for _, p := range m.ctx.ParsedProjects {
-		for ref := range p.Packages {
-			if strings.EqualFold(ref.Name, name) {
-				refs = append(refs, nugetModelRef(p, nugetDependency(p, ref)))
-			}
-		}
-	}
-	return refs
-}
-
-// nugetModelRef is p's declaration dep as a model reference.
-func nugetModelRef(p *ParsedProject, dep ecosystem.Dependency) model.Ref {
-	return model.Ref{Project: &model.Project{
-		Project: ecosystem.Project{
-			Ecosystem:    ecosystem.NuGet,
-			Manifest:     p.FilePath,
-			Name:         p.FileName,
-			Tool:         "dotnet",
-			Dependencies: []ecosystem.Dependency{dep},
-		},
-		Adapter: nugetDetailAdapter,
-	}}
-}
-
-// nugetDependency is ref, declared in p, as the adapter describes a
-// PackageReference: the request as written, the file that sets the
-// version, and an exact pin.
-func nugetDependency(p *ParsedProject, ref PackageReference) ecosystem.Dependency {
-	requested := ref.Requested
-	if requested == "" {
-		requested = ref.Version.String()
+// nugetModelRow converts a NuGet row. Its fields keep what the NuGet list
+// showed: Target, Update, and Stable are the Available column's versions,
+// Blockers the update requirements behind the [deps] tag, and the published
+// dates those the Current and Available sorts used.
+func nugetModelRow(r packageRow) model.Row {
+	effective := r.effectiveVersion()
+	spec := r.ref.Requested
+	if spec == "" {
+		spec = r.ref.Version.String()
 	}
 	dep := ecosystem.Dependency{
-		Name:          ref.Name,
-		Kind:          "PackageReference",
-		Spec:          requested,
-		EffectiveSpec: requested,
-		Pinned:        ref.Locked,
-		VersionOwner:  p.SourceFileForPackage(ref.Name),
+		Name:          r.ref.Name,
+		Spec:          spec,
+		EffectiveSpec: spec,
+		Source:        r.source,
+		Edit:          ecosystem.EditSupport{Supported: true},
+		Pinned:        r.ref.Locked,
 	}
-	if ref.Global {
-		dep.Kind = "GlobalPackageReference"
+	if effective.IsValid() {
+		dep.Resolved = effective.String()
 	}
-	return dep
+	manifest := ""
+	if r.project != nil {
+		manifest = r.project.FilePath
+	}
+	project := &model.Project{
+		Project: ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: manifest, Dependencies: []ecosystem.Dependency{dep}},
+		Adapter: nugetRowAdapter,
+	}
+	row := model.Row{
+		Ecosystem: ecosystem.NuGet,
+		Name:      r.ref.Name,
+		Refs:      []model.Ref{{Project: project, Dep: 0}},
+		Dep:       dep,
+		Source:    r.source,
+		Current:   effective.String(),
+		Newest:    r.ref.Version.String(),
+		Diverged:  r.diverged,
+	}
+	target, stable := availableVersions(r)
+	if target != nil {
+		row.Target = target.SemVer.String()
+	}
+	if stable != nil {
+		row.Stable = stable.SemVer.String()
+	}
+	if r.updateTarget != nil {
+		row.Update = r.updateTarget.SemVer.String()
+	}
+	if r.latestStable != nil {
+		row.Offer.Latest = r.latestStable.SemVer.String()
+		row.Offer.LatestCompat = r.latestStableCompat
+	} else if r.info != nil && len(r.info.Versions) > 0 {
+		row.Offer.Latest = r.info.Versions[0].SemVer.String()
+	}
+	if r.vulnerable {
+		// The list needs only to know that restore reports a vulnerability
+		// for the row; the detail panel reads the advisories themselves.
+		row.Advisories = []ecosystem.Advisory{{Title: "reported by NuGet audit"}}
+	}
+	if r.deprecated {
+		row.Deprecated = "deprecated"
+		if r.deprecation != nil && r.deprecation.PackageDeprecation != nil && r.deprecation.Message != "" {
+			row.Deprecated = r.deprecation.Message
+		}
+	}
+	for _, u := range r.unusable {
+		row.Unusable = append(row.Unusable, model.Unusable{Version: u.version, Project: u.project})
+	}
+	for _, req := range r.updateRequirements {
+		row.Blockers = append(row.Blockers, model.Blocker{Name: req.packageID, Requested: req.requested, Minimum: req.minimum.String()})
+	}
+	row.CurrentPublished = nugetPublished(r.info, effective)
+	switch {
+	case r.latestCompatible != nil:
+		row.TargetPublished = r.latestCompatible.Published
+	case r.latestStable != nil:
+		row.TargetPublished = r.latestStable.Published
+	case r.info != nil && len(r.info.Versions) > 0:
+		row.TargetPublished = r.info.Versions[0].Published
+	}
+	if r.err != nil {
+		row.State, row.Problem = model.Failed, r.err.Error()
+	}
+	if r.loading {
+		row.State = model.Loading
+	}
+	return row
 }
 
-// nugetReferenceNotes names what restore does differently with ref in p: a
-// GlobalPackageReference, which every project importing its file gets with
-// PrivateAssets=All, or explicit PrivateAssets.
-//
-// The adapter's own notes (nuget.Adapter.reference) word these differently
-// and add more; these keep the TUI's wording until step 9g reconciles them.
-func nugetReferenceNotes(p *ParsedProject, ref PackageReference) []ecosystem.Note {
-	if ref.Global {
-		owner := filepath.Base(p.SourceFileForPackage(ref.Name))
-		return []ecosystem.Note{{Label: "Global reference", Text: "Every project importing " + owner + " gets it, with PrivateAssets=All."}}
+// nugetPublished is when the feed published version, or zero.
+func nugetPublished(info *PackageInfo, version SemVer) time.Time {
+	if info == nil {
+		return time.Time{}
 	}
-	if ref.PrivateAssets != "" {
-		return []ecosystem.Note{{Label: "Private assets", Text: ref.PrivateAssets}}
+	key := version.VersionKey()
+	for _, v := range info.Versions {
+		if v.SemVer.VersionKey() == key {
+			return v.Published
+		}
 	}
-	return nil
+	return time.Time{}
 }

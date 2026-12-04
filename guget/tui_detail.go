@@ -35,7 +35,7 @@ func (m *App) detailRow(row packageRow) model.Row {
 	if row.eco != nil {
 		return row.eco.Row
 	}
-	return m.nugetModelRow(row)
+	return m.nugetDetailRow(row)
 }
 
 // renderDetailNotes is the adapter's notes on the row's declaration, such

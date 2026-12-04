@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -423,6 +424,9 @@ type packageRow struct {
 	latestStable       *PackageVersion // the stable policy's choice (the a key): newest listed stable ignoring frameworks, or prerelease for a prerelease request
 	updateTarget       *PackageVersion // latestCompatible when it is an update; nil when up to date
 	updateRequirements []updateDependencyRequirement
+	// latestStableCompat is whether the row's frameworks can use
+	// latestStable.
+	latestStableCompat ecosystem.Compatibility
 	diverged           bool
 	oldest             SemVer
 	vulnerable         bool                  // an installed version has ≥1 known vulnerability restore reports
@@ -431,6 +435,7 @@ type packageRow struct {
 	deprecation        *InstalledDeprecation // the first deprecated installed version
 	unusable           []unusableInstall     // installed versions a referencing project's frameworks cannot use
 	eco                *ecoRow               // a dependency of another ecosystem
+	nuget              *model.Row            // a NuGet row as the model sees it (nugetModelRow), set when the list builds it
 	rule               *packageRule          // a section rule, not a package
 }
 

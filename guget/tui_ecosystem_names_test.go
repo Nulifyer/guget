@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
 
 func TestTruncateNameKeepsTheDistinguishingTail(t *testing.T) {
 	for _, tc := range []struct {
@@ -44,6 +51,26 @@ func TestShortVersionAbbreviatesPseudoVersions(t *testing.T) {
 	} {
 		if got := shortVersion(in); got != want {
 			t.Errorf("shortVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The Package column breaks a name at / or : only when it has one; a dotted
+// name, NuGet's or another ecosystem's, keeps its start as NuGet's always
+// did.
+func TestPackageColumnTruncatesOnlySlashAndColonNamesFromTheTail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"github.com/dop251/goja_nodejs", "…/goja_nodejs"},
+		{"org.springframework:core", "…:core"},
+		{"io.spring.dependency-management", "io.spring.depend..."},
+		{"Microsoft.Extensions.Logging", "Microsoft.Extens..."},
+	} {
+		row := &model.Row{Name: tc.name, Dep: ecosystem.Dependency{Name: tc.name, Edit: ecosystem.EditSupport{Supported: true}}}
+		if got := strings.TrimSpace(text.Strip(renderNameCell(row, 20, false))); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

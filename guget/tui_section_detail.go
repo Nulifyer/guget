@@ -65,7 +65,7 @@ func (m *App) renderDetail(row packageRow) string {
 		w = 10
 	}
 
-	mr := m.nugetModelRow(row)
+	mr := m.nugetDetailRow(row)
 	var s strings.Builder
 	s.WriteString(m.renderDetailHeader(row, w))
 	s.WriteString(m.renderDetailVulnerabilities(row))
@@ -149,7 +149,7 @@ func (m *App) renderDetailUpdateRequirements(row packageRow) string {
 	}
 	// The status icon and u ignore a skipped version; say why it is in the
 	// Available column's parentheses and how to take it anyway.
-	s.WriteString(renderDetailNotOffered(m.nugetModelRow(row), 0))
+	s.WriteString(renderDetailNotOffered(m.nugetDetailRow(row), 0))
 	if len(row.updateRequirements) == 0 {
 		return s.String()
 	}
