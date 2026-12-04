@@ -148,14 +148,14 @@ guget config set ecosystems nuget
 ```
 
 List several with commas, such as `nuget,npm`. Guget then ignores the other
-ecosystems' manifests: the TUI does not list their projects, and `detect`,
-`list`, `show`, `update`, and `restore` do not report or change them. The VS
+ecosystems' manifests: the TUI does not list their projects, and no command
+reports, searches, or changes them. The VS
 Code extension follows `detect`, so its commands follow the setting too.
 
 When `nuget` is not in the list, the TUI still opens a workspace for the
-ecosystems that are, and `list`, `show`, `update`, and `restore` work on
-them. The NuGet-only commands, `sources`, `search`, `add`, and `remove`, stop
-with an error that names where the setting comes from. See
+ecosystems that are, and every command works on them. A command that would
+work on NuGet, such as `add` to a .NET project, stops with an error that
+names where the setting comes from. See
 [other ecosystems](cli.md#other-ecosystems).
 
 ## Environment variables

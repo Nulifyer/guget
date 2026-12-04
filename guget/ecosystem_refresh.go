@@ -18,11 +18,32 @@ import (
 // the tool. Workspace members share their root's lockfile, so each command
 // runs once however many projects need it.
 
-// lockfileRefresh is the commands that bring one lockfile up to date.
+// lockfileRefresh is the commands that bring one lockfile up to date, or,
+// for LibMan, which keeps no lockfile, restore a project's library files.
 type lockfileRefresh struct {
-	commands  []ecosystem.Command
-	lockfile  string   // base name, for the status line
+	commands []ecosystem.Command
+	// lockfile is what the commands bring up to date, for messages: the
+	// lockfile's base name, or "<project>'s LibMan libraries".
+	lockfile  string
+	restores  bool     // the commands restore library files (LibMan)
 	manifests []string // the projects it brings up to date
+}
+
+// verb is what the commands do to step.lockfile, in the present tense:
+// "update", or "restore" for library files.
+func (r lockfileRefresh) verb() string {
+	if r.restores {
+		return "restore"
+	}
+	return "update"
+}
+
+// gerund is verb's -ing form, for progress messages.
+func (r lockfileRefresh) gerund() string {
+	if r.restores {
+		return "restoring"
+	}
+	return "updating"
 }
 
 func (r lockfileRefresh) String() string {
@@ -87,10 +108,14 @@ func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfil
 		}
 		byKey[key.String()] = len(out)
 		lockfile := filepath.Base(p.project.Lockfile)
-		if p.project.Lockfile == "" {
+		restores := p.project.Ecosystem == ecosystem.LibMan
+		switch {
+		case restores:
+			lockfile = ecoProjectName(p) + "'s LibMan libraries"
+		case p.project.Lockfile == "":
 			lockfile = p.project.Tool + " lockfile"
 		}
-		out = append(out, lockfileRefresh{commands: commands, lockfile: lockfile, manifests: []string{p.project.Manifest}})
+		out = append(out, lockfileRefresh{commands: commands, lockfile: lockfile, restores: restores, manifests: []string{p.project.Manifest}})
 	}
 	return out
 }
@@ -99,6 +124,9 @@ func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfil
 func ecoRefreshRefusal(p *ecoProject) string {
 	if len(lockfileRefreshes([]*ecoProject{p}, nil)) > 0 {
 		return ""
+	}
+	if p.project.Ecosystem == ecosystem.LibMan {
+		return ecoProjectName(p) + " has no libman.json libraries to restore"
 	}
 	if p.project.Lockfile == "" {
 		return ecoProjectName(p) + " has no lockfile to update"
@@ -117,7 +145,7 @@ func runRefresh(ctx context.Context, step lockfileRefresh) error {
 // their output is logged when one fails.
 func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) error {
 	for _, c := range step.commands {
-		logInfo("updating %s: %s (in %s)", step.lockfile, strings.Join(c.Argv, " "), c.Dir)
+		logInfo("%s %s: %s (in %s)", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), c.Dir)
 		cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
 		cmd.Dir = c.Dir
 		if len(c.Env) > 0 {
@@ -134,10 +162,10 @@ func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) e
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
 			err = fmt.Errorf("%s is not installed or not on PATH", c.Argv[0])
-			logWarn("updating %s failed: %v", step.lockfile, err)
+			logWarn("%s %s failed: %v", step.gerund(), step.lockfile, err)
 			return err
 		case err != nil:
-			logWarn("updating %s failed: %s: %v\n%s", step.lockfile, strings.Join(c.Argv, " "), err, strings.TrimSpace(string(out)))
+			logWarn("%s %s failed: %s: %v\n%s", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), err, strings.TrimSpace(string(out)))
 			return err
 		}
 	}

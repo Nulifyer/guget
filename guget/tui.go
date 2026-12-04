@@ -66,6 +66,8 @@ type App struct {
 	confirmUpdate confirmUpdate
 	locationPick  locationPicker
 	projectPick   projectPicker
+	ecoPicker     ecoVersionPicker
+	ecoChoice     ecoChooser
 	depTree       depTreeOverlay
 	releaseNotes  releaseNotesOverlay
 	sources       sourcesOverlay
@@ -110,7 +112,7 @@ func (m *App) nextRequestID() int {
 func (m *App) overlays() []Overlay {
 	return []Overlay{
 		&m.depTree, &m.releaseNotes, &m.sources, &m.help,
-		&m.search, &m.picker, &m.locationPick, &m.projectPick,
+		&m.search, &m.picker, &m.ecoPicker, &m.locationPick, &m.projectPick, &m.ecoChoice,
 		&m.confirmRemove, &m.confirmUpdate,
 	}
 }
@@ -360,6 +362,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.search.err = msg.err
 			if msg.err == nil {
 				m.search.results = msg.results
+				m.search.ecoResults = msg.ecoResults
 			}
 			m.search.cursor = 0
 		}
@@ -491,6 +494,12 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.releaseNotes.updateViewportContent()
 		}
 
+	case ecoPackageMsg:
+		cmds = append(cmds, m.handleEcoPackage(msg))
+
+	case ecoTreeReadyMsg:
+		m.handleEcoTreeReady(msg)
+
 	case depTreeReadyMsg:
 		if !m.depTree.active || msg.requestID != m.depTree.requestID {
 			break
@@ -619,6 +628,10 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	case "s":
 		m.sources.active = !m.sources.active
 		if m.sources.active {
+			m.sources.eco = nil
+			if len(m.eco.projects) > 0 {
+				m.sources.eco = ecoRegistries(m.eco.projects)
+			}
 			m.sources.requestID = m.nextRequestID()
 			m.ctx.StatusLine = ""
 		}
@@ -634,6 +647,9 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	case "r":
 		if eco := m.selectedEco(); eco != nil {
 			if problem := ecoRefreshRefusal(eco); problem != "" {
+				if eco.project.Ecosystem == ecosystem.LibMan {
+					return m.refusalStatus("Not restored", problem)
+				}
 				return m.refusalStatus("Not updated", problem)
 			}
 			if m.eco.refreshing == 0 {
@@ -661,16 +677,26 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		m.requestReload(reloadRequestedMsg{reason: "manual reload"})
 
 	case "T":
+		if eco := m.selectedEco(); eco != nil {
+			return m.openEcoGraph(eco)
+		}
 		if problem := m.nugetProjectRefusal("The dependency tree"); problem != "" {
 			return m.refusalStatus("No tree", problem)
 		}
 		return m.openTransitiveDepTree()
 
 	case "/":
-		if problem := m.nugetProjectRefusal("Search"); problem != "" {
-			return m.refusalStatus("No search", problem)
+		choices, first := m.searchEcosystems()
+		if len(choices) == 0 {
+			if problem := m.nugetProjectRefusal("Search"); problem != "" {
+				return m.refusalStatus("No search", problem)
+			}
 		}
-		return m.openSearch()
+		effect := m.openSearch()
+		m.search.ecoChoices, m.search.eco = choices, first
+		m.search.ecoProjects = m.searchProjects(first)
+		m.search.resetSources()
+		return effect
 
 	case "[":
 		m.resizeFocused(-2)

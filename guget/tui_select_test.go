@@ -60,6 +60,7 @@ func loadedEcosystems(t *testing.T, m *App, root string, snapshot *workspaceSnap
 			loaded = append(loaded, &ecoProject{adapter: adapter, project: project})
 		}
 	}
+	offline(loaded)
 	return ecosystemsLoadedMsg{generation: m.eco.generation, projects: arrangeEcoProjects(loaded)}
 }
 

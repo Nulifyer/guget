@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -38,7 +40,141 @@ func (s *packageSearch) closeOverlay() {
 }
 
 func (s *packageSearch) FooterKeys() []kv {
-	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"esc", "close"}}
+	keys := []kv{{"↑↓", "nav"}, {"enter", "select"}}
+	if len(s.ecoChoices) > 1 {
+		keys = append(keys, kv{"tab", "ecosystem"})
+	}
+	if len(s.sources) > 1 {
+		keys = append(keys, kv{"^s", "source"})
+	}
+	return append(keys, kv{"esc", "close"})
+}
+
+// resetSources offers the sources of the ecosystem searched, when its
+// manifests name one and there is more than one to choose, starting at the
+// default.
+func (s *packageSearch) resetSources() {
+	s.sources, s.source = nil, ""
+	if !s.ecoMode() || len(s.ecoProjects) == 0 {
+		return
+	}
+	if sources := addSources(s.ecoProjects[0]); len(sources) > 1 {
+		s.sources, s.source = sources, sources[0]
+	}
+}
+
+// chosenSource is the source to search and add from: empty for the
+// default, which behaves as a search without a source.
+func (s *packageSearch) chosenSource() string {
+	if len(s.sources) == 0 || s.source == s.sources[0] {
+		return ""
+	}
+	return s.source
+}
+
+// cycleSource moves the search to the next or previous source and searches
+// the query there.
+func (s *packageSearch) cycleSource(delta int) ui.Effect {
+	if len(s.sources) < 2 || s.fetchingVersion {
+		return nil
+	}
+	at := max(0, slices.Index(s.sources, s.source))
+	s.source = s.sources[(at+delta+len(s.sources))%len(s.sources)]
+	return s.researchQuery()
+}
+
+// researchQuery clears the results and searches the query again.
+func (s *packageSearch) researchQuery() ui.Effect {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.results, s.ecoResults, s.cursor, s.err = nil, nil, 0, nil
+	if s.lastQuery == "" {
+		s.loading = false
+		s.debounceID++
+		return nil
+	}
+	s.loading = true
+	return s.debounceCmd(s.lastQuery)
+}
+
+// ecoMode reports whether the search asks another ecosystem's registries
+// rather than NuGet's sources.
+func (s *packageSearch) ecoMode() bool { return s.eco != "" && s.eco != ecosystem.NuGet }
+
+// searchEcosystems are the ecosystems / can search, and the one it starts
+// with. A selected project of another ecosystem searches its own; in a
+// workspace of more than one ecosystem the rest offer each, starting with
+// the selected project's, the ecosystem filter, or the first. A NuGet-only
+// workspace has no choices, and / searches NuGet as it always has.
+func (m *App) searchEcosystems() (choices []ecosystem.ID, first ecosystem.ID) {
+	if eco := m.selectedEco(); eco != nil {
+		return []ecosystem.ID{eco.project.Ecosystem}, eco.project.Ecosystem
+	}
+	present := m.presentEcosystems()
+	if len(m.eco.projects) == 0 || len(present) == 0 {
+		return nil, ""
+	}
+	first = present[0]
+	if m.eco.filter != "" && slices.Contains(present, m.eco.filter) {
+		first = m.eco.filter
+	}
+	if m.selectedProject() != nil && slices.Contains(present, ecosystem.NuGet) {
+		first = ecosystem.NuGet
+	}
+	return present, first
+}
+
+// searchProjects are the projects whose registries a search of id asks:
+// the selected project, or every project of id.
+func (m *App) searchProjects(id ecosystem.ID) []*ecoProject {
+	if id == "" || id == ecosystem.NuGet {
+		return nil
+	}
+	if eco := m.selectedEco(); eco != nil {
+		return []*ecoProject{eco}
+	}
+	var out []*ecoProject
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem == id {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// cycleEcosystem moves the search to the next or previous ecosystem and
+// searches the query there.
+func (s *packageSearch) cycleEcosystem(delta int) ui.Effect {
+	if len(s.ecoChoices) < 2 || s.fetchingVersion {
+		return nil
+	}
+	at := max(0, slices.Index(s.ecoChoices, s.eco))
+	s.eco = s.ecoChoices[(at+delta+len(s.ecoChoices))%len(s.ecoChoices)]
+	s.ecoProjects = s.app.searchProjects(s.eco)
+	s.resetSources()
+	return s.researchQuery()
+}
+
+func (s *packageSearch) resultCount() int {
+	if s.ecoMode() {
+		return len(s.ecoResults)
+	}
+	return len(s.results)
+}
+
+// chooseEcoResult adds the result under the cursor: its versions next.
+func (s *packageSearch) chooseEcoResult() ui.Effect {
+	selected := s.ecoResults[s.cursor]
+	if eco := s.app.selectedEco(); eco != nil && declares(eco, selected.Name) {
+		s.closeOverlay()
+		s.input.Blur()
+		return s.app.setStatus("▲ "+selected.Name+" is in project", true)
+	}
+	s.fetchingVersion = true
+	s.err = nil
+	s.app.eco.addFrom = s.chosenSource()
+	return s.app.awaitEcoPackage("add", packageRow{}, selected.project, selected.Source, selected.Name)
 }
 
 func (s *packageSearch) HandleKey(msg ui.KeyEvent) ui.Effect {
@@ -61,14 +197,26 @@ func (s *packageSearch) HandleKey(msg ui.KeyEvent) ui.Effect {
 		return nil
 
 	case "down", "ctrl+n":
-		if s.cursor < len(s.results)-1 {
+		if s.cursor < s.resultCount()-1 {
 			s.cursor++
 		}
 		return nil
 
+	case "tab":
+		return s.cycleEcosystem(1)
+
+	case "shift+tab":
+		return s.cycleEcosystem(-1)
+
+	case "ctrl+s":
+		return s.cycleSource(1)
+
 	case "enter":
-		if s.loading || s.fetchingVersion || s.cursor < 0 || s.cursor >= len(s.results) {
+		if s.loading || s.fetchingVersion || s.cursor < 0 || s.cursor >= s.resultCount() {
 			return nil
+		}
+		if s.ecoMode() {
+			return s.chooseEcoResult()
 		}
 		selected := s.results[s.cursor]
 		s.fetchingVersion = true
@@ -110,6 +258,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 			s.cancel()
 		}
 		s.results = nil
+		s.ecoResults = nil
 		s.cursor = 0
 		s.err = nil
 		s.loading = false
@@ -123,6 +272,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 			s.cancel()
 		}
 		s.results = nil
+		s.ecoResults = nil
 		s.cursor = 0
 		s.err = nil
 		s.lastQuery = newQuery
@@ -142,6 +292,9 @@ func (s *packageSearch) debounceCmd(query string) ui.Effect {
 }
 
 func (s *packageSearch) doSearchCmd(query string) ui.Effect {
+	if s.ecoMode() {
+		return s.doEcoSearchCmd(query)
+	}
 	services := s.app.ctx.NugetServices
 	allows := s.app.searchAllows()
 	requestID, id := s.requestID, s.debounceID
@@ -211,6 +364,38 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 	}
 }
 
+// doEcoSearchCmd searches the registries of the search's projects.
+func (s *packageSearch) doEcoSearchCmd(query string) ui.Effect {
+	projects, name, source := s.ecoProjects, s.app.ecosystemName(s.eco), s.chosenSource()
+	if source != "" {
+		// Search from the projects whose manifests can name the source.
+		var offering []*ecoProject
+		for _, p := range projects {
+			if _, err := chooseSource(p, source); err == nil {
+				offering = append(offering, p)
+			}
+		}
+		projects = offering
+	}
+	requestID, id := s.requestID, s.debounceID
+	ctx, cancel := context.WithCancel(s.app.ecoContext())
+	s.cancel = cancel
+	return func() ui.Event {
+		defer cancel()
+		if len(projects) == 0 {
+			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("no %s project to search from", name)}
+		}
+		results, failures, _ := ecoSearchFrom(ctx, projects, source, query, 50)
+		for _, err := range failures {
+			logWarn("search %s failed: %v", name, redactCredentials(err.Error()))
+		}
+		if len(results) == 0 && len(failures) > 0 {
+			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("%s", redactCredentials(failures[0].Error()))}
+		}
+		return searchResultsMsg{requestID: requestID, id: id, query: query, ecoResults: results}
+	}
+}
+
 func (s *packageSearch) fetchPackageCmd(id, source string) ui.Effect {
 	allows := s.app.searchAllows()
 	var services []*NugetService
@@ -252,6 +437,70 @@ func (m *App) searchAllows() func(name, url, packageID string) bool {
 	return mapping.Allows
 }
 
+// renderEcoResults draws an ecosystem search's results as the NuGet ones
+// are drawn: name, source, and the latest version, marked against the
+// selected project's declaration.
+func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, innerW, colID, colSource, colVer, maxVisible int) ([]string, []mouseRegion) {
+	installed := map[string]string{}
+	var v ecosystem.Versioning
+	if eco := s.app.selectedEco(); eco != nil {
+		v = eco.adapter.Versioning()
+		for _, dep := range eco.project.Dependencies {
+			current := dep.Resolved
+			if current == "" {
+				current = v.Floor(dep.EffectiveSpec)
+			}
+			installed[strings.ToLower(dep.Name)] = current
+		}
+	}
+	start := 0
+	if s.cursor >= maxVisible {
+		start = s.cursor - maxVisible + 1
+	}
+	end := min(len(s.ecoResults), start+maxVisible)
+	for i := start; i < end; i++ {
+		r := s.ecoResults[i]
+		prefix, idStyle := "  ", styleText
+		if i == s.cursor {
+			prefix, idStyle = styleAccent.Render("▶ "), styleAccentBold
+		}
+		source := ""
+		if r.Source != "" {
+			source = ecoSourceLabel(r.project.adapter, ecosystem.Dependency{Source: r.Source})
+		}
+		icon := " "
+		if current, ok := installed[strings.ToLower(r.Name)]; ok && v != nil {
+			c, comparable := v.Compare(r.Latest, current)
+			switch {
+			case comparable && c > 0:
+				icon = styleYellow.Render("↑")
+			case comparable && c < 0:
+				icon = styleMuted.Render("↓")
+			default:
+				icon = styleGreen.Render("✓")
+			}
+		} else if r.Deprecated != "" {
+			icon = styleYellow.Render("~")
+		}
+		verText := truncate(r.Latest, colVer-2)
+		ver := icon + strings.Repeat(" ", max(0, colVer-2-style.Width(verText))) + styleSubtle.Render(verText)
+		line := prefix + padRight(idStyle.Render(truncate(r.Name, colID-1)), colID) + padRight(styleMuted.Render(truncate(source, colSource-2)), colSource) + ver
+		lines = append(lines, line)
+		queryID, index := s.debounceID, i
+		regions = append(regions, mouseRegion{
+			rect: mouseRect{x: overlayContentX, y: overlayContentY + len(lines) - 1, w: innerW, h: 1},
+			click: func(ui.MouseEvent) ui.Effect {
+				if s.debounceID != queryID || index >= len(s.ecoResults) {
+					return nil
+				}
+				s.cursor = index
+				return s.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+			},
+		})
+	}
+	return lines, regions
+}
+
 func (s *packageSearch) Render() string {
 	w := s.Width()
 	innerW := w - 6 // border (2) + padding (2*2)
@@ -265,6 +514,31 @@ func (s *packageSearch) Render() string {
 	title := "Add Package"
 	if proj != nil {
 		title += "  " + proj.FileName
+	} else if eco := s.app.selectedEco(); eco != nil {
+		title += "  " + ecoProjectName(eco)
+	}
+	if len(s.ecoChoices) > 1 {
+		// tab cycles; the brackets mark the ecosystem searched.
+		var names []string
+		for _, id := range s.ecoChoices {
+			name := s.app.ecosystemName(id)
+			if id == s.eco {
+				name = "[" + name + "]"
+			}
+			names = append(names, name)
+		}
+		title += "  " + strings.Join(names, " ")
+	}
+	if len(s.sources) > 1 {
+		// ctrl+s cycles; the brackets mark the source searched.
+		var names []string
+		for _, source := range s.sources {
+			if source == s.source {
+				source = "[" + source + "]"
+			}
+			names = append(names, source)
+		}
+		title += "  from " + strings.Join(names, " ")
 	}
 	lines = append(lines, overlayTitleLine(title, innerW))
 
@@ -320,13 +594,20 @@ func (s *packageSearch) Render() string {
 			lines = append(lines, styleRed.Render(line))
 		}
 
-	case len(s.results) == 0 && s.lastQuery != "":
+	case s.resultCount() == 0 && s.lastQuery != "":
 		lines = append(lines,
 			styleMuted.Render("No results found"))
 
-	case len(s.results) == 0:
+	case s.resultCount() == 0 && s.ecoMode():
+		lines = append(lines,
+			styleMuted.Render("Type to search "+s.app.ecosystemName(s.eco)+"..."))
+
+	case len(s.results) == 0 && !s.ecoMode():
 		lines = append(lines,
 			styleMuted.Render("Type to search NuGet..."))
+
+	case s.ecoMode():
+		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, maxVisible)
 
 	default:
 		installedVer := make(map[string]SemVer)

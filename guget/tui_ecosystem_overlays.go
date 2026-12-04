@@ -1,0 +1,366 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
+)
+
+// ecoVersionPicker lists the versions a registry publishes for a package of
+// an ecosystem other than NuGet, newest first, for v and for adding.
+type ecoVersionPicker struct {
+	sectionBase // baseWidth=50, minWidth=40, maxMargin=4
+	info        ecosystem.PackageInfo
+	versioning  ecosystem.Versioning
+	cursor      int
+	// row is the package v changes; addMode adds instead, from source's
+	// registries to targets (nil: choose the projects).
+	row     packageRow
+	addMode bool
+	source  *ecoProject
+	targets []*ecoProject
+}
+
+func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject) ecoVersionPicker {
+	s := ecoVersionPicker{
+		sectionBase: sectionBase{app: m, baseWidth: 50, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
+		info:        info,
+		versioning:  source.adapter.Versioning(),
+		source:      source,
+	}
+	s.cursor = s.defaultCursor()
+	return s
+}
+
+// defaultCursor is the version u or a would write for the row, or for an
+// add the newest version that is neither a prerelease nor deprecated.
+func (s *ecoVersionPicker) defaultCursor() int {
+	var want []string
+	if e := s.row.eco; e != nil {
+		want = []string{e.update, e.stable, e.current}
+	}
+	for _, version := range want {
+		if version == "" {
+			continue
+		}
+		for i, v := range s.info.Versions {
+			if c, ok := s.versioning.Compare(v.Version, version); ok && c == 0 {
+				return i
+			}
+		}
+	}
+	for i, v := range s.info.Versions {
+		if !v.Prerelease && v.Deprecated == "" {
+			return i
+		}
+	}
+	return 0
+}
+
+func (s *ecoVersionPicker) closeOverlay() {
+	s.sectionBase.closeOverlay()
+	s.targets, s.source, s.row = nil, nil, packageRow{}
+}
+
+func (s *ecoVersionPicker) FooterKeys() []kv {
+	if s.addMode {
+		return []kv{{"↑↓", "nav"}, {"enter", "add"}, {"esc", "close"}}
+	}
+	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all"}, {"esc", "close"}}
+}
+
+func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
+	switch msg.String() {
+	case "[":
+		s.Resize(-4)
+	case "]":
+		s.Resize(4)
+	case "esc", "q":
+		s.closeOverlay()
+	case "up", "k":
+		if s.cursor > 0 {
+			s.cursor--
+		}
+	case "down", "j":
+		if s.cursor < len(s.info.Versions)-1 {
+			s.cursor++
+		}
+	case "enter", "u":
+		return s.choose(scopeSelected)
+	case "U":
+		return s.choose(scopeAll)
+	}
+	return nil
+}
+
+func (s *ecoVersionPicker) choose(scope actionScope) ui.Effect {
+	m := s.app
+	if !m.canMutate() {
+		return m.setStatus("Wait for the save or workspace reload to finish", false)
+	}
+	if s.cursor < 0 || s.cursor >= len(s.info.Versions) {
+		return nil
+	}
+	version := s.info.Versions[s.cursor].Version
+	addMode, row, source, targets, name := s.addMode, s.row, s.source, s.targets, s.info.Name
+	s.closeOverlay()
+	if addMode {
+		return m.chooseEcoKind(name, version, source, targets)
+	}
+	return m.applyEcoVersion(row, version, scope)
+}
+
+func (s *ecoVersionPicker) Render() string {
+	w := s.Width()
+	innerW := w - 6
+	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	versions := s.info.Versions
+	name := s.info.Name
+	if name == "" && s.row.eco != nil {
+		name = s.row.ref.Name
+	}
+	if s.addMode && s.app.eco.addFrom != "" {
+		name += " · from " + s.app.eco.addFrom
+	}
+	lines := []string{
+		overlayTitleLine("Select version", innerW),
+		styleSubtle.Render(truncate(name, innerW)),
+	}
+	if s.info.Deprecated != "" {
+		lines = append(lines, truncateStyled(styleYellow.Render("~ deprecated")+styleMuted.Render("  "+s.info.Deprecated), innerW))
+	}
+	if s.app.overlayHeight() >= len(lines)+7 {
+		lines = append(lines, styleBorder.Render(strings.Repeat("─", innerW)))
+	}
+	rowStart := len(lines)
+	compact := s.app.overlayHeight() < 14
+	trailingLines := 4
+	if compact {
+		trailingLines = 1
+	}
+	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-trailingLines-4))
+	start := max(0, s.cursor-maxVisible+1)
+	end := min(len(versions), start+maxVisible)
+	current := ""
+	if e := s.row.eco; e != nil {
+		current = e.current
+	}
+	for i := start; i < end; i++ {
+		v := versions[i]
+		selected := i == s.cursor
+		rowStyle, prefix := styleGreen, "  "
+		switch {
+		case selected:
+			rowStyle, prefix = styleAccentBold, "▶ "
+		case v.Deprecated != "":
+			rowStyle = styleMuted
+		case v.Prerelease:
+			rowStyle = styleYellow
+		}
+		extras := ""
+		if v.Deprecated != "" {
+			extras += styleYellow.Render(" ~")
+		}
+		if v.Prerelease {
+			extras += styleMuted.Render(" pre")
+		}
+		if current != "" {
+			if c, ok := s.versioning.Compare(v.Version, current); ok && c == 0 {
+				extras += styleSubtle.Render(" current")
+			}
+		}
+		text := rowStyle.Render(prefix+v.Version) + extras
+		if ago := timeAgo(v.Published); ago != "" {
+			agoRendered := styleSubtle.Render(ago)
+			if gap := innerW - style.Width(text) - style.Width(agoRendered); gap > 0 {
+				text += strings.Repeat(" ", gap) + agoRendered
+			}
+		}
+		lines = append(lines, truncateStyled(text, innerW))
+		index := i
+		regions = append(regions, mouseRegion{
+			rect:  mouseRect{x: overlayContentX, y: overlayContentY + rowStart + i - start, w: innerW, h: 1},
+			click: func(ui.MouseEvent) ui.Effect { s.cursor = index; return nil },
+		})
+	}
+	if !compact {
+		lines = append(lines, "")
+		legend := styleGreen.Render("■") + " stable  " + styleYellow.Render("■") + " pre"
+		if slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" }) {
+			legend += "  " + styleYellow.Render("~") + " depr"
+		}
+		lines = append(lines, styleMuted.Render(legend), "")
+	}
+	action := "Apply"
+	if s.addMode {
+		action = "Add"
+	}
+	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey,
+		overlayButton{label: "Cancel", code: ui.KeyEscape},
+		overlayButton{label: action, code: ui.KeyEnter},
+	)
+	lines = append(lines, buttonLine)
+	regions = append(regions, buttonRegions...)
+	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
+	regions = append(regions, mouseRegion{
+		rect:  mouseRect{x: 1, y: 1, w: w - 2, h: style.Height(box) - 2},
+		wheel: verticalWheelHandler(s.HandleKey),
+	})
+	return s.centerOverlayInteractive(box, regions)
+}
+
+// ecoChooser is a list to choose from while adding a package of another
+// ecosystem: the section to add it to, or the projects to add it to.
+type ecoChooser struct {
+	sectionBase // baseWidth=64, minWidth=40, maxMargin=4
+	title       string
+	subtitle    string
+	items       []ecoChoiceItem
+	cursor      int
+	// multi lets space and a choose several items, as the NuGet project
+	// picker does; otherwise enter chooses the one under the cursor.
+	multi  bool
+	choose func(chosen []int) ui.Effect
+}
+
+type ecoChoiceItem struct {
+	label, note string
+	disabled    bool
+	selected    bool
+}
+
+func newEcoChooser(m *App, title, subtitle string, items []ecoChoiceItem, multi bool, choose func([]int) ui.Effect) ecoChooser {
+	c := ecoChooser{
+		sectionBase: sectionBase{app: m, baseWidth: 64, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
+		title:       title, subtitle: subtitle, items: items, multi: multi, choose: choose,
+	}
+	for i, item := range items {
+		if !item.disabled {
+			c.cursor = i
+			break
+		}
+	}
+	return c
+}
+
+func (s *ecoChooser) FooterKeys() []kv {
+	if s.multi {
+		return []kv{{"↑↓", "nav"}, {"space", "toggle"}, {"a", "all"}, {"enter", "confirm"}, {"esc", "cancel"}}
+	}
+	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"esc", "cancel"}}
+}
+
+func (s *ecoChooser) HandleKey(msg ui.KeyEvent) ui.Effect {
+	switch msg.String() {
+	case "[":
+		s.Resize(-4)
+	case "]":
+		s.Resize(4)
+	case "esc", "q":
+		s.closeOverlay()
+	case "up", "k":
+		if s.cursor > 0 {
+			s.cursor--
+		}
+	case "down", "j":
+		if s.cursor < len(s.items)-1 {
+			s.cursor++
+		}
+	case "space", " ":
+		if s.multi && s.cursor < len(s.items) && !s.items[s.cursor].disabled {
+			s.items[s.cursor].selected = !s.items[s.cursor].selected
+		}
+	case "a":
+		if s.multi {
+			all := slices.ContainsFunc(s.items, func(it ecoChoiceItem) bool { return !it.disabled && !it.selected })
+			for i := range s.items {
+				if !s.items[i].disabled {
+					s.items[i].selected = all
+				}
+			}
+		}
+	case "enter":
+		var chosen []int
+		if s.multi {
+			for i, it := range s.items {
+				if it.selected && !it.disabled {
+					chosen = append(chosen, i)
+				}
+			}
+		}
+		if len(chosen) == 0 && s.cursor < len(s.items) && !s.items[s.cursor].disabled {
+			chosen = []int{s.cursor}
+		}
+		choose := s.choose
+		s.closeOverlay()
+		if len(chosen) == 0 {
+			return s.app.setStatus("Nothing selected", true)
+		}
+		return choose(chosen)
+	}
+	return nil
+}
+
+func (s *ecoChooser) Render() string {
+	w := s.Width()
+	innerW := w - 6
+	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	lines := []string{
+		overlayTitleLine(s.title, innerW),
+		styleSubtle.Render(truncate(s.subtitle, innerW)),
+		styleBorder.Render(strings.Repeat("─", innerW)),
+	}
+	rowStart := len(lines)
+	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-6))
+	start := max(0, s.cursor-maxVisible+1)
+	end := min(len(s.items), start+maxVisible)
+	for i := start; i < end; i++ {
+		item := s.items[i]
+		prefix := "  "
+		labelStyle := styleText
+		if i == s.cursor {
+			prefix = styleAccent.Render("▶ ")
+			labelStyle = styleAccentBold
+		}
+		if item.disabled {
+			labelStyle = styleMuted
+		}
+		box := ""
+		if s.multi {
+			box = "[ ] "
+			if item.selected {
+				box = "[" + styleGreen.Render("x") + "] "
+			}
+		}
+		line := prefix + box + labelStyle.Render(item.label)
+		if item.note != "" {
+			line += "  " + styleSubtle.Render(item.note)
+		}
+		lines = append(lines, truncateStyled(line, innerW))
+		index := i
+		regions = append(regions, mouseRegion{
+			rect:  mouseRect{x: overlayContentX, y: overlayContentY + rowStart + i - start, w: innerW, h: 1},
+			click: func(ui.MouseEvent) ui.Effect { s.cursor = index; return nil },
+		})
+	}
+	lines = append(lines, "")
+	label := "Select"
+	if s.multi {
+		label = "Add"
+	}
+	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey,
+		overlayButton{label: "Cancel", code: ui.KeyEscape},
+		overlayButton{label: label, code: ui.KeyEnter},
+	)
+	lines = append(lines, buttonLine)
+	regions = append(regions, buttonRegions...)
+	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
+	regions = append(regions, mouseRegion{
+		rect:  mouseRect{x: 1, y: 1, w: w - 2, h: style.Height(box) - 2},
+		wheel: verticalWheelHandler(s.HandleKey),
+	})
+	return s.centerOverlayInteractive(box, regions)
+}

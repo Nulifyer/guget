@@ -9,6 +9,12 @@ guget sources --project ./src --format json
 In the TUI, press `s` to open the sources panel. Source names are the names used
 by `search --source`.
 
+This page covers NuGet sources. The other ecosystems use the registries their
+own configuration names, such as `.npmrc`, `.cargo/config.toml`, `GOPROXY`
+and `GOPRIVATE`, pip's index settings, and Maven's
+`settings.xml`. `guget sources` and the TUI's `s` panel list those
+registries too; see [other ecosystems' registries](#other-ecosystems-registries).
+
 ## Configure a public source
 
 Put a `NuGet.Config` in the workspace directory:
@@ -192,10 +198,64 @@ file such as `Directory.Packages.props` must be available from the sources of
 every project that takes the package's version from it; see
 [update](cli.md#preview-and-apply-an-update).
 
+## Other ecosystems' registries
+
+```bash
+guget sources --project ./src --ecosystem npm --format json
+guget search zod --project ./src --ecosystem npm --format json
+```
+
+For npm, LibMan, Go, Cargo, Python, and Maven/Gradle projects, Guget reads
+the registry configuration the package manager reads, and uses the same
+registries and credentials to assess, search, list versions, and check a
+version before `add`. Each row names the ecosystem, the registry's scope
+(an npm scope such as `@corp/*`, or `GOPRIVATE=corp.example/*`), whether it
+is the public registry, whether Guget found credentials, and the file or
+environment variable that configures it. Credentials themselves are never
+shown.
+
+Guget finds credentials where each tool finds them:
+
+- **npm, pnpm, yarn, and bun:** `.npmrc` tokens and passwords, `.yarnrc.yml`
+  for yarn 4, and `bunfig.toml` for bun, with `${NAME}` expanded.
+- **Go:** user names and passwords in a `GOPROXY` URL, and `.netrc`.
+- **Cargo:** `CARGO_REGISTRIES_<NAME>_TOKEN`, `token` in
+  `[registries.<name>]`, and `$CARGO_HOME/credentials.toml`.
+- **Python:** the index URL, uv's `UV_INDEX_<NAME>_*` variables, Poetry's
+  `POETRY_HTTP_BASIC_<NAME>_*` variables and `auth.toml`, and `.netrc`.
+  Guget does not read the system keyring.
+- **Maven:** `<server>` entries in `~/.m2/settings.xml` and the Maven
+  installation's `conf/settings.xml`, matched by repository or mirror ID,
+  with `${env.NAME}` expanded. Passwords encrypted with
+  `settings-security.xml` are not decrypted; Guget warns and asks without
+  credentials.
+- **Gradle:** the repository's `credentials { }` block or
+  `credentials(PasswordCredentials::class)`, with values from literals,
+  environment variables, `ORG_GRADLE_PROJECT_*`, or `gradle.properties`.
+
+Credentials go only to their own registry, never to a public registry, and
+never across a redirect to another host.
+
+LibMan and Cargo manifests also name where each package comes from: a LibMan
+provider (`cdnjs`, `jsdelivr`, or `unpkg`) or a Cargo registry (`crates-io`
+for crates.io). `search --source` and `add --source` choose one of those, as
+`Ctrl+S` does in the TUI's search; see
+[search configured sources](cli.md#search-configured-sources). The other
+ecosystems choose a registry from their configuration alone.
+
+A private package's name never reaches a public service. Guget asks only the
+registry the package comes from, and checks advisories for public packages
+only. The pages for each ecosystem say which files and variables Guget
+reads: [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
+[Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
+[Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md).
+
 ## Refresh source information
 
 Press `Ctrl+R` in the TUI after changing source configuration, especially files
-outside the opened directory. CLI commands reread configuration on each run.
+outside the opened directory. A reload asks the sources again for packages
+whose lookup failed, and for every package when the sources changed, in every
+ecosystem. CLI commands reread configuration on each run.
 
 See [project support](project-support.md) for shared configuration and
 [troubleshooting](troubleshooting.md) for missing sources or metadata.

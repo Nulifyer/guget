@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+func TestSearchAndSourcesCoverOtherEcosystems(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := mixedWorkspace(t)
+
+	code, stdout, stderr := runHermetic(t, "search", "odd", "--project", root, "--ecosystem", "npm", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("search: code %d: %s", code, stderr)
+	}
+	var search searchDocument
+	if err := json.Unmarshal([]byte(stdout), &search); err != nil {
+		t.Fatal(err)
+	}
+	if len(search.Results) != 2 || search.Results[0].Package != "odd" || search.Results[1].Package != "is-odd" || search.Results[1].Ecosystem != "npm" || search.Results[1].Version != "3.0.1" || search.Results[1].Source != "npmjs" {
+		t.Errorf("results = %+v", search.Results)
+	}
+	code, stdout, _ = runHermetic(t, "search", "odd", "--project", root, "--ecosystem", "npm")
+	if code != ExitSuccess || !strings.HasPrefix(stdout, "ECOSYSTEM") {
+		t.Errorf("table: code %d:\n%s", code, stdout)
+	}
+	if code, _, stderr := runHermetic(t, "search", "odd", "--project", root, "--ecosystem", "npm", "--source", "nuget.org"); code != ExitUsage || !strings.Contains(stderr, "npm picks the source of a package from its configuration") {
+		t.Errorf("--source: code %d: %s", code, stderr)
+	}
+
+	code, stdout, stderr = runHermetic(t, "sources", "--project", root, "--ecosystem", "npm", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("sources: code %d: %s", code, stderr)
+	}
+	if strings.Contains(stdout, "secret") || strings.Contains(stdout, "token") {
+		t.Fatalf("sources leaks credentials:\n%s", stdout)
+	}
+	var sources sourcesDocument
+	if err := json.Unmarshal([]byte(stdout), &sources); err != nil {
+		t.Fatal(err)
+	}
+	if len(sources.Sources) != 2 || sources.Sources[1].Name != "@corp" || !sources.Sources[1].Authenticated || !sources.Sources[1].Mapped || sources.Sources[1].Patterns[0] != "@corp/*" || !*sources.Sources[0].Public {
+		t.Errorf("sources = %+v", sources.Sources)
+	}
+}
+
+func TestSearchWithSeveralEcosystemsNeedsAChoice(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GUGET_ECOSYSTEMS", "npm,go")
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := mixedWorkspace(t)
+	mustWriteFile(t, filepath.Join(root, "svc", "go.mod"), "module example.com/svc\n\ngo 1.22\n")
+	code, _, stderr := runHermetic(t, "search", "odd", "--project", root)
+	if code != ExitRefused || !strings.Contains(stderr, "more than one ecosystem (npm, go); choose which to search with --ecosystem") {
+		t.Errorf("code %d: %s", code, stderr)
+	}
+	// NuGet is off: the other ecosystems' commands still work.
+	if code, _, stderr := runHermetic(t, "remove", "left-pad", "--project", root, "--all", "--dry-run"); code != ExitSuccess {
+		t.Errorf("remove with NuGet off: code %d: %s", code, stderr)
+	}
+}
+
+func TestShowListsPublishedVersionsAndTransitivePackages(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	published := time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.NPM {
+			return a
+		}
+		return &fakeManager{
+			Adapter: a,
+			packages: map[string]ecosystem.PackageInfo{"left-pad": {Name: "left-pad", Source: "https://registry.npmjs.org/", Versions: []ecosystem.PublishedVersion{
+				{Version: "1.3.0", Published: published}, {Version: "1.2.0-beta.1", Prerelease: true}, {Version: "1.0.0", Deprecated: "use String.prototype.padStart"},
+			}}},
+			graph: &ecosystem.Graph{From: "package-lock.json", Nodes: []ecosystem.GraphNode{
+				{Name: "left-pad", Version: "1.0.0", Direct: true, Requires: []int{1}},
+				{Name: "repeat-string", Version: "1.6.1"},
+			}},
+		}
+	})
+	root := mixedWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "show", "left-pad", "--project", root, "--versions", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("show: code %d: %s", code, stderr)
+	}
+	var doc listDocument
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Packages) != 1 || len(doc.Versions) != 3 || doc.Versions[0].Version != "1.3.0" || *doc.Versions[0].Published != "2024-05-01T00:00:00Z" || !doc.Versions[1].Prerelease || doc.Versions[2].Deprecated == nil {
+		t.Errorf("packages = %+v, versions = %+v", doc.Packages, doc.Versions)
+	}
+	code, stdout, _ = runHermetic(t, "show", "left-pad", "--project", root, "--versions", "--format", "tsv", "--no-headers")
+	if code != ExitSuccess || !strings.HasPrefix(stdout, "npm\t1.3.0\t2024-05-01T00:00:00Z") {
+		t.Errorf("tsv: code %d:\n%s", code, stdout)
+	}
+	// Without --versions the document has no versions key.
+	if _, stdout, _ = runHermetic(t, "show", "left-pad", "--project", root, "--format", "json"); strings.Contains(stdout, `"versions"`) {
+		t.Errorf("versions without --versions:\n%s", stdout)
+	}
+
+	code, stdout, stderr = runHermetic(t, "list", "--project", root, "--ecosystem", "npm", "--include-transitive", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("list: code %d: %s", code, stderr)
+	}
+	doc = listDocument{}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var transitive []cliPackageRow
+	for _, row := range doc.Packages {
+		if !row.Direct {
+			transitive = append(transitive, row)
+		}
+	}
+	if len(transitive) != 1 || transitive[0].Package != "repeat-string" || *transitive[0].ResolvedVersion != "1.6.1" || transitive[0].EditSupported {
+		t.Errorf("transitive rows = %+v", transitive)
+	}
+}
+
+func TestAddAndRemoveRestoreUpdateTheLockfile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := mixedWorkspace(t)
+	var ran []string
+	runtime := func() *cliRuntime {
+		return &cliRuntime{refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
+			ran = append(ran, step.String())
+			return nil
+		}}
+	}
+	code, stdout, stderr := runCLIWith(t, runtime(), "add", "is-odd", "--project", root, "--file", "web/package.json", "--version", "1.0.0", "--restore", "--format", "json")
+	if code != ExitSuccess || len(ran) != 1 || decodePlan(t, stdout).Restore != "succeeded" {
+		t.Fatalf("add --restore: code %d, ran %v: %s", code, ran, stderr)
+	}
+	code, stdout, stderr = runCLIWith(t, runtime(), "remove", "is-odd", "--project", root, "--all", "--ecosystem", "npm", "--restore", "--dry-run", "--format", "json")
+	if code != ExitSuccess || len(ran) != 1 || decodePlan(t, stdout).Restore != "skipped-dry-run" {
+		t.Fatalf("remove --restore --dry-run: code %d, ran %v: %s", code, ran, stderr)
+	}
+}
+
+func TestTransitiveListWarnsWhenAGraphIsUnavailable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.NPM {
+			return a
+		}
+		return &fakeManager{Adapter: a, graphErr: errors.New("no lockfile to read")}
+	})
+	root := mixedWorkspace(t)
+	code, _, stderr := runHermetic(t, "list", "--project", root, "--ecosystem", "npm", "--include-transitive")
+	if code != ExitPartial || !strings.Contains(stderr, "web: resolved packages unavailable: no lockfile to read") {
+		t.Errorf("code %d: %s", code, stderr)
+	}
+}

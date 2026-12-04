@@ -307,9 +307,17 @@ func (m *App) closeReloadUnsafeOverlays() {
 	}
 	m.picker.addMode = false
 	m.picker.targetProject = nil
+	if m.ecoPicker.app != nil {
+		m.ecoPicker.closeOverlay()
+	}
+	if m.ecoChoice.app != nil {
+		m.ecoChoice.closeOverlay()
+	}
+	m.eco.awaiting = ecoAwait{}
 
 	if m.confirmRemove.app != nil {
 		m.confirmRemove.closeOverlay()
+		m.confirmRemove.ecoRefs = nil
 	}
 	if m.confirmUpdate.app != nil {
 		m.confirmUpdate.closeOverlay()

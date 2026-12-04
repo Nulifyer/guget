@@ -18,6 +18,8 @@ func (p *locationPicker) Draw(ui.Rect) string      { return p.Render() }
 func (p *projectPicker) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmRemove) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmUpdate) Draw(ui.Rect) string       { return p.Render() }
+func (p *ecoVersionPicker) Draw(ui.Rect) string    { return p.Render() }
+func (p *ecoChooser) Draw(ui.Rect) string          { return p.Render() }
 func (p *packageSearch) Mounted()                  { p.input.Focus() }
 
 // Cancellation belongs to closeOverlay and App.Disconnect. The host may be

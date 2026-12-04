@@ -187,7 +187,9 @@ func (s *depTreeOverlay) formatDepGroups(v *PackageVersion) string {
 }
 
 func (s *depTreeOverlay) refreshContent() {
-	if s.packageVersion != nil {
+	if s.ecoRender != nil {
+		s.content = s.ecoRender()
+	} else if s.packageVersion != nil {
 		s.content = s.formatDepGroups(s.packageVersion)
 	} else if len(s.dotnetProjects) > 0 {
 		s.content = s.renderParsedDotnetList(s.dotnetProjects)

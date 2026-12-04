@@ -25,10 +25,8 @@ guget list --project ./src
 Without a command, `guget` and `guget ./src` start the TUI. `--no-color` is
 accepted everywhere but has no effect on CLI output, which is never colored.
 
-`list`, `show`, `update`, `restore`, and `detect` also cover npm, LibMan, Go,
-Cargo, Python, and Maven/Gradle projects; see
-[other ecosystems](#other-ecosystems). `sources`, `search`, `add`, and
-`remove` work on NuGet packages only.
+Every command also covers npm, LibMan, Go, Cargo, Python, and Maven/Gradle
+projects; see [other ecosystems](#other-ecosystems).
 
 ## Inspect packages
 
@@ -49,13 +47,44 @@ before relying on such a result.
 `show` of a package that no project references is not an error. It exits 0
 with an empty `packages` array and a warning, so test for emptiness.
 
-Filter a listing by framework, or include restored transitive dependencies:
+Filter a listing by framework, or include transitive dependencies:
 
 ```bash
 guget list --project ./src --framework net8.0 --format json
 guget list --project ./src --direct --format json
 guget list --project ./src --include-transitive --format json
 ```
+
+`--include-transitive` adds a row for each package a project installs but
+does not declare, with `direct` set to `false` and `resolvedVersion` set.
+.NET projects take these from restore output. Other ecosystems take them
+from the lockfile, or from the package manager's read-only graph command when
+the ecosystem keeps none in a file, such as `go mod graph`. A project whose
+graph cannot be read adds a warning and the command exits 7, as an
+unrestored .NET project does.
+
+### Show the published versions of a package
+
+```bash
+guget show react --project ./src --versions --format json
+```
+
+`show --versions` also asks the sources of the projects that declare the
+package which versions they publish. The JSON document then has a
+`versions` array, newest first within each ecosystem. Table, TSV, `jsonl`,
+and template output print one row per version instead of one per
+reference. Version rows have these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `ecosystem` | Ecosystem of the source that lists the version. |
+| `version` | Version as the ecosystem writes it. |
+| `published` | Publication time in RFC 3339, or `null` when the source does not say. |
+| `deprecated` | Why the version should not be used (a deprecation, yank, or retraction), or `null`. |
+| `prerelease` | `true` for a version the ecosystem treats as a prerelease. |
+| `source` | Source or registry that lists the version. |
+
+A source that cannot answer adds a warning and the command exits 7.
 
 ### Find outdated, vulnerable, and deprecated packages
 
@@ -166,40 +195,79 @@ is `null` when no metadata was fetched.
 guget sources --project ./src --format json
 guget search Newtonsoft.Json --project ./src --format json
 guget search Newtonsoft.Json --project ./src --source nuget.org --format json --timeout 10s
+guget search react --project ./src --ecosystem npm --format json
+guget search bootstrap --project ./src --ecosystem libman --source unpkg --format json
 ```
 
-`--source` takes a configured source name and can be repeated. Check names
-with `sources` first; an unknown name exits 1. Search stops after 30 seconds
+`sources` lists the NuGet sources from NuGet.Config, and the registries the
+projects of [other ecosystems](#other-ecosystems) use. `search` searches one
+ecosystem's sources:
+
+- With `--ecosystem`, the ecosystems it names. Repeat it, or give a comma
+  list, to search several.
+- Without it, NuGet when the workspace has .NET projects, or else the one
+  other ecosystem the workspace has. A workspace with several other
+  ecosystems and no .NET projects exits 4 and asks for `--ecosystem`. When
+  NuGet is searched in a workspace that also has other ecosystems, a warning
+  names the `--ecosystem` value that searches them.
+
+Another ecosystem's search uses the registries and credentials its projects
+use, once for each distinct set of registries. Go modules and PyPI have no
+search service, so for them the query is looked up as an exact package name.
+A private package's name is sent only to the registry it comes from.
+
+`--source` takes a configured NuGet source name and can be repeated. Check names
+with `sources` first; an unknown name exits 1.
+
+For LibMan and Cargo, whose manifests name where each package comes from,
+`--source` searches one of those sources instead: a LibMan provider (`cdnjs`,
+`jsdelivr`, or `unpkg`) or a Cargo registry (`crates-io` for crates.io). Name
+one at a time, together with `--ecosystem` when the search would cover more
+than one ecosystem. A name the projects cannot use exits 1, and the message
+lists the ones they can. Other ecosystems pick their registries from their
+configuration, so `--source` with them exits 1. Search stops after 30 seconds
 unless you pass `--timeout`. Search returns package results, not a complete
 version history or a compatibility guarantee. Local and UNC sources support
 restore but cannot supply search metadata, so search skips them with a warning
 and still exits 0. When some sources fail, the results come from the rest and
-the command exits 7. When every searched source fails, it exits 3. See
-[package sources](sources.md).
+the command exits 7. When every searched source fails, it exits 3. See [package
+sources](sources.md).
 
-Source URLs never show credentials. A URL such as
+Source URLs never show credentials. A NuGet URL such as
 `https://user:token@feed.example/index.json` is printed as
 `https://user:***@feed.example/index.json` in every format and message.
+Another ecosystem's registry URL is printed without its user information,
+which is often a token. `authenticated` says only whether Guget found
+credentials.
+
+Table and TSV output add an `ECOSYSTEM` column first when a row comes from
+an ecosystem other than NuGet, so NuGet-only output keeps its columns.
 
 Source rows have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `name` | Source name from NuGet.Config. |
+| `ecosystem` | `nuget`, or the ecosystem whose projects use the registry. |
+| `name` | Source name from NuGet.Config, the registry's configured name (an npm scope, a Cargo registry, a Maven repository ID), or its host. |
 | `url` | Source URL with credentials redacted. |
 | `capability` | `metadata` for HTTP sources, `restore-only` for local and UNC sources. |
-| `mapped` | `true` when package source mapping assigns patterns to the source. |
-| `patterns` | Mapped package patterns, or `[]`. |
+| `mapped` | `true` when package source mapping assigns patterns to the source, or when another ecosystem's registry serves only some packages. |
+| `patterns` | Mapped package patterns, the registry's scope (`@corp/*`, `GOPRIVATE=corp.example/*`), or `[]`. |
+| `public` | `true` for an ecosystem's public registry, such as registry.npmjs.org or crates.io; `null` for NuGet. |
+| `authenticated` | `true` when Guget found credentials for the source. |
+| `configuredIn` | File or environment variable that names another ecosystem's registry, or `null` for a built-in default and for NuGet. |
 
 Search rows have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `package` | Package ID. |
+| `ecosystem` | Ecosystem whose source found the package. |
+| `package` | Package ID or name. |
 | `version` | Latest version the source reports. |
 | `description` | Package description, or an empty string. |
-| `authors` | Package authors, or `[]`. |
-| `source` | Name of the source that returned the package. |
+| `authors` | Package authors, or `[]`. Other ecosystems give `[]`. |
+| `source` | Name of the NuGet source, or the registry, that returned the package. |
+| `deprecated` | Another ecosystem's deprecation of the whole package, or `null`. |
 
 ## Preview and apply an update
 
@@ -319,9 +387,11 @@ For [other ecosystems](#update-other-ecosystems), `--file` of `update` and
 `restore` also takes a manifest, such as `web/package.json`.
 
 Choose either `--file` or `--all`; both or neither exits 1. `add` requires one
-or more `--file` values. Changes to a shared central version may affect
-additional projects even when only one reference was selected. See
-[CPM and shared props](project-support.md). Review the changed files afterward.
+or more `--file` values. A `--file` value can name a .NET project or another
+ecosystem's manifest, such as `web/package.json`. Changes to a shared central
+version may affect additional projects even when only one reference was
+selected. See [CPM and shared props](project-support.md). Review the changed
+files afterward.
 
 ## Add a package
 
@@ -341,6 +411,52 @@ says to edit the central `PackageVersion` instead. See
 [add a package under CPM](project-support.md#add-a-package-under-cpm).
 The CLI does not offer the TUI's choice of add locations.
 
+### Add to other ecosystems
+
+```bash
+guget add zod --version 3.23.8 --project ./src --file web/package.json --dry-run --format json
+guget add vitest --version 2.1.0 --kind devDependencies --project ./src --file web/package.json --restore
+guget add serde --version 1.0.210 --project ./src --file crates/api/Cargo.toml
+guget add bootstrap --version 5.3.3 --source jsdelivr --project ./src --file Web/libman.json
+```
+
+`add` writes the declaration the way the ecosystem's package manager does:
+npm's save prefix (`^3.23.8`), a bare Cargo version, a Go `require` line, and
+the project's existing style for Python and Gradle. A Gradle project with a
+version catalog gets the catalog entry and the build script line together.
+One add writes to one ecosystem; `--file` values in several ecosystems exit 1.
+
+`--kind` chooses the section, in the ecosystem's own words: `dependencies`
+or `devDependencies` for npm, `dev-dependencies` or `build-dependencies` for
+Cargo, a dependency group for Python, `testImplementation` and the other
+configurations for Gradle. Without it, the package goes to the manifest's
+regular dependencies. A section the manifest cannot take exits 1, and the
+message lists the ones it can. LibMan has one section, `library`.
+
+`--source` chooses where the package comes from, for the ecosystems whose
+manifest records it: a LibMan provider (`cdnjs`, `jsdelivr`, or `unpkg`) or a
+Cargo registry (`crates-io` for crates.io, or a registry configured in
+`.cargo/config.toml`). Without it, the package comes from the manifest's
+default source. Guget writes the choice the way the tool does: a LibMan
+`provider` field when it differs from `defaultProvider`, or a Cargo
+`registry = "name"`. A name the manifest cannot use exits 1, and the
+message lists the ones it can. The other ecosystems pick their registries
+from their configuration, and a .NET project from its NuGet sources and
+package source mapping; `--source` with them exits 1.
+
+Before writing, `add` checks the version against the registries the manifest
+uses, or against the `--source` it names. A version that is not valid in the
+ecosystem exits 1. A version the registries do not publish exits 4, and the
+message names the newest one. When no registry answers, the command exits 3. A
+deprecated, yanked, or retracted version is added with a warning. A package
+already declared in that section exits 4.
+
+Guget edits the manifest only. `--restore` then updates the lockfile with
+the package manager, as `update --restore` does. Without it, a warning names
+the `guget restore` command that brings the lockfile along. LibMan has no
+lockfile: `--restore` runs `libman restore`, which puts the library files the
+manifest names on disk.
+
 ## Remove a package
 
 ```bash
@@ -353,11 +469,30 @@ reference that a project inherits from an imported props file, and for a
 `GlobalPackageReference`. Remove those in the TUI from All Projects, or edit
 the shared file.
 
+`remove` works on whichever ecosystem declares the package, as `update`
+does. When more than one ecosystem declares it, the command exits 4 until
+`--ecosystem` chooses one:
+
+```bash
+guget remove left-pad --project ./src --all --ecosystem npm --dry-run --format json
+guget remove left-pad --project ./src --file web/package.json --restore
+```
+
+For another ecosystem, `remove` deletes the declaration from the manifest. A
+catalog entry, version property, or workspace dependency that other
+declarations still use stays in place. A `--file` manifest that does not
+declare the package is left alone, as NuGet's `remove` leaves such a project.
+`remove` exits 4 when a declaration cannot be removed by editing the target's
+own files, such as a Go module that code still imports, a Maven parent POM or
+BOM import, or a vendored client library. When two declarations share one file,
+a warning says to run the command again for the second. `--restore` updates the
+lockfiles afterward.
+
 Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits. |
@@ -399,11 +534,11 @@ Restore rows, in `projects`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `ecosystem` | `nuget`, or the ecosystem whose lockfile was updated. |
+| `ecosystem` | `nuget`, or the ecosystem whose lockfile was updated or whose libraries were restored. |
 | `project` | Project file name, or the other ecosystem's project name. |
 | `projectPath` | Absolute project or manifest path. |
 | `command` | Command Guget ran, such as `dotnet restore App.csproj` or `npm install --package-lock-only --ignore-scripts`. |
-| `lockfile` | Lockfile the command updates, or `null` for a .NET project. |
+| `lockfile` | Lockfile the command updates, or `null` for a .NET or LibMan project. |
 | `status` | `succeeded` or `failed`. |
 | `error` | Why the restore failed, or `null`. |
 
@@ -480,7 +615,7 @@ order of the table above, and `elapsedMs`, the time the scan took:
 | `ecosystem` | Ecosystem ID. |
 | `projects` | Number of its projects. |
 | `tools` | Its package managers, sorted. |
-| `features` | Commands that support it: `tui`, `list`, `show`, and `update` for every ecosystem; `restore` for every ecosystem but LibMan, which has no lockfile; and `search`, `sources`, `add`, and `remove` for NuGet only. |
+| `features` | Commands that support it: `tui`, `list`, `show`, `search`, `sources`, `add`, `update`, `remove`, and `restore` for every ecosystem. |
 
 Libraries copied into a .NET project's `wwwroot/lib` without a `libman.json`
 are listed as a LibMan project with the tool `none` only when the workspace
@@ -488,13 +623,19 @@ also has projects of another ecosystem than NuGet.
 
 ## Other ecosystems
 
-`list`, `show`, `update`, and `restore` work on every ecosystem the
-[`ecosystems` setting](settings.md#ecosystems) turns on: NuGet, npm, LibMan,
-Go, Cargo, Python, and Maven/Gradle. For ecosystems other than NuGet, Guget
+Every command works on every ecosystem the [`ecosystems`
+setting](settings.md#ecosystems) turns on: NuGet, npm, LibMan, Go, Cargo,
+Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
+`remove`, and `restore` take `--ecosystem`. The pages for
+[npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
+[Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
+[Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md) say
+what Guget reads and writes for each. For ecosystems other than NuGet, Guget
 reads manifests and lockfiles itself and asks registries over HTTP. It runs a
-package manager only to update a lockfile. The commands offer the same
-versions as the TUI's `u` and `a`, and update the same lockfiles as `r` and
-`R`.
+package manager to update a lockfile, to run `libman restore`, and to read a
+dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`
+for `--include-transitive`. The commands offer the same versions as the TUI's
+`u` and `a`, and update the same lockfiles as `r` and `R`.
 
 `--ecosystem` keeps one ecosystem, by its ID: `nuget`, `npm`, `libman`, `go`,
 `cargo`, `pypi`, or `maven`. Repeat it, or give a comma list:
@@ -666,14 +807,15 @@ package, `update --latest` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
 exits 7.
 
-`add` and `remove` work on NuGet packages only. For another ecosystem's
-package they exit 4 and say to use its package manager.
+`add` and `remove` edit other ecosystems' manifests too; see
+[add to other ecosystems](#add-to-other-ecosystems) and
+[remove a package](#remove-a-package).
 
 ### Restore other ecosystems
 
 `restore` updates other ecosystems' lockfiles with their package managers,
-running the commands listed in
-[update lockfiles](tui.md#update-lockfiles):
+and runs `libman restore` for LibMan, which has no lockfile. It runs the
+commands listed in [update lockfiles](tui.md#update-lockfiles):
 
 ```bash
 guget restore --project ./src --all
@@ -681,30 +823,33 @@ guget restore --project ./src --file web/package.json
 guget restore --project ./src --all --ecosystem npm,cargo --format json
 ```
 
-`--all` restores every .NET project and updates every lockfile Guget can, as
-`R` does in the TUI. `--file` with a manifest updates that project's
-lockfile, as `r` does. Members of a workspace share their root's lockfile, so
-the command runs once, in the root's directory. `--ecosystem` keeps only the
-named ecosystems. .NET projects are restored first, then the lockfiles, and
-the package managers' output goes to stderr.
+`--all` restores every .NET and LibMan project and updates every lockfile Guget
+can, as `R` does in the TUI. `--file` with a manifest updates that project's
+lockfile, or restores a `libman.json`'s libraries, as `r` does. Members of a
+workspace share their root's lockfile, so the command runs once, in the root's
+directory. `--ecosystem` keeps only the named ecosystems. .NET projects are
+restored first, then the lockfiles, and the package managers' output goes to
+stderr.
 
-A manifest without a lockfile, and LibMan, which has none, exit 4 with the
-reason. When there is nothing to restore at all, the command exits 4. A failed
-lockfile update does not stop the others; the command exits 6.
+A manifest without a lockfile, and a LibMan project of copied libraries without
+a `libman.json`, exit 4 with the reason. When there is nothing to restore at
+all, the command exits 4. A failed lockfile update does not stop the others;
+the command exits 6.
 
 ### NuGet turned off
 
-With `nuget` left out of the `ecosystems` setting, `sources`, `search`, `add`,
-and `remove` exit 4. The message names where the setting comes from and how
-to change it, for example:
+With `nuget` left out of the `ecosystems` setting, a command that would work
+on NuGet exits 4: `add` to a .NET project, and any command whose
+`--ecosystem` names only `nuget`. The message names where the setting comes
+from and how to change it, for example:
 
 ```text
 guget: NuGet is turned off by GUGET_ECOSYSTEMS=npm; unset it or add nuget to it
 ```
 
-`list`, `show`, `update`, and `restore` work on the ecosystems that are
-turned on. A value of `ecosystems` that Guget does not understand adds a
-warning to every command that reads a workspace.
+Every command works on the ecosystems that are turned on. A value of
+`ecosystems` that Guget does not understand adds a warning to every command
+that reads a workspace.
 
 ## Choose an output format
 

@@ -106,6 +106,10 @@ func (s cliEcosystemScope) wantsOthers() bool {
 	return false
 }
 
+// cliEcosystemAdapters builds the adapters the commands load projects
+// with; tests replace it to answer for the registries.
+var cliEcosystemAdapters = newEcosystemAdapters
+
 // loadCLIEcoProjects loads the projects of every ecosystem in scope other
 // than NuGet from the files the scan found, in the TUI's order. Vendored
 // client libraries alone show only with --ecosystem libman, as in the TUI.
@@ -114,7 +118,7 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 		return nil, nil
 	}
 	var adapters []ecosystem.Adapter
-	for _, adapter := range newEcosystemAdapters() {
+	for _, adapter := range cliEcosystemAdapters() {
 		if scope.wants(adapter.ID()) {
 			adapters = append(adapters, adapter)
 		}

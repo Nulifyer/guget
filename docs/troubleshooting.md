@@ -147,6 +147,31 @@ Empty results can also mean that no matching package was found. Check the JSON
 `warnings` and exit status to distinguish a successful empty search from source
 failure or incomplete results.
 
+Go modules and PyPI have no search service. For them, Guget looks the query
+up as an exact module or package name, so `search gin` finds nothing while
+`search github.com/gin-gonic/gin` finds the module. In a workspace with
+projects in several ecosystems, `guget search` searches NuGet, or the only
+other ecosystem, unless `--ecosystem` names one; in the TUI, `/` searches the
+selected project's ecosystem.
+
+## Adding or removing another ecosystem's package is refused
+
+`add` and `remove` exit 4, and the TUI shows the reason, when:
+
+- The version is not published in the registries the manifest uses. Check
+  the versions with `guget show PACKAGE --versions`, or press `v` in the TUI.
+- The package is already declared in that section. Use `update` to change
+  its version, or `--kind` to add it to another section.
+- The declaration is inherited or vendored, such as a Cargo dependency with
+  `workspace = true` in a member, or a client library copied into
+  `wwwroot/lib`. Remove it from the workspace root's manifest, or delete the
+  files.
+- The package is declared in more than one ecosystem, such as a NuGet
+  package and an npm package with the same name. Pass `--ecosystem`.
+
+Guget edits manifests only. After an add or remove, run `guget restore` or
+press `r` in the TUI to bring the lockfile along, or pass `--restore`.
+
 ## JSON listing is partial or has no restored version
 
 Exit code 7 indicates a useful partial read result. Inspect `warnings` in full

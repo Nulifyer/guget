@@ -433,7 +433,6 @@ func TestUnsupportedReadAndRestoreFlagsAreRejected(t *testing.T) {
 		{"list", "--source", "nuget.org"},
 		{"show", "Example", "--source", "nuget.org"},
 		{"update", "Example", "--all", "--version", "2.0.0", "--framework", "net8.0"},
-		{"add", "Example", "--file", "App.csproj", "--version", "2.0.0", "--source", "nuget.org"},
 		{"remove", "Example", "--all", "--version", "2.0.0"},
 		{"sources", "--source", "typo"},
 		{"search", "Example", "--framework", "net8.0"},
@@ -442,6 +441,12 @@ func TestUnsupportedReadAndRestoreFlagsAreRejected(t *testing.T) {
 		if code != ExitUsage || !strings.Contains(diagnostic, "unknown flag") {
 			t.Fatalf("args=%v code=%d diagnostic=%s", args, code, diagnostic)
 		}
+	}
+	// add takes --source for other ecosystems' manifests; a .NET project
+	// still refuses it with exit status 1.
+	code, _, diagnostic := runCLIForTest(t, "add", "Example", "--file", "App.csproj", "--version", "2.0.0", "--source", "nuget.org")
+	if code != ExitUsage || !strings.Contains(diagnostic, "a .NET project takes its packages from its NuGet sources") {
+		t.Fatalf("add --source: code=%d diagnostic=%s", code, diagnostic)
 	}
 }
 

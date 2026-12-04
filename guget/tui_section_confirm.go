@@ -39,6 +39,10 @@ func (s *confirmRemove) HandleKey(msg ui.KeyEvent) ui.Effect {
 		s.closeOverlay()
 	case "enter", "y":
 		s.closeOverlay()
+		if refs := s.ecoRefs; refs != nil {
+			s.ecoRefs = nil
+			return s.app.removeEcoPackage(s.pkgName, refs)
+		}
 		return s.app.removePackage(s.pkgName)
 	}
 	return nil

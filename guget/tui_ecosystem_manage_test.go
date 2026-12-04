@@ -1,0 +1,379 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// newManagedEcosystemApp is the mixed app with its npm projects answering
+// through a fakeManager instead of a registry.
+func newManagedEcosystemApp(t *testing.T) (*App, string, *fakeManager) {
+	t.Helper()
+	m, root := newMixedEcosystemApp(t)
+	m.ctx.Width, m.ctx.Height = 160, 48
+	// No background fetches for the detail panel unless a test asks: they
+	// would read the fake while the test changes it.
+	m.send = nil
+	fake := &fakeManager{
+		search: map[string][]ecosystem.SearchResult{
+			"left": {
+				{Name: "left-pad", Description: "pads strings", Latest: "1.3.0", Source: "https://registry.npmjs.org/"},
+				{Name: "leftist", Latest: "0.1.0", Source: "https://registry.npmjs.org/"},
+			},
+		},
+		packages: map[string]ecosystem.PackageInfo{
+			"left-pad": {Name: "left-pad", Versions: []ecosystem.PublishedVersion{
+				{Version: "2.0.0-beta.1", Prerelease: true},
+				{Version: "1.3.0", Published: time.Now().Add(-48 * time.Hour)},
+				{Version: "1.2.0", Deprecated: "use 1.3.0"},
+			}},
+			"react": {Name: "react", Description: "A library for user interfaces.", Authors: []string{"Meta"}, License: "MIT",
+				Repository: "https://gitlab.example/react/react", Versions: []ecosystem.PublishedVersion{
+					{Version: "19.0.0"}, {Version: "19.0.0-rc.1", Prerelease: true}, {Version: "18.3.1"}, {Version: "18.2.0"},
+				}},
+		},
+		deps: map[string][]ecosystem.DeclaredDependency{
+			"react@18.2.0": {{Name: "loose-envify", Spec: "^1.1.0"}, {Name: "fsevents", Spec: "~2.3.0", Kind: "optionalDependencies", Condition: "darwin"}},
+		},
+		graph: &ecosystem.Graph{From: "package-lock.json", Nodes: []ecosystem.GraphNode{
+			{Name: "react", Version: "18.2.0", Direct: true, Requires: []int{1}},
+			{Name: "loose-envify", Version: "1.4.0", Requires: []int{2}},
+			{Name: "js-tokens", Version: "4.0.0", Requires: []int{1}}, // a cycle
+			{Name: "vite", Version: "5.0.0", Direct: true},
+		}},
+		registries: []ecosystem.Registry{
+			{URL: "https://registry.npmjs.org/", Public: true},
+			{Name: "@corp", URL: "https://user:hunter2@npm.corp.example/", Scope: "@corp/*", Authenticated: true, ConfiguredIn: filepath.Join(root, "ClientApp", ".npmrc")},
+		},
+	}
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem == ecosystem.NPM {
+			if fake.Adapter == nil {
+				fake.Adapter = p.adapter
+			}
+			p.adapter = fake
+		}
+	}
+	m.rebuildPackageRows()
+	return m, root, fake
+}
+
+func selectEcoProject(t *testing.T, m *App, id ecosystem.ID) {
+	t.Helper()
+	for i, item := range m.projects.items {
+		if item.eco != nil && item.eco.project.Ecosystem == id {
+			m.selectProjectIndex(i)
+			return
+		}
+	}
+	t.Fatalf("no %s project", id)
+}
+
+func press(m *App, key rune) ui.Effect { return m.HandleEvent(ui.KeyPress(ui.Key{Code: key})) }
+
+// follow runs effect and hands its events back to the app until one is
+// a write, which it returns; reloading after a write needs a real session.
+func follow(t *testing.T, m *App, effect ui.Effect) (writeResultMsg, bool) {
+	t.Helper()
+	for range 10 {
+		if effect == nil {
+			return writeResultMsg{}, false
+		}
+		event := effect()
+		if write, ok := event.(writeResultMsg); ok {
+			return write, true
+		}
+		effect = m.HandleEvent(event)
+	}
+	t.Fatal("effects did not settle")
+	return writeResultMsg{}, false
+}
+
+// searchFor runs the search overlay's search for query without its
+// debounce.
+func searchFor(t *testing.T, m *App, query string) {
+	t.Helper()
+	m.search.lastQuery = query
+	m.HandleEvent(m.search.doSearchCmd(query)())
+}
+
+func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing.T) {
+	m, root, fake := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	press(m, '/')
+	if !m.search.active || m.search.eco != ecosystem.NPM || len(m.search.ecoChoices) != 1 {
+		t.Fatalf("search active %v eco %q choices %v", m.search.active, m.search.eco, m.search.ecoChoices)
+	}
+	frame := text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "Type to search npm...") || !strings.Contains(frame, "Add Package  clientapp") {
+		t.Fatalf("search frame:\n%s", frame)
+	}
+	searchFor(t, m, "left")
+	if fake.searched != 1 || len(m.search.ecoResults) != 2 {
+		t.Fatalf("searched %d, results %+v (err %v)", fake.searched, m.search.ecoResults, m.search.err)
+	}
+	if frame = text.Strip(m.Render().Content); !strings.Contains(frame, "left-pad") || !strings.Contains(frame, "npmjs") {
+		t.Fatalf("results frame:\n%s", frame)
+	}
+
+	// Enter fetches the versions, newest first; the cursor starts on the
+	// newest that is neither a prerelease nor deprecated.
+	follow(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	if m.search.active || !m.ecoPicker.active || !m.ecoPicker.addMode {
+		t.Fatalf("search %v picker %v", m.search.active, m.ecoPicker.active)
+	}
+	if got := m.ecoPicker.info.Versions[m.ecoPicker.cursor].Version; got != "1.3.0" {
+		t.Errorf("default version %s", got)
+	}
+	frame = text.Strip(m.Render().Content)
+	for _, want := range []string{"Select version", "2.0.0-beta.1 pre", "1.2.0 ~", "2 days ago", "[ Add ]"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("picker lacks %q:\n%s", want, frame)
+		}
+	}
+
+	// npm offers two sections, so a choice follows; the selected project
+	// is the target, so no project choice does.
+	press(m, ui.KeyEnter)
+	if !m.ecoChoice.active || len(m.ecoChoice.items) != 2 {
+		t.Fatalf("kind chooser: active %v items %+v", m.ecoChoice.active, m.ecoChoice.items)
+	}
+	press(m, ui.KeyDown)
+	write, ok := follow(t, m, press(m, ui.KeyEnter))
+	if !ok || write.err != nil || write.written != 1 || !strings.Contains(write.summary, "Added left-pad 1.3.0") {
+		t.Fatalf("write %+v (status %q)", write, m.ctx.StatusLine)
+	}
+	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, "\"devDependencies\": {\n    \"left-pad\": \"^1.3.0\",") {
+		t.Errorf("package.json:\n%s", data)
+	}
+	if keys := m.eco.pending[filepath.Join(root, "ClientApp", "package.json")]; !keys[pendingKey(ecosystem.Dependency{Name: "left-pad", Kind: "devDependencies"})] {
+		t.Errorf("pending %v", m.eco.pending)
+	}
+
+	// A package the project declares is refused.
+	m.ctx.Saving = false
+	press(m, '/')
+	m.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "react", Latest: "19.0.0"}, project: m.selectedEco()}}
+	press(m, ui.KeyEnter)
+	if m.search.active || !strings.Contains(m.ctx.StatusLine, "react is in project") {
+		t.Errorf("declared package: status %q", m.ctx.StatusLine)
+	}
+}
+
+func TestAddFromAllProjectsPicksTheEcosystem(t *testing.T) {
+	m, root, _ := newManagedEcosystemApp(t)
+	m.selectProjectIndex(0)
+	press(m, '/')
+	if m.search.eco != ecosystem.NuGet || len(m.search.ecoChoices) != 3 {
+		t.Fatalf("eco %q choices %v", m.search.eco, m.search.ecoChoices)
+	}
+	press(m, ui.KeyTab)
+	if m.search.eco != ecosystem.NPM || len(m.search.ecoProjects) != 1 {
+		t.Fatalf("after tab: eco %q projects %d", m.search.eco, len(m.search.ecoProjects))
+	}
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "NuGet [npm] libman") {
+		t.Fatalf("title lacks the ecosystem strip:\n%s", frame)
+	}
+	searchFor(t, m, "left")
+	follow(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	press(m, ui.KeyEnter) // version
+	// One npm project: the default section, then straight to the write.
+	write, ok := follow(t, m, press(m, ui.KeyEnter))
+	if !ok || write.err != nil || write.written != 1 {
+		t.Fatalf("write %+v ok %v status %q", write, ok, m.ctx.StatusLine)
+	}
+	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, "\"dependencies\": {\n    \"left-pad\": \"^1.3.0\",") {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+func TestNuGetOnlySearchHasNoEcosystemChoice(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	press(m, '/')
+	if !m.search.active || m.search.ecoChoices != nil || m.search.ecoMode() {
+		t.Fatalf("NuGet-only search: active %v choices %v", m.search.active, m.search.ecoChoices)
+	}
+	if keys := m.search.FooterKeys(); len(keys) != 3 {
+		t.Errorf("footer keys %v", keys)
+	}
+}
+
+func TestVersionPickerRewritesTheRangeInItsStyle(t *testing.T) {
+	m, root, _ := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 'v'))
+	if !m.ecoPicker.active || m.ecoPicker.addMode {
+		t.Fatalf("picker active %v add %v status %q", m.ecoPicker.active, m.ecoPicker.addMode, m.ctx.StatusLine)
+	}
+	if got := m.ecoPicker.info.Versions[m.ecoPicker.cursor].Version; got != "18.3.1" {
+		t.Errorf("cursor on %s, want u's target 18.3.1", got)
+	}
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "18.2.0 current") {
+		t.Errorf("picker lacks the current version:\n%s", frame)
+	}
+	press(m, ui.KeyUp)
+	press(m, ui.KeyUp)
+	press(m, ui.KeyUp) // 19.0.0
+	write, ok := follow(t, m, press(m, ui.KeyEnter))
+	if !ok || write.err != nil || !strings.Contains(write.summary, "Updated react to 19.0.0") {
+		t.Fatalf("write %+v status %q", write, m.ctx.StatusLine)
+	}
+	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, `"react": "^19.0.0"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+func TestRemoveConfirmsAndDeletesTheDeclaration(t *testing.T) {
+	m, root, _ := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "vite")
+	press(m, 'd')
+	if !m.confirmRemove.active || len(m.confirmRemove.ecoRefs) != 1 {
+		t.Fatalf("confirm %v refs %d status %q", m.confirmRemove.active, len(m.confirmRemove.ecoRefs), m.ctx.StatusLine)
+	}
+	write, ok := follow(t, m, press(m, ui.KeyEnter))
+	if !ok || write.err != nil || !strings.Contains(write.summary, "Removed vite") {
+		t.Fatalf("write %+v", write)
+	}
+	data := readFile(t, filepath.Join(root, "ClientApp", "package.json"))
+	if strings.Contains(data, "vite") || !strings.Contains(data, "react") {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+func TestDependencyTreesAskTheAdapter(t *testing.T) {
+	m, _, _ := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 't'))
+	if !m.depTree.active || m.depTree.err != nil || m.depTree.title != "react 18.2.0" {
+		t.Fatalf("t: active %v err %v title %q status %q", m.depTree.active, m.depTree.err, m.depTree.title, m.ctx.StatusLine)
+	}
+	for _, want := range []string{"[dependencies]", "loose-envify", "^1.1.0", "[optionalDependencies]", "darwin"} {
+		if !strings.Contains(text.Strip(m.depTree.content), want) {
+			t.Errorf("t content lacks %q:\n%s", want, text.Strip(m.depTree.content))
+		}
+	}
+	press(m, ui.KeyEscape)
+
+	follow(t, m, press(m, 'T'))
+	if !m.depTree.active || m.depTree.title != "clientapp (resolved packages, from package-lock.json)" {
+		t.Fatalf("T: title %q err %v", m.depTree.title, m.depTree.err)
+	}
+	content := text.Strip(m.depTree.content)
+	for _, want := range []string{"4 packages, 2 direct", "react 18.2.0", "└─ loose-envify 1.4.0", "js-tokens 4.0.0", "vite 5.0.0"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("T content lacks %q:\n%s", want, content)
+		}
+	}
+	if strings.Count(content, "loose-envify") != 2 || !strings.Contains(content, "(above)") {
+		t.Errorf("the cycle is not cut:\n%s", content)
+	}
+}
+
+func TestReleaseNotesNeedAGitHubRepository(t *testing.T) {
+	m, _, fake := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 'n'))
+	if m.releaseNotes.active || !strings.Contains(m.ctx.StatusLine, "gitlab.example/react/react") || !strings.Contains(m.ctx.StatusLine, "GitHub releases") {
+		t.Fatalf("non-GitHub repository: active %v status %q", m.releaseNotes.active, m.ctx.StatusLine)
+	}
+
+	info := fake.packages["react"]
+	info.Repository = "git+https://github.com/facebook/react.git"
+	fake.packages["react"] = info
+	m.eco.packages = nil
+	effect := follow2(t, m, press(m, 'n'))
+	if !m.releaseNotes.active || !m.releaseNotes.githubOnly || m.releaseNotes.ghOwner != "facebook" || effect == nil {
+		t.Fatalf("GitHub: active %v owner %q status %q", m.releaseNotes.active, m.releaseNotes.ghOwner, m.ctx.StatusLine)
+	}
+	if frame := text.Strip(m.Render().Content); strings.Contains(frame, "NuSpec") || !strings.Contains(frame, "react — Release Notes") {
+		t.Errorf("release notes frame:\n%s", frame)
+	}
+}
+
+// follow2 hands the package fetch's answer to the app and returns the
+// effect that answer starts, without running it (a GitHub request).
+func follow2(t *testing.T, m *App, effect ui.Effect) ui.Effect {
+	t.Helper()
+	if effect == nil {
+		t.Fatal("no fetch")
+	}
+	return m.HandleEvent(effect())
+}
+
+func TestSourcesListEveryEcosystemWithoutCredentials(t *testing.T) {
+	m, _, _ := newManagedEcosystemApp(t)
+	press(m, 's')
+	if !m.sources.active || len(m.sources.eco) != 2 {
+		t.Fatalf("sources %v eco %+v", m.sources.active, m.sources.eco)
+	}
+	frame := text.Strip(m.Render().Content)
+	for _, want := range []string{"Sources", "NuGet", "npm", "registry.npmjs.org  public", "@corp  [auth]", "for @corp/* · from ClientApp/.npmrc"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("sources lack %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "hunter2") {
+		t.Errorf("sources show a password:\n%s", frame)
+	}
+}
+
+func TestDetailShowsWhatTheRegistrySaysOnce(t *testing.T) {
+	m, _, _ := newManagedEcosystemApp(t)
+	sent := make(chan ui.Event, 8)
+	m.send = func(event ui.Event) { sent <- event }
+	selectEcoProject(t, m, ecosystem.NPM)
+	// Selecting the project showed its first row; then react.
+	m.packages.cursor = rowNamed(t, m, "react")
+	m.refreshDetail()
+	m.refreshDetail() // loading: no second fetch
+	for range 2 {
+		select {
+		case event := <-sent:
+			m.HandleEvent(event)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no package fetch")
+		}
+	}
+	m.refreshDetail() // cached
+	select {
+	case event := <-sent:
+		t.Fatalf("fetched again: %#v", event)
+	case <-time.After(50 * time.Millisecond):
+	}
+	frame := text.Strip(m.Render().Content)
+	for _, want := range []string{"A library for user interfaces.", "Authors", "Meta", "License", "MIT", "Repository"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("detail lacks %q:\n%s", want, frame)
+		}
+	}
+}
+
+func TestAdapterRefusalsShowTheirReason(t *testing.T) {
+	m, _, fake := newManagedEcosystemApp(t)
+	fake.packageErr = errString("registry.example: 503 Service Unavailable")
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 'v'))
+	if m.ecoPicker.active || !strings.Contains(m.ctx.StatusLine, "503 Service Unavailable") {
+		t.Errorf("v status %q", m.ctx.StatusLine)
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

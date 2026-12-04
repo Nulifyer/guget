@@ -154,11 +154,12 @@ type searchDebounceMsg struct {
 }
 
 type searchResultsMsg struct {
-	requestID int
-	id        int
-	results   []SearchResult
-	query     string
-	err       error
+	requestID  int
+	id         int
+	results    []SearchResult
+	ecoResults []ecoSearchResult
+	query      string
+	err        error
 }
 
 type packageFetchedMsg struct {
@@ -278,6 +279,9 @@ type depTreeOverlay struct {
 	title          string
 	packageVersion *PackageVersion
 	dotnetProjects []dotnetListProject
+	// ecoRender draws the content of an ecosystem's tree (t or T on a
+	// project outside NuGet) at the overlay's current width; nil for NuGet.
+	ecoRender func() string
 }
 
 type releaseNotesTab int
@@ -319,11 +323,17 @@ type releaseNotesOverlay struct {
 	// Derived state: which tabs are available (set after fetches complete)
 	ghAvailable bool
 	nsAvailable bool
+	// githubOnly hides the NuSpec tab: a package outside NuGet has GitHub
+	// releases only.
+	githubOnly bool
 }
 
 type sourcesOverlay struct {
 	sectionBase // baseWidth=90, minWidth=40, maxMargin=4
 	vp          viewport.Model
+	// eco are the registries of the workspace's projects outside NuGet,
+	// read when the overlay opens; nil in a NuGet-only workspace.
+	eco []ecoRegistry
 }
 
 type helpOverlay struct {
@@ -533,11 +543,28 @@ type packageSearch struct {
 	fetchedInfo     *PackageInfo
 	fetchedSource   string
 	cancel          context.CancelFunc
+	// eco is the ecosystem searched; empty searches NuGet. ecoChoices are
+	// the ecosystems tab cycles through, empty in a NuGet-only workspace,
+	// and ecoProjects the projects whose registries an ecosystem search
+	// asks. ecoResults hold an ecosystem search's results.
+	eco         ecosystem.ID
+	ecoChoices  []ecosystem.ID
+	ecoProjects []*ecoProject
+	ecoResults  []ecoSearchResult
+	// sources are the sources ctrl+s cycles through when the ecosystem
+	// searched lets a manifest name one (ecosystem.SourceChooser) and offers
+	// more than one, the default first; source is the one searched. Both
+	// are empty otherwise.
+	sources []string
+	source  string
 }
 
 type confirmRemove struct {
 	sectionBase // baseWidth=48, minWidth=36, maxMargin=4
 	pkgName     string
+	// ecoRefs are the declarations an ecosystem removal deletes; nil for
+	// NuGet.
+	ecoRefs []ecoRef
 }
 
 type confirmUpdate struct {

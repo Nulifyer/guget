@@ -88,8 +88,9 @@ and paths with your own.
 
 - [Install and update Guget](docs/installation.md): installers, pre-releases, the agent skill, source builds, and `self-update`.
 - [Use the TUI](docs/tui.md): navigate, add, update, remove, restore, and browse package details.
-- [Use the CLI](docs/cli.md): explicit project scope, JSON output, and scripting examples.
-- [Configure package sources](docs/sources.md): public and private sources, source mapping, and local sources.
+- [Use the CLI](docs/cli.md): search, add, update, and remove packages in every ecosystem, with JSON output and scripting examples.
+- [Configure package sources](docs/sources.md): public and private sources, source mapping, local sources, and other ecosystems' registries.
+- Ecosystem guides: [npm, pnpm, yarn, and bun](docs/ecosystems/npm.md), [LibMan](docs/ecosystems/libman.md), [Go](docs/ecosystems/go.md), [Cargo](docs/ecosystems/cargo.md), [Python](docs/ecosystems/python.md), and [Maven/Gradle](docs/ecosystems/maven.md): what Guget reads, writes, and searches in each.
 - [Save your settings](docs/settings.md): theme, sort, mouse, and other defaults in a settings file or environment variables.
 - [Work with supported projects](docs/project-support.md): CPM, shared props, version expressions, and editing limits.
 - [Troubleshoot problems](docs/troubleshooting.md): PATH, authentication, restore, and incomplete results.

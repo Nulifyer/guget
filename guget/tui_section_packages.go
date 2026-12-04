@@ -350,8 +350,9 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	if len(m.packages.rows) == 0 && !m.awaitingWorkspace() {
 		lines = append(lines, "")
 		lines = append(lines, styleSubtle.Render("  No packages found"))
-		if m.nugetProjectRefusal("Search") == "" {
-			// / is refused for a project outside NuGet.
+		if eco := m.selectedEco(); eco != nil {
+			lines = append(lines, styleSubtle.Render("  Press / to search "+m.ecosystemName(eco.project.Ecosystem)))
+		} else if m.nugetProjectRefusal("Search") == "" {
 			lines = append(lines, styleSubtle.Render("  Press / to search NuGet"))
 		}
 	}

@@ -143,15 +143,16 @@ func manifestNames() (names, patterns []string) {
 
 // ecosystemFeatures is what each ecosystem supports: "tui" (the
 // interactive view) and the commands that work on its projects. restore
-// updates the lockfiles of ecosystems other than NuGet; LibMan has none.
+// updates the lockfiles of ecosystems other than NuGet, and runs libman
+// restore for LibMan, which has no lockfile.
 var ecosystemFeatures = map[string][]string{
 	string(ecosystem.NuGet):  {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
-	string(ecosystem.NPM):    {"tui", "list", "show", "update", "restore"},
-	string(ecosystem.LibMan): {"tui", "list", "show", "update"},
-	string(ecosystem.Go):     {"tui", "list", "show", "update", "restore"},
-	string(ecosystem.Cargo):  {"tui", "list", "show", "update", "restore"},
-	string(ecosystem.PyPI):   {"tui", "list", "show", "update", "restore"},
-	string(ecosystem.Maven):  {"tui", "list", "show", "update", "restore"},
+	string(ecosystem.NPM):    {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
+	string(ecosystem.LibMan): {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
+	string(ecosystem.Go):     {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
+	string(ecosystem.Cargo):  {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
+	string(ecosystem.PyPI):   {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
+	string(ecosystem.Maven):  {"tui", "list", "show", "search", "sources", "add", "update", "remove", "restore"},
 }
 
 type detectProject struct {

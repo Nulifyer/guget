@@ -70,8 +70,14 @@ func otherEcosystemHelp(policy UpdateTarget) []keyHelpSection {
 	keys := keyHelpSection{title: "Other ecosystems  (npm, LibMan, Go, Cargo, Python, Maven/Gradle)", rows: [][2]string{
 		{"u / U", u},
 		{"a / A", "update to the latest stable version, rewriting the range (selected project / all projects)"},
-		{"r", "update the selected project's lockfile with its package manager; from All Projects, also restore .NET projects"},
-		{"R", "restore every .NET project and update every lockfile Guget can"},
+		{"v", "choose a version the registry publishes; the range keeps its style"},
+		{"d", "remove the package from the project's manifest (selected project / every project from All Projects)"},
+		{"t / T", "what the installed version declares / the project's resolved dependency graph"},
+		{"n", "GitHub releases of the package's repository"},
+		{"/", "search the project's registries and add a package; in a workspace of several ecosystems, tab picks the ecosystem, and ctrl+s picks the source where the manifest names one (LibMan providers, Cargo registries)"},
+		{"s", "every ecosystem's sources, without credentials"},
+		{"r", "update the selected project's lockfile with its package manager, or run libman restore for a LibMan project; from All Projects, also restore .NET projects"},
+		{"R", "restore every .NET and LibMan project and update every lockfile Guget can"},
 		{"e / E", "show the next / previous ecosystem only"},
 	}}
 	tags := keyHelpSection{title: "Tags"}

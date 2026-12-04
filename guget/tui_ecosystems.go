@@ -81,6 +81,21 @@ type ecoState struct {
 	// the package moves on and the next one comes under the cursor.
 	keepRow   bool
 	keepRowAt int
+	// packages caches what the registries say about a package, by
+	// ecoPackageKey, for the detail panel, v, n, and adding.
+	packages map[string]*ecoPackageEntry
+	// registries is the registries every project used at the last load,
+	// as registriesKey spells them; when they change, packages is cleared.
+	registries string
+	// addFrom is the source the add in progress takes its package from,
+	// chosen in the search with ctrl+s; empty is the default source.
+	addFrom string
+	// restoring is set while every running lockfile command restores
+	// LibMan libraries, for the footer and status wording.
+	restoring bool
+	// awaiting is the action (v, n, or adding) waiting for a package's
+	// registry data; a newer action replaces it.
+	awaiting ecoAwait
 }
 
 type ecosystemsLoadedMsg struct {
@@ -291,6 +306,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
 		}
 	}
 	m.eco.projects = msg.projects
+	m.reconcileEcoPackages()
 	if m.eco.filter != "" && !slices.Contains(m.presentEcosystems(), m.eco.filter) {
 		m.eco.filter = ""
 	}
@@ -303,6 +319,32 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
 	}
 	m.refreshProjectItems()
 	m.refreshRowsKeepingSelection()
+}
+
+// reconcileEcoPackages keeps the registry data a reload can trust, as a
+// reload does with NuGet's package metadata: a lookup that failed is made
+// again when next needed, and so is every lookup once the registries the
+// projects use have changed.
+func (m *App) reconcileEcoPackages() {
+	keys := make([]string, 0, len(m.eco.projects))
+	for _, p := range m.eco.projects {
+		if pm, err := packageManagerOf(p.adapter); err == nil {
+			keys = append(keys, registriesKey(p.project.Ecosystem, pm.Registries(p.project)))
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	signature := strings.Join(keys, "\x03")
+	if m.eco.registries != "" && signature != m.eco.registries {
+		go logInfo("Package registries changed; refreshing the registry data of other ecosystems' packages")
+		m.eco.packages = nil
+	}
+	m.eco.registries = signature
+	for key, entry := range m.eco.packages {
+		if entry.err != nil {
+			delete(m.eco.packages, key)
+		}
+	}
 }
 
 // isNoProjectsError reports whether status is the workspace scan's

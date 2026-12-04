@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,7 +46,7 @@ func init() {
 			flagEcosystem,
 			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add restored transitive NuGet packages"},
+			{Name: "include-transitive", Description: "add transitive packages: NuGet's from restore, other ecosystems' from their lockfiles or the package manager's graph"},
 			{Name: "outdated", Description: "only rows with an update target under the update-target policy; fetches metadata"},
 			{Name: "vulnerable", Description: "only rows whose version has known vulnerabilities; fetches metadata"},
 			{Name: "deprecated", Description: "only rows whose version is deprecated; fetches metadata"},
@@ -67,39 +68,50 @@ func init() {
 			flagEcosystem,
 			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add restored transitive NuGet packages"},
+			{Name: "include-transitive", Description: "add transitive packages: NuGet's from restore, other ecosystems' from their lockfiles or the package manager's graph"},
+			{Name: "versions", Description: "also list the versions the sources of the declaring projects publish, newest first; fetches metadata"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
-		Row: func(*cliInvocation) any { return cliPackageRow{} },
+		Notes: []string{"With --versions, table, TSV, jsonl, and templates print one row per published version instead of one per reference; the JSON document has both, in packages and versions."},
+		Row: func(inv *cliInvocation) any {
+			if inv.args.bools["versions"] {
+				return versionRow{}
+			}
+			return cliPackageRow{}
+		},
 		Run: (*cliRuntime).runList,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "sources", Order: 30, Summary: "show configured NuGet sources and mappings",
-		Description: "Show the NuGet sources and package source mapping patterns that apply to the workspace. Credentials in source URLs are redacted.",
-		Flags:       joinFlags(workspaceFlags(), outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
+		Name: "sources", Order: 30, Summary: "show the package sources and registries the workspace uses",
+		Description: "Show the NuGet sources and package source mapping patterns that apply to the workspace, and the registries the projects of other ecosystems use, with the scope each serves (an npm scope, GOPRIVATE, a Cargo registry). Credentials are never shown: URLs are redacted, and authenticated says only whether Guget found credentials.",
+		Flags:       joinFlags(workspaceFlags(), []cliFlagSpec{flagEcosystem}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Row:         func(*cliInvocation) any { return sourceRow{} },
 		Run:         (*cliRuntime).runSources,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "search", Order: 40, Summary: "search configured NuGet sources",
-		Description: "Search the workspace's HTTP sources for QUERY. Local and UNC sources support restore only and are skipped with a warning.",
+		Name: "search", Order: 40, Summary: "search the workspace's package sources",
+		Description: "Search the workspace's HTTP NuGet sources for QUERY, or the registries the projects of another ecosystem use. Without --ecosystem, search covers NuGet when the workspace has .NET projects, or else the one ecosystem it has; a workspace with several other ecosystems needs --ecosystem. Local and UNC NuGet sources support restore only and are skipped with a warning.",
 		Positionals: []cliPositionalSpec{{Name: "QUERY"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
-			{Name: "source", Value: "NAME", Repeatable: true, Description: "search only this configured source; see guget sources"},
+			flagEcosystem,
+			{Name: "source", Value: "NAME", Repeatable: true, Description: "search only this configured NuGet source, or this source of an ecosystem whose manifest names one (a LibMan provider such as unpkg, a Cargo registry such as crates-io); see guget sources"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
-		Notes: []string{"Exit status 7 means some sources failed and the results come from the rest; 3 means every searched source failed."},
-		Row:   func(*cliInvocation) any { return searchRow{} },
-		Run:   (*cliRuntime).runSearch,
+		Notes: []string{
+			"Go modules and PyPI have no search service: for them QUERY is looked up as an exact package name, and the result is that package or nothing.",
+			"Exit status 7 means some sources failed and the results come from the rest; 3 means every searched source failed; 4 means the workspace has several ecosystems and --ecosystem does not choose.",
+		},
+		Row: func(*cliInvocation) any { return searchRow{} },
+		Run: (*cliRuntime).runSearch,
 	})
 	registerCLIVerb(mutationVerbSpec("add", 50))
 	registerCLIVerb(mutationVerbSpec("update", 60))
 	registerCLIVerb(mutationVerbSpec("remove", 70))
 	registerCLIVerb(cliVerbSpec{
 		Name: "restore", Order: 80, Summary: "restore .NET projects and update lockfiles",
-		Description: "Run dotnet restore for each target .NET project, and bring each other project's lockfile up to date with its package manager (npm install --package-lock-only, cargo update --workspace, uv lock, and so on), as r and R do in the TUI. Workspace members share their root's lockfile, which is updated once. A failure does not stop the others; the command exits 6 if any failed.",
+		Description: "Run dotnet restore for each target .NET project, and bring each other project's lockfile up to date with its package manager (npm install --package-lock-only, cargo update --workspace, uv lock, and so on), and run libman restore for each LibMan project, which has no lockfile, as r and R do in the TUI. Workspace members share their root's lockfile, which is updated once. A failure does not stop the others; the command exits 6 if any failed.",
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
-			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project, or update this manifest's lockfile, relative to --project"},
-			{Name: "all", Description: "restore every .NET project and update every lockfile guget can"},
+			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project, or update this manifest's lockfile (restore a libman.json's libraries), relative to --project"},
+			{Name: "all", Description: "restore every .NET project and LibMan project, and update every lockfile guget can"},
 			{Name: "interactive", Description: "let dotnet prompt for package-source authentication"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Validate: func(inv *cliInvocation) error {
@@ -149,16 +161,21 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		scope[0].Description = "edit this discovered project or manifest (package.json, Cargo.toml, ...), relative to --project"
 	}
 	selectors := []cliFlagSpec{
-		{Name: "version", Value: "VERSION", Description: "the version or NuGet version range to write"},
+		{Name: "version", Value: "VERSION", Description: "the version to write; a NuGet version range also works for .NET projects"},
 	}
 	var extra []cliFlagSpec
 	switch verb {
 	case "add":
-		spec.Summary = "add a NuGet package to explicit --file targets"
-		spec.Description = "Add PACKAGE to each --file .NET project. In a central package management workspace the version goes to Directory.Packages.props. Other ecosystems' packages are added with their own package managers."
+		spec.Summary = "add a package to explicit --file targets"
+		spec.Description = "Add PACKAGE to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). In a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix. One add writes to one ecosystem."
+		scope[0].Description = "add to this discovered project or manifest, relative to --project"
 		selectors = append(selectors,
 			cliFlagSpec{Name: "latest-compatible", Description: "select the newest compatible version (not available for add; exits 4)"},
 			cliFlagSpec{Name: "latest-stable", Description: "select the newest stable version (not available for add; exits 4)"})
+		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
+		spec.Notes = append(spec.Notes,
+			"For other ecosystems the version is checked against the registries the manifest uses: exit status 3 means no registry answered, and 4 means the version is not published or PACKAGE is already declared in that section. guget edits manifests only; --restore then updates their lockfiles with the package manager, or runs libman restore.",
+			"--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source. A name the manifest cannot use exits 1 and lists the ones it can; other ecosystems pick the source from their configuration and exit 1 for any --source.")
 	case "update":
 		spec.Summary = "update explicit --file targets or --all"
 		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle as u and a do in the TUI. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. NuGet exact pins such as [1.2.3] are skipped by --all and refused for --file unless --include-pinned is given."
@@ -173,14 +190,18 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact NuGet [x.y.z] pins"})
 	case "remove":
-		spec.Summary = "remove a NuGet package from --file targets or --all"
-		spec.Description = "Remove the PACKAGE reference from each target .NET project. A shared central version stays in place. Other ecosystems' packages are removed in their manifests or with their own package managers."
+		spec.Summary = "remove a package from --file targets or --all"
+		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
+		spec.Notes = append(spec.Notes,
+			"Exit status 4 means the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files. For other ecosystems --restore then updates the lockfiles with the package manager.")
+		extra = append(extra, flagEcosystem)
+		scope[0].Description = "remove from this discovered project or manifest, relative to --project"
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
 		selectors = nil
 	}
 	spec.Flags = joinFlags(workspaceFlags(), scope, selectors, extra, []cliFlagSpec{
 		{Name: "dry-run", Description: "print the planned changes without writing files"},
-		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects, or update the lockfiles of other ecosystems' projects"},
+		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects, or update the lockfiles of other ecosystems' projects (libman restore for LibMan)"},
 		{Name: "interactive", Description: "let dotnet restore prompt for package-source authentication; requires --restore"},
 	}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags())
 	spec.Notes = append([]string{"A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}, spec.Notes...)
@@ -229,7 +250,7 @@ func validateMutation(verb string, inv *cliInvocation) error {
 	}
 	// Other ecosystems write their own version syntax (^1.2.3 is not a
 	// NuGet version); the version is checked once the ecosystem is known.
-	if version := args.value("version", ""); version != "" && (verb == "add" || onlyNuGet(args)) {
+	if version := args.value("version", ""); version != "" && onlyNuGet(args) {
 		if err := projectedit.ValidateVersion(version); err != nil {
 			return fmt.Errorf("invalid --version: %v", err)
 		}
@@ -751,8 +772,13 @@ type listDocument struct {
 	// null when package metadata was not fetched.
 	UpdateTarget *string         `json:"updateTarget"`
 	Packages     []cliPackageRow `json:"packages"`
-	Warnings     []string        `json:"warnings"`
+	// Versions are the published versions of the package show --versions
+	// names; absent otherwise.
+	Versions []versionRow `json:"versions,omitempty"`
+	Warnings []string     `json:"warnings"`
 }
+
+var versionColumns = []cliColumn{{"ECOSYSTEM", "ecosystem"}, {"VERSION", "version"}, {"PUBLISHED", "published"}, {"DEPRECATED", "deprecated"}, {"SOURCE", "source"}}
 
 // assessedPackageColumns are the table and TSV columns once metadata is fetched.
 var assessedPackageColumns = []cliColumn{
@@ -1087,6 +1113,12 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		warnings = append(warnings, problems...)
 		partial = partial || ecoPartial
 	}
+	if args.bools["include-transitive"] && !args.bools["direct"] && len(ecoProjects) > 0 {
+		transitive, graphWarnings, graphPartial := ecoTransitiveRows(ctx, ecoProjects, only)
+		ecoRows = append(ecoRows, transitive...)
+		warnings = append(warnings, graphWarnings...)
+		partial = partial || graphPartial
+	}
 	rows = append(rows, ecoRows...)
 	if filter.active() {
 		filtered := rows[:0]
@@ -1100,6 +1132,21 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	sortListRows(rows)
 	if verb == "show" && len(rows) == 0 && !filter.active() {
 		warnings = append(warnings, fmt.Sprintf("package %s is not referenced in this workspace", only))
+	}
+	if verb == "show" && args.bools["versions"] {
+		metaCtx, cancel := metadataContext(ctx, inv)
+		versions, versionWarnings, _, failed := r.publishedVersions(metaCtx, snapshot, rows, ecoProjects, only)
+		timedOut := metadataTimedOut(ctx, metaCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return ExitInterrupted
+		}
+		if timedOut {
+			return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+		}
+		doc.Versions = versions
+		warnings = append(warnings, versionWarnings...)
+		partial = partial || failed > 0
 	}
 	for _, artifact := range snapshot.Unsupported {
 		warnings = append(warnings, fmt.Sprintf("%s: %s", artifact.Path, artifact.Reason))
@@ -1116,7 +1163,11 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	if doc.UpdateTarget != nil {
 		columns = assessedPackageColumns
 	}
-	code = inv.emit(cliResult{Document: doc, Items: doc.Packages, Columns: withEcosystemColumn(columns, rows)})
+	result := cliResult{Document: doc, Items: doc.Packages, Columns: withEcosystemColumn(columns, rows)}
+	if doc.Versions != nil {
+		result.Items, result.Columns = doc.Versions, versionColumns
+	}
+	code = inv.emit(result)
 	if code == ExitSuccess && partial {
 		return ExitPartial
 	}
@@ -1132,11 +1183,22 @@ func redactAll(values []string) []string {
 }
 
 type sourceRow struct {
+	// Ecosystem is nuget for a NuGet source, or the ecosystem whose
+	// projects use the registry.
+	Ecosystem  string   `json:"ecosystem"`
 	Name       string   `json:"name"`
 	URL        string   `json:"url"`
 	Capability string   `json:"capability"`
 	Mapped     bool     `json:"mapped"`
 	Patterns   []string `json:"patterns"`
+	// Public marks an ecosystem's public registry; null for NuGet.
+	Public *bool `json:"public"`
+	// Authenticated says Guget found credentials for the source; the
+	// credentials are never shown.
+	Authenticated bool `json:"authenticated"`
+	// ConfiguredIn is the file or environment variable naming another
+	// ecosystem's registry, or null for a built-in default and for NuGet.
+	ConfiguredIn *string `json:"configuredIn"`
 }
 
 type sourcesDocument struct {
@@ -1151,37 +1213,84 @@ var sourceColumns = []cliColumn{{"NAME", "name"}, {"URL", "url"}, {"CAPABILITY",
 func (r *cliRuntime) runSources(ctx context.Context, inv *cliInvocation) ExitCode {
 	doc := &sourcesDocument{cliDocHeader: newDocHeader("sources", "ok"), Sources: []sourceRow{}, Warnings: []string{}}
 	inv.document = doc
-	if !ecosystemEnabled(ecosystem.NuGet) {
+	scope := newCLIEcosystemScope(inv.args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	if !ecosystemEnabled(ecosystem.NuGet) && !scope.wantsOthers() {
 		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 	}
-	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, scope.wantsOthers(), func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
 	}
-	for _, source := range snapshot.Sources {
-		capability := "metadata"
-		if !source.IsHTTP() {
-			capability = "restore-only"
+	ecoProjects, warnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(inv.args))
+	warnings = append(scope.turnedOff(), warnings...)
+	warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
+	// NuGet's sources come from nuget.config whether or not a project uses
+	// them; they are listed when NuGet has projects here, or nothing else
+	// does.
+	if scope.wants(ecosystem.NuGet) && (len(snapshot.ParsedProjects) > 0 || len(ecoProjects) == 0) {
+		var rows []sourceRow
+		for _, source := range snapshot.Sources {
+			capability := "metadata"
+			if !source.IsHTTP() {
+				capability = "restore-only"
+			}
+			row := sourceRow{Ecosystem: string(ecosystem.NuGet), Name: source.Name, URL: redactURL(source.URL), Capability: capability, Patterns: []string{}, Authenticated: source.Username != "" || source.Password != ""}
+			if patterns := snapshot.SourceMapping.Patterns(source); len(patterns) > 0 {
+				row.Patterns = patterns
+			}
+			row.Mapped = len(row.Patterns) > 0
+			rows = append(rows, row)
 		}
-		row := sourceRow{Name: source.Name, URL: redactURL(source.URL), Capability: capability, Patterns: []string{}}
-		if patterns := snapshot.SourceMapping.Patterns(source); len(patterns) > 0 {
-			row.Patterns = patterns
+		sort.SliceStable(rows, func(i, j int) bool {
+			return strings.ToLower(rows[i].Name) < strings.ToLower(rows[j].Name)
+		})
+		doc.Sources = append(doc.Sources, rows...)
+	}
+	for _, registry := range ecoRegistries(ecoProjects) {
+		public := registry.Public
+		row := sourceRow{
+			Ecosystem: string(registry.ecosystem), Name: registryName(registry.Registry), URL: registryURL(registry.URL),
+			Capability: "metadata", Patterns: []string{}, Public: &public, Authenticated: registry.Authenticated,
+			ConfiguredIn: stringPtr(relOrAbs(doc.Workspace, registry.ConfiguredIn)),
 		}
-		row.Mapped = len(row.Patterns) > 0
+		if registry.ConfiguredIn == "" || !filepath.IsAbs(registry.ConfiguredIn) {
+			row.ConfiguredIn = stringPtr(registry.ConfiguredIn)
+		}
+		if registry.Scope != "" && registry.Scope != "all" {
+			row.Patterns = []string{registry.Scope}
+			row.Mapped = true
+		}
 		doc.Sources = append(doc.Sources, row)
 	}
 	sort.SliceStable(doc.Sources, func(i, j int) bool {
-		return strings.ToLower(doc.Sources[i].Name) < strings.ToLower(doc.Sources[j].Name)
+		return ecosystemRank(doc.Sources[i].Ecosystem) < ecosystemRank(doc.Sources[j].Ecosystem)
 	})
-	return inv.emit(cliResult{Document: doc, Items: doc.Sources, Columns: sourceColumns})
+	doc.Warnings = redactAll(warnings)
+	r.emitWarnings(warnings)
+	columns := sourceColumns
+	for _, row := range doc.Sources {
+		if row.Ecosystem != string(ecosystem.NuGet) {
+			columns = append([]cliColumn{{"ECOSYSTEM", "ecosystem"}}, sourceColumns...)
+			break
+		}
+	}
+	return inv.emit(cliResult{Document: doc, Items: doc.Sources, Columns: columns})
 }
 
 type searchRow struct {
+	// Ecosystem is the ecosystem whose registry found the package.
+	Ecosystem   string   `json:"ecosystem"`
 	Package     string   `json:"package"`
 	Version     string   `json:"version"`
 	Description string   `json:"description"`
 	Authors     []string `json:"authors"`
 	Source      string   `json:"source"`
+	// Deprecated is the registry's deprecation of the whole package, or
+	// null.
+	Deprecated *string `json:"deprecated"`
 }
 
 type searchDocument struct {
@@ -1194,36 +1303,203 @@ type searchDocument struct {
 
 var searchColumns = []cliColumn{{"PACKAGE", "package"}, {"VERSION", "version"}, {"SOURCE", "source"}, {"DESCRIPTION", "description"}}
 
+// searchEcosystems decides what search covers: the ecosystems --ecosystem
+// names that have projects here, or else NuGet when it has projects, or
+// else the one ecosystem that does. Several without NuGet is ambiguous.
+func searchEcosystems(scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject) (nuget bool, others []ecosystem.ID, err error) {
+	present := []ecosystem.ID{}
+	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
+		present = append(present, ecosystem.NuGet)
+	}
+	for _, p := range projects {
+		if !slices.Contains(present, p.project.Ecosystem) {
+			present = append(present, p.project.Ecosystem)
+		}
+	}
+	switch {
+	case len(scope.selected) > 0:
+		for _, id := range ecosystemChoices {
+			eco := ecosystem.ID(id)
+			if !scope.wants(eco) {
+				continue
+			}
+			if eco == ecosystem.NuGet {
+				nuget = true
+			} else if slices.Contains(present, eco) {
+				others = append(others, eco)
+			}
+		}
+	case len(present) == 0 || present[0] == ecosystem.NuGet:
+		nuget = ecosystemEnabled(ecosystem.NuGet)
+	case len(present) == 1:
+		others = present
+	default:
+		names := make([]string, len(present))
+		for i, id := range present {
+			names[i] = string(id)
+		}
+		sort.Slice(names, func(i, j int) bool { return ecosystemRank(names[i]) < ecosystemRank(names[j]) })
+		return false, nil, fmt.Errorf("this workspace has projects in more than one ecosystem (%s); choose which to search with --ecosystem", strings.Join(names, ", "))
+	}
+	return nuget, others, nil
+}
+
 func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode {
 	query := inv.args.positionals[0]
 	doc := &searchDocument{cliDocHeader: newDocHeader("search", "ok"), Query: query, Results: []searchRow{}, Warnings: []string{}}
 	inv.document = doc
-	if !ecosystemEnabled(ecosystem.NuGet) {
+	scope := newCLIEcosystemScope(inv.args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	if !ecosystemEnabled(ecosystem.NuGet) && !scope.wantsOthers() {
 		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 	}
-	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, scope.wantsOthers(), func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
 	}
+	ecoProjects, warnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(inv.args))
+	warnings = append(scope.turnedOff(), warnings...)
+	warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
+	searchNuGet, others, err := searchEcosystems(scope, snapshot, ecoProjects)
+	if err != nil {
+		return inv.fail(ExitRefused, "%v", err)
+	}
+	if len(scope.selected) == 0 && searchNuGet {
+		var also []string
+		for _, p := range ecoProjects {
+			if id := string(p.project.Ecosystem); !slices.Contains(also, id) {
+				also = append(also, id)
+			}
+		}
+		if len(also) > 0 {
+			warnings = append(warnings, fmt.Sprintf("searched NuGet; pass --ecosystem %s to search the registries of the other projects here", strings.Join(also, ",")))
+		}
+	}
+	// --source names a NuGet source when NuGet is searched, and otherwise
+	// one source of the ecosystem searched.
+	sourceNames := inv.args.values["source"]
+	if len(sourceNames) > 0 && (searchNuGet && len(others) > 0 || len(others) > 1) {
+		return inv.fail(ExitUsage, "--source names a source of one ecosystem; choose that ecosystem with --ecosystem")
+	}
+	if !searchNuGet && len(sourceNames) > 1 {
+		return inv.fail(ExitUsage, "--source can name one %s source at a time", others[0])
+	}
+	if searchNuGet {
+		for _, name := range inv.args.values["source"] {
+			found := false
+			for _, source := range snapshot.Sources {
+				if strings.EqualFold(source.Name, name) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return inv.fail(ExitUsage, "unknown --source %q; run guget sources to list configured names", name)
+			}
+		}
+	}
+	attempted, failed, nugetAttempted := 0, 0, 0
+	if searchNuGet {
+		rows, nugetWarnings, searched, nugetFailed := r.searchNuGet(ctx, inv, snapshot, query)
+		nugetAttempted = searched
+		doc.Results = append(doc.Results, rows...)
+		warnings = append(warnings, nugetWarnings...)
+		attempted, failed = searched, nugetFailed
+	}
+	for _, id := range others {
+		var projects []*ecoProject
+		for _, p := range ecoProjects {
+			if p.project.Ecosystem == id {
+				projects = append(projects, p)
+			}
+		}
+		source := ""
+		if len(sourceNames) > 0 {
+			// Search from the projects that offer the source.
+			var offering []*ecoProject
+			var problem error
+			for _, p := range projects {
+				chosen, err := chooseSource(p, sourceNames[0])
+				if err != nil {
+					problem = cmp.Or(problem, err)
+					continue
+				}
+				source = chosen
+				offering = append(offering, p)
+			}
+			if len(offering) == 0 {
+				return inv.fail(ExitUsage, "invalid --source: %v", problem)
+			}
+			projects = offering
+		}
+		metaCtx, cancel := metadataContext(ctx, inv)
+		results, failures, searched := ecoSearchFrom(metaCtx, projects, source, query, 50)
+		timedOut := metadataTimedOut(ctx, metaCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return ExitInterrupted
+		}
+		if timedOut {
+			return inv.fail(ExitTimeout, "timed out after %s searching registries; pass --timeout to allow longer", defaultMetadataTimeout)
+		}
+		attempted += searched
+		failed += len(failures)
+		for _, err := range failures {
+			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", id, err))
+		}
+		for _, result := range results {
+			row := searchRow{
+				Ecosystem: string(id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
+				Source: ecoSourceLabel(result.project.adapter, ecosystem.Dependency{Source: result.Source}),
+			}
+			if result.Source == "" {
+				row.Source = ""
+			}
+			if result.Deprecated != "" {
+				row.Deprecated = stringPtr(result.Deprecated)
+			}
+			doc.Results = append(doc.Results, row)
+		}
+	}
+	doc.Warnings = redactAll(warnings)
+	r.emitWarnings(warnings)
+	if searchNuGet && len(inv.args.values["source"]) > 0 && nugetAttempted == 0 {
+		return inv.fail(ExitUsage, "none of the requested --source names are HTTP sources that support search")
+	}
+	if ctx.Err() != nil {
+		return ExitInterrupted
+	}
+	if attempted > 0 && failed == attempted {
+		return inv.fail(ExitSource, "every searched source failed")
+	}
+	partial := failed > 0
+	if partial {
+		doc.Status = "partial"
+	}
+	columns := searchColumns
+	for _, row := range doc.Results {
+		if row.Ecosystem != string(ecosystem.NuGet) {
+			columns = append([]cliColumn{{"ECOSYSTEM", "ecosystem"}}, searchColumns...)
+			break
+		}
+	}
+	code = inv.emit(cliResult{Document: doc, Items: doc.Results, Columns: columns})
+	if code == ExitSuccess && partial {
+		return ExitPartial
+	}
+	return code
+}
+
+// searchNuGet searches the workspace's HTTP NuGet sources, or the --source
+// ones, exact matches first.
+func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, query string) (rows []searchRow, warnings []string, attempted, failed int) {
 	wantedSources := make(map[string]bool)
 	for _, name := range inv.args.values["source"] {
 		wantedSources[strings.ToLower(name)] = true
 	}
-	for _, name := range inv.args.values["source"] {
-		found := false
-		for _, source := range snapshot.Sources {
-			if strings.EqualFold(source.Name, name) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return inv.fail(ExitUsage, "unknown --source %q; run guget sources to list configured names", name)
-		}
-	}
-	var warnings []string
 	seen := make(map[string]bool)
-	attempted, failed := 0, 0
 	for _, source := range snapshot.Sources {
 		if len(wantedSources) > 0 && !wantedSources[strings.ToLower(source.Name)] {
 			continue
@@ -1255,37 +1531,18 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 			}
 			seen[key] = true
 			authors := append([]string{}, result.Authors...)
-			doc.Results = append(doc.Results, searchRow{Package: result.ID, Version: result.Version, Description: result.Description, Authors: authors, Source: source.Name})
+			rows = append(rows, searchRow{Ecosystem: string(ecosystem.NuGet), Package: result.ID, Version: result.Version, Description: result.Description, Authors: authors, Source: source.Name})
 		}
 	}
-	sort.SliceStable(doc.Results, func(i, j int) bool {
-		iExact := strings.EqualFold(doc.Results[i].Package, query)
-		jExact := strings.EqualFold(doc.Results[j].Package, query)
+	sort.SliceStable(rows, func(i, j int) bool {
+		iExact := strings.EqualFold(rows[i].Package, query)
+		jExact := strings.EqualFold(rows[j].Package, query)
 		if iExact != jExact {
 			return iExact
 		}
-		return strings.ToLower(doc.Results[i].Package) < strings.ToLower(doc.Results[j].Package)
+		return strings.ToLower(rows[i].Package) < strings.ToLower(rows[j].Package)
 	})
-	doc.Warnings = redactAll(warnings)
-	r.emitWarnings(warnings)
-	if len(wantedSources) > 0 && attempted == 0 {
-		return inv.fail(ExitUsage, "none of the requested --source names are HTTP sources that support search")
-	}
-	if ctx.Err() != nil {
-		return ExitInterrupted
-	}
-	if attempted > 0 && failed == attempted {
-		return inv.fail(ExitSource, "every searched source failed")
-	}
-	partial := failed > 0
-	if partial {
-		doc.Status = "partial"
-	}
-	code = inv.emit(cliResult{Document: doc, Items: doc.Results, Columns: searchColumns})
-	if code == ExitSuccess && partial {
-		return ExitPartial
-	}
-	return code
+	return rows, warnings, attempted, failed
 }
 
 func containsFold(values []string, target string) bool {
@@ -1338,10 +1595,10 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if verb == "add" && (args.bools["latest-compatible"] || args.bools["latest-stable"]) {
 		return inv.fail(ExitRefused, "add needs an explicit --version; latest-version selection is available for update")
 	}
-	if verb != "update" && !ecosystemEnabled(ecosystem.NuGet) {
+	scope := newCLIEcosystemScope(args)
+	if verb != "update" && !ecosystemEnabled(ecosystem.NuGet) && !scope.wantsOthers() {
 		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 	}
-	scope := newCLIEcosystemScope(args)
 	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
 		return code
 	}

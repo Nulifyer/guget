@@ -53,6 +53,7 @@ func newMixedEcosystemApp(t *testing.T) (*App, string) {
 			loaded = append(loaded, p)
 		}
 	}
+	offline(loaded)
 	m.eco.projects = arrangeEcoProjects(loaded)
 	m.projects.cursor = 0
 	m.refreshProjectItems()
@@ -191,7 +192,8 @@ func TestReadOnlyEcosystemRowsRefuseChanges(t *testing.T) {
 	if row := m.packages.rows[m.packages.cursor]; !row.eco.readOnly() || row.statusIcon() != "↑" {
 		t.Fatalf("vendored bootstrap: read-only %v icon %q", row.eco.readOnly(), row.statusIcon())
 	}
-	for _, key := range []rune{'u', 'a', 'v', 'd', 'n', 't'} {
+	// Changing keys are refused; n and t only read, so they are not.
+	for _, key := range []rune{'u', 'a', 'v', 'd'} {
 		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key})); effect != nil {
 			if _, write := effect().(writeResultMsg); write {
 				t.Fatalf("%c wrote a vendored library", key)
@@ -579,7 +581,7 @@ func TestEmptyEcosystemProjectDoesNotOfferNuGetSearch(t *testing.T) {
 	}
 	m.rebuildPackageRows()
 	frame := text.Strip(m.Render().Content)
-	if !strings.Contains(frame, "No packages found") || strings.Contains(frame, "search NuGet") {
+	if !strings.Contains(frame, "No packages found") || strings.Contains(frame, "search NuGet") || !strings.Contains(frame, "Press / to search npm") {
 		t.Errorf("empty npm project:\n%s", frame)
 	}
 }

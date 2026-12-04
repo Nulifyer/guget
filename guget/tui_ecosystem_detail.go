@@ -29,6 +29,24 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	}
 	s.WriteString(styleSubtle.Render(strings.Join(where, " · ")) + "\n\n")
 
+	// What the registry says about the package, fetched once in the
+	// background, as NuGet's detail shows its description.
+	var info *ecosystem.PackageInfo
+	if dep.Role != ecosystem.RoleVendored {
+		m.ensureEcoPackage(p, dep)
+		info = m.ecoPackageInfo(row)
+	}
+	if info != nil && info.Description != "" {
+		s.WriteString(styleSubtle.Render(wordWrap(info.Description, w)) + "\n\n")
+	}
+	if info != nil {
+		s.WriteString(renderEcoPackageInfo(*info, w))
+	}
+	if info != nil && info.Deprecated != "" && (e.assessment == nil || e.assessment.Deprecated == "") {
+		s.WriteString(styleYellow.Render("Package deprecated") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(info.Deprecated, w)) + "\n\n")
+	}
+
 	if row.loading {
 		s.WriteString(m.ctx.Spinner.View() + " " + styleAccent.Render("Loading package data...") + "\n\n")
 	}
@@ -315,4 +333,27 @@ func (m *App) relativePath(path string) string {
 		return filepath.ToSlash(rel)
 	}
 	return path
+}
+
+// renderEcoPackageInfo is the authors, license, and links a registry gives
+// for a package.
+func renderEcoPackageInfo(info ecosystem.PackageInfo, w int) string {
+	var s strings.Builder
+	if len(info.Authors) > 0 {
+		s.WriteString(styleMuted.Render("Authors") + "\n")
+		s.WriteString(styleText.Render(wordWrap(strings.Join(info.Authors, ", "), w)) + "\n\n")
+	}
+	if info.License != "" {
+		s.WriteString(styleMuted.Render("License") + "\n")
+		s.WriteString(styleText.Render(truncate(info.License, w)) + "\n\n")
+	}
+	for _, link := range []struct{ label, url string }{{"Repository", info.Repository}, {"Homepage", info.Homepage}} {
+		if link.url == "" || (link.label == "Homepage" && link.url == info.Repository) {
+			continue
+		}
+		display := redactURL(link.url)
+		s.WriteString(styleMuted.Render(link.label) + "\n")
+		s.WriteString(hyperlink(display, styleSubtle.Render(truncate(display, w))) + "\n\n")
+	}
+	return s.String()
 }

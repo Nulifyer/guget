@@ -19,7 +19,6 @@ import (
 func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *planDocument, refs []ecoRef, projects []*ecoProject, explicitFiles bool, warnings []string) ExitCode {
 	args := inv.args
 	packageID := args.positionals[0]
-	dryRun := args.bools["dry-run"]
 	version := args.value("version", "")
 	latest := version == ""
 	useStable := args.bools["latest-stable"]
@@ -138,8 +137,17 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
+	return r.applyEcoChanges(ctx, inv, doc, "update", up.changes, steps, projects, partial)
+}
 
-	if dryRun {
+// applyEcoChanges finishes add, update, or remove in an ecosystem other
+// than NuGet once doc holds the planned rows and warnings: a dry run emits
+// the plan; otherwise the changes are applied as one transaction, rolled
+// back on failure, and with --restore the lockfiles in steps are updated.
+// partial turns a success into ExitPartial.
+func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, changes []edit.Change, steps []lockfileRefresh, projects []*ecoProject, partial bool) ExitCode {
+	args := inv.args
+	if args.bools["dry-run"] {
 		if args.bools["restore"] {
 			doc.Restore = "skipped-dry-run"
 		}
@@ -154,8 +162,8 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	}
 	applyResult := cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns}
 	var result edit.Result
-	if len(up.changes) > 0 {
-		plan, err := edit.NewPlan(up.changes...)
+	if len(changes) > 0 {
+		plan, err := edit.NewPlan(changes...)
 		if err != nil {
 			return inv.fail(ExitRefused, "edit refused: %v", err)
 		}
@@ -184,7 +192,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	}
 	doc.Changed = append(doc.Changed, result.Changed...)
 	for _, path := range doc.Changed {
-		fmt.Fprintf(r.stderr, "update: changed %s\n", path)
+		fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, path)
 	}
 	if len(doc.Changed) == 0 {
 		fmt.Fprintln(r.stderr, "no changes needed")
@@ -243,7 +251,10 @@ func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefre
 				row.Lockfile = stringPtr(p.project.Lockfile)
 			}
 		}
-		fmt.Fprintf(r.stderr, "guget: updating %s: %s\n", step.lockfile, step.String())
+		if step.restores {
+			row.Lockfile = nil // LibMan restores library files; it has no lockfile
+		}
+		fmt.Fprintf(r.stderr, "guget: %s %s: %s\n", step.gerund(), step.lockfile, step.String())
 		var output io.Writer = r.stderr
 		if err := refresh(ctx, step, output); err != nil {
 			row.Status = "failed"
@@ -252,7 +263,7 @@ func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefre
 			if ctx.Err() != nil {
 				return rows, ExitInterrupted
 			}
-			fmt.Fprintf(r.stderr, "guget: updating %s failed: %v\n", step.lockfile, redactCredentials(err.Error()))
+			fmt.Fprintf(r.stderr, "guget: %s %s failed: %v\n", step.gerund(), step.lockfile, redactCredentials(err.Error()))
 			code = ExitRestore
 			continue
 		}
@@ -276,22 +287,21 @@ func onlyNuGet(args cliArgs) bool {
 }
 
 // routeMutation decides which ecosystem add, update, or remove works on.
-// add and remove are NuGet's alone: a package another ecosystem declares is
-// refused with the TUI's words. update goes to the one ecosystem that
-// declares the package in scope, and is refused when several do and
-// --ecosystem does not choose. It returns the --file values for NuGet's
-// pipeline, or nil when the update ran here (code is then its result).
+// add goes to the ecosystem of its --file targets. update and remove go to
+// the one ecosystem that declares the package in scope, and are refused
+// when several do and --ecosystem does not choose. It returns the --file
+// values for NuGet's pipeline, or nil when the command ran here (code is
+// then its result).
 func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, scope cliEcosystemScope) (*[]string, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
 	files, all := args.values["file"], args.bools["all"]
-	ecoScope := scope
-	if verb != "update" {
-		// Other ecosystems are read only to explain a refusal.
-		ecoScope = cliEcosystemScope{selected: map[ecosystem.ID]bool{}}
-	}
-	projects, loadWarnings := loadCLIEcoProjects(snapshot, ecoScope, cliUpdateTarget(args))
+	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	matched, rest := ecoFileTargets(projects, doc.Workspace, files)
+	warnings := append(scope.turnedOff(), loadWarnings...)
+	if verb == "add" {
+		return r.routeAdd(ctx, inv, doc, projects, matched, rest, warnings)
+	}
 	var refs []ecoRef
 	var undeclared []string
 	if all {
@@ -313,22 +323,6 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			nugetDeclares = nugetDeclares || referencesPackage(project, packageID)
 		}
 	}
-	switch verb {
-	case "add":
-		for raw := range matched {
-			return nil, inv.fail(ExitRefused, "guget adds NuGet packages only; add %s in %s with its package manager", packageID, raw)
-		}
-		return &rest, ExitSuccess
-	case "remove":
-		for raw := range matched {
-			return nil, inv.fail(ExitRefused, "Guget removes NuGet references only; remove %s in %s", packageID, raw)
-		}
-		if all && !nugetDeclares && len(refs) > 0 {
-			manifest := relOrAbs(doc.Workspace, refs[0].project.project.Manifest)
-			return nil, inv.fail(ExitRefused, "Guget removes NuGet references only; remove %s in its manifest (%s)", packageID, manifest)
-		}
-		return &rest, ExitSuccess
-	}
 	nuget := scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0)
 	ids := ecosystemsOf(refs)
 	if nuget {
@@ -338,13 +332,20 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		return nil, inv.fail(ExitRefused, "%s is declared in more than one ecosystem here (%s); choose one with --ecosystem", packageID, strings.Join(ids, ", "))
 	}
 	if !all && len(rest) > 0 && !scope.wants(ecosystem.NuGet) {
+		if !ecosystemEnabled(ecosystem.NuGet) && verb != "update" {
+			return nil, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+		}
 		return nil, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 	if len(ids) == 1 && ids[0] != string(ecosystem.NuGet) {
-		if len(undeclared) > 0 {
+		// update refuses a file that does not declare the package; remove,
+		// as NuGet's does, leaves such a file alone.
+		if len(undeclared) > 0 && verb == "update" {
 			return nil, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}
-		warnings := append(scope.turnedOff(), loadWarnings...)
+		if verb == "remove" {
+			return nil, r.runEcoRemove(ctx, inv, doc, refs, projects, warnings)
+		}
 		return nil, r.runEcoUpdate(ctx, inv, doc, refs, projects, !all, warnings)
 	}
 	if len(ids) == 0 && (!scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
@@ -352,6 +353,9 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 			return nil, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}
 		return nil, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
+	}
+	if !ecosystemEnabled(ecosystem.NuGet) {
+		return nil, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 	}
 	return &rest, ExitSuccess
 }
@@ -373,8 +377,14 @@ func lockfileHint(workspace string, steps []lockfileRefresh, id ecosystem.ID) st
 		}
 	}
 	what := strings.Join(lockfiles, ", ")
-	if len(steps) > 1 {
+	verb := steps[0].verb()
+	if len(steps) > 1 && !steps[0].restores {
 		what = fmt.Sprintf("%d lockfiles (%s)", len(steps), what)
 	}
-	return fmt.Sprintf("Guget changes manifests only; update %s with --restore, or later with %s", what, restore)
+	if steps[0].restores {
+		// LibMan has no lockfile: restoring puts the library files the
+		// manifest now names on disk.
+		return fmt.Sprintf("Guget changes manifests only; restore %s with --restore, or later with %s", what, restore)
+	}
+	return fmt.Sprintf("Guget changes manifests only; %s %s with --restore, or later with %s", verb, what, restore)
 }

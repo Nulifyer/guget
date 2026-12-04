@@ -114,34 +114,16 @@ func TestUpdateChoosesTheEcosystemThatDeclaresThePackage(t *testing.T) {
 	}
 }
 
-func TestAddAndRemoveRefuseOtherEcosystemsPackages(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	resetEcosystemsAfter(t)
-	root := mixedWorkspace(t)
-	code, _, stderr := runHermetic(t, "remove", "left-pad", "--project", root, "--all", "--dry-run")
-	if code != ExitRefused || !strings.Contains(stderr, "Guget removes NuGet references only; remove left-pad in its manifest") {
-		t.Errorf("remove --all: code %d: %s", code, stderr)
-	}
-	code, _, stderr = runHermetic(t, "remove", "left-pad", "--project", root, "--file", "web/package.json", "--dry-run")
-	if code != ExitRefused || !strings.Contains(stderr, "remove left-pad in web/package.json") {
-		t.Errorf("remove --file: code %d: %s", code, stderr)
-	}
-	code, _, stderr = runHermetic(t, "add", "is-odd", "--project", root, "--file", "web/package.json", "--version", "1.0.0", "--dry-run")
-	if code != ExitRefused || !strings.Contains(stderr, "guget adds NuGet packages only") {
-		t.Errorf("add: code %d: %s", code, stderr)
-	}
-}
-
 func TestNuGetOffRefusesNuGetOnlyVerbsNamingTheSetting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GUGET_ECOSYSTEMS", "npm")
 	resetEcosystemsAfter(t)
 	root := mixedWorkspace(t)
 	for _, args := range [][]string{
-		{"sources"},
-		{"search", "json"},
+		{"sources", "--ecosystem", "nuget"},
+		{"search", "json", "--ecosystem", "nuget"},
 		{"add", "x", "--file", "Api/Api.csproj", "--version", "1.0.0"},
-		{"remove", "shared", "--all"},
+		{"remove", "shared", "--all", "--ecosystem", "nuget"},
 		{"list", "--ecosystem", "nuget"},
 	} {
 		code, _, stderr := runHermetic(t, append(args, "--project", root)...)

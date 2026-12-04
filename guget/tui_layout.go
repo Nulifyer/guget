@@ -55,8 +55,8 @@ func (m *App) ecoSelection() bool {
 }
 
 // ecoFooterKeys are the keys that work on a project or package outside
-// NuGet; the NuGet-only ones (versions, remove, notes, deps, add) are left
-// out rather than refused.
+// NuGet: the same as NuGet's, with r/R updating lockfiles or restoring
+// LibMan libraries.
 func (m *App) ecoFooterKeys() []kv { return m.ecoFooterKeysFor(m.focus) }
 
 func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
@@ -66,7 +66,9 @@ func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
 			{"tab/↑↓", "nav"},
 			{"enter", "packages"},
 			{"^r", "reload"},
-			{"r/R", "lockfile/all"},
+			m.ecoRefreshKeys(),
+			{"T", "deps"},
+			{"/", "add"},
 			{"?", "help"},
 			{"esc/q", "quit"},
 		}
@@ -75,9 +77,14 @@ func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
 			{"tab/↑↓", "nav"},
 			{"u/U", "update/all"},
 			{"a/A", "stable/all"},
+			{"v", "version"},
+			{"d", "remove"},
 			{"o/O", "sort/dir"},
-			{"r/R", "lockfile/all"},
+			{"t/T", "deps"},
+			{"n", "notes"},
+			m.ecoRefreshKeys(),
 			{"^r", "reload"},
+			{"/", "add"},
 			{"?", "help"},
 			{"esc/q", "quit"},
 		}
@@ -85,8 +92,10 @@ func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
 		return []kv{
 			{"tab", "focus"},
 			{"↑↓", "scroll"},
+			{"v", "version"},
+			{"n", "notes"},
 			{"^r", "reload"},
-			{"r/R", "lockfile/all"},
+			m.ecoRefreshKeys(),
 			{"?", "help"},
 			{"esc/q", "quit"},
 		}
@@ -380,7 +389,7 @@ func (m *App) renderFooter() string {
 	if m.ctx.Restoring {
 		statusStr = m.ctx.Spinner.View() + styleAccent.Render(restoringStatus(m.restoringProjects))
 	} else if m.eco.refreshing > 0 {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(refreshingStatus(m.eco.refreshing))
+		statusStr = m.ctx.Spinner.View() + styleAccent.Render(refreshingStatus(m.eco.refreshing, m.eco.restoring))
 	} else if m.ctx.Saving && m.timeNow().Sub(m.savingSince) >= savingNoticeDelay {
 		statusStr = m.ctx.Spinner.View() + styleAccent.Render(" saving...")
 	} else if m.ctx.Reloading {

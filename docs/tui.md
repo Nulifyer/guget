@@ -182,6 +182,9 @@ You can continue navigating while saving, reloading, or fetching package informa
 5. If prompted, choose the project file or shared props location.
 6. Restore the affected project with `r`.
 
+To add a package of another ecosystem, see [Add, remove, and inspect packages
+in another ecosystem](#add-remove-and-inspect-packages-in-another-ecosystem).
+
 When starting from All Projects, a project picker lets you choose destinations.
 Use `Space` to toggle a project, `a` to toggle all, and `Enter` to confirm. You
 cannot select a project that already uses that version or is marked
@@ -240,7 +243,8 @@ with [`guget list`](cli.md), where they have `download: true`.
 | `Ctrl+R` | Reload project declarations from disk. |
 
 In a workspace with other ecosystems, `R` and `r` on All Projects also update
-their lockfiles. See [update lockfiles](#update-lockfiles).
+their lockfiles and restore LibMan libraries. See
+[update lockfiles](#update-lockfiles).
 
 A restore also covers every project that your unrestored package edits affect:
 projects that read an edited shared file such as `Directory.Packages.props`,
@@ -493,8 +497,9 @@ column shows `ro`, and the detail panel shows **Read-only** and the reason.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=1 <3`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
-the build classpath; and a vendored library. `u` and `a` on such a row report
-`▲ Not updated:`, the package name, and the reason.
+the build classpath; and a vendored library. `u`, `a`, and `v` on such a row
+report `▲ Not updated:` or `▲ No version picker:` and the reason; `d` reports
+`▲ Not removed:`. `t` and `n` still work, since they only read.
 
 ### Update a package in another ecosystem
 
@@ -546,20 +551,77 @@ Guget edits only the manifest, or the file holding the shared entry. The
 status line says how to bring the lockfile along, for example
 `✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. While a
 lockfile update runs, `u` and `a` refuse with `Not updated: wait for the
-lockfile update to finish`.
+lockfile update to finish`, or `wait for the LibMan restore to finish` while
+`libman restore` runs.
 
 `v`, `d`, `n`, and `t` work only on NuGet rows. On another row they report
 that the action is not available for that ecosystem, or that the row is
 read-only. `T` and `/` report that they are for .NET projects when another
 ecosystem's project is selected.
 
+### Add, remove, and inspect packages in another ecosystem
+
+The keys that work on NuGet packages work the same way on other ecosystems'
+projects and rows. Each asks the registries that the selected project's own
+configuration names, such as `.npmrc`, `GOPROXY`, or Cargo's configuration,
+with the same [privacy rule](#vulnerabilities-and-privacy) as the status
+checks. When an ecosystem cannot do something, the status line says why.
+For example, Go and PyPI have no search service, so `/` looks up the exact
+name you type.
+
+| Key | On another ecosystem's project or row |
+| --- | --- |
+| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (1 file); r updates package-lock.json`. |
+| `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
+| `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
+| `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
+| `T` | Shows the selected project's resolved dependency graph as a tree, read from its lockfile or from the package manager's read-only graph command. A package already shown is marked `(above)` instead of repeated, so cycles stay finite. |
+| `n` | Shows the GitHub releases of the package's repository. A package whose repository is not on GitHub reports where its repository or registry page is instead. |
+| `s` | Lists every ecosystem's sources: the name, the URL with any credentials removed, the scope it serves, where it is configured, and `[auth]` when Guget found credentials for it. |
+
+The detail panel adds the package's description, authors, license,
+repository, and homepage once the registry answers. Guget asks once per
+package and keeps the answer, as it keeps NuGet's package metadata: a reload,
+including `Ctrl+R`, asks again for a package whose lookup failed, and for
+every package once the registries the projects use have changed.
+
+In a workspace with more than one ecosystem, `/` from All Projects or from a
+.NET project starts with NuGet, or with the ecosystem the `e` filter shows.
+The overlay title lists the ecosystems, such as `NuGet [npm] Go`, and `Tab`
+or `Shift+Tab` searches the next or previous one. With a project of another
+ecosystem selected, `/` searches that ecosystem only and adds to that
+project.
+
+LibMan and Cargo manifests name where each package comes from. When the
+ecosystem searched offers more than one such source, the overlay title
+lists them after `from`, such as `from [cdnjs] jsdelivr unpkg`, and the
+footer shows `^s source`. `Ctrl+S` moves to the next source and searches
+it. The first is the manifest's default source. The version list and the
+add then use the chosen source: the versions it publishes, a subtitle such
+as `bootstrap · from jsdelivr`, and a declaration that names the source,
+such as a LibMan `provider` field or a Cargo `registry = "name"`. The status
+line says where the package came from: `✓ Added bootstrap 5.3.3 from
+jsdelivr (1 file)`. From All Projects, a project that cannot use the chosen
+source cannot be chosen as a target. Other ecosystems pick their registries
+from their configuration, so their search has no source choice.
+
+Adding, choosing a version, and removing change manifests only. As after `u`,
+the status line says which key brings the lockfile along, or, for LibMan, which
+restores the library files: `r restores Web's LibMan libraries`. The pages for
+[npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
+[Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
+[Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md)
+describe what each writes.
+
 ### Update lockfiles
 
-`r` with another ecosystem's project selected runs the command that updates
-its lockfile to match the manifest. `R`, or `r` with All Projects selected,
-restores every .NET project and runs the command for every lockfile Guget
-can update, whatever `e` shows. Members of a workspace share their root's
-lockfile, so the command runs once in the root's directory.
+`r` with another ecosystem's project selected runs the command that updates its
+lockfile to match the manifest. LibMan keeps no lockfile; for a `libman.json`,
+`r` runs `libman restore`, which puts the library files the manifest names on
+disk, as `dotnet restore` follows a NuGet edit. `R`, or `r` with All Projects
+selected, restores every .NET and LibMan project and runs the command for every
+lockfile Guget can update, whatever `e` shows. Members of a workspace share
+their root's lockfile, so the command runs once in the root's directory.
 
 | Lockfile | Command |
 | --- | --- |
@@ -568,7 +630,7 @@ lockfile, so the command runs once in the root's directory.
 | `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
 | `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
 | `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
-| `go.sum` | `go mod tidy`, then `go mod vendor` when the module has `vendor/modules.txt`, then `go work vendor` when its workspace is vendored. |
+| `go.sum` | `go mod tidy`, then `go get` for a module guget added that no code imports yet, then `go mod vendor` when the module has `vendor/modules.txt`, then `go work vendor` when its workspace is vendored. |
 | `go.work` | `go work vendor`, only when the workspace is vendored. |
 | `Cargo.lock` | `cargo update --workspace` |
 | `uv.lock` | `uv lock` |
@@ -576,6 +638,7 @@ lockfile, so the command runs once in the root's directory.
 | `pdm.lock` | `pdm lock --update-reuse` |
 | A requirements file compiled from a `.in` file | The `pip-compile` or `uv pip compile` command recorded in the file's header, rerun with the options Guget recognizes. Options that upgrade every pin are left out. |
 | `gradle.lockfile` | `./gradlew dependencies --update-locks group:artifact,...` for the dependencies Guget edited since the last update, or `--write-locks` when there are none. A subproject runs its own `:path:dependencies` task. |
+| `libman.json` (no lockfile) | `libman restore`, which restores every library and skips those already up to date. |
 
 Go commands run with `GOTOOLCHAIN=local`, so `go` never downloads the
 toolchain a `go.mod` asks for. A module in a workspace is vendored with
@@ -583,16 +646,21 @@ toolchain a `go.mod` asks for. A module in a workspace is vendored with
 when the file is not executable, `gradlew.bat` on Windows, or `gradle` from
 `PATH` when the build has no wrapper.
 
-There is no command for Maven, LibMan, `deno.lock`, which deno updates on its
-next run, or a requirements file Guget did not find a compile command for.
-`r` on such a project reports `Not updated:` and the reason, such as
-`web has no lockfile to update`.
+There is no command for Maven, `deno.lock`, which deno updates on its next
+run, a requirements file Guget did not find a compile command for, or
+libraries copied into `wwwroot/lib` without a `libman.json`. `r` on such a
+project reports `Not updated:` and the reason, such as `web has no lockfile
+to update`, or, for copied libraries, `Not restored: Web has no libman.json
+libraries to restore`.
 
-The footer shows `updating lockfile...` while commands run. Then the status
-line shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`, or a failure
-such as `✗ Updating Cargo.lock failed; l for logs`. When the tool is missing,
-it says `✗ Could not update` with the lockfile name, followed by
-`npm is not installed or not on PATH`, for example. The log panel has the
+The footer shows `updating lockfile...` while commands run, or
+`restoring LibMan libraries...` for `libman restore`. Then the status line
+shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`,
+`✓ Restored Web's LibMan libraries`, or a failure such as
+`✗ Updating Cargo.lock failed; l for logs`. When the tool is missing, it says
+`✗ Could not update` with the lockfile name, or `✗ Could not restore` with
+the LibMan project, followed by `npm is not installed or not on PATH`, for
+example. The log panel has the
 command's output. A successful update reloads the workspace. During a save, `r`
 refuses with `Lockfiles not updated: wait for the save to finish, then press r
 again`.
@@ -605,9 +673,9 @@ it shows:
 
 | Focus | Keys |
 | --- | --- |
-| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
-| Packages | `u/U` update/all, `a/A` stable/all, `o/O` sort/dir, `r/R` lockfile/all, `^r` reload, `?` help, `esc/q` quit |
-| Detail | `tab` focus, `↑↓` scroll, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
+| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all (`restore/all` for LibMan), `T` deps, `/` add, `?` help, `esc/q` quit |
+| Packages | `u/U` update/all, `a/A` stable/all, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R` lockfile/all, `^r` reload, `/` add, `?` help, `esc/q` quit |
+| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
 
 On a NuGet selection, the footer is the one described above for NuGet. The
 footer keeps one height, that of the panel with the most hints, as you move

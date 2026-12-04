@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -31,19 +32,30 @@ func (s *sourcesOverlay) Render() string {
 	w := s.Width()
 	innerW := w - 6 // border (2) + padding (2*2)
 
+	// A workspace with projects outside NuGet lists every ecosystem's
+	// sources, NuGet's first when it has .NET projects.
+	mixed := len(s.app.eco.projects) > 0
+	nuget := !mixed || len(s.app.ctx.ParsedProjects) > 0 || len(s.app.ctx.PropsProjects) > 0
+	title := "NuGet Sources"
+	if mixed {
+		title = "Sources"
+	}
 	var lines []string
 	lines = append(lines,
-		overlayTitleLine("NuGet Sources", innerW),
+		overlayTitleLine(title, innerW),
 	)
 	lines = append(lines,
 		styleBorder.Render(strings.Repeat("─", innerW)),
 	)
+	if mixed && nuget {
+		lines = append(lines, styleAccentBold.Render("NuGet"), "")
+	}
 
-	if len(s.app.ctx.Sources) == 0 {
+	if nuget && len(s.app.ctx.Sources) == 0 {
 		lines = append(lines,
 			styleMuted.Render("No sources detected"),
 		)
-	} else {
+	} else if nuget {
 		for _, src := range s.app.ctx.Sources {
 			nameStyle := styleTextBold
 			nameW := innerW
@@ -63,6 +75,9 @@ func (s *sourcesOverlay) Render() string {
 			lines = append(lines, "")
 		}
 	}
+	if mixed {
+		lines = append(lines, s.ecoSourceLines(innerW)...)
+	}
 
 	s.vp.SetWidth(innerW)
 	s.vp.SetHeight(max(1, min(len(lines)-2, s.app.overlayHeight()-6)))
@@ -75,4 +90,47 @@ func (s *sourcesOverlay) Render() string {
 		overlayCloseRegion(w, s.HandleKey),
 		{rect: mouseRect{x: 1, y: 1, w: w - 2, h: style.Height(box) - 2}, wheel: verticalWheelHandler(s.HandleKey)},
 	})
+}
+
+// ecoSourceLines list the registries of the projects outside NuGet, one
+// section per ecosystem. Credentials never show: only whether Guget found
+// some.
+func (s *sourcesOverlay) ecoSourceLines(innerW int) []string {
+	var lines []string
+	var section ecosystem.ID
+	for _, r := range s.eco {
+		if r.ecosystem != section {
+			section = r.ecosystem
+			lines = append(lines, styleAccentBold.Render(s.app.ecosystemName(section)), "")
+		}
+		var tags []string
+		if r.Public {
+			tags = append(tags, "public")
+		}
+		if r.Authenticated {
+			tags = append(tags, "[auth]")
+		}
+		name := styleTextBold.Render(truncate(registryName(r.Registry), max(1, innerW/2)))
+		if len(tags) > 0 {
+			name += "  " + styleSubtle.Render(truncate(strings.Join(tags, " "), max(1, innerW-style.Width(name)-2)))
+		}
+		lines = append(lines, name)
+		displayURL := redactURL(r.URL)
+		lines = append(lines, "  "+hyperlink(displayURL, styleSubtle.Render(truncate(displayURL, innerW-2))))
+		var about []string
+		if r.Scope != "" {
+			about = append(about, "for "+r.Scope)
+		}
+		if r.ConfiguredIn != "" {
+			about = append(about, "from "+s.app.relativePath(r.ConfiguredIn))
+		}
+		if len(about) > 0 {
+			lines = append(lines, "  "+styleMuted.Render(truncate(strings.Join(about, " · "), innerW-2)))
+		}
+		lines = append(lines, "")
+	}
+	if len(s.eco) == 0 {
+		lines = append(lines, styleMuted.Render("No other ecosystem names a source"), "")
+	}
+	return lines
 }

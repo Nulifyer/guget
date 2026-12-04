@@ -497,6 +497,9 @@ func (s *releaseNotesOverlay) Render() string {
 		nsLabel = styleMuted.Render("[2] ") + styleAccentBold.Render(nsLabel)
 	}
 	tabBar := ghLabel + styleBorder.Render(" │ ") + nsLabel
+	if s.githubOnly {
+		tabBar = ghLabel
+	}
 	close := overlayCloseRegion(overlayW, s.HandleKey)
 	close.rect.y = s.contentY()
 	regions := []mouseRegion{close}

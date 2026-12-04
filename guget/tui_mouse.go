@@ -409,6 +409,16 @@ func (m *App) selectedRowRefusal(action string) string {
 	return m.ecoRefusal(m.packages.rows[m.packages.cursor], action)
 }
 
+// selectedEcoRow is the selected row when it belongs to an ecosystem other
+// than NuGet.
+func (m *App) selectedEcoRow() (packageRow, bool) {
+	if m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows) {
+		return packageRow{}, false
+	}
+	row := m.packages.rows[m.packages.cursor]
+	return row, row.eco != nil
+}
+
 func (m *App) moveProjectCursor(delta int) {
 	if len(m.projects.items) == 0 {
 		return

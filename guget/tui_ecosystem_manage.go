@@ -1,0 +1,833 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+	ui "github.com/nulifyer/guget/internal/ui"
+)
+
+// The keys that NuGet packages had alone (/ add, v, d, t, T, n) work on the
+// projects of other ecosystems through each adapter's PackageManager. Their
+// registry calls run off the event loop; the answers come back as messages.
+
+// ecoPackageEntry is what the registries said about one package.
+type ecoPackageEntry struct {
+	info    *ecosystem.PackageInfo
+	err     error
+	loading bool
+}
+
+// ecoAwait is an action waiting for a package's registry data.
+type ecoAwait struct {
+	requestID int
+	action    string // "versions" (v), "notes" (n), or "add" (/)
+	row       packageRow
+	project   *ecoProject
+}
+
+// ecoPackageMsg carries what Package returned. requestID continues the
+// awaited action when it is still the latest; zero only fills the cache.
+type ecoPackageMsg struct {
+	key       string
+	info      ecosystem.PackageInfo
+	err       error
+	requestID int
+}
+
+// ecoTreeReadyMsg carries an ecosystem's dependency list (t) or resolved
+// graph (T), as the function that draws it at the overlay's width.
+type ecoTreeReadyMsg struct {
+	requestID int
+	title     string
+	render    func(width int) string
+	err       error
+}
+
+// ecoPackageKey names one package of one registry in the cache.
+func ecoPackageKey(p *ecoProject, source, name string) string {
+	return string(p.project.Ecosystem) + "\x00" + source + "\x00" + strings.ToLower(name)
+}
+
+func (m *App) ecoContext() context.Context {
+	if m.lifecycle != nil {
+		return m.lifecycle
+	}
+	return context.Background()
+}
+
+// cachedEcoPackage is the cached registry data of key, or nil.
+func (m *App) cachedEcoPackage(key string) *ecosystem.PackageInfo {
+	if entry := m.eco.packages[key]; entry != nil {
+		return entry.info
+	}
+	return nil
+}
+
+// fetchEcoPackageCmd asks p's registries about name.
+// from is a source the project's manifest can name, or empty for the
+// default.
+func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, from, name, key string, requestID int) ui.Effect {
+	return func() ui.Event {
+		info, err := packageFrom(ctx, p, from, name)
+		return ecoPackageMsg{key: key, info: info, err: err, requestID: requestID}
+	}
+}
+
+// ensureEcoPackage fetches a package's registry data for the detail panel
+// once, in the background.
+func (m *App) ensureEcoPackage(p *ecoProject, dep ecosystem.Dependency) {
+	if m.send == nil || dep.Source == "" {
+		return
+	}
+	key := ecoPackageKey(p, dep.Source, dep.Name)
+	if m.eco.packages[key] != nil {
+		return
+	}
+	if m.eco.packages == nil {
+		m.eco.packages = map[string]*ecoPackageEntry{}
+	}
+	m.eco.packages[key] = &ecoPackageEntry{loading: true}
+	fetch, send := fetchEcoPackageCmd(m.ecoContext(), p, "", dep.Name, key, 0), m.send
+	go func() { send(fetch()) }()
+}
+
+// awaitEcoPackage runs action with the package's registry data: now when
+// cached, or once it arrives.
+func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, source, name string) ui.Effect {
+	from := ""
+	if action == "add" {
+		from = m.eco.addFrom
+	}
+	key := ecoPackageKey(p, source, name)
+	if from != "" {
+		key = ecoPackageKey(p, "from "+from+"\x00"+source, name)
+	}
+	if info := m.cachedEcoPackage(key); info != nil {
+		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p}, *info)
+	}
+	m.eco.awaiting = ecoAwait{requestID: m.nextRequestID(), action: action, row: row, project: p}
+	if action != "add" {
+		m.setStatus("Loading "+name+" from its registry...", false)
+	}
+	return fetchEcoPackageCmd(m.ecoContext(), p, from, name, key, m.eco.awaiting.requestID)
+}
+
+func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {
+	if m.eco.packages == nil {
+		m.eco.packages = map[string]*ecoPackageEntry{}
+	}
+	entry := &ecoPackageEntry{err: msg.err}
+	if msg.err == nil {
+		info := msg.info
+		entry.info = &info
+	} else {
+		logWarn("package data for %s: %v", strings.ReplaceAll(msg.key, "\x00", " "), redactCredentials(msg.err.Error()))
+	}
+	m.eco.packages[msg.key] = entry
+	var effect ui.Effect
+	if msg.requestID != 0 && msg.requestID == m.eco.awaiting.requestID {
+		await := m.eco.awaiting
+		m.eco.awaiting = ecoAwait{}
+		effect = m.finishEcoAwait(await, entry)
+	}
+	m.refreshDetail()
+	return effect
+}
+
+func (m *App) finishEcoAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
+	if await.action == "add" {
+		if !m.search.active || !m.search.fetchingVersion {
+			return nil
+		}
+		m.search.fetchingVersion = false
+		if entry.err != nil {
+			m.search.err = fmt.Errorf("%s", redactCredentials(entry.err.Error()))
+			return nil
+		}
+		m.search.closeOverlay()
+		m.search.input.Blur()
+		return m.continueEcoAction(await, *entry.info)
+	}
+	// The row may be gone after a reload; then the answer only fills the
+	// cache.
+	if await.project == nil || !m.hasEcoProject(await.project) {
+		return nil
+	}
+	m.ctx.StatusLine = ""
+	if entry.err != nil {
+		title := map[string]string{"versions": "No version picker", "notes": "No release notes"}[await.action]
+		return m.refusalStatus(title, redactCredentials(entry.err.Error()))
+	}
+	return m.continueEcoAction(await, *entry.info)
+}
+
+func (m *App) continueEcoAction(await ecoAwait, info ecosystem.PackageInfo) ui.Effect {
+	switch await.action {
+	case "versions":
+		return m.openEcoVersionPicker(await.row, info)
+	case "notes":
+		return m.openEcoReleaseNotesWith(await.row, info)
+	case "add":
+		if m.search.active {
+			m.search.fetchingVersion = false
+			m.search.closeOverlay()
+			m.search.input.Blur()
+		}
+		var targets []*ecoProject
+		if selected := m.selectedEco(); selected != nil {
+			targets = []*ecoProject{selected}
+		}
+		m.ecoPicker = newEcoVersionPicker(m, info, await.project)
+		m.ecoPicker.addMode, m.ecoPicker.targets = true, targets
+		return nil
+	}
+	return nil
+}
+
+func (m *App) hasEcoProject(p *ecoProject) bool {
+	for _, q := range m.eco.projects {
+		if q == p {
+			return true
+		}
+	}
+	return false
+}
+
+// ecoPackageInfo is the cached registry data of the row's package, or nil.
+func (m *App) ecoPackageInfo(row packageRow) *ecosystem.PackageInfo {
+	return m.cachedEcoPackage(ecoPackageKey(row.eco.project(), row.eco.dep.Source, row.eco.dep.Name))
+}
+
+// ecoLookupRefusal explains why v, t, or n cannot ask a registry about the
+// row's package, or "".
+func ecoLookupRefusal(row packageRow) string {
+	if row.eco.dep.Source == "" {
+		return row.ref.Name + " comes from no registry Guget can ask (a workspace package, a path, or a repository)"
+	}
+	return ""
+}
+
+// --- v: choose a version ---
+
+func (m *App) openEcoVersions(row packageRow) ui.Effect {
+	if problem := ecoLookupRefusal(row); problem != "" {
+		return m.refusalStatus("No version picker", problem)
+	}
+	return m.awaitEcoPackage("versions", row, row.eco.project(), row.eco.dep.Source, row.eco.dep.Name)
+}
+
+func (m *App) openEcoVersionPicker(row packageRow, info ecosystem.PackageInfo) ui.Effect {
+	if len(info.Versions) == 0 {
+		return m.refusalStatus("No version picker", row.ref.Name+": the registry lists no versions")
+	}
+	m.ctx.StatusLine = ""
+	m.ecoPicker = newEcoVersionPicker(m, info, row.eco.project())
+	m.ecoPicker.row = row
+	m.ecoPicker.cursor = m.ecoPicker.defaultCursor()
+	return nil
+}
+
+// ecoScopeRefs are the declarations an update of row changes: the row's
+// own, or with scopeAll every editable declaration of the package with the
+// same kind in its ecosystem.
+func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
+	if scope != scopeAll {
+		return e.refs
+	}
+	var refs []ecoRef
+	id := e.project().project.Ecosystem
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem != id {
+			continue
+		}
+		for i, dep := range p.project.Dependencies {
+			if dep.Name == e.dep.Name && dep.Kind == e.dep.Kind && dep.Edit.Supported {
+				refs = append(refs, ecoRef{p, i})
+			}
+		}
+	}
+	return refs
+}
+
+// applyEcoVersion writes version into the row's declarations (u, enter) or
+// every declaration of the package (U), each in its spec's own style.
+func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope) ui.Effect {
+	e := row.eco
+	if e.readOnly() {
+		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
+	}
+	if m.eco.refreshing > 0 {
+		return m.setStatus("Not updated: wait for "+m.refreshWait()+" to finish", true)
+	}
+	if !m.canMutate() {
+		return m.setStatus("Wait for the save or workspace reload to finish", false)
+	}
+	refs := m.ecoScopeRefs(e, scope)
+	v := e.versioning()
+	for _, ref := range refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		if _, ok := v.Rewrite(dep.EffectiveSpec, version); !ok {
+			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
+		}
+	}
+	up, err := planEcoUpdate(refs, func(r packageRow) (string, bool) {
+		if current := r.eco.current; current != "" {
+			if c, ok := v.Compare(current, version); ok && c == 0 {
+				return "", false
+			}
+		}
+		return version, false
+	})
+	if err != nil {
+		return m.refusalStatus("Not updated", err.Error())
+	}
+	if len(up.changes) == 0 {
+		return m.setStatus(fmt.Sprintf("%s is already at %s", row.ref.Name, version), false)
+	}
+	key := "u"
+	if scope == scopeAll {
+		key = "U"
+	}
+	return m.applyEcoUpdate(up, row.ref.Name, version, key)
+}
+
+// applyEcoUpdate applies a planned update of name, which wrote written, and
+// reports it on the status line; key is the key that runs it again for a
+// second entry in a file.
+func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect {
+	plan, err := edit.NewPlan(up.changes...)
+	if err != nil {
+		return m.refusalStatus("Not updated", err.Error())
+	}
+	// Remember the edits for the next lockfile update. A write that fails
+	// leaves an extra name here, which only widens that update.
+	if m.eco.pending == nil {
+		m.eco.pending = pendingChanges{}
+	}
+	touched := touchedByUpdate(up.edited, m.eco.projects, m.eco.pending.add)
+	skipped, loading, again := up.skipped, up.loading, up.again
+	hint := ecoLockfileHint(touched)
+	return m.applyEcoPlan(plan, func(changed int) string {
+		summary := mutationSummary("update", name, written, changed, 0)
+		if changed > 0 {
+			if skipped > 0 {
+				summary += fmt.Sprintf("; %d already newer", skipped)
+			}
+			if loading > 0 {
+				summary += fmt.Sprintf("; %d still loading", loading)
+			}
+			if again > 0 {
+				summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
+			}
+			summary += hint
+		}
+		return summary
+	})
+}
+
+// applyEcoPlan writes plan off the event loop and reloads; summary words
+// the result from the number of files changed.
+func (m *App) applyEcoPlan(plan edit.Plan, summary func(changed int) string) ui.Effect {
+	m.ctx.Saving = true
+	m.savingSince = m.timeNow()
+	ctx := m.ecoContext()
+	selection := m.rowReloadSelection()
+	return func() ui.Event {
+		result, err := plan.ApplyContextBuffered(ctx)
+		if len(result.Unrecovered) > 0 {
+			err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
+		}
+		text := summary(len(result.Changed))
+		return writeResultMsg{
+			err:       err,
+			summary:   text,
+			written:   len(result.Changed),
+			reload:    len(result.Changed) > 0,
+			selection: selection,
+		}
+	}
+}
+
+// ecoLockfileHint says how to bring the lockfiles of touched along, after
+// a status line.
+func ecoLockfileHint(touched []*ecoProject) string {
+	steps := lockfileRefreshes(touched, nil)
+	switch {
+	case len(steps) == 1:
+		return "; r " + steps[0].verb() + "s " + steps[0].lockfile
+	case len(steps) > 1 && allRestore(steps):
+		return "; R restores their LibMan libraries"
+	case len(steps) > 1:
+		return "; R updates the lockfiles"
+	}
+	return ""
+}
+
+// --- d: remove ---
+
+// ecoRemoveRefs are the declarations d removes: the row's in the selected
+// project, or from All Projects every declaration of the package in its
+// ecosystem.
+func (m *App) ecoRemoveRefs(e *ecoRow) []ecoRef {
+	if m.selectedEco() != nil {
+		return e.refs
+	}
+	var refs []ecoRef
+	id := e.project().project.Ecosystem
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem != id {
+			continue
+		}
+		for i, dep := range p.project.Dependencies {
+			if samePackage(id, dep.Name, e.dep.Name) {
+				refs = append(refs, ecoRef{p, i})
+			}
+		}
+	}
+	return refs
+}
+
+func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
+	if !m.canMutate() {
+		return nil
+	}
+	m.confirmRemove = newConfirmRemove(m, row.ref.Name)
+	m.confirmRemove.ecoRefs = m.ecoRemoveRefs(row.eco)
+	m.ctx.StatusLine = ""
+	return nil
+}
+
+func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
+	if m.eco.refreshing > 0 {
+		return m.setStatus("Not removed: wait for "+m.refreshWait()+" to finish", true)
+	}
+	if !m.canMutate() {
+		return nil
+	}
+	plan, err := planEcoRemove(refs)
+	if err != nil {
+		return m.refusalStatus("Not removed", err.Error())
+	}
+	if len(plan.changes) == 0 {
+		if plan.refused > 0 {
+			return m.refusalStatus("Not removed", strings.TrimSuffix(plan.refusal, "."))
+		}
+		return m.setStatus(name+" unchanged", false)
+	}
+	transaction, err := edit.NewPlan(plan.changes...)
+	if err != nil {
+		return m.refusalStatus("Not removed", err.Error())
+	}
+	hint := ecoLockfileHint(plan.touched)
+	refused, refusal, again := plan.refused, plan.refusal, plan.again
+	return m.applyEcoPlan(transaction, func(changed int) string {
+		summary := mutationSummary("remove", name, "", changed, 0)
+		if changed > 0 {
+			if refused > 0 {
+				summary += fmt.Sprintf("; %d not removed: %s", refused, strings.TrimSuffix(refusal, "."))
+			}
+			if again > 0 {
+				summary += fmt.Sprintf("; press d again for %d more in the same file", again)
+			}
+			summary += hint
+		}
+		return summary
+	})
+}
+
+// --- / add ---
+
+// addEcoPackage declares name at version in kind in each target.
+func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) ui.Effect {
+	if m.eco.refreshing > 0 {
+		return m.setStatus("Not added: wait for "+m.refreshWait()+" to finish", true)
+	}
+	if !m.canMutate() {
+		return m.setStatus("Wait for the save or workspace reload to finish", false)
+	}
+	kinds := make([]string, len(targets))
+	for i := range kinds {
+		kinds[i] = kind
+	}
+	from := m.eco.addFrom
+	plan, err := planEcoAddFrom(targets, kinds, name, version, from)
+	if err != nil {
+		return m.refusalStatus("Not added", err.Error())
+	}
+	written := version
+	if from != "" {
+		written += " from " + from
+	}
+	if len(plan.changes) == 0 {
+		if plan.refused > 0 {
+			return m.refusalStatus("Not added", strings.TrimSuffix(plan.refusal, "."))
+		}
+		return m.setStatus(name+" unchanged", false)
+	}
+	transaction, err := edit.NewPlan(plan.changes...)
+	if err != nil {
+		return m.refusalStatus("Not added", err.Error())
+	}
+	if m.eco.pending == nil {
+		m.eco.pending = pendingChanges{}
+	}
+	for _, p := range plan.touched {
+		m.eco.pending.addName(p.project.Manifest, name, kind)
+	}
+	hint := ecoLockfileHint(plan.touched)
+	refused, refusal, again := plan.refused, plan.refusal, plan.again
+	return m.applyEcoPlan(transaction, func(changed int) string {
+		summary := mutationSummary("add", name, written, changed, 0)
+		if changed > 0 {
+			if refused > 0 {
+				summary += fmt.Sprintf("; %d not added: %s", refused, strings.TrimSuffix(refusal, "."))
+			}
+			if again > 0 {
+				summary += fmt.Sprintf("; %d more share a file, add them again", again)
+			}
+			summary += hint
+		}
+		return summary
+	})
+}
+
+// addName records a dependency guget declared in manifest, for the next
+// lockfile update.
+func (c pendingChanges) addName(manifest, name, kind string) {
+	if c[manifest] == nil {
+		c[manifest] = make(map[string]bool)
+	}
+	c[manifest][pendingKey(ecosystem.Dependency{Name: name, Kind: kind})] = true
+}
+
+// chooseEcoKind continues an add once its version is chosen: the section to
+// add to, when the project offers more than one, then the projects.
+func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []*ecoProject) ui.Effect {
+	kindProject := source
+	if len(targets) > 0 {
+		kindProject = targets[0]
+	}
+	pm, err := packageManagerOf(kindProject.adapter)
+	if err != nil {
+		return m.refusalStatus("Not added", err.Error())
+	}
+	kinds := pm.AddKinds(kindProject.project)
+	if len(kinds) == 0 {
+		return m.refusalStatus("Not added", ecoProjectName(kindProject)+" offers no section to add a package to")
+	}
+	if len(kinds) == 1 {
+		return m.chooseEcoTargets(name, version, kinds[0], source, targets)
+	}
+	items := make([]ecoChoiceItem, len(kinds))
+	for i, kind := range kinds {
+		items[i] = ecoChoiceItem{label: kind}
+	}
+	items[0].note = "default"
+	m.ecoChoice = newEcoChooser(m, "Add as", name+" "+version, items, false, func(chosen []int) ui.Effect {
+		return m.chooseEcoTargets(name, version, kinds[chosen[0]], source, targets)
+	})
+	return nil
+}
+
+// chooseEcoTargets asks which projects of the ecosystem get the package,
+// unless the targets are known.
+func (m *App) chooseEcoTargets(name, version, kind string, source *ecoProject, targets []*ecoProject) ui.Effect {
+	if len(targets) > 0 {
+		return m.addEcoPackage(name, version, kind, targets)
+	}
+	id := source.project.Ecosystem
+	var candidates []*ecoProject
+	var items []ecoChoiceItem
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem != id || isProjectFile(filepath.Base(p.project.Manifest)) {
+			continue
+		}
+		item := ecoChoiceItem{label: ecoProjectName(p), note: m.relativePath(p.project.Manifest)}
+		if declares(p, name) {
+			item.disabled = true
+			item.note = "declares " + name
+		} else if _, err := chooseSource(p, m.eco.addFrom); err != nil {
+			item.disabled = true
+			item.note = "no " + m.eco.addFrom + " source"
+		}
+		candidates = append(candidates, p)
+		items = append(items, item)
+	}
+	enabled := 0
+	last := -1
+	for i, item := range items {
+		if !item.disabled {
+			enabled++
+			last = i
+		}
+	}
+	switch {
+	case enabled == 0:
+		return m.setStatus("▲ "+name+" is in every "+m.ecosystemName(id)+" project", true)
+	case len(items) == 1:
+		return m.addEcoPackage(name, version, kind, []*ecoProject{candidates[last]})
+	}
+	m.ecoChoice = newEcoChooser(m, "Add to projects", name+" "+version+" · "+kind, items, true, func(chosen []int) ui.Effect {
+		var picked []*ecoProject
+		for _, i := range chosen {
+			picked = append(picked, candidates[i])
+		}
+		return m.addEcoPackage(name, version, kind, picked)
+	})
+	return nil
+}
+
+// --- t and T: dependencies ---
+
+// openEcoDeps lists what the row's version declares (t).
+func (m *App) openEcoDeps(row packageRow) ui.Effect {
+	if problem := ecoLookupRefusal(row); problem != "" {
+		return m.refusalStatus("No tree", problem)
+	}
+	e := row.eco
+	version := e.current
+	if version == "" {
+		version = e.dep.Resolved
+	}
+	if version == "" {
+		version = e.versioning().Floor(e.dep.EffectiveSpec)
+	}
+	if version == "" {
+		return m.refusalStatus("No tree", row.ref.Name+" has no single version to read dependencies of")
+	}
+	m.ctx.StatusLine = ""
+	m.depTree = newDepTreeOverlay(m, row.ref.Name+" "+version, true)
+	p, name, requestID, ctx := e.project(), e.dep.Name, m.depTree.requestID, m.depTree.ctx
+	return func() ui.Event {
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			return ecoTreeReadyMsg{requestID: requestID, err: err}
+		}
+		deps, err := pm.Dependencies(ctx, p.project, name, version)
+		if err != nil {
+			return ecoTreeReadyMsg{requestID: requestID, err: err}
+		}
+		return ecoTreeReadyMsg{requestID: requestID, render: func(width int) string { return m.renderEcoDeps(deps, width) }}
+	}
+}
+
+// openEcoGraph shows the selected project's resolved graph (T).
+func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
+	m.ctx.StatusLine = ""
+	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
+	requestID, ctx := m.depTree.requestID, m.depTree.ctx
+	return func() ui.Event {
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			return ecoTreeReadyMsg{requestID: requestID, err: err}
+		}
+		g, err := pm.Graph(ctx, p.project)
+		if err != nil {
+			return ecoTreeReadyMsg{requestID: requestID, err: err}
+		}
+		title := ecoProjectName(p) + " (resolved packages"
+		if g.From != "" {
+			title += ", from " + g.From
+		}
+		return ecoTreeReadyMsg{requestID: requestID, title: title + ")", render: func(width int) string { return renderEcoGraph(g, width) }}
+	}
+}
+
+func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) {
+	s := &m.depTree
+	if !s.active || msg.requestID != s.requestID {
+		return
+	}
+	s.loading = false
+	s.err = msg.err
+	if msg.err != nil {
+		s.err = fmt.Errorf("%s", redactCredentials(msg.err.Error()))
+	}
+	if msg.title != "" {
+		s.title = msg.title
+	}
+	if msg.render != nil {
+		render := msg.render
+		s.ecoRender = func() string { return render(s.vp.Width()) }
+		s.content = s.ecoRender()
+	}
+	s.vp.SetContent(s.buildContent())
+}
+
+// renderEcoDeps lists declared dependencies by section, as t shows a NuGet
+// package's dependency groups.
+func (m *App) renderEcoDeps(deps []ecosystem.DeclaredDependency, width int) string {
+	if len(deps) == 0 {
+		return styleMuted.Render("(no dependencies)")
+	}
+	var kinds []string
+	byKind := map[string][]ecosystem.DeclaredDependency{}
+	for _, dep := range deps {
+		kind := dep.Kind
+		if kind == "" {
+			kind = "dependencies"
+		}
+		if _, seen := byKind[kind]; !seen {
+			kinds = append(kinds, kind)
+		}
+		byKind[kind] = append(byKind[kind], dep)
+	}
+	nameW := 20
+	for _, dep := range deps {
+		nameW = max(nameW, len(dep.Name))
+	}
+	nameW = min(nameW+2, max(10, width/2))
+	var sb strings.Builder
+	for _, kind := range kinds {
+		sb.WriteString(styleAccentBold.Render("["+kind+"]") + "\n")
+		for _, dep := range byKind[kind] {
+			icon, iconStyle := " ", styleMuted
+			if row := m.rowByName(dep.Name); row != nil {
+				icon, iconStyle = row.statusIcon(), row.statusStyle()
+			}
+			spec := dep.Spec
+			if spec == "" {
+				spec = "any"
+			}
+			line := "  " + iconStyle.Render(icon) + " " + styleText.Render(padRight(truncate(dep.Name, max(1, nameW-1)), nameW)) + styleSubtle.Render(spec)
+			if dep.Condition != "" {
+				line += styleMuted.Render("  " + dep.Condition)
+			}
+			sb.WriteString(truncateStyled(line, max(1, width)) + "\n")
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// Limits that keep a large graph's tree readable and cheap to draw.
+const (
+	ecoGraphMaxDepth = 16
+	ecoGraphMaxLines = 3000
+)
+
+// renderEcoGraph draws a resolved graph as a tree from the packages the
+// project declares. A package already drawn is marked, not repeated, so
+// cycles and shared subtrees stay finite.
+func renderEcoGraph(g ecosystem.Graph, width int) string {
+	if len(g.Nodes) == 0 {
+		return styleMuted.Render("(no packages)")
+	}
+	required := make([]bool, len(g.Nodes))
+	var roots []int
+	direct := 0
+	for i, node := range g.Nodes {
+		if node.Direct {
+			roots = append(roots, i)
+			direct++
+		}
+		for _, r := range node.Requires {
+			if r >= 0 && r < len(required) {
+				required[r] = true
+			}
+		}
+	}
+	if len(roots) == 0 {
+		for i := range g.Nodes {
+			if !required[i] {
+				roots = append(roots, i)
+			}
+		}
+	}
+	byName := func(list []int) []int {
+		out := append([]int(nil), list...)
+		sort.SliceStable(out, func(a, b int) bool {
+			return strings.ToLower(g.Nodes[out[a]].Name) < strings.ToLower(g.Nodes[out[b]].Name)
+		})
+		return out
+	}
+	var lines []string
+	lines = append(lines, styleMuted.Render(fmt.Sprintf("%s, %d direct", plural(len(g.Nodes), "package"), direct)), "")
+	drawn := make([]bool, len(g.Nodes))
+	truncated := false
+	var walk func(i int, prefix string, last bool, depth int)
+	walk = func(i int, prefix string, last bool, depth int) {
+		if len(lines) >= ecoGraphMaxLines {
+			truncated = true
+			return
+		}
+		node := g.Nodes[i]
+		branch, next := "├─ ", "│  "
+		if last {
+			branch, next = "└─ ", "   "
+		}
+		if depth == 0 {
+			branch, next = "", ""
+		}
+		line := styleBorder.Render(prefix+branch) + styleText.Render(node.Name) + " " + styleSubtle.Render(node.Version)
+		children := byName(node.Requires)
+		if drawn[i] && len(children) > 0 {
+			lines = append(lines, truncateStyled(line+styleMuted.Render(" (above)"), max(1, width)))
+			return
+		}
+		drawn[i] = true
+		lines = append(lines, truncateStyled(line, max(1, width)))
+		if depth >= ecoGraphMaxDepth {
+			return
+		}
+		for k, child := range children {
+			if child >= 0 && child < len(g.Nodes) {
+				walk(child, prefix+next, k == len(children)-1, depth+1)
+			}
+		}
+	}
+	for _, root := range byName(roots) {
+		walk(root, "", true, 0)
+	}
+	if truncated {
+		lines = append(lines, styleMuted.Render(fmt.Sprintf("… more than %d lines; the rest is left out", ecoGraphMaxLines)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// --- n: release notes ---
+
+func (m *App) openEcoReleaseNotes(row packageRow) ui.Effect {
+	if problem := ecoLookupRefusal(row); problem != "" {
+		return m.refusalStatus("No release notes", problem)
+	}
+	return m.awaitEcoPackage("notes", row, row.eco.project(), row.eco.dep.Source, row.eco.dep.Name)
+}
+
+// openEcoReleaseNotesWith shows the GitHub releases of the package's
+// repository, or says where its notes may be when it has none on GitHub.
+func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo) ui.Effect {
+	owner, repo := parseGitHubRepo(info.Repository)
+	if owner == "" {
+		owner, repo = parseGitHubRepo(info.Homepage)
+	}
+	if owner == "" || repo == "" {
+		name := row.ref.Name
+		switch page := row.eco.project().adapter.PackageURL(row.eco.dep); {
+		case info.Repository != "":
+			return m.refusalStatus("No release notes", fmt.Sprintf("Guget reads release notes from GitHub releases; %s's repository is %s", name, redactURL(info.Repository)))
+		case page != "":
+			return m.refusalStatus("No release notes", fmt.Sprintf("%s names no GitHub repository; see %s", name, page))
+		default:
+			return m.refusalStatus("No release notes", name+" names no GitHub repository, where Guget reads release notes")
+		}
+	}
+	m.ctx.StatusLine = ""
+	m.releaseNotes.closeOverlay()
+	name := info.Name
+	if name == "" {
+		name = row.ref.Name
+	}
+	rn := newReleaseNotesOverlay(m, name+" — Release Notes")
+	rn.githubOnly = true
+	rn.ghOwner, rn.ghRepo, rn.ghLoading = owner, repo, true
+	rn.activeTab = tabReleases
+	m.releaseNotes = rn
+	return fetchGitHubReleasesCmd(rn.ctx, owner, repo, rn.requestID)
+}
