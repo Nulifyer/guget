@@ -99,3 +99,23 @@ func planRestore(workspace, requested []*ParsedProject, changed []string) []rest
 }
 
 func describeRestorePlan(w io.Writer, steps []restoreStep) { nuget.DescribeRestorePlan(w, steps) }
+
+type sharedOwner = nuget.SharedOwner
+
+func sharedOwnersFor(mapping *PackageSourceMapping, projects, targets []*ParsedProject, packageID string) []sharedOwner {
+	return nuget.SharedOwnersFor(mapping, projects, targets, packageID)
+}
+
+func sharedAddOwners(mapping *PackageSourceMapping, targets []*ParsedProject, packageID string) []sharedOwner {
+	return nuget.SharedAddOwners(mapping, targets, packageID)
+}
+
+func versionListed(info *PackageInfo, expression string) bool {
+	return nuget.VersionListed(info, expression)
+}
+
+func metadataAnswered(metadata packageMetadata) bool { return nuget.MetadataAnswered(metadata) }
+
+func sharedOwnerVersionProblem(owner sharedOwner, packageID, version string, metadataFor func(*ParsedProject) packageMetadata) (problem string, missing bool) {
+	return nuget.SharedOwnerVersionProblem(owner, packageID, version, metadataFor)
+}

@@ -97,12 +97,12 @@ func (m *App) sharedOwnerProblem(packageID, version string, targets []mutationTa
 	}
 	result := m.ctx.Results[packageID]
 	for _, owner := range sharedOwnersFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, projects, packageID) {
-		name := filepath.Base(owner.path)
+		name := filepath.Base(owner.Path)
 		switch {
 		case result.pkg == nil:
-			return fmt.Sprintf("%s %s cannot be checked: its metadata is not loaded for the projects sharing %s (%s)", packageID, version, name, owner.consumerNames())
+			return fmt.Sprintf("%s %s cannot be checked: its metadata is not loaded for the projects sharing %s (%s)", packageID, version, name, owner.ConsumerNames())
 		case !versionListed(result.pkg, version):
-			return fmt.Sprintf("%s %s is not available from the NuGet sources of every project sharing %s (%s)", packageID, version, name, owner.consumerNames())
+			return fmt.Sprintf("%s %s is not available from the NuGet sources of every project sharing %s (%s)", packageID, version, name, owner.ConsumerNames())
 		}
 	}
 	return ""

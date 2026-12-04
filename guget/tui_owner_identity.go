@@ -1,44 +1,20 @@
 package main
 
 import (
-	"path/filepath"
-	"runtime"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/set"
 )
 
-// snapshotPackageOwner reads only immutable discovery state. Filesystem identity
-// resolution happens while parsing; row rendering must never resolve symlinks.
 func snapshotPackageOwner(project *ParsedProject, packageID string) string {
-	source := project.SourceFileForPackage(packageID)
-	if identity := project.PackageOwnerIdentities[source]; identity != "" {
-		return snapshotOwnerKey(identity)
-	}
-	// Synthetic/read-only snapshots can lack a resolved identity. Keep their
-	// lexical identity without probing paths that may now be missing or remote.
-	return snapshotOwnerKey(filepath.Clean(source))
+	return nuget.PackageOwner(project, packageID)
 }
 
-func snapshotOwnerKey(path string) string {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.ToLower(path)
-	}
-	return path
-}
+func snapshotOwnerKey(path string) string { return nuget.OwnerKey(path) }
 
 func snapshotAffectedProjects(projects, selected []*ParsedProject, packageID string) []*ParsedProject {
-	owners := make(map[string]struct{}, len(selected))
-	for _, project := range selected {
-		owners[snapshotPackageOwner(project, packageID)] = struct{}{}
-	}
-	consumers := make([]*ParsedProject, 0, len(selected))
-	for _, project := range projects {
-		if _, ok := owners[snapshotPackageOwner(project, packageID)]; ok {
-			consumers = append(consumers, project)
-		}
-	}
-	return consumers
+	return nuget.AffectedProjects(projects, selected, packageID)
 }
 
 // Build once per view refresh. Looking up a row must not rescan every project

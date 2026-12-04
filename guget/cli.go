@@ -1677,7 +1677,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 			request.Projects = append(request.Projects, target.FilePath)
 		}
 		for _, owner := range owners {
-			for _, path := range owner.consumerPaths() {
+			for _, path := range owner.ConsumerPaths() {
 				if !slices.Contains(request.Projects, path) {
 					request.Projects = append(request.Projects, path)
 				}
@@ -1735,7 +1735,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		}, policy)
 		shared := make(map[string]sharedOwner, len(owners))
 		for _, owner := range owners {
-			shared[snapshotPackageOwner(owner.consumers[0], packageID)] = owner
+			shared[snapshotPackageOwner(owner.Consumers[0], packageID)] = owner
 		}
 		warn := func(format string, args ...any) {
 			if warning := fmt.Sprintf(format, args...); !slices.Contains(sharedWarnings, warning) {
@@ -1749,11 +1749,11 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 			if !isShared {
 				return own(project, installed)
 			}
-			name := filepath.Base(owner.path)
-			combined := intersectScopedMetadata(owner.scopes, metadata.packages[strings.ToLower(packageID)])
+			name := filepath.Base(owner.Path)
+			combined := intersectScopedMetadata(owner.Scopes, metadata.packages[strings.ToLower(packageID)])
 			if combined.Info == nil {
 				var unknown []string
-				for _, consumer := range owner.consumers {
+				for _, consumer := range owner.Consumers {
 					if !metadataAnswered(metadata.forProject(packageID, consumer.FilePath)) {
 						unknown = append(unknown, consumer.FileName)
 					}
@@ -1762,14 +1762,14 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 					partialMetadata = true
 					warn("%s in %s left unchanged: %s takes its version from there too, and no source supplied its metadata", packageID, name, strings.Join(unknown, ", "))
 				} else {
-					warn("%s in %s left unchanged: no version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.consumerNames())
+					warn("%s in %s left unchanged: no version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())
 				}
 				return "", false
 			}
 			version, ok := latestVersionSelector(snapshot, func(*ParsedProject) *PackageInfo { return combined.Info }, policy)(project, installed)
 			if !ok {
 				if _, newer := own(project, installed); newer {
-					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.consumerNames())
+					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())
 				}
 			}
 			return version, ok
@@ -1873,12 +1873,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 
 // referencesPackage reports whether the project declares packageID.
 func referencesPackage(project *ParsedProject, packageID string) bool {
-	for ref := range project.Packages {
-		if strings.EqualFold(ref.Name, packageID) {
-			return true
-		}
-	}
-	return false
+	return nuget.ReferencesPackage(project, packageID)
 }
 
 func mutationTargetsFor(projects []*ParsedProject) []mutationTarget {
