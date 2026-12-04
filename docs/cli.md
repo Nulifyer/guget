@@ -625,7 +625,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits. |
@@ -934,8 +934,13 @@ The range keeps its style: `^1.2.3` becomes `^1.3.0`. A version from a shared
 entry, such as a catalog, a property, or `[workspace.dependencies]`, is
 changed in that entry, and the plan lists that file once. Each declaration
 moves to its own target, and a declaration already at or past its target is
-left alone, so `update` never lowers a version. `--include-pinned` applies to
-NuGet only.
+left alone, so `update` never lowers a version. Exact pins, such as Cargo's
+`=1.2.3`, Python's `==1.2.3`, or Maven's `[1.2.3]`, follow the TUI: `--all`
+and `update` without a package leave them where they are, the plan lists each
+file with the operation `skip (pinned)`, and `skipped` counts them, unless you
+pass `--include-pinned`. A pin in a manifest named with `--file` moves and
+keeps its form, as `u` moves one inside a project; only NuGet refuses a
+`--file` pin without `--include-pinned`.
 
 When more than one ecosystem declares the package, such as a NuGet package
 and an npm package with the same name, `update` exits 4 and asks for
@@ -948,7 +953,11 @@ Inside the declared range, when the project's lockfile records the package,
 `update` moves the lockfile alone with the package manager's own one-package
 update and leaves the manifest as it is: `cargo update --precise`,
 `uv lock --upgrade-package`, and, when the version is the one the tool would
-choose itself, `poetry update`, `pdm update`, and `npm update`. The
+choose itself, `poetry update`, `pdm update`, and `npm update`. Those three
+take no version, so `update --version` asks the registry what the tool would
+choose, as `u` knows it, but only for a version inside the range above the
+locked one; if the registry does not answer, the manifest is edited instead,
+with a warning. The
 [TUI](tui.md#update-a-package-in-another-ecosystem) lists the commands. The
 plan lists such a move with the operation `update lockfile` and the lockfile
 as its path; a dry run runs nothing. The command runs without `--restore`,

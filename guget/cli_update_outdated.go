@@ -240,6 +240,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			readOnly++
 			continue
 		}
+		if l.pinned && !args.bools["include-pinned"] {
+			pinned++
+			continue
+		}
 		add(row.Ecosystem, row.Package, row.ProjectPath)
 	}
 	notes := warnings

@@ -50,10 +50,14 @@ func TestChooseUpdate(t *testing.T) {
 	if len(c.Unchanged) != 1 || c.Unchanged[0].Project != current || c.UnchangedVersions[0] != "2.0.0" {
 		t.Errorf("unchanged %v at %v", c.Unchanged, c.UnchangedVersions)
 	}
+	// Pins lists every pin left where it is, the one at its target too.
+	if len(c.Pins) != 2 || c.Pins[0].Project != pinBehind || c.Pins[1].Project != pinAt {
+		t.Errorf("pins %v", c.Pins)
+	}
 
 	// Inside a project the pin moves like any other declaration.
 	c = model.ChooseUpdate(refs, model.UpdateOptions{}, pick)
-	if c.Pinned != 0 || len(c.Edited) != 2 || c.Edited[1].Project != pinBehind || c.Skipped != 2 {
+	if c.Pinned != 0 || len(c.Pins) != 0 || len(c.Edited) != 2 || c.Edited[1].Project != pinBehind || c.Skipped != 2 {
 		t.Errorf("without SkipPins: edited %v, pinned %d, skipped %d", c.Edited, c.Pinned, c.Skipped)
 	}
 

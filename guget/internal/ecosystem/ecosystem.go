@@ -947,6 +947,23 @@ func keyOf(project Project, dep Dependency) pickKey {
 	return pickKey{project.Manifest, dep.Name, dep.EffectiveSpec, dep.Source}
 }
 
+// ToolPicker is an adapter whose package manager moves a package in the
+// lockfile alone only to a version it picks itself: npm update, poetry
+// update, and pdm update take no version. UpdateVersion makes that move
+// only when the version asked for is the tool's pick, which it learns from
+// the last Assess of the dependency (PickMemo), and edits the manifest
+// otherwise. A front end that plans a version it did not take from an
+// assessment (the CLI's update --version) asks NeedsPick first and
+// assesses the dependency only when the answer is yes, so no registry is
+// asked when its answer cannot change the plan.
+type ToolPicker interface {
+	// NeedsPick reports whether UpdateVersion could move
+	// project.Dependencies[dep] to version in the lockfile alone, were
+	// version the tool's own pick: the project's tool moves it that way,
+	// and version is above the locked version and inside the declared spec.
+	NeedsPick(project Project, dep int, version string) bool
+}
+
 // Set records version as the tool's pick for dep of project.
 func (p *PickMemo) Set(project Project, dep Dependency, version string) {
 	p.mu.Lock()

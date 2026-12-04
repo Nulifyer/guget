@@ -73,6 +73,22 @@ func TestUpdateVersionMovesNpmLockfileOnlyToNpmsOwnPick(t *testing.T) {
 	}
 	isEdit := func(u ecosystem.Update) bool { return len(u.Commands) == 0 && len(u.Changes) == 1 }
 
+	// NeedsPick says which versions an Assess could turn into a move:
+	// upwards, inside the range, never for an exact version's edit.
+	for _, tt := range []struct {
+		name, version string
+		want          bool
+	}{
+		{"semver", "7.7.3", true},
+		{"semver", "7.5.0", false}, // already there
+		{"semver", "8.0.0", false}, // past the range
+		{"pinned", "1.1.0", false}, // the exact spec does not allow it
+	} {
+		if got := a.NeedsPick(p, depIndex(t, p, tt.name), tt.version); got != tt.want {
+			t.Errorf("NeedsPick(%s, %s) = %v, want %v", tt.name, tt.version, got, tt.want)
+		}
+	}
+
 	// Before Assess guget cannot tell what npm would pick: it edits.
 	if u := update("semver", "7.7.3"); !isEdit(u) {
 		t.Errorf("before Assess: %d edits, %v; want one edit", len(u.Changes), u.Commands)

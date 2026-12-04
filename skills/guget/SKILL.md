@@ -140,9 +140,10 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - Each declaration gets its own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
    - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
 
-   **NuGet exact pins**
-   - `update --all` skips them (operation `skip (pinned)`, counted in `skipped`), and `update --file` refuses them with exit 4.
-   - Pass `--include-pinned` only when the user asked to move pins; the brackets stay.
+   **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `==1.2.3`, Maven `[1.2.3]`)
+   - `update --all` skips them in every ecosystem (operation `skip (pinned)`, counted in `skipped`).
+   - `update --file` refuses a NuGet pin with exit 4; other ecosystems move a pin in a `--file` manifest and keep its form.
+   - Pass `--include-pinned` only when the user asked to move pins; the pin's form stays.
 
    **Updates in other ecosystems**
    - A range keeps its style: `^1.2.3` becomes `^1.3.0`.
@@ -170,7 +171,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
      - On a change, `--interactive` requires `--restore`. Use interactive authentication only when authorized and attached to a terminal.
    - **Other ecosystems:**
      - `add`, `update`, and `remove` edit only the manifest. A warning names the lockfile, and `--restore` runs that ecosystem's lockfile command. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
-     - Exception: an `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package runs the package manager's one-package update (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`) and leaves the manifest unchanged. The plan row's operation is `update lockfile`; a failure exits 6.
+     - Exception: an `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package runs the package manager's one-package update (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`) and leaves the manifest unchanged. The plan row's operation is `update lockfile`; a failure exits 6. For Poetry, PDM, and npm, which take no version, `update --version` asks the registry first whether the tool would choose that version.
      - Without `--restore`, report that the lockfile is behind.
 
 5. Inspect package state again after applying. Confirm the requested version took effect in each selected framework or manifest, and identify effects through shared owners. Report changed files and restore or lockfile results separately. A successful dry run proves nothing changed. A restore or output failure can follow a successful file edit; inspect state before retrying.

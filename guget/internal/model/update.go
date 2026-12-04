@@ -51,6 +51,10 @@ type UpdateChoice struct {
 	// Pinned counts the exact pins SkipPins left behind their target.
 	// Pins already at their target are not counted.
 	Pinned int
+	// Pins are every exact pin SkipPins left where it is, behind its
+	// target or not, for a plan that lists each one (the CLI's
+	// "skip (pinned)" rows).
+	Pins []Ref
 }
 
 // ChooseUpdate picks each declaration's target with pick, from the
@@ -75,6 +79,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			if target != "" && !loading {
 				c.Pinned++
 			}
+			c.Pins = append(c.Pins, ref)
 			continue
 		}
 		if loading {

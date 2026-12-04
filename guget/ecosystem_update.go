@@ -37,6 +37,9 @@ type ecoUpdate struct {
 	skipped, loading, again, readOnly int
 	// pinned are exact pins a bulk TUI update left behind their target.
 	pinned int
+	// pins are every exact pin skipPins left where it is (the CLI lists
+	// each as "skip (pinned)").
+	pins []ecoRef
 	// readOnlyReason is the adapter's reason for the first read-only one.
 	readOnlyReason string
 	// unchanged are the skipped declarations, with the version each is at.
@@ -72,6 +75,7 @@ func chooseEcoUpdate(refs []ecoRef, skipPins bool, pick model.UpdatePick) ecoUpd
 		again:             c.Again,
 		readOnly:          c.ReadOnly,
 		pinned:            c.Pinned,
+		pins:              ecoRefsOf(c.Pins, owners),
 		readOnlyReason:    c.ReadOnlyReason,
 		unchanged:         ecoRefsOf(c.Unchanged, owners),
 		unchangedVersions: c.UnchangedVersions,

@@ -14,12 +14,16 @@ import (
 	"github.com/nulifyer/guget/internal/model"
 )
 
-// runEcoUpdate is update for one ecosystem other than NuGet: the TUI's u
-// (no selector), a (--latest), or an explicit --version, written into
-// each declaration in refs through the adapter, with the TUI's planner.
-// projects are every loaded project, for the lockfiles --restore updates.
-func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *planDocument, refs []ecoRef, projects []*ecoProject, explicitFiles bool, warnings []string) ExitCode {
+// planEcoUpdateCommand plans update for one ecosystem other than NuGet:
+// the TUI's u (no selector), a (--latest), or an explicit --version, for
+// each declaration in route.refs, with the TUI's planner (model.ChooseUpdate
+// and the adapter's UpdateVersion). With --all and without
+// --include-pinned, exact pins are left where they are and listed, as
+// NuGet's are; a pin named with --file moves, keeping its form, as u moves
+// one inside a project.
+func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
+	refs, projects, warnings := route.refs, route.projects, route.warnings
 	packageID := args.positionals[0]
 	version := args.value("version", "")
 	latest := version == ""
@@ -41,11 +45,11 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		if reason == "" {
 			reason = "Guget cannot edit its version"
 		}
-		return inv.fail(ExitRefused, "edit refused: %s is read-only here: %s", packageID, reason)
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is read-only here: %s", packageID, reason)
 	}
 	if version != "" {
 		if _, ok := refs[0].project.adapter.Versioning().Compare(version, version); !ok {
-			return inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, name)
+			return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, name)
 		}
 	}
 
@@ -63,10 +67,10 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
-			return ExitInterrupted
+			return mutationPlan{}, ExitInterrupted
 		}
 		if timedOut {
-			return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 		}
 		failed, reason := 0, ""
 		for _, ref := range refs {
@@ -80,20 +84,28 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		}
 		switch {
 		case failed > 0 && failed == editable:
-			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(reason))
+			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(reason))
 		case failed > 0:
 			partial = true
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
 		}
 	}
-	up, err := planEcoUpdate(ctx, refs, func(row model.Row) (string, bool) {
+	skipPins := !route.explicitFiles && !args.bools["include-pinned"]
+	up := chooseEcoUpdate(refs, skipPins, func(row model.Row) (string, bool) {
 		if !latest {
 			return versionUnlessAt(row, version), false
 		}
 		return row.UpdateTo(useStable), false
 	})
-	if err != nil {
-		return inv.fail(ExitRefused, "edit refused: %v", err)
+	if !latest {
+		pickWarnings, ok := assessToolPicks(ctx, inv, packageID, up)
+		if !ok {
+			return mutationPlan{}, ExitInterrupted
+		}
+		warnings = append(warnings, pickWarnings...)
+	}
+	if err := up.makeChanges(ctx); err != nil {
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	if up.readOnly > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d read-only declaration(s) of %s left unchanged: %s", up.readOnly, packageID, strings.TrimSuffix(up.readOnlyReason, ".")))
@@ -101,7 +113,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	if up.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this update writes; run the command again to update them", up.again, packageID))
 	}
-	if latest && len(up.edited) == 0 && up.skipped > 0 && !useStable && explicitFiles {
+	if latest && len(up.edited) == 0 && up.skipped > 0 && !useStable && route.explicitFiles {
 		// Say what a would do, as the TUI's status line does.
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
@@ -127,7 +139,8 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		}
 	}
 	// Like NuGet's update, name each file left alone because nothing newer
-	// qualifies, once per file.
+	// qualifies, and each file whose exact pin --all passed over, once per
+	// file.
 	seen := make(map[string]bool)
 	for i, ref := range up.unchanged {
 		dep := ref.project.project.Dependencies[ref.index]
@@ -137,7 +150,16 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		seen[dep.VersionOwner] = true
 		doc.Changes = append(doc.Changes, planRow{Operation: unchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner})
 	}
-	doc.Skipped = up.skipped
+	seenPins := make(map[string]bool)
+	for _, ref := range up.pins {
+		dep := ref.project.project.Dependencies[ref.index]
+		if seenPins[dep.VersionOwner] {
+			continue
+		}
+		seenPins[dep.VersionOwner] = true
+		doc.Changes = append(doc.Changes, planRow{Operation: pinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner})
+	}
+	doc.Skipped = up.skipped + len(up.pins)
 	touched := touchedByUpdate(up.changeRefs, projects, nil)
 	steps := lockfileRefreshes(touched, nil)
 	if len(steps) > 0 && !args.bools["restore"] && len(up.changes) > 0 {
@@ -145,7 +167,48 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.applyEcoChanges(ctx, inv, doc, "update", up.changes, up.moves, steps, projects, partial)
+	return r.ecoMutationPlan(up.changes, up.moves, steps, projects, partial), ExitSuccess
+}
+
+// assessToolPicks asks the registries about the declarations an explicit
+// --version could move in the lockfile alone, were the version the package
+// manager's own pick (ecosystem.ToolPicker): npm update, poetry update,
+// and pdm update take no version, so their adapters must know what the
+// tool would pick, as u knows it from the TUI's assessment. Nothing else
+// is assessed: no other plan depends on the registry, so --version asks
+// none for it. A registry that fails or does not answer in time leaves
+// the manifest edit, which reaches the same version, with a warning. ok is
+// false when ctx ended.
+func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, up ecoUpdate) (warnings []string, ok bool) {
+	var need []ecoRef
+	for i, ref := range up.edited {
+		if picker, isPicker := ref.project.adapter.(ecosystem.ToolPicker); isPicker && picker.NeedsPick(ref.project.project, ref.index, up.versions[i]) {
+			need = append(need, ref)
+		}
+	}
+	if len(need) == 0 {
+		return nil, true
+	}
+	metaCtx, cancel := metadataContext(ctx, inv)
+	assessCLIEcoProjects(metaCtx, ecoProjectsIn(need), func(id ecosystem.ID, dep ecosystem.Dependency) bool {
+		return samePackage(id, dep.Name, packageID)
+	})
+	timedOut := metadataTimedOut(ctx, metaCtx)
+	cancel()
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	if timedOut {
+		return []string{fmt.Sprintf("timed out after %s asking the registry whether the package manager's own update of %s reaches the version; the manifest is edited instead", defaultMetadataTimeout, packageID)}, true
+	}
+	for _, ref := range need {
+		if a := ref.project.assessments[ref.index]; a.Err != "" {
+			reason := strings.TrimPrefix(a.Err, ref.project.project.Dependencies[ref.index].Name+": ")
+			warnings = append(warnings, fmt.Sprintf("could not ask the registry whether %s's own update of %s reaches the version: %s; the manifest is edited instead", ref.project.project.Tool, packageID, reason))
+			break
+		}
+	}
+	return warnings, true
 }
 
 // lockfileMoveOperation marks a plan row for an update inside the declared
@@ -153,118 +216,29 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 // manifest as it is.
 const lockfileMoveOperation = "update lockfile"
 
-// applyEcoChanges finishes add, update, or remove in an ecosystem other
-// than NuGet once doc holds the planned rows and warnings: a dry run emits
-// the plan; otherwise the changes are applied as one transaction, rolled
-// back on failure, then an update's lockfile moves run, and with --restore
-// the lockfiles in steps are updated. A failed move exits 6, as a failed
-// lockfile update does. partial turns a success into ExitPartial.
-func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, changes []edit.Change, moves, steps []lockfileRefresh, projects []*ecoProject, partial bool) ExitCode {
-	args := inv.args
-	if args.bools["dry-run"] {
-		if args.bools["restore"] {
-			doc.Restore = "skipped-dry-run"
-		}
-		code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumns})
-		if code == ExitSuccess && partial {
-			return ExitPartial
-		}
-		return code
-	}
-	if ctx.Err() != nil {
-		return ExitInterrupted
-	}
-	applyResult := cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns}
-	var result edit.Result
-	if len(changes) > 0 {
-		plan, err := edit.NewPlan(changes...)
-		if err != nil {
-			return inv.fail(ExitRefused, "edit refused: %v", err)
-		}
-		result, err = plan.ApplyContext(ctx)
-		if err != nil {
-			doc.Status = "failed"
-			doc.Changed = append(doc.Changed, result.Changed...)
-			doc.RolledBack = append(doc.RolledBack, result.RolledBack...)
-			doc.Conflicting = append(doc.Conflicting, result.Conflicting...)
-			doc.Unrecovered = append(doc.Unrecovered, result.Unrecovered...)
-			code := inv.fail(ExitWrite, "apply failed: %v", err)
-			message := logging.RedactCredentials(inv.failure)
-			doc.Error = &message
-			if len(result.Unrecovered) > 0 {
-				fmt.Fprintf(r.stderr, "guget: inspect and recover these files before retrying: %s\n", strings.Join(doc.Unrecovered, ", "))
-			}
-			if len(result.Conflicting) > 0 {
-				fmt.Fprintf(r.stderr, "guget: external edits were preserved; inspect these conflicts before retrying: %s\n", strings.Join(doc.Conflicting, ", "))
-			}
-			inv.emitAfterWrite(applyResult)
-			if ctx.Err() != nil {
-				return ExitInterrupted
-			}
-			return code
+// ecoMutationPlan is a plan of an ecosystem other than NuGet: the file
+// changes, the lockfile-only moves, and the lockfile updates --restore
+// runs (steps) once the write changed files.
+func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves, steps []lockfileRefresh, projects []*ecoProject, partial bool) mutationPlan {
+	plan := mutationPlan{changes: changes, moves: moves, projects: projects, partial: partial}
+	if len(steps) > 0 {
+		plan.restore = func(ctx context.Context, _ []string) ([]restoreRow, ExitCode) {
+			return r.refreshLockfiles(ctx, steps, projects)
 		}
 	}
-	doc.Changed = append(doc.Changed, result.Changed...)
-	for _, path := range doc.Changed {
-		fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, path)
-	}
-	code := ExitSuccess
-	if len(moves) > 0 {
-		rows, moveCode := r.refreshLockfiles(ctx, moves, projects)
-		for i, row := range rows {
-			if row.Status == "succeeded" && !slices.Contains(doc.Changed, moves[i].path) {
-				doc.Changed = append(doc.Changed, moves[i].path)
-				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, moves[i].path)
-			}
-		}
-		if moveCode == ExitInterrupted {
-			return moveCode
-		}
-		if moveCode != ExitSuccess {
-			code = moveCode
-			doc.Status = "failed"
-			inv.failure = restoreFailure(rows)
-			message := inv.failure
-			doc.Error = &message
-		}
-	}
-	if len(doc.Changed) == 0 {
-		fmt.Fprintln(r.stderr, "no changes needed")
-	} else if code == ExitSuccess {
-		doc.Status = "changed"
-	}
-	if args.bools["restore"] {
-		doc.Restore = "skipped"
-		if code == ExitSuccess && len(doc.Changed) > 0 && len(steps) > 0 {
-			rows, refreshCode := r.refreshLockfiles(ctx, steps, projects)
-			code = refreshCode
-			doc.Restore = "succeeded"
-			if code != ExitSuccess {
-				doc.Restore = "failed"
-				inv.failure = restoreFailure(rows)
-				message := inv.failure
-				doc.Error = &message
-			}
-		}
-	}
-	if outputCode := inv.emitAfterWrite(applyResult); outputCode != ExitSuccess {
-		fmt.Fprintln(r.stderr, "guget: package changes were applied; result output failed, inspect files before retrying")
-		return outputCode
-	}
-	if code == ExitSuccess && partial {
-		return ExitPartial
-	}
-	return code
+	return plan
 }
 
-// refreshLockfiles runs each lockfile update in turn, continuing past
-// failures, with the tools' output on stderr. It returns a restore row for
-// each, and ExitRestore when any failed.
+// refreshLockfiles runs each lockfile update or lockfile-only move in
+// turn through toolrun, continuing past failures, with the tools' output on
+// stderr. Each command's time limit is the tool-timeout setting that ctx
+// carries (toolrun.WithLimit, set by dispatch). It returns a restore row
+// for each, and ExitRestore when any failed.
 func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefresh, projects []*ecoProject) ([]restoreRow, ExitCode) {
 	refresh := r.refresh
 	if refresh == nil {
 		refresh = func(ctx context.Context, step lockfileRefresh, output io.Writer) error {
-			return runRefreshWith(ctx, step, refreshRun{output: output, timeout: r.toolTimeout}).Err
+			return runRefreshWith(ctx, step, refreshRun{output: output}).Err
 		}
 	}
 	byManifest := map[string]*ecoProject{}
@@ -321,21 +295,34 @@ func onlyNuGet(args cliArgs) bool {
 	return true
 }
 
+// mutationRoute is where add, update, or remove works: NuGet's pipeline
+// (nugetFiles, the --file values it takes), or another ecosystem's targets
+// (add) or declarations of PACKAGE (update, remove).
+type mutationRoute struct {
+	nugetFiles *[]string
+	targets    []*ecoProject
+	refs       []ecoRef
+	// projects are every loaded project of the other ecosystems, for the
+	// lockfiles an edit leaves behind.
+	projects []*ecoProject
+	// explicitFiles is true for --file, false for --all.
+	explicitFiles bool
+	warnings      []string
+}
+
 // routeMutation decides which ecosystem add, update, or remove works on.
 // add goes to the ecosystem of its --file targets. update and remove go to
 // the one ecosystem that declares the package in scope, and are refused
-// when several do and --ecosystem does not choose. It returns the --file
-// values for NuGet's pipeline, or nil when the command ran here (code is
-// then its result).
-func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInvocation, doc *planDocument, snapshot *workspaceSnapshot, scope cliEcosystemScope) (*[]string, ExitCode) {
+// when several do and --ecosystem does not choose.
+func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *workspaceSnapshot, workspace string, scope cliEcosystemScope) (mutationRoute, ExitCode) {
 	args := inv.args
 	packageID := args.positionals[0]
 	files, all := args.values["file"], args.bools["all"]
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
-	matched, rest := ecoFileTargets(projects, doc.Workspace, files)
+	matched, rest := ecoFileTargets(projects, workspace, files)
 	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" {
-		return r.routeAdd(ctx, inv, doc, projects, matched, rest, warnings)
+		return routeAdd(inv, projects, matched, rest, warnings)
 	}
 	var refs []ecoRef
 	var undeclared []string
@@ -364,35 +351,32 @@ func (r *cliRuntime) routeMutation(ctx context.Context, verb string, inv *cliInv
 		ids = append([]string{string(ecosystem.NuGet)}, ids...)
 	}
 	if len(ids) > 1 {
-		return nil, inv.fail(ExitRefused, "%s is declared in more than one ecosystem here (%s); choose one with --ecosystem", packageID, strings.Join(ids, ", "))
+		return mutationRoute{}, inv.fail(ExitRefused, "%s is declared in more than one ecosystem here (%s); choose one with --ecosystem", packageID, strings.Join(ids, ", "))
 	}
 	if !all && len(rest) > 0 && !scope.wants(ecosystem.NuGet) {
 		if !ecosystemEnabled(ecosystem.NuGet) && verb != "update" {
-			return nil, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+			return mutationRoute{}, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 		}
-		return nil, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
+		return mutationRoute{}, inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
 	if len(ids) == 1 && ids[0] != string(ecosystem.NuGet) {
 		// update refuses a file that does not declare the package; remove,
 		// as NuGet's does, leaves such a file alone.
 		if len(undeclared) > 0 && verb == "update" {
-			return nil, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
+			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}
-		if verb == "remove" {
-			return nil, r.runEcoRemove(ctx, inv, doc, refs, projects, warnings)
-		}
-		return nil, r.runEcoUpdate(ctx, inv, doc, refs, projects, !all, warnings)
+		return mutationRoute{refs: refs, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
 	}
 	if len(ids) == 0 && (!scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
 		if len(undeclared) > 0 {
-			return nil, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
+			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}
-		return nil, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
+		return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 	}
 	if !ecosystemEnabled(ecosystem.NuGet) {
-		return nil, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+		return mutationRoute{}, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 	}
-	return &rest, ExitSuccess
+	return mutationRoute{nugetFiles: &rest}, ExitSuccess
 }
 
 // lockfileHint says which lockfiles an update leaves behind and how to bring

@@ -81,6 +81,24 @@ func TestUpdateVersionMovesPythonLockfilesInRange(t *testing.T) {
 	command(uv, "httpx", "0.27.0", "uv", "lock", "--upgrade-package", "httpx==0.27.0")
 	edits(uv, "anyio", "4.4.0", `"anyio==4.4.0"`) // an exact pin stays exact
 
+	// NeedsPick: only Poetry's and PDM's runtime moves wait on the pick.
+	for _, tt := range []struct {
+		p             ecosystem.Project
+		name, version string
+		want          bool
+	}{
+		{uv, "httpx", "0.27.0", false},       // uv takes the version
+		{poetry, "requests", "2.32.3", true}, // upwards inside ^2.31
+		{poetry, "requests", "3.0.0", false}, // past the requirement
+		{poetry, "black", "24.1.0", false},   // an exact pin allows no other
+		{pdm, "rich", "14.0.0", true},
+		{pdm, "pytest", "8.3.0", false}, // a group's package is edited
+	} {
+		if got := a.NeedsPick(tt.p, depIndex(t, tt.p, tt.name), tt.version); got != tt.want {
+			t.Errorf("NeedsPick(%s %s) = %v, want %v", tt.name, tt.version, got, tt.want)
+		}
+	}
+
 	// Poetry and PDM before Assess: what the tool would pick is unknown.
 	edits(poetry, "requests", "2.32.3", `requests = "^2.32.3"`)
 	ecosystem.AssessAll(context.Background(), a, projects)

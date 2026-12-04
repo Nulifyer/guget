@@ -216,6 +216,9 @@ type ecoListed struct {
 	// model is the row the assessment fields come from; nil when the row
 	// carries none: not assessed, no registry to ask, or no answer.
 	model *model.Row
+	// pinned is the declaration's exact pin (Dependency.Pinned), which
+	// update without a package leaves alone unless --include-pinned.
+	pinned bool
 }
 
 // matches reports whether filter keeps the row. A row with no assessment
@@ -274,17 +277,17 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 	a := ref.Assessment()
 	switch {
 	case !assessed || a == nil:
-		return ecoListed{row: row}
+		return ecoListed{row: row, pinned: dep.Pinned}
 	case dep.Source == "":
 		// Built in this workspace or replaced locally: there is no
 		// registry to ask.
-		return ecoListed{row: row}
+		return ecoListed{row: row, pinned: dep.Pinned}
 	case a.Err != "":
 		// A vendored folder's name is only a guess at the package; not
 		// finding it is not an error in the workspace (the model leaves
 		// Problem empty).
 		row.MetadataError = stringPtr(logging.RedactCredentials(r.Problem))
-		return ecoListed{row: row}
+		return ecoListed{row: row, pinned: dep.Pinned}
 	}
 	if a.Source != "" {
 		row.Source = stringPtr(a.Source)
@@ -313,7 +316,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		vulnerable := r.Vulnerable()
 		row.Vulnerable = &vulnerable
 	}
-	return ecoListed{row: row, model: r}
+	return ecoListed{row: row, model: r, pinned: dep.Pinned}
 }
 
 // ecoAssessmentProblems summarizes what the registries could not answer for

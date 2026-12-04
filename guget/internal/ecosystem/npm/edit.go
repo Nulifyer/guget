@@ -42,19 +42,10 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 // Assess has not seen is edited in the manifest. pnpm, Yarn, and Bun update
 // by rewriting the range, so their updates stay manifest edits.
 func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version string) ([]ecosystem.Command, bool) {
-	if index < 0 || index >= len(project.Dependencies) {
+	if !a.NeedsPick(project, index, version) {
 		return nil, false
 	}
 	d := project.Dependencies[index]
-	if !movable(project, d) {
-		return nil, false
-	}
-	if c, ok := (Versioning{}).Compare(d.Resolved, version); !ok || c >= 0 {
-		return nil, false // npm update does not go down
-	}
-	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
-		return nil, false
-	}
 	if c, ok := (Versioning{}).Compare(a.picks.Get(project, d), version); !ok || c != 0 {
 		return nil, false
 	}
@@ -62,6 +53,28 @@ func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version str
 		Dir:  filepath.Dir(project.Lockfile),
 		Argv: []string{"npm", "update", d.Name, "--package-lock-only", "--ignore-scripts", "--no-save"},
 	}}, true
+}
+
+var _ ecosystem.ToolPicker = (*Adapter)(nil)
+
+// NeedsPick reports whether lockfileMove could move
+// project.Dependencies[index] to version once Assess has recorded npm
+// update's pick: an npm project whose package-lock.json resolves the
+// dependency below version, inside its declared range. Whether npm update
+// picks version itself only the registry can tell.
+func (a *Adapter) NeedsPick(project ecosystem.Project, index int, version string) bool {
+	if index < 0 || index >= len(project.Dependencies) {
+		return false
+	}
+	d := project.Dependencies[index]
+	if !movable(project, d) {
+		return false
+	}
+	if c, ok := (Versioning{}).Compare(d.Resolved, version); !ok || c >= 0 {
+		return false // npm update does not go down
+	}
+	match, ok := (Versioning{}).Matches(d.EffectiveSpec, version)
+	return ok && match
 }
 
 // movable reports whether npm update can move d of project in its lockfile

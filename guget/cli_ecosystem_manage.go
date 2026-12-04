@@ -12,25 +12,25 @@ import (
 )
 
 // add and remove for ecosystems other than NuGet: the adapter plans the
-// manifest edits (ecosystem.PackageManager), and applyEcoChanges writes them
+// manifest edits (ecosystem.PackageManager), and applyMutation writes them
 // with the same dry run, rollback, and --restore as update.
 
 // routeAdd sends add to the ecosystem of its --file targets: NuGet's
 // pipeline for .NET projects, or an adapter for other manifests. One add
 // writes to one ecosystem.
-func (r *cliRuntime) routeAdd(ctx context.Context, inv *cliInvocation, doc *planDocument, projects []*ecoProject, matched map[string][]*ecoProject, rest []string, warnings []string) (*[]string, ExitCode) {
+func routeAdd(inv *cliInvocation, projects []*ecoProject, matched map[string][]*ecoProject, rest []string, warnings []string) (mutationRoute, ExitCode) {
 	args := inv.args
 	if len(matched) == 0 {
 		if !ecosystemEnabled(ecosystem.NuGet) {
-			return nil, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+			return mutationRoute{}, inv.fail(ExitRefused, "%s", nugetDisabledMessage())
 		}
 		if args.value("kind", "") != "" {
-			return nil, inv.fail(ExitUsage, "--kind applies to other ecosystems' manifests; a .NET project takes a PackageReference")
+			return mutationRoute{}, inv.fail(ExitUsage, "--kind applies to other ecosystems' manifests; a .NET project takes a PackageReference")
 		}
 		if args.value("source", "") != "" {
-			return nil, inv.fail(ExitUsage, "--source for add chooses where another ecosystem's manifest takes a package from; a .NET project takes its packages from its NuGet sources and package source mapping")
+			return mutationRoute{}, inv.fail(ExitUsage, "--source for add chooses where another ecosystem's manifest takes a package from; a .NET project takes its packages from its NuGet sources and package source mapping")
 		}
-		return &rest, ExitSuccess
+		return mutationRoute{nugetFiles: &rest}, ExitSuccess
 	}
 	var targets []*ecoProject
 	for _, raw := range args.values["file"] {
@@ -48,21 +48,23 @@ func (r *cliRuntime) routeAdd(ctx context.Context, inv *cliInvocation, doc *plan
 		}
 	}
 	if len(ids) > 1 {
-		return nil, inv.fail(ExitUsage, "--file targets are in more than one ecosystem (%s); add to one ecosystem at a time", strings.Join(ids, ", "))
+		return mutationRoute{}, inv.fail(ExitUsage, "--file targets are in more than one ecosystem (%s); add to one ecosystem at a time", strings.Join(ids, ", "))
 	}
-	return nil, r.runEcoAdd(ctx, inv, doc, targets, projects, warnings)
+	return mutationRoute{targets: targets, projects: projects, explicitFiles: true, warnings: warnings}, ExitSuccess
 }
 
-// runEcoAdd declares PACKAGE at --version in each target, in --kind or the
-// project's default section. The version must be valid for the ecosystem
-// and published in the registries the target uses.
-func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *planDocument, targets []*ecoProject, projects []*ecoProject, warnings []string) ExitCode {
+// planEcoAddCommand plans declaring PACKAGE at --version in each target,
+// in --kind or the first of the project's AddPlaces. The version must be
+// valid for the ecosystem and published in the registries the target
+// uses.
+func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
+	targets, projects, warnings := route.targets, route.projects, route.warnings
 	name, version := args.positionals[0], args.value("version", "")
 	first := targets[0]
 	displayName := first.adapter.Info().DisplayName
 	if _, ok := first.adapter.Versioning().Compare(version, version); version != "" && !ok {
-		return inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
+		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
 	}
 	kinds := make([]string, len(targets))
 	managers := make([]ecosystem.PackageManager, len(targets))
@@ -70,17 +72,17 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 	for i, p := range targets {
 		chosen, err := chooseSource(p, args.value("source", ""))
 		if err != nil {
-			return inv.fail(ExitUsage, "invalid --source: %v", err)
+			return mutationPlan{}, inv.fail(ExitUsage, "invalid --source: %v", err)
 		}
 		source = chosen
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
-			return inv.fail(ExitRefused, "edit refused: %v", err)
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
 		managers[i] = pm
 		kind, err := addKind(pm, p, args.value("kind", ""))
 		if err != nil {
-			return inv.fail(ExitUsage, "invalid --kind: %v", err)
+			return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", err)
 		}
 		kinds[i] = kind
 	}
@@ -101,11 +103,11 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 			cancel()
 			switch {
 			case ctx.Err() != nil:
-				return ExitInterrupted
+				return mutationPlan{}, ExitInterrupted
 			case timedOut:
-				return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+				return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 			}
-			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
+			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
 		}
 		if version == "" {
 			// Without --version: the update target of a new reference in
@@ -115,7 +117,7 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 			offer := updates.Choose(updates.Input{V: p.adapter.Versioning(), Versions: info.Versions, PastSpec: p.adapter.Info().UpdatePastSpec}, policy)
 			if version = offer.Update; version == "" {
 				cancel()
-				return inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(p))
+				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(p))
 			}
 		}
 		if !versionPublished(info, p.adapter.Versioning(), version) {
@@ -128,7 +130,7 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 			if source != "" {
 				where = source
 			}
-			return inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
 		}
 		for _, published := range info.Versions {
 			if c, ok := p.adapter.Versioning().Compare(published.Version, version); (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
@@ -141,48 +143,49 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 
 	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source)
 	if err != nil {
-		return inv.fail(ExitRefused, "edit refused: %v", err)
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	if plan.refused > 0 {
-		return inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
 	}
 	if plan.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more target(s) share a file this add writes; run the command again to add %s to them", plan.again, name))
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
-	return r.finishEcoEdit(ctx, inv, doc, "add", plan, projects, warnings, false)
+	return r.finishEcoEdit(inv, doc, plan, projects, warnings), ExitSuccess
 }
 
-// runEcoRemove deletes each declaration of PACKAGE in refs. As NuGet's
-// remove does, it is refused when any of them cannot be removed by editing
-// the project's own files.
-func (r *cliRuntime) runEcoRemove(ctx context.Context, inv *cliInvocation, doc *planDocument, refs []ecoRef, projects []*ecoProject, warnings []string) ExitCode {
+// planEcoRemoveCommand plans deleting each declaration of PACKAGE in
+// route.refs. As NuGet's remove does, it is refused when any of them
+// cannot be removed by editing the project's own files.
+func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	packageID := inv.args.positionals[0]
+	refs, warnings := route.refs, route.warnings
 	if len(refs) == 0 {
-		return inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
+		return mutationPlan{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 	}
 	plan, err := planEcoRemove(ctx, refs)
 	if err != nil {
-		return inv.fail(ExitRefused, "edit refused: %v", err)
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
 	if plan.refused > 0 {
-		return inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", strings.TrimSuffix(plan.refusal, "."))
 	}
 	if plan.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this removal writes; run the command again to remove them", plan.again, packageID))
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
-	return r.finishEcoEdit(ctx, inv, doc, "remove", plan, projects, warnings, false)
+	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings), ExitSuccess
 }
 
-// finishEcoEdit adds the lockfile hint to an add or remove plan and applies
-// it.
-func (r *cliRuntime) finishEcoEdit(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, plan ecoChangePlan, projects []*ecoProject, warnings []string, partial bool) ExitCode {
+// finishEcoEdit adds the lockfile hint to an add or remove plan and makes
+// it a mutationPlan.
+func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, projects []*ecoProject, warnings []string) mutationPlan {
 	steps := lockfileRefreshes(plan.touched, nil)
 	if len(steps) > 0 && !inv.args.bools["restore"] && len(plan.changes) > 0 {
 		warnings = append(warnings, lockfileHint(doc.Workspace, steps, plan.touched[0].project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.applyEcoChanges(ctx, inv, doc, verb, plan.changes, nil, steps, projects, partial)
+	return r.ecoMutationPlan(plan.changes, nil, steps, projects, false)
 }

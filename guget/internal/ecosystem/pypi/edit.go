@@ -152,23 +152,11 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 // manifest is edited. An exact "==1.2.3" pin matches 1.2.3 alone, so
 // moving a pin edits the manifest and keeps "==".
 func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version string) ([]ecosystem.Command, bool) {
-	if index < 0 || index >= len(project.Dependencies) || project.Lockfile == "" {
+	moves, ok := lockedMove(project, index, version)
+	if !ok {
 		return nil, false
 	}
 	d := project.Dependencies[index]
-	if !d.Edit.Supported || d.Source == "" || d.Resolved == "" || strings.HasPrefix(d.Name, "-") {
-		return nil, false
-	}
-	if _, err := ParseVersion(version); err != nil {
-		return nil, false
-	}
-	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
-		return nil, false
-	}
-	moves, ok := (Versioning{}).Compare(d.Resolved, version)
-	if !ok || moves == 0 {
-		return nil, false
-	}
 	one := func(argv ...string) ([]ecosystem.Command, bool) {
 		return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: argv}}, true
 	}
@@ -185,6 +173,43 @@ func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version str
 		return one("poetry", "update", d.Name, "--lock")
 	}
 	return one("pdm", "update", d.Name, "--no-sync")
+}
+
+// lockedMove reports whether project.Dependencies[index] is locked at a
+// version other than version, inside its declared requirement, so that the
+// lockfile tool could move it alone; moves compares the locked version with
+// version (negative: an upgrade).
+func lockedMove(project ecosystem.Project, index int, version string) (moves int, ok bool) {
+	if index < 0 || index >= len(project.Dependencies) || project.Lockfile == "" {
+		return 0, false
+	}
+	d := project.Dependencies[index]
+	if !d.Edit.Supported || d.Source == "" || d.Resolved == "" || strings.HasPrefix(d.Name, "-") {
+		return 0, false
+	}
+	if _, err := ParseVersion(version); err != nil {
+		return 0, false
+	}
+	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
+		return 0, false
+	}
+	moves, ok = (Versioning{}).Compare(d.Resolved, version)
+	return moves, ok && moves != 0
+}
+
+var _ ecosystem.ToolPicker = (*Adapter)(nil)
+
+// NeedsPick reports whether lockfileMove could move
+// project.Dependencies[index] up to version once Assess has recorded the
+// tool's pick: a dependency Poetry or PDM moves to the newest version its
+// requirement allows (pickedByTool), locked below version, inside the
+// requirement. uv takes the version itself and needs no pick.
+func (a *Adapter) NeedsPick(project ecosystem.Project, index int, version string) bool {
+	moves, ok := lockedMove(project, index, version)
+	if !ok || moves > 0 || filepath.Base(project.Lockfile) == "uv.lock" {
+		return false
+	}
+	return pickedByTool(project, project.Dependencies[index])
 }
 
 // pickedByTool reports whether d is a dependency whose lockfile tool moves

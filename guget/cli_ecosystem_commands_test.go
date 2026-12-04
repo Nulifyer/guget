@@ -95,13 +95,15 @@ func TestUpdateChoosesTheEcosystemThatDeclaresThePackage(t *testing.T) {
 	}
 
 	// left-pad is npm's alone, so no --ecosystem is needed; --file takes
-	// the manifest, and the range keeps its style.
-	code, _, stderr = runHermetic(t, "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "1.3.0")
+	// the manifest, and the range keeps its style. (A version past the
+	// range: one inside it may be npm update's own move, which asks the
+	// registry.)
+	code, _, stderr = runHermetic(t, "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "2.0.0")
 	if code != ExitSuccess {
 		t.Fatalf("apply: code %d: %s", code, stderr)
 	}
 	data, _ := os.ReadFile(manifest)
-	if !strings.Contains(string(data), `"left-pad": "^1.3.0"`) {
+	if !strings.Contains(string(data), `"left-pad": "^2.0.0"`) {
 		t.Errorf("package.json:\n%s", data)
 	}
 	if !strings.Contains(stderr, "--restore") {
