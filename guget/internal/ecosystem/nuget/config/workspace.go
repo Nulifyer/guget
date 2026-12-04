@@ -335,6 +335,26 @@ func EligibleServices[S Service](m *PackageSourceMapping, services []S, index in
 	return eligible
 }
 
+// ScopeSources returns the sources restore uses for the scope at index, in
+// configuration order, and the package patterns its mapping gives each one
+// (nil for a scope without package source mapping). The workspace scope,
+// or an unknown index, gives nil.
+func (m *PackageSourceMapping) ScopeSources(index int) ([]Source, map[string][]string) {
+	if m == nil || index < 0 || index >= len(m.scopes) {
+		return nil, nil
+	}
+	scope := m.scopes[index]
+	sources := slices.Clone(scope.sources)
+	if scope.mapping == nil {
+		return sources, nil
+	}
+	patterns := make(map[string][]string, len(sources))
+	for _, source := range sources {
+		patterns[source.Name] = scope.mapping.Patterns(source.Name)
+	}
+	return sources, patterns
+}
+
 // VulnerabilitySources returns the sources whose vulnerability data applies
 // to the scope at index; the workspace scope uses those of every scope.
 func (m *PackageSourceMapping) VulnerabilitySources(index int) []VulnerabilitySource {

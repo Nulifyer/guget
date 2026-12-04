@@ -131,6 +131,18 @@ func (p Plan) Paths() []string {
 
 func (p Plan) Len() int { return len(p.changes) }
 
+// Changes are the plan's file changes in order, as copies: changing them
+// does not change the plan.
+func (p Plan) Changes() []Change {
+	changes := make([]Change, len(p.changes))
+	for i, change := range p.changes {
+		change.Before = append([]byte(nil), change.Before...)
+		change.After = append([]byte(nil), change.After...)
+		changes[i] = change
+	}
+	return changes
+}
+
 type Result struct {
 	// Changed includes every path replaced during apply, even if rolled back.
 	Changed    []string

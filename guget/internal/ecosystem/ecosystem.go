@@ -178,6 +178,12 @@ type Assessment struct {
 	// newest stable version (npm's latest dist-tag). A latest-version update
 	// never goes past it. Usually empty.
 	Recommended string `json:"recommended,omitempty"`
+	// Resolved is the version the dependency is at, read from Versions,
+	// when Load could not tell it and the spec's Floor does not name it:
+	// for NuGet, the version restore picks for a floating version or a
+	// range without an inclusive lower bound. It is the version the update
+	// policy starts from in place of Dependency.Resolved. Usually empty.
+	Resolved string `json:"resolved,omitempty"`
 	// Wanted is the highest published version the effective spec allows, as
 	// npm outdated reports it. Empty when the spec is not a version range.
 	//
