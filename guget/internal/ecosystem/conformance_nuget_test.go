@@ -1,11 +1,14 @@
 package ecosystem_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
@@ -22,7 +25,13 @@ func nugetFeed(t *testing.T) *fakeServer {
 			_ = json.NewEncoder(w).Encode(map[string]any{"version": "3.0.0", "resources": []map[string]string{
 				{"@id": base + "/registration/", "@type": "RegistrationsBaseUrl/3.6.0"},
 				{"@id": base + "/query", "@type": "SearchQueryService/3.5.0"},
+				{"@id": base + "/flat/", "@type": "PackageBaseAddress/3.0.0"},
 			}})
+		case len(parts) == 4 && parts[0] == "flat" && strings.HasSuffix(parts[3], ".nuspec"):
+			// Every version's .nuspec names its feed, so a test can tell
+			// which feed answered.
+			_, _ = w.Write([]byte(`<?xml version="1.0"?><package><metadata><id>` + parts[1] + `</id><version>` + parts[2] +
+				`</version><releaseNotes>Notes from ` + base + `</releaseNotes><repository type="git" url="https://github.com/example/` + parts[1] + `" /></metadata></package>`))
 		case len(parts) == 3 && parts[0] == "registration" && parts[2] == "index.json":
 			var items []map[string]any
 			for _, v := range []string{"1.0.0", "1.3.0", "2.0.0-beta.1", "9.9.9"} {
@@ -100,5 +109,81 @@ func nugetFixture(t *testing.T) *fixture {
 		privateReg: private, privateAsked: []string{"/registration/contoso.secret/", "/registration/contoso.tools/", "/registration/contoso.central/"},
 		publicReg: public, publicAsked: []string{"/registration/newtonsoft.json/", "/registration/serilog/"},
 		bump: "9.9.9",
+	}
+}
+
+// NuGet's release notes come from the .nuspec of the sources package
+// source mapping allows for the name: a private package's notes are read
+// from the private feed, and nuget.org never hears its name.
+func TestNuGetVersionNotesFollowSourceMapping(t *testing.T) {
+	f := nugetFixture(t)
+	adapter := f.adapter.(*nuget.Adapter)
+	projects, warnings := adapter.Load(f.root, walk(t, adapter, f.root))
+	if len(warnings) > 0 {
+		t.Fatalf("Load warnings: %q", warnings)
+	}
+	var app ecosystem.Project
+	for _, p := range projects {
+		if p.Name == "App" {
+			app = p
+		}
+	}
+	if app.Manifest == "" {
+		t.Fatalf("no App project in %+v", projects)
+	}
+	ctx := context.Background()
+	notes, err := adapter.VersionNotes(ctx, app, "Contoso.Secret", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Notes from " + f.privateReg.URL(); notes.Text != want {
+		t.Errorf("Contoso.Secret notes = %q, want %q", notes.Text, want)
+	}
+	if notes.Repository != "https://github.com/example/contoso.secret" {
+		t.Errorf("Contoso.Secret repository = %q", notes.Repository)
+	}
+	if f.publicReg.heard("Contoso.Secret") {
+		t.Errorf("Contoso.Secret's notes were asked of nuget.org: %q", f.publicReg.paths())
+	}
+	notes, err = adapter.VersionNotes(ctx, app, "Newtonsoft.Json", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Notes from " + f.publicReg.URL(); notes.Text != want {
+		t.Errorf("Newtonsoft.Json notes = %q, want %q", notes.Text, want)
+	}
+	if got := adapter.NotesLabel(); got != "NuSpec" {
+		t.Errorf("NotesLabel() = %q", got)
+	}
+}
+
+// Search sends the user's text to every source, except that a query the
+// mapping sends to the private feed alone, a private package's ID, never
+// reaches nuget.org.
+func TestNuGetSearchKeepsAPrivatelyMappedQueryFromNuGetOrg(t *testing.T) {
+	f := nugetFixture(t)
+	adapter := f.adapter.(*nuget.Adapter)
+	projects, _ := adapter.Load(f.root, walk(t, adapter, f.root))
+	var app ecosystem.Project
+	for _, p := range projects {
+		if p.Name == "App" {
+			app = p
+		}
+	}
+	queried := func(s *fakeServer) bool { return slices.Contains(s.paths(), "/query") }
+	if _, err := adapter.Search(context.Background(), app, "Contoso.Secret", 5); err != nil {
+		t.Fatal(err)
+	}
+	if queried(f.publicReg) {
+		t.Errorf("a search for Contoso.Secret reached nuget.org: %q", f.publicReg.paths())
+	}
+	if !queried(f.privateReg) {
+		t.Errorf("the private feed was not searched: %q", f.privateReg.paths())
+	}
+	if _, err := adapter.Search(context.Background(), app, "json", 5); err != nil {
+		t.Fatal(err)
+	}
+	if !queried(f.publicReg) {
+		t.Errorf("a search for json did not reach nuget.org: %q", f.publicReg.paths())
 	}
 }

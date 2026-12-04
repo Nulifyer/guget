@@ -57,7 +57,9 @@ func (s scope) metadata(ctx context.Context, name string) feed.PackageMetadata {
 // and merges the results by package ID in source order. The query is the
 // user's text, not a declared package, so package source mapping, which
 // maps package IDs, does not limit which sources hear it, as dotnet
-// package search does not.
+// package search does not; except that a query the mapping sends to
+// private sources alone, which names a private package, is not sent to
+// nuget.org (SearchServices).
 func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
 	s, err := a.scopeOf(project)
 	if err != nil {
@@ -66,10 +68,13 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	if len(s.services) == 0 {
 		return nil, errors.New("no HTTP NuGet source to search")
 	}
-	answers := make([][]feed.SearchResult, len(s.services))
-	errs := make([]error, len(s.services))
+	services := SearchServices(s.services, query, func(service *feed.NugetService, id string) bool {
+		return len(nugetconfig.EligibleServices(s.sources.Mapping, []*feed.NugetService{service}, s.index, id)) > 0
+	})
+	answers := make([][]feed.SearchResult, len(services))
+	errs := make([]error, len(services))
 	var wg sync.WaitGroup
-	for i, service := range s.services {
+	for i, service := range services {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -86,7 +91,7 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 				continue
 			}
 			seen[key] = true
-			result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: s.services[i].SourceURL()}
+			result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: services[i].SourceURL()}
 			if r.TotalDownloads != nil {
 				result.Downloads = *r.TotalDownloads
 			}

@@ -888,6 +888,31 @@ type SourceChooser interface {
 	AddDependencySource(ctx context.Context, project Project, name, version, kind, source string) ([]edit.Change, error)
 }
 
+// NotesSource is an adapter whose registries publish release notes with
+// each version, as NuGet's .nuspec <releaseNotes> does. guget reads every
+// ecosystem's GitHub releases through PackageInfo.Repository; an adapter
+// implements this only for notes the registry itself serves.
+type NotesSource interface {
+	// NotesLabel names where the notes come from, as the release-notes
+	// overlay's tab shows it ("NuSpec").
+	NotesLabel() string
+	// VersionNotes fetches the notes of version of name from the registries
+	// project uses, with the same privacy rule as Package: a private
+	// package's name never reaches a public service. A version without notes
+	// is not an error: Text is then empty.
+	VersionNotes(ctx context.Context, project Project, name, version string) (ReleaseNotes, error)
+}
+
+// ReleaseNotes is what a registry publishes with one version.
+type ReleaseNotes struct {
+	// Text is the version's release notes as published, or empty.
+	Text string
+	// Repository is the source repository the version names, or empty. It
+	// lets guget find GitHub releases for a package whose registry metadata
+	// names none.
+	Repository string
+}
+
 // NewestMatching is the newest of versions, which are newest first, that
 // spec matches under v and that is neither Unlisted nor Incompatible: the
 // version a resolver that always takes the newest allowed version picks

@@ -320,6 +320,9 @@ func conform(t *testing.T, f *fixture) {
 							version = f.bump
 						}
 						_, _ = pm.Dependencies(ctx, p, name, version)
+						if notes, ok := a.(ecosystem.NotesSource); ok {
+							_, _ = notes.VersionNotes(ctx, p, name, version)
+						}
 					}
 				}
 				if hits := f.router.heardBy(name); len(hits) > 0 {

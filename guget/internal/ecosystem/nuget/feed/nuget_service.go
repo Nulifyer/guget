@@ -1354,29 +1354,44 @@ func (s *NugetService) fetchNuspec(flatBase, packageID, version string) string {
 }
 
 func (s *NugetService) fetchNuspecContext(ctx context.Context, flatBase, packageID, version string) string {
+	body, _ := s.fetchNuspecErrContext(ctx, flatBase, packageID, version)
+	return body
+}
+
+// fetchNuspecErrContext is fetchNuspecContext saying why it read nothing.
+// A source that does not have the version (HTTP 404) is not an error.
+func (s *NugetService) fetchNuspecErrContext(ctx context.Context, flatBase, packageID, version string) (string, error) {
 	lower := strings.ToLower(packageID)
 	u := fmt.Sprintf("%s/%s/%s/%s.nuspec", flatBase, lower, version, lower)
 	logging.Trace("fetchNuspec: GET %s", u)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		logging.Trace("fetchNuspec: %s/%s returned HTTP %d", packageID, version, resp.StatusCode)
+		return "", nil
+	}
 	if resp.StatusCode != http.StatusOK {
 		logging.Trace("fetchNuspec: %s/%s returned HTTP %d", packageID, version, resp.StatusCode)
-		return ""
+		return "", fmt.Errorf("%s returned HTTP %d for the .nuspec of %s %s", s.sourceName, resp.StatusCode, packageID, version)
 	}
 	const maxNuspecSize = 4 * 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxNuspecSize+1))
-	if err != nil || len(body) > maxNuspecSize {
+	if err != nil {
 		logging.Debug("fetchNuspec: could not read complete manifest for %s/%s", packageID, version)
-		return ""
+		return "", err
 	}
-	return string(body)
+	if len(body) > maxNuspecSize {
+		logging.Debug("fetchNuspec: could not read complete manifest for %s/%s", packageID, version)
+		return "", fmt.Errorf("the .nuspec of %s %s from %s is larger than %d bytes", packageID, version, s.sourceName, maxNuspecSize)
+	}
+	return string(body), nil
 }
 
 // extractRepoURL extracts the <repository url="..."> attribute from nuspec XML.
@@ -1414,18 +1429,28 @@ func (s *NugetService) FetchNuspec(packageID, version string) string {
 }
 
 func (s *NugetService) FetchNuspecContext(ctx context.Context, packageID, version string) string {
+	body, _ := s.FetchNuspecErrContext(ctx, packageID, version)
+	return body
+}
+
+// FetchNuspecErrContext is FetchNuspecContext saying why it read nothing:
+// the service index could not be read, the request failed or timed out, or
+// the source answered with an error. A source without package content
+// (PackageBaseAddress) or without the version reads nothing and is not an
+// error.
+func (s *NugetService) FetchNuspecErrContext(ctx context.Context, packageID, version string) (string, error) {
 	if s.deferred != nil {
 		ready, err := s.deferred.resolve(ctx)
 		if err != nil {
-			return ""
+			return "", err
 		}
-		return ready.FetchNuspecContext(ctx, packageID, version)
+		return ready.FetchNuspecErrContext(ctx, packageID, version)
 	}
 	if s.flatBase == "" {
 		logging.Trace("FetchNuspec: [%s] no PackageBaseAddress available", s.sourceName)
-		return ""
+		return "", nil
 	}
-	return s.fetchNuspecContext(ctx, s.flatBase, packageID, version)
+	return s.fetchNuspecErrContext(ctx, s.flatBase, packageID, version)
 }
 
 // ExtractNuspecRepoURL extracts <repository url="..."> from nuspec XML.
