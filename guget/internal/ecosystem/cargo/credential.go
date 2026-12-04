@@ -262,6 +262,9 @@ func (a *Adapter) runProvider(ctx context.Context, plan *credentialPlan, p provi
 	if builtInProviders[p.argv[0]] && p.argv[0] != "cargo:token-from-stdout" {
 		return "", errURLNotSupported // another platform's keyring
 	}
+	if p.projectFile != "" {
+		return "", fmt.Errorf("it is set in %s, a project file, and guget runs credential provider programs only from $CARGO_HOME/config.toml or CARGO_* environment variables; set it there to use it", p.projectFile)
+	}
 	key := plan.indexURL + "\x00" + plan.name + "\x00" + strings.Join(p.argv, "\x00")
 	return a.creds.get(ctx, key, func(ctx context.Context) (string, time.Duration, error) {
 		ctx, cancel := context.WithTimeout(ctx, credentialTimeout)

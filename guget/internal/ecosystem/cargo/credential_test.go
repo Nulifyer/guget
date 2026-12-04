@@ -119,9 +119,13 @@ corp-a = { version = "1", registry = "corp" }
 corp-b = { version = "2", registry = "corp" }
 `
 
+// loadCorp loads a project that uses the corp registry, with config as the
+// user's $CARGO_HOME/config.toml: guget runs provider programs only from
+// there.
 func loadCorp(t *testing.T, a *Adapter, config string) (string, []string, *Adapter) {
 	t.Helper()
-	root := writeTree(t, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n", ".cargo/config.toml": config})
+	writeUserCargoConfig(t, a, config)
+	root := writeTree(t, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n"})
 	_, warnings := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	return root, warnings, a
 }

@@ -123,6 +123,14 @@ providers:
 - **Any other program** is run as a credential provider, using Cargo's
   credential protocol to ask for a token.
 
+Guget runs a provider program (`cargo:token-from-stdout`, or any other
+program) only when it is set in `$CARGO_HOME/config.toml`, a file that
+file includes, or a `CARGO_*` environment variable. Opening a project must
+not run code from it, so a program named in a project's own
+`.cargo/config.toml`, directly or through `[credential-alias]`, is not run:
+the dependency's row names the file and says to move the setting.
+`cargo:token` runs nothing and works from any file.
+
 A provider that has no token for the registry passes it to the next one. A
 provider that fails stops the search, as in Cargo. Guget waits 30 seconds
 for a provider, never logs or shows what a provider prints, and keeps a

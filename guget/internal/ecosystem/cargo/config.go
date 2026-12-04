@@ -59,6 +59,11 @@ type provider struct {
 	// separator is relative to the folder that holds the .cargo folder
 	// defining it, as Cargo's ConfigRelativePath resolves it.
 	argv []string
+	// projectFile is the project-level config file that defines the
+	// provider, or "" when it comes from $CARGO_HOME or the environment.
+	// guget does not run a program a project names: opening a cloned
+	// repository must not run code from it.
+	projectFile string
 }
 
 // cargoConfig is the part of Cargo's configuration guget reads, merged.
@@ -175,8 +180,12 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 			merged.warn(warning)
 		}
 	}
+	homeConfig := ""
+	if home != "" {
+		homeConfig, _ = configPath(home, "config")
+	}
 	for i := len(files) - 1; i >= 0; i-- {
-		merged.load(files[i], map[string]bool{})
+		merged.load(files[i], map[string]bool{}, files[i] == homeConfig)
 	}
 	if home != "" {
 		if path, _ := configPath(home, "credentials"); path != "" {
@@ -202,8 +211,9 @@ func (c *cargoConfig) warn(warning string) {
 
 // load merges the file at path over c, after the files it includes, which
 // it overrides. seen holds the files already loaded from the same top-level
-// file: Cargo refuses an include cycle.
-func (c *cargoConfig) load(path string, seen map[string]bool) {
+// file: Cargo refuses an include cycle. user is true for $CARGO_HOME's
+// config and the files it includes.
+func (c *cargoConfig) load(path string, seen map[string]bool, user bool) {
 	if seen[path] {
 		c.warn(fmt.Sprintf("%s includes itself through `include`; Cargo refuses the cycle", path))
 		return
@@ -232,9 +242,9 @@ func (c *cargoConfig) load(path string, seen map[string]bool) {
 			}
 			continue
 		}
-		c.load(inc.path, seen)
+		c.load(inc.path, seen, user)
 	}
-	c.apply(f, path)
+	c.apply(f, path, user)
 }
 
 type include struct {
@@ -289,9 +299,17 @@ func includePaths(v any, file string) ([]include, error) {
 	return out, nil
 }
 
-// apply merges one file's values over c.
-func (c *cargoConfig) apply(f configFile, path string) {
+// apply merges one file's values over c. user is true for $CARGO_HOME's
+// config and the files it includes.
+func (c *cargoConfig) apply(f configFile, path string, user bool) {
 	root := filepath.Dir(filepath.Dir(path))
+	parseProvider := func(v any, root string) (provider, bool) {
+		p, ok := parseProvider(v, root)
+		if !user {
+			p.projectFile = path
+		}
+		return p, ok
+	}
 	for name, r := range f.Registries {
 		prev := c.Registries[name]
 		if r.Index != "" {
