@@ -70,8 +70,9 @@ func newString(s string, followedByDigit bool) *item {
 	return &item{kind: stringItem, str: s}
 }
 
-func parseItem(buf string) *item {
-	if buf != "" && isDigit(buf[0]) {
+// parseItem is a run of digits (digit) or of other characters.
+func parseItem(digit bool, buf string) *item {
+	if digit {
 		return &item{kind: intItem, num: strings.TrimLeft(buf, "0")}
 	}
 	return newString(buf, false)
@@ -79,7 +80,10 @@ func parseItem(buf string) *item {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-// parseVersion parses v the way Maven 3's ComparableVersion does.
+// parseVersion parses v the way Maven 3.9's ComparableVersion does. A
+// qualifier that does not follow a '-' still opens a sub-list when the list
+// already holds items: 1.0.sp1 is 1-sp-1 and 1.0.x is 1-x, as Maven treats
+// ".X" like "-X".
 func parseVersion(v string) *item {
 	v = strings.ToLower(v)
 	root := &item{kind: listItem}
@@ -100,19 +104,22 @@ func parseVersion(v string) *item {
 			if i == start {
 				list.list = append(list.list, &item{kind: intItem})
 			} else {
-				list.list = append(list.list, parseItem(v[start:i]))
+				list.list = append(list.list, parseItem(isDigitRun, v[start:i]))
 			}
 			start = i + 1
 		case c == '-':
 			if i == start {
 				list.list = append(list.list, &item{kind: intItem})
 			} else {
-				list.list = append(list.list, parseItem(v[start:i]))
+				list.list = append(list.list, parseItem(isDigitRun, v[start:i]))
 			}
 			start = i + 1
 			push()
 		case isDigit(c):
 			if !isDigitRun && i > start {
+				if len(list.list) > 0 {
+					push()
+				}
 				list.list = append(list.list, newString(v[start:i], true))
 				start = i
 				push()
@@ -120,7 +127,7 @@ func parseVersion(v string) *item {
 			isDigitRun = true
 		default:
 			if isDigitRun && i > start {
-				list.list = append(list.list, parseItem(v[start:i]))
+				list.list = append(list.list, parseItem(true, v[start:i]))
 				start = i
 				push()
 			}
@@ -128,7 +135,10 @@ func parseVersion(v string) *item {
 		}
 	}
 	if len(v) > start {
-		list.list = append(list.list, parseItem(v[start:]))
+		if !isDigitRun && len(list.list) > 0 {
+			push()
+		}
+		list.list = append(list.list, parseItem(isDigitRun, v[start:]))
 	}
 	for i := len(stack) - 1; i >= 0; i-- {
 		normalize(stack[i])
@@ -184,10 +194,14 @@ func compareItem(a, b *item) int {
 		return strings.Compare(qualifierRank(a.str), qualifierRank(b.str))
 	}
 	if b == nil {
-		if len(a.list) == 0 {
-			return 0
+		// The whole list against nothing, not only its first item
+		// (MNG-6964).
+		for _, it := range a.list {
+			if c := compareItem(it, nil); c != 0 {
+				return c
+			}
 		}
-		return compareItem(a.list[0], nil)
+		return 0
 	}
 	switch b.kind {
 	case intItem:

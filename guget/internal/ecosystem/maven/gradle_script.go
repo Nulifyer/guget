@@ -24,6 +24,7 @@ type gdecl struct {
 	plugin   bool
 	accessor string // a catalog accessor (libs.foo.bar) instead of name and ver
 	ver      vsrc
+	at       int // the token starting the declaration
 }
 
 // excludedConfs are calls inside dependencies {} that do not declare one.
@@ -169,10 +170,12 @@ func (s *script) decls() []gdecl {
 		switch {
 		case s.inBlock(i, "dependencies", "constraints"):
 			if d, ok := s.depAt(i); ok {
+				d.at = i
 				out = append(out, d)
 			}
 		case s.inBlock(i, "plugins"):
 			if d, ok := s.pluginAt(i); ok {
+				d.at = i
 				out = append(out, d)
 			}
 		}
@@ -549,11 +552,27 @@ var contentRules = map[string]int{
 // maven { url } ones, each with its content filter. Those under
 // pluginManagement serve plugins; the rest serve libraries.
 func (s *script) repositories() (libs, plugins []repoRef) {
-	type declared struct {
-		tok   int // the declaring token
-		block int // the repository's own { } block, or -1
-		ref   repoRef
+	for _, r := range s.declaredRepos() {
+		if s.underBlock(r.tok, "pluginManagement") {
+			plugins = appendRef(plugins, r.ref)
+		} else {
+			libs = appendRef(libs, r.ref)
+		}
 	}
+	return libs, plugins
+}
+
+// declaredRepo is one repository declaration of a script.
+type declaredRepo struct {
+	tok   int // the declaring token
+	block int // the repository's own { } block, or -1
+	ref   repoRef
+}
+
+// declaredRepos lists the script's repository declarations in order, each
+// with its content filter.
+func (s *script) declaredRepos() []declaredRepo {
+	type declared = declaredRepo
 	var repos []declared
 	// blockAfter is the block a { at token k opens, or -1 when there is
 	// none at k.
@@ -655,14 +674,7 @@ func (s *script) repositories() (libs, plugins []repoRef) {
 			}
 		}
 	}
-	for _, r := range repos {
-		if s.underBlock(r.tok, "pluginManagement") {
-			plugins = appendRef(plugins, r.ref)
-		} else {
-			libs = appendRef(libs, r.ref)
-		}
-	}
-	return libs, plugins
+	return repos
 }
 
 // unescapeGradle undoes a string literal's backslash escapes, so that

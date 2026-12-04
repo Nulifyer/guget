@@ -239,6 +239,15 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 		builds = append(builds, b)
 	}
 
+	// The user home's gradle.properties gives every build its credentials,
+	// commonly.
+	var homeProps *propsFile
+	homePropsPath := ""
+	if dir := a.gradleUserHomeDir(); dir != "" {
+		homePropsPath = filepath.Join(dir, "gradle.properties")
+		homeProps = l.properties(homePropsPath)
+	}
+	warn := warnOnce(warnings)
 	var projects []ecosystem.Project
 	for _, b := range builds {
 		b.rootProps = l.properties(filepath.Join(b.dir, "gradle.properties"))
@@ -259,6 +268,9 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			}
 			for _, path := range b.inputs {
 				project.Inputs = appendUnique(project.Inputs, path)
+			}
+			if homePropsPath != "" {
+				project.Inputs = appendUnique(project.Inputs, homePropsPath)
 			}
 			project.Inputs = slices.Compact(project.Inputs)
 			if gp.path == ":" {
@@ -286,9 +298,11 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				libs, plugins := s.repositories()
 				for _, r := range libs {
 					repos.libs = appendRef(repos.libs, r)
+					repos.declaredIn(r, s.path)
 				}
 				for _, r := range plugins {
 					repos.plugins = appendRef(repos.plugins, r)
+					repos.declaredIn(r, s.path)
 				}
 			}
 			for _, s := range scripts {
@@ -302,6 +316,15 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				}
 			}
 			a.setRepos(gp.manifest, repos)
+			// The project's script reads the project's properties; the root
+			// script and settings read the build's.
+			creds := a.gradleCredentials([]*script{gp.script}, gradleProps{home: homeProps, project: gp.props, root: b.rootProps}, warn)
+			for u, c := range a.gradleCredentials([]*script{b.rootScript, b.settings}, gradleProps{home: homeProps, project: b.rootProps, root: b.rootProps}, warn) {
+				if _, ok := creds[u]; !ok {
+					creds[u] = c
+				}
+			}
+			a.setCreds(gp.manifest, creds)
 			a.setGradleProject(gp.manifest, b.dir, gp.path)
 			projects = append(projects, project)
 		}

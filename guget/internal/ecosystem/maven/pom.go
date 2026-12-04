@@ -92,6 +92,9 @@ type pomSet struct {
 	files   map[string]*pomFile
 	errs    map[string]error
 	byCoord map[string]*pomFile // groupId:artifactId -> POM, for the workspace
+	// remote is set for POMs fetched from a repository: parents are found
+	// by coordinates alone, never on disk.
+	remote bool
 }
 
 func newPomSet(root string) *pomSet {
@@ -129,7 +132,7 @@ func (s *pomSet) within(path string) bool {
 // parentPath is where p's <relativePath> (../pom.xml by default) points,
 // or "" when it points nowhere Load reads.
 func (s *pomSet) parentPath(p *pomFile) string {
-	if p.parent == nil {
+	if p.parent == nil || s.remote {
 		return ""
 	}
 	rel := "../pom.xml"
@@ -392,7 +395,9 @@ func (s *pomSet) repositories(p *pomFile) projectRepos {
 		}{{"repositories", "repository", &out.libs}, {"pluginRepositories", "pluginRepository", &out.plugins}} {
 			for _, repo := range q.root.child(section.list).all(section.item) {
 				if u := cleanRepoURL(s.interpolate(q, repo.childText("url"))); u != "" {
-					*section.into = appendRef(*section.into, repoRef{id: repo.childText("id"), url: u})
+					r := repoRef{id: repo.childText("id"), url: u}
+					*section.into = appendRef(*section.into, r)
+					out.declaredIn(r, q.path)
 				}
 			}
 		}
@@ -445,6 +450,11 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 		}
 	}
 	sort.Strings(order)
+	a.mu.Lock()
+	for module, agg := range aggregator {
+		a.aggregators[module] = agg
+	}
+	a.mu.Unlock()
 	for _, path := range order {
 		p := set.files[path]
 		if p.artifactID != "" {
@@ -466,7 +476,9 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 			project.Dependencies = append(project.Dependencies, a.pomDependency(set, p, d))
 		}
 		project.Inputs = a.pomInputs(set, p, aggregator)
-		a.setRepos(path, set.repositories(p))
+		repos := set.repositories(p)
+		a.setRepos(path, repos)
+		a.setCreds(path, a.mavenCredentials(repos, warnOnce(warnings)))
 		projects = append(projects, project)
 	}
 	return projects
@@ -517,7 +529,8 @@ func (a *Adapter) pomDependency(set *pomSet, p *pomFile, d pomDecl) ecosystem.De
 
 // pomInputs are the files whose change alters what Load reports for p: the
 // POM, its ancestors (or where a missing parent would be), the aggregators
-// that list it as a module, and the settings.xml whose mirrors apply.
+// that list it as a module, and the settings.xml files whose mirrors and
+// servers apply.
 func (a *Adapter) pomInputs(set *pomSet, p *pomFile, aggregator map[string]string) []string {
 	chain := set.chain(p)
 	var out []string
@@ -530,8 +543,10 @@ func (a *Adapter) pomInputs(set *pomSet, p *pomFile, aggregator map[string]strin
 	for agg := aggregator[p.path]; agg != "" && !slices.Contains(out, agg); agg = aggregator[agg] {
 		out = append(out, agg)
 	}
-	if path := a.mavenSettingsPath(); path != "" {
-		out = appendUnique(out, path)
+	for _, path := range []string{a.mavenSettingsPath(), a.mavenGlobalSettingsPath()} {
+		if path != "" {
+			out = appendUnique(out, path)
+		}
 	}
 	return out
 }

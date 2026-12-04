@@ -19,6 +19,9 @@ type xmlNode struct {
 	text     string // direct character data, trimmed
 	start    int    // first byte after the start tag
 	end      int    // first byte of the end tag
+	// tagStart is the '<' of the start tag and tagEnd the byte after the
+	// end tag's '>' (after "/>" for an empty-element tag).
+	tagStart, tagEnd int
 }
 
 func (n *xmlNode) child(name string) *xmlNode {
@@ -130,6 +133,7 @@ func parseXML(data []byte) (*xmlNode, error) {
 	var remap func(*xmlNode)
 	remap = func(n *xmlNode) {
 		n.start, n.end = back[n.start], back[n.end]
+		n.tagStart, n.tagEnd = back[n.tagStart], back[n.tagEnd]
 		for _, c := range n.children {
 			remap(c)
 		}
@@ -153,7 +157,7 @@ func parseUTF8XML(data []byte) (*xmlNode, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			n := &xmlNode{name: t.Name.Local, start: int(d.InputOffset())}
+			n := &xmlNode{name: t.Name.Local, start: int(d.InputOffset()), tagStart: int(prev)}
 			if len(stack) > 0 {
 				parent := stack[len(stack)-1]
 				parent.children = append(parent.children, n)
@@ -165,6 +169,7 @@ func parseUTF8XML(data []byte) (*xmlNode, error) {
 			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			n.end = int(prev)
+			n.tagEnd = int(d.InputOffset())
 			n.text = string(bytes.TrimSpace([]byte(n.text)))
 		case xml.CharData:
 			if len(stack) > 0 {

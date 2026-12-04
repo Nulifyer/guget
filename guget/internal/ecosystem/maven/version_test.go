@@ -37,6 +37,15 @@ func TestCompareVersions(t *testing.T) {
 		{"1.0.01", "1.0.1", 0},
 		{"1.0-foo", "1.0", 1}, // unknown qualifiers sort after a release
 		{"12345678901234567890", "12345678901234567891", -1},
+		// Maven 3.9 treats ".X" like "-X" for a qualifier after items.
+		{"1.0.sp1", "1.0-sp1", 0},
+		{"1.0.sp1", "1.0-SP2", -1},
+		{"1.0.x", "1.0-1", -1},
+		{"1.0-x1", "1.0.x", 1},
+		{"1-1.foo", "1-1-foo", 0},
+		{"1-1abc", "1-1.foo", -1},
+		// A sub-list is compared whole against nothing (MNG-6964).
+		{"1-0.1", "1", 1},
 	}
 	for _, tt := range tests {
 		if got := compareVersions(tt.a, tt.b); got != tt.want {

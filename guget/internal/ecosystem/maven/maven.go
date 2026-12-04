@@ -24,6 +24,9 @@ const (
 	DefaultCentral      = "https://repo1.maven.org/maven2/"
 	DefaultGoogle       = "https://dl.google.com/dl/android/maven2/"
 	DefaultPluginPortal = "https://plugins.gradle.org/m2/"
+	// DefaultSearch is Maven Central's search API. It searches Central
+	// alone; private repositories are never searched through it.
+	DefaultSearch = "https://search.maven.org/solrsearch/select"
 )
 
 // Options configures an Adapter. The zero value uses the public
@@ -35,9 +38,21 @@ type Options struct {
 	Central, Google, PluginPortal string
 	// OSV answers advisory queries; nil uses the public API over HTTP.
 	OSV *osv.Client
-	// MavenSettings is the settings.xml whose mirrors Maven projects use;
-	// empty means ~/.m2/settings.xml.
+	// MavenSettings is the user settings.xml whose mirrors and servers
+	// Maven projects use; empty means the -s that MAVEN_ARGS passes, else
+	// ~/.m2/settings.xml.
 	MavenSettings string
+	// MavenGlobalSettings is the global settings.xml; empty means the -gs
+	// that MAVEN_ARGS passes, else conf/settings.xml of $MAVEN_HOME or of
+	// the mvn on PATH.
+	MavenGlobalSettings string
+	// GradleUserHome is the directory whose gradle.properties Gradle builds
+	// read; empty means $GRADLE_USER_HOME, else ~/.gradle.
+	GradleUserHome string
+	// Search overrides Maven Central's search API URL.
+	Search string
+	// Run runs Maven or Gradle for Graph; nil runs the command for real.
+	Run Runner
 }
 
 // Adapter implements ecosystem.Adapter for Maven and Gradle projects.
@@ -46,15 +61,27 @@ type Adapter struct {
 	central, google, portal string
 	osv                     *osv.Client
 	settingsXML             string
+	globalSettingsXML       string
+	gradleUserHome          string
+	search                  string
+	run                     Runner
 	// meta holds each repository's answer for each artifact, by request.
 	meta *fetch.Cache[metaResult]
+	// poms holds POMs fetched by URL; a published POM does not change.
+	poms *fetch.Cache[[]byte]
 
 	mirrorsOnce sync.Once
-	mirrors     []mirror
+	settings    *settingsData
 
-	mu     sync.Mutex
+	mu sync.Mutex
+	// creds holds, for each manifest, the credential of each repository URL
+	// its project asks with one.
+	creds  map[string]map[string]*credential
 	repos  map[string]projectRepos // manifest -> declared repositories
 	gradle map[string]gradleRef
+	// aggregators maps a module POM to the innermost POM listing it in
+	// <modules>.
+	aggregators map[string]string
 	// maybePrivate holds the names Load found declared by a project that
 	// also asks a non-public repository; answered holds the repository that
 	// answered for a name in Assess, or "" once a non-public one has.
@@ -66,10 +93,11 @@ type gradleRef struct{ dir, path string }
 
 func New(opts Options) *Adapter {
 	a := &Adapter{
-		fetch:   fetch.New(fetch.Options{HTTP: opts.HTTP, MaxInFlight: maxInFlight}),
+		fetch:   fetch.New(fetch.Options{HTTP: originBound(opts.HTTP), MaxInFlight: maxInFlight}),
 		central: withSlash(opts.Central), google: withSlash(opts.Google), portal: withSlash(opts.PluginPortal),
-		osv: opts.OSV, settingsXML: opts.MavenSettings,
-		meta: fetch.NewCache[metaResult](metadataTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{},
+		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings,
+		gradleUserHome: opts.GradleUserHome, search: opts.Search, run: opts.Run, creds: map[string]map[string]*credential{},
+		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, aggregators: map[string]string{},
 		maybePrivate: map[string]bool{}, answered: map[string]string{},
 	}
 	if a.central == "" {
@@ -80,6 +108,12 @@ func New(opts Options) *Adapter {
 	}
 	if a.portal == "" {
 		a.portal = DefaultPluginPortal
+	}
+	if a.search == "" {
+		a.search = DefaultSearch
+	}
+	if a.run == nil {
+		a.run = runCommand
 	}
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})

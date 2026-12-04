@@ -3,6 +3,7 @@ package maven
 import (
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -99,6 +100,19 @@ const (
 type projectRepos struct {
 	libs    []repoRef
 	plugins []repoRef
+	// from is the file that declares each repository, the first one when
+	// several do.
+	from map[repoRef]string
+}
+
+// declaredIn records that path declares r, unless an earlier file did.
+func (pr *projectRepos) declaredIn(r repoRef, path string) {
+	if pr.from == nil {
+		pr.from = map[repoRef]string{}
+	}
+	if _, ok := pr.from[r]; !ok {
+		pr.from[r] = path
+	}
 }
 
 func appendRef(refs []repoRef, r repoRef) []repoRef {
@@ -202,45 +216,82 @@ func (a *Adapter) noRepository(dep ecosystem.Dependency, project ecosystem.Proje
 // mirror is a <mirror> of Maven's settings.xml.
 type mirror struct {
 	id, url, mirrorOf string
+	// from is the settings.xml that declares it.
+	from string
 }
 
-// mavenMirrors reads the mirrors in the user's settings.xml once.
-func (a *Adapter) mavenMirrors() []mirror {
+// mavenMirrors is the mirrors of the user's and the global settings.xml,
+// the user's first, as Maven merges them.
+func (a *Adapter) mavenMirrors() []mirror { return a.mavenSettings().mirrors }
+
+// mavenSettings reads the user's and the global settings.xml once.
+func (a *Adapter) mavenSettings() *settingsData {
 	a.mirrorsOnce.Do(func() {
-		path := a.mavenSettingsPath()
-		if path == "" {
-			return
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return
-		}
-		root, err := parseXML(data)
-		if err != nil {
-			return
-		}
-		for _, m := range root.child("mirrors").all("mirror") {
-			u := cleanRepoURL(m.childText("url"))
-			if u == "" || m.childText("mirrorOf") == "" {
-				continue
-			}
-			a.mirrors = append(a.mirrors, mirror{id: m.childText("id"), url: u, mirrorOf: m.childText("mirrorOf")})
-		}
+		a.settings = readSettings(a.mavenSettingsPath(), a.mavenGlobalSettingsPath())
 	})
-	return a.mirrors
+	return a.settings
 }
 
-// mavenSettingsPath is the settings.xml Maven projects use: the one in
-// Options, else ~/.m2/settings.xml.
+// mavenSettingsPath is the user settings.xml Maven projects use: the one in
+// Options, else the -s or --settings that MAVEN_ARGS passes, else
+// ~/.m2/settings.xml.
 func (a *Adapter) mavenSettingsPath() string {
 	if a.settingsXML != "" {
 		return a.settingsXML
+	}
+	if path := mavenArgsFile(os.Getenv("MAVEN_ARGS"), "-s", "--settings"); path != "" {
+		return path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(home, ".m2", "settings.xml")
+}
+
+// mavenGlobalSettingsPath is the global settings.xml: the one in Options,
+// else the -gs or --global-settings that MAVEN_ARGS passes, else
+// conf/settings.xml of $MAVEN_HOME or of the Maven on PATH.
+func (a *Adapter) mavenGlobalSettingsPath() string {
+	if a.globalSettingsXML != "" {
+		return a.globalSettingsXML
+	}
+	if path := mavenArgsFile(os.Getenv("MAVEN_ARGS"), "-gs", "--global-settings"); path != "" {
+		return path
+	}
+	if home := os.Getenv("MAVEN_HOME"); home != "" {
+		return filepath.Join(home, "conf", "settings.xml")
+	}
+	mvn, err := exec.LookPath("mvn")
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(mvn); err == nil {
+		mvn = resolved
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(mvn)), "conf", "settings.xml")
+}
+
+// mavenArgsFile is the file a short or long option names in args, as
+// "-s path", "--settings path", or "--settings=path".
+func mavenArgsFile(args, short, long string) string {
+	fields := strings.Fields(args)
+	for i, f := range fields {
+		switch {
+		case (f == short || f == long) && i+1 < len(fields):
+			return absPath(fields[i+1])
+		case strings.HasPrefix(f, long+"="):
+			return absPath(strings.TrimPrefix(f, long+"="))
+		}
+	}
+	return ""
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }
 
 // matchMirror picks the mirror for a repository as Maven does: a mirror

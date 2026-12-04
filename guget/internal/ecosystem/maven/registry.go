@@ -32,14 +32,16 @@ type metaResult struct {
 // metadata returns the versions repo lists for group:artifact. found is
 // false when the repository does not have the artifact. Callers asking at
 // once share one request; an answer, including "not found", is reused for
-// metadataTTL, and a failure is not kept.
-func (a *Adapter) metadata(ctx context.Context, repo, group, artifact string) ([]string, bool, error) {
+// metadataTTL, and a failure is not kept. cred, when not nil, is the
+// repository's credential.
+func (a *Adapter) metadata(ctx context.Context, repo, group, artifact string, cred *credential) ([]string, bool, error) {
 	req := fetch.Request{
 		URL:     repo + strings.ReplaceAll(group, ".", "/") + "/" + artifact + "/maven-metadata.xml",
 		Header:  http.Header{"Accept": {"application/xml, text/xml;q=0.9, */*;q=0.5"}},
 		MaxBody: maxMetadataSize,
 	}
-	r, err := a.meta.Get(ctx, fetch.Key(req), func(ctx context.Context, _ *metaResult) (metaResult, error) {
+	ctx = cred.apply(ctx, &req)
+	r, err := a.meta.Get(ctx, cacheKey(req), func(ctx context.Context, _ *metaResult) (metaResult, error) {
 		return a.fetchMetadata(ctx, req, repo, group, artifact)
 	})
 	return r.versions, r.found, err
@@ -86,11 +88,12 @@ func (a *Adapter) fetchMetadata(ctx context.Context, req fetch.Request, repo, gr
 func repoLabel(repo string) string { return fetch.Host(repo) }
 
 // lookup asks each repository in turn for group:artifact and returns the
-// first listing found and the repository that answered.
-func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []string) ([]string, string, error) {
+// first listing found and the repository that answered. creds holds the
+// credential of each repository that has one.
+func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []string, creds map[string]*credential) ([]string, string, error) {
 	var firstErr error
 	for _, repo := range repos {
-		versions, found, err := a.metadata(ctx, repo, group, artifact)
+		versions, found, err := a.metadata(ctx, repo, group, artifact, a.credIn(creds, repo))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, "", ctx.Err()
@@ -107,11 +110,7 @@ func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []st
 	if firstErr != nil {
 		return nil, "", firstErr
 	}
-	var labels []string
-	for _, r := range repos {
-		labels = appendUnique(labels, repoLabel(r))
-	}
-	return nil, "", fmt.Errorf("%s:%s not found in %s", group, artifact, strings.Join(labels, ", "))
+	return nil, "", &notFoundError{fmt.Sprintf("%s:%s not found in %s", group, artifact, repoList(repos))}
 }
 
 // public reports whether repo is one of the public repositories. Only
@@ -196,6 +195,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	type job struct {
 		group, artifact string
 		repos           []string
+		creds           map[string]*credential
 		versions        []string
 		answered        string
 		err             error
@@ -228,10 +228,16 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				out[i][j].AdvisoryErr = ecosystem.NotChecked + a.noRepository(dep, project, plugin)
 				continue
 			}
-			key := group + ":" + artifact + "\x00" + strings.Join(repos, "\x00")
+			// Projects asking a repository with different credentials may
+			// get different answers, so they do not share a lookup.
+			creds := a.credsFor(project)
+			key := group + ":" + artifact
+			for _, repo := range repos {
+				key += "\x00" + repo + "\x00" + credentialID(a.credIn(creds, repo))
+			}
 			jb := jobs[key]
 			if jb == nil {
-				jb = &job{group: group, artifact: artifact, repos: repos}
+				jb = &job{group: group, artifact: artifact, repos: repos, creds: creds}
 				jobs[key] = jb
 			}
 			uses = append(uses, use{i, j, jb})
@@ -242,7 +248,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 		wg.Add(1)
 		go func(jb *job) {
 			defer wg.Done()
-			jb.versions, jb.answered, jb.err = a.lookup(ctx, jb.group, jb.artifact, jb.repos)
+			jb.versions, jb.answered, jb.err = a.lookup(ctx, jb.group, jb.artifact, jb.repos, jb.creds)
 		}(jb)
 	}
 	wg.Wait()
