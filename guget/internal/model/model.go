@@ -96,10 +96,12 @@ type Unusable struct {
 }
 
 // Blocker is a package whose own update must come first: the update this
-// row offers requires at least Minimum of it, and the workspace asks for
-// Requested.
+// row offers requires at least Minimum of it (with ">=" or ">" before it),
+// and Project's declaration asks for Requested.
 type Blocker struct {
 	Name, Requested, Minimum string
+	// Project is the manifest of the project whose declaration must move.
+	Project string
 }
 
 // Row is one package in a list: one dependency of a project, or in All
@@ -153,8 +155,9 @@ type Row struct {
 	Advisories, InstalledAdvisories []ecosystem.Advisory
 	Deprecated                      string
 	Unusable                        []Unusable
-	// Blockers are the packages Update waits for (the [deps] tag). No
-	// adapter reports them yet.
+	// Blockers are the packages Update waits for (the [deps] tag), from
+	// an adapter that implements ecosystem.UpdateBlockers, for every
+	// project whose version of the package the update changes.
 	Blockers []Blocker
 	// CurrentPublished and TargetPublished are when Current and the
 	// newest offered version were published; zero when unknown. The
@@ -227,8 +230,11 @@ func Build(ws *Workspace, view View, policy updates.Policy) []Row {
 			return nil
 		}
 		rows := make([]Row, 0, len(p.Dependencies))
+		sharers := newSharers(ws)
 		for i := range p.Dependencies {
-			rows = append(rows, NewRow([]Ref{{p, i}}, policy))
+			r := NewRow([]Ref{{p, i}}, policy)
+			r.Blockers = blockersOf(&r, sharers, false)
+			rows = append(rows, r)
 		}
 		return rows
 	}
@@ -254,10 +260,96 @@ func Build(ws *Workspace, view View, policy updates.Policy) []Row {
 		}
 	}
 	rows := make([]Row, 0, len(groups))
+	sharers := newSharers(ws)
 	for _, refs := range groups {
-		rows = append(rows, NewRow(refs, policy))
+		r := NewRow(refs, policy)
+		r.Blockers = blockersOf(&r, sharers, true)
+		rows = append(rows, r)
 	}
 	return rows
+}
+
+// sharers finds the declarations whose version is one shared entry: the
+// same package, with the same version owner (a central package file, an
+// imported file), in any project of the workspace. It is built when first
+// asked.
+type sharers struct {
+	ws      *Workspace
+	byOwner map[string][]Ref
+}
+
+func newSharers(ws *Workspace) *sharers { return &sharers{ws: ws} }
+
+func (s *sharers) of(id ecosystem.ID, dep ecosystem.Dependency) []Ref {
+	if s.ws == nil || dep.VersionOwner == "" {
+		return nil
+	}
+	if s.byOwner == nil {
+		s.byOwner = make(map[string][]Ref)
+		for _, p := range s.ws.Projects {
+			for i, d := range p.Dependencies {
+				if d.VersionOwner != "" && d.Role != ecosystem.RoleVendored {
+					key := string(p.Ecosystem) + "\x00" + d.VersionOwner + "\x00" + nameKey(p.Ecosystem, d.Name)
+					s.byOwner[key] = append(s.byOwner[key], Ref{p, i})
+				}
+			}
+		}
+	}
+	return s.byOwner[string(id)+"\x00"+dep.VersionOwner+"\x00"+nameKey(id, dep.Name)]
+}
+
+// blockersOf asks the row's adapter, when it is an
+// ecosystem.UpdateBlockers, what must update before r.Update: once for each
+// project whose version the update changes, which are the references that
+// move (in All Projects, pins stay, as u and U leave them) and every
+// project sharing their version entry.
+func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
+	if r.Update == "" || r.Assessment == nil {
+		return nil
+	}
+	first := r.Refs[0].Project
+	ub, ok := first.Adapter.(ecosystem.UpdateBlockers)
+	if !ok {
+		return nil
+	}
+	v := first.Adapter.Versioning()
+	to, ok := findVersion(v, r.Assessment.Versions, r.Update)
+	if !ok {
+		return nil
+	}
+	var consumers []Ref
+	seen := make(map[string]bool)
+	add := func(ref Ref) {
+		key := ref.Project.Manifest + "\x00" + nameKey(ref.Project.Ecosystem, ref.Dependency().Name)
+		if !seen[key] {
+			seen[key] = true
+			consumers = append(consumers, ref)
+		}
+	}
+	for _, ref := range r.Refs {
+		d := ref.Dependency()
+		if all && d.Pinned {
+			continue
+		}
+		if current := versionOf(d, v).current; current != "" && sameVersion(v, current, r.Update) {
+			continue
+		}
+		add(ref)
+		for _, other := range sharers.of(ref.Project.Ecosystem, d) {
+			add(other)
+		}
+	}
+	slices.SortStableFunc(consumers, func(a, b Ref) int { return strings.Compare(a.Project.Manifest, b.Project.Manifest) })
+	var out []Blocker
+	for _, c := range consumers {
+		for _, b := range ub.Blockers(c.Project.Project, c.Dep, to) {
+			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
+				continue
+			}
+			out = append(out, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Project: c.Project.Manifest})
+		}
+	}
+	return out
 }
 
 // nameKey is how the ecosystem tells package names apart: NuGet IDs ignore
@@ -351,7 +443,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 
 		a := ref.Assessment()
 		switch {
-		case a == nil && d.Source != "":
+		case a == nil && FromRegistry(d):
 			r.State = Loading
 			if r.Held == 0 && ref.Dep < len(ref.Project.Held) {
 				r.Held = ref.Project.Held[ref.Dep]
@@ -390,7 +482,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 	}
 	head := r.Assessment
 	if head != nil && head.Err == "" && head.Source != "" {
-		r.Source = SourceLabel(adapter, ecosystem.Dependency{Source: head.Source})
+		r.Source = SourceLabel(adapter, ecosystem.Dependency{Source: head.Source, SourceName: head.SourceName})
 	}
 	if len(assessed) == 0 || head == nil || head.Err != "" {
 		// Only Current is known while the first assessment is missing or
@@ -408,7 +500,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 	}, policy)
 	if r.Offer.NoCommonVersion && r.State == Assessed {
 		r.State = NoCommonVersion
-		if !slices.ContainsFunc(refs, func(ref Ref) bool { return ref.Dependency().Source != "" }) {
+		if !slices.ContainsFunc(refs, func(ref Ref) bool { return FromRegistry(ref.Dependency()) }) {
 			// An empty answer for a package with no registry.
 			r.State = Local
 		}

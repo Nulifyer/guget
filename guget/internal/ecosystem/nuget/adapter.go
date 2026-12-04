@@ -291,6 +291,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			}
 			dep.Source, dep.SourceName = onlySourceFor(sources.Mapping, sources.Sources, paths, ref.Name)
 		}
+		dep.Remote = dep.Source == ""
 		out.Dependencies = append(out.Dependencies, dep)
 	}
 	return out
@@ -389,6 +390,10 @@ func (a *Adapter) project(p *msbuild.ParsedProject, sources nugetconfig.Workspac
 		for i := range out.Dependencies {
 			out.Dependencies[i].Source, out.Dependencies[i].SourceName = onlySourceFor(sources.Mapping, sources.Sources, []string{p.FilePath}, out.Dependencies[i].Name)
 		}
+	}
+	for i := range out.Dependencies {
+		// Every NuGet package comes from a source, named or not.
+		out.Dependencies[i].Remote = out.Dependencies[i].Source == ""
 	}
 	return out
 }

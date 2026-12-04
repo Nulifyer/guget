@@ -88,7 +88,7 @@ func (r *Row) Status() Status {
 		return StatusUnusable
 	case r.State == Unchecked:
 		return StatusUnchecked
-	case r.Target == "" && (r.Dep.Source == "" || r.Current == ""):
+	case r.Target == "" && (!FromRegistry(r.Dep) || r.Current == ""):
 		// ✓ would claim it was checked.
 		return StatusNothingToCompare
 	case r.State == NoCommonVersion || (r.State == Assessed && r.Target == "" && r.Offer.Latest == ""):

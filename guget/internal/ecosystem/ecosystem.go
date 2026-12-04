@@ -116,8 +116,13 @@ type Dependency struct {
 	Source string `json:"source,omitempty"`
 	// SourceName is the name the project's configuration gives Source (a
 	// NuGet source key), for the Source column; empty when it gives none.
-	SourceName string      `json:"-"`
-	Edit       EditSupport `json:"edit"`
+	SourceName string `json:"-"`
+	// Remote is true when the package comes from a registry that Source
+	// does not name: NuGet leaves Source empty when several configured
+	// sources may serve the package, and the assessment's Source says
+	// which one answered.
+	Remote bool        `json:"-"`
+	Edit   EditSupport `json:"edit"`
 	// Condition is when the declaration applies, as written: a target
 	// framework condition, a PEP 508 marker, a Cargo cfg target. Empty when
 	// it always applies.

@@ -21,8 +21,12 @@ func LockBehind(dep ecosystem.Dependency, v ecosystem.Versioning) (requested str
 	return floor, true
 }
 
-// SourceLabel is the Source column: the adapter's short name for a public
-// registry, or the host.
+// FromRegistry reports whether dep comes from a registry, named in Source
+// or not.
+func FromRegistry(dep ecosystem.Dependency) bool { return dep.Source != "" || dep.Remote }
+
+// SourceLabel is the Source column: the name the configuration gives the
+// source, the adapter's short name for a public registry, or the host.
 func SourceLabel(adapter ecosystem.Adapter, dep ecosystem.Dependency) string {
 	switch {
 	case dep.Role == ecosystem.RoleVendored:
@@ -30,6 +34,9 @@ func SourceLabel(adapter ecosystem.Adapter, dep ecosystem.Dependency) string {
 	case dep.Source == "":
 		// No registry: a workspace member, a path, or a git repository.
 		return "-"
+	case dep.SourceName != "":
+		// The name the configuration gives the source (a NuGet source key).
+		return dep.SourceName
 	}
 	if u, err := url.Parse(dep.Source); err == nil && u.Host != "" {
 		if adapter != nil {
