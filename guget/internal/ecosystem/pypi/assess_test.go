@@ -180,6 +180,18 @@ func TestAssess(t *testing.T) {
 			t.Errorf("out[%d][%d] = %+v, want %+v", tc.i, tc.j, g, tc.want)
 		}
 	}
+	// The exact pin keeps its yanked 2.32.1 listed (PEP 592); for the
+	// range, a yanked version is Unlisted.
+	for _, tc := range []struct {
+		i    int
+		want bool
+	}{{0, false}, {1, true}} {
+		for _, v := range out[tc.i][0].Versions {
+			if v.Version == "2.32.1" && (v.Unlisted != tc.want || !strings.HasPrefix(v.Deprecated, "yanked")) {
+				t.Errorf("out[%d][0] 2.32.1 = %+v, want Unlisted %v and yanked", tc.i, v, tc.want)
+			}
+		}
+	}
 	adv := out[0][0].Advisories
 	if len(adv) != 1 || adv[0].Severity != "moderate" || adv[0].Fixed != "2.32.2" || adv[0].URL != "https://github.com/advisories/GHSA-9wx4-h78v-vm56" {
 		t.Errorf("advisories = %+v", adv)

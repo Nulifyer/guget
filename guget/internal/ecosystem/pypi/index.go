@@ -518,6 +518,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	wg.Wait()
 	advisories.Wait()
 
+	lists := versionLists{}
 	for i, project := range projects {
 		for j, dep := range project.Dependencies {
 			if dep.Source == "" {
@@ -532,6 +533,112 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				out[i][j].Source = r.from
 			}
 			assessFromPage(&out[i][j], dep, r.page, project.Tool, rules[i])
+			out[i][j].Versions = lists.forDep(r.page, dep.Name, rules[i], out[i][j].Wanted)
+		}
+	}
+	return out
+}
+
+// versionLists holds the version lists of one Assess call, so that every
+// dependency on the same page under the same rules shares one list.
+type versionLists map[versionsKey][]ecosystem.PublishedVersion
+
+type versionsKey struct {
+	page   *projectPage
+	cutoff time.Time
+	python string
+	pinned string
+}
+
+// forDep is page's versions as dep's project sees them, newest first:
+// yanked versions (PEP 592) and those the project's release-age limit
+// (uv's exclude-newer, pip's uploaded-prior-to) leaves out are Unlisted,
+// and versions whose Requires-Python excludes the lowest Python the
+// project supports are Incompatible. A version that passes stays
+// CompatUnknown rather than Compatible, so that projects share the list;
+// unknown counts as compatible. wanted is the version Assess chose for
+// dep: when an exact pin chose a yanked one, which PEP 592 allows, it
+// stays listed, still marked yanked in Deprecated, as Package keeps it.
+func (l versionLists) forDep(page *projectPage, name string, rules projectRules, wanted string) []ecosystem.PublishedVersion {
+	base, ok := l[versionsKey{page: page}]
+	if !ok {
+		base = publishedVersions(page)
+		l[versionsKey{page: page}] = base
+	}
+	key := versionsKey{page: page, cutoff: rules.limit.cutoffFor(name)}
+	if rules.python != nil {
+		key.python = rules.python.String()
+	}
+	if v, err := ParseVersion(wanted); err == nil {
+		if _, yanked := page.yanked[v.String()]; yanked {
+			key.pinned = v.String()
+		}
+	}
+	if key.cutoff.IsZero() && key.python == "" && key.pinned == "" {
+		return base
+	}
+	if list, ok := l[key]; ok {
+		return list
+	}
+	var held, supports func(Version) bool
+	if !key.cutoff.IsZero() {
+		before := uploadedBefore(page, key.cutoff)
+		held = func(v Version) bool { return !before(v) }
+	}
+	if rules.python != nil {
+		supports = supportsPython(page, *rules.python)
+	}
+	var list []ecosystem.PublishedVersion
+	for i, n := 0, len(page.versions); i < n; i++ {
+		v := page.versions[n-1-i]
+		unlisted := held != nil && held(v) && !base[i].Unlisted
+		incompatible := supports != nil && !supports(v)
+		pinned := key.pinned != "" && v.String() == key.pinned
+		if !unlisted && !incompatible && !pinned {
+			continue
+		}
+		if list == nil {
+			list = make([]ecosystem.PublishedVersion, len(base))
+			copy(list, base)
+		}
+		if unlisted {
+			list[i].Unlisted = true
+		}
+		if pinned {
+			list[i].Unlisted = false
+		}
+		if incompatible {
+			list[i].Compat = ecosystem.Incompatible
+		}
+	}
+	if list == nil {
+		list = base
+	}
+	l[key] = list
+	return list
+}
+
+// publishedVersions is every version page lists, newest first, with the
+// upload time of its earliest file (PEP 700). A version whose every file
+// is yanked is Unlisted and says why in Deprecated: pip and uv install it
+// only for an exact pin.
+func publishedVersions(page *projectPage) []ecosystem.PublishedVersion {
+	uploaded := map[string]time.Time{}
+	for _, f := range page.files {
+		if t := f.uploaded; !t.IsZero() && (uploaded[f.version].IsZero() || t.Before(uploaded[f.version])) {
+			uploaded[f.version] = t
+		}
+	}
+	out := make([]ecosystem.PublishedVersion, len(page.versions))
+	for i, n := 0, len(page.versions); i < n; i++ {
+		v := page.versions[n-1-i]
+		key := v.String()
+		out[i] = ecosystem.PublishedVersion{Version: v.raw, Published: uploaded[key], Prerelease: v.IsPrerelease()}
+		if reason, yanked := page.yanked[key]; yanked {
+			out[i].Unlisted, out[i].Deprecated = true, "yanked"
+			if reason != "" {
+				out[i].Deprecated += ": " + reason
+			}
 		}
 	}
 	return out

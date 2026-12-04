@@ -297,6 +297,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			continue
 		}
 		project := ecosystem.Project{Ecosystem: ecosystem.PyPI, Manifest: path, Name: p.name}
+		if rp := strings.TrimSpace(p.requiresPython); rp != "" {
+			project.Platforms = []string{rp}
+		}
 		if project.Name == "" {
 			project.Name = filepath.Base(p.dir)
 		}

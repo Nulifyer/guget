@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
 
@@ -54,12 +55,15 @@ func TestRequiresPython(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name, pyproject, wanted string
+		// platforms is Project.Platforms; incompatible lists the versions
+		// whose Requires-Python excludes the project's lowest Python.
+		platforms, incompatible string
 	}{
-		{"requires-python", "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "1.5"},
-		{"no requires-python", "[project]\nname = \"p\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0"},
-		{"newer floor", "[project]\nname = \"p\"\nrequires-python = \">=3.11,<4\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0"},
-		{"poetry python", "[tool.poetry]\nname = \"p\"\n[tool.poetry.dependencies]\npython = \"^3.8\"\nlib = \">=1\"\n", "1.5"},
-		{"no spec", "[project]\nname = \"p\"\nrequires-python = \"~=3.10\"\ndependencies = [\"lib\"]\n[tool.uv]\n", "1.8"},
+		{"requires-python", "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "1.5", ">=3.9", "2.0 1.8"},
+		{"no requires-python", "[project]\nname = \"p\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", "", ""},
+		{"newer floor", "[project]\nname = \"p\"\nrequires-python = \">=3.11,<4\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", ">=3.11,<4", ""},
+		{"poetry python", "[tool.poetry]\nname = \"p\"\n[tool.poetry.dependencies]\npython = \"^3.8\"\nlib = \">=1\"\n", "1.5", "^3.8", "2.0 1.8"},
+		{"no spec", "[project]\nname = \"p\"\nrequires-python = \"~=3.10\"\ndependencies = [\"lib\"]\n[tool.uv]\n", "1.8", "~=3.10", "2.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pypi := &jsonPages{pages: map[string]string{"lib": page}}
@@ -70,6 +74,22 @@ func TestRequiresPython(t *testing.T) {
 			got := a.Assess(context.Background(), projects)[0][0]
 			if got.Wanted != tc.wanted || got.Latest != "2.0" {
 				t.Errorf("Assess = %+v, want wanted %s latest 2.0", got, tc.wanted)
+			}
+			if g := strings.Join(projects[0].Platforms, " "); g != tc.platforms {
+				t.Errorf("Platforms = %q, want %q", g, tc.platforms)
+			}
+			var listed, incompatible []string
+			for _, v := range got.Versions {
+				listed = append(listed, v.Version)
+				if v.Compat == ecosystem.Incompatible {
+					incompatible = append(incompatible, v.Version)
+				}
+			}
+			if g := strings.Join(listed, " "); g != "2.0 1.8 1.5 1.0" {
+				t.Errorf("Versions = %s", g)
+			}
+			if g := strings.Join(incompatible, " "); g != tc.incompatible {
+				t.Errorf("incompatible = %q, want %q", g, tc.incompatible)
 			}
 		})
 	}
@@ -151,6 +171,16 @@ func TestUploadLimits(t *testing.T) {
 			if got.Latest != tc.latest || got.Wanted != tc.latest {
 				t.Errorf("Assess = %+v, want %s", got, tc.latest)
 			}
+			// Versions keeps what the limit leaves out, marked Unlisted:
+			// here, every version newer than the latest one allowed.
+			if len(got.Versions) != 4 {
+				t.Errorf("Versions = %+v, want all four", got.Versions)
+			}
+			for _, v := range got.Versions {
+				if newer := newerVersion(v.Version, tc.latest); v.Unlisted != newer {
+					t.Errorf("%s: Unlisted = %v, want %v", v.Version, v.Unlisted, newer)
+				}
+			}
 			info, err := a.Package(context.Background(), projects[0], "lib")
 			if err != nil || len(info.Versions) == 0 || info.Versions[0].Version != tc.latest {
 				t.Errorf("Package = %+v, %v", info.Versions, err)
@@ -158,6 +188,9 @@ func TestUploadLimits(t *testing.T) {
 		})
 	}
 }
+
+// newerVersion reports whether a is a newer Python version than b.
+func newerVersion(a, b string) bool { return ecosystem.Newer(Versioning{}, a, b) }
 
 func TestParseCutoffs(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
