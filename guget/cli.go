@@ -17,10 +17,10 @@ import (
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/packageops"
-	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/selfupdate"
 )
 
@@ -852,7 +852,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 	warnings = make([]string, 0)
 	paths := newPathDisplay(snapshot)
 	inspector := msbuild.MSBuildInspector{Runner: r.runner}
-	graph := packageops.NuGetGraphInspector{Runner: r.runner}
+	graph := nuget.NuGetGraphInspector{Runner: r.runner}
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
 	for _, project := range snapshot.ParsedProjects {
 		if ctx.Err() != nil {
@@ -955,7 +955,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 		if graphErr != nil && (len(rows) > before || includeTransitive && onlyPackage == "") {
 			partial = true
 			warning := fmt.Sprintf("%s: resolved versions unavailable: %v", project.FileName, graphErr)
-			var notRestored *packageops.NotRestoredError
+			var notRestored *nuget.NotRestoredError
 			if errors.As(graphErr, &notRestored) {
 				if !strings.HasSuffix(warning, ".") {
 					warning += "."
@@ -1584,13 +1584,6 @@ func containsFold(values []string, target string) bool {
 	return false
 }
 
-type planRow struct {
-	Operation string `json:"operation"`
-	Package   string `json:"package"`
-	Version   string `json:"version"`
-	Path      string `json:"path"`
-}
-
 type planDocument struct {
 	cliDocHeader
 	Workspace string `json:"workspace"`
@@ -2062,7 +2055,7 @@ func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, i
 		if ctx.Err() != nil {
 			return rows, ExitInterrupted
 		}
-		if current := step.withCurrentLockFile(); current.ForceEvaluate != step.ForceEvaluate {
+		if current := step.WithCurrentLockFile(); current.ForceEvaluate != step.ForceEvaluate {
 			step = current
 			fmt.Fprintf(r.stderr, "guget: restore %s: locked-mode lock file is regenerated with --force-evaluate\n", step.Project.FilePath)
 		}

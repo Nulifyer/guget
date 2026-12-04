@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	nugetframework "github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/set"
 )
 
@@ -299,6 +299,23 @@ func (pp *ParsedProject) ReferenceFileForPackage(pkgName string) string {
 		return declaration.ReferenceOwner
 	}
 	return pp.SourceFileForPackage(pkgName)
+}
+
+// ProjectInputPaths returns the files the project was read from or names:
+// the project, every consumed input, each package's version owner and each
+// add target.
+func ProjectInputPaths(project *ParsedProject) []string {
+	paths := []string{project.FilePath}
+	for path := range project.InputRevisions {
+		paths = append(paths, path)
+	}
+	for _, path := range project.PackageSources {
+		paths = append(paths, path)
+	}
+	for _, target := range project.AddTargets {
+		paths = append(paths, target.FilePath)
+	}
+	return paths
 }
 
 // ParseCsproj statically evaluates a project's package declarations. See

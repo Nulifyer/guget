@@ -435,16 +435,6 @@ func memoizedMutationInputKey() func(string) string {
 	}
 }
 
-func mutationInputKey(path string) string {
-	if canonical, err := canonicalMutationPath(path); err == nil {
-		return canonical
-	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		return filepath.Clean(absolute)
-	}
-	return filepath.Clean(path)
-}
-
 func mutationInputStates(paths map[string]struct{}) (map[string]watchedFileState, error) {
 	states := make(map[string]watchedFileState, len(paths))
 	for path := range paths {

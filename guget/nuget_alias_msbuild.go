@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/projectedit"
 )
 
 // Temporary aliases and wrappers for the NuGet msbuild package, so the rest
@@ -53,7 +52,7 @@ func auditSettings(projectPath string, evaluation *msbuild.Evaluation) projectAu
 	return msbuild.AuditSettings(projectPath, evaluation)
 }
 
-func canonicalMutationPath(path string) (string, error) { return projectedit.CanonicalPath(path) }
+func projectInputPaths(project *ParsedProject) []string { return msbuild.ProjectInputPaths(project) }
 
 func findDirectoryPackagesProps(startDir string) string {
 	return msbuild.FindDirectoryPackagesProps(startDir)

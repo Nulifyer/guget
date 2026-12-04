@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/packageops"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
 // An SDK package-list process can succeed with an empty stale graph after a
@@ -37,7 +37,7 @@ func TestCLIRecognizesSuccessfulButIncompleteRestoreGraph(t *testing.T) {
 	if output, err := failed.CombinedOutput(); err == nil {
 		t.Fatalf("expected offline restore refusal: %s", output)
 	}
-	uses, err := (packageops.NuGetGraphInspector{}).ResolveProject(context.Background(), project, false)
+	uses, err := (nuget.NuGetGraphInspector{}).ResolveProject(context.Background(), project, false)
 	if err != nil || len(uses) != 0 {
 		t.Skipf("SDK did not reproduce successful empty graph: uses=%+v err=%v", uses, err)
 	}

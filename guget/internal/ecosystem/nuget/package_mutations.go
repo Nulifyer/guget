@@ -1,4 +1,4 @@
-package main
+package nuget
 
 import (
 	"context"
@@ -7,131 +7,143 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	editplan "github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/set"
 )
 
-// mutationTarget records an explicit add location when the TUI location picker
+// MutationTarget records an explicit add location when the TUI location picker
 // supplies one. CLI additions use the project's central version owner by default.
-type mutationTarget struct {
-	project   *ParsedProject
-	addTarget *AddTarget
+type MutationTarget struct {
+	Project   *msbuild.ParsedProject
+	AddTarget *msbuild.AddTarget
 }
 
-type mutationOptions struct {
-	ctx             context.Context
-	skipLocked      bool // bulk updates leave exact [x.y.z] pins alone
-	refuseLocked    bool // explicit updates of an exact pin are refused
-	removeInherited bool
-	// staticOwnership lets an update or removal use the owner static
-	// evaluation found (canEditLiteralDeclaration) instead of MSBuild
+// MutationOptions are the front end's choices for PlanPackageMutation.
+type MutationOptions struct {
+	Context         context.Context
+	SkipLocked      bool // bulk updates leave exact [x.y.z] pins alone
+	RefuseLocked    bool // explicit updates of an exact pin are refused
+	RemoveInherited bool
+	// StaticOwnership lets an update or removal use the owner static
+	// evaluation found (CanEditLiteralDeclaration) instead of MSBuild
 	// evaluation. Only the TUI sets it, after validating the loaded input
 	// revisions; the CLI keeps MSBuild evaluation as the authority. It is
 	// ignored while an MSBuild import outside the workspace is configured
-	// (unmodeledMSBuildImports).
-	staticOwnership bool
-	runner          msbuild.ProcessRunner // MSBuild runner; nil runs dotnet
-	// selectVersion, when set, chooses each update target's version instead
+	// (msbuild.UnmodeledMSBuildImports).
+	StaticOwnership bool
+	Runner          msbuild.ProcessRunner // MSBuild runner; nil runs dotnet
+	// SelectVersion, when set, chooses each update target's version instead
 	// of the plan's single version, from the project and its installed
 	// reference. ok=false leaves the reference unchanged (nothing newer).
-	selectVersion func(project *ParsedProject, installed PackageReference) (version string, ok bool)
+	SelectVersion func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (version string, ok bool)
 }
 
-// pinnedSkipOperation marks a plan row for an exact pin that a bulk update left
-// unchanged. Such rows have no file operation.
-const pinnedSkipOperation = "skip (pinned)"
+// PlanRow is one file change in a mutation plan, as the CLI reports it.
+type PlanRow struct {
+	Operation string `json:"operation"`
+	Package   string `json:"package"`
+	Version   string `json:"version"`
+	Path      string `json:"path"`
+}
 
-// unchangedOperation marks a plan row for a reference that a latest-version
+// PinnedSkipOperation marks a plan row for an exact pin that a bulk update left
+// unchanged. Such rows have no file operation.
+const PinnedSkipOperation = "skip (pinned)"
+
+// UnchangedOperation marks a plan row for a reference that a latest-version
 // update leaves alone because nothing newer qualifies. It has no file
 // operation.
-const unchangedOperation = "unchanged"
+const UnchangedOperation = "unchanged"
 
-// evaluationError reports that MSBuild evaluation, required to establish
+// EvaluationError reports that MSBuild evaluation, required to establish
 // ownership, was unavailable or failed. It is a workspace failure rather than
 // an edit-policy refusal.
-type evaluationError struct{ err error }
+type EvaluationError struct{ err error }
 
-func (e evaluationError) Error() string { return e.err.Error() }
-func (e evaluationError) Unwrap() error { return e.err }
+func (e EvaluationError) Error() string { return e.err.Error() }
+func (e EvaluationError) Unwrap() error { return e.err }
 
-// pinnedPackageError refuses an explicit update of an exact version pin.
-type pinnedPackageError struct {
+// PinnedPackageError refuses an explicit update of an exact version pin.
+type PinnedPackageError struct {
 	Package, Version, Owner string
 }
 
-func (e pinnedPackageError) Error() string {
+func (e PinnedPackageError) Error() string {
 	return fmt.Sprintf("%q is pinned to %s in %s", e.Package, e.Version, e.Owner)
 }
 
-func buildMutationPlan(verb, packageID, version string, projects []*ParsedProject) (editplan.Plan, []planRow, error) {
+// BuildMutationPlan plans verb for packageID in every project with default
+// options, as the CLI's add and remove do.
+func BuildMutationPlan(verb, packageID, version string, projects []*msbuild.ParsedProject) (editplan.Plan, []PlanRow, error) {
 	return buildMutationPlanContext(context.Background(), verb, packageID, version, projects)
 }
 
-func buildMutationPlanContext(ctx context.Context, verb, packageID, version string, projects []*ParsedProject) (editplan.Plan, []planRow, error) {
-	targets := make([]mutationTarget, 0, len(projects))
+func buildMutationPlanContext(ctx context.Context, verb, packageID, version string, projects []*msbuild.ParsedProject) (editplan.Plan, []PlanRow, error) {
+	targets := make([]MutationTarget, 0, len(projects))
 	for _, project := range projects {
-		targets = append(targets, mutationTarget{project: project})
+		targets = append(targets, MutationTarget{Project: project})
 	}
-	plan, rows, _, err := planPackageMutation(verb, packageID, version, targets, mutationOptions{ctx: ctx})
+	plan, rows, _, err := PlanPackageMutation(verb, packageID, version, targets, MutationOptions{Context: ctx})
 	return plan, rows, err
 }
 
-// planPackageMutation is the shared scope and ownership policy for both front
+// PlanPackageMutation is the shared scope and ownership policy for both front
 // ends. Every file edit is prepared before the resulting transaction can apply.
-func planPackageMutation(verb, packageID, version string, targets []mutationTarget, options mutationOptions) (editplan.Plan, []planRow, int, error) {
-	if verb != "remove" && !(verb == "update" && options.selectVersion != nil) {
+func PlanPackageMutation(verb, packageID, version string, targets []MutationTarget, options MutationOptions) (editplan.Plan, []PlanRow, int, error) {
+	if verb != "remove" && !(verb == "update" && options.SelectVersion != nil) {
 		if err := projectedit.ValidateVersion(version); err != nil {
 			return editplan.Plan{}, nil, 0, err
 		}
 	}
 	// The imports outside the workspace are checked once per plan, off the
 	// TUI event loop, and only when a project would otherwise need MSBuild.
-	staticOwnership, checkedImports := options.staticOwnership && (verb == "update" || verb == "remove"), false
-	staticOwner := func(project *ParsedProject) bool {
+	staticOwnership, checkedImports := options.StaticOwnership && (verb == "update" || verb == "remove"), false
+	staticOwner := func(project *msbuild.ParsedProject) bool {
 		if !staticOwnership {
 			return false
 		}
 		if !checkedImports {
 			checkedImports = true
-			if reason := unmodeledMSBuildImports(); reason != "" {
-				reportUnmodeledImports(reason)
+			if reason := msbuild.UnmodeledMSBuildImports(); reason != "" {
+				msbuild.ReportUnmodeledImports(reason)
 				logging.Debug("%s %s uses MSBuild evaluation: %s", verb, packageID, reason)
 				staticOwnership = false
 				return false
 			}
 		}
-		return canEditLiteralDeclaration(project, packageID)
+		return CanEditLiteralDeclaration(project, packageID)
 	}
 	var operations []projectedit.Operation
-	var rows []planRow
-	var skippedRows []planRow
+	var rows []PlanRow
+	var skippedRows []PlanRow
 	skipped := 0
 	packageSeen := false
 	appendOperation := func(kind projectedit.Kind, path, operation, targetVersion string) {
 		operations = append(operations, projectedit.Operation{Kind: kind, Path: path, Package: packageID, Version: targetVersion})
-		rows = append(rows, planRow{Operation: operation, Package: packageID, Version: targetVersion, Path: path})
+		rows = append(rows, PlanRow{Operation: operation, Package: packageID, Version: targetVersion, Path: path})
 	}
 	for _, target := range targets {
-		project := target.project
+		project := target.Project
 		if verb == "update" {
 			if err := declarationProblem(project, packageID); err != nil {
 				return editplan.Plan{}, nil, skipped, err
 			}
 		}
 		if project.RequiresEvaluation && !staticOwner(project) {
-			ctx := options.ctx
+			ctx := options.Context
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			evaluated, err := evaluatedMutationProject(ctx, project, packageID, verb, options.runner)
+			evaluated, err := evaluatedMutationProject(ctx, project, packageID, verb, options.Runner)
 			if err != nil {
 				return editplan.Plan{}, nil, skipped, err
 			}
 			project = evaluated
 		}
-		var installed *PackageReference
+		var installed *msbuild.PackageReference
 		for ref := range project.Packages {
 			if strings.EqualFold(ref.Name, packageID) {
 				copy := ref
@@ -145,19 +157,19 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 			if installed != nil {
 				continue
 			}
-			location := AddTarget{Kind: AddTargetProject, FilePath: project.FilePath}
-			if target.addTarget != nil {
-				location = *target.addTarget
-			} else if central := projectCPMTarget(project); central != "" {
-				location = AddTarget{Kind: AddTargetCPM, FilePath: central}
+			location := msbuild.AddTarget{Kind: msbuild.AddTargetProject, FilePath: project.FilePath}
+			if target.AddTarget != nil {
+				location = *target.AddTarget
+			} else if central := ProjectCPMTarget(project); central != "" {
+				location = msbuild.AddTarget{Kind: msbuild.AddTargetCPM, FilePath: central}
 			}
-			if central := projectCPMTarget(project); central != "" && location.Kind != AddTargetCPM {
+			if central := ProjectCPMTarget(project); central != "" && location.Kind != msbuild.AddTargetCPM {
 				return editplan.Plan{}, nil, skipped, fmt.Errorf("%s uses central package management; choose %s as the add location", project.FileName, central)
 			}
 			if !supportedMutationOwner(location.FilePath) {
 				return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported add target %s; choose a project or .props file", location.FilePath)
 			}
-			if location.Kind == AddTargetCPM {
+			if location.Kind == msbuild.AddTargetCPM {
 				addCentral, err := planCentralAdd(project, location.FilePath, packageID, version)
 				if err != nil {
 					return editplan.Plan{}, nil, skipped, err
@@ -174,26 +186,26 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 				continue
 			}
 			owner := project.SourceFileForPackage(packageID)
-			if installed.Locked && options.refuseLocked {
-				return editplan.Plan{}, nil, skipped, pinnedPackageError{Package: packageID, Version: installed.Requested, Owner: owner}
+			if installed.Locked && options.RefuseLocked {
+				return editplan.Plan{}, nil, skipped, PinnedPackageError{Package: packageID, Version: installed.Requested, Owner: owner}
 			}
-			if options.skipLocked && installed.Locked {
+			if options.SkipLocked && installed.Locked {
 				skipped++
-				skippedRows = append(skippedRows, planRow{Operation: pinnedSkipOperation, Package: packageID, Version: installed.Requested, Path: owner})
+				skippedRows = append(skippedRows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: installed.Requested, Path: owner})
 				continue
 			}
 			if !supportedMutationOwner(owner) {
 				return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported package owner %s; supported owners are project and .props files", owner)
 			}
 			targetVersion := version
-			if options.selectVersion != nil {
-				selected, ok := options.selectVersion(project, *installed)
+			if options.SelectVersion != nil {
+				selected, ok := options.SelectVersion(project, *installed)
 				if !ok {
 					current := installed.Requested
 					if current == "" {
 						current = installed.Version.String()
 					}
-					skippedRows = append(skippedRows, planRow{Operation: unchangedOperation, Package: packageID, Version: current, Path: owner})
+					skippedRows = append(skippedRows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: current, Path: owner})
 					continue
 				}
 				targetVersion = selected
@@ -212,7 +224,7 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 			if declaration.Global {
 				// A GlobalPackageReference applies to every project importing its
 				// file; removing it is always a shared-file edit.
-				if !options.removeInherited {
+				if !options.RemoveInherited {
 					return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is a GlobalPackageReference in %s and applies to every project that imports that file; remove it from that file for all of them", packageID, declaration.ReferenceOwner)
 				}
 				if !supportedMutationOwner(declaration.ReferenceOwner) {
@@ -227,7 +239,7 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 			}
 			referenceOwner := project.ReferenceFileForPackage(packageID)
 			inherited := !sameMutationFile(referenceOwner, project.FilePath)
-			if inherited && !options.removeInherited {
+			if inherited && !options.RemoveInherited {
 				return editplan.Plan{}, nil, skipped, fmt.Errorf("package %q is inherited by %s from %s; no project-owned reference can be removed safely", packageID, project.FileName, referenceOwner)
 			}
 			if local {
@@ -254,9 +266,9 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 	for _, path := range plan.Paths() {
 		changed[path] = true
 	}
-	actualRows := make([]planRow, 0, plan.Len())
+	actualRows := make([]PlanRow, 0, plan.Len())
 	for _, row := range rows {
-		path, err := canonicalMutationPath(row.Path)
+		path, err := projectedit.CanonicalPath(row.Path)
 		if err != nil {
 			return editplan.Plan{}, nil, skipped, err
 		}
@@ -268,7 +280,7 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 	}
 	seenSkips := make(map[string]bool)
 	for _, row := range skippedRows {
-		path, err := canonicalMutationPath(row.Path)
+		path, err := projectedit.CanonicalPath(row.Path)
 		if err != nil {
 			return editplan.Plan{}, nil, skipped, err
 		}
@@ -281,9 +293,9 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 	return plan, actualRows, skipped, nil
 }
 
-func projectCPMTarget(project *ParsedProject) string {
+func ProjectCPMTarget(project *msbuild.ParsedProject) string {
 	for _, target := range project.AddTargets {
-		if target.Kind == AddTargetCPM {
+		if target.Kind == msbuild.AddTargetCPM {
 			return target.FilePath
 		}
 	}
@@ -293,8 +305,8 @@ func projectCPMTarget(project *ParsedProject) string {
 func fileDefinesPackage(path, id string) (bool, error) { return projectedit.DefinesPackage(path, id) }
 
 func sameMutationFile(a, b string) bool {
-	first, errA := canonicalMutationPath(a)
-	second, errB := canonicalMutationPath(b)
+	first, errA := projectedit.CanonicalPath(a)
+	second, errB := projectedit.CanonicalPath(b)
 	if errA != nil || errB != nil {
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
@@ -308,7 +320,7 @@ func sameMutationFile(a, b string) bool {
 // (NuGet MSBuildAPIUtility.cs:251-257). Guget adds only the reference when
 // the existing central version is the requested one, and otherwise refuses
 // rather than changing the version every consumer uses.
-func planCentralAdd(project *ParsedProject, central, packageID, version string) (bool, error) {
+func planCentralAdd(project *msbuild.ParsedProject, central, packageID, version string) (bool, error) {
 	if entry, ok := project.CentralVersions[strings.ToLower(packageID)]; ok {
 		owner := entry.Owner
 		switch {
@@ -318,7 +330,7 @@ func planCentralAdd(project *ParsedProject, central, packageID, version string) 
 			return false, fmt.Errorf("package %q is a GlobalPackageReference in %s; every project that imports it already references it", packageID, owner)
 		case entry.Version != version:
 			return false, fmt.Errorf("central version for %q is %s in %s, which every project using it shares; to change it for all of them, first run: guget update %s --version %s --all --project %s (if no project references %s yet, edit its PackageVersion in %s instead), then repeat the add",
-				packageID, entry.Version, owner, packageID, version, quoteShellArg(filepath.Dir(owner)), packageID, owner)
+				packageID, entry.Version, owner, packageID, version, QuoteShellArg(filepath.Dir(owner)), packageID, owner)
 		}
 		return false, nil
 	}
@@ -337,7 +349,7 @@ func planCentralAdd(project *ParsedProject, central, packageID, version string) 
 
 // centralFloatingAllowed applies NU1011: a floating PackageVersion needs
 // CentralPackageFloatingVersionsEnabled=true (NuGet MSBuildAPIUtility.cs:239-247).
-func centralFloatingAllowed(project *ParsedProject, version string) error {
+func centralFloatingAllowed(project *msbuild.ParsedProject, version string) error {
 	if strings.Contains(version, "*") && !project.CentralFloatingVersions {
 		return fmt.Errorf("floating version %s is not allowed for a central PackageVersion unless CentralPackageFloatingVersionsEnabled is true (NU1011); choose an exact version or range", version)
 	}
@@ -345,7 +357,7 @@ func centralFloatingAllowed(project *ParsedProject, version string) error {
 }
 
 // declarationProblem refuses version edits that would keep a restore error.
-func declarationProblem(project *ParsedProject, packageID string) error {
+func declarationProblem(project *msbuild.ParsedProject, packageID string) error {
 	declaration, ok := project.Declarations[strings.ToLower(packageID)]
 	if !ok || declaration.Problem == "" {
 		return nil
@@ -356,7 +368,7 @@ func declarationProblem(project *ParsedProject, packageID string) error {
 		return fmt.Errorf("%s sets Version on %q, but it uses central package management, so restore fails (NU1008); replace Version with VersionOverride in %s for a project-specific version, or remove it to use the central PackageVersion",
 			project.FileName, packageID, declaration.VersionOwner)
 	case "NU1010":
-		return fmt.Errorf("%q has no central PackageVersion, so restore fails (NU1010); add a PackageVersion to %s first", packageID, projectCPMTarget(project))
+		return fmt.Errorf("%q has no central PackageVersion, so restore fails (NU1010); add a PackageVersion to %s first", packageID, ProjectCPMTarget(project))
 	case "NU1013":
 		return fmt.Errorf("%s sets VersionOverride on %q while CentralPackageVersionOverrideEnabled is false, so restore fails (NU1013); remove the VersionOverride or enable overrides", project.FileName, packageID)
 	}
@@ -365,16 +377,16 @@ func declarationProblem(project *ParsedProject, packageID string) error {
 
 // evaluatedMutationProject resolves conditional imports for every framework.
 // Source edits still require a unique unconditional literal declaration.
-func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*ParsedProject, error) {
+func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*msbuild.ParsedProject, error) {
 	snapshot, err := (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
 	if err != nil {
-		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, evaluationError{err})
+		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, EvaluationError{err})
 	}
-	if verb == "add" && snapshot.CentralPackageManagement != (projectCPMTarget(project) != "") {
+	if verb == "add" && snapshot.CentralPackageManagement != (ProjectCPMTarget(project) != "") {
 		return nil, fmt.Errorf("%s has evaluated central-package configuration that cannot be assigned to a unique add target safely", project.FileName)
 	}
 	copy := *project
-	copy.Packages = set.New[PackageReference]()
+	copy.Packages = set.New[msbuild.PackageReference]()
 	copy.PackageSources = make(map[string]string)
 	var first *msbuild.PackageUse
 	for _, use := range snapshot.PackageUses {
@@ -391,12 +403,12 @@ func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packa
 		first = &value
 	}
 	if first != nil {
-		declaredOwner, declaredErr := canonicalMutationPath(project.SourceFileForPackage(packageID))
-		evaluatedOwner, evaluatedErr := canonicalMutationPath(first.VersionOwner)
+		declaredOwner, declaredErr := projectedit.CanonicalPath(project.SourceFileForPackage(packageID))
+		evaluatedOwner, evaluatedErr := projectedit.CanonicalPath(first.VersionOwner)
 		if declaredErr != nil || evaluatedErr != nil || declaredOwner != evaluatedOwner || !sameMutationFile(project.ReferenceFileForPackage(packageID), first.ReferenceOwner) {
 			return nil, fmt.Errorf("evaluated ownership of %q in %s differs from declared discovery; this scope is read-only", packageID, project.FileName)
 		}
-		copy.Packages.Add(PackageReference{Name: first.PackageID, Version: requestedVersion(first.EvaluatedExpression), Requested: first.EvaluatedExpression, Locked: isExactLock(first.EvaluatedExpression), PrivateAssets: first.PrivateAssets, Global: first.Global})
+		copy.Packages.Add(msbuild.PackageReference{Name: first.PackageID, Version: nugetversion.RequestedVersion(first.EvaluatedExpression), Requested: first.EvaluatedExpression, Locked: msbuild.IsExactLock(first.EvaluatedExpression), PrivateAssets: first.PrivateAssets, Global: first.Global})
 		copy.PackageSources[strings.ToLower(packageID)] = first.VersionOwner
 	}
 	return &copy, nil
@@ -410,9 +422,9 @@ func supportedMutationOwner(path string) bool {
 	return false
 }
 
-// quoteShellArg quotes a path for a suggested command line. Double quotes
+// QuoteShellArg quotes a path for a suggested command line. Double quotes
 // work in POSIX shells, PowerShell and cmd for ordinary paths with spaces.
-func quoteShellArg(value string) string {
+func QuoteShellArg(value string) string {
 	if value != "" && !strings.ContainsAny(value, " \t\"'$`&|;<>()*?[]{}!#~") {
 		return value
 	}

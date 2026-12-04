@@ -1,4 +1,4 @@
-package packageops
+package nuget
 
 import (
 	"context"

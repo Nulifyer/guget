@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
 type ProcessRunner interface {

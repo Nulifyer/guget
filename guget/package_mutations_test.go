@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/set"
 )
 

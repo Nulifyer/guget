@@ -163,12 +163,12 @@ func TestRestoreWorkersRecheckLockFilesCreatedAfterTheScan(t *testing.T) {
 	}
 	// Not in locked mode, or not affected by an edit: no change.
 	unaffected := restoreStep{Project: tool, Args: []string{"restore", tool.FilePath}}
-	if got := unaffected.withCurrentLockFile(); got.ForceEvaluate {
+	if got := unaffected.WithCurrentLockFile(); got.ForceEvaluate {
 		t.Fatal("an unaffected project regenerated its lock file")
 	}
 	unlocked := *tool
 	unlocked.LockFile.LockedMode = LockSettingFalse
-	if got := (restoreStep{Project: &unlocked, Args: []string{"restore"}, Reason: "changed"}).withCurrentLockFile(); got.ForceEvaluate {
+	if got := (restoreStep{Project: &unlocked, Args: []string{"restore"}, Reason: "changed"}).WithCurrentLockFile(); got.ForceEvaluate {
 		t.Fatal("a project outside locked mode regenerated its lock file")
 	}
 }

@@ -45,17 +45,3 @@ func workspaceInputPaths(root string, snapshot *workspaceSnapshot) []string {
 	slices.Sort(result)
 	return result
 }
-
-func projectInputPaths(project *ParsedProject) []string {
-	paths := []string{project.FilePath}
-	for path := range project.InputRevisions {
-		paths = append(paths, path)
-	}
-	for _, path := range project.PackageSources {
-		paths = append(paths, path)
-	}
-	for _, target := range project.AddTargets {
-		paths = append(paths, target.FilePath)
-	}
-	return paths
-}

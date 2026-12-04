@@ -1,4 +1,4 @@
-package main
+package nuget
 
 import (
 	"fmt"
@@ -6,11 +6,14 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
-// restoreStep is one dotnet restore invocation planned by planRestore.
-type restoreStep struct {
-	Project *ParsedProject
+// RestoreStep is one dotnet restore invocation planned by PlanRestore.
+type RestoreStep struct {
+	Project *msbuild.ParsedProject
 	// Args are the dotnet arguments, without --interactive.
 	Args []string
 	// ForceEvaluate is set when the project's lock file is in locked mode
@@ -22,7 +25,7 @@ type restoreStep struct {
 	Requested bool
 }
 
-// planRestore is the single restore policy for the CLI and the TUI. It
+// PlanRestore is the single restore policy for the CLI and the TUI. It
 // restores the requested projects and every workspace project that changed
 // invalidates: projects that read a changed file, such as a shared
 // Directory.Packages.props or Directory.Build.props, and projects that
@@ -35,11 +38,11 @@ type restoreStep struct {
 // or cannot be determined statically, the step adds --force-evaluate
 // (RestoreForceEvaluate), which skips reading the lock file and regenerates
 // it. Projects come in dependency order, each once.
-func planRestore(workspace, requested []*ParsedProject, changed []string) []restoreStep {
-	projects := make(map[string]*ParsedProject)
+func PlanRestore(workspace, requested []*msbuild.ParsedProject, changed []string) []RestoreStep {
+	projects := make(map[string]*msbuild.ParsedProject)
 	var keys []string
-	add := func(project *ParsedProject) string {
-		key := mutationInputKey(project.FilePath)
+	add := func(project *msbuild.ParsedProject) string {
+		key := projectedit.InputKey(project.FilePath)
 		if _, known := projects[key]; !known {
 			projects[key] = project
 			keys = append(keys, key)
@@ -64,12 +67,12 @@ func planRestore(workspace, requested []*ParsedProject, changed []string) []rest
 	reasons := make(map[string]string)
 	changedFiles := make(map[string]string, len(changed))
 	for _, path := range changed {
-		changedFiles[mutationInputKey(path)] = path
+		changedFiles[projectedit.InputKey(path)] = path
 	}
 	for _, key := range keys {
-		for _, input := range projectInputPaths(projects[key]) {
-			if path, ok := changedFiles[mutationInputKey(input)]; ok {
-				if key == mutationInputKey(path) {
+		for _, input := range msbuild.ProjectInputPaths(projects[key]) {
+			if path, ok := changedFiles[projectedit.InputKey(input)]; ok {
+				if key == projectedit.InputKey(path) {
 					reasons[key] = "project file changed"
 				} else {
 					reasons[key] = "uses changed " + path
@@ -83,7 +86,7 @@ func planRestore(workspace, requested []*ParsedProject, changed []string) []rest
 	dependents := make(map[string][]string) // project → workspace projects referencing it
 	for _, key := range keys {
 		for _, reference := range projects[key].ProjectReferences {
-			target := mutationInputKey(reference)
+			target := projectedit.InputKey(reference)
 			if _, known := projects[target]; known && target != key {
 				references[key] = append(references[key], target)
 				dependents[target] = append(dependents[target], key)
@@ -134,10 +137,10 @@ func planRestore(workspace, requested []*ParsedProject, changed []string) []rest
 		visit(key)
 	}
 
-	steps := make([]restoreStep, 0, len(ordered))
+	steps := make([]RestoreStep, 0, len(ordered))
 	for _, key := range ordered {
 		project := projects[key]
-		step := restoreStep{Project: project, Args: []string{"restore", project.FilePath}, Reason: reasons[key], Requested: selected[key]}
+		step := RestoreStep{Project: project, Args: []string{"restore", project.FilePath}, Reason: reasons[key], Requested: selected[key]}
 		if step.Reason != "" && lockedLockFile(project) {
 			step.ForceEvaluate = true
 			step.Args = append(step.Args, "--force-evaluate")
@@ -151,19 +154,19 @@ func planRestore(workspace, requested []*ParsedProject, changed []string) []rest
 // existing lock file, so an invalidated lock file would fail with NU1004.
 // Existence comes from when the project was read: the TUI plans restores on
 // its event loop, which must not touch the file system. The restore worker
-// checks again with withCurrentLockFile.
-func lockedLockFile(project *ParsedProject) bool {
-	return project.LockFile.LockedMode != LockSettingFalse && project.LockFile.Exists
+// checks again with WithCurrentLockFile.
+func lockedLockFile(project *msbuild.ParsedProject) bool {
+	return project.LockFile.LockedMode != msbuild.LockSettingFalse && project.LockFile.Exists
 }
 
-// withCurrentLockFile checks, just before the step runs and off the event
+// WithCurrentLockFile checks, just before the step runs and off the event
 // loop, whether a lock file missing when the project was read exists now, such
 // as one an earlier restore created. An affected project in locked mode then
 // needs --force-evaluate too, or restore fails with NU1004 instead of
 // regenerating the lock file.
-func (s restoreStep) withCurrentLockFile() restoreStep {
+func (s RestoreStep) WithCurrentLockFile() RestoreStep {
 	lock := s.Project.LockFile
-	if s.ForceEvaluate || s.Reason == "" || lock.LockedMode == LockSettingFalse || lock.Path == "" {
+	if s.ForceEvaluate || s.Reason == "" || lock.LockedMode == msbuild.LockSettingFalse || lock.Path == "" {
 		return s
 	}
 	if info, err := os.Stat(lock.Path); err == nil && info.Mode().IsRegular() {
@@ -173,9 +176,9 @@ func (s restoreStep) withCurrentLockFile() restoreStep {
 	return s
 }
 
-// describeRestorePlan explains projects restored beyond the request and the
+// DescribeRestorePlan explains projects restored beyond the request and the
 // lock-file handling, so a wider restore is not a surprise.
-func describeRestorePlan(w io.Writer, steps []restoreStep) {
+func DescribeRestorePlan(w io.Writer, steps []RestoreStep) {
 	for _, step := range steps {
 		var notes []string
 		if step.Reason != "" && !step.Requested {

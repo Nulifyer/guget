@@ -1,4 +1,4 @@
-package main
+package nuget
 
 import (
 	"bytes"
@@ -10,12 +10,12 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
-// canEditLiteralDeclaration decides whether a TUI version edit or removal can
+// CanEditLiteralDeclaration decides whether a TUI version edit or removal can
 // use the owner static evaluation found instead of MSBuild evaluation
-// (mutationOptions.staticOwnership; the CLI always evaluates). Static
+// (MutationOptions.StaticOwnership; the CLI always evaluates). Static
 // evaluation is the authority when it has no gaps and every consumed file
 // holds only unconditional, literal declarations it models: one reference and
 // one version owner. Without CPM the version is the reference's Version; under
@@ -26,9 +26,9 @@ import (
 // Generated NuGet build imports can affect evaluation without changing which
 // file declares the version, so they do not prevent the edit. Imports outside
 // the workspace that static evaluation cannot see are checked separately, once
-// per plan (unmodeledMSBuildImports). Callers still check that the consumed
+// per plan (msbuild.UnmodeledMSBuildImports). Callers still check that the consumed
 // revisions are current and apply the normal transaction.
-func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
+func CanEditLiteralDeclaration(project *msbuild.ParsedProject, packageID string) bool {
 	if len(project.InputRevisions) == 0 || len(project.DiscoveryErrors) != 0 {
 		return false
 	}
@@ -49,14 +49,14 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 	}
 	inputs := make(map[string]bool, len(project.InputRevisions))
 	for path := range project.InputRevisions {
-		inputs[mutationInputKey(path)] = true
+		inputs[projectedit.InputKey(path)] = true
 	}
-	if !inputs[mutationInputKey(project.FilePath)] {
+	if !inputs[projectedit.InputKey(project.FilePath)] {
 		return false
 	}
-	owner := mutationInputKey(project.SourceFileForPackage(packageID))
-	central := projectCPMTarget(project)
-	centralOwner := central != "" && owner == mutationInputKey(central)
+	owner := projectedit.InputKey(project.SourceFileForPackage(packageID))
+	central := ProjectCPMTarget(project)
+	centralOwner := central != "" && owner == projectedit.InputKey(central)
 	if !inputs[owner] || !supportedMutationOwner(owner) {
 		return false
 	}
@@ -66,7 +66,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 		if err != nil || sha256.Sum256(data) != revision || !simpleLiteralUpdateInput(data) {
 			return false
 		}
-		var source Project
+		var source msbuild.Project
 		if xml.Unmarshal(data, &source) != nil {
 			return false
 		}
@@ -90,12 +90,12 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 		}
 		for _, imported := range source.Imports {
 			resolved, ok := msbuild.ImportPath(imported.Project, path, projectPath)
-			if !ok || !inputs[mutationInputKey(resolved)] {
+			if !ok || !inputs[projectedit.InputKey(resolved)] {
 				return false
 			}
 		}
 		source.SDK, source.Imports = "", nil
-		if projectNeedsEvaluation(source) {
+		if msbuild.ProjectNeedsEvaluation(source) {
 			return false
 		}
 		for _, group := range source.ItemGroups {
@@ -111,7 +111,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 						return false
 					}
 					versions++
-					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
+					if projectedit.InputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 						return false
 					}
 					continue
@@ -125,7 +125,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 					}
 				} else {
 					versions++
-					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
+					if projectedit.InputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 						return false
 					}
 				}
@@ -137,7 +137,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 				// A GlobalPackageReference is both the reference and the version.
 				references++
 				versions++
-				if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
+				if projectedit.InputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 					return false
 				}
 			}
@@ -149,7 +149,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 					continue // shadowed by the VersionOverride; restore ignores it
 				}
 				versions++
-				if !centralOwner || mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
+				if !centralOwner || projectedit.InputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 					return false
 				}
 			}
