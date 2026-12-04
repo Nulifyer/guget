@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 )
 
@@ -300,16 +301,14 @@ func setAssessmentFields(row *cliPackageRow, a PackageAssessment) {
 	}
 }
 
-// listFilter is the --outdated, --vulnerable and --deprecated selection. A
-// row matches when it has any selected problem.
-type listFilter struct{ outdated, vulnerable, deprecated bool }
-
-func (f listFilter) active() bool { return f.outdated || f.vulnerable || f.deprecated }
-
-func (f listFilter) matches(row cliPackageRow) bool {
-	return f.outdated && row.UpdateTarget != nil ||
-		f.vulnerable && row.Vulnerable != nil && *row.Vulnerable ||
-		f.deprecated && row.Deprecated != nil && *row.Deprecated
+// nugetRowMatches reports whether filter (--outdated, --vulnerable,
+// --deprecated) keeps a NuGet list row: one with any selected problem.
+// NuGet rows are not built from the row model yet, so this reads the
+// row's assessment fields.
+func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
+	return filter.Outdated && row.UpdateTarget != nil ||
+		filter.Vulnerable && row.Vulnerable != nil && *row.Vulnerable ||
+		filter.Deprecated && row.Deprecated != nil && *row.Deprecated
 }
 
 // latestVersionSelector returns update's per-project version choice for

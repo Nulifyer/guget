@@ -209,28 +209,59 @@ func samePackage(id ecosystem.ID, name, want string) bool {
 	return false
 }
 
-// ecoListRows are the rows of every declared dependency of projects, or only
-// of onlyPackage. assessed fills the assessment fields from the projects'
+// ecoListed is one list row of an ecosystem other than NuGet and the model
+// row it maps.
+type ecoListed struct {
+	row cliPackageRow
+	// model is the row the assessment fields come from; nil when the row
+	// carries none: not assessed, no registry to ask, or no answer.
+	model *model.Row
+}
+
+// matches reports whether filter keeps the row. A row with no assessment
+// fields matches no --outdated, --vulnerable or --deprecated selection.
+func (l ecoListed) matches(filter model.Filter) bool {
+	return !filter.Active() || l.model != nil && filter.Match(*l.model)
+}
+
+// ecoListRows are the list rows of every declared dependency of projects,
+// or only of onlyPackage, built from the row model: one model row per
+// dependency, and one list row for each of its references (one per
+// Condition). assessed fills the assessment fields from the projects'
 // assessments.
-func ecoListRows(projects []*ecoProject, onlyPackage string, assessed bool) []cliPackageRow {
-	rows := []cliPackageRow{}
+func ecoListRows(projects []*ecoProject, onlyPackage string, assessed bool) []ecoListed {
+	listed := []ecoListed{}
 	for _, p := range projects {
-		for i, dep := range p.project.Dependencies {
-			if onlyPackage != "" && !samePackage(p.project.Ecosystem, dep.Name, onlyPackage) {
+		mp := p.modelProject()
+		name := ecoProjectName(p)
+		for _, r := range model.Build(&model.Workspace{Projects: []*model.Project{mp}}, model.View{Project: mp}, "") {
+			if onlyPackage != "" && !samePackage(r.Ecosystem, r.Name, onlyPackage) {
 				continue
 			}
-			rows = append(rows, ecoListRow(p, i, assessed))
+			for _, ref := range r.Refs {
+				listed = append(listed, ecoListRowOf(&r, ref, name, assessed))
+			}
 		}
+	}
+	return listed
+}
+
+// listedRows are the list rows of listed.
+func listedRows(listed []ecoListed) []cliPackageRow {
+	rows := make([]cliPackageRow, len(listed))
+	for i, l := range listed {
+		rows[i] = l.row
 	}
 	return rows
 }
 
-// ecoListRow is one dependency as a list row: the TUI's project name, the
-// declaration as written, and, once assessed, the versions u and a write.
-func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
-	dep := p.project.Dependencies[i]
+// ecoListRowOf is one reference of a model row as a list row: the TUI's
+// project name, the declaration as written, and, once assessed, the
+// versions u and a write and the row's advisories and deprecation.
+func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ecoListed {
+	dep := ref.Dependency()
 	row := cliPackageRow{
-		Ecosystem: string(p.project.Ecosystem), Project: ecoProjectName(p), ProjectPath: p.project.Manifest,
+		Ecosystem: string(r.Ecosystem), Project: project, ProjectPath: ref.Project.Manifest,
 		Package: dep.Name, RequestedExpression: stringPtr(dep.Spec), ResolvedVersion: stringPtr(dep.Resolved),
 		TargetFrameworks: []string{}, Direct: dep.Role != ecosystem.RoleIndirect,
 		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason),
@@ -238,37 +269,34 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 		VersionRef: stringPtr(dep.VersionRef), Source: stringPtr(dep.Source),
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
 	}
-	row.setOwners(p.project.Manifest, dep.VersionOwner)
-	_, row.LockfileBehind = model.LockBehind(dep, p.adapter.Versioning())
-	if !assessed || i >= len(p.assessments) {
-		return row
-	}
-	a := p.assessments[i]
+	row.setOwners(ref.Project.Manifest, dep.VersionOwner)
+	_, row.LockfileBehind = model.LockBehind(dep, r.Versioning())
+	a := ref.Assessment()
 	switch {
+	case !assessed || a == nil:
+		return ecoListed{row: row}
 	case dep.Source == "":
 		// Built in this workspace or replaced locally: there is no
 		// registry to ask.
-		return row
-	case a.Err != "" && dep.Role == ecosystem.RoleVendored:
-		// A folder name is only a guess at the package; not finding it is
-		// not an error in the workspace.
-		return row
+		return ecoListed{row: row}
 	case a.Err != "":
-		row.MetadataError = stringPtr(logging.RedactCredentials(a.Err))
-		return row
+		// A vendored folder's name is only a guess at the package; not
+		// finding it is not an error in the workspace (the model leaves
+		// Problem empty).
+		row.MetadataError = stringPtr(logging.RedactCredentials(r.Problem))
+		return ecoListed{row: row}
 	}
 	if a.Source != "" {
 		row.Source = stringPtr(a.Source)
 	}
-	v := model.NewRow([]model.Ref{{Project: p.modelProject(), Dep: i}}, "")
-	row.UpdateTarget = stringPtr(v.Update)
-	row.LatestStable, row.LatestVersion = stringPtr(v.Offer.Latest), stringPtr(v.Offer.Latest)
-	deprecated := a.Deprecated != ""
+	row.UpdateTarget = stringPtr(r.Update)
+	row.LatestStable, row.LatestVersion = stringPtr(r.Offer.Latest), stringPtr(r.Offer.Latest)
+	deprecated := r.Deprecated != ""
 	row.Deprecated = &deprecated
 	if deprecated {
-		row.DeprecationReasons = []string{a.Deprecated}
+		row.DeprecationReasons = []string{r.Deprecated}
 	}
-	for _, advisory := range a.Advisories {
+	for _, advisory := range r.Advisories {
 		aliases := advisory.Aliases
 		if aliases == nil {
 			aliases = []string{}
@@ -277,15 +305,15 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 			Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed),
 			Informational: stringPtr(advisory.Informational)})
 	}
-	if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
+	if a.AdvisoryErr != "" && len(r.Advisories) == 0 {
 		row.AdvisoryError = stringPtr(logging.RedactCredentials(a.AdvisoryErr))
 	} else {
 		// An informational advisory, such as an unmaintained crate, is
 		// listed but does not make the row vulnerable.
-		vulnerable := model.VulnerabilityCount(a.Advisories) > 0
+		vulnerable := r.Vulnerable()
 		row.Vulnerable = &vulnerable
 	}
-	return row
+	return ecoListed{row: row, model: r}
 }
 
 // ecoAssessmentProblems summarizes what the registries could not answer for

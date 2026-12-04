@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // resetEcosystemsAfter undoes the ecosystems setting a dispatch applied
@@ -304,4 +305,10 @@ func TestTablesShowWorkspaceRelativePaths(t *testing.T) {
 	if !strings.Contains(string(tsv), filepath.Join(base, "web", "package.json")) {
 		t.Errorf("tsv:\n%s", tsv)
 	}
+}
+
+// ecoListRow is dependency i of p as list and show report it.
+func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
+	r := model.NewRow([]model.Ref{{Project: p.modelProject(), Dep: i}}, "")
+	return ecoListRowOf(&r, r.Refs[0], ecoProjectName(p), assessed).row
 }

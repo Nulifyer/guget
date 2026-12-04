@@ -1045,7 +1045,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	args := inv.args
 	doc := &listDocument{cliDocHeader: newDocHeader(verb, "ok"), Packages: []cliPackageRow{}, Warnings: []string{}}
 	inv.document = doc
-	filter := listFilter{outdated: args.bools["outdated"], vulnerable: args.bools["vulnerable"], deprecated: args.bools["deprecated"]}
+	filter := model.Filter{Outdated: args.bools["outdated"], Vulnerable: args.bools["vulnerable"], Deprecated: args.bools["deprecated"]}
 	scope := newCLIEcosystemScope(args)
 	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
 		return code
@@ -1098,7 +1098,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		warnings = append(warnings, ecoWarnings...)
 		warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
 	}
-	assess := filter.active() || args.bools["metadata"]
+	assess := filter.Active() || args.bools["metadata"]
 	if assess {
 		doc.UpdateTarget = stringPtr(string(policy))
 		metaCtx, cancel := metadataContext(ctx, inv)
@@ -1150,40 +1150,48 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		}
 		partial = partial || metadata.failed > 0 || metadata.incomplete
 		assessListRows(rows, snapshot, metadata, policy)
+		if filter.Active() {
+			filtered := rows[:0]
+			for _, row := range rows {
+				if nugetRowMatches(filter, row) {
+					filtered = append(filtered, row)
+				}
+			}
+			rows = filtered
+		}
 	}
-	ecoRows := ecoListRows(ecoProjects, only, assess)
+	listed := ecoListRows(ecoProjects, only, assess)
 	if args.bools["direct"] {
-		filtered := ecoRows[:0]
-		for _, row := range ecoRows {
-			if row.Direct {
-				filtered = append(filtered, row)
+		filtered := listed[:0]
+		for _, l := range listed {
+			if l.row.Direct {
+				filtered = append(filtered, l)
 			}
 		}
-		ecoRows = filtered
+		listed = filtered
 	}
 	if assess {
-		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, ecoRows)
+		// Every row's registry problems are reported, filtered out or not.
+		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, listedRows(listed))
 		warnings = append(warnings, problems...)
 		partial = partial || ecoPartial
 	}
+	for _, l := range listed {
+		if l.matches(filter) {
+			rows = append(rows, l.row)
+		}
+	}
 	if args.bools["include-transitive"] && !args.bools["direct"] && len(ecoProjects) > 0 {
 		transitive, graphWarnings, graphPartial := ecoTransitiveRows(ctx, ecoProjects, only)
-		ecoRows = append(ecoRows, transitive...)
+		if !filter.Active() {
+			// Transitive rows carry no assessment, so a filter keeps none.
+			rows = append(rows, transitive...)
+		}
 		warnings = append(warnings, graphWarnings...)
 		partial = partial || graphPartial
 	}
-	rows = append(rows, ecoRows...)
-	if filter.active() {
-		filtered := rows[:0]
-		for _, row := range rows {
-			if filter.matches(row) {
-				filtered = append(filtered, row)
-			}
-		}
-		rows = filtered
-	}
 	sortListRows(rows)
-	if verb == "show" && len(rows) == 0 && !filter.active() {
+	if verb == "show" && len(rows) == 0 && !filter.Active() {
 		warnings = append(warnings, fmt.Sprintf("package %s is not referenced in this workspace", only))
 	}
 	if verb == "show" && args.bools["versions"] {

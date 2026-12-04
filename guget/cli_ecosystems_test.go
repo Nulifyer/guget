@@ -209,3 +209,54 @@ func TestListWorksWithoutDotnetProjects(t *testing.T) {
 		}
 	}
 }
+
+// The --outdated, --vulnerable and --deprecated selections keep the rows
+// the row model matches, and a registry failure is still reported for a
+// row the selection leaves out.
+func TestListSelectionsFollowTheRowModel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/-/npm/v1/security/advisories/bulk":
+			io.WriteString(w, `{}`)
+		case "/react":
+			io.WriteString(w, `{"dist-tags":{"latest":"18.3.2"},"versions":{"18.3.1":{},"18.3.2":{}}}`)
+		case "/vite":
+			io.WriteString(w, `{"dist-tags":{"latest":"5.4.21"},"versions":{"5.4.21":{"deprecated":"use vite 6"}}}`)
+		case "/react-dom":
+			http.Error(w, "unavailable", http.StatusInternalServerError)
+		default:
+			io.WriteString(w, `{"dist-tags":{"latest":"0.0.0"},"versions":{}}`)
+		}
+	}))
+	defer registry.Close()
+	t.Setenv("npm_config_registry", registry.URL)
+	root, _ := filepath.Abs(filepath.Join(ecosystemScenarios, "aspnet-react"))
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list", "--outdated"}, "react"},
+		{[]string{"outdated"}, "react"},
+		{[]string{"list", "--deprecated"}, "vite"},
+	} {
+		args := append(tc.args, "--project", root, "--ecosystem", "npm", "--format", "json")
+		code, stdout, stderr := runHermetic(t, args...)
+		if code != ExitPartial {
+			t.Fatalf("%v: code %d, want partial: %s", tc.args, code, stderr)
+		}
+		var doc listDocument
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Packages) != 1 || doc.Packages[0].Package != tc.want {
+			t.Errorf("%v: rows = %+v", tc.args, doc.Packages)
+		}
+		if !slices.ContainsFunc(doc.Warnings, func(w string) bool {
+			return strings.Contains(w, "metadata unavailable") && strings.Contains(w, "react-dom")
+		}) {
+			t.Errorf("%v: warnings = %q", tc.args, doc.Warnings)
+		}
+	}
+}

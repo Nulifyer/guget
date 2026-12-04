@@ -13,6 +13,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 )
 
@@ -226,12 +227,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		add(string(ecosystem.NuGet), c.ref.Name, c.project.FilePath)
 	}
-	ecoRows := ecoListRows(ecoTargets, "", true)
-	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, ecoRows)
+	listed := ecoListRows(ecoTargets, "", true)
+	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, ecoWarnings...)
 	partial = partial || ecoPartial
-	for _, row := range ecoRows {
-		if !row.Direct || row.UpdateTarget == nil {
+	for _, l := range listed {
+		row := l.row
+		if !row.Direct || !l.matches(model.Filter{Outdated: true}) {
 			continue
 		}
 		if !row.EditSupported {
