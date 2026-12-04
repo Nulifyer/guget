@@ -1,41 +1,37 @@
 package maven
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // Runner runs a command and returns its standard output. An error carries
 // what the command printed, so the user can see why it failed.
 type Runner func(ctx context.Context, cmd ecosystem.Command) ([]byte, error)
 
-// runCommand runs cmd for real.
+// runCommand runs cmd for real, through toolrun: logged, and stopped with
+// every process it started at the tool-timeout limit or when ctx ends.
+// toolrun also stops waiting for pipes a Gradle daemon keeps open.
 func runCommand(ctx context.Context, cmd ecosystem.Command) ([]byte, error) {
-	c := exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
-	c.Dir = cmd.Dir
-	c.Env = append(os.Environ(), cmd.Env...)
-	var stdout, stderr bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, &stderr
-	// The Gradle daemon can keep these pipes open after gradle exits.
-	c.WaitDelay = ecosystem.ToolWaitDelay
-	if err := ecosystem.ToolErr(c.Run()); err != nil {
+	result := toolrun.Run(ctx, toolrun.Command{Argv: cmd.Argv, Dir: cmd.Dir, Env: cmd.Env}, toolrun.Options{Stdout: true})
+	if err := result.Err; err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		// Maven prints its errors on standard output, Gradle on standard
 		// error.
-		return nil, fmt.Errorf("%s failed: %v%s", filepath.Base(cmd.Argv[0]), err, outputTail(stderr.Bytes(), stdout.Bytes()))
+		stderr := []byte(strings.Join(result.Tail, "\n"))
+		return nil, fmt.Errorf("%s failed: %v%s", filepath.Base(cmd.Argv[0]), err, outputTail(stderr, result.Stdout))
 	}
-	return stdout.Bytes(), nil
+	return result.Stdout, nil
 }
 
 // outputTail is the last lines a failed command printed that say why.

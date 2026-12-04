@@ -70,10 +70,10 @@ and `ecosystems` apply to both; see [update target](#update-target) and
 whatever the setting, because they are the history of what you did and what
 Guget ran; see [logs](tui.md#logs).
 
-`tool-timeout` limits each command Guget runs for you: in the TUI, `dotnet
-restore`, the package managers that update lockfiles, `libman restore`, and
-`dotnet list` for the dependency tree; in the CLI, the lockfile and LibMan
-commands of `restore` and `--restore`. A command that passes the limit is
+`tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
+package managers that update lockfiles, `libman restore`, and the commands
+that read a dependency tree (`dotnet list`, `go mod graph`, Maven and Gradle),
+in the TUI and the CLI. A command that passes the limit is
 stopped together with every process it started, and the restore or update
 reports that it timed out. Raise it when restores on a slow machine, such as
 one with real-time virus scanning, need longer.

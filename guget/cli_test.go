@@ -166,11 +166,14 @@ func TestRestoreProjectsPassesInteractiveFlag(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var gotName string
 			var gotArgs []string
+			var gotStdin io.Reader
+			terminal := strings.NewReader("")
 			runtime := cliRuntime{
-				stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard,
-				runCommand: func(_ context.Context, name string, args []string, _ io.Reader, _, _ io.Writer) error {
+				stdin: terminal, stdout: io.Discard, stderr: io.Discard,
+				runCommand: func(_ context.Context, name string, args []string, stdin io.Reader, _, _ io.Writer) error {
 					gotName = name
 					gotArgs = append([]string(nil), args...)
+					gotStdin = stdin
 					return nil
 				},
 			}
@@ -179,6 +182,10 @@ func TestRestoreProjectsPassesInteractiveFlag(t *testing.T) {
 			}
 			if gotName != "dotnet" || strings.Join(gotArgs, "\x00") != strings.Join(test.wantArgs, "\x00") {
 				t.Fatalf("command = %s %q, want dotnet %q", gotName, gotArgs, test.wantArgs)
+			}
+			// Only an interactive sign-in reads the terminal.
+			if want := io.Reader(nil); test.interactive && gotStdin != io.Reader(terminal) || !test.interactive && gotStdin != want {
+				t.Fatalf("stdin = %v, interactive %v", gotStdin, test.interactive)
 			}
 		})
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // graphFrom is Graph.From: Go keeps no graph in a file, so guget asks the
@@ -25,24 +25,23 @@ const graphFrom = "go mod graph"
 // what the command wrote to standard error.
 type Runner func(ctx context.Context, c ecosystem.Command) ([]byte, error)
 
-// runCommand runs c with guget's environment plus c.Env.
+// runCommand runs c with guget's environment plus c.Env, through toolrun:
+// logged, and stopped with every process it started at the tool-timeout
+// limit or when ctx ends.
 func runCommand(ctx context.Context, c ecosystem.Command) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
-	cmd.Dir = c.Dir
-	cmd.Env = append(os.Environ(), c.Env...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		return nil, fmt.Errorf("%s is not installed or not on PATH", c.Argv[0])
-	case err != nil:
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+	result := toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env}, toolrun.Options{Stdout: true})
+	var exit *exec.ExitError
+	switch err := result.Err; {
+	case err == nil:
+		return result.Stdout, nil
+	case errors.As(err, &exit):
+		if msg := strings.TrimSpace(strings.Join(result.Tail, "\n")); msg != "" {
 			return nil, fmt.Errorf("%s: %s", strings.Join(c.Argv, " "), msg)
 		}
 		return nil, fmt.Errorf("%s: %w", strings.Join(c.Argv, " "), err)
+	default:
+		return nil, err
 	}
-	return out, nil
 }
 
 // Graph runs `go mod graph`, which only reads, in the project's directory:

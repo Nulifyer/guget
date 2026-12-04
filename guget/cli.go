@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/selfupdate"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 type ExitCode int
@@ -290,16 +290,18 @@ type cliRuntime struct {
 	// which are ignored.
 	settingWarnings []string
 	// toolTimeout is the tool-timeout setting, the time limit of each
-	// lockfile command.
+	// restore and lockfile command.
 	toolTimeout time.Duration
 }
 
-func runCLICommand(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	command := exec.CommandContext(ctx, name, args...)
-	command.Stdin = stdin
-	command.Stdout = stdout
-	command.Stderr = stderr
-	return command.Run()
+// runTool runs a tool for the CLI through toolrun: logged, stopped with
+// every process it started at the tool-timeout limit or an interrupt, and
+// its output shown on stderr as it arrives. Every caller sends the tool's
+// stdout to stderr too, so the result document owns stdout. A nil stdin
+// gives the tool no input.
+func (r *cliRuntime) runTool(ctx context.Context, name string, args []string, stdin io.Reader, _, stderr io.Writer) error {
+	command := toolrun.Command{Argv: append([]string{name}, args...)}
+	return toolrun.Run(ctx, command, toolrun.Options{Timeout: r.toolTimeout, Output: stderr, Stdin: stdin}).Err
 }
 
 func dispatchCLI(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) ExitCode {
@@ -314,11 +316,13 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	setEnabledEcosystems(settings.Ecosystems)
 	r.settingWarnings = settingWarnings(settings.Values)
 	r.toolTimeout = settings.ToolTimeout
+	// Tools an adapter starts (go mod graph, mvn) take the same limit.
+	ctx = toolrun.WithLimit(ctx, r.toolTimeout)
 	if r.newService == nil {
 		r.newService = NewNugetServiceContext
 	}
 	if r.runCommand == nil {
-		r.runCommand = runCLICommand
+		r.runCommand = r.runTool
 	}
 	if r.stdin == nil {
 		r.stdin = strings.NewReader("")
@@ -2048,11 +2052,13 @@ func restoreFailure(rows []restoreRow) string {
 func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, interactive bool) ([]restoreRow, ExitCode) {
 	runCommand := r.runCommand
 	if runCommand == nil {
-		runCommand = runCLICommand
+		runCommand = r.runTool
 	}
-	stdin := r.stdin
-	if stdin == nil {
-		stdin = strings.NewReader("")
+	// Only an interactive sign-in reads the terminal; otherwise a prompt
+	// fails at once instead of waiting.
+	var stdin io.Reader
+	if interactive {
+		stdin = r.stdin
 	}
 	rows := make([]restoreRow, 0, len(steps))
 	code := ExitSuccess

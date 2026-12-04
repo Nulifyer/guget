@@ -37,6 +37,10 @@ func fakeTool(mode string) int {
 	case "ok":
 		fmt.Print("first\r\nsecond\rthird")
 		return 0
+	case "split":
+		fmt.Print("a b\nc d\n")
+		fmt.Fprintln(os.Stderr, "go: downloading example.com/m v1.0.0")
+		return 0
 	case "stdin":
 		data, err := io.ReadAll(os.Stdin)
 		fmt.Printf("read %d bytes, err %v\n", len(data), err)
@@ -141,6 +145,43 @@ func TestRunGivesTheToolNoInput(t *testing.T) {
 	result := Run(context.Background(), fake("stdin"), Options{Timeout: 10 * time.Second})
 	if result.Err != nil || len(result.Tail) != 1 || result.Tail[0] != "read 0 bytes, err <nil>" {
 		t.Fatalf("%v %q", result.Err, result.Tail)
+	}
+}
+
+func TestRunGivesTheToolStdinWhenAsked(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	result := Run(context.Background(), fake("stdin"), Options{Timeout: 10 * time.Second, Stdin: strings.NewReader("code")})
+	if result.Err != nil || len(result.Tail) != 1 || result.Tail[0] != "read 4 bytes, err <nil>" {
+		t.Fatalf("%v %q", result.Err, result.Tail)
+	}
+}
+
+func TestRunKeepsStdoutApartWhenAsked(t *testing.T) {
+	log := captureLog(t, logging.LevelDebug)
+	result := Run(context.Background(), fake("split"), Options{Timeout: 10 * time.Second, Stdout: true})
+	if result.Err != nil || string(result.Stdout) != "a b\nc d\n" {
+		t.Fatalf("%v %q", result.Err, result.Stdout)
+	}
+	if len(result.Tail) != 1 || !strings.Contains(result.Tail[0], "downloading") {
+		t.Fatalf("tail %q", result.Tail)
+	}
+	if text := log.String(); strings.Contains(text, "c d") || !strings.Contains(text, "downloading") {
+		t.Fatalf("log:\n%s", text)
+	}
+}
+
+func TestRunTakesItsLimitFromTheContext(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	ctx := WithLimit(context.Background(), 200*time.Millisecond)
+	result := Run(ctx, fake("hang"), Options{})
+	var timeout *TimeoutError
+	if !errors.As(result.Err, &timeout) || timeout.Limit != 200*time.Millisecond {
+		t.Fatalf("%v", result.Err)
+	}
+	// An explicit Timeout wins over the context's.
+	result = Run(WithLimit(context.Background(), time.Hour), fake("hang"), Options{Timeout: 200 * time.Millisecond})
+	if !errors.As(result.Err, &timeout) || timeout.Limit != 200*time.Millisecond {
+		t.Fatalf("%v", result.Err)
 	}
 }
 

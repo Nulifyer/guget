@@ -872,11 +872,13 @@ a `libman.json`, exit 4 with the reason. When there is nothing to restore at
 all, the command exits 4. A failed lockfile update does not stop the others;
 the command exits 6.
 
-Each lockfile or LibMan command has a time limit, 10 minutes unless the
-`tool-timeout` setting gives another; see [settings](settings.md#keys). A
-command that passes it is stopped, together with every process it started,
-and counts as failed. The package managers get no input, so a tool that waits
-for an answer fails instead of hanging.
+Each `dotnet restore`, lockfile, or LibMan command has a time limit, 10
+minutes unless the `tool-timeout` setting gives another; see
+[settings](settings.md#keys). A command that passes it is stopped, together
+with every process it started, and counts as failed. The tools get no input,
+so a tool that waits for an answer fails instead of hanging; only `dotnet
+restore --interactive`, which `--interactive` asks for, reads the terminal to
+sign in.
 
 ### NuGet turned off
 

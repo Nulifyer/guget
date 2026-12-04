@@ -67,6 +67,15 @@ type Options struct {
 	// Capture keeps the whole output in Result.Output, for callers that
 	// parse it.
 	Capture bool
+	// Stdout keeps the tool's standard output apart, whole and unlogged, in
+	// Result.Stdout, for callers that parse it (go mod graph). Only
+	// standard error is then logged, shown and kept in Tail.
+	Stdout bool
+	// Stdin is the tool's input, only for an interactive sign-in the user
+	// asked for (restore --interactive). Nil gives the null device, so a
+	// prompt fails instead of waiting. An *os.File keeps the tool in the
+	// terminal's process group, so it can read the terminal.
+	Stdin io.Reader
 }
 
 // Result is how a run ended.
@@ -81,6 +90,18 @@ type Result struct {
 	Tail []string
 	// Output is the whole output when Options.Capture is set.
 	Output []byte
+	// Stdout is the standard output when Options.Stdout is set.
+	Stdout []byte
+}
+
+type limitKey struct{}
+
+// WithLimit makes d the time limit of every run under ctx whose
+// Options.Timeout is zero: how the tool-timeout setting reaches the tools
+// an adapter starts. Zero leaves DefaultTimeout; a negative d means no
+// limit.
+func WithLimit(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, limitKey{}, d)
 }
 
 // Stopped reports whether the caller's context stopped the run.
@@ -111,9 +132,10 @@ func (e *NotFoundError) Error() string { return e.Tool + " is not installed or n
 func (e *NotFoundError) Unwrap() error { return exec.ErrNotFound }
 
 // Run runs c to completion, its time limit, or the end of ctx. The tool
-// reads no input. Each output line is logged at debug level as it arrives;
-// the start and the end are logged at info level with the folder, the
-// duration and the exit status; a failure logs the output's last lines. A
+// reads no input unless o.Stdin gives it some. Each output line is logged
+// at debug level as it arrives; the start and the end are logged at info
+// level with the folder, the duration and the exit status; a failure logs
+// the output's last lines. A
 // time limit or the end of ctx stops the tool and every process it
 // started.
 func Run(ctx context.Context, c Command, o Options) Result {
@@ -128,6 +150,9 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	limit := o.Timeout
 	if limit == 0 {
 		limit = DefaultTimeout
+		if d, ok := ctx.Value(limitKey{}).(time.Duration); ok && d != 0 {
+			limit = d
+		}
 	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if limit > 0 {
@@ -140,10 +165,11 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)
 	}
-	cmd.Stdin = nil // the null device: a prompt fails instead of waiting
+	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay
 
 	file, direct := o.Output.(*os.File)
+	_, terminalInput := o.Stdin.(*os.File)
 	var lines *lineLog
 	if !direct {
 		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output}
@@ -151,7 +177,11 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	} else {
 		cmd.Stdout, cmd.Stderr = file, file
 	}
-	group := newProcessTree(cmd, !direct)
+	var stdout bytes.Buffer
+	if o.Stdout {
+		cmd.Stdout = &stdout
+	}
+	group := newProcessTree(cmd, !direct && !terminalInput)
 	cmd.Cancel = group.stop
 
 	if c.Dir != "" {
@@ -172,6 +202,9 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		err = nil
 	}
 	result := Result{Duration: time.Since(start)}
+	if o.Stdout {
+		result.Stdout = stdout.Bytes()
+	}
 	if lines != nil {
 		lines.flush()
 		result.Tail = lines.tail()

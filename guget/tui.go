@@ -11,6 +11,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	spinner "github.com/nulifyer/guget/internal/ui/spinner"
@@ -169,7 +170,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 
 	m := &App{
 		ctx:                  ctx,
-		lifecycle:            context.Background(),
+		lifecycle:            toolrun.WithLimit(context.Background(), flags.ToolTimeout),
 		projectDir:           projectDir,
 		scanOptions:          workspaceScanOptions{IncludeIgnored: flags.IncludeIgnored, AllowEcosystemOnly: true},
 		mouse:                !flags.NoMouse,
