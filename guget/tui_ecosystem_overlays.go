@@ -40,7 +40,7 @@ func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject)
 func (s *ecoVersionPicker) defaultCursor() int {
 	var want []string
 	if e := s.row.eco; e != nil {
-		want = []string{e.update, e.stable, e.current}
+		want = []string{e.Update, e.Stable, e.Current}
 	}
 	for _, version := range want {
 		if version == "" {
@@ -146,7 +146,7 @@ func (s *ecoVersionPicker) Render() string {
 	end := min(len(versions), start+maxVisible)
 	current := ""
 	if e := s.row.eco; e != nil {
-		current = e.current
+		current = e.Current
 	}
 	for i := start; i < end; i++ {
 		v := versions[i]

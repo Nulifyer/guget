@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -489,7 +490,7 @@ func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, 
 		}
 		source := ""
 		if r.Source != "" {
-			source = ecoSourceLabel(r.project.adapter, ecosystem.Dependency{Source: r.Source})
+			source = model.SourceLabel(r.project.adapter, ecosystem.Dependency{Source: r.Source})
 		}
 		icon := " "
 		if current, ok := installed[strings.ToLower(r.Name)]; ok && v != nil {

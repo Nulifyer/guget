@@ -174,8 +174,8 @@ func sameEntry(a, b ecosystem.Dependency) bool {
 // the installed version, or the spec's when the lockfile is behind.
 func ecoCurrentVersion(ref ecoRef) string {
 	row := newEcoPackageRow(ref.project, ref.index)
-	if row.eco.current != "" {
-		return row.eco.current
+	if row.eco.Current != "" {
+		return row.eco.Current
 	}
-	return row.eco.dep.Spec
+	return row.eco.Dep.Spec
 }

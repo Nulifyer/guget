@@ -140,13 +140,13 @@ func TestStableUpdateTargetMovesUPastTheRange(t *testing.T) {
 			project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Manifest: "package.json", Dependencies: []ecosystem.Dependency{dep}},
 			assessments: []ecosystem.Assessment{{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")}}}
 		e := newEcoPackageRow(p, 0).eco
-		if e.update != tc.update || e.stable != tc.stable {
-			t.Errorf("%s: update %q stable %q; want %q %q", tc.policy, e.update, e.stable, tc.update, tc.stable)
+		if e.Update != tc.update || e.Stable != tc.stable {
+			t.Errorf("%s: update %q stable %q; want %q %q", tc.policy, e.Update, e.Stable, tc.update, tc.stable)
 		}
-		if got := ecoUpdateTarget(e, false); got != tc.update {
+		if got := e.UpdateTo(false); got != tc.update {
 			t.Errorf("%s: u writes %q", tc.policy, got)
 		}
-		if got := ecoUpdateTarget(e, true); got != "19.0.0" {
+		if got := e.UpdateTo(true); got != "19.0.0" {
 			t.Errorf("%s: a writes %q", tc.policy, got)
 		}
 	}

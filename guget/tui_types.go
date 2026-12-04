@@ -479,7 +479,7 @@ func (r packageRow) skippedStable() *PackageVersion {
 // hasUpdate reports whether the row offers a newer version.
 func (r packageRow) hasUpdate() bool {
 	if r.eco != nil {
-		return r.eco.offersUpdate()
+		return r.eco.OffersUpdate()
 	}
 	return r.updateTarget != nil
 }

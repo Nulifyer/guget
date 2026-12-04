@@ -331,8 +331,8 @@ func TestEcoRowVersions(t *testing.T) {
 			p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}, info: info}, project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: []ecosystem.Dependency{tc.dep}}, assessments: []ecosystem.Assessment{tc.a}}
 			row := newEcoPackageRow(p, 0)
 			e := row.eco
-			if e.current != tc.current || e.update != tc.update || e.stable != tc.stable || row.statusIcon() != tc.icon {
-				t.Errorf("current %q update %q stable %q icon %q; want %q %q %q %q", e.current, e.update, e.stable, row.statusIcon(), tc.current, tc.update, tc.stable, tc.icon)
+			if e.Current != tc.current || e.Update != tc.update || e.Stable != tc.stable || row.statusIcon() != tc.icon {
+				t.Errorf("current %q update %q stable %q icon %q; want %q %q %q %q", e.Current, e.Update, e.Stable, row.statusIcon(), tc.current, tc.update, tc.stable, tc.icon)
 			}
 		})
 	}
@@ -366,7 +366,7 @@ func TestReloadKeepsAssessmentsOfUnchangedDependencies(t *testing.T) {
 		assessments: []ecosystem.Assessment{{Versions: npmVersions("1.2.0")}, {Versions: npmVersions("1.3.0")}}}
 	next := &ecoProject{adapter: adapter, project: ecosystem.Project{Dependencies: deps("^2.0.0")}}
 	next.assessments, next.stale = carryAssessments(old, next)
-	if row := newEcoPackageRow(next, 0); row.loading || row.eco.assessment == nil || row.eco.assessment.Versions[0].Version != "1.2.0" {
+	if row := newEcoPackageRow(next, 0); row.loading || row.eco.Assessment == nil || row.eco.Assessment.Versions[0].Version != "1.2.0" {
 		t.Errorf("unchanged a lost its assessment: loading %v", row.loading)
 	}
 	if row := newEcoPackageRow(next, 1); !row.loading {

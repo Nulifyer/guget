@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
@@ -238,7 +239,7 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
 	}
 	row.setOwners(p.project.Manifest, dep.VersionOwner)
-	_, row.LockfileBehind = lockfileBehind(dep, p.adapter.Versioning())
+	_, row.LockfileBehind = model.LockBehind(dep, p.adapter.Versioning())
 	if !assessed || i >= len(p.assessments) {
 		return row
 	}
@@ -259,9 +260,9 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 	if a.Source != "" {
 		row.Source = stringPtr(a.Source)
 	}
-	v := computeEcoVersions(dep, []*ecosystem.Assessment{&a}, p.adapter.Versioning(), p.adapter.Info(), p.updateTarget)
-	row.UpdateTarget = stringPtr(v.update)
-	row.LatestStable, row.LatestVersion = stringPtr(v.offer.Latest), stringPtr(v.offer.Latest)
+	v := model.NewRow([]model.Ref{{Project: p.modelProject(), Dep: i}}, "")
+	row.UpdateTarget = stringPtr(v.Update)
+	row.LatestStable, row.LatestVersion = stringPtr(v.Offer.Latest), stringPtr(v.Offer.Latest)
 	deprecated := a.Deprecated != ""
 	row.Deprecated = &deprecated
 	if deprecated {
@@ -281,7 +282,7 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 	} else {
 		// An informational advisory, such as an unmaintained crate, is
 		// listed but does not make the row vulnerable.
-		vulnerable := vulnerabilityCount(a.Advisories) > 0
+		vulnerable := model.VulnerabilityCount(a.Advisories) > 0
 		row.Vulnerable = &vulnerable
 	}
 	return row

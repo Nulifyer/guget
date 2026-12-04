@@ -85,8 +85,8 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	if got := currentVersionText(hono); got != "^4.13.23" {
 		t.Errorf("hono's Requested cell is %q: the tag must not widen a version column", got)
 	}
-	if len(hono.eco.installedAdvisories) != 1 {
-		t.Errorf("the installed 4.0.5's advisories were dropped: %v", hono.eco.installedAdvisories)
+	if len(hono.eco.InstalledAdvisories) != 1 {
+		t.Errorf("the installed 4.0.5's advisories were dropped: %v", hono.eco.InstalledAdvisories)
 	}
 	if !zod.vulnerable || zod.statusIcon() != "▲" {
 		t.Errorf("zod, which was not updated, lost its ▲: %q", zod.statusIcon())
@@ -121,8 +121,8 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 		t.Errorf("a current lockfile was asked about twice: %v", adapter.asked)
 	}
 	hono = newEcoPackageRow(p, 0)
-	if cell := text.Strip(renderPackageName(hono, 30, false)); strings.Contains(cell, lockBehindTag) || hono.statusIcon() != "✓" || hono.eco.installedAdvisories != nil {
-		t.Errorf("after the lockfile update: cell %q, icon %q, installed advisories %v", cell, hono.statusIcon(), hono.eco.installedAdvisories)
+	if cell := text.Strip(renderPackageName(hono, 30, false)); strings.Contains(cell, lockBehindTag) || hono.statusIcon() != "✓" || hono.eco.InstalledAdvisories != nil {
+		t.Errorf("after the lockfile update: cell %q, icon %q, installed advisories %v", cell, hono.statusIcon(), hono.eco.InstalledAdvisories)
 	}
 	if detail := text.Strip(m.renderEcoDetail(hono)); strings.Contains(detail, "Lockfile behind") {
 		t.Errorf("the notice outlived the lockfile update:\n%s", detail)

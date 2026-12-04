@@ -130,11 +130,11 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 				assessments: []ecosystem.Assessment{tc.a}}
 			row := newEcoPackageRow(p, 0)
 			e := row.eco
-			if e.update != tc.update || e.stable != tc.stable || row.statusIcon() != tc.icon {
-				t.Errorf("update %q stable %q icon %q; want %q %q %q", e.update, e.stable, row.statusIcon(), tc.update, tc.stable, tc.icon)
+			if e.Update != tc.update || e.Stable != tc.stable || row.statusIcon() != tc.icon {
+				t.Errorf("update %q stable %q icon %q; want %q %q %q", e.Update, e.Stable, row.statusIcon(), tc.update, tc.stable, tc.icon)
 			}
-			if tc.update != "" && e.offer.UpdateChange != tc.change {
-				t.Errorf("u's change %s, want %s", e.offer.UpdateChange, tc.change)
+			if tc.update != "" && e.Offer.UpdateChange != tc.change {
+				t.Errorf("u's change %s, want %s", e.Offer.UpdateChange, tc.change)
 			}
 			// The CLI reports the same versions.
 			cli := ecoListRow(p, 0, true)
@@ -167,12 +167,35 @@ func TestMergedEcoRowChoosesForEveryProject(t *testing.T) {
 	e := rows[0].eco
 	// 3.1 is not in legacy's index and 2.6 is not usable there; 3.0 and
 	// 2.5 are. The spec allows 3.0.
-	if e.update != "3.0" || e.offer.Latest != "3.0" || e.offer.UpdateChange != ecosystem.ChangeMajor {
-		t.Errorf("update %q latest %q change %s; want 3.0, 3.0, major", e.update, e.offer.Latest, e.offer.UpdateChange)
+	if e.Update != "3.0" || e.Offer.Latest != "3.0" || e.Offer.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("update %q latest %q change %s; want 3.0, 3.0, major", e.Update, e.Offer.Latest, e.Offer.UpdateChange)
 	}
 	// Each project alone is offered its own newest.
-	if e := newEcoPackageRow(modern, 0).eco; e.update != "3.1" {
-		t.Errorf("modern alone: update %q, want 3.1", e.update)
+	if e := newEcoPackageRow(modern, 0).eco; e.Update != "3.1" {
+		t.Errorf("modern alone: update %q, want 3.1", e.Update)
+	}
+}
+
+// TestAllProjectsMergesDivergedDeclarations checks that All Projects
+// merges a package's declarations by name even when the projects ask for
+// and install different versions, and shows the oldest and newest in the
+// Requested column, as NuGet's rows do.
+func TestAllProjectsMergesDivergedDeclarations(t *testing.T) {
+	adapter := npm.New(npm.Options{})
+	versions := npmVersions("4.17.21", "4.17.20")
+	project := func(name, spec, resolved string) *ecoProject {
+		d := ecosystem.Dependency{Name: "lodash", Spec: spec, EffectiveSpec: spec, Resolved: resolved, Source: "https://registry.npmjs.org/",
+			Edit: ecosystem.EditSupport{Supported: true}}
+		return &ecoProject{adapter: adapter, updateTarget: UpdateTargetCompatibleStable,
+			project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name, Manifest: "/w/" + name + "/package.json", Dependencies: []ecosystem.Dependency{d}},
+			assessments: []ecosystem.Assessment{{Versions: versions}}}
+	}
+	rows := (&App{}).ecoRows([]*ecoProject{project("web", "4.17.20", "4.17.20"), project("core", "^4.17.21", "4.17.21")}, true)
+	if len(rows) != 1 || len(rows[0].eco.refs) != 2 || rows[0].eco.refs[1].project.project.Name != "core" {
+		t.Fatalf("rows = %d, want one merged row for web and core", len(rows))
+	}
+	if !rows[0].eco.Diverged || currentVersionText(rows[0]) != "4.17.20–4.17.21" {
+		t.Errorf("diverged %v, Requested %q; want 4.17.20–4.17.21", rows[0].eco.Diverged, currentVersionText(rows[0]))
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/selfupdate"
 	"github.com/nulifyer/guget/internal/toolrun"
 )
@@ -1509,7 +1510,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		for _, result := range results {
 			row := searchRow{
 				Ecosystem: string(id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},
-				Source: ecoSourceLabel(result.project.adapter, ecosystem.Dependency{Source: result.Source}),
+				Source: model.SourceLabel(result.project.adapter, ecosystem.Dependency{Source: result.Source}),
 			}
 			if result.Source == "" {
 				row.Source = ""

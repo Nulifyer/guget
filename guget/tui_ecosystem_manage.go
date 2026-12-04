@@ -203,13 +203,13 @@ func (m *App) hasEcoProject(p *ecoProject) bool {
 
 // ecoPackageInfo is the cached registry data of the row's package, or nil.
 func (m *App) ecoPackageInfo(row packageRow) *ecosystem.PackageInfo {
-	return m.cachedEcoPackage(ecoPackageKey(row.eco.project(), row.eco.dep.Source, row.eco.dep.Name))
+	return m.cachedEcoPackage(ecoPackageKey(row.eco.project(), row.eco.Dep.Source, row.eco.Dep.Name))
 }
 
 // ecoLookupRefusal explains why v, t, or n cannot ask a registry about the
 // row's package, or "".
 func ecoLookupRefusal(row packageRow) string {
-	if row.eco.dep.Source == "" {
+	if row.eco.Dep.Source == "" {
 		return row.ref.Name + " comes from no registry Guget can ask (a workspace package, a path, or a repository)"
 	}
 	return ""
@@ -221,7 +221,7 @@ func (m *App) openEcoVersions(row packageRow) ui.Effect {
 	if problem := ecoLookupRefusal(row); problem != "" {
 		return m.refusalStatus("No version picker", problem)
 	}
-	return m.awaitEcoPackage("versions", row, row.eco.project(), row.eco.dep.Source, row.eco.dep.Name)
+	return m.awaitEcoPackage("versions", row, row.eco.project(), row.eco.Dep.Source, row.eco.Dep.Name)
 }
 
 func (m *App) openEcoVersionPicker(row packageRow, info ecosystem.PackageInfo) ui.Effect {
@@ -249,7 +249,7 @@ func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 			continue
 		}
 		for i, dep := range p.project.Dependencies {
-			if dep.Name == e.dep.Name && dep.Kind == e.dep.Kind && dep.Edit.Supported {
+			if dep.Name == e.Dep.Name && dep.Kind == e.Dep.Kind && dep.Edit.Supported {
 				refs = append(refs, ecoRef{p, i})
 			}
 		}
@@ -282,7 +282,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		}
 	}
 	up := chooseEcoUpdate(refs, func(r packageRow) (string, bool) {
-		if current := r.eco.current; current != "" {
+		if current := r.eco.Current; current != "" {
 			if c, ok := v.Compare(current, version); ok && c == 0 {
 				return "", false
 			}
@@ -455,7 +455,7 @@ func (m *App) ecoRemoveRefs(e *ecoRow) []ecoRef {
 			continue
 		}
 		for i, dep := range p.project.Dependencies {
-			if samePackage(id, dep.Name, e.dep.Name) {
+			if samePackage(id, dep.Name, e.Dep.Name) {
 				refs = append(refs, ecoRef{p, i})
 			}
 		}
@@ -662,19 +662,19 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 		return m.refusalStatus("No tree", problem)
 	}
 	e := row.eco
-	version := e.current
+	version := e.Current
 	if version == "" {
-		version = e.dep.Resolved
+		version = e.Dep.Resolved
 	}
 	if version == "" {
-		version = e.versioning().Floor(e.dep.EffectiveSpec)
+		version = e.versioning().Floor(e.Dep.EffectiveSpec)
 	}
 	if version == "" {
 		return m.refusalStatus("No tree", row.ref.Name+" has no single version to read dependencies of")
 	}
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, row.ref.Name+" "+version, true)
-	p, name, requestID, ctx := e.project(), e.dep.Name, m.depTree.requestID, m.depTree.ctx
+	p, name, requestID, ctx := e.project(), e.Dep.Name, m.depTree.requestID, m.depTree.ctx
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -875,7 +875,7 @@ func (m *App) openEcoReleaseNotes(row packageRow) ui.Effect {
 	if problem := ecoLookupRefusal(row); problem != "" {
 		return m.refusalStatus("No release notes", problem)
 	}
-	return m.awaitEcoPackage("notes", row, row.eco.project(), row.eco.dep.Source, row.eco.dep.Name)
+	return m.awaitEcoPackage("notes", row, row.eco.project(), row.eco.Dep.Source, row.eco.Dep.Name)
 }
 
 // openEcoReleaseNotesWith shows the GitHub releases of the package's
@@ -887,7 +887,7 @@ func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo
 	}
 	if owner == "" || repo == "" {
 		name := row.ref.Name
-		switch page := row.eco.project().adapter.PackageURL(row.eco.dep); {
+		switch page := row.eco.project().adapter.PackageURL(row.eco.Dep); {
 		case info.Repository != "":
 			return m.refusalStatus("No release notes", fmt.Sprintf("Guget reads release notes from GitHub releases; %s's repository is %s", name, logging.RedactURL(info.Repository)))
 		case page != "":

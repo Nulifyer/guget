@@ -87,14 +87,14 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	}
 	up, err := planEcoUpdate(ctx, refs, func(row packageRow) (string, bool) {
 		if !latest {
-			if current := row.eco.current; current != "" {
+			if current := row.eco.Current; current != "" {
 				if c, ok := row.eco.versioning().Compare(current, version); ok && c == 0 {
 					return "", false
 				}
 			}
 			return version, false
 		}
-		return ecoUpdateTarget(row.eco, useStable), false
+		return row.eco.UpdateTo(useStable), false
 	})
 	if err != nil {
 		return inv.fail(ExitRefused, "edit refused: %v", err)
@@ -109,8 +109,8 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		// Say what a would do, as the TUI's status line does.
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
-			if row.eco.update == "" && row.eco.stable != "" {
-				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.stable))
+			if row.eco.Update == "" && row.eco.Stable != "" {
+				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.Stable))
 				break
 			}
 		}

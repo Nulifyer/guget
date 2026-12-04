@@ -7,12 +7,13 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
 func (m *App) renderEcoDetail(row packageRow) string {
 	e := row.eco
-	dep := e.dep
+	dep := e.Dep
 	p := e.project()
 	w := max(10, m.detail.vp.Width()-2)
 	var s strings.Builder
@@ -43,7 +44,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	if info != nil {
 		s.WriteString(renderEcoPackageInfo(*info, w))
 	}
-	if info != nil && info.Deprecated != "" && (e.assessment == nil || e.assessment.Deprecated == "") {
+	if info != nil && info.Deprecated != "" && (e.Assessment == nil || e.Assessment.Deprecated == "") {
 		s.WriteString(styleYellow.Render("Package deprecated") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(info.Deprecated, w)) + "\n\n")
 	}
@@ -54,16 +55,16 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	if row.err != nil {
 		s.WriteString(styleRed.Render(wordWrap("Error: "+logging.RedactCredentials(row.err.Error()), w)) + "\n\n")
 	}
-	if e.unchecked != "" {
+	if e.Unchecked != "" {
 		s.WriteString(styleMuted.Render("Not checked") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(e.unchecked, w)) + "\n\n")
+		s.WriteString(styleSubtle.Render(wordWrap(e.Unchecked, w)) + "\n\n")
 	}
-	if e.stale && p.project.Lockfile != "" {
+	if e.LockBehind && p.project.Lockfile != "" {
 		// The row's status is that of the requested version; say what is
 		// installed until r runs, and what that version is known for.
 		lockfile := filepath.Base(p.project.Lockfile)
 		notice := fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, dep.Resolved, dep.EffectiveSpec, lockfileUpdateHint(p))
-		if n := vulnerabilityCount(e.installedAdvisories); n > 0 {
+		if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
 			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", dep.Resolved, plural(n, "known vulnerability"))
 		}
 		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
@@ -73,10 +74,10 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleYellow.Render("Read-only") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(sentence(dep.Edit.Reason), w)) + "\n\n")
 	}
-	if a := e.assessment; a != nil && len(a.Advisories) > 0 {
+	if a := e.Assessment; a != nil && len(a.Advisories) > 0 {
 		in := ""
-		if e.stale {
-			in = " in " + e.current // the version the assessment describes
+		if e.LockBehind {
+			in = " in " + e.Current // the version the assessment describes
 		} else if dep.Resolved != "" {
 			in = " in " + dep.Resolved
 		}
@@ -107,7 +108,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 			s.WriteString("\n")
 		}
 	}
-	if a := e.assessment; a != nil && a.AdvisoryErr != "" && len(a.Advisories) == 0 {
+	if a := e.Assessment; a != nil && a.AdvisoryErr != "" && len(a.Advisories) == 0 {
 		heading := styleYellow // a failure: retrying may help
 		if ecosystem.Deliberate(a.AdvisoryErr) {
 			heading = styleMuted // left out on purpose, such as a private package
@@ -115,23 +116,23 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(heading.Render("Vulnerabilities not checked") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(sentence(logging.RedactCredentials(a.AdvisoryErr)), w)) + "\n\n")
 	}
-	if a := e.assessment; a != nil && a.Successor != "" {
+	if a := e.Assessment; a != nil && a.Successor != "" {
 		s.WriteString(stylePurple.Render("New major version") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(a.Successor+" is published under a new module path. Moving to it means changing imports, so Guget leaves it to you.", w)) + "\n\n")
 	}
-	if a := e.assessment; a != nil && a.Deprecated != "" {
+	if a := e.Assessment; a != nil && a.Deprecated != "" {
 		s.WriteString(styleYellow.Render("Deprecated") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(a.Deprecated, w)) + "\n\n")
 	}
-	if e.stable != "" && !e.readOnly() {
-		if rewritten, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.stable); ok {
-			why := fmt.Sprintf("%s is outside %s.", e.stable, dep.EffectiveSpec)
-			if e.offer.LatestCompat == ecosystem.Incompatible {
+	if e.Stable != "" && !e.readOnly() {
+		if rewritten, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Stable); ok {
+			why := fmt.Sprintf("%s is outside %s.", e.Stable, dep.EffectiveSpec)
+			if e.Offer.LatestCompat == ecosystem.Incompatible {
 				// Platforms is a rust-version or requires-python; Go's
 				// go line is not listed there.
-				why = fmt.Sprintf("%s does not run on what this project declares.", e.stable)
+				why = fmt.Sprintf("%s does not run on what this project declares.", e.Stable)
 				if len(p.project.Platforms) > 0 {
-					why = fmt.Sprintf("%s does not run on what this project declares (%s).", e.stable, strings.Join(p.project.Platforms, ", "))
+					why = fmt.Sprintf("%s does not run on what this project declares (%s).", e.Stable, strings.Join(p.project.Platforms, ", "))
 				}
 			}
 			s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
@@ -181,7 +182,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleMuted.Render("Updating") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
 	}
-	if o := e.offer; o.Candidate != "" || o.Latest != "" {
+	if o := e.Offer; o.Candidate != "" || o.Latest != "" {
 		s.WriteString(styleMuted.Render("Available") + "\n")
 		// The policy's choice is "in range" only when the spec limits it.
 		inRange := p.updateTarget != UpdateTargetStable && !p.adapter.Info().UpdatePastSpec &&
@@ -219,7 +220,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	}
 	if dep.Source != "" && dep.Role != ecosystem.RoleVendored {
 		source := dep.Source
-		if a := e.assessment; a != nil && a.Source != "" {
+		if a := e.Assessment; a != nil && a.Source != "" {
 			source = a.Source
 		}
 		s.WriteString(styleMuted.Render("Source") + "\n")
@@ -320,8 +321,8 @@ func ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) st
 		owner = filepath.Base(p.project.Manifest)
 	}
 	var writes []string
-	if e.update != "" {
-		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.update); ok && spec != dep.EffectiveSpec {
+	if e.Update != "" {
+		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Update); ok && spec != dep.EffectiveSpec {
 			keys := "u to rewrite "
 			if p.updateTarget == UpdateTargetStable {
 				keys = "u or a to rewrite " // both go to the latest stable
@@ -329,8 +330,8 @@ func ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) st
 			writes = append(writes, keys+dep.EffectiveSpec+" to "+spec)
 		}
 	}
-	if e.stable != "" {
-		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.stable); ok && spec != dep.EffectiveSpec {
+	if e.Stable != "" {
+		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Stable); ok && spec != dep.EffectiveSpec {
 			writes = append(writes, "a to rewrite "+dep.EffectiveSpec+" to "+spec)
 		}
 	}

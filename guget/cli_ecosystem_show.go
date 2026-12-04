@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // transitiveEditReason explains why a transitive row cannot be edited, in
@@ -158,7 +159,7 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 		}
 		source := info.Source
 		for _, v := range info.Versions {
-			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: ecoSourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
+			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: model.SourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
 			if source == "" {
 				row.Source = ""
 			}

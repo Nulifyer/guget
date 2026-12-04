@@ -20,7 +20,7 @@ func (m *App) ecoRefusal(row packageRow, action string) string {
 		if row.eco.readOnly() {
 			// The selected row needs no name; a narrow status line keeps the
 			// word and the start of the cause.
-			return "read-only, " + strings.TrimSuffix(row.eco.dep.Edit.Reason, ".")
+			return "read-only, " + strings.TrimSuffix(row.eco.Dep.Edit.Reason, ".")
 		}
 	}
 	return ""
@@ -48,10 +48,10 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	if e.readOnly() {
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
-	version := e.update
+	version := e.Update
 	if useStable || version == "" {
-		if e.stable != "" {
-			version = e.stable
+		if e.Stable != "" {
+			version = e.Stable
 		}
 	}
 	if version == "" && scope != scopeAll {
@@ -60,7 +60,7 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		}
 		return m.noticeStatus(row.ref.Name + " is up to date")
 	}
-	if !useStable && e.update == "" && scope != scopeAll {
+	if !useStable && e.Update == "" && scope != scopeAll {
 		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.ref.Name, version))
 	}
 	if m.eco.refreshing > 0 {
@@ -78,7 +78,7 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		if row.loading {
 			return "", true
 		}
-		return ecoUpdateTarget(row.eco, useStable), false
+		return row.eco.UpdateTo(useStable), false
 	})
 	up.pinned = pinned
 	skipped, loading, targets := up.skipped, up.loading, up.targets

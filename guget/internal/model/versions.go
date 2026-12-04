@@ -1,0 +1,139 @@
+package model
+
+import (
+	"net/url"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// LockBehind reports whether dep's lockfile resolves an older version than
+// its manifest now asks for, and that requested version: the one the next
+// lockfile update installs at the least. An update guget wrote and an edit
+// made elsewhere look the same here.
+func LockBehind(dep ecosystem.Dependency, v ecosystem.Versioning) (requested string, behind bool) {
+	if dep.Role == ecosystem.RoleVendored || dep.Resolved == "" {
+		return "", false // vendored files are the version
+	}
+	floor := v.Floor(dep.EffectiveSpec)
+	if floor == "" || !ecosystem.Newer(v, floor, dep.Resolved) {
+		return "", false
+	}
+	return floor, true
+}
+
+// SourceLabel is the Source column: the adapter's short name for a public
+// registry, or the host.
+func SourceLabel(adapter ecosystem.Adapter, dep ecosystem.Dependency) string {
+	switch {
+	case dep.Role == ecosystem.RoleVendored:
+		return "vendored"
+	case dep.Source == "":
+		// No registry: a workspace member, a path, or a git repository.
+		return "-"
+	}
+	if u, err := url.Parse(dep.Source); err == nil && u.Host != "" {
+		if adapter != nil {
+			if label, ok := adapter.Info().Registries[u.Host]; ok {
+				return label
+			}
+		}
+		return u.Host
+	}
+	return dep.Source
+}
+
+// commonVersions is the version list Choose works over for a row's
+// assessments, newest first: the one list, or for several the versions
+// every list has, Unlisted when any list says so and with the worst
+// compatibility of any project. Missing and failed assessments are left
+// out.
+func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment) []ecosystem.PublishedVersion {
+	var lists [][]ecosystem.PublishedVersion
+	for _, a := range assessments {
+		if a == nil || a.Err != "" {
+			continue
+		}
+		if len(lists) > 0 && sameList(lists[0], a.Versions) {
+			continue // adapters share one list between projects
+		}
+		lists = append(lists, a.Versions)
+	}
+	if len(lists) <= 1 {
+		if len(lists) == 0 {
+			return nil
+		}
+		return lists[0]
+	}
+	out := make([]ecosystem.PublishedVersion, 0, len(lists[0]))
+	for _, pv := range lists[0] {
+		keep := true
+		for _, other := range lists[1:] {
+			match, ok := findVersion(v, other, pv.Version)
+			if !ok {
+				keep = false
+				break
+			}
+			pv.Unlisted = pv.Unlisted || match.Unlisted
+			pv.Compat = worseCompat(pv.Compat, match.Compat)
+		}
+		if keep {
+			out = append(out, pv)
+		}
+	}
+	return out
+}
+
+func sameList(a, b []ecosystem.PublishedVersion) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// findVersion finds version in list, by the ecosystem's equality where it
+// can compare them and by spelling otherwise.
+func findVersion(v ecosystem.Versioning, list []ecosystem.PublishedVersion, version string) (ecosystem.PublishedVersion, bool) {
+	for _, pv := range list {
+		if pv.Version == version {
+			return pv, true
+		}
+	}
+	for _, pv := range list {
+		if c, ok := v.Compare(pv.Version, version); ok && c == 0 {
+			return pv, true
+		}
+	}
+	return ecosystem.PublishedVersion{}, false
+}
+
+// worseCompat is the less usable of two compatibilities; unknown counts as
+// compatible.
+func worseCompat(a, b ecosystem.Compatibility) ecosystem.Compatibility {
+	rank := func(c ecosystem.Compatibility) int {
+		switch c {
+		case ecosystem.Incompatible:
+			return 3
+		case ecosystem.Fallback:
+			return 2
+		case ecosystem.Compatible:
+			return 1
+		}
+		return 0
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
+}
+
+// recommendedOf is the oldest of the assessments' Recommended pointers, so
+// a merged row's latest is one every project's registry recommends.
+func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) string {
+	out := ""
+	for _, a := range assessments {
+		if a == nil || a.Err != "" || a.Recommended == "" {
+			continue
+		}
+		if out == "" || ecosystem.Newer(v, out, a.Recommended) {
+			out = a.Recommended
+		}
+	}
+	return out
+}

@@ -516,11 +516,11 @@ func renderPackageName(row packageRow, width int, selected bool) string {
 	var tags []string // styled
 	tagsW := 0
 	if row.eco != nil {
-		if tag := roleTag(row.eco.dep.Role); tag != "" {
+		if tag := roleTag(row.eco.Dep.Role); tag != "" {
 			tags = append(tags, styleMuted.Render(tag))
 			tagsW += 1 + len(tag)
 		}
-		if row.eco.stale {
+		if row.eco.LockBehind {
 			tags = append(tags, styleYellow.Render(lockBehindTag))
 			tagsW += 1 + len(lockBehindTag)
 		}
@@ -734,10 +734,10 @@ func sortPackageRowsByStatus(rows []packageRow) {
 
 // statusSortRank orders rows worst first: error, vulnerable, deprecated,
 // update available, then the rest. A row of another ecosystem that is
-// loading again after an edit keeps the rank it had (ecoRow.held).
+// loading again after an edit keeps the rank it had (model.Row.Held).
 func statusSortRank(r packageRow) int {
-	if r.eco != nil && r.loading && r.eco.held > 0 {
-		return r.eco.held - 1
+	if r.eco != nil && r.loading && r.eco.Held > 0 {
+		return r.eco.Held - 1
 	}
 	if r.err != nil {
 		return 0

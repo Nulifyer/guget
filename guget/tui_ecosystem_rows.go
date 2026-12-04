@@ -3,33 +3,21 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
-// ecoRow is a package row of another ecosystem: one dependency, or in All
-// Projects the same declaration in several projects.
+// ecoRow is a package row of another ecosystem: the model's row for one
+// dependency, or in All Projects for every declaration of the package by
+// name, and the TUI's projects it stands for.
 type ecoRow struct {
-	refs       []ecoRef
-	dep        ecosystem.Dependency
-	assessment *ecosystem.Assessment // nil while loading
-	// ecoVersions are current, update (what u writes), stable (what a
-	// writes), target (the Available column's first version), and stale.
-	ecoVersions
-	// unchecked says why nothing is known about a vendored library: its
-	// files name no version, or no npm package has its folder's name.
-	unchecked string
-	// installedAdvisories are the advisories of the version the lockfile
-	// still has when it is behind (stale); the assessment's advisories
-	// are then those of the requested version.
-	installedAdvisories []ecosystem.Advisory
-	// held is one more than the status-sort rank the row keeps while it
-	// loads (ecoProject.held); zero when it sorts by its own status.
-	held int
+	model.Row
+	// refs are the TUI's projects of Row.Refs, in the same order.
+	refs []ecoRef
 }
 
 type ecoRef struct {
@@ -39,7 +27,7 @@ type ecoRef struct {
 
 func (r *ecoRow) project() *ecoProject { return r.refs[0].project }
 
-func (r *ecoRow) readOnly() bool { return !r.dep.Edit.Supported }
+func (r *ecoRow) readOnly() bool { return r.ReadOnly() }
 
 // packageRule heads a section of the package list.
 type packageRule struct {
@@ -48,147 +36,86 @@ type packageRule struct {
 	tallies   string
 }
 
+// modelProject is p as the row model reads it. It shares p's slices, so
+// build rows from it right away.
+func (p *ecoProject) modelProject() *model.Project {
+	return &model.Project{
+		Project:             p.project,
+		Adapter:             p.adapter,
+		Assessments:         p.assessments,
+		Stale:               p.stale,
+		InstalledAdvisories: p.installedAdvisories,
+		Held:                p.held,
+		Policy:              p.updateTarget,
+	}
+}
+
 // ecoRows builds the rows of projects' dependencies. In All Projects (merge)
-// the same declaration in several projects is one row.
+// the declarations of a package in several projects are one row.
 func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
-	var rows []packageRow
-	index := make(map[string]int)
+	ws := &model.Workspace{}
+	owners := make(map[*model.Project]*ecoProject, len(projects))
 	for _, p := range projects {
-		for i, dep := range p.project.Dependencies {
-			key := ""
-			if merge && dep.Role != ecosystem.RoleVendored {
-				key = string(p.project.Ecosystem) + "\x00" + dep.Name + "\x00" + dep.EffectiveSpec + "\x00" + dep.Resolved + "\x00" + dep.Source
-			}
-			if at, ok := index[key]; ok && key != "" {
-				rows[at].eco.refs = append(rows[at].eco.refs, ecoRef{p, i})
-				continue
-			}
-			row := newEcoPackageRow(p, i)
-			if key != "" {
-				index[key] = len(rows)
-			}
-			rows = append(rows, row)
+		mp := p.modelProject()
+		ws.Projects = append(ws.Projects, mp)
+		owners[mp] = p
+	}
+	var built []model.Row
+	if merge {
+		built = model.Build(ws, model.View{}, "")
+	} else {
+		for _, mp := range ws.Projects {
+			built = append(built, model.Build(ws, model.View{Project: mp}, "")...)
 		}
 	}
-	for _, row := range rows {
-		if len(row.eco.refs) > 1 {
-			row.eco.versions() // choose for every project the row stands for
-		}
+	rows := make([]packageRow, 0, len(built))
+	for _, r := range built {
+		rows = append(rows, ecoPackageRow(r, owners))
 	}
 	return rows
 }
 
 func newEcoPackageRow(p *ecoProject, i int) packageRow {
-	dep := p.project.Dependencies[i]
-	e := &ecoRow{refs: []ecoRef{{p, i}}, dep: dep}
-	e.assessment = e.refs[0].assessment()
+	mp := p.modelProject()
+	return ecoPackageRow(model.NewRow([]model.Ref{{Project: mp, Dep: i}}, ""), map[*model.Project]*ecoProject{mp: p})
+}
+
+// ecoPackageRow is the list row of r, whose projects owners maps back to
+// the TUI's.
+func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRow {
+	e := &ecoRow{Row: r}
+	for _, ref := range r.Refs {
+		e.refs = append(e.refs, ecoRef{owners[ref.Project], ref.Dep})
+	}
 	row := packageRow{
-		ref:    PackageReference{Name: dep.Name, Requested: dep.Spec},
-		source: ecoSourceLabel(p.adapter, dep),
-		eco:    e,
+		ref:     PackageReference{Name: r.Dep.Name, Requested: r.Dep.Spec},
+		source:  r.Source,
+		eco:     e,
+		loading: r.State == model.Loading,
 	}
-	e.versions()
-	if e.stale && i < len(p.installedAdvisories) {
-		e.installedAdvisories = p.installedAdvisories[i]
-	}
-	if dep.Role == ecosystem.RoleVendored && dep.Resolved == "" {
-		e.unchecked = "No file names its version, so Guget cannot compare it."
-	}
-	switch a := e.assessment; {
-	case a == nil && dep.Source != "":
-		row.loading = true
-		if i < len(p.held) {
-			e.held = p.held[i]
-		}
-	case a == nil:
-	case a.Err != "" && dep.Role == ecosystem.RoleVendored:
-		// A folder name is only a guess at the package; failing to find it
-		// is not an error in the workspace.
-		e.unchecked = "No npm package is named " + dep.Name + ", so Guget cannot check it."
-	case a.Err != "":
-		row.err = errors.New(a.Err)
+	switch r.State {
+	case model.Loading:
+	case model.Failed:
+		row.err = errors.New(r.Problem)
 	default:
-		row.vulnerable = vulnerabilityCount(a.Advisories) > 0
-		row.deprecated = a.Deprecated != ""
-		if a.Source != "" {
-			row.source = ecoSourceLabel(p.adapter, ecosystem.Dependency{Source: a.Source})
-		}
+		row.vulnerable = r.Vulnerable()
+		row.deprecated = r.Deprecated != ""
 	}
 	return row
-}
-
-// vulnerabilityCount counts the advisories that are vulnerabilities, leaving
-// out informational ones such as an unmaintained crate.
-func vulnerabilityCount(advisories []ecosystem.Advisory) int {
-	n := 0
-	for _, a := range advisories {
-		if a.Vulnerability() {
-			n++
-		}
-	}
-	return n
-}
-
-// versions fills current, update, stable, and target from the declaration
-// and the assessments of every project the row stands for.
-func (r *ecoRow) versions() {
-	assessments := []*ecosystem.Assessment{r.assessment}
-	for _, ref := range r.refs[1:] {
-		assessments = append(assessments, ref.assessment())
-	}
-	r.ecoVersions = computeEcoVersions(r.dep, assessments, r.versioning(), r.project().adapter.Info(), r.project().updateTarget)
-}
-
-// assessment is the reference's current assessment, or nil while it loads
-// or after its manifest changed.
-func (ref ecoRef) assessment() *ecosystem.Assessment {
-	p := ref.project
-	if ref.index < len(p.assessments) && (ref.index >= len(p.stale) || !p.stale[ref.index]) {
-		return &p.assessments[ref.index]
-	}
-	return nil
 }
 
 // notOfferedWhy completes "Nothing newer ..." for a row whose only newer
 // version is a's: outside the spec, or one the project's platforms cannot
 // use.
 func (r *ecoRow) notOfferedWhy() string {
-	if r.offer.LatestCompat == ecosystem.Incompatible {
+	if r.Offer.LatestCompat == ecosystem.Incompatible {
 		return "that this project can use"
 	}
-	return "within " + r.dep.EffectiveSpec
-}
-
-// offersUpdate reports whether u or a has a version to write that the row
-// counts as an update: a latest version that only passes the spec does,
-// one the project's platforms cannot use does not unless u also has one.
-func (r *ecoRow) offersUpdate() bool {
-	return r.update != "" || (r.stable != "" && r.offer.LatestCompat != ecosystem.Incompatible)
+	return "within " + r.Dep.EffectiveSpec
 }
 
 // versioning is the version rules of the row's ecosystem.
 func (r *ecoRow) versioning() ecosystem.Versioning { return r.project().adapter.Versioning() }
-
-// ecoSourceLabel is the Source column: the adapter's short name for a public
-// registry, or the host.
-func ecoSourceLabel(adapter ecosystem.Adapter, dep ecosystem.Dependency) string {
-	switch {
-	case dep.Role == ecosystem.RoleVendored:
-		return "vendored"
-	case dep.Source == "":
-		// No registry: a workspace member, a path, or a git repository.
-		return "-"
-	}
-	if u, err := url.Parse(dep.Source); err == nil && u.Host != "" {
-		if adapter != nil {
-			if label, ok := adapter.Info().Registries[u.Host]; ok {
-				return label
-			}
-		}
-		return u.Host
-	}
-	return dep.Source
-}
 
 // ecosystemName is how people write the ecosystem's name.
 func (m *App) ecosystemName(id ecosystem.ID) string {
@@ -262,26 +189,34 @@ func viaTag(via ecosystem.Via) string {
 // version from a catalog, property, or the workspace is the shared entry's.
 // Vendored files show their version.
 func (r *ecoRow) requestedText() (text, tag string) {
-	text = r.dep.Spec
+	text = r.Dep.Spec
 	switch {
-	case r.dep.Role == ecosystem.RoleVendored:
-		text = r.dep.Resolved
+	case r.Dep.Role == ecosystem.RoleVendored:
+		text = r.Dep.Resolved
 		if text == "" {
 			text = "?"
 		}
-	case r.dep.Via != "" && r.dep.EffectiveSpec != "":
-		text = r.dep.EffectiveSpec
+	case r.Diverged && r.Current != "" && r.Newest != "":
+		// An All Projects row whose projects are at different versions:
+		// the oldest and the newest, as NuGet's rows show them.
+		text = shortVersion(r.Current) + "–" + shortVersion(r.Newest)
+	case r.Dep.Via != "" && r.Dep.EffectiveSpec != "":
+		text = r.Dep.EffectiveSpec
 	}
 	text = shortVersion(text)
 	switch {
 	case r.readOnly():
 		tag = "ro"
 	default:
-		tag = viaTag(r.dep.Via)
+		tag = viaTag(r.Dep.Via)
 	}
 	return text, tag
 }
 
+// status is the row's glyph by this list's own precedence, which the TUI's
+// status sort shares. model.Row.Status has the single precedence for every
+// ecosystem (update before deprecated); the list moves to it together with
+// NuGet's rows.
 func (r *ecoRow) status(row packageRow) (string, style.Style) {
 	switch {
 	case row.loading:
@@ -292,24 +227,24 @@ func (r *ecoRow) status(row packageRow) (string, style.Style) {
 		return "✗", styleRed
 	case row.vulnerable:
 		return "▲", styleRed
-	case r.unchecked != "":
+	case r.Unchecked != "":
 		return "?", styleMuted
 	case row.deprecated:
 		return "~", styleYellow
-	case r.update != "" && r.stable != "":
+	case r.Update != "" && r.Stable != "":
 		return "⇑", stylePurple
-	case r.update != "":
+	case r.Update != "":
 		return "↑", styleYellow
-	case r.offersUpdate():
+	case r.OffersUpdate():
 		// Only a has a version: outside the spec. A latest version the
 		// project's platforms cannot use is not offered, as NuGet's
 		// incompatible versions are not.
 		return "⇑", stylePurple
-	case r.target == "" && (r.dep.Source == "" || r.current == ""):
+	case r.Target == "" && (r.Dep.Source == "" || r.Current == ""):
 		// Nothing to compare: a workspace link, or a declaration with no
 		// version of its own (BOM-managed). ✓ would claim it was checked.
 		return "-", styleMuted
-	case r.assessment != nil && r.target == "" && r.offer.Latest == "":
+	case r.Assessment != nil && r.Target == "" && r.Offer.Latest == "":
 		// No registry was asked (a build with no repositories), or the
 		// projects of a merged row share no version: nothing says the
 		// row is current.
@@ -322,26 +257,26 @@ func (r *ecoRow) status(row packageRow) (string, style.Style) {
 // and the latest in parentheses when it is newer.
 func (r *ecoRow) availableParts() (target, stable string) {
 	target = styleSubtle.Render("-")
-	if r.target != "" {
+	if r.Target != "" {
 		s := styleGreen
-		if r.update != "" {
+		if r.Update != "" {
 			s = styleYellow
 		}
-		target = s.Render(shortVersion(r.target))
+		target = s.Render(shortVersion(r.Target))
 	}
-	if r.stable != "" {
-		stable = styleMuted.Render("(") + stylePurple.Render(shortVersion(r.stable)) + styleMuted.Render(")")
+	if r.Stable != "" {
+		stable = styleMuted.Render("(") + stylePurple.Render(shortVersion(r.Stable)) + styleMuted.Render(")")
 	}
 	return target, stable
 }
 
 func (r *ecoRow) availableText() string {
 	text := "-"
-	if r.target != "" {
-		text = shortVersion(r.target)
+	if r.Target != "" {
+		text = shortVersion(r.Target)
 	}
-	if r.stable != "" {
-		text += " (" + shortVersion(r.stable) + ")"
+	if r.Stable != "" {
+		text += " (" + shortVersion(r.Stable) + ")"
 	}
 	return text
 }
