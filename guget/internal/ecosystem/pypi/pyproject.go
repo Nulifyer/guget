@@ -44,6 +44,18 @@ type decl struct {
 type namedIndex struct {
 	name, url, priority string
 	isDefault, explicit bool
+	// authenticate is a uv index's authenticate setting.
+	authenticate string
+	// format is "flat" for a uv flat index or "find_links" for a PDM
+	// find-links source: one page listing every file.
+	format string
+	// include and exclude are a PDM source's include_packages and
+	// exclude_packages patterns.
+	include, exclude []string
+	// user and pass are a PDM source's username and password.
+	user, pass string
+	// from is the file that configures it, when not the manifest.
+	from string
 }
 
 // uvSource is a [tool.uv.sources] entry.
@@ -54,13 +66,21 @@ type uvSource struct {
 
 // pyproject is what guget reads from a pyproject.toml.
 type pyproject struct {
-	path, dir       string
-	name            string
-	version         string
-	hasProject      bool
-	hasProjectDeps  bool
-	hasPoetry       bool
-	hasUV           bool
+	path, dir      string
+	name           string
+	version        string
+	hasProject     bool
+	hasProjectDeps bool
+	hasPoetry      bool
+	hasUV          bool
+	// hasPDM is set when [tool.pdm] configures PDM itself, not only the
+	// pdm-backend build ([tool.pdm.build], [tool.pdm.version]).
+	hasPDM bool
+	// pdmRespectOrder is [tool.pdm.resolution] respect-source-order.
+	pdmRespectOrder bool
+	// requiresPython is [project].requires-python, or Poetry's python
+	// dependency.
+	requiresPython  string
 	members         []string // uv workspace member globs
 	exclude         []string
 	uvSources       map[string]uvSource // by normalized name
@@ -95,6 +115,7 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 	p.hasProject = hasProject
 	p.name, _ = project["name"].(string)
 	p.version, _ = project["version"].(string)
+	p.requiresPython, _ = project["requires-python"].(string)
 	_, p.hasProjectDeps = project["dependencies"]
 	tool, _ := doc["tool"].(map[string]any)
 
@@ -120,6 +141,14 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 		if p.version == "" {
 			p.version, _ = poetry["version"].(string)
 		}
+		if deps, ok := poetry["dependencies"].(map[string]any); ok && p.requiresPython == "" {
+			switch py := deps["python"].(type) {
+			case string:
+				p.requiresPython = py
+			case map[string]any:
+				p.requiresPython, _ = py["version"].(string)
+			}
+		}
 		for _, entry := range tablesOf(poetry["source"]) {
 			url, _ := entry["url"].(string)
 			name, _ := entry["name"].(string)
@@ -132,10 +161,16 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 		}
 	}
 	if pdm, ok := tool["pdm"].(map[string]any); ok {
+		for key := range pdm {
+			if key != "build" && key != "version" {
+				p.hasPDM = true
+			}
+		}
 		for _, entry := range tablesOf(pdm["source"]) {
-			url, _ := entry["url"].(string)
-			name, _ := entry["name"].(string)
-			p.pdmSources = append(p.pdmSources, namedIndex{name: name, url: url})
+			p.pdmSources = append(p.pdmSources, pdmSource(entry))
+		}
+		if res, ok := pdm["resolution"].(map[string]any); ok {
+			p.pdmRespectOrder, _ = res["respect-source-order"].(bool)
 		}
 	}
 	if st, ok := tool["setuptools"].(map[string]any); ok {

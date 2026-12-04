@@ -59,6 +59,9 @@ type distFile struct {
 	coreMetadata bool
 	// uploaded is the PEP 700 upload time, or zero.
 	uploaded time.Time
+	// requiresPython is the file's Requires-Python (PEP 503's
+	// data-requires-python), or empty.
+	requiresPython string
 }
 
 // simpleDoc is a PEP 691 project page with PEP 700 versions and PEP 792
@@ -82,6 +85,7 @@ type simpleFile struct {
 	CoreMetadata     json.RawMessage `json:"core-metadata"`
 	DistInfoMetadata json.RawMessage `json:"dist-info-metadata"`
 	UploadTime       string          `json:"upload-time"`
+	RequiresPython   string          `json:"requires-python"`
 }
 
 // hasMetadata reads a core-metadata field: true, or a hash dictionary.
@@ -103,8 +107,8 @@ func isNotFound(err error) bool {
 }
 
 // pageRequest is the request for one project's page.
-func (a *Adapter) pageRequest(key pageKey) fetch.Request {
-	return fetch.Request{URL: key.index + key.name + "/", Auth: a.authorization(key.index),
+func (a *Adapter) pageRequest(ctx context.Context, key pageKey) fetch.Request {
+	return fetch.Request{URL: key.index + key.name + "/", Auth: a.authorization(ctx, key.index),
 		Header: http.Header{"Accept": {simpleAccept}}, MaxBody: maxPageSize}
 }
 
@@ -112,31 +116,117 @@ func (a *Adapter) pageRequest(key pageKey) fetch.Request {
 // many callers ask concurrently. Failures other than "not found" are not
 // kept.
 func (a *Adapter) page(ctx context.Context, key pageKey) (*projectPage, error) {
-	req := a.pageRequest(key)
+	if flat := a.flatPage(key.index); flat != "" {
+		return a.flatProject(ctx, key, flat)
+	}
+	req := a.pageRequest(ctx, key)
 	return a.pages.Get(ctx, fetch.Key(req), func(ctx context.Context, _ **projectPage) (*projectPage, error) {
 		return a.fetchPage(ctx, key, req)
 	})
 }
 
+// retryAfter401 reports whether a request the index refused should be
+// sent again: pip, with its default keyring provider, asks the keyring
+// only after an index answers 401. req is updated with the new header.
+func (a *Adapter) retryAfter401(ctx context.Context, index string, err error, req *fetch.Request) bool {
+	if fetch.StatusCode(err) != http.StatusUnauthorized {
+		return false
+	}
+	a.mu.Lock()
+	kr := a.indexAuth[index].keyring
+	first := kr != nil && kr.on401 && !a.refused[index]
+	if first {
+		a.refused[index] = true
+	}
+	a.mu.Unlock()
+	if !first {
+		return false
+	}
+	h, ok := a.credentials(ctx, index)
+	if !ok || h == req.Auth {
+		return false
+	}
+	req.Auth = h
+	return true
+}
+
+// flatProject is name's part of a flat index: the files on its one page
+// whose names are name's distributions. The page is fetched once for
+// every project, and names nothing, so asking it reveals no package name.
+func (a *Adapter) flatProject(ctx context.Context, key pageKey, pageURL string) (*projectPage, error) {
+	req := fetch.Request{URL: pageURL, Auth: a.authorization(ctx, key.index),
+		Header: http.Header{"Accept": {"text/html"}}, MaxBody: maxPageSize}
+	doc, err := a.flatPages.Get(ctx, fetch.Key(req), func(ctx context.Context, _ **simpleDoc) (*simpleDoc, error) {
+		resp, err := a.fetch.Do(ctx, req)
+		if err != nil {
+			return nil, a.pageError(err, key)
+		}
+		d := parseSimpleHTML(resp.Body)
+		return &d, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var mine simpleDoc
+	for _, f := range doc.Files {
+		if distName(f.Filename) == key.name {
+			mine.Files = append(mine.Files, f)
+		}
+	}
+	if len(mine.Files) == 0 {
+		return nil, &notFound{key.name, displayIndex(key.index)}
+	}
+	return buildPage(key.name, pageURL, &mine), nil
+}
+
+// distName is the normalized project name a distribution file name
+// carries: a wheel's first field, or an sdist's name before its version.
+func distName(filename string) string {
+	if strings.HasSuffix(filename, ".whl") || strings.HasSuffix(filename, ".egg") {
+		name, _, _ := strings.Cut(filename, "-")
+		return normalize(name)
+	}
+	for _, ext := range sdistExtensions {
+		if stem, ok := strings.CutSuffix(filename, ext); ok {
+			// The version starts at the last "-" followed by a digit.
+			for i := len(stem) - 1; i > 0; i-- {
+				if stem[i] == '-' && i+1 < len(stem) && stem[i+1] >= '0' && stem[i+1] <= '9' {
+					return normalize(stem[:i])
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// pageError describes a failed page request.
+func (a *Adapter) pageError(err error, key pageKey) error {
+	host := displayIndex(key.index)
+	var fe *fetch.Error
+	switch code := fetch.StatusCode(err); {
+	case fetch.IsContext(err):
+		return err
+	case code == http.StatusNotFound:
+		return &notFound{key.name, host}
+	case code == http.StatusNotAcceptable:
+		return fmt.Errorf("index %s offers neither the JSON nor the HTML simple API", key.index)
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		errors.As(err, &fe)
+		return fmt.Errorf("%s: %s (credentials missing or refused)", host, fe.Reason)
+	case errors.As(err, &fe):
+		return fmt.Errorf("%s: %s", host, fe.Reason)
+	}
+	return fmt.Errorf("%s: %v", host, err)
+}
+
 func (a *Adapter) fetchPage(ctx context.Context, key pageKey, req fetch.Request) (*projectPage, error) {
 	host := displayIndex(key.index)
 	resp, err := a.fetch.Do(ctx, req)
+	if err != nil && a.retryAfter401(ctx, key.index, err, &req) {
+		resp, err = a.fetch.Do(ctx, req)
+	}
 	if err != nil {
-		var fe *fetch.Error
-		switch code := fetch.StatusCode(err); {
-		case fetch.IsContext(err):
-			return nil, err
-		case code == http.StatusNotFound:
-			return nil, &notFound{key.name, host}
-		case code == http.StatusNotAcceptable:
-			return nil, fmt.Errorf("index %s offers neither the JSON nor the HTML simple API", key.index)
-		case code == http.StatusUnauthorized || code == http.StatusForbidden:
-			errors.As(err, &fe)
-			return nil, fmt.Errorf("%s: %s (credentials missing or refused)", host, fe.Reason)
-		case errors.As(err, &fe):
-			return nil, fmt.Errorf("%s: %s", host, fe.Reason)
-		}
-		return nil, fmt.Errorf("%s: %v", host, err)
+		return nil, a.pageError(err, key)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	var doc simpleDoc
@@ -174,7 +264,8 @@ func buildPage(name, base string, doc *simpleDoc) *projectPage {
 		if _, ok := byVersion[key]; !ok {
 			byVersion[key] = v
 		}
-		df := distFile{filename: f.Filename, version: key, coreMetadata: hasMetadata(f.CoreMetadata) || hasMetadata(f.DistInfoMetadata)}
+		df := distFile{filename: f.Filename, version: key, coreMetadata: hasMetadata(f.CoreMetadata) || hasMetadata(f.DistInfoMetadata),
+			requiresPython: strings.TrimSpace(f.RequiresPython)}
 		if ref, err := url.Parse(f.URL); err == nil && baseURL != nil && f.URL != "" {
 			u := baseURL.ResolveReference(ref)
 			u.Fragment, u.RawFragment = "", ""
@@ -301,35 +392,99 @@ type lookupResult struct {
 
 // lookup asks each index in turn, moving on when one does not have the
 // project, as uv's first-index strategy and Poetry's priorities do.
-func (a *Adapter) lookup(ctx context.Context, name string, indexes []string) lookupResult {
+//
+// With merge, as pip, PDM, and uv's unsafe strategies search, the versions
+// of every private index that has the project are merged, the first index
+// to list a version giving its files. PyPI is asked only when no private
+// index has the project, so that a private name never reaches it; its
+// versions are then the only ones. A version PyPI also publishes under a
+// private name is what the dependency-confusion warning is about.
+func (a *Adapter) lookup(ctx context.Context, name string, indexes []string, merge bool) lookupResult {
 	var hosts []string
+	var pages []*projectPage
+	from := ""
 	for _, index := range indexes {
+		if merge && len(pages) > 0 && publicIndex(index) {
+			continue
+		}
 		page, err := a.page(ctx, pageKey{index, name})
 		var nf *notFound
 		if errors.As(err, &nf) {
 			hosts = append(hosts, nf.host)
 			continue
 		}
-		return lookupResult{page, index, err}
+		if !merge || err != nil {
+			return lookupResult{page, index, err}
+		}
+		if from == "" {
+			from = index
+		}
+		pages = append(pages, page)
+	}
+	if len(pages) > 0 {
+		return lookupResult{mergePages(pages), from, nil}
 	}
 	return lookupResult{err: &notFound{name, strings.Join(hosts, " or ")}}
+}
+
+// mergePages combines one project's pages from several indexes: every
+// version any lists, each with the files and yanked state of the first
+// page that lists it.
+func mergePages(pages []*projectPage) *projectPage {
+	if len(pages) == 1 {
+		return pages[0]
+	}
+	out := &projectPage{yanked: map[string]string{}, status: pages[0].status, statusReason: pages[0].statusReason}
+	seen := map[string]bool{}
+	for _, p := range pages {
+		var added []string
+		for _, v := range p.versions {
+			key := v.String()
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			added = append(added, key)
+			out.versions = append(out.versions, v)
+			if reason, ok := p.yanked[key]; ok {
+				out.yanked[key] = reason
+			}
+		}
+		mine := map[string]bool{}
+		for _, k := range added {
+			mine[k] = true
+		}
+		for _, f := range p.files {
+			if mine[f.version] {
+				out.files = append(out.files, f)
+			}
+		}
+	}
+	sort.Slice(out.versions, func(i, j int) bool { return CompareVersions(out.versions[i], out.versions[j]) < 0 })
+	return out
 }
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
 	out := make([][]ecosystem.Assessment, len(projects))
 	cands := make([][][]string, len(projects))
+	rules := make([]projectRules, len(projects))
 	jobs := map[string]*lookupResult{}
-	jobKey := func(name string, indexes []string) string {
-		return name + "\x00" + strings.Join(indexes, "\x00")
+	jobKey := func(name string, indexes []string, merge bool) string {
+		m := "first"
+		if merge {
+			m = "merge"
+		}
+		return m + "\x00" + name + "\x00" + strings.Join(indexes, "\x00")
 	}
 	for i, project := range projects {
 		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
 		cands[i] = make([][]string, len(project.Dependencies))
+		rules[i] = a.rulesFor(project)
 		for j, dep := range project.Dependencies {
 			out[i][j].Advisories = []ecosystem.Advisory{}
 			if dep.Source != "" {
 				cands[i][j] = a.candidates(project, dep)
-				jobs[jobKey(normalize(dep.Name), cands[i][j])] = &lookupResult{}
+				jobs[jobKey(normalize(dep.Name), cands[i][j], rules[i].merge)] = &lookupResult{}
 			}
 		}
 	}
@@ -344,8 +499,9 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	sem := make(chan struct{}, maxConcurrentFetches)
 	var wg sync.WaitGroup
 	for key, r := range jobs {
-		name, rest, _ := strings.Cut(key, "\x00")
-		indexes := strings.Split(rest, "\x00")
+		mode, rest, _ := strings.Cut(key, "\x00")
+		name, rest, _ := strings.Cut(rest, "\x00")
+		indexes, merge := strings.Split(rest, "\x00"), mode == "merge"
 		wg.Add(1)
 		go func(r *lookupResult) {
 			defer wg.Done()
@@ -356,7 +512,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				return
 			}
 			defer func() { <-sem }()
-			*r = a.lookup(ctx, name, indexes)
+			*r = a.lookup(ctx, name, indexes, merge)
 		}(r)
 	}
 	wg.Wait()
@@ -367,7 +523,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			if dep.Source == "" {
 				continue
 			}
-			r := jobs[jobKey(normalize(dep.Name), cands[i][j])]
+			r := jobs[jobKey(normalize(dep.Name), cands[i][j], rules[i].merge)]
 			if r.err != nil {
 				out[i][j].Err = errorText(r.err)
 				continue
@@ -375,10 +531,69 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			if r.from != dep.Source {
 				out[i][j].Source = r.from
 			}
-			assessFromPage(&out[i][j], dep, r.page, project.Tool)
+			assessFromPage(&out[i][j], dep, r.page, project.Tool, rules[i])
 		}
 	}
 	return out
+}
+
+// within keeps the versions keep admits, sharing the rest of the page.
+func (p *projectPage) within(keep func(Version) bool) *projectPage {
+	out := *p
+	out.versions = nil
+	for _, v := range p.versions {
+		if keep(v) {
+			out.versions = append(out.versions, v)
+		}
+	}
+	return &out
+}
+
+// limited is page without the versions rules' release-age limit leaves
+// out for name.
+func limited(page *projectPage, name string, rules projectRules) *projectPage {
+	if cutoff := rules.limit.cutoffFor(name); !cutoff.IsZero() {
+		return page.within(uploadedBefore(page, cutoff))
+	}
+	return page
+}
+
+// supportsPython reports which versions of page install on python: those
+// with a file that is not yanked whose Requires-Python admits it, or that
+// states none. A version whose files are all yanked is judged by them all,
+// and one the page lists without files passes.
+func supportsPython(page *projectPage, python Version) func(Version) bool {
+	type verdict struct{ files, live, ok, okLive bool }
+	byVersion := map[string]*verdict{}
+	for _, f := range page.files {
+		v := byVersion[f.version]
+		if v == nil {
+			v = &verdict{}
+			byVersion[f.version] = v
+		}
+		ok := true
+		if f.requiresPython != "" {
+			if c, err := parseConstraint(f.requiresPython); err == nil {
+				ok = c.allows(python)
+			}
+		}
+		v.files = true
+		v.ok = v.ok || ok
+		if !f.yanked {
+			v.live = true
+			v.okLive = v.okLive || ok
+		}
+	}
+	return func(ver Version) bool {
+		v := byVersion[ver.String()]
+		switch {
+		case v == nil || !v.files:
+			return true
+		case v.live:
+			return v.okLive
+		}
+		return v.ok
+	}
 }
 
 func errorText(err error) string {
@@ -392,18 +607,31 @@ func errorText(err error) string {
 }
 
 // assessFromPage fills result from dep's project page. tool is the
-// project's tool, whose rules choose Wanted.
-func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage, tool string) {
+// project's tool, whose rules choose Wanted. Versions the project's
+// release-age limit leaves out count for neither Latest nor Wanted, as the
+// tool would not install them. Wanted, the safe update, also leaves out
+// versions whose Requires-Python excludes the lowest Python the project
+// supports, as uv, Poetry, and PDM resolve for it; Latest does not.
+func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage, tool string, rules projectRules) {
+	full := page
+	page = limited(page, dep.Name, rules)
 	if latest, ok := latestOf(page); ok {
 		result.Latest = latest.raw
 	}
+	candidates := page
+	if rules.python != nil {
+		candidates = page.within(supportsPython(page, *rules.python))
+	}
 	if dep.EffectiveSpec == "" {
-		result.Wanted = result.Latest
+		if v, ok := latestOf(candidates); ok {
+			result.Wanted = v.raw
+		}
 	} else if c, err := parseConstraint(dep.EffectiveSpec); err == nil {
-		if v, ok := wanted(page, c, tool == "pip" || tool == "pip-tools"); ok {
+		if v, ok := wanted(candidates, c, tool == "pip" || tool == "pip-tools"); ok {
 			result.Wanted = v.raw
 		}
 	}
+	page = full
 	if dep.Resolved != "" {
 		if v, err := ParseVersion(dep.Resolved); err == nil {
 			if reason, yanked := page.yanked[v.String()]; yanked {

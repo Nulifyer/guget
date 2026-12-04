@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,18 @@ func writeTree(t *testing.T, files map[string]string) string {
 		}
 	}
 	return dir
+}
+
+// unexpected drops the dependency-confusion warnings a project that mixes
+// PyPI with a private index rightly gets.
+func unexpected(warnings []string) []string {
+	var out []string
+	for _, w := range warnings {
+		if !strings.Contains(w, "(dependency confusion)") {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // testAdapter reads no machine configuration: its home and system
@@ -199,7 +212,7 @@ func TestLoadUVWorkspace(t *testing.T) {
 	if got := rows(core); !reflect.DeepEqual(got, wantCore) {
 		t.Errorf("core deps:\n got %+v\nwant %+v", got, wantCore)
 	}
-	if auth := a.authorization("https://pkgs.example.com/simple/"); auth != "Basic dXNlcjpzZWNyZXQ=" {
+	if auth := a.authorization(context.Background(), "https://pkgs.example.com/simple/"); auth != "Basic dXNlcjpzZWNyZXQ=" {
 		t.Errorf("credentials for the internal index = %q", auth)
 	}
 	for _, p := range projects {
@@ -446,8 +459,8 @@ func TestLoadRequirements(t *testing.T) {
 	if !slices.Contains(main.Inputs, filepath.Join(dir, "requirements-dev.txt")) {
 		t.Errorf("inputs %v miss the included file", main.Inputs)
 	}
-	if a.authorization(mirror) != "Basic dTp0" {
-		t.Errorf("credentials = %q", a.authorization(mirror))
+	if a.authorization(context.Background(), mirror) != "Basic dTp0" {
+		t.Errorf("credentials = %q", a.authorization(context.Background(), mirror))
 	}
 	dev := findProject(t, projects, "requirements-dev.txt")
 	if dev.Dependencies[0].Source != "https://ignored.test/simple/" {

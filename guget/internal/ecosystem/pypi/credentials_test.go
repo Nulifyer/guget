@@ -296,11 +296,11 @@ func TestURLCredentialsWinOverNetrc(t *testing.T) {
 	if _, warnings := a.Load(dir, []string{filepath.Join(dir, "requirements.txt")}); len(warnings) > 0 {
 		t.Fatal(warnings)
 	}
-	if got := a.authorization("https://corp.test/simple/"); got != fetch.BasicAuth("alice", "s3cret") {
+	if got := a.authorization(context.Background(), "https://corp.test/simple/"); got != fetch.BasicAuth("alice", "s3cret") {
 		t.Errorf("authorization = %q", got)
 	}
 	// Another index on the host still gets the .netrc entry.
-	if got := a.authorization("https://corp.test/other/"); got != fetch.BasicAuth("mallory", "nope") {
+	if got := a.authorization(context.Background(), "https://corp.test/other/"); got != fetch.BasicAuth("mallory", "nope") {
 		t.Errorf("netrc authorization = %q", got)
 	}
 }

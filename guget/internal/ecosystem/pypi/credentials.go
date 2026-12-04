@@ -11,43 +11,145 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// Credentials come from the places pip, uv and Poetry read them, in this
-// order: the index URL itself, the tool's own settings for a named index
+// Credentials come from the places pip, uv, Poetry, and PDM read them. The
+// index URL itself wins, then the tool's own settings for a named index
 // (uv's UV_INDEX_<NAME>_USERNAME and _PASSWORD; Poetry's http-basic entries
-// in POETRY_HTTP_BASIC_<NAME>_* or its config.toml and auth.toml), then
-// .netrc. A keyring is not read. Credentials are sent only to the host of
-// the index they belong to.
+// in POETRY_HTTP_BASIC_<NAME>_* or its config.toml and auth.toml; PDM's
+// username and password for a source). When those give no password, each
+// tool goes on in its own order:
+//
+//   - uv: .netrc, the uv auth login store, then the keyring when
+//     keyring-provider = "subprocess" and a username is known (or the index
+//     has authenticate = "always").
+//   - pip: .netrc, then the keyring unless keyring-provider = "disabled";
+//     with the default provider, pip asks the keyring only after the index
+//     answers 401.
+//   - Poetry: the keyring (unless keyring.enabled is false), then .netrc.
+//   - PDM: the keyring, then .netrc.
+//
+// The keyring is the keyring command on PATH, as uv's subprocess provider
+// runs it. Credentials are sent only to the host of the index they belong
+// to, and never to PyPI.
 
-// namedCredentials finds credentials for the named indexes in refs that
-// carry none in their URL, the way tool does, and keeps them for the
-// index. configInputs lists the files it reads.
-func (a *Adapter) namedCredentials(tool string, refs []indexRef) {
-	var lookup func(name string) (user, pass string, ok bool)
+// keyringAsk is when a tool asks the keyring for an index's credentials.
+type keyringAsk int
+
+const (
+	askNever keyringAsk = iota
+	askAlways
+	askOn401
+)
+
+// indexAuth is what Load learned about an index's credentials besides a
+// complete username and password.
+type indexAuth struct {
+	// user is a username known without a password.
+	user string
+	// keyring is how the tool asks the keyring, or nil.
+	keyring *keyringPlan
+	// uvStore is set for an index of a uv project: uv reads the uv auth
+	// login store.
+	uvStore bool
+}
+
+// credentialPlan records, for each index in refs, the credentials tool's
+// settings give it and how tool asks the keyring for the rest. configInputs
+// lists the files it reads.
+func (a *Adapter) credentialPlan(tool string, refs []indexRef, ask keyringAsk) {
+	var lookup func(ref indexRef) (user, pass string)
 	switch tool {
 	case "uv":
-		lookup = a.uvIndexCredentials
+		lookup = func(ref indexRef) (string, string) { return a.uvIndexCredentials(ref.name) }
 	case "poetry":
 		cfg := a.readPoetryAuth()
-		lookup = func(name string) (string, string, bool) { return a.poetryCredentials(cfg, name) }
+		lookup = func(ref indexRef) (string, string) { return a.poetryCredentials(cfg, ref.name) }
+	case "pdm":
+		lookup = func(ref indexRef) (string, string) { return ref.user, ref.pass }
 	default:
-		return
+		lookup = func(indexRef) (string, string) { return "", "" }
 	}
 	for _, ref := range refs {
-		if ref.name == "" || ref.url == "" {
-			continue
-		}
-		if u, err := url.Parse(ref.url); err != nil || u.User != nil {
-			continue
-		}
-		user, pass, ok := lookup(ref.name)
-		if !ok {
+		if ref.url == "" {
 			continue
 		}
 		clean := a.source(ref.url)
+		if publicIndex(clean) {
+			continue
+		}
+		u, err := url.Parse(ref.url)
+		if err != nil {
+			continue
+		}
 		a.mu.Lock()
-		a.auth[clean] = fetch.BasicAuth(user, pass)
+		ia := a.indexAuth[clean]
+		a.mu.Unlock()
+		if u.User == nil {
+			user, pass := "", ""
+			if ref.name != "" || tool == "pdm" {
+				user, pass = lookup(ref)
+			}
+			switch {
+			case pass != "":
+				a.mu.Lock()
+				a.auth[clean] = fetch.BasicAuth(user, pass)
+				a.mu.Unlock()
+			case user != "":
+				ia.user = user
+			}
+		}
+		ia.uvStore = tool == "uv"
+		ia.keyring = nil
+		if ask != askNever {
+			u.User = nil
+			ia.keyring = &keyringPlan{tool: tool, name: ref.name, url: u.String(), always: ref.always, on401: ask == askOn401}
+		}
+		a.mu.Lock()
+		a.indexAuth[clean] = ia
 		a.mu.Unlock()
 	}
+}
+
+// pipKeyringAsk is when pip asks the keyring: PIP_KEYRING_PROVIDER or
+// pip.conf's keyring-provider, "auto" by default. pip's auto provider is
+// used only on a 401, and only when pip may prompt, which an interactive
+// pip install does.
+func (a *Adapter) pipKeyringAsk(s settings) keyringAsk {
+	switch firstNonEmpty(a.env("PIP_KEYRING_PROVIDER"), s.pipKeyring, "auto") {
+	case "disabled":
+		return askNever
+	case "import", "subprocess":
+		// guget asks before the first request: the keyring holds the
+		// credentials pip would send after its 401.
+		return askAlways
+	}
+	return askOn401
+}
+
+// poetryKeyringEnabled is Poetry's keyring.enabled setting:
+// POETRY_KEYRING_ENABLED, or [keyring] enabled in config.toml; on by
+// default.
+func (a *Adapter) poetryKeyringEnabled() bool {
+	if v := strings.ToLower(a.env("POETRY_KEYRING_ENABLED")); v != "" {
+		return v != "false" && v != "0" && v != "no"
+	}
+	dir := a.poetryConfigDir()
+	if dir == "" {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		return true
+	}
+	var doc map[string]any
+	if toml.Decode(data, &doc) != nil {
+		return true
+	}
+	if kr, ok := doc["keyring"].(map[string]any); ok {
+		if enabled, ok := kr["enabled"].(bool); ok {
+			return enabled
+		}
+	}
+	return true
 }
 
 // uvEnvName is uv's form of an index name in an environment variable:
@@ -66,15 +168,12 @@ func uvEnvName(name string) string {
 	return string(b)
 }
 
-// uvIndexCredentials reads UV_INDEX_<NAME>_USERNAME and _PASSWORD. uv needs
-// the password from here; a username alone leaves it to .netrc.
-func (a *Adapter) uvIndexCredentials(name string) (user, pass string, ok bool) {
+// uvIndexCredentials reads UV_INDEX_<NAME>_USERNAME and _PASSWORD. A
+// username alone leaves the password to .netrc, the uv auth login store,
+// or the keyring.
+func (a *Adapter) uvIndexCredentials(name string) (user, pass string) {
 	prefix := "UV_INDEX_" + uvEnvName(name)
-	pass = a.env(prefix + "_PASSWORD")
-	if pass == "" {
-		return "", "", false
-	}
-	return a.env(prefix + "_USERNAME"), pass, true
+	return a.env(prefix + "_USERNAME"), a.env(prefix + "_PASSWORD")
 }
 
 // poetryAuth is the http-basic table of Poetry's config.toml and auth.toml,
@@ -154,21 +253,16 @@ func poetryEnvName(keys ...string) string {
 }
 
 // poetryCredentials is http-basic.<name>: each field from the environment
-// when set there, else from the files. Poetry sends whichever of the two
-// it has, the other empty; a missing password it would otherwise take
-// from a keyring, which guget does not read.
-func (a *Adapter) poetryCredentials(cfg poetryAuth, name string) (user, pass string, ok bool) {
+// when set there, else from the files. A missing password Poetry takes
+// from the keyring.
+func (a *Adapter) poetryCredentials(cfg poetryAuth, name string) (user, pass string) {
 	field := func(f string) string {
 		if v := a.env(poetryEnvName("http-basic", name, f)); v != "" {
 			return v
 		}
 		return cfg[name][f]
 	}
-	user, pass = field("username"), field("password")
-	if user == "" && pass == "" {
-		return "", "", false
-	}
-	return user, pass, true
+	return field("username"), field("password")
 }
 
 // netrcPath is the file pip, uv and Poetry read: NETRC, else ~/.netrc,

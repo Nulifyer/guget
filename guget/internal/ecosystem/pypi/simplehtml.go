@@ -34,7 +34,7 @@ func parseSimpleHTML(body []byte) simpleDoc {
 			if close := strings.Index(lower[end:], "</a"); close >= 0 {
 				text = strings.TrimSpace(html.UnescapeString(s[end : end+close]))
 			}
-			f := simpleFile{Filename: text, URL: href}
+			f := simpleFile{Filename: text, URL: href, RequiresPython: attrs["data-requires-python"]}
 			if f.Filename == "" {
 				f.Filename = fileNameOf(href)
 			}

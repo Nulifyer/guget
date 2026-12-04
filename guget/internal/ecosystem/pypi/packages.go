@@ -49,7 +49,7 @@ func (a *Adapter) indexesFor(project ecosystem.Project, name string) []string {
 			return a.candidates(project, dep)
 		}
 	}
-	out := privateFirst(a.redactAll(urlsOf(a.planFor(project))))
+	out := privateFirst(a.redactAll(urlsOf(routeRefs(a.planFor(project), name))))
 	if len(out) == 0 {
 		out = []string{a.source(a.index)}
 	}
@@ -117,7 +117,9 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 
 // Package lists the versions the project's indexes offer for name, newest
 // first. Like pip and uv, it leaves out yanked versions (PEP 592) unless
-// the project pins or has installed one, which then stays, marked.
+// the project pins or has installed one, which then stays, marked. Under
+// a release-age limit (uv's exclude-newer, pip's uploaded-prior-to) it
+// leaves out the versions the tool would not install yet.
 // Pre-releases are marked. Times are PEP 700 upload times, the earliest
 // file of each version. The description, authors, license, and links come
 // from PyPI's JSON API for a package on PyPI, and from the latest
@@ -133,11 +135,11 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 
 // packageInfo is Package, with Latest; versions says whether to list them.
 func (a *Adapter) packageInfo(ctx context.Context, project ecosystem.Project, name string, versions bool) (ecosystem.PackageInfo, string, error) {
-	r := a.lookup(ctx, normalize(name), a.indexesFor(project, name))
+	r := a.lookup(ctx, normalize(name), a.indexesFor(project, name), a.rulesFor(project).merge)
 	if r.err != nil {
 		return ecosystem.PackageInfo{}, "", r.err
 	}
-	page := r.page
+	page := limited(r.page, name, a.rulesFor(project))
 	info := ecosystem.PackageInfo{Name: name, Source: r.from, Deprecated: statusText(page), Versions: []ecosystem.PublishedVersion{}}
 	latest, hasLatest := latestOf(page)
 
@@ -223,7 +225,7 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 	if err != nil {
 		return nil, fmt.Errorf("%q is not a PEP 440 version", version)
 	}
-	r := a.lookup(ctx, normalize(name), a.indexesFor(project, name))
+	r := a.lookup(ctx, normalize(name), a.indexesFor(project, name), a.rulesFor(project).merge)
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -372,7 +374,7 @@ func (a *Adapter) coreMetadata(ctx context.Context, index string, page *projectP
 	}
 	req := fetch.Request{URL: pick.url + ".metadata", MaxBody: maxMetadataSize}
 	if fetch.Host(pick.url) == fetch.Host(index) {
-		req.Auth = a.authorization(index)
+		req.Auth = a.authorization(ctx, index)
 	} else {
 		// Files served from another host get only that host's own
 		// .netrc entry, never the index's credentials or the default.
@@ -557,6 +559,7 @@ func codeHost(link string) bool {
 // the rest in the tool's order. Credentials are never returned.
 func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	refs := a.planFor(project)
+	rules := a.rulesFor(project)
 	var public, private []ecosystem.Registry
 	seen := map[string]bool{}
 	for _, ref := range refs {
@@ -569,9 +572,14 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 		}
 		seen[src] = true
 		r := ecosystem.Registry{Name: ref.name, URL: src, Scope: ref.scope, ConfiguredIn: ref.from,
-			Public: publicIndex(src), Authenticated: a.authorization(src) != ""}
+			Public: publicIndex(src), Authenticated: a.usable(src)}
 		if r.Scope == "" {
 			r.Scope = "all"
+		}
+		if rules.confusion != "" && !r.Public && !ref.explicit && len(ref.include) == 0 {
+			// The tool takes each package from whichever of this index and
+			// PyPI offers the best version.
+			r.Scope += ", searched together with PyPI (dependency confusion risk)"
 		}
 		if r.Public {
 			if r.Name == "" {

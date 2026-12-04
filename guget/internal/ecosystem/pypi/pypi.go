@@ -6,6 +6,7 @@
 package pypi
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -44,6 +45,8 @@ type Options struct {
 	// GOOS picks the platform whose configuration locations apply; empty
 	// uses runtime.GOOS. Tests set it to check another platform's layout.
 	GOOS string
+	// Keyring runs the keyring command; nil runs the one on Env's PATH.
+	Keyring KeyringRunner
 }
 
 // Adapter implements ecosystem.Adapter for Python projects.
@@ -65,14 +68,53 @@ type Adapter struct {
 	// carried credentials, or whose tool's settings give some for its name,
 	// keyed by the URL without them.
 	auth map[string]string
+	// indexAuth holds, by the same key, a username known without a
+	// password and where else the index's tool looks for credentials.
+	indexAuth map[string]indexAuth
+	// refused holds the indexes that answered 401, for pip's keyring.
+	refused map[string]bool
+	// flat holds the indexes that are one page of links (uv's flat
+	// indexes, PDM's find_links sources).
+	flat map[string]string
 	// netrc is the last .netrc read, until it changes.
 	netrc *netrcCache
+	// uvCreds is the last uv credential store read, until it changes.
+	uvCreds *uvStoreCache
+	// keyrings holds keyring answers by command line.
+	keyrings   *fetch.Cache[keyringAnswer]
+	keyringCmd KeyringRunner
 	// pages holds project pages, and "not found" answers, by request.
 	pages *fetch.Cache[*projectPage]
+	// flatPages holds flat index pages by request.
+	flatPages *fetch.Cache[*simpleDoc]
 	// plans holds, by manifest, the indexes each loaded project uses.
 	plans map[string][]indexRef
+	// rules holds, by manifest, how each loaded project's tool picks
+	// versions.
+	rules map[string]projectRules
 	// meta holds package metadata documents by request.
 	meta *fetch.Cache[[]byte]
+}
+
+// projectRules are a project's settings that change which versions its
+// tool would pick.
+type projectRules struct {
+	// merge is set when the tool searches every index for every package
+	// (pip, PDM without respect-source-order, uv's unsafe strategies)
+	// rather than stopping at the first index that has it.
+	merge bool
+	// strategy is a uv project's index-strategy, when set.
+	strategy string
+	// python is the lowest Python version the project supports, from
+	// requires-python; nil when it states none.
+	python *Version
+	// limit is the release-age limit the tool applies.
+	limit uploadLimit
+	// confusion warns that the tool takes a package from whichever of PyPI
+	// and a private index offers the best version; empty when it does not.
+	// Registries shows it on the private indexes. (It belongs among Load's
+	// warnings, which the adapter contract keeps for unreadable files.)
+	confusion string
 }
 
 var (
@@ -86,6 +128,9 @@ func New(opts Options) *Adapter {
 		fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, env: opts.Env, home: opts.Home, sysdir: opts.SystemConfigDir, goos: opts.GOOS,
 		auth: map[string]string{}, pages: fetch.NewCache[*projectPage](pageTTL), guesses: map[guessKey][]string{},
 		plans: map[string][]indexRef{}, meta: fetch.NewCache[[]byte](pageTTL),
+		indexAuth: map[string]indexAuth{}, refused: map[string]bool{}, flat: map[string]string{},
+		keyrings: fetch.NewCache[keyringAnswer](pageTTL), keyringCmd: opts.Keyring,
+		flatPages: fetch.NewCache[*simpleDoc](pageTTL), rules: map[string]projectRules{},
 	}
 	a.pages.Keep = isNotFound
 	if a.index == "" {
@@ -284,15 +329,23 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			sources[name] = src
 		}
 		uvCfgs := projectUVConfigs(warn, p, wsRoot)
-		refs := a.projectPlan(project.Tool, p, uvCfgs, machine)
-		a.namedCredentials(project.Tool, refs)
-		a.setPlan(path, refs)
+		refs := a.projectPlan(project.Tool, p, uvCfgs, machine, warn)
+		rules, ask := a.projectRules(project.Tool, p, uvCfgs, machine)
+		if rules.merge {
+			refs = privateFirstRefs(refs)
+		}
+		a.credentialPlan(project.Tool, refs, ask)
+		rules.confusion = a.confusionWarning(project.Tool, refs, rules)
+		a.setPlan(path, refs, rules)
 		ctx := depContext{
 			manifest:   path,
 			lock:       lk,
 			candidates: a.redactAll(urlsOf(refs)),
 			named:      func(name string) string { return namedIndexURL(name, p, uvCfgs, machine) },
 			sources:    sources,
+		}
+		if project.Tool == "pdm" {
+			ctx.route = func(name string) []string { return a.redactAll(urlsOf(routeRefs(refs, name))) }
 		}
 		if ws != nil {
 			ctx.members = memberNames[ws]
@@ -342,6 +395,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			for _, name := range []string{"uv.lock", "poetry.lock", "pdm.lock", "uv.toml"} {
 				inputs = append(inputs, filepath.Join(cfg.dir, name))
 			}
+		}
+		if project.Tool == "pdm" {
+			inputs = append(inputs, a.pdmConfigFiles(p.dir)...)
 		}
 		for _, rel := range p.dynamicDeps {
 			inputs = append(inputs, filepath.Join(p.dir, filepath.FromSlash(rel)))
@@ -414,11 +470,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			}
 		}
 		var refs []indexRef
+		var rules projectRules
+		var ask keyringAsk
 		if project.Tool == "uv" {
 			for i, e := range fileExtras {
 				refs = append(refs, indexRef{url: e, from: extrasFrom[i]})
 			}
-			plan := a.uvPlan(machine, projectUVConfigs(warn, &pyproject{dir: filepath.Dir(path)}, nil), true)
+			uvCfgs := projectUVConfigs(warn, &pyproject{dir: filepath.Dir(path)}, nil)
+			plan := a.uvPlan(machine, uvCfgs, true)
 			if fileIndex != "" {
 				// The file's --index-url replaces the default index.
 				for i := len(plan) - 1; i >= 0; i-- {
@@ -429,15 +488,26 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				}
 			}
 			refs = append(refs, plan...)
-			a.namedCredentials(project.Tool, refs)
+			o := a.uvOptionsFor(append(uvCfgs, machine.uv...), true)
+			rules = projectRules{merge: merges(o.strategy), limit: o.limit, strategy: o.strategy}
+			if rules.merge {
+				refs = privateFirstRefs(refs)
+			}
+			ask = askNever
+			if o.keyring {
+				ask = askAlways
+			}
 		} else {
 			refs = a.pipPlan(machine, indexFrom, fileIndex, nil)
 			for i, e := range fileExtras {
 				refs = append(refs, indexRef{url: e, from: extrasFrom[i]})
 			}
 			refs = privateFirstRefs(refs)
+			rules, ask = projectRules{merge: true, limit: a.pipLimit(machine)}, a.pipKeyringAsk(machine)
 		}
-		a.setPlan(path, refs)
+		a.credentialPlan(project.Tool, refs, ask)
+		rules.confusion = a.confusionWarning(project.Tool, refs, rules)
+		a.setPlan(path, refs, rules)
 		ctx.candidates = a.redactAll(urlsOf(refs))
 		// A requirement belongs to the file that declares it, which may be
 		// one this file includes; constraints narrow it as pip applies them.
@@ -468,9 +538,12 @@ type depContext struct {
 	// candidates are the indexes the project resolves from, in the order
 	// its tool searches them, without credentials.
 	candidates []string
-	named      func(string) string
-	sources    map[string]uvSource
-	members    map[string]*pyproject
+	// route, when set, gives the candidates for one package instead (PDM's
+	// include_packages and exclude_packages).
+	route   func(name string) []string
+	named   func(string) string
+	sources map[string]uvSource
+	members map[string]*pyproject
 }
 
 // guessKey identifies a dependency whose index Load could not tell.
@@ -500,6 +573,10 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 			index = ctx.named(src.index)
 		}
 	}
+	cands := ctx.candidates
+	if ctx.route != nil {
+		cands = ctx.route(d.name)
+	}
 	entry, locked, guessed := lockEntry{}, false, false
 	if ctx.lock != nil {
 		if entry, locked = ctx.lock.resolved(d.name, d.spec); locked {
@@ -518,18 +595,18 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 		dep.Source = a.source(entry.registry)
 	case locked && entry.known:
 		// The lockfile installs it from git, a path, or a URL.
-	case len(ctx.candidates) > 0:
+	case len(cands) > 0:
 		// Unknown: any of the project's indexes may serve it. Name a
 		// private one when there is one, so the row is never taken for a
 		// PyPI package; Assess searches them all in order.
-		dep.Source = ctx.candidates[0]
-		for _, c := range ctx.candidates {
+		dep.Source = cands[0]
+		for _, c := range cands {
 			if !publicIndex(c) {
 				dep.Source = c
 				break
 			}
 		}
-		guessed = len(ctx.candidates) > 1
+		guessed = len(cands) > 1
 	}
 	if dep.Source != "" {
 		// Remember (or forget, for a reload) every index a guessed
@@ -537,7 +614,7 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 		gk := guessKey{ctx.manifest, normalize(d.name), dep.Source}
 		a.mu.Lock()
 		if guessed {
-			a.guesses[gk] = ctx.candidates
+			a.guesses[gk] = cands
 		} else {
 			delete(a.guesses, gk)
 		}
@@ -573,30 +650,174 @@ func detectTool(p *pyproject) (tool, lockPath string) {
 		return "uv", ""
 	case p.hasPoetry:
 		return "poetry", ""
+	case p.hasPDM:
+		return "pdm", ""
 	}
 	return "pip", ""
 }
 
 // projectPlan lists the indexes a pyproject's tool resolves from, in the
 // order it searches them.
-func (a *Adapter) projectPlan(tool string, p *pyproject, uvCfgs []uvConfig, machine settings) []indexRef {
+func (a *Adapter) projectPlan(tool string, p *pyproject, uvCfgs []uvConfig, machine settings, warn func(string, ...any)) []indexRef {
 	switch tool {
 	case "uv":
 		return a.uvPlan(machine, uvCfgs, false)
 	case "poetry":
 		return a.poetryPlan(p)
 	case "pdm":
-		return a.pdmPlan(p)
+		return a.pdmPlan(p, warn)
 	}
 	return a.pipPlan(machine, "", "", nil)
 }
 
+// projectRules reads how a pyproject's tool picks versions, and when it
+// asks the keyring for credentials.
+func (a *Adapter) projectRules(tool string, p *pyproject, uvCfgs []uvConfig, machine settings) (projectRules, keyringAsk) {
+	var rules projectRules
+	ask := askNever
+	switch tool {
+	case "uv":
+		o := a.uvOptionsFor(append(append([]uvConfig(nil), uvCfgs...), machine.uv...), false)
+		rules.merge, rules.limit, rules.strategy = merges(o.strategy), o.limit, o.strategy
+		if o.keyring {
+			ask = askAlways
+		}
+	case "poetry":
+		if a.poetryKeyringEnabled() {
+			ask = askAlways
+		}
+	case "pdm":
+		rules.merge, ask = !p.pdmRespectOrder, askAlways
+	default:
+		rules.merge, rules.limit, ask = true, a.pipLimit(machine), a.pipKeyringAsk(machine)
+	}
+	rules.python = lowerBound(p.requiresPython)
+	return rules, ask
+}
+
+// pipLimit is pip's uploaded-prior-to: PIP_UPLOADED_PRIOR_TO or pip.conf.
+func (a *Adapter) pipLimit(s settings) uploadLimit {
+	var l uploadLimit
+	if v := firstNonEmpty(a.env("PIP_UPLOADED_PRIOR_TO"), s.pipUploadedPriorTo); v != "" {
+		l.cutoff, _ = parsePipCutoff(v, timeNow())
+	}
+	return l
+}
+
+// lowerBound is the lowest version a requires-python specifier (or
+// Poetry's python constraint) admits: the highest lower bound of each
+// alternative, and the lowest across alternatives. It is nil when the
+// specifier has no lower bound or cannot be read.
+func lowerBound(spec string) *Version {
+	if strings.TrimSpace(spec) == "" {
+		return nil
+	}
+	c, err := parseConstraint(spec)
+	if err != nil {
+		return nil
+	}
+	var low *Version
+	for _, alt := range c.alts {
+		var altLow *Version
+		for _, cl := range alt {
+			switch cl.op {
+			case ">=", ">", "~=", "^", "~", "==", "":
+				if cl.any {
+					continue
+				}
+				v := cl.v
+				if altLow == nil || CompareVersions(v, *altLow) > 0 {
+					altLow = &v
+				}
+			}
+		}
+		if altLow == nil {
+			return nil
+		}
+		if low == nil || CompareVersions(*altLow, *low) < 0 {
+			low = altLow
+		}
+	}
+	return low
+}
+
+// confusionWarning warns about a project whose tool takes a package from
+// whichever of PyPI and a private index has the best version, so that a
+// package published on PyPI under a private package's name could be
+// installed instead (dependency confusion). It is empty when the tool stops
+// at the first index that has a package, or every private index is limited
+// to named packages.
+func (a *Adapter) confusionWarning(tool string, refs []indexRef, rules projectRules) string {
+	if !rules.merge {
+		return ""
+	}
+	hasPublic := false
+	var private []string
+	for _, r := range refs {
+		if r.explicit || r.url == "" {
+			continue
+		}
+		src := a.source(r.url)
+		switch {
+		case publicIndex(src):
+			hasPublic = true
+		case tool == "pdm" && len(r.include) > 0:
+		default:
+			private = append(private, displayIndex(src))
+		}
+	}
+	if !hasPublic || len(private) == 0 {
+		return ""
+	}
+	who, fix := "pip", "use one index that serves both, or uv's default first-index strategy"
+	switch tool {
+	case "pdm":
+		who, fix = "PDM", "set respect-source-order = true under [tool.pdm.resolution], or give the private source include_packages"
+	case "uv":
+		who, fix = "uv's "+rules.strategy+" index strategy", "the default first-index strategy does not"
+	}
+	return fmt.Sprintf("%s takes each package from whichever of PyPI and %s offers the best version, so a package published on PyPI under a private package's name could be installed instead (dependency confusion); %s",
+		who, strings.Join(private, ", "), fix)
+}
+
 // setPlan remembers the indexes a manifest's project uses, for Registries
-// and for looking up packages it does not declare yet.
-func (a *Adapter) setPlan(manifest string, refs []indexRef) {
+// and for looking up packages it does not declare yet, and its rules.
+func (a *Adapter) setPlan(manifest string, refs []indexRef, rules projectRules) {
 	a.mu.Lock()
 	a.plans[manifest] = refs
+	a.rules[manifest] = rules
+	for _, r := range refs {
+		if r.url == "" {
+			continue
+		}
+		clean := cleanIndex(r.url)
+		if !r.flat {
+			delete(a.flat, clean)
+			continue
+		}
+		page := r.url
+		if u, err := url.Parse(r.url); err == nil {
+			u.User = nil
+			page = u.String()
+		}
+		a.flat[clean] = page
+	}
 	a.mu.Unlock()
+}
+
+// flatPage is the URL of the page that lists every file of a flat index,
+// or "" when index is a simple API.
+func (a *Adapter) flatPage(index string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.flat[index]
+}
+
+// rulesFor is the rules Load found for project.
+func (a *Adapter) rulesFor(project ecosystem.Project) projectRules {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.rules[project.Manifest]
 }
 
 // projectUVConfigs gathers the project-level uv settings that apply to p:
@@ -654,6 +875,35 @@ func (a *Adapter) redactAll(indexes []string) []string {
 // with a trailing slash and without credentials, which the adapter keeps to
 // send as an Authorization header.
 func (a *Adapter) source(index string) string {
+	clean := cleanIndex(index)
+	u, err := url.Parse(index)
+	if err != nil || u.User == nil {
+		return clean
+	}
+	user := u.User.Username()
+	pass, _ := u.User.Password()
+	if user == "" && pass == "" {
+		// An empty user part, as ${TOKEN}@ leaves when TOKEN is unset,
+		// carries no credentials; .netrc may still have some.
+		return clean
+	}
+	a.mu.Lock()
+	if pass == "" {
+		// A username alone: the password comes from .netrc, a credential
+		// store, or the keyring.
+		ia := a.indexAuth[clean]
+		ia.user = user
+		a.indexAuth[clean] = ia
+	} else {
+		a.auth[clean] = fetch.BasicAuth(user, pass)
+	}
+	a.mu.Unlock()
+	return clean
+}
+
+// cleanIndex is an index URL as a Source: with a trailing slash and
+// without credentials.
+func cleanIndex(index string) string {
 	if !strings.HasSuffix(index, "/") {
 		index += "/"
 	}
@@ -661,31 +911,60 @@ func (a *Adapter) source(index string) string {
 	if err != nil || u.User == nil {
 		return index
 	}
-	user := u.User.Username()
-	pass, _ := u.User.Password()
 	u.User = nil
-	clean := u.String()
-	if user == "" && pass == "" {
-		// An empty user part, as ${TOKEN}@ leaves when TOKEN is unset,
-		// carries no credentials; .netrc may still have some.
-		return clean
-	}
-	a.mu.Lock()
-	a.auth[clean] = fetch.BasicAuth(user, pass)
-	a.mu.Unlock()
-	return clean
+	return u.String()
 }
 
-// authorization is the Authorization header for index: from its URL or
-// its tool's settings for its name, else from .netrc for its host.
-func (a *Adapter) authorization(index string) string {
+// authorization is the Authorization header for index (see credentials).
+func (a *Adapter) authorization(ctx context.Context, index string) string {
+	h, _ := a.credentials(ctx, index)
+	return h
+}
+
+// usable reports whether a password or token was found for index. A
+// keyring the tool asks only after a 401 counts once it has answered.
+func (a *Adapter) usable(index string) bool {
+	_, ok := a.credentials(context.Background(), index)
+	return ok
+}
+
+// credentials is the Authorization header for index, in the order the
+// index's tool looks for one (see credentialPlan), and whether it carries
+// a password or token. A username found without a password is still sent
+// with an empty password, as the tools send it, but does not count.
+func (a *Adapter) credentials(ctx context.Context, index string) (string, bool) {
 	a.mu.Lock()
 	h := a.auth[index]
+	ia := a.indexAuth[index]
+	refused := a.refused[index]
 	a.mu.Unlock()
 	if h != "" {
-		return h
+		return h, true
 	}
-	return a.netrcAuth(hostOf(index), true)
+	kr := ia.keyring
+	keyringFirst := kr != nil && (kr.tool == "poetry" || kr.tool == "pdm")
+	if keyringFirst {
+		if h := a.keyringAuth(ctx, *kr, ia.user); h != "" {
+			return h, true
+		}
+	}
+	if h := a.netrcAuth(hostOf(index), true); h != "" {
+		return h, true
+	}
+	if ia.uvStore {
+		if h := a.uvStoreAuth(index, ia.user); h != "" {
+			return h, true
+		}
+	}
+	if kr != nil && !keyringFirst && (!kr.on401 || refused) {
+		if h := a.keyringAuth(ctx, *kr, ia.user); h != "" {
+			return h, true
+		}
+	}
+	if ia.user != "" {
+		return fetch.BasicAuth(ia.user, ""), false
+	}
+	return "", false
 }
 
 func uniquePaths(paths []string) []string {

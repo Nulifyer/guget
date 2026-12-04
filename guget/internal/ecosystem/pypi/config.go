@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/toml"
 )
@@ -21,8 +22,29 @@ type uvConfig struct {
 	pipExtraURLs []string
 	// addBounds is the add-bounds setting: how uv add writes a version.
 	addBounds string
+	// keyringProvider, indexStrategy, and excludeNewer are the settings of
+	// those names, empty when unset; pip* are the [pip] section's, which
+	// only uv pip uses. excludeNewer is "false" when set to false.
+	keyringProvider, indexStrategy, excludeNewer          string
+	pipKeyringProvider, pipIndexStrategy, pipExcludeNewer string
+	// excludeNewerPackage is exclude-newer-package: a date or duration by
+	// normalized name, or "false" to exempt the package.
+	excludeNewerPackage map[string]string
 	// from is the file the settings come from.
 	from string
+}
+
+// settingString reads a string setting, or "false" for a false boolean.
+func settingString(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	case bool:
+		if !v {
+			return "false"
+		}
+	}
+	return ""
 }
 
 func uvConfigFrom(m map[string]any) uvConfig {
@@ -32,16 +54,98 @@ func uvConfigFrom(m map[string]any) uvConfig {
 		name, _ := entry["name"].(string)
 		def, _ := entry["default"].(bool)
 		explicit, _ := entry["explicit"].(bool)
-		c.indexes = append(c.indexes, namedIndex{name: name, url: url, isDefault: def, explicit: explicit})
+		authenticate, _ := entry["authenticate"].(string)
+		format, _ := entry["format"].(string)
+		c.indexes = append(c.indexes, namedIndex{name: name, url: url, isDefault: def, explicit: explicit, authenticate: authenticate, format: format})
 	}
 	c.indexURL, _ = m["index-url"].(string)
 	c.extraURLs = stringsOf(m["extra-index-url"])
 	c.addBounds, _ = m["add-bounds"].(string)
+	c.keyringProvider, _ = m["keyring-provider"].(string)
+	c.indexStrategy, _ = m["index-strategy"].(string)
+	c.excludeNewer = settingString(m["exclude-newer"])
+	if pkgs, ok := m["exclude-newer-package"].(map[string]any); ok {
+		c.excludeNewerPackage = map[string]string{}
+		for name, v := range pkgs {
+			if s := settingString(v); s != "" {
+				c.excludeNewerPackage[normalize(name)] = s
+			}
+		}
+	}
 	if pip, ok := m["pip"].(map[string]any); ok {
 		c.pipIndexURL, _ = pip["index-url"].(string)
 		c.pipExtraURLs = stringsOf(pip["extra-index-url"])
+		c.pipKeyringProvider, _ = pip["keyring-provider"].(string)
+		c.pipIndexStrategy, _ = pip["index-strategy"].(string)
+		c.pipExcludeNewer = settingString(pip["exclude-newer"])
 	}
 	return c
+}
+
+// uvSetting is a uv setting's value from the first source that sets it:
+// env, then cfgs in priority order. forPip prefers each source's [pip]
+// value, as uv pip does.
+func (a *Adapter) uvSetting(env string, cfgs []uvConfig, forPip bool, get func(uvConfig) (top, pip string)) string {
+	if v := a.env(env); v != "" {
+		return v
+	}
+	for _, c := range cfgs {
+		top, pip := get(c)
+		if forPip && pip != "" {
+			return pip
+		}
+		if top != "" {
+			return top
+		}
+	}
+	return ""
+}
+
+// uvOptions are the uv settings beyond indexes that change what guget
+// reports for a uv project.
+type uvOptions struct {
+	keyring  bool // keyring-provider = "subprocess"
+	strategy string
+	limit    uploadLimit
+}
+
+// uvOptionsFor reads keyring-provider, index-strategy, exclude-newer, and
+// exclude-newer-package from the environment and cfgs (highest priority
+// first). Exclude-newer-package entries merge across sources, the higher
+// priority source winning per package.
+func (a *Adapter) uvOptionsFor(cfgs []uvConfig, forPip bool) uvOptions {
+	var o uvOptions
+	o.keyring = a.uvSetting("UV_KEYRING_PROVIDER", cfgs, forPip, func(c uvConfig) (string, string) {
+		return c.keyringProvider, c.pipKeyringProvider
+	}) == "subprocess"
+	o.strategy = a.uvSetting("UV_INDEX_STRATEGY", cfgs, forPip, func(c uvConfig) (string, string) {
+		return c.indexStrategy, c.pipIndexStrategy
+	})
+	now := timeNow()
+	if v := a.uvSetting("UV_EXCLUDE_NEWER", cfgs, forPip, func(c uvConfig) (string, string) {
+		return c.excludeNewer, c.pipExcludeNewer
+	}); v != "" && v != "false" {
+		o.limit.cutoff, _ = parseUVCutoff(v, now)
+	}
+	for i := len(cfgs) - 1; i >= 0; i-- {
+		for name, v := range cfgs[i].excludeNewerPackage {
+			if o.limit.packages == nil {
+				o.limit.packages = map[string]time.Time{}
+			}
+			if v == "false" {
+				o.limit.packages[name] = time.Time{}
+			} else if t, ok := parseUVCutoff(v, now); ok {
+				o.limit.packages[name] = t
+			}
+		}
+	}
+	return o
+}
+
+// merges reports whether a uv index strategy searches every index for
+// every package rather than stopping at the first index that has it.
+func merges(strategy string) bool {
+	return strategy == "unsafe-first-match" || strategy == "unsafe-best-match"
 }
 
 // settings is the machine-wide index configuration Load reads once: pip's
@@ -51,7 +155,10 @@ type settings struct {
 	pipExtras []string
 	// pipIndexFrom and pipExtrasFrom are the files that set them.
 	pipIndexFrom, pipExtrasFrom string
-	uv                          []uvConfig // user, then system
+	// pipKeyring and pipUploadedPriorTo are pip's keyring-provider and
+	// uploaded-prior-to from its configuration files.
+	pipKeyring, pipUploadedPriorTo string
+	uv                             []uvConfig // user, then system
 }
 
 func (a *Adapter) readSettings(warn func(string, ...any)) settings {
@@ -70,6 +177,12 @@ func (a *Adapter) readSettings(warn func(string, ...any)) settings {
 			}
 			if v, ok := ini[section]["extra-index-url"]; ok {
 				s.pipExtras, s.pipExtrasFrom = strings.Fields(v), path
+			}
+			if v, ok := ini[section]["keyring-provider"]; ok {
+				s.pipKeyring = strings.TrimSpace(v)
+			}
+			if v, ok := ini[section]["uploaded-prior-to"]; ok {
+				s.pipUploadedPriorTo = strings.TrimSpace(v)
 			}
 		}
 	}
@@ -236,6 +349,17 @@ type indexRef struct {
 	// scope says which packages the tool takes from it, when that is not
 	// every package.
 	scope string
+	// include and exclude are PDM's include_packages and exclude_packages.
+	include, exclude []string
+	// flat marks an index that is one page listing every file (a uv flat
+	// index, a PDM find_links source) rather than a simple API.
+	flat bool
+	// always is uv's authenticate = "always": ask the keyring even without
+	// a username.
+	always bool
+	// user and pass are credentials the tool's settings give for it
+	// outside its URL (a PDM source's username and password).
+	user, pass string
 }
 
 // scopeExplicit is the scope of an index that serves only the packages
@@ -315,7 +439,7 @@ func (a *Adapter) uvPlan(s settings, cfgs []uvConfig, forPip bool) []indexRef {
 	def := firstRef(a.envRef("UV_DEFAULT_INDEX"), a.envRef("UV_INDEX_URL"))
 	for _, c := range all {
 		for _, idx := range c.indexes {
-			ref := indexRef{url: idx.url, name: idx.name, from: c.from}
+			ref := indexRef{url: idx.url, name: idx.name, from: c.from, flat: idx.format == "flat", always: idx.authenticate == "always"}
 			switch {
 			case idx.url == "":
 			case idx.explicit:
@@ -375,22 +499,23 @@ func (a *Adapter) poetryPlan(p *pyproject) []indexRef {
 	return append(append(primary, supplemental...), explicit...)
 }
 
-// pdmPlan lists PDM's sources: the one named pypi (or PDM_PYPI_URL, or the
-// default) and every other, which PDM searches together; private first.
-func (a *Adapter) pdmPlan(p *pyproject) []indexRef {
-	primary := a.envRef("PDM_PYPI_URL")
-	var extras []indexRef
-	for _, src := range p.pdmSources {
-		ref := indexRef{url: src.url, name: src.name, from: p.path}
-		switch {
-		case src.url == "":
-		case src.name == "pypi":
-			primary = firstRef(primary, ref)
-		default:
-			extras = append(extras, ref)
+// pdmPlan lists PDM's sources (see pdmSources), private first: PDM
+// searches them together unless respect-source-order is set, and guget
+// asks a private one before PyPI so that a private name stays private.
+func (a *Adapter) pdmPlan(p *pyproject, warn func(string, ...any)) []indexRef {
+	var refs []indexRef
+	for _, src := range a.pdmSources(p, warn) {
+		ref := indexRef{url: src.url, name: src.name, from: src.from, include: src.include, exclude: src.exclude,
+			flat: src.format == "find_links", user: src.user, pass: src.pass}
+		if len(ref.include) > 0 {
+			ref.scope = "packages matching " + strings.Join(ref.include, ", ")
 		}
+		if len(ref.exclude) > 0 {
+			ref.scope = strings.TrimPrefix(ref.scope+"; not "+strings.Join(ref.exclude, ", "), "; ")
+		}
+		refs = append(refs, ref)
 	}
-	return privateFirstRefs(append([]indexRef{firstRef(primary, indexRef{url: a.index})}, extras...))
+	return privateFirstRefs(refs)
 }
 
 func firstNonEmpty(values ...string) string {

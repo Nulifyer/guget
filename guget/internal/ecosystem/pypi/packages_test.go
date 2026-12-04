@@ -46,7 +46,7 @@ func managerAdapter(t *testing.T, doer ecosystem.HTTPDoer, files map[string]stri
 		Home: filepath.Join(dir, "home"), SystemConfigDir: filepath.Join(dir, "etc"), GOOS: "linux"})
 	path := filepath.Join(dir, filepath.FromSlash(manifest))
 	projects, warnings := a.Load(dir, []string{path})
-	if len(warnings) > 0 {
+	if warnings = unexpected(warnings); len(warnings) > 0 {
 		t.Fatal(warnings)
 	}
 	for _, p := range projects {
@@ -385,8 +385,8 @@ func TestRegistries(t *testing.T) {
 			},
 			want: []ecosystem.Registry{
 				{Name: "pypi", URL: DefaultIndex, Scope: "all", Public: true, ConfiguredIn: "@/requirements.txt"},
-				{URL: "https://corp.test/simple/", Scope: "all", ConfiguredIn: "@/requirements.txt"},
-				{URL: "https://other.test/simple/", Scope: "all", ConfiguredIn: "@/home/.config/pip/pip.conf"},
+				{URL: "https://corp.test/simple/", Scope: "all, searched together with PyPI (dependency confusion risk)", ConfiguredIn: "@/requirements.txt"},
+				{URL: "https://other.test/simple/", Scope: "all, searched together with PyPI (dependency confusion risk)", ConfiguredIn: "@/home/.config/pip/pip.conf"},
 			},
 		},
 	}

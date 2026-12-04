@@ -1,7 +1,7 @@
 # Manage Python packages
 
 Guget manages the packages a Python project declares in `pyproject.toml` or
-in pip requirements files. It reads manifests, lockfiles, and pip's and uv's
+in pip requirements files. It reads manifests, lockfiles, and the tools'
 configuration itself, and asks package indexes over HTTP. It runs uv,
 Poetry, PDM, or pip-compile only to update a lockfile after a change.
 
@@ -18,6 +18,7 @@ lockfile:
 | `pdm.lock` | PDM |
 | no lockfile, but a `[tool.uv]` table | uv |
 | no lockfile, but a `[tool.poetry]` table | Poetry |
+| no lockfile, but a `[tool.pdm]` table with settings other than `build` or `version` | PDM |
 | anything else | pip |
 | a `requirements.in` with a compiled `requirements.txt` beside it | pip-tools, or uv when the file's header shows `uv pip compile` |
 | a requirements file on its own | pip |
@@ -29,15 +30,17 @@ A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
 
 | File | What Guget reads |
 | --- | --- |
-| `pyproject.toml` | `[project]` `name`, `dependencies`, and `optional-dependencies`; `[dependency-groups]`; `[build-system]` `requires`; `[tool.uv]` `dev-dependencies`, `sources`, `workspace`, `index`, `index-url`, `extra-index-url`, and `add-bounds`; `[tool.poetry]` `dependencies`, `group.<name>.dependencies`, `dev-dependencies`, and `source`; `[tool.pdm]` `dev-dependencies` and `source`; `[tool.setuptools.dynamic]` requirement files. |
+| `pyproject.toml` | `[project]` `name`, `requires-python`, `dependencies`, and `optional-dependencies`; `[dependency-groups]`; `[build-system]` `requires`; `[tool.uv]` `dev-dependencies`, `sources`, `workspace`, `index`, `index-url`, `extra-index-url`, `index-strategy`, `keyring-provider`, `exclude-newer`, `exclude-newer-package`, and `add-bounds`; `[tool.poetry]` `dependencies` (with `python`), `group.<name>.dependencies`, `dev-dependencies`, and `source`; `[tool.pdm]` `dev-dependencies`, `source`, and `resolution.respect-source-order`; `[tool.setuptools.dynamic]` requirement files. |
 | `requirements*.txt`, `*requirements.txt`, and the same names ending in `.in` | Requirement lines, `-i`/`--index-url`, `--extra-index-url`, `-r`/`--requirement`, `-c`/`--constraint`, and `${VAR}` references. See [Included files and constraints](#included-files-and-constraints). |
 | Files named by `-r` and `-c` | Whatever their names, as part of the file that includes them. |
 | `uv.lock`, `poetry.lock`, `pdm.lock` | The installed version of each package, which index served it (uv and Poetry record this), and the dependency graph. |
 | A compiled `requirements.txt` beside a `.in` | The pinned versions, the `# via` lines, and the command in its header. |
 | `uv.toml` | Beside the project and at the workspace root, then `UV_CONFIG_FILE`, the user's (`$XDG_CONFIG_HOME/uv/uv.toml`, or `~/.config/uv/uv.toml`), and the system's (`/etc/xdg/uv/uv.toml`, `/etc/uv/uv.toml`). On Windows, `%APPDATA%\uv\uv.toml` and `%ProgramData%\uv\uv.toml`. |
 | `.netrc` | `NETRC`, else `~/.netrc`, else `~/_netrc`, for every tool. |
-| Poetry's `config.toml` and `auth.toml` | In `POETRY_CONFIG_DIR`, or Poetry's directory: `$XDG_CONFIG_HOME/pypoetry` or `~/.config/pypoetry` on Linux, `~/Library/Application Support/pypoetry` on macOS, and `%APPDATA%\pypoetry` on Windows. Only the `http-basic` entries. |
-| `pip.conf` (`pip.ini` on Windows) | The files pip reads, in pip's order: `/etc/xdg/pip/pip.conf`, `/etc/pip.conf`, `~/.pip/pip.conf`, `~/.config/pip/pip.conf` (or under `$XDG_CONFIG_HOME`), `$VIRTUAL_ENV/pip.conf`, then `PIP_CONFIG_FILE`. A `PIP_CONFIG_FILE` that exists replaces the user files, as in pip. |
+| uv's credentials store | The `credentials.toml` that `uv auth login` writes: in `UV_CREDENTIALS_DIR`, or in `credentials` under uv's data directory (`$XDG_DATA_HOME/uv` or `~/.local/share/uv`; `%APPDATA%\uv` on Windows). uv projects only. |
+| Poetry's `config.toml` and `auth.toml` | In `POETRY_CONFIG_DIR`, or Poetry's directory: `$XDG_CONFIG_HOME/pypoetry` or `~/.config/pypoetry` on Linux, `~/Library/Application Support/pypoetry` on macOS, and `%APPDATA%\pypoetry` on Windows. The `http-basic` entries and `keyring.enabled`. |
+| PDM's `pdm.toml` and `config.toml` | The project's `pdm.toml` (and the older `.pdm.toml`), then `PDM_CONFIG_FILE` or the user's `config.toml` (`$XDG_CONFIG_HOME/pdm` or `~/.config/pdm` on Linux, `~/Library/Application Support/pdm` on macOS, `%LOCALAPPDATA%\pdm\pdm` on Windows). The `[pypi]` settings and `[pypi.<name>]` sources. |
+| `pip.conf` (`pip.ini` on Windows) | The files pip reads, in pip's order: `/etc/xdg/pip/pip.conf`, `/etc/pip.conf`, `~/.pip/pip.conf`, `~/.config/pip/pip.conf` (or under `$XDG_CONFIG_HOME`), `$VIRTUAL_ENV/pip.conf`, then `PIP_CONFIG_FILE`. A `PIP_CONFIG_FILE` that exists replaces the user files, as in pip. Guget reads `index-url`, `extra-index-url`, `keyring-provider`, and `uploaded-prior-to`. |
 
 Each dependency's kind is where it is declared: `dependencies`, `optional`
 for an extra, `build-system`, or the name of its dependency group, such as
@@ -98,13 +101,32 @@ tool:
   entries (and `[[index]]` in `uv.toml`), and `extra-index-url` first. It
   searches the default index last: `UV_DEFAULT_INDEX`, `UV_INDEX_URL`, an
   index marked `default = true`, `index-url`, or PyPI. uv takes each package
-  from the first index that has it. An index marked `explicit = true` serves
-  only the packages that name it in `[tool.uv.sources]`.
+  from the first index that has it. With `index-strategy` (or
+  `UV_INDEX_STRATEGY`) set to `unsafe-first-match` or `unsafe-best-match`,
+  uv searches every index instead. An index marked `explicit = true` serves
+  only the packages that name it in `[tool.uv.sources]`. An index with
+  `format = "flat"` is a page of links to files, which Guget reads once and
+  filters by package name.
 - **Poetry** uses its primary `[[tool.poetry.source]]` entries, or PyPI when
   there are none, then its supplemental sources. An explicit source serves
   only the packages that name it with `source = "..."`.
 - **PDM** uses the source named `pypi` (or `PDM_PYPI_URL`, or PyPI) and
-  every other `[[tool.pdm.source]]`.
+  every other `[[tool.pdm.source]]`, then adds the `[pypi.<name>]` sources
+  of `pdm.toml` and the user's `config.toml`, unless
+  `pypi.ignore_stored_index` is set. A source with the same name in several
+  places takes each setting from the first place that sets it. A source
+  with `include_packages` serves only the packages that match its patterns;
+  one with `exclude_packages` serves every package but those. `${VAR}` in a
+  source URL is read from the environment, and `${PROJECT_ROOT}` is the
+  project's folder. A `find_links` source is read like uv's flat index.
+
+pip, PDM, and uv's unsafe strategies take each package from whichever
+index has the best version, so a package on PyPI with the same name as
+your private one can replace it (dependency confusion). Guget marks the
+private indexes of such a project in `sources` with "searched together with
+PyPI (dependency confusion risk)". Use uv's default strategy, Poetry's
+sources, or PDM's `include_packages` or `respect-source-order = true` (in
+`[tool.pdm.resolution]`) to tie private packages to their index.
 
 Guget finds an index's credentials where the project's tool finds them,
 and uses the first it finds:
@@ -119,17 +141,38 @@ and uses the first it finds:
 3. **Poetry:** `http-basic.<name>` for a source with that name.
    `POETRY_HTTP_BASIC_<NAME>_USERNAME` and `_PASSWORD` come first, with
    `<NAME>` in upper case and `-` replaced by `_`. Then `auth.toml`, then
-   `config.toml`, in Poetry's configuration directory. Guget reads only
-   plaintext entries, the kind `poetry config http-basic.<name> <user>
-   <password>` writes when the keyring is turned off.
-4. **`.netrc`**, for every tool: the `machine` entry for the index's host,
-   without its port, or else the `default` entry. Guget reads `NETRC`, then
+   `config.toml`, in Poetry's configuration directory. An entry with a
+   username and no password leaves the password to the keyring.
+4. **PDM:** the source's `username` and `password`, from
+   `[[tool.pdm.source]]`, `pdm.toml`, or the user's `config.toml`, and
+   `PDM_PYPI_USERNAME` and `PDM_PYPI_PASSWORD` for the source named `pypi`.
+5. The rest, in each tool's order:
+   - **uv:** `.netrc`, then the store `uv auth login` writes, then the
+     keyring when `keyring-provider = "subprocess"` (or
+     `UV_KEYRING_PROVIDER`). uv asks the keyring only for an index with a
+     username, or one marked `authenticate = "always"`.
+   - **pip:** `.netrc`, then the keyring. With `keyring-provider` (or
+     `PIP_KEYRING_PROVIDER`) set to `import` or `subprocess`, Guget asks it
+     before the first request. With the default, `auto`, Guget asks it only
+     after the index answers 401, as pip does. `disabled` turns it off.
+   - **Poetry:** the keyring, under `poetry-repository-<name>`, then
+     `.netrc`. `keyring.enabled = false` (or `POETRY_KEYRING_ENABLED`) turns
+     the keyring off.
+   - **PDM:** the keyring, under `pdm-pypi-<name>`, then `.netrc`.
+
+   `.netrc` means the `machine` entry for the index's host, without its
+   port, or else the `default` entry. Guget reads `NETRC`, then
    `~/.netrc`, then `~/_netrc`.
 
-Guget does not read a keyring. If your tool keeps the password in one, put
-it in one of the places above as well: a `.netrc` entry works for pip, uv,
-and Poetry alike, and `UV_INDEX_<NAME>_PASSWORD` or
-`POETRY_HTTP_BASIC_<NAME>_PASSWORD` keep it out of files.
+The keyring is the `keyring` command on your `PATH`, which Guget runs as
+`keyring get`, with the arguments each tool uses. Guget waits 15 seconds
+for it at most, reuses its answer for 15 minutes, and never logs it. A
+keyring that is missing, locked, or slow counts as no credentials.
+
+An index counts as authenticated in `sources` only when Guget found a
+password or token for it. A username alone does not count. With pip's
+default `auto` provider, an index whose password is only in the keyring
+shows as authenticated after it first answers 401.
 
 Guget sends credentials only to the host of the index they belong to. A
 file that the index serves from another host gets only that host's own
@@ -300,10 +343,30 @@ and Poetry choose versions:
   the only final release that fits is yanked, pip finds nothing, because it
   rules out prereleases before it drops yanked versions. uv and Poetry drop
   the yanked version first and pick the prerelease.
+- **Wanted** also leaves out versions that cannot install on the project's
+  oldest Python: the lower bound of `requires-python` in `[project]`, or of
+  Poetry's `python` dependency. A version qualifies when one of its files
+  has no `Requires-Python` or one that admits that Python. Indexes give
+  `Requires-Python` in both the JSON and HTML forms.
 - **Latest** is the newest final release that is not yanked, or the newest
-  prerelease when the package has no final release.
+  prerelease when the package has no final release. It ignores the
+  project's Python.
 - An installed version that was yanked is marked deprecated, with the
   reason.
+
+A project can refuse releases newer than a date, and Guget leaves those
+versions out of Wanted, Latest, and the version list, as the tool does:
+
+- **uv:** `exclude-newer` in `[tool.uv]` or `uv.toml`, or
+  `UV_EXCLUDE_NEWER`. It takes a timestamp such as `2026-01-01T00:00:00Z`,
+  a date, or an age such as `1 week` or `P7D`. `exclude-newer-package` sets
+  a cutoff for one package, or exempts it with `false`.
+- **pip:** `uploaded-prior-to` in `pip.conf`, or `PIP_UPLOADED_PRIOR_TO`. It
+  takes a date, a timestamp, or `P<n>D`.
+
+A version counts when one of its files was uploaded before the cutoff. A
+file with no upload time does not count, so an index that answers in HTML
+offers no versions while a cutoff applies.
 
 Advisories come from OSV, for PyPI packages the lockfile pins. See [Keep
 private packages private](#keep-private-packages-private).
@@ -365,9 +428,17 @@ when it installs. Guget says which command creates one.
   `rich<14 ; python_version < "3.8"`, is ignored, because Guget cannot tell
   which environment applies. So is a constraint without a version, or one
   that names a URL.
-- Credentials kept only in a keyring are not read. See [Sources and
-  authentication](#sources-and-authentication) for where to put them
-  instead.
+- Guget reads a keyring only through the `keyring` command. It does not
+  import Python's keyring library, and does not read uv's preview native
+  credential store.
+- When a tool searches every index, Guget combines the versions of private
+  indexes but never adds PyPI's, so that a private package's name does not
+  reach PyPI. It asks PyPI only when no private index has the package. A
+  flat index's files are not combined with other indexes either.
+- Guget reads only the lower bound of `requires-python`. Poetry's upper
+  bounds on `python` are ignored.
+- PDM's `strategy.exclude-newer` is not read.
+- `pylock.toml` (PEP 751) is not read.
 - Path, git, and URL dependencies cannot be updated, but can be removed.
 - Dependencies of a package version come from PyPI's JSON API or from core
   metadata (PEP 658). Guget does not download a whole distribution to read
@@ -387,10 +458,11 @@ setting, such as `[[tool.uv.index]]`, `[[tool.poetry.source]]`, or
 index as authenticated. If it does not, Guget found no credentials for it.
 Put them where the project's tool reads them (see [Sources and
 authentication](#sources-and-authentication)), such as a `.netrc` entry for
-the index's host. If your tool reads the password from a keyring, Guget
-cannot: add a `.netrc` entry or set `UV_INDEX_<NAME>_PASSWORD` or
-`POETRY_HTTP_BASIC_<NAME>_PASSWORD`. If the index is marked authenticated
-and still refuses access, the credentials are wrong or have expired.
+the index's host. If your tool reads the password from a keyring, check
+that `keyring get <service> <username>` prints it in the shell that runs
+Guget, and that uv's `keyring-provider` or pip's is not `disabled`. If the
+index is marked authenticated and still refuses access, the credentials are
+wrong or have expired.
 
 **An update says a constraints file rules out the version.** A `-c` file
 caps the package below the version you chose. Change the constraint, or

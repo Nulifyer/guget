@@ -87,7 +87,7 @@ func TestProjectIndexes(t *testing.T) {
 				}
 			}
 			projects, warnings := a.Load(filepath.Join(dir, "proj"), []string{manifest})
-			if len(warnings) > 0 || len(projects) != 1 {
+			if warnings = unexpected(warnings); len(warnings) > 0 || len(projects) != 1 {
 				t.Fatalf("projects %d warnings %v", len(projects), warnings)
 			}
 			p := projects[0]
