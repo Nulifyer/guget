@@ -94,6 +94,10 @@ func npmSemver(t *testing.T) string {
 	return ""
 }
 
+// minNodeSemver is the first node-semver release whose range parsing guget
+// follows.
+const minNodeSemver = "7.8.4"
+
 func TestOracleMatchesNodeSemver(t *testing.T) {
 	semverDir := npmSemver(t)
 	dir := t.TempDir()
@@ -115,6 +119,12 @@ func TestOracleMatchesNodeSemver(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
+	}
+	// node-semver 7.8.4 stopped accepting a wildcard before a number, such
+	// as "1.X.3" or "*.2.3". guget follows 7.8.4 and later, as current npm
+	// does; an older release would report those ranges as mismatches.
+	if v, err := Parse(result.SemverVersion); err != nil || Compare(v, MustParse(minNodeSemver)) < 0 {
+		t.Skipf("npm bundles node-semver %q; this oracle needs %s or later, as current npm bundles", result.SemverVersion, minNodeSemver)
 	}
 
 	versions := make([]Version, len(corpus.Versions))

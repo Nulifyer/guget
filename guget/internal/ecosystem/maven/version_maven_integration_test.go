@@ -91,12 +91,16 @@ func TestComparableVersionMatchesMaven(t *testing.T) {
 		t.Fatalf("java: %v\n%s", err, stderr.String())
 	}
 	checked := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	// Java's println ends lines with CRLF on Windows.
+	for _, line := range strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n") {
 		parts := strings.Split(line, "\t")
 		if len(parts) != 3 {
 			t.Fatalf("unexpected line %q", line)
 		}
-		want, _ := strconv.Atoi(parts[2])
+		want, err := strconv.Atoi(parts[2])
+		if err != nil {
+			t.Fatalf("unexpected line %q: %v", line, err)
+		}
 		if got := compareVersions(parts[0], parts[1]); got != want {
 			t.Errorf("compare(%q, %q) = %d, Maven says %d", parts[0], parts[1], got, want)
 		}

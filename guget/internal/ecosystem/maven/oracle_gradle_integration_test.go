@@ -303,7 +303,8 @@ tasks.register('latest') {
 	}
 	out := o.env.mustGradle(t, root, "-q", "--no-configuration-cache", "latest")
 	tool := map[string]string{}
-	for _, m := range latestLine.FindAllStringSubmatch(out, -1) {
+	// Gradle ends lines with CRLF on Windows.
+	for _, m := range latestLine.FindAllStringSubmatch(strings.ReplaceAll(out, "\r\n", "\n"), -1) {
 		tool[m[1]] = m[2]
 	}
 	if len(tool) != 4 {
