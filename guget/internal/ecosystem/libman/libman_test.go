@@ -202,7 +202,7 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 		cdnjsCalls++
 		switch r.URL.Path {
 		case "/libraries/jquery":
-			io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.5.1","3.7.1"]}`)
+			io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.5.1","3.7.1","4.0.0-beta","3.7.1.1"]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -214,7 +214,7 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 		case "/-/npm/v1/security/advisories/bulk":
 			io.WriteString(w, `{"jquery":[{"title":"XSS in jQuery.htmlPrefilter","url":"https://github.com/advisories/GHSA-gxr4-xjj5-5px2","severity":"moderate","vulnerable_versions":">=1.2.0 <3.5.0"}]}`)
 		case "/bootstrap":
-			io.WriteString(w, `{"dist-tags":{"latest":"5.3.8"},"versions":{"4.6.2":{},"5.3.8":{}}}`)
+			io.WriteString(w, `{"dist-tags":{"latest":"5.3.8"},"versions":{"4.6.2":{"deprecated":"upgrade"},"5.3.8":{}}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -240,9 +240,35 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 	if bs.Latest != "5.3.8" || len(bs.Advisories) != 0 || bs.Err != "" {
 		t.Errorf("bootstrap = %+v", bs)
 	}
+	// Every version the provider lists, newest first; cdnjs's four-part
+	// versions, which node-semver cannot read, come last.
+	if got := versionList(jq.Versions); got != "4.0.0-beta(pre) 3.7.1 3.5.1 3.4.1 3.7.1.1" {
+		t.Errorf("jquery Versions = %s", got)
+	}
+	if got := versionList(bs.Versions); got != "5.3.8 4.6.2(deprecated)" {
+		t.Errorf("bootstrap Versions = %s", got)
+	}
 	if cdnjsCalls != 1 || npmCalls != 2 {
 		t.Errorf("calls: cdnjs %d npm %d, want 1 and 2", cdnjsCalls, npmCalls)
 	}
+}
+
+// versionList writes versions as "4.0.0-beta(pre) 3.7.1 3.4.1(deprecated)".
+func versionList(versions []ecosystem.PublishedVersion) string {
+	var parts []string
+	for _, v := range versions {
+		s := v.Version
+		switch {
+		case v.Unlisted:
+			s += "(unlisted)"
+		case v.Prerelease:
+			s += "(pre)"
+		case v.Deprecated != "":
+			s += "(deprecated)"
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, " ")
 }
 
 func TestAdvisoryNameMapsCdnjsAliases(t *testing.T) {

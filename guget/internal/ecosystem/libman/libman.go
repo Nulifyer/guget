@@ -407,6 +407,20 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	// npmNames[i][j] is the npm package cdnjs says it publishes
 	// projects[i].Dependencies[j] from.
 	npmNames := make([][]string, len(projects))
+	// Every dependency on the same library from the same place shares one
+	// version list.
+	var listMu sync.Mutex
+	lists := map[string][]ecosystem.PublishedVersion{}
+	sharedList := func(key string, versions []string, deprecated map[string]string) []ecosystem.PublishedVersion {
+		listMu.Lock()
+		defer listMu.Unlock()
+		list, ok := lists[key]
+		if !ok {
+			list = publishedVersions(versions, deprecated, nil)
+			lists[key] = list
+		}
+		return list
+	}
 	var wg sync.WaitGroup
 	for i, project := range projects {
 		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
@@ -440,6 +454,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 						return
 					}
 					result.Latest = doc.Version
+					result.Versions = sharedList(ProviderCdnjs+"\x00"+dep.Name, doc.Versions, nil)
 					*npmName = doc.npmName()
 				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
 					if a.npm == nil {
@@ -463,6 +478,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 						return
 					}
 					result.Latest = pkg.Latest
+					result.Versions = sharedList("npm\x00"+pkg.Registry+"\x00"+dep.Name, pkg.Versions, pkg.Deprecated)
 					result.Deprecated = pkg.Deprecated[dep.Resolved]
 				}
 			}(&out[i][j], &npmNames[i][j], dep, literal[j])
