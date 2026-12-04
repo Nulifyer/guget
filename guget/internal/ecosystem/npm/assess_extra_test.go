@@ -291,4 +291,73 @@ func TestReleaseAgeGateHidesYoungVersions(t *testing.T) {
 	if accepts["left-pad"] != "application/json" || !strings.HasPrefix(accepts["typescript"], "application/vnd.npm.install-v1+json") {
 		t.Errorf("Accept headers = %q; only the gated package needs the full document", accepts)
 	}
+
+	// Versions keeps what the gate holds back, marked Unlisted, with the
+	// publish times of the full document.
+	leftPad := depResult(t, p, results, "left-pad")
+	if got := versionSummary(leftPad.Versions); got != "1.2.0(unlisted) 1.1.0 1.0.0" {
+		t.Errorf("left-pad Versions = %s", got)
+	}
+	if leftPad.Recommended != "1.2.0" {
+		t.Errorf("left-pad Recommended = %q, want the latest tag 1.2.0", leftPad.Recommended)
+	}
+	if len(leftPad.Versions) == 3 && !leftPad.Versions[1].Published.Equal(now.Add(-3*day)) {
+		t.Errorf("left-pad 1.1.0 Published = %v", leftPad.Versions[1].Published)
+	}
+	if got := versionSummary(depResult(t, p, results, "typescript").Versions); got != "5.9.3 5.9.2" {
+		t.Errorf("typescript is exempt, so nothing is unlisted: %s", got)
+	}
+}
+
+// versionSummary writes versions as "1.2.0(unlisted,pre,deprecated) 1.1.0".
+func versionSummary(versions []ecosystem.PublishedVersion) string {
+	var parts []string
+	for _, v := range versions {
+		var flags []string
+		if v.Unlisted {
+			flags = append(flags, "unlisted")
+		}
+		if v.Prerelease {
+			flags = append(flags, "pre")
+		}
+		if v.Deprecated != "" {
+			flags = append(flags, "deprecated")
+		}
+		if len(flags) > 0 {
+			parts = append(parts, v.Version+"("+strings.Join(flags, ",")+")")
+		} else {
+			parts = append(parts, v.Version)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func TestAssessVersionsAreSharedAcrossProjects(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			io.WriteString(w, `{}`)
+			return
+		}
+		io.WriteString(w, `{"dist-tags":{"latest":"2.0.0","next":"3.0.0-rc.1"},"versions":{"1.0.0":{},"10.0.0-alpha":{},"2.0.0":{},"3.0.0-rc.1":{},"1.5.0":{"deprecated":"use 2"},"not-semver":{}}}`)
+	}))
+	defer registry.Close()
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"a/package.json": `{"name":"a","dependencies":{"lib":"^1.0.0"}}`,
+		"b/package.json": `{"name":"b","devDependencies":{"lib":"^2.0.0"}}`,
+	})
+	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": registry.URL}), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
+	projects := loadDir(t, a, root)
+	pa, pb := projects["a/package.json"], projects["b/package.json"]
+	results := a.Assess(context.Background(), []ecosystem.Project{pa, pb})
+	va, vb := results[0][0].Versions, results[1][0].Versions
+	if got := versionSummary(va); got != "10.0.0-alpha(pre) 3.0.0-rc.1(pre) 2.0.0 1.5.0(deprecated) 1.0.0" {
+		t.Errorf("Versions = %s", got)
+	}
+	if len(va) == 0 || len(vb) != len(va) || &va[0] != &vb[0] {
+		t.Error("two projects on the same package do not share one version list")
+	}
+	if results[0][0].Recommended != "2.0.0" || results[1][0].Recommended != "2.0.0" {
+		t.Errorf("Recommended = %q, %q; want the latest tag", results[0][0].Recommended, results[1][0].Recommended)
+	}
 }

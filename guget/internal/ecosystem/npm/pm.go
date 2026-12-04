@@ -200,28 +200,19 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	if cfg.gate.active() {
 		gate = &cfg.gate
 	}
-	allowed := gateFilter(doc, name, gate, timeNow())
 	info := ecosystem.PackageInfo{Name: name, Source: registry, Versions: []ecosystem.PublishedVersion{}}
-	type entry struct {
-		v   npmsemver.Version
-		raw string
-	}
-	var entries []entry
+	now := timeNow()
+	allowed := gateFilter(doc, name, gate, now)
 	allDeprecated := len(doc.Versions) > 0
 	for raw, meta := range doc.Versions {
-		v, err := npmsemver.Parse(raw)
-		if err != nil || !allowed(raw) {
-			continue
+		if _, err := npmsemver.Parse(raw); err == nil && allowed(raw) {
+			allDeprecated = allDeprecated && meta.isDeprecated()
 		}
-		entries = append(entries, entry{v, raw})
-		allDeprecated = allDeprecated && meta.isDeprecated()
 	}
-	sort.Slice(entries, func(i, j int) bool { return npmsemver.Compare(entries[i].v, entries[j].v) > 0 })
-	for _, e := range entries {
-		meta := doc.Versions[e.raw]
-		info.Versions = append(info.Versions, ecosystem.PublishedVersion{
-			Version: e.raw, Published: doc.publishTime(e.raw), Deprecated: meta.deprecation(), Prerelease: e.v.IsPrerelease(),
-		})
+	for _, pv := range publishedList(doc, name, gate, now) {
+		if !pv.Unlisted {
+			info.Versions = append(info.Versions, pv)
+		}
 	}
 
 	// Package-level fields, falling back to the latest version's manifest.

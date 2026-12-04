@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -264,6 +265,27 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	sem := make(chan struct{}, maxConcurrentFetches)
 	var wg sync.WaitGroup
 	now := timeNow()
+	// Every dependency on the same document under the same gate shares one
+	// version list: a package can have thousands of versions, and nothing
+	// in the list depends on the project beyond the gate.
+	type listKey struct {
+		doc  *packument
+		gate *releaseGate
+		name string
+	}
+	var listMu sync.Mutex
+	lists := map[listKey][]ecosystem.PublishedVersion{}
+	sharedList := func(doc *packument, name string, gate *releaseGate) []ecosystem.PublishedVersion {
+		key := listKey{doc, gate, name}
+		listMu.Lock()
+		defer listMu.Unlock()
+		list, ok := lists[key]
+		if !ok {
+			list = publishedList(doc, name, gate, now)
+			lists[key] = list
+		}
+		return list
+	}
 	for _, jb := range jobs {
 		select {
 		case sem <- struct{}{}:
@@ -293,6 +315,8 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				return
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc, gate, now)
+			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate)
+			out[jb.i][jb.j].Recommended = recommended(doc)
 		}(jb)
 	}
 	wg.Wait()
@@ -316,6 +340,54 @@ func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency,
 			result.Deprecated = meta.deprecation()
 		}
 	}
+}
+
+// publishedList is every version of doc that node-semver reads, newest
+// first, as npm view lists them. Versions a release-age gate holds back
+// are kept and marked Unlisted, since the package manager would refuse to
+// install them now. Deprecated versions stay listed: npm still installs
+// them when nothing else matches. Publish times are known only from the
+// full document. npm keeps no per-version platform data guget reads, so
+// Compat is left unknown.
+func publishedList(doc *packument, name string, gate *releaseGate, now time.Time) []ecosystem.PublishedVersion {
+	allowed := gateFilter(doc, name, gate, now)
+	type entry struct {
+		v   npmsemver.Version
+		raw string
+	}
+	entries := make([]entry, 0, len(doc.Versions))
+	for raw := range doc.Versions {
+		if v, err := npmsemver.Parse(raw); err == nil {
+			entries = append(entries, entry{v, raw})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if c := npmsemver.Compare(entries[i].v, entries[j].v); c != 0 {
+			return c > 0
+		}
+		return entries[i].raw < entries[j].raw
+	})
+	out := make([]ecosystem.PublishedVersion, len(entries))
+	for i, e := range entries {
+		out[i] = ecosystem.PublishedVersion{
+			Version: e.raw, Published: doc.publishTime(e.raw), Deprecated: doc.Versions[e.raw].deprecation(),
+			Prerelease: e.v.IsPrerelease(), Unlisted: !allowed(e.raw),
+		}
+	}
+	return out
+}
+
+// recommended is doc's latest dist-tag, the version npm installs for a new
+// dependency, when it names a published version; otherwise empty.
+func recommended(doc *packument) string {
+	latest := doc.DistTags["latest"]
+	if _, ok := doc.Versions[latest]; !ok {
+		return ""
+	}
+	if _, err := npmsemver.Parse(latest); err != nil {
+		return ""
+	}
+	return latest
 }
 
 // gateFilter reports which versions of name a release-age gate lets the
