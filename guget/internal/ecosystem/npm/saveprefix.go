@@ -168,8 +168,12 @@ func pnpmMajor(project ecosystem.Project) int {
 			}
 		}
 	}
-	return 1 << 30
+	return pnpmUnpinned
 }
+
+// pnpmUnpinned is pnpmMajor's answer for a project that pins no pnpm
+// version: larger than any real major, so current behaviour applies.
+const pnpmUnpinned = 1 << 30
 
 // leadingMajor reads the major version a version string starts with.
 func leadingMajor(version string) (int, bool) {

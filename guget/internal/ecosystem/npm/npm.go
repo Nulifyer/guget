@@ -212,7 +212,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		// pnpm 11 and later read overrides from pnpm-workspace.yaml alone.
 		tool := project.Tool
-		if a.client.configFlavor(project) == flavorPnpm11 {
+		if pnpm11Like(a.client.configFlavor(project)) {
 			tool = flavorPnpm11
 		}
 		overrideKey := lockDir + "\x00" + tool

@@ -65,6 +65,27 @@ func TestProjectConfigCannotRunProviderPrograms(t *testing.T) {
 		})
 	}
 
+	// ~/.cargo links to CARGO_HOME and the project is under home, so the
+	// walk reaches the user's config through the link first. It is still
+	// the user's own file.
+	t.Run("user config through a symlink", func(t *testing.T) {
+		index, srv := privateRegistry(t)
+		home, real := t.TempDir(), t.TempDir()
+		if err := os.Symlink(real, filepath.Join(home, ".cargo")); err != nil {
+			t.Skip("cannot create symlinks:", err)
+		}
+		env := map[string]string{"CARGO_HOME": real}
+		a := newTestAdapter(t, Options{Home: home, Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
+		writeUserCargoConfig(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\ncredential-provider = "+tomlArray("cargo:token-from-stdout", exe, "--guget-fake-token", "env")+"\n")
+		root := filepath.Join(home, "src", "app")
+		writeTreeAt(t, root, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n"})
+		projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+		got := a.Assess(context.Background(), projects)[0][0]
+		if got.Err != "" || !strings.HasPrefix(index.auth[indexPath("corp-a")], "Bearer ") {
+			t.Errorf("assessment = %+v, Authorization %q", got, index.auth[indexPath("corp-a")])
+		}
+	})
+
 	t.Run("cargo:token", func(t *testing.T) {
 		index, srv := privateRegistry(t)
 		env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer s3cret"}

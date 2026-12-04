@@ -40,7 +40,7 @@ type registryClient struct {
 	mu      sync.Mutex
 	configs map[string]*registryConfig // dir + flavor -> configuration
 	berry   map[string]bool            // manifest -> uses yarn 2+
-	pnpm    map[string]bool            // manifest -> uses pnpm 11 or later
+	pnpm    map[string]string          // manifest -> pnpm configuration flavor
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
@@ -138,7 +138,7 @@ func (d *packument) publishTime(version string) time.Time {
 
 func newRegistryClient(opts Options) *registryClient {
 	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
-		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]bool{},
+		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{},
 		docs: fetch.NewCache[*packument](docTTL)}
 	if c.env == nil {
 		c.env = os.Getenv
@@ -198,7 +198,7 @@ func (c *registryClient) resetConfig() {
 	c.mu.Lock()
 	c.configs = map[string]*registryConfig{}
 	c.berry = map[string]bool{}
-	c.pnpm = map[string]bool{}
+	c.pnpm = map[string]string{}
 	c.mu.Unlock()
 }
 

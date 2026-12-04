@@ -358,6 +358,12 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 		c.applyYarnrcYML(cfg, dir)
 	case flavorPnpm11:
 		c.applyPnpm11(cfg, dir)
+	case flavorPnpmUnpinned:
+		c.applyPnpm11(cfg, dir)
+		alt := newRegistryConfig()
+		c.applyNpmrcFiles(alt, dir, true)
+		applyPnpmGate(alt, dir)
+		keepPrivateRoutes(cfg, alt)
 	default:
 		npmMinAge := c.applyNpmrcFiles(cfg, dir, flavor == flavorNPM || flavor == flavorPnpm)
 		switch flavor {
@@ -397,6 +403,9 @@ func (c *registryClient) configInputs(dir, flavor string) []string {
 	}
 	if flavor == flavorPnpm11 {
 		return c.pnpm11Inputs(dir)
+	}
+	if flavor == flavorPnpmUnpinned {
+		return append(c.pnpm11Inputs(dir), c.configInputs(dir, flavorPnpm)...)
 	}
 	userrc := c.npmUserconfig()
 	if userrc != "" {

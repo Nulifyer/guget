@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
@@ -481,5 +482,30 @@ func TestDeletionRefusesALinkAndAFileThatChanged(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(target); string(data) != "edited" {
 		t.Errorf("an edited file was deleted: %q", data)
+	}
+}
+
+// A folder in the project that links elsewhere must not let a deletion
+// reach outside the project.
+func TestDeletionRefusesAFileOutsideThroughALinkedFolder(t *testing.T) {
+	isolateLocks(t)
+	project, outside := t.TempDir(), t.TempDir()
+	victim := filepath.Join(outside, "jquery.js")
+	os.WriteFile(victim, []byte("keep me"), 0o644)
+	if err := os.MkdirAll(filepath.Join(project, "wwwroot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, "wwwroot", "lib")); err != nil {
+		t.Skip("cannot create symlinks:", err)
+	}
+	change, err := NewDeletion(filepath.Join(project, "wwwroot", "lib", "jquery.js"), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPlan(change); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("NewPlan error = %v, want a refusal", err)
+	}
+	if data, _ := os.ReadFile(victim); string(data) != "keep me" {
+		t.Errorf("the outside file changed: %q", data)
 	}
 }

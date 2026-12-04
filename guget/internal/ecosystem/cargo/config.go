@@ -185,7 +185,7 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 		homeConfig, _ = configPath(home, "config")
 	}
 	for i := len(files) - 1; i >= 0; i-- {
-		merged.load(files[i], map[string]bool{}, files[i] == homeConfig)
+		merged.load(files[i], map[string]bool{}, sameFile(files[i], homeConfig))
 	}
 	if home != "" {
 		if path, _ := configPath(home, "credentials"); path != "" {
@@ -194,6 +194,20 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 	}
 	a.applyEnv(&merged, dir)
 	return merged
+}
+
+// sameFile reports whether a and b name the same file, through symlinks
+// and, on Windows, differences in letter case.
+func sameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 func cleanPath(p string) string {

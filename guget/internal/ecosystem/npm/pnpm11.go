@@ -27,31 +27,72 @@ const pnpmDefaultReleaseAge = 24 * time.Hour
 // configuration (https://pnpm.io/settings#namedregistries).
 var pnpmBuiltinPrefixes = map[string]string{"gh": "https://npm.pkg.github.com/", "npmjs": DefaultRegistry}
 
-// pnpmModern reports whether project is installed by pnpm 11 or later: its
-// pnpm version is not pinned to 10 or earlier (see pnpmMajor). An unpinned
-// project is taken to use the current pnpm.
-func (c *registryClient) pnpmModern(project ecosystem.Project) bool {
+// flavorPnpmUnpinned is a pnpm project that pins no pnpm version, so
+// either pnpm 10 or pnpm 11 may install it. Its configuration is pnpm 11's,
+// except that a package goes to a public registry only when pnpm 10's
+// reading would send it there too: a corporate registry set where only
+// pnpm 10 looks (npm_config_registry, npm's global npmrc) must not be
+// skipped in favour of npmjs.
+const flavorPnpmUnpinned = "pnpm-unpinned"
+
+// pnpm11Like reports whether flavor reads pnpm 11's configuration files.
+func pnpm11Like(flavor string) bool { return flavor == flavorPnpm11 || flavor == flavorPnpmUnpinned }
+
+// pnpmFlavor is the pnpm configuration project reads: pnpm (10 or
+// earlier), pnpm 11, or unpinned (see pnpmMajor).
+func (c *registryClient) pnpmFlavor(project ecosystem.Project) string {
 	c.mu.Lock()
 	known, ok := c.pnpm[project.Manifest]
 	c.mu.Unlock()
 	if ok {
 		return known
 	}
-	modern := pnpmMajor(project) >= 11
+	flavor := flavorPnpm
+	switch major := pnpmMajor(project); {
+	case major == pnpmUnpinned:
+		flavor = flavorPnpmUnpinned
+	case major >= 11:
+		flavor = flavorPnpm11
+	}
 	c.mu.Lock()
-	c.pnpm[project.Manifest] = modern
+	c.pnpm[project.Manifest] = flavor
 	c.mu.Unlock()
-	return modern
+	return flavor
 }
 
 // configFlavor is the configuration project's package manager reads:
 // projectFlavor, with pnpm 11 and later told apart from earlier pnpm.
 func (c *registryClient) configFlavor(project ecosystem.Project) string {
 	flavor := c.projectFlavor(project)
-	if flavor == flavorPnpm && c.pnpmModern(project) {
-		return flavorPnpm11
+	if flavor == flavorPnpm {
+		return c.pnpmFlavor(project)
 	}
 	return flavor
+}
+
+// keepPrivateRoutes moves cfg's routes to alt's where cfg sends a name to a
+// public registry and alt sends it to a private one, and adds alt's
+// credentials and the stricter release-age gate.
+func keepPrivateRoutes(cfg, alt *registryConfig) {
+	const note = " (read as pnpm 10: no pnpm version is pinned)"
+	// Scopes first: they are judged against cfg's routes as pnpm 11 reads
+	// them, before the default registry changes.
+	for scope, reg := range alt.scopes {
+		if cur, ok := cfg.scopes[scope]; (!ok && isPublicRegistry(cfg.registryFor(scope+"/x"))) || (ok && isPublicRegistry(cur)) {
+			if !isPublicRegistry(reg) {
+				cfg.setScope(scope, reg, alt.origin[scope]+note)
+			}
+		}
+	}
+	if isPublicRegistry(cfg.registry) && !isPublicRegistry(alt.registry) {
+		cfg.setRegistry(alt.registry, alt.origin[""]+note)
+	}
+	for key, value := range alt.auth {
+		if _, ok := cfg.auth[key]; !ok {
+			cfg.auth[key] = value
+		}
+	}
+	cfg.gate.min = max(cfg.gate.min, alt.gate.min)
 }
 
 // overrideTool names where project's overrides come from: the tool, or

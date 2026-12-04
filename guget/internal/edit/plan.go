@@ -105,6 +105,11 @@ func NewPlan(changes ...Change) (Plan, error) {
 			if change.PruneUnder, err = canonicalPath(change.PruneUnder); err != nil {
 				return Plan{}, fmt.Errorf("resolve %s: %w", change.PruneUnder, err)
 			}
+			// A symlinked folder in the project could point a deletion
+			// elsewhere; delete only what resolves inside the folder.
+			if rel, err := filepath.Rel(change.PruneUnder, path); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+				return Plan{}, fmt.Errorf("not deleting %s: it resolves to %s, outside %s", change.Path, path, change.PruneUnder)
+			}
 		}
 		if !change.Delete && bytes.Equal(change.Before, change.After) {
 			continue
