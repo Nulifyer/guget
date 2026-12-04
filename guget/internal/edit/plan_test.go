@@ -358,3 +358,128 @@ func TestApplyContextBufferedWritesAndRefusesStaleFiles(t *testing.T) {
 		t.Fatalf("external edit overwritten: %q", data)
 	}
 }
+
+// isolateLocks keeps the owner lock files a test's plan takes out of the
+// user's cache folder.
+func isolateLocks(t *testing.T) {
+	t.Helper()
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("HOME", cache)
+	t.Setenv("LocalAppData", cache)
+}
+
+func TestPlanDeletesFilesAndFoldersLeftEmpty(t *testing.T) {
+	isolateLocks(t)
+	root := t.TempDir()
+	manifest := filepath.Join(root, "libman.json")
+	kept := filepath.Join(root, "wwwroot", "lib", "keep.txt")
+	deleted := []string{
+		filepath.Join(root, "wwwroot", "lib", "jquery", "dist", "jquery.js"),
+		filepath.Join(root, "wwwroot", "lib", "jquery", "jquery.min.js"),
+	}
+	for _, path := range append([]string{manifest, kept}, deleted...) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit, err := ReadChange(manifest, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := []Change{edit}
+	for _, path := range deleted {
+		// The files are empty: a deletion is kept although Before equals
+		// After.
+		change, err := NewDeletion(path, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes = append(changes, change)
+	}
+	plan, err := NewPlan(changes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Len() != 3 {
+		t.Fatalf("plan has %d changes, want 3", plan.Len())
+	}
+	result, err := plan.ApplyContext(context.Background())
+	if err != nil || len(result.Changed) != 3 {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "wwwroot", "lib", "jquery")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the emptied library folder is still there: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a folder holding another file was removed: %v", err)
+	}
+	if data, _ := os.ReadFile(manifest); string(data) != "{}" {
+		t.Errorf("manifest = %q", data)
+	}
+}
+
+func TestPlanRestoresDeletedFileOnRollback(t *testing.T) {
+	isolateLocks(t)
+	root := t.TempDir()
+	deleted := filepath.Join(root, "lib", "a", "a.js")
+	other := filepath.Join(root, "App.csproj")
+	if err := os.MkdirAll(filepath.Dir(deleted), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(deleted, []byte("library"), 0o640)
+	os.WriteFile(other, []byte("old"), 0o644)
+	deletion, err := NewDeletion(deleted, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write, _ := ReadChange(other, []byte("new"))
+	plan, err := NewPlan(deletion, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := plan.apply(func(path string, data []byte, mode os.FileMode) error {
+		if string(data) == "new" {
+			return errors.New("injected failure")
+		}
+		return os.WriteFile(path, data, mode)
+	})
+	if err == nil || len(result.RolledBack) != 1 || len(result.Unrecovered) != 0 {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	data, err := os.ReadFile(deleted)
+	if err != nil || string(data) != "library" {
+		t.Fatalf("deleted file after rollback = %q, %v", data, err)
+	}
+}
+
+func TestDeletionRefusesALinkAndAFileThatChanged(t *testing.T) {
+	isolateLocks(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "target.js")
+	os.WriteFile(target, []byte("x"), 0o644)
+	link := filepath.Join(root, "link.js")
+	if err := os.Symlink(target, link); err == nil {
+		if _, err := NewDeletion(link, root); err == nil {
+			t.Error("a symbolic link was planned for deletion")
+		}
+	}
+	change, err := NewDeletion(target, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := NewPlan(change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(target, []byte("edited"), 0o644)
+	if _, err := plan.ApplyContext(context.Background()); !errors.Is(err, ErrStale) {
+		t.Fatalf("error = %v, want ErrStale", err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "edited" {
+		t.Errorf("an edited file was deleted: %q", data)
+	}
+}

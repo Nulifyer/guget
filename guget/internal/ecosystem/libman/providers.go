@@ -27,8 +27,9 @@ const (
 )
 
 // cdnjsFields are the fields guget asks cdnjs for about one library: the
-// version list for Assess and the description for Package, in one request.
-const cdnjsFields = "name,description,version,versions,homepage,repository,license,author"
+// version list and where cdnjs gets the library from for Assess, and the
+// description for Package, in one request.
+const cdnjsFields = "name,description,version,versions,homepage,repository,license,author,autoupdate"
 
 // cdnjsDoc is what cdnjs says about one library.
 type cdnjsDoc struct {
@@ -40,6 +41,22 @@ type cdnjsDoc struct {
 	Repository  json.RawMessage `json:"repository"`
 	License     json.RawMessage `json:"license"`
 	Author      json.RawMessage `json:"author"`
+	// Autoupdate is where cdnjs takes new versions from:
+	// {"source": "npm", "target": "<npm package>"} or a git repository.
+	Autoupdate json.RawMessage `json:"autoupdate"`
+}
+
+// npmName is the npm package cdnjs publishes the library from, or "" when
+// cdnjs takes it from somewhere else (a git repository).
+func (d cdnjsDoc) npmName() string {
+	var au struct {
+		Source string `json:"source"`
+		Target string `json:"target"`
+	}
+	if json.Unmarshal(d.Autoupdate, &au) != nil || au.Source != "npm" {
+		return ""
+	}
+	return strings.TrimSpace(au.Target)
 }
 
 // jsdelivrDoc is what jsDelivr's data API says about one package: dist-tags

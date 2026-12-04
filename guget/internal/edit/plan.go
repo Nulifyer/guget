@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 )
@@ -18,7 +20,14 @@ type Change struct {
 	Before []byte
 	After  []byte
 	Mode   os.FileMode
-	hash   [sha256.Size]byte
+	// Delete removes the file at Path instead of writing After. A rollback
+	// writes Before back. NewDeletion plans one.
+	Delete bool
+	// PruneUnder, for a deletion, is a folder above Path: the folders the
+	// deletion leaves empty are removed too, up to but not including
+	// PruneUnder. Empty removes no folder.
+	PruneUnder string
+	hash       [sha256.Size]byte
 }
 
 func NewChange(path string, before, after []byte) (Change, error) {
@@ -30,6 +39,29 @@ func NewChange(path string, before, after []byte) (Change, error) {
 		Path: path, Before: append([]byte(nil), before...), After: append([]byte(nil), after...),
 		Mode: info.Mode().Perm(), hash: sha256.Sum256(before),
 	}, nil
+}
+
+// NewDeletion plans deleting the regular file at path, and then the folders
+// that leaves empty up to pruneUnder (see Change.PruneUnder). The file's
+// contents are kept for a rollback.
+func NewDeletion(path, pruneUnder string) (Change, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Change{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Change{}, fmt.Errorf("%s is not a regular file", path)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return Change{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	change, err := NewChange(path, before, nil)
+	if err != nil {
+		return Change{}, err
+	}
+	change.Delete, change.PruneUnder = true, pruneUnder
+	return change, nil
 }
 
 func ReadChange(path string, after []byte) (Change, error) {
@@ -69,7 +101,12 @@ func NewPlan(changes ...Change) (Plan, error) {
 		}
 		owners = append(owners, info)
 		change.Path = path
-		if bytes.Equal(change.Before, change.After) {
+		if change.Delete && change.PruneUnder != "" {
+			if change.PruneUnder, err = canonicalPath(change.PruneUnder); err != nil {
+				return Plan{}, fmt.Errorf("resolve %s: %w", change.PruneUnder, err)
+			}
+		}
+		if !change.Delete && bytes.Equal(change.Before, change.After) {
 			continue
 		}
 		change.Before = append([]byte(nil), change.Before...)
@@ -157,7 +194,13 @@ func (p Plan) applyChecked(ctx context.Context, write checkedWriteFunc) (Result,
 			}
 			return checkRevision(change.Path, change.hash)
 		}
-		if err := write(change.Path, change.After, change.Mode, check); err != nil {
+		var err error
+		if change.Delete {
+			err = removeChecked(change, check)
+		} else {
+			err = write(change.Path, change.After, change.Mode, check)
+		}
+		if err != nil {
 			if errors.Is(err, ErrStale) {
 				result.Conflicting = append(result.Conflicting, change.Path)
 			}
@@ -182,6 +225,14 @@ func (p Plan) rollback(write checkedWriteFunc, changed []string, result *Result)
 		path := changed[i]
 		change := byPath[path]
 		check := func() error { return checkRevision(path, sha256.Sum256(change.After)) }
+		if change.Delete {
+			check = func() error { return checkAbsent(path) }
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				result.Unrecovered = append(result.Unrecovered, path)
+				errs = append(errs, fmt.Errorf("rollback %s: %w", path, err))
+				continue
+			}
+		}
 		if err := write(path, change.Before, change.Mode, check); err != nil {
 			if errors.Is(err, atomicfile.ErrAfterReplace) {
 				result.RolledBack = append(result.RolledBack, path)
@@ -197,6 +248,43 @@ func (p Plan) rollback(write checkedWriteFunc, changed []string, result *Result)
 		result.RolledBack = append(result.RolledBack, path)
 	}
 	return errors.Join(errs...)
+}
+
+// removeChecked deletes change.Path once check passes, then the folders that
+// leaves empty up to change.PruneUnder.
+func removeChecked(change Change, check func() error) error {
+	if err := check(); err != nil {
+		return err
+	}
+	if err := os.Remove(change.Path); err != nil {
+		return err
+	}
+	if change.PruneUnder == "" {
+		return nil
+	}
+	for dir := filepath.Dir(change.Path); ; dir = filepath.Dir(dir) {
+		rel, err := filepath.Rel(change.PruneUnder, dir)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil
+		}
+		// Remove fails on a folder that still holds anything.
+		if os.Remove(dir) != nil {
+			return nil
+		}
+	}
+}
+
+// checkAbsent is a deleted file's revision check before a rollback writes it
+// back: nothing may have taken its place.
+func checkAbsent(path string) error {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: %s was created again", ErrStale, path)
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	}
+	return fmt.Errorf("inspect %s: %w", path, err)
 }
 
 func checkRevision(path string, expected [sha256.Size]byte) error {

@@ -63,6 +63,15 @@ var fakeLibraries = map[string]fakeLibrary{
 	"vue":                {versions: []string{"3.4.0", "3.5.0"}, latest: "3.5.0", files: []string{"dist/vue.global.js"}},
 	// Ordering: the stable target is the latest tag, not the highest version.
 	"stable": {versions: []string{"1.2.0", "1.10.0", "1.9.0", "2.0.0-rc.1", "2.0.0-beta.10", "1.10.1-alpha"}, latest: "1.10.0", files: []string{"a.js"}},
+	// A file moves between versions: see versionFiles.
+	"moved": {versions: []string{"1.0.0", "2.0.0"}, latest: "2.0.0", files: []string{"both.js"}},
+}
+
+// versionFiles are the files of the library versions whose files differ
+// from their library's.
+var versionFiles = map[string][]string{
+	"moved@1.0.0": {"old.js", "both.js"},
+	"moved@2.0.0": {"both.js", "dist/old.js"},
 }
 
 // orderPairs are version pairs whose order guget and LibMan must agree on.
@@ -89,9 +98,12 @@ func init() {
 
 func orderName(i, j int) string { return "order-" + string(rune('a'+i)) + string(rune('0'+j)) }
 
-func libraryFiles(name, _ string) ([]string, bool) {
-	// Any version has the files: libman update asks for the files of the
-	// version a project has, which the tests make up.
+func libraryFiles(name, version string) ([]string, bool) {
+	if files, ok := versionFiles[name+"@"+version]; ok {
+		return files, true
+	}
+	// Any other version has the files: libman update asks for the files of
+	// the version a project has, which the tests make up.
 	lib, ok := fakeLibraries[name]
 	return lib.files, ok
 }
@@ -362,6 +374,11 @@ func requireLibman(t *testing.T) {
 // even when an operation fails, so its output is checked for errors.
 func (f *fakeCDN) libman(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	return f.run(t, dir, false, args...)
+}
+
+func (f *fakeCDN) run(t *testing.T, dir string, fail bool, args ...string) string {
+	t.Helper()
 	home := filepath.Join(dir, "..", filepath.Base(dir)+".home")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -384,9 +401,22 @@ func (f *fakeCDN) libman(t *testing.T, dir string, args ...string) string {
 		"SSL_CERT_FILE="+f.caFile)
 	out, err := cmd.CombinedOutput()
 	if err != nil || regexp.MustCompile(`\[LIB\d+\]|Failed|with errors`).Match(out) {
+		if fail {
+			return string(out)
+		}
 		t.Fatalf("libman %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
 	}
+	if fail {
+		t.Fatalf("libman %s in %s succeeded:\n%s", strings.Join(args, " "), dir, out)
+	}
 	return string(out)
+}
+
+// libmanFails runs libman as f.libman does, expecting it to fail, and
+// returns its output.
+func (f *fakeCDN) libmanFails(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	return f.run(t, dir, true, args...)
 }
 
 // workdir makes an empty project folder with a wwwroot, as an ASP.NET Core
@@ -832,5 +862,140 @@ func TestOracleLoadReadsWhatLibmanAccepts(t *testing.T) {
 	project := loadProject(t, New(Options{}), dir)
 	if len(project.Dependencies) != 1 || project.Dependencies[0].Resolved != "3.7.1" {
 		t.Errorf("dependencies = %+v", project.Dependencies)
+	}
+}
+
+// tree lists every file and folder below dir but libman.json, as slash
+// paths.
+func tree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if rel != "." && rel != "libman.json" {
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// templated uses LibMan 3.0's destination templates and fileMappings, and
+// libraries that take every file, globs, and literal files.
+const templated = `{
+  "version": "3.0",
+  "defaultProvider": "cdnjs",
+  "defaultDestination": "wwwroot/lib/[Name]",
+  "libraries": [
+    {"library": "jquery@3.7.1"},
+    {"provider": "unpkg", "library": "@microsoft/signalr@8.0.0"},
+    {"provider": "jsdelivr", "library": "bootstrap@5.3.3", "fileMappings": [
+      {"root": "dist/js", "destination": "wwwroot/lib/bootstrap-js"},
+      {"root": "dist", "files": ["css/*.css"]}
+    ]},
+    {"library": "vue@3.5.0", "files": ["dist/*.js", "*.map"]},
+    {"provider": "jsdelivr", "library": "lodash.js@4.17.21", "files": ["lodash.min.js"]}
+  ]
+}`
+
+// TestOracleRemoveDeletesWhatLibmanUninstallDeletes restores the same
+// libraries with libman in two folders, removes one with guget in the
+// first and with libman uninstall in the second, and compares what is left
+// on disk. Before that, guget must list no restored folder as vendored.
+func TestOracleRemoveDeletesWhatLibmanUninstallDeletes(t *testing.T) {
+	requireLibman(t)
+	isolateLocks(t)
+	f := newFakeCDN(t)
+	for _, lib := range []string{"jquery@3.7.1", "@microsoft/signalr@8.0.0", "bootstrap@5.3.3", "vue@3.5.0", "lodash.js@4.17.21"} {
+		t.Run(lib, func(t *testing.T) {
+			guget, tool := workdir(t, templated), workdir(t, templated)
+			for _, dir := range []string{guget, tool} {
+				f.libman(t, dir, "restore")
+				// A file libman did not install stays.
+				os.WriteFile(filepath.Join(dir, "wwwroot", "lib", "jquery", "mine.js"), []byte("mine"), 0o644)
+			}
+			os.WriteFile(filepath.Join(guget, "Web.csproj"), []byte("<Project/>"), 0o644)
+			a := f.adapter(t)
+			projects, warnings := a.Load(guget, []string{filepath.Join(guget, "libman.json"), filepath.Join(guget, "Web.csproj")})
+			if len(projects) != 1 || len(warnings) > 0 {
+				t.Fatalf("Load = %+v, %v", projects, warnings)
+			}
+			project := projects[0]
+			for _, d := range project.Dependencies {
+				if d.Kind == "vendored" {
+					t.Errorf("%s restored by libman is listed as vendored", d.Name)
+				}
+			}
+			name, _ := splitLibrary(lib)
+			index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == name })
+			changes, err := a.RemoveDependency(project, index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(changes) < 2 {
+				t.Errorf("guget deletes no file of %s", lib)
+			}
+			apply(t, changes...)
+			os.Remove(filepath.Join(guget, "Web.csproj"))
+			f.libman(t, tool, "uninstall", lib)
+			if got, want := tree(t, guget), tree(t, tool); !slices.Equal(got, want) {
+				t.Errorf("guget left\n%s\nlibman left\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			if got, want := read(t, filepath.Join(guget, "libman.json")), read(t, filepath.Join(tool, "libman.json")); !sameJSON(t, got, want) {
+				t.Errorf("guget wrote\n%s\nlibman wrote\n%s", got, want)
+			}
+		})
+	}
+}
+
+// TestOracleUpdateRefusesFilesLibmanRefuses moves a library to a version
+// that lacks a file its entry names, which libman update refuses with
+// LIB018, and to one that has them all.
+func TestOracleUpdateRefusesFilesLibmanRefuses(t *testing.T) {
+	requireLibman(t)
+	f := newFakeCDN(t)
+	for _, provider := range cdnProviders {
+		for _, c := range []struct {
+			files   string
+			missing string // empty when the update succeeds
+		}{
+			{`["old.js"]`, "old.js"},
+			// A glob matching nothing is skipped.
+			{`["both.js", "*.map"]`, ""},
+		} {
+			t.Run(provider+" "+c.files, func(t *testing.T) {
+				t.Parallel()
+				manifest := `{"version":"3.0","defaultProvider":"` + provider + `","libraries":[{"library":"moved@1.0.0","destination":"wwwroot/lib/moved","files":` + c.files + `}]}`
+				tool := workdir(t, manifest)
+				f.libman(t, tool, "restore")
+				a := f.adapter(t)
+				guget := workdir(t, manifest)
+				project := loadProject(t, a, guget)
+				change, err := a.UpdateVersion(project, 0, "2.0.0")
+				if c.missing != "" {
+					out := f.libmanFails(t, tool, "update", "moved", "--to", "2.0.0")
+					if !strings.Contains(out, "LIB018") || !strings.Contains(out, c.missing) {
+						t.Errorf("libman update did not refuse with LIB018:\n%s", out)
+					}
+					if err == nil || !strings.Contains(err.Error(), "does not have "+c.missing) {
+						t.Errorf("guget's UpdateVersion = %v; libman refused:\n%s", err, out)
+					}
+					return
+				}
+				f.libman(t, tool, "update", "moved", "--to", "2.0.0")
+				if err != nil {
+					t.Fatalf("guget refused what libman update accepts: %v", err)
+				}
+				if !strings.Contains(string(change.After), `"moved@2.0.0"`) || !strings.Contains(read(t, filepath.Join(tool, "libman.json")), "moved@2.0.0") {
+					t.Errorf("guget wrote\n%s\nlibman wrote\n%s", change.After, read(t, filepath.Join(tool, "libman.json")))
+				}
+			})
+		}
 	}
 }

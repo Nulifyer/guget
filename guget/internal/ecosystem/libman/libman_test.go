@@ -247,17 +247,22 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 
 func TestAdvisoryNameMapsCdnjsAliases(t *testing.T) {
 	cases := []struct {
-		dep  ecosystem.Dependency
-		want string
+		dep     ecosystem.Dependency
+		npmName string // what cdnjs's autoupdate names
+		want    string
 	}{
-		{ecosystem.Dependency{Name: "twitter-bootstrap", Source: ProviderCdnjs}, "bootstrap"},
-		{ecosystem.Dependency{Name: "jquery-validate", Source: ProviderCdnjs}, "jquery-validation"},
-		{ecosystem.Dependency{Name: "jquery", Source: ProviderCdnjs}, "jquery"},
+		{ecosystem.Dependency{Name: "twitter-bootstrap", Source: ProviderCdnjs}, "", "bootstrap"},
+		{ecosystem.Dependency{Name: "jquery-validate", Source: ProviderCdnjs}, "", "jquery-validation"},
+		{ecosystem.Dependency{Name: "jquery", Source: ProviderCdnjs}, "", "jquery"},
+		// cdnjs's autoupdate wins over the built-in names.
+		{ecosystem.Dependency{Name: "select2", Source: ProviderCdnjs}, "select2", "select2"},
+		{ecosystem.Dependency{Name: "font-awesome", Source: ProviderCdnjs}, "@fortawesome/fontawesome-free", "@fortawesome/fontawesome-free"},
+		{ecosystem.Dependency{Name: "twitter-bootstrap", Source: ProviderCdnjs}, "bootstrap", "bootstrap"},
 		// jsDelivr and unpkg use npm names already.
-		{ecosystem.Dependency{Name: "twitter-bootstrap", Source: ProviderJsDelivr}, "twitter-bootstrap"},
+		{ecosystem.Dependency{Name: "twitter-bootstrap", Source: ProviderJsDelivr}, "", "twitter-bootstrap"},
 	}
 	for _, c := range cases {
-		if got := advisoryName(c.dep); got != c.want {
+		if got := advisoryName(c.dep, c.npmName); got != c.want {
 			t.Errorf("advisoryName(%s via %s) = %q, want %q", c.dep.Name, c.dep.Source, got, c.want)
 		}
 	}

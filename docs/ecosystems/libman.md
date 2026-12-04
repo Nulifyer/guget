@@ -13,9 +13,25 @@ Guget edits `libman.json` itself and leaves downloading the library files to
 
 | File | What Guget reads |
 | --- | --- |
-| `libman.json` | `defaultProvider`, `defaultDestination`, and each library's `library`, `provider`, and `destination`. Comments and trailing commas are allowed, as LibMan allows them. |
+| `libman.json` | `defaultProvider`, `defaultDestination`, and each library's `library`, `provider`, `destination`, `files`, and `fileMappings`. Comments and trailing commas are allowed, as LibMan allows them. |
 | `.csproj`, `.fsproj`, `.vbproj` | Marks a folder whose `wwwroot/lib` may hold copied libraries. |
 | `wwwroot/lib/*` | Each folder that no `libman.json` destination covers is a vendored library. |
+
+A library's files go where LibMan puts them:
+
+- `defaultDestination` may use `[Name]` and `[Version]`, as LibMan 3.0
+  allows: `wwwroot/lib/[Name]` puts jquery in `wwwroot/lib/jquery`. `[Name]`
+  is the part of the name after its last `/`, so `@microsoft/signalr` goes to
+  `wwwroot/lib/signalr`. LibMan does not expand them in a library's own
+  `destination`, and neither does Guget.
+- Each `fileMappings` entry copies the files below its `root` (all of them,
+  or those its `files` name) into its own `destination`, or into the
+  library's when it names none.
+- `files` copies those files into the library's destination. With neither
+  `files` nor `fileMappings`, every file of the library goes there.
+
+Every one of these folders belongs to the library, so none of them is listed
+as a vendored library.
 | `.npmrc` | The npm registry used for unpkg, jsDelivr, and vendored libraries. See [npm](npm.md). |
 
 Each library is a package of kind `library`. Its requested and installed
@@ -47,6 +63,19 @@ names, with the filesystem provider last.
 LibMan itself always asks `registry.npmjs.org` for unpkg libraries. Guget asks
 the registry your `.npmrc` names instead, so an npm mirror works. The CDNs
 need no credentials.
+
+The list of files in one version of a library comes from the provider, at
+the addresses LibMan uses: `api.cdnjs.com`, `data.jsdelivr.com`, and
+`unpkg.com`. Guget asks for it when an update has files to check and when a
+remove has files to delete. See [update a library](#update-a-library) and
+[remove a library](#remove-a-library).
+
+Advisories name npm packages. A cdnjs library is checked under the npm
+package cdnjs says it publishes the library from (its `autoupdate` source),
+such as `@fortawesome/fontawesome-free` for `font-awesome`. When cdnjs takes
+the library from a git repository instead, Guget uses a built-in list of
+common names that differ (`twitter-bootstrap` is `bootstrap`), or else the
+cdnjs name.
 
 cdnjs, jsDelivr, and unpkg serve public packages, so their library names may
 reach public services. A vendored folder's name could be private. Guget asks
@@ -129,10 +158,24 @@ add to; run `libman init` in its folder first.
 guget remove jquery --project ./src --file Web/libman.json --dry-run
 ```
 
-Guget deletes the library's entry, as `libman uninstall` does, and leaves
-`"libraries": []` when it was the last one. `libman uninstall` also deletes
-the library's files; Guget does not. Delete the destination folder yourself.
-Until you do, files left in `wwwroot/lib` show up as a vendored library.
+Guget does what `libman uninstall` does. It deletes the library's entry and
+leaves `"libraries": []` when it was the last one. It also deletes the
+library's files, and then each folder that deleting them leaves empty, up to
+the folder that holds `libman.json`. A file in the destination that the
+library did not install, such as one you added, stays, and so does its
+folder.
+
+The files are the ones LibMan installs for the entry: its `files` and
+`fileMappings` in its destinations, or every file of the library. When the
+entry names only files and no globs, Guget needs nothing else. Otherwise it
+asks the provider for the list of files in that version, as LibMan does. If
+the provider cannot answer, Guget removes nothing and says why; try again
+when the provider is reachable. When none of the library's destination
+folders exists, there is nothing to delete and no provider is asked.
+
+The deleted files are part of the same change as the `libman.json` edit:
+`--dry-run` lists each of them, and if one cannot be deleted, Guget puts back
+everything it changed.
 
 A vendored library has no entry to remove. Guget refuses and asks you to
 delete its folder.
@@ -147,6 +190,16 @@ version:
 - cdnjs: the version cdnjs marks as current, which `libman update` also
   installs.
 - jsDelivr and unpkg: npm's `latest` tag.
+
+When the entry names files in `files` or `fileMappings`, the new version must
+have each of them, as `libman update` requires. Otherwise LibMan refuses the
+update with `LIB018`, and Guget refuses it too, naming the missing files and
+some of the files the version does have, starting with any that have the
+same file name. A glob that matches nothing is not an error, as in LibMan.
+Guget gets the version's file list from the provider. It fetches the list
+for the latest version while it checks for updates, so `u` and `a` do not
+wait for it. If the provider cannot answer, Guget does not update the
+library.
 
 To choose another version, press `v` in the TUI or run
 `guget show jquery --versions --ecosystem libman`. Versions are listed
@@ -177,9 +230,11 @@ Microsoft.Web.LibraryManager.Cli`. LibMan downloads every library that is
 missing or out of date, not only the one you changed. A project with only
 vendored libraries has nothing to restore.
 
-`libman restore` does not delete files: after a remove, delete the library's
-folder yourself. Guget does not check that the files on disk match
-`libman.json`.
+`libman restore` does not delete files. A remove deletes the library's files
+itself; see [remove a library](#remove-a-library). An update leaves the old
+version's files where they are, and when the destination does not change,
+`libman restore` writes the new version over them. Guget does not check that
+the files on disk match `libman.json`.
 
 ## Dependency trees
 
@@ -209,8 +264,14 @@ it.
 **`libman restore` fails with `LIB019`.** The file defines a library twice.
 Remove one entry. Guget refuses to add a second one.
 
-**A removed library still shows as vendored.** Its files are still in
+**A removed library still shows as vendored.** Files that the library did
+not install, or that an older version installed, are still in
 `wwwroot/lib`. Delete the folder.
+
+**Guget refuses an update, saying the version does not have a file.** The
+library's `files` or `fileMappings` name a file that the new version does
+not have, often because it moved. Change the entry to the file's new path
+and update again, or choose another version.
 
 **A vendored library shows `?`.** Its files have no banner Guget can read, or
 npm has no package with its folder's name. Add it to `libman.json` with the

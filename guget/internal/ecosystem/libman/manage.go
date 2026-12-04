@@ -423,10 +423,13 @@ func destinationFor(doc *manifestDoc, dir, name string) string {
 	return "lib/" + libraryPath(name)
 }
 
-// RemoveDependency deletes the libraries entry, as libman uninstall does,
-// leaving "libraries": [] when it was the last. LibMan also deletes the
-// library's files; guget edits only libman.json, so the files stay until
-// they are deleted by hand. A vendored copy has no entry to remove.
+// RemoveDependency deletes the libraries entry and the library's files, as
+// libman uninstall does: "libraries": [] is left when it was the last, and
+// so are folders that still hold other files. The files are the ones LibMan
+// would install (see installedFiles), which may need the provider's file
+// list; when the provider cannot be asked, nothing is removed, as libman
+// uninstall removes nothing when it cannot work them out. A vendored copy
+// has no entry to remove.
 func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
@@ -461,7 +464,24 @@ func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit
 	if err != nil {
 		return nil, err
 	}
-	return []edit.Change{change}, nil
+	changes := []edit.Change{change}
+	m, entry, err := libraryAt(project, index)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(dep.VersionOwner)
+	files, err := a.installedFiles(dir, m, entry)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		deletion, err := edit.NewDeletion(file, dir)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, deletion)
+	}
+	return changes, nil
 }
 
 // addLibrary returns the file with a library object holding fields appended
