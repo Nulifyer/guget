@@ -37,6 +37,11 @@ type Input struct {
 	// (ecosystem.Info.UpdatePastSpec): the spec names one exact version and
 	// the ecosystem's own tools update across majors (NuGet, LibMan, Maven).
 	PastSpec bool
+	// CompatOf, when set, gives Versions[i]'s compatibility in place of its
+	// Compat field, for an ecosystem whose check is costly (NuGet's
+	// framework reduction): Choose asks only for the versions it looks at,
+	// once each.
+	CompatOf func(i int) ecosystem.Compatibility
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
 	// past it. Empty when the registry keeps none.
@@ -149,6 +154,8 @@ type chooser struct {
 	// newest and oldest are the newest and oldest known floor versions.
 	newest, oldest string
 	haveFloor      bool
+	// compat caches CompatOf: 0 not asked yet, else the value plus one.
+	compat []uint8
 	// followsPrerelease is the prerelease rule before the policy: a floor
 	// at the newest version (or any floor, when none is known) is written
 	// at a prerelease.
@@ -163,6 +170,9 @@ type floor struct {
 
 func newChooser(in Input) *chooser {
 	c := &chooser{in: in, floors: make([]floor, 0, len(in.Floors))}
+	if in.CompatOf != nil {
+		c.compat = make([]uint8, len(in.Versions))
+	}
 	for _, f := range in.Floors {
 		x := floor{Floor: f, version: f.Version}
 		if !c.valid(x.version) {
@@ -196,6 +206,17 @@ func (c *chooser) writtenAtPrerelease(f Floor) bool {
 		return c.in.V.Prerelease(f.Version)
 	}
 	return c.in.V.Prerelease(c.in.V.Floor(f.Spec))
+}
+
+// compatOf is Versions[i]'s compatibility.
+func (c *chooser) compatOf(i int) ecosystem.Compatibility {
+	if c.compat == nil {
+		return c.in.Versions[i].Compat
+	}
+	if c.compat[i] == 0 {
+		c.compat[i] = uint8(c.in.CompatOf(i)) + 1
+	}
+	return ecosystem.Compatibility(c.compat[i] - 1)
 }
 
 func (c *chooser) valid(v string) bool {
@@ -250,7 +271,7 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 
 	var candidate, newerStable string
 	var candidateCompat, newerStableCompat ecosystem.Compatibility
-	for _, v := range c.in.Versions { // newest first
+	for i, v := range c.in.Versions { // newest first
 		if candidate != "" && (!untilStable || newerStable != "" || !c.newer(candidate, c.newest)) {
 			break
 		}
@@ -265,7 +286,8 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		if candidate != "" && !needStable {
 			continue
 		}
-		if checks && v.Compat == ecosystem.Incompatible {
+		compat := c.compatOf(i)
+		if checks && compat == ecosystem.Incompatible {
 			continue
 		}
 		if capped && c.newer(v.Version, c.in.Recommended) {
@@ -275,10 +297,10 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 			continue
 		}
 		if needStable {
-			newerStable, newerStableCompat = v.Version, v.Compat
+			newerStable, newerStableCompat = v.Version, compat
 		}
 		if candidate == "" {
-			candidate, candidateCompat = v.Version, v.Compat
+			candidate, candidateCompat = v.Version, compat
 		}
 	}
 	if newerStable != "" {
@@ -325,8 +347,8 @@ func (c *chooser) specChecks(p Policy) specChecks {
 // finalMatches reports whether a listed, usable final release satisfies
 // spec: pip's test for whether a spec takes prereleases.
 func (c *chooser) finalMatches(spec string) bool {
-	for _, v := range c.in.Versions {
-		if v.Unlisted || v.Compat == ecosystem.Incompatible || c.in.V.Prerelease(v.Version) {
+	for i, v := range c.in.Versions {
+		if v.Unlisted || c.in.V.Prerelease(v.Version) || c.compatOf(i) == ecosystem.Incompatible {
 			continue
 		}
 		if m, ok := c.in.V.Matches(spec, v.Version); ok && m {

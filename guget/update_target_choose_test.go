@@ -10,46 +10,6 @@ import (
 	"github.com/nulifyer/guget/internal/updates"
 )
 
-// nugetCompatibility maps NuGet's framework compatibility to the shared
-// scale.
-func nugetCompatibility(c FrameworkCompatibility) ecosystem.Compatibility {
-	switch c {
-	case FrameworkCompatible:
-		return ecosystem.Compatible
-	case FrameworkFallback:
-		return ecosystem.Fallback
-	}
-	return ecosystem.Incompatible
-}
-
-// nugetUpdateInput is what assessPackage's inputs become for updates.Choose:
-// every version with its framework compatibility, and one floor per
-// reference at the version restore uses (rowVersion), spec as requested.
-// NuGet specs name one version and dotnet package update crosses majors,
-// so the spec never limits an update.
-func nugetUpdateInput(info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework]) updates.Input {
-	in := updates.Input{V: nugetversion.Versioning{}, PastSpec: true}
-	for _, v := range info.Versions {
-		in.Versions = append(in.Versions, ecosystem.PublishedVersion{
-			Version:    v.SemVer.String(),
-			Prerelease: v.SemVer.IsPreRelease(),
-			Unlisted:   v.Unlisted,
-			Compat:     nugetCompatibility(v.CompatibilityFor(frameworks)),
-		})
-	}
-	for _, ref := range refs {
-		f := updates.Floor{Spec: ref.Requested, Pinned: ref.Locked}
-		if f.Spec == "" {
-			f.Spec = ref.Version.Raw
-		}
-		if v := rowVersion(ref, info); v.IsValid() {
-			f.Version = v.String()
-		}
-		in.Floors = append(in.Floors, f)
-	}
-	return in
-}
-
 type equivalenceInput struct {
 	name       string
 	info       *PackageInfo
@@ -131,10 +91,11 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 	// seen counts outcomes, so the inputs are known to reach every branch.
 	seen := map[string]int{}
 	for _, input := range inputs {
-		stable := assessPackage(input.info, input.refs, input.frameworks, UpdateTargetStable)
+		stable := legacyAssessPackage(input.info, input.refs, input.frameworks, UpdateTargetStable)
 		for _, policy := range policies {
-			a := assessPackage(input.info, input.refs, input.frameworks, policy)
-			o := updates.Choose(nugetUpdateInput(input.info, input.refs, input.frameworks), policy)
+			a := legacyAssessPackage(input.info, input.refs, input.frameworks, policy)
+			in, _ := nugetUpdateInput(input.info, input.refs, input.frameworks)
+			o := updates.Choose(in, policy)
 			fail := func(field string, want, got any) {
 				t.Errorf("%s under %s: %s = %v, assessPackage %v", input.name, policy, field, got, want)
 			}

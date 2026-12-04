@@ -446,14 +446,9 @@ func (m *App) assessRow(row *packageRow, refs []PackageReference, targets set.Se
 	if row.info == nil {
 		return
 	}
-	floors := floorsOf(row.info, refs) // shared by both policies
-	assessment := assessFloors(row.info, floors, targets, m.updateTarget)
-	stable := assessment
-	if m.updateTarget != UpdateTargetStable {
-		stable = assessFloors(row.info, floors, targets, UpdateTargetStable)
-	}
+	assessment := assessPackage(row.info, refs, targets, m.updateTarget)
 	row.latestCompatible = assessment.Candidate
-	row.latestStable = stable.Candidate
+	row.latestStable = assessment.Latest
 	row.updateTarget = assessment.Target
 	row.vulnerable = len(reportedAdvisories(assessment.Advisories, projects)) > 0
 	row.deprecated = assessment.Deprecated()
