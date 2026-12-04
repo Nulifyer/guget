@@ -64,7 +64,8 @@ type oracleResult struct {
 }
 
 // NpmSemver finds the node-semver inside the npm on PATH, so the oracle
-// downloads nothing. npm's bin links into <prefix>/lib/node_modules/npm.
+// downloads nothing. npm's bin links into <prefix>/lib/node_modules/npm;
+// on Windows npm.cmd sits beside node_modules\npm.
 func npmSemver(t *testing.T) string {
 	t.Helper()
 	npm, err := exec.LookPath("npm")
@@ -76,7 +77,10 @@ func npmSemver(t *testing.T) string {
 	}
 	var candidates []string
 	if cli, err := filepath.EvalSymlinks(npm); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(cli)), "node_modules", "semver"))
+		candidates = append(candidates,
+			filepath.Join(filepath.Dir(filepath.Dir(cli)), "node_modules", "semver"),
+			// Windows: npm.cmd sits beside the bundled node_modules\npm.
+			filepath.Join(filepath.Dir(cli), "node_modules", "npm", "node_modules", "semver"))
 	}
 	if out, err := exec.Command(npm, "root", "-g", "--logs-max=0").Output(); err == nil {
 		candidates = append(candidates, filepath.Join(strings.TrimSpace(string(out)), "npm", "node_modules", "semver"))

@@ -1251,7 +1251,10 @@ func npmSemverDir(t *testing.T) string {
 	}
 	var candidates []string
 	if cli, err := filepath.EvalSymlinks(npm); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(cli)), "node_modules", "semver"))
+		candidates = append(candidates,
+			filepath.Join(filepath.Dir(filepath.Dir(cli)), "node_modules", "semver"),
+			// Windows: npm.cmd sits beside the bundled node_modules\npm.
+			filepath.Join(filepath.Dir(cli), "node_modules", "npm", "node_modules", "semver"))
 	}
 	if out, err := exec.Command(npm, "root", "-g", "--logs-max=0").Output(); err == nil {
 		candidates = append(candidates, filepath.Join(strings.TrimSpace(string(out)), "npm", "node_modules", "semver"))
