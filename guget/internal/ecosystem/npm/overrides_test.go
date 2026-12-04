@@ -107,7 +107,7 @@ overrides:
   "a>b": 1.0.0
   '@types/node': ^20.11.0
 `,
-		"package.json":              `{"name":"r","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.0"}}}`,
+		"package.json":              `{"name":"r","packageManager":"pnpm@10.4.0","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.0"}}}`,
 		"packages/app/package.json": `{"name":"app","dependencies":{"zod":"catalog:","left-pad":"^1.0.0","foo":"^1.0.0"},"devDependencies":{"@types/node":"^20.0.0"}}`,
 	})
 	a := New(Options{Home: t.TempDir(), Env: envMap(nil)})
@@ -122,7 +122,7 @@ overrides:
 	for _, tc := range []struct{ name, version, want string }{
 		{"zod", "3.24.0", `zod: 3.23.8   # pinned => zod: 3.24.0   # pinned`},
 		{"@types/node", "20.12.0", `'@types/node': ^20.11.0 => '@types/node': ^20.12.0`},
-		{"left-pad", "1.3.1", `{"name":"r","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.0"}}} => {"name":"r","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.1"}}}`},
+		{"left-pad", "1.3.1", `{"name":"r","packageManager":"pnpm@10.4.0","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.0"}}} => {"name":"r","packageManager":"pnpm@10.4.0","pnpm":{"overrides":{"@types/node":"^18.0.0","left-pad":"1.3.1"}}}`},
 	} {
 		_, changed := applyChange(t, a, app, tc.name, tc.version)
 		if len(changed) != 1 || changed[0] != tc.want {

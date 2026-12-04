@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -33,10 +34,12 @@ const (
 //
 // Sources, lowest precedence first:
 //
-//   - npm, pnpm, deno: the built-in default, ~/.npmrc (or the file
+//   - npm, pnpm 10 and earlier, deno: the built-in default, npm's global
+//     npmrc (npm and pnpm only), ~/.npmrc (or the file
 //     npm_config_userconfig names), the nearest project .npmrc found by
 //     searching upward, then npm_config_registry. npm's own order puts
 //     environment variables above every .npmrc.
+//   - pnpm 11 and later: see applyPnpm11.
 //   - yarn 1.x: the npm sources above, then ~/.yarnrc, then each .yarnrc from
 //     the filesystem root down to the project, nearer files winning. Yarn 1
 //     prefers its own registry settings to npm's; credentials stay in .npmrc.
@@ -56,14 +59,22 @@ type registryConfig struct {
 	registry string
 	scopes   map[string]string // "@scope" -> registry URL
 	auth     map[string]string // "//host/path/" -> Authorization header value
-	gate     releaseGate
+	// scopedAuth and helpers are pnpm 11's per-scope credentials and token
+	// helpers, keyed like auth or as "//host/path/\x00@scope".
+	scopedAuth map[string]string
+	helpers    map[string]*tokenHelper
+	// named maps a pnpm 11 named-registry prefix ("work", "gh") to its URL.
+	named map[string]string
+	gate  releaseGate
 	// origin names the file or environment variable that set the default
-	// registry (key "") or a scope's registry (key "@scope").
+	// registry (key ""), a scope's registry (key "@scope"), or a named
+	// registry (key "work:").
 	origin map[string]string
 }
 
 func newRegistryConfig() *registryConfig {
-	return &registryConfig{registry: DefaultRegistry, scopes: map[string]string{}, auth: map[string]string{}, origin: map[string]string{}}
+	return &registryConfig{registry: DefaultRegistry, scopes: map[string]string{}, auth: map[string]string{},
+		scopedAuth: map[string]string{}, helpers: map[string]*tokenHelper{}, origin: map[string]string{}}
 }
 
 // setRegistry sets the default registry, recording where it came from.
@@ -98,19 +109,70 @@ func scopeOf(name string) string {
 }
 
 // authorization finds the credential for a registry URL: the longest
-// configured "//host/path/" prefix of the URL without its scheme.
-func (c *registryConfig) authorization(registry string) string {
+// configured "//host/path/" prefix of the URL without its scheme. It may
+// run a pnpm token helper, once.
+func (c *registryConfig) authorization(registry string) string { return c.authFor(registry, "") }
+
+// authFor is authorization for package name, which may have a credential
+// of its own scope on that registry (pnpm 11's "//host/:@scope:_authToken").
+func (c *registryConfig) authFor(registry, name string) string {
+	static, helper := c.credential(registry, name)
+	if helper != nil {
+		return helper.header()
+	}
+	return static
+}
+
+// hasCredential reports whether a request for name to registry would carry
+// a credential, without running a token helper: a helper counts until it
+// has failed.
+func (c *registryConfig) hasCredential(registry, name string) bool {
+	static, helper := c.credential(registry, name)
+	if helper != nil {
+		return !helper.hasFailed()
+	}
+	return static != ""
+}
+
+// credential finds the static credential or token helper that applies to
+// name on registry: the longest matching "//host/path/" prefix, a
+// credential for name's scope before one for the whole registry at the same
+// prefix, and a token helper before a static credential, as pnpm does.
+func (c *registryConfig) credential(registry, name string) (string, *tokenHelper) {
 	key := registryKey(registry)
 	if key == "" {
-		return ""
+		return "", nil
 	}
-	best := ""
-	for prefix := range c.auth {
-		if strings.HasPrefix(key, prefix) && len(prefix) > len(best) {
-			best = prefix
+	scope := scopeOf(name)
+	bestLen, bestScoped := -1, false
+	static, helper := "", (*tokenHelper)(nil)
+	consider := func(stored string, value string, h *tokenHelper) {
+		prefix, sc, _ := strings.Cut(stored, "\x00")
+		if (sc != "" && sc != scope) || !strings.HasPrefix(key, prefix) {
+			return
+		}
+		scoped := sc != ""
+		switch {
+		case len(prefix) > bestLen, len(prefix) == bestLen && scoped && !bestScoped:
+			bestLen, bestScoped, static, helper = len(prefix), scoped, value, h
+		case len(prefix) == bestLen && scoped == bestScoped:
+			if h != nil {
+				helper = h
+			} else {
+				static = value
+			}
 		}
 	}
-	return c.auth[best]
+	for stored, value := range c.auth {
+		consider(stored, value, nil)
+	}
+	for stored, value := range c.scopedAuth {
+		consider(stored, value, nil)
+	}
+	for stored, h := range c.helpers {
+		consider(stored, "", h)
+	}
+	return static, helper
 }
 
 // registryKey is a registry URL as .npmrc keys credentials: "//host/path/".
@@ -209,7 +271,7 @@ func (c *registryClient) projectFlavor(project ecosystem.Project) string {
 
 // projectConfig is the configuration that applies to project.
 func (c *registryClient) projectConfig(project ecosystem.Project) *registryConfig {
-	return c.config(filepath.Dir(project.Manifest), c.projectFlavor(project))
+	return c.config(filepath.Dir(project.Manifest), c.configFlavor(project))
 }
 
 // yarnBerry decides whether a yarn project uses yarn 2 or later: from its
@@ -291,10 +353,13 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 		return cfg
 	}
 	cfg := newRegistryConfig()
-	if flavor == flavorYarnBerry {
+	switch flavor {
+	case flavorYarnBerry:
 		c.applyYarnrcYML(cfg, dir)
-	} else {
-		npmMinAge := c.applyNpmrcFiles(cfg, dir)
+	case flavorPnpm11:
+		c.applyPnpm11(cfg, dir)
+	default:
+		npmMinAge := c.applyNpmrcFiles(cfg, dir, flavor == flavorNPM || flavor == flavorPnpm)
 		switch flavor {
 		case flavorNPM:
 			cfg.gate.min = npmMinAge
@@ -330,14 +395,29 @@ func (c *registryClient) configInputs(dir, flavor string) []string {
 			return out
 		}
 	}
-	userrc := firstEnv(c.env, "NPM_CONFIG_USERCONFIG", "npm_config_userconfig")
-	if userrc == "" && c.home != "" {
-		userrc = filepath.Join(c.home, ".npmrc")
+	if flavor == flavorPnpm11 {
+		return c.pnpm11Inputs(dir)
 	}
+	userrc := c.npmUserconfig()
 	if userrc != "" {
 		out = append(out, userrc)
 	}
 	inAncestors(".npmrc")
+	if flavor == flavorNPM || flavor == flavorPnpm {
+		project := npmrcFile{}
+		for d := dir; ; d = filepath.Dir(d) {
+			if path := filepath.Join(d, ".npmrc"); path != userrc && fileExists(path) {
+				project = c.readNpmrc(path)
+				break
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+		if global := c.npmGlobalconfig(c.readNpmrc(userrc), project); global != "" {
+			out = append(out, global)
+		}
+	}
 	switch flavor {
 	case flavorPnpm:
 		inAncestors("pnpm-workspace.yaml")
@@ -371,28 +451,40 @@ func ancestors(dir string) []string {
 	return out
 }
 
-// applyNpmrcFiles applies the user .npmrc, the nearest project .npmrc, and
-// npm_config_* variables. It returns npm's min-release-age, which is in days.
-func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string) time.Duration {
+// applyNpmrcFiles applies npm's global npmrc (for npm and pnpm 10 and
+// earlier, withGlobal), the user .npmrc, the nearest project .npmrc, and
+// npm_config_* variables. It returns npm's min-release-age, which is in
+// days.
+func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string, withGlobal bool) time.Duration {
 	var minAge time.Duration
-	userrc := c.env("NPM_CONFIG_USERCONFIG")
-	if userrc == "" {
-		userrc = c.env("npm_config_userconfig")
-	}
-	if userrc == "" && c.home != "" {
-		userrc = filepath.Join(c.home, ".npmrc")
-	}
+	userrc := c.npmUserconfig()
+	var user, project npmrcFile
 	if userrc != "" {
-		c.applyNpmrc(cfg, userrc, &minAge)
+		user = c.readNpmrc(userrc)
 	}
 	for d := dir; ; d = filepath.Dir(d) {
 		path := filepath.Join(d, ".npmrc")
 		if path != userrc && fileExists(path) {
-			c.applyNpmrc(cfg, path, &minAge)
+			project = c.readNpmrc(path)
 			break
 		}
 		if filepath.Dir(d) == d {
 			break
+		}
+	}
+	files := []npmrcFile{user, project}
+	if withGlobal {
+		if global := c.npmGlobalconfig(user, project); global != "" && global != userrc && global != project.path {
+			files = append([]npmrcFile{c.readNpmrc(global)}, files...)
+		}
+	}
+	creds := map[string]*npmrcCreds{}
+	for _, f := range files {
+		applyNpmrcEntries(cfg, f, creds, &minAge)
+	}
+	for prefix, cr := range creds {
+		if auth := cr.header(); auth != "" {
+			cfg.auth[prefix] = auth
 		}
 	}
 	for _, name := range []string{"npm_config_registry", "NPM_CONFIG_REGISTRY"} {
@@ -425,15 +517,116 @@ func parseCount(s string, unit time.Duration) time.Duration {
 	return time.Duration(f * float64(unit))
 }
 
-func (c *registryClient) applyNpmrc(cfg *registryConfig, path string, minAge *time.Duration) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
+// npmUserconfig is the user .npmrc npm reads: npm_config_userconfig, or
+// ~/.npmrc.
+func (c *registryClient) npmUserconfig() string {
+	if userrc := firstEnv(c.env, "NPM_CONFIG_USERCONFIG", "npm_config_userconfig"); userrc != "" {
+		return userrc
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	if c.home != "" {
+		return filepath.Join(c.home, ".npmrc")
+	}
+	return ""
+}
+
+// npmGlobalconfig is npm's global npmrc, as @npmcli/config finds it: the
+// globalconfig setting from the environment, the project .npmrc, or the
+// user .npmrc; otherwise etc/npmrc under the prefix those set; otherwise
+// under the default prefix, which is $PREFIX or the folder above the bin
+// folder of the node on PATH (the node folder itself on Windows). It is
+// empty when none of these is known.
+func (c *registryClient) npmGlobalconfig(user, project npmrcFile) string {
+	setting := func(key string) string {
+		if v := firstEnv(c.env, "npm_config_"+key, "NPM_CONFIG_"+strings.ToUpper(key)); v != "" {
+			return v
+		}
+		if v := project.last(key); v != "" {
+			return v
+		}
+		return user.last(key)
+	}
+	if global := setting("globalconfig"); global != "" {
+		return global
+	}
+	prefix := setting("prefix")
+	if prefix == "" {
+		prefix = c.env("PREFIX")
+	}
+	if prefix == "" {
+		node := c.lookPath("node")
+		if node == "" {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(node); err == nil {
+			node = real
+		}
+		prefix = filepath.Dir(node)
+		if runtime.GOOS != "windows" {
+			prefix = filepath.Dir(prefix)
+			if destdir := c.env("DESTDIR"); destdir != "" {
+				prefix = filepath.Join(destdir, prefix)
+			}
+		}
+	}
+	return filepath.Join(prefix, "etc", "npmrc")
+}
+
+// lookPath finds program in the PATH c.env names, or returns empty.
+func (c *registryClient) lookPath(program string) string {
+	names := []string{program}
+	if runtime.GOOS == "windows" {
+		names = []string{program + ".exe", program + ".cmd"}
+	}
+	for _, dir := range filepath.SplitList(c.env("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		for _, name := range names {
+			if path := filepath.Join(dir, name); fileExists(path) {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+// npmrcFile is one .npmrc's settings in file order, with environment
+// references already replaced.
+type npmrcFile struct {
+	path    string
+	entries []npmrcEntry
+}
+
+type npmrcEntry struct {
+	key, value string
+	// unresolved is set when value still holds a reference to an unset
+	// environment variable.
+	unresolved bool
+	// raw is the value as written, and refs reports whether it has a ${...}
+	// reference.
+	raw  string
+	refs bool
+}
+
+// last is the value of the last line setting key, or empty.
+func (f npmrcFile) last(key string) string {
+	for i := len(f.entries) - 1; i >= 0; i-- {
+		if f.entries[i].key == key {
+			return f.entries[i].value
+		}
+	}
+	return ""
+}
+
+// readNpmrc reads an .npmrc. A missing or unreadable file has no entries.
+func (c *registryClient) readNpmrc(path string) npmrcFile {
+	out := npmrcFile{path: path}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
@@ -441,15 +634,70 @@ func (c *registryClient) applyNpmrc(cfg *registryConfig, path string, minAge *ti
 		if !ok {
 			continue
 		}
-		key = strings.TrimSpace(key)
-		value = expandBraces(strings.Trim(strings.TrimSpace(value), `"'`), c.env)
-		switch {
+		key, _ = expandNpmrc(strings.TrimSpace(key), c.env)
+		raw := strings.Trim(strings.TrimSpace(value), `"'`)
+		value, unresolved := expandNpmrc(raw, c.env)
+		out.entries = append(out.entries, npmrcEntry{key: key, value: value, unresolved: unresolved, raw: raw, refs: strings.Contains(raw, "${")})
+	}
+	return out
+}
+
+// npmrcCreds are the credential settings for one "//host/path/" prefix,
+// gathered across every .npmrc before any is used, so that username and
+// _password pair up whatever their order and whichever file holds each. A
+// later file's value replaces an earlier one's.
+type npmrcCreds struct {
+	token, auth, username, password npmrcEntry
+}
+
+// header is the Authorization header npm sends, choosing as
+// getCredentialsByURI does: _authToken, then username with _password, then
+// _auth. A setting that still holds an unset ${VAR}, or is empty, is not a
+// credential, so the registry gets no header rather than a placeholder.
+func (cr *npmrcCreds) header() string {
+	usable := func(e npmrcEntry) bool { return e.value != "" && !e.unresolved }
+	switch {
+	case cr.token.value != "":
+		if usable(cr.token) {
+			return "Bearer " + cr.token.value
+		}
+	case cr.username.value != "" && cr.password.value != "":
+		if usable(cr.username) && usable(cr.password) {
+			if password, ok := decodeBase64(cr.password.value); ok {
+				return basicAuth(cr.username.value, password)
+			}
+		}
+	case cr.auth.value != "":
+		if usable(cr.auth) {
+			return "Basic " + cr.auth.value
+		}
+	}
+	return ""
+}
+
+// decodeBase64 decodes a base64 credential, with or without padding.
+func decodeBase64(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return string(b), true
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "=")); err == nil {
+		return string(b), true
+	}
+	return "", false
+}
+
+// applyNpmrcEntries applies one .npmrc's registry settings to cfg and adds
+// its credential settings to creds.
+func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrcCreds, minAge *time.Duration) {
+	for _, e := range f.entries {
+		switch key := e.key; {
 		case key == "registry":
-			cfg.setRegistry(value, path)
+			cfg.setRegistry(e.value, f.path)
 		case key == "min-release-age":
-			*minAge = parseCount(value, 24*time.Hour)
+			*minAge = parseCount(e.value, 24*time.Hour)
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):
-			cfg.setScope(strings.TrimSuffix(key, ":registry"), value, path)
+			cfg.setScope(strings.TrimSuffix(key, ":registry"), e.value, f.path)
 		case strings.HasPrefix(key, "//"):
 			// The setting follows the last colon: the host may carry a
 			// port, as in "//localhost:4873/:_authToken".
@@ -458,20 +706,20 @@ func (c *registryClient) applyNpmrc(cfg *registryConfig, path string, minAge *ti
 				continue
 			}
 			prefix, setting := "//"+withSlash(key[2:i]), key[i+1:]
+			cr := creds[prefix]
+			if cr == nil {
+				cr = &npmrcCreds{}
+				creds[prefix] = cr
+			}
 			switch setting {
 			case "_authToken":
-				cfg.auth[prefix] = "Bearer " + value
+				cr.token = e
 			case "_auth":
-				cfg.auth[prefix] = "Basic " + value
-			case "_password":
-				// Paired with username; decoded password per npm.
-				if decoded, err := base64.StdEncoding.DecodeString(value); err == nil {
-					if user := cfg.auth[prefix+"\x00user"]; user != "" {
-						cfg.auth[prefix] = basicAuth(user, string(decoded))
-					}
-				}
+				cr.auth = e
 			case "username":
-				cfg.auth[prefix+"\x00user"] = value
+				cr.username = e
+			case "_password":
+				cr.password = e
 			}
 		}
 	}
@@ -481,19 +729,57 @@ func basicAuth(user, password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
 }
 
-// expandBraces replaces ${VAR} with the environment value, as npm does in
-// .npmrc.
-func expandBraces(value string, env func(string) string) string {
+// expandNpmrc replaces environment references in an .npmrc value as npm
+// does (@npmcli/config lib/env-replace.js): ${NAME} becomes the variable's
+// value and is left as written when the variable is unset, ${NAME?} becomes
+// empty when it is unset, and a backslash before the $ keeps the reference
+// as text (two backslashes make one). unresolved reports that a reference
+// to an unset variable was left in place. An empty variable counts as
+// unset, since the environment lookup cannot tell them apart.
+func expandNpmrc(value string, env func(string) string) (out string, unresolved bool) {
+	var b strings.Builder
+	i := 0
 	for {
-		start := strings.Index(value, "${")
-		if start < 0 {
-			return value
+		j := strings.Index(value[i:], "${")
+		if j < 0 {
+			b.WriteString(value[i:])
+			return b.String(), unresolved
 		}
-		end := strings.IndexByte(value[start:], '}')
+		j += i
+		end := strings.IndexByte(value[j+2:], '}')
 		if end < 0 {
-			return value
+			b.WriteString(value[i:])
+			return b.String(), unresolved
 		}
-		value = value[:start] + env(value[start+2:start+end]) + value[start+end+1:]
+		end += j + 2
+		name := value[j+2 : end]
+		optional := strings.HasSuffix(name, "?")
+		name = strings.TrimSuffix(name, "?")
+		if name == "" || strings.ContainsAny(name, "${}?") {
+			b.WriteString(value[i : j+2])
+			i = j + 2
+			continue
+		}
+		k := j
+		for k > i && value[k-1] == '\\' {
+			k--
+		}
+		escapes := j - k
+		b.WriteString(value[i:k])
+		if escapes%2 == 1 {
+			b.WriteString(strings.Repeat(`\`, (escapes-1)/2))
+			b.WriteString(value[j : end+1])
+		} else {
+			b.WriteString(strings.Repeat(`\`, escapes/2))
+			switch v := env(name); {
+			case v != "":
+				b.WriteString(v)
+			case !optional:
+				b.WriteString(value[j : end+1])
+				unresolved = true
+			}
+		}
+		i = end + 1
 	}
 }
 

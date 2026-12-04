@@ -32,6 +32,9 @@ var overrideSources = map[string][]overrideSource{
 	"pnpm": {{"pnpm-workspace.yaml", []string{"overrides"}, false}, {"package.json", []string{"pnpm", "overrides"}, false}},
 	"yarn": {{"package.json", []string{"resolutions"}, true}},
 	"bun":  {{"package.json", []string{"overrides"}, false}, {"package.json", []string{"resolutions"}, true}},
+
+	// pnpm 11 no longer reads the pnpm field of package.json.
+	flavorPnpm11: {{"pnpm-workspace.yaml", []string{"overrides"}, false}},
 }
 
 // loadOverrides reads the top-level overrides that tool honours in the

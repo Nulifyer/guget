@@ -31,10 +31,16 @@ type registryClient struct {
 	fetch *fetch.Client
 	home  string
 	env   func(string) string
+	// environ lists the environment, for pnpm_config_//host/:_authToken
+	// variables, whose names cannot be known in advance.
+	environ func() []string
+	// runHelper runs a pnpm token helper.
+	runHelper func(ctx context.Context, program string) (string, error)
 
 	mu      sync.Mutex
 	configs map[string]*registryConfig // dir + flavor -> configuration
 	berry   map[string]bool            // manifest -> uses yarn 2+
+	pnpm    map[string]bool            // manifest -> uses pnpm 11 or later
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
@@ -131,10 +137,17 @@ func (d *packument) publishTime(version string) time.Time {
 }
 
 func newRegistryClient(opts Options) *registryClient {
-	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env,
-		configs: map[string]*registryConfig{}, berry: map[string]bool{}, docs: fetch.NewCache[*packument](docTTL)}
+	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
+		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]bool{},
+		docs: fetch.NewCache[*packument](docTTL)}
 	if c.env == nil {
 		c.env = os.Getenv
+		if c.environ == nil {
+			c.environ = os.Environ
+		}
+	}
+	if c.environ == nil {
+		c.environ = func() []string { return nil }
 	}
 	if c.home == "" {
 		c.home, _ = os.UserHomeDir()
@@ -162,12 +175,11 @@ func docRequest(registry, auth, name string, full bool) fetch.Request {
 	return fetch.Request{URL: registry + escaped, Auth: auth, Header: http.Header{"Accept": {accept}}, MaxBody: maxDocument}
 }
 
-// packument fetches the document for name once per registry and credential,
-// however many callers ask concurrently. A document is reused for docTTL; a
-// failure is not kept, so the next caller asks again.
-func (c *registryClient) packument(ctx context.Context, cfg *registryConfig, name string, full bool) (*packument, error) {
-	registry := cfg.registryFor(name)
-	doc, err := fetch.Get(ctx, c.fetch, c.docs, docRequest(registry, cfg.authorization(registry), name, full), func(resp *fetch.Response) (*packument, error) {
+// packument fetches the document for name from registry once per registry
+// and credential, however many callers ask concurrently. A document is
+// reused for docTTL; a failure is not kept, so the next caller asks again.
+func (c *registryClient) packument(ctx context.Context, cfg *registryConfig, registry, name string, full bool) (*packument, error) {
+	doc, err := fetch.Get(ctx, c.fetch, c.docs, docRequest(registry, cfg.authFor(registry, name), name, full), func(resp *fetch.Response) (*packument, error) {
 		var doc packument
 		if err := json.Unmarshal(resp.Body, &doc); err != nil {
 			return nil, err
@@ -186,6 +198,7 @@ func (c *registryClient) resetConfig() {
 	c.mu.Lock()
 	c.configs = map[string]*registryConfig{}
 	c.berry = map[string]bool{}
+	c.pnpm = map[string]bool{}
 	c.mu.Unlock()
 }
 
@@ -274,7 +287,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			if cfg.gate.active() && !cfg.gate.exempt(dep.Name, "") {
 				gate = &cfg.gate
 			}
-			doc, err := a.client.packument(ctx, cfg, dep.Name, gate != nil)
+			doc, err := a.client.packument(ctx, cfg, dep.Source, dep.Name, gate != nil)
 			if err != nil {
 				out[jb.i][jb.j].Err = err.Error()
 				return
@@ -416,7 +429,8 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		if err == nil {
 			for _, r := range refs {
 				dep := projects[r.i].Dependencies[r.j]
-				out[r.i][r.j].Advisories = matchAdvisories(found[dep.Name], dep.Resolved, a.client.cachedDoc(registry, batch.auth, dep.Name))
+				auth := a.client.projectConfig(projects[r.i]).authFor(registry, dep.Name)
+				out[r.i][r.j].Advisories = matchAdvisories(found[dep.Name], dep.Resolved, a.client.cachedDoc(registry, auth, dep.Name))
 			}
 			continue
 		}
@@ -461,7 +475,7 @@ var publicRegistryHosts = map[string]bool{"registry.npmjs.org": true, "registry.
 // scoped name must not be fetched with a credential, because npm also hosts
 // private scoped packages for signed-in users.
 func publicPackage(cfg *registryConfig, registry, name string) bool {
-	return isPublicRegistry(registry) && (scopeOf(name) == "" || cfg.authorization(registry) == "")
+	return isPublicRegistry(registry) && (scopeOf(name) == "" || !cfg.hasCredential(registry, name))
 }
 
 // matchAdvisories keeps the advisories whose vulnerable range includes
@@ -551,11 +565,11 @@ func (r *Registry) ConfigInputs(dir string) []string { return r.client.configInp
 // Lookup fetches name from the registry configured for dir by .npmrc.
 func (r *Registry) Lookup(ctx context.Context, dir, name string) (*Package, error) {
 	cfg := r.client.config(dir, flavorNPM)
-	doc, err := r.client.packument(ctx, cfg, name, false)
+	registry := cfg.registryFor(name)
+	doc, err := r.client.packument(ctx, cfg, registry, name, false)
 	if err != nil {
 		return nil, err
 	}
-	registry := cfg.registryFor(name)
 	pkg := &Package{Latest: doc.DistTags["latest"], Deprecated: map[string]string{}, Registry: registry, Public: isPublicRegistry(registry)}
 	for version, meta := range doc.Versions {
 		pkg.Versions = append(pkg.Versions, version)

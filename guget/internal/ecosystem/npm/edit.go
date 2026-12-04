@@ -30,6 +30,9 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version st
 	if _, err := npmsemver.Parse(version); err != nil {
 		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
 	}
+	if err := checkPnpmPatches(project, *dep, version); err != nil {
+		return edit.Change{}, err
+	}
 	prefix, _ := npmsemver.RangeStyle(dep.EffectiveSpec)
 	newSpec := prefix + version
 	before, err := os.ReadFile(dep.VersionOwner)
@@ -50,6 +53,10 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version st
 	case strings.HasSuffix(dep.VersionOwner, ".yaml") || strings.HasSuffix(dep.VersionOwner, ".yml"):
 		// A catalog in pnpm-workspace.yaml or .yarnrc.yml.
 		after, err = replaceYAMLEntry(before, catalogHeader(strings.TrimPrefix(dep.Spec, "catalog:")), name, newSpec)
+	case dep.Via == "" && dep.Spec != dep.EffectiveSpec && strings.HasSuffix(dep.Spec, ":"+dep.EffectiveSpec):
+		// A pnpm named registry keeps its prefix: "work:^2.0.0".
+		named := strings.TrimSuffix(dep.Spec, dep.EffectiveSpec)
+		after, err = replaceJSONString(before, jsonPaths(*dep), dep.Spec, named+newSpec)
 	default:
 		after, err = replaceJSONString(before, jsonPaths(*dep), dep.EffectiveSpec, newSpec)
 	}
@@ -69,7 +76,7 @@ func currentOverride(project ecosystem.Project, dep ecosystem.Dependency) (overr
 	if project.WorkspaceRoot != "" {
 		rootDir = filepath.Dir(project.WorkspaceRoot)
 	}
-	ov, ok := loadOverrides(rootDir, project.Tool)[dep.Name]
+	ov, ok := loadOverrides(rootDir, overrideTool(project))[dep.Name]
 	if !ok || ov.owner != dep.VersionOwner || ov.spec != dep.EffectiveSpec {
 		return override{}, false
 	}

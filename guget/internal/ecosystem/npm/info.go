@@ -46,7 +46,7 @@ func (a *Adapter) projectInputs(project ecosystem.Project, dir, lockDir string) 
 		add(filepath.Join(lockDir, candidate.name))
 	}
 	add(filepath.Join(lockDir, "package.json"), filepath.Join(lockDir, "pnpm-workspace.yaml"))
-	add(a.client.configInputs(dir, a.client.projectFlavor(project))...)
+	add(a.client.configInputs(dir, a.client.configFlavor(project))...)
 	out := make([]string, 0, len(seen))
 	for p := range seen {
 		out = append(out, p)

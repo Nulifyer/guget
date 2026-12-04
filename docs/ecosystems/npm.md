@@ -23,12 +23,20 @@ this page calls yarn 4. Any other `yarn.lock` belongs to yarn 1. The two
 read different configuration files, so Guget treats them as different
 tools.
 
+pnpm 11 also reads different files from pnpm 10. Guget follows pnpm 10's
+rules when the workspace root's or the project's `package.json` pins pnpm
+10 or older: in `packageManager`, such as `"pnpm@10.4.0"`, or else in a
+`devEngines.packageManager` entry named `pnpm`, whose version range counts
+as the lowest major it allows (`"^10.2.0"` is 10). Otherwise, pinned or not,
+Guget follows pnpm 11 and later. On this page, "pnpm 11" means pnpm 11 and
+later.
+
 ## Files Guget reads
 
 | File | What Guget reads |
 | --- | --- |
-| `package.json` | `name`, `version`, `packageManager`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and `pnpm.overrides`. |
-| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`. |
+| `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides` and `pnpm.patchedDependencies`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
+| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
 | `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. |
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
@@ -66,7 +74,7 @@ catalog entry, so every project that uses it moves together.
 An override that sets one package's version everywhere decides the
 requested version, as it decides what the tool installs: npm's and bun's
 `overrides`, yarn's and bun's `resolutions`, and pnpm's `overrides` in
-`pnpm-workspace.yaml` or `package.json`. Guget counts only an override
+`pnpm-workspace.yaml` (and, for pnpm 10, `package.json`). Guget counts only an override
 keyed by a bare package name whose value is a range. An update changes the
 override. Under npm, it also changes the root's own declaration, because
 npm refuses an override that disagrees with it.
@@ -81,9 +89,15 @@ The credential itself is never shown.
 
 Guget reads each tool's own files, as the tool does:
 
-- **npm and pnpm:** `~/.npmrc` (or the file `npm_config_userconfig`
-  names), then the nearest `.npmrc` above the project, then
-  `npm_config_registry`. Environment variables win over every `.npmrc`.
+- **npm and pnpm 10:** npm's global `npmrc`, then `~/.npmrc` (or the file
+  `npm_config_userconfig` names), then the nearest `.npmrc` above the
+  project, then `npm_config_registry`. Environment variables win over
+  every `.npmrc`. The global `npmrc` is `etc/npmrc` under npm's prefix: the
+  file `npm_config_globalconfig` or a `globalconfig=` line names, else the
+  prefix `npm_config_prefix`, a `prefix=` line, or `PREFIX` sets, else the
+  folder above the `bin` folder of the `node` on `PATH`.
+- **pnpm 11:** see [pnpm 11](#pnpm-11). pnpm 11 ignores `npm_config_*`
+  variables, npm's global `npmrc`, and the `.npmrc` of a workspace member.
 - **yarn 1:** the npm files, then `~/.yarnrc`, then each `.yarnrc` from the
   filesystem root down to the project. A nearer file wins. Credentials stay
   in `.npmrc`.
@@ -104,9 +118,70 @@ variable, so tokens can stay out of committed files:
 //npm.corp.example/:_authToken=${CORP_NPM_TOKEN}
 ```
 
+As in npm, `${NAME?}` is empty when `NAME` is unset, and `\${NAME}` is the
+text itself. A credential whose `${NAME}` is unset, or that is empty, is no
+credential: Guget sends the registry nothing, and the source does not show
+as signed in. `username` and `_password` pair up in any order and from
+different files. When a registry has several, `_authToken` wins, then
+`username` with `_password`, then `_auth`, as npm chooses.
+
 A registry on a port keeps the port in the key, such as
 `//localhost:4873/:_authToken=...`. A credential applies to the registry
 whose URL its key starts, the longest match winning.
+
+### pnpm 11
+
+pnpm 11 reads registries and credentials from these places, each winning
+over the ones before it:
+
+1. The auth files: `~/.npmrc` (or the file `PNPM_CONFIG_NPMRC_AUTH_FILE`,
+   `PNPM_CONFIG_USERCONFIG`, `npmrcAuthFile` in the global `config.yaml`, or
+   `NPM_CONFIG_USERCONFIG` names), then `auth.ini` in pnpm's config folder,
+   then the `.npmrc` in the workspace root, the folder of the nearest
+   `pnpm-workspace.yaml`. A member's own `.npmrc` is ignored.
+2. `registry` and `registries` in the global `config.yaml`, for the default
+   registry and the scopes the auth files leave unset.
+3. `registry`, `registries`, and `namedRegistries` in the workspace root's
+   `pnpm-workspace.yaml`.
+4. The `pnpm_config__auth` variable, then `pnpm_config_registry`.
+
+pnpm's config folder is `$PNPM_CONFIG_HOME`, else `$XDG_CONFIG_HOME/pnpm`,
+else `~/.config/pnpm` on Linux, `~/Library/Preferences/pnpm` on macOS, and
+`~/AppData/Local/pnpm/config` on Windows.
+
+`registries` takes either shape pnpm accepts:
+
+```yaml
+registries:
+  https://npm.corp.example/:
+    scopes: ["@corp"]
+    prefix: work
+  https://mirror.example/npm/:
+    scopes: ["@"]   # the default registry
+```
+
+or the older `default: <url>` and `"@corp": <url>` pairs. A `prefix`, or an
+entry in `namedRegistries`, names a registry that a dependency can ask for:
+`"lib": "work:^2.0.0"` comes from that registry, and an update keeps the
+`work:` prefix. `gh:` and `npmjs:` are built in. Under pnpm 10, or with an
+unknown prefix, such a dependency is not looked up anywhere.
+
+Credentials come from the auth files, from `pnpm_config_//<host>/:_authToken`
+variables, and from `_auth` in the global `config.yaml` or in
+`pnpm_config__auth`. A token can belong to one scope on a registry, as in
+`//npm.pkg.github.com/:@org-a:_authToken=...`. The workspace root's
+`.npmrc` is committed with the project, so, as pnpm does, Guget does not
+replace `${NAME}` in its credentials or registry URLs: such a credential is
+ignored, and such a registry cannot be reached. Setting
+`PNPM_CONFIG_NPMRC_AUTH_FILE` to that file makes it trusted.
+
+A `tokenHelper` in `~/.npmrc` or `auth.ini`, such as
+`//npm.corp.example/:tokenHelper=/usr/local/bin/corp-token`, is a program
+that prints a token. Guget runs it only when a request to that registry
+needs the credential, at most once per load, and stops it after 60 seconds.
+Its output is never shown or logged. A `tokenHelper` in the project's
+`.npmrc`, or with a relative path, is ignored. A registry with a helper
+shows as signed in until the helper fails.
 
 Yarn 4 takes `npmAuthToken` or `npmAuthIdent` at the top level, under a
 scope in `npmScopes`, or under a URL in `npmRegistries`, and
@@ -121,7 +196,8 @@ too. They are left out of the version list and are never an update target:
 | Tool | Setting |
 | --- | --- |
 | npm | `min-release-age` in `.npmrc`, in days. |
-| pnpm | `minimumReleaseAge` in `pnpm-workspace.yaml`, in minutes, and `minimumReleaseAgeExclude`. |
+| pnpm 10 | `minimumReleaseAge` in `pnpm-workspace.yaml`, in minutes, and `minimumReleaseAgeExclude`. |
+| pnpm 11 | The same, also from the global `config.yaml` and `PNPM_CONFIG_MINIMUM_RELEASE_AGE`. When none sets it, 1440 minutes (one day), as pnpm 11 defaults. Set `minimumReleaseAge: 0` to turn it off. |
 | yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml`, and `npmPreapprovedPackages`. |
 | bun | `minimumReleaseAge` under `[install]` in `bunfig.toml`, in seconds, and `minimumReleaseAgeExcludes`. |
 
@@ -137,6 +213,9 @@ A package's name reaches only the registry that installs it:
 - Only a package from `registry.npmjs.org` gets an npmjs.com link.
 - A search for `@corp/...` goes only to the registry configured for
   `@corp`.
+- Under pnpm 11, a scope routed by `registries` in `pnpm-workspace.yaml`,
+  and a dependency from a named registry such as `work:^2.0.0`, are asked
+  of that registry alone.
 
 ## Search for a package
 
@@ -292,6 +371,15 @@ as `latest`, an `npm:` alias, `workspace:`, `file:`, `link:`, git, or URL
 specs. Those rows are read-only, and the row says why. A `catalog:` spec
 updates the catalog entry.
 
+Under pnpm, Guget refuses an update that would leave a
+`patchedDependencies` entry unused, because `pnpm install` then fails. That
+is an entry for the installed version, such as `left-pad@1.3.0` or
+`zod@~3.22.0`, that the new version does not match, when nothing else in
+`pnpm-lock.yaml` still installs the old version. A patch keyed by the bare
+package name applies to every version and does not stop an update. Make the
+patch again for the new version with `pnpm patch`, or set
+`allowUnusedPatches: true`.
+
 Guget follows npm's version rules, which it checks against the node-semver
 that npm ships:
 
@@ -372,8 +460,11 @@ bun, or run `bun install --save-text-lockfile` to write `bun.lock`.
 **A private registry refuses access.** Check that the credential's key
 matches the registry URL exactly, including the port and path, such as
 `//npm.corp.example/npm/:_authToken=...`. Under yarn 4, the token belongs in
-`.yarnrc.yml`, not `.npmrc`. `guget sources --ecosystem npm` shows whether
-Guget found a credential for each registry.
+`.yarnrc.yml`, not `.npmrc`. Check that every `${NAME}` the credential uses
+is set. Under pnpm 11, a `${NAME}` in the workspace's own `.npmrc` is not
+replaced: move that line to `~/.npmrc` or pass the token in
+`pnpm_config_//<host>/:_authToken`. `guget sources --ecosystem npm` shows
+whether Guget found a credential for each registry.
 
 **Search finds only one package, or nothing.** The registry has no search,
 so Guget looks up the exact name. Type the package's full name, with its

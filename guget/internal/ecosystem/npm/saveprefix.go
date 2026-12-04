@@ -1,7 +1,6 @@
 package npm
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -120,10 +119,18 @@ func envValue(env func(string) string, names ...string) (string, bool) {
 	return "", false
 }
 
-// pnpmMajor is the pnpm major version project's packageManager field pins,
-// or a large number when it pins none, so that current behavior applies.
+// pnpmMajor is the pnpm major version project pins, or a large number when
+// it pins none, so that current behavior applies. The pin is the
+// packageManager field ("pnpm@10.4.0") of the project's or the workspace
+// root's package.json, or else its devEngines.packageManager entry named
+// pnpm, whose version range counts as the lowest major it allows ("^10.2.0"
+// and ">=10" are 10).
 func pnpmMajor(project ecosystem.Project) int {
-	for _, path := range []string{project.Manifest, project.WorkspaceRoot} {
+	paths := []string{project.Manifest, project.WorkspaceRoot}
+	if filepath.Base(project.WorkspaceRoot) == "pnpm-workspace.yaml" {
+		paths[1] = filepath.Join(filepath.Dir(project.WorkspaceRoot), "package.json")
+	}
+	for _, path := range paths {
 		if filepath.Base(path) != "package.json" {
 			continue
 		}
@@ -133,15 +140,45 @@ func pnpmMajor(project ecosystem.Project) int {
 		}
 		var m struct {
 			PackageManager string `json:"packageManager"`
+			DevEngines     struct {
+				PackageManager json.RawMessage `json:"packageManager"`
+			} `json:"devEngines"`
 		}
-		if json.Unmarshal(data, &m) == nil && strings.HasPrefix(m.PackageManager, "pnpm@") {
-			major, _, _ := strings.Cut(strings.TrimPrefix(m.PackageManager, "pnpm@"), ".")
-			if n, err := strconv.Atoi(major); err == nil {
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		if version, ok := strings.CutPrefix(m.PackageManager, "pnpm@"); ok {
+			if n, ok := leadingMajor(version); ok {
+				return n
+			}
+		}
+		type engine struct{ Name, Version string }
+		var engines []engine
+		if one := (engine{}); json.Unmarshal(m.DevEngines.PackageManager, &one) == nil && one.Name != "" {
+			engines = []engine{one}
+		} else {
+			json.Unmarshal(m.DevEngines.PackageManager, &engines)
+		}
+		for _, e := range engines {
+			if e.Name != "pnpm" {
+				continue
+			}
+			if n, ok := leadingMajor(strings.TrimLeft(e.Version, "^~>=v ")); ok {
 				return n
 			}
 		}
 	}
 	return 1 << 30
+}
+
+// leadingMajor reads the major version a version string starts with.
+func leadingMajor(version string) (int, bool) {
+	end := 0
+	for end < len(version) && version[end] >= '0' && version[end] <= '9' {
+		end++
+	}
+	n, err := strconv.Atoi(version[:end])
+	return n, err == nil
 }
 
 // npmrcSettings are the settings of the .npmrc files npm reads for a
@@ -158,28 +195,11 @@ func (s npmrcSettings) get(key string) (string, bool) {
 func (c *registryClient) npmrcValues(dir string) npmrcSettings {
 	out := npmrcSettings{}
 	read := func(path string) {
-		f, err := os.Open(path)
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || line[0] == '#' || line[0] == ';' {
-				continue
-			}
-			key, value, ok := strings.Cut(line, "=")
-			if !ok {
-				continue
-			}
-			out[strings.TrimSpace(key)] = expandBraces(strings.Trim(strings.TrimSpace(value), `"'`), c.env)
+		for _, e := range c.readNpmrc(path).entries {
+			out[e.key] = e.value
 		}
 	}
-	userrc := firstEnv(c.env, "NPM_CONFIG_USERCONFIG", "npm_config_userconfig")
-	if userrc == "" && c.home != "" {
-		userrc = filepath.Join(c.home, ".npmrc")
-	}
+	userrc := c.npmUserconfig()
 	if userrc != "" {
 		read(userrc)
 	}
@@ -197,14 +217,11 @@ func (c *registryClient) npmrcValues(dir string) npmrcSettings {
 
 // pnpmGlobalConfig is pnpm's global config.yaml, or nil.
 func (c *registryClient) pnpmGlobalConfig() *yamlNode {
-	base := c.env("XDG_CONFIG_HOME")
-	if !filepath.IsAbs(base) {
-		if c.home == "" {
-			return nil
-		}
-		base = filepath.Join(c.home, ".config")
+	dir := c.pnpmConfigDir()
+	if dir == "" {
+		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(base, "pnpm", "config.yaml"))
+	data, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
 	if err != nil {
 		return nil
 	}

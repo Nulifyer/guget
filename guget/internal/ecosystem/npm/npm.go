@@ -31,6 +31,10 @@ type Options struct {
 	// Env looks up environment variables for .npmrc and npm_config_*; nil
 	// uses os.Getenv.
 	Env func(string) string
+	// Environ lists the environment as KEY=value pairs, for pnpm's
+	// pnpm_config_//<host>/:_authToken variables. nil uses os.Environ when
+	// Env is nil too, and an empty environment otherwise.
+	Environ func() []string
 	// OSV answers advisory queries for registries without npm's bulk
 	// advisory endpoint; nil uses the public OSV API over HTTP.
 	OSV *osv.Client
@@ -206,14 +210,27 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			catalogs = catalogSources{yarnrcPath: filepath.Join(lockDir, ".yarnrc.yml")}
 			catalogs.yarnrc, warnings = yarnrcAt(yarnrcs, catalogs.yarnrcPath, warnings)
 		}
-		overrideKey := lockDir + "\x00" + project.Tool
+		// pnpm 11 and later read overrides from pnpm-workspace.yaml alone.
+		tool := project.Tool
+		if a.client.configFlavor(project) == flavorPnpm11 {
+			tool = flavorPnpm11
+		}
+		overrideKey := lockDir + "\x00" + tool
 		if _, ok := overrides[overrideKey]; !ok {
-			overrides[overrideKey] = loadOverrides(lockDir, project.Tool)
+			overrides[overrideKey] = loadOverrides(lockDir, tool)
 		}
 		for _, section := range dependencySections {
 			for _, name := range m.order[section] {
 				spec := m.sections[section][name]
 				dep := ecosystem.Dependency{Name: name, Kind: section, Role: sectionRoles[section], Spec: spec, EffectiveSpec: spec, VersionOwner: path}
+				// A pnpm named registry ("work:^2.0.0") serves the package
+				// from its own URL, whatever its scope routes to.
+				namedSource := ""
+				if prefix, rest, ok := specProtocol(spec); ok {
+					if url, known := registries.named[prefix]; known && registryPackage(rest) && !strings.Contains(rest, "@") {
+						namedSource, dep.EffectiveSpec = url, rest
+					}
+				}
 				if strings.HasPrefix(spec, "catalog:") {
 					catalog := strings.TrimPrefix(spec, "catalog:")
 					owner, effective := catalogs.entry(catalog, name)
@@ -237,6 +254,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 						// yarn locks a catalog or resolution by its range.
 						dep.Resolved = lock.resolved(rel, m.Name, name, dep.EffectiveSpec)
 					}
+					if namedSource != "" {
+						if _, version, ok := specProtocol(dep.Resolved); ok {
+							dep.Resolved = version
+						}
+					}
 				}
 				if linked && sibling != nil {
 					dep.Resolved = sibling.Version
@@ -251,7 +273,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 						dep.Edit.Reason = fmt.Sprintf("%s sets the version: %s", filepath.ToSlash(owner), dep.Edit.Reason)
 					}
 				}
-				if !linked && registryPackage(dep.EffectiveSpec) {
+				switch {
+				case linked:
+				case namedSource != "" && dep.EffectiveSpec != "" && dep.Via != ecosystem.ViaOverride:
+					dep.Source = namedSource
+				case namedSource == "" && registryPackage(dep.EffectiveSpec):
 					dep.Source = registries.registryFor(name)
 				}
 				project.Dependencies = append(project.Dependencies, dep)
@@ -404,11 +430,33 @@ func registryPackage(spec string) bool {
 			return false
 		}
 	}
+	if _, _, ok := specProtocol(spec); ok {
+		// Any other protocol, such as a pnpm named registry ("work:^1.0.0")
+		// or jsr:, names no version of the default registry's package.
+		return false
+	}
 	if strings.Contains(spec, "/") && !strings.ContainsAny(spec, "<>=^~ ") {
 		return false // user/repo GitHub shorthand
 	}
 	return true
 }
+
+// specProtocol splits a spec that starts with a protocol or named-registry
+// prefix, "work:^2.0.0", into "work" and "^2.0.0".
+func specProtocol(spec string) (prefix, rest string, ok bool) {
+	prefix, rest, ok = strings.Cut(spec, ":")
+	if !ok || prefix == "" || !isLetter(prefix[0]) {
+		return "", "", false
+	}
+	for i := 1; i < len(prefix); i++ {
+		if c := prefix[i]; !isLetter(c) && !(c >= '0' && c <= '9') && c != '.' && c != '_' && c != '-' {
+			return "", "", false
+		}
+	}
+	return prefix, rest, true
+}
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 func editSupport(spec string) ecosystem.EditSupport {
 	switch {

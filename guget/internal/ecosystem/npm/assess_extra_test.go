@@ -276,7 +276,7 @@ func TestReleaseAgeGateHidesYoungVersions(t *testing.T) {
 		"package.json":              `{"name":"root","private":true}`,
 		"packages/app/package.json": `{"name":"app","dependencies":{"left-pad":"^1.0.0"},"devDependencies":{"typescript":"~5.9.0"}}`,
 	})
-	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": registry.URL}), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
+	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"pnpm_config_registry": registry.URL}), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
 	p := loadDir(t, a, root)["packages/app/package.json"]
 	if p.Tool != "pnpm" {
 		t.Fatalf("tool = %s", p.Tool)

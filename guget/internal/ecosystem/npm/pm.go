@@ -18,13 +18,16 @@ import (
 var _ ecosystem.PackageManager = (*Adapter)(nil)
 
 // Registries lists the registries project's configuration names: the
-// default registry and one per configured scope, public ones first. A
-// registry is authenticated when guget found a credential for its URL.
+// default registry, one per configured scope, and, for pnpm 11 and later,
+// one per configured named-registry prefix ("work:"), public ones first. A
+// registry is authenticated when guget found a usable credential for it: a
+// token that does not wait on an unset environment variable, or a pnpm
+// token helper that has not failed.
 func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	cfg := a.client.projectConfig(project)
 	out := []ecosystem.Registry{{
 		URL: cfg.registry, Scope: "all", Public: isPublicRegistry(cfg.registry),
-		Authenticated: cfg.authorization(cfg.registry) != "", ConfiguredIn: cfg.origin[""],
+		Authenticated: cfg.hasCredential(cfg.registry, ""), ConfiguredIn: cfg.origin[""],
 	}}
 	scopes := make([]string, 0, len(cfg.scopes))
 	for scope := range cfg.scopes {
@@ -35,7 +38,21 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 		reg := cfg.scopes[scope]
 		out = append(out, ecosystem.Registry{
 			Name: scope, URL: reg, Scope: scope + "/*", Public: isPublicRegistry(reg),
-			Authenticated: cfg.authorization(reg) != "", ConfiguredIn: cfg.origin[scope],
+			Authenticated: cfg.hasCredential(reg, scope+"/x"), ConfiguredIn: cfg.origin[scope],
+		})
+	}
+	prefixes := make([]string, 0, len(cfg.named))
+	for prefix := range cfg.named {
+		if cfg.origin[prefix+":"] != "" {
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	sort.Strings(prefixes)
+	for _, prefix := range prefixes {
+		reg := cfg.named[prefix]
+		out = append(out, ecosystem.Registry{
+			Name: prefix, URL: reg, Scope: prefix + ":", Public: isPublicRegistry(reg),
+			Authenticated: cfg.hasCredential(reg, ""), ConfiguredIn: cfg.origin[prefix+":"],
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Public && !out[j].Public })
@@ -86,7 +103,7 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	}
 	cfg := a.client.projectConfig(project)
 	registry := searchRegistry(cfg, query)
-	auth := cfg.authorization(registry)
+	auth := cfg.authFor(registry, query)
 	size := min(limit, 250) // the registry's largest page
 	resp, err := a.client.fetch.Do(ctx, fetch.Request{
 		URL:  registry + "-/v1/search?text=" + url.QueryEscape(query) + "&size=" + strconv.Itoa(size),
@@ -119,6 +136,18 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	return out, nil
 }
 
+// declaredRegistry is the registry name comes from in project: the source
+// of its declaration when project declares it (a pnpm named registry such as
+// "work:^2.0.0" names its own), otherwise the registry its scope routes to.
+func declaredRegistry(project ecosystem.Project, cfg *registryConfig, name string) string {
+	for _, dep := range project.Dependencies {
+		if dep.Name == name && dep.Source != "" {
+			return dep.Source
+		}
+	}
+	return cfg.registryFor(name)
+}
+
 // searchRegistry is the registry that serves query: the registry of its
 // scope when it starts with one ("@corp" or "@corp/name"), otherwise the
 // default.
@@ -137,7 +166,7 @@ func (a *Adapter) exactSearch(ctx context.Context, cfg *registryConfig, registry
 		// "@corp" alone names a scope, not a package.
 		return []ecosystem.SearchResult{}, nil
 	}
-	doc, err := a.client.packument(ctx, cfg, query, false)
+	doc, err := a.client.packument(ctx, cfg, registry, query, false)
 	switch {
 	case fetch.IsNotFound(err):
 		return []ecosystem.SearchResult{}, nil
@@ -159,8 +188,8 @@ func (a *Adapter) exactSearch(ctx context.Context, cfg *registryConfig, registry
 // would refuse to install yet are left out.
 func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
 	cfg := a.client.projectConfig(project)
-	registry := cfg.registryFor(name)
-	doc, err := a.client.packument(ctx, cfg, name, true)
+	registry := declaredRegistry(project, cfg, name)
+	doc, err := a.client.packument(ctx, cfg, registry, name, true)
 	if err != nil {
 		if fetch.IsNotFound(err) {
 			return ecosystem.PackageInfo{}, fmt.Errorf("%s has no package %s", registry, name)
@@ -223,16 +252,17 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 // as optional.
 func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, name, version string) ([]ecosystem.DeclaredDependency, error) {
 	cfg := a.client.projectConfig(project)
-	doc, err := a.client.packument(ctx, cfg, name, false)
+	registry := declaredRegistry(project, cfg, name)
+	doc, err := a.client.packument(ctx, cfg, registry, name, false)
 	if err != nil {
 		if fetch.IsNotFound(err) {
-			return nil, fmt.Errorf("%s has no package %s", cfg.registryFor(name), name)
+			return nil, fmt.Errorf("%s has no package %s", registry, name)
 		}
 		return nil, err
 	}
 	meta, ok := doc.Versions[version]
 	if !ok {
-		return nil, fmt.Errorf("%s has no version %s of %s", cfg.registryFor(name), version, name)
+		return nil, fmt.Errorf("%s has no version %s of %s", registry, version, name)
 	}
 	out := []ecosystem.DeclaredDependency{}
 	add := func(kind string, deps map[string]string, skip map[string]string, condition func(string) string) {
