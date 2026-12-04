@@ -66,7 +66,7 @@ func TestCompatibilityForTargets(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.version.compatibilityFor(tc.targets); got != tc.want {
+			if got := tc.version.CompatibilityFor(tc.targets); got != tc.want {
 				t.Fatalf("compatibilityFor = %v, want %v", got, tc.want)
 			}
 			if got := versionCompatible(tc.version, tc.targets); got != tc.compatible {

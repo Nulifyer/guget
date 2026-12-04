@@ -34,7 +34,7 @@ func nugetUpdateInput(info *PackageInfo, refs []PackageReference, frameworks set
 			Version:    v.SemVer.String(),
 			Prerelease: v.SemVer.IsPreRelease(),
 			Unlisted:   v.Unlisted,
-			Compat:     nugetCompatibility(v.compatibilityFor(frameworks)),
+			Compat:     nugetCompatibility(v.CompatibilityFor(frameworks)),
 		})
 	}
 	for _, ref := range refs {

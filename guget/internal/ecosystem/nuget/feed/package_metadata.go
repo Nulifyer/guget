@@ -1,4 +1,4 @@
-package main
+package feed
 
 import (
 	"context"
@@ -9,35 +9,36 @@ import (
 	"sync"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
-// sourceFailure is one source's failure to answer a metadata request. A
+// SourceFailure is one source's failure to answer a metadata request. A
 // source that answers "not found" has not failed.
-type sourceFailure struct {
+type SourceFailure struct {
 	Source string
 	Err    error
 }
 
-// packageMetadata is the merged metadata for one package across every source
+// PackageMetadata is the merged metadata for one package across every source
 // its package source mapping allows.
-type packageMetadata struct {
+type PackageMetadata struct {
 	Info *PackageInfo
 	// Source names the source the package-level metadata came from: the one
 	// providing the newest listed stable version (as SearchExact chooses).
 	Source string
 	// Failures lists sources that failed while others may have answered, so
 	// Info can lack versions those sources have.
-	Failures []sourceFailure
+	Failures []SourceFailure
 	// Err is set when no source supplied the package.
 	Err error
 	// AuditFailures lists sources whose vulnerability data
 	// (VulnerabilityInfo) was unavailable, so Info can lack vulnerabilities
 	// they know of.
-	AuditFailures []sourceFailure
+	AuditFailures []SourceFailure
 }
 
-// fetchPackageMetadata asks every allowed source for packageID in parallel
+// FetchPackageMetadata asks every allowed source for packageID in parallel
 // and merges the listed versions, as NuGet does when it looks for the latest
 // version (PackageUpdateIO.GetLatestVersionAsync queries each mapped source
 // and takes the highest). A failing source is reported, not fatal, while
@@ -45,9 +46,9 @@ type packageMetadata struct {
 //
 // The services are filtered by the workspace view of the mapping, which lets
 // a source serve a package when any project may use it. Decisions for a
-// project use fetchScopedPackageMetadata.
-func fetchPackageMetadata(ctx context.Context, services []*NugetService, mapping *PackageSourceMapping, packageID string) packageMetadata {
-	return fetchMetadataFrom(ctx, FilterServices(services, mapping, packageID), noEligibleSource(services, mapping.IsConfigured(), packageID), packageID)
+// project use FetchScopedPackageMetadata.
+func FetchPackageMetadata(ctx context.Context, services []*NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string) PackageMetadata {
+	return fetchMetadataFrom(ctx, nugetconfig.FilterServices(services, mapping, packageID), noEligibleSource(services, mapping.IsConfigured(), packageID), packageID)
 }
 
 // noEligibleSource is the error for a package no available source may supply.
@@ -58,19 +59,19 @@ func noEligibleSource(services []*NugetService, mapped bool, packageID string) e
 	return fmt.Errorf("package source mapping allows no available source for %q", packageID)
 }
 
-// fetchScopedPackageMetadata returns packageID's metadata for each scope
+// FetchScopedPackageMetadata returns packageID's metadata for each scope
 // index, each from only the sources that scope may use for the package.
 // Scopes that may use the same sources share one fetch, so a workspace with
 // one source configuration asks each source once per package.
-// auditScopedMetadata adds the vulnerability data of each scope's audit
+// AuditScopedMetadata adds the vulnerability data of each scope's audit
 // sources.
-func fetchScopedPackageMetadata(ctx context.Context, services []*NugetService, mapping *PackageSourceMapping, packageID string, scopes []int) map[int]packageMetadata {
+func FetchScopedPackageMetadata(ctx context.Context, services []*NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int) map[int]PackageMetadata {
 	positions := make(map[*NugetService]int, len(services))
 	for i, service := range services {
 		positions[service] = i
 	}
-	result := make(map[int]packageMetadata, len(scopes))
-	fetched := make(map[string]packageMetadata)
+	result := make(map[int]PackageMetadata, len(scopes))
+	fetched := make(map[string]PackageMetadata)
 	for _, scope := range scopes {
 		eligible := nugetconfig.EligibleServices(mapping, services, scope, packageID)
 		empty := noEligibleSource(services, mapping.ScopeMapped(scope), packageID)
@@ -91,17 +92,17 @@ func fetchScopedPackageMetadata(ctx context.Context, services []*NugetService, m
 	return result
 }
 
-// auditScopedMetadata returns byScope with the vulnerabilities each scope's
+// AuditScopedMetadata returns byScope with the vulnerabilities each scope's
 // audit sources (or package sources) list in their VulnerabilityInfo added
 // to its versions. Scopes that share metadata and vulnerability sources
-// share the result, so intersectScopedMetadata still sees one part.
-func auditScopedMetadata(ctx context.Context, mapping *PackageSourceMapping, byScope map[int]packageMetadata) map[int]packageMetadata {
+// share the result, so IntersectScopedMetadata still sees one part.
+func AuditScopedMetadata(ctx context.Context, mapping *nugetconfig.PackageSourceMapping, byScope map[int]PackageMetadata) map[int]PackageMetadata {
 	type shared struct {
 		info    *PackageInfo
 		sources string
 	}
-	audited := make(map[shared]packageMetadata)
-	result := make(map[int]packageMetadata, len(byScope))
+	audited := make(map[shared]PackageMetadata)
+	result := make(map[int]PackageMetadata, len(byScope))
 	for scope, metadata := range byScope {
 		sources := mapping.VulnerabilitySources(scope)
 		if len(sources) == 0 || metadata.Info == nil {
@@ -115,7 +116,7 @@ func auditScopedMetadata(ctx context.Context, mapping *PackageSourceMapping, byS
 		id := shared{metadata.Info, key.String()}
 		annotated, ok := audited[id]
 		if !ok {
-			annotated = withKnownVulnerabilities(ctx, sources, metadata)
+			annotated = WithKnownVulnerabilities(ctx, sources, metadata)
 			audited[id] = annotated
 		}
 		result[scope] = annotated
@@ -123,11 +124,11 @@ func auditScopedMetadata(ctx context.Context, mapping *PackageSourceMapping, byS
 	return result
 }
 
-// errNoCommonVersion reports a package whose referencing projects use
+// ErrNoCommonVersion reports a package whose referencing projects use
 // different sources that have no version in common.
-var errNoCommonVersion = errors.New("no version is available from the sources of every project that references it")
+var ErrNoCommonVersion = errors.New("no version is available from the sources of every project that references it")
 
-// intersectScopedMetadata combines one package's metadata from several
+// IntersectScopedMetadata combines one package's metadata from several
 // scopes into what every one of them can use: only the versions (by NuGet
 // version equality) each scope has, unlisted when any scope lists it so.
 // Package-level fields come from a scope that supplies the newest common
@@ -135,25 +136,25 @@ var errNoCommonVersion = errors.New("no version is available from the sources of
 // are those any scope knows of, since restore reports an advisory for the
 // project whose audit sources list it. A scope without metadata leaves
 // nothing every scope can use, so its error is the result.
-func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) packageMetadata {
-	var parts []packageMetadata
-	var failures, auditFailures []sourceFailure
+func IntersectScopedMetadata(scopes []int, byScope map[int]PackageMetadata) PackageMetadata {
+	var parts []PackageMetadata
+	var failures, auditFailures []SourceFailure
 	seen := make(map[*PackageInfo]bool)
 	for _, scope := range scopes {
 		metadata := byScope[scope]
 		for _, failure := range metadata.Failures {
-			if !slices.ContainsFunc(failures, func(f sourceFailure) bool { return f.Source == failure.Source }) {
+			if !slices.ContainsFunc(failures, func(f SourceFailure) bool { return f.Source == failure.Source }) {
 				failures = append(failures, failure)
 			}
 		}
 		for _, failure := range metadata.AuditFailures {
-			if !slices.ContainsFunc(auditFailures, func(f sourceFailure) bool { return f.Source == failure.Source }) {
+			if !slices.ContainsFunc(auditFailures, func(f SourceFailure) bool { return f.Source == failure.Source }) {
 				auditFailures = append(auditFailures, failure)
 			}
 		}
 		if metadata.Err != nil || metadata.Info == nil {
 			if metadata.Err == nil {
-				metadata.Err = errPackageNotFound
+				metadata.Err = ErrPackageNotFound
 			}
 			metadata.Failures = failures
 			metadata.AuditFailures = auditFailures
@@ -165,7 +166,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 		}
 	}
 	if len(parts) == 0 {
-		return packageMetadata{Err: errPackageNotFound, AuditFailures: auditFailures}
+		return PackageMetadata{Err: ErrPackageNotFound, AuditFailures: auditFailures}
 	}
 	if len(parts) == 1 {
 		parts[0].Failures = failures
@@ -196,7 +197,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 			p.vulnerabilities = mergeVulnerabilities(p.vulnerabilities, v.Vulnerabilities)
 		}
 	}
-	common := func(part packageMetadata) []PackageVersion {
+	common := func(part PackageMetadata) []PackageVersion {
 		var kept []PackageVersion
 		for _, v := range part.Info.Versions {
 			if p := versions[v.SemVer.VersionKey()]; p != nil && p.count == len(parts) {
@@ -208,27 +209,27 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 				kept = append(kept, v)
 			}
 		}
-		sortVersionsDesc(kept)
+		SortVersionsDesc(kept)
 		return kept
 	}
 	first := common(parts[0])
 	if len(first) == 0 {
-		return packageMetadata{Failures: failures, AuditFailures: auditFailures, Err: fmt.Errorf("package %q: %w", parts[0].Info.ID, errNoCommonVersion)}
+		return PackageMetadata{Failures: failures, AuditFailures: auditFailures, Err: fmt.Errorf("package %q: %w", parts[0].Info.ID, ErrNoCommonVersion)}
 	}
 	newest := newestForMetadata(first)
 	chosen, chosenVersions := parts[0], first
 	for _, part := range parts {
-		if latest := ParseSemVer(part.Info.LatestVersion); latest.IsValid() && latest.Equal(newest.SemVer) {
+		if latest := nugetversion.ParseSemVer(part.Info.LatestVersion); latest.IsValid() && latest.Equal(newest.SemVer) {
 			chosen, chosenVersions = part, common(part)
 			break
 		}
 	}
 	merged := *chosen.Info
 	merged.Versions = chosenVersions
-	if latest := ParseSemVer(merged.LatestVersion); !latest.IsValid() || !latest.Equal(newest.SemVer) {
+	if latest := nugetversion.ParseSemVer(merged.LatestVersion); !latest.IsValid() || !latest.Equal(newest.SemVer) {
 		merged.LatestVersion = newest.SemVer.String()
 	}
-	return packageMetadata{Info: &merged, Source: chosen.Source, Failures: failures, AuditFailures: auditFailures}
+	return PackageMetadata{Info: &merged, Source: chosen.Source, Failures: failures, AuditFailures: auditFailures}
 }
 
 // newestForMetadata returns the version SearchExact takes package-level
@@ -251,9 +252,9 @@ func newestForMetadata(versions []PackageVersion) PackageVersion {
 
 // fetchMetadataFrom asks each eligible service for packageID in parallel and
 // merges the answers. empty is the error when no service is eligible.
-func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty error, packageID string) packageMetadata {
+func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty error, packageID string) PackageMetadata {
 	if len(eligible) == 0 {
-		return packageMetadata{Err: empty}
+		return PackageMetadata{Err: empty}
 	}
 	type answer struct {
 		info *PackageInfo
@@ -271,12 +272,12 @@ func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty erro
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return packageMetadata{Err: err}
+		return PackageMetadata{Err: err}
 	}
 
 	var found []*PackageInfo
 	var foundSources []string
-	var failures []sourceFailure
+	var failures []SourceFailure
 	var notFound error
 	var nugetOrg *PackageInfo
 	for i, a := range answers {
@@ -288,39 +289,39 @@ func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty erro
 			if strings.EqualFold(name, "nuget.org") {
 				nugetOrg = a.info
 			}
-		case errors.Is(a.err, errPackageNotFound):
+		case errors.Is(a.err, ErrPackageNotFound):
 			if notFound == nil {
 				notFound = a.err
 			}
 		default:
 			err := a.err
 			if err == nil {
-				err = fmt.Errorf("package %q %w", packageID, errPackageNotFound)
+				err = fmt.Errorf("package %q %w", packageID, ErrPackageNotFound)
 			}
 			logging.Debug("Source [%s] failed for %s: %v", name, packageID, err)
-			failures = append(failures, sourceFailure{Source: name, Err: err})
+			failures = append(failures, SourceFailure{Source: name, Err: err})
 		}
 	}
 	if len(found) == 0 {
 		switch len(failures) {
 		case 0:
-			return packageMetadata{Err: notFound}
+			return PackageMetadata{Err: notFound}
 		case 1:
-			return packageMetadata{Failures: failures, Err: failures[0].Err}
+			return PackageMetadata{Failures: failures, Err: failures[0].Err}
 		}
 		parts := make([]string, len(failures))
 		for i, failure := range failures {
 			parts[i] = failure.Source + ": " + failure.Err.Error()
 		}
-		return packageMetadata{Failures: failures, Err: fmt.Errorf("every source failed: %s", strings.Join(parts, "; "))}
+		return PackageMetadata{Failures: failures, Err: fmt.Errorf("every source failed: %s", strings.Join(parts, "; "))}
 	}
 
 	info, source := mergePackageInfos(found, foundSources)
 	if nugetOrg != nil && !strings.EqualFold(source, "nuget.org") {
 		info.NugetOrgURL = "https://www.nuget.org/packages/" + nugetOrg.ID
-		enrichFromNugetOrg(info, nugetOrg)
+		EnrichFromNugetOrg(info, nugetOrg)
 	}
-	return packageMetadata{Info: info, Source: source, Failures: failures}
+	return PackageMetadata{Info: info, Source: source, Failures: failures}
 }
 
 // mergePackageInfos merges one package's metadata from several sources,
@@ -352,7 +353,7 @@ func mergePackageInfos(infos []*PackageInfo, sources []string) (*PackageInfo, st
 			}
 		}
 	}
-	sortVersionsDesc(versions)
+	SortVersionsDesc(versions)
 
 	var meta *PackageVersion
 	for _, accept := range []func(PackageVersion) bool{
@@ -383,4 +384,38 @@ func mergePackageInfos(infos []*PackageInfo, sources []string) (*PackageInfo, st
 	merged := *infos[chosen]
 	merged.Versions = versions
 	return &merged, sources[chosen]
+}
+
+// EnrichFromNugetOrg merges vulnerability and metadata from nuget.org into
+// a PackageInfo fetched from a private feed.
+func EnrichFromNugetOrg(info, nugetInfo *PackageInfo) {
+	// Build a version→vulnerabilities map from nuget.org data.
+	nugetVersions := make(map[string]PackageVersion, len(nugetInfo.Versions))
+	nugetVulns := make(map[string][]PackageVulnerability, len(nugetInfo.Versions))
+	for _, v := range nugetInfo.Versions {
+		nugetVersions[v.SemVer.VersionKey()] = v
+		if len(v.Vulnerabilities) > 0 {
+			nugetVulns[v.SemVer.VersionKey()] = v.Vulnerabilities
+		}
+	}
+
+	for i := range info.Versions {
+		key := info.Versions[i].SemVer.VersionKey()
+		if public, ok := nugetVersions[key]; ok {
+			info.Versions[i].NugetOrgPublished = public.Published
+		}
+		if len(info.Versions[i].Vulnerabilities) == 0 {
+			if vulns, ok := nugetVulns[key]; ok {
+				info.Versions[i].Vulnerabilities = vulns
+			}
+		}
+	}
+
+	if info.ProjectURL == "" {
+		info.ProjectURL = nugetInfo.ProjectURL
+	}
+	if info.RepositoryURL == "" {
+		info.RepositoryType = nugetInfo.RepositoryType
+		info.RepositoryURL = nugetInfo.RepositoryURL
+	}
 }

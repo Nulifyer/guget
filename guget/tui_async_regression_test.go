@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -98,7 +99,7 @@ func TestRegressionNuSpecReadsCompleteHTTPBody(t *testing.T) {
 	}))
 	defer server.Close()
 	defer unblock()
-	svc := &NugetService{client: server.Client(), flatBase: server.URL}
+	svc := feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), FlatBase: server.URL})
 	done := make(chan string, 1)
 	go func() { done <- svc.FetchNuspec("Example", "1.0.0") }()
 	select {
@@ -134,7 +135,7 @@ func TestRegressionClosedNuSpecOverlayCancelsHTTP(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.releaseNotes = newReleaseNotesOverlay(m, "Example")
 	m.releaseNotes.activeTab = tabNuSpec
-	m.releaseNotes.nsSvc = &NugetService{client: server.Client(), flatBase: server.URL}
+	m.releaseNotes.nsSvc = feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), FlatBase: server.URL})
 	m.releaseNotes.nsPkgID = "Example"
 	m.releaseNotes.nsVersions = []string{"2.0.0", "1.0.0"}
 	cmd := m.releaseNotes.selectCursor(1)
@@ -158,7 +159,7 @@ func TestRegressionSearchFetchHonorsSelectedResultSource(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"items":[{"items":[{"catalogEntry":{"id":"Example","version":%q,"projectUrl":"https://example.invalid/"}}]}]}`, version)
 		}))
-		return &NugetService{client: server.Client(), regBase: server.URL + "/", sourceName: source}, server
+		return feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), RegBase: server.URL + "/", SourceName: source}), server
 	}
 	first, firstServer := makeSource("first", "1.0.0")
 	defer firstServer.Close()

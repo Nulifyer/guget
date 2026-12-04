@@ -1,10 +1,11 @@
-package main
+package feed
 
 import (
 	"context"
 	"fmt"
 	"sync"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -14,8 +15,8 @@ import (
 // discovery or waits for network I/O.
 type deferredNugetService struct {
 	mu         sync.Mutex
-	source     NugetSource
-	configured []NugetSource
+	source     nugetconfig.Source
+	configured []nugetconfig.Source
 	attempt    *nugetServiceAttempt
 }
 
@@ -27,7 +28,7 @@ type nugetServiceAttempt struct {
 	canceled bool
 }
 
-func newDeferredNugetService(source NugetSource, configured []NugetSource) (*NugetService, error) {
+func NewDeferredNugetService(source nugetconfig.Source, configured []nugetconfig.Source) (*NugetService, error) {
 	if !source.IsHTTP() {
 		return nil, fmt.Errorf("source is restore-only; metadata browsing requires an HTTP(S) NuGet V3 service index")
 	}

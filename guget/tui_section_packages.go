@@ -417,7 +417,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 // decision as assessPackage, so the picker, its default cursor and the
 // Available column agree.
 func versionCompatible(v PackageVersion, targets set.Set[TargetFramework]) bool {
-	return v.compatibilityFor(targets) != FrameworkIncompatible
+	return v.CompatibilityFor(targets) != FrameworkIncompatible
 }
 
 // defaultVersionCursor returns the index, in a newest-first sorted slice, of

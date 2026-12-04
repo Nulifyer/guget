@@ -1,4 +1,4 @@
-package main
+package feed
 
 import (
 	"bufio"
@@ -41,10 +41,10 @@ var interactive struct {
 // and a later source can use the token the first sign-in cached.
 var signIn sync.Mutex
 
-// setInteractiveCredentials turns interactive sign-in on or off for the
+// SetInteractiveCredentials turns interactive sign-in on or off for the
 // process, writing provider prompts to prompt. The returned function
 // restores the previous state.
-func setInteractiveCredentials(on bool, prompt io.Writer) func() {
+func SetInteractiveCredentials(on bool, prompt io.Writer) func() {
 	if _, isFile := prompt.(*os.File); prompt != nil && !isFile {
 		// Provider stderr is copied in from another goroutine.
 		prompt = &lockedWriter{w: prompt}
@@ -72,8 +72,8 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// interactiveCredentials reports whether credential providers may prompt.
-func interactiveCredentials() bool {
+// InteractiveCredentials reports whether credential providers may prompt.
+func InteractiveCredentials() bool {
 	interactive.mu.Lock()
 	defer interactive.mu.Unlock()
 	return interactive.on
@@ -92,7 +92,7 @@ func credentialPromptOutput() io.Writer {
 
 // providerTimeout is how long one provider call may take.
 func providerTimeout() time.Duration {
-	if interactiveCredentials() {
+	if InteractiveCredentials() {
 		return interactiveCredentialTimeout
 	}
 	return 10 * time.Second
@@ -136,7 +136,7 @@ func fetchFromCredentialProvider(sourceURL, sourceName string, isRetry bool) (*s
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("no credential providers found")
 	}
-	if interactiveCredentials() {
+	if InteractiveCredentials() {
 		signIn.Lock()
 		defer signIn.Unlock()
 	}
@@ -440,7 +440,7 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 		retryStr = "true"
 	}
 	args := []string{"-Uri", sourceURL, "-NonInteractive", "-IsRetry", retryStr}
-	if interactiveCredentials() {
+	if InteractiveCredentials() {
 		args = []string{"-Uri", sourceURL, "-IsRetry", retryStr}
 	}
 	if provider.isDLL {
@@ -450,7 +450,7 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 	} else {
 		cmd = exec.CommandContext(ctx, provider.path, args...)
 	}
-	if interactiveCredentials() {
+	if InteractiveCredentials() {
 		cmd.Stderr = credentialPromptOutput()
 	}
 	out, err := cmd.Output()
@@ -487,7 +487,7 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 
 // invokeProviderV2 calls a credential provider using the V2 stdin/stdout JSON protocol.
 func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry bool) (*sourceCredential, error) {
-	prompting := interactiveCredentials()
+	prompting := InteractiveCredentials()
 	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout())
 	defer cancel()
 

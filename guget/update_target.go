@@ -170,7 +170,7 @@ func assessFloors(info *PackageInfo, computed packageFloors, frameworks set.Set[
 		if a.Candidate != nil && !needStable {
 			continue
 		}
-		compatibility := v.compatibilityFor(frameworks)
+		compatibility := v.CompatibilityFor(frameworks)
 		if policy.ChecksCompatibility() && compatibility == FrameworkIncompatible {
 			continue
 		}

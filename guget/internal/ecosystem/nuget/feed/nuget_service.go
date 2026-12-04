@@ -1,4 +1,4 @@
-package main
+package feed
 
 import (
 	"bufio"
@@ -17,6 +17,9 @@ import (
 	"sync"
 	"time"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
 )
@@ -96,12 +99,12 @@ type adoVersion struct {
 
 // PackageVersion is an enriched version with semver + framework info.
 type PackageVersion struct {
-	SemVer            SemVer
-	NugetOrgPublished time.Time              // public feed date, retained separately from the selected source
-	Published         time.Time              // when this version was published
-	Frameworks        []TargetFramework      // target frameworks this version supports
-	Vulnerabilities   []PackageVulnerability // CVE advisories for this specific version
-	DependencyGroups  []dependencyGroup      // declared dependencies, for dep tree overlay
+	SemVer            nugetversion.SemVer
+	NugetOrgPublished time.Time                   // public feed date, retained separately from the selected source
+	Published         time.Time                   // when this version was published
+	Frameworks        []framework.TargetFramework // target frameworks this version supports
+	Vulnerabilities   []PackageVulnerability      // CVE advisories for this specific version
+	DependencyGroups  []DependencyGroup           // declared dependencies, for dep tree overlay
 	// Unlisted versions stay visible (a project may already use one) but are
 	// never chosen as a latest or default version.
 	Unlisted bool
@@ -167,7 +170,7 @@ type registrationLeaf struct {
 	Repository       *repositoryMeta        `json:"repository"`
 	Listed           *bool                  `json:"listed"`
 	Published        string                 `json:"published"`
-	DependencyGroups []dependencyGroup      `json:"dependencyGroups"`
+	DependencyGroups []DependencyGroup      `json:"dependencyGroups"`
 	Vulnerabilities  []PackageVulnerability `json:"vulnerabilities"`
 	Deprecation      *deprecationRaw        `json:"deprecation"`
 }
@@ -177,12 +180,12 @@ type repositoryMeta struct {
 	URL  string `json:"url"`
 }
 
-type dependencyGroup struct {
+type DependencyGroup struct {
 	TargetFramework string              `json:"targetFramework"` // e.g. ".NETStandard2.0", "net6.0"
-	Dependencies    []packageDependency `json:"dependencies"`
+	Dependencies    []PackageDependency `json:"dependencies"`
 }
 
-type packageDependency struct {
+type PackageDependency struct {
 	ID    string `json:"id"`
 	Range string `json:"range"`
 }
@@ -222,9 +225,9 @@ func (d *deprecationRaw) toDeprecation() *PackageDeprecation {
 	return &PackageDeprecation{Message: d.Message, Reasons: append([]string(nil), d.Reasons...), AlternatePackageID: d.AlternatePackage.ID}
 }
 
-// errPackageNotFound reports that a source has no version of a package. It
+// ErrPackageNotFound reports that a source has no version of a package. It
 // is an answer, not a source failure.
-var errPackageNotFound = errors.New("not found")
+var ErrPackageNotFound = errors.New("not found")
 
 // authTransport injects Basic Auth and, like NuGet restore, asks credential
 // providers when a feed answers 401 or 403.
@@ -239,7 +242,7 @@ type authTransport struct {
 	retried    bool      // true after a cache-clear retry has been attempted
 }
 
-func newAuthTransport(source NugetSource) *authTransport {
+func newAuthTransport(source nugetconfig.Source) *authTransport {
 	username := source.Username
 	// GitHub Packages serves public packages to Basic Auth user "nobody"
 	// with an empty password, but rejects anonymous requests.
@@ -390,6 +393,39 @@ type NugetService struct {
 	// upstreamSearchBases caches the resolved SearchQueryService URL for each
 	// upstream source index, avoiding re-fetching the service index on every search.
 	upstreamSearchBases sync.Map // map[serviceIndexURL]string
+}
+
+// Endpoints are a source's resolved V3 endpoints, for a service that does
+// not read its service index.
+type Endpoints struct {
+	SourceName string
+	SourceURL  string
+	SearchBase string // SearchQueryService
+	RegBase    string // RegistrationsBaseUrl
+	FlatBase   string // PackageBaseAddress
+	Client     *http.Client
+}
+
+// NewServiceWithEndpoints returns a service for endpoints already known.
+func NewServiceWithEndpoints(e Endpoints) *NugetService {
+	return &NugetService{
+		sourceName: e.SourceName,
+		sourceURL:  e.SourceURL,
+		searchBase: e.SearchBase,
+		regBase:    e.RegBase,
+		flatBase:   e.FlatBase,
+		client:     e.Client,
+	}
+}
+
+// Resolve returns the service with its endpoints discovered. A service from
+// NewDeferredNugetService reads its service index on the first call and
+// shares the result; any other service is returned as it is.
+func (s *NugetService) Resolve(ctx context.Context) (*NugetService, error) {
+	if s.deferred == nil {
+		return s, nil
+	}
+	return s.deferred.resolve(ctx)
 }
 
 func (s *NugetService) SourceName() string { return s.sourceName }
@@ -586,6 +622,9 @@ func extractGitHubOwner(sourceURL string) string {
 	return after
 }
 
+// githubClient is a shared HTTP client for GitHub API calls with a timeout.
+var githubClient = &http.Client{Timeout: 15 * time.Second}
+
 type ghPackageResponse struct {
 	Repository struct {
 		FullName string `json:"full_name"`
@@ -654,11 +693,11 @@ func projectOrRepoURL(leaf *registrationLeaf) string {
 }
 
 // NewNugetService creates and initialises a service for the given NugetSource.
-func NewNugetService(source NugetSource) (*NugetService, error) {
+func NewNugetService(source nugetconfig.Source) (*NugetService, error) {
 	return NewNugetServiceContext(context.Background(), source)
 }
 
-func NewNugetServiceContext(ctx context.Context, source NugetSource) (*NugetService, error) {
+func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*NugetService, error) {
 	if !strings.HasPrefix(strings.ToLower(source.URL), "http://") && !strings.HasPrefix(strings.ToLower(source.URL), "https://") {
 		return nil, fmt.Errorf("source is restore-only; metadata browsing requires an HTTP(S) NuGet V3 service index")
 	}
@@ -685,7 +724,7 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 		}
 		return fmt.Errorf("fetching service index: %w", err)
 	}
-	var searchVer, regVer SemVer
+	var searchVer, regVer nugetversion.SemVer
 	for _, r := range idx.Resources {
 		logging.Trace("[%s] service index resource: type=%q id=%q", s.sourceName, r.Type, r.ID)
 		switch {
@@ -971,7 +1010,7 @@ func (s *NugetService) resolveUpstreamSearchBaseContext(ctx context.Context, ser
 	}
 
 	var searchBase string
-	var searchVer SemVer
+	var searchVer nugetversion.SemVer
 	for _, r := range idx.Resources {
 		if strings.HasPrefix(r.Type, "SearchQueryService") {
 			if v := resourceTypeVersion(r.Type); searchBase == "" || v.IsNewerThan(searchVer) {
@@ -1014,7 +1053,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		var he *httpStatusError
 		if errors.As(err, &he) && he.Code == http.StatusNotFound {
 			logging.Debug("[%s] %q not found (404)", s.sourceName, packageID)
-			return nil, fmt.Errorf("package %q %w", packageID, errPackageNotFound)
+			return nil, fmt.Errorf("package %q %w", packageID, ErrPackageNotFound)
 		}
 		return nil, err
 	}
@@ -1025,8 +1064,8 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 	// Metadata comes from the newest listed stable version, falling back to
 	// the newest listed, newest stable, then newest version.
 	var latestLeaf, latestStableLeaf, latestListedLeaf, latestListedStableLeaf *registrationLeaf
-	newer := func(current *registrationLeaf, v SemVer) bool {
-		return current == nil || v.IsNewerThan(ParseSemVer(current.Version))
+	newer := func(current *registrationLeaf, v nugetversion.SemVer) bool {
+		return current == nil || v.IsNewerThan(nugetversion.ParseSemVer(current.Version))
 	}
 
 	for pi, page := range regIdx.Items {
@@ -1043,7 +1082,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 
 		for i := range items {
 			ce := &items[i].CatalogEntry
-			sv := ParseSemVer(ce.Version)
+			sv := nugetversion.ParseSemVer(ce.Version)
 			if !sv.IsValid() {
 				logging.Debug("[%s] %q: skipping version %q that NuGet cannot parse", s.sourceName, packageID, ce.Version)
 				continue
@@ -1065,10 +1104,10 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 			if !unlisted && !sv.IsPreRelease() && newer(latestListedStableLeaf, sv) {
 				latestListedStableLeaf = ce
 			}
-			seen := set.New[frameworkKey]()
-			var frameworks []TargetFramework
+			seen := set.New[framework.FrameworkKey]()
+			var frameworks []framework.TargetFramework
 			for _, dg := range ce.DependencyGroups {
-				framework := parsePackageFramework(dg.TargetFramework)
+				framework := framework.ParsePackageFramework(dg.TargetFramework)
 				if !seen.Contains(framework.Key()) {
 					seen.Add(framework.Key())
 					frameworks = append(frameworks, framework)
@@ -1090,10 +1129,10 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 
 	if len(versions) == 0 || latestLeaf == nil {
 		logging.Debug("[%s] %q has no versions in registration index", s.sourceName, packageID)
-		return nil, fmt.Errorf("package %q %w", packageID, errPackageNotFound)
+		return nil, fmt.Errorf("package %q %w", packageID, ErrPackageNotFound)
 	}
 
-	sortVersionsDesc(versions)
+	SortVersionsDesc(versions)
 
 	meta := latestListedStableLeaf
 	for _, fallback := range []*registrationLeaf{latestListedLeaf, latestStableLeaf, latestLeaf} {
@@ -1160,7 +1199,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 
 // VersionsSince returns all versions newer than the given semver string.
 func (p *PackageInfo) VersionsSince(since string) []PackageVersion {
-	floor := ParseSemVer(since)
+	floor := nugetversion.ParseSemVer(since)
 	var result []PackageVersion
 	for _, v := range p.Versions {
 		if v.SemVer.IsNewerThan(floor) {
@@ -1297,110 +1336,15 @@ func firstNonSpace(r *bufio.Reader) (byte, error) {
 // resourceTypeVersion parses the version suffix from a NuGet service index resource type,
 // e.g. "SearchQueryService/3.0.0-beta" → SemVer{3,0,0,"beta"}.
 // Unversioned types (e.g. "SearchQueryService") return a zero SemVer.
-func resourceTypeVersion(resourceType string) SemVer {
+func resourceTypeVersion(resourceType string) nugetversion.SemVer {
 	if idx := strings.IndexByte(resourceType, '/'); idx >= 0 {
-		return ParseSemVer(resourceType[idx+1:])
+		return nugetversion.ParseSemVer(resourceType[idx+1:])
 	}
-	return SemVer{}
+	return nugetversion.SemVer{}
 }
 
-func sortVersionsDesc(vs []PackageVersion) {
+func SortVersionsDesc(vs []PackageVersion) {
 	slices.SortStableFunc(vs, func(a, b PackageVersion) int { return b.SemVer.Compare(a.SemVer) })
-}
-
-// --- Release Notes ---
-
-// GitHubRelease represents a single release from the GitHub Releases API.
-type GitHubRelease struct {
-	TagName     string `json:"tag_name"`
-	Name        string `json:"name"`
-	Body        string `json:"body"`
-	PublishedAt string `json:"published_at"`
-	HTMLURL     string `json:"html_url"`
-}
-
-// parseGitHubRepo extracts owner and repo from a GitHub URL.
-// Returns ("","") if the URL is not a recognised GitHub repository URL.
-func parseGitHubRepo(rawURL string) (owner, repo string) {
-	u, err := url.Parse(strings.TrimSuffix(rawURL, ".git"))
-	if err != nil || !strings.EqualFold(u.Host, "github.com") {
-		return "", ""
-	}
-	parts := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 3)
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", ""
-	}
-	return parts[0], parts[1]
-}
-
-// githubClient is a shared HTTP client for GitHub API calls with a timeout.
-var githubClient = &http.Client{Timeout: 15 * time.Second}
-
-// FetchGitHubReleases returns up to `limit` releases for the given GitHub repo.
-func FetchGitHubReleases(owner, repo string, limit int) ([]GitHubRelease, error) {
-	return FetchGitHubReleasesContext(context.Background(), owner, repo, limit)
-}
-
-func FetchGitHubReleasesContext(ctx context.Context, owner, repo string, limit int) ([]GitHubRelease, error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d", owner, repo, limit)
-	logging.Trace("FetchGitHubReleases: GET %s", apiURL)
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-	if err != nil {
-		logging.Trace("FetchGitHubReleases: request error: %v", err)
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := githubClient.Do(req)
-	if err != nil {
-		logging.Trace("FetchGitHubReleases: fetch error: %v", err)
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		logging.Trace("FetchGitHubReleases: %s/%s returned HTTP %d", owner, repo, resp.StatusCode)
-		return nil, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
-	}
-	var releases []GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		logging.Trace("FetchGitHubReleases: decode error: %v", err)
-		return nil, err
-	}
-	logging.Trace("FetchGitHubReleases: %s/%s returned %d release(s)", owner, repo, len(releases))
-	return releases, nil
-}
-
-// FetchGitHubReleaseByTag returns the release for a specific tag.
-// Tries the exact version string first, then with a "v" prefix.
-func FetchGitHubReleaseByTag(owner, repo, version string) (*GitHubRelease, error) {
-	logging.Trace("FetchGitHubReleaseByTag: %s/%s tag=%s", owner, repo, version)
-	for _, tag := range []string{version, "v" + version} {
-		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, tag)
-		logging.Trace("FetchGitHubReleaseByTag: trying GET %s", apiURL)
-		req, err := http.NewRequest("GET", apiURL, nil)
-		if err != nil {
-			continue
-		}
-		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		resp, err := githubClient.Do(req)
-		if err != nil {
-			logging.Trace("FetchGitHubReleaseByTag: fetch error for tag %s: %v", tag, err)
-			continue
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			logging.Trace("FetchGitHubReleaseByTag: tag %s returned HTTP %d", tag, resp.StatusCode)
-			continue
-		}
-		var rel GitHubRelease
-		if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-			logging.Trace("FetchGitHubReleaseByTag: decode error for tag %s: %v", tag, err)
-			continue
-		}
-		logging.Trace("FetchGitHubReleaseByTag: found release %q for tag %s", rel.Name, tag)
-		return &rel, nil
-	}
-	logging.Trace("FetchGitHubReleaseByTag: no release found for %s/%s tag %s", owner, repo, version)
-	return nil, fmt.Errorf("no release found for %s/%s tag %s", owner, repo, version)
 }
 
 // fetchNuspec fetches the .nuspec from the given flat container base URL

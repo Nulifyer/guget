@@ -19,8 +19,3 @@ type (
 
 // workspaceScope is the scope index that stands for the workspace view.
 const workspaceScope = nugetconfig.WorkspaceScope
-
-// FilterServices returns services allowed for packageID by the mapping.
-func FilterServices(services []*NugetService, mapping *PackageSourceMapping, packageID string) []*NugetService {
-	return nugetconfig.FilterServices(services, mapping, packageID)
-}

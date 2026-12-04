@@ -330,37 +330,3 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-// enrichFromNugetOrg merges vulnerability and metadata from nuget.org into
-// a PackageInfo fetched from a private feed.
-func enrichFromNugetOrg(info, nugetInfo *PackageInfo) {
-	// Build a version→vulnerabilities map from nuget.org data.
-	nugetVersions := make(map[string]PackageVersion, len(nugetInfo.Versions))
-	nugetVulns := make(map[string][]PackageVulnerability, len(nugetInfo.Versions))
-	for _, v := range nugetInfo.Versions {
-		nugetVersions[v.SemVer.VersionKey()] = v
-		if len(v.Vulnerabilities) > 0 {
-			nugetVulns[v.SemVer.VersionKey()] = v.Vulnerabilities
-		}
-	}
-
-	for i := range info.Versions {
-		key := info.Versions[i].SemVer.VersionKey()
-		if public, ok := nugetVersions[key]; ok {
-			info.Versions[i].NugetOrgPublished = public.Published
-		}
-		if len(info.Versions[i].Vulnerabilities) == 0 {
-			if vulns, ok := nugetVulns[key]; ok {
-				info.Versions[i].Vulnerabilities = vulns
-			}
-		}
-	}
-
-	if info.ProjectURL == "" {
-		info.ProjectURL = nugetInfo.ProjectURL
-	}
-	if info.RepositoryURL == "" {
-		info.RepositoryType = nugetInfo.RepositoryType
-		info.RepositoryURL = nugetInfo.RepositoryURL
-	}
-}

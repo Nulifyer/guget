@@ -363,7 +363,7 @@ func TestDeferredSourceDiscoveryCannotMakeChangedWorkspaceCurrent(t *testing.T) 
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := snapshot.NugetServices[0].deferred.resolve(context.Background())
+		_, err := snapshot.NugetServices[0].Resolve(context.Background())
 		done <- err
 	}()
 	<-entered

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
 func writeCLIProject(t *testing.T, root, name, contents string) string {
@@ -284,7 +286,7 @@ func TestDispatchCLI_SearchUsesContextAwareConfiguredSource(t *testing.T) {
 	runtime := cliRuntime{
 		stdin: strings.NewReader(""), stdout: &stdout, stderr: &stderr,
 		newService: func(_ context.Context, source NugetSource) (*NugetService, error) {
-			return &NugetService{sourceName: source.Name, sourceURL: source.URL, searchBase: "https://packages.example.test/search", regBase: "https://packages.example.test/registration/", client: &http.Client{Transport: transport}}, nil
+			return feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: source.Name, SourceURL: source.URL, SearchBase: "https://packages.example.test/search", RegBase: "https://packages.example.test/registration/", Client: &http.Client{Transport: transport}}), nil
 		},
 	}
 	code := runtime.dispatch(context.Background(), []string{"search", "Example", "--project", root, "--format", "json"})

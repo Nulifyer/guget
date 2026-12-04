@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -300,7 +301,7 @@ func TestCanceledSearchStopsNetworkWork(t *testing.T) {
 	}))
 	defer server.Close()
 	m, _, _ := newActionTestApp(t, "")
-	m.ctx.NugetServices = []*NugetService{{client: server.Client(), searchBase: server.URL, sourceName: "test"}}
+	m.ctx.NugetServices = []*NugetService{feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), SearchBase: server.URL, SourceName: "test"})}
 	m.openSearch()
 	cmd := m.search.doSearchCmd("C")
 	done := make(chan ui.Event, 1)
@@ -326,7 +327,7 @@ func TestCanceledSearchStopsNetworkWork(t *testing.T) {
 func TestSearchExactContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	svc := &NugetService{client: &http.Client{}, regBase: "http://127.0.0.1:1/"}
+	svc := feed.NewServiceWithEndpoints(feed.Endpoints{Client: &http.Client{}, RegBase: "http://127.0.0.1:1/"})
 	_, err := svc.SearchExactContext(ctx, "A")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v, want context cancellation", err)
@@ -389,7 +390,7 @@ func TestPackageSavesReuseFeedDiscovery(t *testing.T) {
 	m.sourceSignature = workspaceSourceSignature(snapshot.Sources, snapshot.SourceMapping)
 	resolveFeed := func() {
 		t.Helper()
-		if _, err := m.ctx.NugetServices[0].deferred.resolve(context.Background()); err != nil {
+		if _, err := m.ctx.NugetServices[0].Resolve(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
