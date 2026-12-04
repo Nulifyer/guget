@@ -24,10 +24,7 @@ func resetCLIParserForTest(t *testing.T) {
 	oldArgs := os.Args
 	oldRegisteredFlags := registeredFlags
 	oldAliasToFlag := aliasToFlag
-	oldLogLevel := logLevel
-	oldLogColorEnabled := logColorEnabled
-	oldLogOutWriter := logOutWriter
-	oldLogErrWriter := logErrWriter
+	oldLog := logCurrent()
 
 	registeredFlags = make(map[string]IFlag)
 	aliasToFlag = make(map[string]IFlag)
@@ -39,10 +36,7 @@ func resetCLIParserForTest(t *testing.T) {
 		os.Args = oldArgs
 		registeredFlags = oldRegisteredFlags
 		aliasToFlag = oldAliasToFlag
-		logLevel = oldLogLevel
-		logColorEnabled = oldLogColorEnabled
-		logOutWriter = oldLogOutWriter
-		logErrWriter = oldLogErrWriter
+		logRestore(oldLog)
 	})
 }
 
@@ -325,8 +319,7 @@ func TestCLIParseRejectsInvalidArgumentsHelper(t *testing.T) {
 	os.Args = append([]string{"guget"}, args...)
 	logSetLevel(LogLevelError)
 	logSetColor(false)
-	logOutWriter = nil
-	logErrWriter = nil
+	logSetOutput(nil)
 
 	registerCLIFlags(effectiveSettings())
 	ParseFlags()

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -25,12 +26,36 @@ const (
 	LogLevelTrace
 )
 
-var (
-	logLevel        = LogLevelNone
-	logColorEnabled = true
-	logOutWriter    io.Writer // nil = os.Stdout / os.Stderr per-level
-	logErrWriter    io.Writer // nil = os.Stderr
-)
+// logConfig is the logger's settings. It is replaced whole and read
+// atomically, because background work (metadata and vulnerability fetches)
+// logs while the CLI or TUI changes the level or output.
+type logConfig struct {
+	level LogLevel
+	color bool
+	out   io.Writer // nil = os.Stdout / os.Stderr per-level
+	err   io.Writer // nil = os.Stderr
+}
+
+var logState atomic.Pointer[logConfig]
+
+func init() { logState.Store(&logConfig{level: LogLevelNone, color: true}) }
+
+func logCurrent() logConfig { return *logState.Load() }
+
+// logUpdate applies change to a copy of the settings and stores the copy.
+func logUpdate(change func(*logConfig)) {
+	for {
+		old := logState.Load()
+		next := *old
+		change(&next)
+		if logState.CompareAndSwap(old, &next) {
+			return
+		}
+	}
+}
+
+// logRestore puts back settings saved with logCurrent.
+func logRestore(c logConfig) { logState.Store(&c) }
 
 var (
 	logSecretsMu      sync.RWMutex
@@ -82,13 +107,10 @@ func rebuildLogStyles() {
 	logStyleFatal = style.NewStyle().Foreground(colorRed)
 }
 
-func logSetOutput(w io.Writer) {
-	logOutWriter = w
-	logErrWriter = w
-}
-
-func logSetLevel(l LogLevel) { logLevel = l }
-func logSetColor(f bool)     { logColorEnabled = f }
+func logSetOutput(w io.Writer)   { logUpdate(func(c *logConfig) { c.out, c.err = w, w }) }
+func logSetLevel(l LogLevel)     { logUpdate(func(c *logConfig) { c.level = l }) }
+func logSetColor(f bool)         { logUpdate(func(c *logConfig) { c.color = f }) }
+func logEnabled(l LogLevel) bool { return logState.Load().level >= l }
 
 func logParseLevel(levelStr string) LogLevel {
 	switch strings.ToLower(levelStr) {
@@ -110,15 +132,15 @@ func logParseLevel(levelStr string) LogLevel {
 }
 
 func logStdOut() io.Writer {
-	if logOutWriter != nil {
-		return logOutWriter
+	if out := logState.Load().out; out != nil {
+		return out
 	}
 	return os.Stdout
 }
 
 func logStdErr() io.Writer {
-	if logErrWriter != nil {
-		return logErrWriter
+	if err := logState.Load().err; err != nil {
+		return err
 	}
 	return os.Stderr
 }
@@ -127,7 +149,8 @@ func logStdErr() io.Writer {
 // redirected. A custom writer (e.g. the TUI log buffer) receives plain text
 // so the TUI can apply its own styling.
 func logUseColor() bool {
-	return logColorEnabled && logOutWriter == nil
+	c := logState.Load()
+	return c.color && c.out == nil
 }
 
 // logTimestamp returns a relative timestamp like "+0.123s" showing seconds
@@ -138,7 +161,7 @@ func logTimestamp() string {
 }
 
 func logTrace(format string, v ...interface{}) {
-	if logLevel >= LogLevelTrace {
+	if logEnabled(LogLevelTrace) {
 		ts := logTimestamp()
 		msg := redactLogMessage(fmt.Sprintf(format, v...))
 		if logUseColor() {
@@ -150,7 +173,7 @@ func logTrace(format string, v ...interface{}) {
 }
 
 func logDebug(format string, v ...interface{}) {
-	if logLevel >= LogLevelDebug {
+	if logEnabled(LogLevelDebug) {
 		ts := logTimestamp()
 		msg := redactLogMessage(fmt.Sprintf(format, v...))
 		if logUseColor() {
@@ -162,7 +185,7 @@ func logDebug(format string, v ...interface{}) {
 }
 
 func logInfo(format string, v ...interface{}) {
-	if logLevel >= LogLevelInfo {
+	if logEnabled(LogLevelInfo) {
 		ts := logTimestamp()
 		msg := redactLogMessage(fmt.Sprintf(format, v...))
 		if logUseColor() {
@@ -174,7 +197,7 @@ func logInfo(format string, v ...interface{}) {
 }
 
 func logWarn(format string, v ...interface{}) {
-	if logLevel >= LogLevelWarn {
+	if logEnabled(LogLevelWarn) {
 		ts := logTimestamp()
 		msg := redactLogMessage(fmt.Sprintf(format, v...))
 		if logUseColor() {
@@ -186,7 +209,7 @@ func logWarn(format string, v ...interface{}) {
 }
 
 func logError(format string, v ...interface{}) {
-	if logLevel >= LogLevelError {
+	if logEnabled(LogLevelError) {
 		ts := logTimestamp()
 		msg := redactLogMessage(fmt.Sprintf(format, v...))
 		if logUseColor() {

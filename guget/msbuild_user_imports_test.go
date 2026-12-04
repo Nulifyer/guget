@@ -152,8 +152,8 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 }
 
 func TestReportUnmodeledImportsWarnsOncePerReason(t *testing.T) {
-	oldLevel, oldOut, oldErr := logLevel, logOutWriter, logErrWriter
-	t.Cleanup(func() { logLevel, logOutWriter, logErrWriter = oldLevel, oldOut, oldErr })
+	oldLog := logCurrent()
+	t.Cleanup(func() { logRestore(oldLog) })
 	var buffer bytes.Buffer
 	logSetLevel(LogLevelWarn)
 	logSetOutput(&buffer)

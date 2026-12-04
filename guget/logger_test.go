@@ -8,10 +8,8 @@ import (
 
 func TestLoggingRedactsCredentialsAndSensitiveQueryValues(t *testing.T) {
 	var output bytes.Buffer
-	oldLevel, oldOut, oldErr := logLevel, logOutWriter, logErrWriter
-	t.Cleanup(func() {
-		logLevel, logOutWriter, logErrWriter = oldLevel, oldOut, oldErr
-	})
+	oldLog := logCurrent()
+	t.Cleanup(func() { logRestore(oldLog) })
 	logSetOutput(&output)
 	logSetLevel(LogLevelTrace)
 	logSetColor(false)
