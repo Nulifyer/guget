@@ -79,7 +79,8 @@ func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
 }
 
 // Other ecosystems take part through their adapters: npm's u target stays
-// in the declared range.
+// in the declared range, and it is the version npm would pick, so the
+// update moves package-lock.json alone (npm update).
 func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
@@ -87,11 +88,11 @@ func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
 	root := mixedWorkspace(t)
 	code, stdout, stderr := runHermetic(t, "update", "--all", "--ecosystem", "npm", "--project", root, "--dry-run", "--format", "json")
 	document := decodePlan(t, stdout)
-	if got := planSummary(document); code != ExitSuccess || !strings.Contains(got, "package.json update version left-pad 1.3.0") {
+	if got := planSummary(document); code != ExitSuccess || !strings.Contains(got, "package-lock.json update lockfile left-pad 1.3.0") {
 		t.Fatalf("code=%d plan=%s stderr=%s", code, got, stderr)
 	}
 	code, stdout, stderr = runHermetic(t, "update", "--file", "web/package.json", "--project", root, "--dry-run", "--format", "json")
-	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package.json update version left-pad 1.3.0" {
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Fatalf("--file: code=%d plan=%s stderr=%s", code, got, stderr)
 	}
 }
