@@ -33,7 +33,7 @@ go test -race ./...
 
 Format any files reported by `gofmt -l` before submitting the change.
 
-For MSBuild, NuGet feed, restore, or SDK behavior, also run:
+For MSBuild, NuGet source, restore, or SDK behavior, also run:
 
 ```bash
 go test -tags=integration -timeout=20m ./...
@@ -45,7 +45,7 @@ runners, and local HTTP servers.
 
 Some integration tests compare Guget with `dotnet` itself. They run
 `dotnet restore`, `dotnet list package --outdated`, `dotnet package update`,
-and `dotnet add package` or `dotnet remove package` against local feeds. Each
+and `dotnet add package` or `dotnet remove package` against local sources. Each
 test checks that Guget reaches the same result for NuGet configuration, package
 declarations, framework compatibility, or the stable update target. The tests
 give `dotnet` a temporary `HOME` and NuGet folders, and give Guget a temporary
@@ -94,9 +94,40 @@ Run from the repository root:
 
 ```bash
 shellcheck .scripts/*.sh
+.scripts/test-install.sh
 ```
 
-Exercise PowerShell changes on a host with PowerShell installed.
+`test-install.sh` runs the download installer against a local fake release,
+including `--prerelease` and the agent skill prompts. It sets its own `HOME`,
+so it never touches your skills. Exercise PowerShell changes on a host with
+PowerShell installed.
+
+## Update the agent skill
+
+`skills/guget` is the agent skill the installers and `guget self-update` copy
+into `~/.agents/skills` and `~/.claude/skills`. They fetch it from the release
+tag, so the skill a user gets always matches their binary. When a change alters
+a verb, flag, output field, exit code, or supported ecosystem, update
+`skills/guget/SKILL.md` in the same change.
+
+## Record the demo
+
+`.scripts/demo.sh` creates three small projects, builds Guget, and records
+`docs/demo.gif` and `docs/screenshot.png` with
+[VHS](https://github.com/charmbracelet/vhs). It needs `vhs`, `ttyd`, `ffmpeg`,
+`bun`, and the .NET SDK, and network access to the public registries.
+
+## Release
+
+Maintainers tag releases with `.scripts/release.sh VERSION` (or
+`release.ps1`); the release workflow builds and publishes them. A version with
+a suffix, such as `1.13.0-rc.1`, is published as a GitHub pre-release:
+
+- `guget self-update`, the TUI's update notice, and the installers skip it.
+  Testers install it with `install.sh --prerelease` or `GUGET_PRERELEASE=1`.
+- The VS Code extension is not published, because the Marketplace accepts only
+  `X.Y.Z` versions. The next stable release publishes the extension changes
+  since the last stable tag.
 
 ## Update dependencies
 

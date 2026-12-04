@@ -14,7 +14,7 @@
 
 </div>
 
-![Guget showing projects, package versions, and package details](docs/screenshot.png)
+![Guget updating vulnerable packages in a .NET and React app, a Python service, and a Bun API](docs/demo.gif)
 
 Browse your solution, compare package versions, and update dependencies without
 opening each project file. Use the interactive terminal UI for day-to-day work
@@ -28,11 +28,12 @@ or the headless CLI for scripts and agents.
 | 🗂️ | Multi-project view | Browse C#, F#, and VB projects together and update a package across projects. |
 | ⬆️ | Version picker | Compare available versions, see framework compatibility hints, and choose a release. |
 | 🛡️ | Vulnerability notices | See known vulnerabilities and deprecation notices when metadata is available. |
-| 🌐 | Public and private feeds | Use configured NuGet sources and Package Source Mapping. |
+| 🌐 | Public and private sources | Use configured NuGet sources and Package Source Mapping. |
 | 🔗 | Shared versions | Work with Central Package Management and supported imported props files. |
 | 🌳 | Dependency trees | Inspect package dependencies and a project's full transitive graph. |
 | 📝 | Release notes | Browse GitHub releases and NuSpec notes alongside your packages. |
 | 🔄 | Restore | Run restore for a selected project or the workspace. |
+| 🧭 | Other ecosystems | See npm, LibMan, Go, Cargo, Python, and Maven/Gradle dependencies beside your .NET projects, update their versions, and update their lockfiles. |
 | 🖱️ | Keyboard and mouse | Navigate panels, select versions, open links, and use visible action buttons. |
 | 🎨 | Themes and layout | Choose light or dark themes, resize panels, and sort package lists. |
 | ⌨️ | CLI for scripts and agents | List outdated, vulnerable, or deprecated packages as JSON, preview scoped changes, and apply them without the TUI. |
@@ -85,10 +86,10 @@ and paths with your own.
 
 ## Guides
 
-- [Install and update Guget](docs/installation.md): installers, custom locations, source builds, and `self-update`.
+- [Install and update Guget](docs/installation.md): installers, pre-releases, the agent skill, source builds, and `self-update`.
 - [Use the TUI](docs/tui.md): navigate, add, update, remove, restore, and browse package details.
 - [Use the CLI](docs/cli.md): explicit project scope, JSON output, and scripting examples.
-- [Configure package sources](docs/sources.md): public and private feeds, source mapping, and local feeds.
+- [Configure package sources](docs/sources.md): public and private sources, source mapping, and local sources.
 - [Save your settings](docs/settings.md): theme, sort, mouse, and other defaults in a settings file or environment variables.
 - [Work with supported projects](docs/project-support.md): CPM, shared props, version expressions, and editing limits.
 - [Troubleshoot problems](docs/troubleshooting.md): PATH, authentication, restore, and incomplete results.
