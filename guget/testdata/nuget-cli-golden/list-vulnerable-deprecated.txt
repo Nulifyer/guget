@@ -87,11 +87,14 @@ stdout:
       "vulnerable": true,
       "advisories": [
         {
+          "id": null,
+          "aliases": [],
           "title": null,
           "severity": "high",
           "url": "https://github.com/advisories/GHSA-gold-en00-vulnpkg",
           "range": null,
-          "fixed": null
+          "fixed": null,
+          "informational": null
         }
       ],
       "deprecated": false,

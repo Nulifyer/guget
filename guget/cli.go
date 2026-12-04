@@ -752,15 +752,20 @@ type cliPackageRow struct {
 	LockfileBehind bool `json:"lockfileBehind"`
 }
 
-// cliAdvisory is one known vulnerability of the row's version. Title, the
+// cliAdvisory is one known advisory of the row's version. ID, title, the
 // vulnerable range, and the fixed version are null when the advisory source
-// does not give them (NuGet gives none).
+// does not give them (NuGet gives none). Informational names the kind of an
+// advisory that is not a vulnerability, such as unmaintained; it is null for
+// a vulnerability.
 type cliAdvisory struct {
-	Title    *string `json:"title"`
-	Severity string  `json:"severity"`
-	URL      string  `json:"url"`
-	Range    *string `json:"range"`
-	Fixed    *string `json:"fixed"`
+	ID            *string  `json:"id"`
+	Aliases       []string `json:"aliases"`
+	Title         *string  `json:"title"`
+	Severity      string   `json:"severity"`
+	URL           string   `json:"url"`
+	Range         *string  `json:"range"`
+	Fixed         *string  `json:"fixed"`
+	Informational *string  `json:"informational"`
 }
 
 const downloadEditReason = "PackageDownload is restore-only and is not a dependency; guget does not edit it"

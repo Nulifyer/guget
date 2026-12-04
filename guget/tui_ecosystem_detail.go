@@ -62,7 +62,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		// installed until r runs, and what that version is known for.
 		lockfile := filepath.Base(p.project.Lockfile)
 		notice := fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, dep.Resolved, dep.EffectiveSpec, lockfileUpdateHint(p))
-		if n := len(e.installedAdvisories); n > 0 {
+		if n := vulnerabilityCount(e.installedAdvisories); n > 0 {
 			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", dep.Resolved, plural(n, "known vulnerability"))
 		}
 		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
@@ -73,17 +73,38 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleSubtle.Render(wordWrap(sentence(dep.Edit.Reason), w)) + "\n\n")
 	}
 	if a := e.assessment; a != nil && len(a.Advisories) > 0 {
-		heading := "Vulnerabilities"
+		in := ""
 		if e.stale {
-			heading += " in " + e.current // the version the assessment describes
+			in = " in " + e.current // the version the assessment describes
 		} else if dep.Resolved != "" {
-			heading += " in " + dep.Resolved
+			in = " in " + dep.Resolved
 		}
-		s.WriteString(styleRedBold.Render(heading) + "\n")
+		// Informational advisories, such as an unmaintained crate, are
+		// listed apart as warnings, as cargo audit does, labelled by kind.
+		var vulns, warnings []ecosystem.Advisory
+		warningCol := 0
 		for _, adv := range a.Advisories {
-			s.WriteString(renderEcoAdvisory(adv, w))
+			if adv.Vulnerability() {
+				vulns = append(vulns, adv)
+			} else {
+				warnings = append(warnings, adv)
+				warningCol = max(warningCol, len(adv.Informational))
+			}
 		}
-		s.WriteString("\n")
+		if len(vulns) > 0 {
+			s.WriteString(styleRedBold.Render("Vulnerabilities"+in) + "\n")
+			for _, adv := range vulns {
+				s.WriteString(renderEcoAdvisory(adv, w, 8))
+			}
+			s.WriteString("\n")
+		}
+		if len(warnings) > 0 {
+			s.WriteString(styleYellowBold.Render("Warnings"+in) + "\n")
+			for _, adv := range warnings {
+				s.WriteString(renderEcoAdvisory(adv, w, warningCol))
+			}
+			s.WriteString("\n")
+		}
 	}
 	if a := e.assessment; a != nil && a.AdvisoryErr != "" && len(a.Advisories) == 0 {
 		heading := styleYellow // a failure: retrying may help
@@ -191,26 +212,34 @@ func (m *App) renderEcoDetail(row packageRow) string {
 
 // renderEcoAdvisory is one advisory in the detail: severity and ID, then
 // the title and the fixing version on lines of their own, indented under
-// the ID. A narrow panel puts the severity on its own line too, so nothing
-// wraps back to the left edge.
-func renderEcoAdvisory(adv ecosystem.Advisory, width int) string {
+// the ID. An informational advisory shows its kind, such as unmaintained, in
+// place of the severity; col is the width of that first column. A narrow
+// panel puts the severity on its own line too, so nothing wraps back to the
+// left edge.
+func renderEcoAdvisory(adv ecosystem.Advisory, width, col int) string {
 	severity := strings.ToLower(adv.Severity)
 	if severity == "" || severity == "unknown" {
 		severity = "–"
 	}
-	id := advisoryLabel(adv.URL)
+	sevStyle := severityStyle(adv.Severity)
+	if !adv.Vulnerability() {
+		severity, sevStyle = adv.Informational, styleYellow
+	}
+	id := adv.ID
+	if id == "" {
+		id = advisoryLabel(adv.URL)
+	}
 	if id == "" {
 		id = adv.Title
 	}
-	sevStyle := severityStyle(adv.Severity)
-	indent := "           " // under the ID: 2 + severity column 8 + 1
+	indent := strings.Repeat(" ", 2+col+1) // under the ID
 	var out strings.Builder
 	if width < 32 {
 		indent = "    "
 		out.WriteString("  " + sevStyle.Render(severity) + "\n")
 		out.WriteString(indent + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
 	} else {
-		out.WriteString("  " + sevStyle.Render(padRight(severity, 8)) + " " + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
+		out.WriteString("  " + sevStyle.Render(padRight(severity, col)) + " " + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
 	}
 	room := max(10, width-len(indent))
 	if adv.Title != "" && adv.Title != id {

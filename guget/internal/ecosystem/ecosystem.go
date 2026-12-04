@@ -173,17 +173,32 @@ const NotChecked = "not checked: "
 // Deliberate reports whether an AdvisoryErr is a deliberate skip.
 func Deliberate(advisoryErr string) bool { return strings.HasPrefix(advisoryErr, NotChecked) }
 
-// Advisory is one known vulnerability affecting the resolved version.
+// Advisory is one known advisory affecting the resolved version: a
+// vulnerability, or an informational notice such as RustSec's unmaintained.
 type Advisory struct {
-	Title    string `json:"title"`
-	Severity string `json:"severity"`
-	URL      string `json:"url"`
+	// ID is the advisory's own identifier, such as GHSA-xxxx-xxxx-xxxx or
+	// RUSTSEC-2024-0375, or empty when the source gives none.
+	ID string `json:"id"`
+	// Aliases are the other identifiers of the same advisory, such as its
+	// CVE and the copies other databases publish.
+	Aliases  []string `json:"aliases"`
+	Title    string   `json:"title"`
+	Severity string   `json:"severity"`
+	URL      string   `json:"url"`
 	// Range is the vulnerable version range the advisory states.
 	Range string `json:"range"`
 	// Fixed is the lowest version that fixes the advisory for the resolved
 	// version, or empty when none is published.
 	Fixed string `json:"fixed"`
+	// Informational is empty for a vulnerability. Otherwise it names the
+	// kind of notice, such as unmaintained, unsound, or notice (RustSec's
+	// informational advisories), which does not make a package vulnerable.
+	Informational string `json:"informational,omitempty"`
 }
+
+// Vulnerability reports whether the advisory is a vulnerability rather than
+// an informational notice.
+func (a Advisory) Vulnerability() bool { return a.Informational == "" }
 
 // Adapter is one ecosystem's implementation.
 type Adapter interface {

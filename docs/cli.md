@@ -102,7 +102,7 @@ and deprecation fields of each row:
 | Flag | Rows kept |
 | --- | --- |
 | `--outdated` | Rows with an `updateTarget`: a newer version under the update target. |
-| `--vulnerable` | Rows whose version has a known vulnerability. |
+| `--vulnerable` | Rows whose version has a known vulnerability. An informational advisory, such as an unmaintained crate, does not count. |
 | `--deprecated` | Rows whose version is deprecated. |
 | `--metadata` | Every row; only fills the fields. |
 
@@ -177,8 +177,8 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), or `incompatible` (only under `stable`), or `null` without an update target. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
-| `vulnerable` | `true` when the row's version has known vulnerabilities. |
-| `advisories` | Those vulnerabilities as objects with `title`, `severity` (`low`, `moderate`, `high`, or `critical`), `url`, `range`, and `fixed`. NuGet gives no title, range, or fixed version, so those are `null` on NuGet rows. |
+| `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
+| `advisories` | The advisories of the row's version as objects with `id`, `aliases`, `title`, `severity` (`low`, `moderate`, `high`, or `critical`), `url`, `range`, `fixed`, and `informational`. NuGet gives no ID, title, range, or fixed version, so those are `null` and `aliases` is `[]` on NuGet rows. `informational` is `null` for a vulnerability; see [other ecosystems](#other-ecosystems). |
 | `deprecated` | `true` when the row's version is deprecated. |
 | `deprecationReasons` | Reasons the source gives, such as `Legacy` or `CriticalBugs`. |
 | `alternatePackage` | Package the source recommends instead, or `null`. |
@@ -695,10 +695,18 @@ rows too:
   recommends, such as npm's `latest` tag.
 - `deprecated` is `true` when the installed version is deprecated, yanked, or
   retracted. `deprecationReasons` holds the registry's message.
-- `advisories` lists the vulnerabilities that affect the installed version,
-  with `title`, `severity` (`low`, `moderate`, `high`, `critical`, or
-  `unknown`), `url`, `range` (the vulnerable range the advisory states), and
-  `fixed` (the lowest fixed version, or `null`).
+- `advisories` lists the advisories that affect the installed version,
+  with `id` (such as `GHSA-g98v-hv3f-hcfr` or `RUSTSEC-2024-0375`, or `null`),
+  `aliases` (the same advisory's other IDs, such as its CVE), `title`,
+  `severity` (`low`, `moderate`, `high`, `critical`, or `unknown`), `url`,
+  `range` (the vulnerable range the advisory states), `fixed` (the lowest
+  fixed version, or `null`), and `informational`. Copies of one advisory in
+  several databases are listed once.
+- `informational` is `null` for a vulnerability. For a RustSec informational
+  advisory it names the kind: `unmaintained`, `unsound`, or `notice`. As in
+  `cargo audit`, which reports these as warnings, they do not make
+  `vulnerable` true, and `--vulnerable` does not list a row for them alone.
+  Withdrawn advisories are left out.
 - `metadataError` says why the registry could not answer. The version fields
   then stay `null`.
 - `advisoryError` says why advisories were not checked. `vulnerable` is then
@@ -1076,7 +1084,7 @@ if [ "$status" -ne 0 ] && [ "$status" -ne 7 ]; then
   exit "$status"
 fi
 if jq -e '.packages | length > 0' vulnerable.json > /dev/null; then
-  jq -r '.packages[] | "\(.project) \(.package) \(.resolvedVersion): \([.advisories[].severity] | join(","))"' vulnerable.json
+  jq -r '.packages[] | "\(.project) \(.package) \(.resolvedVersion): \([.advisories[] | select(.informational == null) | .severity] | join(","))"' vulnerable.json
   exit 1
 fi
 ```

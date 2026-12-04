@@ -105,13 +105,25 @@ func newEcoPackageRow(p *ecoProject, i int) packageRow {
 	case a.Err != "":
 		row.err = errors.New(a.Err)
 	default:
-		row.vulnerable = len(a.Advisories) > 0
+		row.vulnerable = vulnerabilityCount(a.Advisories) > 0
 		row.deprecated = a.Deprecated != ""
 		if a.Source != "" {
 			row.source = ecoSourceLabel(p.adapter, ecosystem.Dependency{Source: a.Source})
 		}
 	}
 	return row
+}
+
+// vulnerabilityCount counts the advisories that are vulnerabilities, leaving
+// out informational ones such as an unmaintained crate.
+func vulnerabilityCount(advisories []ecosystem.Advisory) int {
+	n := 0
+	for _, a := range advisories {
+		if a.Vulnerability() {
+			n++
+		}
+	}
+	return n
 }
 
 // versions fills current, update, stable, and target from the declaration

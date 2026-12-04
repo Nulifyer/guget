@@ -253,7 +253,7 @@ func setAssessmentFields(row *cliPackageRow, a PackageAssessment) {
 	row.Vulnerable, row.Deprecated = &vulnerable, &deprecated
 	row.Advisories = []cliAdvisory{}
 	for _, advisory := range a.Advisories {
-		row.Advisories = append(row.Advisories, cliAdvisory{Severity: advisory.SeverityLabel(), URL: advisory.AdvisoryURL})
+		row.Advisories = append(row.Advisories, cliAdvisory{Aliases: []string{}, Severity: advisory.SeverityLabel(), URL: advisory.AdvisoryURL})
 	}
 	row.DeprecationReasons = []string{}
 	for _, deprecation := range a.Deprecations {

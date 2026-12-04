@@ -7,7 +7,9 @@
 // PyPA, and others, so the same vulnerability can come back under several
 // IDs that alias each other. A query's results are grouped by alias, and each
 // group is reported once, preferring the GitHub advisory, which carries a
-// severity.
+// severity. Withdrawn records are left out, and RustSec's informational
+// advisories (unmaintained, unsound, notice) are reported as such rather than
+// as vulnerabilities.
 package osv
 
 import (
@@ -267,11 +269,13 @@ func describe(err error) error {
 
 // Vuln is the part of an OSV record guget reads.
 type Vuln struct {
-	ID       string   `json:"id"`
-	Summary  string   `json:"summary"`
-	Details  string   `json:"details"`
-	Aliases  []string `json:"aliases"`
-	Severity []struct {
+	ID      string   `json:"id"`
+	Summary string   `json:"summary"`
+	Details string   `json:"details"`
+	Aliases []string `json:"aliases"`
+	// Withdrawn is when the record was withdrawn, or empty.
+	Withdrawn string `json:"withdrawn"`
+	Severity  []struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`
 	} `json:"severity"`
@@ -288,6 +292,11 @@ type Vuln struct {
 		EcosystemSpecific struct {
 			Severity string `json:"severity"`
 		} `json:"ecosystem_specific"`
+		DatabaseSpecific struct {
+			// Informational is RustSec's kind of an advisory that is not a
+			// vulnerability: unmaintained, unsound, or notice.
+			Informational string `json:"informational"`
+		} `json:"database_specific"`
 	} `json:"affected"`
 	References []struct {
 		Type string `json:"type"`
@@ -307,33 +316,62 @@ type Event struct {
 }
 
 // advisoriesFor turns the records one query matched into advisories, one per
-// alias group.
+// alias group: records that share an ID or an alias, directly or through
+// another record, are one advisory.
 func advisoriesFor(q Query, ids []string, vulns map[string]*Vuln, compare Compare) []ecosystem.Advisory {
-	// Group records whose IDs alias each other.
-	group := map[string]int{}
-	var groups [][]*Vuln
+	var records []*Vuln
+	seen := map[string]bool{}
 	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		v := vulns[id]
 		if v == nil {
 			// The batch named it but its record failed to load: report what
 			// is known rather than let the package look clean.
 			v = &Vuln{ID: id}
 		}
-		at := -1
-		for _, name := range append([]string{v.ID}, v.Aliases...) {
-			if g, ok := group[name]; ok {
-				at = g
-				break
+		if v.Withdrawn != "" {
+			continue
+		}
+		records = append(records, v)
+	}
+
+	// Join records by every name they go by, so that A aliasing X and B
+	// aliasing Y end up together when C aliases both.
+	parent := make([]int, len(records))
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	owner := map[string]int{}
+	for i, v := range records {
+		for _, name := range names(v) {
+			if j, ok := owner[name]; ok {
+				parent[find(i)] = find(j)
+			} else {
+				owner[name] = i
 			}
 		}
-		if at < 0 {
-			at = len(groups)
+	}
+	groupOf := map[int]int{}
+	var groups [][]*Vuln
+	for i, v := range records {
+		root := find(i)
+		g, ok := groupOf[root]
+		if !ok {
+			g = len(groups)
+			groupOf[root] = g
 			groups = append(groups, nil)
 		}
-		groups[at] = append(groups[at], v)
-		for _, name := range append([]string{v.ID}, v.Aliases...) {
-			group[name] = at
-		}
+		groups[g] = append(groups[g], v)
 	}
 
 	advisories := []ecosystem.Advisory{}
@@ -341,23 +379,59 @@ func advisoriesFor(q Query, ids []string, vulns map[string]*Vuln, compare Compar
 		sort.SliceStable(g, func(i, j int) bool { return rank(g[i].ID) < rank(g[j].ID) })
 		lead := g[0]
 		adv := ecosystem.Advisory{
-			Title: title(lead),
-			URL:   advisoryURL(lead),
+			ID:      lead.ID,
+			Aliases: []string{},
+			Title:   title(lead),
+			URL:     advisoryURL(lead),
 		}
+		known := map[string]bool{lead.ID: true}
 		for _, v := range g {
+			for _, name := range names(v) {
+				if !known[name] {
+					known[name] = true
+					adv.Aliases = append(adv.Aliases, name)
+				}
+			}
 			if adv.Severity == "" {
 				adv.Severity = severity(v)
 			}
 			if adv.Range == "" {
 				adv.Range, adv.Fixed = affected(v, q, compare)
 			}
+			// RustSec's classification decides, as in cargo audit, which
+			// reports an informational advisory as a warning, not a
+			// vulnerability (rustsec/src/report.rs, find_warnings), even
+			// when GitHub publishes a copy with a severity.
+			if adv.Informational == "" {
+				adv.Informational = informational(v, q)
+			}
 		}
+		sort.Strings(adv.Aliases)
 		if adv.Severity == "" {
 			adv.Severity = "unknown"
 		}
 		advisories = append(advisories, adv)
 	}
 	return advisories
+}
+
+// names are every identifier a record goes by: its ID and its aliases.
+func names(v *Vuln) []string {
+	return append([]string{v.ID}, v.Aliases...)
+}
+
+// informational is the kind of RustSec informational advisory v is for q's
+// package (unmaintained, unsound, notice), or empty for a vulnerability.
+func informational(v *Vuln, q Query) string {
+	for _, a := range v.Affected {
+		if !strings.EqualFold(a.Package.Ecosystem, q.Ecosystem) || !samePackage(q.Ecosystem, a.Package.Name, q.Name) {
+			continue
+		}
+		if kind := strings.ToLower(strings.TrimSpace(a.DatabaseSpecific.Informational)); kind != "" {
+			return kind
+		}
+	}
+	return ""
 }
 
 // rank orders IDs so the record with the most useful metadata leads: GitHub
@@ -486,7 +560,7 @@ type segment struct{ introduced, fixed, lastAffected string }
 
 func (s segment) String() string {
 	var parts []string
-	if s.introduced != "" && s.introduced != "0" {
+	if !unbounded(s.introduced) {
 		parts = append(parts, ">="+s.introduced)
 	}
 	switch {
@@ -502,7 +576,7 @@ func (s segment) String() string {
 }
 
 func (s segment) contains(version string, compare Compare) bool {
-	if s.introduced != "" && s.introduced != "0" {
+	if !unbounded(s.introduced) {
 		if c, ok := compare(version, s.introduced); !ok || c < 0 {
 			return false
 		}
@@ -513,6 +587,12 @@ func (s segment) contains(version string, compare Compare) bool {
 		}
 	}
 	return true
+}
+
+// unbounded reports whether an introduced event starts at the first
+// version: OSV's "0", or "0.0.0-0", the lowest SemVer, as RustSec writes it.
+func unbounded(introduced string) bool {
+	return introduced == "" || introduced == "0" || introduced == "0.0.0-0"
 }
 
 // segments pairs a range's events into introduced..fixed spans.

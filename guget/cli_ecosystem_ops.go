@@ -267,12 +267,20 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 		row.DeprecationReasons = []string{a.Deprecated}
 	}
 	for _, advisory := range a.Advisories {
-		row.Advisories = append(row.Advisories, cliAdvisory{Title: stringPtr(advisory.Title), Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed)})
+		aliases := advisory.Aliases
+		if aliases == nil {
+			aliases = []string{}
+		}
+		row.Advisories = append(row.Advisories, cliAdvisory{ID: stringPtr(advisory.ID), Aliases: aliases, Title: stringPtr(advisory.Title),
+			Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed),
+			Informational: stringPtr(advisory.Informational)})
 	}
 	if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
 		row.AdvisoryError = stringPtr(redactCredentials(a.AdvisoryErr))
 	} else {
-		vulnerable := len(a.Advisories) > 0
+		// An informational advisory, such as an unmaintained crate, is
+		// listed but does not make the row vulnerable.
+		vulnerable := vulnerabilityCount(a.Advisories) > 0
 		row.Vulnerable = &vulnerable
 	}
 	return row

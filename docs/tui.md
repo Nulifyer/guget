@@ -468,7 +468,7 @@ applies, in this order:
 | --- | --- |
 | `.` | Package data is loading. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
-| `▲` | A known vulnerability affects the installed version. |
+| `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `?` | A vendored library Guget cannot check: its files name no version, or no npm package has its folder's name. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `⇑` | A version newer than the range allows exists. `a` writes it. |
@@ -701,10 +701,19 @@ replaces Maven Central.
 
 npm advisories come from the registry's bulk advisory endpoint. Advisories
 for other ecosystems, and for npm when that endpoint fails, come from the
-public [OSV](https://osv.dev) database at `api.osv.dev`. Guget sends OSV a
-package's name and installed version only when it knows the package came
-from the ecosystem's public registry. A package from a private registry is
-never sent.
+public [OSV](https://osv.dev) database at `api.osv.dev`. Copies of one
+advisory in several databases, such as a RustSec advisory and its GitHub copy,
+are shown once, and withdrawn advisories are left out.
+
+RustSec also publishes informational advisories, for a crate that is
+unmaintained, unsound, or the subject of a notice. As in `cargo audit`, they
+are warnings, not vulnerabilities: they do not set the `▲` marker or count as
+vulnerabilities. The detail panel lists them under **Warnings**, labelled by
+kind, such as `unmaintained`, below any **Vulnerabilities**.
+
+Guget sends OSV a package's name and installed version only when it knows
+the package came from the ecosystem's public registry. A package from a
+private registry is never sent.
 
 | Ecosystem | Sent to OSV | Never sent |
 | --- | --- | --- |

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -208,5 +211,97 @@ func TestAdvisoriesKeepRecordsThatFailToLoad(t *testing.T) {
 	}
 	if a := byTitle["GHSA-broken"]; a.Severity != "unknown" || a.URL != "https://github.com/advisories/GHSA-broken" {
 		t.Errorf("unloaded record = %+v", a)
+	}
+}
+
+// recordedOSV serves the OSV records in testdata, recorded from api.osv.dev,
+// and answers the batch query with batch.
+func recordedOSV(t *testing.T, batch string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/querybatch" {
+			w.Write([]byte(batch))
+			return
+		}
+		id, ok := strings.CutPrefix(r.URL.Path, "/v1/vulns/")
+		data, err := os.ReadFile(filepath.Join("testdata", id+".json"))
+		if !ok || err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// atty 0.2.14 has two RustSec informational advisories: RUSTSEC-2021-0145
+// (unsound), which GitHub copies as GHSA-g98v-hv3f-hcfr with a low
+// severity, and RUSTSEC-2024-0375 (unmaintained). cargo audit reports both
+// as warnings, not vulnerabilities.
+func TestAdvisoriesReportRustSecInformationalAdvisories(t *testing.T) {
+	batch, err := os.ReadFile(filepath.Join("testdata", "querybatch-atty.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := recordedOSV(t, string(batch))
+	got, err := New(Options{API: srv.URL}).Advisories(context.Background(), []Query{{Ecosystem: EcosystemCargo, Name: "atty", Version: "0.2.14"}}, semverish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ecosystem.Advisory{
+		{ID: "GHSA-g98v-hv3f-hcfr", Aliases: []string{"RUSTSEC-2021-0145"}, Title: "atty potential unaligned read", Severity: "low",
+			URL: "https://github.com/advisories/GHSA-g98v-hv3f-hcfr", Range: "<=0.2.14", Informational: "unsound"},
+		{ID: "RUSTSEC-2024-0375", Aliases: []string{}, Title: "`atty` is unmaintained", Severity: "unknown",
+			URL: "https://osv.dev/vulnerability/RUSTSEC-2024-0375", Range: "*", Informational: "unmaintained"},
+	}
+	if !reflect.DeepEqual(got[0], want) {
+		t.Errorf("got  %+v\nwant %+v", got[0], want)
+	}
+	for _, a := range got[0] {
+		if a.Vulnerability() {
+			t.Errorf("%s is informational, not a vulnerability", a.ID)
+		}
+	}
+}
+
+// OSV leaves withdrawn records out of query answers, but a record can be
+// withdrawn after the answer was cached. GHSA-m464-hj36-96vx was withdrawn
+// as a duplicate of GHSA-q729-696q-g9pq.
+func TestAdvisoriesSkipWithdrawnRecords(t *testing.T) {
+	srv := recordedOSV(t, `{"results":[{"vulns":[{"id":"GHSA-m464-hj36-96vx"},{"id":"GHSA-q729-696q-g9pq"}]}]}`)
+	got, err := New(Options{API: srv.URL}).Advisories(context.Background(), []Query{{Ecosystem: EcosystemCargo, Name: "surrealdb", Version: "3.0.0"}}, semverish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[0]) != 1 {
+		t.Fatalf("want only the advisory that stands, got %+v", got[0])
+	}
+	a := got[0][0]
+	if a.ID != "GHSA-q729-696q-g9pq" || !reflect.DeepEqual(a.Aliases, []string{"CVE-2026-63760"}) || a.Severity != "high" ||
+		a.Fixed != "3.1.0" || !a.Vulnerability() {
+		t.Errorf("advisory = %+v", a)
+	}
+}
+
+// Records are one advisory when they share an ID or an alias, even through
+// a third record, and an ID the batch names twice is reported once.
+func TestAdvisoriesMergeRecordsThatShareAnyName(t *testing.T) {
+	vulns := map[string]*Vuln{
+		"PYSEC-1":   {ID: "PYSEC-1", Aliases: []string{"CVE-1"}},
+		"GHSA-x":    {ID: "GHSA-x", Aliases: []string{"CVE-2"}, Summary: "lead"},
+		"OSV-1":     {ID: "OSV-1", Aliases: []string{"CVE-1", "CVE-2"}},
+		"GHSA-else": {ID: "GHSA-else", Summary: "other"},
+	}
+	ids := []string{"PYSEC-1", "GHSA-x", "GHSA-else", "OSV-1", "GHSA-x"}
+	got := advisoriesFor(Query{Ecosystem: EcosystemPyPI, Name: "x", Version: "1"}, ids, vulns, nil)
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].ID != "GHSA-x" || !reflect.DeepEqual(got[0].Aliases, []string{"CVE-1", "CVE-2", "OSV-1", "PYSEC-1"}) {
+		t.Errorf("merged = %+v", got[0])
+	}
+	if got[1].ID != "GHSA-else" || len(got[1].Aliases) != 0 {
+		t.Errorf("other = %+v", got[1])
 	}
 }
