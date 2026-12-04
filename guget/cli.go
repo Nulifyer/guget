@@ -17,6 +17,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/packageops"
 	"github.com/nulifyer/guget/internal/projectedit"
@@ -280,7 +281,7 @@ type cliRuntime struct {
 	runCommand func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error
 	// runner runs dotnet for MSBuild evaluation and package graphs; nil runs
 	// the real SDK. Tests inject a fake.
-	runner packageops.ProcessRunner
+	runner msbuild.ProcessRunner
 	// refresh runs one lockfile update; nil runs the package manager.
 	// Tests inject a fake.
 	refresh func(context.Context, lockfileRefresh, io.Writer) error
@@ -850,7 +851,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 	rows = make([]cliPackageRow, 0)
 	warnings = make([]string, 0)
 	paths := newPathDisplay(snapshot)
-	msbuild := packageops.MSBuildInspector{Runner: r.runner}
+	inspector := msbuild.MSBuildInspector{Runner: r.runner}
 	graph := packageops.NuGetGraphInspector{Runner: r.runner}
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
 	for _, project := range snapshot.ParsedProjects {
@@ -858,9 +859,9 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			return rows, warnings, true
 		}
 		before := len(rows)
-		evaluated, evalErr := msbuild.InspectProject(ctx, project.FilePath)
+		evaluated, evalErr := inspector.InspectProject(ctx, project.FilePath)
 		resolved, graphErr := graph.ResolveProject(ctx, project.FilePath, includeTransitive)
-		resolvedByKey := make(map[string]packageops.PackageUse)
+		resolvedByKey := make(map[string]msbuild.PackageUse)
 		for _, use := range resolved {
 			resolvedByKey[packageUseKey(use.PackageID, use.TargetFramework, use.Direct)] = use
 		}

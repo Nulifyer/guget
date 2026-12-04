@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // auditServer serves NuGet V3 feeds for audit tests. A feed at /NAME/ has a
@@ -336,7 +336,7 @@ func TestProjectAuditSettings(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		path := writeCLIProject(t, dir, "App", auditProjectXML(test.properties, ""))
-		evaluation, err := msbuildstatic.Evaluate(path, msbuildstatic.Options{})
+		evaluation, err := msbuild.Evaluate(path, msbuild.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +354,7 @@ func TestProjectAuditSettings(t *testing.T) {
 		{PackageVulnerability{AdvisoryURL: advisoryB, Severity: 1}, false},
 		{PackageVulnerability{AdvisoryURL: advisoryB, Severity: 9}, true}, // unknown severity passes the level
 	} {
-		if got := audit.reports(test.advisory); got != test.want {
+		if got := audit.Reports(int(test.advisory.Severity), test.advisory.AdvisoryURL); got != test.want {
 			t.Errorf("reports(%+v) = %v, want %v", test.advisory, got, test.want)
 		}
 	}

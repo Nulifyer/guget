@@ -1,6 +1,7 @@
-// Package msbuildstatic evaluates the package declarations of an MSBuild
-// project without running MSBuild. It models the parts of evaluation that
-// decide which PackageReference, PackageVersion, GlobalPackageReference and
+// Package msbuild reads the package declarations of NuGet projects.
+//
+// Evaluate, the static evaluator, reads an MSBuild project without running
+// MSBuild. It models the parts of evaluation that decide which PackageReference, PackageVersion, GlobalPackageReference and
 // PackageDownload items a project has, and which file declares each value:
 //
 //   - the implicit imports of Directory.Build.props, Directory.Packages.props
@@ -16,7 +17,11 @@
 //
 // Anything it cannot determine is reported in Reasons, so callers can fall
 // back to MSBuild evaluation. It never starts a process or uses the network.
-package msbuildstatic
+// ParseCsproj turns its result into a ParsedProject.
+//
+// MSBuildInspector is the evaluated mode: it runs dotnet msbuild, so only
+// callers that need MSBuild's own answer use it.
+package msbuild
 
 import (
 	"crypto/sha256"

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // NotRestoredError reports a project whose restored package graph dotnet
@@ -15,7 +17,7 @@ type NotRestoredError struct{ Problems string }
 func (e *NotRestoredError) Error() string { return e.Problems }
 
 type NuGetGraphInspector struct {
-	Runner ProcessRunner
+	Runner msbuild.ProcessRunner
 }
 
 type graphDocument struct {
@@ -44,9 +46,9 @@ type graphDocument struct {
 // ResolveProject loads versioned dotnet package-list JSON without restoring.
 // Missing or stale assets are returned as errors instead of being presented as
 // a resolved graph.
-func (i NuGetGraphInspector) ResolveProject(ctx context.Context, projectPath string, includeTransitive bool) ([]PackageUse, error) {
+func (i NuGetGraphInspector) ResolveProject(ctx context.Context, projectPath string, includeTransitive bool) ([]msbuild.PackageUse, error) {
 	if i.Runner == nil {
-		i.Runner = ExecRunner{}
+		i.Runner = msbuild.ExecRunner{}
 	}
 	versionOutput, err := i.Runner.Run(ctx, "dotnet", "--version")
 	if err != nil {
@@ -75,21 +77,21 @@ func (i NuGetGraphInspector) ResolveProject(ctx context.Context, projectPath str
 		return nil, fmt.Errorf("read restored package graph: %w", err)
 	}
 	var document graphDocument
-	if err := decodeCommandJSON(data, &document); err != nil {
+	if err := msbuild.DecodeCommandJSON(data, &document); err != nil {
 		return nil, fmt.Errorf("decode dotnet package-list JSON: %w", err)
 	}
 	if document.Version != 1 {
 		return nil, fmt.Errorf("unsupported dotnet package-list output version %d", document.Version)
 	}
-	var uses []PackageUse
+	var uses []msbuild.PackageUse
 	for _, project := range document.Projects {
 		for _, framework := range project.Frameworks {
 			for _, pkg := range framework.TopLevelPackages {
-				uses = append(uses, PackageUse{ProjectPath: project.Path, TargetFramework: framework.Framework, PackageID: pkg.ID, EvaluatedExpression: pkg.RequestedVersion, ResolvedVersion: pkg.ResolvedVersion, Direct: true})
+				uses = append(uses, msbuild.PackageUse{ProjectPath: project.Path, TargetFramework: framework.Framework, PackageID: pkg.ID, EvaluatedExpression: pkg.RequestedVersion, ResolvedVersion: pkg.ResolvedVersion, Direct: true})
 			}
 			if includeTransitive {
 				for _, pkg := range framework.TransitivePackages {
-					uses = append(uses, PackageUse{ProjectPath: project.Path, TargetFramework: framework.Framework, PackageID: pkg.ID, ResolvedVersion: pkg.ResolvedVersion})
+					uses = append(uses, msbuild.PackageUse{ProjectPath: project.Path, TargetFramework: framework.Framework, PackageID: pkg.ID, ResolvedVersion: pkg.ResolvedVersion})
 				}
 			}
 		}
@@ -101,7 +103,7 @@ func (i NuGetGraphInspector) ResolveProject(ctx context.Context, projectPath str
 // JSON output, such as a missing assets file, or "" when it reported none.
 func graphProblems(output []byte) string {
 	var document graphDocument
-	if len(output) == 0 || decodeCommandJSON(output, &document) != nil {
+	if len(output) == 0 || msbuild.DecodeCommandJSON(output, &document) != nil {
 		return ""
 	}
 	var texts []string

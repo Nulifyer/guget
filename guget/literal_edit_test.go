@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -267,7 +267,7 @@ func TestVersionOverrideWithItemInAnotherCaseKeepsEvaluation(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "update" {
-				if declaration := project.Declarations["a"]; declaration.VersionSource != msbuildstatic.VersionOverride {
+				if declaration := project.Declarations["a"]; declaration.VersionSource != msbuild.VersionOverride {
 					t.Fatalf("static evaluation missed the update: %+v", declaration)
 				}
 				for ref := range project.Packages {

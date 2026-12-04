@@ -1,5 +1,4 @@
-// Package packageops defines UI-independent package inspection results.
-package packageops
+package msbuild
 
 type EditSupport struct {
 	Supported bool   `json:"supported"`
@@ -21,9 +20,9 @@ type PackageUse struct {
 	Edit                EditSupport `json:"edit"`
 }
 
-// PackageDownload is a restore-only PackageDownload item. It is not a
+// DownloadUse is a restore-only PackageDownload item. It is not a
 // dependency and is never centrally managed.
-type PackageDownload struct {
+type DownloadUse struct {
 	ProjectPath     string `json:"projectPath"`
 	TargetFramework string `json:"targetFramework"`
 	PackageID       string `json:"packageId"`
@@ -32,11 +31,11 @@ type PackageDownload struct {
 }
 
 type ProjectSnapshot struct {
-	CentralPackageManagement bool              `json:"centralPackageManagement"`
-	ProjectPath              string            `json:"projectPath"`
-	TargetFrameworks         []string          `json:"targetFrameworks"`
-	PackageUses              []PackageUse      `json:"packageUses"`
-	PackageDownloads         []PackageDownload `json:"packageDownloads,omitempty"`
-	Evaluated                bool              `json:"evaluated"`
-	Warnings                 []string          `json:"warnings"`
+	CentralPackageManagement bool          `json:"centralPackageManagement"`
+	ProjectPath              string        `json:"projectPath"`
+	TargetFrameworks         []string      `json:"targetFrameworks"`
+	PackageUses              []PackageUse  `json:"packageUses"`
+	PackageDownloads         []DownloadUse `json:"packageDownloads,omitempty"`
+	Evaluated                bool          `json:"evaluated"`
+	Warnings                 []string      `json:"warnings"`
 }

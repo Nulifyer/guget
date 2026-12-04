@@ -1,4 +1,4 @@
-package packageops
+package msbuild
 
 import (
 	"context"

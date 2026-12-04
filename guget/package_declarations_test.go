@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 const testCPMOn = `<PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`
@@ -193,7 +193,7 @@ func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 		t.Fatalf("global = %+v (found %v)", ref, ok)
 	}
 	declaration := project.Declarations["analyzer"]
-	if declaration.ReferenceOwner != central || declaration.VersionOwner != central || declaration.VersionSource != msbuildstatic.VersionGlobal {
+	if declaration.ReferenceOwner != central || declaration.VersionOwner != central || declaration.VersionSource != msbuild.VersionGlobal {
 		t.Fatalf("declaration = %+v", declaration)
 	}
 	if !canEditLiteralDeclaration(project, "Analyzer") {

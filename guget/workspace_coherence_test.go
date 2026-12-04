@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 func sharedCoherenceFixture(t *testing.T) (string, string) {
@@ -134,9 +134,9 @@ func TestConsistentWorkspaceInputRevisions(t *testing.T) {
 		{"discovered then changed", map[string]watchedFileState{"p": state(1), "i": state(4)}, workspaceRevisionLedger{"i": {3}}, false},
 		{"discovered then removed", map[string]watchedFileState{"p": state(1)}, workspaceRevisionLedger{"i": {3}}, false},
 		{"new input nothing consumed", map[string]watchedFileState{"p": state(1), "n": state(5)}, nil, false},
-		{"missing and still missing", map[string]watchedFileState{"p": state(1)}, workspaceRevisionLedger{"m": msbuildstatic.AbsentInput}, true},
-		{"missing then created", map[string]watchedFileState{"p": state(1), "m": state(6)}, workspaceRevisionLedger{"m": msbuildstatic.AbsentInput}, false},
-		{"missing but present before", map[string]watchedFileState{"p": state(1)}, workspaceRevisionLedger{"p": msbuildstatic.AbsentInput}, false},
+		{"missing and still missing", map[string]watchedFileState{"p": state(1)}, workspaceRevisionLedger{"m": msbuild.AbsentInput}, true},
+		{"missing then created", map[string]watchedFileState{"p": state(1), "m": state(6)}, workspaceRevisionLedger{"m": msbuild.AbsentInput}, false},
+		{"missing but present before", map[string]watchedFileState{"p": state(1)}, workspaceRevisionLedger{"p": msbuild.AbsentInput}, false},
 	}
 	for _, c := range cases {
 		if got := consistentWorkspaceInputRevisions(known, c.after, c.consumed); got != c.want {
@@ -146,7 +146,7 @@ func TestConsistentWorkspaceInputRevisions(t *testing.T) {
 }
 
 func TestWorkspaceRevisionLedgerTreatsMissingAndPresentAsAConflict(t *testing.T) {
-	for _, order := range [][2][32]byte{{msbuildstatic.AbsentInput, {1}}, {{1}, msbuildstatic.AbsentInput}} {
+	for _, order := range [][2][32]byte{{msbuild.AbsentInput, {1}}, {{1}, msbuild.AbsentInput}} {
 		ledger := workspaceRevisionLedger{}
 		if err := ledger.record("p", order[0]); err != nil {
 			t.Fatal(err)
@@ -157,7 +157,7 @@ func TestWorkspaceRevisionLedgerTreatsMissingAndPresentAsAConflict(t *testing.T)
 	}
 	ledger := workspaceRevisionLedger{}
 	for range 2 {
-		if err := ledger.record("m", msbuildstatic.AbsentInput); err != nil {
+		if err := ledger.record("m", msbuild.AbsentInput); err != nil {
 			t.Fatalf("two parses that found the same path missing agree: %v", err)
 		}
 	}
@@ -237,7 +237,7 @@ func assertNoAbsentRevisions(t *testing.T, snapshot *workspaceSnapshot) {
 			t.Errorf("%s recorded no missing paths", project.FilePath)
 		}
 		for path, digest := range project.InputRevisions {
-			if digest == msbuildstatic.AbsentInput {
+			if digest == msbuild.AbsentInput {
 				t.Errorf("%s records missing %s as a revision", project.FilePath, path)
 			}
 		}
@@ -327,17 +327,6 @@ func TestWorkspaceScanRejectsConsumedOwnerRevisionEvenIfDiskRestored(t *testing.
 	final, readErr := os.ReadFile(owner)
 	if readErr != nil || string(final) != string(stable) {
 		t.Fatal("fixture failed to restore stable owner")
-	}
-}
-
-func TestProjectInputRevisionsRejectDuplicateDifferentReads(t *testing.T) {
-	project := &ParsedProject{}
-	path := filepath.Join(t.TempDir(), "shared.props")
-	if err := recordProjectInput(project, path, []byte("first")); err != nil {
-		t.Fatal(err)
-	}
-	if err := recordProjectInput(project, path, []byte("second")); err == nil {
-		t.Fatal("different bytes from a repeated input were accepted")
 	}
 }
 

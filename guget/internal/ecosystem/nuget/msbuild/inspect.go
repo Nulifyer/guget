@@ -1,4 +1,4 @@
-package packageops
+package msbuild
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
 	"github.com/nulifyer/guget/internal/projectedit"
 )
 
@@ -76,7 +75,7 @@ func (i MSBuildInspector) InspectProject(ctx context.Context, projectPath string
 	// Static evaluation supplies the file that set each metadata value, which
 	// MSBuild's DefiningProjectFullPath does not report for Update items or
 	// GlobalPackageReference expansions. MSBuild remains the value authority.
-	declared, declaredErr := msbuildstatic.Evaluate(abs, msbuildstatic.Options{})
+	declared, declaredErr := Evaluate(abs, Options{})
 	if declaredErr != nil {
 		declared = nil
 	}
@@ -94,7 +93,7 @@ func (i MSBuildInspector) InspectProject(ctx context.Context, projectPath string
 		}
 		snapshot.PackageUses = append(snapshot.PackageUses, packageUses(abs, framework, output, declared)...)
 		for _, download := range output.Items["PackageDownload"] {
-			snapshot.PackageDownloads = append(snapshot.PackageDownloads, PackageDownload{
+			snapshot.PackageDownloads = append(snapshot.PackageDownloads, DownloadUse{
 				ProjectPath: abs, TargetFramework: framework, PackageID: download.Identity, Version: download.Version, Owner: download.DefiningProjectFullPath,
 			})
 		}
@@ -121,7 +120,7 @@ func (i MSBuildInspector) evaluate(ctx context.Context, projectPath, framework s
 		return msbuildOutput{}, err
 	}
 	var output msbuildOutput
-	if err := decodeCommandJSON(data, &output); err != nil {
+	if err := DecodeCommandJSON(data, &output); err != nil {
 		return msbuildOutput{}, fmt.Errorf("decode MSBuild JSON: %w", err)
 	}
 	return output, nil
@@ -162,12 +161,12 @@ func firstItems(items []msbuildItem) ([]msbuildItem, map[string]msbuildItem, map
 	return ordered, first, duplicates
 }
 
-func packageUses(projectPath, framework string, output msbuildOutput, declared *msbuildstatic.Evaluation) []PackageUse {
+func packageUses(projectPath, framework string, output msbuildOutput, declared *Evaluation) []PackageUse {
 	_, central, _ := firstItems(output.Items["PackageVersion"])
 	_, globals, _ := firstItems(output.Items["GlobalPackageReference"])
 	references, _, duplicates := firstItems(output.Items["PackageReference"])
 	centralEnabled := strings.EqualFold(output.Properties["_CentralPackageVersionsEnabled"], "true")
-	staticUses := make(map[string]msbuildstatic.Package)
+	staticUses := make(map[string]Package)
 	if declared != nil {
 		for _, pkg := range declared.References {
 			staticUses[strings.ToLower(pkg.ID)] = pkg

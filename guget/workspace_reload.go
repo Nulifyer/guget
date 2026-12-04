@@ -12,8 +12,8 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/msbuildstatic"
 	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -166,7 +166,7 @@ func consistentWorkspaceInputRevisions(before, after map[string]watchedFileState
 	for path, digest := range consumed {
 		_, known := before[path]
 		_, exists := after[path]
-		if digest == msbuildstatic.AbsentInput {
+		if digest == msbuild.AbsentInput {
 			if known || exists {
 				return false // missing when parsed, present before or after
 			}
@@ -181,14 +181,14 @@ func consistentWorkspaceInputRevisions(before, after map[string]watchedFileState
 
 // workspaceRevisionLedger collects the revisions every project, props view,
 // and NuGet configuration consumed in one scan attempt, with
-// msbuildstatic.AbsentInput for paths a parse found missing. Two parses that
+// msbuild.AbsentInput for paths a parse found missing. Two parses that
 // read different bytes of the same file, or where one found the file and
 // another did not, prove the file changed during the scan.
 type workspaceRevisionLedger map[string][sha256.Size]byte
 
 func (l workspaceRevisionLedger) record(path string, digest [sha256.Size]byte) error {
 	if prior, seen := l[path]; seen && prior != digest {
-		if prior == msbuildstatic.AbsentInput || digest == msbuildstatic.AbsentInput {
+		if prior == msbuild.AbsentInput || digest == msbuild.AbsentInput {
 			return fmt.Errorf("%w: %s was missing for one parse and present for another", errWorkspaceInputsChanged, path)
 		}
 		return fmt.Errorf("%w: %s was read at different revisions", errWorkspaceInputsChanged, path)
@@ -201,7 +201,7 @@ func (l workspaceRevisionLedger) record(path string, digest [sha256.Size]byte) e
 func (l workspaceRevisionLedger) absentPaths() []string {
 	var paths []string
 	for path, digest := range l {
-		if digest == msbuildstatic.AbsentInput {
+		if digest == msbuild.AbsentInput {
 			paths = append(paths, path)
 		}
 	}
@@ -255,7 +255,7 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 	return true
 }
 
-var errWorkspaceInputsChanged = errors.New("workspace inputs changed while scanning")
+var errWorkspaceInputsChanged = msbuild.ErrInputsChanged
 
 func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
 	logging.Info("Scanning workspace: %s", fullProjectPath)
@@ -366,7 +366,7 @@ func validateConsumedInputRevisions(project *ParsedProject, baseline map[string]
 		if _, known := baseline[path]; known {
 			return fmt.Errorf("%w: %s was missing when parsed", errWorkspaceInputsChanged, path)
 		}
-		if err := consumed.record(path, msbuildstatic.AbsentInput); err != nil {
+		if err := consumed.record(path, msbuild.AbsentInput); err != nil {
 			return err
 		}
 	}

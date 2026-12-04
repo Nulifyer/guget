@@ -1,4 +1,4 @@
-package packageops
+package msbuild
 
 import (
 	"bytes"
@@ -6,7 +6,9 @@ import (
 	"fmt"
 )
 
-func decodeCommandJSON(data []byte, destination any) error {
+// DecodeCommandJSON decodes the JSON document in a dotnet command's output,
+// skipping diagnostics printed before or after it.
+func DecodeCommandJSON(data []byte, destination any) error {
 	start := bytes.IndexByte(data, '{')
 	end := bytes.LastIndexByte(data, '}')
 	if start < 0 || end < start {

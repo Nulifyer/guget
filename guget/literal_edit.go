@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/projectedit"
 )
 
@@ -36,7 +36,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 	if !declared || declaration.Conditional || declaration.Duplicate {
 		return false
 	}
-	override := declaration.VersionSource == msbuildstatic.VersionOverride
+	override := declaration.VersionSource == msbuild.VersionOverride
 	// Static evaluation reads Directory.Build.targets and the other implicit
 	// imports. When it could not decide an import, switch, or condition, the
 	// recorded inputs may be incomplete, so require MSBuild evaluation.
@@ -89,7 +89,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 			}
 		}
 		for _, imported := range source.Imports {
-			resolved, ok := msbuildstatic.ImportPath(imported.Project, path, projectPath)
+			resolved, ok := msbuild.ImportPath(imported.Project, path, projectPath)
 			if !ok || !inputs[mutationInputKey(resolved)] {
 				return false
 			}
@@ -100,7 +100,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 		}
 		for _, group := range source.ItemGroups {
 			for _, ref := range group.PackageReferences {
-				if !strings.EqualFold(ref.effectiveName(), packageID) {
+				if !strings.EqualFold(ref.EffectiveName(), packageID) {
 					continue
 				}
 				references++
@@ -111,7 +111,7 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 						return false
 					}
 					versions++
-					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.versionExpression()) != nil {
+					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 						return false
 					}
 					continue
@@ -120,36 +120,36 @@ func canEditLiteralDeclaration(project *ParsedProject, packageID string) bool {
 					return false // the override is on another reference
 				}
 				if centralOwner {
-					if ref.versionExpression() != "" {
+					if ref.VersionExpression() != "" {
 						return false
 					}
 				} else {
 					versions++
-					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.versionExpression()) != nil {
+					if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 						return false
 					}
 				}
 			}
 			for _, ref := range group.GlobalPackageReferences {
-				if !strings.EqualFold(ref.effectiveName(), packageID) {
+				if !strings.EqualFold(ref.EffectiveName(), packageID) {
 					continue
 				}
 				// A GlobalPackageReference is both the reference and the version.
 				references++
 				versions++
-				if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.versionExpression()) != nil {
+				if mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 					return false
 				}
 			}
 			for _, ref := range group.PackageVersions {
-				if !strings.EqualFold(ref.effectiveName(), packageID) {
+				if !strings.EqualFold(ref.EffectiveName(), packageID) {
 					continue
 				}
 				if override {
 					continue // shadowed by the VersionOverride; restore ignores it
 				}
 				versions++
-				if !centralOwner || mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.versionExpression()) != nil {
+				if !centralOwner || mutationInputKey(path) != owner || projectedit.ValidateVersion(ref.VersionExpression()) != nil {
 					return false
 				}
 			}

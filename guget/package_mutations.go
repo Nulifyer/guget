@@ -6,10 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	editplan "github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/msbuildstatic"
-	"github.com/nulifyer/guget/internal/packageops"
 	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/set"
 )
@@ -33,7 +32,7 @@ type mutationOptions struct {
 	// ignored while an MSBuild import outside the workspace is configured
 	// (unmodeledMSBuildImports).
 	staticOwnership bool
-	runner          packageops.ProcessRunner // MSBuild runner; nil runs dotnet
+	runner          msbuild.ProcessRunner // MSBuild runner; nil runs dotnet
 	// selectVersion, when set, chooses each update target's version instead
 	// of the plan's single version, from the project and its installed
 	// reference. ok=false leaves the reference unchanged (nothing newer).
@@ -199,7 +198,7 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 				}
 				targetVersion = selected
 			}
-			if declaration := project.Declarations[strings.ToLower(packageID)]; declaration.VersionSource == msbuildstatic.VersionCentral || declaration.VersionSource == msbuildstatic.VersionGlobal {
+			if declaration := project.Declarations[strings.ToLower(packageID)]; declaration.VersionSource == msbuild.VersionCentral || declaration.VersionSource == msbuild.VersionGlobal {
 				if err := centralFloatingAllowed(project, targetVersion); err != nil {
 					return editplan.Plan{}, nil, skipped, err
 				}
@@ -366,8 +365,8 @@ func declarationProblem(project *ParsedProject, packageID string) error {
 
 // evaluatedMutationProject resolves conditional imports for every framework.
 // Source edits still require a unique unconditional literal declaration.
-func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packageID, verb string, runner packageops.ProcessRunner) (*ParsedProject, error) {
-	snapshot, err := (packageops.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
+func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*ParsedProject, error) {
+	snapshot, err := (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
 	if err != nil {
 		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, evaluationError{err})
 	}
@@ -377,7 +376,7 @@ func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packa
 	copy := *project
 	copy.Packages = set.New[PackageReference]()
 	copy.PackageSources = make(map[string]string)
-	var first *packageops.PackageUse
+	var first *msbuild.PackageUse
 	for _, use := range snapshot.PackageUses {
 		if !strings.EqualFold(use.PackageID, packageID) {
 			continue
@@ -409,14 +408,6 @@ func supportedMutationOwner(path string) bool {
 		return true
 	}
 	return false
-}
-
-func canonicalMutationPath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
 }
 
 // quoteShellArg quotes a path for a suggested command line. Double quotes

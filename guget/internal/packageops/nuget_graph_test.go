@@ -7,6 +7,12 @@ import (
 	"testing"
 )
 
+type fakeRunner func(context.Context, string, ...string) ([]byte, error)
+
+func (f fakeRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return f(ctx, name, args...)
+}
+
 func TestNuGetGraphInspectorUsesSDKVersionAwareCommand(t *testing.T) {
 	var packageArgs []string
 	runner := fakeRunner(func(_ context.Context, _ string, args ...string) ([]byte, error) {

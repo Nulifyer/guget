@@ -1,4 +1,4 @@
-package main
+package msbuild
 
 import (
 	"crypto/sha256"
@@ -10,10 +10,15 @@ import (
 	"slices"
 	"strings"
 
+	nugetframework "github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/set"
 )
+
+// ErrInputsChanged reports that a file changed while a project was read.
+var ErrInputsChanged = errors.New("workspace inputs changed while scanning")
 
 type ImportElement struct {
 	Project   string `xml:"Project,attr"`
@@ -21,7 +26,7 @@ type ImportElement struct {
 }
 
 // Project is the literal XML shape of one project or props file. Discovery
-// uses internal/msbuildstatic; this shape serves single-file views and the
+// uses Evaluate; this shape serves single-file views and the
 // TUI's literal-edit checks.
 type Project struct {
 	SDK         string `xml:"Sdk,attr"`
@@ -107,7 +112,9 @@ type rawPackageReference struct {
 	global          bool
 }
 
-func (r rawPackageReference) versionExpression() string {
+// VersionExpression returns the reference's version expression: a
+// VersionOverride before a Version, and an attribute before a child element.
+func (r rawPackageReference) VersionExpression() string {
 	for _, value := range []string{r.VersionOverride, r.OverrideChild, r.Version, r.VersionChild} {
 		if value != "" {
 			return value
@@ -116,8 +123,8 @@ func (r rawPackageReference) versionExpression() string {
 	return ""
 }
 
-// effectiveName returns the package name from Include, falling back to Update.
-func (r rawPackageReference) effectiveName() string {
+// EffectiveName returns the package name from Include, falling back to Update.
+func (r rawPackageReference) EffectiveName() string {
 	if r.Include != "" {
 		return r.Include
 	}
@@ -150,7 +157,7 @@ func resolveProps(s string, props map[string]string) string {
 // PackageReference is the parsed, usable form with a real SemVer.
 type PackageReference struct {
 	Name      string
-	Version   SemVer
+	Version   nugetversion.SemVer
 	Requested string // original requested expression before SemVer range normalization
 	Locked    bool   // true when the version was specified as [x.y.z] exact pin in the project file
 	// PrivateAssets is the reference's PrivateAssets metadata; NuGet sets
@@ -162,12 +169,12 @@ type PackageReference struct {
 // RequestedRange parses the reference's version expression with NuGet's
 // VersionRange rules, so callers can ask for its lower bound, whether that
 // bound is a prerelease, or whether it floats.
-func (r PackageReference) RequestedRange() (VersionRange, bool) {
+func (r PackageReference) RequestedRange() (nugetversion.VersionRange, bool) {
 	expression := r.Requested
 	if expression == "" {
 		expression = r.Version.Raw
 	}
-	return ParseVersionRange(expression)
+	return nugetversion.ParseVersionRange(expression)
 }
 
 // PackageDeclaration records where a package's reference and version are
@@ -175,7 +182,7 @@ func (r PackageReference) RequestedRange() (VersionRange, bool) {
 type PackageDeclaration struct {
 	ReferenceOwner string // file with the PackageReference or GlobalPackageReference
 	VersionOwner   string // file that sets the effective version
-	VersionSource  msbuildstatic.VersionSource
+	VersionSource  VersionSource
 	Global         bool
 	Conditional    bool
 	Duplicate      bool
@@ -213,8 +220,8 @@ type LockFileSettings struct {
 	Exists bool
 }
 
-// isExactLock reports whether a raw version string is a NuGet exact-version pin ([x.y.z]).
-func isExactLock(s string) bool {
+// IsExactLock reports whether a raw version string is a NuGet exact-version pin ([x.y.z]).
+func IsExactLock(s string) bool {
 	return len(s) > 2 && s[0] == '[' && s[len(s)-1] == ']' && !strings.ContainsRune(s, ',')
 }
 
@@ -237,11 +244,11 @@ type ParsedProject struct {
 	FileName           string
 	RequiresEvaluation bool // conditional declarations/imports cannot establish active ownership from XML alone
 	// StaticGaps lists what static evaluation could not decide, such as an
-	// unresolved import or an undecidable condition. See msbuildstatic.Gaps.
+	// unresolved import or an undecidable condition. See Evaluation.Gaps.
 	StaticGaps             []string
 	DiscoveryErrors        []error
 	FilePath               string // full path to the .csproj/.fsproj file
-	TargetFrameworks       set.Set[TargetFramework]
+	TargetFrameworks       set.Set[nugetframework.TargetFramework]
 	Packages               set.Set[PackageReference]
 	PackageSources         map[string]string            // lowercase pkg name → absolute path of the file declaring its version
 	InputRevisions         map[string][sha256.Size]byte // exact bytes consumed by project/import parsing
@@ -258,7 +265,7 @@ type ParsedProject struct {
 	Declarations map[string]PackageDeclaration
 	// CentralVersions holds the effective PackageVersion entries (first
 	// wins) by lowercase package ID when central package management is on.
-	CentralVersions map[string]msbuildstatic.CentralVersion
+	CentralVersions map[string]CentralVersion
 	// CentralFloatingVersions is CentralPackageFloatingVersionsEnabled; without
 	// it NuGet rejects floating central versions (NU1011).
 	CentralFloatingVersions bool
@@ -273,7 +280,7 @@ type ParsedProject struct {
 
 	// Audit is the project's NuGetAudit, NuGetAuditLevel, and
 	// NuGetAuditSuppress configuration.
-	Audit projectAudit
+	Audit ProjectAudit
 }
 
 // SourceFileForPackage returns the file path where pkgName is defined.
@@ -295,21 +302,21 @@ func (pp *ParsedProject) ReferenceFileForPackage(pkgName string) string {
 }
 
 // ParseCsproj statically evaluates a project's package declarations. See
-// internal/msbuildstatic for the MSBuild and NuGet rules it applies.
+// Evaluate for the MSBuild and NuGet rules it applies.
 func ParseCsproj(filePath string) (*ParsedProject, error) {
 	return parseCsprojCached(filePath, nil)
 }
 
-// newProjectParser returns a ParseCsproj for one scan or reconciliation. Its
+// NewProjectParser returns a ParseCsproj for one scan or reconciliation. Its
 // projects share parsed imports whose bytes are identical; each parse still
 // reads and records every file it consumes.
-func newProjectParser() func(string) (*ParsedProject, error) {
-	cache := msbuildstatic.NewParseCache()
+func NewProjectParser() func(string) (*ParsedProject, error) {
+	cache := NewParseCache()
 	return func(filePath string) (*ParsedProject, error) { return parseCsprojCached(filePath, cache) }
 }
 
-func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*ParsedProject, error) {
-	evaluation, err := msbuildstatic.Evaluate(filePath, msbuildstatic.Options{Cache: cache})
+func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, error) {
+	evaluation, err := Evaluate(filePath, Options{Cache: cache})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
 	}
@@ -328,16 +335,16 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 		RequiresEvaluation: len(evaluation.Reasons) > 0,
 		StaticGaps:         evaluation.Gaps,
 		DiscoveryErrors:    evaluation.Errors,
-		TargetFrameworks:   set.New[TargetFramework](),
+		TargetFrameworks:   set.New[nugetframework.TargetFramework](),
 		Packages:           set.New[PackageReference](),
 		PackageSources:     make(map[string]string),
 		InputRevisions:     make(map[string][sha256.Size]byte, len(evaluation.Inputs)),
 		Declarations:       make(map[string]PackageDeclaration),
-		CentralVersions:    make(map[string]msbuildstatic.CentralVersion),
+		CentralVersions:    make(map[string]CentralVersion),
 		ProjectReferences:  evaluation.ProjectReferences,
 	}
 	for path, digest := range evaluation.Inputs {
-		if digest == msbuildstatic.AbsentInput {
+		if digest == AbsentInput {
 			result.AbsentInputs = append(result.AbsentInputs, path)
 		} else {
 			result.InputRevisions[path] = digest
@@ -348,7 +355,7 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 		logging.Debug("%s: static evaluation: %s", filePath, reason)
 	}
 	for _, framework := range evaluation.TargetFrameworks() {
-		result.TargetFrameworks.Add(ParseTargetFramework(framework))
+		result.TargetFrameworks.Add(nugetframework.ParseTargetFramework(framework))
 	}
 
 	for _, pkg := range evaluation.References {
@@ -357,9 +364,9 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 		}
 		result.Packages.Add(PackageReference{
 			Name:          pkg.ID,
-			Version:       requestedVersion(pkg.Version),
+			Version:       nugetversion.RequestedVersion(pkg.Version),
 			Requested:     pkg.Version,
-			Locked:        isExactLock(pkg.Version),
+			Locked:        IsExactLock(pkg.Version),
 			PrivateAssets: pkg.PrivateAssets,
 			Global:        pkg.Global,
 		})
@@ -387,7 +394,7 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 	}
 	result.LockFile = lockFileSettings(evaluation)
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
-	result.Audit = auditSettings(filePath, evaluation)
+	result.Audit = AuditSettings(filePath, evaluation)
 	result.AddTargets = addTargets(evaluation, result.FileName)
 
 	if len(result.DiscoveryErrors) > 0 {
@@ -401,7 +408,7 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 // Directory.Build.props it imports, its central file under CPM, and .props
 // files the project or Directory.Build.props import. Files reached through
 // the central file or Directory.Build.targets are not add locations.
-func addTargets(evaluation *msbuildstatic.Evaluation, projectName string) []AddTarget {
+func addTargets(evaluation *Evaluation, projectName string) []AddTarget {
 	targets := []AddTarget{{FilePath: evaluation.ProjectPath, Kind: AddTargetProject, Description: "this project only"}}
 	if evaluation.DirectoryBuildProps != "" {
 		targets = append(targets, AddTarget{
@@ -414,8 +421,8 @@ func addTargets(evaluation *msbuildstatic.Evaluation, projectName string) []AddT
 		targets = append(targets, AddTarget{FilePath: evaluation.DirectoryPackagesProps, Kind: AddTargetCPM, Description: "central package management"})
 	}
 	for _, imported := range evaluation.Imports {
-		if imported.Kind != msbuildstatic.ImportExplicit && imported.Kind != msbuildstatic.ImportCustomBuildProps ||
-			imported.Root != msbuildstatic.ImportExplicit && imported.Root != msbuildstatic.ImportDirectoryBuildProps && imported.Root != msbuildstatic.ImportCustomBuildProps ||
+		if imported.Kind != ImportExplicit && imported.Kind != ImportCustomBuildProps ||
+			imported.Root != ImportExplicit && imported.Root != ImportDirectoryBuildProps && imported.Root != ImportCustomBuildProps ||
 			!strings.EqualFold(filepath.Ext(imported.Path), ".props") {
 			continue
 		}
@@ -428,7 +435,7 @@ func addTargets(evaluation *msbuildstatic.Evaluation, projectName string) []AddT
 	return targets
 }
 
-func lockSetting(evaluation *msbuildstatic.Evaluation, name string) LockSetting {
+func lockSetting(evaluation *Evaluation, name string) LockSetting {
 	text, known, set := evaluation.Property(name)
 	switch {
 	case !known:
@@ -442,7 +449,7 @@ func lockSetting(evaluation *msbuildstatic.Evaluation, name string) LockSetting 
 // lockFileSettings follows NuGet PackagesLockFileUtilities.GetNuGetLockFilePath:
 // NuGetLockFilePath relative to the project, else packages.<project>.lock.json
 // when it exists, else packages.lock.json.
-func lockFileSettings(evaluation *msbuildstatic.Evaluation) LockFileSettings {
+func lockFileSettings(evaluation *Evaluation) LockFileSettings {
 	projectDir := filepath.Dir(evaluation.ProjectPath)
 	settings := LockFileSettings{
 		WithLockFile: lockSetting(evaluation, "RestorePackagesWithLockFile"),
@@ -476,7 +483,7 @@ func isRegularFile(path string) bool {
 // restoreSourceProperties returns the final RestoreSources and
 // RestoreAdditionalProjectSources values. Entries that still reference
 // properties the static evaluator cannot resolve are dropped with a warning.
-func restoreSourceProperties(projectPath string, evaluation *msbuildstatic.Evaluation) (*string, string) {
+func restoreSourceProperties(projectPath string, evaluation *Evaluation) (*string, string) {
 	values := map[string]*string{}
 	for _, property := range []string{"RestoreSources", "RestoreAdditionalProjectSources"} {
 		text, _, set := evaluation.Property(property)
@@ -501,9 +508,9 @@ func restoreSourceProperties(projectPath string, evaluation *msbuildstatic.Evalu
 	return values["RestoreSources"], additional
 }
 
-// projectNeedsEvaluation reports whether one file's literal XML uses
+// ProjectNeedsEvaluation reports whether one file's literal XML uses
 // constructs whose effect static reading cannot pin to a single declaration.
-func projectNeedsEvaluation(project Project) bool {
+func ProjectNeedsEvaluation(project Project) bool {
 	if project.SDK != "" || len(project.SDKElements) > 0 || len(project.Imports) > 0 {
 		return true
 	}
@@ -523,12 +530,12 @@ func projectNeedsEvaluation(project Project) bool {
 			return true
 		}
 		for _, ref := range append(append(group.PackageReferences, group.PackageVersions...), group.GlobalPackageReferences...) {
-			key := strings.ToLower(ref.effectiveName())
+			key := strings.ToLower(ref.EffectiveName())
 			if seen[key] {
 				return true
 			}
 			seen[key] = true
-			if ref.Condition != "" || ref.Update != "" || strings.ContainsAny(ref.effectiveName(), "$*;?") {
+			if ref.Condition != "" || ref.Update != "" || strings.ContainsAny(ref.EffectiveName(), "$*;?") {
 				return true
 			}
 		}
@@ -542,7 +549,7 @@ func mergePropertyGroups(result *ParsedProject, groups []PropertyGroup) {
 		for _, fw := range strings.Split(pg.TargetFramework+";"+pg.TargetFrameworks, ";") {
 			fw = strings.TrimSpace(fw)
 			if fw != "" {
-				result.TargetFrameworks.Add(ParseTargetFramework(fw))
+				result.TargetFrameworks.Add(nugetframework.ParseTargetFramework(fw))
 			}
 		}
 	}
@@ -554,10 +561,10 @@ func findDirectoryBuildProps(startDir string) string {
 	return findFileAbove(startDir, "Directory.Build.props")
 }
 
-// findDirectoryPackagesProps walks up from startDir looking for Directory.Packages.props,
+// FindDirectoryPackagesProps walks up from startDir looking for Directory.Packages.props,
 // the central file used by NuGet Central Package Management (CPM).
 // Returns the full path if found, or "" if not found.
-func findDirectoryPackagesProps(startDir string) string {
+func FindDirectoryPackagesProps(startDir string) string {
 	return findFileAbove(startDir, "Directory.Packages.props")
 }
 
@@ -618,10 +625,10 @@ func parsePropsFileRecording(filePath string, result *ParsedProject) ([]rawPacka
 			continue
 		}
 		for _, r := range elements(ig) {
-			if r.effectiveName() == "" {
+			if r.EffectiveName() == "" {
 				continue
 			}
-			r.Version = resolveProps(r.versionExpression(), props)
+			r.Version = resolveProps(r.VersionExpression(), props)
 			refs = append(refs, r)
 		}
 	}
@@ -632,15 +639,15 @@ func parsePropsFileRecording(filePath string, result *ParsedProject) ([]rawPacka
 	// we use the first conditional match as a conservative version estimate.
 	seen := make(map[string]bool, len(refs))
 	for _, r := range refs {
-		seen[strings.ToLower(r.effectiveName())] = true
+		seen[strings.ToLower(r.EffectiveName())] = true
 	}
 	for _, ig := range conditionalGroups {
 		for _, r := range elements(ig) {
-			name := strings.ToLower(r.effectiveName())
+			name := strings.ToLower(r.EffectiveName())
 			if name == "" || seen[name] {
 				continue
 			}
-			r.Version = resolveProps(r.versionExpression(), props)
+			r.Version = resolveProps(r.VersionExpression(), props)
 			refs = append(refs, r)
 			seen[name] = true
 		}
@@ -660,7 +667,7 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 	result := &ParsedProject{
 		FileName:         filepath.Base(absPath),
 		FilePath:         absPath,
-		TargetFrameworks: set.New[TargetFramework](),
+		TargetFrameworks: set.New[nugetframework.TargetFramework](),
 		Packages:         set.New[PackageReference](),
 		PackageSources:   make(map[string]string),
 	}
@@ -673,17 +680,17 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 
 	for _, raw := range refs {
 		ref := PackageReference{
-			Name:      raw.effectiveName(),
-			Version:   requestedVersion(raw.Version),
+			Name:      raw.EffectiveName(),
+			Version:   nugetversion.RequestedVersion(raw.Version),
 			Requested: raw.Version,
-			Locked:    isExactLock(raw.Version),
+			Locked:    IsExactLock(raw.Version),
 			Global:    raw.global,
 		}
 		if raw.global {
 			ref.PrivateAssets = "All"
 		}
 		result.Packages.Add(ref)
-		result.PackageSources[strings.ToLower(raw.effectiveName())] = absPath
+		result.PackageSources[strings.ToLower(raw.EffectiveName())] = absPath
 	}
 
 	cachePackageOwnerIdentities(result)
@@ -698,7 +705,7 @@ func cachePackageOwnerIdentities(project *ParsedProject) {
 		if _, known := project.PackageOwnerIdentities[source]; known {
 			continue
 		}
-		identity, err := canonicalMutationPath(source)
+		identity, err := projectedit.CanonicalPath(source)
 		if err != nil {
 			identity = filepath.Clean(source)
 		}
@@ -721,7 +728,7 @@ func recordProjectInput(project *ParsedProject, path string, data []byte) error 
 	}
 	digest := sha256.Sum256(data)
 	if prior, known := project.InputRevisions[absolute]; known && prior != digest {
-		return fmt.Errorf("%w: %s was read at multiple revisions", errWorkspaceInputsChanged, absolute)
+		return fmt.Errorf("%w: %s was read at multiple revisions", ErrInputsChanged, absolute)
 	}
 	project.InputRevisions[absolute] = digest
 	return nil

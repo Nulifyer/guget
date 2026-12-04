@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/packageops"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // The MSBuild evaluations goldenDotnet replays must be what the installed
@@ -30,7 +30,7 @@ func TestGoldenMSBuildRecordingsMatchDotnet(t *testing.T) {
 		name := recordedProjects[rel]
 		t.Run(name, func(t *testing.T) {
 			runner := &capturingRunner{}
-			if _, err := (packageops.MSBuildInspector{Runner: runner}).InspectProject(context.Background(), filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			if _, err := (msbuild.MSBuildInspector{Runner: runner}).InspectProject(context.Background(), filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 				t.Fatal(err)
 			}
 			if len(runner.msbuild) != 1 {
@@ -47,7 +47,7 @@ type capturingRunner struct {
 }
 
 func (r *capturingRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	out, err := packageops.ExecRunner{}.Run(ctx, name, args...)
+	out, err := msbuild.ExecRunner{}.Run(ctx, name, args...)
 	if err == nil && len(args) > 0 && args[0] == "msbuild" {
 		r.msbuild = append(r.msbuild, out)
 	}

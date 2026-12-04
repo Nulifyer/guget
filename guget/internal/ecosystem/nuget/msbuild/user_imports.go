@@ -1,4 +1,4 @@
-package main
+package msbuild
 
 import (
 	"os"
@@ -10,7 +10,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 )
 
-// unmodeledMSBuildImports names an MSBuild import that static evaluation
+// UnmodeledMSBuildImports names an MSBuild import that static evaluation
 // cannot see because the SDK's common props and targets bring it in from
 // outside the workspace, or returns "" when none is configured. Static
 // ownership is then not trustworthy: such a file can Update or Remove a
@@ -28,7 +28,7 @@ import (
 //
 // It reads the environment and at most a few directories, so callers run it
 // once per plan, off the TUI event loop.
-func unmodeledMSBuildImports() string {
+func UnmodeledMSBuildImports() string {
 	home, _ := os.UserHomeDir()
 	return findUnmodeledMSBuildImports(os.Environ(), runtime.GOOS, home)
 }
@@ -144,10 +144,10 @@ var (
 	reportedImports   = make(map[string]bool)
 )
 
-// reportUnmodeledImports warns once per reason, so the log explains why saves
+// ReportUnmodeledImports warns once per reason, so the log explains why saves
 // that are normally instant run MSBuild and may be refused, without repeating
 // on every save of a held update key.
-func reportUnmodeledImports(reason string) {
+func ReportUnmodeledImports(reason string) {
 	reportedImportsMu.Lock()
 	defer reportedImportsMu.Unlock()
 	if reportedImports[reason] {

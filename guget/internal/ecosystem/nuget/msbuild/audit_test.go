@@ -1,4 +1,4 @@
-package msbuildstatic
+package msbuild
 
 import (
 	"fmt"
