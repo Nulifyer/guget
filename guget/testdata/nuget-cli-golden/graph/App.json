@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "parameters": "",
+  "projects": [
+    {
+      "path": "<root>/src/App/App.csproj",
+      "frameworks": [
+        {
+          "framework": "net8.0",
+          "topLevelPackages": [
+            {
+              "id": "Alpha.Needs",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Broken.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Fw.Pkg",
+              "requestedVersion": "2.0.0",
+              "resolvedVersion": "2.0.0"
+            },
+            {
+              "id": "Missing.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Old.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Pending.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Pinned.Pkg",
+              "requestedVersion": "[1.0.0]",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Shared.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Vuln.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Zeta.Base",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

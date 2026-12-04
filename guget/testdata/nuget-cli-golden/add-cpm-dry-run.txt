@@ -1,0 +1,33 @@
+exit code: 0
+stderr:
+stdout:
+{
+  "schemaVersion": 1,
+  "command": "add",
+  "status": "dry-run",
+  "error": null,
+  "workspace": "<root>",
+  "dryRun": true,
+  "updateTarget": null,
+  "changes": [
+    {
+      "operation": "add central version",
+      "package": "Golden.Search",
+      "version": "1.0.0",
+      "path": "<root>/central/Directory.Packages.props"
+    },
+    {
+      "operation": "add reference",
+      "package": "Golden.Search",
+      "version": "",
+      "path": "<root>/central/Lib/Lib.csproj"
+    }
+  ],
+  "skipped": 0,
+  "changed": [],
+  "restore": "not-requested",
+  "rolledBack": [],
+  "conflicting": [],
+  "unrecovered": [],
+  "warnings": []
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "parameters": "",
+  "projects": [
+    {
+      "path": "<root>/central/Lib/Lib.csproj",
+      "frameworks": [
+        {
+          "framework": "net8.0",
+          "topLevelPackages": [
+            {
+              "id": "Cpm.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Global.Analyzer",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+exit code: 0
+stderr:
+stdout:
+{
+  "schemaVersion": 1,
+  "command": "show",
+  "status": "ok",
+  "error": null,
+  "workspace": "<root>",
+  "updateTarget": null,
+  "packages": [
+    {
+      "ecosystem": "nuget",
+      "project": "App.csproj",
+      "projectPath": "<root>/src/App/App.csproj",
+      "package": "Shared.Pkg",
+      "requestedExpression": "1.0.0",
+      "resolvedVersion": "1.0.0",
+      "ownerPath": "<root>/src/App/App.csproj",
+      "referenceOwner": "<root>/src/App/App.csproj",
+      "versionOwner": "<root>/src/App/App.csproj",
+      "targetFramework": "net8.0",
+      "targetFrameworks": [
+        "net8.0"
+      ],
+      "direct": true,
+      "implicit": false,
+      "editSupported": true,
+      "editReason": null,
+      "locked": false,
+      "global": false,
+      "privateAssets": null,
+      "download": false,
+      "kind": null,
+      "role": null,
+      "via": null,
+      "versionRef": null,
+      "source": null,
+      "updateTarget": null,
+      "updateTargetCompatibility": null,
+      "latestStable": null,
+      "latestVersion": null,
+      "vulnerable": null,
+      "advisories": [],
+      "deprecated": null,
+      "deprecationReasons": [],
+      "alternatePackage": null,
+      "metadataError": null,
+      "advisoryError": null,
+      "lockfileBehind": false
+    },
+    {
+      "ecosystem": "nuget",
+      "project": "Web.csproj",
+      "projectPath": "<root>/src/Web/Web.csproj",
+      "package": "Shared.Pkg",
+      "requestedExpression": "1.1.0",
+      "resolvedVersion": "1.1.0",
+      "ownerPath": "<root>/src/Web/Web.csproj",
+      "referenceOwner": "<root>/src/Web/Web.csproj",
+      "versionOwner": "<root>/src/Web/Web.csproj",
+      "targetFramework": "net8.0",
+      "targetFrameworks": [
+        "net8.0"
+      ],
+      "direct": true,
+      "implicit": false,
+      "editSupported": true,
+      "editReason": null,
+      "locked": false,
+      "global": false,
+      "privateAssets": null,
+      "download": false,
+      "kind": null,
+      "role": null,
+      "via": null,
+      "versionRef": null,
+      "source": null,
+      "updateTarget": null,
+      "updateTargetCompatibility": null,
+      "latestStable": null,
+      "latestVersion": null,
+      "vulnerable": null,
+      "advisories": [],
+      "deprecated": null,
+      "deprecationReasons": [],
+      "alternatePackage": null,
+      "metadataError": null,
+      "advisoryError": null,
+      "lockfileBehind": false
+    }
+  ],
+  "versions": [
+    {
+      "ecosystem": "nuget",
+      "version": "2.0.0-beta.1",
+      "published": null,
+      "deprecated": null,
+      "prerelease": true,
+      "source": "golden"
+    },
+    {
+      "ecosystem": "nuget",
+      "version": "1.2.0",
+      "published": null,
+      "deprecated": null,
+      "prerelease": false,
+      "source": "golden"
+    },
+    {
+      "ecosystem": "nuget",
+      "version": "1.1.0",
+      "published": null,
+      "deprecated": null,
+      "prerelease": false,
+      "source": "golden"
+    },
+    {
+      "ecosystem": "nuget",
+      "version": "1.0.0",
+      "published": null,
+      "deprecated": null,
+      "prerelease": false,
+      "source": "golden"
+    }
+  ],
+  "warnings": []
+}

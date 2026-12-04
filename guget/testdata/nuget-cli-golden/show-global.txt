@@ -1,0 +1,54 @@
+exit code: 0
+stderr:
+stdout:
+{
+  "schemaVersion": 1,
+  "command": "show",
+  "status": "ok",
+  "error": null,
+  "workspace": "<root>",
+  "updateTarget": null,
+  "packages": [
+    {
+      "ecosystem": "nuget",
+      "project": "Lib.csproj",
+      "projectPath": "<root>/central/Lib/Lib.csproj",
+      "package": "Global.Analyzer",
+      "requestedExpression": "1.0.0",
+      "resolvedVersion": "1.0.0",
+      "ownerPath": "<root>/central/Directory.Packages.props",
+      "referenceOwner": "<root>/central/Directory.Packages.props",
+      "versionOwner": "<root>/central/Directory.Packages.props",
+      "targetFramework": "net8.0",
+      "targetFrameworks": [
+        "net8.0"
+      ],
+      "direct": true,
+      "implicit": false,
+      "editSupported": true,
+      "editReason": null,
+      "locked": false,
+      "global": true,
+      "privateAssets": "All",
+      "download": false,
+      "kind": null,
+      "role": null,
+      "via": null,
+      "versionRef": null,
+      "source": null,
+      "updateTarget": null,
+      "updateTargetCompatibility": null,
+      "latestStable": null,
+      "latestVersion": null,
+      "vulnerable": null,
+      "advisories": [],
+      "deprecated": null,
+      "deprecationReasons": [],
+      "alternatePackage": null,
+      "metadataError": null,
+      "advisoryError": null,
+      "lockfileBehind": false
+    }
+  ],
+  "warnings": []
+}

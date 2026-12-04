@@ -1,0 +1,41 @@
+{
+  "Properties": {
+    "ManagePackageVersionsCentrally": "true",
+    "TargetFramework": "net8.0",
+    "TargetFrameworks": "",
+    "_CentralPackageVersionsEnabled": "true"
+  },
+  "Items": {
+    "GlobalPackageReference": [
+      {
+        "Identity": "Global.Analyzer",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/central/Directory.Packages.props"
+      }
+    ],
+    "PackageDownload": [],
+    "PackageReference": [
+      {
+        "Identity": "Cpm.Pkg",
+        "DefiningProjectFullPath": "<root>/central/Lib/Lib.csproj"
+      },
+      {
+        "Identity": "Global.Analyzer",
+        "PrivateAssets": "All",
+        "DefiningProjectFullPath": "<sdk>/NuGet.targets"
+      }
+    ],
+    "PackageVersion": [
+      {
+        "Identity": "Cpm.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/central/Directory.Packages.props"
+      },
+      {
+        "Identity": "Global.Analyzer",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<sdk>/NuGet.targets"
+      }
+    ]
+  }
+}

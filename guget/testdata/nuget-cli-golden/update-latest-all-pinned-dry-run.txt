@@ -1,0 +1,27 @@
+exit code: 0
+stderr:
+stdout:
+{
+  "schemaVersion": 1,
+  "command": "update",
+  "status": "dry-run",
+  "error": null,
+  "workspace": "<root>",
+  "dryRun": true,
+  "updateTarget": "compatible-stable",
+  "changes": [
+    {
+      "operation": "skip (pinned)",
+      "package": "Pinned.Pkg",
+      "version": "[1.0.0]",
+      "path": "<root>/src/App/App.csproj"
+    }
+  ],
+  "skipped": 1,
+  "changed": [],
+  "restore": "not-requested",
+  "rolledBack": [],
+  "conflicting": [],
+  "unrecovered": [],
+  "warnings": []
+}

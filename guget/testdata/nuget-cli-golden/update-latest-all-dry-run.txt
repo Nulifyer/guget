@@ -1,0 +1,33 @@
+exit code: 0
+stderr:
+stdout:
+{
+  "schemaVersion": 1,
+  "command": "update",
+  "status": "dry-run",
+  "error": null,
+  "workspace": "<root>",
+  "dryRun": true,
+  "updateTarget": "compatible-stable",
+  "changes": [
+    {
+      "operation": "update version",
+      "package": "Shared.Pkg",
+      "version": "1.2.0",
+      "path": "<root>/src/App/App.csproj"
+    },
+    {
+      "operation": "update version",
+      "package": "Shared.Pkg",
+      "version": "1.2.0",
+      "path": "<root>/src/Web/Web.csproj"
+    }
+  ],
+  "skipped": 0,
+  "changed": [],
+  "restore": "not-requested",
+  "rolledBack": [],
+  "conflicting": [],
+  "unrecovered": [],
+  "warnings": []
+}
