@@ -43,3 +43,98 @@ jobs:
 
       - name: Run integration tests
         run: go test -tags=integration -timeout=20m ./...
+
+  package-managers:
+    # Each ecosystem's oracle tests run the real package manager against a
+    # fake registry and compare it with guget. A skipped oracle proves
+    # nothing, so this job installs every tool and fails on any skip.
+    name: Package manager oracles
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NODE_VERSION: "26"
+      PNPM_VERSION: "12.26.0"
+      YARN_CLASSIC_VERSION: "1.22.22"
+      YARN_BERRY_VERSION: "4.19.0"
+      BUN_VERSION: "1.4.5"
+      UV_VERSION: "0.13.12"
+      POETRY_VERSION: "2.5.2"
+      MAVEN_VERSION: "3.9.16"
+      GRADLE_VERSION: "9.9.3"
+      LIBMAN_VERSION: "3.0.114"
+    defaults:
+      run:
+        shell: bash
+        working-directory: guget
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: guget/go.mod
+          cache-dependency-path: guget/go.sum
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install package managers
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          npm install -g "pnpm@$PNPM_VERSION" "yarn@$YARN_CLASSIC_VERSION" corepack "bun@$BUN_VERSION"
+          curl -fsSLo "$tools/yarn-$YARN_BERRY_VERSION.cjs" "https://repo.yarnpkg.com/$YARN_BERRY_VERSION/packages/yarnpkg-cli/bin/yarn.js"
+          pipx install "uv==$UV_VERSION"
+          pipx install "poetry==$POETRY_VERSION"
+          uv venv --seed "$tools/py"
+          curl -fsSL "https://archive.apache.org/dist/maven/maven-3/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz" | tar -xz -C "$tools"
+          curl -fsSLo "$tools/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          unzip -q "$tools/gradle.zip" -d "$tools"
+          dotnet tool install Microsoft.Web.LibraryManager.Cli --version "$LIBMAN_VERSION" --tool-path "$tools/libman"
+          {
+            echo "$tools/py/bin"
+            echo "$tools/apache-maven-$MAVEN_VERSION/bin"
+            echo "$tools/gradle-$GRADLE_VERSION/bin"
+            echo "$tools/libman"
+          } >> "$GITHUB_PATH"
+          echo "GUGET_YARN_BERRY=$tools/yarn-$YARN_BERRY_VERSION.cjs" >> "$GITHUB_ENV"
+
+      - name: Fetch the Maven plugins the oracle runs
+        run: |
+          repo="$RUNNER_TEMP/maven-plugins"
+          seed="$RUNNER_TEMP/maven-seed"
+          mkdir -p "$seed"
+          printf '%s\n' '<project xmlns="http://maven.apache.org/POM/4.0.0">' \
+            '  <modelVersion>4.0.0</modelVersion>' \
+            '  <groupId>seed</groupId><artifactId>seed</artifactId><version>1</version>' \
+            '</project>' > "$seed/pom.xml"
+          (cd "$seed" && mvn -B -q -Dmaven.repo.local="$repo" dependency:tree)
+          (cd "$seed" && mvn -B -q -Dmaven.repo.local="$repo" org.codehaus.mojo:versions-maven-plugin:2.18.0:display-dependency-updates)
+          echo "GUGET_MAVEN_PLUGIN_REPO=$repo" >> "$GITHUB_ENV"
+
+      - name: Show tool versions
+        run: |
+          for tool in node npm pnpm yarn bun go cargo uv pip poetry java mvn gradle dotnet libman; do
+            printf '%-7s ' "$tool"
+            "$tool" --version 2>&1 | head -n 1
+          done
+
+      - name: Run the oracle tests
+        run: |
+          set -o pipefail
+          go test -tags=integration -count=1 -v -timeout=50m ./internal/ecosystem/... | tee "$RUNNER_TEMP/oracle.log"
+          if grep -E '^\s*--- SKIP' "$RUNNER_TEMP/oracle.log"; then
+            echo "::error::an oracle test skipped; every package manager must be installed"
+            exit 1
+          fi
