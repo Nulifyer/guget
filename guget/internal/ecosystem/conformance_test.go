@@ -181,6 +181,29 @@ func conform(t *testing.T, f *fixture) {
 		}
 	})
 
+	t.Run("Versions", func(t *testing.T) {
+		skipKnown(t, "Versions")
+		listed := 0
+		for i, p := range projects {
+			if i >= len(results) {
+				break
+			}
+			for j, d := range p.Dependencies {
+				if j >= len(results[i]) {
+					break
+				}
+				r := results[i][j]
+				if len(r.Versions) > 0 {
+					listed++
+				}
+				checkVersions(t, a.Versioning(), fmt.Sprintf("%s: %s %s", p.Manifest, d.Kind, d.Name), r)
+			}
+		}
+		if listed == 0 {
+			t.Error("fixture problem: no assessment lists any versions")
+		}
+	})
+
 	t.Run("Privacy", func(t *testing.T) {
 		asked := f.osv.names()
 		t.Run("public", func(t *testing.T) {
@@ -355,6 +378,38 @@ func conform(t *testing.T, f *fixture) {
 			t.Error("fixture problem: no project has anything to refresh")
 		}
 	})
+}
+
+// checkVersions applies the rules for Assessment.Versions to one result:
+// newest first under the adapter's own Versioning, each version's
+// Prerelease flag as the Versioning reads it, and Wanted, Latest, and
+// Recommended listed and never Unlisted, since guget would then offer a
+// version the package manager refuses to pick.
+func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosystem.Assessment) {
+	t.Helper()
+	list := r.Versions
+	for x := range list {
+		if list[x].Prerelease != v.Prerelease(list[x].Version) {
+			t.Errorf("%s: %s has Prerelease %v, but the Versioning says %v", where, list[x].Version, list[x].Prerelease, !list[x].Prerelease)
+		}
+		for y := x + 1; y < len(list); y++ {
+			if c, ok := v.Compare(list[x].Version, list[y].Version); ok && c < 0 {
+				t.Errorf("%s: Versions are not newest first: %s comes before %s", where, list[x].Version, list[y].Version)
+			}
+		}
+	}
+	for _, named := range []struct{ field, version string }{{"Wanted", r.Wanted}, {"Latest", r.Latest}, {"Recommended", r.Recommended}} {
+		if named.version == "" {
+			continue
+		}
+		at := slices.IndexFunc(list, func(pv ecosystem.PublishedVersion) bool { return pv.Version == named.version })
+		switch {
+		case at < 0:
+			t.Errorf("%s: %s %s is not in Versions", where, named.field, named.version)
+		case list[at].Unlisted && named.field != "Recommended":
+			t.Errorf("%s: %s %s is marked Unlisted", where, named.field, named.version)
+		}
+	}
 }
 
 var validRoles = map[ecosystem.Role]bool{
