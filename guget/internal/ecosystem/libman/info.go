@@ -49,7 +49,9 @@ func (a *Adapter) Info() ecosystem.Info {
 			"api.cdnjs.com":        "cdnjs",
 			"cdnjs.cloudflare.com": "cdnjs",
 			"cdn.jsdelivr.net":     "jsdelivr",
+			"data.jsdelivr.com":    "jsdelivr",
 			"unpkg.com":            "unpkg",
+			"registry.npmjs.org":   "npmjs",
 		},
 	}
 }

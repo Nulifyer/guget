@@ -42,10 +42,13 @@ const (
 const CdnjsAPI = "https://api.cdnjs.com/"
 
 type Adapter struct {
-	npm      *npm.Registry
-	fetch    *fetch.Client
-	cdnjsAPI string
-	cdnjs    *fetch.Cache[cdnjsDoc]
+	npm          *npm.Registry
+	fetch        *fetch.Client
+	cdnjsAPI     string
+	cdnjs        *fetch.Cache[cdnjsDoc]
+	jsdelivrAPI  string
+	jsdelivr     *fetch.Cache[jsdelivrDoc]
+	npmSearchAPI string
 
 	mu sync.Mutex
 	// confirmed holds the vendored libraries (by VersionOwner) whose name
@@ -57,19 +60,30 @@ type Adapter struct {
 type Options struct {
 	// NPM answers for jsDelivr, unpkg, and vendored libraries.
 	NPM *npm.Registry
-	// HTTP performs cdnjs requests; nil uses a default client.
+	// HTTP performs cdnjs, jsDelivr, and search requests; nil uses a
+	// default client.
 	HTTP ecosystem.HTTPDoer
 	// CdnjsAPI overrides the cdnjs API base URL, for tests.
 	CdnjsAPI string
+	// JsDelivrAPI overrides jsDelivr's data API base URL, for tests.
+	JsDelivrAPI string
+	// NPMSearchAPI overrides the npm registry searched for jsDelivr and
+	// unpkg libraries, for tests.
+	NPMSearchAPI string
 }
 
 func New(opts Options) *Adapter {
-	a := &Adapter{npm: opts.NPM, fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), cdnjsAPI: opts.CdnjsAPI,
-		cdnjs: fetch.NewCache[cdnjsDoc](cdnjsTTL), confirmed: map[string]bool{}}
-	if a.cdnjsAPI == "" {
-		a.cdnjsAPI = CdnjsAPI
+	return &Adapter{npm: opts.NPM, fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}),
+		cdnjsAPI: withDefault(opts.CdnjsAPI, CdnjsAPI), cdnjs: fetch.NewCache[cdnjsDoc](cdnjsTTL),
+		jsdelivrAPI: withDefault(opts.JsDelivrAPI, JsDelivrAPI), jsdelivr: fetch.NewCache[jsdelivrDoc](cdnjsTTL),
+		npmSearchAPI: withDefault(opts.NPMSearchAPI, NPMSearchAPI), confirmed: map[string]bool{}}
+}
+
+func withDefault(s, def string) string {
+	if s == "" {
+		return def
 	}
-	return a
+	return s
 }
 
 func (a *Adapter) ID() ecosystem.ID { return ecosystem.LibMan }
@@ -156,7 +170,7 @@ func loadManifest(path string) (*ecosystem.Project, []string, error) {
 		return nil, nil, err
 	}
 	var m manifestFile
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal(stripJSONC(data), &m); err != nil {
 		return nil, nil, err
 	}
 	dir := filepath.Dir(path)
@@ -302,20 +316,21 @@ func readBanner(libDir, name string) (string, string) {
 	return "", ""
 }
 
-// cdnjsDoc is what cdnjs says about one library.
-type cdnjsDoc struct {
-	Version  string   `json:"version"`
-	Versions []string `json:"versions"`
-}
-
-// cdnjsTTL is how long a cdnjs answer is reused.
+// cdnjsTTL is how long a cdnjs or jsDelivr answer is reused.
 const cdnjsTTL = 15 * time.Minute
 
 // lookupCdnjs asks cdnjs about name once however many callers ask
 // concurrently. An answer is reused for cdnjsTTL; a failure is not kept, so
 // the next caller asks again.
 func (a *Adapter) lookupCdnjs(ctx context.Context, name string) (string, []string, error) {
-	req := fetch.Request{URL: a.cdnjsAPI + "libraries/" + url.PathEscape(name) + "?fields=version,versions"}
+	doc, err := a.cdnjsLibrary(ctx, name)
+	return doc.Version, doc.Versions, err
+}
+
+// cdnjsLibrary is lookupCdnjs's whole answer, with the description Package
+// shows.
+func (a *Adapter) cdnjsLibrary(ctx context.Context, name string) (cdnjsDoc, error) {
+	req := fetch.Request{URL: a.cdnjsAPI + "libraries/" + url.PathEscape(name) + "?fields=" + cdnjsFields}
 	doc, err := fetch.Get(ctx, a.fetch, a.cdnjs, req, func(resp *fetch.Response) (cdnjsDoc, error) {
 		var doc cdnjsDoc
 		err := json.Unmarshal(resp.Body, &doc)
@@ -323,11 +338,11 @@ func (a *Adapter) lookupCdnjs(ctx context.Context, name string) (string, []strin
 	})
 	if err != nil {
 		if fetch.IsContext(err) {
-			return "", nil, err
+			return cdnjsDoc{}, err
 		}
-		return "", nil, fmt.Errorf("cdnjs %s: %w", name, err)
+		return cdnjsDoc{}, fmt.Errorf("cdnjs %s: %w", name, err)
 	}
-	return doc.Version, doc.Versions, nil
+	return doc, nil
 }
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
