@@ -1,7 +1,7 @@
 {
   "name": "guget",
-  "displayName": "guget - NuGet Package Manager",
-  "description": "Manage NuGet packages across .NET projects with an interactive TUI",
+  "displayName": "guget - Package Manager",
+  "description": "Manage NuGet, npm, Go, Cargo, Python, Maven/Gradle, and LibMan dependencies with an interactive TUI",
   "version": "0.1.0",
   "publisher": "nulifyer",
   "license": "GPL-3.0-only",
@@ -25,7 +25,15 @@
     "packages",
     "dependencies",
     "vulnerability",
-    "tui"
+    "tui",
+    "npm",
+    "go",
+    "cargo",
+    "python",
+    "pypi",
+    "maven",
+    "gradle",
+    "libman"
   ],
   "galleryBanner": {
     "color": "#1e1e2e",
@@ -57,14 +65,23 @@
   "activationEvents": [
     "workspaceContains:**/*.csproj",
     "workspaceContains:**/*.fsproj",
-    "workspaceContains:**/*.vbproj"
+    "workspaceContains:**/*.vbproj",
+    "workspaceContains:**/package.json",
+    "workspaceContains:**/libman.json",
+    "workspaceContains:**/go.mod",
+    "workspaceContains:**/Cargo.toml",
+    "workspaceContains:**/pyproject.toml",
+    "workspaceContains:**/requirements*.txt",
+    "workspaceContains:**/pom.xml",
+    "workspaceContains:**/build.gradle",
+    "workspaceContains:**/build.gradle.kts"
   ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "guget.manage",
-        "title": "Guget: Manage NuGet Packages",
+        "title": "Guget: Manage Packages",
         "icon": {
           "light": "icon.svg",
           "dark": "icon.svg"
@@ -72,18 +89,22 @@
       },
       {
         "command": "guget.manageProject",
-        "title": "Guget: Manage NuGet Packages",
+        "title": "Guget: Manage Packages",
         "icon": {
           "light": "icon.svg",
           "dark": "icon.svg"
         }
+      },
+      {
+        "command": "guget.installOrUpdate",
+        "title": "Guget: Install/Update guget"
       }
     ],
     "menus": {
       "commandPalette": [
         {
           "command": "guget.manage",
-          "when": "guget:hasDotnetProjects"
+          "when": "guget:hasDotnetProjects || guget:hasTui"
         },
         {
           "command": "guget.manageProject",
@@ -93,14 +114,14 @@
       "explorer/context": [
         {
           "command": "guget.manageProject",
-          "when": "resourceExtname =~ /^\\.(csproj|fsproj|vbproj)$/",
+          "when": "resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions",
           "group": "navigation"
         }
       ],
       "editor/title": [
         {
           "command": "guget.manageProject",
-          "when": "resourceExtname =~ /^\\.(csproj|fsproj|vbproj)$/",
+          "when": "resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions",
           "group": "navigation"
         }
       ]
@@ -182,6 +203,38 @@
           },
           "default": [],
           "description": "Additional TUI arguments to pass to guget, such as --no-mouse."
+        },
+        "guget.ecosystems": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "nuget",
+              "npm",
+              "libman",
+              "go",
+              "cargo",
+              "pypi",
+              "maven"
+            ],
+            "enumDescriptions": [
+              "NuGet (.NET projects)",
+              "npm, pnpm, Yarn, and Bun",
+              "LibMan client libraries",
+              "Go modules",
+              "Cargo",
+              "Python (pyproject.toml and requirements files)",
+              "Maven and Gradle"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "markdownDescription": "Ecosystems guget manages in this workspace, such as `[\"nuget\"]` for .NET projects only. Passed to guget as `GUGET_ECOSYSTEMS`. Leave empty to use guget's own `ecosystems` setting, which enables all by default."
+        },
+        "guget.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Check for a newer guget release at most once a day and offer to update. The check runs `guget self-update --check` and is skipped when guget's own `update-check` setting is off."
         }
       }
     }

@@ -18,21 +18,42 @@ function deferred() {
 
 // Mock public VS Code and filesystem APIs around the real built extension.
 // This checks command/lifecycle logic, not native terminal or editor rendering.
-function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname(project.fsPath) } }], settings = {} } = {}) {
+function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname(project.fsPath) } }], settings = {}, globalState = new Map() } = {}) {
   const commands = new Map();
   const terminals = [];
   const closedTabs = [];
   const contexts = [];
+  const contextValues = {};
   const warnings = [];
   const errors = [];
   const scanWarnings = [];
-  const listeners = { create: [], delete: [], folders: [], close: [] };
+  const listeners = { create: [], delete: [], folders: [], close: [], config: [] };
+  const infos = [];
+  const configUpdates = [];
+  const output = [];
+  // guget CLI calls other than detect: { command, args, env }.
+  const execCalls = [];
+  const spawnCalls = [];
+  // Answers a notification: (kind, message, items) => item or undefined.
+  let answer = () => undefined;
+  // The result of a guget CLI call other than detect; an error by default,
+  // so no test reaches the network.
+  let cli = () => ({ error: new Error("unsupported in tests") });
+  // The result of a spawned process: { code, stdout, stderr }, and a side effect.
+  let spawnResult = () => ({ code: 0, stdout: "" });
+  let openDialog = async () => undefined;
   const subscriptions = [];
   const files = new Map([[binary, { file: true, executable: true }]]);
   let scan = async () => [project];
   let scanCalls = 0;
+  const findArgs = [];
   let pathCalls = 0;
   let pathOutput = "";
+  // guget detect output; an error by default, as from a guget release that
+  // predates the command, so scans fall back to findFiles.
+  let detect = { error: new Error("unknown command \"detect\"") };
+  let detectCalls = 0;
+  const detectEnvs = [];
   let configuration = configured;
   class TabInputTerminal {}
   function on(event) {
@@ -55,30 +76,48 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     TabInputTerminal,
     StatusBarAlignment: { Left: 1 },
     TerminalLocation: { Editor: 1 },
+    ProgressLocation: { Notification: 15 },
+    ConfigurationTarget: { Global: 1 },
     Uri: { file: fsPath => ({ fsPath }), parse: value => ({ value }) },
     workspace: {
       workspaceFolders: folders,
-      findFiles: (...args) => { scanCalls++; return scan(...args); },
+      findFiles: (...args) => { scanCalls++; findArgs.push(args); return scan(...args); },
       getConfiguration: () => ({
         get: (key, fallback) => key === "binaryPath" ? configuration : key in settings ? settings[key].value : fallback,
         inspect: key => key in settings ? { key, [settings[key].scope]: settings[key].value } : { key },
+        async update(key, value, target) {
+          configUpdates.push({ key, value, target });
+          if (key === "binaryPath") configuration = value;
+          else settings[key] = { scope: "globalValue", value };
+        },
       }),
+      onDidChangeConfiguration: on("config"),
       createFileSystemWatcher: () => ({ onDidCreate: on("create"), onDidDelete: on("delete"), dispose() {} }),
       onDidChangeWorkspaceFolders: on("folders"),
     },
     commands: {
       registerCommand(name, callback) { commands.set(name, callback); return { dispose() {} }; },
-      async executeCommand(...args) { if (args[0] === "setContext") contexts.push(args[2]); },
+      async executeCommand(...args) {
+        if (args[0] !== "setContext") return;
+        contextValues[args[1]] = args[2];
+        if (args[1] === "guget:hasDotnetProjects") contexts.push(args[2]);
+      },
     },
     window: {
       createStatusBarItem: () => status,
       createTerminal(options) { const terminal = { options, show() {} }; terminals.push(terminal); return terminal; },
       onDidCloseTerminal: on("close"),
       tabGroups: { all: [{ tabs: [] }], close: tab => { closedTabs.push(tab); } },
-      showErrorMessage: async message => { errors.push(message); },
-      showWarningMessage: async message => { warnings.push(message); },
+      showErrorMessage: async (message, ...items) => { errors.push(message); return answer("error", message, items); },
+      showWarningMessage: async (message, ...items) => { warnings.push(message); return answer("warning", message, items); },
+      showInformationMessage: async (message, ...items) => { infos.push(message); return answer("info", message, items); },
       showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () => undefined,
+      showOpenDialog: options => openDialog(options),
+      terminals: [],
+      createOutputChannel: () => ({
+        append: text => output.push(text), appendLine: text => output.push(text + "\n"), show() {}, dispose() {},
+      }),
+      withProgress: (_options, task) => task({ report() {} }, { onCancellationRequested() {} }),
     },
     env: { openExternal() {} },
   };
@@ -92,29 +131,84 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     async access(filePath) {
       if (!files.get(filePath)?.executable) throw new Error("EACCES");
     },
+    async readdir(dir) {
+      return [...files.keys()].filter(file => path.dirname(file) === dir).map(file => path.basename(file));
+    },
+    async readFile(filePath) {
+      const item = files.get(filePath);
+      if (item?.content === undefined) throw new Error("ENOENT");
+      return item.content;
+    },
   };
   const module = { exports: {} };
   function localRequire(name) {
     if (name === "vscode") return vscode;
     if (name === "fs/promises") return fakeFs;
     if (name === "child_process") return {
-      execFile(_command, _args, callback) { pathCalls++; callback(null, pathOutput); },
+      execFile(command, args, options, callback) {
+        if (typeof options === "function") callback = options;
+        if (command === "which" || command === "where") {
+          pathCalls++;
+          callback(null, pathOutput);
+          return;
+        }
+        if (args[0] === "detect") {
+          detectCalls++;
+          detectEnvs.push(options?.env);
+          const result = typeof detect === "function" ? detect(args) : detect;
+          callback(result.error ?? null, result.stdout ?? "");
+          return;
+        }
+        execCalls.push({ command, args, env: options?.env });
+        const result = cli(args);
+        callback(result.error ?? null, result.stdout ?? "");
+      },
+      spawn(command, args, options) {
+        spawnCalls.push({ command, args, env: options?.env });
+        const handlers = {};
+        const stream = name => ({ on(event, callback) { if (event === "data") handlers[name] = callback; } });
+        const child = {
+          stdout: stream("stdout"), stderr: stream("stderr"), kill() {},
+          on(event, callback) { handlers[event] = callback; },
+        };
+        setImmediate(() => {
+          const result = spawnResult(command, args);
+          if (result.stdout) handlers.stdout?.(Buffer.from(result.stdout));
+          if (result.stderr) handlers.stderr?.(Buffer.from(result.stderr));
+          handlers.close?.(result.code);
+        });
+        return child;
+      },
     };
     return require(name);
   }
   vm.runInThisContext("(function(require,module,exports,console){" + bundle + "\n})", { filename: bundlePath })(
     localRequire, module, module.exports, { warn: (...args) => scanWarnings.push(args) }
   );
+  const state = {
+    get: (key, fallback) => globalState.has(key) ? globalState.get(key) : fallback,
+    update: async (key, value) => { globalState.set(key, value); },
+  };
   return {
-    vscode, commands, terminals, closedTabs, contexts, warnings, errors, status, files, scanWarnings,
+    vscode, commands, terminals, closedTabs, contexts, contextValues, warnings, errors, status, files, scanWarnings, findArgs,
+    infos, configUpdates, output, execCalls, spawnCalls, detectEnvs, globalState,
+    setAnswer: fn => { answer = fn; },
+    setCli: fn => { cli = fn; },
+    setSpawn: fn => { spawnResult = fn; },
+    setOpenDialog: fn => { openDialog = fn; },
+    configChanged: keys => emit("config", { affectsConfiguration: key => keys.includes(key) }),
+    // Lets background work started by activation, such as the release check, finish.
+    idle: async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); },
     get scanCalls() { return scanCalls; },
+    get detectCalls() { return detectCalls; },
+    setDetect: value => { detect = value; },
     get pathCalls() { return pathCalls; },
-    activate: () => module.exports.activate({ extensionPath: path.dirname(bundlePath), subscriptions }),
+    activate: () => module.exports.activate({ extensionPath: path.dirname(bundlePath), subscriptions, globalState: state }),
     dispose: () => subscriptions.forEach(item => item.dispose()),
     setScan: callback => { scan = callback; },
     setConfigured: value => { configuration = value; },
     setPath: value => { pathOutput = value; },
-    create: () => emit("create"), delete: () => emit("delete"), foldersChanged: () => emit("folders"),
+    create: uri => emit("create", uri), delete: uri => emit("delete", uri), foldersChanged: () => emit("folders"),
     close: terminal => emit("close", terminal),
   };
 }
@@ -234,7 +328,8 @@ test("an empty binaryPath allows a validated PATH executable", async () => {
   await s.activate();
   await s.commands.get("guget.manage")();
   assert.equal(s.terminals[0].options.shellPath, binary);
-  assert.equal(s.pathCalls, 1);
+  // One lookup finds guget for workspace detection at activation, one for launch.
+  assert.equal(s.pathCalls, 2);
 });
 
 test("standard installation locations keep precedence over PATH", async () => {
@@ -299,4 +394,430 @@ test("the requested sort is passed as current so older guget binaries accept it"
   assert.deepEqual(s.terminals[0].options.shellArgs, [
     "-p", path.dirname(project.fsPath), "-o", "current:asc",
   ]);
+});
+
+function detectOutput(ecosystems) {
+  return { stdout: JSON.stringify({ schemaVersion: 1, command: "detect", status: "ok", ecosystems }) };
+}
+
+test("guget detect drives the context keys and status bar", async () => {
+  const s = session();
+  s.setDetect(detectOutput([
+    { ecosystem: "nuget", projects: 2, tools: ["dotnet"], features: ["tui", "list"] },
+    { ecosystem: "npm", projects: 1, tools: ["bun"], features: ["list"] },
+  ]));
+  await s.activate();
+  assert.equal(s.detectCalls, 1);
+  assert.equal(s.scanCalls, 0, "detect answered, so findFiles is not used");
+  assert.deepEqual(s.contextValues["guget:ecosystems"], ["nuget", "npm"]);
+  assert.deepEqual(s.contextValues["guget:tuiEcosystems"], ["nuget"]);
+  assert.equal(s.contextValues["guget:hasTui"], true);
+  assert.equal(s.contextValues["guget:hasDotnetProjects"], true);
+  assert.equal(s.status.visible, true);
+  assert.equal(s.status.tooltip, "Manage packages: NuGet");
+});
+
+test("an ecosystem guget cannot open in the TUI does not show the status bar", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "npm", projects: 3, tools: ["pnpm"], features: ["list"] }]));
+  await s.activate();
+  assert.deepEqual(s.contextValues["guget:ecosystems"], ["npm"]);
+  assert.deepEqual(s.contextValues["guget:tuiEcosystems"], []);
+  assert.equal(s.contextValues["guget:hasTui"], false);
+  assert.equal(s.contextValues["guget:hasDotnetProjects"], false);
+  assert.equal(s.status.visible, false);
+});
+
+test("a guget release that adds TUI support lights up the ecosystem", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui", "list"] }]));
+  await s.activate();
+  assert.deepEqual(s.contextValues["guget:tuiEcosystems"], ["npm"]);
+  assert.equal(s.status.visible, true);
+  assert.equal(s.status.tooltip, "Manage packages: npm");
+});
+
+test("manifest changes under installed or built package directories do not rescan", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["list"] }]));
+  await s.activate();
+  for (const [dir, file] of [
+    ["node_modules", "package.json"], ["vendor", "go.mod"], ["target", "Cargo.toml"], [".venv", "pyproject.toml"], ["build", "pom.xml"],
+  ]) {
+    await s.create({ fsPath: path.join(path.sep, "work", dir, "pkg", file) });
+  }
+  assert.equal(s.detectCalls, 1);
+  await s.create({ fsPath: path.join(path.sep, "work", "web", "package.json") });
+  assert.equal(s.detectCalls, 2);
+});
+
+test("the fallback project search excludes installed and built package directories", async () => {
+  const s = session();
+  await s.activate();
+  assert.equal(s.findArgs.length, 1);
+  assert.equal(s.findArgs[0][1], "**/{node_modules,vendor,target,.venv,build}/**");
+});
+
+// Detect output from a guget that reports manifests and accepts --select.
+function manifestDetectOutput(ecosystems, projects = []) {
+  return { stdout: JSON.stringify({
+    schemaVersion: 1, command: "detect", status: "ok", ecosystems, projects,
+    manifestNames: ["Cargo.toml", "go.mod", "package.json", "pyproject.toml"],
+    manifestPatterns: ["*.csproj", "requirements*.txt"],
+  }) };
+}
+
+test("menus show for every known manifest until detect narrows them", async () => {
+  const s = session();
+  s.setDetect(manifestDetectOutput([
+    { ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui", "list"], manifests: ["package.json", "pnpm-workspace.yaml"] },
+    { ecosystem: "pypi", projects: 1, tools: ["pip"], features: ["tui", "list"], manifests: ["pyproject.toml", "requirements*.txt"] },
+    { ecosystem: "cargo", projects: 1, tools: ["cargo"], features: ["list"], manifests: ["Cargo.toml"] },
+  ], [
+    { ecosystem: "npm", project: "web", projectPath: "web/package.json" },
+    { ecosystem: "pypi", project: "api", projectPath: "api/requirements-dev.txt" },
+    { ecosystem: "npm", project: "x", projectPath: "web/node_modules/x/package.json" },
+  ]));
+  const activation = s.activate();
+  // The static fallback is in place before detect answers.
+  assert.ok(s.contextValues["guget:manifestNames"].includes("Cargo.toml"));
+  assert.ok(s.contextValues["guget:manifestNames"].includes("go.mod"));
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
+  await activation;
+  // Detect's manifests of the TUI ecosystems, plus the projects found by
+  // name, which covers globs such as requirements*.txt.
+  assert.deepEqual(s.contextValues["guget:manifestNames"],
+    ["package.json", "pnpm-workspace.yaml", "pyproject.toml", "requirements-dev.txt"]);
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
+});
+
+test("without detect, menus show for .NET projects only", async () => {
+  const s = session();
+  await s.activate();
+  assert.deepEqual(s.contextValues["guget:manifestNames"], []);
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
+});
+
+test("a guget release without manifest lists keeps the static manifests of its TUI ecosystems", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "go", projects: 1, tools: ["go"], features: ["tui"] }]));
+  await s.activate();
+  assert.deepEqual(s.contextValues["guget:manifestNames"], ["go.mod", "go.work"]);
+});
+
+const work = path.join(path.sep, "work");
+for (const [name, layout, manifest, root] of [
+  ["an npm workspace member", {
+    "web/package.json": JSON.stringify({ name: "root", workspaces: ["packages/*"] }),
+    "web/packages/core/package.json": JSON.stringify({ name: "core" }),
+  }, "web/packages/core/package.json", "web"],
+  ["a pnpm workspace member", {
+    "web/pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+    "web/apps/site/package.json": "{}",
+  }, "web/apps/site/package.json", "web"],
+  ["a Cargo member", {
+    "rust/Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
+    "rust/crates/cli/Cargo.toml": "[package]\nname = \"cli\"\n",
+  }, "rust/crates/cli/Cargo.toml", "rust"],
+  ["a Go module under go.work", { "go/go.work": "go 1.22\n", "go/svc/go.mod": "module svc\n" }, "go/svc/go.mod", "go"],
+  ["a Gradle subproject", { "jvm/settings.gradle.kts": "", "jvm/app/build.gradle.kts": "" }, "jvm/app/build.gradle.kts", "jvm"],
+  ["a Maven module", {
+    "mvn/pom.xml": "<project><modules><module>core</module></modules></project>",
+    "mvn/core/pom.xml": "<project/>",
+  }, "mvn/core/pom.xml", "mvn"],
+  ["a project under a solution", { "dotnet/App.sln": "", "dotnet/src/Api/Api.csproj": "<Project/>" }, "dotnet/src/Api/Api.csproj", "dotnet"],
+  ["a project without a workspace root", {
+    "web/package.json": JSON.stringify({ name: "plain" }),
+    "web/Cargo.toml": "[package]\n",
+  }, "web/package.json", ""],
+]) {
+  test(`${name} opens at its workspace root and is selected`, async () => {
+    const s = session({ folders: [{ uri: { fsPath: work } }] });
+    for (const [file, content] of Object.entries(layout)) {
+      s.files.set(path.join(work, ...file.split("/")), { file: true, content });
+    }
+    s.setDetect(manifestDetectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }]));
+    await s.activate();
+    const file = path.join(work, ...manifest.split("/"));
+    await s.commands.get("guget.manageProject")({ fsPath: file });
+    const dir = root ? path.join(work, root) : work;
+    assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", dir, "--select", file]);
+    assert.equal(s.terminals[0].options.cwd, dir);
+  });
+}
+
+test("a manifest outside every workspace folder opens at its nearest workspace root", async () => {
+  const s = session({ folders: [{ uri: { fsPath: work } }] });
+  const elsewhere = path.join(path.sep, "elsewhere", "repo");
+  s.files.set(path.join(elsewhere, "go.work"), { file: true, content: "go 1.22\n" });
+  s.setDetect(manifestDetectOutput([]));
+  await s.activate();
+  const file = path.join(elsewhere, "mod", "go.mod");
+  await s.commands.get("guget.manageProject")({ fsPath: file });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", elsewhere, "--select", file]);
+});
+
+test("a guget without --select opens a member in its own folder", async () => {
+  const s = session({ folders: [{ uri: { fsPath: work } }] });
+  s.files.set(path.join(work, "web", "package.json"), { file: true, content: JSON.stringify({ workspaces: ["packages/*"] }) });
+  s.setDetect(detectOutput([{ ecosystem: "npm", projects: 2, tools: ["npm"], features: ["tui"] }]));
+  await s.activate();
+  const file = path.join(work, "web", "packages", "core", "package.json");
+  await s.commands.get("guget.manageProject")({ fsPath: file });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", path.dirname(file)]);
+});
+
+// ─── Installing and updating guget ───
+
+const installer = process.platform === "win32" ? "powershell.exe" : "bash";
+
+test("a missing guget offers to install it, then continues the launch", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  const offered = [];
+  s.setAnswer((kind, message, items) => { offered.push(items); return items.includes("Install guget") ? "Install guget" : undefined; });
+  // The installer puts guget on PATH.
+  s.setSpawn(command => { if (command === installer) s.setPath(binary); return { code: 0, stdout: "Installed\n" }; });
+  s.setCli(args => args[0] === "--version" ? { stdout: "guget 9.9.9\n" } : { error: new Error("no") });
+  const detectsBefore = s.detectCalls;
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(offered[0], ["Install guget", "Set Path…", "Installation Guide"]);
+  assert.equal(s.spawnCalls.length, 1);
+  assert.equal(s.spawnCalls[0].command, installer);
+  assert.match(s.spawnCalls[0].args.join(" "), process.platform === "win32" ? /install\.ps1 \| iex/ : /install\.sh/);
+  assert.doesNotMatch(s.spawnCalls[0].args.join(" "), /sudo/);
+  assert.match(s.output[0], /^\$ .*install\.(sh|ps1)/, "the command is shown before it runs");
+  assert.ok(s.infos.includes("Installed guget 9.9.9."));
+  assert.equal(s.terminals.length, 1);
+  assert.equal(s.terminals[0].options.shellPath, binary);
+  assert.ok(s.detectCalls > detectsBefore, "an install rescans the workspace");
+});
+
+test("declining the install prompt starts nothing", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  await s.commands.get("guget.manage")();
+  assert.equal(s.errors.length, 1);
+  assert.equal(s.spawnCalls.length, 0);
+  assert.equal(s.terminals.length, 0);
+});
+
+test("a failed install reports the failure and launches nothing", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  s.setAnswer((_kind, _message, items) => items.includes("Install guget") ? "Install guget" : undefined);
+  s.setSpawn(() => ({ code: 1, stderr: "Checksum mismatch\n" }));
+  await s.commands.get("guget.manage")();
+  assert.equal(s.spawnCalls.length, 1);
+  assert.ok(s.errors.includes("guget installation failed."));
+  assert.ok(s.output.includes("Checksum mismatch\n"));
+  assert.equal(s.terminals.length, 0);
+});
+
+test("Set Path stores the chosen binary and continues the launch", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  s.setAnswer((_kind, _message, items) => items.includes("Set Path…") ? "Set Path…" : undefined);
+  s.setOpenDialog(async () => [{ fsPath: binary }]);
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.configUpdates, [{ key: "binaryPath", value: binary, target: s.vscode.ConfigurationTarget.Global }]);
+  assert.equal(s.terminals[0].options.shellPath, binary);
+});
+
+test("an invalid configured binaryPath does not offer an install", async () => {
+  const s = session({ configured: path.join(path.sep, "missing", "guget") });
+  await s.activate();
+  const offered = [];
+  s.setAnswer((_kind, _message, items) => { offered.push(...items); });
+  await s.commands.get("guget.manage")();
+  assert.equal(offered.includes("Install guget"), false);
+  assert.equal(s.spawnCalls.length, 0);
+});
+
+test("Install/Update runs guget self-update and reports the version", async () => {
+  const s = session({ settings: { ecosystems: { scope: "globalValue", value: ["nuget"] } } });
+  await s.activate();
+  s.setSpawn(() => ({ code: 0, stdout: "Updated guget to 9.9.9.\n" }));
+  s.setCli(args => args[0] === "--version" ? { stdout: "guget 9.9.9\n" } : { error: new Error("no") });
+  await s.commands.get("guget.installOrUpdate")();
+  assert.equal(s.spawnCalls.length, 1);
+  assert.equal(s.spawnCalls[0].command, binary);
+  assert.deepEqual(s.spawnCalls[0].args, ["self-update"]);
+  assert.equal(s.spawnCalls[0].env.GUGET_ECOSYSTEMS, "nuget");
+  assert.ok(s.infos.includes("Updated guget to 9.9.9. Running guget 9.9.9."));
+});
+
+test("Install/Update reports a refused self-update", async () => {
+  const s = session();
+  await s.activate();
+  s.setSpawn(() => ({ code: 4, stderr: "self-update requires a release build; install a release\n" }));
+  await s.commands.get("guget.installOrUpdate")();
+  assert.ok(s.errors.includes("guget could not update: self-update requires a release build; install a release"));
+});
+
+test("Install/Update installs guget when none is found", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  s.setSpawn(command => { if (command === installer) s.setPath(binary); return { code: 0 }; });
+  await s.commands.get("guget.installOrUpdate")();
+  assert.equal(s.spawnCalls.length, 1);
+  assert.equal(s.spawnCalls[0].command, installer);
+  assert.equal(s.terminals.length, 0, "installing does not open the TUI");
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test("the daily release check offers a newer guget once a day", async () => {
+  const globalState = new Map();
+  const s = session({ globalState });
+  s.setCli(args => args[0] === "self-update" ? { stdout: "guget 9.9.9 available; run guget self-update to install.\n" }
+    : args[0] === "config" ? { stdout: "true\n" } : { error: new Error("no") });
+  await s.activate();
+  await s.idle();
+  assert.deepEqual(s.execCalls.map(call => call.args), [["config", "get", "update-check"], ["self-update", "--check"]]);
+  assert.ok(s.infos.includes("guget 9.9.9 is available."));
+  assert.ok(globalState.get("guget.lastUpdateCheck") > Date.now() - DAY);
+
+  const again = session({ globalState });
+  await again.activate();
+  await again.idle();
+  assert.equal(again.execCalls.length, 0, "checked less than a day ago");
+});
+
+test("a current guget shows no release notice", async () => {
+  const s = session();
+  s.setCli(args => args[0] === "self-update" ? { stdout: "Guget is already current; no newer stable release is available.\n" } : { stdout: "true\n" });
+  await s.activate();
+  await s.idle();
+  assert.equal(s.infos.length, 0);
+});
+
+test("the release check respects guget.checkForUpdates and guget's update-check setting", async () => {
+  const off = session({ settings: { checkForUpdates: { scope: "globalValue", value: false } } });
+  await off.activate();
+  await off.idle();
+  assert.equal(off.execCalls.length, 0);
+
+  const gugetOff = session();
+  gugetOff.setCli(args => args[0] === "config" ? { stdout: "false\n" } : { stdout: "guget 9.9.9 available\n" });
+  await gugetOff.activate();
+  await gugetOff.idle();
+  assert.deepEqual(gugetOff.execCalls.map(call => call.args), [["config", "get", "update-check"]]);
+  assert.equal(gugetOff.globalState.has("guget.lastUpdateCheck"), false);
+});
+
+test("Don't Check Again turns off the release check", async () => {
+  const s = session();
+  s.setCli(args => args[0] === "self-update" ? { stdout: "guget 9.9.9 available; run guget self-update to install.\n" } : { stdout: "true\n" });
+  s.setAnswer((_kind, _message, items) => items.includes("Don't Check Again") ? "Don't Check Again" : undefined);
+  await s.activate();
+  await s.idle();
+  assert.deepEqual(s.configUpdates, [{ key: "checkForUpdates", value: false, target: s.vscode.ConfigurationTarget.Global }]);
+});
+
+// ─── guget.ecosystems ───
+
+test("guget.ecosystems reaches detect and the TUI as GUGET_ECOSYSTEMS", async () => {
+  const s = session({ settings: { ecosystems: { scope: "workspaceValue", value: ["nuget", "npm", "npm", " "] } } });
+  s.setDetect(detectOutput([{ ecosystem: "nuget", projects: 1, tools: ["dotnet"], features: ["tui"] }]));
+  await s.activate();
+  assert.equal(s.detectEnvs[0].GUGET_ECOSYSTEMS, "nuget,npm");
+  // Windows spells it Path in a copied environment.
+  const pathKey = Object.keys(s.detectEnvs[0]).find(key => key.toUpperCase() === "PATH");
+  assert.equal(s.detectEnvs[0][pathKey], process.env.PATH, "the rest of the environment is inherited");
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.terminals[0].options.env, { GUGET_ECOSYSTEMS: "nuget,npm" });
+});
+
+test("an empty guget.ecosystems leaves guget's own setting in charge", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "nuget", projects: 1, tools: ["dotnet"], features: ["tui"] }]));
+  await s.activate();
+  assert.equal(s.detectEnvs[0], undefined);
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals[0].options.env, undefined);
+});
+
+test("changing guget.ecosystems reruns detection", async () => {
+  const s = session();
+  s.setDetect(detectOutput([{ ecosystem: "nuget", projects: 1, tools: ["dotnet"], features: ["tui"] }]));
+  await s.activate();
+  assert.equal(s.detectCalls, 1);
+  await s.configChanged(["guget.theme"]);
+  assert.equal(s.detectCalls, 1);
+  s.vscode.workspace.getConfiguration().update("ecosystems", ["npm"]);
+  s.setDetect(manifestDetectOutput([]));
+  await s.configChanged(["guget.ecosystems"]);
+  await s.idle();
+  assert.equal(s.detectCalls, 2);
+  assert.equal(s.detectEnvs[1].GUGET_ECOSYSTEMS, "npm");
+  assert.equal(s.contextValues["guget:hasTui"], false);
+  assert.equal(s.status.visible, false);
+});
+
+test("a workspace whose ecosystems are all turned off shows nothing", async () => {
+  // A guget with only npm on reports no NuGet projects and no NuGet manifests.
+  const s = session({ settings: { ecosystems: { scope: "globalValue", value: ["npm"] } } });
+  s.setDetect({ stdout: JSON.stringify({
+    schemaVersion: 1, command: "detect", status: "ok", ecosystems: [], projects: [],
+    manifestNames: ["package.json", "pnpm-workspace.yaml"], manifestPatterns: [],
+  }) });
+  await s.activate();
+  assert.equal(s.contextValues["guget:hasTui"], false);
+  assert.equal(s.contextValues["guget:hasDotnetProjects"], false);
+  assert.deepEqual(s.contextValues["guget:manifestNames"], []);
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], []);
+  assert.equal(s.status.visible, false);
+});
+
+test("a guget that turns NuGet off hides .NET menus even without the VS Code setting", async () => {
+  const s = session();
+  s.setDetect({ stdout: JSON.stringify({
+    schemaVersion: 1, command: "detect", status: "ok", ecosystems: [], projects: [],
+    manifestNames: ["go.mod"], manifestPatterns: [],
+  }) });
+  await s.activate();
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], []);
+});
+
+test("without detect, guget.ecosystems without nuget skips the .NET fallback", async () => {
+  const s = session({ settings: { ecosystems: { scope: "globalValue", value: ["go"] } } });
+  await s.activate();
+  assert.equal(s.scanCalls, 0);
+  assert.equal(s.contextValues["guget:hasDotnetProjects"], false);
+  assert.deepEqual(s.contextValues["guget:manifestExtensions"], []);
+  assert.equal(s.status.visible, false);
+});
+
+// ─── Contributions ───
+
+const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../package.json"), "utf8"));
+
+test("commands that work for every ecosystem have neutral titles", () => {
+  const titles = Object.fromEntries(manifest.contributes.commands.map(c => [c.command, c.title]));
+  assert.equal(titles["guget.manage"], "Guget: Manage Packages");
+  assert.equal(titles["guget.manageProject"], "Guget: Manage Packages");
+  assert.equal(titles["guget.installOrUpdate"], "Guget: Install/Update guget");
+  assert.doesNotMatch(manifest.description, /^Manage NuGet packages across \.NET/);
+});
+
+test("every contributed command is registered and every when-clause key is set", async () => {
+  const s = session();
+  await s.activate();
+  for (const command of manifest.contributes.commands) {
+    assert.ok(s.commands.has(command.command), command.command);
+  }
+  const whens = Object.values(manifest.contributes.menus).flat().map(item => item.when).filter(Boolean);
+  for (const key of new Set(whens.join(" ").match(/guget:\w+/g))) {
+    assert.ok(key in s.contextValues, `${key} is set at activation`);
+  }
+  // The install command stays in the palette so it works before guget exists.
+  assert.equal(manifest.contributes.menus.commandPalette.some(item => item.command === "guget.installOrUpdate"), false);
+});
+
+test("guget.ecosystems lists exactly the ecosystem ids guget knows", () => {
+  const setting = manifest.contributes.configuration.properties["guget.ecosystems"];
+  assert.deepEqual(setting.default, []);
+  assert.deepEqual(setting.items.enum, ["nuget", "npm", "libman", "go", "cargo", "pypi", "maven"]);
+  assert.equal(manifest.contributes.configuration.properties["guget.checkForUpdates"].default, true);
 });

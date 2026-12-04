@@ -1,11 +1,17 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { resolveGugetBinary } from "./gugetBinary";
+import { enabledEcosystems, gugetEnvOverrides, gugetEnvironment, resolveGugetBinary } from "./gugetBinary";
+import { GugetSetup } from "./install";
+import {
+  Detection, EXCLUDE_GLOB, FALLBACK_MANIFESTS, MANIFEST_GLOB, ManifestContext, detectEcosystems, displayName,
+  isExcludedPath, manifestContext, mergeDetections, nugetEnabled, tuiManifestContext, withFeature,
+} from "./detect";
+import { containingFolder, findWorkspaceRoot } from "./workspaceRoot";
 
 export async function activate(context: vscode.ExtensionContext) {
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   statusBarItem.text = "$(package) guget";
-  statusBarItem.tooltip = "Manage NuGet Packages";
+  statusBarItem.tooltip = "Manage packages";
   statusBarItem.command = "guget.manage";
   statusBarItem.hide();
   context.subscriptions.push(statusBarItem);
@@ -14,6 +20,19 @@ export async function activate(context: vscode.ExtensionContext) {
   let generation = 0;
   let scanning = false;
   let scanPromise: Promise<void>;
+  // Whether the guget found by the last scan accepts --select.
+  let supportsSelect = false;
+  // The guget binary the last scan used, if any.
+  let scannedBinary: string | undefined;
+  const setup = new GugetSetup(context, () => refreshProjects());
+
+  // Menus show for every manifest guget knows until detect narrows them to
+  // the ecosystems this guget's TUI opens.
+  const setManifestContext = (manifests: ManifestContext) => Promise.all([
+    vscode.commands.executeCommand("setContext", "guget:manifestNames", manifests.names),
+    vscode.commands.executeCommand("setContext", "guget:manifestExtensions", manifests.extensions),
+  ]);
+  void setManifestContext(tuiManifestContext(undefined, enabledEcosystems()));
 
   // Only publish a scan if no newer filesystem or workspace event invalidated it.
   // A burst of events requests one follow-up scan instead of concurrent scans.
@@ -21,9 +40,9 @@ export async function activate(context: vscode.ExtensionContext) {
     try {
       while (!disposed) {
         const scanGeneration = generation;
-        let hasDotnet: boolean;
+        let found: WorkspaceEcosystems;
         try {
-          hasDotnet = await checkForDotnetProjects();
+          found = await scanWorkspace();
         } catch (error) {
           if (scanGeneration !== generation) {
             continue;
@@ -37,14 +56,24 @@ export async function activate(context: vscode.ExtensionContext) {
         if (scanGeneration !== generation) {
           continue;
         }
-        await vscode.commands.executeCommand("setContext", "guget:hasDotnetProjects", hasDotnet);
+        await vscode.commands.executeCommand("setContext", "guget:hasDotnetProjects", found.all.includes("nuget"));
+        // Menus for other manifests key off these lists, so a guget release
+        // that adds an ecosystem's TUI enables them without an extension update.
+        await vscode.commands.executeCommand("setContext", "guget:ecosystems", found.all);
+        await vscode.commands.executeCommand("setContext", "guget:tuiEcosystems", found.tui);
+        // An empty array is truthy in when clauses; this is the boolean form.
+        await vscode.commands.executeCommand("setContext", "guget:hasTui", found.tui.length > 0);
+        await setManifestContext(found.manifests);
+        supportsSelect = found.supportsSelect;
+        scannedBinary = found.binary;
         if (disposed) {
           return;
         }
         if (scanGeneration !== generation) {
           continue;
         }
-        if (hasDotnet) {
+        if (found.tui.length > 0) {
+          statusBarItem.tooltip = "Manage packages: " + found.tui.map(displayName).join(", ");
           statusBarItem.show();
         } else {
           statusBarItem.hide();
@@ -68,12 +97,19 @@ export async function activate(context: vscode.ExtensionContext) {
   }
 
   context.subscriptions.push({ dispose() { disposed = true; } });
-  const watcher = vscode.workspace.createFileSystemWatcher("**/*.{csproj,fsproj,vbproj}");
+  const watcher = vscode.workspace.createFileSystemWatcher(MANIFEST_GLOB);
+  const onManifest = (uri?: vscode.Uri) => uri && isExcludedPath(uri.fsPath) ? Promise.resolve() : refreshProjects();
   context.subscriptions.push(
     watcher,
-    watcher.onDidCreate(refreshProjects),
-    watcher.onDidDelete(refreshProjects),
-    vscode.workspace.onDidChangeWorkspaceFolders(refreshProjects)
+    watcher.onDidCreate(onManifest),
+    watcher.onDidDelete(onManifest),
+    vscode.workspace.onDidChangeWorkspaceFolders(refreshProjects),
+    // Detect reports only the ecosystems guget.ecosystems enables.
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("guget.ecosystems") || event.affectsConfiguration("guget.binaryPath")) {
+        void refreshProjects();
+      }
+    })
   );
 
   // guget.manage — command palette / keybinding / status bar
@@ -83,7 +119,11 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!targetFolder) {
         return;
       }
-      await launchGuget(context, targetFolder);
+      // Offers to install guget when it is missing, then continues.
+      const binary = await setup.requireBinary();
+      if (binary) {
+        launchGuget(context, binary, targetFolder);
+      }
     })
   );
 
@@ -93,13 +133,31 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!uri) {
         return;
       }
-      const projectDir = path.dirname(uri.fsPath);
-      await launchGuget(context, projectDir);
+      // An install from here rescans, so supportsSelect describes the new binary.
+      const binary = await setup.requireBinary();
+      if (!binary) {
+        return;
+      }
+      if (!supportsSelect) {
+        // An older guget cannot select a project; open it in the manifest's folder.
+        launchGuget(context, binary, path.dirname(uri.fsPath));
+        return;
+      }
+      // A workspace member opens at its workspace root, selected.
+      const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
+      const root = await findWorkspaceRoot(uri.fsPath, containingFolder(folders, uri.fsPath));
+      launchGuget(context, binary, root, uri.fsPath);
     })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("guget.installOrUpdate", () => setup.installOrUpdate())
   );
 
   // Register event handlers before starting discovery so activation cannot miss a save.
   await refreshProjects();
+  // The release check runs in the background; it never delays activation.
+  void setup.checkForUpdates(scannedBinary).catch(error => console.warn("guget: update check failed", error));
 }
 
 export function deactivate() {}
@@ -108,8 +166,50 @@ export function deactivate() {}
 // Context key management
 // ─────────────────────────────────────────────
 
+interface WorkspaceEcosystems {
+  // Every ecosystem found, and those the guget TUI can open.
+  all: string[];
+  tui: string[];
+  // The manifests whose menus open guget.
+  manifests: ManifestContext;
+  supportsSelect: boolean;
+  // The guget binary used, if one resolved.
+  binary?: string;
+}
+
+// Asks guget which ecosystems the workspace folders contain. A guget without
+// the detect command, or none at all, leaves the original NuGet-only check.
+async function scanWorkspace(): Promise<WorkspaceEcosystems> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const binary = folders.length > 0 ? await resolveGugetBinary({ quiet: true }) : undefined;
+  const enabled = enabledEcosystems();
+  if (binary) {
+    const env = gugetEnvironment();
+    const detections = await Promise.all(folders.map(folder => detectEcosystems(binary, folder.uri.fsPath, env)));
+    if (detections.every(detection => detection !== undefined)) {
+      const merged = mergeDetections(detections as Detection[]);
+      return {
+        all: merged.ecosystems.map(e => e.ecosystem),
+        tui: withFeature(merged, "tui"),
+        manifests: tuiManifestContext(merged, enabled),
+        supportsSelect: merged.reportsManifests,
+        binary,
+      };
+    }
+  }
+  // Without detect, guget opens .NET projects only, unless NuGet is off.
+  if (!nugetEnabled(undefined, enabled)) {
+    return { all: [], tui: [], manifests: manifestContext([]), supportsSelect: false, binary };
+  }
+  const hasDotnet = await checkForDotnetProjects();
+  const manifests = manifestContext(FALLBACK_MANIFESTS.nuget);
+  return hasDotnet
+    ? { all: ["nuget"], tui: ["nuget"], manifests, supportsSelect: false, binary }
+    : { all: [], tui: [], manifests, supportsSelect: false, binary };
+}
+
 async function checkForDotnetProjects(): Promise<boolean> {
-  const files = await vscode.workspace.findFiles("**/*.{csproj,fsproj,vbproj}", "**/node_modules/**", 1);
+  const files = await vscode.workspace.findFiles("**/*.{csproj,fsproj,vbproj}", EXCLUDE_GLOB, 1);
   return files.length > 0;
 }
 
@@ -117,33 +217,18 @@ async function checkForDotnetProjects(): Promise<boolean> {
 // Launch guget
 // ─────────────────────────────────────────────
 
-async function launchGuget(context: vscode.ExtensionContext, targetFolder: string) {
-  const binaryPath = await resolveGugetBinary();
-  if (!binaryPath) {
-    const action = await vscode.window.showErrorMessage(
-      "guget binary not found. Install it or set guget.binaryPath in settings.",
-      "Open Settings",
-      "Installation Guide"
-    );
-    if (action === "Open Settings") {
-      vscode.commands.executeCommand(
-        "workbench.action.openSettings",
-        "guget.binaryPath"
-      );
-    } else if (action === "Installation Guide") {
-      vscode.env.openExternal(
-        vscode.Uri.parse("https://github.com/nulifyer/guget/blob/main/docs/installation.md")
-      );
-    }
-    return;
-  }
-
+// select is the manifest of the project to select, for a guget that
+// accepts --select.
+function launchGuget(context: vscode.ExtensionContext, binaryPath: string, targetFolder: string, select?: string) {
   const config = vscode.workspace.getConfiguration("guget");
   const additionalArgs = config.get<string[]>("additionalArgs", []);
 
   // Pass a flag only for settings the user set in VS Code, so guget's own
   // settings file and environment apply otherwise.
   const args: string[] = ["-p", targetFolder];
+  if (select) {
+    args.push("--select", select);
+  }
   if (isExplicitlySet(config, "verbosity")) {
     args.push("-v", config.get<string>("verbosity", "warn"));
   }
@@ -166,6 +251,9 @@ async function launchGuget(context: vscode.ExtensionContext, targetFolder: strin
     name: terminalName,
     shellPath: binaryPath,
     shellArgs: args,
+    cwd: targetFolder,
+    // guget.ecosystems, as GUGET_ECOSYSTEMS; merged into the inherited environment.
+    env: gugetEnvOverrides(),
     location: vscode.TerminalLocation.Editor,
     iconPath: vscode.Uri.file(
       path.join(context.extensionPath, "icon.svg")
@@ -194,7 +282,7 @@ async function pickFolder(): Promise<string | undefined> {
       canSelectFolders: true,
       canSelectFiles: false,
       canSelectMany: false,
-      openLabel: "Select .NET project folder",
+      openLabel: "Select project folder",
     });
     return picked?.[0]?.fsPath;
   }
@@ -204,7 +292,7 @@ async function pickFolder(): Promise<string | undefined> {
   }
 
   const chosen = await vscode.window.showWorkspaceFolderPick({
-    placeHolder: "Select workspace folder to scan for NuGet packages",
+    placeHolder: "Select the workspace folder to manage packages in",
   });
   return chosen?.uri.fsPath;
 }

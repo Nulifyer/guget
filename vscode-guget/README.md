@@ -4,7 +4,7 @@
 
 # guget for VS Code
 
-**Manage NuGet packages in an interactive terminal UI inside your editor.**
+**Manage project dependencies in an interactive terminal UI inside your editor.**
 
 [![CI](https://github.com/nulifyer/guget/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/nulifyer/guget/actions/workflows/ci.yml)
 [![Visual Studio Marketplace](https://vsmarketplacebadges.dev/version-short/nulifyer.guget.svg)](https://marketplace.visualstudio.com/items?itemName=nulifyer.guget)
@@ -12,9 +12,13 @@
 
 </div>
 
-![Guget showing .NET projects and package details](https://raw.githubusercontent.com/nulifyer/guget/main/docs/screenshot.png)
+![Guget updating vulnerable packages in a .NET and React app, a Python service, and a Bun API](https://raw.githubusercontent.com/nulifyer/guget/main/docs/demo.gif)
 
 Browse packages across C#, F#, and VB projects without leaving your editor.
+Guget also lists the dependencies of npm, LibMan, Go, Cargo, Python, and
+Maven/Gradle projects beside the .NET ones. See
+[other ecosystems](https://github.com/nulifyer/guget/blob/main/docs/tui.md#other-ecosystems)
+for the files it reads.
 
 ## Features
 
@@ -25,7 +29,7 @@ Browse packages across C#, F#, and VB projects without leaving your editor.
 | 📦 | Package management | Search, add, update, and remove NuGet references. |
 | ⬆️ | Version picker | Compare available versions and framework compatibility hints before choosing a release. |
 | 🛡️ | Vulnerability notices | See known vulnerabilities and deprecation notices when metadata is available. |
-| 🌐 | Public and private feeds | Use configured NuGet sources and Package Source Mapping. |
+| 🌐 | Public and private sources | Use configured NuGet sources and Package Source Mapping. |
 | 🔗 | Shared versions | Work with Central Package Management and supported imported props files. |
 | 🌳 | Dependency trees | Inspect package dependencies and a project's full transitive graph. |
 | 📝 | Release notes | Browse GitHub releases and NuSpec notes. |
@@ -35,11 +39,12 @@ Browse packages across C#, F#, and VB projects without leaving your editor.
 
 ## Get started
 
-1. Install the [.NET SDK](https://dotnet.microsoft.com/download).
-2. Install the [Guget CLI](https://github.com/nulifyer/guget/blob/main/docs/installation.md).
-3. Install this extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nulifyer.guget).
-4. Open a folder containing `.csproj`, `.fsproj`, or `.vbproj` files.
-5. Open the command palette and run **Guget: Manage NuGet Packages**.
+1. For .NET projects, install the [.NET SDK](https://dotnet.microsoft.com/download).
+2. Install this extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nulifyer.guget).
+3. Open a folder with projects, such as `.csproj`, `package.json`, `go.mod`,
+   `Cargo.toml`, `pyproject.toml`, or `pom.xml` files.
+4. Open the command palette and run **Guget: Manage Packages**. If the Guget
+   CLI is not installed, the extension offers to install it.
 
 Guget opens in an editor terminal tab. Give the tab at least 80 columns and
 12 rows. Press `?` for help or read the [TUI guide](https://github.com/nulifyer/guget/blob/main/docs/tui.md).
@@ -47,12 +52,31 @@ Guget opens in an editor terminal tab. Give the tab at least 80 columns and
 ## Open a project directory
 
 Right-click a project file in Explorer, or use its editor title button, and
-choose **Guget: Manage NuGet Packages**. This opens the project's directory,
-including other projects under that directory. Select an individual project
-inside Guget to narrow package actions.
+choose **Guget: Manage Packages**. Guget opens at the project's workspace root,
+such as the folder of its solution, npm workspace, Cargo workspace, `go.work`,
+or Gradle build, and selects the project. A project outside any workspace opens
+in its own directory. Older Guget releases open the project's directory.
 
 The status-bar **guget** item opens the workspace flow. In a multi-root
 workspace, choose the folder you want to manage.
+
+## Install and update Guget
+
+When no Guget executable is found, the extension offers to install it. You can
+also run **Guget: Install/Update guget** from the command palette at any time.
+
+- With no Guget installed, it runs the official installer from
+  [docs/installation.md](https://github.com/nulifyer/guget/blob/main/docs/installation.md):
+  `install.sh` through curl or wget on Linux and macOS, or `install.ps1`
+  through PowerShell on Windows. The installer never uses sudo.
+- With Guget installed, it runs `guget self-update` and reports the new version.
+
+The command and its output appear in the **guget** output channel. Close open
+Guget sessions before updating; the extension offers to close them.
+
+Once a day, the extension runs `guget self-update --check` and offers to update
+when a newer release exists. Turn this off with `guget.checkForUpdates`, or with
+Guget's own `update-check` setting. The check sends no workspace information.
 
 ## Choose the executable
 
@@ -77,9 +101,13 @@ binary path explicitly. Restart VS Code after changing its inherited PATH.
 | `guget.sortField` | `"status"` | Initial sort: `status`, `name`, `source`, `requested`, or `available`. `current` still works as an older name for `requested`. |
 | `guget.sortDirection` | `"asc"` | Initial direction: `asc` or `desc`. |
 | `guget.additionalArgs` | `[]` | Extra TUI arguments, such as `["--no-mouse"]`. |
+| `guget.ecosystems` | `[]` | Ecosystems to manage, such as `["nuget"]` for .NET only: `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, `maven`. Empty uses Guget's own `ecosystems` setting, which enables all. |
+| `guget.checkForUpdates` | `true` | Check for a newer Guget release once a day and offer to update. |
 
 The extension passes verbosity, theme, and sort to Guget only when you set them
-in VS Code. Leave them unset to use the
+in VS Code. A non-empty `guget.ecosystems` is passed as `GUGET_ECOSYSTEMS` to
+every Guget process the extension starts; commands, menus, and the status bar
+then appear only for the enabled ecosystems. Leave them unset to use the
 [Guget settings file](https://github.com/nulifyer/guget/blob/main/docs/settings.md).
 
 ## Common actions

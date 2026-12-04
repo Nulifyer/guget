@@ -12,6 +12,7 @@ exports.run = async function () {
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes("guget.manage"));
   assert.ok(commands.includes("guget.manageProject"));
+  assert.ok(commands.includes("guget.installOrUpdate"));
   const folder = vscode.workspace.workspaceFolders?.[0];
   assert.ok(folder, "smoke runner supplies a temporary workspace");
   const projects = await vscode.workspace.findFiles("**/*.csproj");

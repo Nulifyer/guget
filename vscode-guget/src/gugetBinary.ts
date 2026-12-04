@@ -5,15 +5,18 @@ import * as path from "path";
 
 const BINARY_NAME = process.platform === "win32" ? "guget.exe" : "guget";
 
-export async function resolveGugetBinary(): Promise<string | undefined> {
+// quiet skips the warning about an invalid configured path, for background
+// work such as workspace detection; launching still reports it.
+export async function resolveGugetBinary(options: { quiet?: boolean } = {}): Promise<string | undefined> {
   // 1. Explicit setting takes priority
-  const configured = vscode.workspace
-    .getConfiguration("guget")
-    .get<string>("binaryPath", "");
+  const configured = configuredBinaryPath();
 
   if (configured) {
     if (path.isAbsolute(configured) && await isExecutable(configured)) {
       return configured;
+    }
+    if (options.quiet) {
+      return undefined;
     }
     vscode.window.showWarningMessage(
       `guget.binaryPath "${configured}" must be an absolute path to an executable file. Correct or clear this setting to launch guget.`
@@ -73,4 +76,36 @@ function findOnPath(name: string): Promise<string | undefined> {
       }
     });
   });
+}
+
+// The guget.binaryPath setting, empty when unset.
+export function configuredBinaryPath(): string {
+  return vscode.workspace.getConfiguration("guget").get<string>("binaryPath", "");
+}
+
+// Ecosystem ids guget.ecosystems may name; guget validates them.
+export const ECOSYSTEM_IDS = ["nuget", "npm", "libman", "go", "cargo", "pypi", "maven"];
+
+// The ecosystems enabled by guget.ecosystems, or undefined when the setting
+// is empty and guget's own setting applies.
+export function enabledEcosystems(): string[] | undefined {
+  const value = vscode.workspace.getConfiguration("guget").get<unknown>("ecosystems", []);
+  const ids = Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === "string").map(id => id.trim().toLowerCase()).filter(id => id !== ""))]
+    : [];
+  return ids.length > 0 ? ids : undefined;
+}
+
+// Environment variables the extension sets for every guget process it
+// starts, or undefined when it sets none.
+export function gugetEnvOverrides(): Record<string, string> | undefined {
+  const ecosystems = enabledEcosystems();
+  return ecosystems ? { GUGET_ECOSYSTEMS: ecosystems.join(",") } : undefined;
+}
+
+// The full environment for a guget child process, or undefined to inherit
+// the extension host's environment unchanged.
+export function gugetEnvironment(): NodeJS.ProcessEnv | undefined {
+  const overrides = gugetEnvOverrides();
+  return overrides ? { ...process.env, ...overrides } : undefined;
 }
