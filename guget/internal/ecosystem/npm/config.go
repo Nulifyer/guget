@@ -57,10 +57,26 @@ type registryConfig struct {
 	scopes   map[string]string // "@scope" -> registry URL
 	auth     map[string]string // "//host/path/" -> Authorization header value
 	gate     releaseGate
+	// origin names the file or environment variable that set the default
+	// registry (key "") or a scope's registry (key "@scope").
+	origin map[string]string
 }
 
 func newRegistryConfig() *registryConfig {
-	return &registryConfig{registry: DefaultRegistry, scopes: map[string]string{}, auth: map[string]string{}}
+	return &registryConfig{registry: DefaultRegistry, scopes: map[string]string{}, auth: map[string]string{}, origin: map[string]string{}}
+}
+
+// setRegistry sets the default registry, recording where it came from.
+func (c *registryConfig) setRegistry(registry, from string) {
+	c.registry = withSlash(registry)
+	c.origin[""] = from
+}
+
+// setScope sets the registry of scope ("@corp"), recording where it came
+// from.
+func (c *registryConfig) setScope(scope, registry, from string) {
+	c.scopes[scope] = withSlash(registry)
+	c.origin[scope] = from
 }
 
 func (c *registryConfig) registryFor(name string) string {
@@ -379,8 +395,11 @@ func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string) time.D
 			break
 		}
 	}
-	if reg := firstEnv(c.env, "npm_config_registry", "NPM_CONFIG_REGISTRY"); reg != "" {
-		cfg.registry = withSlash(reg)
+	for _, name := range []string{"npm_config_registry", "NPM_CONFIG_REGISTRY"} {
+		if reg := c.env(name); reg != "" {
+			cfg.setRegistry(reg, name)
+			break
+		}
 	}
 	if days := firstEnv(c.env, "npm_config_min_release_age", "NPM_CONFIG_MIN_RELEASE_AGE"); days != "" {
 		minAge = parseCount(days, 24*time.Hour)
@@ -426,17 +445,19 @@ func (c *registryClient) applyNpmrc(cfg *registryConfig, path string, minAge *ti
 		value = expandBraces(strings.Trim(strings.TrimSpace(value), `"'`), c.env)
 		switch {
 		case key == "registry":
-			cfg.registry = withSlash(value)
+			cfg.setRegistry(value, path)
 		case key == "min-release-age":
 			*minAge = parseCount(value, 24*time.Hour)
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):
-			cfg.scopes[strings.TrimSuffix(key, ":registry")] = withSlash(value)
+			cfg.setScope(strings.TrimSuffix(key, ":registry"), value, path)
 		case strings.HasPrefix(key, "//"):
-			prefix, setting, ok := strings.Cut(key[2:], ":")
-			if !ok {
+			// The setting follows the last colon: the host may carry a
+			// port, as in "//localhost:4873/:_authToken".
+			i := strings.LastIndexByte(key, ':')
+			if i < 2 {
 				continue
 			}
-			prefix = "//" + withSlash(prefix)
+			prefix, setting := "//"+withSlash(key[2:i]), key[i+1:]
 			switch setting {
 			case "_authToken":
 				cfg.auth[prefix] = "Bearer " + value
@@ -515,16 +536,7 @@ func expandDollar(value string, env func(string) string) string {
 // applyYarnrc applies yarn 1.x's .yarnrc files: registry and
 // "@scope:registry" lines of the form `key "value"`.
 func (c *registryClient) applyYarnrc(cfg *registryConfig, dir string) {
-	var files []string
-	if c.home != "" {
-		files = append(files, filepath.Join(c.home, ".yarnrc"))
-	}
-	for _, d := range ancestors(dir) {
-		if path := filepath.Join(d, ".yarnrc"); len(files) == 0 || path != files[0] {
-			files = append(files, path)
-		}
-	}
-	for _, path := range files {
+	for _, path := range c.yarnrcFiles(dir) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -537,9 +549,9 @@ func (c *registryClient) applyYarnrc(cfg *registryConfig, dir string) {
 			key, value := splitYarnrcLine(line)
 			switch {
 			case key == "registry" && value != "":
-				cfg.registry = withSlash(value)
+				cfg.setRegistry(value, path)
 			case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry") && value != "":
-				cfg.scopes[strings.TrimSuffix(key, ":registry")] = withSlash(value)
+				cfg.setScope(strings.TrimSuffix(key, ":registry"), value, path)
 			}
 		}
 	}
@@ -566,19 +578,9 @@ func splitYarnrcLine(line string) (key, value string) {
 // applyYarnrcYML applies yarn 2+'s .yarnrc.yml files and YARN_NPM_*
 // variables.
 func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
-	var files []string
-	homeRC := ""
-	if c.home != "" {
-		homeRC = filepath.Join(c.home, ".yarnrc.yml")
-		files = append(files, homeRC)
-	}
-	for _, d := range ancestors(dir) {
-		if path := filepath.Join(d, ".yarnrc.yml"); path != homeRC {
-			files = append(files, path)
-		}
-	}
+	files := c.yarnrcYMLFiles(dir)
 	expand := func(s string) string { return expandYarn(s, c.env) }
-	type scopeConf struct{ server, auth string }
+	type scopeConf struct{ server, auth, from string }
 	var (
 		explicit   bool
 		globalAuth string
@@ -601,7 +603,8 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 		}
 		doc := parseYAMLite(data)
 		if server := doc.str("npmRegistryServer"); server != "" {
-			cfg.registry, explicit = withSlash(expand(server)), true
+			cfg.setRegistry(expand(server), path)
+			explicit = true
 		}
 		if auth := authFrom(doc); auth != "" {
 			globalAuth = auth
@@ -615,7 +618,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 					scopes["@"+strings.TrimPrefix(name, "@")] = sc
 				}
 				if server := entry.str("npmRegistryServer"); server != "" {
-					sc.server = withSlash(expand(server))
+					sc.server, sc.from = withSlash(expand(server)), path
 				}
 				if auth := authFrom(entry); auth != "" {
 					sc.auth = auth
@@ -639,7 +642,8 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 		}
 	}
 	if server := c.env("YARN_NPM_REGISTRY_SERVER"); server != "" {
-		cfg.registry, explicit = withSlash(server), true
+		cfg.setRegistry(server, "YARN_NPM_REGISTRY_SERVER")
+		explicit = true
 	}
 	if token := c.env("YARN_NPM_AUTH_TOKEN"); token != "" {
 		globalAuth = "Bearer " + token
@@ -656,7 +660,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 	for scope, sc := range scopes {
 		server := sc.server
 		if server != "" {
-			cfg.scopes[scope] = server
+			cfg.setScope(scope, server, sc.from)
 		} else {
 			server = cfg.registry
 		}
@@ -725,22 +729,7 @@ func applyPnpmGate(cfg *registryConfig, dir string) {
 // bunfig.toml: [install] registry, [install.scopes], minimumReleaseAge
 // (seconds), and minimumReleaseAgeExcludes.
 func (c *registryClient) applyBunfig(cfg *registryConfig, dir string) {
-	var files []string
-	if xdg := c.env("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) {
-		files = append(files, filepath.Join(xdg, ".bunfig.toml"))
-	} else if c.home != "" {
-		files = append(files, filepath.Join(c.home, ".bunfig.toml"))
-	}
-	for d := dir; ; d = filepath.Dir(d) {
-		if path := filepath.Join(d, "bunfig.toml"); fileExists(path) {
-			files = append(files, path)
-			break
-		}
-		if filepath.Dir(d) == d {
-			break
-		}
-	}
-	for _, path := range files {
+	for _, path := range c.bunfigFiles(dir) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -757,7 +746,7 @@ func (c *registryClient) applyBunfig(cfg *registryConfig, dir string) {
 		}
 		if value, ok := install["registry"]; ok {
 			if reg, auth := c.bunRegistry(value); reg != "" {
-				cfg.registry = reg
+				cfg.setRegistry(reg, path)
 				if auth != "" {
 					cfg.auth[registryKey(reg)] = auth
 				}
@@ -766,7 +755,7 @@ func (c *registryClient) applyBunfig(cfg *registryConfig, dir string) {
 		if scopes, ok := install["scopes"].(map[string]any); ok {
 			for name, value := range scopes {
 				if reg, auth := c.bunRegistry(value); reg != "" {
-					cfg.scopes["@"+strings.TrimPrefix(name, "@")] = reg
+					cfg.setScope("@"+strings.TrimPrefix(name, "@"), reg, path)
 					if auth != "" {
 						cfg.auth[registryKey(reg)] = auth
 					}
@@ -789,7 +778,7 @@ func (c *registryClient) applyBunfig(cfg *registryConfig, dir string) {
 		}
 	}
 	if reg := c.env("BUN_CONFIG_REGISTRY"); reg != "" {
-		cfg.registry = withSlash(reg)
+		cfg.setRegistry(reg, "BUN_CONFIG_REGISTRY")
 	}
 }
 

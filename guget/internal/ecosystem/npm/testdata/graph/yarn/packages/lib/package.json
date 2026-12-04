@@ -1,0 +1,10 @@
+{
+  "name": "lib",
+  "version": "0.2.0",
+  "dependencies": {
+    "zeta": "^1.0.0"
+  },
+  "devDependencies": {
+    "@corp/thing": "^1.0.0"
+  }
+}

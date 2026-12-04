@@ -42,14 +42,92 @@ type registryClient struct {
 
 // packument is the part of a package document guget reads. The abbreviated
 // document the install endpoint serves has no publish times; the full one,
-// fetched only when a release-age gate needs them, has Time.
+// fetched only when a release-age gate or Package needs them, has Time and
+// the package's description, license, and repository.
 type packument struct {
-	DistTags map[string]string `json:"dist-tags"`
-	Versions map[string]struct {
-		Deprecated json.RawMessage `json:"deprecated"`
-	} `json:"versions"`
-	// Time maps each version (and "created", "modified") to its publish time.
-	Time map[string]string `json:"time"`
+	Name     string                      `json:"name"`
+	DistTags map[string]string           `json:"dist-tags"`
+	Versions map[string]packumentVersion `json:"versions"`
+	// Time maps each version (and "created", "modified") to its publish
+	// time. An unpublished package has an "unpublished" object here.
+	Time map[string]json.RawMessage `json:"time"`
+	// The fields below come only in the full document.
+	Description string          `json:"description"`
+	License     json.RawMessage `json:"license"`
+	Homepage    json.RawMessage `json:"homepage"`
+	Repository  json.RawMessage `json:"repository"`
+	Author      json.RawMessage `json:"author"`
+	Maintainers json.RawMessage `json:"maintainers"`
+}
+
+// packumentVersion is one version's manifest in a package document. Both
+// document forms carry its dependencies; the full one also has its own
+// description, license, and repository.
+type packumentVersion struct {
+	Deprecated           json.RawMessage `json:"deprecated"`
+	Dependencies         looseStrings    `json:"dependencies"`
+	OptionalDependencies looseStrings    `json:"optionalDependencies"`
+	PeerDependencies     looseStrings    `json:"peerDependencies"`
+	PeerDependenciesMeta map[string]struct {
+		Optional bool `json:"optional"`
+	} `json:"peerDependenciesMeta"`
+	Description string          `json:"description"`
+	License     json.RawMessage `json:"license"`
+	Homepage    json.RawMessage `json:"homepage"`
+	Repository  json.RawMessage `json:"repository"`
+	Author      json.RawMessage `json:"author"`
+}
+
+// deprecation is the version's deprecation message, or empty.
+func (v packumentVersion) deprecation() string {
+	var message string
+	if len(v.Deprecated) > 0 && json.Unmarshal(v.Deprecated, &message) == nil {
+		return message
+	}
+	return ""
+}
+
+// isDeprecated reports whether npm treats the version as deprecated: its
+// deprecated field is truthy, as a non-empty message or true.
+func (v packumentVersion) isDeprecated() bool {
+	var flag bool
+	return v.deprecation() != "" || (json.Unmarshal(v.Deprecated, &flag) == nil && flag)
+}
+
+// looseStrings is a JSON object of strings that skips values of any other
+// type, and reads anything but an object as empty, so that one malformed
+// field does not make a whole package document unreadable.
+type looseStrings map[string]string
+
+func (l *looseStrings) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
+		*l = nil
+		return nil
+	}
+	out := make(looseStrings, len(raw))
+	for key, value := range raw {
+		var text string
+		if json.Unmarshal(value, &text) == nil {
+			out[key] = text
+		}
+	}
+	*l = out
+	return nil
+}
+
+// publishTime is when version was published, from the full document's time
+// map; zero when unknown.
+func (d *packument) publishTime(version string) time.Time {
+	var text string
+	if json.Unmarshal(d.Time[version], &text) != nil {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 func newRegistryClient(opts Options) *registryClient {
@@ -212,48 +290,72 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 // assessFromPackument fills Wanted, Latest, and Deprecated. Under a release
 // gate, versions published less than the gate's age before now are not
 // offered, because the package manager would refuse to install them: Wanted
-// skips them, and a too-new latest falls back to the newest older version
-// that passes. Versions with no recorded publish time pass.
+// skips them, and a too-new latest falls back to the newest release that
+// passes. Versions with no recorded publish time pass.
 func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency, doc *packument, gate *releaseGate, now time.Time) {
-	allowed := func(version string) bool {
-		if gate == nil || len(doc.Time) == 0 || gate.exempt(dep.Name, version) {
+	allowed := gateFilter(doc, dep.Name, gate, now)
+	// npm outdated's latest is what "*" installs: the latest tag unless it
+	// is deprecated or held back by the gate.
+	result.Latest = pickVersion(doc, "*", allowed)
+	result.Wanted = pickVersion(doc, dep.EffectiveSpec, allowed)
+	if dep.Resolved != "" {
+		if meta, ok := doc.Versions[dep.Resolved]; ok {
+			result.Deprecated = meta.deprecation()
+		}
+	}
+}
+
+// gateFilter reports which versions of name a release-age gate lets the
+// package manager install now. Versions with no recorded publish time pass.
+func gateFilter(doc *packument, name string, gate *releaseGate, now time.Time) func(string) bool {
+	return func(version string) bool {
+		if gate == nil || len(doc.Time) == 0 || gate.exempt(name, version) {
 			return true
 		}
-		published, err := time.Parse(time.RFC3339, doc.Time[version])
-		return err != nil || now.Sub(published) >= gate.min
+		published := doc.publishTime(version)
+		return published.IsZero() || now.Sub(published) >= gate.min
 	}
-	var versions []npmsemver.Version
-	for raw := range doc.Versions {
-		if v, err := npmsemver.Parse(raw); err == nil && allowed(raw) {
-			versions = append(versions, v)
-		}
+}
+
+// pickVersion is the version npm installs for spec, as npm-pick-manifest
+// chooses it: the latest dist-tag when spec allows it and it is not
+// deprecated, otherwise the highest version spec allows, preferring
+// versions that are not deprecated. Spec is read loosely, as npm reads it,
+// and "*" or "" takes the latest tag even when it is a prerelease. Only
+// versions allowed admits are candidates. It is empty when spec is not a
+// range or allows nothing.
+func pickVersion(doc *packument, spec string, allowed func(string) bool) string {
+	r, err := npmsemver.ParseRangeLoose(spec)
+	if err != nil {
+		return ""
 	}
-	result.Latest = doc.DistTags["latest"]
-	if result.Latest != "" && !allowed(result.Latest) {
-		result.Latest = ""
-		if tag, err := npmsemver.Parse(doc.DistTags["latest"]); err == nil {
-			var best npmsemver.Version
-			for _, v := range versions {
-				if npmsemver.Compare(v, tag) < 0 && (len(v.Prerelease) == 0 || len(tag.Prerelease) > 0) &&
-					(result.Latest == "" || npmsemver.Compare(v, best) > 0) {
-					best, result.Latest = v, v.String()
-				}
+	anyTag := strings.TrimSpace(spec) == "*" || strings.TrimSpace(spec) == ""
+	if latest := doc.DistTags["latest"]; latest != "" && allowed(latest) {
+		if v, err := npmsemver.Parse(latest); err == nil && (anyTag || r.Satisfies(v)) {
+			if meta, ok := doc.Versions[latest]; ok && !meta.isDeprecated() {
+				return latest
 			}
 		}
 	}
-	if r, err := npmsemver.ParseRange(dep.EffectiveSpec); err == nil {
-		if best, ok := npmsemver.MaxSatisfying(versions, r); ok {
-			result.Wanted = best.String()
+	var best npmsemver.Version
+	bestRaw, bestDeprecated := "", true
+	for raw, meta := range doc.Versions {
+		v, err := npmsemver.Parse(raw)
+		if err != nil || !allowed(raw) || !r.Satisfies(v) {
+			continue
+		}
+		deprecated := meta.isDeprecated()
+		switch {
+		case bestRaw == "",
+			bestDeprecated && !deprecated,
+			bestDeprecated == deprecated && npmsemver.Compare(v, best) > 0:
+			best, bestRaw, bestDeprecated = v, raw, deprecated
 		}
 	}
-	if dep.Resolved != "" {
-		if meta, ok := doc.Versions[dep.Resolved]; ok && len(meta.Deprecated) > 0 {
-			var message string
-			if json.Unmarshal(meta.Deprecated, &message) == nil && message != "" {
-				result.Deprecated = message
-			}
-		}
+	if bestRaw == "" {
+		return ""
 	}
+	return best.String()
 }
 
 // assessAdvisories sends one bulk advisory request per registry for every

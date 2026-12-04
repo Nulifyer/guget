@@ -41,13 +41,16 @@ const (
 	gtlt                   = `((?:<|>)?=?)`
 	xrangeIdentifier       = numericIdentifier + `|x|X|\*`
 	xrangePlain            = `[v=\s]*(` + xrangeIdentifier + `)(?:\.(` + xrangeIdentifier + `)(?:\.(` + xrangeIdentifier + `)(?:` + prerelease + `)?` + build + `?)?)?`
+	xrangeIdentifierLoose  = numericIdentifierLoose + `|x|X|\*`
+	xrangePlainLoose       = `[v=\s]*(` + xrangeIdentifierLoose + `)(?:\.(` + xrangeIdentifierLoose + `)(?:\.(` + xrangeIdentifierLoose + `)(?:` + prereleaseLoose + `)?` + build + `?)?)?`
 	loneTilde              = `(?:~>?)`
 	loneCaret              = `(?:\^)`
 )
 
 var (
-	fullRe = regexp.MustCompile(`^` + fullPlain + `$`)
-	digits = regexp.MustCompile(`^[0-9]+$`)
+	fullRe  = regexp.MustCompile(`^` + fullPlain + `$`)
+	looseRe = regexp.MustCompile(`^` + loosePlain + `$`)
+	digits  = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // Version is a parsed SemVer 2.0 version. Build metadata is kept but, as in
@@ -72,12 +75,33 @@ func Parse(s string) (Version, error) {
 
 // parseStrict is node-semver's SemVer constructor (loose=false): an optional
 // leading "v" and no other prefix.
-func parseStrict(s string) (Version, error) {
+func parseStrict(s string) (Version, error) { return parseWith(fullRe, s) }
+
+// parseLoose is node-semver's SemVer constructor with loose=true: any run of
+// "v", "=", and spaces may lead, numbers may have leading zeros, and the
+// hyphen before a prerelease may be left out ("1.2.3beta").
+func parseLoose(s string) (Version, error) {
+	v, err := parseWith(looseRe, s)
+	if err != nil {
+		return v, err
+	}
+	// Numeric prerelease identifiers become numbers, losing leading zeros.
+	for i, id := range v.Prerelease {
+		if digits.MatchString(id) {
+			if n, err := strconv.ParseUint(id, 10, 64); err == nil && n < maxSafeInteger {
+				v.Prerelease[i] = strconv.FormatUint(n, 10)
+			}
+		}
+	}
+	return v, nil
+}
+
+func parseWith(re *regexp.Regexp, s string) (Version, error) {
 	s = strings.TrimSpace(s)
 	if len(s) > maxLength {
 		return Version{}, fmt.Errorf("%w: longer than %d characters", ErrInvalidVersion, maxLength)
 	}
-	m := fullRe.FindStringSubmatch(s)
+	m := re.FindStringSubmatch(s)
 	if m == nil {
 		return Version{}, fmt.Errorf("%w: %q", ErrInvalidVersion, s)
 	}

@@ -12,23 +12,28 @@ import (
 	"testing"
 )
 
-// oracleScript evaluates the corpus with the real node-semver package, not
-// Bun.semver, which has its own implementation.
+// oracleScript evaluates the corpus with the node-semver that npm bundles,
+// in strict and in loose mode. npm reads dependency ranges loosely, so both
+// grammars matter.
 const oracleScript = `
 const fs = require('fs')
-const semver = require('semver')
+const semver = require(process.argv[4])
 const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-const out = { semverVersion: require('semver/package.json').version, ranges: [], clean: [], compare: [] }
-for (const r of input.ranges) {
+const out = { semverVersion: require(process.argv[4] + '/package.json').version, ranges: [], loose: [], clean: [], compare: [] }
+const evaluate = (r, opts) => {
   let range = null
-  try { range = new semver.Range(r).range } catch (e) {}
-  if (range === null) { out.ranges.push({ valid: false }); continue }
-  out.ranges.push({
+  try { range = new semver.Range(r, opts).range } catch (e) {}
+  if (range === null) return { valid: false }
+  return {
     valid: true,
     range,
-    sat: input.versions.map(v => semver.satisfies(v, r) ? '1' : '0').join(''),
-    max: semver.maxSatisfying(input.versions, r),
-  })
+    sat: input.versions.map(v => semver.satisfies(v, r, opts) ? '1' : '0').join(''),
+    max: semver.maxSatisfying(input.versions, r, opts),
+  }
+}
+for (const r of input.ranges) {
+  out.ranges.push(evaluate(r, {}))
+  out.loose.push(evaluate(r, { loose: true }))
 }
 for (const v of input.cleanInputs) out.clean.push(semver.clean(v))
 for (const a of input.versions) {
@@ -43,39 +48,58 @@ type oracleCorpus struct {
 	CleanInputs []string `json:"cleanInputs"`
 }
 
+type oracleRange struct {
+	Valid bool    `json:"valid"`
+	Range string  `json:"range"`
+	Sat   string  `json:"sat"`
+	Max   *string `json:"max"`
+}
+
 type oracleResult struct {
-	SemverVersion string `json:"semverVersion"`
-	Ranges        []struct {
-		Valid bool    `json:"valid"`
-		Range string  `json:"range"`
-		Sat   string  `json:"sat"`
-		Max   *string `json:"max"`
-	} `json:"ranges"`
-	Clean   []*string `json:"clean"`
-	Compare []string  `json:"compare"`
+	SemverVersion string        `json:"semverVersion"`
+	Ranges        []oracleRange `json:"ranges"`
+	Loose         []oracleRange `json:"loose"`
+	Clean         []*string     `json:"clean"`
+	Compare       []string      `json:"compare"`
+}
+
+// NpmSemver finds the node-semver inside the npm on PATH, so the oracle
+// downloads nothing. npm's bin links into <prefix>/lib/node_modules/npm.
+func npmSemver(t *testing.T) string {
+	t.Helper()
+	npm, err := exec.LookPath("npm")
+	if err != nil {
+		t.Skip("npm is not installed")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	var candidates []string
+	if cli, err := filepath.EvalSymlinks(npm); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(cli)), "node_modules", "semver"))
+	}
+	if out, err := exec.Command(npm, "root", "-g", "--logs-max=0").Output(); err == nil {
+		candidates = append(candidates, filepath.Join(strings.TrimSpace(string(out)), "npm", "node_modules", "semver"))
+	}
+	for _, dir := range candidates {
+		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
+			return dir
+		}
+	}
+	t.Fatalf("no node-semver inside npm (looked in %v)", candidates)
+	return ""
 }
 
 func TestOracleMatchesNodeSemver(t *testing.T) {
-	bun, err := exec.LookPath("bun")
-	if err != nil {
-		t.Skip("bun is not installed")
-	}
+	semverDir := npmSemver(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"npmsemver-oracle","private":true}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	add := exec.Command(bun, "add", "semver@7")
-	add.Dir = dir
-	if out, err := add.CombinedOutput(); err != nil {
-		t.Fatalf("bun add semver@7: %v\n%s", err, out)
-	}
 
 	corpus := buildOracleCorpus()
 	writeJSON(t, filepath.Join(dir, "corpus.json"), corpus)
 	if err := os.WriteFile(filepath.Join(dir, "oracle.cjs"), []byte(oracleScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run := exec.Command(bun, "run", "oracle.cjs", "corpus.json", "result.json")
+	run := exec.Command("node", "oracle.cjs", "corpus.json", "result.json", semverDir)
 	run.Dir = dir
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("oracle script: %v\n%s", err, out)
@@ -99,36 +123,40 @@ func TestOracleMatchesNodeSemver(t *testing.T) {
 		mismatches = append(mismatches, fmt.Sprintf(format, args...))
 	}
 	checks := 0
-	for i, raw := range corpus.Ranges {
-		want := result.Ranges[i]
-		r, err := ParseRange(raw)
-		checks++
-		if (err == nil) != want.Valid {
-			report("range %q: valid=%v (err %v), node-semver valid=%v", raw, err == nil, err, want.Valid)
-			continue
-		}
-		if !want.Valid {
-			continue
-		}
-		checks++
-		if got := r.String(); got != want.Range {
-			report("range %q: formatted %q, node-semver %q", raw, got, want.Range)
-		}
-		for j, v := range versions {
+	checkRanges := func(mode string, parse func(string) (Range, error), results []oracleRange) {
+		for i, raw := range corpus.Ranges {
+			want := results[i]
+			r, err := parse(raw)
 			checks++
-			if got := r.Satisfies(v); got != (want.Sat[j] == '1') {
-				report("satisfies(%q, %q) = %v, node-semver %v", corpus.Versions[j], raw, got, !got)
+			if (err == nil) != want.Valid {
+				report("%s range %q: valid=%v (err %v), node-semver valid=%v", mode, raw, err == nil, err, want.Valid)
+				continue
+			}
+			if !want.Valid {
+				continue
+			}
+			checks++
+			if got := r.String(); got != want.Range {
+				report("%s range %q: formatted %q, node-semver %q", mode, raw, got, want.Range)
+			}
+			for j, v := range versions {
+				checks++
+				if got := r.Satisfies(v); got != (want.Sat[j] == '1') {
+					report("%s satisfies(%q, %q) = %v, node-semver %v", mode, corpus.Versions[j], raw, got, !got)
+				}
+			}
+			checks++
+			max, ok := MaxSatisfying(versions, r)
+			switch {
+			case ok != (want.Max != nil):
+				report("%s maxSatisfying(%q) ok=%v, node-semver %v", mode, raw, ok, want.Max)
+			case ok && max.String() != *want.Max:
+				report("%s maxSatisfying(%q) = %s, node-semver %s", mode, raw, max, *want.Max)
 			}
 		}
-		checks++
-		max, ok := MaxSatisfying(versions, r)
-		switch {
-		case ok != (want.Max != nil):
-			report("maxSatisfying(%q) ok=%v, node-semver %v", raw, ok, want.Max)
-		case ok && max.String() != *want.Max:
-			report("maxSatisfying(%q) = %s, node-semver %s", raw, max, *want.Max)
-		}
 	}
+	checkRanges("strict", ParseRange, result.Ranges)
+	checkRanges("loose", ParseRangeLoose, result.Loose)
 	for i, raw := range corpus.CleanInputs {
 		checks++
 		v, err := Parse(raw)
@@ -242,6 +270,10 @@ func buildOracleCorpus() oracleCorpus {
 		"link:../lib", "git+https://github.com/user/repo.git#v1.2.3", "github:user/repo",
 		"https://example.com/pkg-1.2.3.tgz", "^01.2", ">=a", "1.2.3+build - 2", "^1.2.3+build.5",
 		"9007199254740991.0.0", "^9007199254740991", "~9007199254740991.0", ">9007199254740991",
+		// Forms only the loose grammar reads.
+		"1.2.3beta", "1.2.3beta.2", "^1.2.3beta", "~1.2.3-beta.01", ">=01.02.03", "~01.2", "^v1.2", "=v1.2.3",
+		"1.2.3-01", "01.2.3 - 02.0.0", "1.2.3beta - 2", ">= 1.0.0 foo", "1.x foo || 2", "<=01.2", "~> 01.2.3",
+		"v1.2.3beta", "^01.2.3-beta.01", ">1.2.3 <bar", ">=1.0.0 <2.0.0 x",
 	} {
 		addRange(r)
 	}

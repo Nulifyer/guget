@@ -1,0 +1,388 @@
+# Manage npm, pnpm, yarn, and bun packages
+
+Guget manages the packages a JavaScript or TypeScript project declares in
+`package.json`, whichever of npm, pnpm, yarn, or bun installs it. It reads
+manifests, workspaces, catalogs, lockfiles, and each tool's configuration
+itself, and asks registries over HTTP. It runs the package manager only to
+update the lockfile after a change, and to print a binary `bun.lockb`.
+
+## Which package manager Guget follows
+
+Every rule on this page depends on the project's package manager, which
+Guget picks as the tool itself would be picked:
+
+1. The `packageManager` field of the workspace root's `package.json`, such
+   as `"pnpm@10.4.0"`.
+2. Otherwise the lockfile in the root's folder, in this order: `bun.lock`,
+   `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`,
+   `npm-shrinkwrap.json`, `deno.lock`, `bun.lockb`.
+3. Otherwise npm.
+
+A `yarn.lock` with a `__metadata` block belongs to yarn 2 or later, which
+this page calls yarn 4. Any other `yarn.lock` belongs to yarn 1. The two
+read different configuration files, so Guget treats them as different
+tools.
+
+## Files Guget reads
+
+| File | What Guget reads |
+| --- | --- |
+| `package.json` | `name`, `version`, `packageManager`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and `pnpm.overrides`. |
+| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`. |
+| `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
+| `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. |
+| `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
+| `yarn.lock` | Installed versions and the tree, in yarn 1's format or yarn 4's YAML. |
+| `bun.lock` | Installed versions and the tree. |
+| `bun.lockb` | The same, through `bun bun.lockb`, which prints it as a yarn 1 lockfile. Guget needs bun on `PATH` for this. |
+| `deno.lock` | Installed versions only. |
+
+The configuration files that name registries and settings are listed under
+[sources and authentication](#sources-and-authentication) and
+[add a package](#add-a-package).
+
+### Workspaces
+
+A workspace root lists its members with `workspaces` globs in
+`package.json`, or with `packages` in `pnpm-workspace.yaml`. A glob is
+relative to the root, `*` matches within one folder name, `**` matches
+across folders, and a leading `!` leaves matches out. Members share the
+root's lockfile and configuration.
+
+A dependency on another member, written as `workspace:*` or as a range, is
+a link to that member. Guget shows the member's version for it, but does
+not update it.
+
+### Catalogs
+
+A spec of `catalog:` or `catalog:<name>` takes its range from a catalog.
+pnpm reads catalogs from `pnpm-workspace.yaml`, bun from the root
+`package.json`, and yarn 4.10 and later from `.yarnrc.yml`. Guget shows
+the catalog's range as the requested version, and an update changes the
+catalog entry, so every project that uses it moves together.
+
+### Overrides
+
+An override that sets one package's version everywhere decides the
+requested version, as it decides what the tool installs: npm's and bun's
+`overrides`, yarn's and bun's `resolutions`, and pnpm's `overrides` in
+`pnpm-workspace.yaml` or `package.json`. Guget counts only an override
+keyed by a bare package name whose value is a range. An update changes the
+override. Under npm, it also changes the root's own declaration, because
+npm refuses an override that disagrees with it.
+
+## Sources and authentication
+
+`guget sources --ecosystem npm` and the TUI's `s` panel list the
+registries a project uses: the default registry first when it is public,
+then one row per scope, such as `@corp/*`. Each row names the file or
+environment variable that set it, and whether Guget found a credential.
+The credential itself is never shown.
+
+Guget reads each tool's own files, as the tool does:
+
+- **npm and pnpm:** `~/.npmrc` (or the file `npm_config_userconfig`
+  names), then the nearest `.npmrc` above the project, then
+  `npm_config_registry`. Environment variables win over every `.npmrc`.
+- **yarn 1:** the npm files, then `~/.yarnrc`, then each `.yarnrc` from the
+  filesystem root down to the project. A nearer file wins. Credentials stay
+  in `.npmrc`.
+- **yarn 4:** `~/.yarnrc.yml`, then each `.yarnrc.yml` from the filesystem
+  root down to the project, then `YARN_NPM_REGISTRY_SERVER` and the other
+  `YARN_NPM_*` variables. Yarn 4 ignores `.npmrc`, and so does Guget.
+- **bun:** the npm files, then the global `.bunfig.toml`, then the nearest
+  `bunfig.toml`, then `BUN_CONFIG_REGISTRY`. `bunfig.toml` wins over
+  `.npmrc`.
+
+In `.npmrc`, set a scope's registry with `@corp:registry=<url>`, and a
+credential with `//<host>/<path>/:_authToken=<token>`, `_auth`, or
+`username` with `_password`. `${NAME}` is replaced with the environment
+variable, so tokens can stay out of committed files:
+
+```ini
+@corp:registry=https://npm.corp.example/
+//npm.corp.example/:_authToken=${CORP_NPM_TOKEN}
+```
+
+A registry on a port keeps the port in the key, such as
+`//localhost:4873/:_authToken=...`. A credential applies to the registry
+whose URL its key starts, the longest match winning.
+
+Yarn 4 takes `npmAuthToken` or `npmAuthIdent` at the top level, under a
+scope in `npmScopes`, or under a URL in `npmRegistries`, and
+`YARN_NPM_AUTH_TOKEN`. A top-level token is sent only to the registries the
+configuration names, never to the public default.
+
+### Release-age gates
+
+When the tool holds back recently published versions, Guget holds them back
+too. They are left out of the version list and are never an update target:
+
+| Tool | Setting |
+| --- | --- |
+| npm | `min-release-age` in `.npmrc`, in days. |
+| pnpm | `minimumReleaseAge` in `pnpm-workspace.yaml`, in minutes, and `minimumReleaseAgeExclude`. |
+| yarn 4 | `npmMinimalAgeGate` in `.yarnrc.yml`, and `npmPreapprovedPackages`. |
+| bun | `minimumReleaseAge` under `[install]` in `bunfig.toml`, in seconds, and `minimumReleaseAgeExcludes`. |
+
+### Keep private packages private
+
+A package's name reaches only the registry that installs it:
+
+- Guget asks a scoped package's own registry about it, with that
+  registry's credential.
+- Advisories come from the registry's own advisory endpoint. When the
+  registry has none, only packages from the public registry are sent to
+  OSV. A private package's row says it was not checked.
+- Only a package from `registry.npmjs.org` gets an npmjs.com link.
+- A search for `@corp/...` goes only to the registry configured for
+  `@corp`.
+
+## Search for a package
+
+```bash
+guget search zod --project ./src --ecosystem npm --format json
+guget search @corp/ui --project ./src --ecosystem npm --format json
+```
+
+In the TUI, press `/` to search and add.
+
+Guget asks the registry that would install the package, as `npm search`
+does. A query that starts with a scope, such as `@corp/ui` or `@corp`,
+goes to that scope's registry. Any other query goes to the default
+registry. Each result shows the package's latest version, its description,
+its downloads when the registry reports them, and its deprecation message.
+
+Many private registries, such as GitHub Packages and Azure Artifacts, have
+no search. When a private registry's search fails, Guget looks up your
+query as an exact package name on that registry, and returns that package
+or nothing. A failing public registry is reported as an error.
+
+## Show versions and details
+
+`guget show zod --versions --ecosystem npm` and the TUI's `v` list a
+package's versions, newest first. Prereleases are marked, deprecated
+versions show their message, and each version shows when it was published.
+Versions a [release-age gate](#release-age-gates) holds back are left out.
+
+The details come from the package's registry document: description,
+license, repository, home page (when it differs from the repository), and
+the author or maintainers. A repository written as `github:owner/repo`,
+`owner/repo`, or a `git+ssh://` URL is shown as an `https://` link, which is
+where release notes come from. A package whose every version is deprecated,
+or that was unpublished, is marked deprecated.
+
+## Add a package
+
+```bash
+guget add zod --version 3.23.8 --project ./src --file web/package.json
+guget add vitest --version 2.1.0 --kind devDependencies --project ./src --file web/package.json --restore
+```
+
+`--kind` is `dependencies` (the default), `devDependencies`,
+`peerDependencies`, or `optionalDependencies`. In the TUI, `/` adds the
+package you pick to the selected project.
+
+Guget writes what the project's tool writes for a bare add, such as
+`pnpm add zod` when 3.23.8 is the latest version: the tool's save prefix
+and the version.
+
+| Tool | Writes | Settings it follows |
+| --- | --- | --- |
+| npm | `"^3.23.8"` | `save-prefix` and `save-exact` in `~/.npmrc` and the project's `.npmrc`; `npm_config_save_prefix` and `npm_config_save_exact`. |
+| pnpm | `"^3.23.8"` | `savePrefix` and `saveExact` in `pnpm-workspace.yaml` or pnpm's global `config.yaml`; `PNPM_CONFIG_SAVE_PREFIX` and `PNPM_CONFIG_SAVE_EXACT`. With `packageManager` set to pnpm 10 or older, also `save-prefix` and `save-exact` in `.npmrc`. |
+| yarn 1 | `"^3.23.8"` | `save-prefix` in `.yarnrc`; `save-exact` in `.yarnrc` or `.npmrc`. |
+| yarn 4 | `"^3.23.8"` | `defaultSemverRangePrefix` in `.yarnrc.yml`; `YARN_DEFAULT_SEMVER_RANGE_PREFIX`. A peer dependency is written as `"*"`, as `yarn add -P` writes it. |
+| bun | `"^3.23.8"` | `exact` under `[install]` in `bunfig.toml`; `save-exact` in `.npmrc`. |
+
+`--version` is the version the tool would resolve. When it is not the latest
+version, `npm install zod@3.22.0` would also write `^3.22.0`, but pnpm, yarn,
+and bun write `3.22.0` exactly. Guget always writes the save prefix.
+
+The entry goes where the tool puts it:
+
+- Every tool keeps a section sorted. npm sorts the way Node's
+  `localeCompare` does, so `alpha_beta` comes before `alpha-beta`. pnpm,
+  yarn, and bun sort by character code, so `alpha-beta` comes first.
+- A new section goes at the end of `package.json`.
+- Guget keeps the rest of the file as written: indentation, line endings,
+  and key order. The tools re-sort every section; when your sections are
+  already sorted, the files match.
+
+In a workspace, `--file` picks the member. Guget writes that member's
+`package.json`, as `npm install -w`, `pnpm add` in the member's folder,
+`yarn workspace <name> add`, and `bun add` in the member's folder do.
+
+### Catalogs when adding
+
+- **pnpm.** When the default catalog has an entry for the package whose
+  range allows the version, Guget writes `"catalog:"`, as a bare `pnpm add`
+  does. With `catalogMode: prefer` or `strict` in `pnpm-workspace.yaml`, a
+  missing entry is added to the catalog (`saveCatalogName`, or the default
+  catalog) and the manifest gets `"catalog:"` or `"catalog:<name>"`. Under
+  `strict`, a version outside the catalog's range is refused, as pnpm
+  refuses it.
+- **bun.** When the root's default catalog has an entry whose range allows
+  the version, Guget writes `"catalog:"`.
+- **yarn 4** does not use catalogs when adding, and neither does Guget.
+
+A peer dependency never uses a catalog.
+
+### Packages already in another section
+
+Adding a package to a section changes the other sections the way the tool
+does:
+
+| Tool | Moves |
+| --- | --- |
+| npm | As `npm install --save-prod`, `--save-dev`, `--save-optional`, or `--save-peer`: `dependencies` takes the package out of the other three sections; `devDependencies` takes it out of `dependencies`; `optionalDependencies` takes it out of `dependencies` and `peerDependencies`; `peerDependencies` takes it out of `dependencies` and `optionalDependencies`, and gives an existing `devDependencies` entry the new range. |
+| pnpm | `dependencies`, `devDependencies`, and `optionalDependencies` exclude each other. A peer dependency is written to `devDependencies` too, as `pnpm add --save-peer` does. A moved package keeps the range it had. |
+| bun | A package stays in one section. bun has no flag for `dependencies`, so moving a package there is refused. |
+| yarn 1 | Refuses while the package is in any other section. |
+| yarn 4 | Refuses the combinations `yarn add` refuses: `-D` or `-P` for a package in `dependencies`, `dependencies` for a package in any other section, and `-O` for a package in `devDependencies` or `peerDependencies`. `-O` takes a package out of `dependencies`. |
+
+When the tool refuses, remove the package from its current section first.
+
+### When Guget refuses to add
+
+- The section already declares the package. Use `update` to change its
+  version.
+- The package name is not one npm accepts.
+- The section is not one of the four above.
+- One of the refusals in the table above, or a pnpm catalog in `strict`
+  mode that does not allow the version.
+
+## Remove a package
+
+```bash
+guget remove zod --project ./src --file web/package.json
+guget remove zod --project ./src --file web/package.json --restore
+```
+
+In the TUI, press `d`. Guget deletes the one declaration you chose:
+
+- A section left empty is deleted, except under yarn 1, which keeps `{}`.
+- Under yarn 4, removing a peer dependency also deletes its
+  `peerDependenciesMeta` entry, and the object when it empties. npm, pnpm,
+  yarn 1, and bun leave `peerDependenciesMeta` alone.
+- A catalog entry stays, as every tool keeps it. With `catalogPrune: true`
+  (or the older `cleanupUnusedCatalogs: true`) in `pnpm-workspace.yaml`,
+  Guget deletes the entry when no other project or override in the
+  workspace uses it, as `pnpm remove` does.
+
+Guget refuses when:
+
+- `package.json` changed since Guget read it. Reload with `Ctrl+R`.
+- Under npm, an override refers to the package as `$name`. npm cannot
+  install once the package is gone, so remove that override first.
+
+`npm uninstall`, `pnpm remove`, and `bun remove` delete the package from
+every section at once. Guget removes only the declaration you chose; remove
+the others one at a time. `pnpm remove` also refuses a package declared only
+in `peerDependencies`; Guget removes it.
+
+## Update a package
+
+`u`, `a`, and `guget update` change the version and keep its operator:
+`"^1.2.3"` becomes `"^1.3.0"`, and `"1.2.3"` stays exact. Guget can rewrite
+a spec that names one version, bare or with `=`, `^`, `~`, `~>`, or `>=`. It
+cannot rewrite an x-range such as `1.x`, a compound range such as
+`">=1 <2"` or `"^1 || ^2"`, an upper bound such as `"<2"`, a dist-tag such
+as `latest`, an `npm:` alias, `workspace:`, `file:`, `link:`, git, or URL
+specs. Those rows are read-only, and the row says why. A `catalog:` spec
+updates the catalog entry.
+
+Guget follows npm's version rules, which it checks against the node-semver
+that npm ships:
+
+- Ranges are read in node-semver's loose mode, as npm reads dependency
+  ranges, so `01.2.3` and `1.2.3beta` work.
+- **Wanted** is the version npm would install for the range: the `latest`
+  tag when the range allows it and it is not deprecated, otherwise the
+  highest version the range allows, preferring versions that are not
+  deprecated. This is `npm outdated`'s `Wanted`.
+- **Latest** is the version `*` would install: the `latest` tag, or, when
+  that version is deprecated or held back by a release-age gate, the
+  highest release that is not. This is `npm outdated`'s `Latest`.
+- An installed version that is deprecated is marked deprecated, with the
+  registry's message.
+
+## Update the lockfile
+
+Guget edits manifests, catalogs, and overrides only. After a change, `r` in
+the TUI, `guget restore`, or `--restore` runs the tool in the folder that
+holds the lockfile:
+
+| Lockfile | Command |
+| --- | --- |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
+| `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile` |
+| `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
+| `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
+
+Each command resolves what changed and keeps every other locked version. The
+updated lockfile passes the tool's frozen install (`npm ci`,
+`pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`,
+`yarn install --immutable`, `bun install --frozen-lockfile`). A `deno.lock`
+is not updated; deno updates it on its next run. A project without a
+lockfile runs nothing.
+
+## Dependency trees
+
+`t` in the TUI lists what one version of a package declares, from its
+registry document: `dependencies`, `optionalDependencies`, and
+`peerDependencies`, with optional peers marked.
+
+`T` and `guget list --include-transitive` read the lockfile and show every
+package the project reaches, at the version the lockfile resolved. A
+workspace member the project links to is part of its tree, with that
+member's own dependencies, development ones included. Peers appear where
+the tool installed them: npm, pnpm, and bun install peers, and yarn does
+not. The tree matches `npm ls --all`, `pnpm list --depth Infinity`, and
+`yarn info -AR` under yarn 4. `yarn list` under yarn 1 and `bun pm ls`
+print the `node_modules` folders rather than who needs what, but list the
+same packages.
+
+## Limits
+
+- Guget does not read a tree from `deno.lock`, or from a
+  `package-lock.json` of lockfile version 1.
+- Aliases (`npm:`), workspace links, local paths, git, and URL specs cannot
+  be updated, but can be removed.
+- `add` writes the save prefix and the version you give. It does not write
+  an exact version for a non-latest pick under pnpm, yarn, or bun, and it
+  does not follow pnpm's `savePeer`.
+- `remove` removes one declaration, not every section that names the
+  package.
+- The lockfile is not checked against the manifests until you update it.
+
+## Troubleshooting
+
+**The tree says there is no lockfile, or that the lockfile does not list
+the project.** Run `npm install`, `pnpm install`, `yarn install`, or
+`bun install` in the workspace root.
+
+**The tree says `package-lock.json` version 1 has no packages map.** Run
+`npm install` with npm 7 or later to upgrade the lockfile.
+
+**The tree says `bun.lockb` is binary and bun could not print it.** Install
+bun, or run `bun install --save-text-lockfile` to write `bun.lock`.
+
+**A private registry refuses access.** Check that the credential's key
+matches the registry URL exactly, including the port and path, such as
+`//npm.corp.example/npm/:_authToken=...`. Under yarn 4, the token belongs in
+`.yarnrc.yml`, not `.npmrc`. `guget sources --ecosystem npm` shows whether
+Guget found a credential for each registry.
+
+**Search finds only one package, or nothing.** The registry has no search,
+so Guget looks up the exact name. Type the package's full name, with its
+scope.
+
+**`add` says the package is already in another section.** Your package
+manager refuses or cannot do that move. Remove the package from that
+section first, then add it.
+
+**A frozen install fails after a change.** The lockfile was not updated.
+Run `guget restore --file <manifest>`, or the command in
+[update the lockfile](#update-the-lockfile).

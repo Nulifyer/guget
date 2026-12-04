@@ -1,0 +1,17 @@
+{
+  "name": "root",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "dep-a": "^1.0.0",
+    "dep-b": "^3.0.0",
+    "with-opt": "^1.0.0",
+    "with-peer": "^1.0.0"
+  },
+  "devDependencies": {
+    "left-pad": "^1.0.0"
+  }
+}

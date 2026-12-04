@@ -1,0 +1,115 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      dep-a:
+        specifier: ^1.0.0
+        version: 1.2.0
+      dep-b:
+        specifier: ^3.0.0
+        version: 3.0.0
+      with-opt:
+        specifier: ^1.0.0
+        version: 1.0.0
+      with-peer:
+        specifier: ^1.0.0
+        version: 1.0.0(alpha@1.0.0)
+    devDependencies:
+      left-pad:
+        specifier: ^1.0.0
+        version: 1.3.0
+
+  packages/app:
+    dependencies:
+      dep-a:
+        specifier: 1.0.0
+        version: 1.0.0
+      lib:
+        specifier: workspace:*
+        version: link:../lib
+
+  packages/lib:
+    dependencies:
+      zeta:
+        specifier: ^1.0.0
+        version: 1.0.0
+    devDependencies:
+      '@corp/thing':
+        specifier: ^1.0.0
+        version: 1.5.0
+
+packages:
+
+  '@corp/thing@1.5.0':
+    resolution: {integrity: sha512-Ss5SVzAHVwovj/bJ25I2nEPr/rHrUW7cPKl/b1S+uvQuBbeKt9wJRmtjYMZJ0YlIturkdiUX4riv6h23N1psBQ==}
+
+  alpha@1.0.0:
+    resolution: {integrity: sha512-e0qFLsJr5VLthS/BEZ+MxwvHLTfpnWr+w0oBKupfiodJibQyq5C5NmV1w0mJ4IVASbXkKII0m53YzduZujFytw==}
+
+  dep-a@1.0.0:
+    resolution: {integrity: sha512-KCfE6PMbAOGguoMj1AJgq4YqX4fpo1uNHIB7FJmOqMVKXLTtgP/B8meRVIJgw3EANXJdWYSijcEvG4/U1L/X1A==}
+
+  dep-a@1.2.0:
+    resolution: {integrity: sha512-PRRRzd5G4wyxGmnIytLhUFkn+XQ4XM+ctijCKfV+UG/6gZ9CSAArTKM8+UqMTNVyne7D8GEyFzn7vBBrX1pjkQ==}
+
+  dep-b@2.1.0:
+    resolution: {integrity: sha512-PVJWatz09uAWnVz1RBHud7w4paPpkPE5Sl+MuvRuJ+HkBKCFgBvlFvxORYgdCqJQeSTs1yTlIUdROAeeB8JEEA==}
+
+  dep-b@3.0.0:
+    resolution: {integrity: sha512-TjNf9mhiJxrP+Rm0yUAI7ky2UOFBQDR/2hz8zenbfAGEsTOH5VPiKR0encZbed2kBrPpVY46GsDJ19ILCC6U3A==}
+
+  left-pad@1.3.0:
+    resolution: {integrity: sha512-JrBBOs83TH5SkVHa83x46eum1dqsUi7B1yuFlGrcypE50qqwLxj3x3cX3lOAImQ6s4693th3FCot2uUmHKc3ig==}
+
+  mid@1.0.0:
+    resolution: {integrity: sha512-0x3AZW6/z328QGK2ntS2QvF9ntoXVHSdlFeYVt2QcTsKeERUj0eIboN2zAYyxOd3K3dfwnADS7goD0ljM+wUJg==}
+
+  with-opt@1.0.0:
+    resolution: {integrity: sha512-tWMoyhCDuc15Xsp6bJ/ahZ/CyJPetK70NvyaVDJvORwW6HEldnyate7n9l8PZmmFHfDjxlIWH96aLG/TlSuvkQ==}
+
+  with-peer@1.0.0:
+    resolution: {integrity: sha512-kXLc1hQmec5E90IRJKsiOk3buZSU89SM9t6y93QxIzQ0nmBO9L1iqP8b+tS2czGPmbQJTvBLj1UfUNVPMgu09Q==}
+    peerDependencies:
+      alpha: ^1.0.0
+
+  zeta@1.0.0:
+    resolution: {integrity: sha512-9qFyqbZ7ykByWB7JKo13+Svsi9ducITO/SjQpXXV7whcwF4I8pVeMr5+3noV+oqjZ6snRsZc3odEP9Gq7HE7aw==}
+
+snapshots:
+
+  '@corp/thing@1.5.0': {}
+
+  alpha@1.0.0: {}
+
+  dep-a@1.0.0:
+    dependencies:
+      dep-b: 2.1.0
+
+  dep-a@1.2.0:
+    dependencies:
+      dep-b: 2.1.0
+
+  dep-b@2.1.0: {}
+
+  dep-b@3.0.0: {}
+
+  left-pad@1.3.0: {}
+
+  mid@1.0.0:
+    optional: true
+
+  with-opt@1.0.0:
+    optionalDependencies:
+      mid: 1.0.0
+
+  with-peer@1.0.0(alpha@1.0.0):
+    dependencies:
+      alpha: 1.0.0
+
+  zeta@1.0.0: {}

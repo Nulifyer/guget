@@ -1,0 +1,65 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "dep-a": "^1.0.0",
+        "dep-b": "^3.0.0",
+        "with-opt": "^1.0.0",
+        "with-peer": "^1.0.0",
+      },
+      "devDependencies": {
+        "left-pad": "^1.0.0",
+      },
+    },
+    "packages/app": {
+      "name": "app",
+      "version": "0.1.0",
+      "dependencies": {
+        "dep-a": "1.0.0",
+        "lib": "workspace:*",
+      },
+    },
+    "packages/lib": {
+      "name": "lib",
+      "version": "0.2.0",
+      "dependencies": {
+        "zeta": "^1.0.0",
+      },
+      "devDependencies": {
+        "@corp/thing": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@corp/thing": ["@corp/thing@1.5.0", "http://127.0.0.1:35893/@corp/thing/-/thing-1.5.0.tgz", {}, "sha512-Ss5SVzAHVwovj/bJ25I2nEPr/rHrUW7cPKl/b1S+uvQuBbeKt9wJRmtjYMZJ0YlIturkdiUX4riv6h23N1psBQ=="],
+
+    "alpha": ["alpha@1.0.0", "http://127.0.0.1:35893/alpha/-/alpha-1.0.0.tgz", {}, "sha512-e0qFLsJr5VLthS/BEZ+MxwvHLTfpnWr+w0oBKupfiodJibQyq5C5NmV1w0mJ4IVASbXkKII0m53YzduZujFytw=="],
+
+    "app": ["app@workspace:packages/app"],
+
+    "dep-a": ["dep-a@1.2.0", "http://127.0.0.1:35893/dep-a/-/dep-a-1.2.0.tgz", { "dependencies": { "dep-b": "^2.1.0" } }, "sha512-PRRRzd5G4wyxGmnIytLhUFkn+XQ4XM+ctijCKfV+UG/6gZ9CSAArTKM8+UqMTNVyne7D8GEyFzn7vBBrX1pjkQ=="],
+
+    "dep-b": ["dep-b@3.0.0", "http://127.0.0.1:35893/dep-b/-/dep-b-3.0.0.tgz", {}, "sha512-TjNf9mhiJxrP+Rm0yUAI7ky2UOFBQDR/2hz8zenbfAGEsTOH5VPiKR0encZbed2kBrPpVY46GsDJ19ILCC6U3A=="],
+
+    "left-pad": ["left-pad@1.3.0", "http://127.0.0.1:35893/left-pad/-/left-pad-1.3.0.tgz", {}, "sha512-JrBBOs83TH5SkVHa83x46eum1dqsUi7B1yuFlGrcypE50qqwLxj3x3cX3lOAImQ6s4693th3FCot2uUmHKc3ig=="],
+
+    "lib": ["lib@workspace:packages/lib"],
+
+    "mid": ["mid@1.0.0", "http://127.0.0.1:35893/mid/-/mid-1.0.0.tgz", {}, "sha512-0x3AZW6/z328QGK2ntS2QvF9ntoXVHSdlFeYVt2QcTsKeERUj0eIboN2zAYyxOd3K3dfwnADS7goD0ljM+wUJg=="],
+
+    "with-opt": ["with-opt@1.0.0", "http://127.0.0.1:35893/with-opt/-/with-opt-1.0.0.tgz", { "optionalDependencies": { "mid": "^1.0.0" } }, "sha512-tWMoyhCDuc15Xsp6bJ/ahZ/CyJPetK70NvyaVDJvORwW6HEldnyate7n9l8PZmmFHfDjxlIWH96aLG/TlSuvkQ=="],
+
+    "with-peer": ["with-peer@1.0.0", "http://127.0.0.1:35893/with-peer/-/with-peer-1.0.0.tgz", { "peerDependencies": { "alpha": "^1.0.0" } }, "sha512-kXLc1hQmec5E90IRJKsiOk3buZSU89SM9t6y93QxIzQ0nmBO9L1iqP8b+tS2czGPmbQJTvBLj1UfUNVPMgu09Q=="],
+
+    "zeta": ["zeta@1.0.0", "http://127.0.0.1:35893/zeta/-/zeta-1.0.0.tgz", {}, "sha512-9qFyqbZ7ykByWB7JKo13+Svsi9ducITO/SjQpXXV7whcwF4I8pVeMr5+3noV+oqjZ6snRsZc3odEP9Gq7HE7aw=="],
+
+    "app/dep-a": ["dep-a@1.0.0", "http://127.0.0.1:35893/dep-a/-/dep-a-1.0.0.tgz", { "dependencies": { "dep-b": "^2.0.0" } }, "sha512-KCfE6PMbAOGguoMj1AJgq4YqX4fpo1uNHIB7FJmOqMVKXLTtgP/B8meRVIJgw3EANXJdWYSijcEvG4/U1L/X1A=="],
+
+    "dep-a/dep-b": ["dep-b@2.1.0", "http://127.0.0.1:35893/dep-b/-/dep-b-2.1.0.tgz", {}, "sha512-PVJWatz09uAWnVz1RBHud7w4paPpkPE5Sl+MuvRuJ+HkBKCFgBvlFvxORYgdCqJQeSTs1yTlIUdROAeeB8JEEA=="],
+
+    "app/dep-a/dep-b": ["dep-b@2.1.0", "http://127.0.0.1:35893/dep-b/-/dep-b-2.1.0.tgz", {}, "sha512-PVJWatz09uAWnVz1RBHud7w4paPpkPE5Sl+MuvRuJ+HkBKCFgBvlFvxORYgdCqJQeSTs1yTlIUdROAeeB8JEEA=="],
+  }
+}

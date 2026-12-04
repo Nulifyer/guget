@@ -4,6 +4,7 @@ package npm
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -11,10 +12,10 @@ import (
 
 // TestResolvedMatchesNpmLs compares the versions guget reads from
 // package-lock.json with what npm itself reports for the same lockfile.
-// npm runs under bun (`bunx --bun npm@10`) so Node need not be installed.
+// npm reads only the lockfile, with a fake HOME, so it needs no network.
 func TestResolvedMatchesNpmLs(t *testing.T) {
-	if _, err := exec.LookPath("bun"); err != nil {
-		t.Skip("bun is not installed")
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm is not installed")
 	}
 	for _, tc := range []struct {
 		scenario   string
@@ -29,12 +30,15 @@ func TestResolvedMatchesNpmLs(t *testing.T) {
 			a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
 			projects := loadDir(t, a, root)
 
-			args := []string{"--bun", "npm@10", "ls", "--json", "--package-lock-only", "--all=false"}
+			args := []string{"ls", "--json", "--package-lock-only", "--all=false"}
 			if tc.workspaces {
 				args = append(args, "--workspaces", "--include-workspace-root")
 			}
-			cmd := exec.Command("bunx", args...)
+			cmd := exec.Command("npm", args...)
 			cmd.Dir = filepath.Join(root, tc.dir)
+			home := t.TempDir()
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "npm_config_cache=" + filepath.Join(home, ".npm"),
+				"npm_config_offline=true", "npm_config_update_notifier=false"}
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatalf("npm ls: %v\n%s", err, out)

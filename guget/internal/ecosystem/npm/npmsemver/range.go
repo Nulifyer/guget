@@ -26,6 +26,28 @@ var (
 	whitespaceRe     = regexp.MustCompile(`\s+`)
 )
 
+// grammar is one of node-semver's two parsing modes: strict (the default)
+// or loose ({loose: true}), which npm uses when it matches dependency ranges
+// against a package's versions.
+type grammar struct {
+	loose                                    bool
+	comparator, tilde, caret, xrange, hyphen *regexp.Regexp
+	version                                  func(string) (Version, error)
+}
+
+var (
+	strictGrammar = &grammar{comparator: comparatorRe, tilde: tildeRe, caret: caretRe, xrange: xrangeRe, hyphen: hyphenRangeRe, version: parseStrict}
+	looseGrammar  = &grammar{
+		loose:      true,
+		comparator: regexp.MustCompile(`^` + gtlt + `\s*(` + loosePlain + `)$|^$`),
+		tilde:      regexp.MustCompile(`^` + loneTilde + xrangePlainLoose + `$`),
+		caret:      regexp.MustCompile(`^` + loneCaret + xrangePlainLoose + `$`),
+		xrange:     regexp.MustCompile(`^` + gtlt + `\s*` + xrangePlainLoose + `$`),
+		hyphen:     regexp.MustCompile(`^\s*(` + xrangePlainLoose + `)\s+-\s+(` + xrangePlainLoose + `)\s*$`),
+		version:    parseLoose,
+	}
+)
+
 // nullSet is the comparator value node-semver uses for a range nothing
 // satisfies.
 const nullSet = "<0.0.0-0"
@@ -69,11 +91,20 @@ type Range struct {
 
 // ParseRange parses a dependency range with node-semver's Range rules.
 // Non-semver specifiers return an error wrapping ErrInvalidRange.
-func ParseRange(s string) (Range, error) {
+func ParseRange(s string) (Range, error) { return parseRange(s, strictGrammar) }
+
+// ParseRangeLoose parses a range as node-semver does with {loose: true}, as
+// npm does when it picks a version for a dependency: versions may carry
+// leading zeros, a leading "v" or "=", and a prerelease without its hyphen
+// ("1.2.3beta"), and comparators that still do not parse are dropped
+// instead of failing the range.
+func ParseRangeLoose(s string) (Range, error) { return parseRange(s, looseGrammar) }
+
+func parseRange(s string, g *grammar) (Range, error) {
 	raw := whitespaceRe.ReplaceAllString(strings.TrimSpace(s), " ")
 	var sets [][]comparator
 	for _, part := range strings.Split(raw, "||") {
-		set, err := parseComparatorSet(strings.TrimSpace(part))
+		set, err := parseComparatorSet(strings.TrimSpace(part), g)
 		if err != nil {
 			return Range{}, fmt.Errorf("%w %q: %v", ErrInvalidRange, s, err)
 		}
@@ -121,26 +152,39 @@ func MustParseRange(s string) Range {
 }
 
 // parseComparatorSet is node-semver's Range.parseRange for one side of ||.
-func parseComparatorSet(s string) ([]comparator, error) {
-	s = replaceFirst(hyphenRangeRe, s, hyphenReplace)
+func parseComparatorSet(s string, g *grammar) ([]comparator, error) {
+	s = replaceFirst(g.hyphen, s, hyphenReplace)
 	s = comparatorTrimRe.ReplaceAllString(s, "${1}${2}${3}")
 	s = tildeTrimRe.ReplaceAllString(s, "${1}~")
 	s = caretTrimRe.ReplaceAllString(s, "${1}^")
 
 	parsed := make([]string, 0, 4)
 	for _, comp := range strings.Split(s, " ") {
-		parsed = append(parsed, parseComparator(comp))
+		parsed = append(parsed, parseComparator(comp, g))
 	}
 	list := whitespaceRe.Split(strings.Join(parsed, " "), -1)
+	for i, text := range list {
+		// >=0.0.0 is equivalent to *.
+		list[i] = strings.TrimSpace(text)
+		if gte0Re.MatchString(list[i]) {
+			list[i] = ""
+		}
+	}
+	if g.loose {
+		// Loose mode throws out anything that is not a comparator.
+		kept := list[:0]
+		for _, text := range list {
+			if g.comparator.MatchString(text) {
+				kept = append(kept, text)
+			}
+		}
+		list = kept
+	}
 
 	// Every comparator must parse before a null set short-circuits the list.
 	all := make([]comparator, len(list))
 	for i, text := range list {
-		text = strings.TrimSpace(text)
-		if gte0Re.MatchString(text) {
-			text = ""
-		}
-		c, err := newComparator(text)
+		c, err := newComparator(strings.TrimSpace(text), g)
 		if err != nil {
 			return nil, err
 		}
@@ -169,9 +213,9 @@ func parseComparatorSet(s string) ([]comparator, error) {
 	return comparators, nil
 }
 
-func newComparator(text string) (comparator, error) {
+func newComparator(text string, g *grammar) (comparator, error) {
 	text = strings.Join(whitespaceRe.Split(strings.TrimSpace(text), -1), " ")
-	m := comparatorRe.FindStringSubmatch(text)
+	m := g.comparator.FindStringSubmatch(text)
 	if m == nil {
 		return comparator{}, fmt.Errorf("invalid comparator %q", text)
 	}
@@ -182,7 +226,7 @@ func newComparator(text string) (comparator, error) {
 	if m[2] == "" {
 		return comparator{any: true}, nil
 	}
-	v, err := parseStrict(m[2])
+	v, err := g.version(m[2])
 	if err != nil {
 		return comparator{}, err
 	}
@@ -191,11 +235,11 @@ func newComparator(text string) (comparator, error) {
 
 // parseComparator expands one space-separated token into primitive
 // comparators: carets, tildes, x-ranges, and stars, in node-semver's order.
-func parseComparator(comp string) string {
+func parseComparator(comp string, g *grammar) string {
 	comp = replaceFirst(buildRe, comp, func([]string) string { return "" })
-	comp = mapFields(strings.TrimSpace(comp), replaceCaret)
-	comp = mapFields(strings.TrimSpace(comp), replaceTilde)
-	comp = mapFields(comp, replaceXRange)
+	comp = mapFields(strings.TrimSpace(comp), func(c string) string { return replaceCaret(c, g) })
+	comp = mapFields(strings.TrimSpace(comp), func(c string) string { return replaceTilde(c, g) })
+	comp = mapFields(comp, func(c string) string { return replaceXRange(c, g) })
 	return replaceFirst(starRe, strings.TrimSpace(comp), func([]string) string { return "" })
 }
 
@@ -243,8 +287,8 @@ func inc(n string) string {
 
 // replaceTilde: ~1.2.3 := >=1.2.3 <1.3.0-0, ~1.2 := >=1.2.0 <1.3.0-0,
 // ~1 := >=1.0.0 <2.0.0-0.
-func replaceTilde(comp string) string {
-	return replaceFirst(tildeRe, comp, func(g []string) string {
+func replaceTilde(comp string, g *grammar) string {
+	return replaceFirst(g.tilde, comp, func(g []string) string {
 		M, m, p, pr := g[1], g[2], g[3], g[4]
 		switch {
 		case isX(M):
@@ -262,8 +306,8 @@ func replaceTilde(comp string) string {
 
 // replaceCaret: ^1.2.3 := >=1.2.3 <2.0.0-0, ^0.2.3 := >=0.2.3 <0.3.0-0,
 // ^0.0.3 := >=0.0.3 <0.0.4-0, with x-range variants.
-func replaceCaret(comp string) string {
-	return replaceFirst(caretRe, comp, func(g []string) string {
+func replaceCaret(comp string, g *grammar) string {
+	return replaceFirst(g.caret, comp, func(g []string) string {
 		M, m, p, pr := g[1], g[2], g[3], g[4]
 		switch {
 		case isX(M):
@@ -292,9 +336,9 @@ func replaceCaret(comp string) string {
 
 // replaceXRange expands partial versions with an optional operator, such as
 // 1.x, >1.2, or <=2.
-func replaceXRange(comp string) string {
+func replaceXRange(comp string, g *grammar) string {
 	comp = strings.TrimSpace(comp)
-	return replaceFirst(xrangeRe, comp, func(g []string) string {
+	return replaceFirst(g.xrange, comp, func(g []string) string {
 		ret, op, M, m, p := g[0], g[1], g[2], g[3], g[4]
 		// node-semver 7.8 leaves a wildcard followed by a number, such as
 		// *.2.3 or 1.x.3, unexpanded, so the comparator is invalid.

@@ -85,6 +85,20 @@ func TestNpmEnvironmentBeatsProjectNpmrc(t *testing.T) {
 	}
 }
 
+// A registry on a port, like Verdaccio's //localhost:4873/, keys its token
+// with the port: the setting name follows the last colon.
+func TestNpmrcCredentialForARegistryWithAPort(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{".npmrc": "registry=http://localhost:4873/\n//localhost:4873/:_authToken=tok\n//other.example:8443/npm/:_auth=b64\n"})
+	cfg := newRegistryClient(Options{Home: t.TempDir(), Env: envMap(nil)}).config(dir, flavorNPM)
+	if got := cfg.authorization("http://localhost:4873/"); got != "Bearer tok" {
+		t.Errorf("localhost:4873 = %q", got)
+	}
+	if got := cfg.authorization("https://other.example:8443/npm/"); got != "Basic b64" {
+		t.Errorf("other.example:8443 = %q", got)
+	}
+}
+
 func TestYarnBerryConfigIgnoresNpmrc(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	writeFiles(t, home, map[string]string{

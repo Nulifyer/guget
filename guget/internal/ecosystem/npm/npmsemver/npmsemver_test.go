@@ -87,6 +87,37 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+// TestParseRangeLoose checks the forms npm accepts in a dependency range
+// but strict node-semver rejects. Expected values are node-semver 7.8's
+// new Range(r, {loose: true}).range.
+func TestParseRangeLoose(t *testing.T) {
+	for in, want := range map[string]string{
+		"1.2.3beta":    "1.2.3-beta",
+		"01.2.3":       "1.2.3",
+		"~01.2":        ">=1.2.0 <1.3.0-0",
+		">= 1.0.0 foo": ">=1.0.0",
+		"1.x foo || 2": ">=1.0.0 <2.0.0-0||>=2.0.0 <3.0.0-0",
+		"^1.2.3beta":   ">=1.2.3-beta <2.0.0-0",
+		"1.2.3-01":     "1.2.3-1",
+		">1.2.3 <bar":  ">1.2.3",
+	} {
+		if _, err := ParseRange(in); err == nil {
+			t.Errorf("strict ParseRange(%q) accepted it", in)
+		}
+		r, err := ParseRangeLoose(in)
+		if err != nil {
+			t.Errorf("ParseRangeLoose(%q): %v", in, err)
+			continue
+		}
+		if got := r.String(); got != want {
+			t.Errorf("ParseRangeLoose(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, err := ParseRangeLoose("foo"); err == nil {
+		t.Error(`ParseRangeLoose("foo") accepted it`)
+	}
+}
+
 func TestRangeString(t *testing.T) {
 	// Expansions from node-semver's README.
 	cases := map[string]string{
