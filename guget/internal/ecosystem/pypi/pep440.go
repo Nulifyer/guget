@@ -384,13 +384,7 @@ func (cl clause) matches(v Version) bool {
 	case "<":
 		return lessThan(v, cl.v)
 	case ">":
-		if CompareVersions(v.public(), cl.v) <= 0 {
-			return false
-		}
-		if !cl.v.hasPost && v.hasPost && sameRelease(v, cl.v) {
-			return false
-		}
-		return !(len(v.local) > 0 && sameRelease(v, cl.v))
+		return greaterThan(v, cl.v)
 	case "~=":
 		return CompareVersions(v.public(), cl.v) >= 0 && prefixMatch(v, cl.v.epoch, cl.v.release[:len(cl.v.release)-1])
 	case "^":
@@ -415,13 +409,35 @@ func (cl clause) equal(v Version) bool {
 	return CompareVersions(v, cl.v) == 0
 }
 
-// lessThan is PEP 440's exclusive <: it does not admit pre-releases of the
-// bound's own release unless the bound is itself a pre-release.
+// lessThan is PEP 440's exclusive <, as packaging (and so pip) reads it:
+// below a bound that is not a pre-release, the bound's own pre-releases do
+// not count, so <V is <V.dev0. <1.0.post1 is <1.0.post1.dev0, which admits
+// 1.0rc1.
 func lessThan(v, bound Version) bool {
-	if CompareVersions(v, bound) >= 0 {
+	if !bound.IsPrerelease() {
+		bound.hasDev, bound.dev, bound.local = true, 0, nil
+	}
+	return CompareVersions(v, bound) < 0
+}
+
+// greaterThan is PEP 440's exclusive >, as packaging reads it. >V.devN is
+// >=V.dev(N+1) and >V.postN is >=V.post(N+1).dev0. Above a final or
+// pre-release V, V's own post-releases and local versions do not count:
+// >1.0 admits neither 1.0.post1 nor 1.0+local.
+func greaterThan(v, bound Version) bool {
+	switch {
+	case bound.hasDev:
+		bound.dev++
+		return CompareVersions(v, bound) >= 0
+	case bound.hasPost:
+		bound.post++
+		bound.hasDev, bound.dev = true, 0
+		return CompareVersions(v, bound) >= 0
+	}
+	if CompareVersions(v, bound) <= 0 {
 		return false
 	}
-	return bound.IsPrerelease() || !v.IsPrerelease() || !sameRelease(v, bound)
+	return !(sameRelease(v, bound) && v.epoch == bound.epoch && v.preL == bound.preL && (v.preL == "" || v.preN == bound.preN))
 }
 
 func prefixMatch(v Version, epoch int, prefix []int) bool {

@@ -41,14 +41,18 @@ func roleOf(kind string) ecosystem.Role {
 }
 
 // configInputs are the machine-wide files a project's tool reads to choose
-// its indexes: pip's configuration for pip and pip-tools, uv's for uv.
-// Poetry and PDM read neither.
+// its indexes and their credentials: pip's configuration for pip and
+// pip-tools, uv's for uv, Poetry's config.toml and auth.toml for Poetry,
+// and .netrc for all.
 func (a *Adapter) configInputs(tool string) []string {
+	var files []string
 	switch tool {
 	case "uv":
-		return a.uvConfigFiles()
+		files = a.uvConfigFiles()
 	case "pip", "pip-tools":
-		return a.pipConfigFiles()
+		files = a.pipConfigFiles()
+	case "poetry":
+		files = a.poetryAuthFiles()
 	}
-	return nil
+	return append(files, a.netrcPath())
 }

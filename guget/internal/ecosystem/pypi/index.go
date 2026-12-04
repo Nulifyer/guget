@@ -22,6 +22,9 @@ import (
 const (
 	// simpleJSON is PEP 691's media type for the JSON simple API.
 	simpleJSON = "application/vnd.pypi.simple.v1+json"
+	// simpleAccept asks for the JSON simple API and accepts PEP 503 HTML,
+	// as pip and uv do.
+	simpleAccept = simpleJSON + ", application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.01"
 	// maxConcurrentFetches bounds simultaneous index requests.
 	maxConcurrentFetches = 8
 	// pageTTL is how long a fetched project page answers later Assess calls.
@@ -39,21 +42,52 @@ type projectPage struct {
 	yanked map[string]string
 	// status is the PEP 792 project status when it is not "active".
 	status, statusReason string
+	// files are the project's distribution files.
+	files []distFile
+}
+
+// distFile is one distribution file a project page lists.
+type distFile struct {
+	filename string
+	// url is absolute, without its #hash fragment.
+	url string
+	// version is the normalized version the file name carries.
+	version string
+	yanked  bool
+	// coreMetadata is set when the index serves the file's metadata at
+	// url + ".metadata" (PEP 658/714).
+	coreMetadata bool
+	// uploaded is the PEP 700 upload time, or zero.
+	uploaded time.Time
 }
 
 // simpleDoc is a PEP 691 project page with PEP 700 versions and PEP 792
 // project status.
 type simpleDoc struct {
-	Name     string   `json:"name"`
-	Versions []string `json:"versions"`
-	Files    []struct {
-		Filename string          `json:"filename"`
-		Yanked   json.RawMessage `json:"yanked"`
-	} `json:"files"`
+	Name          string       `json:"name"`
+	Versions      []string     `json:"versions"`
+	Files         []simpleFile `json:"files"`
 	ProjectStatus *struct {
 		Status string `json:"status"`
 		Reason string `json:"reason"`
 	} `json:"project-status"`
+}
+
+// simpleFile is one file of a PEP 691 page. core-metadata is PEP 714's
+// name for PEP 658's dist-info-metadata, which older indexes still send.
+type simpleFile struct {
+	Filename         string          `json:"filename"`
+	URL              string          `json:"url"`
+	Yanked           json.RawMessage `json:"yanked"`
+	CoreMetadata     json.RawMessage `json:"core-metadata"`
+	DistInfoMetadata json.RawMessage `json:"dist-info-metadata"`
+	UploadTime       string          `json:"upload-time"`
+}
+
+// hasMetadata reads a core-metadata field: true, or a hash dictionary.
+func hasMetadata(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "false" && s != "null"
 }
 
 // notFound is an index's answer that it has no such project.
@@ -71,7 +105,7 @@ func isNotFound(err error) bool {
 // pageRequest is the request for one project's page.
 func (a *Adapter) pageRequest(key pageKey) fetch.Request {
 	return fetch.Request{URL: key.index + key.name + "/", Auth: a.authorization(key.index),
-		Header: http.Header{"Accept": {simpleJSON}}, MaxBody: maxPageSize}
+		Header: http.Header{"Accept": {simpleAccept}}, MaxBody: maxPageSize}
 }
 
 // page fetches one project's page once (refreshed after pageTTL), however
@@ -95,7 +129,7 @@ func (a *Adapter) fetchPage(ctx context.Context, key pageKey, req fetch.Request)
 		case code == http.StatusNotFound:
 			return nil, &notFound{key.name, host}
 		case code == http.StatusNotAcceptable:
-			return nil, fmt.Errorf("index %s does not offer the JSON simple API", key.index)
+			return nil, fmt.Errorf("index %s offers neither the JSON nor the HTML simple API", key.index)
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			errors.As(err, &fe)
 			return nil, fmt.Errorf("%s: %s (credentials missing or refused)", host, fe.Reason)
@@ -105,18 +139,25 @@ func (a *Adapter) fetchPage(ctx context.Context, key pageKey, req fetch.Request)
 		return nil, fmt.Errorf("%s: %v", host, err)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if media != simpleJSON && media != "application/json" {
-		return nil, fmt.Errorf("index %s does not offer the JSON simple API", key.index)
-	}
 	var doc simpleDoc
-	if err := json.Unmarshal(resp.Body, &doc); err != nil {
-		return nil, fmt.Errorf("%s: unreadable answer for %s", host, key.name)
+	switch media {
+	case simpleJSON, "application/json":
+		if err := json.Unmarshal(resp.Body, &doc); err != nil {
+			return nil, fmt.Errorf("%s: unreadable answer for %s", host, key.name)
+		}
+	case "text/html", "application/vnd.pypi.simple.v1+html", "application/xhtml+xml":
+		doc = parseSimpleHTML(resp.Body)
+	default:
+		return nil, fmt.Errorf("index %s answered %s with %q, not a simple API page", key.index, key.name, media)
 	}
-	return buildPage(key.name, &doc), nil
+	return buildPage(key.name, req.URL, &doc), nil
 }
 
-func buildPage(name string, doc *simpleDoc) *projectPage {
+// buildPage reads a project page; base is its URL, which relative file
+// URLs resolve against.
+func buildPage(name, base string, doc *simpleDoc) *projectPage {
 	page := &projectPage{yanked: map[string]string{}}
+	baseURL, _ := url.Parse(base)
 	type fileCount struct {
 		files, yanked int
 		reason        string
@@ -133,6 +174,17 @@ func buildPage(name string, doc *simpleDoc) *projectPage {
 		if _, ok := byVersion[key]; !ok {
 			byVersion[key] = v
 		}
+		df := distFile{filename: f.Filename, version: key, coreMetadata: hasMetadata(f.CoreMetadata) || hasMetadata(f.DistInfoMetadata)}
+		if ref, err := url.Parse(f.URL); err == nil && baseURL != nil && f.URL != "" {
+			u := baseURL.ResolveReference(ref)
+			u.Fragment, u.RawFragment = "", ""
+			df.url = u.String()
+		}
+		if t, err := time.Parse(time.RFC3339, f.UploadTime); err == nil {
+			df.uploaded = t
+		}
+		df.yanked, _ = parseYanked(f.Yanked)
+		page.files = append(page.files, df)
 		c := counts[key]
 		if c == nil {
 			c = &fileCount{}
@@ -260,7 +312,7 @@ func (a *Adapter) lookup(ctx context.Context, name string, indexes []string) loo
 		}
 		return lookupResult{page, index, err}
 	}
-	return lookupResult{err: fmt.Errorf("%s is not on %s", name, strings.Join(hosts, " or "))}
+	return lookupResult{err: &notFound{name, strings.Join(hosts, " or ")}}
 }
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
@@ -323,7 +375,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			if r.from != dep.Source {
 				out[i][j].Source = r.from
 			}
-			assessFromPage(&out[i][j], dep, r.page)
+			assessFromPage(&out[i][j], dep, r.page, project.Tool)
 		}
 	}
 	return out
@@ -339,40 +391,17 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage) {
-	var available []Version
-	for _, v := range page.versions {
-		if _, yanked := page.yanked[v.String()]; !yanked {
-			available = append(available, v)
-		}
-	}
-	// Latest is the highest final release, or the highest pre-release when
-	// the project has published nothing else.
-	var latest, latestPre *Version
-	for i := range available {
-		v := &available[i]
-		if v.IsPrerelease() {
-			latestPre = v
-		} else {
-			latest = v
-		}
-	}
-	if latest == nil {
-		latest = latestPre
-	}
-	if latest != nil {
+// assessFromPage fills result from dep's project page. tool is the
+// project's tool, whose rules choose Wanted.
+func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage, tool string) {
+	if latest, ok := latestOf(page); ok {
 		result.Latest = latest.raw
 	}
 	if dep.EffectiveSpec == "" {
 		result.Wanted = result.Latest
 	} else if c, err := parseConstraint(dep.EffectiveSpec); err == nil {
-		if v, ok := best(available, c); ok {
+		if v, ok := wanted(page, c, tool == "pip" || tool == "pip-tools"); ok {
 			result.Wanted = v.raw
-		} else if c.exactPin() {
-			// PEP 592: an exact pin may still select a yanked release.
-			if v, ok := best(page.versions, c); ok {
-				result.Wanted = v.raw
-			}
 		}
 	}
 	if dep.Resolved != "" {
@@ -394,6 +423,50 @@ func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page
 	if len(page.versions) == 0 && page.status == "" {
 		result.Err = "the index lists no versions"
 	}
+}
+
+// wanted is the version a new install of c picks from page. Yanked
+// versions count only for an exact pin (PEP 592). pip decides whether
+// pre-releases are allowed before it drops yanked versions, so a spec
+// whose only final match is yanked finds nothing. uv and Poetry drop
+// yanked versions first, and then fall back to a pre-release; PDM is
+// assumed to as well.
+func wanted(page *projectPage, c constraint, pip bool) (Version, bool) {
+	isYanked := func(v Version) bool {
+		_, y := page.yanked[v.String()]
+		return y
+	}
+	var available []Version
+	for _, v := range page.versions {
+		if !isYanked(v) {
+			available = append(available, v)
+		}
+	}
+	if pip && !c.explicitPrerelease() {
+		finals := false
+		for _, v := range page.versions {
+			if c.allows(v) && !v.IsPrerelease() {
+				finals = true
+			}
+		}
+		if finals {
+			var kept []Version
+			for _, v := range available {
+				if !v.IsPrerelease() {
+					kept = append(kept, v)
+				}
+			}
+			available = kept
+		}
+	}
+	if v, ok := best(available, c); ok {
+		return v, true
+	}
+	if c.exactPin() {
+		// PEP 592: an exact pin may still select a yanked release.
+		return best(page.versions, c)
+	}
+	return Version{}, false
 }
 
 // publicIndex reports whether index is PyPI itself. Only PyPI's packages are

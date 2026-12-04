@@ -343,9 +343,15 @@ func TestInfoRoleAndInputs(t *testing.T) {
 	if err != nil || !strings.Contains(string(change.After), `requires = ["hatchling>=1.25"]`) {
 		t.Errorf("build requirement edit: %v", err)
 	}
-	// Poetry reads neither pip's nor uv's configuration.
+	// Poetry reads neither pip's nor uv's configuration: only its own
+	// config.toml and auth.toml, and .netrc, for credentials.
+	poetryInputs := map[string]bool{
+		filepath.Join("/nonexistent/home", ".config", "pypoetry", "config.toml"): true,
+		filepath.Join("/nonexistent/home", ".config", "pypoetry", "auth.toml"):   true,
+		filepath.Join("/nonexistent/home", ".netrc"):                             true,
+	}
 	for _, in := range findProject(t, projects, "q").Inputs {
-		if strings.HasPrefix(filepath.ToSlash(in), "/nonexistent/") {
+		if strings.HasPrefix(filepath.ToSlash(in), "/nonexistent/") && !poetryInputs[in] {
 			t.Errorf("poetry project watches %s", in)
 		}
 	}

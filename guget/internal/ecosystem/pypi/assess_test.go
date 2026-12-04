@@ -40,7 +40,7 @@ func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("User-Agent") != ecosystem.UserAgent {
 		f.t.Errorf("User-Agent = %q", r.Header.Get("User-Agent"))
 	}
-	if r.Header.Get("Accept") != simpleJSON {
+	if r.Header.Get("Accept") != simpleAccept {
 		f.t.Errorf("Accept = %q", r.Header.Get("Accept"))
 	}
 	if f.auth != "" && r.Host != "pypi.org" && r.Header.Get("Authorization") != f.auth {
@@ -145,6 +145,7 @@ func TestAssess(t *testing.T) {
 		HTTP: pypiAt(srv),
 		OSV:  osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}),
 		Env:  func(string) string { return "" },
+		Home: t.TempDir(), SystemConfigDir: t.TempDir(), GOOS: "linux",
 	})
 	projects, warnings := a.Load(dir, []string{filepath.Join(dir, "a/requirements.txt"), filepath.Join(dir, "b/requirements.txt")})
 	if len(warnings) > 0 || len(projects) != 2 {
@@ -207,20 +208,37 @@ func TestAssess(t *testing.T) {
 	}
 }
 
-func TestAssessIndexWithoutJSON(t *testing.T) {
+// TestAssessHTMLIndex reads a PEP 503 HTML page from an index without the
+// JSON API, as pip and uv do, and refuses an answer that is neither.
+func TestAssessHTMLIndex(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/odd/") {
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, "hello")
+			return
+		}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, "<html><body><a href='x'>x</a></body></html>")
+		fmt.Fprint(w, `<html><body>
+<a href="../../files/rich-13.0.0-py3-none-any.whl#sha256=ab">rich-13.0.0-py3-none-any.whl</a>
+<A HREF='/files/rich-13.7.1.tar.gz' data-yanked="">rich-13.7.1.tar.gz</A>
+<a href="/files/rich-13.5.0.tar.gz" data-requires-python="&gt;=3.8">rich-13.5.0.tar.gz</a>
+</body></html>`)
 	}))
 	defer srv.Close()
 	osvSrv := httptest.NewServer(&fakeOSV{})
 	defer osvSrv.Close()
-	a := New(Options{HTTP: srv.Client(), Index: srv.URL + "/simple", OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
-	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Source: srv.URL + "/simple/"}}}
+	a := New(Options{HTTP: srv.Client(), Index: srv.URL + "/simple", OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}), Env: noEnv, Home: t.TempDir()})
+	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{
+		{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Source: srv.URL + "/simple/"},
+		{Name: "odd", Spec: ">=1", EffectiveSpec: ">=1", Source: srv.URL + "/simple/"},
+	}}
 	out := a.Assess(context.Background(), []ecosystem.Project{project})
-	want := "index " + srv.URL + "/simple/ does not offer the JSON simple API"
-	if out[0][0].Err != want {
-		t.Errorf("Err = %q, want %q", out[0][0].Err, want)
+	if r := out[0][0]; r.Err != "" || r.Latest != "13.5.0" || r.Wanted != "13.5.0" {
+		t.Errorf("rich = %+v, want 13.5.0 with 13.7.1 yanked", r)
+	}
+	want := "index " + srv.URL + "/simple/ answered odd with \"text/plain\", not a simple API page"
+	if out[0][1].Err != want {
+		t.Errorf("Err = %q, want %q", out[0][1].Err, want)
 	}
 }
 
@@ -231,7 +249,7 @@ func TestAssessCanceledAndLocal(t *testing.T) {
 	defer srv.Close()
 	osvSrv := httptest.NewServer(&fakeOSV{})
 	defer osvSrv.Close()
-	a := New(Options{HTTP: srv.Client(), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
+	a := New(Options{HTTP: srv.Client(), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}), Env: noEnv, Home: t.TempDir()})
 	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{
 		{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Source: srv.URL + "/simple/"},
 		{Name: "acme-core", Edit: ecosystem.EditSupport{Reason: "workspace member"}},
@@ -295,7 +313,7 @@ func TestAssessAdvisoryFailureKeepsVersions(t *testing.T) {
 		http.Error(w, "down", http.StatusServiceUnavailable)
 	}))
 	defer osvSrv.Close()
-	a := New(Options{HTTP: pypiAt(srv), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
+	a := New(Options{HTTP: pypiAt(srv), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}), Env: noEnv, Home: t.TempDir()})
 	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Resolved: "13.0.0", Source: DefaultIndex}}}
 	r := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]
 	if r.Err != "" || r.Wanted != "13.7.1" || r.Latest != "13.7.1" || !strings.Contains(r.AdvisoryErr, "503") {
@@ -322,3 +340,6 @@ func TestPublicIndex(t *testing.T) {
 		}
 	}
 }
+
+// noEnv is an empty environment, so a test never reads the user's.
+func noEnv(string) string { return "" }

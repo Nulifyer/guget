@@ -62,21 +62,30 @@ type Adapter struct {
 	// order. Its Source is the first.
 	guesses map[guessKey][]string
 	// auth holds the Authorization header for an index whose configured URL
-	// carried credentials, keyed by the URL without them.
+	// carried credentials, or whose tool's settings give some for its name,
+	// keyed by the URL without them.
 	auth map[string]string
+	// netrc is the last .netrc read, until it changes.
+	netrc *netrcCache
 	// pages holds project pages, and "not found" answers, by request.
 	pages *fetch.Cache[*projectPage]
+	// plans holds, by manifest, the indexes each loaded project uses.
+	plans map[string][]indexRef
+	// meta holds package metadata documents by request.
+	meta *fetch.Cache[[]byte]
 }
 
 var (
 	_ ecosystem.Adapter           = (*Adapter)(nil)
 	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
+	_ ecosystem.PackageManager    = (*Adapter)(nil)
 )
 
 func New(opts Options) *Adapter {
 	a := &Adapter{
 		fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, env: opts.Env, home: opts.Home, sysdir: opts.SystemConfigDir, goos: opts.GOOS,
 		auth: map[string]string{}, pages: fetch.NewCache[*projectPage](pageTTL), guesses: map[guessKey][]string{},
+		plans: map[string][]indexRef{}, meta: fetch.NewCache[[]byte](pageTTL),
 	}
 	a.pages.Keep = isNotFound
 	if a.index == "" {
@@ -275,10 +284,13 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			sources[name] = src
 		}
 		uvCfgs := projectUVConfigs(warn, p, wsRoot)
+		refs := a.projectPlan(project.Tool, p, uvCfgs, machine)
+		a.namedCredentials(project.Tool, refs)
+		a.setPlan(path, refs)
 		ctx := depContext{
 			manifest:   path,
 			lock:       lk,
-			candidates: a.redactAll(a.projectPlan(project.Tool, p, uvCfgs, machine)),
+			candidates: a.redactAll(urlsOf(refs)),
 			named:      func(name string) string { return namedIndexURL(name, p, uvCfgs, machine) },
 			sources:    sources,
 		}
@@ -361,13 +373,18 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			warn("couldn't read %s: %v", path, err)
 			continue
 		}
-		f := parseRequirements(data, a.env)
-		for _, w := range f.warnings {
-			warn("%s: %s", path, w)
-		}
+		tree := a.readRequirementsTree(path, data)
+		warnings = append(warnings, tree.warnings...)
 		project := ecosystem.Project{Ecosystem: ecosystem.PyPI, Manifest: path, Name: filepath.Base(path), Tool: "pip"}
 		ctx := depContext{manifest: path}
-		fileIndex, fileExtras := f.index, f.extras
+		fileIndex, indexFrom := tree.index.url, tree.index.from
+		if indexFrom == "" {
+			indexFrom = path
+		}
+		var fileExtras, extrasFrom []string
+		for _, e := range tree.extras {
+			fileExtras, extrasFrom = append(fileExtras, e.url), append(extrasFrom, e.from)
+		}
 		if strings.HasSuffix(path, ".in") {
 			if txt := strings.TrimSuffix(path, ".in") + ".txt"; fileExists(txt) {
 				compiled, err := os.ReadFile(txt)
@@ -386,27 +403,55 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 							ctx.lock[key] = append(ctx.lock[key], lockEntry{version: d.pinned})
 						}
 					}
-					fileIndex = firstNonEmpty(fileIndex, out.index)
+					if fileIndex == "" {
+						fileIndex, indexFrom = out.index, txt
+					}
 					fileExtras = append(fileExtras, out.extras...)
+					for range out.extras {
+						extrasFrom = append(extrasFrom, txt)
+					}
 				}
 			}
 		}
+		var refs []indexRef
 		if project.Tool == "uv" {
+			for i, e := range fileExtras {
+				refs = append(refs, indexRef{url: e, from: extrasFrom[i]})
+			}
 			plan := a.uvPlan(machine, projectUVConfigs(warn, &pyproject{dir: filepath.Dir(path)}, nil), true)
 			if fileIndex != "" {
-				plan[len(plan)-1] = fileIndex
+				// The file's --index-url replaces the default index.
+				for i := len(plan) - 1; i >= 0; i-- {
+					if !plan[i].explicit {
+						plan[i] = indexRef{url: fileIndex, from: indexFrom}
+						break
+					}
+				}
 			}
-			ctx.candidates = a.redactAll(append(fileExtras, plan...))
+			refs = append(refs, plan...)
+			a.namedCredentials(project.Tool, refs)
 		} else {
-			ctx.candidates = a.redactAll(a.pipPlan(machine, fileIndex, fileExtras))
+			refs = a.pipPlan(machine, indexFrom, fileIndex, nil)
+			for i, e := range fileExtras {
+				refs = append(refs, indexRef{url: e, from: extrasFrom[i]})
+			}
+			refs = privateFirstRefs(refs)
 		}
-		for _, d := range f.decls {
-			project.Dependencies = append(project.Dependencies, a.dependency(d, path, ctx))
+		a.setPlan(path, refs)
+		ctx.candidates = a.redactAll(urlsOf(refs))
+		// A requirement belongs to the file that declares it, which may be
+		// one this file includes; constraints narrow it as pip applies them.
+		for _, d := range tree.decls {
+			dep := a.dependency(d.decl, d.owner, ctx)
+			if c := tree.constraints[normalize(d.name)]; len(c) > 0 && d.url == "" {
+				dep.EffectiveSpec = withConstraints(d.spec, c)
+			}
+			project.Dependencies = append(project.Dependencies, dep)
 		}
 		if project.Dependencies == nil {
 			project.Dependencies = []ecosystem.Dependency{}
 		}
-		inputs := []string{path, filepath.Join(filepath.Dir(path), "uv.toml")}
+		inputs := append([]string{path, filepath.Join(filepath.Dir(path), "uv.toml")}, tree.inputs...)
 		if strings.HasSuffix(path, ".in") {
 			inputs = append(inputs, strings.TrimSuffix(path, ".in")+".txt")
 		}
@@ -534,7 +579,7 @@ func detectTool(p *pyproject) (tool, lockPath string) {
 
 // projectPlan lists the indexes a pyproject's tool resolves from, in the
 // order it searches them.
-func (a *Adapter) projectPlan(tool string, p *pyproject, uvCfgs []uvConfig, machine settings) []string {
+func (a *Adapter) projectPlan(tool string, p *pyproject, uvCfgs []uvConfig, machine settings) []indexRef {
 	switch tool {
 	case "uv":
 		return a.uvPlan(machine, uvCfgs, false)
@@ -543,7 +588,15 @@ func (a *Adapter) projectPlan(tool string, p *pyproject, uvCfgs []uvConfig, mach
 	case "pdm":
 		return a.pdmPlan(p)
 	}
-	return a.pipPlan(machine, "", nil)
+	return a.pipPlan(machine, "", "", nil)
+}
+
+// setPlan remembers the indexes a manifest's project uses, for Registries
+// and for looking up packages it does not declare yet.
+func (a *Adapter) setPlan(manifest string, refs []indexRef) {
+	a.mu.Lock()
+	a.plans[manifest] = refs
+	a.mu.Unlock()
 }
 
 // projectUVConfigs gathers the project-level uv settings that apply to p:
@@ -612,16 +665,27 @@ func (a *Adapter) source(index string) string {
 	pass, _ := u.User.Password()
 	u.User = nil
 	clean := u.String()
+	if user == "" && pass == "" {
+		// An empty user part, as ${TOKEN}@ leaves when TOKEN is unset,
+		// carries no credentials; .netrc may still have some.
+		return clean
+	}
 	a.mu.Lock()
 	a.auth[clean] = fetch.BasicAuth(user, pass)
 	a.mu.Unlock()
 	return clean
 }
 
+// authorization is the Authorization header for index: from its URL or
+// its tool's settings for its name, else from .netrc for its host.
 func (a *Adapter) authorization(index string) string {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.auth[index]
+	h := a.auth[index]
+	a.mu.Unlock()
+	if h != "" {
+		return h
+	}
+	return a.netrcAuth(hostOf(index), true)
 }
 
 func uniquePaths(paths []string) []string {

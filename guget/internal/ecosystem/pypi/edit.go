@@ -66,6 +66,10 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 	if floor.op == "~=" && len(v.release) < 2 {
 		return "", 0, 0, false
 	}
+	// PEP 440 allows a local version only after == (and !=).
+	if len(v.local) > 0 && floor.op != "==" && floor.op != "" && floor.op != "=" {
+		return "", 0, 0, false
+	}
 	for _, cl := range c.alts[0] {
 		if cl.start != floor.start && !cl.matches(v) {
 			return "", 0, 0, false
@@ -85,46 +89,23 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version st
 	if !dep.Edit.Supported {
 		return edit.Change{}, errors.New(dep.Edit.Reason)
 	}
-	if _, err := ParseVersion(version); err != nil {
+	v, err := ParseVersion(version)
+	if err != nil {
 		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
 	}
-	if _, _, _, ok := rewriteSpec(dep.EffectiveSpec, version); !ok {
-		return edit.Change{}, fmt.Errorf("%q cannot be moved to %s", dep.EffectiveSpec, version)
+	if _, _, _, ok := rewriteSpec(dep.Spec, version); !ok {
+		return edit.Change{}, fmt.Errorf("%q cannot be moved to %s", dep.Spec, version)
 	}
-	before, err := os.ReadFile(dep.VersionOwner)
+	// A constraints file (-c) narrows the spec; pip would refuse a version
+	// outside it.
+	if dep.EffectiveSpec != dep.Spec {
+		if c, err := parseConstraint(dep.EffectiveSpec); err == nil && !c.allows(v) {
+			return edit.Change{}, fmt.Errorf("a constraints file rules out %s %s: the requirement with its constraints is %q", dep.Name, version, dep.EffectiveSpec)
+		}
+	}
+	before, target, err := locateDecl(project, index)
 	if err != nil {
 		return edit.Change{}, err
-	}
-	decls, err := ownerDecls(dep.VersionOwner, before)
-	if err != nil {
-		return edit.Change{}, fmt.Errorf("%s: %w", dep.VersionOwner, err)
-	}
-	// Load lists an owner's declarations in document order, so the
-	// dependency is the n-th declaration like it in its owner, where n
-	// counts the matching dependencies before it. A requirements file has
-	// no sections; its lines take the kind of whatever names the file.
-	anyKind := filepath.Base(dep.VersionOwner) != "pyproject.toml"
-	same := func(name, kind, spec string) bool {
-		return normalize(name) == normalize(dep.Name) && spec == dep.EffectiveSpec && (anyKind || kind == dep.Kind)
-	}
-	n := 0
-	for _, d := range project.Dependencies[:index] {
-		if d.VersionOwner == dep.VersionOwner && same(d.Name, d.Kind, d.EffectiveSpec) {
-			n++
-		}
-	}
-	var target *decl
-	for i := range decls {
-		if d := &decls[i]; same(d.name, d.kind, d.spec) {
-			if n == 0 {
-				target = d
-				break
-			}
-			n--
-		}
-	}
-	if target == nil {
-		return edit.Change{}, fmt.Errorf("%s: %s %s changed since it was read", dep.VersionOwner, dep.Name, dep.EffectiveSpec)
 	}
 	if target.at == nil {
 		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
@@ -139,6 +120,43 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version st
 	after = append(after, version...)
 	after = append(after, before[to:]...)
 	return edit.NewChange(dep.VersionOwner, before, after)
+}
+
+// locateDecl re-reads the file that owns project.Dependencies[index] and
+// finds the declaration in it.
+func locateDecl(project ecosystem.Project, index int) ([]byte, *decl, error) {
+	dep := &project.Dependencies[index]
+	before, err := os.ReadFile(dep.VersionOwner)
+	if err != nil {
+		return nil, nil, err
+	}
+	decls, err := ownerDecls(dep.VersionOwner, before)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+	}
+	// Load lists an owner's declarations in document order, so the
+	// dependency is the n-th declaration like it in its owner, where n
+	// counts the matching dependencies before it. A requirements file has
+	// no sections; its lines take the kind of whatever names the file.
+	anyKind := filepath.Base(dep.VersionOwner) != "pyproject.toml"
+	same := func(name, kind, spec string) bool {
+		return normalize(name) == normalize(dep.Name) && spec == dep.Spec && (anyKind || kind == dep.Kind)
+	}
+	n := 0
+	for _, d := range project.Dependencies[:index] {
+		if d.VersionOwner == dep.VersionOwner && same(d.Name, d.Kind, d.Spec) {
+			n++
+		}
+	}
+	for i := range decls {
+		if d := &decls[i]; same(d.name, d.kind, d.spec) {
+			if n == 0 {
+				return before, d, nil
+			}
+			n--
+		}
+	}
+	return nil, nil, fmt.Errorf("%s: %s %s changed since it was read", dep.VersionOwner, dep.Name, dep.Spec)
 }
 
 // ownerDecls re-reads the declarations of a file that owns versions.

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -423,6 +424,8 @@ func TestLoadRequirements(t *testing.T) {
 	}
 	mirror := "https://mirror.example.com/simple/"
 	want := []depRow{
+		// From -r requirements-dev.txt, which comes before the rest.
+		{"pytest", "dependencies", ">=7", "", mirror, true, ""},
 		{"requests", "dependencies", "==2.31.0", "2.31.0", mirror, true, ""},
 		{"flask", "dependencies", ">=2.0", "", mirror, true, ""},
 		{"urllib3", "dependencies", "==1.26.18", "1.26.18", mirror, false, "hashes pin this version; regenerate the file to change it"},
@@ -433,6 +436,15 @@ func TestLoadRequirements(t *testing.T) {
 	}
 	if got := rows(main); !reflect.DeepEqual(got, want) {
 		t.Errorf("deps:\n got %+v\nwant %+v", got, want)
+	}
+	if owner := main.Dependencies[0].VersionOwner; owner != filepath.Join(dir, "requirements-dev.txt") {
+		t.Errorf("pytest is owned by %s", owner)
+	}
+	if owner := main.Dependencies[1].VersionOwner; owner != main.Manifest {
+		t.Errorf("requests is owned by %s", owner)
+	}
+	if !slices.Contains(main.Inputs, filepath.Join(dir, "requirements-dev.txt")) {
+		t.Errorf("inputs %v miss the included file", main.Inputs)
 	}
 	if a.authorization(mirror) != "Basic dTp0" {
 		t.Errorf("credentials = %q", a.authorization(mirror))

@@ -19,6 +19,10 @@ type uvConfig struct {
 	// pipURLs are the [pip] section's indexes, which only uv pip uses.
 	pipIndexURL  string
 	pipExtraURLs []string
+	// addBounds is the add-bounds setting: how uv add writes a version.
+	addBounds string
+	// from is the file the settings come from.
+	from string
 }
 
 func uvConfigFrom(m map[string]any) uvConfig {
@@ -32,6 +36,7 @@ func uvConfigFrom(m map[string]any) uvConfig {
 	}
 	c.indexURL, _ = m["index-url"].(string)
 	c.extraURLs = stringsOf(m["extra-index-url"])
+	c.addBounds, _ = m["add-bounds"].(string)
 	if pip, ok := m["pip"].(map[string]any); ok {
 		c.pipIndexURL, _ = pip["index-url"].(string)
 		c.pipExtraURLs = stringsOf(pip["extra-index-url"])
@@ -44,7 +49,9 @@ func uvConfigFrom(m map[string]any) uvConfig {
 type settings struct {
 	pipIndex  string
 	pipExtras []string
-	uv        []uvConfig // user, then system
+	// pipIndexFrom and pipExtrasFrom are the files that set them.
+	pipIndexFrom, pipExtrasFrom string
+	uv                          []uvConfig // user, then system
 }
 
 func (a *Adapter) readSettings(warn func(string, ...any)) settings {
@@ -59,10 +66,10 @@ func (a *Adapter) readSettings(warn func(string, ...any)) settings {
 		// override earlier ones.
 		for _, section := range []string{"global", "install"} {
 			if v, ok := ini[section]["index-url"]; ok {
-				s.pipIndex = strings.TrimSpace(v)
+				s.pipIndex, s.pipIndexFrom = strings.TrimSpace(v), path
 			}
 			if v, ok := ini[section]["extra-index-url"]; ok {
-				s.pipExtras = strings.Fields(v)
+				s.pipExtras, s.pipExtrasFrom = strings.Fields(v), path
 			}
 		}
 	}
@@ -84,7 +91,9 @@ func readUVToml(path string, warn func(string, ...any)) (uvConfig, bool) {
 		warn("couldn't read %s: %v", path, err)
 		return uvConfig{}, false
 	}
-	return uvConfigFrom(doc), true
+	c := uvConfigFrom(doc)
+	c.from = path
+	return c, true
 }
 
 func (a *Adapter) userConfigDir() string {
@@ -211,102 +220,177 @@ func parseINI(data []byte) map[string]map[string]string {
 	return out
 }
 
+// indexRef is one index a project's tool searches, with where it is
+// configured.
+type indexRef struct {
+	url string // as configured, credentials included
+	// name is the index's name in the configuration, if it has one.
+	name string
+	// from is the file or environment variable that configures it, or
+	// empty for the built-in default.
+	from string
+	// explicit marks an index that serves only the packages that name it
+	// (a uv explicit index, a Poetry explicit source); the search order
+	// leaves it out.
+	explicit bool
+	// scope says which packages the tool takes from it, when that is not
+	// every package.
+	scope string
+}
+
+// scopeExplicit is the scope of an index that serves only the packages
+// that name it.
+const scopeExplicit = "only packages that name it"
+
+// urlsOf lists the URLs of the refs that take part in the search order.
+func urlsOf(refs []indexRef) []string {
+	var out []string
+	for _, r := range refs {
+		if !r.explicit {
+			out = append(out, r.url)
+		}
+	}
+	return out
+}
+
+// firstRef is the first ref with a URL, or the zero ref.
+func firstRef(refs ...indexRef) indexRef {
+	for _, r := range refs {
+		if r.url != "" {
+			return r
+		}
+	}
+	return indexRef{}
+}
+
+// envRef is an index named by an environment variable.
+func (a *Adapter) envRef(name string) indexRef {
+	return indexRef{url: a.env(name), from: name}
+}
+
 // pipPlan lists the indexes pip resolves a requirement from: the primary
 // (the file's --index-url, PIP_INDEX_URL, pip.conf, or the default) and the
 // extras (the file's --extra-index-url plus PIP_EXTRA_INDEX_URL or
 // pip.conf's). pip asks every index for every package; private ones are
-// listed first so a private name is looked up there before PyPI.
-func (a *Adapter) pipPlan(s settings, fileIndex string, fileExtras []string) []string {
-	primary := firstNonEmpty(fileIndex, a.env("PIP_INDEX_URL"), s.pipIndex, a.index)
-	extras := strings.Fields(a.env("PIP_EXTRA_INDEX_URL"))
-	if len(extras) == 0 {
-		extras = s.pipExtras
+// listed first so a private name is looked up there before PyPI. file is
+// the requirements file that sets fileIndex and fileExtras.
+func (a *Adapter) pipPlan(s settings, file, fileIndex string, fileExtras []string) []indexRef {
+	primary := firstRef(indexRef{url: fileIndex, from: file}, a.envRef("PIP_INDEX_URL"),
+		indexRef{url: s.pipIndex, from: s.pipIndexFrom}, indexRef{url: a.index})
+	refs := []indexRef{primary}
+	if extras := strings.Fields(a.env("PIP_EXTRA_INDEX_URL")); len(extras) > 0 {
+		for _, e := range extras {
+			refs = append(refs, indexRef{url: e, from: "PIP_EXTRA_INDEX_URL"})
+		}
+	} else {
+		for _, e := range s.pipExtras {
+			refs = append(refs, indexRef{url: e, from: s.pipExtrasFrom})
+		}
 	}
-	return privateFirst(append(append([]string{primary}, extras...), fileExtras...))
+	for _, e := range fileExtras {
+		refs = append(refs, indexRef{url: e, from: file})
+	}
+	return privateFirstRefs(refs)
 }
 
 // uvPlan lists the indexes uv searches, in its first-index order: indexes
 // from UV_INDEX and UV_EXTRA_INDEX_URL, then the configured non-explicit
 // indexes (project uv.toml, [tool.uv], the workspace root's, user, system),
 // then the default index. forPip adds the [pip] settings uv pip reads.
-func (a *Adapter) uvPlan(s settings, cfgs []uvConfig, forPip bool) []string {
-	var extras []string
+// Explicit indexes follow, marked, for Registries.
+func (a *Adapter) uvPlan(s settings, cfgs []uvConfig, forPip bool) []indexRef {
+	var extras, explicit []indexRef
 	for _, f := range strings.Fields(a.env("UV_INDEX")) {
 		// Entries may be name=url.
+		name := ""
 		if eq := strings.IndexByte(f, '='); eq > 0 && !strings.Contains(f[:eq], "/") {
-			f = f[eq+1:]
+			name, f = f[:eq], f[eq+1:]
 		}
-		extras = append(extras, f)
+		extras = append(extras, indexRef{url: f, name: name, from: "UV_INDEX"})
 	}
-	extras = append(extras, strings.Fields(a.env("UV_EXTRA_INDEX_URL"))...)
+	for _, f := range strings.Fields(a.env("UV_EXTRA_INDEX_URL")) {
+		extras = append(extras, indexRef{url: f, from: "UV_EXTRA_INDEX_URL"})
+	}
 	all := append(append([]uvConfig(nil), cfgs...), s.uv...)
-	def := firstNonEmpty(a.env("UV_DEFAULT_INDEX"), a.env("UV_INDEX_URL"))
+	def := firstRef(a.envRef("UV_DEFAULT_INDEX"), a.envRef("UV_INDEX_URL"))
 	for _, c := range all {
 		for _, idx := range c.indexes {
+			ref := indexRef{url: idx.url, name: idx.name, from: c.from}
 			switch {
-			case idx.explicit || idx.url == "":
+			case idx.url == "":
+			case idx.explicit:
+				ref.explicit, ref.scope = true, scopeExplicit
+				explicit = append(explicit, ref)
 			case idx.isDefault:
-				def = firstNonEmpty(def, idx.url)
+				def = firstRef(def, ref)
 			default:
-				extras = append(extras, idx.url)
+				extras = append(extras, ref)
 			}
 		}
-		extras = append(extras, c.extraURLs...)
-		def = firstNonEmpty(def, c.indexURL)
+		for _, e := range c.extraURLs {
+			extras = append(extras, indexRef{url: e, from: c.from})
+		}
+		def = firstRef(def, indexRef{url: c.indexURL, from: c.from})
 		if forPip {
-			extras = append(extras, c.pipExtraURLs...)
-			def = firstNonEmpty(def, c.pipIndexURL)
+			for _, e := range c.pipExtraURLs {
+				extras = append(extras, indexRef{url: e, from: c.from})
+			}
+			def = firstRef(def, indexRef{url: c.pipIndexURL, from: c.from})
 		}
 	}
-	return append(extras, firstNonEmpty(def, a.index))
+	return append(append(extras, firstRef(def, indexRef{url: a.index})), explicit...)
 }
 
 // poetryPlan lists Poetry's sources in its search order: primary sources
 // (or PyPI when there are none), then supplemental ones. Explicit sources
-// serve only the packages that name them.
-func (a *Adapter) poetryPlan(p *pyproject) []string {
-	var primary, supplemental []string
+// serve only the packages that name them and come last, marked.
+func (a *Adapter) poetryPlan(p *pyproject) []indexRef {
+	var primary, supplemental, explicit []indexRef
 	for _, src := range p.poetrySources {
-		url := src.url
-		if url == "" && strings.EqualFold(src.name, "pypi") {
-			url = a.index
+		ref := indexRef{url: src.url, name: src.name, from: p.path}
+		if ref.url == "" && strings.EqualFold(src.name, "pypi") {
+			ref.url = a.index
 		}
-		if url == "" {
+		if ref.url == "" {
 			continue
 		}
 		switch src.priority {
 		case "explicit":
+			ref.explicit, ref.scope = true, scopeExplicit
+			explicit = append(explicit, ref)
 		case "supplemental", "secondary":
-			supplemental = append(supplemental, url)
+			ref.scope = "packages the primary sources do not have"
+			supplemental = append(supplemental, ref)
 		default:
 			if src.isDefault || src.priority == "default" {
-				primary = append([]string{url}, primary...)
+				primary = append([]indexRef{ref}, primary...)
 			} else {
-				primary = append(primary, url)
+				primary = append(primary, ref)
 			}
 		}
 	}
 	if len(primary) == 0 {
-		primary = []string{a.index}
+		primary = []indexRef{{url: a.index}}
 	}
-	return append(primary, supplemental...)
+	return append(append(primary, supplemental...), explicit...)
 }
 
 // pdmPlan lists PDM's sources: the one named pypi (or PDM_PYPI_URL, or the
 // default) and every other, which PDM searches together; private first.
-func (a *Adapter) pdmPlan(p *pyproject) []string {
-	primary := a.env("PDM_PYPI_URL")
-	var extras []string
+func (a *Adapter) pdmPlan(p *pyproject) []indexRef {
+	primary := a.envRef("PDM_PYPI_URL")
+	var extras []indexRef
 	for _, src := range p.pdmSources {
+		ref := indexRef{url: src.url, name: src.name, from: p.path}
 		switch {
 		case src.url == "":
 		case src.name == "pypi":
-			primary = firstNonEmpty(primary, src.url)
+			primary = firstRef(primary, ref)
 		default:
-			extras = append(extras, src.url)
+			extras = append(extras, ref)
 		}
 	}
-	return privateFirst(append([]string{firstNonEmpty(primary, a.index)}, extras...))
+	return privateFirstRefs(append([]indexRef{firstRef(primary, indexRef{url: a.index})}, extras...))
 }
 
 func firstNonEmpty(values ...string) string {
@@ -326,6 +410,19 @@ func privateFirst(indexes []string) []string {
 			public = append(public, idx)
 		} else {
 			private = append(private, idx)
+		}
+	}
+	return append(private, public...)
+}
+
+// privateFirstRefs is privateFirst for refs.
+func privateFirstRefs(refs []indexRef) []indexRef {
+	var private, public []indexRef
+	for _, r := range refs {
+		if publicIndex(r.url) {
+			public = append(public, r)
+		} else {
+			private = append(private, r)
 		}
 	}
 	return append(private, public...)

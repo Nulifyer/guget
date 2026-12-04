@@ -27,6 +27,17 @@ type decl struct {
 	// pinned is a requirements-file ==X line's version, which pip-compile
 	// output uses as a lock.
 	pinned string
+	// marker is a requirements line's environment marker.
+	marker string
+	// loc is where the declaration sits in a pyproject.toml: the path of
+	// its array element, or of its Poetry key.
+	loc []string
+	// refines are the paths of Poetry keys folded into this declaration,
+	// which go with it when it is removed.
+	refines [][]string
+	// lineStart and lineEnd are the bytes of a requirements file line,
+	// continuation lines and line terminator included.
+	lineStart, lineEnd int
 }
 
 // namedIndex is a package index a manifest configures.
@@ -99,6 +110,7 @@ func parsePyproject(path string, data []byte) (*pyproject, error) {
 			}
 		}
 		p.uv = uvConfigFrom(uv)
+		p.uv.from = path
 	}
 	if poetry, ok := tool["poetry"].(map[string]any); ok {
 		p.hasPoetry = true
@@ -213,6 +225,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 		kind    string
 		rest    [][]string
 		scalars []toml.Value
+		loc     []string
 	}
 	var entries []*poetryEntry
 	byKey := map[string]*poetryEntry{}
@@ -233,6 +246,8 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			kind = path[1]
 		case len(path) == 4 && toml.HasPrefix(path, "tool", "uv", "dev-dependencies") && toml.IsIndex(path[3]):
 			kind = "dev"
+		case len(path) == 5 && toml.HasPrefix(path, "tool", "pdm", "dev-dependencies") && toml.IsIndex(path[4]):
+			kind = path[3]
 		case len(path) == 3 && toml.HasPrefix(path, "build-system", "requires") && toml.IsIndex(path[2]):
 			kind = "build-system"
 		}
@@ -250,6 +265,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			if path[0] == "project" && kind == "dependencies" {
 				projectDeps[normalize(d.name)] = append(projectDeps[normalize(d.name)], len(out))
 			}
+			d.loc = append([]string(nil), path...)
 			out = append(out, d)
 			continue
 		}
@@ -272,7 +288,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 		key := strings.Join(path[:prefix+1], "\x00")
 		e := byKey[key]
 		if e == nil {
-			e = &poetryEntry{at: len(out), name: name, kind: kind}
+			e = &poetryEntry{at: len(out), name: name, kind: kind, loc: append([]string(nil), path[:prefix+1]...)}
 			byKey[key] = e
 			entries = append(entries, e)
 			out = append(out, decl{})
@@ -283,7 +299,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 
 	skip := map[int]bool{}
 	for _, e := range entries {
-		d := decl{name: e.name, kind: e.kind}
+		d := decl{name: e.name, kind: e.kind, loc: e.loc}
 		var version *toml.Value
 		keys := map[string]string{}
 		multiple := false
@@ -331,6 +347,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			// it is folded into that row rather than listed twice.
 			if idx := projectDeps[normalize(e.name)]; len(idx) > 0 {
 				for _, i := range idx {
+					out[i].refines = append(out[i].refines, e.loc)
 					if d.source != "" {
 						out[i].source = d.source
 					}

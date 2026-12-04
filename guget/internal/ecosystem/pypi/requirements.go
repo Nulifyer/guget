@@ -30,16 +30,37 @@ type reqFile struct {
 	// header of a compiled file.
 	compile  []string
 	warnings []string
+	// options are the file's index and include options, in file order.
+	options []reqOption
 }
+
+// reqOption is one option line of a requirements file that Load follows.
+type reqOption struct {
+	kind  reqOptionKind
+	value string
+	line  int
+	// at is the byte offset where its line starts.
+	at int
+}
+
+type reqOptionKind int
+
+const (
+	optIndex       reqOptionKind = iota // -i, --index-url
+	optExtraIndex                       // --extra-index-url
+	optRequirement                      // -r, --requirement
+	optConstraint                       // -c, --constraint
+)
 
 // parseRequirements reads a pip requirements file. env expands ${VAR} in
 // option values, as pip does.
 func parseRequirements(data []byte, env func(string) string) reqFile {
 	var f reqFile
 	type logical struct {
-		text    []byte
-		offsets []int
-		line    int
+		text       []byte
+		offsets    []int
+		line       int
+		start, end int
 	}
 	var lines []logical
 	var cur logical
@@ -66,7 +87,7 @@ func parseRequirements(data []byte, env func(string) string) reqFile {
 			}
 		}
 		if cur.text == nil {
-			cur.line = lineNo
+			cur.line, cur.start = lineNo, i
 		}
 		continued := len(content) > 0 && content[len(content)-1] == '\\'
 		if continued {
@@ -80,6 +101,7 @@ func parseRequirements(data []byte, env func(string) string) reqFile {
 			cur.text = []byte{}
 		}
 		if !continued || j >= len(data) {
+			cur.end = min(j+1, len(data))
 			lines = append(lines, cur)
 			cur = logical{}
 		}
@@ -103,8 +125,16 @@ func parseRequirements(data []byte, env func(string) string) reqFile {
 		if text[start] == '-' {
 			if index, extra, ok := indexOption(text[start:end]); ok && extra {
 				f.extras = append(f.extras, expandEnv(index, env))
+				f.options = append(f.options, reqOption{kind: optExtraIndex, value: expandEnv(index, env), line: l.line, at: l.start})
 			} else if ok {
 				f.index = expandEnv(index, env)
+				f.options = append(f.options, reqOption{kind: optIndex, value: f.index, line: l.line, at: l.start})
+			} else if file, constraint, ok := includeOption(text[start:end]); ok {
+				kind := optRequirement
+				if constraint {
+					kind = optConstraint
+				}
+				f.options = append(f.options, reqOption{kind: kind, value: expandEnv(file, env), line: l.line, at: l.start})
 			}
 			continue
 		}
@@ -122,13 +152,14 @@ func parseRequirements(data []byte, env func(string) string) reqFile {
 		r, err := parseRequirement(reqText)
 		if err != nil {
 			if d, ok := unnamedReference(reqText); ok {
+				d.lineStart, d.lineEnd = l.start, l.end
 				f.decls = append(f.decls, d)
 			} else if !looksLikeReference(reqText) {
 				f.warnings = append(f.warnings, fmt.Sprintf("line %d: %v", l.line, err))
 			}
 			continue
 		}
-		d := decl{name: r.name, kind: "dependencies", spec: r.spec, url: r.url}
+		d := decl{name: r.name, kind: "dependencies", spec: r.spec, url: r.url, marker: r.marker, lineStart: l.start, lineEnd: l.end}
 		if r.url != "" {
 			d.reason, d.local = directReferenceReason(r.url)
 		}
@@ -181,6 +212,29 @@ func indexOption(line string) (value string, extra, ok bool) {
 			case name == "-i" && len(fields[0]) > 2 && strings.HasPrefix(fields[0], "-i"):
 				return fields[0][2:], false, true
 			}
+		}
+	}
+	return "", false, false
+}
+
+// includeOption reads -r FILE, -rFILE, --requirement FILE,
+// --requirement=FILE, and the same forms of -c and --constraint.
+func includeOption(line string) (file string, constraint, ok bool) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return "", false, false
+	}
+	for _, opt := range []struct {
+		short, long string
+		constraint  bool
+	}{{"-r", "--requirement", false}, {"-c", "--constraint", true}} {
+		switch f := fields[0]; {
+		case (f == opt.short || f == opt.long) && len(fields) > 1:
+			return fields[1], opt.constraint, true
+		case strings.HasPrefix(f, opt.long+"="):
+			return strings.TrimPrefix(f, opt.long+"="), opt.constraint, true
+		case len(f) > 2 && strings.HasPrefix(f, opt.short) && f[2] != '-':
+			return f[2:], opt.constraint, true
 		}
 	}
 	return "", false, false

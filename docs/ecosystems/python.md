@@ -1,0 +1,416 @@
+# Manage Python packages
+
+Guget manages the packages a Python project declares in `pyproject.toml` or
+in pip requirements files. It reads manifests, lockfiles, and pip's and uv's
+configuration itself, and asks package indexes over HTTP. It runs uv,
+Poetry, PDM, or pip-compile only to update a lockfile after a change.
+
+## Which tool Guget follows
+
+Each project belongs to one tool. The tool decides where Guget looks for
+packages, how it writes a new dependency, and which command updates the
+lockfile:
+
+| The project has | Tool |
+| --- | --- |
+| `uv.lock` beside `pyproject.toml`, or membership in a uv workspace | uv |
+| `poetry.lock` | Poetry |
+| `pdm.lock` | PDM |
+| no lockfile, but a `[tool.uv]` table | uv |
+| no lockfile, but a `[tool.poetry]` table | Poetry |
+| anything else | pip |
+| a `requirements.in` with a compiled `requirements.txt` beside it | pip-tools, or uv when the file's header shows `uv pip compile` |
+| a requirements file on its own | pip |
+
+A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
+`Pipfile`.
+
+## Files Guget reads
+
+| File | What Guget reads |
+| --- | --- |
+| `pyproject.toml` | `[project]` `name`, `dependencies`, and `optional-dependencies`; `[dependency-groups]`; `[build-system]` `requires`; `[tool.uv]` `dev-dependencies`, `sources`, `workspace`, `index`, `index-url`, `extra-index-url`, and `add-bounds`; `[tool.poetry]` `dependencies`, `group.<name>.dependencies`, `dev-dependencies`, and `source`; `[tool.pdm]` `dev-dependencies` and `source`; `[tool.setuptools.dynamic]` requirement files. |
+| `requirements*.txt`, `*requirements.txt`, and the same names ending in `.in` | Requirement lines, `-i`/`--index-url`, `--extra-index-url`, `-r`/`--requirement`, `-c`/`--constraint`, and `${VAR}` references. See [Included files and constraints](#included-files-and-constraints). |
+| Files named by `-r` and `-c` | Whatever their names, as part of the file that includes them. |
+| `uv.lock`, `poetry.lock`, `pdm.lock` | The installed version of each package, which index served it (uv and Poetry record this), and the dependency graph. |
+| A compiled `requirements.txt` beside a `.in` | The pinned versions, the `# via` lines, and the command in its header. |
+| `uv.toml` | Beside the project and at the workspace root, then `UV_CONFIG_FILE`, the user's (`$XDG_CONFIG_HOME/uv/uv.toml`, or `~/.config/uv/uv.toml`), and the system's (`/etc/xdg/uv/uv.toml`, `/etc/uv/uv.toml`). On Windows, `%APPDATA%\uv\uv.toml` and `%ProgramData%\uv\uv.toml`. |
+| `.netrc` | `NETRC`, else `~/.netrc`, else `~/_netrc`, for every tool. |
+| Poetry's `config.toml` and `auth.toml` | In `POETRY_CONFIG_DIR`, or Poetry's directory: `$XDG_CONFIG_HOME/pypoetry` or `~/.config/pypoetry` on Linux, `~/Library/Application Support/pypoetry` on macOS, and `%APPDATA%\pypoetry` on Windows. Only the `http-basic` entries. |
+| `pip.conf` (`pip.ini` on Windows) | The files pip reads, in pip's order: `/etc/xdg/pip/pip.conf`, `/etc/pip.conf`, `~/.pip/pip.conf`, `~/.config/pip/pip.conf` (or under `$XDG_CONFIG_HOME`), `$VIRTUAL_ENV/pip.conf`, then `PIP_CONFIG_FILE`. A `PIP_CONFIG_FILE` that exists replaces the user files, as in pip. |
+
+Each dependency's kind is where it is declared: `dependencies`, `optional`
+for an extra, `build-system`, or the name of its dependency group, such as
+`dev` or `lint`. Poetry's `[tool.poetry.dev-dependencies]` and uv's
+`[tool.uv.dev-dependencies]` have the kind `dev`.
+
+Guget matches names the way Python tools do, by PEP 503: `Zope.Interface`,
+`zope_interface`, and `zope-interface` are one package.
+
+A uv workspace root lists its members in `[tool.uv.workspace]` `members`,
+with `exclude` leaving folders out. Members share the root's `uv.lock`. A
+dependency written as `{ workspace = true }` in `[tool.uv.sources]` is
+another member; Guget shows its version but does not look it up in an
+index.
+
+Path, git, and URL dependencies are listed, but Guget does not look them up
+or change their versions.
+
+### Included files and constraints
+
+A requirements file can include others, and Guget reads them as pip does:
+
+- `-r FILE` (or `--requirement FILE`) adds FILE's requirements to the
+  project. Each one belongs to the file that declares it: Guget changes or
+  removes it in that file, and shows that file as its owner.
+- `-c FILE` (or `--constraint FILE`) narrows the versions of requirements
+  that name the same package. A constraint is not a dependency: a package
+  only in a constraints file is not listed. Everything a constraints file
+  includes is a constraint too.
+- A relative path is relative to the file that names it. A file is read
+  once. A file that includes one already being read is a cycle, which Guget
+  reports and skips. A file that is missing is reported, and Guget watches
+  for it to appear.
+- Index options apply to the whole project, whichever file sets them: the
+  last `-i` wins, and every `--extra-index-url` adds an index.
+- **Wanted** is the newest version that fits both the requirement and its
+  constraints. Guget refuses an update that a constraint rules out, and
+  names the constraint. `guget add` refuses a package that an included file
+  already lists, and names that file.
+- An included file whose name Guget recognizes, such as
+  `requirements-dev.txt`, is also a project of its own.
+
+## Sources and authentication
+
+`guget sources --ecosystem pypi` and the TUI's `s` panel list the indexes a
+project uses, PyPI first. Each row says which packages the tool takes from
+it, whether Guget found credentials, and the file or environment variable
+that names it.
+
+Each tool searches its indexes differently, and Guget follows the project's
+tool:
+
+- **pip** uses one primary index, which is the file's `-i`, then
+  `PIP_INDEX_URL`, then `index-url` in `pip.conf`, then PyPI. It adds every
+  extra index from `--extra-index-url`, `PIP_EXTRA_INDEX_URL`, or
+  `extra-index-url` in `pip.conf`. pip asks all of them for every package.
+- **uv** searches `UV_INDEX`, `UV_EXTRA_INDEX_URL`, the `[[tool.uv.index]]`
+  entries (and `[[index]]` in `uv.toml`), and `extra-index-url` first. It
+  searches the default index last: `UV_DEFAULT_INDEX`, `UV_INDEX_URL`, an
+  index marked `default = true`, `index-url`, or PyPI. uv takes each package
+  from the first index that has it. An index marked `explicit = true` serves
+  only the packages that name it in `[tool.uv.sources]`.
+- **Poetry** uses its primary `[[tool.poetry.source]]` entries, or PyPI when
+  there are none, then its supplemental sources. An explicit source serves
+  only the packages that name it with `source = "..."`.
+- **PDM** uses the source named `pypi` (or `PDM_PYPI_URL`, or PyPI) and
+  every other `[[tool.pdm.source]]`.
+
+Guget finds an index's credentials where the project's tool finds them,
+and uses the first it finds:
+
+1. **The index URL**, as in `https://user:token@pypi.example.com/simple`. A
+   requirements file can keep the token out of the file with
+   `${PIP_TOKEN}`.
+2. **uv:** `UV_INDEX_<NAME>_USERNAME` and `UV_INDEX_<NAME>_PASSWORD` for an
+   index with a name. `<NAME>` is the name in upper case, with every
+   character other than a letter or digit replaced by `_`: the index
+   `corp.private` reads `UV_INDEX_CORP_PRIVATE_PASSWORD`.
+3. **Poetry:** `http-basic.<name>` for a source with that name.
+   `POETRY_HTTP_BASIC_<NAME>_USERNAME` and `_PASSWORD` come first, with
+   `<NAME>` in upper case and `-` replaced by `_`. Then `auth.toml`, then
+   `config.toml`, in Poetry's configuration directory. Guget reads only
+   plaintext entries, the kind `poetry config http-basic.<name> <user>
+   <password>` writes when the keyring is turned off.
+4. **`.netrc`**, for every tool: the `machine` entry for the index's host,
+   without its port, or else the `default` entry. Guget reads `NETRC`, then
+   `~/.netrc`, then `~/_netrc`.
+
+Guget does not read a keyring. If your tool keeps the password in one, put
+it in one of the places above as well: a `.netrc` entry works for pip, uv,
+and Poetry alike, and `UV_INDEX_<NAME>_PASSWORD` or
+`POETRY_HTTP_BASIC_<NAME>_PASSWORD` keep it out of files.
+
+Guget sends credentials only to the host of the index they belong to. A
+file that the index serves from another host gets only that host's own
+`.netrc` `machine` entry, never the index's credentials or the `default`
+entry. `sources` shows whether credentials were found, never the
+credentials, and errors never include them.
+
+Indexes must speak the simple repository API. Guget asks for the JSON form
+(PEP 691) and reads the HTML form (PEP 503) when that is all an index
+offers.
+
+### Keep private packages private
+
+A private package's name never reaches PyPI or the OSV advisory service
+because of Guget:
+
+- A package locked to a private index, or pinned to one in the manifest, is
+  looked up on that index alone.
+- When the project can install from a private index and PyPI, and the
+  lockfile does not say which one served a declared package, Guget asks the
+  indexes in your tool's order and stops at the first that has it, as the
+  tool does.
+- Search, and looking up a package the project does not declare yet, ask
+  private indexes first. PyPI is asked only when no private index has the
+  package.
+- Advisories are checked only for a package known to come from PyPI: the
+  lockfile says PyPI served it, or PyPI is the only index the project uses.
+  It also needs a version from a lockfile or pin. Every other row says why
+  it was not checked.
+- Only a package known to come from PyPI gets a pypi.org link.
+
+## Search for a package
+
+```bash
+guget search requests --project ./src --ecosystem pypi --format json
+```
+
+In the TUI, press `/` to search and add.
+
+PyPI has no search API, so Guget looks up your query as an exact package
+name. It asks the project's indexes, private ones first, and shows the
+package from the first index that has it, or nothing. A query that is not a
+package name, such as `http client`, is refused. Type the package's full
+name.
+
+## Show versions and details
+
+`guget show requests --versions --ecosystem pypi` and the TUI's `v` list a
+package's versions newest first, with prereleases marked.
+
+- Yanked versions (PEP 592) are left out, as pip and uv leave them out of a
+  new install. A yanked version the project pins with `==` or has installed
+  stays, marked with the yank reason.
+- The publication date is the index's upload time (PEP 700). An index that
+  answers in HTML gives none.
+- A project whose index marks it archived, deprecated, or quarantined (PEP
+  792) is marked deprecated.
+
+For a package on PyPI, the description, authors, license, home page, and
+repository come from PyPI's JSON API. For a package on another index, they
+come from the core metadata of the newest release (PEP 658), when the index
+publishes it. The repository is where release notes come from.
+
+## Add a package
+
+```bash
+guget add requests --version 2.32.3 --project ./src --file pyproject.toml
+guget add pytest --version 8.3.3 --kind dev --project ./src --file pyproject.toml
+guget add pysocks --version 1.7.1 --kind optional:socks --project ./src --file pyproject.toml
+```
+
+`--kind` is `dependencies` (the default), `dev`, the name of a dependency
+group, or `optional:<extra>` for an extra. A requirements file takes
+`dependencies` only. A group or extra that does not exist yet is created.
+
+Guget writes what the project's tool writes for the same command:
+
+| Tool | Command it matches | What Guget writes |
+| --- | --- | --- |
+| uv | `uv add requests` | `"requests>=2.32.3"` in `[project]` `dependencies` |
+| uv | `uv add --dev pytest` | `"pytest>=8.3.3"` in `[dependency-groups]` `dev` |
+| uv | `uv add --optional socks pysocks` | `"pysocks>=1.7.1"` in `[project.optional-dependencies]` `socks` |
+| Poetry, with `[project]` dependencies | `poetry add requests` | `"requests (>=2.32.3,<3.0.0)"` in `[project]` `dependencies` |
+| Poetry, without them | `poetry add requests` | `requests = "^2.32.3"` in `[tool.poetry.dependencies]` |
+| Poetry | `poetry add --group lint ruff` | `"ruff (>=0.6.9,<0.7.0)"` in `[dependency-groups]` `lint`, or `ruff = "^0.6.9"` in `[tool.poetry.group.lint.dependencies]` when the file already uses Poetry's groups and has no `[dependency-groups]` |
+| PDM, pip | (none for pip) | `"requests>=2.32.3"` in the same places as uv |
+| requirements file | (none) | `requests==2.32.3` |
+
+Details that follow the tools:
+
+- **Names.** uv and Poetry write the normalized name: `uv add Flask_Login`
+  writes `flask-login`. Guget does the same for them. For PDM, pip, and
+  requirements files, Guget keeps the name as you typed it.
+- **uv's `add-bounds`.** When `add-bounds` is set in `[tool.uv]`, `uv.toml`,
+  or `UV_ADD_BOUNDS`, Guget writes the bound uv writes: `major` gives
+  `>=2.32.3,<3.0.0`, `minor` gives `>=2.32.3,<2.33.0`, and `exact` gives
+  `==2.32.3`.
+- **uv's `--dev`** goes to `[tool.uv.dev-dependencies]` when the file has it
+  and has no `[dependency-groups]` `dev`, as uv does.
+- **Order.** In a sorted list, uv puts the new requirement in order, and so
+  does Guget. Otherwise it goes at the end. uv writes the list one
+  requirement a line. Poetry appends to the list as written. uv puts a new
+  group in order when the existing groups are sorted; Poetry adds it last.
+- **New tables** go where the tool puts them: after the table they belong
+  under, or at the end of the file.
+- **Requirements files.** The operator is `==`, unless every versioned line
+  uses `>=` or `~=`, which Guget then uses too. The line goes in alphabetical
+  order when the file is sorted, above any comments that lead into the next
+  line, and otherwise after the last requirement.
+
+Guget keeps the rest of the file as written: comments, quoting, indentation,
+and Windows line endings. uv rewrites a file with Windows line endings to
+Unix ones; Guget does not.
+
+Guget refuses to add a package when:
+
+- the section already declares it, under any spelling of its name;
+- you add an extra to a Poetry project that declares its dependencies in
+  `[tool.poetry]`. Poetry adds extras only to
+  `[project.optional-dependencies]`;
+- the project has no `[project]` table and its tool is not Poetry;
+- the target is written in a form Guget cannot add to, such as an inline
+  table.
+
+## Remove a package
+
+```bash
+guget remove requests --project ./src --file pyproject.toml
+```
+
+In the TUI, press `d`. Guget removes the one declaration you chose, the way
+`uv remove` and `poetry remove` remove it:
+
+- **uv.** The requirement leaves its list, and a comment above it stays
+  with the next item. When no other declaration uses the package, its
+  `[tool.uv.sources]` entry goes too, and an empty sources table is
+  deleted.
+- **Poetry.** The key or list item goes. A Poetry group, or a
+  `[dependency-groups]` list, left empty is deleted, with any
+  `include-group` that named it. A `[tool.poetry.dependencies]` key that
+  refined a `[project]` dependency goes with it. An empty main dependency
+  list stays as `[]`.
+- **Requirements files.** The line goes, with its continuation lines.
+  Comment lines around it stay.
+
+`uv remove` and `poetry remove` remove every declaration of the package in
+the section; Guget removes the one you chose, so a package declared twice
+under different markers keeps its other declaration.
+
+## Update a package
+
+`u`, `a`, and `guget update` change the version and keep the requirement's
+style: `>=2.31` becomes `>=2.32.3`, `==2.31.0` becomes `==2.32.3`, `~=2.31`
+becomes `~=2.32.3`, and Poetry's `^2.31` becomes `^2.32.3`. Guget can rewrite
+a requirement with one lower bound or pin (`==`, `>=`, `~=`, `^`, `~`, or a
+bare Poetry version) and any upper bounds and exclusions beside it, when the
+new version still fits them. It cannot rewrite `>`, `<` alone, `==2.*`, or
+`===`. A local version such as `2.0+cpu` is written only after `==`, as
+PEP 440 allows.
+
+Guget follows PEP 440 as pip's `packaging` library 26 reads it, and as uv
+and Poetry choose versions:
+
+- **Wanted** is the newest version the requirement allows. Prereleases count
+  when the requirement names one, or when no final release fits. Yanked
+  versions count only for an exact `==` pin.
+- One case differs between tools, and Guget follows the project's tool. When
+  the only final release that fits is yanked, pip finds nothing, because it
+  rules out prereleases before it drops yanked versions. uv and Poetry drop
+  the yanked version first and pick the prerelease.
+- **Latest** is the newest final release that is not yanked, or the newest
+  prerelease when the package has no final release.
+- An installed version that was yanked is marked deprecated, with the
+  reason.
+
+Advisories come from OSV, for PyPI packages the lockfile pins. See [Keep
+private packages private](#keep-private-packages-private).
+
+## Update the lockfile
+
+Guget edits manifests only. After a change, `r` in the TUI, `guget restore`,
+or `--restore` runs the tool's lock command in the folder that holds the
+lockfile:
+
+| Lockfile | Command |
+| --- | --- |
+| `uv.lock` | `uv lock` |
+| `poetry.lock` from Poetry 2 | `poetry lock` |
+| `poetry.lock` from Poetry 1 | `poetry lock --no-update` |
+| `pdm.lock` | `pdm lock --update-reuse` |
+| compiled `requirements.txt` | the `pip-compile` or `uv pip compile` command in the file's header |
+
+Each keeps the other locked versions. For a compiled file, Guget reruns the
+header's command with upgrade options such as `--upgrade` left out. It
+refuses a header that names other files or options it does not know,
+because anyone can edit that text. A project without a lockfile runs
+nothing.
+
+## Dependency trees
+
+`t` in the TUI lists what a version of a package declares (its
+`Requires-Dist`). A requirement that an extra brings in shows the extra as
+its kind, once for each extra. Its other environment markers, such as
+`python_version < "3.10"`, show as its condition.
+
+`T` and `guget list --include-transitive` read the lockfile:
+
+- **`uv.lock`:** every package the project reaches, through its
+  dependencies, every extra, and every dependency group, as `uv tree
+  --all-groups` shows them. An extra a dependency asks for, such as
+  `requests[socks]`, brings in that extra's dependencies. In a workspace,
+  the tree starts at the member you chose.
+- **`poetry.lock`** and **`pdm.lock`:** every package reached from the ones
+  the project declares, following the extras each requirement asks for.
+  For `poetry.lock`, that is what `poetry show --tree` shows.
+- **A compiled `requirements.txt`:** the pinned packages, linked by their
+  `# via` lines. A package `via -r requirements.in` is direct. `uv pip tree`
+  shows a package brought in by an extra, such as PySocks from
+  `requests[socks]`, at the top level; Guget shows it under `requests`, as
+  the file says.
+
+Lockfiles cover every platform, so the tree can include packages that your
+machine does not install.
+
+A project without a lockfile has no tree: pip resolves requirements only
+when it installs. Guget says which command creates one.
+
+## Limits
+
+- Pipenv projects are not read.
+- `-r` and `-c` lines that name a URL are not followed.
+- A constraint with an environment marker, such as
+  `rich<14 ; python_version < "3.8"`, is ignored, because Guget cannot tell
+  which environment applies. So is a constraint without a version, or one
+  that names a URL.
+- Credentials kept only in a keyring are not read. See [Sources and
+  authentication](#sources-and-authentication) for where to put them
+  instead.
+- Path, git, and URL dependencies cannot be updated, but can be removed.
+- Dependencies of a package version come from PyPI's JSON API or from core
+  metadata (PEP 658). Guget does not download a whole distribution to read
+  them, so an index without core metadata cannot show them.
+- PDM and pip have no add command for Guget to match. Guget writes their
+  `pyproject.toml` the way uv does, without uv's name normalization.
+- A lockfile is not checked against the manifest until you update it.
+
+## Troubleshooting
+
+**A dependency shows "is not on pypi.org".** The package comes from another
+index that the project does not name. Add the index with the tool's own
+setting, such as `[[tool.uv.index]]`, `[[tool.poetry.source]]`, or
+`--extra-index-url` in the requirements file.
+
+**A private index refuses access.** Check that `guget sources` marks the
+index as authenticated. If it does not, Guget found no credentials for it.
+Put them where the project's tool reads them (see [Sources and
+authentication](#sources-and-authentication)), such as a `.netrc` entry for
+the index's host. If your tool reads the password from a keyring, Guget
+cannot: add a `.netrc` entry or set `UV_INDEX_<NAME>_PASSWORD` or
+`POETRY_HTTP_BASIC_<NAME>_PASSWORD`. If the index is marked authenticated
+and still refuses access, the credentials are wrong or have expired.
+
+**An update says a constraints file rules out the version.** A `-c` file
+caps the package below the version you chose. Change the constraint, or
+pick a version it allows.
+
+**An index's answer is "not a simple API page".** The URL points somewhere
+other than the index's simple API. Most indexes serve it at a path ending in
+`/simple/`.
+
+**Search finds nothing.** PyPI has no search API, so Guget looks up the
+exact name. Type the package's full name, such as `beautifulsoup4`.
+
+**`t` says the index does not publish metadata.** The index has no PEP 658
+core metadata for that version. Upgrade the index server, or read the
+package's dependencies on its own page.
+
+**The tree says there is no lockfile.** Run `uv lock`, `poetry lock`, or
+`pdm lock`, or compile your `requirements.in` with `pip-compile` or `uv pip
+compile`.
+
+**`uv lock --locked` or `poetry check --lock` fails after a change.** The
+lockfile was not updated. Run `guget restore --file <manifest>`, or the
+tool's lock command.

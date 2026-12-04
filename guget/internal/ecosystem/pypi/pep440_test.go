@@ -124,6 +124,19 @@ func TestSpecifierMatching(t *testing.T) {
 		{"^1.0 || ^3.0", "3.4", true},
 		{"^1.0 || ^3.0", "2.4", false},
 		{">= 1.0, < 2.0", "1.5", true},
+		// packaging 26 (pip 26.3), checked by the integration oracle: <V
+		// is <V.dev0 when V is not a pre-release, >V.devN is
+		// >=V.dev(N+1), and >V.postN is >=V.post(N+1).dev0.
+		{"<1.0.post1", "1.0rc1", true},
+		{"<1.0.post1", "1.0", true},
+		{"<1.0.post1", "1.0.post1.dev2", false},
+		{">1.0.dev0", "1.0.post1", true},
+		{">1.0.dev0", "1.0+local", true},
+		{">1.0.dev0", "1.0.dev1", true},
+		{">1.0.post1", "1.0.post2.dev0", true},
+		{">1.0.post1", "1.0.post1+local", false},
+		{">1.0a1", "1.0a1.post1", false},
+		{">1.0a1", "1.0a2", true},
 	}
 	for _, tc := range cases {
 		c, err := parseConstraint(tc.spec)
@@ -198,6 +211,10 @@ func TestFloorAndRewrite(t *testing.T) {
 		{"===1.0", "", "1.1", "", false},
 		{">=1,>=2", "", "3", "", false},
 		{">=1.0", "1.0", "not-a-version", "", false},
+		// PEP 440 allows a local version only after ==.
+		{">=1.0", "1.0", "1.1+local", "", false},
+		{"~=1.0", "1.0", "1.1+local", "", false},
+		{"==1.0", "1.0", "1.1+local", "==1.1+local", true},
 	}
 	vs := Versioning{}
 	for _, tc := range cases {
@@ -207,6 +224,43 @@ func TestFloorAndRewrite(t *testing.T) {
 		got, ok := vs.Rewrite(tc.spec, tc.to)
 		if ok != tc.ok || got != tc.rewritten {
 			t.Errorf("Rewrite(%q, %q) = %q, %v; want %q, %v", tc.spec, tc.to, got, ok, tc.rewritten, tc.ok)
+		}
+	}
+}
+
+// TestWantedFollowsTheTool checks the one choice pip and uv make
+// differently (found by the integration oracle): when the only final
+// release a spec allows is yanked, pip has already ruled out pre-releases
+// and finds nothing, while uv and Poetry fall back to the pre-release.
+func TestWantedFollowsTheTool(t *testing.T) {
+	page := &projectPage{versions: parseAll(t, "2.31.0", "2.32.0", "2.32.1", "3.0.0b1"), yanked: map[string]string{"2.32.1": "broken"}}
+	cases := []struct {
+		spec          string
+		pip, uvPoetry string
+	}{
+		{">=2.32.1", "", "3.0.0b1"},
+		{">2.32.0", "", "3.0.0b1"},
+		{">=2.31", "2.32.0", "2.32.0"},
+		{"==2.32.1", "2.32.1", "2.32.1"},
+		{">=3.0.0b1", "3.0.0b1", "3.0.0b1"},
+	}
+	for _, tc := range cases {
+		c, err := parseConstraint(tc.spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pip := range []bool{true, false} {
+			want := tc.uvPoetry
+			if pip {
+				want = tc.pip
+			}
+			got := ""
+			if v, ok := wanted(page, c, pip); ok {
+				got = v.raw
+			}
+			if got != want {
+				t.Errorf("wanted(%q, pip=%v) = %q, want %q", tc.spec, pip, got, want)
+			}
 		}
 	}
 }
