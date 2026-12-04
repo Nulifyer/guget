@@ -5,16 +5,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 func equalityTestApp(projects ...*ParsedProject) *App {
-	m := &App{ctx: &AppContext{Results: make(map[string]nugetResult), PendingPackages: NewSet[string]()}}
+	m := &App{ctx: &AppContext{Results: make(map[string]nugetResult), PendingPackages: set.New[string]()}}
 	m.ctx.ParsedProjects = projects
 	return m
 }
 
 func equalityTestProject(path string, packages map[string]string, frameworks ...string) *ParsedProject {
-	p := &ParsedProject{FilePath: path, FileName: path, Packages: NewSet[PackageReference](), TargetFrameworks: NewSet[TargetFramework](), PackageSources: map[string]string{}}
+	p := &ParsedProject{FilePath: path, FileName: path, Packages: set.New[PackageReference](), TargetFrameworks: set.New[TargetFramework](), PackageSources: map[string]string{}}
 	for _, f := range frameworks {
 		p.TargetFrameworks.Add(ParseTargetFramework(f))
 	}

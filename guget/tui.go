@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	spinner "github.com/nulifyer/guget/internal/ui/spinner"
@@ -152,7 +154,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 		NugetServices:   snapshot.NugetServices,
 		Sources:         snapshot.Sources,
 		SourceMapping:   snapshot.SourceMapping,
-		PendingPackages: NewSet[string](),
+		PendingPackages: set.New[string](),
 		Spinner:         sp,
 		Results:         make(map[string]nugetResult),
 		LogLines:        initialLogLines,
@@ -397,7 +399,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.picker = newVersionPicker(m, msg.info.ID, msg.info.Versions, proj.TargetFrameworks, proj, true)
 		} else {
 			// "All Projects" — collect union of all target frameworks.
-			allTFMs := NewSet[TargetFramework]()
+			allTFMs := set.New[TargetFramework]()
 			for _, p := range m.ctx.ParsedProjects {
 				for fw := range p.TargetFrameworks {
 					allTFMs.Add(fw)
@@ -577,7 +579,7 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 // status line. A refusal explains what to do instead, and that part must not
 // be lost when the status row cuts the sentence short.
 func (m *App) saveFailureStatus(err error) string {
-	logWarn("Save failed: %v", err)
+	logging.Warn("Save failed: %v", err)
 	return m.saveFailureText(err)
 }
 

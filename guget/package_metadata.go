@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // sourceFailure is one source's failure to answer a metadata request. A
@@ -294,7 +296,7 @@ func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty erro
 			if err == nil {
 				err = fmt.Errorf("package %q %w", packageID, errPackageNotFound)
 			}
-			logDebug("Source [%s] failed for %s: %v", name, packageID, err)
+			logging.Debug("Source [%s] failed for %s: %v", name, packageID, err)
 			failures = append(failures, sourceFailure{Source: name, Err: err})
 		}
 	}

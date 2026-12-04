@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
@@ -51,7 +52,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(m.ctx.Spinner.View() + " " + styleAccent.Render("Loading package data...") + "\n\n")
 	}
 	if row.err != nil {
-		s.WriteString(styleRed.Render(wordWrap("Error: "+redactCredentials(row.err.Error()), w)) + "\n\n")
+		s.WriteString(styleRed.Render(wordWrap("Error: "+logging.RedactCredentials(row.err.Error()), w)) + "\n\n")
 	}
 	if e.unchecked != "" {
 		s.WriteString(styleMuted.Render("Not checked") + "\n")
@@ -112,7 +113,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 			heading = styleMuted // left out on purpose, such as a private package
 		}
 		s.WriteString(heading.Render("Vulnerabilities not checked") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(sentence(redactCredentials(a.AdvisoryErr)), w)) + "\n\n")
+		s.WriteString(styleSubtle.Render(wordWrap(sentence(logging.RedactCredentials(a.AdvisoryErr)), w)) + "\n\n")
 	}
 	if a := e.assessment; a != nil && a.Successor != "" {
 		s.WriteString(stylePurple.Render("New major version") + "\n")
@@ -205,7 +206,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 			source = a.Source
 		}
 		s.WriteString(styleMuted.Render("Source") + "\n")
-		s.WriteString(styleSubtle.Render(redactURL(source)) + "\n")
+		s.WriteString(styleSubtle.Render(logging.RedactURL(source)) + "\n")
 	}
 	return s.String()
 }
@@ -380,7 +381,7 @@ func renderEcoPackageInfo(info ecosystem.PackageInfo, w int) string {
 		if link.url == "" || (link.label == "Homepage" && link.url == info.Repository) {
 			continue
 		}
-		display := redactURL(link.url)
+		display := logging.RedactURL(link.url)
 		s.WriteString(styleMuted.Render(link.label) + "\n")
 		s.WriteString(hyperlink(display, styleSubtle.Render(truncate(display, w))) + "\n\n")
 	}

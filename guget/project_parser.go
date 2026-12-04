@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 type ImportElement struct {
@@ -239,8 +241,8 @@ type ParsedProject struct {
 	StaticGaps             []string
 	DiscoveryErrors        []error
 	FilePath               string // full path to the .csproj/.fsproj file
-	TargetFrameworks       Set[TargetFramework]
-	Packages               Set[PackageReference]
+	TargetFrameworks       set.Set[TargetFramework]
+	Packages               set.Set[PackageReference]
 	PackageSources         map[string]string            // lowercase pkg name → absolute path of the file declaring its version
 	InputRevisions         map[string][sha256.Size]byte // exact bytes consumed by project/import parsing
 	PackageOwnerIdentities map[string]string            // recorded owner path → canonical file identity, resolved during discovery
@@ -326,8 +328,8 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 		RequiresEvaluation: len(evaluation.Reasons) > 0,
 		StaticGaps:         evaluation.Gaps,
 		DiscoveryErrors:    evaluation.Errors,
-		TargetFrameworks:   NewSet[TargetFramework](),
-		Packages:           NewSet[PackageReference](),
+		TargetFrameworks:   set.New[TargetFramework](),
+		Packages:           set.New[PackageReference](),
 		PackageSources:     make(map[string]string),
 		InputRevisions:     make(map[string][sha256.Size]byte, len(evaluation.Inputs)),
 		Declarations:       make(map[string]PackageDeclaration),
@@ -343,7 +345,7 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 	}
 	slices.Sort(result.AbsentInputs)
 	for _, reason := range evaluation.Reasons {
-		logDebug("%s: static evaluation: %s", filePath, reason)
+		logging.Debug("%s: static evaluation: %s", filePath, reason)
 	}
 	for _, framework := range evaluation.TargetFrameworks() {
 		result.TargetFrameworks.Add(ParseTargetFramework(framework))
@@ -484,7 +486,7 @@ func restoreSourceProperties(projectPath string, evaluation *msbuildstatic.Evalu
 		var kept []string
 		for _, entry := range strings.Split(text, ";") {
 			if strings.Contains(entry, "$(") {
-				logWarn("%s: ignoring %s entry %q that needs MSBuild evaluation", projectPath, property, strings.TrimSpace(entry))
+				logging.Warn("%s: ignoring %s entry %q that needs MSBuild evaluation", projectPath, property, strings.TrimSpace(entry))
 				continue
 			}
 			kept = append(kept, entry)
@@ -658,8 +660,8 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 	result := &ParsedProject{
 		FileName:         filepath.Base(absPath),
 		FilePath:         absPath,
-		TargetFrameworks: NewSet[TargetFramework](),
-		Packages:         NewSet[PackageReference](),
+		TargetFrameworks: set.New[TargetFramework](),
+		Packages:         set.New[PackageReference](),
 		PackageSources:   make(map[string]string),
 	}
 

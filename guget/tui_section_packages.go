@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -415,7 +416,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 // target frameworks, directly or through AssetTargetFallback. It uses the same
 // decision as assessPackage, so the picker, its default cursor and the
 // Available column agree.
-func versionCompatible(v PackageVersion, targets Set[TargetFramework]) bool {
+func versionCompatible(v PackageVersion, targets set.Set[TargetFramework]) bool {
 	return v.compatibilityFor(targets) != FrameworkIncompatible
 }
 
@@ -423,7 +424,7 @@ func versionCompatible(v PackageVersion, targets Set[TargetFramework]) bool {
 // the version the update-target policy chooses for refs (nil when adding) and
 // targets — the natural default selection. Falls back to 0 if nothing
 // qualifies.
-func defaultVersionCursor(versions []PackageVersion, targets Set[TargetFramework], refs []PackageReference, policy UpdateTarget) int {
+func defaultVersionCursor(versions []PackageVersion, targets set.Set[TargetFramework], refs []PackageReference, policy UpdateTarget) int {
 	candidate := assessPackage(&PackageInfo{Versions: versions}, refs, targets, policy).Candidate
 	if candidate == nil {
 		return 0
@@ -440,7 +441,7 @@ func defaultVersionCursor(versions []PackageVersion, targets Set[TargetFramework
 // the assessment of refs under the app's policy. latestStable is what the
 // stable policy (and the a key) would choose. A vulnerability counts when
 // restore reports it for one of projects, under its NuGetAudit settings.
-func (m *App) assessRow(row *packageRow, refs []PackageReference, targets Set[TargetFramework], projects []*ParsedProject) {
+func (m *App) assessRow(row *packageRow, refs []PackageReference, targets set.Set[TargetFramework], projects []*ParsedProject) {
 	row.auditProjects = projects
 	if row.info == nil {
 		return
@@ -465,7 +466,7 @@ func (m *App) assessRow(row *packageRow, refs []PackageReference, targets Set[Ta
 // installedUnusable reports whether the feed lists version without support
 // for one of targets. A version the feed does not list, or lists without
 // frameworks, is never reported: nothing is known against it.
-func installedUnusable(info *PackageInfo, version SemVer, targets Set[TargetFramework]) bool {
+func installedUnusable(info *PackageInfo, version SemVer, targets set.Set[TargetFramework]) bool {
 	if info == nil || !version.IsValid() || targets.Len() == 0 {
 		return false
 	}
@@ -634,7 +635,7 @@ func (m *App) nugetPackageRows() []packageRow {
 				diverged = diverged || !sameCurrentVersion(version, versions[0])
 			}
 
-			installed := NewSet[string]()
+			installed := set.New[string]()
 			for _, version := range versions {
 				installed.Add(version.versionKey())
 			}

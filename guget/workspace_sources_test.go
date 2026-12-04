@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 const minimalProject = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`
@@ -85,7 +87,7 @@ func TestResolveWorkspaceSourcesExpandsEnvironmentCredentials(t *testing.T) {
 	if !reflect.DeepEqual(resolved.Sources, want) {
 		t.Fatalf("sources = %+v, want %+v", resolved.Sources, want)
 	}
-	if message := redactLogMessage("config-token-value env-token-value"); strings.Contains(message, "token-value") {
+	if message := logging.RedactMessage("config-token-value env-token-value"); strings.Contains(message, "token-value") {
 		t.Fatalf("resolved passwords must be redacted from logs, got %q", message)
 	}
 }

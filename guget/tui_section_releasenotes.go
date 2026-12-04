@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -104,7 +105,7 @@ func (m *App) openReleaseNotes() ui.Effect {
 				notes := ExtractNuspecReleaseNotes(body)
 				nuspecRepo := ExtractNuspecRepoURL(body)
 				if nuspecOwner, nuspecRepoName := parseGitHubRepo(nuspecRepo); nuspecOwner != "" && nuspecRepoName != "" {
-					logTrace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
+					logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
 					releases, err := FetchGitHubReleasesContext(rn.ctx, nuspecOwner, nuspecRepoName, 20)
 					return releaseListReadyMsg{
 						requestID: requestID,
@@ -133,7 +134,7 @@ func (m *App) openReleaseNotes() ui.Effect {
 			body := svc.FetchNuspecContext(rn.ctx, pkgID, version)
 			nuspecRepo := ExtractNuspecRepoURL(body)
 			if nuspecOwner, nuspecRepoName := parseGitHubRepo(nuspecRepo); nuspecOwner != "" && nuspecRepoName != "" {
-				logTrace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
+				logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
 				releases, err := FetchGitHubReleasesContext(rn.ctx, nuspecOwner, nuspecRepoName, 20)
 				return releaseListReadyMsg{requestID: requestID, releases: releases, err: err, owner: nuspecOwner, repo: nuspecRepoName}
 			}

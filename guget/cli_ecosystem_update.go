@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // runEcoUpdate is update for one ecosystem other than NuGet: the TUI's u
@@ -78,7 +79,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		}
 		switch {
 		case failed > 0 && failed == editable:
-			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, redactCredentials(reason))
+			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", packageID, logging.RedactCredentials(reason))
 		case failed > 0:
 			partial = true
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
@@ -175,7 +176,7 @@ func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, do
 			doc.Conflicting = append(doc.Conflicting, result.Conflicting...)
 			doc.Unrecovered = append(doc.Unrecovered, result.Unrecovered...)
 			code := inv.fail(ExitWrite, "apply failed: %v", err)
-			message := redactCredentials(inv.failure)
+			message := logging.RedactCredentials(inv.failure)
 			doc.Error = &message
 			if len(result.Unrecovered) > 0 {
 				fmt.Fprintf(r.stderr, "guget: inspect and recover these files before retrying: %s\n", strings.Join(doc.Unrecovered, ", "))
@@ -258,12 +259,12 @@ func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefre
 		var output io.Writer = r.stderr
 		if err := refresh(ctx, step, output); err != nil {
 			row.Status = "failed"
-			row.Error = stringPtr(redactCredentials(err.Error()))
+			row.Error = stringPtr(logging.RedactCredentials(err.Error()))
 			rows = append(rows, row)
 			if ctx.Err() != nil {
 				return rows, ExitInterrupted
 			}
-			fmt.Fprintf(r.stderr, "guget: %s %s failed: %v\n", step.gerund(), step.lockfile, redactCredentials(err.Error()))
+			fmt.Fprintf(r.stderr, "guget: %s %s failed: %v\n", step.gerund(), step.lockfile, logging.RedactCredentials(err.Error()))
 			code = ExitRestore
 			continue
 		}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/packageops"
 	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/selfupdate"
@@ -316,9 +317,9 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	if r.stdin == nil {
 		r.stdin = strings.NewReader("")
 	}
-	logSetOutput(r.stderr)
-	logSetLevel(LogLevelNone)
-	logSetColor(false)
+	logging.SetOutput(r.stderr)
+	logging.SetLevel(logging.LevelNone)
+	logging.SetColor(false)
 
 	if len(argv) == 0 {
 		fmt.Fprint(r.stderr, cliUsage())
@@ -439,7 +440,7 @@ func stringPtr(value string) *string {
 // fail records a failure for the JSON error document and reports it on stderr.
 func (inv *cliInvocation) fail(code ExitCode, format string, args ...any) ExitCode {
 	inv.failure = fmt.Sprintf(format, args...)
-	fmt.Fprintf(inv.runtime.stderr, "guget: %s\n", redactCredentials(inv.failure))
+	fmt.Fprintf(inv.runtime.stderr, "guget: %s\n", logging.RedactCredentials(inv.failure))
 	return code
 }
 
@@ -455,7 +456,7 @@ func (inv *cliInvocation) writeErrorDocument(code ExitCode) {
 	if message == "" {
 		message = fmt.Sprintf("guget %s failed with exit code %d", inv.spec.Name, code)
 	}
-	message = redactCredentials(message)
+	message = logging.RedactCredentials(message)
 	header.Error = &message
 	data, err := renderCLIResult(cliFormat{kind: formatJSON}, false, cliResult{Document: document})
 	if err != nil {
@@ -574,7 +575,7 @@ func (inv *cliInvocation) guardOutputAgainst(inputs []string) ExitCode {
 
 func (r *cliRuntime) emitWarnings(warnings []string) {
 	for _, warning := range warnings {
-		fmt.Fprintf(r.stderr, "guget: warning: %s\n", redactCredentials(warning))
+		fmt.Fprintf(r.stderr, "guget: warning: %s\n", logging.RedactCredentials(warning))
 	}
 }
 
@@ -1199,7 +1200,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 func redactAll(values []string) []string {
 	result := make([]string, len(values))
 	for i, value := range values {
-		result[i] = redactCredentials(value)
+		result[i] = logging.RedactCredentials(value)
 	}
 	return result
 }
@@ -1259,7 +1260,7 @@ func (r *cliRuntime) runSources(ctx context.Context, inv *cliInvocation) ExitCod
 			if !source.IsHTTP() {
 				capability = "restore-only"
 			}
-			row := sourceRow{Ecosystem: string(ecosystem.NuGet), Name: source.Name, URL: redactURL(source.URL), Capability: capability, Patterns: []string{}, Authenticated: source.Username != "" || source.Password != ""}
+			row := sourceRow{Ecosystem: string(ecosystem.NuGet), Name: source.Name, URL: logging.RedactURL(source.URL), Capability: capability, Patterns: []string{}, Authenticated: source.Username != "" || source.Password != ""}
 			if patterns := snapshot.SourceMapping.Patterns(source); len(patterns) > 0 {
 				row.Patterns = patterns
 			}
@@ -1817,7 +1818,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		doc.Conflicting = append(doc.Conflicting, paths.showAll(result.Conflicting)...)
 		doc.Unrecovered = append(doc.Unrecovered, paths.showAll(result.Unrecovered)...)
 		code := inv.fail(ExitWrite, "apply failed: %v", err)
-		message := redactCredentials(inv.failure)
+		message := logging.RedactCredentials(inv.failure)
 		doc.Error = &message
 		if len(result.Unrecovered) > 0 {
 			fmt.Fprintf(r.stderr, "guget: inspect and recover these files before retrying: %s\n", strings.Join(doc.Unrecovered, ", "))
@@ -2076,12 +2077,12 @@ func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, i
 		row.Command = "dotnet " + strings.Join(args, " ")
 		if err := runCommand(ctx, "dotnet", args, stdin, r.stderr, r.stderr); err != nil {
 			row.Status = "failed"
-			row.Error = stringPtr(redactCredentials(err.Error()))
+			row.Error = stringPtr(logging.RedactCredentials(err.Error()))
 			rows = append(rows, row)
 			if ctx.Err() != nil {
 				return rows, ExitInterrupted
 			}
-			fmt.Fprintf(r.stderr, "guget: restore %s: %v\n", project.FilePath, redactCredentials(err.Error()))
+			fmt.Fprintf(r.stderr, "guget: restore %s: %v\n", project.FilePath, logging.RedactCredentials(err.Error()))
 			code = ExitRestore
 			continue
 		}

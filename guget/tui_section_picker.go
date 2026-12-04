@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -83,7 +84,7 @@ func (s *versionPicker) applyPickerVersion(scope actionScope) ui.Effect {
 	return s.app.applyOrConfirmUpdate(s.pkgName, v.SemVer.String(), project)
 }
 
-func newVersionPicker(m *App, pkgName string, versions []PackageVersion, targets Set[TargetFramework], project *ParsedProject, addMode bool) versionPicker {
+func newVersionPicker(m *App, pkgName string, versions []PackageVersion, targets set.Set[TargetFramework], project *ParsedProject, addMode bool) versionPicker {
 	var refs []PackageReference
 	if !addMode {
 		refs = m.scopeReferences(pkgName, scopeSelected)

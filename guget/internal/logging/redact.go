@@ -1,4 +1,4 @@
-package main
+package logging
 
 import (
 	"net/url"
@@ -9,32 +9,32 @@ import (
 // displays a source URL or a message that may quote one.
 const redactedSecret = "***"
 
-// redactURL hides URL userinfo credentials: https://user:pass@host becomes
+// RedactURL hides URL userinfo credentials: https://user:pass@host becomes
 // https://user:***@host. A userinfo without a password is redacted entirely,
 // because feeds commonly accept an access token in the username position.
 // The rest of the URL is returned unchanged. A value net/url cannot parse is
 // redacted as free text.
-func redactURL(raw string) string {
+func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.User == nil || !strings.HasPrefix(raw[len(u.Scheme):], "://") {
-		return redactCredentials(raw)
+		return RedactCredentials(raw)
 	}
 	start := len(u.Scheme) + len("://")
 	end := start + authorityLength(raw[start:], false)
 	at := strings.LastIndexByte(raw[start:end], '@')
 	if at < 0 {
-		return redactCredentials(raw)
+		return RedactCredentials(raw)
 	}
 	_, hasPassword := u.User.Password()
 	return raw[:start] + redactUserinfo(raw[start:start+at], hasPassword && u.User.Username() != "") + raw[start+at:]
 }
 
-// redactCredentials redacts the userinfo of every URL found in free text,
+// RedactCredentials redacts the userinfo of every URL found in free text,
 // such as an error message. A URL's authority runs from "scheme://" to the
 // first '/', '?', '#', or whitespace, and its userinfo is everything before
 // the last '@' in it, so any character other than those may appear in a
 // user name or password, quotes included.
-func redactCredentials(text string) string {
+func RedactCredentials(text string) string {
 	if !strings.Contains(text, "@") || !strings.Contains(text, "://") {
 		return text
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // The CLI's list, show, update, and restore cover every ecosystem the
@@ -252,7 +253,7 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 		// not an error in the workspace.
 		return row
 	case a.Err != "":
-		row.MetadataError = stringPtr(redactCredentials(a.Err))
+		row.MetadataError = stringPtr(logging.RedactCredentials(a.Err))
 		return row
 	}
 	if a.Source != "" {
@@ -276,7 +277,7 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 			Informational: stringPtr(advisory.Informational)})
 	}
 	if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
-		row.AdvisoryError = stringPtr(redactCredentials(a.AdvisoryErr))
+		row.AdvisoryError = stringPtr(logging.RedactCredentials(a.AdvisoryErr))
 	} else {
 		// An informational advisory, such as an unmaintained crate, is
 		// listed but does not make the row vulnerable.

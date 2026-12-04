@@ -12,7 +12,9 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -66,13 +68,13 @@ func loadWorkspaceReusingServices(ctx context.Context, projectDir string, opts w
 	for _, src := range snapshot.Sources {
 		svc, err := newDeferredNugetService(src, snapshot.Sources)
 		if err != nil {
-			logWarn("Failed to initialise NuGet source [%s]: %v", src.Name, err)
+			logging.Warn("Failed to initialise NuGet source [%s]: %v", src.Name, err)
 			continue
 		}
 		snapshot.NugetServices = append(snapshot.NugetServices, svc)
 	}
 	if len(snapshot.NugetServices) == 0 {
-		logWarn("No metadata-capable NuGet sources are available; package inspection remains available")
+		logging.Warn("No metadata-capable NuGet sources are available; package inspection remains available")
 	}
 	DeduplicateADOUpstreams(snapshot.NugetServices)
 	// Validate the local disk view before publication. Sources initialize only
@@ -256,7 +258,7 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 var errWorkspaceInputsChanged = errors.New("workspace inputs changed while scanning")
 
 func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
-	logInfo("Scanning workspace: %s", fullProjectPath)
+	logging.Info("Scanning workspace: %s", fullProjectPath)
 
 	projectFiles := tree.ProjectFiles
 	var unread []string
@@ -265,11 +267,11 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 			return nil, nil, errors.New(nugetDisabledMessage())
 		}
 		unread, projectFiles = projectFiles, nil
-		logInfo("NuGet is turned off by the ecosystems setting; skipping %d .NET project(s)", len(unread))
+		logging.Info("NuGet is turned off by the ecosystems setting; skipping %d .NET project(s)", len(unread))
 	}
-	logInfo("Found %d project(s)", len(projectFiles))
+	logging.Info("Found %d project(s)", len(projectFiles))
 	if tree.GitIgnored > 0 {
-		logInfo("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
+		logging.Info("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
 	}
 
 	consumed := make(workspaceRevisionLedger)
@@ -309,10 +311,10 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 			return nil, nil, err
 		}
 	}
-	logInfo("Found %d .props file(s) with packages", len(propsProjects))
+	logging.Info("Found %d .props file(s) with packages", len(propsProjects))
 	unsupported := tree.Unsupported
 	for _, artifact := range unsupported {
-		logWarn("Read-only package artifact %s: %s", artifact.Path, artifact.Reason)
+		logging.Warn("Read-only package artifact %s: %s", artifact.Path, artifact.Reason)
 	}
 
 	detected, err := resolveWorkspaceSources(parsedProjects)
@@ -329,9 +331,9 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 	}
 	sources := detected.Sources
 	sourceMapping := detected.Mapping
-	logInfo("Detected %d NuGet source(s)", len(sources))
+	logging.Info("Detected %d NuGet source(s)", len(sources))
 	if sourceMapping.IsConfigured() {
-		logInfo("Package source mapping is configured")
+		logging.Info("Package source mapping is configured")
 	}
 
 	snapshot := &workspaceSnapshot{
@@ -418,7 +420,7 @@ func collectPropsProjects(parsedProjects []*ParsedProject) []*ParsedProject {
 	for _, propsPath := range propsPaths {
 		pp, err := ParsePropsAsProject(propsPath)
 		if err != nil {
-			logWarn("Failed to parse props file %s as project: %v", propsPath, err)
+			logging.Warn("Failed to parse props file %s as project: %v", propsPath, err)
 			continue
 		}
 		if pp.Packages.Len() > 0 {
@@ -429,7 +431,7 @@ func collectPropsProjects(parsedProjects []*ParsedProject) []*ParsedProject {
 }
 
 func distinctPackageNames(parsedProjects []*ParsedProject, propsProjects []*ParsedProject) []string {
-	set := NewSet[string]()
+	set := set.New[string]()
 	for _, project := range parsedProjects {
 		for pkg := range project.Packages {
 			set.Add(pkg.Name)
@@ -510,7 +512,7 @@ func fetchPackageMetadataAsync(ctx context.Context, send func(ui.Event), generat
 					}
 					for _, failure := range metadata.Failures {
 						if metadata.Info != nil {
-							logDebug("Source [%s] failed for %s; using the other sources: %v", failure.Source, name, failure.Err)
+							logging.Debug("Source [%s] failed for %s; using the other sources: %v", failure.Source, name, failure.Err)
 						}
 					}
 					send(packageReadyMsg{

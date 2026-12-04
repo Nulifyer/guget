@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/msbuildstatic"
 )
 
@@ -58,7 +59,7 @@ func auditSettings(projectPath string, evaluation *msbuildstatic.Evaluation) pro
 		case strings.EqualFold(value, "false"), strings.EqualFold(value, "disable"):
 			audit.Disabled = true
 		default:
-			logWarn("%s: NuGetAudit %q is not true or false; auditing as NuGet does (NU1014)", projectPath, value)
+			logging.Warn("%s: NuGetAudit %q is not true or false; auditing as NuGet does (NU1014)", projectPath, value)
 		}
 	}
 	if text, known, set := evaluation.Property("NuGetAuditLevel"); known && set && strings.TrimSpace(text) != "" {
@@ -72,12 +73,12 @@ func auditSettings(projectPath string, evaluation *msbuildstatic.Evaluation) pro
 		case strings.EqualFold(level, "critical"):
 			audit.MinSeverity = 3
 		default:
-			logWarn("%s: NuGetAuditLevel %q is not low, moderate, high, or critical; using low as NuGet does (NU1014)", projectPath, level)
+			logging.Warn("%s: NuGetAuditLevel %q is not low, moderate, high, or critical; using low as NuGet does (NU1014)", projectPath, level)
 		}
 	}
 	for _, suppression := range evaluation.AuditSuppressions {
 		if suppression.Conditional {
-			logDebug("%s: NuGetAuditSuppress %s depends on a condition static evaluation cannot decide; not applied", projectPath, suppression.URL)
+			logging.Debug("%s: NuGetAuditSuppress %s depends on a condition static evaluation cannot decide; not applied", projectPath, suppression.URL)
 			continue
 		}
 		if !slices.Contains(audit.Suppressed, suppression.URL) {
@@ -246,7 +247,7 @@ func fetchVulnerabilityData(ctx context.Context, vs vulnerabilitySource) (*vulne
 	source := vs.Source
 	if !source.IsHTTP() {
 		if vs.Audit {
-			logWarn("Audit source [%s] %v (NU1905)", source.Name, errNoVulnerabilityData)
+			logging.Warn("Audit source [%s] %v (NU1905)", source.Name, errNoVulnerabilityData)
 			return nil, errNoVulnerabilityData
 		}
 		return &vulnerabilityData{none: true}, nil
@@ -255,7 +256,7 @@ func fetchVulnerabilityData(ctx context.Context, vs vulnerabilitySource) (*vulne
 	var index serviceIndex
 	if err := client.getJSONContext(ctx, source.URL, &index); err != nil {
 		if ctx.Err() == nil {
-			logWarn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+			logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 		}
 		return nil, fmt.Errorf("fetching service index: %w", err)
 	}
@@ -270,21 +271,21 @@ func fetchVulnerabilityData(ctx context.Context, vs vulnerabilitySource) (*vulne
 	}
 	if indexURL == "" {
 		if vs.Audit {
-			logWarn("Audit source [%s] %v (NU1905)", source.Name, errNoVulnerabilityData)
+			logging.Warn("Audit source [%s] %v (NU1905)", source.Name, errNoVulnerabilityData)
 			return nil, errNoVulnerabilityData
 		}
-		logDebug("[%s] no VulnerabilityInfo resource", source.Name)
+		logging.Debug("[%s] no VulnerabilityInfo resource", source.Name)
 		return &vulnerabilityData{none: true}, nil
 	}
 	var pages []vulnerabilityIndexEntry
 	if err := client.getJSONContext(ctx, indexURL, &pages); err != nil {
 		if ctx.Err() == nil {
-			logWarn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+			logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 		}
 		return nil, fmt.Errorf("fetching vulnerability index: %w", err)
 	}
 	if len(pages) > maxVulnerabilityPages {
-		logWarn("Source [%s] lists %d vulnerability pages; reading the first %d as NuGet does", source.Name, len(pages), maxVulnerabilityPages)
+		logging.Warn("Source [%s] lists %d vulnerability pages; reading the first %d as NuGet does", source.Name, len(pages), maxVulnerabilityPages)
 		pages = pages[:maxVulnerabilityPages]
 	}
 	data := &vulnerabilityData{packages: make(map[string][]knownVulnerability)}
@@ -292,7 +293,7 @@ func fetchVulnerabilityData(ctx context.Context, vs vulnerabilitySource) (*vulne
 		var raw json.RawMessage
 		if err := client.getJSONContext(ctx, page.ID, &raw); err != nil {
 			if ctx.Err() == nil {
-				logWarn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+				logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 			}
 			return nil, fmt.Errorf("fetching vulnerability page %s: %w", page.Name, err)
 		}
@@ -309,14 +310,14 @@ func fetchVulnerabilityData(ctx context.Context, vs vulnerabilitySource) (*vulne
 			for _, entry := range list {
 				versions, ok := ParseVersionRange(entry.Versions)
 				if !ok || entry.URL == "" {
-					logDebug("[%s] skipping vulnerability %q of %s with range %q", source.Name, entry.URL, id, entry.Versions)
+					logging.Debug("[%s] skipping vulnerability %q of %s with range %q", source.Name, entry.URL, id, entry.Versions)
 					continue
 				}
 				data.packages[key] = append(data.packages[key], knownVulnerability{url: entry.URL, severity: int(entry.Severity), versions: versions})
 			}
 		}
 	}
-	logDebug("[%s] vulnerability data for %d package(s)", source.Name, len(data.packages))
+	logging.Debug("[%s] vulnerability data for %d package(s)", source.Name, len(data.packages))
 	return data, nil
 }
 

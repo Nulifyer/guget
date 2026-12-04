@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/set"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -388,7 +389,7 @@ func (p projectItem) Description() string {
 }
 
 type packageRow struct {
-	installedVersions  Set[string]
+	installedVersions  set.Set[string]
 	ref                PackageReference
 	project            *ParsedProject
 	info               *PackageInfo
@@ -528,7 +529,7 @@ type versionPicker struct {
 	pkgName       string
 	versions      []PackageVersion
 	cursor        int
-	targets       Set[TargetFramework]
+	targets       set.Set[TargetFramework]
 	addMode       bool
 	targetProject *ParsedProject
 }

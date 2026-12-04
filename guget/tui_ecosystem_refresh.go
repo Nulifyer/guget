@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -55,7 +56,7 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 				result.err = err
 				continue
 			}
-			logInfo("%sd %s", step.verb(), step.lockfile)
+			logging.Info("%sd %s", step.verb(), step.lockfile)
 			result.updated = append(result.updated, step.manifests...)
 		}
 		return result

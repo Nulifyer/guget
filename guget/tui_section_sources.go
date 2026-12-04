@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -68,7 +69,7 @@ func (s *sourcesOverlay) Render() string {
 				auth = "  " + styleSubtle.Render(truncate("[auth] "+src.Username, max(1, innerW-style.Width(name)-2)))
 			}
 			lines = append(lines, name+auth)
-			displayURL := redactURL(src.URL)
+			displayURL := logging.RedactURL(src.URL)
 			lines = append(lines,
 				"  "+hyperlink(displayURL, styleSubtle.Render(truncate(displayURL, innerW-2))),
 			)
@@ -115,7 +116,7 @@ func (s *sourcesOverlay) ecoSourceLines(innerW int) []string {
 			name += "  " + styleSubtle.Render(truncate(strings.Join(tags, " "), max(1, innerW-style.Width(name)-2)))
 		}
 		lines = append(lines, name)
-		displayURL := redactURL(r.URL)
+		displayURL := logging.RedactURL(r.URL)
 		lines = append(lines, "  "+hyperlink(displayURL, styleSubtle.Render(truncate(displayURL, innerW-2))))
 		var about []string
 		if r.Scope != "" {

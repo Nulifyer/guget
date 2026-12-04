@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/gitignore"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // workspaceScanOptions controls which directories workspace discovery visits.
@@ -216,7 +217,7 @@ func appendIgnoreFile(rules []gitignore.Rule, path, base string) []gitignore.Rul
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			logWarn("Couldn't read %s; its ignore rules are not applied: %v", path, err)
+			logging.Warn("Couldn't read %s; its ignore rules are not applied: %v", path, err)
 		}
 		return rules
 	}
@@ -467,7 +468,7 @@ func listTrackedPaths(root string, fold bool) *gitTrackedSet {
 	}
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached").Output()
 	if err != nil {
-		logDebug("Couldn't list tracked files in %s; ignore rules apply to tracked files too: %v", root, err)
+		logging.Debug("Couldn't list tracked files in %s; ignore rules apply to tracked files too: %v", root, err)
 		return nil
 	}
 	set := &gitTrackedSet{files: map[string]struct{}{}, dirs: map[string]struct{}{}}

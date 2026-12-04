@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 type serviceIndex struct {
@@ -123,8 +126,8 @@ type PackageInfo struct {
 	ID             string
 	LatestVersion  string
 	Description    string
-	Authors        Set[string]
-	Tags           Set[string]
+	Authors        set.Set[string]
+	Tags           set.Set[string]
 	ProjectURL     string           // from catalog entry (e.g. GitHub repo)
 	RepositoryType string           // e.g. "git"
 	RepositoryURL  string           // e.g. "https://github.com/owner/repo"
@@ -274,10 +277,10 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Clone so we never mutate the caller's request.
 	req = req.Clone(req.Context())
 	if user != "" || pass != "" {
-		logTrace("[%s] sending Basic Auth (username=%q, password=%d chars)", t.sourceName, user, len(pass))
+		logging.Trace("[%s] sending Basic Auth (username=%q, password=%d chars)", t.sourceName, user, len(pass))
 		req.SetBasicAuth(user, pass)
 	} else {
-		logTrace("[%s] no credentials available, sending unauthenticated request", t.sourceName)
+		logging.Trace("[%s] no credentials available, sending unauthenticated request", t.sourceName)
 	}
 
 	resp, err := t.base.RoundTrip(req)
@@ -287,14 +290,14 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	// Ask a credential provider (once per transport lifetime).
 	status := resp.StatusCode
-	logTrace("[%s] got %d, invoking credential provider", t.sourceName, status)
+	logging.Trace("[%s] got %d, invoking credential provider", t.sourceName, status)
 	resp.Body.Close()
 
 	var providerCred *sourceCredential
 	t.provOnce.Do(func() {
 		cred, provErr := fetchFromCredentialProvider(t.sourceURL, t.sourceName, false)
 		if provErr != nil {
-			logDebug("[%s] credential provider: %v", t.sourceName, provErr)
+			logging.Debug("[%s] credential provider: %v", t.sourceName, provErr)
 			return
 		}
 		t.mu.Lock()
@@ -327,13 +330,13 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	status = resp2.StatusCode
-	logDebug("[%s] provider credentials returned %d, clearing cache and retrying", t.sourceName, status)
+	logging.Debug("[%s] provider credentials returned %d, clearing cache and retrying", t.sourceName, status)
 	resp2.Body.Close()
 	clearCredentialProviderCache()
 
 	cred, provErr := fetchFromCredentialProvider(t.sourceURL, t.sourceName, true)
 	if provErr != nil {
-		logDebug("[%s] credential provider retry: %v", t.sourceName, provErr)
+		logging.Debug("[%s] credential provider retry: %v", t.sourceName, provErr)
 		return authFailure(status), nil
 	}
 
@@ -411,7 +414,7 @@ func DeduplicateADOUpstreams(services []*NugetService) {
 		for _, u := range svc.adoUpstreams {
 			key := strings.ToLower(strings.TrimRight(u, "/"))
 			if configuredURLs[key] {
-				logDebug("[%s] skipping upstream %s (already a configured source)", svc.sourceName, u)
+				logging.Debug("[%s] skipping upstream %s (already a configured source)", svc.sourceName, u)
 				continue
 			}
 			filtered = append(filtered, u)
@@ -684,7 +687,7 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 	}
 	var searchVer, regVer SemVer
 	for _, r := range idx.Resources {
-		logTrace("[%s] service index resource: type=%q id=%q", s.sourceName, r.Type, r.ID)
+		logging.Trace("[%s] service index resource: type=%q id=%q", s.sourceName, r.Type, r.ID)
 		switch {
 		case strings.HasPrefix(r.Type, "SearchQueryService"):
 			if v := resourceTypeVersion(r.Type); s.searchBase == "" || v.IsNewerThan(searchVer) {
@@ -705,7 +708,7 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 	if s.searchBase == "" {
 		// Not fatal — exact lookups use the registration index directly.
 		// Interactive search will be unavailable for this source.
-		logWarn("[%s] SearchQueryService not found in service index — search unavailable", s.sourceName)
+		logging.Warn("[%s] SearchQueryService not found in service index — search unavailable", s.sourceName)
 	}
 	if s.regBase == "" {
 		if len(idx.Resources) == 0 {
@@ -724,7 +727,7 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 	if ado := parseADOFeedURL(s.sourceURL); ado != nil {
 		feedsBase := ado.feedsBaseURL()
 		s.adoSearchBase = feedsBase + "/_apis/packaging/Feeds/" + ado.Feed + "/packages"
-		logDebug("[%s] ADO REST API search: %s", s.sourceName, s.adoSearchBase)
+		logging.Debug("[%s] ADO REST API search: %s", s.sourceName, s.adoSearchBase)
 
 		// Query the Get Feed API to discover NuGet upstream sources.
 		// If the feed mirrors nuget.org (or other public feeds), we search
@@ -732,18 +735,18 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 		feedURL := feedsBase + "/_apis/packaging/Feeds/" + ado.Feed + "?api-version=7.1"
 		var feedResp adoFeedResponse
 		if err := s.getJSONContext(ctx, feedURL, &feedResp); err != nil {
-			logDebug("[%s] could not fetch feed config (upstream detection skipped): %v", s.sourceName, err)
+			logging.Debug("[%s] could not fetch feed config (upstream detection skipped): %v", s.sourceName, err)
 		} else {
 			for _, us := range feedResp.UpstreamSources {
 				if strings.EqualFold(us.Protocol, "nuget") && strings.EqualFold(us.Type, "public") && us.Location != "" {
-					logDebug("[%s] discovered NuGet upstream: %s (%s)", s.sourceName, us.Name, us.Location)
+					logging.Debug("[%s] discovered NuGet upstream: %s (%s)", s.sourceName, us.Name, us.Location)
 					s.adoUpstreams = append(s.adoUpstreams, us.Location)
 				}
 			}
 		}
 	}
 
-	logDebug("[%s] endpoints resolved: search=%s reg=%s", s.sourceName, s.searchBase, s.regBase)
+	logging.Debug("[%s] endpoints resolved: search=%s reg=%s", s.sourceName, s.searchBase, s.regBase)
 	return nil
 }
 
@@ -772,7 +775,7 @@ func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, t
 	if s.adoSearchBase != "" {
 		return s.searchADOContext(ctx, query, take, prerelease)
 	}
-	logDebug("[%s] search query=%q take=%d prerelease=%v", s.sourceName, query, take, prerelease)
+	logging.Debug("[%s] search query=%q take=%d prerelease=%v", s.sourceName, query, take, prerelease)
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("take", strconv.Itoa(take))
@@ -785,7 +788,7 @@ func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, t
 	if err := s.getJSONContext(ctx, s.searchBase+"?"+params.Encode(), &resp); err != nil {
 		return nil, err
 	}
-	logDebug("[%s] search returned %d results", s.sourceName, len(resp.Data))
+	logging.Debug("[%s] search returned %d results", s.sourceName, len(resp.Data))
 	return resp.Data, nil
 }
 
@@ -799,7 +802,7 @@ func (s *NugetService) searchADO(query string, take int) ([]SearchResult, error)
 }
 
 func (s *NugetService) searchADOContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
-	logDebug("[%s] ADO REST API search query=%q take=%d upstreams=%d", s.sourceName, query, take, len(s.adoUpstreams))
+	logging.Debug("[%s] ADO REST API search query=%q take=%d upstreams=%d", s.sourceName, query, take, len(s.adoUpstreams))
 
 	type searchResult struct {
 		results []SearchResult
@@ -836,7 +839,7 @@ func (s *NugetService) searchADOContext(ctx context.Context, query string, take 
 		case sr = <-ch:
 		}
 		if sr.err != nil {
-			logWarn("[%s] search source %s failed: %v", s.sourceName, sr.source, sr.err)
+			logging.Warn("[%s] search source %s failed: %v", s.sourceName, sr.source, sr.err)
 			lastErr = sr.err
 			continue
 		}
@@ -853,7 +856,7 @@ func (s *NugetService) searchADOContext(ctx context.Context, query string, take 
 	if len(merged) == 0 && lastErr != nil {
 		return nil, lastErr
 	}
-	logDebug("[%s] ADO search returned %d merged results", s.sourceName, len(merged))
+	logging.Debug("[%s] ADO search returned %d merged results", s.sourceName, len(merged))
 	return merged, nil
 }
 
@@ -893,7 +896,7 @@ func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, 
 			Versions:    versions,
 		})
 	}
-	logDebug("[%s] ADO local search returned %d results", s.sourceName, len(results))
+	logging.Debug("[%s] ADO local search returned %d results", s.sourceName, len(results))
 	return results, nil
 }
 
@@ -905,7 +908,7 @@ func (s *NugetService) searchUpstream(serviceIndexURL, query string, take int) (
 }
 
 func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexURL, query string, take int, prerelease bool) ([]SearchResult, error) {
-	logDebug("[upstream] searching %s for %q", serviceIndexURL, query)
+	logging.Debug("[upstream] searching %s for %q", serviceIndexURL, query)
 
 	searchBase, err := s.resolveUpstreamSearchBaseContext(ctx, serviceIndexURL)
 	if err != nil {
@@ -935,7 +938,7 @@ func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexUR
 	if err := json.NewDecoder(resp.Body).Decode(&searchResp); err != nil {
 		return nil, fmt.Errorf("decoding search response: %w", err)
 	}
-	logDebug("[upstream] %s returned %d results", serviceIndexURL, len(searchResp.Data))
+	logging.Debug("[upstream] %s returned %d results", serviceIndexURL, len(searchResp.Data))
 	return searchResp.Data, nil
 }
 
@@ -982,7 +985,7 @@ func (s *NugetService) resolveUpstreamSearchBaseContext(ctx context.Context, ser
 	}
 
 	s.upstreamSearchBases.Store(serviceIndexURL, searchBase)
-	logDebug("[upstream] cached search base for %s → %s", serviceIndexURL, searchBase)
+	logging.Debug("[upstream] cached search base for %s → %s", serviceIndexURL, searchBase)
 	return searchBase, nil
 }
 
@@ -1003,20 +1006,20 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		return ready.SearchExactContext(ctx, packageID)
 	}
 	searchStart := time.Now()
-	logDebug("[%s] looking up %q via registration index", s.sourceName, packageID)
+	logging.Debug("[%s] looking up %q via registration index", s.sourceName, packageID)
 	regURL := fmt.Sprintf("%s%s/index.json", s.regBase, strings.ToLower(packageID))
 
 	var regIdx registrationIndex
 	if err := s.getJSONContext(ctx, regURL, &regIdx); err != nil {
 		var he *httpStatusError
 		if errors.As(err, &he) && he.Code == http.StatusNotFound {
-			logDebug("[%s] %q not found (404)", s.sourceName, packageID)
+			logging.Debug("[%s] %q not found (404)", s.sourceName, packageID)
 			return nil, fmt.Errorf("package %q %w", packageID, errPackageNotFound)
 		}
 		return nil, err
 	}
 
-	logTrace("[%s] registration index for %q has %d page(s)", s.sourceName, packageID, len(regIdx.Items))
+	logging.Trace("[%s] registration index for %q has %d page(s)", s.sourceName, packageID, len(regIdx.Items))
 
 	var versions []PackageVersion
 	// Metadata comes from the newest listed stable version, falling back to
@@ -1030,7 +1033,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		items := page.Items
 		if len(items) == 0 {
 			// Page not inlined — fetch it separately.
-			logTrace("[%s] fetching registration page %d/%d: %s", s.sourceName, pi+1, len(regIdx.Items), page.ID)
+			logging.Trace("[%s] fetching registration page %d/%d: %s", s.sourceName, pi+1, len(regIdx.Items), page.ID)
 			var fullPage registrationPage
 			if err := s.getJSONContext(ctx, page.ID, &fullPage); err != nil {
 				return nil, fmt.Errorf("fetching page %s: %w", page.ID, err)
@@ -1042,7 +1045,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 			ce := &items[i].CatalogEntry
 			sv := ParseSemVer(ce.Version)
 			if !sv.IsValid() {
-				logDebug("[%s] %q: skipping version %q that NuGet cannot parse", s.sourceName, packageID, ce.Version)
+				logging.Debug("[%s] %q: skipping version %q that NuGet cannot parse", s.sourceName, packageID, ce.Version)
 				continue
 			}
 			// "listed: false" hides a version from search, but it still
@@ -1062,7 +1065,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 			if !unlisted && !sv.IsPreRelease() && newer(latestListedStableLeaf, sv) {
 				latestListedStableLeaf = ce
 			}
-			seen := NewSet[frameworkKey]()
+			seen := set.New[frameworkKey]()
 			var frameworks []TargetFramework
 			for _, dg := range ce.DependencyGroups {
 				framework := parsePackageFramework(dg.TargetFramework)
@@ -1086,7 +1089,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 	}
 
 	if len(versions) == 0 || latestLeaf == nil {
-		logDebug("[%s] %q has no versions in registration index", s.sourceName, packageID)
+		logging.Debug("[%s] %q has no versions in registration index", s.sourceName, packageID)
 		return nil, fmt.Errorf("package %q %w", packageID, errPackageNotFound)
 	}
 
@@ -1099,16 +1102,16 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		}
 	}
 
-	authors := NewSet[string]()
+	authors := set.New[string]()
 	for _, a := range meta.Authors {
 		authors.Add(a)
 	}
-	tags := NewSet[string]()
+	tags := set.New[string]()
 	for _, t := range meta.Tags {
 		tags.Add(t)
 	}
 
-	logDebug("[%s] found %q: %d versions, latest stable=%s", s.sourceName, packageID, len(versions), meta.Version)
+	logging.Debug("[%s] found %q: %d versions, latest stable=%s", s.sourceName, packageID, len(versions), meta.Version)
 
 	// Prefer the caller-supplied casing (from the csproj) — some feeds
 	// (e.g. GitHub Packages) return a lowercased id in their registration JSON.
@@ -1151,7 +1154,7 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 		pkg.AlternatePackageID = meta.Deprecation.AlternatePackage.ID
 	}
 
-	logDebug("[%s] SearchExact %q completed in %s (%d versions)", s.sourceName, packageID, time.Since(searchStart), len(versions))
+	logging.Debug("[%s] SearchExact %q completed in %s (%d versions)", s.sourceName, packageID, time.Since(searchStart), len(versions))
 	return pkg, nil
 }
 
@@ -1219,7 +1222,7 @@ func (s *NugetService) getJSON(u string, dst any) error {
 }
 
 func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) error {
-	logTrace("[%s] GET %s", s.sourceName, u)
+	logging.Trace("[%s] GET %s", s.sourceName, u)
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -1228,14 +1231,14 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 	resp, err := s.client.Do(req)
 	elapsed := time.Since(start)
 	if err != nil {
-		logTrace("[%s] GET %s failed after %s: %v", s.sourceName, u, elapsed, err)
+		logging.Trace("[%s] GET %s failed after %s: %v", s.sourceName, u, elapsed, err)
 		return err
 	}
 	// Retry once on transient HTTP errors.
 	if isTransientHTTP(resp.StatusCode) {
 		resp.Body.Close()
 		jitter := 500 + rand.Intn(1000)
-		logWarn("[%s] GET %s → %d, retrying in %dms...", s.sourceName, u, resp.StatusCode, jitter)
+		logging.Warn("[%s] GET %s → %d, retrying in %dms...", s.sourceName, u, resp.StatusCode, jitter)
 		timer := time.NewTimer(time.Duration(jitter) * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -1249,12 +1252,12 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 		}
 		resp, err = s.client.Do(req)
 		if err != nil {
-			logWarn("[%s] GET %s retry failed: %v", s.sourceName, u, err)
+			logging.Warn("[%s] GET %s retry failed: %v", s.sourceName, u, err)
 			return err
 		}
 	}
 	defer resp.Body.Close()
-	logTrace("[%s] GET %s → %d (%s)", s.sourceName, u, resp.StatusCode, time.Since(start))
+	logging.Trace("[%s] GET %s → %d (%s)", s.sourceName, u, resp.StatusCode, time.Since(start))
 	if resp.StatusCode != http.StatusOK {
 		return &httpStatusError{Code: resp.StatusCode, URL: u}
 	}
@@ -1264,7 +1267,7 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 		return errXMLResponse
 	}
 	err = json.NewDecoder(body).Decode(dst)
-	logTrace("[%s] JSON decode %s (%s)", s.sourceName, u, time.Since(decStart))
+	logging.Trace("[%s] JSON decode %s (%s)", s.sourceName, u, time.Since(decStart))
 	return err
 }
 
@@ -1367,39 +1370,39 @@ func FetchGitHubReleases(owner, repo string, limit int) ([]GitHubRelease, error)
 
 func FetchGitHubReleasesContext(ctx context.Context, owner, repo string, limit int) ([]GitHubRelease, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d", owner, repo, limit)
-	logTrace("FetchGitHubReleases: GET %s", apiURL)
+	logging.Trace("FetchGitHubReleases: GET %s", apiURL)
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
-		logTrace("FetchGitHubReleases: request error: %v", err)
+		logging.Trace("FetchGitHubReleases: request error: %v", err)
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	resp, err := githubClient.Do(req)
 	if err != nil {
-		logTrace("FetchGitHubReleases: fetch error: %v", err)
+		logging.Trace("FetchGitHubReleases: fetch error: %v", err)
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		logTrace("FetchGitHubReleases: %s/%s returned HTTP %d", owner, repo, resp.StatusCode)
+		logging.Trace("FetchGitHubReleases: %s/%s returned HTTP %d", owner, repo, resp.StatusCode)
 		return nil, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
 	}
 	var releases []GitHubRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		logTrace("FetchGitHubReleases: decode error: %v", err)
+		logging.Trace("FetchGitHubReleases: decode error: %v", err)
 		return nil, err
 	}
-	logTrace("FetchGitHubReleases: %s/%s returned %d release(s)", owner, repo, len(releases))
+	logging.Trace("FetchGitHubReleases: %s/%s returned %d release(s)", owner, repo, len(releases))
 	return releases, nil
 }
 
 // FetchGitHubReleaseByTag returns the release for a specific tag.
 // Tries the exact version string first, then with a "v" prefix.
 func FetchGitHubReleaseByTag(owner, repo, version string) (*GitHubRelease, error) {
-	logTrace("FetchGitHubReleaseByTag: %s/%s tag=%s", owner, repo, version)
+	logging.Trace("FetchGitHubReleaseByTag: %s/%s tag=%s", owner, repo, version)
 	for _, tag := range []string{version, "v" + version} {
 		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, tag)
-		logTrace("FetchGitHubReleaseByTag: trying GET %s", apiURL)
+		logging.Trace("FetchGitHubReleaseByTag: trying GET %s", apiURL)
 		req, err := http.NewRequest("GET", apiURL, nil)
 		if err != nil {
 			continue
@@ -1407,23 +1410,23 @@ func FetchGitHubReleaseByTag(owner, repo, version string) (*GitHubRelease, error
 		req.Header.Set("Accept", "application/vnd.github.v3+json")
 		resp, err := githubClient.Do(req)
 		if err != nil {
-			logTrace("FetchGitHubReleaseByTag: fetch error for tag %s: %v", tag, err)
+			logging.Trace("FetchGitHubReleaseByTag: fetch error for tag %s: %v", tag, err)
 			continue
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			logTrace("FetchGitHubReleaseByTag: tag %s returned HTTP %d", tag, resp.StatusCode)
+			logging.Trace("FetchGitHubReleaseByTag: tag %s returned HTTP %d", tag, resp.StatusCode)
 			continue
 		}
 		var rel GitHubRelease
 		if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-			logTrace("FetchGitHubReleaseByTag: decode error for tag %s: %v", tag, err)
+			logging.Trace("FetchGitHubReleaseByTag: decode error for tag %s: %v", tag, err)
 			continue
 		}
-		logTrace("FetchGitHubReleaseByTag: found release %q for tag %s", rel.Name, tag)
+		logging.Trace("FetchGitHubReleaseByTag: found release %q for tag %s", rel.Name, tag)
 		return &rel, nil
 	}
-	logTrace("FetchGitHubReleaseByTag: no release found for %s/%s tag %s", owner, repo, version)
+	logging.Trace("FetchGitHubReleaseByTag: no release found for %s/%s tag %s", owner, repo, version)
 	return nil, fmt.Errorf("no release found for %s/%s tag %s", owner, repo, version)
 }
 
@@ -1436,7 +1439,7 @@ func (s *NugetService) fetchNuspec(flatBase, packageID, version string) string {
 func (s *NugetService) fetchNuspecContext(ctx context.Context, flatBase, packageID, version string) string {
 	lower := strings.ToLower(packageID)
 	u := fmt.Sprintf("%s/%s/%s/%s.nuspec", flatBase, lower, version, lower)
-	logTrace("fetchNuspec: GET %s", u)
+	logging.Trace("fetchNuspec: GET %s", u)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return ""
@@ -1447,13 +1450,13 @@ func (s *NugetService) fetchNuspecContext(ctx context.Context, flatBase, package
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		logTrace("fetchNuspec: %s/%s returned HTTP %d", packageID, version, resp.StatusCode)
+		logging.Trace("fetchNuspec: %s/%s returned HTTP %d", packageID, version, resp.StatusCode)
 		return ""
 	}
 	const maxNuspecSize = 4 * 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxNuspecSize+1))
 	if err != nil || len(body) > maxNuspecSize {
-		logDebug("fetchNuspec: could not read complete manifest for %s/%s", packageID, version)
+		logging.Debug("fetchNuspec: could not read complete manifest for %s/%s", packageID, version)
 		return ""
 	}
 	return string(body)
@@ -1502,7 +1505,7 @@ func (s *NugetService) FetchNuspecContext(ctx context.Context, packageID, versio
 		return ready.FetchNuspecContext(ctx, packageID, version)
 	}
 	if s.flatBase == "" {
-		logTrace("FetchNuspec: [%s] no PackageBaseAddress available", s.sourceName)
+		logging.Trace("FetchNuspec: [%s] no PackageBaseAddress available", s.sourceName)
 		return ""
 	}
 	return s.fetchNuspecContext(ctx, s.flatBase, packageID, version)

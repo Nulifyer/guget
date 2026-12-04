@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -76,7 +77,7 @@ func (m *App) addSourceProblem(pkgName, version string, targets []mutationTarget
 // refusalStatus logs a refused action in full and shows it on the status
 // row, pointing at the log panel when the row cannot hold the reason.
 func (m *App) refusalStatus(action, problem string) ui.Effect {
-	logWarn("%s: %s", action, problem)
+	logging.Warn("%s: %s", action, problem)
 	text := "▲ " + action + ": " + problem
 	if style.Width(text) > m.layoutWidth()-6 {
 		text = "▲ " + action + " (l for logs): " + problem
@@ -207,7 +208,7 @@ func (m *App) startMutation(verb, packageID, version string, targets []mutationT
 		}
 		snapshot, revisions, reconcileErr := reconcileMutationSnapshot(previous, result.Changed, newProjectParser())
 		if reconcileErr != nil {
-			logWarn("Saved package files; full reconciliation required: %v", reconcileErr)
+			logging.Warn("Saved package files; full reconciliation required: %v", reconcileErr)
 			return completion
 		}
 		completion.reload = false

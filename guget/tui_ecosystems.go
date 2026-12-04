@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -176,7 +177,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		inputs = mergeWorkspaceInputPaths(nil, inputs)
 		states, err := readWatchedFileStates(nil, inputs)
 		if err != nil {
-			logWarn("reading ecosystem inputs: %v", err)
+			logging.Warn("reading ecosystem inputs: %v", err)
 		}
 		// Load may have read an older revision of a file written while it
 		// ran; leave such a file without a baseline so the watcher reloads.
@@ -281,7 +282,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
 	}
 	m.eco.loading = false
 	for _, warning := range msg.warnings {
-		logWarn("%s", warning)
+		logging.Warn("%s", warning)
 	}
 	m.eco.inputs = msg.inputs
 	if m.watchInputs != nil && len(msg.inputs) > 0 {
@@ -336,7 +337,7 @@ func (m *App) reconcileEcoPackages() {
 	keys = slices.Compact(keys)
 	signature := strings.Join(keys, "\x03")
 	if m.eco.registries != "" && signature != m.eco.registries {
-		go logInfo("Package registries changed; refreshing the registry data of other ecosystems' packages")
+		go logging.Info("Package registries changed; refreshing the registry data of other ecosystems' packages")
 		m.eco.packages = nil
 	}
 	m.eco.registries = signature

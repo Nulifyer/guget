@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -29,7 +30,7 @@ func (s *startupSelection) HandleEvent(msg ui.Event) ui.Effect {
 	if loaded, ok := msg.(ecosystemsLoadedMsg); ok && !s.done && loaded.generation == s.eco.generation {
 		s.done = true
 		if !s.selectManifest(s.manifest) {
-			logWarn("--select: no project in %s has the manifest %s", s.projectDir, s.manifest)
+			logging.Warn("--select: no project in %s has the manifest %s", s.projectDir, s.manifest)
 		}
 	}
 	return effect

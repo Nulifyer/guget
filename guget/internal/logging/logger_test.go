@@ -1,4 +1,4 @@
-package main
+package logging
 
 import (
 	"bytes"
@@ -8,14 +8,14 @@ import (
 
 func TestLoggingRedactsCredentialsAndSensitiveQueryValues(t *testing.T) {
 	var output bytes.Buffer
-	oldLog := logCurrent()
-	t.Cleanup(func() { logRestore(oldLog) })
-	logSetOutput(&output)
-	logSetLevel(LogLevelTrace)
-	logSetColor(false)
-	logRegisterSecret("super-secret-value")
+	oldLog := Current()
+	t.Cleanup(func() { Restore(oldLog) })
+	SetOutput(&output)
+	SetLevel(LevelTrace)
+	SetColor(false)
+	RegisterSecret("super-secret-value")
 
-	logError("request https://user:pass@example.test/index.json?token=abc123 failed: %s", "super-secret-value")
+	Error("request https://user:pass@example.test/index.json?token=abc123 failed: %s", "super-secret-value")
 	got := output.String()
 	for _, secret := range []string{"user:pass", "abc123", "super-secret-value"} {
 		if strings.Contains(got, secret) {

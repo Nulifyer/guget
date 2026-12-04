@@ -15,6 +15,7 @@ import (
 	"text/template"
 	"text/template/parse"
 
+	"github.com/nulifyer/guget/internal/logging"
 	"golang.org/x/term"
 )
 
@@ -398,7 +399,7 @@ func renderCLIResult(format cliFormat, noHeaders bool, result cliResult) ([]byte
 			return nil, err
 		}
 	}
-	return []byte(redactCredentials(buffer.String())), nil
+	return []byte(logging.RedactCredentials(buffer.String())), nil
 }
 
 func marshalCLIJSON(value any, indent bool) ([]byte, error) {

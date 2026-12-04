@@ -3,11 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/nulifyer/guget/internal/ui"
-	text "github.com/nulifyer/guget/internal/ui/text"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -380,7 +382,7 @@ func (m *App) renderDetailVersionList(row packageRow, w int) string {
 		}
 	}
 
-	pinnedSeen := NewSet[string]()
+	pinnedSeen := set.New[string]()
 	var pinnedAfter []PackageVersion
 	for i, v := range displayVersions {
 		if i < limit {

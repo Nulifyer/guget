@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // dotNetFrameworkName mirrors NuGetFramework.DotNetFrameworkName for tests.
@@ -306,8 +308,8 @@ func packageVersionFor(version string, frameworks ...string) PackageVersion {
 	return v
 }
 
-func targetsOf(frameworks ...string) Set[TargetFramework] {
-	targets := NewSet[TargetFramework]()
+func targetsOf(frameworks ...string) set.Set[TargetFramework] {
+	targets := set.New[TargetFramework]()
 	for _, f := range frameworks {
 		targets.Add(ParseTargetFramework(f))
 	}
@@ -318,7 +320,7 @@ func TestCompatibilityForTargets(t *testing.T) {
 	cases := []struct {
 		name       string
 		version    PackageVersion
-		targets    Set[TargetFramework]
+		targets    set.Set[TargetFramework]
 		want       FrameworkCompatibility
 		compatible bool
 	}{
@@ -353,7 +355,7 @@ func TestPickerCursorAndAvailableAgree(t *testing.T) {
 		packageVersionFor("2.0.0", ".NETStandard2.0"),
 		packageVersionFor("1.0.0"),
 	}
-	for _, targets := range []Set[TargetFramework]{
+	for _, targets := range []set.Set[TargetFramework]{
 		targetsOf("net8.0"), targetsOf("net8.0", "$(Unknown)"), targetsOf("$(Unknown)"),
 		targetsOf("net48"), targetsOf("net8.0-windows"), targetsOf("netstandard1.6"), targetsOf(),
 	} {

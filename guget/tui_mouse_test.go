@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -16,7 +17,7 @@ func newMouseTestApp() *App {
 			Width:           120,
 			Height:          30,
 			Results:         make(map[string]nugetResult),
-			PendingPackages: NewSet[string](),
+			PendingPackages: set.New[string](),
 		},
 		projects: projectPanel{
 			items: []projectItem{{name: "All"}, {name: "One"}, {name: "Two"}},
@@ -356,7 +357,7 @@ func TestVersionPickerRowClickSelectsWithoutApplying(t *testing.T) {
 	app.picker = newVersionPicker(app, "Example", []PackageVersion{
 		{SemVer: ParseSemVer("2.0.0")},
 		{SemVer: ParseSemVer("1.0.0")},
-	}, NewSet[TargetFramework](), nil, false)
+	}, set.New[TargetFramework](), nil, false)
 	_ = app.picker.Render()
 	regions := app.picker.MouseRegions()
 	row := regions[2] // close, first row, second row
@@ -455,7 +456,7 @@ func TestLocationPickerRequiresAddButton(t *testing.T) {
 
 func TestConfirmationButtonRequiresExplicitClick(t *testing.T) {
 	app := newMouseTestApp()
-	packages := NewSet[PackageReference]()
+	packages := set.New[PackageReference]()
 	packages.Add(PackageReference{Name: "Example"})
 	app.ctx.ParsedProjects = []*ParsedProject{{FilePath: "App.csproj", Packages: packages}}
 	app.confirmRemove = newConfirmRemove(app, "Example")

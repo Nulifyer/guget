@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	editplan "github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/msbuildstatic"
 	"github.com/nulifyer/guget/internal/packageops"
 	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // mutationTarget records an explicit add location when the TUI location picker
@@ -96,7 +98,7 @@ func planPackageMutation(verb, packageID, version string, targets []mutationTarg
 			checkedImports = true
 			if reason := unmodeledMSBuildImports(); reason != "" {
 				reportUnmodeledImports(reason)
-				logDebug("%s %s uses MSBuild evaluation: %s", verb, packageID, reason)
+				logging.Debug("%s %s uses MSBuild evaluation: %s", verb, packageID, reason)
 				staticOwnership = false
 				return false
 			}
@@ -373,7 +375,7 @@ func evaluatedMutationProject(ctx context.Context, project *ParsedProject, packa
 		return nil, fmt.Errorf("%s has evaluated central-package configuration that cannot be assigned to a unique add target safely", project.FileName)
 	}
 	copy := *project
-	copy.Packages = NewSet[PackageReference]()
+	copy.Packages = set.New[PackageReference]()
 	copy.PackageSources = make(map[string]string)
 	var first *packageops.PackageUse
 	for _, use := range snapshot.PackageUses {

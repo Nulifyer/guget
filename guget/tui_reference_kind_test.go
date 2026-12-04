@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/set"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -23,7 +24,7 @@ func TestDetailNamesGlobalAndPrivateAssetReferences(t *testing.T) {
 	// project importing it.
 	project := m.selectedProject()
 	owner := filepath.Join(filepath.Dir(path), "Directory.Packages.props")
-	project.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "1.0.0", Global: true, PrivateAssets: "All"}: {}}
+	project.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "1.0.0", Global: true, PrivateAssets: "All"}: {}}
 	project.PackageSources = map[string]string{"a": owner}
 	m.rebuildPackageRows()
 	m.selectPackageByName("A")

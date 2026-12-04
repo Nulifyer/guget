@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // add and remove for ecosystems other than NuGet: the adapter plans the
@@ -103,7 +104,7 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 			case timedOut:
 				return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 			}
-			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, redactCredentials(err.Error()))
+			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
 		}
 		if !versionPublished(info, p.adapter.Versioning(), version) {
 			cancel()

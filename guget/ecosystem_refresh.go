@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // guget edits manifests itself but cannot resolve a lockfile without the
@@ -145,7 +146,7 @@ func runRefresh(ctx context.Context, step lockfileRefresh) error {
 // their output is logged when one fails.
 func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) error {
 	for _, c := range step.commands {
-		logInfo("%s %s: %s (in %s)", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), c.Dir)
+		logging.Info("%s %s: %s (in %s)", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), c.Dir)
 		cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
 		cmd.Dir = c.Dir
 		if len(c.Env) > 0 {
@@ -166,10 +167,10 @@ func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) e
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
 			err = fmt.Errorf("%s is not installed or not on PATH", c.Argv[0])
-			logWarn("%s %s failed: %v", step.gerund(), step.lockfile, err)
+			logging.Warn("%s %s failed: %v", step.gerund(), step.lockfile, err)
 			return err
 		case err != nil:
-			logWarn("%s %s failed: %s: %v\n%s", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), err, strings.TrimSpace(string(out)))
+			logging.Warn("%s %s failed: %s: %v\n%s", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), err, strings.TrimSpace(string(out)))
 			return err
 		}
 	}

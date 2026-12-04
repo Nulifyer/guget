@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 func TestMutationPlanReportsSkippedAndRefusedPins(t *testing.T) {
@@ -85,7 +86,7 @@ func TestBulkMutationPlanningFailureWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing := &ParsedProject{FilePath: invalid, Packages: NewSet[PackageReference]()}
+	missing := &ParsedProject{FilePath: invalid, Packages: set.New[PackageReference]()}
 	m := NewApp(root, &workspaceSnapshot{ParsedProjects: []*ParsedProject{project, missing}}, nil, BuiltFlags{})
 	m.ctx.Width = 120
 	before, _ := os.ReadFile(valid)

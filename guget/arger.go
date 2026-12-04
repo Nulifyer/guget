@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
 	xterm "golang.org/x/term"
 )
 
@@ -196,7 +197,7 @@ func RegisterFlag(f IFlag) {
 		aliasToFlag[alias] = f
 	}
 	registeredFlags[f.GetName()] = f
-	logDebug("Registered flag %s with aliases %v", f.GetName(), f.GetAliases())
+	logging.Debug("Registered flag %s with aliases %v", f.GetName(), f.GetAliases())
 }
 
 func validateFlag(f IFlag) {
@@ -220,7 +221,7 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 	}
 
 	args := os.Args[1:]
-	logTrace("Start Parse args: %v", args)
+	logging.Trace("Start Parse args: %v", args)
 
 	var (
 		parsedFlags      = make(map[string]IParsedFlag)
@@ -244,7 +245,7 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 				if _, ok := lastFlag.(Flag[bool]); ok {
 					if lastFlag.(Flag[bool]).Parser == nil {
 						parsedFlags[lastFlag.GetName()] = ParsedFlag[bool]{flag: func() *Flag[bool] { f := lastFlag.(Flag[bool]); return &f }(), Value: true}
-						logDebug("Set switch flag %s = true", lastFlag.GetName())
+						logging.Debug("Set switch flag %s = true", lastFlag.GetName())
 						lastFlag = nil
 					}
 				}
@@ -252,13 +253,13 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 				usageError("Unknown flag: %s", arg)
 			}
 		} else if lastFlag != nil {
-			logTrace("Parsing value %s for flag %s", arg, lastFlag.GetName())
+			logging.Trace("Parsing value %s for flag %s", arg, lastFlag.GetName())
 			pf, err := lastFlag.parse(arg)
 			if err != nil {
 				flagError(lastFlag, "Failed to parse value. %s", err.Error())
 			}
 			parsedFlags[lastFlag.GetName()] = pf
-			logDebug("Parsed flag %s = %v", lastFlag.GetName(), pf.GetValue())
+			logging.Debug("Parsed flag %s = %v", lastFlag.GetName(), pf.GetValue())
 			lastFlag = nil
 		} else {
 			positionalValues = append(positionalValues, arg)
@@ -274,13 +275,13 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 		found := false
 		for _, flag := range registeredFlags {
 			if _, exists := parsedFlags[flag.GetName()]; !exists && flag.GetPositional() {
-				logTrace("Parsing positional value %s for flag %s", value, flag.GetName())
+				logging.Trace("Parsing positional value %s for flag %s", value, flag.GetName())
 				pf, err := flag.parse(value)
 				if err != nil {
 					flagError(flag, "Failed to parse value. %s", err.Error())
 				}
 				parsedFlags[flag.GetName()] = pf
-				logDebug("Assigned positional %s = %v", flag.GetName(), pf.GetValue())
+				logging.Debug("Assigned positional %s = %v", flag.GetName(), pf.GetValue())
 				found = true
 				break
 			}
@@ -295,7 +296,7 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 		if _, exists := parsedFlags[flag.GetName()]; !exists {
 			if def := flag.defaultParsed(); def != nil {
 				parsedFlags[flag.GetName()] = def
-				logDebug("Applying default for flag %s = %v", flag.GetName(), def.GetValue())
+				logging.Debug("Applying default for flag %s = %v", flag.GetName(), def.GetValue())
 			}
 		}
 	}
@@ -408,13 +409,13 @@ func wrapText(s string, maxWidth int) []string {
 func Optional[T any](v T) *T { return &v }
 
 func usageError(format string, args ...any) {
-	logError(format, args...)
+	logging.Error(format, args...)
 	PrintUsage()
 	os.Exit(1)
 }
 
 func flagError(f IFlag, format string, args ...any) {
-	logError("error with flag %s (%s): %s", f.GetName(), strings.Join(f.GetAliases(), ", "), fmt.Sprintf(format, args...))
+	logging.Error("error with flag %s (%s): %s", f.GetName(), strings.Join(f.GetAliases(), ", "), fmt.Sprintf(format, args...))
 	PrintUsage()
 	os.Exit(1)
 }
@@ -422,11 +423,11 @@ func flagError(f IFlag, format string, args ...any) {
 func GetFlag[T any](flags map[string]IParsedFlag, name string) T {
 	pf, exists := flags[name]
 	if !exists {
-		logFatal("Flag %s was not registered", name)
+		logging.Fatal("Flag %s was not registered", name)
 	}
 	typed, ok := pf.(ParsedFlag[T])
 	if !ok {
-		logFatal("Flag %s is not of expected type", name)
+		logging.Fatal("Flag %s is not of expected type", name)
 	}
 	return typed.Value
 }

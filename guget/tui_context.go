@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/nulifyer/guget/internal/set"
 	spinner "github.com/nulifyer/guget/internal/ui/spinner"
 )
 
@@ -23,7 +24,7 @@ type AppContext struct {
 	Loading         bool
 	LoadingDone     int
 	LoadingTotal    int
-	PendingPackages Set[string]
+	PendingPackages set.Set[string]
 	Spinner         spinner.Model
 	Restoring       bool
 	Reloading       bool

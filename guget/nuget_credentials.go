@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 var errProviderNotApplicable = errors.New("provider does not handle this source")
@@ -159,10 +161,10 @@ func fetchFromCredentialProvider(sourceURL, sourceName string, isRetry bool) (*s
 
 	for r := range results {
 		if r.err == nil && (r.cred.Username != "" || r.cred.Password != "") {
-			logDebug("[%s] credential provider %s supplied credentials", sourceName, r.name)
+			logging.Debug("[%s] credential provider %s supplied credentials", sourceName, r.name)
 			return r.cred, nil
 		}
-		logDebug("[%s] provider %s: %v", sourceName, r.name, r.err)
+		logging.Debug("[%s] provider %s: %v", sourceName, r.name, r.err)
 	}
 	return nil, fmt.Errorf("no credential provider succeeded for %q", sourceName)
 }
@@ -189,9 +191,9 @@ func clearCredentialProviderCache() {
 		if _, err := os.Stat(dir); err != nil {
 			continue
 		}
-		logDebug("clearing credential provider cache: %s", dir)
+		logging.Debug("clearing credential provider cache: %s", dir)
 		if err := os.RemoveAll(dir); err != nil {
-			logDebug("failed to clear credential cache %s: %v", dir, err)
+			logging.Debug("failed to clear credential cache %s: %v", dir, err)
 		}
 	}
 }
@@ -216,7 +218,7 @@ func findCredentialProviders() []credentialProvider {
 		}
 		key := strings.ToLower(abs)
 		if seen[key] {
-			logTrace("findCredentialProviders: skipping duplicate %q", p.path)
+			logging.Trace("findCredentialProviders: skipping duplicate %q", p.path)
 			return
 		}
 		seen[key] = true
@@ -224,7 +226,7 @@ func findCredentialProviders() []credentialProvider {
 	}
 
 	if envPaths := os.Getenv("NUGET_NETCORE_PLUGIN_PATHS"); envPaths != "" {
-		logTrace("findCredentialProviders: NUGET_NETCORE_PLUGIN_PATHS=%q", envPaths)
+		logging.Trace("findCredentialProviders: NUGET_NETCORE_PLUGIN_PATHS=%q", envPaths)
 		for _, p := range strings.Split(envPaths, string(os.PathListSeparator)) {
 			p = strings.TrimSpace(p)
 			if p == "" {
@@ -237,7 +239,7 @@ func findCredentialProviders() []credentialProvider {
 	}
 
 	if envPaths := os.Getenv("NUGET_PLUGIN_PATHS"); envPaths != "" {
-		logTrace("findCredentialProviders: NUGET_PLUGIN_PATHS=%q", envPaths)
+		logging.Trace("findCredentialProviders: NUGET_PLUGIN_PATHS=%q", envPaths)
 		for _, p := range strings.Split(envPaths, string(os.PathListSeparator)) {
 			p = strings.TrimSpace(p)
 			if p == "" {
@@ -250,7 +252,7 @@ func findCredentialProviders() []credentialProvider {
 	}
 
 	if envPaths := os.Getenv("NUGET_CREDENTIALPROVIDER_PLUGIN_PATHS"); envPaths != "" {
-		logTrace("findCredentialProviders: NUGET_CREDENTIALPROVIDER_PLUGIN_PATHS=%q", envPaths)
+		logging.Trace("findCredentialProviders: NUGET_CREDENTIALPROVIDER_PLUGIN_PATHS=%q", envPaths)
 		for _, dir := range strings.Split(envPaths, string(os.PathListSeparator)) {
 			for _, p := range findProvidersInDir(dir) {
 				add(p)
@@ -260,14 +262,14 @@ func findCredentialProviders() []credentialProvider {
 
 	if home, err := os.UserHomeDir(); err == nil {
 		netcoreDir := filepath.Join(home, ".nuget", "plugins", "netcore")
-		logTrace("findCredentialProviders: scanning %q", netcoreDir)
+		logging.Trace("findCredentialProviders: scanning %q", netcoreDir)
 		for _, p := range findProvidersInDir(netcoreDir) {
 			add(p)
 		}
 
 		if runtime.GOOS == "windows" {
 			netfxDir := filepath.Join(home, ".nuget", "plugins", "netfx")
-			logTrace("findCredentialProviders: scanning %q", netfxDir)
+			logging.Trace("findCredentialProviders: scanning %q", netfxDir)
 			for _, p := range findProvidersInDir(netfxDir) {
 				add(p)
 			}
@@ -277,7 +279,7 @@ func findCredentialProviders() []credentialProvider {
 	if runtime.GOOS == "windows" {
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 			v1Dir := filepath.Join(localAppData, "NuGet", "CredentialProviders")
-			logTrace("findCredentialProviders: scanning V1 dir %q", v1Dir)
+			logging.Trace("findCredentialProviders: scanning V1 dir %q", v1Dir)
 			for _, p := range findV1ProvidersInDir(v1Dir) {
 				add(p)
 			}
@@ -288,7 +290,7 @@ func findCredentialProviders() []credentialProvider {
 		add(p)
 	}
 
-	logTrace("findCredentialProviders: found %d provider(s)", len(providers))
+	logging.Trace("findCredentialProviders: found %d provider(s)", len(providers))
 	return providers
 }
 
@@ -297,7 +299,7 @@ func findCredentialProviders() []credentialProvider {
 func findProvidersInDir(dir string) []credentialProvider {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		logTrace("findProvidersInDir: cannot read %q: %v", dir, err)
+		logging.Trace("findProvidersInDir: cannot read %q: %v", dir, err)
 		return nil
 	}
 	var providers []credentialProvider
@@ -311,14 +313,14 @@ func findProvidersInDir(dir string) []credentialProvider {
 		if runtime.GOOS == "windows" {
 			exePath := filepath.Join(subDir, name+".exe")
 			if _, err := os.Stat(exePath); err == nil {
-				logTrace("findProvidersInDir: found exe provider %q", exePath)
+				logging.Trace("findProvidersInDir: found exe provider %q", exePath)
 				providers = append(providers, credentialProvider{path: exePath, isDLL: false})
 				continue
 			}
 		} else {
 			exePath := filepath.Join(subDir, name)
 			if _, err := os.Stat(exePath); err == nil {
-				logTrace("findProvidersInDir: found provider %q", exePath)
+				logging.Trace("findProvidersInDir: found provider %q", exePath)
 				providers = append(providers, credentialProvider{path: exePath, isDLL: false})
 				continue
 			}
@@ -326,12 +328,12 @@ func findProvidersInDir(dir string) []credentialProvider {
 
 		dllPath := filepath.Join(subDir, name+".dll")
 		if _, err := os.Stat(dllPath); err == nil {
-			logTrace("findProvidersInDir: found DLL provider %q", dllPath)
+			logging.Trace("findProvidersInDir: found DLL provider %q", dllPath)
 			providers = append(providers, credentialProvider{path: dllPath, isDLL: true})
 			continue
 		}
 
-		logTrace("findProvidersInDir: no executable or DLL found in %q", subDir)
+		logging.Trace("findProvidersInDir: no executable or DLL found in %q", subDir)
 	}
 	return providers
 }
@@ -340,7 +342,7 @@ func findProvidersInDir(dir string) []credentialProvider {
 func findV1ProvidersInDir(dir string) []credentialProvider {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		logTrace("findV1ProvidersInDir: cannot read %q: %v", dir, err)
+		logging.Trace("findV1ProvidersInDir: cannot read %q: %v", dir, err)
 		return nil
 	}
 	var providers []credentialProvider
@@ -349,7 +351,7 @@ func findV1ProvidersInDir(dir string) []credentialProvider {
 		if !entry.IsDir() {
 			if strings.HasPrefix(nameLower, "credentialprovider") && strings.HasSuffix(nameLower, ".exe") {
 				p := filepath.Join(dir, entry.Name())
-				logTrace("findV1ProvidersInDir: found %q", p)
+				logging.Trace("findV1ProvidersInDir: found %q", p)
 				providers = append(providers, credentialProvider{path: p, isDLL: false})
 			}
 			continue
@@ -362,7 +364,7 @@ func findV1ProvidersInDir(dir string) []credentialProvider {
 			subLower := strings.ToLower(sub.Name())
 			if !sub.IsDir() && strings.HasPrefix(subLower, "credentialprovider") && strings.HasSuffix(subLower, ".exe") {
 				p := filepath.Join(dir, entry.Name(), sub.Name())
-				logTrace("findV1ProvidersInDir: found %q", p)
+				logging.Trace("findV1ProvidersInDir: found %q", p)
 				providers = append(providers, credentialProvider{path: p, isDLL: false})
 			}
 		}
@@ -394,12 +396,12 @@ func findPluginsOnPath() []credentialProvider {
 			fullPath := filepath.Join(dir, name)
 			if runtime.GOOS == "windows" {
 				if strings.HasSuffix(nameLower, ".exe") || strings.HasSuffix(nameLower, ".bat") {
-					logTrace("findPluginsOnPath: found %q", fullPath)
+					logging.Trace("findPluginsOnPath: found %q", fullPath)
 					providers = append(providers, credentialProvider{path: fullPath, isDLL: false})
 				}
 			} else {
 				if info, err := entry.Info(); err == nil && info.Mode()&0111 != 0 {
-					logTrace("findPluginsOnPath: found %q", fullPath)
+					logging.Trace("findPluginsOnPath: found %q", fullPath)
 					isDLL := strings.HasSuffix(nameLower, ".dll")
 					providers = append(providers, credentialProvider{path: fullPath, isDLL: isDLL})
 				}
@@ -423,7 +425,7 @@ func invokeProvider(provider credentialProvider, sourceURL string, isRetry bool)
 		return nil, err
 	}
 
-	logDebug("[%s] V2 returned no credentials, trying V1 protocol", name)
+	logging.Debug("[%s] V2 returned no credentials, trying V1 protocol", name)
 	return invokeProviderV1(provider, sourceURL, isRetry)
 }
 
@@ -444,7 +446,7 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 	if provider.isDLL {
 		dotnetArgs := append([]string{"exec", provider.path}, args...)
 		cmd = exec.CommandContext(ctx, "dotnet", dotnetArgs...)
-		logTrace("invokeProviderV1: running dotnet exec %s", filepath.Base(provider.path))
+		logging.Trace("invokeProviderV1: running dotnet exec %s", filepath.Base(provider.path))
 	} else {
 		cmd = exec.CommandContext(ctx, provider.path, args...)
 	}
@@ -455,28 +457,28 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 	if err != nil {
 		return nil, fmt.Errorf("provider exited non-zero: %w", err)
 	}
-	logTrace("invokeProviderV1: %s produced %d bytes of output", filepath.Base(provider.path), len(out))
+	logging.Trace("invokeProviderV1: %s produced %d bytes of output", filepath.Base(provider.path), len(out))
 
 	// Credential providers sometimes emit informational lines to stdout before
 	// the JSON payload (e.g. "INFO: ..."). Find the first '{' to locate the JSON.
 	jsonStart := bytes.IndexByte(out, '{')
 	if jsonStart >= 0 {
-		logTrace("invokeProviderV1: JSON found at offset %d (preamble: %d bytes)", jsonStart, jsonStart)
+		logging.Trace("invokeProviderV1: JSON found at offset %d (preamble: %d bytes)", jsonStart, jsonStart)
 		var resp credentialProviderResponse
 		if err := json.Unmarshal(out[jsonStart:], &resp); err != nil {
 			return nil, fmt.Errorf("parsing provider output: %w", err)
 		}
-		logTrace("invokeProviderV1: JSON parsed OK (username=%q, password=%d chars)", resp.Username, len(resp.Password))
+		logging.Trace("invokeProviderV1: JSON parsed OK (username=%q, password=%d chars)", resp.Username, len(resp.Password))
 		return &sourceCredential{Username: resp.Username, Password: resp.Password}, nil
 	}
 
 	// Fallback: some providers emit credentials as log lines instead of JSON, e.g.:
 	//   [Information] [CredentialProvider]Username: VssSessionToken
 	//   [Information] [CredentialProvider]Password: abc123
-	logTrace("invokeProviderV1: no JSON found, trying log-line parse")
+	logging.Trace("invokeProviderV1: no JSON found, trying log-line parse")
 	cred := parseLogLineCredentials(out)
 	if cred != nil {
-		logTrace("invokeProviderV1: log-line parse OK (username=%q, password=%d chars)", cred.Username, len(cred.Password))
+		logging.Trace("invokeProviderV1: log-line parse OK (username=%q, password=%d chars)", cred.Username, len(cred.Password))
 		return cred, nil
 	}
 
@@ -537,7 +539,7 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 	if handshake.Method != "Handshake" {
 		return nil, fmt.Errorf("V2: expected Handshake, got %q", handshake.Method)
 	}
-	logTrace("invokeProviderV2: received Handshake (RequestId=%s)", handshake.RequestId)
+	logging.Trace("invokeProviderV2: received Handshake (RequestId=%s)", handshake.RequestId)
 
 	// Handshake succeeded — provider speaks V2, so all errors below
 	// wrap errProviderNotApplicable to skip V1 fallback.
@@ -549,7 +551,7 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 		Method:    "Handshake",
 		Payload:   json.RawMessage(`{"ResponseCode":"Success","ProtocolVersion":"2.0.0"}`),
 	})
-	logTrace("invokeProviderV2: sent Handshake response")
+	logging.Trace("invokeProviderV2: sent Handshake response")
 
 	// 3. Send GetAuthenticationCredentials Request.
 	credReqId := newRequestID()
@@ -565,16 +567,16 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 		Method:    "GetAuthenticationCredentials",
 		Payload:   json.RawMessage(payloadJSON),
 	})
-	logTrace("invokeProviderV2: sent GetAuthenticationCredentials (RequestId=%s, Uri=%s)", credReqId, sourceURL)
+	logging.Trace("invokeProviderV2: sent GetAuthenticationCredentials (RequestId=%s, Uri=%s)", credReqId, sourceURL)
 
 	// 4. Read messages until we get the credential response.
 	for scanner.Scan() {
 		var msg pluginMessage
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
-			logTrace("invokeProviderV2: skipping unparseable line: %s", scanner.Text())
+			logging.Trace("invokeProviderV2: skipping unparseable line: %s", scanner.Text())
 			continue
 		}
-		logTrace("invokeProviderV2: received %s/%s (RequestId=%s)", msg.Type, msg.Method, msg.RequestId)
+		logging.Trace("invokeProviderV2: received %s/%s (RequestId=%s)", msg.Type, msg.Method, msg.RequestId)
 
 		// An interactive provider says how to sign in through Log requests,
 		// which NuGet shows at minimal verbosity and acknowledges.
@@ -599,13 +601,13 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 				return nil, fmt.Errorf("V2: parsing credential payload: %v: %w", err, errProviderNotApplicable)
 			}
 			if creds.ResponseCode == "NotFound" {
-				logTrace("invokeProviderV2: provider does not handle this source")
+				logging.Trace("invokeProviderV2: provider does not handle this source")
 				return nil, errProviderNotApplicable
 			}
 			if creds.ResponseCode != "Success" {
 				return nil, fmt.Errorf("V2: provider returned %s: %s: %w", creds.ResponseCode, creds.Message, errProviderNotApplicable)
 			}
-			logTrace("invokeProviderV2: credentials received (username=%q, password=%d chars)", creds.Username, len(creds.Password))
+			logging.Trace("invokeProviderV2: credentials received (username=%q, password=%d chars)", creds.Username, len(creds.Password))
 			return &sourceCredential{Username: creds.Username, Password: creds.Password}, nil
 		}
 	}

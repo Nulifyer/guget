@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // Workspace discovery publishes local declarations before contacting feeds.
@@ -96,7 +98,7 @@ func (d *deferredNugetService) initialize(ctx context.Context, attempt *nugetSer
 	close(attempt.done)
 	d.mu.Unlock()
 	if err != nil && ctx.Err() == nil {
-		logWarn("Failed to initialise NuGet source [%s]: %v", d.source.Name, err)
+		logging.Warn("Failed to initialise NuGet source [%s]: %v", d.source.Name, err)
 	}
 }
 

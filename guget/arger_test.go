@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 func parseRegisteredCLIForTest(t *testing.T, args ...string) (BuiltFlags, []string) {
@@ -24,19 +26,19 @@ func resetCLIParserForTest(t *testing.T) {
 	oldArgs := os.Args
 	oldRegisteredFlags := registeredFlags
 	oldAliasToFlag := aliasToFlag
-	oldLog := logCurrent()
+	oldLog := logging.Current()
 
 	registeredFlags = make(map[string]IFlag)
 	aliasToFlag = make(map[string]IFlag)
-	logSetLevel(LogLevelNone)
-	logSetColor(false)
-	logSetOutput(io.Discard)
+	logging.SetLevel(logging.LevelNone)
+	logging.SetColor(false)
+	logging.SetOutput(io.Discard)
 
 	t.Cleanup(func() {
 		os.Args = oldArgs
 		registeredFlags = oldRegisteredFlags
 		aliasToFlag = oldAliasToFlag
-		logRestore(oldLog)
+		logging.Restore(oldLog)
 	})
 }
 
@@ -317,9 +319,9 @@ func TestCLIParseRejectsInvalidArgumentsHelper(t *testing.T) {
 	registeredFlags = make(map[string]IFlag)
 	aliasToFlag = make(map[string]IFlag)
 	os.Args = append([]string{"guget"}, args...)
-	logSetLevel(LogLevelError)
-	logSetColor(false)
-	logSetOutput(nil)
+	logging.SetLevel(logging.LevelError)
+	logging.SetColor(false)
+	logging.SetOutput(nil)
 
 	registerCLIFlags(effectiveSettings())
 	ParseFlags()

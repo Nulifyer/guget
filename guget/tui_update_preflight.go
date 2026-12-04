@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/projectedit"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 type updateDependencyRequirement struct {
@@ -68,7 +69,7 @@ func (m *App) indexedUpdateDependencyRequirements(packageID string, candidate *P
 		return nil
 	}
 	var requirements []updateDependencyRequirement
-	dependencyIDs := NewSet[string]()
+	dependencyIDs := set.New[string]()
 	for _, group := range candidate.DependencyGroups {
 		for _, dependency := range group.Dependencies {
 			if !strings.EqualFold(dependency.ID, packageID) {

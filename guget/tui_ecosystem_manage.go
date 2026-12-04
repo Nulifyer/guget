@@ -9,6 +9,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -127,7 +128,7 @@ func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {
 		info := msg.info
 		entry.info = &info
 	} else {
-		logWarn("package data for %s: %v", strings.ReplaceAll(msg.key, "\x00", " "), redactCredentials(msg.err.Error()))
+		logging.Warn("package data for %s: %v", strings.ReplaceAll(msg.key, "\x00", " "), logging.RedactCredentials(msg.err.Error()))
 	}
 	m.eco.packages[msg.key] = entry
 	var effect ui.Effect
@@ -147,7 +148,7 @@ func (m *App) finishEcoAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
 		}
 		m.search.fetchingVersion = false
 		if entry.err != nil {
-			m.search.err = fmt.Errorf("%s", redactCredentials(entry.err.Error()))
+			m.search.err = fmt.Errorf("%s", logging.RedactCredentials(entry.err.Error()))
 			return nil
 		}
 		m.search.closeOverlay()
@@ -162,7 +163,7 @@ func (m *App) finishEcoAwait(await ecoAwait, entry *ecoPackageEntry) ui.Effect {
 	m.ctx.StatusLine = ""
 	if entry.err != nil {
 		title := map[string]string{"versions": "No version picker", "notes": "No release notes"}[await.action]
-		return m.refusalStatus(title, redactCredentials(entry.err.Error()))
+		return m.refusalStatus(title, logging.RedactCredentials(entry.err.Error()))
 	}
 	return m.continueEcoAction(await, *entry.info)
 }
@@ -647,7 +648,7 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) {
 	s.loading = false
 	s.err = msg.err
 	if msg.err != nil {
-		s.err = fmt.Errorf("%s", redactCredentials(msg.err.Error()))
+		s.err = fmt.Errorf("%s", logging.RedactCredentials(msg.err.Error()))
 	}
 	if msg.title != "" {
 		s.title = msg.title
@@ -811,7 +812,7 @@ func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo
 		name := row.ref.Name
 		switch page := row.eco.project().adapter.PackageURL(row.eco.dep); {
 		case info.Repository != "":
-			return m.refusalStatus("No release notes", fmt.Sprintf("Guget reads release notes from GitHub releases; %s's repository is %s", name, redactURL(info.Repository)))
+			return m.refusalStatus("No release notes", fmt.Sprintf("Guget reads release notes from GitHub releases; %s's repository is %s", name, logging.RedactURL(info.Repository)))
 		case page != "":
 			return m.refusalStatus("No release notes", fmt.Sprintf("%s names no GitHub repository; see %s", name, page))
 		default:

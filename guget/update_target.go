@@ -3,6 +3,8 @@ package main
 import (
 	"slices"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // UpdateTarget is the update-target policy: which listed versions an update
@@ -114,7 +116,7 @@ func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 // target never moves any reference below its current version, and the
 // prerelease rule follows the references at the newest installed version.
 // It does no I/O.
-func assessPackage(info *PackageInfo, refs []PackageReference, frameworks Set[TargetFramework], policy UpdateTarget) PackageAssessment {
+func assessPackage(info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework], policy UpdateTarget) PackageAssessment {
 	if info == nil {
 		return assessFloors(nil, packageFloors{}, frameworks, policy)
 	}
@@ -155,7 +157,7 @@ func floorsOf(info *PackageInfo, refs []PackageReference) packageFloors {
 	return result
 }
 
-func assessFloors(info *PackageInfo, computed packageFloors, frameworks Set[TargetFramework], policy UpdateTarget) PackageAssessment {
+func assessFloors(info *PackageInfo, computed packageFloors, frameworks set.Set[TargetFramework], policy UpdateTarget) PackageAssessment {
 	if _, ok := parseUpdateTarget(string(policy)); !ok {
 		policy = UpdateTargetCompatibleStable
 	}
@@ -234,7 +236,7 @@ func assessFloors(info *PackageInfo, computed packageFloors, frameworks Set[Targ
 		}
 	}
 
-	seen := NewSet[string]()
+	seen := set.New[string]()
 	for _, f := range floors {
 		if !f.installed || seen.Contains(f.version.versionKey()) {
 			continue

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -211,8 +212,8 @@ func testProjectWithPackages(path string, packages ...string) *ParsedProject {
 	project := &ParsedProject{
 		FileName:         filepath.Base(path),
 		FilePath:         path,
-		TargetFrameworks: NewSet[TargetFramework](),
-		Packages:         NewSet[PackageReference](),
+		TargetFrameworks: set.New[TargetFramework](),
+		Packages:         set.New[PackageReference](),
 		PackageSources:   make(map[string]string),
 	}
 	for _, pkg := range packages {

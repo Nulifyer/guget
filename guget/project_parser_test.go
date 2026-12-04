@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/msbuildstatic"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // testDataDir returns the absolute path to the test-dotnet directory.
@@ -498,7 +499,7 @@ func TestCompatibleCandidate_UnknownTargetDoesNotBlock(t *testing.T) {
 		},
 	}
 
-	targets := NewSet[TargetFramework]()
+	targets := set.New[TargetFramework]()
 	targets.Add(ParseTargetFramework("net8.0"))
 	targets.Add(ParseTargetFramework("$(TargetFrameworksForLibraries)"))
 

@@ -1,15 +1,17 @@
 package main
 
 import (
-	"github.com/nulifyer/guget/internal/ui"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/ui"
 )
 
 func TestProjectFrameworkLabelsStayStableAcrossRedraws(t *testing.T) {
-	frameworks := NewSet[TargetFramework]()
+	frameworks := set.New[TargetFramework]()
 	for _, framework := range []string{"netstandard2.1", "netstandard2.0"} {
 		frameworks.Add(ParseTargetFramework(framework))
 	}
@@ -41,7 +43,7 @@ func TestProjectFrameworkLabelsStayStableAcrossRedraws(t *testing.T) {
 }
 
 func TestPackageAuthorLabelsStayStableAcrossRedraws(t *testing.T) {
-	authors := NewSet[string]()
+	authors := set.New[string]()
 	for _, author := range []string{"Zoe", "Ada", "Mina"} {
 		authors.Add(author)
 	}

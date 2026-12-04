@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -28,7 +29,7 @@ func newComponentVisualApp(t *testing.T) *App {
 	m.updateChecksDisabled = true
 	m.ctx.Results = make(map[string]nugetResult)
 	for i, name := range names {
-		info := &PackageInfo{ID: name, Description: "Reliable application infrastructure for services, background workers, and command-line tools. Supports structured diagnostics, dependency injection, and production troubleshooting. Unicode metadata: café, 日本語.", Authors: NewSet[string](), Tags: NewSet[string](), LatestVersion: "3.0.0"}
+		info := &PackageInfo{ID: name, Description: "Reliable application infrastructure for services, background workers, and command-line tools. Supports structured diagnostics, dependency injection, and production troubleshooting. Unicode metadata: café, 日本語.", Authors: set.New[string](), Tags: set.New[string](), LatestVersion: "3.0.0"}
 		info.Authors.Add("Example maintainers")
 		info.Tags.Add("dotnet")
 		info.Tags.Add("infrastructure")

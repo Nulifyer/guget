@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -176,7 +178,7 @@ func (m *App) scopeReferences(packageID string, scope actionScope) []PackageRefe
 
 // packageTargets includes all consumers of each version owner the action can change.
 // A central version selected in one project may also affect other target frameworks.
-func (m *App) packageTargets(packageID string, scope actionScope) Set[TargetFramework] {
+func (m *App) packageTargets(packageID string, scope actionScope) set.Set[TargetFramework] {
 	selected := m.ctx.ParsedProjects
 	if scope == scopeSelected && m.selectedProject() != nil {
 		selected = []*ParsedProject{m.selectedProject()}
@@ -190,7 +192,7 @@ func (m *App) packageTargets(packageID string, scope actionScope) Set[TargetFram
 			}
 		}
 	}
-	targets := NewSet[TargetFramework]()
+	targets := set.New[TargetFramework]()
 	consumers := append(references, snapshotAffectedProjects(m.ctx.ParsedProjects, references, packageID)...)
 	for _, project := range consumers {
 		for target := range project.TargetFrameworks {
@@ -332,20 +334,20 @@ func runDotnetRestore(ctx context.Context, steps []restoreStep, covered []string
 				result.regenerated++
 			}
 			if !step.Requested && step.Reason != "" {
-				logInfo("restoring %s: %s", p.FileName, step.Reason)
+				logging.Info("restoring %s: %s", p.FileName, step.Reason)
 			}
 			if step.ForceEvaluate {
-				logInfo("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", p.FileName)
+				logging.Info("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", p.FileName)
 			}
-			logDebug("dotnet %s", strings.Join(step.Args, " "))
+			logging.Debug("dotnet %s", strings.Join(step.Args, " "))
 			cmd := exec.CommandContext(ctx, "dotnet", step.Args...)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
-				logWarn("restore failed for %s: %v\n%s", p.FilePath, err, strings.TrimSpace(string(out)))
+				logging.Warn("restore failed for %s: %v\n%s", p.FilePath, err, strings.TrimSpace(string(out)))
 				lastErr = fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(out)))
 				result.failed++
 			} else {
-				logInfo("restore succeeded for %s", p.FileName)
+				logging.Info("restore succeeded for %s", p.FileName)
 			}
 		}
 		result.err = lastErr

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // defaultMetadataTimeout bounds the package metadata fetch of list and update
@@ -219,7 +221,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 	for _, project := range snapshot.ParsedProjects {
 		projects[project.FilePath] = project
 	}
-	frameworkViews := make(map[*ParsedProject]map[string]Set[TargetFramework])
+	frameworkViews := make(map[*ParsedProject]map[string]set.Set[TargetFramework])
 	for i := range rows {
 		row := &rows[i]
 		if !assessableRow(*row) {
@@ -229,7 +231,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		if info == nil {
 			continue
 		}
-		frameworks := NewSet[TargetFramework]()
+		frameworks := set.New[TargetFramework]()
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
 			view, ok := frameworkViews[project]
 			if !ok {
@@ -320,7 +322,7 @@ func latestVersionSelector(snapshot *workspaceSnapshot, infoFor func(*ParsedProj
 		if info == nil {
 			return "", false
 		}
-		frameworks := NewSet[TargetFramework]()
+		frameworks := set.New[TargetFramework]()
 		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[strings.ToLower(installed.Name)] {
 			frameworks.Add(framework)
 		}

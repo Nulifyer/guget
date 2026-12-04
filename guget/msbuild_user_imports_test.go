@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -152,11 +153,11 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 }
 
 func TestReportUnmodeledImportsWarnsOncePerReason(t *testing.T) {
-	oldLog := logCurrent()
-	t.Cleanup(func() { logRestore(oldLog) })
+	oldLog := logging.Current()
+	t.Cleanup(func() { logging.Restore(oldLog) })
 	var buffer bytes.Buffer
-	logSetLevel(LogLevelWarn)
-	logSetOutput(&buffer)
+	logging.SetLevel(logging.LevelWarn)
+	logging.SetOutput(&buffer)
 	reason := "the environment sets CustomAfterMicrosoftCommonTargets (" + t.Name() + ")"
 	for range 3 {
 		reportUnmodeledImports(reason)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -127,8 +128,8 @@ func TestQuickUpdatePreflightDependencyGroups(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := preflightTestApp(t)
 			p := m.selectedProject()
-			p.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}, {Name: "B", Version: ParseSemVer(tt.requested), Requested: tt.requested}: {}}
-			p.TargetFrameworks = Set[TargetFramework]{ParseTargetFramework(tt.target): {}}
+			p.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}, {Name: "B", Version: ParseSemVer(tt.requested), Requested: tt.requested}: {}}
+			p.TargetFrameworks = set.Set[TargetFramework]{ParseTargetFramework(tt.target): {}}
 			candidate := &PackageVersion{SemVer: ParseSemVer("2.0.0"), DependencyGroups: tt.groups}
 			got := m.quickUpdateDependencyConflict("A", candidate, scopeSelected)
 			if (got != "") != tt.conflict {
@@ -143,8 +144,8 @@ func TestQuickUpdatePreflightScopesAndSharedConsumers(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			m, path := preflightTestApp(t)
 			first := m.selectedProject()
-			first.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}}
-			second := &ParsedProject{FilePath: filepath.Join(filepath.Dir(path), "Other.csproj"), TargetFrameworks: Set[TargetFramework]{ParseTargetFramework("net8.0"): {}}, Packages: Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Locked: scope == "locked independent"}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}}
+			first.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}}
+			second := &ParsedProject{FilePath: filepath.Join(filepath.Dir(path), "Other.csproj"), TargetFrameworks: set.Set[TargetFramework]{ParseTargetFramework("net8.0"): {}}, Packages: set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Locked: scope == "locked independent"}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}}
 			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, second)
 			if scope == "selected shared" {
 				owner := filepath.Join(filepath.Dir(path), "shared.props")

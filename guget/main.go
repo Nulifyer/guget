@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -170,7 +171,7 @@ func registerCLIFlags(settings Settings) {
 		DefaultFunc: func() string {
 			dir, err := os.Getwd()
 			if err != nil {
-				logFatal("Couldn't get current working directory")
+				logging.Fatal("Couldn't get current working directory")
 			}
 			return dir
 		},
@@ -225,7 +226,7 @@ func parseSortBy(s string) (string, error) {
 func initCLI(settings Settings) BuiltFlags {
 	rebuildStyles()
 	// The configured verbosity applies while flags parse; --verbose replaces it.
-	logSetLevel(logParseLevel(settings.Verbosity))
+	logging.SetLevel(logging.ParseLevel(settings.Verbosity))
 
 	registerCLIFlags(settings)
 	usageEpilogue = tuiUsageEpilogue()
@@ -233,8 +234,8 @@ func initCLI(settings Settings) BuiltFlags {
 	builtFlags := BuildFlags(parsedFlags)
 	builtFlags.UpdateTarget = settings.UpdateTarget
 
-	logSetLevel(logParseLevel(builtFlags.Verbosity))
-	logSetColor(!builtFlags.NoColor)
+	logging.SetLevel(logging.ParseLevel(builtFlags.Verbosity))
+	logging.SetColor(!builtFlags.NoColor)
 
 	return builtFlags
 }
@@ -288,26 +289,26 @@ func main() {
 			os.Exit(1)
 		}
 		defer f.Close()
-		logSetOutput(io.MultiWriter(buf, f))
+		logging.SetOutput(io.MultiWriter(buf, f))
 	} else {
-		logSetOutput(buf)
+		logging.SetOutput(buf)
 	}
 	for _, warning := range settings.Values.Warnings {
-		logWarn("settings: %s", warning)
+		logging.Warn("settings: %s", warning)
 	}
 
 	fullProjectPath, err := filepath.Abs(builtFlags.ProjectDir)
 	if err != nil {
-		logFatal("Couldn't get absolute path for project directory: %v", err)
+		logging.Fatal("Couldn't get absolute path for project directory: %v", err)
 	}
-	logInfo("Starting guget with project directory: %s", fullProjectPath)
+	logging.Info("Starting guget with project directory: %s", fullProjectPath)
 
 	m := NewApp(fullProjectPath, &workspaceSnapshot{}, buf.Lines(), builtFlags)
 	var root ui.Component = m
 	if builtFlags.Select != "" {
 		manifest, err := filepath.Abs(builtFlags.Select)
 		if err != nil {
-			logFatal("Couldn't get absolute path for --select: %v", err)
+			logging.Fatal("Couldn't get absolute path for --select: %v", err)
 		}
 		root = withStartupSelection(m, manifest)
 	}

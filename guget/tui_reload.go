@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -76,13 +78,13 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 
 	go func() {
 		if req.automatic && len(req.paths) > 0 {
-			logInfo("Workspace change detected: %s", formatReloadPaths(m.projectDir, req.paths))
+			logging.Info("Workspace change detected: %s", formatReloadPaths(m.projectDir, req.paths))
 		} else {
-			logInfo("Reload requested: %s", reloadStatusText(req))
+			logging.Info("Reload requested: %s", reloadStatusText(req))
 		}
 		snapshot, err := loadWorkspaceReusingServices(m.lifecycle, m.projectDir, m.scanOptions, previous)
 		if err != nil {
-			logWarn("Reload failed: %v", err)
+			logging.Warn("Reload failed: %v", err)
 		}
 		m.send(workspaceReloadedMsg{
 			generation: generation,
@@ -132,7 +134,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	nextSourceSig := workspaceSourceSignature(msg.snapshot.Sources, msg.snapshot.SourceMapping)
 	invalidateAll := currentSourceSig != "" && currentSourceSig != nextSourceSig
 	if invalidateAll {
-		go logInfo("NuGet source configuration changed; refreshing all package metadata")
+		go logging.Info("NuGet source configuration changed; refreshing all package metadata")
 	}
 
 	before := m.packageSelection()
@@ -241,7 +243,7 @@ func (m *App) startPackageFetch(names []string, initial bool) {
 	}
 	m.ctx.LoadingDone = 0
 	m.ctx.LoadingTotal = len(names)
-	m.ctx.PendingPackages = NewSet[string]()
+	m.ctx.PendingPackages = set.New[string]()
 	for _, name := range names {
 		m.ctx.PendingPackages.Add(name)
 	}

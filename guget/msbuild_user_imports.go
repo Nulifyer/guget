@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // unmodeledMSBuildImports names an MSBuild import that static evaluation
@@ -152,5 +154,5 @@ func reportUnmodeledImports(reason string) {
 		return
 	}
 	reportedImports[reason] = true
-	logWarn("Package edits use MSBuild evaluation because %s; saves are slower and follow MSBuild's ownership", reason)
+	logging.Warn("Package edits use MSBuild evaluation because %s; saves are slower and follow MSBuild's ownership", reason)
 }

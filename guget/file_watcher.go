@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -274,7 +275,7 @@ func watchWorkspaceFiles(rootDir string, opts workspaceScanOptions, send func(ui
 	go func() {
 		prev, err := scanWatchedWorkspaceFiles(rootDir, opts, inputs.inputPaths()...)
 		if err != nil {
-			logWarn("workspace watch init failed: %v", err)
+			logging.Warn("workspace watch init failed: %v", err)
 			prev = make(map[string]watchedFileState)
 		}
 		ticker := time.NewTicker(workspaceWatchInterval)
@@ -288,7 +289,7 @@ func watchWorkspaceFiles(rootDir string, opts workspaceScanOptions, send func(ui
 				next, err := scanWatchedWorkspaceFiles(rootDir, opts, inputs.inputPaths()...)
 				if err != nil {
 					if !os.IsNotExist(err) {
-						logWarn("workspace watch scan failed: %v", err)
+						logging.Warn("workspace watch scan failed: %v", err)
 					}
 					continue
 				}

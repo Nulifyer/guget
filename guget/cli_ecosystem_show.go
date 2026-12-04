@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // transitiveEditReason explains why a transitive row cannot be edited, in
@@ -152,7 +153,7 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 		info, err := pm.Package(ctx, p.project, onlyPackage)
 		if err != nil {
 			failed++
-			warnings = append(warnings, fmt.Sprintf("%s: versions of %s unavailable: %s", ecoProjectName(p), onlyPackage, redactCredentials(err.Error())))
+			warnings = append(warnings, fmt.Sprintf("%s: versions of %s unavailable: %s", ecoProjectName(p), onlyPackage, logging.RedactCredentials(err.Error())))
 			continue
 		}
 		source := info.Source

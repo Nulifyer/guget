@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	ui "github.com/nulifyer/guget/internal/ui"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/set"
+	ui "github.com/nulifyer/guget/internal/ui"
 )
 
 func TestRegressionSearchPaste(t *testing.T) {
@@ -212,7 +214,7 @@ func TestRegressionAllProjectsShowsVulnerableMiddleVersion(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.ParsedProjects = nil
 	for _, version := range []string{"1.0.0", "2.0.0", "3.0.0"} {
-		refs := NewSet[PackageReference]()
+		refs := set.New[PackageReference]()
 		refs.Add(PackageReference{Name: "A", Version: ParseSemVer(version)})
 		m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, &ParsedProject{Packages: refs})
 	}

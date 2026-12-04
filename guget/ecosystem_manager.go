@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 )
 
 // The CLI and the TUI search, add, remove, list versions, and read
@@ -354,7 +355,7 @@ func registryURL(raw string) string {
 		u.User = nil
 		raw = u.String()
 	}
-	return redactURL(raw)
+	return logging.RedactURL(raw)
 }
 
 // registryName is how a registry is named in a list: its configured name, or

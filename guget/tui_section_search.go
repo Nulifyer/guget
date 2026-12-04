@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -337,13 +339,13 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 			ordered[sr.index] = sr
 		}
 
-		seen := NewSet[string]()
+		seen := set.New[string]()
 		var merged []SearchResult
 		var lastErr error
 		for _, sr := range ordered {
 			if sr.err != nil {
 				lastErr = sr.err
-				logWarn("search source [%s] failed: %v", sr.source, sr.err)
+				logging.Warn("search source [%s] failed: %v", sr.source, sr.err)
 				continue
 			}
 			for _, r := range sr.results {
@@ -398,10 +400,10 @@ func (s *packageSearch) doEcoSearchCmd(query string) ui.Effect {
 		}
 		results, failures, _ := ecoSearchFrom(ctx, projects, source, query, 50)
 		for _, err := range failures {
-			logWarn("search %s failed: %v", name, redactCredentials(err.Error()))
+			logging.Warn("search %s failed: %v", name, logging.RedactCredentials(err.Error()))
 		}
 		if len(results) == 0 && len(failures) > 0 {
-			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("%s", redactCredentials(failures[0].Error()))}
+			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("%s", logging.RedactCredentials(failures[0].Error()))}
 		}
 		return searchResultsMsg{requestID: requestID, id: id, query: query, ecoResults: results}
 	}

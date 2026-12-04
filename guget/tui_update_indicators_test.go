@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -53,12 +54,12 @@ func TestUpdateRequirementsIdentifyAffectedProjectsAndPins(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			m, path := preflightTestApp(t)
 			first := m.selectedProject()
-			first.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}}
-			second := &ParsedProject{FileName: "Other.csproj", FilePath: filepath.Join(filepath.Dir(path), "Other.csproj"), TargetFrameworks: NewSet[TargetFramework]()}
+			first.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}}
+			second := &ParsedProject{FileName: "Other.csproj", FilePath: filepath.Join(filepath.Dir(path), "Other.csproj"), TargetFrameworks: set.New[TargetFramework]()}
 			second.TargetFrameworks.Add(ParseTargetFramework("net8.0"))
-			second.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "1.0.0"}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}
+			second.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "1.0.0"}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}
 			if scope == "pinned other" {
-				second.Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "[1.0.0]", Locked: true}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}
+				second.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "[1.0.0]", Locked: true}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}
 			}
 			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, second)
 			if scope == "selected shared" {
@@ -114,7 +115,7 @@ func TestUpdateIndicatorFrames(t *testing.T) {
 					if state == "all" {
 						m.projects.cursor = 0
 					} else if state == "pinned" {
-						m.selectedProject().Packages = Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "[1.0.0]", Locked: true}: {}}
+						m.selectedProject().Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Requested: "[1.0.0]", Locked: true}: {}}
 					}
 					m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
 					m.rebuildPackageRows()
@@ -151,8 +152,8 @@ func BenchmarkUpdateIndicatorsLargeWorkspace(b *testing.B) {
 	for i := range 100 {
 		project := &ParsedProject{
 			FilePath:         fmt.Sprintf("/workspace/Project%d.csproj", i),
-			Packages:         NewSet[PackageReference](),
-			TargetFrameworks: NewSet[TargetFramework](),
+			Packages:         set.New[PackageReference](),
+			TargetFrameworks: set.New[TargetFramework](),
 		}
 		project.TargetFrameworks.Add(ParseTargetFramework("net8.0"))
 		for j := range 100 {

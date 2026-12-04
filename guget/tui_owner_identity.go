@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // snapshotPackageOwner reads only immutable discovery state. Filesystem identity
@@ -41,14 +43,14 @@ func snapshotAffectedProjects(projects, selected []*ParsedProject, packageID str
 
 // Build once per view refresh. Looking up a row must not rescan every project
 // reference, which makes a large workspace's rebuild quadratic in package count.
-func packageFrameworksForView(projects []*ParsedProject, selected *ParsedProject) map[string]Set[TargetFramework] {
-	targets := make(map[string]Set[TargetFramework])
+func packageFrameworksForView(projects []*ParsedProject, selected *ParsedProject) map[string]set.Set[TargetFramework] {
+	targets := make(map[string]set.Set[TargetFramework])
 	owners := make(map[string]string)
 	if selected != nil {
 		for ref := range selected.Packages {
 			id := strings.ToLower(ref.Name)
 			owners[id] = snapshotPackageOwner(selected, id)
-			targets[id] = NewSet[TargetFramework]()
+			targets[id] = set.New[TargetFramework]()
 			for framework := range selected.TargetFrameworks {
 				targets[id].Add(framework)
 			}
@@ -64,7 +66,7 @@ func packageFrameworksForView(projects []*ParsedProject, selected *ParsedProject
 				}
 			}
 			if targets[id] == nil {
-				targets[id] = NewSet[TargetFramework]()
+				targets[id] = set.New[TargetFramework]()
 			}
 			for framework := range project.TargetFrameworks {
 				targets[id].Add(framework)

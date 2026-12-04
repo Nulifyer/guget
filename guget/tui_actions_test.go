@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -488,7 +489,7 @@ func TestTUIActionsIgnoreUnrelatedEvaluationTargets(t *testing.T) {
 			// so it must not participate in the TUI action or delay its completion.
 			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, &ParsedProject{
 				FileName: "Unrelated.csproj", FilePath: filepath.Join(filepath.Dir(path), "missing", "Unrelated.csproj"),
-				RequiresEvaluation: true, Packages: Set[PackageReference]{{Name: "Other", Version: ParseSemVer("1.0.0")}: {}},
+				RequiresEvaluation: true, Packages: set.Set[PackageReference]{{Name: "Other", Version: ParseSemVer("1.0.0")}: {}},
 			})
 			m.projects.cursor = 0
 			m.rebuildPackageRows()

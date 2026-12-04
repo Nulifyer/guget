@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // This file ports NuGet.Frameworks parsing and compatibility
@@ -482,7 +484,7 @@ func (tf TargetFramework) CompatibilityWith(packageFrameworks []TargetFramework)
 // MSBuild expressions) carry no information and are skipped, so a version
 // is never rejected for them. The result is the weakest level across the
 // remaining targets.
-func (v PackageVersion) compatibilityFor(targets Set[TargetFramework]) FrameworkCompatibility {
+func (v PackageVersion) compatibilityFor(targets set.Set[TargetFramework]) FrameworkCompatibility {
 	if len(v.Frameworks) == 0 {
 		return FrameworkCompatible
 	}

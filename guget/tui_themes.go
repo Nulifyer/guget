@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/logging"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
@@ -240,7 +241,7 @@ func initTheme(name string, noColor bool) {
 
 	t, ok := themes[lower]
 	if !ok {
-		logWarn("Unknown theme %q, falling back to \"auto-dark\"", name)
+		logging.Warn("Unknown theme %q, falling back to \"auto-dark\"", name)
 		t = themes["auto-dark"]
 	}
 

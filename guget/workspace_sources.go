@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/nugetconfig"
 )
 
@@ -66,7 +67,7 @@ func resolveWorkspaceSources(projects []*ParsedProject) (workspaceSources, error
 				for _, warning := range loaded.Warnings {
 					if !reported[warning] {
 						reported[warning] = true
-						logWarn("NuGet configuration: %s", warning)
+						logging.Warn("NuGet configuration: %s", warning)
 					}
 				}
 			}
@@ -101,20 +102,20 @@ func resolveWorkspaceSources(projects []*ParsedProject) (workspaceSources, error
 			continue
 		}
 		for _, source := range sources {
-			logRegisterSecret(source.Password)
+			logging.RegisterSecret(source.Password)
 			if !slices.Contains(result.Sources, source) {
 				result.Sources = append(result.Sources, source)
 			}
 		}
 		for _, source := range settings.AuditSources {
-			logRegisterSecret(source.Password)
+			logging.RegisterSecret(source.Password)
 		}
 	}
 	if len(errs) > 0 {
 		return result, errors.Join(errs...)
 	}
 	if len(all) > 1 {
-		logInfo("Projects use %d different NuGet source configurations", len(all))
+		logging.Info("Projects use %d different NuGet source configurations", len(all))
 	}
 	result.Mapping = &PackageSourceMapping{scopes: all, projects: projectScopes, importers: importers}
 	return result, nil
@@ -308,7 +309,7 @@ func (m *PackageSourceMapping) eligibleServices(services []*NugetService, index 
 		}
 	}
 	if len(eligible) == 0 && scope.mapping != nil && len(services) > 0 {
-		logWarn("Package %q matches no available package source mapping", packageID)
+		logging.Warn("Package %q matches no available package source mapping", packageID)
 	}
 	return eligible
 }
@@ -434,7 +435,7 @@ func FilterServices(services []*NugetService, mapping *PackageSourceMapping, pac
 		}
 	}
 	if len(filtered) == 0 {
-		logWarn("Package %q matches no available package source mapping", packageID)
+		logging.Warn("Package %q matches no available package source mapping", packageID)
 	}
 	return filtered
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/nugetconfig"
 )
 
@@ -27,7 +28,7 @@ func sourceTransport(proxy nugetconfig.Proxy) http.RoundTripper {
 	}
 	choose, err := nugetProxyFunc(proxy)
 	if err != nil {
-		logWarn("NuGet.Config http_proxy is not a valid URL; using the environment's proxy: %v", err)
+		logging.Warn("NuGet.Config http_proxy is not a valid URL; using the environment's proxy: %v", err)
 		return http.DefaultTransport
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -50,7 +51,7 @@ func nugetProxyFunc(proxy nugetconfig.Proxy) (func(*http.Request) (*url.URL, err
 		return nil, err
 	}
 	if proxy.Username != "" {
-		logRegisterSecret(proxy.Password)
+		logging.RegisterSecret(proxy.Password)
 		proxyURL.User = url.UserPassword(proxy.Username, proxy.Password)
 	}
 	var bypass []*regexp.Regexp
