@@ -74,6 +74,27 @@ func rustVersionOf(m, root *manifest) (rustVersion, bool) {
 	return parseRustVersion(m.rustVersion)
 }
 
+// rustVersionText is m's rust-version as written, inherited from the
+// workspace root when it says rust-version.workspace = true; empty when it
+// declares none that parses.
+func rustVersionText(m, root *manifest) string {
+	if m == nil || !m.hasPackage {
+		return ""
+	}
+	text := m.rustVersion
+	if m.rustVersionFromWorkspace {
+		if root == nil {
+			return ""
+		}
+		text = root.wsRustVersion
+	}
+	text = strings.TrimSpace(text)
+	if _, ok := parseRustVersion(text); !ok {
+		return ""
+	}
+	return text
+}
+
 // honorsRustVersion reports whether the workspace whose root is m uses
 // resolver 3, the first to prefer versions whose rust-version fits: from
 // resolver in [workspace] or [package], or else from an edition of 2024 or

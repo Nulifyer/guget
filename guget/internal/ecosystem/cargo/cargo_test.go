@@ -262,7 +262,7 @@ func TestLoadWorkspace(t *testing.T) {
 		{Name: "log", Kind: "dependencies", Role: ecosystem.RoleOptional, Spec: "=0.4.19", EffectiveSpec: "=0.4.19", Resolved: "0.4.19", VersionOwner: appManifestPath, Source: crates, Edit: ecosystem.EditSupport{Supported: true}, Pinned: true},
 		{Name: "serde", Kind: "dev-dependencies", Role: ecosystem.RoleDev, Spec: "workspace", EffectiveSpec: "1.0.190", Resolved: "1.0.193", VersionOwner: rootManifest, Via: ecosystem.ViaWorkspace, VersionRef: "serde", Source: crates, Edit: ecosystem.EditSupport{Supported: true}},
 		{Name: "pretty_assertions", Kind: "dev-dependencies", Role: ecosystem.RoleDev, Spec: ">=1.0, <2", EffectiveSpec: ">=1.0, <2", Resolved: "1.4.0", VersionOwner: appManifestPath, Source: crates, Edit: ecosystem.EditSupport{Reason: `">=1.0, <2" is a range guget cannot rewrite`}},
-		{Name: "winapi", Kind: "dependencies", Spec: "0.3", EffectiveSpec: "0.3", Resolved: "0.3.9", VersionOwner: appManifestPath, Source: crates, Edit: ecosystem.EditSupport{Supported: true}},
+		{Name: "winapi", Kind: "dependencies", Spec: "0.3", EffectiveSpec: "0.3", Resolved: "0.3.9", VersionOwner: appManifestPath, Source: crates, Edit: ecosystem.EditSupport{Supported: true}, Condition: "cfg(windows)"},
 		{Name: "cc", Kind: "build-dependencies", Role: ecosystem.RoleBuild, Spec: "1", EffectiveSpec: "1", Resolved: "1.0.83", VersionOwner: appManifestPath, Source: crates, Edit: ecosystem.EditSupport{Supported: true}},
 	}
 	if !reflect.DeepEqual(app.Dependencies, wantApp) {

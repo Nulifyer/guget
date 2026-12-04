@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -334,14 +335,19 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	}
 	wg.Wait()
 
+	// Every dependency on the same crate shares one version list, unless
+	// its project's rust-version makes the Compat flags differ.
+	lists := map[string][]ecosystem.PublishedVersion{}
 	for i, project := range projects {
 		rust := a.rustVersionsOf(project)
+		msrv, judged := projectMSRV(project, rust)
 		for j, dep := range project.Dependencies {
 			if dep.Source == "" || out[i][j].Err != "" {
 				continue
 			}
 			info := a.registryFor(dep.Source)
-			got := results[info.index+strings.ToLower(dep.Name)]
+			key := info.index + strings.ToLower(dep.Name)
+			got := results[key]
 			if got.err != nil {
 				out[i][j].Err = got.err.Error()
 				if errors.Is(got.err, errNotFound) {
@@ -350,6 +356,13 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				continue
 			}
 			assessVersions(&out[i][j], dep, got.versions, rust)
+			if _, ok := lists[key]; !ok {
+				lists[key] = publishedVersions(got.versions)
+			}
+			out[i][j].Versions = lists[key]
+			if judged {
+				out[i][j].Versions = withRustCompat(lists[key], got.versions, msrv)
+			}
 			if out[i][j].Deprecated != "" && info.cratesIO {
 				if msg := a.yankMessage(dep.Name, dep.Resolved); msg != "" {
 					out[i][j].Deprecated += ": " + msg
@@ -422,6 +435,60 @@ func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, vers
 	case latestPre != nil:
 		result.Latest = latestPre.raw // only prereleases are published
 	}
+}
+
+// publishedVersions is every version the index lists, newest first.
+// Yanked versions are Unlisted, as Cargo never picks one for a new
+// resolution, and say so in Deprecated.
+func publishedVersions(versions []indexVersion) []ecosystem.PublishedVersion {
+	sorted := make([]*indexVersion, len(versions))
+	for i := range versions {
+		sorted[i] = &versions[i]
+	}
+	sort.SliceStable(sorted, func(i, j int) bool { return compareVersions(sorted[i].v, sorted[j].v) > 0 })
+	out := make([]ecosystem.PublishedVersion, len(sorted))
+	for i, iv := range sorted {
+		out[i] = ecosystem.PublishedVersion{Version: iv.raw, Published: iv.pubtime, Prerelease: len(iv.v.pre) > 0, Unlisted: iv.yanked}
+		if iv.yanked {
+			out[i].Deprecated = "yanked"
+		}
+	}
+	return out
+}
+
+// projectMSRV is the rust-version project declares, when Cargo's resolver
+// weighs rust-version for it (rust lists what Load found, nil when the
+// resolver does not). judged is false otherwise, leaving Compat unknown.
+func projectMSRV(project ecosystem.Project, rust []rustVersion) (msrv rustVersion, judged bool) {
+	if len(rust) == 0 || len(project.Platforms) == 0 {
+		return rustVersion{}, false
+	}
+	return parseRustVersion(project.Platforms[0])
+}
+
+// withRustCompat is list with each version's Compat judged against msrv:
+// Incompatible when the version's rust-version is newer than msrv, as
+// Cargo's resolver then passes it over; CompatUnknown otherwise, since
+// a version that states none may still need a newer Rust. It returns
+// list itself, shared, when every version is unknown.
+func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, msrv rustVersion) []ecosystem.PublishedVersion {
+	tooNew := map[string]bool{}
+	for i := range versions {
+		if n := versions[i].rustVersion; n != nil && !n.compatibleWith(msrv) {
+			tooNew[versions[i].raw] = true
+		}
+	}
+	if len(tooNew) == 0 {
+		return list
+	}
+	out := make([]ecosystem.PublishedVersion, len(list))
+	copy(out, list)
+	for i := range out {
+		if tooNew[out[i].Version] {
+			out[i].Compat = ecosystem.Incompatible
+		}
+	}
+	return out
 }
 
 // assessAdvisories asks OSV, in one batch, about the locked version of

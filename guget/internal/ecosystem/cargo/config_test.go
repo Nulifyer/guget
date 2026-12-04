@@ -393,6 +393,35 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	if seen != len(want) {
 		t.Errorf("checked %d projects, want %d", seen, len(want))
 	}
+
+	// Platforms is the project's own rust-version, inherited or not. Compat
+	// marks the versions that need a newer Rust, only where the resolver
+	// weighs rust-version.
+	type view struct{ platforms, compat string }
+	wantCompat := map[string]view{
+		"app":      {"1.70", "4.5.20:incompatible 4.0.32:unknown"},
+		"solo":     {"1.80", "4.5.20:unknown 4.0.32:unknown"},
+		"allow":    {"1.62", "4.5.20:unknown 4.0.32:unknown"},
+		"v2":       {"1.62", "4.5.20:unknown 4.0.32:unknown"},
+		"fallback": {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
+		"inherit":  {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
+	}
+	for i, p := range projects {
+		w, ok := wantCompat[p.Name]
+		if !ok {
+			if len(p.Platforms) != 0 {
+				t.Errorf("%s (%s) declares no rust-version, Platforms = %q", p.Name, p.Manifest, p.Platforms)
+			}
+			continue
+		}
+		var compat []string
+		for _, v := range got[i][0].Versions {
+			compat = append(compat, v.Version+":"+v.Compat.String())
+		}
+		if g := (view{strings.Join(p.Platforms, " "), strings.Join(compat, " ")}); g != w {
+			t.Errorf("%s: got %+v, want %+v", p.Name, g, w)
+		}
+	}
 }
 
 func TestAssessYankMessage(t *testing.T) {
@@ -410,8 +439,14 @@ func TestAssessYankMessage(t *testing.T) {
 		"Cargo.toml": pkg + "[dependencies]\noops = \"1\"\n",
 		"Cargo.lock": "version = 4\n\n[[package]]\nname = \"oops\"\nversion = \"1.0.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
 	})
-	if got := a.Assess(context.Background(), projects)[0][0]; got.Deprecated != "version 1.0.1 is yanked" {
+	got := a.Assess(context.Background(), projects)[0][0]
+	if got.Deprecated != "version 1.0.1 is yanked" {
 		t.Errorf("before the crate document is fetched: %q", got.Deprecated)
+	}
+	// The yanked version stays listed, Unlisted, so the list shows what
+	// the lockfile holds.
+	if v := got.Versions; len(v) != 2 || v[0].Version != "1.0.1" || !v[0].Unlisted || v[0].Deprecated != "yanked" || v[1].Version != "1.0.0" || v[1].Unlisted {
+		t.Errorf("Versions = %+v", v)
 	}
 	if _, err := a.Package(context.Background(), projects[0], "oops"); err != nil {
 		t.Fatal(err)

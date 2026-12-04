@@ -279,6 +279,13 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				}
 			}
 		}
+		var wsRoot *manifest
+		if ws != nil {
+			wsRoot = ws.root
+		}
+		if text := rustVersionText(m, wsRoot); text != "" {
+			project.Platforms = []string{text}
+		}
 		owner := ""
 		if m.hasPackage {
 			owner = m.name
@@ -370,7 +377,8 @@ func (a *Adapter) workspaceRust(ws *workspace, path, dir string, memberOf map[st
 // (foo.workspace = true) takes its version and source from the workspace
 // root's [workspace.dependencies] entry, which is where it is edited.
 func (a *Adapter) dependency(m *manifest, entry *depEntry, ws *workspace, lock *lockfile, owner string) ecosystem.Dependency {
-	dep := ecosystem.Dependency{Name: entry.crate(), Kind: entry.kind, Role: role(entry), Spec: entry.version, EffectiveSpec: entry.version, VersionOwner: m.path}
+	dep := ecosystem.Dependency{Name: entry.crate(), Kind: entry.kind, Role: role(entry), Spec: entry.version, EffectiveSpec: entry.version, VersionOwner: m.path,
+		Condition: entry.target}
 	decl, declPath := entry, m.path
 	if entry.workspace {
 		dep.Spec = "workspace"
