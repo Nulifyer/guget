@@ -10,7 +10,9 @@ import (
 // Registries lists the sources Cargo uses for project: crates.io, or the
 // source that replaces it, first; then every registry the Cargo
 // configuration names or a dependency asks for by name or by index URL.
-// Tokens are never returned, only whether guget found one.
+// Tokens are never returned, only whether guget has one: one cargo:token
+// finds, or one a credential provider program gave earlier. Registries runs
+// no provider itself.
 func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	dir := filepath.Dir(project.Manifest)
 	cfg := a.cargoConfig(dir)
@@ -27,9 +29,10 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 		r := ecosystem.Registry{Name: target, URL: target, Scope: "replaces crates.io" + defaultNote(""), ConfiguredIn: cfg.origin["source."+target]}
 		if src := cfg.Sources[target]; src.Registry != "" {
 			r.URL = strings.TrimPrefix(src.Registry, "sparse+")
+			r.Authenticated = a.authenticated(a.credentialPlan(cfg, dir, src.Registry, a.registryNameOf(cfg, src.Registry)))
 		} else if index := a.registryIndexOf(cfg, target); index != "" {
 			r.URL = strings.TrimPrefix(index, "sparse+")
-			r.Authenticated = a.registryToken(cfg, target) != ""
+			r.Authenticated = a.authenticated(a.credentialPlan(cfg, dir, index, target))
 		} else if src.Directory != "" || src.LocalRegistry != "" {
 			r.URL = src.Directory + src.LocalRegistry
 		}
@@ -72,12 +75,15 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 		} else if index := cfg.Registries[name].Index; index != "" {
 			r.URL, r.ConfiguredIn = index, cfg.origin["registries."+name]
 		}
+		r.Authenticated = a.authenticated(a.credentialPlan(cfg, dir, r.URL, name))
 		r.URL = strings.TrimPrefix(r.URL, "sparse+")
-		r.Authenticated = a.registryToken(cfg, name) != ""
 		out = append(out, r)
 	}
 	for _, index := range sortedKeys(indexes) {
-		out = append(out, ecosystem.Registry{URL: strings.TrimPrefix(index, "sparse+"), Scope: `registry-index = "` + index + `"`, ConfiguredIn: project.Manifest})
+		out = append(out, ecosystem.Registry{
+			URL: strings.TrimPrefix(index, "sparse+"), Scope: `registry-index = "` + index + `"`, ConfiguredIn: project.Manifest,
+			Authenticated: a.authenticated(a.credentialPlan(cfg, dir, index, a.registryNameOf(cfg, index))),
+		})
 	}
 	return out
 }

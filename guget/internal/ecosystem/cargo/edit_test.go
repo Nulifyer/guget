@@ -49,6 +49,7 @@ func editTree(t *testing.T, content string) (string, ecosystem.Project, *Adapter
 	root := writeTree(t, map[string]string{"Cargo.toml": content})
 	a := newTestAdapter(t, Options{})
 	projects, warnings := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+	warnings = withoutLockNotes(warnings)
 	if len(warnings) != 0 || len(projects) != 1 {
 		t.Fatalf("load: %d projects, warnings %q", len(projects), warnings)
 	}

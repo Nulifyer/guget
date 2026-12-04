@@ -38,6 +38,8 @@ type fakeCrate struct {
 	name, version string
 	yanked        bool
 	deps          []fakeDep
+	// rustVersion is the index's rust_version, or empty.
+	rustVersion string
 }
 
 type fakeDep struct {
@@ -127,8 +129,12 @@ func newRegistryOf(t *testing.T, crates []fakeCrate) *oracleRegistry {
 				"default_features": true, "target": target, "kind": kind})
 		}
 		features := map[string][]string{"std": {}, "rt": {}}
-		line, _ := json.Marshal(map[string]any{"name": c.name, "vers": c.version, "deps": deps, "cksum": hex.EncodeToString(sum[:]),
-			"features": features, "yanked": c.yanked})
+		entry := map[string]any{"name": c.name, "vers": c.version, "deps": deps, "cksum": hex.EncodeToString(sum[:]),
+			"features": features, "yanked": c.yanked}
+		if c.rustVersion != "" {
+			entry["rust_version"] = c.rustVersion
+		}
+		line, _ := json.Marshal(entry)
 		p := indexPath(c.name)
 		if lines[p] == nil {
 			lines[p] = &bytes.Buffer{}
@@ -367,6 +373,7 @@ func loadAll(t *testing.T, a *Adapter, dir string) []ecosystem.Project {
 	}
 	sort.Strings(files)
 	projects, warnings := a.Load(dir, files)
+	warnings = withoutLockNotes(warnings)
 	if len(warnings) > 0 {
 		t.Fatalf("load warnings: %q", warnings)
 	}

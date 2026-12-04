@@ -381,6 +381,7 @@ func TestAssessPrereleaseAndBounds(t *testing.T) {
 
 func TestAssessAlternateRegistry(t *testing.T) {
 	index, srv := newFakeIndex(t, map[string]string{"corp-lib": indexLines("corp-lib", "1.0.0", "1.2.0")})
+	index.files["config.json"] = `{"dl":"x","auth-required":true}`
 	root := writeTree(t, map[string]string{
 		"Cargo.toml": `[package]
 name = "alt"
@@ -390,7 +391,7 @@ corp-lib = { version = "1", registry = "corp" }
 nowhere = { version = "1", registry = "nowhere" }
 gitreg = { version = "1", registry = "gitreg" }
 `,
-		".cargo/config.toml": "[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\n[registries.gitreg]\nindex = \"https://git.example/index.git\"\n",
+		".cargo/config.toml": "[registry]\nglobal-credential-providers = [\"cargo:token\"]\n[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\n[registries.gitreg]\nindex = \"https://git.example/index.git\"\n",
 	})
 	env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer s3cret"}
 	osvCalls := 0

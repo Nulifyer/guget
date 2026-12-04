@@ -5,9 +5,11 @@
 package cargo
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -55,8 +57,21 @@ type Adapter struct {
 	// environ lists the environment, for registries defined there only.
 	environ func() []string
 
+	// baseHTTP is Options.HTTP, which clients for Cargo's http settings
+	// start from.
+	baseHTTP ecosystem.HTTPDoer
+	// creds holds credentials provider programs gave.
+	creds *credentials
+
 	mu         sync.Mutex
 	registries map[string]registryInfo // Dependency.Source -> how to reach it
+	// clients are the clients for Cargo's http.proxy and http.cainfo
+	// settings, by setting.
+	clients map[string]*fetch.Client
+	// authRequired lists registries whose config.json answered 401.
+	authRequired map[string]bool
+	// rust holds, by manifest, the rust-versions Wanted prefers.
+	rust map[string][]rustVersion
 	// crates holds each crate's index file by request (index, name,
 	// credential).
 	crates *fetch.Cache[crateFile]
@@ -73,7 +88,9 @@ const DefaultAPI = "https://crates.io/"
 func New(opts Options) *Adapter {
 	a := &Adapter{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, home: opts.Home, env: opts.Env,
 		registries: map[string]registryInfo{}, crates: fetch.NewCache[crateFile](cacheTTL),
-		api: opts.API, configs: fetch.NewCache[indexConfig](cacheTTL), apiDocs: fetch.NewCache[[]byte](cacheTTL)}
+		api: opts.API, configs: fetch.NewCache[indexConfig](cacheTTL), apiDocs: fetch.NewCache[[]byte](cacheTTL),
+		baseHTTP: opts.HTTP, creds: newCredentials(), clients: map[string]*fetch.Client{},
+		authRequired: map[string]bool{}, rust: map[string][]rustVersion{}}
 	if a.index == "" {
 		a.index = DefaultIndex
 	}
@@ -117,6 +134,14 @@ type workspace struct {
 
 func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
 	var warnings []string
+	noted := map[string]bool{}
+	// note adds a warning once, however many projects share its cause.
+	note := func(w string) {
+		if w != "" && !noted[w] {
+			noted[w] = true
+			warnings = append(warnings, w)
+		}
+	}
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
@@ -270,8 +295,75 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			project.Dependencies = []ecosystem.Dependency{}
 		}
 		projects = append(projects, project)
+
+		lockDir := dir
+		if ws != nil {
+			lockDir = ws.dir
+		}
+		a.mu.Lock()
+		a.rust[path] = a.workspaceRust(ws, path, lockDir, memberOf, load)
+		a.mu.Unlock()
+		if project.Lockfile == "" && len(project.Dependencies) > 0 {
+			note(fmt.Sprintf("%s has no Cargo.lock, so installed versions are unknown and vulnerabilities are not checked; Cargo writes it on the next build, or run cargo generate-lockfile there", lockDir))
+		}
+		cfg := a.cargoConfig(dir)
+		for _, w := range cfg.warnings {
+			note(w)
+		}
+		note(httpWarning(cfg))
+		for _, dep := range project.Dependencies {
+			if dep.Source == "" {
+				continue
+			}
+			if info := a.registryFor(dep.Source); info.cred != nil {
+				if keyring := info.cred.unreadable(); keyring != "" {
+					note(fmt.Sprintf("%s: guget does not read tokens from %s, so it can't authenticate to it if it requires a token; set CARGO_REGISTRIES_%s_TOKEN with cargo:token among the credential providers, or use cargo:token-from-stdout", info.label, keyring, envName(nameOr(info.cred.name, "NAME"))))
+				}
+			}
+		}
 	}
 	return projects, warnings
+}
+
+// workspaceRust is the rust-version of every package in ws (or of the
+// standalone package at path) that declares one, which Cargo's resolver
+// weighs when it picks versions for the whole workspace. It is nil when the
+// resolver does not honor rust-version: below resolver 3, unless
+// resolver.incompatible-rust-versions = "fallback" in the configuration that
+// applies in dir, or with "allow" there.
+func (a *Adapter) workspaceRust(ws *workspace, path, dir string, memberOf map[string]*workspace, load func(string) *manifest) []rustVersion {
+	members := []string{path}
+	var root *manifest
+	top := load(path)
+	if ws != nil {
+		root, top = ws.root, ws.root
+		members = []string{ws.root.path}
+		for member, w := range memberOf {
+			if w == ws {
+				members = append(members, member)
+			}
+		}
+	}
+	switch a.cargoConfig(dir).incompatibleRustVersions {
+	case "allow":
+		return nil
+	case "fallback":
+	default:
+		if !honorsRustVersion(top) {
+			return nil
+		}
+	}
+	var out []rustVersion
+	for _, member := range members {
+		m := load(member)
+		if m == nil || !m.hasPackage {
+			continue
+		}
+		if rv, ok := rustVersionOf(m, root); ok {
+			out = append(out, rv)
+		}
+	}
+	return out
 }
 
 // dependency describes one declaration of m. An inherited declaration
@@ -356,6 +448,12 @@ func (a *Adapter) inputs(path, lockDir, wsRoot string, standalone bool) []string
 	if home := a.cargoHome(); home != "" {
 		for _, name := range []string{"config.toml", "config", "credentials.toml", "credentials"} {
 			out = append(out, filepath.Join(home, name))
+		}
+	}
+	// Files the configuration includes, wherever they are.
+	for _, file := range a.cargoConfig(dir).files {
+		if !slices.Contains(out, file) {
+			out = append(out, file)
 		}
 	}
 	return out

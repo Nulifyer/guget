@@ -23,6 +23,9 @@ const maxAPIDoc = 16 << 20
 type indexConfig struct {
 	DL  string `json:"dl"`
 	API string `json:"api"`
+	// AuthRequired says every request needs a credential, the index
+	// included.
+	AuthRequired bool `json:"auth-required"`
 }
 
 // defaultSource is the Source of a crate a project in dir would get with no
@@ -62,16 +65,10 @@ func (a *Adapter) apiBase(ctx context.Context, info registryInfo) (string, error
 	if info.cratesIO {
 		return a.api, nil
 	}
-	req := fetch.Request{URL: info.index + "config.json", Auth: info.auth, MaxBody: 1 << 20}
-	cfg, err := fetch.Get(ctx, a.fetch, a.configs, req, func(resp *fetch.Response) (indexConfig, error) {
-		var cfg indexConfig
-		if err := json.Unmarshal(resp.Body, &cfg); err != nil {
-			return cfg, fmt.Errorf("couldn't read the index's config.json: %v", err)
-		}
-		return cfg, nil
-	})
+	cfg, err := a.indexConfigOf(ctx, info)
 	if err != nil {
-		if fetch.IsContext(err) {
+		var ce *credentialError
+		if fetch.IsContext(err) || errors.As(err, &ce) {
 			return "", err
 		}
 		return "", fmt.Errorf("couldn't read the config.json of %s: %s", info.label, reason(err))
@@ -83,14 +80,45 @@ func (a *Adapter) apiBase(ctx context.Context, info registryInfo) (string, error
 }
 
 // apiGet fetches a web API document.
-func (a *Adapter) apiGet(ctx context.Context, base, path, auth string, out any) error {
-	req := fetch.Request{URL: base + path, Auth: auth, MaxBody: maxAPIDoc, Header: map[string][]string{"Accept": {"application/json"}}}
-	body, err := fetch.Get(ctx, a.fetch, a.apiDocs, req, func(resp *fetch.Response) ([]byte, error) { return resp.Body, nil })
+func (a *Adapter) apiGet(ctx context.Context, info registryInfo, base, path, auth string, out any) error {
+	req := apiRequest(base, path, auth)
+	body, err := fetch.Get(ctx, a.clientOf(info), a.apiDocs, req, func(resp *fetch.Response) ([]byte, error) { return resp.Body, nil })
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(body, out)
 }
+
+func apiRequest(base, path, auth string) fetch.Request {
+	return fetch.Request{URL: base + path, Auth: auth, MaxBody: maxAPIDoc, Header: map[string][]string{"Accept": {"application/json"}}}
+}
+
+// yankMessage is the reason crates.io gives for yanking version of name,
+// when its crate document has already been fetched; guget does not ask
+// crates.io for it just for this.
+func (a *Adapter) yankMessage(name, version string) string {
+	body, ok := a.apiDocs.Peek(fetch.Key(apiRequest(a.api, crateDocPath(name), "")))
+	if !ok {
+		return ""
+	}
+	var doc struct {
+		Versions []struct {
+			Num         string `json:"num"`
+			YankMessage string `json:"yank_message"`
+		} `json:"versions"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	for _, v := range doc.Versions {
+		if v.Num == version {
+			return strings.TrimSpace(v.YankMessage)
+		}
+	}
+	return ""
+}
+
+func crateDocPath(name string) string { return "api/v1/crates/" + url.PathEscape(name) }
 
 type apiCrate struct {
 	Name             string `json:"name"`
@@ -143,7 +171,11 @@ func (a *Adapter) searchIn(ctx context.Context, source, query string, limit int)
 		Crates []apiCrate `json:"crates"`
 	}
 	path := "api/v1/crates?q=" + url.QueryEscape(query) + "&per_page=" + strconv.Itoa(limit)
-	if err := a.apiGet(ctx, base, path, apiAuth(info), &doc); err != nil {
+	auth, err := a.authFor(ctx, info)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.apiGet(ctx, info, base, path, auth, &doc); err != nil {
 		if fetch.IsContext(err) {
 			return nil, err
 		}
@@ -157,15 +189,6 @@ func (a *Adapter) searchIn(ctx context.Context, source, query string, limit int)
 		out = append(out, ecosystem.SearchResult{Name: c.Name, Description: c.Description, Latest: c.latest(), Downloads: c.Downloads, Source: source})
 	}
 	return out, nil
-}
-
-// apiAuth is the token to send to a registry's web API: none to crates.io,
-// whose searches need none, and the registry's own token otherwise.
-func apiAuth(info registryInfo) string {
-	if info.cratesIO {
-		return ""
-	}
-	return info.auth
 }
 
 func registryName(info registryInfo) string {
@@ -281,7 +304,7 @@ func (a *Adapter) packageIn(ctx context.Context, source, name string) (ecosystem
 				Yanked    bool      `json:"yanked"`
 			} `json:"versions"`
 		}
-		if err := a.apiGet(ctx, base, "api/v1/crates/"+url.PathEscape(name), "", &doc); err != nil {
+		if err := a.apiGet(ctx, info, base, crateDocPath(name), "", &doc); err != nil {
 			if fetch.IsContext(err) {
 				return ecosystem.PackageInfo{}, err
 			}
@@ -311,7 +334,14 @@ func (a *Adapter) packageIn(ctx context.Context, source, name string) (ecosystem
 			Crates []apiCrate `json:"crates"`
 		}
 		path := "api/v1/crates?q=" + url.QueryEscape(name) + "&per_page=10"
-		if err := a.apiGet(ctx, base, path, apiAuth(info), &doc); err != nil {
+		auth, err := a.authFor(ctx, info)
+		if err != nil {
+			if fetch.IsContext(err) {
+				return ecosystem.PackageInfo{}, err
+			}
+			return out, nil
+		}
+		if err := a.apiGet(ctx, info, base, path, auth, &doc); err != nil {
 			if fetch.IsContext(err) {
 				return ecosystem.PackageInfo{}, err
 			}

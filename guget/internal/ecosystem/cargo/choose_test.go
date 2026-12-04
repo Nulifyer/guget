@@ -99,8 +99,8 @@ func TestSearchAndPackageSource(t *testing.T) {
 	cratesIndex, cratesIndexSrv := newFakeIndex(t, map[string]string{"serde": serdeIndex()})
 	corpAPI, corpAPISrv := newFakeAPI(t)
 	corp, corpSrv := newFakeIndex(t, map[string]string{"serde": indexLines("serde", "7.0.0")})
-	corp.files["config.json"] = `{"dl":"x","api":"` + corpAPISrv.URL + `"}`
-	env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer corp"}
+	corp.files["config.json"] = `{"dl":"x","api":"` + corpAPISrv.URL + `","auth-required":true}`
+	env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer corp", "CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS": "cargo:token"}
 	a := newTestAdapter(t, Options{Index: cratesIndexSrv.URL + "/", API: cratesIOSrv.URL + "/", Env: func(k string) string { return env[k] }})
 	_, projects := loadTree(t, a, map[string]string{
 		// The project takes serde from crates.io; PackageSource still asks

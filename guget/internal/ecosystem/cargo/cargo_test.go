@@ -201,6 +201,7 @@ func TestLoadWorkspace(t *testing.T) {
 		filepath.Join(root, "crates/skipped/Cargo.toml"),
 	}
 	projects, warnings := a.Load(root, files)
+	warnings = withoutLockNotes(warnings)
 	if len(warnings) != 1 || !strings.Contains(warnings[0], filepath.FromSlash("crates/broken/Cargo.toml")) {
 		t.Errorf("warnings = %q, want one for the broken manifest", warnings)
 	}
@@ -360,6 +361,7 @@ outside = { path = "../outside" }
 	})
 	a := newTestAdapter(t, Options{})
 	projects, warnings := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+	warnings = withoutLockNotes(warnings)
 	if len(warnings) != 0 {
 		t.Errorf("warnings = %q", warnings)
 	}
@@ -482,8 +484,8 @@ crates = { version = "1", registry = "crates-io" }
 	if !reflect.DeepEqual(sources, want) {
 		t.Errorf("sources = %v, want %v", sources, want)
 	}
-	if info := a.registryFor("https://corp.example/index/"); info.auth != "secret-token" {
-		t.Errorf("corp auth = %q", info.auth)
+	if info := a.registryFor("https://corp.example/index/"); info.cred == nil || info.cred.token != "secret-token" {
+		t.Errorf("corp credential plan = %+v", info.cred)
 	}
 }
 

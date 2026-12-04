@@ -8,13 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/nulifyer/guget/internal/toml"
 
 	"bytes"
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -36,12 +32,17 @@ const (
 // registryInfo is how to reach the registry a Dependency.Source names.
 type registryInfo struct {
 	index    string // sparse index base URL, ending in /
-	auth     string // Authorization header value, or empty
 	err      string // why the registry cannot be asked, when index is empty
 	cratesIO bool
 	// label names a registry other than crates.io for messages: "registry
 	// acme", "source vendored-sources".
 	label string
+	// cred is how to get a credential should the registry require one; nil
+	// for crates.io, which never does.
+	cred *credentialPlan
+	// client sends the registry's requests through Cargo's http.proxy and
+	// http.cainfo; nil uses the adapter's own client.
+	client *fetch.Client
 }
 
 // sourceFor is the Source of a registry dependency declared in dir: the
@@ -49,60 +50,34 @@ type registryInfo struct {
 // configuration (after any source replacement), or the registry's name
 // when it cannot be reached.
 func (a *Adapter) sourceFor(dir string, d *depEntry) string {
+	cfg := a.cargoConfig(dir)
 	if d.registryIndex != "" {
-		info := a.sparseInfo(d.registryIndex, "", "registry-index "+d.registryIndex)
+		info := a.sparseInfo(cfg, dir, d.registryIndex, "", "registry-index "+d.registryIndex)
 		return a.remember(info, d.registryIndex, "a registry-index URL")
 	}
 	name := d.registry
 	if name == "" {
 		name = "crates-io"
 	}
-	cfg := a.cargoConfig(dir)
 	// [source.crates-io] replace-with = "mirror" sends Cargo, and guget,
 	// to the replacement instead. A replaced crates.io is a private source:
 	// its crates are never reported as crates.io's.
 	if target, replaced := cfg.replacement(name); replaced {
 		if src := cfg.Sources[target]; src.Registry != "" {
-			return a.remember(a.sparseInfo(src.Registry, "", "source "+target), target, "source "+target)
+			return a.remember(a.sparseInfo(cfg, dir, src.Registry, "", "source "+target), target, "source "+target)
 		}
 		if a.registryIndexOf(cfg, target) == "" {
 			return a.remember(registryInfo{err: fmt.Sprintf("%s is replaced by source %s, which guget cannot read", registryLabel(name), target)}, target, "source "+target)
 		}
 		name = target
 	} else if name == "crates-io" {
-		return a.index
+		return a.remember(registryInfo{index: a.index, cratesIO: true, client: a.clientFor(cfg)}, a.index, "")
 	}
 	index := a.registryIndexOf(cfg, name)
-	token := a.registryToken(cfg, name)
 	if index == "" {
 		return a.remember(registryInfo{err: fmt.Sprintf("alternate registry %s is not configured in .cargo/config.toml", name)}, name, "registry "+name)
 	}
-	return a.remember(a.sparseInfo(index, token, "alternate registry "+name), name, "registry "+name)
-}
-
-// registryToken is the token Cargo sends to a named registry: from
-// CARGO_REGISTRIES_<NAME>_TOKEN, the configuration, or credentials.toml.
-func (a *Adapter) registryToken(cfg cargoConfig, name string) string {
-	if token := a.env("CARGO_REGISTRIES_" + envName(name) + "_TOKEN"); token != "" {
-		return token
-	}
-	if token := cfg.Registries[name].Token; token != "" {
-		return token
-	}
-	return a.credentials()[name]
-}
-
-// envName is a registry name as Cargo spells it in environment variables.
-func envName(name string) string {
-	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-}
-
-// registryIndexOf is the index URL configured for a named registry.
-func (a *Adapter) registryIndexOf(cfg cargoConfig, name string) string {
-	if index := a.env("CARGO_REGISTRIES_" + envName(name) + "_INDEX"); index != "" {
-		return index
-	}
-	return cfg.Registries[name].Index
+	return a.remember(a.sparseInfo(cfg, dir, index, name, "alternate registry "+name), name, "registry "+name)
 }
 
 func registryLabel(name string) string {
@@ -113,16 +88,26 @@ func registryLabel(name string) string {
 }
 
 // sparseInfo checks that index is a sparse index Cargo would read over
-// HTTP; git indexes need a clone, which guget does not do.
-func (a *Adapter) sparseInfo(index, token, what string) registryInfo {
+// HTTP; git indexes need a clone, which guget does not do. name is the
+// registry's name in the configuration, or empty to find it by index URL,
+// as Cargo does to look up credentials.
+func (a *Adapter) sparseInfo(cfg cargoConfig, dir, index, name, what string) registryInfo {
 	if !strings.HasPrefix(index, "sparse+") {
 		return registryInfo{err: what + " uses a git index; guget reads only sparse indexes"}
 	}
-	return registryInfo{index: withSlash(strings.TrimPrefix(index, "sparse+")), auth: token}
+	if name == "" {
+		name = a.registryNameOf(cfg, index)
+	}
+	return registryInfo{
+		index:  withSlash(strings.TrimPrefix(index, "sparse+")),
+		cred:   a.credentialPlan(cfg, dir, index, name),
+		client: a.clientFor(cfg),
+	}
 }
 
 // remember records how to reach a source and returns the Source to report:
-// the index URL, or fallback when there is none.
+// the index URL, or fallback when there is none. The latest Load wins, so
+// that a configuration change takes effect.
 func (a *Adapter) remember(info registryInfo, fallback, label string) string {
 	info.label = label
 	source := info.index
@@ -130,142 +115,17 @@ func (a *Adapter) remember(info registryInfo, fallback, label string) string {
 		source = fallback
 	}
 	a.mu.Lock()
-	if prev, ok := a.registries[source]; !ok || (prev.auth == "" && info.auth != "") {
-		a.registries[source] = info
-	}
+	a.registries[source] = info
 	a.mu.Unlock()
 	return source
 }
 
-type registryConfig struct {
-	Index string `toml:"index"`
-	Token string `toml:"token"`
-}
-
-type sourceConfig struct {
-	ReplaceWith   string `toml:"replace-with"`
-	Registry      string `toml:"registry"`
-	Directory     string `toml:"directory"`
-	LocalRegistry string `toml:"local-registry"`
-}
-
-// cargoConfig is the part of Cargo's configuration guget reads.
-type cargoConfig struct {
-	Registries map[string]registryConfig `toml:"registries"`
-	Sources    map[string]sourceConfig   `toml:"source"`
-	Registry   struct {
-		// Default is the registry cargo add, cargo search, and cargo
-		// publish use when none is named.
-		Default string `toml:"default"`
-	} `toml:"registry"`
-	// origin records the file each registry, source, and registry.default
-	// came from, for Registries; keys are "registries.NAME",
-	// "source.NAME", and "registry.default".
-	origin map[string]string
-}
-
-// replacement follows name's replace-with chain to the source Cargo uses.
-func (c cargoConfig) replacement(name string) (string, bool) {
-	current := name
-	for range 16 { // a cycle is a configuration error; stop rather than spin
-		next := c.Sources[current].ReplaceWith
-		if next == "" {
-			break
-		}
-		current = next
+// clientOf is the client that reaches info's registry.
+func (a *Adapter) clientOf(info registryInfo) *fetch.Client {
+	if info.client != nil {
+		return info.client
 	}
-	return current, current != name
-}
-
-// cargoHome is $CARGO_HOME, or ~/.cargo.
-func (a *Adapter) cargoHome() string {
-	if home := a.env("CARGO_HOME"); home != "" {
-		return home
-	}
-	if a.home == "" {
-		return ""
-	}
-	return filepath.Join(a.home, ".cargo")
-}
-
-// cargoConfig merges the .cargo/config.toml files that apply in dir as
-// Cargo does: a directory's file overrides its parents', and every one
-// overrides $CARGO_HOME's.
-func (a *Adapter) cargoConfig(dir string) cargoConfig {
-	var files []string
-	for d := dir; ; d = filepath.Dir(d) {
-		for _, name := range []string{"config.toml", "config"} {
-			if path := filepath.Join(d, ".cargo", name); fileExists(path) {
-				files = append(files, path)
-				break
-			}
-		}
-		if filepath.Dir(d) == d {
-			break
-		}
-	}
-	if home := a.cargoHome(); home != "" {
-		for _, name := range []string{"config.toml", "config"} {
-			if path := filepath.Join(home, name); fileExists(path) {
-				files = append(files, path)
-				break
-			}
-		}
-	}
-	merged := cargoConfig{Registries: map[string]registryConfig{}, Sources: map[string]sourceConfig{}, origin: map[string]string{}}
-	for i := len(files) - 1; i >= 0; i-- {
-		data, err := os.ReadFile(files[i])
-		if err != nil {
-			continue
-		}
-		var cfg cargoConfig
-		if toml.Decode(data, &cfg) != nil {
-			continue
-		}
-		for name, r := range cfg.Registries {
-			prev := merged.Registries[name]
-			if r.Index != "" {
-				prev.Index = r.Index
-				merged.origin["registries."+name] = files[i]
-			}
-			if r.Token != "" {
-				prev.Token = r.Token
-			}
-			merged.Registries[name] = prev
-		}
-		for name, src := range cfg.Sources {
-			merged.Sources[name] = src // a nearer file's definition wins whole
-			merged.origin["source."+name] = files[i]
-		}
-		if cfg.Registry.Default != "" {
-			merged.Registry.Default = cfg.Registry.Default
-			merged.origin["registry.default"] = files[i]
-		}
-	}
-	return merged
-}
-
-// credentials reads registry tokens from $CARGO_HOME/credentials.toml.
-func (a *Adapter) credentials() map[string]string {
-	out := map[string]string{}
-	home := a.cargoHome()
-	if home == "" {
-		return out
-	}
-	for _, name := range []string{"credentials.toml", "credentials"} {
-		data, err := os.ReadFile(filepath.Join(home, name))
-		if err != nil {
-			continue
-		}
-		var cfg cargoConfig
-		if toml.Decode(data, &cfg) == nil {
-			for registry, r := range cfg.Registries {
-				out[registry] = r.Token
-			}
-		}
-		break
-	}
-	return out
+	return a.fetch
 }
 
 // indexPath is where a crate's file lives in a sparse index.
@@ -298,6 +158,9 @@ type indexVersion struct {
 	// pubtime is when the version was published, for indexes that say.
 	pubtime time.Time
 	deps    []indexDep
+	// rustVersion is the Rust version the version needs, nil when the
+	// index does not say.
+	rustVersion *rustVersion
 }
 
 // indexDep is one dependency of a version, as the index lists it.
@@ -319,32 +182,38 @@ func (a *Adapter) crate(ctx context.Context, info registryInfo, name string) ([]
 	if path == "" {
 		return nil, errors.New("empty crate name")
 	}
-	req := fetch.Request{URL: info.index + path, Auth: info.auth, MaxBody: maxIndexFile}
+	auth, err := a.authFor(ctx, info)
+	if err != nil {
+		return nil, err
+	}
+	req := fetch.Request{URL: info.index + path, Auth: auth, MaxBody: maxIndexFile}
 	file, err := a.crates.Get(ctx, fetch.Key(req), func(ctx context.Context, stale *crateFile) (crateFile, error) {
-		return a.fetchCrate(ctx, req, name, stale)
+		return a.fetchCrate(ctx, a.clientOf(info), req, name, stale)
 	})
 	return file.versions, err
 }
 
 var errNotFound = errors.New("not found")
 
-func (a *Adapter) fetchCrate(ctx context.Context, req fetch.Request, name string, stale *crateFile) (crateFile, error) {
+func (a *Adapter) fetchCrate(ctx context.Context, client *fetch.Client, req fetch.Request, name string, stale *crateFile) (crateFile, error) {
 	if stale != nil && stale.etag != "" {
 		req.Header = http.Header{"If-None-Match": {stale.etag}}
 	}
-	resp, err := a.fetch.Do(ctx, req)
+	resp, err := client.Do(ctx, req)
 	if err != nil {
 		switch code := fetch.StatusCode(err); {
 		case fetch.IsContext(err):
 			return crateFile{}, err
 		case code == http.StatusNotFound || code == http.StatusGone || code == http.StatusUnavailableForLegalReasons:
 			return crateFile{}, fmt.Errorf("no crate named %s in the registry: %w", name, errNotFound)
+		case code == http.StatusUnauthorized && req.Auth == "":
+			return crateFile{}, fmt.Errorf("the registry refused access to %s (%s); Cargo sends a token only to a registry whose config.json sets auth-required", name, reason(err))
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			return crateFile{}, fmt.Errorf("the registry refused access to %s (%s)", name, reason(err))
 		case code != 0:
 			return crateFile{}, fmt.Errorf("the registry answered %s for %s", reason(err), name)
 		}
-		return crateFile{}, fmt.Errorf("couldn't reach the registry index for %s", name)
+		return crateFile{}, fmt.Errorf("couldn't reach the registry index for %s: %s", name, reason(err))
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		if stale == nil {
@@ -385,6 +254,8 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 			Yanked  bool       `json:"yanked"`
 			Pubtime string     `json:"pubtime"`
 			Deps    []indexDep `json:"deps"`
+			// RustVersion is the version's package.rust-version.
+			RustVersion string `json:"rust_version"`
 		}
 		if json.Unmarshal(line, &entry) != nil {
 			continue
@@ -394,6 +265,9 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 			continue
 		}
 		iv := indexVersion{name: entry.Name, raw: entry.Vers, v: v, yanked: entry.Yanked, deps: entry.Deps}
+		if rv, ok := parseRustVersion(entry.RustVersion); ok {
+			iv.rustVersion = &rv
+		}
 		if t, err := time.Parse(time.RFC3339, entry.Pubtime); err == nil {
 			iv.pubtime = t
 		}
@@ -461,6 +335,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	wg.Wait()
 
 	for i, project := range projects {
+		rust := a.rustVersionsOf(project)
 		for j, dep := range project.Dependencies {
 			if dep.Source == "" || out[i][j].Err != "" {
 				continue
@@ -474,7 +349,12 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				}
 				continue
 			}
-			assessVersions(&out[i][j], dep, got.versions)
+			assessVersions(&out[i][j], dep, got.versions, rust)
+			if out[i][j].Deprecated != "" && info.cratesIO {
+				if msg := a.yankMessage(dep.Name, dep.Resolved); msg != "" {
+					out[i][j].Deprecated += ": " + msg
+				}
+			}
 		}
 	}
 	a.assessAdvisories(ctx, projects, out)
@@ -497,13 +377,20 @@ func (a *Adapter) registryFor(source string) registryInfo {
 }
 
 // assessVersions fills Wanted, Latest, and Deprecated from the index.
-func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, versions []indexVersion) {
+// rust lists the rust-version of each package in the project's workspace
+// that declares one. Wanted then prefers, as Cargo's resolver does with
+// incompatible-rust-versions = "fallback" (the cargo 0.101.0 crate's
+// src/resolver/version_prefs.rs), the version compatible with the most of
+// them, and the newest among those; when no allowed version fits any, it
+// falls back to the newest. Latest ignores rust-version.
+func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, versions []indexVersion, rust []rustVersion) {
 	spec := dep.EffectiveSpec
 	if strings.TrimSpace(spec) == "" {
 		spec = "*" // Cargo reads a missing version as any version
 	}
 	r, rerr := parseReq(spec)
 	var wanted, latest, latestPre *indexVersion
+	wantedFits := 0
 	for i := range versions {
 		iv := &versions[i]
 		if iv.raw == dep.Resolved && iv.yanked {
@@ -512,8 +399,11 @@ func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, vers
 		if iv.yanked {
 			continue
 		}
-		if rerr == nil && r.matches(iv.v) && (wanted == nil || compareVersions(iv.v, wanted.v) > 0) {
-			wanted = iv
+		if rerr == nil && r.matches(iv.v) {
+			fits := rustFits(iv.rustVersion, rust)
+			if wanted == nil || fits > wantedFits || (fits == wantedFits && compareVersions(iv.v, wanted.v) > 0) {
+				wanted, wantedFits = iv, fits
+			}
 		}
 		if len(iv.v.pre) == 0 {
 			if latest == nil || compareVersions(iv.v, latest.v) > 0 {

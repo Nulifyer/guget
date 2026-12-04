@@ -105,10 +105,10 @@ func TestSearchPrivateRegistry(t *testing.T) {
 	cratesIO, cratesIOSrv := newFakeAPI(t)
 	corpAPI, corpAPISrv := newFakeAPI(t)
 	withAPI, withAPISrv := newFakeIndex(t, map[string]string{})
-	withAPI.files["config.json"] = `{"dl":"x","api":"` + corpAPISrv.URL + `"}`
+	withAPI.files["config.json"] = `{"dl":"x","api":"` + corpAPISrv.URL + `","auth-required":true}`
 	plain, plainSrv := newFakeIndex(t, map[string]string{"Secret_Crate": indexLines("Secret_Crate", "0.1.0", "0.2.0", "0.3.0!", "1.0.0-beta")})
 	plain.files["config.json"] = `{"dl":"x"}`
-	env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer corp-token"}
+	env := map[string]string{"CARGO_REGISTRIES_CORP_TOKEN": "Bearer corp-token", "CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS": "cargo:token"}
 
 	tests := []struct {
 		name, config, query string
@@ -144,8 +144,13 @@ func TestSearchPrivateRegistry(t *testing.T) {
 			t.Errorf("corp API Authorization = %q", auth)
 		}
 	}
-	if withAPI.auth["config.json"] != "Bearer corp-token" {
+	// Cargo asks for config.json without a token; auth-required in it is
+	// what makes Cargo send one.
+	if withAPI.auth["config.json"] != "" {
 		t.Errorf("config.json Authorization = %q", withAPI.auth["config.json"])
+	}
+	if plain.auth[indexPath("Secret_Crate")] != "" {
+		t.Errorf("a registry that does not require authentication got %q", plain.auth[indexPath("Secret_Crate")])
 	}
 }
 
@@ -361,7 +366,7 @@ dependencies = [
 func TestRegistries(t *testing.T) {
 	home := t.TempDir()
 	writeTreeAt(t, home, map[string]string{
-		".cargo/config.toml":      "[registries.corp]\nindex = \"sparse+https://corp.example/index/\"\n",
+		".cargo/config.toml":      "[registry]\nglobal-credential-providers = [\"cargo:token\"]\n[registries.corp]\nindex = \"sparse+https://corp.example/index/\"\n",
 		".cargo/credentials.toml": "[registries.corp]\ntoken = \"secret-token\"\n",
 	})
 	env := map[string]string{"CARGO_REGISTRIES_ENVREG_INDEX": "sparse+https://env.example/"}

@@ -9,12 +9,33 @@ a change.
 
 | File | What Guget reads |
 | --- | --- |
-| `Cargo.toml` | `[package]` `name`; `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, and the same tables under `[target.'cfg(...)']`; `[workspace]` `members` and `exclude`; `[workspace.dependencies]`. |
+| `Cargo.toml` | `[package]` `name`, `edition`, `rust-version`, and `resolver`; `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, and the same tables under `[target.'cfg(...)']`; `[workspace]` `members`, `exclude`, and `resolver`; `[workspace.package]` `edition` and `rust-version`; `[workspace.dependencies]`. |
 | `Cargo.lock` | The installed version of each crate, and the resolved dependency graph. |
-| `.cargo/config.toml` | `[registries]`, `[source]` replacement, and `[registry] default`, from the project's folder and every folder above it, then `$CARGO_HOME`. A nearer file wins. The older name `.cargo/config` is read too. |
+| `.cargo/config.toml` | `[registries]`, `[source]` replacement, `[registry]` `default` and `global-credential-providers`, `[credential-alias]`, `[http]` `proxy` and `cainfo`, and `[resolver]` `incompatible-rust-versions`, from the project's folder and every folder above it, then `$CARGO_HOME`. A nearer file wins, and lists such as `global-credential-providers` are joined. Files named in `include` are read too. |
 | `$CARGO_HOME/credentials.toml` | Registry tokens. |
 
-`$CARGO_HOME` is `~/.cargo` unless you set it.
+`$CARGO_HOME` is `~/.cargo` unless you set it. The `CARGO_*` environment
+variables for these settings override the files, as in Cargo.
+
+The older name `.cargo/config` is read too. When a folder has both
+`.cargo/config` and `.cargo/config.toml`, Cargo reads only `.cargo/config`,
+and so does Guget. Guget warns about it, as Cargo does.
+
+`include = ["shared.toml"]` reads another file before the one that names
+it, so the including file's settings win. Paths are relative to the
+including file and must end in `.toml`. An entry written as
+`{ path = "local.toml", optional = true }` may be missing. Guget warns when
+a required file is missing or files include each other in a cycle, both of
+which Cargo refuses. Guget reloads the project when an included file
+changes.
+
+`http.proxy` and `CARGO_HTTP_PROXY` send registry requests through a proxy:
+`host:port`, or a URL starting with `http://`, `https://`, `socks5://`, or
+`socks5h://`. An empty value turns proxies off. `http.cainfo` and
+`CARGO_HTTP_CAINFO` name a PEM file of certificate authorities. As in
+Cargo, they replace the system's authorities rather than adding to them.
+When Guget cannot use either setting, it warns, and requests to registries
+fail with the reason.
 
 A dependency can be written in any form Cargo accepts: `serde = "1.0"`, an
 inline table, dotted keys such as `serde.version = "1.0"`, or a
@@ -75,12 +96,51 @@ crate name or query goes nowhere else.
 Guget reads only sparse indexes, whose URLs start with `sparse+`. It does
 not clone git indexes.
 
-Guget finds a registry's token where Cargo does, in this order: the
-`CARGO_REGISTRIES_<NAME>_TOKEN` environment variable, `token` in
-`[registries.<name>]`, then `$CARGO_HOME/credentials.toml`. The name is upper
-case, with `-` written as `_`. Guget sends the token only to that registry's
-index and web API. `sources` shows whether a token was found, never the
-token.
+### Registry authentication
+
+Guget sends credentials as Cargo does. A registry gets a token only when
+its index's `config.json` sets `"auth-required": true`, or when it refuses
+to send `config.json` without one. Guget then asks the registry's
+credential providers for a token, in Cargo's order:
+
+1. `registries.<name>.credential-provider`, or
+   `CARGO_REGISTRIES_<NAME>_CREDENTIAL_PROVIDER`.
+2. Otherwise `registry.global-credential-providers`, or
+   `CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS`. The last provider listed is
+   asked first.
+
+With neither set, Cargo sends no token to a registry that requires one,
+and neither does Guget: the dependency's row says which setting to add. A
+provider can be a name from `[credential-alias]`. Guget runs these
+providers:
+
+- **`cargo:token`** reads the token from the `CARGO_REGISTRIES_<NAME>_TOKEN`
+  environment variable, then `$CARGO_HOME/credentials.toml`, then `token` in
+  `[registries.<name>]`. The name is upper case, with `-` written as `_`.
+- **`cargo:token-from-stdout <command> [args]`** runs the command, with
+  `CARGO_REGISTRY_INDEX_URL` and `CARGO_REGISTRY_NAME_OPT` set, and uses
+  the one line it prints. `{index_url}` in an argument becomes the index URL.
+- **Any other program** is run as a credential provider, using Cargo's
+  credential protocol to ask for a token.
+
+A provider that has no token for the registry passes it to the next one. A
+provider that fails stops the search, as in Cargo. Guget waits 30 seconds
+for a provider, never logs or shows what a provider prints, and keeps a
+token only as long as the provider allows.
+
+Guget does not read the system keyrings that Cargo's built-in
+`cargo:libsecret`, `cargo:macos-keychain`, and `cargo:wincred` providers
+use. Cargo has these providers built in, and there is no program Guget
+could run instead. When Guget would have to ask one of them for a
+registry's token, it warns when it loads the project, and treats the
+keyring as having no token. To give Guget the token, list `cargo:token` too
+and set `CARGO_REGISTRIES_<NAME>_TOKEN`, or use `cargo:token-from-stdout`
+with a command that reads your keyring.
+
+Guget sends the token only to that registry's index and web API. `sources`
+shows whether Guget has a token for the registry, never the token itself.
+A token counts when a configured `cargo:token` finds one, or when another
+provider already returned one. `sources` never runs a provider.
 
 ### Keep private crates private
 
@@ -242,13 +302,26 @@ Guget follows Cargo's version rules:
 
 - **Wanted** is the newest version the requirement allows that is not
   yanked. Cargo's resolver locks the same version for a new lockfile.
+- When the workspace uses resolver 3, Wanted also follows `rust-version`.
+  A workspace uses resolver 3 when it sets `resolver = "3"` or its root
+  package uses edition 2024 or later. Wanted is then the newest allowed
+  version whose index entry needs a Rust no newer than the packages'
+  `rust-version`. When packages in the workspace declare different
+  versions, the version that suits the most packages wins. When no allowed
+  version fits, Wanted is the newest allowed version, as in Cargo. A
+  version whose index entry names no Rust version fits any.
+  `resolver.incompatible-rust-versions = "fallback"` turns this on for
+  older resolvers, and `"allow"` turns it off. Guget does not ask `rustc`
+  for its version when no package declares `rust-version`.
 - A requirement allows a prerelease only when it names a prerelease of the
   same `major.minor.patch`, as Cargo requires. `^1.3.0-beta.1` allows
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
 - **Latest** is the newest stable version that is not yanked, or the newest
   prerelease when the crate has no stable version. That is the version
-  `cargo add` picks.
-- An installed version that was yanked is marked deprecated.
+  `cargo add` picks. It ignores `rust-version`.
+- An installed version that was yanked is marked deprecated. For a
+  crates.io crate, the mark includes the reason given when the version was
+  yanked, once Guget has fetched the crate's details.
 
 Advisories come from OSV, for crates.io crates that `Cargo.lock` pins.
 
@@ -264,6 +337,11 @@ cargo update --workspace
 It updates the workspace's own entries and resolves added and removed
 crates. Other locked crates keep their versions. A project without
 `Cargo.lock` runs nothing; run `cargo generate-lockfile` to create one.
+
+When a project with dependencies has no `Cargo.lock`, Guget warns when it
+loads the project. Without a lockfile, installed versions are unknown and
+vulnerabilities are not checked. Guget does not create the lockfile; Cargo
+writes it on the next build.
 
 ## Dependency trees
 
@@ -299,7 +377,35 @@ starts at every member, and the members are its direct dependencies.
 
 **A private registry refuses access.** Set `CARGO_REGISTRIES_<NAME>_TOKEN`,
 or run `cargo login --registry <name>`, which writes
-`credentials.toml`.
+`credentials.toml`. Make sure a credential provider that reads the token,
+such as `cargo:token`, is configured for the registry. When the registry's
+`config.json` does not set `auth-required`, neither Cargo nor Guget sends
+a token.
+
+**A dependency says the registry "requires authentication" and names a
+credential provider setting.** Add the provider to
+`.cargo/config.toml`, for example:
+
+```toml
+[registry]
+global-credential-providers = ["cargo:token"]
+```
+
+**Guget warns that it does not read tokens from `cargo:libsecret`,
+`cargo:macos-keychain`, or `cargo:wincred`.** Guget cannot read those
+keyrings. See [Registry authentication](#registry-authentication).
+
+**Guget warns that both `.cargo/config` and `.cargo/config.toml` exist.**
+Cargo reads only `.cargo/config`. Merge the two into `config.toml` and
+delete `config`.
+
+**Requests fail with an `http.cainfo` or `http.proxy` error.** Fix the
+setting in `.cargo/config.toml`, or the `CARGO_HTTP_CAINFO` or
+`CARGO_HTTP_PROXY` variable. Cargo fails on the same setting.
+
+**Wanted is older than the newest version the requirement allows.** The
+newer versions need a newer Rust than the workspace's `rust-version`. Raise
+`rust-version`, or set `resolver.incompatible-rust-versions = "allow"`.
 
 **Search finds only one crate, or nothing.** The registry has no web API, so
 Guget looks up the exact name. Type the crate's full name.

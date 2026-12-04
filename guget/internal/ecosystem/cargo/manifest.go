@@ -18,9 +18,22 @@ type manifest struct {
 	// workspacePath is package.workspace, the path of the workspace root a
 	// package names explicitly.
 	workspacePath string
-	hasWorkspace  bool
-	members       []string
-	exclude       []string
+	// rustVersion is package.rust-version; rustVersionFromWorkspace is
+	// rust-version.workspace = true, which takes the root's
+	// workspace.package.rust-version, wsRustVersion.
+	rustVersion              string
+	rustVersionFromWorkspace bool
+	wsRustVersion            string
+	// edition, resolver and their workspace forms choose Cargo's resolver
+	// version, and with it whether it honors rust-version.
+	edition              string
+	editionFromWorkspace bool
+	wsEdition            string
+	resolver             string
+	wsResolver           string
+	hasWorkspace         bool
+	members              []string
+	exclude              []string
 	// deps are the package's dependencies in document order; wsDeps are
 	// [workspace.dependencies].
 	deps   []*depEntry
@@ -93,7 +106,31 @@ func parseManifest(path string, data []byte) (*manifest, error) {
 			if len(p) == 2 && p[1] == "workspace" && l.Kind == toml.String {
 				m.workspacePath = l.Text
 			}
+			if len(p) == 2 && p[1] == "rust-version" && l.Kind == toml.String {
+				m.rustVersion = l.Text
+			}
+			if len(p) == 3 && p[1] == "rust-version" && p[2] == "workspace" && l.Kind == toml.Bool {
+				m.rustVersionFromWorkspace = l.Bool()
+			}
+			if len(p) == 2 && p[1] == "edition" && l.Kind == toml.String {
+				m.edition = l.Text
+			}
+			if len(p) == 3 && p[1] == "edition" && p[2] == "workspace" && l.Kind == toml.Bool {
+				m.editionFromWorkspace = l.Bool()
+			}
+			if len(p) == 2 && p[1] == "resolver" && l.Kind == toml.String {
+				m.resolver = l.Text
+			}
 		case len(p) >= 1 && p[0] == "workspace":
+			if len(p) == 3 && p[1] == "package" && p[2] == "rust-version" && l.Kind == toml.String {
+				m.wsRustVersion = l.Text
+			}
+			if len(p) == 3 && p[1] == "package" && p[2] == "edition" && l.Kind == toml.String {
+				m.wsEdition = l.Text
+			}
+			if len(p) == 2 && p[1] == "resolver" && l.Kind == toml.String {
+				m.wsResolver = l.Text
+			}
 			if len(p) == 2 && l.Kind == toml.Array {
 				switch p[1] {
 				case "members":

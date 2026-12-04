@@ -28,6 +28,7 @@ func loadTree(t *testing.T, a *Adapter, files map[string]string) (string, []ecos
 		}
 	}
 	projects, warnings := a.Load(root, paths)
+	warnings = withoutLockNotes(warnings)
 	if len(warnings) > 0 {
 		t.Fatalf("warnings: %q", warnings)
 	}
