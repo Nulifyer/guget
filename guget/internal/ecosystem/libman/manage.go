@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	_ ecosystem.SourceChooser     = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
+	_ ecosystem.SourceChooser = (*Adapter)(nil)
+	_ ecosystem.Restorer      = (*Adapter)(nil)
 )
 
 // kindLibrary is the one kind a LibMan library has; where it comes from is

@@ -6,16 +6,17 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-// countingRefresher counts RefreshCommands calls, which can read the
-// lockfile.
+// countingRefresher counts Restore calls, which can read the lockfile.
 type countingRefresher struct {
 	ecosystem.Adapter
 	calls *int
 }
 
-func (a countingRefresher) RefreshCommands(p ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
+func (a countingRefresher) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
 	*a.calls++
-	return []ecosystem.Command{{Dir: "/w", Argv: []string{"poetry", "lock"}}}, true
+	return ecosystem.RestoreLockfiles(req, func(ecosystem.Project, []int) ([]ecosystem.Command, bool) {
+		return []ecosystem.Command{{Dir: "/w", Argv: []string{"poetry", "lock"}}}, true
+	})
 }
 
 // The lockfile command is planned once when the project loads; the hints
@@ -33,7 +34,7 @@ func TestLockfileCommandIsPlannedOnceAtLoad(t *testing.T) {
 		ecoRefreshRefusal(p)
 	}
 	if calls != 1 {
-		t.Fatalf("RefreshCommands ran %d times, want 1", calls)
+		t.Fatalf("Restore ran %d times, want 1", calls)
 	}
 	p.project.Dependencies = []ecosystem.Dependency{{Name: "requests"}}
 	pending := pendingChanges{}

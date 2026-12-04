@@ -7,9 +7,15 @@ import (
 )
 
 var (
-	_ ecosystem.Adapter           = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
+	_ ecosystem.Adapter  = (*Adapter)(nil)
+	_ ecosystem.Restorer = (*Adapter)(nil)
 )
+
+// Restore plans each requested project's RefreshCommands; workspace
+// members that share a lockfile share one step.
+func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+}
 
 // RefreshCommands is the package manager command that brings project's
 // lockfile in line with its manifests, run in the lockfile's directory (the

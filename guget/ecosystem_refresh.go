@@ -85,51 +85,42 @@ func (c pendingChanges) indexes(p *ecoProject) []int {
 	return out
 }
 
-// lockfileRefreshes returns the distinct refresh commands of projects.
+// lockfileRefreshes returns the distinct restore steps of projects.
 // Workspace members that share a lockfile share one entry.
 func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
-	var out []lockfileRefresh
-	byKey := make(map[string]int)
+	var steps []ecosystem.RestoreStep
+	owner := make(map[string]*ecoProject)
 	for _, p := range projects {
-		commands, ok := p.refreshCommands(pending.indexes(p))
-		if !ok || len(commands) == 0 || len(commands[0].Argv) == 0 {
+		step, ok := p.refreshStep(pending.indexes(p))
+		if !ok || len(step.Commands) == 0 || len(step.Commands[0].Argv) == 0 || len(step.Manifests) == 0 {
 			continue
 		}
-		key := commandsKey(commands)
-		if i, seen := byKey[key]; seen {
-			out[i].manifests = append(out[i].manifests, p.project.Manifest)
-			continue
+		steps = append(steps, step)
+		if owner[p.project.Manifest] == nil {
+			owner[p.project.Manifest] = p
 		}
-		byKey[key] = len(out)
-		step := lockfileStep(p, commands)
-		if p.project.Ecosystem == ecosystem.LibMan {
-			step.restores = true
-			step.lockfile = ecoProjectName(p) + "'s LibMan libraries"
-			step.path = p.project.Manifest
-		}
-		out = append(out, step)
+	}
+	merged := ecosystem.MergeSteps(steps)
+	out := make([]lockfileRefresh, len(merged))
+	for i, step := range merged {
+		out[i] = refreshOf(owner[step.Manifests[0]], step)
 	}
 	return out
 }
 
-// commandsKey identifies a command list, so that projects sharing one run
-// it once.
-func commandsKey(commands []ecosystem.Command) string {
-	var key strings.Builder
-	for _, c := range commands {
-		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
-	}
-	return key.String()
+// lockfileStep is commands run for p's lockfile: an update's lockfile move.
+func lockfileStep(p *ecoProject, commands []ecosystem.Command) lockfileRefresh {
+	return refreshOf(p, ecosystem.LockfileStep(p.project, commands))
 }
 
-// lockfileStep is commands run for p's lockfile: a refresh, or an update's
-// lockfile move.
-func lockfileStep(p *ecoProject, commands []ecosystem.Command) lockfileRefresh {
-	lockfile, path := filepath.Base(p.project.Lockfile), p.project.Lockfile
-	if path == "" {
-		lockfile, path = p.project.Tool+" lockfile", p.project.Manifest
+// refreshOf is step as the TUI and CLI run it. The footer names p's
+// lockfile, or its manifest for a Files step or before a lockfile exists.
+func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
+	path := p.project.Lockfile
+	if step.Files || path == "" {
+		path = p.project.Manifest
 	}
-	return lockfileRefresh{commands: commands, lockfile: lockfile, manifests: []string{p.project.Manifest}, path: path}
+	return lockfileRefresh{commands: step.Commands, lockfile: step.Label, restores: step.Files, manifests: step.Manifests, path: path}
 }
 
 // ecoRefreshRefusal explains why r cannot refresh p's lockfile, or is empty.

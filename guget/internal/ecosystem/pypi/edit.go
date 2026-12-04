@@ -294,6 +294,12 @@ func ownerDecls(path string, data []byte) ([]decl, error) {
 	return parseRequirements(data, func(string) string { return "" }).decls, nil
 }
 
+// Restore plans each requested project's RefreshCommands; workspace
+// members that share a lockfile share one step.
+func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+}
+
 // RefreshCommands updates the lockfile to the edited manifest while keeping
 // every other locked version: uv lock, poetry lock (with --no-update for
 // Poetry 1, whose lock otherwise upgrades everything), pdm lock

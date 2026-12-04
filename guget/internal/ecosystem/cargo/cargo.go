@@ -487,6 +487,12 @@ func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
 	return "https://crates.io/crates/" + url.PathEscape(dep.Name)
 }
 
+// Restore plans each requested project's RefreshCommands; workspace
+// members that share a lockfile share one step.
+func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+}
+
 // RefreshCommands re-resolves the workspace's Cargo.lock against its edited
 // manifests. cargo update --workspace updates only the workspace's own
 // entries, so crates the manifests did not change keep their versions.

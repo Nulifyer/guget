@@ -416,38 +416,52 @@ func conform(t *testing.T, f *fixture) {
 		}
 	})
 
-	t.Run("RefreshCommands", func(t *testing.T) {
-		skipKnown(t, "RefreshCommands")
-		r, ok := a.(ecosystem.LockfileRefresher)
+	t.Run("Restore", func(t *testing.T) {
+		skipKnown(t, "Restore")
+		r, ok := a.(ecosystem.Restorer)
 		if !ok {
-			t.Log("the adapter does not implement LockfileRefresher; the rule does not apply")
-			return
+			t.Fatal("the adapter does not implement Restorer")
 		}
-		refreshed := 0
-		for _, p := range projects {
-			cmds, ok := r.RefreshCommands(p, nil)
-			if p.Lockfile != "" && (!ok || len(cmds) == 0) {
-				t.Errorf("%s (lockfile %s): RefreshCommands = %v, %v; want at least one command", p.Manifest, p.Lockfile, cmds, ok)
-				continue
+		req := ecosystem.RestoreRequest{Projects: projects}
+		for i := range projects {
+			req.Requested = append(req.Requested, i)
+		}
+		steps := r.Restore(req)
+		covered := make(map[string]int)
+		for _, step := range steps {
+			if len(step.Commands) == 0 {
+				t.Errorf("step %q has no commands", step.Label)
 			}
-			if !ok {
-				continue
+			if step.Label == "" || len(step.Manifests) == 0 {
+				t.Errorf("step %+v has no label or no manifests", step)
 			}
-			refreshed++
-			if len(cmds) == 0 {
-				t.Errorf("%s: RefreshCommands is ok with no commands", p.Manifest)
+			for _, m := range step.Manifests {
+				covered[m]++
 			}
-			for _, c := range cmds {
+			for _, c := range step.Commands {
 				if len(c.Argv) == 0 || c.Argv[0] == "" {
-					t.Errorf("%s: command with empty Argv: %+v", p.Manifest, c)
+					t.Errorf("%s: command with empty Argv: %+v", step.Label, c)
 				}
-				if !filepath.IsAbs(c.Dir) {
-					t.Errorf("%s: command Dir %q is not absolute", p.Manifest, c.Dir)
+				// An empty Dir runs in guget's working directory (dotnet
+				// restore takes the project path).
+				if c.Dir != "" && !filepath.IsAbs(c.Dir) {
+					t.Errorf("%s: command Dir %q is not absolute", step.Label, c.Dir)
 				}
 			}
 		}
-		if refreshed == 0 {
-			t.Error("fixture problem: no project has anything to refresh")
+		for _, p := range projects {
+			if p.Lockfile != "" && covered[p.Manifest] == 0 {
+				t.Errorf("%s has lockfile %s but no restore step", p.Manifest, p.Lockfile)
+			}
+			if covered[p.Manifest] > 1 {
+				t.Errorf("%s is in %d steps, want one", p.Manifest, covered[p.Manifest])
+			}
+		}
+		if len(steps) == 0 {
+			t.Error("fixture problem: no project has anything to restore")
+		}
+		if again := r.Restore(ecosystem.RestoreRequest{Projects: projects}); len(again) != 0 {
+			t.Errorf("Restore with nothing requested planned %+v", again)
 		}
 	})
 }

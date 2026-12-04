@@ -389,6 +389,12 @@ func fileExists(path string) bool {
 // go.mod asks for: guget runs it without asking first.
 const localToolchain = "GOTOOLCHAIN=local"
 
+// Restore plans each requested project's RefreshCommands; workspace
+// members that share a lockfile share one step.
+func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+}
+
 // RefreshCommands brings a module's go.sum (and any requirements the new
 // version raises) in line with go.mod with `go mod tidy`, then re-vendors
 // when the module or its workspace vendors its dependencies. A go.work
@@ -579,6 +585,6 @@ func (Versioning) Release(version string) (int, int, int, bool) {
 }
 
 var (
-	_ ecosystem.Adapter           = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
+	_ ecosystem.Adapter  = (*Adapter)(nil)
+	_ ecosystem.Restorer = (*Adapter)(nil)
 )

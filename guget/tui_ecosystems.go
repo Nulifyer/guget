@@ -49,45 +49,52 @@ type ecoProject struct {
 	// updateTarget is the update-target setting when the project loaded:
 	// under stable, u goes to the latest rather than the newest in range.
 	updateTarget UpdateTarget
-	// refresh is the lockfile command with no pending change, planned when
-	// the project loads. Some adapters read the lockfile to choose it
-	// (Poetry 1 or 2, Yarn classic or Berry), and the detail panel and the
-	// footer ask for it on every frame. Nil until planned.
+	// refresh is the adapter's restore step with no pending change,
+	// planned when the project loads. Some adapters read the lockfile to
+	// choose it (Poetry 1 or 2, Yarn classic or Berry), and the detail
+	// panel and the footer ask for it on every frame. Nil until planned.
 	refresh *plannedRefresh
 }
 
 type plannedRefresh struct {
-	commands []ecosystem.Command
-	ok       bool
+	step ecosystem.RestoreStep
+	ok   bool
 }
 
 // planRefresh fills p.refresh. Call it off the event loop, before the
 // project reaches the TUI.
 func (p *ecoProject) planRefresh() {
-	refresher, ok := p.adapter.(ecosystem.LockfileRefresher)
-	if !ok {
-		p.refresh = &plannedRefresh{}
-		return
-	}
-	commands, ok := refresher.RefreshCommands(p.project, nil)
-	p.refresh = &plannedRefresh{commands: commands, ok: ok}
+	step, ok := p.restoreStep(nil)
+	p.refresh = &plannedRefresh{step: step, ok: ok}
 }
 
-// refreshCommands is the adapter's lockfile command for p after the
-// changes to the dependencies at changed: the planned one when nothing is
-// pending.
-func (p *ecoProject) refreshCommands(changed []int) ([]ecosystem.Command, bool) {
+// refreshStep is the adapter's restore step for p after the changes to the
+// dependencies at changed: the planned one when nothing is pending.
+func (p *ecoProject) refreshStep(changed []int) (ecosystem.RestoreStep, bool) {
 	if len(changed) == 0 {
 		if p.refresh == nil {
 			p.planRefresh()
 		}
-		return p.refresh.commands, p.refresh.ok
+		return p.refresh.step, p.refresh.ok
 	}
-	refresher, ok := p.adapter.(ecosystem.LockfileRefresher)
+	return p.restoreStep(changed)
+}
+
+// restoreStep asks the adapter to restore p alone, with changed pending.
+func (p *ecoProject) restoreStep(changed []int) (ecosystem.RestoreStep, bool) {
+	restorer, ok := p.adapter.(ecosystem.Restorer)
 	if !ok {
-		return nil, false
+		return ecosystem.RestoreStep{}, false
 	}
-	return refresher.RefreshCommands(p.project, changed)
+	req := ecosystem.RestoreRequest{Projects: []ecosystem.Project{p.project}, Requested: []int{0}}
+	if len(changed) > 0 {
+		req.Edited = map[int][]int{0: changed}
+	}
+	steps := restorer.Restore(req)
+	if len(steps) == 0 {
+		return ecosystem.RestoreStep{}, false
+	}
+	return steps[0], true
 }
 
 type treePos int

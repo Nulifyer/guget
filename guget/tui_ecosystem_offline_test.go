@@ -8,11 +8,11 @@ import "github.com/nulifyer/guget/internal/ecosystem"
 // commands stay, for the r and R tests.
 type offlineAdapter struct{ ecosystem.Adapter }
 
-func (a offlineAdapter) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
-	if refresher, ok := a.Adapter.(ecosystem.LockfileRefresher); ok {
-		return refresher.RefreshCommands(project, changed)
+func (a offlineAdapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if restorer, ok := a.Adapter.(ecosystem.Restorer); ok {
+		return restorer.Restore(req)
 	}
-	return nil, false
+	return nil
 }
 
 // offline wraps each project's adapter in an offlineAdapter.

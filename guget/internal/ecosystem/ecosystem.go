@@ -10,6 +10,7 @@ package ecosystem
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -457,9 +458,136 @@ func UpdateType(v Versioning, from, to string) Change {
 	return ChangePatch
 }
 
+// Restorer is an Adapter that can bring projects' lockfiles, or the files a
+// manifest names, up to date after guget edits manifests. guget only edits
+// manifests; regenerating a lockfile needs the package manager's resolver,
+// so the steps run the tool. Every adapter implements it.
+type Restorer interface {
+	// Restore plans the steps, run in order, that restore the requested
+	// projects and any other project in req.Projects that the edits affect
+	// (NuGet follows ProjectReference). Projects that share a lockfile
+	// share one step. It plans only; it runs nothing. Adapters with nothing
+	// to do for a project leave it out.
+	Restore(req RestoreRequest) []RestoreStep
+}
+
+// RestoreRequest is what Restore plans for.
+type RestoreRequest struct {
+	// Projects are the workspace's projects of this adapter, as Load
+	// returned them.
+	Projects []Project
+	// Requested are the indexes into Projects to restore.
+	Requested []int
+	// Changed are files guget wrote since the last restore. NuGet restores
+	// the projects that read them (a shared Directory.Packages.props).
+	Changed []string
+	// Edited maps an index into Projects to the dependencies (indexes into
+	// its Dependencies) guget edited since its lockfile was last updated,
+	// for tools that can limit an update to them (Gradle's
+	// --update-locks). Empty when nothing is pending.
+	Edited map[int][]int
+	// Install asks for the packages to be installed as well as locked,
+	// where the tool keeps the two apart (npm install against
+	// --package-lock-only). No adapter reads it yet: every step only
+	// updates the lockfile, or restores, as before.
+	Install bool
+}
+
+// RestoreStep is commands that bring one lockfile, or one project's
+// restored files, up to date.
+type RestoreStep struct {
+	Commands []Command
+	// Label names what the commands bring up to date, for messages: the
+	// lockfile's base name ("Cargo.lock"), or for a Files step what is
+	// restored ("app's LibMan libraries", "App.csproj").
+	Label string
+	// Manifests are the projects the step brings up to date.
+	Manifests []string
+	// Reason says why a project nobody asked for is restored; empty when
+	// it was requested.
+	Reason string
+	// Files is set when the commands restore files a manifest names
+	// (libman restore, dotnet restore) rather than update a lockfile:
+	// messages say "restore", and name the manifest.
+	Files bool
+}
+
+// PerProject plans req one requested project at a time with step, for
+// adapters whose projects restore independently, and merges the steps of
+// projects that share a lockfile (workspace members). step is given the
+// project and its pending edits; it returns false when the project has
+// nothing to restore.
+func PerProject(req RestoreRequest, step func(project Project, edited []int) (RestoreStep, bool)) []RestoreStep {
+	var steps []RestoreStep
+	for _, i := range req.Requested {
+		if i < 0 || i >= len(req.Projects) {
+			continue
+		}
+		s, ok := step(req.Projects[i], req.Edited[i])
+		if !ok || len(s.Commands) == 0 || len(s.Commands[0].Argv) == 0 {
+			continue
+		}
+		steps = append(steps, s)
+	}
+	return MergeSteps(steps)
+}
+
+// RestoreLockfiles is PerProject for an adapter whose step is a lockfile
+// command: refresh returns a project's commands, and each step is labelled
+// with the project's lockfile.
+func RestoreLockfiles(req RestoreRequest, refresh func(project Project, edited []int) ([]Command, bool)) []RestoreStep {
+	return PerProject(req, func(project Project, edited []int) (RestoreStep, bool) {
+		commands, ok := refresh(project, edited)
+		return LockfileStep(project, commands), ok
+	})
+}
+
+// LockfileStep is commands that update project's lockfile, labelled with
+// the lockfile's base name, or "<tool> lockfile" before it exists.
+func LockfileStep(project Project, commands []Command) RestoreStep {
+	label := project.Tool + " lockfile"
+	if project.Lockfile != "" {
+		label = filepath.Base(project.Lockfile)
+	}
+	return RestoreStep{Commands: commands, Label: label, Manifests: []string{project.Manifest}}
+}
+
+// MergeSteps merges steps that run the same commands, in order of first
+// appearance, joining their Manifests: projects sharing a lockfile run its
+// update once.
+func MergeSteps(steps []RestoreStep) []RestoreStep {
+	var out []RestoreStep
+	byKey := make(map[string]int)
+	for _, s := range steps {
+		key := CommandsKey(s.Commands)
+		if i, seen := byKey[key]; seen {
+			out[i].Manifests = append(out[i].Manifests, s.Manifests...)
+			continue
+		}
+		byKey[key] = len(out)
+		s.Manifests = append([]string(nil), s.Manifests...)
+		out = append(out, s)
+	}
+	return out
+}
+
+// CommandsKey identifies a command list, so that steps running the same
+// commands can be told apart from others.
+func CommandsKey(commands []Command) string {
+	var key strings.Builder
+	for _, c := range commands {
+		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
+	}
+	return key.String()
+}
+
 // LockfileRefresher is an Adapter that can bring a project's lockfile up to
 // date after its manifest changes. guget only edits manifests; regenerating
 // a lockfile needs the package manager's resolver, so it runs the tool.
+//
+// Deprecated: use Restorer. The adapters keep RefreshCommands as the
+// per-project step their Restore calls; step 14 of wave 2 removes this
+// interface.
 type LockfileRefresher interface {
 	// RefreshCommands are the commands, run in order, that update project's
 	// lockfile to match its manifest without upgrading anything else.

@@ -64,13 +64,13 @@ func (f *fakeManager) Graph(context.Context, ecosystem.Project) (ecosystem.Graph
 	return *f.graph, nil
 }
 
-// RefreshCommands are the wrapped adapter's, so lockfile hints and
-// --restore see the same commands.
-func (f *fakeManager) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
-	if refresher, ok := f.Adapter.(ecosystem.LockfileRefresher); ok {
-		return refresher.RefreshCommands(project, changed)
+// Restore is the wrapped adapter's, so lockfile hints and --restore see
+// the same commands.
+func (f *fakeManager) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if restorer, ok := f.Adapter.(ecosystem.Restorer); ok {
+		return restorer.Restore(req)
 	}
-	return nil, false
+	return nil
 }
 
 func (f *fakeManager) Registries(ecosystem.Project) []ecosystem.Registry { return f.registries }

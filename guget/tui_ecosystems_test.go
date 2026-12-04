@@ -226,7 +226,11 @@ type refreshingAdapter struct {
 	dir string
 }
 
-func (a refreshingAdapter) RefreshCommands(p ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
+func (a refreshingAdapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.lock)
+}
+
+func (a refreshingAdapter) lock(p ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
 	if p.Lockfile == "" {
 		return nil, false
 	}

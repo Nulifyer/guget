@@ -119,7 +119,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		}
 		up.moved = append(up.moved, ref)
 		up.movedVersions = append(up.movedVersions, up.versions[i])
-		key := commandsKey(update.Commands)
+		key := ecosystem.CommandsKey(update.Commands)
 		if at, seen := moveAt[key]; seen {
 			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
 				up.moves[at].manifests = append(up.moves[at].manifests, manifest)

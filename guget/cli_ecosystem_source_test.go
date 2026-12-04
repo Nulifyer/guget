@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/libman"
 	"github.com/nulifyer/guget/internal/edit"
 )
 
@@ -155,14 +156,11 @@ func TestSourceIsRefusedWhereTheConfigurationPicksIt(t *testing.T) {
 	}
 }
 
-// libmanRestorer gives an adapter LibMan's refresh, libman restore.
+// libmanRestorer gives an adapter LibMan's restore step, libman restore.
 type libmanRestorer struct{ ecosystem.Adapter }
 
-func (a libmanRestorer) RefreshCommands(p ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
-	if p.Tool != "libman" {
-		return nil, false
-	}
-	return []ecosystem.Command{{Dir: filepath.Dir(p.Manifest), Argv: []string{"libman", "restore"}}}, true
+func (a libmanRestorer) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return libman.New(libman.Options{}).Restore(req)
 }
 
 func TestLibManRestoresLibrariesRatherThanALockfile(t *testing.T) {

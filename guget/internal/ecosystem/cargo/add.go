@@ -12,7 +12,10 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-var _ ecosystem.PackageManager = (*Adapter)(nil)
+var (
+	_ ecosystem.PackageManager = (*Adapter)(nil)
+	_ ecosystem.Restorer       = (*Adapter)(nil)
+)
 
 // addKinds are the dependency tables cargo add writes to: its default, then
 // --dev and --build.

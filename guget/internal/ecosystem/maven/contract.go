@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	_ ecosystem.Adapter           = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
+	_ ecosystem.Adapter  = (*Adapter)(nil)
+	_ ecosystem.Restorer = (*Adapter)(nil)
 )
 
 func (a *Adapter) Info() ecosystem.Info {
@@ -149,6 +149,12 @@ func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
 		return "https://maven.google.com/web/index.html#" + group + ":" + artifact
 	}
 	return ""
+}
+
+// Restore plans each requested project's RefreshCommands; workspace
+// members that share a lockfile share one step.
+func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
 }
 
 // RefreshCommands regenerate a Gradle project's dependency locks

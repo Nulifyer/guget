@@ -3,8 +3,9 @@ package main
 // These tests check the NuGet adapter (internal/ecosystem/nuget) against the
 // code the TUI and CLI use today, on the same workspace: Load against the
 // workspace scan's ParsedProjects, UpdateVersion against the TUI's
-// static-ownership edit plan, and Assess plus updates.Choose against
-// assessPackage over the CLI's per-project metadata, for every policy. The
+// static-ownership edit plan, Assess plus updates.Choose against
+// assessPackage over the CLI's per-project metadata, for every policy, and
+// Restore against planRestore. The
 // adapter is not wired in yet; these tests keep the two in step until it is.
 
 import (
@@ -449,4 +450,72 @@ func joinVersions(assessments []ecosystem.Assessment) []ecosystem.PublishedVersi
 		joined = kept
 	}
 	return joined
+}
+
+// nuget.Adapter's Restore is planRestore over the adapter's projects: the
+// same dotnet restore steps, in the same order, with --force-evaluate where
+// planRestore adds it. Edited dependencies count as changes to the files
+// that own their versions.
+func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
+	isolateNuGetUser(t)
+	root, parsed := restoreWorkspace(t)
+	byPath := make(map[string]*ParsedProject)
+	var files []string
+	for _, name := range []string{"App", "Lib", "Tool"} {
+		byPath[parsed[name].FilePath] = parsed[name]
+		files = append(files, parsed[name].FilePath)
+	}
+	adapter := nuget.New(nuget.Options{})
+	projects, _ := adapter.Load(root, files)
+	if len(projects) != 3 {
+		t.Fatalf("Load found %d projects", len(projects))
+	}
+	workspace := make([]*ParsedProject, len(projects))
+	index := make(map[string]int)
+	for i, p := range projects {
+		workspace[i] = byPath[p.Manifest]
+		index[strings.TrimSuffix(filepath.Base(p.Manifest), ".csproj")] = i
+	}
+	props := filepath.Join(root, "Directory.Packages.props")
+	shared := slices.IndexFunc(projects[index["Lib"]].Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "Shared" })
+	if shared < 0 || filepath.Clean(projects[index["Lib"]].Dependencies[shared].VersionOwner) != filepath.Clean(props) {
+		t.Fatalf("Lib's Shared is not owned by %s: %+v", props, projects[index["Lib"]].Dependencies)
+	}
+
+	for _, tt := range []struct {
+		name      string
+		requested []string
+		changed   []string
+		edited    map[int][]int
+		// planned is what planRestore is given as changed.
+		planned []string
+	}{
+		{name: "shared file changed", requested: []string{"Tool"}, changed: []string{props}, planned: []string{props}},
+		{name: "project file changed", requested: []string{"Lib"}, changed: []string{parsed["Lib"].FilePath}, planned: []string{parsed["Lib"].FilePath}},
+		{name: "nothing changed", requested: []string{"App"}},
+		{name: "central version edited", requested: []string{"Lib"}, edited: map[int][]int{index["Lib"]: {shared}}, planned: []string{props}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := ecosystem.RestoreRequest{Projects: projects, Changed: tt.changed, Edited: tt.edited}
+			var requested []*ParsedProject
+			for _, name := range tt.requested {
+				req.Requested = append(req.Requested, index[name])
+				requested = append(requested, parsed[name])
+			}
+			want := planRestore(workspace, requested, tt.planned)
+			got := adapter.Restore(req)
+			if len(got) != len(want) || len(want) == 0 {
+				t.Fatalf("Restore = %+v\nplanRestore = %v", got, stepNames(want))
+			}
+			for i, w := range want {
+				g := got[i]
+				argv := append([]string{"dotnet"}, w.Args...)
+				if len(g.Commands) != 1 || !slices.Equal(g.Commands[0].Argv, argv) || g.Commands[0].Dir != "" ||
+					g.Label != w.Project.FileName || !slices.Equal(g.Manifests, []string{w.Project.FilePath}) ||
+					g.Reason != w.Reason || !g.Files {
+					t.Errorf("step %d = %+v, want %v for %s (reason %q)", i, g, argv, w.Project.FileName, w.Reason)
+				}
+			}
+		})
+	}
 }

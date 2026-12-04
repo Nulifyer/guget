@@ -122,9 +122,9 @@ type projectRules struct {
 }
 
 var (
-	_ ecosystem.Adapter           = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
-	_ ecosystem.PackageManager    = (*Adapter)(nil)
+	_ ecosystem.Adapter        = (*Adapter)(nil)
+	_ ecosystem.Restorer       = (*Adapter)(nil)
+	_ ecosystem.PackageManager = (*Adapter)(nil)
 )
 
 func New(opts Options) *Adapter {
