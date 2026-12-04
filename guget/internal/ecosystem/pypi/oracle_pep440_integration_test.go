@@ -24,13 +24,15 @@ import (
 const packagingOracle = `
 import json, sys
 try:
+    from pip._vendor import packaging as pkg
     from pip._vendor.packaging.version import Version, InvalidVersion
     from pip._vendor.packaging.specifiers import SpecifierSet, InvalidSpecifier
 except ImportError:
+    import packaging as pkg
     from packaging.version import Version, InvalidVersion
     from packaging.specifiers import SpecifierSet, InvalidSpecifier
 req = json.load(sys.stdin)
-out = {"normal": {}, "cmp": {}, "contains": {}, "best": {}, "checks": []}
+out = {"packaging": pkg.__version__, "normal": {}, "cmp": {}, "contains": {}, "best": {}, "checks": []}
 vs = []
 for s in req["versions"]:
     try:
@@ -60,11 +62,12 @@ print(json.dumps(out))
 `
 
 type packagingAnswer struct {
-	Normal   map[string]*string   `json:"normal"`
-	Cmp      map[string]int       `json:"cmp"`
-	Contains map[string]*[]string `json:"contains"`
-	Best     map[string]string    `json:"best"`
-	Checks   []*bool              `json:"checks"`
+	Packaging string               `json:"packaging"` // the packaging release answering
+	Normal    map[string]*string   `json:"normal"`
+	Cmp       map[string]int       `json:"cmp"`
+	Contains  map[string]*[]string `json:"contains"`
+	Best      map[string]string    `json:"best"`
+	Checks    []*bool              `json:"checks"`
 }
 
 func askPackaging(t *testing.T, python string, versions, specs []string, checks [][2]string) packagingAnswer {
@@ -85,7 +88,27 @@ func askPackaging(t *testing.T, python string, versions, specs []string, checks 
 	if err := json.Unmarshal(out, &ans); err != nil {
 		t.Fatal(err)
 	}
+	// packaging 26.1 changed > and < around pre-, post-, and local releases
+	// (">1.0.dev0" now contains "1.0.post1"). guget follows 26.1 and later,
+	// as current pip does; an older release would report those as mismatches.
+	if v, err := ParseVersion(ans.Packaging); err != nil || CompareVersions(v, mustParseVersion(t, minPackaging)) < 0 {
+		t.Skipf("python3 answers with packaging %q; this oracle needs packaging %s or later, as current pip bundles", ans.Packaging, minPackaging)
+	}
+	t.Logf("compared with packaging %s", ans.Packaging)
 	return ans
+}
+
+// minPackaging is the first packaging release whose > and < rules guget
+// follows.
+const minPackaging = "26.1"
+
+func mustParseVersion(t *testing.T, s string) Version {
+	t.Helper()
+	v, err := ParseVersion(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 var oracleVersions = []string{

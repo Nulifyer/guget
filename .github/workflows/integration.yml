@@ -62,6 +62,8 @@ jobs:
       BUN_VERSION: "1.4.5"
       UV_VERSION: "0.13.12"
       POETRY_VERSION: "2.5.2"
+      # pip's bundled packaging is the PEP 440 oracle; it must be 26.1 or later.
+      PIP_VERSION: "26.3"
       MAVEN_VERSION: "3.9.16"
       GRADLE_VERSION: "9.9.3"
       LIBMAN_VERSION: "3.0.114"
@@ -98,6 +100,7 @@ jobs:
           pipx install "uv==$UV_VERSION"
           pipx install "poetry==$POETRY_VERSION"
           uv venv --seed "$tools/py"
+          uv pip install --python "$tools/py/bin/python" "pip==$PIP_VERSION"
           curl -fsSL "https://archive.apache.org/dist/maven/maven-3/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz" | tar -xz -C "$tools"
           curl -fsSLo "$tools/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
           unzip -q "$tools/gradle.zip" -d "$tools"
@@ -125,9 +128,12 @@ jobs:
 
       - name: Show tool versions
         run: |
-          for tool in node npm pnpm yarn bun go cargo uv pip poetry java mvn gradle dotnet libman; do
-            printf '%-7s ' "$tool"
-            "$tool" --version 2>&1 | head -n 1
+          go version
+          for tool in node npm pnpm yarn bun cargo uv pip poetry java mvn gradle dotnet libman; do
+            # Capture first: head closing the pipe early would fail the step
+            # under pipefail.
+            out=$("$tool" --version 2>&1)
+            printf '%-7s %s\n' "$tool" "${out%%$'\n'*}"
           done
 
       - name: Run the oracle tests
