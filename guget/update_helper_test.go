@@ -14,8 +14,15 @@ func manifestChange(u ecosystem.Update, err error) (edit.Change, error) {
 	if err != nil {
 		return edit.Change{}, err
 	}
-	if len(u.Changes) != 1 || len(u.Commands) != 0 {
-		return edit.Change{}, fmt.Errorf("the update is %d edits and %d commands, want one edit", len(u.Changes), len(u.Commands))
+	// Guards (edit.Guard) check files the update read; they write nothing.
+	var edits []edit.Change
+	for _, change := range u.Changes {
+		if !change.ReadOnly {
+			edits = append(edits, change)
+		}
 	}
-	return u.Changes[0], nil
+	if len(edits) != 1 || len(u.Commands) != 0 {
+		return edit.Change{}, fmt.Errorf("the update is %d edits and %d commands, want one edit", len(edits), len(u.Commands))
+	}
+	return edits[0], nil
 }

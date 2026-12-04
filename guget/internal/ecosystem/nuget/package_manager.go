@@ -12,45 +12,70 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/set"
 )
 
-// scope is one project's source configuration: its scope index in the
-// workspace view of the sources, and the services for its HTTP sources.
+// scope is one project's source configuration: its scope indexes in the
+// workspace view of the sources (an imported file's are those of the
+// projects using it), and the services for its HTTP sources.
 type scope struct {
+	adapter  *Adapter
 	project  *msbuild.ParsedProject
 	sources  nugetconfig.Workspace
 	index    int
+	scopes   []int
 	services []*feed.NugetService
+	// frameworks are the target frameworks versions are compared with.
+	frameworks set.Set[framework.TargetFramework]
 }
 
-// scopeOf resolves project's own source configuration. It fails when the
-// configuration cannot be read, so no package name is sent to a source
-// the project's mapping would not allow.
+// scopeOf resolves project's own source configuration, from the last Load
+// when the project is one of its. It fails when the configuration cannot
+// be read, so no package name is sent to a source the project's mapping
+// would not allow.
 func (a *Adapter) scopeOf(project ecosystem.Project) (scope, error) {
 	parsed, err := a.parsedProject(project)
 	if err != nil {
 		return scope{}, err
 	}
-	sources, err := resolveSources([]*msbuild.ParsedProject{parsed})
+	workspace, sources, err := a.workspaceFor([]*msbuild.ParsedProject{parsed})
 	if err != nil {
 		return scope{}, fmt.Errorf("NuGet configuration: %w", err)
 	}
+	users := []*msbuild.ParsedProject{parsed}
+	if project.Imported {
+		if consumers := consumersOf(workspace, project.Manifest); len(consumers) > 0 {
+			users = consumers
+		}
+	}
+	paths := make([]string, len(users))
+	frameworks := set.New[framework.TargetFramework]()
+	for i, user := range users {
+		paths[i] = user.FilePath
+		for target := range user.TargetFrameworks {
+			frameworks.Add(target)
+		}
+	}
+	scopes := sources.Mapping.ScopesForPaths(paths...)
 	return scope{
-		project:  parsed,
-		sources:  sources,
-		index:    sources.Mapping.ScopesForPaths(parsed.FilePath)[0],
-		services: metadataServices(sources.Sources),
+		adapter:    a,
+		project:    parsed,
+		sources:    sources,
+		index:      scopes[0],
+		scopes:     scopes,
+		services:   a.servicesFor(sources.Sources),
+		frameworks: frameworks,
 	}, nil
 }
 
-// metadata is name's metadata from the sources the project may get it from.
+// metadata is name's metadata from the sources the project may get it
+// from, from the adapter's cache when Assess already fetched it.
 func (s scope) metadata(ctx context.Context, name string) feed.PackageMetadata {
-	byScope := feed.FetchScopedPackageMetadata(ctx, s.services, s.sources.Mapping, name, []int{s.index})
-	byScope = feed.AuditScopedMetadata(ctx, s.sources.Mapping, byScope)
-	return feed.IntersectScopedMetadata([]int{s.index}, byScope)
+	return feed.IntersectScopedMetadata(s.scopes, s.adapter.scopedMetadata(ctx, s.services, s.sources.Mapping, name, s.scopes))
 }
 
 // Search asks every HTTP source the project restores from, in parallel,
@@ -146,12 +171,30 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 			out.Deprecated = "deprecated"
 		}
 	}
-	for _, v := range withCompat(publishedVersions(info), info, s.project.TargetFrameworks) {
+	versions := withCompat(publishedVersions(info), info, s.frameworks)
+	for i, v := range info.Versions {
+		for _, vulnerability := range v.Vulnerabilities {
+			if s.reports(vulnerability) {
+				versions[i].Advisories = append(versions[i].Advisories, advisory(vulnerability))
+			}
+		}
+	}
+	for _, v := range versions {
 		if !v.Unlisted {
 			out.Versions = append(out.Versions, v)
 		}
 	}
 	return out, nil
+}
+
+// reports says whether restore reports a vulnerability for the project,
+// under its NuGetAudit settings. An imported file has none of its own, so
+// every vulnerability counts.
+func (s scope) reports(v feed.PackageVulnerability) bool {
+	if strings.EqualFold(filepath.Ext(s.project.FilePath), ".props") {
+		return true
+	}
+	return s.project.Audit.Reports(int(v.Severity), v.AdvisoryURL)
 }
 
 // Dependencies are the dependency groups version of name declares, one
@@ -228,37 +271,114 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	return out
 }
 
-// AddPlaces: NuGet adds a PackageReference to the project file, with its
-// version in a central PackageVersion when the project uses central
-// package management.
+// AddPlaces are the files a PackageReference can be added to, as static
+// evaluation found them: the project file ("PackageReference"), a
+// Directory.Build.props or imported .props file every project under it
+// gets, each by its file name. Under central package management the only
+// place is Directory.Packages.props, which takes the PackageVersion while
+// the project takes the reference. An imported file of its own takes a
+// PackageReference, unless it is a central package file, whose projects
+// must each reference the package.
 func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
-	return ecosystem.PlacesIn(project.Manifest, "PackageReference")
+	parsed, err := a.parsedProject(project)
+	if err != nil {
+		return nil
+	}
+	if project.Imported {
+		a.mu.Lock()
+		workspace := a.workspace
+		a.mu.Unlock()
+		for _, consumer := range workspace {
+			if central := ProjectCPMTarget(consumer); central != "" && sameFile(central, project.Manifest) {
+				return nil
+			}
+		}
+		return []ecosystem.AddPlace{{File: project.Manifest, Kind: "PackageReference"}}
+	}
+	targets := addTargets(parsed)
+	places := make([]ecosystem.AddPlace, 0, len(targets))
+	for _, target := range targets {
+		places = append(places, ecosystem.AddPlace{File: target.FilePath, Kind: placeKind(parsed, target), Description: target.Description})
+	}
+	if len(places) == 0 {
+		places = ecosystem.PlacesIn(project.Manifest, "PackageReference")
+	}
+	return places
 }
 
-// AddDependency plans adding name at version as the CLI's add does: a
-// PackageReference in the project, and a PackageVersion in
-// Directory.Packages.props under central package management. A project
-// that static evaluation cannot read completely needs MSBuild evaluation,
-// which runs only with Options.Runner.
-func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	if kind != "" && kind != "PackageReference" {
-		return nil, fmt.Errorf("NuGet adds a PackageReference, not %s", kind)
+// addTargets are the places static evaluation found for a new reference:
+// only the central package file under central package management.
+func addTargets(project *msbuild.ParsedProject) []msbuild.AddTarget {
+	if ProjectCPMTarget(project) == "" {
+		return project.AddTargets
 	}
-	parsed, err := msbuild.ParseCsproj(project.Manifest)
+	var targets []msbuild.AddTarget
+	for _, target := range project.AddTargets {
+		if target.Kind == msbuild.AddTargetCPM {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+// placeKind names an add target: the project file is "PackageReference",
+// any other file its name.
+func placeKind(project *msbuild.ParsedProject, target msbuild.AddTarget) string {
+	if target.Kind == msbuild.AddTargetProject || sameFile(target.FilePath, project.FilePath) {
+		return "PackageReference"
+	}
+	return filepath.Base(target.FilePath)
+}
+
+// AddDependency plans adding name at version in the place kind names
+// (AddPlaces; empty is the first): a PackageReference in the project or a
+// .props file it imports, and under central package management a
+// PackageVersion in Directory.Packages.props with the reference in the
+// project. A project that static evaluation cannot read completely needs
+// MSBuild evaluation, which runs only with Options.Runner.
+func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	parsed, err := a.readAgain(project)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := findReference(parsed, name); ok {
 		return nil, fmt.Errorf("%s already references %s", parsed.FileName, name)
 	}
-	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{{Project: parsed}}, MutationOptions{
+	target := MutationTarget{Project: parsed}
+	if project.Imported {
+		if len(a.AddPlaces(project)) == 0 {
+			return nil, fmt.Errorf("%s holds central package versions; select a project to add %s to", parsed.FileName, name)
+		}
+		target.AddTarget = &msbuild.AddTarget{Kind: msbuild.AddTargetProject, FilePath: parsed.FilePath}
+	} else if kind != "" {
+		var found *msbuild.AddTarget
+		for _, t := range addTargets(parsed) {
+			if strings.EqualFold(placeKind(parsed, t), kind) {
+				t := t
+				found = &t
+				break
+			}
+		}
+		if found == nil && !strings.EqualFold(kind, "PackageReference") {
+			return nil, fmt.Errorf("%s cannot get %s in %s", parsed.FileName, name, kind)
+		}
+		target.AddTarget = found
+	}
+	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{
 		Context: ctx,
 		Runner:  a.runner(),
 	})
 	if err != nil {
 		return nil, err
 	}
-	return changesOf(plan, "adding "+name)
+	changes, err := changesOf(plan, "adding "+name)
+	if err != nil {
+		return nil, err
+	}
+	if project.Imported {
+		return changes, nil
+	}
+	return append(changes, a.guards(project, name)...), nil
 }
 
 // RemoveDependency plans removing the reference as the TUI's remove does.
@@ -272,9 +392,26 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 	if d.Role == ecosystem.RoleDownload {
 		return nil, fmt.Errorf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
 	}
-	parsed, err := msbuild.ParseCsproj(project.Manifest)
+	parsed, err := a.readAgain(project)
 	if err != nil {
 		return nil, err
+	}
+	if project.Imported {
+		// The file's own declaration: remove it there, for every project
+		// that imports it.
+		if !a.declaredForProjects(project, d.Name) {
+			return nil, fmt.Errorf("%s only sets %s's version; remove its reference from a project", parsed.FileName, d.Name)
+		}
+		plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
+			Context:         ctx,
+			StaticOwnership: true,
+			RemoveInherited: true,
+			Runner:          a.runner(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return changesOf(plan, "removing "+d.Name)
 	}
 	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
 		Context:         ctx,
@@ -284,5 +421,24 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 	if err != nil {
 		return nil, err
 	}
-	return changesOf(plan, "removing "+d.Name)
+	changes, err := changesOf(plan, "removing "+d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, a.guards(project, d.Name)...), nil
+}
+
+// declaredForProjects reports whether an imported file declares the
+// package's reference for a project (a PackageReference or
+// GlobalPackageReference in it), rather than only its version.
+func (a *Adapter) declaredForProjects(project ecosystem.Project, name string) bool {
+	a.mu.Lock()
+	workspace := a.workspace
+	a.mu.Unlock()
+	for _, consumer := range workspace {
+		if ReferencesPackage(consumer, name) && sameFile(consumer.ReferenceFileForPackage(name), project.Manifest) {
+			return true
+		}
+	}
+	return false
 }

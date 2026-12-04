@@ -124,7 +124,7 @@ func TestNuGetVersionNotesFollowSourceMapping(t *testing.T) {
 	}
 	var app ecosystem.Project
 	for _, p := range projects {
-		if p.Name == "App" {
+		if p.Name == "App.csproj" {
 			app = p
 		}
 	}
@@ -166,7 +166,7 @@ func TestNuGetSearchKeepsAPrivatelyMappedQueryFromNuGetOrg(t *testing.T) {
 	projects, _ := adapter.Load(f.root, walk(t, adapter, f.root))
 	var app ecosystem.Project
 	for _, p := range projects {
-		if p.Name == "App" {
+		if p.Name == "App.csproj" {
 			app = p
 		}
 	}

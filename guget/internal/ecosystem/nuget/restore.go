@@ -12,23 +12,36 @@ var _ ecosystem.Restorer = (*Adapter)(nil)
 // does, in dependency order, with --force-evaluate for an affected
 // locked-mode lock file. A project's edited dependencies count as changes
 // to the files that own their versions. Each step is one dotnet restore of
-// a project file: a Files step labelled with the file's name.
+// a project file: a Files step labelled with the file's name. An imported
+// .props file is not restored itself: asking for it restores the projects
+// that use it.
 //
-// Lock-file existence comes from the last Load, as in PlanRestore. The TUI
-// and CLI re-check it just before a step runs (RestoreStep.WithCurrentLockFile);
-// ecosystem.RestoreStep does not carry that re-check yet.
+// Lock-file existence comes from the last Load, as in PlanRestore. Each
+// step's Recheck looks again just before it runs, so a lock file an earlier
+// step created gets --force-evaluate too (RestoreStep.WithCurrentLockFile).
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
-	workspace := make([]*msbuild.ParsedProject, len(req.Projects))
+	workspace := make([]*msbuild.ParsedProject, 0, len(req.Projects))
+	parsed := make([]*msbuild.ParsedProject, len(req.Projects))
 	for i, project := range req.Projects {
-		if parsed, err := a.parsedProject(project); err == nil {
-			workspace[i] = parsed
+		p, err := a.parsedProject(project)
+		if err != nil {
+			continue
+		}
+		parsed[i] = p
+		if !project.Imported {
+			workspace = append(workspace, p)
 		}
 	}
 	var requested []*msbuild.ParsedProject
 	for _, i := range req.Requested {
-		if i >= 0 && i < len(workspace) && workspace[i] != nil {
-			requested = append(requested, workspace[i])
+		if i < 0 || i >= len(parsed) || parsed[i] == nil {
+			continue
 		}
+		if req.Projects[i].Imported {
+			requested = append(requested, consumersOf(workspace, req.Projects[i].Manifest)...)
+			continue
+		}
+		requested = append(requested, parsed[i])
 	}
 	changed := append([]string(nil), req.Changed...)
 	for i, deps := range req.Edited {
@@ -48,13 +61,22 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 	plan := PlanRestore(workspace, requested, changed)
 	steps := make([]ecosystem.RestoreStep, len(plan))
 	for i, step := range plan {
-		steps[i] = ecosystem.RestoreStep{
-			Commands:  []ecosystem.Command{{Argv: append([]string{"dotnet"}, step.Args...)}},
-			Label:     step.Project.FileName,
-			Manifests: []string{step.Project.FilePath},
-			Reason:    step.Reason,
-			Files:     true,
+		steps[i] = restoreStep(step)
+		steps[i].Recheck = func() []ecosystem.Command {
+			return restoreStep(step.WithCurrentLockFile()).Commands
 		}
 	}
 	return steps
+}
+
+// restoreStep is step as the contract describes it.
+func restoreStep(step RestoreStep) ecosystem.RestoreStep {
+	return ecosystem.RestoreStep{
+		Commands:    []ecosystem.Command{{Argv: append([]string{"dotnet"}, step.Args...)}},
+		Label:       step.Project.FileName,
+		Manifests:   []string{step.Project.FilePath},
+		Reason:      step.Reason,
+		Files:       true,
+		Regenerates: step.ForceEvaluate,
+	}
 }

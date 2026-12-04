@@ -2,6 +2,7 @@ package nuget
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
@@ -44,9 +46,28 @@ type Options struct {
 type Adapter struct {
 	opts Options
 	mu   sync.Mutex
-	// parsed are the projects of the last Load, by manifest, so Assess
-	// need not parse them again.
+	// parsed are the projects and imported files of the last Load, by
+	// manifest, so Assess need not parse them again.
 	parsed map[string]*msbuild.ParsedProject
+	// workspace are the project files of the last Load, in order: the
+	// projects that may share a version owner, a restore, or a source
+	// scope with each other.
+	workspace []*msbuild.ParsedProject
+	// sources is the source configuration of the last Load; sourcesErr
+	// says why it could not be read.
+	sources    nugetconfig.Workspace
+	sourcesErr error
+	// primed are projects the caller already parsed, by path, for the next
+	// Load to use instead of parsing them again (UseParsed).
+	primed map[string]*msbuild.ParsedProject
+	// services are the metadata services, kept while the configured
+	// sources stay the same (sourcesKey), so a service index is read once.
+	services    []*feed.NugetService
+	servicesKey string
+	// metadata caches each package's metadata, audited, by package ID and
+	// scope configuration (metadataKey). Only answers are kept: a failure
+	// is asked again next time.
+	metadata map[string]feed.PackageMetadata
 }
 
 // New returns a NuGet adapter.
@@ -54,7 +75,35 @@ func New(opts Options) *Adapter {
 	return &Adapter{opts: opts, parsed: make(map[string]*msbuild.ParsedProject)}
 }
 
-var _ ecosystem.PackageManager = (*Adapter)(nil)
+var (
+	_ ecosystem.PackageManager = (*Adapter)(nil)
+	_ ecosystem.UpdateBlockers = (*Adapter)(nil)
+	_ ecosystem.Refresher      = (*Adapter)(nil)
+)
+
+// UseParsed hands the next Load projects the caller has already parsed with
+// msbuild.ParseCsproj, such as the TUI's workspace scan, so Load reuses them
+// instead of reading the files again. A project Load is not asked for is
+// dropped.
+func (a *Adapter) UseParsed(projects ...*msbuild.ParsedProject) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.primed = make(map[string]*msbuild.ParsedProject, len(projects))
+	for _, project := range projects {
+		if project != nil {
+			a.primed[project.FilePath] = project
+		}
+	}
+}
+
+// Refresh drops the metadata services and every cached answer, so the next
+// Assess reads service indexes and package metadata again, as an explicit
+// reload asks.
+func (a *Adapter) Refresh() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.services, a.servicesKey, a.metadata = nil, "", nil
+}
 
 // nugetOrgIndex is nuget.org's V3 service index, the public registry.
 const nugetOrgIndex = "https://api.nuget.org/v3/index.json"
@@ -77,6 +126,7 @@ func (a *Adapter) Info() ecosystem.Info {
 		// A NuGet reference names one version (its lower bound), and
 		// dotnet package update moves it across majors.
 		UpdatePastSpec: true,
+		ListPlatforms:  true,
 	}
 }
 
@@ -99,9 +149,19 @@ func publicSource(sourceURL string) bool {
 // Load parses each project file with static evaluation and reads the NuGet
 // configuration each one restores with. It does no network access and
 // starts no process.
+//
+// After the projects come the .props files that set a version for them
+// (Directory.Packages.props, an imported props file), as Imported
+// projects of their own declarations, so those can be seen and updated in
+// one place. Each one's dependencies are the PackageVersion and
+// PackageReference items the file itself declares.
 func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
 	var warnings []string
 	parse := msbuild.NewProjectParser()
+	a.mu.Lock()
+	primed := a.primed
+	a.primed = nil
+	a.mu.Unlock()
 	var parsed []*msbuild.ParsedProject
 	for _, file := range files {
 		if !a.Wants(filepath.Base(file)) {
@@ -112,28 +172,155 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			warnings = append(warnings, fmt.Sprintf("%s: %v", file, err))
 			continue
 		}
-		project, err := parse(abs)
-		if err != nil {
-			warnings = append(warnings, err.Error())
-			continue
+		project := primed[abs]
+		if project == nil {
+			if project, err = parse(abs); err != nil {
+				warnings = append(warnings, err.Error())
+				continue
+			}
 		}
 		parsed = append(parsed, project)
 	}
+	imported, problems := importedFiles(parsed)
+	warnings = append(warnings, problems...)
 	sources, err := resolveSources(parsed)
 	if err != nil {
 		warnings = append(warnings, "NuGet configuration: "+err.Error())
 	}
 	a.mu.Lock()
-	a.parsed = make(map[string]*msbuild.ParsedProject, len(parsed))
+	a.parsed = make(map[string]*msbuild.ParsedProject, len(parsed)+len(imported))
 	for _, project := range parsed {
 		a.parsed[project.FilePath] = project
 	}
+	for _, file := range imported {
+		a.parsed[file.FilePath] = file
+	}
+	a.workspace = parsed
+	a.sources, a.sourcesErr = sources, err
 	a.mu.Unlock()
-	projects := make([]ecosystem.Project, 0, len(parsed))
+	projects := make([]ecosystem.Project, 0, len(parsed)+len(imported))
 	for _, project := range parsed {
 		projects = append(projects, a.project(project, sources, err == nil))
 	}
+	for _, file := range imported {
+		projects = append(projects, a.importedProject(file, parsed, sources, err == nil))
+	}
 	return projects, warnings
+}
+
+// importedFiles parses the .props files that own a package version of one
+// of the projects, each as a project of its own declarations
+// (msbuild.ParsePropsAsProject), in path order. A file that declares no
+// package is left out.
+func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, []string) {
+	seen := make(map[string]bool)
+	var paths []string
+	for _, project := range projects {
+		for _, owner := range project.PackageSources {
+			if !strings.EqualFold(filepath.Ext(owner), ".props") {
+				continue
+			}
+			abs, err := filepath.Abs(owner)
+			if err != nil || seen[abs] {
+				continue
+			}
+			seen[abs] = true
+			paths = append(paths, abs)
+		}
+	}
+	sort.Strings(paths)
+	var files []*msbuild.ParsedProject
+	var warnings []string
+	for _, path := range paths {
+		file, err := msbuild.ParsePropsAsProject(path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", path, err))
+			continue
+		}
+		if file.Packages.Len() > 0 {
+			files = append(files, file)
+		}
+	}
+	return files, warnings
+}
+
+// importedProject describes a .props file's own declarations. Each one's
+// version owner is the file. The file's consumers are the projects that
+// take a version from it: their frameworks are its Platforms, and their
+// configuration its source.
+func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbuild.ParsedProject, sources nugetconfig.Workspace, configured bool) ecosystem.Project {
+	out := ecosystem.Project{
+		Ecosystem: ecosystem.NuGet,
+		Manifest:  file.FilePath,
+		Name:      file.FileName,
+		Tool:      "dotnet",
+		Imported:  true,
+		Inputs:    slices.Compact(slices.Sorted(slices.Values(msbuild.ProjectInputPaths(file)))),
+	}
+	consumers := consumersOf(projects, file.FilePath)
+	platforms := make(map[string]bool)
+	for _, consumer := range consumers {
+		for framework := range consumer.TargetFrameworks {
+			platforms[framework.Raw] = true
+		}
+	}
+	for platform := range platforms {
+		out.Platforms = append(out.Platforms, platform)
+	}
+	sort.Strings(out.Platforms)
+	refs := file.Packages.ToSlice()
+	sort.Slice(refs, func(i, j int) bool { return strings.ToLower(refs[i].Name) < strings.ToLower(refs[j].Name) })
+	for _, ref := range refs {
+		dep := ecosystem.Dependency{
+			Name:          ref.Name,
+			Kind:          "PackageVersion",
+			Spec:          ref.Requested,
+			EffectiveSpec: ref.Requested,
+			VersionOwner:  file.FilePath,
+			Pinned:        ref.Locked,
+			Edit:          ecosystem.EditSupport{Supported: true},
+		}
+		if ref.Global {
+			dep.Kind = "GlobalPackageReference"
+			dep.Notes = append(dep.Notes, globalNote(file.FilePath))
+		}
+		if configured {
+			paths := make([]string, len(consumers))
+			for i, consumer := range consumers {
+				paths[i] = consumer.FilePath
+			}
+			dep.Source, dep.SourceName = onlySourceFor(sources.Mapping, sources.Sources, paths, ref.Name)
+		}
+		out.Dependencies = append(out.Dependencies, dep)
+	}
+	return out
+}
+
+// consumersOf are the projects that take a package version from path, or
+// import it.
+func consumersOf(projects []*msbuild.ParsedProject, path string) []*msbuild.ParsedProject {
+	var out []*msbuild.ParsedProject
+	for _, project := range projects {
+		uses := false
+		for _, owner := range project.PackageSources {
+			if sameFile(owner, path) {
+				uses = true
+				break
+			}
+		}
+		if !uses {
+			for input := range project.InputRevisions {
+				if sameFile(input, path) {
+					uses = true
+					break
+				}
+			}
+		}
+		if uses {
+			out = append(out, project)
+		}
+	}
+	return out
 }
 
 // resolveSources resolves the sources restore uses for each project, as the
@@ -165,7 +352,7 @@ func (a *Adapter) project(p *msbuild.ParsedProject, sources nugetconfig.Workspac
 	out := ecosystem.Project{
 		Ecosystem: ecosystem.NuGet,
 		Manifest:  p.FilePath,
-		Name:      strings.TrimSuffix(p.FileName, filepath.Ext(p.FileName)),
+		Name:      p.FileName,
 		Tool:      "dotnet",
 	}
 	if p.LockFile.Exists {
@@ -200,7 +387,7 @@ func (a *Adapter) project(p *msbuild.ParsedProject, sources nugetconfig.Workspac
 	}
 	if configured {
 		for i := range out.Dependencies {
-			out.Dependencies[i].Source = onlySource(sources.Mapping, sources.Sources, p.FilePath, out.Dependencies[i].Name)
+			out.Dependencies[i].Source, out.Dependencies[i].SourceName = onlySourceFor(sources.Mapping, sources.Sources, []string{p.FilePath}, out.Dependencies[i].Name)
 		}
 	}
 	return out
@@ -235,9 +422,13 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 	if owner := p.ReferenceFileForPackage(ref.Name); !sameFile(owner, p.FilePath) {
 		dep.ReferenceOwner = owner
 	}
+	if !sameFile(dep.VersionOwner, p.FilePath) {
+		// The version is shared with every project importing the file.
+		dep.Via, dep.VersionRef = ecosystem.ViaImport, ref.Name
+	}
 	if ref.Global {
 		dep.Kind = "GlobalPackageReference"
-		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Global", Text: "GlobalPackageReference in " + filepath.Base(p.ReferenceFileForPackage(ref.Name)) + "; it applies to every project that imports that file"})
+		dep.Notes = append(dep.Notes, globalNote(p.ReferenceFileForPackage(ref.Name)))
 	}
 	switch declaration.VersionSource {
 	case msbuild.VersionCentral:
@@ -249,8 +440,8 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "overrides the central version"})
 		}
 	}
-	if ref.PrivateAssets != "" {
-		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "PrivateAssets", Text: ref.PrivateAssets})
+	if ref.PrivateAssets != "" && !ref.Global {
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Private assets", Text: ref.PrivateAssets})
 	}
 	if declaration.Conditional {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "declared under a condition static evaluation could not decide"})
@@ -298,18 +489,27 @@ func (a *Adapter) runner() msbuild.ProcessRunner {
 	return a.opts.Runner
 }
 
-// onlySource is the URL of the one source the project at path may get
-// packageID from, or "" when several or none may.
-func onlySource(mapping *nugetconfig.PackageSourceMapping, sources []nugetconfig.Source, path, packageID string) string {
+// onlySourceFor is the URL and name of the one source every project at
+// paths may get packageID from, or "" when they may use several, or none,
+// or different ones.
+func onlySourceFor(mapping *nugetconfig.PackageSourceMapping, sources []nugetconfig.Source, paths []string, packageID string) (url, name string) {
 	wrapped := make([]source, len(sources))
 	for i, s := range sources {
 		wrapped[i] = source{s}
 	}
-	eligible := nugetconfig.EligibleServices(mapping, wrapped, mapping.ScopesForPaths(path)[0], packageID)
-	if len(eligible) != 1 {
-		return ""
+	for i, scope := range mapping.ScopesForPaths(paths...) {
+		eligible := nugetconfig.EligibleServices(mapping, wrapped, scope, packageID)
+		if len(eligible) != 1 || i > 0 && eligible[0].URL != url {
+			return "", ""
+		}
+		url, name = eligible[0].URL, eligible[0].Name
 	}
-	return eligible[0].URL
+	return url, name
+}
+
+// globalNote explains a GlobalPackageReference declared in file.
+func globalNote(file string) ecosystem.Note {
+	return ecosystem.Note{Label: "Global reference", Text: "Every project importing " + filepath.Base(file) + " gets it, with PrivateAssets=All."}
 }
 
 // source lets source mapping filter configured sources.
@@ -322,6 +522,16 @@ func sameFile(a, b string) bool {
 	return OwnerKey(filepath.Clean(a)) == OwnerKey(filepath.Clean(b))
 }
 
+// readAgain parses project's file again, so a plan reflects the files as
+// they are now: a project file with static evaluation, an imported .props
+// file as a project of its own declarations.
+func (a *Adapter) readAgain(project ecosystem.Project) (*msbuild.ParsedProject, error) {
+	if project.Imported {
+		return msbuild.ParsePropsAsProject(project.Manifest)
+	}
+	return msbuild.ParseCsproj(project.Manifest)
+}
+
 // parsedProject is project as the last Load parsed it, or a fresh parse.
 func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProject, error) {
 	a.mu.Lock()
@@ -330,7 +540,7 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 	if parsed != nil {
 		return parsed, nil
 	}
-	return msbuild.ParseCsproj(project.Manifest)
+	return a.readAgain(project)
 }
 
 // UpdateVersion plans changing project.Dependencies[dep]'s version, with
@@ -338,12 +548,101 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 // supported owners, central floating versions. It reads the project again,
 // so the plan reflects the files as they are now. The editor keeps an exact
 // pin's brackets. It never runs MSBuild unless Options.Runner allows it.
+//
+// A file that holds the version for projects with different NuGet source
+// scopes (a Directory.Packages.props shared by projects with different
+// source mappings) is written only with a version every one of them can
+// get: the check asks their sources when their answers are not cached
+// (SharedOwnerVersionProblem).
+//
+// The update carries edit guards for the files the shown projects were read
+// from (theirs, their imports, NuGet configuration): if one changed since
+// the last Load, applying the update refuses with edit.ErrStale instead of
+// writing a version chosen from what is no longer there.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	d := project.Dependencies[dep]
+	if problem := a.sharedOwnerProblem(ctx, project, d.Name, version); problem != "" {
+		return ecosystem.Update{}, errors.New(problem)
+	}
+	return ecosystem.Update{Changes: append([]edit.Change{change}, a.guards(project, d.Name)...)}, nil
+}
+
+// sharedOwnerProblem refuses version when a file the update writes is
+// shared by projects of different source scopes and one of them cannot get
+// version from its sources.
+func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Project, packageID, version string) string {
+	a.mu.Lock()
+	p := a.parsed[project.Manifest]
+	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	a.mu.Unlock()
+	if p == nil || err != nil {
+		return ""
+	}
+	targets := []*msbuild.ParsedProject{p}
+	if project.Imported {
+		targets = nil
+		for _, consumer := range workspace {
+			if ReferencesPackage(consumer, packageID) && sameFile(consumer.SourceFileForPackage(packageID), project.Manifest) {
+				targets = append(targets, consumer)
+			}
+		}
+	}
+	owners := SharedOwnersFor(sources.Mapping, workspace, targets, packageID)
+	if len(owners) == 0 {
+		return ""
+	}
+	services := a.servicesFor(sources.Sources)
+	for _, owner := range owners {
+		problem, _ := SharedOwnerVersionProblem(owner, packageID, version, func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
+			scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
+			return feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, packageID, scopes))
+		})
+		if problem != "" {
+			return problem
+		}
+	}
+	return ""
+}
+
+// guards are edit guards for every input the last Load read for the
+// projects whose view of packageID the update changes, and for the NuGet
+// configuration.
+func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Change {
+	a.mu.Lock()
+	p := a.parsed[project.Manifest]
+	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	a.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	consumers := []*msbuild.ParsedProject{p}
+	consumers = append(consumers, AffectedProjects(workspace, consumers, packageID)...)
+	seen := make(map[string]bool)
+	var out []edit.Change
+	add := func(revisions map[string][sha256.Size]byte) {
+		paths := make([]string, 0, len(revisions))
+		for path := range revisions {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			if !seen[path] {
+				seen[path] = true
+				out = append(out, edit.Guard(path, revisions[path]))
+			}
+		}
+	}
+	for _, consumer := range consumers {
+		add(consumer.InputRevisions)
+	}
+	if err == nil {
+		add(sources.InputRevisions)
+	}
+	return out
 }
 
 // editVersion is UpdateVersion's manifest edit.
@@ -355,7 +654,7 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, de
 	if d.Role == ecosystem.RoleDownload {
 		return edit.Change{}, errors.New(d.Edit.Reason)
 	}
-	parsed, err := msbuild.ParseCsproj(project.Manifest)
+	parsed, err := a.readAgain(project)
 	if err != nil {
 		return edit.Change{}, err
 	}

@@ -28,6 +28,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/edit"
+
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	"github.com/nulifyer/guget/internal/ecosystem/gomod"
@@ -404,11 +406,14 @@ func conform(t *testing.T, f *fixture) {
 					}
 					continue
 				}
-				if len(update.Changes) != 1 {
-					t.Errorf("UpdateVersion(%s %s, %s) = %d edits, want one", p.Manifest, d.Name, f.bump, len(update.Changes))
+				// Guards (edit.Guard) check files the plan read; only the
+				// edits write.
+				edits := slices.DeleteFunc(slices.Clone(update.Changes), func(c edit.Change) bool { return c.ReadOnly })
+				if len(edits) != 1 {
+					t.Errorf("UpdateVersion(%s %s, %s) = %d edits, want one", p.Manifest, d.Name, f.bump, len(edits))
 					continue
 				}
-				change := update.Changes[0]
+				change := edits[0]
 				if filepath.Clean(change.Path) != filepath.Clean(d.VersionOwner) {
 					t.Errorf("UpdateVersion(%s %s) changes %s, want its VersionOwner %s", p.Manifest, d.Name, change.Path, d.VersionOwner)
 				}

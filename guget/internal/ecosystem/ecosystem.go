@@ -69,6 +69,12 @@ type Project struct {
 	// property files, and registry settings, including ones that do not
 	// exist yet but would be read if created. guget watches them.
 	Inputs []string `json:"-"`
+	// Imported is set for a file other projects import, which the adapter
+	// lists so its own declarations can be seen and edited on their own
+	// (NuGet's Directory.Packages.props). Its declarations are those of
+	// the projects that import it, so All Projects shows them only through
+	// those projects.
+	Imported bool `json:"imported,omitempty"`
 }
 
 // Dependency is one declared dependency of a project.
@@ -107,8 +113,11 @@ type Dependency struct {
 	VersionRef string `json:"versionRef,omitempty"`
 	// Source is where the package comes from: a registry URL or a LibMan
 	// provider.
-	Source string      `json:"source,omitempty"`
-	Edit   EditSupport `json:"edit"`
+	Source string `json:"source,omitempty"`
+	// SourceName is the name the project's configuration gives Source (a
+	// NuGet source key), for the Source column; empty when it gives none.
+	SourceName string      `json:"-"`
+	Edit       EditSupport `json:"edit"`
 	// Condition is when the declaration applies, as written: a target
 	// framework condition, a PEP 508 marker, a Cargo cfg target. Empty when
 	// it always applies.
@@ -160,6 +169,7 @@ const (
 	ViaWorkspace Via = "workspace" // inherited from the workspace (Cargo workspace = true)
 	ViaOverride  Via = "override"  // an npm override or yarn resolution
 	ViaCentral   Via = "central"   // a central package version (Directory.Packages.props); VersionRef is the package ID
+	ViaImport    Via = "import"    // declared in a file the project imports (NuGet's Directory.Build.props, a GlobalPackageReference); VersionRef is the package ID
 )
 
 // EditSupport says whether guget can change the dependency's version.
@@ -207,7 +217,10 @@ type Assessment struct {
 	Successor string `json:"successor,omitempty"`
 	// Source is the registry that answered, when Load could only guess it
 	// (Maven tries several repositories in turn). Empty means dep.Source.
-	Source     string     `json:"source,omitempty"`
+	Source string `json:"source,omitempty"`
+	// SourceName is the name the project's configuration gives Source (a
+	// NuGet source key); empty when it gives none.
+	SourceName string     `json:"-"`
 	Advisories []Advisory `json:"advisories"`
 	// Err is set when the registry could not answer for this dependency.
 	// Wanted, Latest, and Deprecated are then unknown.
@@ -364,6 +377,39 @@ type Info struct {
 	// Help is the ecosystem's rows of the help table: what each guget verb
 	// does here, and the native command it stands for.
 	Help []HelpRow
+	// ListPlatforms is true for an ecosystem whose projects are told apart
+	// by the platforms they target (NuGet's target frameworks): the
+	// Projects panel describes a project by its Platforms.
+	ListPlatforms bool
+}
+
+// UpdateBlockers is an adapter that knows, from a version's declared
+// dependencies, which other packages a project must update before it can
+// take that version: NuGet compares a version's dependency group for each
+// target framework with the project's own requests. guget's update refuses
+// such a version until they are updated, and marks the row [deps].
+type UpdateBlockers interface {
+	// Blockers are the declarations of project that must move before
+	// project.Dependencies[dep] can move to to: each one's request is
+	// older than to requires. Empty when nothing stands in the way, or
+	// nothing is known.
+	Blockers(project Project, dep int, to PublishedVersion) []Blocker
+}
+
+// Blocker is one declaration that must update first.
+type Blocker struct {
+	// Dep is the declaration's index in the project's Dependencies.
+	Dep int
+	// Requested is what the declaration asks for now, and Minimum the
+	// lowest version the update needs, with ">=" or ">" before it.
+	Requested, Minimum string
+}
+
+// Refresher is an adapter that keeps registry sessions between loads, such
+// as service indexes, sign-ins, and sources that failed. Refresh drops them,
+// so the next request starts afresh, as an explicit reload asks.
+type Refresher interface {
+	Refresh()
 }
 
 // HelpRow is one line of an ecosystem's help table.
@@ -510,6 +556,13 @@ type RestoreStep struct {
 	// (libman restore, dotnet restore) rather than update a lockfile:
 	// messages say "restore", and name the manifest.
 	Files bool
+	// Recheck, when set, gives the commands to run, read again just before
+	// the step runs: NuGet adds --force-evaluate for a locked-mode lock
+	// file that an earlier step created. Nil runs Commands.
+	Recheck func() []Command `json:"-"`
+	// Regenerates is set when the step rewrites a lockfile the edits made
+	// invalid (NuGet's --force-evaluate), for the result message.
+	Regenerates bool `json:"-"`
 }
 
 // PerProject plans req one requested project at a time with step, for
@@ -637,6 +690,14 @@ type PublishedVersion struct {
 	// gives them in the same answer (NuGet dependency groups, with the
 	// target framework as Condition). Empty when not fetched.
 	Requires []DeclaredDependency `json:"requires,omitempty"`
+	// Platforms are the platforms the version declares support for, in the
+	// ecosystem's own words (NuGet's target frameworks), when the registry
+	// lists them. Empty when unknown.
+	Platforms []string `json:"platforms,omitempty"`
+	// Advisories are the version's known vulnerabilities, when the registry
+	// lists them for every version (NuGet's registration data), filtered as
+	// the asking project's audit settings filter them. Empty when unknown.
+	Advisories []Advisory `json:"advisories,omitempty"`
 }
 
 // Compatibility is whether a published version runs on a project's

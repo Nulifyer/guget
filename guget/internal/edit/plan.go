@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
@@ -27,7 +28,21 @@ type Change struct {
 	// deletion leaves empty are removed too, up to but not including
 	// PruneUnder. Empty removes no folder.
 	PruneUnder string
-	hash       [sha256.Size]byte
+	// ReadOnly marks a guard: a file the plan was made from but does not
+	// write. Applying the plan checks, under the owner locks, that the
+	// file still has the contents the plan read, and refuses with ErrStale
+	// otherwise; it is never written. Guard makes one.
+	ReadOnly bool
+	hash     [sha256.Size]byte
+}
+
+// Guard is a read-only change: the plan applies only while the file at
+// path still has the contents whose SHA-256 is digest. An edit planned from
+// files it does not write (a project that imports the written file, a
+// NuGet.Config) returns guards for them, so a change to one of them after
+// the plan was made refuses the write instead of applying a stale plan.
+func Guard(path string, digest [sha256.Size]byte) Change {
+	return Change{Path: path, ReadOnly: true, hash: digest}
 }
 
 func NewChange(path string, before, after []byte) (Change, error) {
@@ -74,13 +89,26 @@ func ReadChange(path string, after []byte) (Change, error) {
 
 type Plan struct {
 	changes []Change
+	// guards are the read-only changes, by canonical path, none of them a
+	// path the plan writes.
+	guards []Change
 }
 
 func NewPlan(changes ...Change) (Plan, error) {
 	seen := make(map[string]struct{}, len(changes))
 	var owners []os.FileInfo
 	filtered := make([]Change, 0, len(changes))
+	var guards []Change
 	for _, change := range changes {
+		if change.ReadOnly {
+			path, err := canonicalPath(change.Path)
+			if err != nil {
+				return Plan{}, fmt.Errorf("%w: %s: %v", ErrStale, change.Path, err)
+			}
+			change.Path = path
+			guards = append(guards, change)
+			continue
+		}
 		path, err := canonicalPath(change.Path)
 		if err != nil {
 			return Plan{}, fmt.Errorf("resolve %s: %w", change.Path, err)
@@ -118,7 +146,45 @@ func NewPlan(changes ...Change) (Plan, error) {
 		change.After = append([]byte(nil), change.After...)
 		filtered = append(filtered, change)
 	}
-	return Plan{changes: filtered}, nil
+	plan := Plan{changes: filtered}
+	written := make(map[string][sha256.Size]byte, len(filtered))
+	for _, change := range changes {
+		if !change.ReadOnly {
+			if path, err := canonicalPath(change.Path); err == nil {
+				written[ownerKey(path)] = change.hash
+			}
+		}
+	}
+	guarded := make(map[string][sha256.Size]byte, len(guards))
+	for _, guard := range guards {
+		key := ownerKey(guard.Path)
+		if digest, ok := written[key]; ok {
+			// The change checks the file itself; it must have been
+			// planned from the same contents.
+			if digest != guard.hash {
+				return Plan{}, fmt.Errorf("%w: %s", ErrStale, guard.Path)
+			}
+			continue
+		}
+		if digest, ok := guarded[key]; ok {
+			if digest != guard.hash {
+				return Plan{}, fmt.Errorf("%w: %s was read with different contents", ErrStale, guard.Path)
+			}
+			continue
+		}
+		guarded[key] = guard.hash
+		plan.guards = append(plan.guards, guard)
+	}
+	return plan, nil
+}
+
+// Guarded are the paths the plan checks but does not write.
+func (p Plan) Guarded() []string {
+	paths := make([]string, len(p.guards))
+	for i, guard := range p.guards {
+		paths[i] = guard.Path
+	}
+	return paths
 }
 
 func (p Plan) Paths() []string {
@@ -190,12 +256,12 @@ func (p Plan) apply(write writeFunc) (Result, error) {
 
 func (p Plan) applyChecked(ctx context.Context, write checkedWriteFunc) (Result, error) {
 	var result Result
-	unlock, err := lockOwners(ctx, p.Paths())
+	unlock, err := lockOwners(ctx, append(p.Paths(), p.Guarded()...))
 	if err != nil {
 		return result, err
 	}
 	defer unlock()
-	for _, change := range p.changes {
+	for _, change := range append(slices.Clone(p.guards), p.changes...) {
 		if err := checkRevision(change.Path, change.hash); err != nil {
 			if errors.Is(err, ErrStale) {
 				result.Conflicting = append(result.Conflicting, change.Path)

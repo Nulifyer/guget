@@ -471,3 +471,13 @@ func FilterServices[S Service](services []S, mapping *PackageSourceMapping, pack
 	}
 	return filtered
 }
+
+// ScopeKey identifies scope index's configuration (its sources, mapping,
+// and audit sources) across workspace loads, so metadata fetched for it can
+// be reused while it stays the same. Credentials appear only hashed.
+func (m *PackageSourceMapping) ScopeKey(index int) string {
+	if m == nil || index < 0 || index >= len(m.scopes) {
+		return ""
+	}
+	return m.scopes[index].key
+}

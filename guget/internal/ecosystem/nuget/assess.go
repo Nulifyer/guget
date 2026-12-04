@@ -2,8 +2,10 @@ package nuget
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,11 +19,19 @@ import (
 	"github.com/nulifyer/guget/internal/set"
 )
 
-// Assess fetches every package the projects declare once for each distinct
-// set of sources its projects may use (feed.FetchScopedPackageMetadata),
-// adds the vulnerability data of each project's audit sources, and gives
-// each declaration the versions its own project's sources supply, as the
-// CLI's list does (cliMetadata.forProject in package main).
+// Assess fetches every package the projects declare once for each source
+// scope (the sources and source mapping a project restores with) that one
+// of its declarations needs, adds the vulnerability data of each scope's
+// audit sources, and gives each declaration the versions its own scope's
+// sources supply. A version owned by a file other projects share
+// (Directory.Packages.props, an imported props file) must suit every one of
+// them, so such a declaration gets the versions every sharer's scope has,
+// with Compat against all their target frameworks, as the TUI's NuGet rows
+// always did. It emits a package's declarations as soon as that package's
+// metadata is in, so a slow package does not hold back the rest.
+//
+// Answers are cached by package and scope configuration until Refresh, so
+// a reload after an edit asks again only about what failed or changed.
 //
 // Privacy: a package name is sent only to the sources package source
 // mapping allows for a project that declares it. NuGet's advisories come
@@ -34,41 +44,48 @@ import (
 // framework pair (framework.CompatibilityFor), so the cost is one cache
 // lookup per version, target framework and declared package framework.
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
-	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
-}
-
-// assessAll is Assess's answers for every dependency at once: result[i][j]
-// describes projects[i].Dependencies[j].
-func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
-	results := make([][]ecosystem.Assessment, len(projects))
+	var emitMu sync.Mutex
+	send := func(project, dep int, assessment ecosystem.Assessment) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		emit(project, dep, assessment)
+	}
 	parsed := make([]*msbuild.ParsedProject, len(projects))
-	var readable []*msbuild.ParsedProject
 	for i, project := range projects {
-		results[i] = make([]ecosystem.Assessment, len(project.Dependencies))
 		p, err := a.parsedProject(project)
 		if err != nil {
-			fail(results[i], err.Error())
+			for j := range project.Dependencies {
+				send(i, j, ecosystem.Assessment{Err: err.Error()})
+			}
 			continue
 		}
 		parsed[i] = p
-		readable = append(readable, p)
 	}
-	sources, err := resolveSources(readable)
+	workspace, sources, err := a.workspaceFor(parsed)
 	if err != nil {
-		for i := range results {
-			fail(results[i], "NuGet configuration: "+err.Error())
+		for i, project := range projects {
+			if parsed[i] == nil {
+				continue
+			}
+			for j := range project.Dependencies {
+				send(i, j, ecosystem.Assessment{Err: "NuGet configuration: " + err.Error()})
+			}
 		}
-		return results
+		return
 	}
-	services := metadataServices(sources.Sources)
+	services := a.servicesFor(sources.Sources)
 
-	// Each package is fetched once, for the scopes of every project that
-	// declares it.
-	type use struct{ project, dep int }
+	// Each package is fetched once, for the scopes of every declaration of
+	// it.
+	type use struct {
+		project, dep int
+		sharers      []*msbuild.ParsedProject
+		scopes       []int
+	}
 	type request struct {
-		id    string
-		uses  []use
-		paths []string
+		id     string
+		uses   []use
+		scopes []int
 	}
 	requests := make(map[string]*request)
 	var order []string
@@ -84,9 +101,17 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				requests[key] = r
 				order = append(order, key)
 			}
-			r.uses = append(r.uses, use{i, j})
-			if !slices.Contains(r.paths, parsed[i].FilePath) {
-				r.paths = append(r.paths, parsed[i].FilePath)
+			sharers := sharersOf(workspace, parsed[i], project, dep)
+			paths := make([]string, len(sharers))
+			for k, sharer := range sharers {
+				paths[k] = sharer.FilePath
+			}
+			scopes := sources.Mapping.ScopesForPaths(paths...)
+			r.uses = append(r.uses, use{i, j, sharers, scopes})
+			for _, scope := range scopes {
+				if !slices.Contains(r.scopes, scope) {
+					r.scopes = append(r.scopes, scope)
+				}
 			}
 		}
 	}
@@ -98,15 +123,15 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		go func() {
 			defer wg.Done()
 			for r := range jobs {
-				scopes := sources.Mapping.ScopesForPaths(r.paths...)
-				byScope := feed.FetchScopedPackageMetadata(ctx, services, sources.Mapping, r.id, scopes)
-				byScope = feed.AuditScopedMetadata(ctx, sources.Mapping, byScope)
+				byScope := a.scopedMetadata(ctx, services, sources.Mapping, r.id, r.scopes)
+				if ctx.Err() != nil {
+					continue
+				}
 				shared := make(map[*feed.PackageInfo][]ecosystem.PublishedVersion)
 				for _, u := range r.uses {
-					p := parsed[u.project]
-					metadata := feed.IntersectScopedMetadata(sources.Mapping.ScopesForPaths(p.FilePath), byScope)
+					metadata := feed.IntersectScopedMetadata(u.scopes, byScope)
 					dep := projects[u.project].Dependencies[u.dep]
-					results[u.project][u.dep] = assessment(metadata, p, dep, sources.Sources, shared)
+					send(u.project, u.dep, assessment(metadata, u.sharers, dep, sources.Sources, shared))
 				}
 			}
 		}()
@@ -116,13 +141,150 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	}
 	close(jobs)
 	wg.Wait()
-	return results
 }
 
-func fail(results []ecosystem.Assessment, err string) {
-	for j := range results {
-		results[j].Err = err
+// workspaceFor is the workspace the projects belong to and its source
+// configuration: the last Load's, or when a project is not from it (a
+// caller that parsed it itself), the projects alone.
+func (a *Adapter) workspaceFor(parsed []*msbuild.ParsedProject) ([]*msbuild.ParsedProject, nugetconfig.Workspace, error) {
+	a.mu.Lock()
+	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	known := make(map[*msbuild.ParsedProject]bool, len(a.parsed))
+	for _, p := range a.parsed {
+		known[p] = true
 	}
+	a.mu.Unlock()
+	for _, p := range parsed {
+		if p != nil && !known[p] {
+			var own []*msbuild.ParsedProject
+			for _, q := range parsed {
+				if q != nil && !strings.EqualFold(filepath.Ext(q.FilePath), ".props") {
+					own = append(own, q)
+				}
+			}
+			sources, err := resolveSources(own)
+			return own, sources, err
+		}
+	}
+	return workspace, sources, err
+}
+
+// sharersOf are the projects whose version of dep is the one the
+// declaration sets: the project alone when the version is its own; every
+// workspace project taking the package's version from the same file when
+// that file is shared; for an imported file's own declaration, the projects
+// that take that package's version from it (or import it).
+func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, project ecosystem.Project, dep ecosystem.Dependency) []*msbuild.ParsedProject {
+	if project.Imported {
+		var out []*msbuild.ParsedProject
+		for _, consumer := range workspace {
+			if ReferencesPackage(consumer, dep.Name) && sameFile(consumer.SourceFileForPackage(dep.Name), project.Manifest) {
+				out = append(out, consumer)
+			}
+		}
+		if len(out) == 0 {
+			out = consumersOf(workspace, project.Manifest)
+		}
+		if len(out) == 0 {
+			out = []*msbuild.ParsedProject{p}
+		}
+		return out
+	}
+	if dep.Role == ecosystem.RoleDownload || sameFile(dep.VersionOwner, p.FilePath) {
+		return []*msbuild.ParsedProject{p}
+	}
+	out := []*msbuild.ParsedProject{p}
+	for _, other := range AffectedProjects(workspace, []*msbuild.ParsedProject{p}, dep.Name) {
+		if other != p && other.FilePath != p.FilePath {
+			out = append(out, other)
+		}
+	}
+	return out
+}
+
+// sourcesKey identifies a source list, credentials only hashed.
+func sourcesKey(sources []nugetconfig.Source) string {
+	var b strings.Builder
+	for _, source := range sources {
+		fmt.Fprintf(&b, "%s\x00%s\x00%x\x01", source.Name, source.URL, sha256.Sum256([]byte(source.Username+"\x00"+source.Password)))
+	}
+	return b.String()
+}
+
+// servicesFor are the metadata services for sources: the ones already
+// made while the sources are the same, so their service indexes, and
+// sources that failed, are read once.
+func (a *Adapter) servicesFor(sources []nugetconfig.Source) []*feed.NugetService {
+	key := sourcesKey(sources)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.services == nil || a.servicesKey != key {
+		a.services, a.servicesKey = metadataServices(sources), key
+		a.metadata = nil
+	}
+	return a.services
+}
+
+// metadataKey is the cache key of packageID's metadata for scope.
+func metadataKey(mapping *nugetconfig.PackageSourceMapping, packageID string, scope int) string {
+	key := mapping.ScopeKey(scope)
+	if scope == nugetconfig.WorkspaceScope {
+		key = "workspace\x00" + mapping.Signature()
+	}
+	return strings.ToLower(packageID) + "\x00" + key
+}
+
+// scopedMetadata is packageID's audited metadata for each scope, from the
+// cache where an earlier answer is kept, fetched for the rest. Complete
+// answers are kept; one with a failed source is asked again next time.
+func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int) map[int]feed.PackageMetadata {
+	byScope := make(map[int]feed.PackageMetadata, len(scopes))
+	var missing []int
+	a.mu.Lock()
+	for _, scope := range scopes {
+		if metadata, ok := a.metadata[metadataKey(mapping, packageID, scope)]; ok {
+			byScope[scope] = metadata
+		} else {
+			missing = append(missing, scope)
+		}
+	}
+	a.mu.Unlock()
+	if len(missing) == 0 {
+		return byScope
+	}
+	fetched := feed.FetchScopedPackageMetadata(ctx, services, mapping, packageID, missing)
+	fetched = feed.AuditScopedMetadata(ctx, mapping, fetched)
+	if ctx.Err() != nil {
+		return byScope
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for scope, metadata := range fetched {
+		byScope[scope] = metadata
+		if metadata.Info != nil && len(metadata.Failures) == 0 && len(metadata.AuditFailures) == 0 {
+			if a.metadata == nil {
+				a.metadata = make(map[string]feed.PackageMetadata)
+			}
+			a.metadata[metadataKey(mapping, packageID, scope)] = metadata
+		}
+	}
+	return byScope
+}
+
+// cachedMetadata is packageID's metadata for scopes when every scope's is
+// cached, without asking any source.
+func (a *Adapter) cachedMetadata(mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int) (feed.PackageMetadata, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	byScope := make(map[int]feed.PackageMetadata, len(scopes))
+	for _, scope := range scopes {
+		metadata, ok := a.metadata[metadataKey(mapping, packageID, scope)]
+		if !ok {
+			return feed.PackageMetadata{}, false
+		}
+		byScope[scope] = metadata
+	}
+	return feed.IntersectScopedMetadata(scopes, byScope), true
 }
 
 // metadataServices are the services for the HTTP sources, which read their
@@ -143,10 +305,11 @@ func metadataServices(sources []nugetconfig.Source) []*feed.NugetService {
 	return services
 }
 
-// assessment is what metadata says about dep in project p. shared keeps
-// one version list (without Compat) per PackageInfo, so projects that got
-// the same metadata share the version strings and dependency lists.
-func assessment(metadata feed.PackageMetadata, p *msbuild.ParsedProject, dep ecosystem.Dependency, sources []nugetconfig.Source, shared map[*feed.PackageInfo][]ecosystem.PublishedVersion) ecosystem.Assessment {
+// assessment is what metadata says about dep for the projects sharing
+// its version. shared keeps one version list (without Compat) per
+// PackageInfo, so declarations that got the same metadata share the
+// version strings and dependency lists.
+func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject, dep ecosystem.Dependency, sources []nugetconfig.Source, shared map[*feed.PackageInfo][]ecosystem.PublishedVersion) ecosystem.Assessment {
 	var out ecosystem.Assessment
 	out.AdvisoryErr = auditProblem(metadata.AuditFailures)
 	info := metadata.Info
@@ -159,12 +322,37 @@ func assessment(metadata feed.PackageMetadata, p *msbuild.ParsedProject, dep eco
 		return out
 	}
 	out.Source = sourceURL(sources, metadata.Source)
+	out.SourceName = metadata.Source
 	base, ok := shared[info]
 	if !ok {
 		base = publishedVersions(info)
 		shared[info] = base
 	}
-	out.Versions = withCompat(base, info, p.TargetFrameworks)
+	targets := set.New[framework.TargetFramework]()
+	for _, sharer := range sharers {
+		for target := range sharer.TargetFrameworks {
+			targets.Add(target)
+		}
+	}
+	reports := func(v feed.PackageVulnerability) bool {
+		// What restore reports for a project: its NuGetAudit,
+		// NuGetAuditLevel and NuGetAuditSuppress apply. A shared version
+		// is reported when any project using it reports it.
+		for _, sharer := range sharers {
+			if sharer.Audit.Reports(int(v.Severity), v.AdvisoryURL) {
+				return true
+			}
+		}
+		return false
+	}
+	out.Versions = withCompat(base, info, targets)
+	for i, v := range info.Versions {
+		for _, vulnerability := range v.Vulnerabilities {
+			if reports(vulnerability) {
+				out.Versions[i].Advisories = append(out.Versions[i].Advisories, advisory(vulnerability))
+			}
+		}
+	}
 
 	installed := nugetversion.RequestedVersion(dep.Spec)
 	if !installed.IsValid() {
@@ -176,7 +364,7 @@ func assessment(metadata feed.PackageMetadata, p *msbuild.ParsedProject, dep eco
 	if !installed.IsValid() {
 		return out
 	}
-	for _, v := range info.Versions {
+	for i, v := range info.Versions {
 		if !v.SemVer.Equal(installed) {
 			continue
 		}
@@ -184,21 +372,19 @@ func assessment(metadata feed.PackageMetadata, p *msbuild.ParsedProject, dep eco
 			out.Deprecated = deprecationText(v.Deprecation)
 			out.Successor = v.Deprecation.AlternatePackageID
 		}
-		for _, vulnerability := range v.Vulnerabilities {
-			// What restore reports for the project: its NuGetAudit,
-			// NuGetAuditLevel and NuGetAuditSuppress apply.
-			if !p.Audit.Reports(int(vulnerability.Severity), vulnerability.AdvisoryURL) {
-				continue
-			}
-			out.Advisories = append(out.Advisories, ecosystem.Advisory{
-				Aliases:  []string{},
-				Severity: vulnerability.SeverityLabel(),
-				URL:      vulnerability.AdvisoryURL,
-			})
-		}
+		out.Advisories = out.Versions[i].Advisories
 		break
 	}
 	return out
+}
+
+// advisory is a NuGet vulnerability as the contract reports one.
+func advisory(v feed.PackageVulnerability) ecosystem.Advisory {
+	return ecosystem.Advisory{
+		Aliases:  []string{},
+		Severity: v.SeverityLabel(),
+		URL:      v.AdvisoryURL,
+	}
 }
 
 // publishedVersions lists info's versions newest first, without Compat.
@@ -211,6 +397,9 @@ func publishedVersions(info *feed.PackageInfo) []ecosystem.PublishedVersion {
 			Prerelease: v.SemVer.IsPreRelease(),
 			Unlisted:   v.Unlisted,
 			Requires:   requires(v.DependencyGroups),
+		}
+		for _, target := range v.Frameworks {
+			versions[i].Platforms = append(versions[i].Platforms, target.String())
 		}
 		if v.Deprecation != nil {
 			versions[i].Deprecated = deprecationText(v.Deprecation)

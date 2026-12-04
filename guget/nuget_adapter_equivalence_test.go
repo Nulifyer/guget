@@ -119,6 +119,9 @@ func loadBoth(t *testing.T, root string) (*workspaceSnapshot, *nuget.Adapter, []
 	if len(warnings) > 0 {
 		t.Fatalf("Load warnings: %q", warnings)
 	}
+	// The imported .props files Load lists after the projects are the
+	// scan's PropsProjects, which it does not compare here.
+	projects = slices.DeleteFunc(projects, func(p ecosystem.Project) bool { return p.Imported })
 	if len(projects) != len(snapshot.ParsedProjects) {
 		t.Fatalf("Load found %d projects, the scan %d", len(projects), len(snapshot.ParsedProjects))
 	}
@@ -206,8 +209,12 @@ func checkReference(t *testing.T, p *ParsedProject, ref PackageReference, d ecos
 	}
 	var wantVia ecosystem.Via
 	var wantRef string
-	if declaration.VersionSource == msbuild.VersionCentral {
+	switch {
+	case declaration.VersionSource == msbuild.VersionCentral:
 		wantVia, wantRef = ecosystem.ViaCentral, ref.Name
+	case p.SourceFileForPackage(ref.Name) != p.FilePath:
+		// The version is set in a file other projects import.
+		wantVia, wantRef = ecosystem.ViaImport, ref.Name
 	}
 	got := fmt.Sprintf("kind=%s spec=%q pinned=%v versionOwner=%s referenceOwner=%s via=%s/%s", d.Kind, d.Spec, d.Pinned, d.VersionOwner, d.ReferenceOwner, d.Via, d.VersionRef)
 	want := fmt.Sprintf("kind=%s spec=%q pinned=%v versionOwner=%s referenceOwner=%s via=%s/%s", wantKind, ref.Requested, ref.Locked, p.SourceFileForPackage(ref.Name), wantOwner, wantVia, wantRef)
@@ -219,10 +226,11 @@ func checkReference(t *testing.T, p *ParsedProject, ref PackageReference, d ecos
 		notes[note.Label] = true
 	}
 	for label, expected := range map[string]bool{
-		"Global":          ref.Global,
-		"VersionOverride": declaration.VersionSource == msbuild.VersionOverride,
-		"Condition":       declaration.Conditional,
-		"PrivateAssets":   ref.PrivateAssets != "",
+		"Global reference": ref.Global,
+		"VersionOverride":  declaration.VersionSource == msbuild.VersionOverride,
+		"Condition":        declaration.Conditional,
+		// A global reference's note already says PrivateAssets=All.
+		"Private assets": ref.PrivateAssets != "" && !ref.Global,
 	} {
 		if notes[label] != expected {
 			t.Errorf("%s: note %s present = %v, want %v (notes %+v)", ref.Name, label, notes[label], expected, d.Notes)
@@ -342,8 +350,21 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 				continue
 			}
 			compared++
+			// A version set in a shared file must suit every project
+			// taking it from there, as the TUI's rows always required.
+			frameworks := p.TargetFrameworks
+			if owner := p.SourceFileForPackage(d.Name); owner != p.FilePath {
+				frameworks = set.New[TargetFramework]()
+				for _, other := range parsed {
+					if _, ok := findPackage(other, d.Name); ok && other.SourceFileForPackage(d.Name) == owner {
+						for framework := range other.TargetFrameworks {
+							frameworks.Add(framework)
+						}
+					}
+				}
+			}
 			for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
-				expected := assessPackage(info, []PackageReference{ref}, p.TargetFrameworks, policy)
+				expected := assessPackage(info, []PackageReference{ref}, frameworks, policy)
 				expected.Advisories = reportedAdvisories(expected.Advisories, []*ParsedProject{p})
 				compareOffer(t, where+" "+string(policy), adapter, []ecosystem.Dependency{d}, []ecosystem.Assessment{a}, expected, policy)
 			}
@@ -380,7 +401,7 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 	frameworks := set.New[TargetFramework]()
 	var info *PackageInfo
 	for i, project := range projects {
-		if project.Name != "A" && project.Name != "B" {
+		if project.Name != "A.csproj" && project.Name != "B.csproj" {
 			continue
 		}
 		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "Shared.Lib" })
@@ -467,6 +488,7 @@ func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
 	}
 	adapter := nuget.New(nuget.Options{})
 	projects, _ := adapter.Load(root, files)
+	projects = slices.DeleteFunc(projects, func(p ecosystem.Project) bool { return p.Imported })
 	if len(projects) != 3 {
 		t.Fatalf("Load found %d projects", len(projects))
 	}
