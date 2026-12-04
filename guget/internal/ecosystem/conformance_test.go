@@ -53,6 +53,13 @@ type fixture struct {
 	// Empty when the adapter rightly asks no registry (GOPRIVATE).
 	privateAsked []string
 	privateReg   *fakeServer
+	// publicReg, when set, is the ecosystem's public registry served by a
+	// fake that would answer for any name. It must never hear a private
+	// package's name, and must have heard each of publicAsked, so the check
+	// is not vacuous. NuGet uses it: its sources are configured by URL and
+	// its advisories come from the sources, not OSV.
+	publicReg   *fakeServer
+	publicAsked []string
 	// router carries every request the adapter makes, so the PackageManager
 	// privacy rule can see which hosts heard which names.
 	router *router
@@ -76,6 +83,7 @@ var cases = []adapterCase{
 	{"cargo", cargoFixture},
 	{"pypi", pypiFixture},
 	{"maven", mavenFixture},
+	{"nuget", nugetFixture},
 }
 
 func TestAdapterConformance(t *testing.T) {
@@ -88,7 +96,7 @@ func TestAdapterConformance(t *testing.T) {
 			conform(t, f)
 		})
 	}
-	for _, id := range []ecosystem.ID{ecosystem.NPM, ecosystem.LibMan, ecosystem.Go, ecosystem.Cargo, ecosystem.PyPI, ecosystem.Maven} {
+	for _, id := range []ecosystem.ID{ecosystem.NPM, ecosystem.LibMan, ecosystem.Go, ecosystem.Cargo, ecosystem.PyPI, ecosystem.Maven, ecosystem.NuGet} {
 		if !seen[id] {
 			t.Errorf("no conformance fixture for %s", id)
 		}
@@ -223,12 +231,20 @@ func conform(t *testing.T, f *fixture) {
 					t.Errorf("the private registry was never asked for %s (it saw %q)", frag, f.privateReg.paths())
 				}
 			}
+			for _, frag := range f.publicAsked {
+				if !f.publicReg.asked(frag) {
+					t.Errorf("the public registry was never asked for %s (it saw %q)", frag, f.publicReg.paths())
+				}
+			}
 		})
 		for _, name := range f.private {
 			t.Run(name, func(t *testing.T) {
 				skipKnown(t, "Privacy/"+name)
 				if slices.Contains(asked, name) {
 					t.Errorf("private package %s was sent to OSV (OSV heard %q)", name, asked)
+				}
+				if f.publicReg != nil && f.publicReg.heard(name) {
+					t.Errorf("private package %s reached the public registry (it saw %q)", name, f.publicReg.paths())
 				}
 				found := false
 				for _, p := range projects {
@@ -276,6 +292,9 @@ func conform(t *testing.T, f *fixture) {
 				}
 				if hits := f.router.heardBy(name); len(hits) > 0 {
 					t.Errorf("private package %s reached a public host: %q", name, hits)
+				}
+				if f.publicReg != nil && f.publicReg.heard(name) {
+					t.Errorf("private package %s reached the public registry (it saw %q)", name, f.publicReg.paths())
 				}
 				if slices.Contains(f.osv.names(), name) {
 					t.Errorf("private package %s reached OSV", name)
@@ -384,7 +403,8 @@ func conform(t *testing.T, f *fixture) {
 // newest first under the adapter's own Versioning, each version's
 // Prerelease flag as the Versioning reads it, and Wanted, Latest, and
 // Recommended listed and never Unlisted, since guget would then offer a
-// version the package manager refuses to pick.
+// version the package manager refuses to pick. Resolved, the version in
+// use, must be listed too, though it may be unlisted.
 func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosystem.Assessment) {
 	t.Helper()
 	list := r.Versions
@@ -398,7 +418,7 @@ func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosyst
 			}
 		}
 	}
-	for _, named := range []struct{ field, version string }{{"Wanted", r.Wanted}, {"Latest", r.Latest}, {"Recommended", r.Recommended}} {
+	for _, named := range []struct{ field, version string }{{"Wanted", r.Wanted}, {"Latest", r.Latest}, {"Recommended", r.Recommended}, {"Resolved", r.Resolved}} {
 		if named.version == "" {
 			continue
 		}
@@ -406,7 +426,7 @@ func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosyst
 		switch {
 		case at < 0:
 			t.Errorf("%s: %s %s is not in Versions", where, named.field, named.version)
-		case list[at].Unlisted && named.field != "Recommended":
+		case list[at].Unlisted && named.field != "Recommended" && named.field != "Resolved":
 			t.Errorf("%s: %s %s is marked Unlisted", where, named.field, named.version)
 		}
 	}
@@ -416,6 +436,7 @@ var validRoles = map[ecosystem.Role]bool{
 	ecosystem.RoleRuntime: true, ecosystem.RoleDev: true, ecosystem.RolePeer: true, ecosystem.RoleOptional: true,
 	ecosystem.RoleBuild: true, ecosystem.RoleIndirect: true, ecosystem.RolePlatform: true, ecosystem.RoleManaged: true,
 	ecosystem.RoleParent: true, ecosystem.RoleVendored: true, ecosystem.RoleCompile: true,
+	ecosystem.RoleDownload: true, ecosystem.RoleImplicit: true,
 }
 
 // --- fixtures ---
@@ -788,6 +809,10 @@ func isolate(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("CARGO_HOME", filepath.Join(home, ".cargo"))
 	t.Setenv("GOENV", "off")
+	// NuGet's user and machine-wide configuration folders.
+	t.Setenv("APPDATA", filepath.Join(home, "AppData"))
+	t.Setenv("DOTNET_CLI_HOME", home)
+	t.Setenv("NUGET_COMMON_APPLICATION_DATA", filepath.Join(home, "NuGetCommon"))
 	for _, k := range []string{
 		"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "NETRC",
 		"npm_config_registry", "NPM_CONFIG_REGISTRY", "npm_config_userconfig", "NPM_CONFIG_USERCONFIG",
@@ -867,6 +892,17 @@ func (f *fakeServer) paths() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.got)
+}
+
+// heard reports whether any path the server was asked names name,
+// ignoring case, as NuGet lowercases package IDs in its URLs.
+func (f *fakeServer) heard(name string) bool {
+	for _, p := range f.paths() {
+		if strings.Contains(strings.ToLower(p), strings.ToLower(name)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeServer) asked(fragment string) bool {
