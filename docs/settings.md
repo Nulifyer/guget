@@ -57,16 +57,19 @@ next source instead. When a key appears twice, the later line wins.
 | `verbosity` | `"warn"` | `none`, `error`, `warn`, `info`, `debug`, `trace` | `--verbose` |
 | `color` | `true` | `true` or `false` | `--no-color` sets `false` |
 | `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible`, `stable` | `--update-target` on `list` and `update` |
+| `ecosystems` | `"all"` | `all`, or a list of `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, and `maven` separated by commas | |
 
 `theme`, `sort`, `mouse`, `update-check`, `verbosity`, and `color` apply to the
 TUI. The CLI commands such as `list` and `update` ignore them. `update-target`
-applies to both; see [update target](#update-target).
+and `ecosystems` apply to both; see [update target](#update-target) and
+[ecosystems](#ecosystems).
 
 ## Update target
 
-`update-target` decides which version Guget offers as a package's update: the
-TUI's Available column, status marker, `u` and `U` keys, and version-picker
-default, and the CLI's `list --outdated` and `update --latest`.
+`update-target` decides which version Guget offers as a package's update, in
+every ecosystem: the TUI's Available column, status marker, `u` and `U` keys,
+and version-picker default, and the CLI's `updateTarget` field,
+`list --outdated`, and `update --latest`.
 
 | Value | Update target |
 | --- | --- |
@@ -83,7 +86,7 @@ version, prereleases included. No value offers a version older than the one in
 use.
 
 For example, with `10.6.0`, `10.7.0`, `11.0.0-preview.6`, and
-`11.0.0-preview.7` on the feed:
+`11.0.0-preview.7` on the source:
 
 | Requested | `compatible-stable` | `compatible` | `stable` |
 | --- | --- | --- | --- |
@@ -118,6 +121,43 @@ guget config set update-target compatible
 guget list --project ./src --outdated --update-target stable
 ```
 
+### Other ecosystems
+
+For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, the range
+a project declares plays the part of framework compatibility:
+
+| Value | `u`, `U`, and `update --latest` write |
+| --- | --- |
+| `compatible-stable` | The newest version the declared range allows. |
+| `compatible` | The same as `compatible-stable`. |
+| `stable` | The latest version, outside the range if need be, as `a` does. |
+
+`a`, `A`, and `update --latest-stable` always write the latest version.
+`update --latest-compatible` always stays within the range. Each ecosystem
+decides which versions count as prereleases and when it offers one; see
+[Other ecosystems](tui.md#update-a-package-in-another-ecosystem).
+
+## Ecosystems
+
+`ecosystems` chooses which package ecosystems Guget reads. The default, `all`,
+reads every ecosystem Guget supports. To keep Guget to NuGet, as it was before
+it read other ecosystems:
+
+```bash
+guget config set ecosystems nuget
+```
+
+List several with commas, such as `nuget,npm`. Guget then ignores the other
+ecosystems' manifests: the TUI does not list their projects, and `detect`,
+`list`, `show`, `update`, and `restore` do not report or change them. The VS
+Code extension follows `detect`, so its commands follow the setting too.
+
+When `nuget` is not in the list, the TUI still opens a workspace for the
+ecosystems that are, and `list`, `show`, `update`, and `restore` work on
+them. The NuGet-only commands, `sources`, `search`, `add`, and `remove`, stop
+with an error that names where the setting comes from. See
+[other ecosystems](cli.md#other-ecosystems).
+
 ## Environment variables
 
 Every key has a variable named `GUGET_` followed by the key in upper case, with
@@ -136,6 +176,7 @@ GUGET_THEME=nord GUGET_MOUSE=false guget --project ./src
 | `verbosity` | `GUGET_VERBOSITY` | `LOG_LEVEL` |
 | `color` | `GUGET_COLOR` | `NO_COLOR` set to any non-empty value sets `false` |
 | `update-target` | `GUGET_UPDATE_TARGET` | |
+| `ecosystems` | `GUGET_ECOSYSTEMS` | |
 
 True or false variables also accept `1`, `0`, `yes`, `no`, `on`, and `off`. An
 empty variable counts as unset. When both a `GUGET_` variable and its older

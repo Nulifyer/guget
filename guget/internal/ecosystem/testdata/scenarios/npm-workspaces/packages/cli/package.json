@@ -1,0 +1,15 @@
+{
+  "name": "@nw/cli",
+  "version": "1.0.0",
+  "bin": {
+    "nw": "index.js"
+  },
+  "dependencies": {
+    "@nw/core": "^1.0.0",
+    "commander": "^9.0.0",
+    "minimist": "1.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "^18.0.0"
+  }
+}

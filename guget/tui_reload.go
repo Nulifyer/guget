@@ -49,6 +49,7 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 	}
 
 	m.ctx.Reloading = true
+	m.firstScan = m.firstScan || req.reason == initialLoadReason
 	m.activeReload = req
 	keepNotice := m.keepWriteNotice(req)
 	m.closeReloadUnsafeOverlays()
@@ -92,10 +93,26 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 	}()
 }
 
+// initialLoadReason is the reload the app starts with.
+const initialLoadReason = "initial load"
+
+// awaitingWorkspace reports whether the first scan, or the load of the
+// other ecosystems' projects it found, is still running with nothing to
+// show. The panels then stay empty rather than say the workspace has no
+// packages, and the footer does not offer keys of an ecosystem the
+// workspace may not have.
+func (m *App) awaitingWorkspace() bool {
+	if m.firstScan {
+		return true
+	}
+	return m.eco.loading && len(m.eco.projects) == 0 && len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0
+}
+
 func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.generation != m.workspaceGeneration {
 		return
 	}
+	m.firstScan = false
 	if msg.err != nil {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
@@ -122,6 +139,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	offset := m.detail.vp.YOffset()
 	previousScopes := m.ctx.SourceMapping.packageScopesFor(m.ctx.ParsedProjects, m.ctx.PropsProjects)
 	m.applyWorkspaceSnapshot(msg.snapshot)
+	m.startEcosystemLoad(msg.snapshot)
 	m.workspaceStale = false
 	m.sourceSignature = nextSourceSig
 
@@ -144,10 +162,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 func (m *App) applyWorkspaceSnapshot(snapshot *workspaceSnapshot) {
 	selection := m.activeReload.selection
 	applySelection := selection != nil && selection.origin == m.packageSelection()
-	selectedProjectPath := ""
-	if sel := m.selectedProject(); sel != nil {
-		selectedProjectPath = sel.FilePath
-	}
+	selectedProjectKey := m.selectedItemKey()
 
 	selectedPackage := ""
 	if m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) {
@@ -155,7 +170,9 @@ func (m *App) applyWorkspaceSnapshot(snapshot *workspaceSnapshot) {
 	}
 
 	if m.watchInputs != nil {
-		m.watchInputs.setPaths(workspaceInputPaths(m.projectDir, snapshot), snapshot.FileRevisions)
+		// Keep watching the other ecosystems' inputs; their load after this
+		// snapshot replaces the list.
+		m.watchInputs.setPaths(mergeWorkspaceInputPaths(workspaceInputPaths(m.projectDir, snapshot), m.eco.inputs), snapshot.FileRevisions)
 	}
 	m.sourceInputRevisions = snapshot.InputRevisions
 	m.ctx.ParsedProjects = snapshot.ParsedProjects
@@ -163,13 +180,16 @@ func (m *App) applyWorkspaceSnapshot(snapshot *workspaceSnapshot) {
 	m.ctx.NugetServices = snapshot.NugetServices
 	m.ctx.Sources = snapshot.Sources
 	m.ctx.SourceMapping = snapshot.SourceMapping
-	m.projects.items = buildProjectItems(snapshot.ParsedProjects, snapshot.PropsProjects)
-	m.selectProjectByPath(selectedProjectPath)
+	m.projects.items = m.projectItems()
+	m.selectProjectByKey(selectedProjectKey)
 
 	m.rebuildPackageRows()
 	if applySelection && selection.keepRow {
 		m.packages.cursor = min(selection.origin.cursor, max(0, len(m.packages.rows)-1))
 		m.clampOffset()
+		// The other ecosystems' rows change when their load and assessment
+		// arrive; the cursor keeps its row through those too.
+		m.eco.keepRow, m.eco.keepRowAt = len(m.eco.projects) > 0, m.packages.cursor
 	} else if applySelection {
 		m.packages.atTop = false
 		m.selectPackageByName(selection.name)
@@ -193,23 +213,6 @@ func buildProjectItems(parsedProjects []*ParsedProject, propsProjects []*ParsedP
 		return strings.Compare(filepath.Dir(a.project.FilePath), filepath.Dir(b.project.FilePath))
 	})
 	return items
-}
-
-func (m *App) selectProjectByPath(path string) {
-	if path == "" {
-		m.projects.cursor = 0
-		m.clampProjectOffset()
-		return
-	}
-	for i, item := range m.projects.items {
-		if item.project != nil && item.project.FilePath == path {
-			m.projects.cursor = i
-			m.clampProjectOffset()
-			return
-		}
-	}
-	m.projects.cursor = 0
-	m.clampProjectOffset()
 }
 
 func (m *App) selectPackageByName(name string) {

@@ -1,0 +1,398 @@
+package pypi
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/toml"
+)
+
+// decl is one dependency declaration in a manifest.
+type decl struct {
+	name, kind string
+	// spec is the version specifier or Poetry constraint as written.
+	spec string
+	url  string
+	// reason is why the version cannot be edited regardless of the spec:
+	// a direct reference, a path, or a hash-pinned line.
+	reason string
+	// local is set for path and workspace dependencies, which come from no
+	// index.
+	local bool
+	// source names the index a Poetry source or uv index entry pins it to.
+	source string
+	// at maps a byte offset in spec to its offset in the file; nil when the
+	// spec cannot be located byte for byte.
+	at func(int) int
+	// pinned is a requirements-file ==X line's version, which pip-compile
+	// output uses as a lock.
+	pinned string
+}
+
+// namedIndex is a package index a manifest configures.
+type namedIndex struct {
+	name, url, priority string
+	isDefault, explicit bool
+}
+
+// uvSource is a [tool.uv.sources] entry.
+type uvSource struct {
+	kind  string // workspace, path, git, url, or index
+	index string
+}
+
+// pyproject is what guget reads from a pyproject.toml.
+type pyproject struct {
+	path, dir       string
+	name            string
+	version         string
+	hasProject      bool
+	hasProjectDeps  bool
+	hasPoetry       bool
+	hasUV           bool
+	members         []string // uv workspace member globs
+	exclude         []string
+	uvSources       map[string]uvSource // by normalized name
+	uv              uvConfig            // [tool.uv] index settings
+	poetrySources   []namedIndex
+	pdmSources      []namedIndex
+	dynamicDeps     []string            // requirements files for [project].dependencies
+	dynamicOptional map[string][]string // extra -> requirements files
+	decls           []decl
+	warnings        []string
+}
+
+func (p *pyproject) isWorkspaceRoot() bool { return p.members != nil }
+
+// meaningful reports whether the file declares a project or dependencies,
+// as opposed to only configuring tools such as ruff or black.
+func (p *pyproject) meaningful() bool {
+	return p.hasProject || p.hasPoetry || p.isWorkspaceRoot() || len(p.decls) > 0
+}
+
+func parsePyproject(path string, data []byte) (*pyproject, error) {
+	var doc map[string]any
+	if err := toml.Decode(data, &doc); err != nil {
+		return nil, err
+	}
+	parsed, err := toml.Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	p := &pyproject{path: path, uvSources: map[string]uvSource{}, dynamicOptional: map[string][]string{}}
+	project, hasProject := doc["project"].(map[string]any)
+	p.hasProject = hasProject
+	p.name, _ = project["name"].(string)
+	p.version, _ = project["version"].(string)
+	_, p.hasProjectDeps = project["dependencies"]
+	tool, _ := doc["tool"].(map[string]any)
+
+	if uv, ok := tool["uv"].(map[string]any); ok {
+		p.hasUV = true
+		if ws, ok := uv["workspace"].(map[string]any); ok {
+			p.members = append([]string{}, stringsOf(ws["members"])...)
+			p.exclude = stringsOf(ws["exclude"])
+		}
+		if sources, ok := uv["sources"].(map[string]any); ok {
+			for name, value := range sources {
+				p.uvSources[normalize(name)] = parseUVSource(value)
+			}
+		}
+		p.uv = uvConfigFrom(uv)
+	}
+	if poetry, ok := tool["poetry"].(map[string]any); ok {
+		p.hasPoetry = true
+		if p.name == "" {
+			p.name, _ = poetry["name"].(string)
+		}
+		if p.version == "" {
+			p.version, _ = poetry["version"].(string)
+		}
+		for _, entry := range tablesOf(poetry["source"]) {
+			url, _ := entry["url"].(string)
+			name, _ := entry["name"].(string)
+			priority, _ := entry["priority"].(string)
+			def, _ := entry["default"].(bool)
+			if secondary, _ := entry["secondary"].(bool); secondary && priority == "" {
+				priority = "supplemental" // Poetry before 1.5
+			}
+			p.poetrySources = append(p.poetrySources, namedIndex{name: name, url: url, priority: priority, isDefault: def})
+		}
+	}
+	if pdm, ok := tool["pdm"].(map[string]any); ok {
+		for _, entry := range tablesOf(pdm["source"]) {
+			url, _ := entry["url"].(string)
+			name, _ := entry["name"].(string)
+			p.pdmSources = append(p.pdmSources, namedIndex{name: name, url: url})
+		}
+	}
+	if st, ok := tool["setuptools"].(map[string]any); ok {
+		if dyn, ok := st["dynamic"].(map[string]any); ok {
+			if deps, ok := dyn["dependencies"].(map[string]any); ok {
+				p.dynamicDeps = stringsOf(deps["file"])
+			}
+			if opt, ok := dyn["optional-dependencies"].(map[string]any); ok {
+				for extra, value := range opt {
+					if t, ok := value.(map[string]any); ok {
+						p.dynamicOptional[extra] = stringsOf(t["file"])
+					}
+				}
+			}
+		}
+	}
+	p.decls, p.warnings = pyprojectDecls(parsed.Values, p.hasProjectDeps)
+	return p, nil
+}
+
+// stringsOf reads a TOML string or array of strings.
+func stringsOf(v any) []string {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		var out []string
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func tablesOf(v any) []map[string]any {
+	var out []map[string]any
+	switch v := v.(type) {
+	case []any:
+		for _, item := range v {
+			if t, ok := item.(map[string]any); ok {
+				out = append(out, t)
+			}
+		}
+	case []map[string]any:
+		out = v
+	case map[string]any:
+		out = append(out, v)
+	}
+	return out
+}
+
+func parseUVSource(v any) uvSource {
+	tables := tablesOf(v)
+	if len(tables) == 0 {
+		return uvSource{}
+	}
+	// Several entries select a source by platform marker; the first
+	// describes the dependency well enough to decide whether it is local.
+	t := tables[0]
+	switch {
+	case t["workspace"] == true:
+		return uvSource{kind: "workspace"}
+	case t["path"] != nil:
+		return uvSource{kind: "path"}
+	case t["git"] != nil:
+		return uvSource{kind: "git"}
+	case t["url"] != nil:
+		return uvSource{kind: "url"}
+	case t["index"] != nil:
+		name, _ := t["index"].(string)
+		return uvSource{kind: "index", index: name}
+	}
+	return uvSource{}
+}
+
+// pyprojectDecls lists the dependency declarations of a pyproject.toml in
+// document order.
+func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string) {
+	var out []decl
+	var warnings []string
+	type poetryEntry struct {
+		at      int // index in out of the placeholder
+		name    string
+		kind    string
+		rest    [][]string
+		scalars []toml.Value
+	}
+	var entries []*poetryEntry
+	byKey := map[string]*poetryEntry{}
+	projectDeps := map[string][]int{} // [project].dependencies by normalized name
+
+	for _, s := range scalars {
+		if s.Kind == toml.Array {
+			continue // its elements follow
+		}
+		path := s.Path
+		kind := ""
+		switch {
+		case len(path) == 3 && toml.HasPrefix(path, "project", "dependencies") && toml.IsIndex(path[2]):
+			kind = "dependencies"
+		case len(path) == 4 && toml.HasPrefix(path, "project", "optional-dependencies") && toml.IsIndex(path[3]):
+			kind = "optional"
+		case len(path) == 3 && path[0] == "dependency-groups" && toml.IsIndex(path[2]):
+			kind = path[1]
+		case len(path) == 4 && toml.HasPrefix(path, "tool", "uv", "dev-dependencies") && toml.IsIndex(path[3]):
+			kind = "dev"
+		case len(path) == 3 && toml.HasPrefix(path, "build-system", "requires") && toml.IsIndex(path[2]):
+			kind = "build-system"
+		}
+		if kind != "" {
+			if s.Kind != toml.String {
+				continue
+			}
+			d, err := pep508Decl(s.Text, kind, s.Body)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", strings.Join(path[:len(path)-1], "."), err))
+				if d.name == "" {
+					continue
+				}
+			}
+			if path[0] == "project" && kind == "dependencies" {
+				projectDeps[normalize(d.name)] = append(projectDeps[normalize(d.name)], len(out))
+			}
+			out = append(out, d)
+			continue
+		}
+
+		prefix := 0
+		switch {
+		case toml.HasPrefix(path, "tool", "poetry", "dependencies") && len(path) > 3:
+			kind, prefix = "dependencies", 3
+		case toml.HasPrefix(path, "tool", "poetry", "dev-dependencies") && len(path) > 3:
+			kind, prefix = "dev", 3
+		case toml.HasPrefix(path, "tool", "poetry", "group") && len(path) > 5 && path[4] == "dependencies":
+			kind, prefix = path[3], 5
+		default:
+			continue
+		}
+		name := path[prefix]
+		if kind == "dependencies" && strings.EqualFold(name, "python") {
+			continue
+		}
+		key := strings.Join(path[:prefix+1], "\x00")
+		e := byKey[key]
+		if e == nil {
+			e = &poetryEntry{at: len(out), name: name, kind: kind}
+			byKey[key] = e
+			entries = append(entries, e)
+			out = append(out, decl{})
+		}
+		e.rest = append(e.rest, path[prefix+1:])
+		e.scalars = append(e.scalars, s)
+	}
+
+	skip := map[int]bool{}
+	for _, e := range entries {
+		d := decl{name: e.name, kind: e.kind}
+		var version *toml.Value
+		keys := map[string]string{}
+		multiple := false
+		var alternatives []string
+		for i, rest := range e.rest {
+			s := e.scalars[i]
+			switch {
+			case len(rest) == 0 && s.Kind == toml.String:
+				version = &e.scalars[i]
+			case len(rest) > 0 && toml.IsIndex(rest[0]):
+				multiple = true
+				if len(rest) == 2 && rest[1] == "version" {
+					alternatives = append(alternatives, s.Text)
+				}
+			case len(rest) == 1 && rest[0] == "version":
+				version = &e.scalars[i]
+			case len(rest) == 1:
+				keys[rest[0]] = s.Text
+			}
+		}
+		if version != nil {
+			d.spec = version.Text
+			if version.Body >= 0 {
+				base := version.Body
+				d.at = func(k int) int { return base + k }
+			}
+		}
+		d.source = keys["source"]
+		switch {
+		case multiple:
+			// Constraints chosen by marker: the union describes what may
+			// be installed, but no single one can be rewritten.
+			d.spec, d.at = strings.Join(alternatives, " || "), nil
+			d.reason = "declared with several constraints"
+		case keys["path"] != "":
+			d.reason, d.local = "path dependency", true
+		case keys["git"] != "":
+			d.reason, d.local = "git dependency", true
+		case keys["url"] != "":
+			d.reason, d.local = "URL dependency", true
+		}
+		if hasProjectDeps && e.kind == "dependencies" {
+			// Poetry 2 takes [project].dependencies as the declaration; an
+			// entry here only refines one of them (its source, a path), so
+			// it is folded into that row rather than listed twice.
+			if idx := projectDeps[normalize(e.name)]; len(idx) > 0 {
+				for _, i := range idx {
+					if d.source != "" {
+						out[i].source = d.source
+					}
+					if d.local && out[i].reason == "" {
+						out[i].reason, out[i].local = d.reason, true
+					}
+				}
+				skip[e.at] = true
+				continue
+			}
+			if version == nil {
+				skip[e.at] = true
+				continue
+			}
+		}
+		if d.spec != "" && d.reason == "" {
+			if _, err := parseConstraint(d.spec); err != nil {
+				d.reason = fmt.Sprintf("%q is not a version constraint guget understands", d.spec)
+			}
+		}
+		out[e.at] = d
+	}
+	if len(skip) > 0 {
+		kept := out[:0]
+		for i, d := range out {
+			if !skip[i] {
+				kept = append(kept, d)
+			}
+		}
+		out = kept
+	}
+	return out, warnings
+}
+
+// pep508Decl reads a PEP 508 requirement string whose text starts at file
+// offset body, or -1 when it cannot be located.
+func pep508Decl(text, kind string, body int) (decl, error) {
+	r, err := parseRequirement(text)
+	d := decl{name: r.name, kind: kind, spec: r.spec, url: r.url}
+	if err != nil {
+		d.reason = fmt.Sprintf("%q is not a requirement guget understands", text)
+		return d, err
+	}
+	if r.url != "" {
+		d.reason, d.local = directReferenceReason(r.url)
+	}
+	if body >= 0 {
+		base := body + r.specStart
+		d.at = func(k int) int { return base + k }
+	}
+	return d, nil
+}
+
+// directReferenceReason describes a requirement on a URL rather than an
+// index version.
+func directReferenceReason(url string) (string, bool) {
+	lower := strings.ToLower(url)
+	switch {
+	case strings.HasPrefix(lower, "git+"), strings.HasPrefix(lower, "hg+"), strings.HasPrefix(lower, "svn+"), strings.HasPrefix(lower, "bzr+"):
+		return "VCS dependency", true
+	case strings.HasPrefix(lower, "file:"), !strings.Contains(lower, "://"):
+		return "path dependency", true
+	}
+	return "URL dependency", true
+}

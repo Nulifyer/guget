@@ -109,9 +109,7 @@ func (m *App) sharedOwnerProblem(packageID, version string, targets []mutationTa
 
 func (m *App) packageSelection() packageSelection {
 	selection := packageSelection{cursor: m.packages.cursor, sortMode: m.packages.sortMode, sortDir: m.packages.sortDir}
-	if project := m.selectedProject(); project != nil {
-		selection.projectPath = project.FilePath
-	}
+	selection.projectPath = m.selectedItemKey()
 	if m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) {
 		selection.name = m.packages.rows[m.packages.cursor].ref.Name
 	}
@@ -177,6 +175,7 @@ func (m *App) startMutation(verb, packageID, version string, targets []mutationT
 		ParsedProjects: append([]*ParsedProject(nil), m.ctx.ParsedProjects...),
 		PropsProjects:  append([]*ParsedProject(nil), m.ctx.PropsProjects...),
 		Sources:        m.ctx.Sources, SourceMapping: m.ctx.SourceMapping, NugetServices: m.ctx.NugetServices,
+		EcosystemFiles: m.eco.files,
 	}
 	return func() ui.Event {
 		if err := options.ctx.Err(); err != nil {

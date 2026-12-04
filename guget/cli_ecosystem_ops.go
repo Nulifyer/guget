@@ -1,0 +1,449 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// The CLI's list, show, update, and restore cover every ecosystem the
+// ecosystems setting turns on, as the TUI does. NuGet keeps its own pipeline
+// (MSBuild evaluation, restore, NuGet sources); the other ecosystems come
+// from their adapters, through the same rows and planners as the TUI.
+
+// cliEcosystemScope is the --ecosystem selection of one invocation.
+type cliEcosystemScope struct {
+	selected map[ecosystem.ID]bool // empty: every ecosystem turned on
+}
+
+func newCLIEcosystemScope(args cliArgs) cliEcosystemScope {
+	scope := cliEcosystemScope{selected: map[ecosystem.ID]bool{}}
+	for _, id := range args.values["ecosystem"] {
+		scope.selected[ecosystem.ID(strings.ToLower(id))] = true
+	}
+	return scope
+}
+
+// wants reports whether the invocation covers id: turned on, and selected
+// when --ecosystem was given.
+func (s cliEcosystemScope) wants(id ecosystem.ID) bool {
+	return ecosystemEnabled(id) && (len(s.selected) == 0 || s.selected[id])
+}
+
+// named reports whether --ecosystem named id.
+func (s cliEcosystemScope) named(id ecosystem.ID) bool { return s.selected[id] }
+
+// turnedOff are the requested ecosystems the ecosystems setting turns off,
+// as warnings.
+func (s cliEcosystemScope) turnedOff() []string {
+	var out []string
+	for _, id := range ecosystemChoices {
+		if s.selected[ecosystem.ID(id)] && !ecosystemEnabled(ecosystem.ID(id)) {
+			out = append(out, fmt.Sprintf("--ecosystem %s: %s is turned off by the ecosystems setting", id, id))
+		}
+	}
+	return out
+}
+
+// refuseWhenScopeOff refuses a command whose --ecosystem names only
+// ecosystems the ecosystems setting turns off.
+func (inv *cliInvocation) refuseWhenScopeOff(scope cliEcosystemScope) ExitCode {
+	if len(scope.selected) == 0 {
+		return ExitSuccess
+	}
+	var off []string
+	for _, id := range ecosystemChoices {
+		if scope.selected[ecosystem.ID(id)] {
+			if ecosystemEnabled(ecosystem.ID(id)) {
+				return ExitSuccess
+			}
+			off = append(off, id)
+		}
+	}
+	if len(off) == 1 && off[0] == string(ecosystem.NuGet) {
+		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+	}
+	return inv.fail(ExitRefused, "the ecosystems setting turns off every ecosystem --ecosystem names (%s); see guget config get ecosystems", strings.Join(off, ", "))
+}
+
+// missingEcosystemWarnings say which ecosystems --ecosystem names that the
+// workspace has no projects of.
+func missingEcosystemWarnings(scope cliEcosystemScope, snapshot *workspaceSnapshot, projects []*ecoProject) []string {
+	var out []string
+	for _, id := range ecosystemChoices {
+		eco := ecosystem.ID(id)
+		if !scope.named(eco) || !ecosystemEnabled(eco) {
+			continue
+		}
+		found := false
+		if eco == ecosystem.NuGet {
+			found = len(snapshot.ParsedProjects) > 0
+		}
+		for _, p := range projects {
+			found = found || p.project.Ecosystem == eco
+		}
+		if !found {
+			out = append(out, fmt.Sprintf("no %s projects found in this workspace", id))
+		}
+	}
+	return out
+}
+
+// wantsOthers reports whether the invocation covers any ecosystem besides
+// NuGet.
+func (s cliEcosystemScope) wantsOthers() bool {
+	for _, id := range ecosystemChoices {
+		if id != string(ecosystem.NuGet) && s.wants(ecosystem.ID(id)) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadCLIEcoProjects loads the projects of every ecosystem in scope other
+// than NuGet from the files the scan found, in the TUI's order. Vendored
+// client libraries alone show only with --ecosystem libman, as in the TUI.
+func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, policy UpdateTarget) ([]*ecoProject, []string) {
+	if !scope.wantsOthers() {
+		return nil, nil
+	}
+	var adapters []ecosystem.Adapter
+	for _, adapter := range newEcosystemAdapters() {
+		if scope.wants(adapter.ID()) {
+			adapters = append(adapters, adapter)
+		}
+	}
+	var projectFiles []string
+	for _, project := range snapshot.ParsedProjects {
+		projectFiles = append(projectFiles, project.FilePath)
+	}
+	projectFiles = append(projectFiles, snapshot.UnreadProjectFiles...)
+	load := loadEcosystemProjects(snapshot.ProjectDir, adapters, snapshot.EcosystemFiles, projectFiles, scope.named(ecosystem.LibMan))
+	var projects []*ecoProject
+	for i, adapter := range load.adapters {
+		for _, project := range load.projects[i] {
+			projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
+		}
+	}
+	return projects, load.warnings
+}
+
+// assessCLIEcoProjects asks the registries about the dependencies keep
+// selects (nil: all of them), each adapter at the same time, and stores the
+// answers on the projects. Dependencies left out get an empty assessment.
+func assessCLIEcoProjects(ctx context.Context, projects []*ecoProject, keep func(ecosystem.ID, ecosystem.Dependency) bool) {
+	type batch struct {
+		adapter  ecosystem.Adapter
+		projects []*ecoProject
+		trimmed  []ecosystem.Project
+		indexes  [][]int // trimmed[i].Dependencies[k] is projects[i].Dependencies[indexes[i][k]]
+	}
+	var batches []*batch
+	byAdapter := map[ecosystem.Adapter]*batch{}
+	for _, p := range projects {
+		var indexes []int
+		trimmed := p.project
+		trimmed.Dependencies = nil
+		for i, dep := range p.project.Dependencies {
+			if keep == nil || keep(p.project.Ecosystem, dep) {
+				indexes = append(indexes, i)
+				trimmed.Dependencies = append(trimmed.Dependencies, dep)
+			}
+		}
+		p.assessments = make([]ecosystem.Assessment, len(p.project.Dependencies))
+		if len(indexes) == 0 {
+			continue
+		}
+		b := byAdapter[p.adapter]
+		if b == nil {
+			b = &batch{adapter: p.adapter}
+			byAdapter[p.adapter] = b
+			batches = append(batches, b)
+		}
+		b.projects = append(b.projects, p)
+		b.trimmed = append(b.trimmed, trimmed)
+		b.indexes = append(b.indexes, indexes)
+	}
+	var wg sync.WaitGroup
+	for _, b := range batches {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// As the TUI does: a dependency whose lockfile is behind is
+			// assessed at the version its manifest asks for.
+			results, _ := assessRequested(ctx, b.adapter, b.trimmed)
+			for i, p := range b.projects {
+				for k, index := range b.indexes[i] {
+					if i < len(results) && k < len(results[i]) {
+						p.assessments[index] = results[i][k]
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// samePackage reports whether a dependency is the package the command
+// names. Names compare without case; Python also treats -, _, and . alike.
+func samePackage(id ecosystem.ID, name, want string) bool {
+	if strings.EqualFold(name, want) {
+		return true
+	}
+	if id == ecosystem.PyPI {
+		normalize := strings.NewReplacer("_", "-", ".", "-")
+		return strings.EqualFold(normalize.Replace(name), normalize.Replace(want))
+	}
+	return false
+}
+
+// ecoListRows are the rows of every declared dependency of projects, or only
+// of onlyPackage. assessed fills the assessment fields from the projects'
+// assessments.
+func ecoListRows(projects []*ecoProject, onlyPackage string, assessed bool) []cliPackageRow {
+	rows := []cliPackageRow{}
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if onlyPackage != "" && !samePackage(p.project.Ecosystem, dep.Name, onlyPackage) {
+				continue
+			}
+			rows = append(rows, ecoListRow(p, i, assessed))
+		}
+	}
+	return rows
+}
+
+// ecoListRow is one dependency as a list row: the TUI's project name, the
+// declaration as written, and, once assessed, the versions u and a write.
+func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
+	dep := p.project.Dependencies[i]
+	row := cliPackageRow{
+		Ecosystem: string(p.project.Ecosystem), Project: ecoProjectName(p), ProjectPath: p.project.Manifest,
+		Package: dep.Name, RequestedExpression: stringPtr(dep.Spec), ResolvedVersion: stringPtr(dep.Resolved),
+		TargetFrameworks: []string{}, Direct: dep.Role != ecosystem.RoleIndirect,
+		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason),
+		Kind: stringPtr(dep.Kind), Role: stringPtr(string(dep.Role)), Via: stringPtr(string(dep.Via)),
+		VersionRef: stringPtr(dep.VersionRef), Source: stringPtr(dep.Source),
+		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
+	}
+	row.setOwners(p.project.Manifest, dep.VersionOwner)
+	_, row.LockfileBehind = lockfileBehind(dep, p.adapter.Versioning())
+	if !assessed || i >= len(p.assessments) {
+		return row
+	}
+	a := p.assessments[i]
+	switch {
+	case dep.Source == "":
+		// Built in this workspace or replaced locally: there is no
+		// registry to ask.
+		return row
+	case a.Err != "" && dep.Role == ecosystem.RoleVendored:
+		// A folder name is only a guess at the package; not finding it is
+		// not an error in the workspace.
+		return row
+	case a.Err != "":
+		row.MetadataError = stringPtr(redactCredentials(a.Err))
+		return row
+	}
+	if a.Source != "" {
+		row.Source = stringPtr(a.Source)
+	}
+	v := computeEcoVersions(dep, &a, p.adapter.Versioning(), p.updateTarget)
+	row.UpdateTarget = stringPtr(v.update)
+	row.LatestStable, row.LatestVersion = stringPtr(a.Latest), stringPtr(a.Latest)
+	deprecated := a.Deprecated != ""
+	row.Deprecated = &deprecated
+	if deprecated {
+		row.DeprecationReasons = []string{a.Deprecated}
+	}
+	for _, advisory := range a.Advisories {
+		row.Advisories = append(row.Advisories, cliAdvisory{Title: stringPtr(advisory.Title), Severity: advisory.Severity, URL: advisory.URL, Range: stringPtr(advisory.Range), Fixed: stringPtr(advisory.Fixed)})
+	}
+	if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
+		row.AdvisoryError = stringPtr(redactCredentials(a.AdvisoryErr))
+	} else {
+		vulnerable := len(a.Advisories) > 0
+		row.Vulnerable = &vulnerable
+	}
+	return row
+}
+
+// ecoAssessmentProblems summarizes what the registries could not answer for
+// rows: one warning per distinct failure, so a partial result always says
+// why. partial is false when the only gaps are deliberate, such as a private
+// package kept from a public advisory service.
+func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnings []string, partial bool) {
+	type problem struct {
+		ecosystem, reason string
+		packages          []string
+	}
+	var problems []*problem
+	find := func(eco, reason string) *problem {
+		for _, p := range problems {
+			if p.ecosystem == eco && p.reason == reason {
+				return p
+			}
+		}
+		p := &problem{ecosystem: eco, reason: reason}
+		problems = append(problems, p)
+		return p
+	}
+	unchecked := 0
+	for _, row := range rows {
+		if row.Ecosystem == string(ecosystem.NuGet) {
+			continue
+		}
+		switch {
+		case row.MetadataError != nil:
+			reason := strings.TrimPrefix(*row.MetadataError, row.Package+": ")
+			p := find(row.Ecosystem, "metadata unavailable: "+reason)
+			if !slices.Contains(p.packages, row.Package) {
+				p.packages = append(p.packages, row.Package)
+			}
+			partial = true
+		case row.AdvisoryError != nil && !ecosystem.Deliberate(*row.AdvisoryError):
+			reason := strings.TrimPrefix(*row.AdvisoryError, row.Package+": ")
+			p := find(row.Ecosystem, "vulnerabilities not checked: "+reason)
+			if !slices.Contains(p.packages, row.Package) {
+				p.packages = append(p.packages, row.Package)
+			}
+			partial = true
+		}
+	}
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if dep.Role == ecosystem.RoleVendored && dep.Source != "" && i < len(p.assessments) && p.assessments[i].Err != "" {
+				unchecked++
+			}
+		}
+	}
+	const shown = 6
+	for i, p := range problems {
+		if i == shown {
+			warnings = append(warnings, fmt.Sprintf("%d more registry problems; the JSON rows' metadataError and advisoryError fields have them all", len(problems)-shown))
+			break
+		}
+		names := p.packages
+		more := ""
+		if len(names) > 3 {
+			more = fmt.Sprintf(" and %d more", len(names)-3)
+			names = names[:3]
+		}
+		warnings = append(warnings, fmt.Sprintf("%s: %s (%s%s)", p.ecosystem, p.reason, strings.Join(names, ", "), more))
+	}
+	if unchecked > 0 {
+		warnings = append(warnings, fmt.Sprintf("libman: %d vendored client librar%s not checked: no npm package has the folder's name", unchecked, map[bool]string{true: "y", false: "ies"}[unchecked == 1]))
+	}
+	return warnings, partial
+}
+
+// sortListRows orders rows by package, then ecosystem, then project, and
+// for NuGet then by framework, as list always has.
+func sortListRows(rows []cliPackageRow) {
+	sortPackageRows(rows)
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if !strings.EqualFold(a.Package, b.Package) {
+			return strings.ToLower(a.Package) < strings.ToLower(b.Package)
+		}
+		if a.Ecosystem != b.Ecosystem {
+			return ecosystemRank(a.Ecosystem) < ecosystemRank(b.Ecosystem)
+		}
+		return false
+	})
+}
+
+func ecosystemRank(id string) int {
+	if i := slices.Index(ecosystemChoices, id); i >= 0 {
+		return i
+	}
+	return len(ecosystemChoices)
+}
+
+// withEcosystemColumn adds an ECOSYSTEM column first when rows come from an
+// ecosystem other than NuGet, so NuGet-only output is unchanged.
+func withEcosystemColumn(columns []cliColumn, rows []cliPackageRow) []cliColumn {
+	for _, row := range rows {
+		if row.Ecosystem != string(ecosystem.NuGet) {
+			return append([]cliColumn{{"ECOSYSTEM", "ecosystem"}}, columns...)
+		}
+	}
+	return columns
+}
+
+// ecoFileTargets resolves --file values naming other ecosystems' manifests
+// to their projects. rest are the values that name none, for NuGet.
+func ecoFileTargets(projects []*ecoProject, root string, files []string) (matched map[string][]*ecoProject, rest []string) {
+	matched = map[string][]*ecoProject{}
+	for _, raw := range files {
+		path := raw
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			rest = append(rest, raw)
+			continue
+		}
+		abs = filepath.Clean(abs)
+		found := false
+		for _, p := range projects {
+			// A .NET project file is NuGet's, though LibMan reads the
+			// client libraries beside it.
+			if isProjectFile(filepath.Base(p.project.Manifest)) {
+				continue
+			}
+			if filepath.Clean(p.project.Manifest) == abs {
+				matched[raw] = append(matched[raw], p)
+				found = true
+			}
+		}
+		if !found {
+			rest = append(rest, raw)
+		}
+	}
+	return matched, rest
+}
+
+// ecoDeclarations are the declarations of packageID in projects.
+func ecoDeclarations(projects []*ecoProject, packageID string) []ecoRef {
+	var refs []ecoRef
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if samePackage(p.project.Ecosystem, dep.Name, packageID) {
+				refs = append(refs, ecoRef{p, i})
+			}
+		}
+	}
+	return refs
+}
+
+// ecosystemsOf lists the ecosystems of refs in section order.
+func ecosystemsOf(refs []ecoRef) []string {
+	var ids []string
+	for _, ref := range refs {
+		id := string(ref.project.project.Ecosystem)
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ecosystemRank(ids[i]) < ecosystemRank(ids[j]) })
+	return ids
+}
+
+// ecoProjectsIn are the projects that refs belong to, once each.
+func ecoProjectsIn(refs []ecoRef) []*ecoProject {
+	var out []*ecoProject
+	for _, ref := range refs {
+		if !slices.Contains(out, ref.project) {
+			out = append(out, ref.project)
+		}
+	}
+	return out
+}

@@ -53,7 +53,7 @@ func verbFlagWords(spec *cliVerbSpec) []string {
 
 // tuiCompletionFlags are the long TUI options offered before a verb.
 func tuiCompletionFlags() []string {
-	flags := []string{"--help", "--version", "--project", "--theme", "--sort-by", "--no-mouse", "--no-color", "--log-file", "--verbose", "--no-update-check", "--" + includeIgnoredFlag}
+	flags := []string{"--help", "--version", "--project", "--select", "--theme", "--sort-by", "--no-mouse", "--no-color", "--log-file", "--verbose", "--no-update-check", "--" + includeIgnoredFlag}
 	sort.Strings(flags)
 	return flags
 }

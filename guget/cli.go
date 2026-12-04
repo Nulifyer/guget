@@ -8,11 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/packageops"
 	"github.com/nulifyer/guget/internal/projectedit"
 	"github.com/nulifyer/guget/internal/selfupdate"
@@ -36,12 +39,13 @@ const (
 // Built-in verbs. Each spec is the single owner of its command's contract.
 func init() {
 	registerCLIVerb(cliVerbSpec{
-		Name: "list", Order: 10, Summary: "list package references in the workspace",
-		Description: "List package references in every discovered project, one row per project, package, and target framework.",
+		Name: "list", Order: 10, Summary: "list the packages every project in the workspace uses",
+		Description: "List the packages of every discovered project in each ecosystem the ecosystems setting turns on: NuGet (one row per project, package, and target framework), npm (npm, bun, pnpm, yarn), LibMan, Go, Cargo, Python (uv, Poetry, PDM, pip), and Maven/Gradle. Other ecosystems are read from manifests and lockfiles directly, without their package managers.",
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
-			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only rows for this target framework"},
+			flagEcosystem,
+			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add restored transitive packages"},
+			{Name: "include-transitive", Description: "add restored transitive NuGet packages"},
 			{Name: "outdated", Description: "only rows with an update target under the update-target policy; fetches metadata"},
 			{Name: "vulnerable", Description: "only rows whose version has known vulnerabilities; fetches metadata"},
 			{Name: "deprecated", Description: "only rows whose version is deprecated; fetches metadata"},
@@ -49,7 +53,7 @@ func init() {
 			flagUpdateTarget,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Notes: []string{
-			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
+			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. --outdated lists rows with an update target: for NuGet the newest version the update-target policy allows for the project's frameworks; for other ecosystems the version u writes in the TUI, the newest the declared range allows, or the latest under the stable policy. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
 			"Exit status 7 means some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata is missing; warnings say what. 3 means every source failed.",
 		},
 		Row: func(*cliInvocation) any { return cliPackageRow{} },
@@ -57,12 +61,13 @@ func init() {
 	})
 	registerCLIVerb(cliVerbSpec{
 		Name: "show", Order: 20, Summary: "show one package across projects",
-		Description: "Show every reference to PACKAGE in the workspace. An unreferenced package is not an error: the result is empty and a warning says so.",
+		Description: "Show every reference to PACKAGE in the workspace, in every ecosystem that declares it. An unreferenced package is not an error: the result is empty and a warning says so.",
 		Positionals: []cliPositionalSpec{{Name: "PACKAGE"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
-			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only rows for this target framework"},
+			flagEcosystem,
+			{Name: "framework", Value: "TFM", Repeatable: true, Description: "only NuGet rows for this target framework; other ecosystems have none, so their rows are left out"},
 			{Name: "direct", Description: "only direct references"},
-			{Name: "include-transitive", Description: "add restored transitive packages"},
+			{Name: "include-transitive", Description: "add restored transitive NuGet packages"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Row: func(*cliInvocation) any { return cliPackageRow{} },
 		Run: (*cliRuntime).runList,
@@ -89,12 +94,13 @@ func init() {
 	registerCLIVerb(mutationVerbSpec("update", 60))
 	registerCLIVerb(mutationVerbSpec("remove", 70))
 	registerCLIVerb(cliVerbSpec{
-		Name: "restore", Order: 80, Summary: "run dotnet restore for explicit targets or --all",
-		Description: "Run dotnet restore for each target project. A failed project does not stop the others; the command exits 6 if any failed.",
+		Name: "restore", Order: 80, Summary: "restore .NET projects and update lockfiles",
+		Description: "Run dotnet restore for each target .NET project, and bring each other project's lockfile up to date with its package manager (npm install --package-lock-only, cargo update --workspace, uv lock, and so on), as r and R do in the TUI. Workspace members share their root's lockfile, which is updated once. A failure does not stop the others; the command exits 6 if any failed.",
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
-			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project, relative to --project"},
-			{Name: "all", Description: "restore every discovered project"},
-			{Name: "interactive", Description: "let dotnet prompt for feed authentication"},
+			flagEcosystem,
+			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project, or update this manifest's lockfile, relative to --project"},
+			{Name: "all", Description: "restore every .NET project and update every lockfile guget can"},
+			{Name: "interactive", Description: "let dotnet prompt for package-source authentication"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Validate: func(inv *cliInvocation) error {
 			if inv.args.bools["all"] == (len(inv.args.values["file"]) > 0) {
@@ -139,38 +145,43 @@ func init() {
 func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec := cliVerbSpec{Name: verb, Order: order, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
 	scope := []cliFlagSpec{{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "edit this discovered project, relative to --project"}}
+	if verb == "update" {
+		scope[0].Description = "edit this discovered project or manifest (package.json, Cargo.toml, ...), relative to --project"
+	}
 	selectors := []cliFlagSpec{
 		{Name: "version", Value: "VERSION", Description: "the version or NuGet version range to write"},
 	}
 	var extra []cliFlagSpec
 	switch verb {
 	case "add":
-		spec.Summary = "add a package to explicit --file targets"
-		spec.Description = "Add PACKAGE to each --file project. In a central package management workspace the version goes to Directory.Packages.props."
+		spec.Summary = "add a NuGet package to explicit --file targets"
+		spec.Description = "Add PACKAGE to each --file .NET project. In a central package management workspace the version goes to Directory.Packages.props. Other ecosystems' packages are added with their own package managers."
 		selectors = append(selectors,
 			cliFlagSpec{Name: "latest-compatible", Description: "select the newest compatible version (not available for add; exits 4)"},
 			cliFlagSpec{Name: "latest-stable", Description: "select the newest stable version (not available for add; exits 4)"})
 	case "update":
 		spec.Summary = "update explicit --file targets or --all"
-		spec.Description = "Update the version of PACKAGE where it is owned. --all covers only projects that reference PACKAGE. Exact pins such as [1.2.3] are skipped by --all and refused for --file unless --include-pinned is given."
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle as u and a do in the TUI. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. NuGet exact pins such as [1.2.3] are skipped by --all and refused for --file unless --include-pinned is given."
 		selectors = append(selectors,
-			cliFlagSpec{Name: "latest", Description: "write each project's update target under the update-target policy; a project with nothing newer is left unchanged"},
-			cliFlagSpec{Name: "latest-compatible", Description: "alias of --latest --update-target compatible-stable"},
-			cliFlagSpec{Name: "latest-stable", Description: "alias of --latest --update-target stable, the version dotnet package update chooses"},
+			cliFlagSpec{Name: "latest", Description: "write each declaration's update target under the update-target policy (u in the TUI); one with nothing newer is left unchanged"},
+			cliFlagSpec{Name: "latest-compatible", Description: "alias of --latest --update-target compatible-stable: the newest version the framework, or another ecosystem's declared range, allows"},
+			cliFlagSpec{Name: "latest-stable", Description: "alias of --latest --update-target stable: the latest stable version, the one dotnet package update chooses (a in the TUI)"},
 			flagUpdateTarget)
-		spec.Notes = append(spec.Notes, "Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and --latest chose from the rest.")
+		spec.Notes = append(spec.Notes,
+			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0. guget edits their manifests only; --restore then updates their lockfiles with the package manager, as guget restore does.",
+			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and --latest chose from the rest. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
-		extra = append(extra, cliFlagSpec{Name: "include-pinned", Description: "also update exact [x.y.z] pins"})
+		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact NuGet [x.y.z] pins"})
 	case "remove":
-		spec.Summary = "remove from explicit --file targets or --all"
-		spec.Description = "Remove the PACKAGE reference from each target project. A shared central version stays in place."
+		spec.Summary = "remove a NuGet package from --file targets or --all"
+		spec.Description = "Remove the PACKAGE reference from each target .NET project. A shared central version stays in place. Other ecosystems' packages are removed in their manifests or with their own package managers."
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
 		selectors = nil
 	}
 	spec.Flags = joinFlags(workspaceFlags(), scope, selectors, extra, []cliFlagSpec{
 		{Name: "dry-run", Description: "print the planned changes without writing files"},
-		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects"},
-		{Name: "interactive", Description: "let dotnet restore prompt for feed authentication; requires --restore"},
+		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects, or update the lockfiles of other ecosystems' projects"},
+		{Name: "interactive", Description: "let dotnet restore prompt for package-source authentication; requires --restore"},
 	}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags())
 	spec.Notes = append([]string{"A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}, spec.Notes...)
 	spec.Validate = func(inv *cliInvocation) error { return validateMutation(verb, inv) }
@@ -216,7 +227,9 @@ func validateMutation(verb string, inv *cliInvocation) error {
 	if args.value("update-target", "") != "" && !args.bools["latest"] {
 		return errors.New("--update-target applies only to --latest; --latest-compatible and --latest-stable name their own target")
 	}
-	if version := args.value("version", ""); version != "" {
+	// Other ecosystems write their own version syntax (^1.2.3 is not a
+	// NuGet version); the version is checked once the ecosystem is known.
+	if version := args.value("version", ""); version != "" && (verb == "add" || onlyNuGet(args)) {
 		if err := projectedit.ValidateVersion(version); err != nil {
 			return fmt.Errorf("invalid --version: %v", err)
 		}
@@ -237,6 +250,12 @@ type cliRuntime struct {
 	// runner runs dotnet for MSBuild evaluation and package graphs; nil runs
 	// the real SDK. Tests inject a fake.
 	runner packageops.ProcessRunner
+	// refresh runs one lockfile update; nil runs the package manager.
+	// Tests inject a fake.
+	refresh func(context.Context, lockfileRefresh, io.Writer) error
+	// settingWarnings report invalid ecosystems or update-target values,
+	// which are ignored.
+	settingWarnings []string
 }
 
 func runCLICommand(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -255,6 +274,9 @@ func dispatchCLI(ctx context.Context, argv []string, stdin io.Reader, stdout, st
 // dispatch runs one verb: help, argument validation, the verb itself, then the
 // shared exit mapping for timeouts and interrupts and the JSON error document.
 func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
+	settings := effectiveSettings()
+	setEnabledEcosystems(settings.Ecosystems)
+	r.settingWarnings = settingWarnings(settings.Values)
 	if r.newService == nil {
 		r.newService = NewNugetServiceContext
 	}
@@ -284,6 +306,12 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	inv, err := r.prepareInvocation(spec, argv[1:])
 	if err != nil {
 		return r.usageError(spec, err)
+	}
+	// Workspace commands read the ecosystems and update-target settings;
+	// say when one was ignored. config reports every setting itself.
+	if spec.hasFlag("project") {
+		inv.settingWarnings = r.settingWarnings
+		r.emitWarnings(inv.settingWarnings)
 	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if inv.timeout > 0 {
@@ -382,6 +410,7 @@ func (inv *cliInvocation) writeErrorDocument(code ExitCode) {
 	if document == nil {
 		document = &cliErrorDocument{cliDocHeader: newDocHeader(inv.spec.Name, ""), Warnings: []string{}}
 	}
+	inv.addSettingWarnings(document)
 	header := document.header()
 	header.Status = failureStatus(code)
 	message := inv.failure
@@ -401,8 +430,36 @@ func (inv *cliInvocation) writeErrorDocument(code ExitCode) {
 	inv.write(data)
 }
 
+// addSettingWarnings puts the warnings about ignored settings first in a
+// result document's warnings, once.
+func (inv *cliInvocation) addSettingWarnings(document any) {
+	if len(inv.settingWarnings) == 0 || document == nil {
+		return
+	}
+	v := reflect.ValueOf(document)
+	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
+		return
+	}
+	field := v.Elem().FieldByName("Warnings")
+	if !field.IsValid() || !field.CanSet() || field.Type() != reflect.TypeOf([]string(nil)) {
+		return
+	}
+	current := field.Interface().([]string)
+	var add []string
+	for _, warning := range redactAll(inv.settingWarnings) {
+		if !slices.Contains(current, warning) {
+			add = append(add, warning)
+		}
+	}
+	field.Set(reflect.ValueOf(append(add, current...)))
+}
+
 // emit renders a result in the selected format and writes it.
 func (inv *cliInvocation) emit(result cliResult) ExitCode {
+	inv.addSettingWarnings(result.Document)
+	if result.Base == "" {
+		result.Base = documentWorkspace(result.Document)
+	}
 	data, err := renderCLIResult(inv.format, inv.noHeaders, result)
 	if err != nil {
 		return inv.fail(ExitUsage, "%v", err)
@@ -414,11 +471,33 @@ func (inv *cliInvocation) emit(result cliResult) ExitCode {
 // files, such as an applied edit or a restore. A render failure is then an
 // output failure (exit 5), not a usage error: the change is in place.
 func (inv *cliInvocation) emitAfterWrite(result cliResult) ExitCode {
+	inv.addSettingWarnings(result.Document)
+	if result.Base == "" {
+		result.Base = documentWorkspace(result.Document)
+	}
 	data, err := renderCLIResult(inv.format, inv.noHeaders, result)
 	if err != nil {
 		return inv.fail(ExitWrite, "render output: %v", err)
 	}
 	return inv.write(data)
+}
+
+// documentWorkspace is a result document's Workspace field, or "".
+func documentWorkspace(document any) string {
+	value := reflect.ValueOf(document)
+	for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
+		if value.IsNil() {
+			return ""
+		}
+		value = value.Elem()
+	}
+	if value.Kind() != reflect.Struct {
+		return ""
+	}
+	if field := value.FieldByName("Workspace"); field.IsValid() && field.Kind() == reflect.String {
+		return field.String()
+	}
+	return ""
 }
 
 func (inv *cliInvocation) write(data []byte) ExitCode {
@@ -499,12 +578,21 @@ func workspaceRoot(args cliArgs) (string, error) {
 // loadCLIWorkspace resolves --project, scans it, and guards --output. A failed
 // step has already been reported when the returned code is not success.
 func (r *cliRuntime) loadCLIWorkspace(ctx context.Context, inv *cliInvocation, setWorkspace func(string)) (*workspaceSnapshot, ExitCode) {
+	return r.loadCLIWorkspaceWith(ctx, inv, false, setWorkspace)
+}
+
+// loadCLIWorkspaceWith is loadCLIWorkspace for a command that also covers
+// other ecosystems (others): a workspace without .NET projects, or with
+// NuGet turned off, is then not an error.
+func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocation, others bool, setWorkspace func(string)) (*workspaceSnapshot, ExitCode) {
 	root, err := workspaceRoot(inv.args)
 	if err != nil {
 		return nil, inv.fail(ExitWorkspace, "%v", err)
 	}
 	setWorkspace(root)
-	snapshot, err := scanWorkspaceWith(root, cliScanOptions(inv.args))
+	options := cliScanOptions(inv.args)
+	options.AllowEcosystemOnly = others
+	snapshot, err := scanWorkspaceWith(root, options)
 	if ctx.Err() != nil {
 		return nil, ExitInterrupted
 	}
@@ -579,6 +667,9 @@ func (d pathDisplay) showAll(paths []string) []string {
 // cliPackageRow is one (project, package, target framework) reference. Every
 // key is always present; unknown values are null.
 type cliPackageRow struct {
+	// Ecosystem is the package ecosystem: nuget, npm, libman, go, cargo,
+	// pypi, or maven.
+	Ecosystem           string  `json:"ecosystem"`
 	Project             string  `json:"project"`
 	ProjectPath         string  `json:"projectPath"`
 	Package             string  `json:"package"`
@@ -602,6 +693,19 @@ type cliPackageRow struct {
 	// Download marks a restore-only PackageDownload, which is not a
 	// dependency and which guget does not edit.
 	Download bool `json:"download"`
+	// Kind is the section that declares the dependency in its ecosystem's
+	// own words (devDependencies, dev-dependencies, testImplementation);
+	// null for NuGet.
+	Kind *string `json:"kind"`
+	// Role is what the dependency is for (dev, build, peer, ...), or null
+	// for a runtime dependency. Via and VersionRef say where a version from
+	// a catalog, property, or the workspace is defined.
+	Role       *string `json:"role"`
+	Via        *string `json:"via"`
+	VersionRef *string `json:"versionRef"`
+	// Source is the registry a dependency of another ecosystem comes from;
+	// null for NuGet, whose sources depend on each project's configuration.
+	Source *string `json:"source"`
 	// Assessment fields (update_target.go). They are null (or []) until
 	// package metadata is fetched (--metadata, --outdated, --vulnerable,
 	// --deprecated), and stay so for PackageDownload rows and packages whose
@@ -615,12 +719,27 @@ type cliPackageRow struct {
 	Deprecated                *bool         `json:"deprecated"`
 	DeprecationReasons        []string      `json:"deprecationReasons"`
 	AlternatePackage          *string       `json:"alternatePackage"`
+	// MetadataError says the registry could not answer for this row;
+	// AdvisoryError says advisories could not be checked (vulnerable is
+	// then null). Other ecosystems only; NuGet reports failed sources in
+	// warnings.
+	MetadataError *string `json:"metadataError"`
+	AdvisoryError *string `json:"advisoryError"`
+	// LockfileBehind says the lockfile resolves an older version than the
+	// manifest asks for. The assessment fields then describe the requested
+	// version, as the TUI's row does. Always false for NuGet.
+	LockfileBehind bool `json:"lockfileBehind"`
 }
 
-// cliAdvisory is one known vulnerability of the row's version.
+// cliAdvisory is one known vulnerability of the row's version. Title, the
+// vulnerable range, and the fixed version are null when the advisory source
+// does not give them (NuGet gives none).
 type cliAdvisory struct {
-	Severity string `json:"severity"`
-	URL      string `json:"url"`
+	Title    *string `json:"title"`
+	Severity string  `json:"severity"`
+	URL      string  `json:"url"`
+	Range    *string `json:"range"`
+	Fixed    *string `json:"fixed"`
 }
 
 const downloadEditReason = "PackageDownload is restore-only and is not a dependency; guget does not edit it"
@@ -653,7 +772,7 @@ func newPackageRow(project *ParsedProject, packageID, framework string) cliPacka
 		frameworks = []string{framework}
 	}
 	return cliPackageRow{
-		Project: project.FileName, ProjectPath: project.FilePath, Package: packageID,
+		Ecosystem: string(ecosystem.NuGet), Project: project.FileName, ProjectPath: project.FilePath, Package: packageID,
 		TargetFramework: stringPtr(framework), TargetFrameworks: frameworks,
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
 	}
@@ -848,7 +967,11 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	doc := &listDocument{cliDocHeader: newDocHeader(verb, "ok"), Packages: []cliPackageRow{}, Warnings: []string{}}
 	inv.document = doc
 	filter := listFilter{outdated: args.bools["outdated"], vulnerable: args.bools["vulnerable"], deprecated: args.bools["deprecated"]}
-	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
+	scope := newCLIEcosystemScope(args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, scope.wantsOthers(), func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
 	}
@@ -856,8 +979,17 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	if verb == "show" {
 		only = args.positionals[0]
 	}
-	rows, warnings, partial := r.packageRows(ctx, snapshot, only, args.bools["include-transitive"])
-	if frameworks := args.values["framework"]; len(frameworks) > 0 {
+	policy := cliUpdateTarget(args)
+	warnings := scope.turnedOff()
+	var rows []cliPackageRow
+	partial := false
+	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
+		var nugetWarnings []string
+		rows, nugetWarnings, partial = r.packageRows(ctx, snapshot, only, args.bools["include-transitive"])
+		warnings = append(warnings, nugetWarnings...)
+	}
+	frameworks := args.values["framework"]
+	if len(frameworks) > 0 {
 		filtered := rows[:0]
 		for _, row := range rows {
 			for _, framework := range frameworks {
@@ -878,12 +1010,32 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		}
 		rows = filtered
 	}
-	if verb == "show" && len(rows) == 0 {
-		warnings = append(warnings, fmt.Sprintf("package %s is not referenced in this workspace", only))
+	// Other ecosystems have no target frameworks, so --framework leaves
+	// them out.
+	var ecoProjects []*ecoProject
+	if len(frameworks) == 0 {
+		var ecoWarnings []string
+		ecoProjects, ecoWarnings = loadCLIEcoProjects(snapshot, scope, policy)
+		warnings = append(warnings, ecoWarnings...)
+		warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
 	}
-	if filter.active() || args.bools["metadata"] {
-		policy := cliUpdateTarget(args)
+	assess := filter.active() || args.bools["metadata"]
+	if assess {
 		doc.UpdateTarget = stringPtr(string(policy))
+		metaCtx, cancel := metadataContext(ctx, inv)
+		// The other ecosystems' registries answer while NuGet's sources do.
+		var ecoDone sync.WaitGroup
+		if len(ecoProjects) > 0 {
+			ecoDone.Add(1)
+			go func() {
+				defer ecoDone.Done()
+				var keep func(ecosystem.ID, ecosystem.Dependency) bool
+				if only != "" {
+					keep = func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, only) }
+				}
+				assessCLIEcoProjects(metaCtx, ecoProjects, keep)
+			}()
+		}
 		var requests []metadataRequest
 		index := make(map[string]int)
 		for _, row := range rows {
@@ -901,8 +1053,8 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 				requests[i].Projects = append(requests[i].Projects, row.ProjectPath)
 			}
 		}
-		metaCtx, cancel := metadataContext(ctx, inv)
 		metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
+		ecoDone.Wait()
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
@@ -912,22 +1064,42 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 		}
 		warnings = append(warnings, metadata.warnings...)
-		if metadata.allSourcesFailed() {
+		if metadata.allSourcesFailed() && len(ecoProjects) == 0 {
 			doc.Warnings = redactAll(warnings)
 			r.emitWarnings(warnings)
 			return inv.fail(ExitSource, "every source failed to supply package metadata")
 		}
 		partial = partial || metadata.failed > 0 || metadata.incomplete
 		assessListRows(rows, snapshot, metadata, policy)
-		if filter.active() {
-			filtered := rows[:0]
-			for _, row := range rows {
-				if filter.matches(row) {
-					filtered = append(filtered, row)
-				}
+	}
+	ecoRows := ecoListRows(ecoProjects, only, assess)
+	if args.bools["direct"] {
+		filtered := ecoRows[:0]
+		for _, row := range ecoRows {
+			if row.Direct {
+				filtered = append(filtered, row)
 			}
-			rows = filtered
 		}
+		ecoRows = filtered
+	}
+	if assess {
+		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, ecoRows)
+		warnings = append(warnings, problems...)
+		partial = partial || ecoPartial
+	}
+	rows = append(rows, ecoRows...)
+	if filter.active() {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if filter.matches(row) {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
+	sortListRows(rows)
+	if verb == "show" && len(rows) == 0 && !filter.active() {
+		warnings = append(warnings, fmt.Sprintf("package %s is not referenced in this workspace", only))
 	}
 	for _, artifact := range snapshot.Unsupported {
 		warnings = append(warnings, fmt.Sprintf("%s: %s", artifact.Path, artifact.Reason))
@@ -944,7 +1116,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	if doc.UpdateTarget != nil {
 		columns = assessedPackageColumns
 	}
-	code = inv.emit(cliResult{Document: doc, Items: doc.Packages, Columns: columns})
+	code = inv.emit(cliResult{Document: doc, Items: doc.Packages, Columns: withEcosystemColumn(columns, rows)})
 	if code == ExitSuccess && partial {
 		return ExitPartial
 	}
@@ -979,6 +1151,9 @@ var sourceColumns = []cliColumn{{"NAME", "name"}, {"URL", "url"}, {"CAPABILITY",
 func (r *cliRuntime) runSources(ctx context.Context, inv *cliInvocation) ExitCode {
 	doc := &sourcesDocument{cliDocHeader: newDocHeader("sources", "ok"), Sources: []sourceRow{}, Warnings: []string{}}
 	inv.document = doc
+	if !ecosystemEnabled(ecosystem.NuGet) {
+		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+	}
 	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
@@ -1023,6 +1198,9 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	query := inv.args.positionals[0]
 	doc := &searchDocument{cliDocHeader: newDocHeader("search", "ok"), Query: query, Results: []searchRow{}, Warnings: []string{}}
 	inv.document = doc
+	if !ecosystemEnabled(ecosystem.NuGet) {
+		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+	}
 	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
@@ -1160,12 +1338,28 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if verb == "add" && (args.bools["latest-compatible"] || args.bools["latest-stable"]) {
 		return inv.fail(ExitRefused, "add needs an explicit --version; latest-version selection is available for update")
 	}
-	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
+	if verb != "update" && !ecosystemEnabled(ecosystem.NuGet) {
+		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
+	}
+	scope := newCLIEcosystemScope(args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, true, func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
 	}
 	packageID := args.positionals[0]
-	targets, err := mutationTargets(snapshot, doc.Workspace, args.values["file"], args.bools["all"], packageID)
+	nugetFiles, code := r.routeMutation(ctx, verb, inv, doc, snapshot, scope)
+	if code != ExitSuccess || nugetFiles == nil {
+		return code
+	}
+	if version := args.value("version", ""); version != "" {
+		if err := projectedit.ValidateVersion(version); err != nil {
+			return inv.fail(ExitUsage, "invalid --version: %v", err)
+		}
+	}
+	targets, err := mutationTargets(snapshot, doc.Workspace, *nugetFiles, args.bools["all"], packageID)
 	if err != nil {
 		return inv.fail(ExitUsage, "%v", err)
 	}
@@ -1454,10 +1648,18 @@ func mutationTargets(snapshot *workspaceSnapshot, root string, files []string, a
 }
 
 type restoreRow struct {
-	Project     string  `json:"project"`
-	ProjectPath string  `json:"projectPath"`
-	Status      string  `json:"status"`
-	Error       *string `json:"error"`
+	// Ecosystem is nuget for dotnet restore, or the ecosystem whose
+	// lockfile the row updates.
+	Ecosystem   string `json:"ecosystem"`
+	Project     string `json:"project"`
+	ProjectPath string `json:"projectPath"`
+	// Command is what ran: dotnet restore, or the package manager's
+	// lockfile update, such as cargo update --workspace.
+	Command string `json:"command"`
+	// Lockfile is the lockfile a package manager updated; null for NuGet.
+	Lockfile *string `json:"lockfile"`
+	Status   string  `json:"status"`
+	Error    *string `json:"error"`
 }
 
 type restoreDocument struct {
@@ -1472,15 +1674,54 @@ var restoreColumns = []cliColumn{{"PROJECT", "project"}, {"STATUS", "status"}, {
 func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCode {
 	doc := &restoreDocument{cliDocHeader: newDocHeader("restore", "ok"), Projects: []restoreRow{}, Warnings: []string{}}
 	inv.document = doc
-	snapshot, code := r.loadCLIWorkspace(ctx, inv, func(root string) { doc.Workspace = root })
+	scope := newCLIEcosystemScope(inv.args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, scope.wantsOthers(), func(root string) { doc.Workspace = root })
 	if code != ExitSuccess {
 		return code
 	}
-	targets, err := mutationTargets(snapshot, doc.Workspace, inv.args.values["file"], inv.args.bools["all"], "")
-	if err != nil {
-		return inv.fail(ExitUsage, "%v", err)
+	all := inv.args.bools["all"]
+	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
+	warnings := append(scope.turnedOff(), loadWarnings...)
+	matched, rest := ecoFileTargets(projects, doc.Workspace, inv.args.values["file"])
+	var ecoTargets []*ecoProject
+	if all {
+		ecoTargets = projects
+	} else {
+		for _, raw := range inv.args.values["file"] {
+			for _, p := range matched[raw] {
+				if refusal := ecoRefreshRefusal(p); refusal != "" {
+					return inv.fail(ExitRefused, "%s", refusal)
+				}
+				ecoTargets = append(ecoTargets, p)
+			}
+		}
 	}
+	var targets []*ParsedProject
+	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
+		var err error
+		if targets, err = mutationTargets(snapshot, doc.Workspace, rest, all, ""); err != nil {
+			return inv.fail(ExitUsage, "%v", err)
+		}
+	} else if len(rest) > 0 {
+		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
+	}
+	steps := lockfileRefreshes(ecoTargets, nil)
+	if len(targets) == 0 && len(steps) == 0 {
+		return inv.fail(ExitRefused, "nothing to restore: this workspace has no .NET projects and no lockfiles guget can update")
+	}
+	doc.Warnings = redactAll(warnings)
+	r.emitWarnings(warnings)
 	rows, code := r.restoreProjects(ctx, planRestore(snapshot.ParsedProjects, targets, nil), inv.args.bools["interactive"])
+	if code != ExitInterrupted && ctx.Err() == nil && len(steps) > 0 {
+		refreshed, refreshCode := r.refreshLockfiles(ctx, steps, projects)
+		rows = append(rows, refreshed...)
+		if refreshCode != ExitSuccess {
+			code = refreshCode
+		}
+	}
 	doc.Projects = rows
 	if code == ExitInterrupted || ctx.Err() != nil {
 		return ExitInterrupted
@@ -1491,7 +1732,14 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 		message := inv.failure
 		doc.Error = &message
 	}
-	if outputCode := inv.emitAfterWrite(cliResult{Document: doc, Items: doc.Projects, Columns: restoreColumns}); outputCode != ExitSuccess {
+	columns := restoreColumns
+	for _, row := range rows {
+		if row.Ecosystem != string(ecosystem.NuGet) {
+			columns = append([]cliColumn{{"ECOSYSTEM", "ecosystem"}}, restoreColumns...)
+			break
+		}
+	}
+	if outputCode := inv.emitAfterWrite(cliResult{Document: doc, Items: doc.Projects, Columns: columns}); outputCode != ExitSuccess {
 		return outputCode
 	}
 	return code
@@ -1504,7 +1752,7 @@ func restoreFailure(rows []restoreRow) string {
 			failed++
 		}
 	}
-	return fmt.Sprintf("restore failed for %d of %d project(s)", failed, len(rows))
+	return fmt.Sprintf("restore failed for %d of %d project(s) or lockfile(s)", failed, len(rows))
 }
 
 // restoreProjects restores every project in order. A failing project does not
@@ -1532,7 +1780,7 @@ func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, i
 			fmt.Fprintf(r.stderr, "guget: restore %s: locked-mode lock file is regenerated with --force-evaluate\n", step.Project.FilePath)
 		}
 		project := step.Project
-		row := restoreRow{Project: project.FileName, ProjectPath: project.FilePath, Status: "succeeded"}
+		row := restoreRow{Ecosystem: string(ecosystem.NuGet), Project: project.FileName, ProjectPath: project.FilePath, Status: "succeeded"}
 		if row.Project == "" {
 			row.Project = filepath.Base(project.FilePath)
 		}
@@ -1540,6 +1788,7 @@ func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, i
 		if interactive {
 			args = append(args, "--interactive")
 		}
+		row.Command = "dotnet " + strings.Join(args, " ")
 		if err := runCommand(ctx, "dotnet", args, stdin, r.stderr, r.stderr); err != nil {
 			row.Status = "failed"
 			row.Error = stringPtr(redactCredentials(err.Error()))
@@ -1563,6 +1812,8 @@ func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, i
 func workspaceOutputInputs(snapshot *workspaceSnapshot) []string {
 	inputs := workspaceInputPaths(snapshot.ProjectDir, snapshot)
 	inputs = append(inputs, snapshot.SolutionFiles...)
+	inputs = append(inputs, snapshot.EcosystemFiles...)
+	inputs = append(inputs, snapshot.UnreadProjectFiles...)
 	dirs := []string{snapshot.ProjectDir}
 	for _, project := range snapshot.ParsedProjects {
 		inputs = append(inputs, project.FilePath)

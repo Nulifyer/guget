@@ -1,0 +1,12 @@
+{
+  "name": "@nw/core",
+  "version": "1.0.0",
+  "main": "index.js",
+  "dependencies": {
+    "request": "2.88.2",
+    "semver": "~7.5.0"
+  },
+  "peerDependencies": {
+    "debug": ">=4.0.0"
+  }
+}

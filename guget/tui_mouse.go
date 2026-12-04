@@ -80,16 +80,10 @@ func (m *App) bindMouse(v *ui.Frame, layout mouseLayout) {
 	layout.width, layout.height = m.ctx.Width, m.ctx.Height
 	layout.sessionID = m.activeMouseSessionID()
 	layout.workspaceGeneration = m.workspaceGeneration
-	if project := m.selectedProject(); project != nil {
-		layout.projectPath = project.FilePath
-	}
+	layout.projectPath = m.selectedItemKey()
 	if !layout.modal {
 		for _, item := range m.projects.items {
-			path := ""
-			if item.project != nil {
-				path = item.project.FilePath
-			}
-			layout.projectPaths = append(layout.projectPaths, path)
+			layout.projectPaths = append(layout.projectPaths, itemKey(item))
 		}
 		for _, row := range m.packages.rows {
 			layout.packageNames = append(layout.packageNames, row.ref.Name)
@@ -241,11 +235,7 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 			return nil
 		}
 		if !input.layout.modal {
-			path := ""
-			if project := m.selectedProject(); project != nil {
-				path = project.FilePath
-			}
-			if input.layout.workspaceGeneration != m.workspaceGeneration || input.layout.projectPath != path {
+			if input.layout.workspaceGeneration != m.workspaceGeneration || input.layout.projectPath != m.selectedItemKey() {
 				return nil
 			}
 		}
@@ -310,11 +300,7 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 				} else {
 					path := input.layout.projectPaths[index]
 					for i, item := range m.projects.items {
-						current := ""
-						if item.project != nil {
-							current = item.project.FilePath
-						}
-						if current == path {
+						if itemKey(item) == path {
 							m.selectProjectIndex(i)
 							break
 						}
@@ -331,6 +317,10 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 					m.selectPackageIndex(index)
 				} else {
 					name := input.layout.packageNames[index]
+					if index < len(m.packages.rows) && m.packages.rows[index].ref.Name == name {
+						m.selectPackageIndex(index)
+						break
+					}
 					for i, row := range m.packages.rows {
 						if strings.EqualFold(row.ref.Name, name) {
 							m.selectPackageIndex(i)
@@ -410,6 +400,15 @@ func (m *App) selectProjectIndex(index int) {
 	m.refreshDetail()
 }
 
+// selectedRowRefusal explains why a NuGet-only package action does not
+// apply to the selected row, or "".
+func (m *App) selectedRowRefusal(action string) string {
+	if m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows) {
+		return ""
+	}
+	return m.ecoRefusal(m.packages.rows[m.packages.cursor], action)
+}
+
 func (m *App) moveProjectCursor(delta int) {
 	if len(m.projects.items) == 0 {
 		return
@@ -425,7 +424,7 @@ func (m *App) moveProjectCursor(delta int) {
 }
 
 func (m *App) selectPackageIndex(index int) {
-	if index < 0 || index >= len(m.packages.rows) {
+	if index < 0 || index >= len(m.packages.rows) || m.packages.rows[index].rule != nil {
 		return
 	}
 	changed := index != m.packages.cursor
@@ -448,5 +447,9 @@ func (m *App) movePackageCursor(delta int) {
 	if index >= len(m.packages.rows) {
 		index = len(m.packages.rows) - 1
 	}
-	m.selectPackageIndex(index)
+	direction := 1
+	if delta < 0 {
+		direction = -1
+	}
+	m.selectPackageIndex(m.selectableRow(index, direction))
 }

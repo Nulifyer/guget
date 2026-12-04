@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
@@ -328,6 +329,24 @@ type cliResult struct {
 	Items    any
 	Rows     any
 	Columns  []cliColumn
+	// Base is the workspace directory. Tables show the file paths under it
+	// relative to it; TSV, JSON, and templates keep them absolute.
+	Base string
+}
+
+// tablePathKeys are the row fields that hold a file path.
+var tablePathKeys = map[string]bool{"versionOwner": true, "path": true, "projectPath": true}
+
+// tablePath shows path relative to base when it lies inside it.
+func tablePath(base, path string) string {
+	if base == "" || !filepath.IsAbs(path) {
+		return path
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return rel
 }
 
 func renderCLIResult(format cliFormat, noHeaders bool, result cliResult) ([]byte, error) {
@@ -359,6 +378,15 @@ func renderCLIResult(format cliFormat, noHeaders bool, result cliResult) ([]byte
 		rows, err := cliRowMaps(source)
 		if err != nil {
 			return nil, err
+		}
+		if format.kind == formatTable && result.Base != "" {
+			for _, row := range rows {
+				for key := range tablePathKeys {
+					if path, ok := row[key].(string); ok {
+						row[key] = tablePath(result.Base, path)
+					}
+				}
+			}
 		}
 		writeColumns(&buffer, format.kind == formatTSV, noHeaders, result.Columns, rows)
 	case formatTemplate, formatTableTemplate:
@@ -487,8 +515,9 @@ var (
 func writeColumns(w io.Writer, tsv, noHeaders bool, columns []cliColumn, rows []map[string]any) {
 	out := w
 	var table *tabwriter.Writer
+	var aligned bytes.Buffer
 	if !tsv {
-		table = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		table = tabwriter.NewWriter(&aligned, 0, 4, 2, ' ', 0)
 		out = table
 	}
 	if !noHeaders {
@@ -514,6 +543,13 @@ func writeColumns(w io.Writer, tsv, noHeaders bool, columns []cliColumn, rows []
 	}
 	if table != nil {
 		table.Flush()
+		// A blank last cell would leave the padding of the one before it.
+		for _, line := range strings.SplitAfter(aligned.String(), "\n") {
+			if trimmed := strings.TrimRight(line, " \n"); trimmed != strings.TrimSuffix(line, "\n") {
+				line = trimmed + "\n"
+			}
+			io.WriteString(w, line)
+		}
 	}
 }
 

@@ -49,6 +49,22 @@ func (w *workspaceWatchInputs) setPaths(paths []string, revisions ...map[string]
 	w.mu.Unlock()
 }
 
+// addPaths watches more paths, such as the files another ecosystem's
+// projects were loaded from, taking revisions as already displayed.
+func (w *workspaceWatchInputs) addPaths(paths []string, revisions map[string]watchedFileState) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.paths = mergeWorkspaceInputPaths(w.paths, paths)
+	if w.baselines == nil {
+		w.baselines = make(map[string]watchedFileState)
+	}
+	for path, state := range revisions {
+		if _, known := w.baselines[path]; !known {
+			w.baselines[path] = state
+		}
+	}
+}
+
 func (w *workspaceWatchInputs) changes(prev, next map[string]watchedFileState) []string {
 	changed := diffWatchedWorkspaceFiles(prev, next)
 	if w == nil {

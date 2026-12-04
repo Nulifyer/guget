@@ -18,6 +18,10 @@ type workspaceScanOptions struct {
 	// IncludeIgnored also searches paths that .gitignore rules exclude. The
 	// built-in build-output exclusions (bin, obj, node_modules, ...) still apply.
 	IncludeIgnored bool
+	// AllowEcosystemOnly accepts a workspace whose only manifests belong to
+	// other ecosystems (package.json, libman.json). The TUI shows those;
+	// NuGet commands still need a project file.
+	AllowEcosystemOnly bool
 }
 
 // includeIgnoredFlag is the flag name shared by the TUI and CLI commands.
@@ -32,6 +36,9 @@ type workspaceTree struct {
 	// --output file must not replace.
 	SolutionFiles []string
 	Unsupported   []unsupportedPackageArtifact
+	// EcosystemFiles are manifests of other package ecosystems, such as
+	// package.json and libman.json (see ecosystems.go).
+	EcosystemFiles []string
 	// GitIgnored counts directories and candidate files skipped because a
 	// .gitignore rule excludes them.
 	GitIgnored int
@@ -100,7 +107,7 @@ func walkWorkspace(root string, opts workspaceScanOptions) (*workspaceTree, erro
 	if !opts.IncludeIgnored {
 		repo, rules = enclosingGitRepo(root)
 	}
-	if err := w.walkDir(root, repo, rules, false); err != nil {
+	if err := w.walkDir(root, repo, rules, false, false); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(w.tree.Unsupported, func(a, b unsupportedPackageArtifact) int { return strings.Compare(a.Path, b.Path) })
@@ -114,8 +121,10 @@ type workspaceWalker struct {
 
 // walkDir lists dir. insideIgnored is set below an ignored directory that the
 // walk entered only because it holds tracked files; there, every untracked
-// path is ignored, as it is for git.
-func (w *workspaceWalker) walkDir(dir string, repo *gitRepo, rules []gitignore.Rule, insideIgnored bool) error {
+// path is ignored, as it is for git. ecosystemOnly is set inside a packages
+// directory, which the walk enters for other ecosystems' workspace members
+// but where NuGet keeps restored packages, so .NET files there are skipped.
+func (w *workspaceWalker) walkDir(dir string, repo *gitRepo, rules []gitignore.Rule, insideIgnored, ecosystemOnly bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -126,16 +135,29 @@ func (w *workspaceWalker) walkDir(dir string, repo *gitRepo, rules []gitignore.R
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		if entry.IsDir() {
+			membersOnly := ecosystemOnly
 			if shouldSkipProjectDir(entry.Name()) {
-				continue
+				if !strings.EqualFold(entry.Name(), "packages") || !hasWorkspaceRootMarker(entries) {
+					continue
+				}
+				membersOnly = true
 			}
 			ignored, tracked := repo.ignores(rules, path, true, insideIgnored)
 			if ignored && !tracked {
 				w.tree.GitIgnored++
 				continue
 			}
-			if err := w.walkDir(path, repo, rules, ignored); err != nil {
+			if err := w.walkDir(path, repo, rules, ignored, membersOnly); err != nil {
 				return err
+			}
+			continue
+		}
+		eco := isEcosystemFile(entry.Name())
+		if ecosystemOnly {
+			if eco {
+				if ignored, tracked := repo.ignores(rules, path, false, insideIgnored); !ignored || tracked {
+					w.tree.EcosystemFiles = append(w.tree.EcosystemFiles, path)
+				}
 			}
 			continue
 		}
@@ -145,7 +167,7 @@ func (w *workspaceWalker) walkDir(dir string, repo *gitRepo, rules []gitignore.R
 		if isSolutionFile(entry.Name()) {
 			w.tree.SolutionFiles = append(w.tree.SolutionFiles, path)
 		}
-		if !project && !watched && reason == "" {
+		if !project && !watched && reason == "" && !eco {
 			continue
 		}
 		if ignored, tracked := repo.ignores(rules, path, false, insideIgnored); ignored && !tracked {
@@ -157,6 +179,9 @@ func (w *workspaceWalker) walkDir(dir string, repo *gitRepo, rules []gitignore.R
 		}
 		if watched {
 			w.tree.WatchedFiles = append(w.tree.WatchedFiles, path)
+		}
+		if eco {
+			w.tree.EcosystemFiles = append(w.tree.EcosystemFiles, path)
 		}
 		if reason != "" {
 			w.tree.Unsupported = append(w.tree.Unsupported, unsupportedPackageArtifact{Path: path, Reason: reason})
@@ -463,4 +488,22 @@ func listTrackedPaths(root string, fold bool) *gitTrackedSet {
 		}
 	}
 	return set
+}
+
+// hasWorkspaceRootMarker reports whether a directory's entries include a
+// manifest that commonly keeps workspace members in a packages directory
+// beside it (npm, pnpm, yarn, and bun monorepos, and the like). A .NET
+// packages folder sits beside a solution instead, and stays skipped.
+func hasWorkspaceRootMarker(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		switch entry.Name() {
+		case "package.json", "pnpm-workspace.yaml", "Cargo.toml", "go.work", "pyproject.toml",
+			"settings.gradle", "settings.gradle.kts", "pom.xml":
+			return true
+		}
+	}
+	return false
 }

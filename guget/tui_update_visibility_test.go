@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,23 +74,24 @@ func TestHelpNamesTheActiveUpdateTargetAndTheListConventions(t *testing.T) {
 	}
 }
 
-func TestAllProjectsFooterNamesWhatUAimsFor(t *testing.T) {
-	for policy, want := range map[UpdateTarget]string{
-		UpdateTargetCompatibleStable: "up compat",
-		UpdateTargetCompatible:       "up compat+pre",
-		UpdateTargetStable:           "up stable",
-	} {
+// The footer reads the same in All Projects as with a project selected,
+// under every update target; the help overlay names the target.
+func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
+	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
 		m, _, _ := newActionTestApp(t, "")
 		m.updateTarget = policy
+		m.focus = focusPackages
+		m.projects.cursor = 1
+		single := m.footerKeys()
 		m.projects.cursor = 0
-		var label string
-		for _, pair := range m.footerKeys() {
-			if pair.k == "u/U" {
-				label = pair.v
-			}
+		all := m.footerKeys()
+		if !slices.Equal(single, all) {
+			t.Fatalf("%s: All Projects footer %v differs from a project's %v", policy, all, single)
 		}
-		if label != want {
-			t.Fatalf("%s footer u/U = %q, want %q", policy, label, want)
+		for _, want := range []kv{{"u/U", "update/all"}, {"a/A", "stable/all"}, {"r/R", "restore/all"}} {
+			if !slices.Contains(all, want) {
+				t.Fatalf("%s footer lacks %v: %v", policy, want, all)
+			}
 		}
 	}
 }

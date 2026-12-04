@@ -1,0 +1,14 @@
+{
+  "name": "@demo/app",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@demo/shared": "workspace:^",
+    "express": "4.17.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/express": "~4.17.21",
+    "@types/node": "catalog:"
+  }
+}

@@ -2,15 +2,24 @@ package main
 
 import (
 	"cmp"
-	"github.com/nulifyer/guget/internal/ui"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
 func currentVersionText(row packageRow) string {
+	if row.eco != nil {
+		text, tag := row.eco.requestedText()
+		if tag != "" {
+			return text + " " + tag
+		}
+		return text
+	}
 	if row.diverged {
 		return row.oldest.String() + "–" + row.ref.Version.String()
 	}
@@ -43,6 +52,9 @@ func availableVersions(row packageRow) (target, stable *PackageVersion) {
 
 // availableVersionText returns the plain text for the merged available column.
 func availableVersionText(row packageRow) string {
+	if row.eco != nil {
+		return row.eco.availableText()
+	}
 	target, stable := availableVersions(row)
 	available := "-"
 	if target != nil {
@@ -64,6 +76,9 @@ func availableDependencyMarker(row packageRow) string {
 // availableVersionParts returns the styled update target and, when the stable
 // policy chooses differently, that choice in parentheses (empty otherwise).
 func availableVersionParts(row packageRow) (target, stable string) {
+	if row.eco != nil {
+		return row.eco.availableParts()
+	}
 	// Yellow or purple is an update, green is the version in use. Muted is a
 	// version between the versions of a row whose projects differ.
 	versionStyle := func(v SemVer, update style.Style) style.Style {
@@ -120,6 +135,18 @@ func renderAvailableCell(row packageRow, width int) string {
 }
 
 func renderCurrentVersion(row packageRow, width int) string {
+	if row.eco != nil {
+		text, tag := row.eco.requestedText()
+		if tag == "" {
+			return padRight(styleSubtle.Render(truncate(text, max(1, width-1))), width)
+		}
+		tagStyle := styleMuted
+		if tag == "cat" {
+			tagStyle = styleCyan
+		}
+		text = truncate(text, max(1, width-2-len(tag)))
+		return padRight(styleSubtle.Render(text)+" "+tagStyle.Render(tag), width)
+	}
 	if row.diverged {
 		low := styleSubtle.Render(row.oldest.String())
 		sep := styleMuted.Render("–")
@@ -139,6 +166,21 @@ type packageColumnLayout struct {
 	showSource bool
 }
 
+// packageColumnMemory is the last layout of one view of the list: a
+// project, an ecosystem filter, and a panel width. While rows of that view
+// load, its version columns only grow and the Source column stays as it
+// was, so the columns do not move with every answer from a registry.
+type packageColumnMemory struct {
+	view       string
+	currentW   int
+	availableW int
+	showSource bool
+}
+
+// ecoVersionColumnCap is the widest a version column grows for rows
+// outside NuGet.
+const ecoVersionColumnCap = 22
+
 func (m *App) packageColumns(w int) packageColumnLayout {
 	const (
 		colPrefix     = 4
@@ -150,18 +192,38 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 	innerW := w - 4
 	currentW := len("Requested")
 	availableW := len("Available")
-	sourceW := len("Source")
+	sourceW := len(sourceHeader)
+	loading := false
 	for _, row := range m.packages.rows {
-		if n := style.Width(currentVersionText(row)); n > currentW {
-			currentW = n
+		if row.rule != nil {
+			continue
 		}
-		if n := style.Width(availableVersionText(row)); n > availableW {
-			availableW = n
+		loading = loading || row.loading
+		current, available := style.Width(currentVersionText(row)), style.Width(availableVersionText(row))
+		if row.eco != nil {
+			// One long range or Maven qualifier must not starve every
+			// name; the cell shows an ellipsis and the detail the rest.
+			current, available = min(current, ecoVersionColumnCap), min(available, ecoVersionColumnCap)
 		}
+		currentW = max(currentW, current)
+		availableW = max(availableW, available)
 		if n := style.Width(row.source); n > sourceW {
 			sourceW = n
 		}
 	}
+	view := fmt.Sprintf("%s\x00%s\x00%d", m.selectedItemKey(), m.eco.filter, w)
+	if len(m.packages.rows) == 0 {
+		view += "\x00empty" // nothing to remember before the rows exist
+	}
+	memory := &m.packages.columns
+	remembered := memory.view == view
+	if !remembered {
+		*memory = packageColumnMemory{}
+	}
+	if loading && remembered {
+		currentW, availableW = max(currentW, memory.currentW), max(availableW, memory.availableW)
+	}
+	memory.view, memory.currentW, memory.availableW = view, currentW, availableW
 	currentW += versionColPad
 	availableW += versionColPad
 	// A long range or prerelease request must not push the Available column
@@ -182,6 +244,14 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 
 	budget := innerW - colPrefix - currentW
 	showSource := budget >= minNameW+availableW+sourceW
+	if loading {
+		// Sources and version widths are still arriving. Keep what the
+		// view showed before this load, and nothing on a first load, then
+		// decide once when the last row has loaded.
+		showSource = showSource && memory.showSource
+	} else {
+		memory.showSource = showSource
+	}
 	if showSource {
 		budget -= sourceW
 	}
@@ -228,7 +298,7 @@ func (m *App) reversePackageSort() {
 }
 
 func (m *App) refreshPackageSort() {
-	m.packages.cursor = 0
+	m.packages.cursor = 0 // rebuildPackageRows moves it off a rule
 	m.packages.atTop = true
 	m.packages.scroll = 0
 	m.rebuildPackageRows()
@@ -269,7 +339,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 		header += padRight(hStyle.Render("Available"), colAvail)
 	}
 	if showSource {
-		header += hStyle.Render("Source")
+		header += hStyle.Render(sourceHeader)
 	}
 	lines = append(lines, header)
 	lines = append(lines,
@@ -277,10 +347,13 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	)
 
 	// rows
-	if len(m.packages.rows) == 0 {
+	if len(m.packages.rows) == 0 && !m.awaitingWorkspace() {
 		lines = append(lines, "")
 		lines = append(lines, styleSubtle.Render("  No packages found"))
-		lines = append(lines, styleSubtle.Render("  Press / to search NuGet"))
+		if m.nugetProjectRefusal("Search") == "" {
+			// / is refused for a project outside NuGet.
+			lines = append(lines, styleSubtle.Render("  Press / to search NuGet"))
+		}
 	}
 
 	end := m.packages.scroll + visibleH
@@ -291,17 +364,16 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	for i := m.packages.scroll; i < end; i++ {
 		row := m.packages.rows[i]
 		selected := i == m.packages.cursor
+		if row.rule != nil {
+			lines = append(lines, renderRule(m.ecosystemName(row.rule.ecosystem), innerW, styleSubtle.Render(fmt.Sprint(row.rule.count))+tallySeparator(row.rule.tallies)))
+			continue
+		}
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
 
 		// name
-		rawName := truncate(row.ref.Name, nameW-1)
-		nameStyle := styleText
-		if selected {
-			nameStyle = styleAccentBold
-		}
-		name := padRight(nameStyle.Render(rawName), nameW)
+		name := renderPackageName(row, nameW, selected)
 
 		current := renderCurrentVersion(row, colCurrent)
 
@@ -426,11 +498,95 @@ func sameCurrentVersion(a, b SemVer) bool {
 	return a.Equal(b) || (!a.IsValid() && !b.IsValid() && a.Raw == b.Raw)
 }
 
+// sourceHeader names the last column in every ecosystem: a NuGet source, a
+// registry, or the CDN a LibMan library comes from.
+const sourceHeader = "Source"
+
+func tallySeparator(tallies string) string {
+	if tallies == "" {
+		return ""
+	}
+	return " " + tallies
+}
+
+// renderPackageName draws the Package column: the name, dim for a row guget
+// cannot edit, a dim tag for a dependency that is not a regular one, and the
+// lock tag while the lockfile is behind the request.
+func renderPackageName(row packageRow, width int, selected bool) string {
+	nameStyle := styleText
+	var tags []string // styled
+	tagsW := 0
+	if row.eco != nil {
+		if tag := roleTag(row.eco.dep.Role); tag != "" {
+			tags = append(tags, styleMuted.Render(tag))
+			tagsW += 1 + len(tag)
+		}
+		if row.eco.stale {
+			tags = append(tags, styleYellow.Render(lockBehindTag))
+			tagsW += 1 + len(lockBehindTag)
+		}
+		if row.eco.readOnly() {
+			nameStyle = styleSubtle
+		}
+	}
+	if selected {
+		nameStyle = styleAccentBold
+	}
+	fit := truncate
+	if row.eco != nil {
+		fit = truncateName
+	}
+	room := width - 1 - tagsW
+	if len(tags) == 0 || room < 4 {
+		return padRight(nameStyle.Render(fit(row.ref.Name, width-1)), width)
+	}
+	return padRight(nameStyle.Render(fit(row.ref.Name, room))+" "+strings.Join(tags, " "), width)
+}
+
+// rebuildPackageRows builds the rows of the selected project, or in All
+// Projects every project's rows in one section per ecosystem.
 func (m *App) rebuildPackageRows() {
 	if m.ctx.Results == nil {
 		return
 	}
+	var rows []packageRow
+	item := m.selectedItem()
+	switch {
+	case item.eco != nil:
+		rows = m.sortedPackageRows(m.ecoRows([]*ecoProject{item.eco}, false))
+	case item.project != nil || len(m.eco.projects) == 0:
+		rows = m.nugetPackageRows()
+	default:
+		rowsBy := make(map[ecosystem.ID][]packageRow)
+		if m.eco.filter == "" || m.eco.filter == ecosystem.NuGet {
+			rowsBy[ecosystem.NuGet] = m.nugetPackageRows()
+		}
+		for _, id := range ecosystemOrder[1:] {
+			if m.eco.filter != "" && m.eco.filter != id {
+				continue
+			}
+			var projects []*ecoProject
+			for _, p := range m.eco.projects {
+				if p.project.Ecosystem == id {
+					projects = append(projects, p)
+				}
+			}
+			rowsBy[id] = m.sortedPackageRows(m.ecoRows(projects, true))
+		}
+		rows = sectionRows(ecosystemOrder, rowsBy)
+	}
 
+	m.packages.rows = rows
+	if m.packages.cursor >= len(rows) {
+		m.packages.cursor = imax(0, len(rows)-1)
+	}
+	m.packages.cursor = m.selectableRow(m.packages.cursor, 1)
+	m.clampOffset()
+}
+
+// nugetPackageRows builds the NuGet rows of the selected project, or of
+// every NuGet project in All Projects, sorted.
+func (m *App) nugetPackageRows() []packageRow {
 	var rows []packageRow
 	sel := m.selectedProject()
 	frameworks := packageFrameworksForView(m.ctx.ParsedProjects, sel)
@@ -532,6 +688,11 @@ func (m *App) rebuildPackageRows() {
 		}
 	}
 
+	return m.sortedPackageRows(rows)
+}
+
+// sortedPackageRows sorts rows by the list's sort mode and direction.
+func (m *App) sortedPackageRows(rows []packageRow) []packageRow {
 	switch m.packages.sortMode {
 	case sortByName:
 		sortPackageRowsByName(rows)
@@ -557,12 +718,7 @@ func (m *App) rebuildPackageRows() {
 		// both: the list is updated from the top either way.
 		hoistUpdateDependencies(rows)
 	}
-
-	m.packages.rows = rows
-	if m.packages.cursor >= len(rows) {
-		m.packages.cursor = imax(0, len(rows)-1)
-	}
-	m.clampOffset()
+	return rows
 }
 
 func sortPackageRowsByName(rows []packageRow) {
@@ -572,24 +728,31 @@ func sortPackageRowsByName(rows []packageRow) {
 }
 
 func sortPackageRowsByStatus(rows []packageRow) {
-	priority := func(r packageRow) int {
-		if r.err != nil {
-			return 0
-		}
-		if r.vulnerable {
-			return 1
-		}
-		if r.deprecated {
-			return 2
-		}
-		if r.updateTarget != nil {
-			return 3
-		}
-		return 4
-	}
 	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return cmp.Compare(priority(a), priority(b))
+		return cmp.Compare(statusSortRank(a), statusSortRank(b))
 	})
+}
+
+// statusSortRank orders rows worst first: error, vulnerable, deprecated,
+// update available, then the rest. A row of another ecosystem that is
+// loading again after an edit keeps the rank it had (ecoRow.held).
+func statusSortRank(r packageRow) int {
+	if r.eco != nil && r.loading && r.eco.held > 0 {
+		return r.eco.held - 1
+	}
+	if r.err != nil {
+		return 0
+	}
+	if r.vulnerable {
+		return 1
+	}
+	if r.deprecated {
+		return 2
+	}
+	if r.hasUpdate() {
+		return 3
+	}
+	return 4
 }
 
 // hoistUpdateDependencies moves each row that another row's update waits for
@@ -731,7 +894,7 @@ func sortPackageRowsByAvailable(rows []packageRow) {
 }
 
 func (m *App) refreshDetail() {
-	if m.packages.cursor >= len(m.packages.rows) {
+	if m.packages.cursor >= len(m.packages.rows) || m.packages.rows[m.packages.cursor].rule != nil {
 		m.detail.vp.SetContent("")
 		return
 	}

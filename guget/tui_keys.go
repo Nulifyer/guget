@@ -59,6 +59,32 @@ func mainKey(key string) string {
 	return key
 }
 
+// otherEcosystemHelp explains the keys on rows outside NuGet, and the
+// tags they carry. Help shows it only when the workspace has such rows, so
+// a .NET-only workspace sees the help it always had.
+func otherEcosystemHelp(policy UpdateTarget) []keyHelpSection {
+	u := "update to the newest version the range allows, or the latest stable version for an exact version (selected project / all projects)"
+	if policy == UpdateTargetStable {
+		u = "update to the latest stable version, as update-target is stable (selected project / all projects)"
+	}
+	keys := keyHelpSection{title: "Other ecosystems  (npm, LibMan, Go, Cargo, Python, Maven/Gradle)", rows: [][2]string{
+		{"u / U", u},
+		{"a / A", "update to the latest stable version, rewriting the range (selected project / all projects)"},
+		{"r", "update the selected project's lockfile with its package manager; from All Projects, also restore .NET projects"},
+		{"R", "restore every .NET project and update every lockfile Guget can"},
+		{"e / E", "show the next / previous ecosystem only"},
+	}}
+	tags := keyHelpSection{title: "Tags"}
+	for _, t := range roleTags {
+		tags.rows = append(tags.rows, [2]string{t.tag, t.means})
+	}
+	for _, t := range viaTags {
+		tags.rows = append(tags.rows, [2]string{t.tag, t.means})
+	}
+	tags.rows = append(tags.rows, [2]string{"ro", "read-only: Guget cannot edit this version"})
+	return []keyHelpSection{keys, tags}
+}
+
 func mainKeyHelpSections() []keyHelpSection {
 	var sections []keyHelpSection
 	for _, binding := range mainKeyBindings {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -244,6 +245,8 @@ type packagePanel struct {
 	// stays at the top. Once the user picks a row the cursor follows its
 	// package instead.
 	atTop bool
+	// columns remembers the last column layout (packageColumns).
+	columns packageColumnMemory
 }
 
 type detailPanel struct {
@@ -332,19 +335,27 @@ type helpOverlay struct {
 
 type projectItem struct {
 	name    string
-	project *ParsedProject // nil = "All Projects"
+	project *ParsedProject // nil with eco nil = "All Projects"
+	// eco is a project of another ecosystem; project is nil then.
+	eco       *ecoProject
+	ecosystem ecosystem.ID // empty for All Projects
 }
 
+func (p projectItem) isAll() bool { return p.project == nil && p.eco == nil }
+
 func (p projectItem) Title() string {
-	if p.project == nil {
+	if p.isAll() {
 		return "◈ All Projects"
 	}
 	return "◦ " + p.name
 }
 
 func (p projectItem) Description() string {
-	if p.project == nil {
+	if p.isAll() {
 		return "Combined view"
+	}
+	if p.eco != nil {
+		return ecoProjectDescription(p.eco)
 	}
 	var fws []string
 	for fw := range p.project.TargetFrameworks {
@@ -375,6 +386,8 @@ type packageRow struct {
 	deprecated         bool                  // an installed version is deprecated in the registry
 	deprecation        *InstalledDeprecation // the first deprecated installed version
 	unusable           []unusableInstall     // installed versions a referencing project's frameworks cannot use
+	eco                *ecoRow               // a dependency of another ecosystem
+	rule               *packageRule          // a section rule, not a package
 }
 
 // unusableInstall is an installed version that the feed lists without
@@ -419,7 +432,22 @@ func (r packageRow) skippedStable() *PackageVersion {
 	return r.latestStable
 }
 
+// hasUpdate reports whether the row offers a newer version.
+func (r packageRow) hasUpdate() bool {
+	if r.eco != nil {
+		return r.eco.update != "" || r.eco.stable != ""
+	}
+	return r.updateTarget != nil
+}
+
 func (r packageRow) statusIcon() string {
+	if r.rule != nil {
+		return ""
+	}
+	if r.eco != nil {
+		icon, _ := r.eco.status(r)
+		return icon
+	}
 	if r.loading {
 		return "."
 	}
@@ -445,6 +473,10 @@ func (r packageRow) statusIcon() string {
 }
 
 func (r packageRow) statusStyle() style.Style {
+	if r.eco != nil {
+		_, s := r.eco.status(r)
+		return s
+	}
 	if r.loading {
 		return styleAccent
 	}

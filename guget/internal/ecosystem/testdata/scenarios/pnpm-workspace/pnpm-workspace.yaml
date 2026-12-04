@@ -1,0 +1,6 @@
+packages:
+  - 'packages/*'
+
+catalog:
+  zod: ^3.22.0
+  '@types/node': ^20.10.0

@@ -1,0 +1,417 @@
+// Package cargo is guget's adapter for Rust packages built with Cargo. It
+// reads Cargo.toml manifests, workspace definitions, and Cargo.lock
+// directly, and asks crates.io's sparse index over HTTP, without running
+// cargo.
+package cargo
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/ecosystem/osv"
+)
+
+// DefaultIndex is crates.io's sparse index.
+const DefaultIndex = "https://index.crates.io/"
+
+// Options configures an Adapter. The zero value uses the real crates.io
+// index and OSV.
+type Options struct {
+	// HTTP performs index requests; nil uses a default client.
+	HTTP ecosystem.HTTPDoer
+	// Index is the base URL of crates.io's sparse index; empty uses
+	// DefaultIndex.
+	Index string
+	// OSV answers advisory queries; nil uses the public API through HTTP.
+	OSV *osv.Client
+	// Home is the user's home directory, for ~/.cargo; empty uses
+	// os.UserHomeDir.
+	Home string
+	// Env looks up environment variables (CARGO_HOME,
+	// CARGO_REGISTRIES_*); nil uses os.Getenv.
+	Env func(string) string
+}
+
+// Adapter implements ecosystem.Adapter for Cargo packages.
+type Adapter struct {
+	fetch *fetch.Client
+	index string
+	osv   *osv.Client
+	home  string
+	env   func(string) string
+
+	mu         sync.Mutex
+	registries map[string]registryInfo // Dependency.Source -> how to reach it
+	// crates holds each crate's index file by request (index, name,
+	// credential).
+	crates *fetch.Cache[crateFile]
+}
+
+func New(opts Options) *Adapter {
+	a := &Adapter{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, home: opts.Home, env: opts.Env,
+		registries: map[string]registryInfo{}, crates: fetch.NewCache[crateFile](cacheTTL)}
+	if a.index == "" {
+		a.index = DefaultIndex
+	}
+	a.index = withSlash(a.index)
+	if a.osv == nil {
+		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
+	}
+	if a.env == nil {
+		a.env = os.Getenv
+	}
+	if a.home == "" {
+		a.home, _ = os.UserHomeDir()
+	}
+	a.registries[a.index] = registryInfo{index: a.index, cratesIO: true}
+	return a
+}
+
+func (a *Adapter) ID() ecosystem.ID { return ecosystem.Cargo }
+
+func (a *Adapter) Wants(name string) bool { return name == "Cargo.toml" }
+
+// workspace is a [workspace] root and the members it owns.
+type workspace struct {
+	dir  string
+	root *manifest
+	lock *lockfile
+	// lockPath is the root's Cargo.lock, or empty when there is none.
+	lockPath string
+}
+
+func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
+	var warnings []string
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	manifests := map[string]*manifest{}
+	load := func(path string) *manifest {
+		if m, ok := manifests[path]; ok {
+			return m
+		}
+		m, err := readManifest(path)
+		if err != nil {
+			if !os.IsNotExist(err) || m != nil {
+				warnings = append(warnings, describeErr(path, err))
+			}
+			m = nil // a garbled manifest is not guessed at
+		}
+		manifests[path] = m
+		return m
+	}
+
+	all := map[string]bool{}
+	for _, file := range files {
+		if filepath.Base(file) == "Cargo.toml" {
+			all[filepath.Clean(file)] = true
+		}
+	}
+
+	// Workspace roots the walk found, their members expanded from disk.
+	workspaces := map[string]*workspace{} // root manifest -> workspace
+	memberOf := map[string]*workspace{}
+	addWorkspace := func(path string) *workspace {
+		if ws, ok := workspaces[path]; ok {
+			return ws
+		}
+		m := load(path)
+		if m == nil || !m.hasWorkspace {
+			workspaces[path] = nil
+			return nil
+		}
+		ws := &workspace{dir: filepath.Dir(path), root: m}
+		workspaces[path] = ws
+		if lockPath := filepath.Join(ws.dir, "Cargo.lock"); fileExists(lockPath) {
+			ws.lockPath = lockPath
+			lock, err := readLock(lockPath)
+			if err != nil {
+				warnings = append(warnings, describeErr(lockPath, err))
+			}
+			ws.lock = lock
+		}
+		claim := func(member string) {
+			if member == path {
+				return
+			}
+			if prev := memberOf[member]; prev == nil || len(ws.dir) > len(prev.dir) {
+				memberOf[member] = ws
+			}
+		}
+		// Members are the members globs, and path dependencies of members
+		// that lie inside the workspace.
+		queue := []string{path}
+		for _, member := range expandMembers(ws.dir, m.members, m.exclude) {
+			claim(member)
+			queue = append(queue, member)
+		}
+		seen := map[string]bool{}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if seen[current] {
+				continue
+			}
+			seen[current] = true
+			cm := load(current)
+			if cm == nil {
+				continue
+			}
+			for _, dep := range cm.deps {
+				if dep.path == "" {
+					continue
+				}
+				dir := filepath.Join(filepath.Dir(current), filepath.FromSlash(dep.path))
+				target := filepath.Join(dir, "Cargo.toml")
+				if target != path && within(ws.dir, dir) && !excluded(ws.dir, dir, m.exclude) && fileExists(target) {
+					claim(target)
+					queue = append(queue, target)
+				}
+			}
+		}
+		return ws
+	}
+
+	candidates := sortedKeys(all)
+	for _, path := range candidates {
+		if m := load(path); m != nil && m.hasWorkspace {
+			addWorkspace(path)
+		}
+	}
+	// A package naming its root with package.workspace, or one whose root
+	// lies above the walk, joins the workspace that claims it.
+	for _, path := range candidates {
+		m := load(path)
+		if m == nil || m.hasWorkspace || memberOf[path] != nil {
+			continue
+		}
+		if m.workspacePath != "" {
+			rootPath := filepath.Join(filepath.Dir(path), filepath.FromSlash(m.workspacePath), "Cargo.toml")
+			if ws := addWorkspace(rootPath); ws != nil {
+				memberOf[path] = ws
+			}
+			continue
+		}
+		for dir := filepath.Dir(filepath.Dir(path)); ; dir = filepath.Dir(dir) {
+			rootPath := filepath.Join(dir, "Cargo.toml")
+			if fileExists(rootPath) {
+				if ws := addWorkspace(rootPath); ws != nil {
+					break // a member or not, the nearest workspace decides
+				}
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+	}
+	for member, ws := range memberOf {
+		if within(root, ws.dir) || within(root, member) {
+			all[member] = true
+		}
+	}
+	for path, ws := range workspaces {
+		if ws != nil && within(root, ws.dir) {
+			all[path] = true
+		}
+	}
+
+	var projects []ecosystem.Project
+	for _, path := range sortedKeys(all) {
+		m := load(path)
+		if m == nil || (!m.hasPackage && !m.hasWorkspace) {
+			continue
+		}
+		dir := filepath.Dir(path)
+		project := ecosystem.Project{Ecosystem: ecosystem.Cargo, Manifest: path, Name: m.name, Tool: "cargo"}
+		if !m.hasPackage || project.Name == "" {
+			project.Name = filepath.Base(dir)
+		}
+		ws := memberOf[path]
+		var lock *lockfile
+		switch {
+		case ws != nil:
+			project.WorkspaceRoot = ws.root.path
+			project.Lockfile, lock = ws.lockPath, ws.lock
+			project.Inputs = a.inputs(path, ws.dir, ws.root.path, false)
+		case workspaces[path] != nil:
+			ws = workspaces[path]
+			project.Lockfile, lock = ws.lockPath, ws.lock
+			project.Inputs = a.inputs(path, ws.dir, "", false)
+		default:
+			project.Inputs = a.inputs(path, dir, "", true)
+			if lockPath := filepath.Join(dir, "Cargo.lock"); fileExists(lockPath) {
+				project.Lockfile = lockPath
+				var err error
+				if lock, err = readLock(lockPath); err != nil {
+					warnings = append(warnings, describeErr(lockPath, err))
+				}
+			}
+		}
+		owner := ""
+		if m.hasPackage {
+			owner = m.name
+		}
+		for _, entry := range m.deps {
+			project.Dependencies = append(project.Dependencies, a.dependency(m, entry, ws, lock, owner))
+		}
+		if m.hasWorkspace {
+			for _, entry := range m.wsDeps {
+				project.Dependencies = append(project.Dependencies, a.dependency(m, entry, nil, lock, ""))
+			}
+		}
+		if project.Dependencies == nil {
+			project.Dependencies = []ecosystem.Dependency{}
+		}
+		projects = append(projects, project)
+	}
+	return projects, warnings
+}
+
+// dependency describes one declaration of m. An inherited declaration
+// (foo.workspace = true) takes its version and source from the workspace
+// root's [workspace.dependencies] entry, which is where it is edited.
+func (a *Adapter) dependency(m *manifest, entry *depEntry, ws *workspace, lock *lockfile, owner string) ecosystem.Dependency {
+	dep := ecosystem.Dependency{Name: entry.crate(), Kind: entry.kind, Role: role(entry), Spec: entry.version, EffectiveSpec: entry.version, VersionOwner: m.path}
+	decl, declPath := entry, m.path
+	if entry.workspace {
+		dep.Spec = "workspace"
+		dep.EffectiveSpec = ""
+		dep.Via, dep.VersionRef = ecosystem.ViaWorkspace, entry.key
+		var inherited *depEntry
+		if ws != nil {
+			for _, wd := range ws.root.wsDeps {
+				if wd.key == entry.key {
+					inherited = wd
+					break
+				}
+			}
+		}
+		if inherited == nil {
+			dep.Edit = ecosystem.EditSupport{Reason: "the workspace does not declare " + entry.key}
+			return dep
+		}
+		decl, declPath = inherited, ws.root.path
+		dep.Name, dep.EffectiveSpec, dep.VersionOwner = inherited.crate(), inherited.version, ws.root.path
+	}
+	switch {
+	case decl.path != "":
+		dep.Edit = ecosystem.EditSupport{Reason: "path dependency"}
+		dep.Resolved = lock.resolved(owner, dep.Name, fromPath, dep.EffectiveSpec)
+	case decl.git != "":
+		dep.Edit = ecosystem.EditSupport{Reason: "git dependency"}
+		dep.Resolved = lock.resolved(owner, dep.Name, fromGit, dep.EffectiveSpec)
+	default:
+		dep.Source = a.sourceFor(filepath.Dir(declPath), decl)
+		dep.Edit = editSupport(dep.EffectiveSpec)
+		dep.Resolved = lock.resolved(owner, dep.Name, fromRegistry, dep.EffectiveSpec)
+	}
+	return dep
+}
+
+// role is what a declaration is for: its section, or optional when a
+// feature turns it on (Cargo's counterpart of an extra).
+func role(e *depEntry) ecosystem.Role {
+	switch e.kind {
+	case "dev-dependencies":
+		return ecosystem.RoleDev
+	case "build-dependencies":
+		return ecosystem.RoleBuild
+	case "workspace":
+		return ecosystem.RoleManaged
+	}
+	if e.optional {
+		return ecosystem.RoleOptional
+	}
+	return ecosystem.RoleRuntime
+}
+
+// inputs lists the files whose change alters what Load reports for the
+// manifest at path: the manifest, the lockfile in lockDir (whether or not
+// it exists yet), the workspace root it inherits from, and every Cargo
+// configuration file that registry lookups read. A standalone package
+// also depends on the Cargo.toml files above it, since creating a
+// workspace there would claim it.
+func (a *Adapter) inputs(path, lockDir, wsRoot string, standalone bool) []string {
+	out := []string{path, filepath.Join(lockDir, "Cargo.lock")}
+	if wsRoot != "" {
+		out = append(out, wsRoot)
+	}
+	dir := filepath.Dir(path)
+	for d := dir; ; d = filepath.Dir(d) {
+		out = append(out, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
+		if standalone && d != dir {
+			out = append(out, filepath.Join(d, "Cargo.toml"))
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	if home := a.cargoHome(); home != "" {
+		for _, name := range []string{"config.toml", "config", "credentials.toml", "credentials"} {
+			out = append(out, filepath.Join(home, name))
+		}
+	}
+	return out
+}
+
+// Info describes Cargo for display and editors.
+func (a *Adapter) Info() ecosystem.Info {
+	return ecosystem.Info{
+		DisplayName: "Cargo",
+		Manifests:   []string{"Cargo.toml"},
+		Registries:  map[string]string{"index.crates.io": "crates.io"},
+	}
+}
+
+// PackageURL is the crate's crates.io page, for crates that come from
+// crates.io itself; a crate from another registry or a replaced source may
+// share a name with an unrelated public crate.
+func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
+	if dep.Source == "" || dep.Name == "" || !a.registryFor(dep.Source).cratesIO {
+		return ""
+	}
+	return "https://crates.io/crates/" + url.PathEscape(dep.Name)
+}
+
+// RefreshCommands re-resolves the workspace's Cargo.lock against its edited
+// manifests. cargo update --workspace updates only the workspace's own
+// entries, so crates the manifests did not change keep their versions.
+func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
+	if project.Lockfile == "" {
+		return nil, false
+	}
+	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}}}, true
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// within reports whether path is dir or beneath it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func withSlash(s string) string {
+	if !strings.HasSuffix(s, "/") {
+		return s + "/"
+	}
+	return s
+}

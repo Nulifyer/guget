@@ -41,6 +41,9 @@ func (p *detailPanel) Draw(r ui.Rect) string {
 }
 
 func (m *App) renderDetail(row packageRow) string {
+	if row.eco != nil {
+		return strings.Join(text.Wrap(m.renderEcoDetail(row), max(1, m.detail.vp.Width())), "\n")
+	}
 	if errors.Is(row.err, errNoCommonVersion) {
 		return m.renderDetailNoCommonVersion(row)
 	}
@@ -144,7 +147,7 @@ func (m *App) renderDetailUpdateRequirements(row packageRow) string {
 		// The status icon and u ignore this version; say why it is in the
 		// Available column's parentheses and how to take it anyway.
 		s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
-		s.WriteString(styleSubtle.Render(skipped.SemVer.String()+" is not usable by every target framework of the affected projects. a updates to it anyway.") + "\n\n")
+		s.WriteString(styleSubtle.Render(skipped.SemVer.String()+" is not usable by every target framework of the affected projects. Press a to update to it anyway.") + "\n\n")
 	}
 	if len(row.updateRequirements) == 0 {
 		return s.String()

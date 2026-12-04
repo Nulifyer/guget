@@ -1,0 +1,11 @@
+{
+  "name": "@demo/shared",
+  "version": "1.2.0",
+  "dependencies": {
+    "zod": "catalog:",
+    "date-fns": "^2.30.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

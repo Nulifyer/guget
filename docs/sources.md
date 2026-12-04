@@ -9,7 +9,7 @@ guget sources --project ./src --format json
 In the TUI, press `s` to open the sources panel. Source names are the names used
 by `search --source`.
 
-## Configure a public feed
+## Configure a public source
 
 Put a `NuGet.Config` in the workspace directory:
 
@@ -29,19 +29,19 @@ disabled sources, and Package Source Mapping from those files still apply, as
 they do for `dotnet restore`. Use `sources` to check the effective Guget view
 after changes.
 
-Search that feed by its configured name:
+Search that source by its configured name:
 
 ```bash
 guget search Newtonsoft.Json --project ./src --source nuget.org --format json --timeout 30s
 ```
 
-HTTP(S) feeds need NuGet V3 metadata endpoints for browsing and search. Some feeds
+HTTP(S) sources need NuGet V3 metadata endpoints for browsing and search. Some sources
 support restore but omit optional metadata such as release notes or vulnerability
 information.
 
-## Use a private feed
+## Use a private source
 
-Add the feed's NuGet V3 service-index URL using the name you want to select:
+Add the source's NuGet V3 service-index URL using the name you want to select:
 
 ```xml
 <configuration>
@@ -53,7 +53,7 @@ Add the feed's NuGet V3 service-index URL using the name you want to select:
 </configuration>
 ```
 
-Replace the example URL with your feed's URL. Guget reads the same credentials
+Replace the example URL with your source's URL. Guget reads the same credentials
 as `dotnet restore`, in this order:
 
 1. An environment variable named `NuGetPackageSourceCredentials_<source name>`
@@ -61,7 +61,7 @@ as `dotnet restore`, in this order:
    source key exactly, including case on Linux.
 2. A `<packageSourceCredentials>` entry for the source in any NuGet
    configuration file, including your user configuration.
-3. Credential providers, after the feed answers 401 or 403.
+3. Credential providers, after the source answers 401 or 403.
 
 Keep tokens out of committed files by referencing environment variables from
 the configuration. NuGet expands `%NAME%` in every value on all platforms.
@@ -90,13 +90,13 @@ guget restore --project ./src --file App/App.csproj --interactive
 ```
 
 The interactive restore command can prompt for authentication. Successful restore
-does not establish that Guget's metadata lookup can access the feed. For 401/403
-errors, see [authentication troubleshooting](troubleshooting.md#private-feed-authentication-fails).
+does not establish that Guget's metadata lookup can access the source. For 401/403
+errors, see [authentication troubleshooting](troubleshooting.md#private-source-authentication-fails).
 
 ## Restrict packages to sources
 
 Package Source Mapping associates package ID patterns with configured source
-names. For example, send `Contoso.*` to a company feed and other packages to
+names. For example, send `Contoso.*` to a company source and other packages to
 nuget.org:
 
 ```xml
@@ -122,17 +122,17 @@ or `*`. A `*` ends a prefix wherever it appears, so `Contoso*` and `Contoso.*`
 are both prefixes. A mapping entry for a source in a closer configuration file
 replaces the entry for that source in files further away. If mapping is
 configured and nothing matches a package, Guget has no eligible metadata source
-for it. Correct the mapping or feed availability rather
+for it. Correct the mapping or source availability rather
 than expecting fallback to an unrelated source.
 
 Inspect `patterns` in `guget sources --format json` output for the workspace.
-Public-feed enrichment is available only when the public source is configured
+Public-source enrichment is available only when the public source is configured
 and eligible for the package. A missing vulnerability notice does not establish
 complete audit coverage.
 
-## Use a local or UNC feed
+## Use a local or UNC source
 
-A directory feed can coexist with a metadata feed:
+A directory source can coexist with a metadata source:
 
 ```xml
 <configuration>
@@ -147,12 +147,12 @@ A directory feed can coexist with a metadata feed:
 Relative directory paths resolve from the configuration file. Local directories
 and UNC shares appear as `restore-only`. They can supply restore packages but
 cannot supply Guget's search or version metadata. This is expected for a local
-feed, even when restore succeeds.
+source, even when restore succeeds.
 
-A package that only local feeds supply has no version metadata, so Guget cannot
+A package that only local sources supply has no version metadata, so Guget cannot
 find its update target. `list --outdated` warns about it and exits 7, or exits 3
 when no package in the listing has metadata. `update --latest` exits 3. Use
-`update --version` to write a version that only a local feed has.
+`update --version` to write a version that only a local source has.
 
 ## How Guget finds configuration
 

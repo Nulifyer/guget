@@ -42,22 +42,27 @@ func updateTargetSummary(policy UpdateTarget) string {
 	}
 }
 
-// updateTargetFooterLabel is the short footer name of what u and U aim for.
-func updateTargetFooterLabel(policy UpdateTarget) string {
-	switch policy {
-	case UpdateTargetCompatible:
-		return "compat+pre"
-	case UpdateTargetStable:
-		return "stable"
-	default:
-		return "compat"
-	}
-}
-
 func (s *helpOverlay) refreshView() {
 	w := s.Width()
 	innerW := w - 6
 	sections := mainKeyHelpSections()
+	if len(s.app.eco.projects) > 0 {
+		// Any project outside NuGet, even in a workspace with no .NET.
+		sections = append(sections, otherEcosystemHelp(s.app.updateTarget)...)
+	}
+	packageList := [][2]string{
+		{"↑", "update available; u applies it"},
+		{"⇑", "update available, and a newer stable version exists that a target framework cannot use"},
+		{"✓", "up to date under the update target"},
+		{"▲  ~", "an installed version is vulnerable / deprecated"},
+		{"!", "an installed version does not support a target framework of its project"},
+		{".  ✗", "metadata is loading / lookup failed, or no version is on every project's sources"},
+		{"1.2.0 (2.0.0)", "Available: the update target (u), then the latest stable version (a) when it differs"},
+		{"[deps]  pin", "update needs a dependency changed first / exact-version pin"},
+	}
+	if len(s.app.eco.projects) > 0 {
+		packageList = append(packageList, [2]string{lockBehindTag, "the lockfile is behind the requested version, which the row describes; r updates the lockfile"})
+	}
 	sections = append(sections, keyHelpSection{
 		title: "Mouse", rows: [][2]string{
 			{"left click", "select rows, tabs, links, and buttons"},
@@ -93,16 +98,7 @@ func (s *helpOverlay) refreshView() {
 		},
 		{
 			title: "Package list",
-			rows: [][2]string{
-				{"↑", "update available; u applies it"},
-				{"⇑", "update available, and a newer stable version exists that a target framework cannot use"},
-				{"✓", "up to date under the update target"},
-				{"▲  ~", "an installed version is vulnerable / deprecated"},
-				{"!", "an installed version does not support a target framework of its project"},
-				{".  ✗", "metadata is loading / lookup failed, or no version is on every project's sources"},
-				{"1.2.0 (2.0.0)", "Available: the update target (u), then the latest stable version (a) when it differs"},
-				{"[deps]  pin", "update needs a dependency changed first / exact-version pin"},
-			},
+			rows:  packageList,
 		},
 		{
 			title: "Settings",

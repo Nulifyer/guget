@@ -7,11 +7,12 @@ var ignoredProjectDirs = map[string]struct{}{
 	"bin": {}, "obj": {}, "packages": {}, ".nuget": {},
 	".git": {}, ".hg": {}, ".svn": {}, ".gitlab": {}, ".github": {},
 	".vs": {}, ".idea": {}, ".vscode": {},
-	".venv": {}, "venv": {}, "env": {},
+	".venv": {}, "venv": {}, "env": {}, "__pycache__": {}, ".tox": {}, ".nox": {},
+	".mypy_cache": {}, ".pytest_cache": {}, ".ruff_cache": {}, "site-packages": {},
 	".gradle": {}, "target": {},
 	".cache": {}, "tmp": {}, "temp": {}, "vendor": {}, "coverage": {},
 	"wwwroot": {}, "public": {}, "www": {},
-	"out": {},
+	"out": {}, "testdata": {},
 }
 
 func shouldSkipProjectDir(name string) bool {

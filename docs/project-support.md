@@ -244,9 +244,9 @@ include those projects until a restore succeeds.
 
 Restore with a `packages.lock.json` in locked mode (`RestoreLockedMode`) fails
 with NU1004 once an edit changes a dependency. For such a project, Guget runs
-`dotnet restore --force-evaluate`, which regenerates the lock file. It also
+`dotnet restore --force-evaluate`, which regenerates the lockfile. It also
 does so when locked mode depends on a condition it cannot evaluate, such as
-`$(ContinuousIntegrationBuild)`. Commit the regenerated lock files with the
+`$(ContinuousIntegrationBuild)`. Commit the regenerated lockfiles with the
 edit. A restore without edits never adds `--force-evaluate`.
 
 ## Editing limits

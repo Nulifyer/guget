@@ -1,0 +1,8 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+androidx.core:core-ktx:1.12.0=debugCompileClasspath,debugRuntimeClasspath,releaseRuntimeClasspath
+com.github.bumptech.glide:glide:4.16.0=debugRuntimeClasspath,releaseRuntimeClasspath
+com.jakewharton.timber:timber:5.0.1=debugRuntimeClasspath,releaseRuntimeClasspath
+com.squareup.okhttp3:okhttp:4.12.0=debugRuntimeClasspath,releaseRuntimeClasspath
+empty=

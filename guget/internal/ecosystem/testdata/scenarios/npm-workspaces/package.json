@@ -1,0 +1,11 @@
+{
+  "name": "npm-workspaces-root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "devDependencies": {
+    "eslint": "^8.50.0",
+    "rimraf": "^3.0.2"
+  }
+}

@@ -1,0 +1,424 @@
+// Package npm is guget's adapter for the npm registry ecosystem: projects
+// installed by npm, bun, pnpm, or yarn. It reads package.json, workspace
+// definitions, and every package manager's lockfile directly, and queries
+// the registry over HTTP, without running a package manager.
+package npm
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
+	"github.com/nulifyer/guget/internal/ecosystem/osv"
+)
+
+// Adapter implements ecosystem.Adapter for npm-registry projects.
+type Adapter struct {
+	client *registryClient
+	osv    *osv.Client
+}
+
+// Options configures an Adapter. The zero value uses the real registries.
+type Options struct {
+	// HTTP performs registry requests; nil uses a default client.
+	HTTP HTTPDoer
+	// Home is the user's home directory for ~/.npmrc; empty uses os.UserHomeDir.
+	Home string
+	// Env looks up environment variables for .npmrc and npm_config_*; nil
+	// uses os.Getenv.
+	Env func(string) string
+	// OSV answers advisory queries for registries without npm's bulk
+	// advisory endpoint; nil uses the public OSV API over HTTP.
+	OSV *osv.Client
+}
+
+func New(opts Options) *Adapter {
+	a := &Adapter{client: newRegistryClient(opts), osv: opts.OSV}
+	if a.osv == nil {
+		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
+	}
+	return a
+}
+
+func (a *Adapter) ID() ecosystem.ID { return ecosystem.NPM }
+
+func (a *Adapter) Wants(name string) bool {
+	return name == "package.json" || name == "pnpm-workspace.yaml"
+}
+
+// workspace is one workspace root and the configuration its members share.
+type workspace struct {
+	dir      string
+	root     *manifest // nil for a pnpm workspace without a root package.json
+	pnpm     *yamlNode // pnpm-workspace.yaml, when present
+	pnpmPath string
+	members  []string // member manifests, excluding the root
+	tool     string
+	lockPath string
+	lock     lockfile
+}
+
+func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
+	// Registry settings and credentials may have changed since the last
+	// load; read them again.
+	a.client.resetConfig()
+	var warnings []string
+	manifests := map[string]*manifest{}
+	load := func(path string) *manifest {
+		if m, ok := manifests[path]; ok {
+			return m
+		}
+		m, err := readManifest(path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		}
+		manifests[path] = m
+		return m
+	}
+
+	var candidates []string
+	pnpmFiles := map[string]string{} // dir -> pnpm-workspace.yaml
+	for _, file := range files {
+		switch filepath.Base(file) {
+		case "package.json":
+			candidates = append(candidates, file)
+		case "pnpm-workspace.yaml":
+			pnpmFiles[filepath.Dir(file)] = file
+		}
+	}
+
+	// Workspace roots, found from package.json workspaces fields and
+	// pnpm-workspace.yaml files.
+	workspaces := map[string]*workspace{}
+	for _, file := range candidates {
+		m := load(file)
+		if m == nil {
+			continue
+		}
+		if patterns := m.workspaces().Packages; len(patterns) > 0 {
+			dir := filepath.Dir(file)
+			workspaces[dir] = &workspace{dir: dir, root: m, members: expandWorkspaceGlobs(dir, patterns)}
+		}
+	}
+	for dir, file := range pnpmFiles {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", file, err))
+			continue
+		}
+		doc := parseYAMLite(data)
+		ws := workspaces[dir]
+		if ws == nil {
+			ws = &workspace{dir: dir}
+			if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
+				ws.root = load(filepath.Join(dir, "package.json"))
+			}
+			workspaces[dir] = ws
+		}
+		ws.pnpm, ws.pnpmPath = doc, file
+		if packages := doc.get("packages"); packages != nil {
+			ws.members = expandWorkspaceGlobs(dir, packages.items)
+		}
+	}
+
+	// Every manifest is a project: candidates the walk found plus workspace
+	// members, which may sit in directories the walk skips (packages/).
+	memberOf := map[string]*workspace{}
+	all := map[string]bool{}
+	for _, file := range candidates {
+		all[file] = true
+	}
+	for _, ws := range workspaces {
+		ws.tool, ws.lockPath = detectTool(ws.dir, ws.root)
+		if ws.pnpm != nil && ws.tool == "npm" && ws.lockPath == "" {
+			ws.tool = "pnpm"
+		}
+		ws.lock, warnings = openLock(ws.lockPath, warnings)
+		for _, member := range ws.members {
+			if member == filepath.Join(ws.dir, "package.json") {
+				continue
+			}
+			all[member] = true
+			// The innermost workspace wins for nested workspaces.
+			if prev := memberOf[member]; prev == nil || len(ws.dir) > len(prev.dir) {
+				memberOf[member] = ws
+			}
+		}
+	}
+
+	paths := make([]string, 0, len(all))
+	for path := range all {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	names := map[string]*manifest{} // package name -> manifest, for workspace links
+	for _, path := range paths {
+		if m := load(path); m != nil && m.Name != "" {
+			names[m.Name] = m
+		}
+	}
+
+	var projects []ecosystem.Project
+	yarnrcs := map[string]*yamlNode{}             // .yarnrc.yml path -> document
+	overrides := map[string]map[string]override{} // root dir + tool -> overrides
+	for _, path := range paths {
+		m := load(path)
+		if m == nil {
+			continue
+		}
+		dir := filepath.Dir(path)
+		ws := memberOf[path]
+		project := ecosystem.Project{Ecosystem: ecosystem.NPM, Manifest: path, Name: m.Name}
+		if project.Name == "" {
+			project.Name = filepath.Base(dir)
+		}
+		var lock lockfile
+		lockDir := dir
+		switch {
+		case ws != nil:
+			project.WorkspaceRoot = filepath.Join(ws.dir, "package.json")
+			if ws.root == nil && ws.pnpmPath != "" {
+				project.WorkspaceRoot = ws.pnpmPath
+			}
+			project.Tool, project.Lockfile, lock, lockDir = ws.tool, ws.lockPath, ws.lock, ws.dir
+		case workspaces[dir] != nil:
+			self := workspaces[dir]
+			project.Tool, project.Lockfile, lock = self.tool, self.lockPath, self.lock
+			ws = self
+		default:
+			project.Tool, project.Lockfile = detectTool(dir, m)
+			lock, warnings = openLock(project.Lockfile, warnings)
+		}
+		rel, _ := filepath.Rel(lockDir, dir)
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			rel = ""
+		}
+		registries := a.client.projectConfig(project)
+		catalogs := catalogSources{ws: ws}
+		if a.client.projectFlavor(project) == flavorYarnBerry {
+			// Yarn 4.10+ reads catalogs from .yarnrc.yml at the project root,
+			// and nowhere else.
+			catalogs = catalogSources{yarnrcPath: filepath.Join(lockDir, ".yarnrc.yml")}
+			catalogs.yarnrc, warnings = yarnrcAt(yarnrcs, catalogs.yarnrcPath, warnings)
+		}
+		overrideKey := lockDir + "\x00" + project.Tool
+		if _, ok := overrides[overrideKey]; !ok {
+			overrides[overrideKey] = loadOverrides(lockDir, project.Tool)
+		}
+		for _, section := range dependencySections {
+			for _, name := range m.order[section] {
+				spec := m.sections[section][name]
+				dep := ecosystem.Dependency{Name: name, Kind: section, Role: sectionRoles[section], Spec: spec, EffectiveSpec: spec, VersionOwner: path}
+				if strings.HasPrefix(spec, "catalog:") {
+					catalog := strings.TrimPrefix(spec, "catalog:")
+					owner, effective := catalogs.entry(catalog, name)
+					if owner == "" {
+						dep.Edit = ecosystem.EditSupport{Reason: "the catalog entry for " + name + " was not found"}
+					} else {
+						dep.VersionOwner, dep.EffectiveSpec = owner, effective
+						dep.Via, dep.VersionRef = ecosystem.ViaCatalog, catalogRef(catalog, name)
+					}
+				}
+				// A dependency on a sibling workspace member links to it,
+				// whether declared with workspace: or with a version range.
+				sibling := names[name]
+				linked := strings.HasPrefix(spec, "workspace:") || (sibling != nil && ws != nil && memberOf[sibling.path] == ws)
+				if !linked {
+					applyOverride(&dep, overrides[overrideKey], project)
+				}
+				if lock != nil {
+					dep.Resolved = lock.resolved(rel, m.Name, name, spec)
+					if dep.Resolved == "" && dep.EffectiveSpec != spec {
+						// yarn locks a catalog or resolution by its range.
+						dep.Resolved = lock.resolved(rel, m.Name, name, dep.EffectiveSpec)
+					}
+				}
+				if linked && sibling != nil {
+					dep.Resolved = sibling.Version
+				}
+				switch {
+				case linked:
+					dep.Edit = ecosystem.EditSupport{Reason: "workspace link to another project in this workspace"}
+				case dep.Edit.Reason == "":
+					dep.Edit = editSupport(dep.EffectiveSpec)
+					if !dep.Edit.Supported && dep.VersionOwner != path {
+						owner, _ := filepath.Rel(dir, dep.VersionOwner)
+						dep.Edit.Reason = fmt.Sprintf("%s sets the version: %s", filepath.ToSlash(owner), dep.Edit.Reason)
+					}
+				}
+				if !linked && registryPackage(dep.EffectiveSpec) {
+					dep.Source = registries.registryFor(name)
+				}
+				project.Dependencies = append(project.Dependencies, dep)
+			}
+		}
+		if project.Dependencies == nil {
+			project.Dependencies = []ecosystem.Dependency{}
+		}
+		project.Inputs = a.projectInputs(project, dir, lockDir)
+		projects = append(projects, project)
+	}
+	return projects, warnings
+}
+
+func openLock(path string, warnings []string) (lockfile, []string) {
+	if path == "" {
+		return nil, warnings
+	}
+	lock, err := readLockfile(path)
+	if err != nil {
+		return nil, append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+	}
+	return lock, warnings
+}
+
+// detectTool decides which package manager installs the project in dir:
+// the packageManager field wins, then the lockfile present, then npm.
+func detectTool(dir string, m *manifest) (tool, lockPath string) {
+	if m != nil && m.PackageManager != "" {
+		tool = m.PackageManager
+		if at := strings.IndexByte(tool, '@'); at > 0 {
+			tool = tool[:at]
+		}
+	}
+	for _, candidate := range lockfileNames {
+		path := filepath.Join(dir, candidate.name)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if tool == "" || tool == candidate.tool {
+			return candidate.tool, path
+		}
+	}
+	if tool == "" {
+		tool = "npm"
+	}
+	return tool, ""
+}
+
+// catalogSources is where a project's catalog: specs resolve: a yarn 2+
+// project's .yarnrc.yml, or its workspace's pnpm-workspace.yaml and root
+// package.json.
+type catalogSources struct {
+	ws         *workspace
+	yarnrc     *yamlNode
+	yarnrcPath string
+}
+
+func (s catalogSources) entry(catalog, pkg string) (owner, spec string) {
+	if s.yarnrcPath != "" {
+		if node := yamlCatalogEntry(s.yarnrc, catalog, pkg); node != nil && node.scalar != "" {
+			return s.yarnrcPath, node.scalar
+		}
+		return "", ""
+	}
+	return catalogEntry(s.ws, catalog, pkg)
+}
+
+// yamlCatalogEntry finds pkg in the catalog block of a pnpm-workspace.yaml
+// or .yarnrc.yml: catalog (or catalogs.default) for the default catalog,
+// catalogs.<name> otherwise.
+func yamlCatalogEntry(doc *yamlNode, catalog, pkg string) *yamlNode {
+	if doc == nil {
+		return nil
+	}
+	if catalog == "" || catalog == "default" {
+		if node := doc.get("catalog", pkg); node != nil {
+			return node
+		}
+		return doc.get("catalogs", "default", pkg)
+	}
+	return doc.get("catalogs", catalog, pkg)
+}
+
+// yarnrcAt reads and caches a .yarnrc.yml; a missing file is nil.
+func yarnrcAt(cache map[string]*yamlNode, path string, warnings []string) (*yamlNode, []string) {
+	if doc, ok := cache[path]; ok {
+		return doc, warnings
+	}
+	data, err := os.ReadFile(path)
+	var doc *yamlNode
+	switch {
+	case err == nil:
+		doc = parseYAMLite(data)
+	case !os.IsNotExist(err):
+		warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+	}
+	cache[path] = doc
+	return doc, warnings
+}
+
+// applyOverride points dep at a top-level override of its package, which
+// decides what installs whatever the dependency's own spec says.
+func applyOverride(dep *ecosystem.Dependency, overrides map[string]override, project ecosystem.Project) {
+	// A peer range states compatibility; overriding the installed copy does
+	// not change what the project should declare.
+	if dep.Kind == "peerDependencies" || (!registryPackage(dep.Spec) && !strings.HasPrefix(dep.Spec, "catalog:")) {
+		return
+	}
+	ov, ok := overrides[dep.Name]
+	if !ok {
+		return
+	}
+	// npm refuses (EOVERRIDE) to override a dependency of the root package
+	// unless the two specs are equal; when they are, UpdateVersion changes
+	// both. When they differ npm cannot install, so the spec is left alone.
+	if project.Tool == "npm" && ov.owner == project.Manifest && ov.spec != dep.Spec {
+		return
+	}
+	dep.VersionOwner, dep.EffectiveSpec, dep.Edit = ov.owner, ov.spec, ecosystem.EditSupport{}
+	dep.Via, dep.VersionRef = ecosystem.ViaOverride, ov.path[len(ov.path)-1]
+}
+
+// catalogEntry resolves "catalog:<name>" for package pkg against the
+// workspace's catalogs: pnpm-workspace.yaml first, then the root package.json.
+// It returns the file that owns the entry and its spec.
+func catalogEntry(ws *workspace, catalog, pkg string) (owner, spec string) {
+	if ws == nil {
+		return "", ""
+	}
+	if node := yamlCatalogEntry(ws.pnpm, catalog, pkg); node != nil && node.scalar != "" {
+		return ws.pnpmPath, node.scalar
+	}
+	if ws.root != nil {
+		if value, ok := ws.root.catalog(catalog)[pkg]; ok {
+			return ws.root.path, value
+		}
+	}
+	return "", ""
+}
+
+// registryPackage reports whether spec names a version of a registry package
+// (as opposed to a workspace link, alias, git, file, or URL dependency).
+func registryPackage(spec string) bool {
+	if spec == "" || spec == "*" || spec == "latest" {
+		return true
+	}
+	for _, prefix := range []string{"workspace:", "catalog:", "npm:", "file:", "link:", "git", "http:", "https:", "github:", "portal:", "patch:"} {
+		if strings.HasPrefix(spec, prefix) {
+			return false
+		}
+	}
+	if strings.Contains(spec, "/") && !strings.ContainsAny(spec, "<>=^~ ") {
+		return false // user/repo GitHub shorthand
+	}
+	return true
+}
+
+func editSupport(spec string) ecosystem.EditSupport {
+	switch {
+	case strings.HasPrefix(spec, "workspace:"):
+		return ecosystem.EditSupport{Reason: "workspace link to another project in this workspace"}
+	case !registryPackage(spec):
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q does not name a registry version", spec)}
+	}
+	if _, ok := npmsemver.RangeStyle(spec); !ok {
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a single version guget can rewrite", spec)}
+	}
+	return ecosystem.EditSupport{Supported: true}
+}

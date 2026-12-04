@@ -86,6 +86,7 @@ const (
 	Flag_NoMouse        = "no-mouse"
 	Flag_NoUpdateCheck  = "no-update-check"
 	Flag_IncludeIgnored = includeIgnoredFlag
+	Flag_Select         = "select"
 )
 
 type BuiltFlags struct {
@@ -100,6 +101,9 @@ type BuiltFlags struct {
 	NoUpdateCheck bool
 	// IncludeIgnored searches paths excluded by .gitignore rules.
 	IncludeIgnored bool
+	// Select is the manifest of the project to select once the workspace
+	// loads, so an editor can open a workspace member at its workspace root.
+	Select string
 	// UpdateTarget is the update-target setting; it has no TUI flag.
 	UpdateTarget string
 }
@@ -116,6 +120,7 @@ func BuildFlags(flags map[string]IParsedFlag) BuiltFlags {
 		NoMouse:        GetFlag[bool](flags, Flag_NoMouse),
 		NoUpdateCheck:  GetFlag[bool](flags, Flag_NoUpdateCheck),
 		IncludeIgnored: GetFlag[bool](flags, Flag_IncludeIgnored),
+		Select:         GetFlag[string](flags, Flag_Select),
 	}
 }
 
@@ -170,6 +175,12 @@ func registerCLIFlags(settings Settings) {
 			return dir
 		},
 		Description: "Set the target project directory (defaults to current working directory)",
+	})
+	RegisterFlag(Flag[string]{
+		Name:        Flag_Select,
+		Aliases:     []string{"--select"},
+		Default:     Optional(""),
+		Description: "Select the project with this manifest (such as a workspace member's package.json) once the workspace loads",
 	})
 	RegisterFlag(Flag[string]{
 		Name:        Flag_LogFile,
@@ -259,6 +270,7 @@ func main() {
 	defer stopTUI()
 
 	settings := effectiveSettings()
+	setEnabledEcosystems(settings.Ecosystems)
 	builtFlags := initCLI(settings)
 	initTheme(builtFlags.Theme, builtFlags.NoColor)
 
@@ -291,7 +303,15 @@ func main() {
 	logInfo("Starting guget with project directory: %s", fullProjectPath)
 
 	m := NewApp(fullProjectPath, &workspaceSnapshot{}, buf.Lines(), builtFlags)
-	p := ui.NewRuntime(tuiCtx, m)
+	var root ui.Component = m
+	if builtFlags.Select != "" {
+		manifest, err := filepath.Abs(builtFlags.Select)
+		if err != nil {
+			logFatal("Couldn't get absolute path for --select: %v", err)
+		}
+		root = withStartupSelection(m, manifest)
+	}
+	p := ui.NewRuntime(tuiCtx, root)
 	m.lifecycle = p.Context()
 
 	// Wire up live log forwarding to the TUI now that the program exists.

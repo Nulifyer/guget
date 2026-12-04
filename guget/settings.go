@@ -16,6 +16,7 @@ const (
 	settingVerbosity    = "verbosity"
 	settingColor        = "color"
 	settingUpdateTarget = "update-target"
+	settingEcosystems   = "ecosystems"
 )
 
 var verbosityLevels = []string{"none", "error", "err", "warn", "warning", "info", "debug", "dbg", "trace", "trc"}
@@ -74,6 +75,10 @@ func settingKeys() []userconfig.Key {
 			Name: settingUpdateTarget, Default: "compatible-stable", Validate: oneOf(updateTargets),
 			Description: "versions package updates aim for: compatible-stable, compatible, or stable",
 		},
+		{
+			Name: settingEcosystems, Default: allEcosystems, Validate: parseEcosystems,
+			Description: "package ecosystems guget reads: all, or a list such as nuget or nuget,npm",
+		},
 	}
 }
 
@@ -86,6 +91,7 @@ type Settings struct {
 	Verbosity    string
 	Color        bool
 	UpdateTarget string
+	Ecosystems   string
 
 	Values userconfig.Values
 }
@@ -105,6 +111,7 @@ func loadSettings(env userconfig.Environment) Settings {
 		Verbosity:    get(settingVerbosity),
 		Color:        get(settingColor) == "true",
 		UpdateTarget: get(settingUpdateTarget),
+		Ecosystems:   get(settingEcosystems),
 		Values:       values,
 	}
 }

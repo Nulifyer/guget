@@ -25,6 +25,11 @@ guget list --project ./src
 Without a command, `guget` and `guget ./src` start the TUI. `--no-color` is
 accepted everywhere but has no effect on CLI output, which is never colored.
 
+`list`, `show`, `update`, `restore`, and `detect` also cover npm, LibMan, Go,
+Cargo, Python, and Maven/Gradle projects; see
+[other ecosystems](#other-ecosystems). `sources`, `search`, `add`, and
+`remove` work on NuGet packages only.
+
 ## Inspect packages
 
 ```bash
@@ -32,8 +37,10 @@ guget list --project ./src --format json
 guget show Newtonsoft.Json --project ./src --format json
 ```
 
-`list` returns one row per project, package, and target framework. Rows are
-sorted by package ID ignoring case, then project path, then framework. Listing
+`list` returns one row per project, package, and target framework for .NET
+projects, and one row per declaration for the projects of
+[other ecosystems](#other-ecosystems). Rows are sorted by package ID ignoring
+case, then ecosystem, then project path, then framework. Listing
 distinguishes the requested version expression from the restored version.
 When restore metadata or MSBuild evaluation is missing, the affected values are
 `null`, a warning explains why, and the command exits 7. Inspect `warnings`
@@ -112,6 +119,7 @@ Package rows have these fields:
 
 | Field | Meaning |
 | --- | --- |
+| `ecosystem` | `nuget`, or the [other ecosystem](#other-ecosystems) of the row. |
 | `project` | Project file name. |
 | `projectPath` | Absolute project path, as the workspace scan found it. |
 | `package` | Package ID. |
@@ -130,6 +138,7 @@ Package rows have these fields:
 | `global` | `true` for a `GlobalPackageReference`, which applies to every project importing its file. |
 | `privateAssets` | The reference's `PrivateAssets`, such as `All` for a global package, or `null`. |
 | `download` | `true` for a read-only `PackageDownload` row. Downloads are restore-only and not dependencies. |
+| `kind`, `role`, `via`, `versionRef`, `source` | Set for other ecosystems' rows and `null` for NuGet; see [other ecosystems](#other-ecosystems). |
 
 These fields are `null`, or `[]` for arrays, until metadata is fetched:
 
@@ -140,10 +149,13 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. |
-| `advisories` | Those vulnerabilities as objects with `severity` (`low`, `moderate`, `high`, or `critical`) and `url`. |
+| `advisories` | Those vulnerabilities as objects with `title`, `severity` (`low`, `moderate`, `high`, or `critical`), `url`, `range`, and `fixed`. NuGet gives no title, range, or fixed version, so those are `null` on NuGet rows. |
 | `deprecated` | `true` when the row's version is deprecated. |
 | `deprecationReasons` | Reasons the source gives, such as `Legacy` or `CriticalBugs`. |
 | `alternatePackage` | Package the source recommends instead, or `null`. |
+| `metadataError` | Why another ecosystem's registry could not answer for the row, or `null`. Always `null` for NuGet. |
+| `advisoryError` | Why advisories were not checked for another ecosystem's row, or `null`. `vulnerable` is then `null`. |
+| `lockfileBehind` | `true` when another ecosystem's lockfile resolves an older version than the manifest asks for. Always `false` for NuGet. |
 
 The document's `updateTarget` key names the update target the rows used, or
 is `null` when no metadata was fetched.
@@ -159,7 +171,7 @@ guget search Newtonsoft.Json --project ./src --source nuget.org --format json --
 `--source` takes a configured source name and can be repeated. Check names
 with `sources` first; an unknown name exits 1. Search stops after 30 seconds
 unless you pass `--timeout`. Search returns package results, not a complete
-version history or a compatibility guarantee. Local and UNC feeds support
+version history or a compatibility guarantee. Local and UNC sources support
 restore but cannot supply search metadata, so search skips them with a warning
 and still exits 0. When some sources fail, the results come from the rest and
 the command exits 7. When every searched source fails, it exits 3. See
@@ -175,7 +187,7 @@ Source rows have these fields:
 | --- | --- |
 | `name` | Source name from NuGet.Config. |
 | `url` | Source URL with credentials redacted. |
-| `capability` | `metadata` for HTTP sources, `restore-only` for local and UNC feeds. |
+| `capability` | `metadata` for HTTP sources, `restore-only` for local and UNC sources. |
 | `mapped` | `true` when package source mapping assigns patterns to the source. |
 | `patterns` | Mapped package patterns, or `[]`. |
 
@@ -303,6 +315,9 @@ evaluated, so they cannot stop the plan:
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --all --dry-run --format json
 ```
 
+For [other ecosystems](#update-other-ecosystems), `--file` of `update` and
+`restore` also takes a manifest, such as `web/package.json`.
+
 Choose either `--file` or `--all`; both or neither exits 1. `add` requires one
 or more `--file` values. Changes to a shared central version may affect
 additional projects even when only one reference was selected. See
@@ -356,9 +371,11 @@ guget restore --project ./src --all --format json
 
 Restore runs `dotnet restore` for each project in turn. A failing project does
 not stop the others; the command exits 6 when any project failed. `dotnet`
-output goes to stderr, and the result rows go to stdout.
+output goes to stderr, and the result rows go to stdout. In a workspace with
+other ecosystems, `restore` also updates lockfiles; see
+[restore other ecosystems](#restore-other-ecosystems).
 
-For feed authentication that needs a prompt, run in an interactive terminal:
+For source authentication that needs a prompt, run in an interactive terminal:
 
 ```bash
 guget restore --project ./src --file App/App.csproj --interactive
@@ -368,7 +385,7 @@ On add, update, and remove, `--restore` also restores every project an edit
 affects: projects that read a changed shared file, such as
 `Directory.Packages.props`, and projects that reference those, directly or
 through other projects. Guget restores them in dependency order and prints
-each added project and why on stderr. A project whose lock file is in locked
+each added project and why on stderr. A project whose lockfile is in locked
 mode is restored with `--force-evaluate`, so NuGet regenerates its
 `packages.lock.json`. `guget restore` on its own restores only the projects
 you name and never adds `--force-evaluate`. See
@@ -382,8 +399,11 @@ Restore rows, in `projects`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `project` | Project file name. |
-| `projectPath` | Absolute project path. |
+| `ecosystem` | `nuget`, or the ecosystem whose lockfile was updated. |
+| `project` | Project file name, or the other ecosystem's project name. |
+| `projectPath` | Absolute project or manifest path. |
+| `command` | Command Guget ran, such as `dotnet restore App.csproj` or `npm install --package-lock-only --ignore-scripts`. |
+| `lockfile` | Lockfile the command updates, or `null` for a .NET project. |
 | `status` | `succeeded` or `failed`. |
 | `error` | Why the restore failed, or `null`. |
 
@@ -418,16 +438,284 @@ Setting rows, in `settings`, have these fields:
 `set` and `unset` exit 1 for an unknown key or a value that is not allowed,
 before touching the file, and exit 5 when the file cannot be written.
 
+## Detect ecosystems
+
+`detect` lists every project Guget recognizes, by ecosystem. It only reads
+files: it does not contact a registry, run MSBuild, or start a package
+manager. Editors use it to decide which features to enable. `detect` reports
+only the ecosystems the [`ecosystems` setting](settings.md#ecosystems) turns
+on, and `manifestNames` and `manifestPatterns` list only their files.
+
+```bash
+guget detect --project ./src --format json
+guget detect --project ./src --format table
+```
+
+```text
+ECOSYSTEM  TOOL    PROJECT          PATH              PACKAGES
+nuget      dotnet  App              App/App.csproj
+npm        npm     web              web/package.json  2
+go         go      example.com/svc  svc/go.mod        1
+cargo      cargo   tool             tool/Cargo.toml   1
+```
+
+`detect` accepts `--project`, `--include-ignored`, `--format`, `--output`, and
+`--no-headers`. Its rows, in `projects`, have these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `ecosystem` | `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, or `maven`. |
+| `project` | Project name: the package or module name, or the file or folder name. |
+| `projectPath` | Manifest path relative to the workspace, with `/` separators, or absolute when it lies outside. |
+| `tool` | Package manager: `dotnet`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `libman`, `none` for vendored libraries, `go`, `cargo`, `uv`, `poetry`, `pdm`, `pip-tools`, `pip`, `maven`, or `gradle`. |
+| `lockfile` | Lockfile path, in the same form as `projectPath`, or `null`. Always `null` for NuGet. |
+| `workspaceRoot` | Manifest of the workspace the project belongs to, or `null` for a standalone project or the root itself. |
+| `packages` | Number of declared packages, or `null` for NuGet, whose declarations need project evaluation. |
+
+The document also has `ecosystems`, one summary per ecosystem present, in the
+order of the table above, and `elapsedMs`, the time the scan took:
+
+| Field | Meaning |
+| --- | --- |
+| `ecosystem` | Ecosystem ID. |
+| `projects` | Number of its projects. |
+| `tools` | Its package managers, sorted. |
+| `features` | Commands that support it: `tui`, `list`, `show`, and `update` for every ecosystem; `restore` for every ecosystem but LibMan, which has no lockfile; and `search`, `sources`, `add`, and `remove` for NuGet only. |
+
+Libraries copied into a .NET project's `wwwroot/lib` without a `libman.json`
+are listed as a LibMan project with the tool `none` only when the workspace
+also has projects of another ecosystem than NuGet.
+
+## Other ecosystems
+
+`list`, `show`, `update`, and `restore` work on every ecosystem the
+[`ecosystems` setting](settings.md#ecosystems) turns on: NuGet, npm, LibMan,
+Go, Cargo, Python, and Maven/Gradle. For ecosystems other than NuGet, Guget
+reads manifests and lockfiles itself and asks registries over HTTP. It runs a
+package manager only to update a lockfile. The commands offer the same
+versions as the TUI's `u` and `a`, and update the same lockfiles as `r` and
+`R`.
+
+`--ecosystem` keeps one ecosystem, by its ID: `nuget`, `npm`, `libman`, `go`,
+`cargo`, `pypi`, or `maven`. Repeat it, or give a comma list:
+
+```bash
+guget list --project ./src --ecosystem npm,go --format json
+guget list --project ./src --ecosystem cargo --outdated --format json
+guget show react --project ./src --format json
+```
+
+An `--ecosystem` that the `ecosystems` setting turns off adds a warning, in
+the JSON `warnings` too. When it turns off every ecosystem `--ecosystem`
+names, the command exits 4. `--ecosystem libman` also lists the client
+libraries copied into a .NET project's `wwwroot/lib`, which Guget otherwise
+lists only beside another ecosystem's projects.
+
+### List other ecosystems
+
+`list` and `show` work in a workspace without .NET projects, and with NuGet
+turned off. An other-ecosystem row describes one declaration:
+
+- `project` is the name the TUI shows: the package or module name, or the
+  folder name.
+- `projectPath` is the absolute manifest path, such as
+  `/path/to/src/web/package.json`.
+- `requestedExpression` is the version expression as written, such as
+  `^18.2.0` or `catalog:`. It is `null` for a vendored library.
+- `resolvedVersion` is the installed version from the lockfile or the
+  vendored files, or `null`.
+- `versionOwner` is the file whose edit changes the version: the manifest, or
+  the file that holds a shared entry such as a catalog.
+- `direct` is `false` only for a Go `// indirect` requirement.
+- `targetFramework` is `null` and `targetFrameworks` is `[]`, so
+  `--framework` leaves these rows out.
+- `implicit`, `locked`, `global`, and `download` are `false`, and
+  `privateAssets` and `alternatePackage` are `null`.
+
+These fields describe the declaration, and are `null` for NuGet rows:
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | Declaring section in the ecosystem's own words, such as `devDependencies` (npm), `require` (Go), `dev-dependencies` (Cargo), a dependency group (Python), `testImplementation` (Gradle), `library` (LibMan), or `vendored`. |
+| `role` | `dev`, `peer`, `optional`, `build`, `compile`, `indirect`, `platform`, `managed`, `parent`, or `vendored`; `null` for an ordinary runtime dependency. These are the TUI's [tags](tui.md#read-the-package-list). |
+| `via` | `catalog`, `property`, `workspace`, or `override` when the version comes from a shared entry, or `null`. |
+| `versionRef` | Name of that shared entry, such as a catalog key or a property, or `null`. |
+| `source` | Registry URL or LibMan provider, or `null` for a workspace link or a path dependency. With metadata, a Maven row shows the repository that answered. |
+
+`--metadata`, `--outdated`, `--vulnerable`, and `--deprecated` assess these
+rows too:
+
+- `updateTarget` is the version `update --latest` writes, under the
+  [update target](settings.md#other-ecosystems): the newest version the
+  declared range allows, or under `stable` the latest version. It is `null`
+  when nothing newer qualifies. `--outdated` keeps rows that have one, as for
+  NuGet.
+- `latestStable` and `latestVersion` are both the version the registry
+  recommends, such as npm's `latest` tag.
+- `deprecated` is `true` when the installed version is deprecated, yanked, or
+  retracted. `deprecationReasons` holds the registry's message.
+- `advisories` lists the vulnerabilities that affect the installed version,
+  with `title`, `severity` (`low`, `moderate`, `high`, `critical`, or
+  `unknown`), `url`, `range` (the vulnerable range the advisory states), and
+  `fixed` (the lowest fixed version, or `null`).
+- `metadataError` says why the registry could not answer. The version fields
+  then stay `null`.
+- `advisoryError` says why advisories were not checked. `vulnerable` is then
+  `null`.
+- `lockfileBehind` is `true` when `resolvedVersion` is older than the version
+  `requestedExpression` asks for. `vulnerable`, `advisories`, `deprecated`,
+  and `updateTarget` then describe the requested version, as the TUI's row
+  does, until `restore` updates the lockfile.
+
+A row without a `source` is never assessed. A vendored library whose folder
+names no npm package is left unassessed, and one warning counts such
+libraries.
+
+Guget sends a package name to the public OSV database only when the package
+came from the ecosystem's public registry. A private package gets an
+`advisoryError` such as `not checked: found only in nexus.example.com`. That
+gap is deliberate, so it does not make the result partial. Any other
+`metadataError` or `advisoryError` adds one warning per registry problem,
+naming up to three packages, and the command exits 7. When every NuGet
+source fails and no other ecosystem's projects are listed, `list` exits 3.
+See [vulnerabilities and privacy](tui.md#vulnerabilities-and-privacy).
+
+The table adds an `ECOSYSTEM` column when a row is not NuGet, so a
+NuGet-only listing looks as it always has.
+
+A row of `list --metadata --format json`:
+
+```json
+{
+  "ecosystem": "npm",
+  "project": "web",
+  "projectPath": "/path/to/src/web/package.json",
+  "package": "typescript",
+  "requestedExpression": "^5.4.0",
+  "resolvedVersion": "5.4.5",
+  "ownerPath": "/path/to/src/web/package.json",
+  "referenceOwner": "/path/to/src/web/package.json",
+  "versionOwner": "/path/to/src/web/package.json",
+  "targetFramework": null,
+  "targetFrameworks": [],
+  "direct": true,
+  "implicit": false,
+  "editSupported": true,
+  "editReason": null,
+  "locked": false,
+  "global": false,
+  "privateAssets": null,
+  "download": false,
+  "kind": "devDependencies",
+  "role": "dev",
+  "via": null,
+  "versionRef": null,
+  "source": "https://registry.npmjs.org/",
+  "updateTarget": "5.9.3",
+  "updateTargetCompatibility": null,
+  "latestStable": "5.9.3",
+  "latestVersion": "5.9.3",
+  "vulnerable": false,
+  "advisories": [],
+  "deprecated": false,
+  "deprecationReasons": [],
+  "alternatePackage": null,
+  "metadataError": null,
+  "advisoryError": null,
+  "lockfileBehind": false
+}
+```
+
+### Update other ecosystems
+
+`update` finds the ecosystem that declares the package. `--file` takes a
+manifest, and `--all` covers every declaration of the package in that
+ecosystem:
+
+```bash
+guget update react --latest --project ./src --all --dry-run --format json
+guget update serde --latest-stable --project ./src --file tool/Cargo.toml
+guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
+```
+
+| Flag | Writes | TUI key |
+| --- | --- | --- |
+| `--latest` | The newest version the declared range allows, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
+| `--latest-compatible` | The newest version the declared range allows. | `u` |
+| `--latest-stable` | The latest version, outside the range if need be. | `a` |
+| `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
+
+The range keeps its style: `^1.2.3` becomes `^1.3.0`. A version from a shared
+entry, such as a catalog, a property, or `[workspace.dependencies]`, is
+changed in that entry, and the plan lists that file once. Each declaration
+moves to its own target, and a declaration already at or past its target is
+left alone, so `update` never lowers a version. `--include-pinned` applies to
+NuGet only.
+
+When more than one ecosystem declares the package, such as a NuGet package
+and an npm package with the same name, `update` exits 4 and asks for
+`--ecosystem`. A declaration Guget cannot edit, such as an npm `workspace:`
+link or a Cargo path dependency, is left out with a warning that gives the
+reason, as in the TUI's [read-only rows](tui.md#read-only-rows). When no
+selected declaration can be edited, the command exits 4.
+
+`update` edits only the manifest. A warning names the lockfile and suggests
+`--restore`, which then runs the lockfile command, as `r` does. A failed
+lockfile update exits 6 after the edit. When no registry supplies the
+package, `update --latest` exits 3; when some declarations get no metadata,
+the others are still updated, a warning names the problem, and the command
+exits 7.
+
+`add` and `remove` work on NuGet packages only. For another ecosystem's
+package they exit 4 and say to use its package manager.
+
+### Restore other ecosystems
+
+`restore` updates other ecosystems' lockfiles with their package managers,
+running the commands listed in
+[update lockfiles](tui.md#update-lockfiles):
+
+```bash
+guget restore --project ./src --all
+guget restore --project ./src --file web/package.json
+guget restore --project ./src --all --ecosystem npm,cargo --format json
+```
+
+`--all` restores every .NET project and updates every lockfile Guget can, as
+`R` does in the TUI. `--file` with a manifest updates that project's
+lockfile, as `r` does. Members of a workspace share their root's lockfile, so
+the command runs once, in the root's directory. `--ecosystem` keeps only the
+named ecosystems. .NET projects are restored first, then the lockfiles, and
+the package managers' output goes to stderr.
+
+A manifest without a lockfile, and LibMan, which has none, exit 4 with the
+reason. When there is nothing to restore at all, the command exits 4. A failed
+lockfile update does not stop the others; the command exits 6.
+
+### NuGet turned off
+
+With `nuget` left out of the `ecosystems` setting, `sources`, `search`, `add`,
+and `remove` exit 4. The message names where the setting comes from and how
+to change it, for example:
+
+```text
+guget: NuGet is turned off by GUGET_ECOSYSTEMS=npm; unset it or add nuget to it
+```
+
+`list`, `show`, `update`, and `restore` work on the ecosystems that are
+turned on. A value of `ecosystems` that Guget does not understand adds a
+warning to every command that reads a workspace.
+
 ## Choose an output format
 
 Every command that produces rows accepts `--format`, `--output`, and
 `--no-headers`. That covers `list`, `show`, `sources`, `search`, `add`,
-`update`, `remove`, `restore`, and `config show`. `--format` takes one of these values:
+`update`, `remove`, `restore`, `detect`, and `config show`. `--format` takes one of these values:
 
 | Format | Output |
 | --- | --- |
-| `table` | Aligned columns with a header row. |
-| `tsv` | Tab-separated columns with a header row. |
+| `table` | Aligned columns with a header row. File paths inside the workspace are shown relative to it. |
+| `tsv` | Tab-separated columns with a header row. File paths are absolute, as in JSON. |
 | `json` | One document with the rows, warnings, and status. |
 | `jsonl` | One JSON row per line. |
 | A Go template | One line per row, rendered from the template. |
@@ -472,7 +760,7 @@ guget list --project ./src --format '{{.package}} {{join .targetFrameworks ","}}
 ```
 
 Guget checks the template and its field names before it reads the workspace,
-runs MSBuild, or contacts a feed. A syntax error or an unknown field exits 1 and
+runs MSBuild, or contacts a source. A syntax error or an unknown field exits 1 and
 lists the valid fields. Guget also runs the template once on a sample row with
 every field empty and one item in each list. An error such as reading a field
 of a text value, for example `{{.status.x}}` on a `restore` row, exits 1 as
@@ -531,6 +819,7 @@ The rows sit under a key named for the command:
 | `search` | `results` | `workspace`, `query`, `warnings` |
 | `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings` |
 | `restore` | `projects` | `workspace`, `warnings` |
+| `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
 
 `status` is one of these values:
@@ -553,9 +842,10 @@ with `--restore`, `skipped` when no edit was needed, `succeeded`, or `failed`.
 A failed edit can list `rolledBack`, `conflicting`, and `unrecovered` paths.
 Inspect unrecovered files and preserved external edits before retrying.
 
-Paths in every command use the absolute form of the workspace scan. Guget does
-not resolve symbolic links in output, so `list`, `show`, plans, and `restore`
-report one file the same way.
+Paths in every command except `detect` use the absolute form of the
+workspace scan. Guget does not resolve symbolic links in output, so `list`,
+`show`, plans, and `restore` report one file the same way. `detect` reports
+paths relative to the workspace, with `/` separators.
 
 ### Errors
 
@@ -600,7 +890,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, or a `--file` that is not a discovered project. |
 | `2` | Workspace or evaluation failure: bad `--project`, no projects, or `dotnet` and MSBuild unavailable or failing where an edit needs evaluation. |
 | `3` | Source, authentication, or metadata failure. |
-| `4` | Edit refused by ownership, pin, or version-selection policy. |
+| `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
@@ -616,14 +906,15 @@ accepts `--timeout` can also return 124.
 
 | Command | Other codes |
 | --- | --- |
-| `list` | 2, 3, 5, 7 |
-| `show` | 2, 5, 7 |
-| `sources` | 2, 5 |
-| `search` | 2, 3, 5, 7 |
+| `list` | 2, 3, 4, 5, 7 |
+| `show` | 2, 4, 5, 7 |
+| `sources` | 2, 4, 5 |
+| `search` | 2, 3, 4, 5, 7 |
 | `add` | 2, 3, 4, 5, 6 |
 | `remove` | 2, 4, 5, 6 |
 | `update` | 2, 3, 4, 5, 6, 7 |
-| `restore` | 2, 5, 6 |
+| `restore` | 2, 4, 5, 6 |
+| `detect` | 2, 5 |
 | `config` | 5 |
 | `self-update` | 3, 4, 5 |
 | `completion`, `version`, `help` | none |
@@ -705,8 +996,8 @@ for package in data["packages"]:
     print(package["package"], package["requestedExpression"])
 ```
 
-Set `--timeout` on commands that read the workspace or contact feeds, so a slow
-SDK or feed cannot stall a job. A timeout exits 124, which is distinct from an
+Set `--timeout` on commands that read the workspace or contact sources, so a slow
+SDK or source cannot stall a job. A timeout exits 124, which is distinct from an
 interrupt.
 
 ## Complete commands in your shell

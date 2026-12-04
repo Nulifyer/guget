@@ -9,6 +9,10 @@ guget --project ./src
 You can also run `guget` in that directory. Give the terminal at least 80 columns
 and 12 rows. Press `?` for help, and use `Ctrl+C` to quit from any screen.
 
+The TUI also lists npm, LibMan, Go, Cargo, Python, and Maven/Gradle projects
+in the same directory, and opens a directory that has no .NET projects at all.
+See [other ecosystems](#other-ecosystems).
+
 ## Select the project you want to change
 
 The left panel groups projects and shared props files by parent directory, keeping
@@ -102,8 +106,8 @@ target, the status line says so and how to change one, for example
 `Newtonsoft.Json: 1 pinned skipped; select a project to update a pin`.
 
 To see which setting is active, press `?`: the Settings section of the help
-names it and what it chooses. With All Projects selected, the footer also
-labels `u/U` as `up compat`, `up compat+pre`, or `up stable`.
+names it and what it chooses. The footer reads `u/U update/all` under every
+setting, with a project or All Projects selected.
 
 When All Projects is selected, lowercase quick-update keys also operate across
 projects. Bulk updates, including version-picker changes from All Projects,
@@ -235,10 +239,13 @@ with [`guget list`](cli.md), where they have `download: true`.
 | `R` | Restore all discovered projects. |
 | `Ctrl+R` | Reload project declarations from disk. |
 
+In a workspace with other ecosystems, `R` and `r` on All Projects also update
+their lockfiles. See [update lockfiles](#update-lockfiles).
+
 A restore also covers every project that your unrestored package edits affect:
 projects that read an edited shared file such as `Directory.Packages.props`,
 and projects that reference those. The status line shows how many ran, for
-example `✓ Restored 3 projects (2 affected by package edits)`. A lock file in
+example `✓ Restored 3 projects (2 affected by package edits)`. A lockfile in
 locked mode that an edit invalidated is regenerated, and the status line counts
 it. An edit stays pending until a restore that covers it succeeds, so pressing
 `r` again after a failure retries the same projects.
@@ -261,10 +268,10 @@ Press `n` for release notes. Use `1` for GitHub releases and `2` for NuSpec note
 when available. `Tab` switches between the version list and note content. Use
 arrow keys to navigate or scroll, and `Esc` to close.
 
-Some feeds or packages do not provide release notes, dependency metadata, or
-publication dates. Version ages use feed publication timestamps. When a mirrored
-feed and nuget.org report different dates, an age labeled `nuget.org:` refers to
-the public feed's date. That label does not establish that the private artifact
+Some sources or packages do not provide release notes, dependency metadata, or
+publication dates. Version ages use the source's publication timestamps. When a
+mirrored source and nuget.org report different dates, an age labeled
+`nuget.org:` refers to nuget.org's date. That label does not establish that the private artifact
 is identical to the public one. Missing or future dates are left blank.
 
 ## Use the mouse
@@ -331,8 +338,8 @@ change a setting.
 | `.` | Metadata is loading. |
 | `✗` | Metadata lookup failed, or the projects referencing the package use NuGet sources with no version of it in common. The detail panel says which: **No version for every project** lists those projects. |
 | `▲` | A known vulnerability is reported for an installed version. |
-| `~` | The feed marks an installed version deprecated. |
-| `!` | No update is available, and the feed lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
+| `~` | The source marks an installed version deprecated. |
+| `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
 | `↑` | An update to the update target is available. |
 | `⇑` | An update is available, and a newer stable version exists beyond it that some framework cannot use. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
@@ -346,3 +353,306 @@ The help overlay (`?`) repeats these markers and the Available convention under
 
 Missing vulnerability metadata does not establish that a package is safe.
 Review the package detail and your restore/audit results when assessing an update.
+
+## Other ecosystems
+
+Guget lists the projects of these ecosystems beside the .NET ones. The
+[`ecosystems` setting](settings.md#ecosystems) turns them off, or chooses
+some of them:
+
+| Ecosystem | Files Guget reads | Tools |
+| --- | --- | --- |
+| npm | `package.json`, `pnpm-workspace.yaml`, and the lockfiles `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, and `deno.lock` | npm, pnpm, yarn, bun, deno |
+| LibMan | `libman.json`, and client libraries copied into a .NET project's `wwwroot/lib` | libman |
+| Go | `go.mod`, `go.work`, and `go.sum` | go |
+| Cargo | `Cargo.toml` and `Cargo.lock` | cargo |
+| Python | `pyproject.toml`, `requirements*.txt`, `*requirements.txt`, `requirements*.in`, and the lockfiles `uv.lock`, `poetry.lock`, `pdm.lock`, and pip-compile output | uv, Poetry, PDM, pip-tools, pip |
+| Maven/Gradle | `pom.xml`, `build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, `libs.versions.toml`, `gradle.properties`, and `gradle.lockfile` | maven, gradle |
+
+Guget parses these files and asks the registries over HTTP. It does not run a
+package manager to read a workspace; it runs one only when you
+[update a lockfile](#update-lockfiles). It watches the files it read, so an
+edit made elsewhere reloads the view.
+
+From `pyproject.toml`, Guget reads `[project]` dependencies and
+optional dependencies, `[dependency-groups]`, `[build-system]` requirements,
+`[tool.uv]` dev dependencies, and `[tool.poetry]` dependencies and groups. A
+Hatch project, or any other whose dependencies sit in `[project]`, is listed
+with the tool `pip` unless a `uv.lock`, `poetry.lock`, or `pdm.lock` sits
+beside it.
+
+Libraries copied into `wwwroot/lib` of a .NET project without a `libman.json`
+appear as vendored LibMan libraries. Almost every ASP.NET project has them, so
+Guget shows them only when the workspace already has projects of an ecosystem
+other than NuGet. Their version comes from the library files.
+
+### Projects and sections
+
+When the workspace has more than one ecosystem, the Projects panel groups
+projects by ecosystem in this order: NuGet, npm, LibMan, Go, Cargo, Python,
+Maven/Gradle. A rule names each ecosystem and counts its projects. A
+workspace root, such as an npm or pnpm workspace, a Cargo or uv workspace, a
+`go.work`, a Gradle build, or a Maven aggregator POM, is followed by its
+members, drawn as a tree. A project's second line shows its tool and number of
+packages, such as `npm · 10 packages`. A member shows its folder instead of
+the tool when the folder differs from its name. A LibMan project counts its
+packages and vendored libraries, such as `3 packages · 2 vendored`.
+
+With All Projects selected, the package list has one section per ecosystem.
+When more than one ecosystem has rows, each section starts with a rule that
+shows its row count and how many rows show `▲`, `✗`, `~`, `⇑`, and `↑`. The
+sort order applies within each section. All Projects merges identical
+declarations: the same package, range, installed version, and
+source in several projects is one row, and the detail panel lists the
+projects. Select a project to see only its dependencies.
+
+### Show one ecosystem
+
+| Key | Action |
+| --- | --- |
+| `e` | Show only the next ecosystem. |
+| `E` | Show only the previous ecosystem. |
+
+The keys cycle through all ecosystems and each one the workspace has, and
+filter both lists. All Projects stays in the list. The right end of the status
+row shows the choice, for example `e/E show  all  [npm]  Go`. When the status
+needs the room, it shortens to `e/E ‹npm› 2/4`. The Projects panel title also
+shows a filter in effect, such as `Projects [npm]`. In a workspace with one
+ecosystem, the keys do nothing and the strip is hidden.
+
+### Read the package list
+
+The Package column shows a tag after the name of a dependency that is not an
+ordinary runtime dependency. The Requested column shows the declared range.
+When the version comes from a shared entry, it shows that entry's value and a
+tag. A vendored library shows the version found in its files, or `?`.
+
+| Tag | Column | Meaning |
+| --- | --- | --- |
+| `dev` | Package | Development and tests only. |
+| `peer` | Package | Expected from the consumer (npm peer dependencies). |
+| `opt` | Package | Optional, or a Python extra. |
+| `build` | Package | Build tooling or a plugin. |
+| `only` | Package | Compile time only, such as Gradle `compileOnly` or Maven `provided`. |
+| `ind` | Package | Listed for another dependency (Go `// indirect`). |
+| `bom` | Package | A BOM or platform that aligns other versions. |
+| `mgd` | Package | Sets the version others use, such as `dependencyManagement` or `[workspace.dependencies]`. |
+| `par` | Package | The parent POM. |
+| `cat` | Requested | From a version catalog: a pnpm, yarn, or bun catalog, or a Gradle version catalog. |
+| `prop` | Requested | From a Maven property, `gradle.properties`, or a build-script variable. |
+| `ws` | Requested | Inherited from the workspace, such as Cargo's `workspace = true`. |
+| `ovr` | Requested | Set by an npm override or a yarn resolution. |
+| `ro` | Requested | Read-only: Guget cannot edit this version. |
+| `lock` | Package | The lockfile is behind the requested version. The row describes the requested version; `r` updates the lockfile. Shown in yellow, after any other Package tag. |
+
+The Available column shows the newest version the declared range allows,
+yellow when it is newer than the installed version. When the latest stable
+version is newer still, it follows in parentheses: `18.3.1 (19.3.1)` means `u` goes
+to 18.3.1 and `a` goes to 19.3.1. `-` means no version qualifies.
+
+The Source column shows a short name for a public registry, such as `npmjs`,
+`goproxy`, `crates.io`, `pypi`, `central`, `google`, or `gradle`, and the host
+for any other registry. It shows `-` for a dependency with no registry, such
+as a link to another project or a path or git dependency, and `vendored` for
+a copied library. A LibMan library shows its provider: `cdnjs`, `jsdelivr`,
+`unpkg`, or the provider name.
+
+Rows of other ecosystems use these markers. A row shows the first that
+applies, in this order:
+
+| Marker | Meaning |
+| --- | --- |
+| `.` | Package data is loading. |
+| `✗` | The registry could not answer for the package. The detail panel shows the error. |
+| `▲` | A known vulnerability affects the installed version. |
+| `?` | A vendored library Guget cannot check: its files name no version, or no npm package has its folder's name. |
+| `~` | The installed version is deprecated, yanked, or retracted. |
+| `⇑` | A version newer than the range allows exists. `a` writes it. |
+| `↑` | A newer version within the range exists. `u` writes it. |
+| `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
+| `✓` | Up to date. |
+
+The installed version comes from the lockfile. When the range asks for a
+newer version than the lockfile has, as after `u` or an edit made outside
+Guget, the row follows the manifest, as a NuGet row does before a restore.
+Its marker, its place in the list, and its vulnerabilities are those of the
+requested version, which the next lockfile update installs. The package name
+is followed by the yellow `lock` tag until `r` updates the lockfile.
+
+The detail panel then starts with **Lockfile behind**: the version the
+lockfile still has, the command `r` runs, and, when that installed version
+has known vulnerabilities, how many it has until the lockfile is updated.
+**Vulnerabilities in** names the requested version. The detail panel shows
+the range under **Requested**, and the lockfile's version under **Installed**
+when the project has a lockfile.
+
+### Read-only rows
+
+Guget cannot edit some declarations. Their names are dim, the Requested
+column shows `ro`, and the detail panel shows **Read-only** and the reason.
+Examples are an npm `workspace:` link; a git, file, or URL dependency; a
+range with no single version to rewrite, such as `>=1 <3`; a Cargo path
+dependency; a Go module replaced with `replace`; a Gradle plugin applied from
+the build classpath; and a vendored library. `u` and `a` on such a row report
+`▲ Not updated:`, the package name, and the reason.
+
+### Update a package in another ecosystem
+
+| Key | Scope and version |
+| --- | --- |
+| `u` | The newest version the range allows, for the selected project. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version, as `a` writes. |
+| `U` | The same, for every declaration of the package in that ecosystem with the same kind, such as `devDependencies`, across projects. |
+| `a` | The latest stable version, for the selected project or every project in the row. The range is rewritten in its own style: `^1.2.3` becomes `^2.0.0`. |
+| `A` | The latest stable version for every declaration, as `U` chooses them. |
+
+What a range allows follows the ecosystem's rules. For a Go module, it is
+the newest version with the same major version. LibMan libraries and Maven and
+Gradle dependencies declare one exact version, so `u` also moves them to the
+latest stable version. An npm or Python dependency pinned to one exact version, such
+as `1.2.3` or `==1.2.3`, has nothing newer within its range, so only `a`
+updates it.
+
+When nothing newer is within the range but a later version exists, `u` writes
+nothing and says so, for example `Nothing newer within ^18.2.0; a updates
+react to 19.3.1`. When no version outside the range is newer, `a` writes the
+newest version in range, as `u` does. When one is, the detail panel shows
+**Newer version not offered** and the range `a` would write.
+
+After an update the cursor keeps its row, as it does for a NuGet package. When
+the updated package moves down a list sorted by status, the next package comes
+under the cursor.
+
+Each declaration moves to its own target. `U` and `A` never write one
+project's target into another project, and they skip a declaration already at
+or past its target, so they never lower a version. The status line counts
+those as `already newer`.
+
+A version that comes from a shared entry, such as a catalog, a property, or
+`[workspace.dependencies]`, is changed in that entry. That moves every
+declaration that uses it. The detail panel's **Defined in** names the file
+and entry, and says how many declarations share it.
+
+Guget leaves out versions the package manager would refuse:
+
+- npm: versions younger than the configured minimum release age (npm
+  `min-release-age`, pnpm and bun `minimumReleaseAge`, yarn
+  `npmMinimalAgeGate`), unless the package is exempt.
+- Go: retracted versions and versions in an `exclude` directive. A newer
+  major version published under a new module path, such as `/v3`, appears
+  under **New major version** but is never offered, because moving to it
+  changes imports.
+
+Guget edits only the manifest, or the file holding the shared entry. The
+status line says how to bring the lockfile along, for example
+`✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. While a
+lockfile update runs, `u` and `a` refuse with `Not updated: wait for the
+lockfile update to finish`.
+
+`v`, `d`, `n`, and `t` work only on NuGet rows. On another row they report
+that the action is not available for that ecosystem, or that the row is
+read-only. `T` and `/` report that they are for .NET projects when another
+ecosystem's project is selected.
+
+### Update lockfiles
+
+`r` with another ecosystem's project selected runs the command that updates
+its lockfile to match the manifest. `R`, or `r` with All Projects selected,
+restores every .NET project and runs the command for every lockfile Guget
+can update, whatever `e` shows. Members of a workspace share their root's
+lockfile, so the command runs once in the root's directory.
+
+| Lockfile | Command |
+| --- | --- |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
+| `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
+| `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
+| `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
+| `go.sum` | `go mod tidy`, then `go mod vendor` when the module has `vendor/modules.txt`, then `go work vendor` when its workspace is vendored. |
+| `go.work` | `go work vendor`, only when the workspace is vendored. |
+| `Cargo.lock` | `cargo update --workspace` |
+| `uv.lock` | `uv lock` |
+| `poetry.lock` | `poetry lock`, or `poetry lock --no-update` for a Poetry 1 lockfile. |
+| `pdm.lock` | `pdm lock --update-reuse` |
+| A requirements file compiled from a `.in` file | The `pip-compile` or `uv pip compile` command recorded in the file's header, rerun with the options Guget recognizes. Options that upgrade every pin are left out. |
+| `gradle.lockfile` | `./gradlew dependencies --update-locks group:artifact,...` for the dependencies Guget edited since the last update, or `--write-locks` when there are none. A subproject runs its own `:path:dependencies` task. |
+
+Go commands run with `GOTOOLCHAIN=local`, so `go` never downloads the
+toolchain a `go.mod` asks for. A module in a workspace is vendored with
+`GOWORK=off`. Gradle runs `gradlew` from the build's directory, `sh gradlew`
+when the file is not executable, `gradlew.bat` on Windows, or `gradle` from
+`PATH` when the build has no wrapper.
+
+There is no command for Maven, LibMan, `deno.lock`, which deno updates on its
+next run, or a requirements file Guget did not find a compile command for.
+`r` on such a project reports `Not updated:` and the reason, such as
+`web has no lockfile to update`.
+
+The footer shows `updating lockfile...` while commands run. Then the status
+line shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`, or a failure
+such as `✗ Updating Cargo.lock failed; l for logs`. When the tool is missing,
+it says `✗ Could not update` with the lockfile name, followed by
+`npm is not installed or not on PATH`, for example. The log panel has the
+command's output. A successful update reloads the workspace. During a save, `r`
+refuses with `Lockfiles not updated: wait for the save to finish, then press r
+again`.
+
+### Footer keys
+
+The footer shows the keys that work on the selection. When another
+ecosystem's project or row is selected, or the workspace has no .NET projects,
+it shows:
+
+| Focus | Keys |
+| --- | --- |
+| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
+| Packages | `u/U` update/all, `a/A` stable/all, `o/O` sort/dir, `r/R` lockfile/all, `^r` reload, `?` help, `esc/q` quit |
+| Detail | `tab` focus, `↑↓` scroll, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
+
+On a NuGet selection, the footer is the one described above for NuGet. The
+footer keeps one height, that of the panel with the most hints, as you move
+between panels and rows, so the panels do not resize. In a workspace with
+several ecosystems, that is the height of the NuGet footer; hints that do not
+fit are left out, and `?` help always stays.
+
+With more than one ecosystem in the workspace, `?` adds an **Other
+ecosystems** section with these keys and a **Tags** section with the tag
+legend.
+
+### Vulnerabilities and privacy
+
+Once the projects load, Guget asks each dependency's registry for its
+versions, using the registry and credentials the project's configuration
+names, such as `.npmrc`, `GOPROXY`, Cargo's configuration, pip and uv index
+settings, or Maven `settings.xml` mirrors. It looks up each vendored library's
+folder name in the npm registry configured for the project, to learn whether
+a package has that name. To find a Maven or Gradle artifact's versions, Guget
+asks the repositories the project declares, then Maven Central, or the Gradle
+Plugin Portal for a plugin. A POM that redefines the `central` repository
+replaces Maven Central.
+
+npm advisories come from the registry's bulk advisory endpoint. Advisories
+for other ecosystems, and for npm when that endpoint fails, come from the
+public [OSV](https://osv.dev) database at `api.osv.dev`. Guget sends OSV a
+package's name and installed version only when it knows the package came
+from the ecosystem's public registry. A package from a private registry is
+never sent.
+
+| Ecosystem | Sent to OSV | Never sent |
+| --- | --- | --- |
+| npm | Packages from `registry.npmjs.org` or `registry.yarnpkg.com`. A scoped package is not sent when you have credentials for that registry, because it may be private. | Packages from any other registry, mirrors included. |
+| LibMan | cdnjs, jsDelivr, and unpkg libraries, under their npm names. Vendored libraries only after the npm registry confirms a package by that name. | Filesystem libraries, and jsDelivr `gh/` libraries. |
+| Go | Modules fetched through `proxy.golang.org`. | Modules matching `GOPRIVATE` or `GONOPROXY`, which Guget does not fetch at all; modules served by another proxy; workspace and replaced modules. |
+| Cargo | crates.io crates with a version in `Cargo.lock`. | Crates from another registry or from a replaced crates.io source; path and git dependencies. |
+| Python | PyPI packages with a version that a lockfile or an exact `==` pin gives, when PyPI is the only index the project installs that package from. | Every package that could come from another index, unless the lockfile records PyPI as its source. |
+| Maven/Gradle | Artifacts that Maven Central, Google's Maven repository, or the Gradle Plugin Portal answered for, with a plain resolved version. | Artifacts found only in another repository, and Gradle plugins. |
+
+NuGet packages are never sent to OSV; their vulnerability data comes from
+your NuGet sources. The package name in the detail panel links to the
+package's public page only for a package from the public registry.
+
+When Guget does not check a package's advisories, the detail panel shows
+**Vulnerabilities not checked** and the reason, such as `Not checked:
+registry.example.com is not PyPI`. The row's marker does not change, so a
+`✓` row can still be unchecked. An npm dependency without a lockfile has no
+installed version to check, and its detail panel says nothing about it.

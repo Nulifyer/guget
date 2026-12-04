@@ -3,6 +3,7 @@ package userconfig
 import (
 	"errors"
 	"fmt"
+	"github.com/nulifyer/guget/internal/toml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func Set(path string, key Key, value string) error {
 	}
 	formatted := normalized
 	if key.Kind == String {
-		formatted = quote(normalized)
+		formatted = toml.Quote(normalized)
 	}
 	return edit(path, func(data []byte) (string, bool) {
 		return setLine(data, key.Name, formatted), true

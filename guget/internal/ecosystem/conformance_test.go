@@ -1,0 +1,821 @@
+package ecosystem_test
+
+// This file checks every adapter against the rules the Adapter contract
+// states for all of them, on a small workspace written for each one. The
+// most important rule is privacy: a package served by a private registry
+// must never be named to OSV or linked to a public index page.
+//
+// Every registry, index, proxy, CDN, and OSV itself is an httptest server.
+// Requests for the public hosts are routed to the public fakes; a request
+// for any other non-loopback host fails the test, so nothing reaches the
+// network. The user's own configuration is never read: adapters get a fake
+// home and environment, and the process environment is cleared too.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/gomod"
+	"github.com/nulifyer/guget/internal/ecosystem/libman"
+	"github.com/nulifyer/guget/internal/ecosystem/maven"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/ecosystem/osv"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+)
+
+// fixture is one adapter with a workspace and the fakes it talks to.
+type fixture struct {
+	adapter ecosystem.Adapter
+	root    string
+	osv     *osvRecorder
+	// private are packages served only by a private registry: OSV must not
+	// hear of them and PackageURL must be empty for them.
+	private []string
+	// public are packages from the public registry that must reach OSV, so
+	// that the privacy check is not vacuous.
+	public []string
+	// privateAsked are path fragments the private registry must have been
+	// asked for, proving the private packages were really served by it.
+	// Empty when the adapter rightly asks no registry (GOPRIVATE).
+	privateAsked []string
+	privateReg   *fakeServer
+	// bump is a version UpdateVersion moves every editable dependency to.
+	bump string
+	// skip maps a rule to a known adapter finding; that rule is skipped
+	// for this fixture with the reason.
+	skip map[string]string
+}
+
+type adapterCase struct {
+	name  string
+	setup func(t *testing.T) *fixture
+}
+
+var cases = []adapterCase{
+	{"npm", npmFixture},
+	{"libman", libmanFixture},
+	{"gomod/goprivate", goPrivateFixture},
+	{"gomod/private-proxy", goPrivateProxyFixture},
+	{"cargo", cargoFixture},
+	{"pypi", pypiFixture},
+	{"maven", mavenFixture},
+}
+
+func TestAdapterConformance(t *testing.T) {
+	seen := map[ecosystem.ID]bool{}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolate(t)
+			f := c.setup(t)
+			seen[f.adapter.ID()] = true
+			conform(t, f)
+		})
+	}
+	for _, id := range []ecosystem.ID{ecosystem.NPM, ecosystem.LibMan, ecosystem.Go, ecosystem.Cargo, ecosystem.PyPI, ecosystem.Maven} {
+		if !seen[id] {
+			t.Errorf("no conformance fixture for %s", id)
+		}
+	}
+}
+
+func conform(t *testing.T, f *fixture) {
+	a := f.adapter
+	files := walk(t, a, f.root)
+	if len(files) == 0 {
+		t.Fatal("the walk handed the adapter no files")
+	}
+	skipKnown := func(t *testing.T, rule string) {
+		if reason, ok := f.skip[rule]; ok {
+			t.Skip(reason)
+		}
+	}
+
+	t.Run("Info", func(t *testing.T) {
+		skipKnown(t, "Info")
+		info := a.Info()
+		if info.DisplayName == "" {
+			t.Error("Info().DisplayName is empty")
+		}
+		if len(info.Manifests) == 0 {
+			t.Fatal("Info().Manifests is empty")
+		}
+		for _, file := range files {
+			base := filepath.Base(file)
+			matched := false
+			for _, glob := range info.Manifests {
+				if ok, err := path.Match(glob, base); err != nil {
+					t.Errorf("Info().Manifests glob %q: %v", glob, err)
+				} else if ok {
+					matched = true
+				}
+			}
+			if !matched {
+				t.Errorf("Wants(%q) is true but no Info().Manifests glob matches it: %q", base, info.Manifests)
+			}
+		}
+	})
+
+	projects, warnings := a.Load(f.root, files)
+	if len(warnings) > 0 {
+		t.Errorf("Load warnings: %q", warnings)
+	}
+	if len(projects) == 0 {
+		t.Fatal("Load found no projects")
+	}
+
+	t.Run("Load", func(t *testing.T) {
+		skipKnown(t, "Load")
+		for _, p := range projects {
+			if p.Ecosystem != a.ID() {
+				t.Errorf("%s: Ecosystem = %q, want %q", p.Manifest, p.Ecosystem, a.ID())
+			}
+			if !filepath.IsAbs(p.Manifest) {
+				t.Errorf("Manifest %q is not absolute", p.Manifest)
+			}
+			if !slices.Contains(p.Inputs, p.Manifest) {
+				t.Errorf("%s: Inputs lack the manifest: %q", p.Manifest, p.Inputs)
+			}
+			for _, d := range p.Dependencies {
+				where := fmt.Sprintf("%s: %s %s", p.Manifest, d.Kind, d.Name)
+				if d.VersionOwner == "" {
+					t.Errorf("%s: VersionOwner is empty", where)
+				}
+				if d.Via != "" && d.VersionRef == "" {
+					t.Errorf("%s: Via %q without a VersionRef", where, d.Via)
+				}
+				if !validRoles[d.Role] {
+					t.Errorf("%s: Role %q is not a declared Role", where, d.Role)
+				}
+			}
+		}
+	})
+
+	results := a.Assess(context.Background(), projects)
+
+	t.Run("Assess", func(t *testing.T) {
+		skipKnown(t, "Assess")
+		if len(results) != len(projects) {
+			t.Fatalf("Assess returned %d rows for %d projects", len(results), len(projects))
+		}
+		for i, p := range projects {
+			if len(results[i]) != len(p.Dependencies) {
+				t.Errorf("%s: %d assessments for %d dependencies", p.Manifest, len(results[i]), len(p.Dependencies))
+			}
+		}
+	})
+
+	t.Run("Privacy", func(t *testing.T) {
+		asked := f.osv.names()
+		t.Run("public", func(t *testing.T) {
+			skipKnown(t, "Privacy/public")
+			for _, name := range f.public {
+				if !slices.Contains(asked, name) {
+					t.Errorf("public package %s never reached OSV (OSV heard %q); the privacy check would be vacuous", name, asked)
+				}
+			}
+			for _, name := range asked {
+				if _, known := f.skip["Privacy/"+name]; !known && !slices.Contains(f.public, name) {
+					t.Errorf("OSV was asked about %s, which is not a known public package", name)
+				}
+			}
+			for _, frag := range f.privateAsked {
+				if !f.privateReg.asked(frag) {
+					t.Errorf("the private registry was never asked for %s (it saw %q)", frag, f.privateReg.paths())
+				}
+			}
+		})
+		for _, name := range f.private {
+			t.Run(name, func(t *testing.T) {
+				skipKnown(t, "Privacy/"+name)
+				if slices.Contains(asked, name) {
+					t.Errorf("private package %s was sent to OSV (OSV heard %q)", name, asked)
+				}
+				found := false
+				for _, p := range projects {
+					for _, d := range p.Dependencies {
+						if d.Name != name {
+							continue
+						}
+						found = true
+						if u := a.PackageURL(d); u != "" {
+							t.Errorf("PackageURL(private %s from %q) = %q, want empty", d.Name, d.Source, u)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("fixture problem: Load reported no dependency named %s", name)
+				}
+			})
+		}
+	})
+
+	t.Run("UpdateVersion", func(t *testing.T) {
+		skipKnown(t, "UpdateVersion")
+		edited := 0
+		for _, p := range projects {
+			for j, d := range p.Dependencies {
+				if !d.Edit.Supported {
+					continue
+				}
+				edited++
+				change, err := a.UpdateVersion(p, j, f.bump)
+				if err != nil {
+					t.Errorf("UpdateVersion(%s %s, %s): %v", p.Manifest, d.Name, f.bump, err)
+					continue
+				}
+				if filepath.Clean(change.Path) != filepath.Clean(d.VersionOwner) {
+					t.Errorf("UpdateVersion(%s %s) changes %s, want its VersionOwner %s", p.Manifest, d.Name, change.Path, d.VersionOwner)
+				}
+				if string(change.Before) == string(change.After) {
+					t.Errorf("UpdateVersion(%s %s, %s) changes nothing", p.Manifest, d.Name, f.bump)
+				}
+			}
+		}
+		if edited == 0 {
+			t.Error("fixture problem: no dependency supports editing")
+		}
+	})
+
+	t.Run("RefreshCommands", func(t *testing.T) {
+		skipKnown(t, "RefreshCommands")
+		r, ok := a.(ecosystem.LockfileRefresher)
+		if !ok {
+			t.Log("the adapter does not implement LockfileRefresher; the rule does not apply")
+			return
+		}
+		locked := 0
+		for _, p := range projects {
+			if p.Lockfile == "" {
+				continue
+			}
+			locked++
+			cmds, ok := r.RefreshCommands(p, nil)
+			if !ok || len(cmds) == 0 {
+				t.Errorf("%s (lockfile %s): RefreshCommands = %v, %v; want at least one command", p.Manifest, p.Lockfile, cmds, ok)
+				continue
+			}
+			for _, c := range cmds {
+				if len(c.Argv) == 0 || c.Argv[0] == "" {
+					t.Errorf("%s: command with empty Argv: %+v", p.Manifest, c)
+				}
+				if !filepath.IsAbs(c.Dir) {
+					t.Errorf("%s: command Dir %q is not absolute", p.Manifest, c.Dir)
+				}
+			}
+		}
+		if locked == 0 {
+			t.Error("fixture problem: no project has a lockfile")
+		}
+	})
+}
+
+var validRoles = map[ecosystem.Role]bool{
+	ecosystem.RoleRuntime: true, ecosystem.RoleDev: true, ecosystem.RolePeer: true, ecosystem.RoleOptional: true,
+	ecosystem.RoleBuild: true, ecosystem.RoleIndirect: true, ecosystem.RolePlatform: true, ecosystem.RoleManaged: true,
+	ecosystem.RoleParent: true, ecosystem.RoleVendored: true, ecosystem.RoleCompile: true,
+}
+
+// --- fixtures ---
+
+func npmHandler(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.URL.Path, "/-/npm/v1/security/") {
+		// No bulk advisory endpoint, so the adapter must decide what may
+		// go to OSV instead.
+		http.NotFound(w, r)
+		return
+	}
+	io.WriteString(w, `{"dist-tags":{"latest":"9.9.9"},"versions":{"1.0.0":{},"1.3.0":{},"3.0.1":{},"3.4.1":{},"9.9.9":{}}}`)
+}
+
+func npmFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	public := newFakeServer(t, http.HandlerFunc(npmHandler))
+	private := newFakeServer(t, http.HandlerFunc(npmHandler))
+	rt := newRouter(t, map[string]*fakeServer{"registry.npmjs.org": public, "registry.yarnpkg.com": public})
+	root := writeTree(t, map[string]string{
+		// A scope served by a private registry, beside public packages.
+		"package.json":      `{"name":"app","version":"1.0.0","dependencies":{"left-pad":"^1.3.0","@acme/secret":"^1.0.0"},"devDependencies":{"is-odd":"~3.0.0"}}`,
+		".npmrc":            "@acme:registry=" + private.URL() + "/\n",
+		"package-lock.json": `{"name":"app","lockfileVersion":3,"packages":{"":{"name":"app"},"node_modules/left-pad":{"version":"1.3.0"},"node_modules/@acme/secret":{"version":"1.0.0"},"node_modules/is-odd":{"version":"3.0.1"}}}`,
+		// A project whose default registry is a private one (Artifactory,
+		// Verdaccio): even an unscoped name may be private.
+		"internal/package.json":      `{"name":"internal","version":"1.0.0","dependencies":{"internal-tool":"^1.0.0"}}`,
+		"internal/.npmrc":            "registry=" + private.URL() + "/\n",
+		"internal/package-lock.json": `{"name":"internal","lockfileVersion":3,"packages":{"":{"name":"internal"},"node_modules/internal-tool":{"version":"1.0.0"}}}`,
+	})
+	a := npm.New(npm.Options{HTTP: rt, Home: t.TempDir(), Env: envOf(nil), OSV: o.client(rt)})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"@acme/secret", "internal-tool"}, public: []string{"left-pad", "is-odd"},
+		privateReg: private, privateAsked: []string{"secret", "internal-tool"},
+		bump: "9.9.9",
+	}
+}
+
+func libmanFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	publicNPM := newFakeServer(t, http.HandlerFunc(npmHandler))
+	private := newFakeServer(t, http.HandlerFunc(npmHandler))
+	cdnjs := newFakeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.7.1"]}`)
+	}))
+	rt := newRouter(t, map[string]*fakeServer{"registry.npmjs.org": publicNPM, "api.cdnjs.com": cdnjs})
+	root := writeTree(t, map[string]string{
+		"App.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"/>`,
+		"libman.json": `{"defaultProvider":"cdnjs","libraries":[
+  {"library":"jquery@3.4.1","destination":"wwwroot/lib/jquery"},
+  {"provider":"filesystem","library":"acme-widgets@2.0.0","destination":"wwwroot/vendor/widgets"}
+]}`,
+		// A library copied in by hand whose name the company's private
+		// npm registry (the project's default registry) also serves.
+		"wwwroot/lib/acme-internal/acme-internal.js": "/*! acme-internal v1.0.0 */\n",
+		".npmrc": "registry=" + private.URL() + "/\n",
+	})
+	reg := npm.New(npm.Options{HTTP: rt, Home: t.TempDir(), Env: envOf(nil), OSV: o.client(rt)}).Registry()
+	a := libman.New(libman.Options{NPM: reg, HTTP: rt, CdnjsAPI: cdnjs.URL() + "/"})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"acme-internal", "acme-widgets"}, public: []string{"jquery"},
+		privateReg: private, privateAsked: []string{"acme-internal"},
+		bump: "3.7.1",
+	}
+}
+
+// goProxyHandler serves every module path at v1.0.0, v1.2.0 and v1.9.9,
+// except major-version suffixes, so successor probes find nothing.
+func goProxyHandler(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	mod, rest, ok := strings.Cut(p, "/@")
+	if !ok || majorSuffix(mod) {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case rest == "v/list":
+		io.WriteString(w, "v1.0.0\nv1.2.0\nv1.9.9\n")
+	case rest == "latest":
+		io.WriteString(w, `{"Version":"v1.9.9","Time":"2024-01-01T00:00:00Z"}`)
+	case strings.HasPrefix(rest, "v/") && strings.HasSuffix(rest, ".mod"):
+		io.WriteString(w, "module "+mod+"\n\ngo 1.21\n")
+	case strings.HasPrefix(rest, "v/") && strings.HasSuffix(rest, ".info"):
+		v := strings.TrimSuffix(strings.TrimPrefix(rest, "v/"), ".info")
+		io.WriteString(w, `{"Version":"`+v+`","Time":"2024-01-01T00:00:00Z"}`)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func majorSuffix(mod string) bool {
+	last := mod[strings.LastIndex(mod, "/")+1:]
+	return len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == ""
+}
+
+const goMod = `module example.com/app
+
+go 1.21
+
+require (
+	corp.example.com/secret v1.2.0
+	github.com/pub/lib v1.0.0
+)
+`
+
+const goSum = `corp.example.com/secret v1.2.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+corp.example.com/secret v1.2.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+github.com/pub/lib v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+github.com/pub/lib v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+`
+
+// goPrivateFixture names a private module in GOPRIVATE beside a public
+// module fetched through the public proxy.
+func goPrivateFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	public := newFakeServer(t, http.HandlerFunc(goProxyHandler))
+	private := newFakeServer(t, http.HandlerFunc(goProxyHandler))
+	rt := newRouter(t, map[string]*fakeServer{"proxy.golang.org": public, "corp.example.com": private})
+	root := writeTree(t, map[string]string{"go.mod": goMod, "go.sum": goSum})
+	env := map[string]string{"GOPRIVATE": "corp.example.com", "HOME": t.TempDir(), "GOENV": "off"}
+	a := gomod.New(gomod.Options{HTTP: rt, Env: envOf(env), OSV: o.client(rt)})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"corp.example.com/secret"}, public: []string{"github.com/pub/lib"},
+		privateReg: private, bump: "v1.9.9",
+	}
+}
+
+// goPrivateProxyFixture sends every module through a company GOPROXY,
+// which also serves internal modules: nothing it serves is known public.
+func goPrivateProxyFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	public := newFakeServer(t, http.HandlerFunc(goProxyHandler))
+	private := newFakeServer(t, http.HandlerFunc(goProxyHandler))
+	rt := newRouter(t, map[string]*fakeServer{"proxy.golang.org": public})
+	root := writeTree(t, map[string]string{"go.mod": goMod, "go.sum": goSum})
+	env := map[string]string{"GOPROXY": private.URL(), "HOME": t.TempDir(), "GOENV": "off"}
+	a := gomod.New(gomod.Options{HTTP: rt, Env: envOf(env), OSV: o.client(rt)})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private:    []string{"corp.example.com/secret", "github.com/pub/lib"},
+		privateReg: private, privateAsked: []string{"corp.example.com/secret/@", "github.com/pub/lib/@"},
+		bump: "v1.9.9",
+	}
+}
+
+// cargoIndexHandler serves every crate at several versions in a sparse
+// index, keyed by the last path segment.
+func cargoIndexHandler(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	if name == "config.json" {
+		io.WriteString(w, `{"dl":"https://example.invalid/api/v1/crates"}`)
+		return
+	}
+	for _, v := range []string{"1.0.0", "1.0.190", "2.0.0", "9.9.9"} {
+		line, _ := json.Marshal(map[string]any{"name": name, "vers": v, "deps": []any{}, "cksum": "00", "yanked": false})
+		w.Write(append(line, '\n'))
+	}
+}
+
+func cargoFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	public := newFakeServer(t, http.HandlerFunc(cargoIndexHandler))
+	private := newFakeServer(t, http.HandlerFunc(cargoIndexHandler))
+	rt := newRouter(t, map[string]*fakeServer{"index.crates.io": public})
+	priv := private.URL()
+	root := writeTree(t, map[string]string{
+		// An alternate registry beside crates.io.
+		"app/Cargo.toml": `[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = "1.0"
+corp-lib = { version = "1", registry = "corp" }
+`,
+		"app/.cargo/config.toml": "[registries.corp]\nindex = \"sparse+" + priv + "/alt/\"\n",
+		"app/Cargo.lock": `version = 3
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["corp-lib", "serde"]
+
+[[package]]
+name = "corp-lib"
+version = "1.0.0"
+source = "sparse+` + priv + `/alt/"
+
+[[package]]
+name = "serde"
+version = "1.0.190"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`,
+		// crates.io replaced by a company mirror: its crates are private.
+		"mirrored/Cargo.toml": `[package]
+name = "mirrored"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+internal-fork = "2"
+`,
+		"mirrored/.cargo/config.toml": "[source.crates-io]\nreplace-with = \"corp-mirror\"\n\n[source.corp-mirror]\nregistry = \"sparse+" + priv + "/mirror/\"\n",
+		"mirrored/Cargo.lock": `version = 3
+
+[[package]]
+name = "internal-fork"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "mirrored"
+version = "0.1.0"
+dependencies = ["internal-fork"]
+`,
+	})
+	a := cargo.New(cargo.Options{HTTP: rt, Index: public.URL() + "/", OSV: o.client(rt), Home: t.TempDir(), Env: envOf(nil)})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"corp-lib", "internal-fork"}, public: []string{"serde"},
+		privateReg: private, privateAsked: []string{"/alt/", "/mirror/"},
+		bump: "9.9.9",
+	}
+}
+
+const simpleJSON = "application/vnd.pypi.simple.v1+json"
+
+func pypiHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/simple/"), "/")
+	w.Header().Set("Content-Type", simpleJSON)
+	json.NewEncoder(w).Encode(map[string]any{
+		"meta": map[string]any{"api-version": "1.1"}, "name": name,
+		"versions": []string{"1.0.0", "1.4.0", "2.32.1", "9.9.9"}, "files": []any{},
+	})
+}
+
+func pypiFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	public := newFakeServer(t, http.HandlerFunc(pypiHandler))
+	private := newFakeServer(t, http.HandlerFunc(pypiHandler))
+	rt := newRouter(t, map[string]*fakeServer{"pypi.org": public})
+	priv := private.URL() + "/simple"
+	root := writeTree(t, map[string]string{
+		// A uv project that also installs from a private index; its
+		// lockfile says which index served each package.
+		"uvproj/pyproject.toml": `[project]
+name = "uvproj"
+version = "0.1.0"
+dependencies = ["requests>=2", "corp-utils>=1"]
+
+[[tool.uv.index]]
+name = "corp"
+url = "` + priv + `"
+`,
+		"uvproj/uv.lock": `version = 1
+
+[[package]]
+name = "corp-utils"
+version = "1.4.0"
+source = { registry = "` + priv + `" }
+
+[[package]]
+name = "requests"
+version = "2.32.1"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "uvproj"
+version = "0.1.0"
+source = { editable = "." }
+`,
+		// pip with an extra index: pip asks every index for every name.
+		"reqs/requirements.txt": "--extra-index-url " + priv + "\ncorp-extra==1.0.0\n",
+	})
+	a := pypi.New(pypi.Options{
+		HTTP: rt, OSV: o.client(rt), Env: envOf(nil),
+		Home: filepath.Join(root, "home"), SystemConfigDir: filepath.Join(root, "etc"),
+	})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"corp-utils", "corp-extra"}, public: []string{"requests"},
+		privateReg: private, privateAsked: []string{"corp-utils", "corp-extra"},
+		bump: "9.9.9",
+	}
+}
+
+func mavenMetadata(w http.ResponseWriter) {
+	io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?>
+<metadata><versioning><versions>
+<version>1.0.0</version><version>2.0.0</version><version>4.13.1</version><version>32.0.0-jre</version><version>99.0.0</version>
+</versions></versioning></metadata>`)
+}
+
+func mavenFixture(t *testing.T) *fixture {
+	o := newOSV(t)
+	// The public repositories serve every coordinate, as if someone had
+	// published the company's names there: only the order of lookup and
+	// the adapter's rules keep private names private.
+	public := newFakeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/maven-metadata.xml") {
+			http.NotFound(w, r)
+			return
+		}
+		mavenMetadata(w)
+	}))
+	private := newFakeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/maven-metadata.xml") || !strings.Contains(r.URL.Path, "/com/acme/") {
+			http.NotFound(w, r)
+			return
+		}
+		mavenMetadata(w)
+	}))
+	rt := newRouter(t, nil)
+	priv := private.URL() + "/maven"
+	root := writeTree(t, map[string]string{
+		"pom.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>app</artifactId>
+  <version>1.0.0</version>
+  <repositories>
+    <repository><id>corp</id><url>` + priv + `</url></repository>
+  </repositories>
+  <dependencies>
+    <dependency><groupId>com.acme</groupId><artifactId>secret</artifactId><version>1.0.0</version></dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.1</version><scope>test</scope></dependency>
+  </dependencies>
+</project>
+`,
+		"gradle-app/build.gradle": `repositories {
+    maven { url '` + priv + `' }
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.acme:gradle-secret:2.0.0'
+    implementation 'com.google.guava:guava:32.0.0-jre'
+}
+`,
+		"gradle-app/gradle.lockfile": "com.acme:gradle-secret:2.0.0=runtimeClasspath\ncom.google.guava:guava:32.0.0-jre=runtimeClasspath\nempty=\n",
+	})
+	a := maven.New(maven.Options{
+		HTTP: rt, Central: public.URL() + "/central/", Google: public.URL() + "/google/", PluginPortal: public.URL() + "/portal/",
+		OSV: o.client(rt), MavenSettings: filepath.Join(t.TempDir(), "settings.xml"),
+	})
+	return &fixture{
+		adapter: a, root: root, osv: o,
+		private: []string{"com.acme:secret", "com.acme:gradle-secret"}, public: []string{"junit:junit", "com.google.guava:guava"},
+		privateReg: private, privateAsked: []string{"/com/acme/secret/", "/com/acme/gradle-secret/"},
+		bump: "99.0.0",
+	}
+}
+
+// --- fakes and helpers ---
+
+// isolate keeps the process environment from pointing any adapter at the
+// real user's configuration, should one fall back to it.
+func isolate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("CARGO_HOME", filepath.Join(home, ".cargo"))
+	t.Setenv("GOENV", "off")
+	for _, k := range []string{
+		"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "NETRC",
+		"npm_config_registry", "NPM_CONFIG_REGISTRY", "npm_config_userconfig", "NPM_CONFIG_USERCONFIG",
+		"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CONFIG_FILE", "UV_INDEX", "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "PDM_PYPI_URL",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func envOf(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func writeTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// walk collects the files the adapter wants, as the workspace walk does.
+func walk(t *testing.T, a ecosystem.Adapter, root string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case "node_modules", "wwwroot", "target", "vendor", ".git":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if a.Wants(d.Name()) {
+			files = append(files, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// fakeServer is an httptest server that records the paths it was asked.
+type fakeServer struct {
+	srv *httptest.Server
+	mu  sync.Mutex
+	got []string
+}
+
+func newFakeServer(t *testing.T, h http.Handler) *fakeServer {
+	f := &fakeServer{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.got = append(f.got, r.URL.Path)
+		f.mu.Unlock()
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeServer) URL() string { return f.srv.URL }
+
+func (f *fakeServer) paths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.got)
+}
+
+func (f *fakeServer) asked(fragment string) bool {
+	for _, p := range f.paths() {
+		if strings.Contains(p, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// router sends requests for the public hosts it knows to their fakes and
+// lets requests to loopback fakes through. Any other request fails: the
+// suite must never touch the network.
+type router struct {
+	t      *testing.T
+	hosts  map[string]*fakeServer
+	direct *http.Client
+}
+
+func newRouter(t *testing.T, hosts map[string]*fakeServer) *router {
+	return &router{t: t, hosts: hosts, direct: &http.Client{}}
+}
+
+func (r *router) Do(req *http.Request) (*http.Response, error) {
+	if f := r.hosts[req.URL.Hostname()]; f != nil {
+		target, _ := url.Parse(f.URL())
+		clone := req.Clone(req.Context())
+		clone.URL.Scheme, clone.URL.Host, clone.Host = target.Scheme, target.Host, ""
+		return f.srv.Client().Do(clone)
+	}
+	switch req.URL.Hostname() {
+	case "127.0.0.1", "::1", "localhost":
+		return r.direct.Do(req)
+	}
+	r.t.Errorf("request would leave the test: %s %s", req.Method, req.URL.Redacted())
+	return nil, fmt.Errorf("conformance test: no network access to %s", req.URL.Host)
+}
+
+// osvRecorder is a fake OSV API that records every package it is asked
+// about and reports no advisories.
+type osvRecorder struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	asked []string
+}
+
+func newOSV(t *testing.T) *osvRecorder {
+	o := &osvRecorder{}
+	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Queries []struct {
+				Package struct{ Name, Ecosystem string } `json:"package"`
+			} `json:"queries"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		o.mu.Lock()
+		for _, q := range body.Queries {
+			o.asked = append(o.asked, q.Package.Name)
+		}
+		o.mu.Unlock()
+		if r.URL.Path != "/v1/querybatch" {
+			http.NotFound(w, r)
+			return
+		}
+		results := make([]map[string]any, len(body.Queries))
+		for i := range results {
+			results[i] = map[string]any{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	t.Cleanup(o.srv.Close)
+	return o
+}
+
+func (o *osvRecorder) client(doer ecosystem.HTTPDoer) *osv.Client {
+	return osv.New(osv.Options{HTTP: doer, API: o.srv.URL})
+}
+
+func (o *osvRecorder) names() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.asked)
+}

@@ -1,0 +1,3 @@
+# The repository .gitignore excludes dist/. Vendored client libraries keep
+# their files under wwwroot/lib/<name>/dist, so re-include them here.
+!dist/

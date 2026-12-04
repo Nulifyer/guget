@@ -3,9 +3,9 @@ package userconfig
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/nulifyer/guget/internal/toml"
 )
 
 // line is one parsed line of a settings file. Offsets index text, which
@@ -182,94 +182,9 @@ func parseValue(text string, i int) (value string, end int, isBool bool, err err
 	return "", i, false, errors.New(`value must be a quoted string ("...") or true or false`)
 }
 
-// parseString parses a TOML basic ("...") or literal ('...') string starting
-// at the opening quote and returns its value and the offset after it.
+// parseString reads the TOML basic ("...") or literal ('...') string that
+// starts at text[i] and returns its value and the offset after it.
 func parseString(text string, i int) (string, int, error) {
-	quote := text[i]
-	var b strings.Builder
-	for j := i + 1; j < len(text); j++ {
-		c := text[j]
-		switch {
-		case c == quote:
-			value := b.String()
-			if !utf8.ValidString(value) {
-				return "", 0, errors.New("string is not valid UTF-8")
-			}
-			return value, j + 1, nil
-		case c < 0x20 && c != '\t' || c == 0x7f:
-			return "", 0, errors.New("control characters must be escaped")
-		case c == '\\' && quote == '"':
-			if j+1 >= len(text) {
-				return "", 0, errors.New("unterminated string")
-			}
-			j++
-			switch text[j] {
-			case 'b':
-				b.WriteByte('\b')
-			case 't':
-				b.WriteByte('\t')
-			case 'n':
-				b.WriteByte('\n')
-			case 'f':
-				b.WriteByte('\f')
-			case 'r':
-				b.WriteByte('\r')
-			case '"':
-				b.WriteByte('"')
-			case '\\':
-				b.WriteByte('\\')
-			case 'u', 'U':
-				digits := 4
-				if text[j] == 'U' {
-					digits = 8
-				}
-				if j+digits >= len(text) {
-					return "", 0, errors.New("incomplete unicode escape")
-				}
-				code, err := strconv.ParseUint(text[j+1:j+1+digits], 16, 32)
-				if err != nil || !utf8.ValidRune(rune(code)) {
-					return "", 0, fmt.Errorf("invalid unicode escape \\%s", text[j:j+1+digits])
-				}
-				b.WriteRune(rune(code))
-				j += digits
-			default:
-				return "", 0, fmt.Errorf("invalid escape \\%c", text[j])
-			}
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return "", 0, errors.New("unterminated string")
-}
-
-// quote formats value as a TOML basic string.
-func quote(value string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range value {
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\t':
-			b.WriteString(`\t`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\r':
-			b.WriteString(`\r`)
-		default:
-			if r < 0x20 || r == 0x7f {
-				fmt.Fprintf(&b, `\u%04X`, r)
-			} else {
-				b.WriteRune(r)
-			}
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
+	value, n, err := toml.ReadString(text[i:])
+	return value, i + n, err
 }

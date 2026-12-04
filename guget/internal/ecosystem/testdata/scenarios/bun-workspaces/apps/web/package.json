@@ -1,0 +1,14 @@
+{
+  "name": "@acme/web",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@acme/ui": "workspace:*",
+    "@acme/utils": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.43"
+  }
+}

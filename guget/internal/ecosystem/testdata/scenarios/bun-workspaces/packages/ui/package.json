@@ -1,0 +1,11 @@
+{
+  "name": "@acme/ui",
+  "version": "0.1.0",
+  "peerDependencies": {
+    "react": ">=17.0.0"
+  },
+  "devDependencies": {
+    "react": "catalog:",
+    "typescript": "~5.3.0"
+  }
+}

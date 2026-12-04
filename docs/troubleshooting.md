@@ -100,7 +100,7 @@ Change the version in that file, or remove the variable or file if it is not
 meant to apply. The CLI always evaluates SDK projects with MSBuild before an
 edit.
 
-## Private feed authentication fails
+## Private source authentication fails
 
 Inspect the source names and URLs:
 
@@ -108,7 +108,7 @@ Inspect the source names and URLs:
 guget sources --project ./src --format json
 ```
 
-Check the feed's V3 service-index URL and the credentials or credential provider
+Check the source's V3 service-index URL and the credentials or credential provider
 used for that source. A 401/403 response indicates an authentication or access
 problem. Search and restore can differ, so check both:
 
@@ -117,7 +117,7 @@ guget search Newtonsoft.Json --project ./src --source company --format json --ti
 guget restore --project ./src --file App/App.csproj --interactive
 ```
 
-Replace `company` and the package ID with values from your feed. Run interactive
+Replace `company` and the package ID with values from your source. Run interactive
 authentication in a terminal.
 
 If Guget sends no credentials or the wrong ones, check how they reach it:
@@ -134,17 +134,17 @@ If Guget sends no credentials or the wrong ones, check how they reach it:
   with a `%NAME%` reference elsewhere.
 
 Keep credentials out of committed files and shared logs. See
-[private feeds](sources.md#use-a-private-feed).
+[private sources](sources.md#use-a-private-source).
 
 ## Sources exist but search returns no results
 
-Local and UNC feeds are `restore-only`; they cannot supply search metadata.
-For an HTTP(S) feed, check the configured source name and any package-source
+Local and UNC sources are `restore-only`; they cannot supply search metadata.
+For an HTTP(S) source, check the configured source name and any package-source
 mapping patterns. A package with no eligible mapped source will not fall back
-to unrelated feeds. See [source mapping](sources.md#restrict-packages-to-sources).
+to unrelated sources. See [source mapping](sources.md#restrict-packages-to-sources).
 
 Empty results can also mean that no matching package was found. Check the JSON
-`warnings` and exit status to distinguish a successful empty search from feed
+`warnings` and exit status to distinguish a successful empty search from source
 failure or incomplete results.
 
 ## JSON listing is partial or has no restored version
@@ -178,19 +178,19 @@ Inspect the package before repeating an add, update, or remove:
 guget show Newtonsoft.Json --project ./src --format json
 ```
 
-A restore failure does not undo a successful reference change. Correct the feed,
+A restore failure does not undo a successful reference change. Correct the source,
 SDK, compatibility, or lock-file problem, then rerun restore. For a shared CPM
 change, restore every affected project. An edit with `--restore` already
 includes the projects that read the changed file and the projects that
 reference them.
 
 A project with a `packages.lock.json` in locked mode (`RestoreLockedMode`)
-fails with NU1004 when its dependencies no longer match the lock file. After a
-Guget edit with `--restore`, Guget regenerates such lock files with
+fails with NU1004 when its dependencies no longer match the lockfile. After a
+Guget edit with `--restore`, Guget regenerates such lockfiles with
 `dotnet restore --force-evaluate`. `guget restore` on its own never adds that
-option. If a lock file is out of date after an edit made outside Guget, run
+option. If a lockfile is out of date after an edit made outside Guget, run
 `dotnet restore --force-evaluate` for that project, then commit the
-regenerated lock file. See
+regenerated lockfile. See
 [restore after an edit](project-support.md#restore-after-an-edit).
 
 For a write or rollback error, inspect the reported files and your version-control
@@ -202,7 +202,7 @@ A time limit expired, and Guget printed `guget: timed out after` and the
 duration. `search` stops after 30 seconds by default. `list` with
 `--outdated`, `--vulnerable`, `--deprecated`, or `--metadata`, and `update`
 with `--latest`, stop fetching package metadata after 30 seconds. Pass a longer
-`--timeout`, such as `--timeout 2m`, for a slow feed. `--timeout` bounds the
+`--timeout`, such as `--timeout 2m`, for a slow source. `--timeout` bounds the
 whole command, including workspace scanning and MSBuild evaluation.
 
 Exit code 124 differs from 130, which means the command was interrupted. After
@@ -210,9 +210,9 @@ either code, check the project files before retrying a mutation.
 
 ## A version says today or has no date
 
-Version age uses the metadata feed's publication timestamp. A mirror can report
+Version age uses the metadata source's publication timestamp. A mirror can report
 when it received the package. When public metadata is available, an age labeled
-`nuget.org:` identifies that feed's publication date separately. Missing, sentinel,
+`nuget.org:` identifies that source's publication date separately. Missing, sentinel,
 or future timestamps produce no age. Compare the package's publishing page if
 you need to confirm its release history.
 

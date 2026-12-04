@@ -1,0 +1,435 @@
+// Package fetch is the HTTP transport every ecosystem adapter shares to talk
+// to registries, indexes, proxies, CDNs, and OSV. It sends guget's
+// User-Agent, bounds each attempt with a timeout when the caller's context
+// has none, retries rate limits, server errors, and transient network
+// failures with capped backoff, limits response sizes, and reports failures
+// as "host: reason" without credentials or the full URL.
+//
+// Cache adds a TTL cache in front of a fetch that shares one load among
+// concurrent callers and never keeps a failure, so the next caller asks
+// again.
+//
+// Adapters keep everything registry-specific: where credentials come from
+// (.npmrc, credentials.toml, pip.conf, .netrc), what a 404 means, and how a
+// document is parsed. They pass a credential to a request as an
+// Authorization header value; the client never logs it, never puts it in an
+// error, and keys caches by a salted digest of it rather than the value.
+package fetch
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// Defaults for Options fields left zero.
+const (
+	DefaultTimeout       = 20 * time.Second
+	DefaultMaxAttempts   = 3
+	DefaultBaseDelay     = 250 * time.Millisecond
+	DefaultMaxDelay      = 4 * time.Second
+	DefaultMaxRetryAfter = 10 * time.Second
+	DefaultMaxBody       = 32 << 20
+)
+
+// Options configures a Client. The zero value is usable.
+type Options struct {
+	// HTTP sends each attempt; nil uses a shared *http.Client, which
+	// decompresses gzip. Tests pass an httptest server's client.
+	HTTP ecosystem.HTTPDoer
+	// Timeout is how long an attempt may go without progress: no response
+	// headers, or no body bytes, for that long fails the attempt. A slow
+	// download that keeps arriving is not cut off, and a stalled registry
+	// fails its request rather than the caller's whole deadline.
+	Timeout time.Duration
+	// MaxAttempts is how many times a retryable request is sent in all;
+	// 1 disables retries.
+	MaxAttempts int
+	// BaseDelay is the first backoff; each retry doubles it, up to MaxDelay,
+	// and a random part of it is dropped so clients spread out.
+	BaseDelay, MaxDelay time.Duration
+	// MaxRetryAfter caps how long a server's Retry-After is honoured.
+	MaxRetryAfter time.Duration
+	// MaxBody bounds a response body; a larger one is an error, not a
+	// truncated document. Request.MaxBody overrides it per request.
+	MaxBody int64
+	// MaxInFlight bounds attempts in flight at once through this client;
+	// 0 leaves them unbounded. Backoff waits do not hold a slot.
+	MaxInFlight int
+}
+
+// Client sends requests to registries. It is safe for concurrent use.
+type Client struct {
+	http          ecosystem.HTTPDoer
+	timeout       time.Duration
+	maxAttempts   int
+	baseDelay     time.Duration
+	maxDelay      time.Duration
+	maxRetryAfter time.Duration
+	maxBody       int64
+	sem           chan struct{}
+	// wait sleeps between attempts; tests replace it.
+	wait func(ctx context.Context, d time.Duration) error
+}
+
+var defaultHTTP = &http.Client{}
+
+// New returns a Client; zero Options fields take the defaults.
+func New(opts Options) *Client {
+	c := &Client{
+		http: opts.HTTP, timeout: opts.Timeout, maxAttempts: opts.MaxAttempts,
+		baseDelay: opts.BaseDelay, maxDelay: opts.MaxDelay, maxRetryAfter: opts.MaxRetryAfter,
+		maxBody: opts.MaxBody, wait: sleep,
+	}
+	if c.http == nil {
+		c.http = defaultHTTP
+	}
+	if c.timeout <= 0 {
+		c.timeout = DefaultTimeout
+	}
+	if c.maxAttempts <= 0 {
+		c.maxAttempts = DefaultMaxAttempts
+	}
+	if c.baseDelay <= 0 {
+		c.baseDelay = DefaultBaseDelay
+	}
+	if c.maxDelay <= 0 {
+		c.maxDelay = DefaultMaxDelay
+	}
+	if c.maxRetryAfter <= 0 {
+		c.maxRetryAfter = DefaultMaxRetryAfter
+	}
+	if c.maxBody <= 0 {
+		c.maxBody = DefaultMaxBody
+	}
+	if opts.MaxInFlight > 0 {
+		c.sem = make(chan struct{}, opts.MaxInFlight)
+	}
+	return c
+}
+
+// Request is one request to send.
+type Request struct {
+	// Method defaults to GET.
+	Method string
+	// URL may carry user:pass@ credentials, which net/http sends as basic
+	// auth; they never appear in errors or cache keys.
+	URL string
+	// Header holds extra headers such as Accept, Content-Type, or
+	// If-None-Match. User-Agent and Authorization are set by the client.
+	Header http.Header
+	Body   []byte
+	// Auth is the Authorization header value, or empty.
+	Auth string
+	// Retry allows retrying a method that is not idempotent, for an
+	// endpoint known to be a safe query (OSV's POST /v1/querybatch). GET,
+	// HEAD, PUT, DELETE, and OPTIONS are always retried.
+	Retry bool
+	// MaxBody overrides the client's body limit.
+	MaxBody int64
+}
+
+func (r Request) method() string {
+	if r.Method == "" {
+		return http.MethodGet
+	}
+	return r.Method
+}
+
+// Response is a successful (2xx) or not-modified (304) answer, read in full.
+type Response struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+}
+
+// BasicAuth is the Authorization header value for HTTP basic auth.
+func BasicAuth(user, password string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+}
+
+// Do sends r, retrying when the failure is one a later attempt may not
+// repeat. It returns the response for a 2xx or 304 status, an *Error for any
+// other status or a failure to reach the server, or the context's error once
+// ctx is done.
+func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
+	method := r.method()
+	attempts := c.maxAttempts
+	if !r.Retry && !idempotent(method) {
+		attempts = 1
+	}
+	for attempt := 1; ; attempt++ {
+		resp, err := c.once(ctx, method, r)
+		if err == nil {
+			return resp, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var fe *Error
+		if attempt >= attempts || !errors.As(err, &fe) || !fe.retryable {
+			return nil, err
+		}
+		delay := c.backoff(attempt)
+		if fe.retryAfter >= 0 {
+			delay = min(fe.retryAfter, c.maxRetryAfter)
+		}
+		// A retry the caller's deadline would cut short only turns this
+		// request's error into a timeout of the whole operation.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+c.timeout/2 {
+			return nil, err
+		}
+		if err := c.wait(ctx, delay); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (c *Client) once(ctx context.Context, method string, r Request) (*Response, error) {
+	if c.sem != nil {
+		select {
+		case c.sem <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() { <-c.sem }()
+	}
+	// The watchdog cancels the attempt after c.timeout without progress;
+	// response headers and each body read reset it.
+	attemptCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watchdog := time.AfterFunc(c.timeout, func() { cancel(errStalled) })
+	defer watchdog.Stop()
+	var body io.Reader
+	if r.Body != nil {
+		body = bytes.NewReader(r.Body)
+	}
+	req, err := http.NewRequestWithContext(attemptCtx, method, r.URL, body)
+	if err != nil {
+		return nil, &Error{Host: Host(r.URL), Reason: "invalid request URL " + Redact(r.URL)}
+	}
+	for name, values := range r.Header {
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
+	req.Header.Set("User-Agent", ecosystem.UserAgent)
+	if r.Auth != "" {
+		req.Header.Set("Authorization", r.Auth)
+	}
+	host := req.URL.Host
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, c.transportError(host, r, attemptCtx, err)
+	}
+	defer resp.Body.Close()
+	watchdog.Reset(c.timeout)
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotModified {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, &Error{
+			Host: host, StatusCode: resp.StatusCode, Reason: statusText(resp),
+			retryable: retryableStatus(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After")),
+		}
+	}
+	limit := c.maxBody
+	if r.MaxBody > 0 {
+		limit = r.MaxBody
+	}
+	data, err := io.ReadAll(io.LimitReader(progress{resp.Body, func() { watchdog.Reset(c.timeout) }}, limit+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, c.transportError(host, r, attemptCtx, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, &Error{Host: host, Reason: "response larger than " + formatSize(limit), retryAfter: -1}
+	}
+	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: data}, nil
+}
+
+// errStalled ends an attempt that made no progress for the client's timeout.
+var errStalled = errors.New("stalled")
+
+// progress calls advance on every read that returns data.
+type progress struct {
+	r       io.Reader
+	advance func()
+}
+
+func (p progress) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.advance()
+	}
+	return n, err
+}
+
+// transportError describes a failure to get an answer, without the URL or
+// any credential the request carried.
+func (c *Client) transportError(host string, r Request, attemptCtx context.Context, err error) *Error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	e := &Error{Host: host, err: err, retryAfter: -1}
+	switch {
+	case errors.Is(context.Cause(attemptCtx), errStalled):
+		e.Reason, e.retryable = "no response for "+c.timeout.String(), true
+	default:
+		e.Reason, e.retryable = scrub(err.Error(), r), transient(err)
+	}
+	return e
+}
+
+// Error is a request that got no usable answer: a status other than 2xx or
+// 304, or a failure to reach the server. Its text names the host and the
+// reason, never the full URL or a credential.
+type Error struct {
+	Host string
+	// StatusCode is the HTTP status, or 0 when no answer arrived.
+	StatusCode int
+	// Reason is the status ("503 Service Unavailable") or what went wrong
+	// ("connection refused").
+	Reason string
+
+	err        error
+	retryable  bool
+	retryAfter time.Duration // -1 when the server did not say
+}
+
+func (e *Error) Error() string {
+	if e.Host == "" {
+		return e.Reason
+	}
+	return e.Host + ": " + e.Reason
+}
+
+func (e *Error) Unwrap() error { return e.err }
+
+// StatusCode is err's HTTP status, or 0 when err carries none.
+func StatusCode(err error) int {
+	var fe *Error
+	if errors.As(err, &fe) {
+		return fe.StatusCode
+	}
+	return 0
+}
+
+// IsNotFound reports whether the server answered 404 Not Found or 410 Gone.
+func IsNotFound(err error) bool {
+	code := StatusCode(err)
+	return code == http.StatusNotFound || code == http.StatusGone
+}
+
+// IsContext reports whether err is a cancelled or expired context.
+func IsContext(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func statusText(resp *http.Response) string {
+	if resp.Status != "" {
+		return resp.Status
+	}
+	return strconv.Itoa(resp.StatusCode) + " " + http.StatusText(resp.StatusCode)
+}
+
+func idempotent(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// retryableStatus is a status a later attempt may not repeat: rate limits,
+// timeouts, and server errors other than the permanent ones.
+func retryableStatus(code int) bool {
+	switch code {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		return false
+	}
+	return code >= 500 && code <= 599
+}
+
+// transient reports whether a network error is worth another attempt: a
+// timeout or a connection the other side dropped. A refused connection or
+// an unknown host is not.
+func transient(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+}
+
+// retryAfter reads a Retry-After header, in seconds or as an HTTP date; it
+// is -1 when absent or unreadable and never negative otherwise.
+func retryAfter(h string) time.Duration {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return -1
+	}
+	if secs, err := strconv.Atoi(h); err == nil {
+		return max(0, time.Duration(secs)*time.Second)
+	}
+	if at, err := http.ParseTime(h); err == nil {
+		return max(0, time.Until(at))
+	}
+	return -1
+}
+
+// backoff is the wait before retry n (1-based): BaseDelay doubled per retry,
+// capped at MaxDelay, with up to half of it dropped at random.
+func (c *Client) backoff(n int) time.Duration {
+	d := c.baseDelay
+	for i := 1; i < n && d < c.maxDelay; i++ {
+		d *= 2
+	}
+	d = min(d, c.maxDelay)
+	half := d / 2
+	if half <= 0 {
+		return d
+	}
+	return half + rand.N(half+1)
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func formatSize(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}

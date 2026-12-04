@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/msbuildstatic"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -26,6 +27,11 @@ type workspaceSnapshot struct {
 	NugetServices  []*NugetService
 	Unsupported    []unsupportedPackageArtifact
 	SolutionFiles  []string
+	// EcosystemFiles are the other ecosystems' manifests the walk found.
+	EcosystemFiles []string
+	// UnreadProjectFiles are .NET project files left unparsed because the
+	// ecosystems setting turns NuGet off; LibMan still looks beside them.
+	UnreadProjectFiles []string
 }
 
 type unsupportedPackageArtifact struct {
@@ -110,7 +116,7 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 		if err != nil {
 			return nil, fmt.Errorf("reading workspace input revisions: %w", err)
 		}
-		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parse, before)
+		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parse, before, opts)
 		if errors.Is(err, errWorkspaceInputsChanged) {
 			continue
 		}
@@ -249,10 +255,18 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 
 var errWorkspaceInputsChanged = errors.New("workspace inputs changed while scanning")
 
-func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*ParsedProject, error), revisions map[string]watchedFileState) (*workspaceSnapshot, workspaceRevisionLedger, error) {
+func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
 	logInfo("Scanning workspace: %s", fullProjectPath)
 
 	projectFiles := tree.ProjectFiles
+	var unread []string
+	if !ecosystemEnabled(ecosystem.NuGet) {
+		if !opts.AllowEcosystemOnly {
+			return nil, nil, errors.New(nugetDisabledMessage())
+		}
+		unread, projectFiles = projectFiles, nil
+		logInfo("NuGet is turned off by the ecosystems setting; skipping %d .NET project(s)", len(unread))
+	}
 	logInfo("Found %d project(s)", len(projectFiles))
 	if tree.GitIgnored > 0 {
 		logInfo("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
@@ -271,7 +285,18 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		parsedProjects = append(parsedProjects, project)
 	}
 
-	if len(parsedProjects) == 0 {
+	if len(parsedProjects) == 0 && !(opts.AllowEcosystemOnly && len(tree.EcosystemFiles) > 0) {
+		if opts.AllowEcosystemOnly {
+			// The TUI also opens npm, Go, Cargo, Python, and JVM workspaces.
+			what := "no .NET projects or package manifests (package.json, go.mod, Cargo.toml, pyproject.toml, requirements.txt, pom.xml, build.gradle, libman.json) found in: " + fullProjectPath
+			if on := enabledEcosystems.Load(); on != nil {
+				what = "no projects of the ecosystems turned on (" + effectiveSettings().Ecosystems + ") found in: " + fullProjectPath
+			}
+			if tree.GitIgnored > 0 {
+				what += fmt.Sprintf(" (%d path(s) excluded by .gitignore were not searched; use --%s to search them)", tree.GitIgnored, includeIgnoredFlag)
+			}
+			return nil, nil, errors.New(what)
+		}
 		if tree.GitIgnored > 0 {
 			return nil, nil, fmt.Errorf("no parseable .csproj, .fsproj, or .vbproj files found in: %s (%d path(s) excluded by .gitignore were not searched; use --%s to search them)", fullProjectPath, tree.GitIgnored, includeIgnoredFlag)
 		}
@@ -318,6 +343,9 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		SourceMapping:  sourceMapping,
 		Unsupported:    unsupported,
 		SolutionFiles:  tree.SolutionFiles,
+		EcosystemFiles: tree.EcosystemFiles,
+
+		UnreadProjectFiles: unread,
 	}
 	return snapshot, consumed, nil
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	spinner "github.com/nulifyer/guget/internal/ui/spinner"
@@ -33,6 +34,8 @@ type App struct {
 	host      ui.Host
 	ctx       *AppContext
 	lifecycle context.Context
+	// firstScan is set until the first workspace scan returns.
+	firstScan bool
 
 	projectDir string
 	// scanOptions decides which directories reloads and the watcher search.
@@ -48,6 +51,9 @@ type App struct {
 	updateCachePath      string
 
 	focus focusPanel
+
+	// eco holds the projects of ecosystems other than NuGet.
+	eco ecoState
 
 	projects projectPanel
 	packages packagePanel
@@ -124,6 +130,9 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 	sp.Style = styleAccent
 
 	projItems := buildProjectItems(snapshot.ParsedProjects, snapshot.PropsProjects)
+	for i := 1; i < len(projItems); i++ {
+		projItems[i].ecosystem = ecosystem.NuGet
+	}
 
 	dv := viewport.New(viewport.WithWidth(40), viewport.WithHeight(20))
 	lv := viewport.New(viewport.WithWidth(80), viewport.WithHeight(logPanelLines))
@@ -151,7 +160,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 		ctx:                  ctx,
 		lifecycle:            context.Background(),
 		projectDir:           projectDir,
-		scanOptions:          workspaceScanOptions{IncludeIgnored: flags.IncludeIgnored},
+		scanOptions:          workspaceScanOptions{IncludeIgnored: flags.IncludeIgnored, AllowEcosystemOnly: true},
 		mouse:                !flags.NoMouse,
 		updateTarget:         updateTargetOrDefault(flags.UpdateTarget),
 		updateChecksDisabled: flags.NoUpdateCheck,
@@ -273,7 +282,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.packageRefreshPending = false
 		selectedPackage := m.packageSelection().name
 		offset := m.detail.vp.YOffset()
-		m.packages.atTop = m.packages.atTop && m.packages.cursor == 0
+		m.packages.atTop = m.packages.atTop && m.packages.cursor == m.firstSelectableRow()
 		m.rebuildPackageRows()
 		if !m.packages.atTop {
 			m.selectPackageByName(selectedPackage)
@@ -285,6 +294,12 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case watchedWorkspaceChangeMsg:
 		m.handleWatchedWorkspaceChange(msg)
+
+	case ecosystemsLoadedMsg:
+		m.handleEcosystemsLoaded(msg)
+
+	case ecosystemAssessedMsg:
+		m.handleEcosystemAssessed(msg)
 
 	case mutationReconciledMsg:
 		cmds = append(cmds, m.handleMutationReconciled(msg))
@@ -321,6 +336,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		} else {
 			m.maybeStartQueuedReload()
 		}
+
+	case lockfilesRefreshedMsg:
+		cmds = append(cmds, m.handleLockfilesRefreshed(msg))
 
 	case restoreResultMsg:
 		m.ctx.Restoring = false
@@ -614,22 +632,44 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		}
 
 	case "r":
+		if eco := m.selectedEco(); eco != nil {
+			if problem := ecoRefreshRefusal(eco); problem != "" {
+				return m.refusalStatus("Not updated", problem)
+			}
+			if m.eco.refreshing == 0 {
+				return m.refreshLockfiles([]*ecoProject{eco})
+			}
+			return nil
+		}
+		if m.selectedProject() == nil {
+			return m.restoreEverything()
+		}
 		if !m.ctx.Restoring {
 			return m.restore(scopeSelected)
 		}
 
 	case "R":
-		if !m.ctx.Restoring {
-			return m.restore(scopeAll)
-		}
+		return m.restoreEverything()
+
+	case "e":
+		return m.cycleEcosystemFilter(1)
+
+	case "E":
+		return m.cycleEcosystemFilter(-1)
 
 	case "ctrl+r":
 		m.requestReload(reloadRequestedMsg{reason: "manual reload"})
 
 	case "T":
+		if problem := m.nugetProjectRefusal("The dependency tree"); problem != "" {
+			return m.refusalStatus("No tree", problem)
+		}
 		return m.openTransitiveDepTree()
 
 	case "/":
+		if problem := m.nugetProjectRefusal("Search"); problem != "" {
+			return m.refusalStatus("No search", problem)
+		}
 		return m.openSearch()
 
 	case "[":

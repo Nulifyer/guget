@@ -28,6 +28,9 @@ func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
 	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows):
 		return m.setStatus("Select a package to update", false)
 	}
+	if row := m.packages.rows[m.packages.cursor]; row.eco != nil {
+		return m.updateEcoPackage(row, useStable, scope)
+	}
 	plan := m.planQuickUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
 	if plan.version == "" {
 		return m.setStatus(plan.refusal, plan.isErr)

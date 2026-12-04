@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Api/Api.csproj" />
+  <Project Path="Web/Web.csproj" />
+</Solution>

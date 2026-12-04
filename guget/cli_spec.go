@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,7 +30,10 @@ type cliFlagSpec struct {
 	Repeatable  bool
 	Kind        cliValueKind
 	Choices     []string
-	Short       string // deliberate alias such as "h" for --help
+	// List accepts several Choices in one value, separated by commas, as
+	// well as repeated flags.
+	List  bool
+	Short string // deliberate alias such as "h" for --help
 }
 
 func (f cliFlagSpec) takesValue() bool { return f.Value != "" }
@@ -260,10 +264,22 @@ func parseVerbArgs(spec *cliVerbSpec, argv []string) (cliArgs, error) {
 			}
 			value = argv[i]
 		}
-		if flag.Kind == valueChoice && flag.Name != "format" && !containsFold(flag.Choices, value) {
-			return cliArgs{}, fmt.Errorf("invalid --%s %q (expected %s)", flag.Name, value, strings.Join(flag.Choices, ", "))
+		values := []string{value}
+		if flag.List {
+			values = strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' })
+			if len(values) == 0 {
+				return cliArgs{}, fmt.Errorf("flag --%s requires a value", flag.Name)
+			}
 		}
-		parsed.values[flag.Name] = append(parsed.values[flag.Name], value)
+		for _, value := range values {
+			if flag.Kind == valueChoice && flag.Name != "format" && !containsFold(flag.Choices, value) {
+				return cliArgs{}, fmt.Errorf("invalid --%s %q (expected %s)", flag.Name, value, strings.Join(flag.Choices, ", "))
+			}
+			if flag.List {
+				value = strings.ToLower(value)
+			}
+			parsed.values[flag.Name] = append(parsed.values[flag.Name], value)
+		}
 	}
 	minArgs, maxArgs := 0, len(spec.Positionals)
 	for _, positional := range spec.Positionals {
@@ -300,9 +316,12 @@ type cliInvocation struct {
 
 	runtime  *cliRuntime
 	document cliDocument
-	failure  string
-	written  bool // a result was written or a write was attempted
-	blocked  bool // the --output destination was refused
+	// settingWarnings report ignored setting values; result documents
+	// start their warnings with them.
+	settingWarnings []string
+	failure         string
+	written         bool // a result was written or a write was attempted
+	blocked         bool // the --output destination was refused
 }
 
 // prepareInvocation validates everything that needs no workspace: flags,
@@ -382,6 +401,13 @@ func verbHelp(spec *cliVerbSpec) string {
 		description = strings.ToUpper(spec.Summary[:1]) + spec.Summary[1:] + "."
 	}
 	b.WriteString(wrapHelp(description, 0))
+	// The --format example names a field this verb's rows have.
+	example := "{{.package}}"
+	if spec.Row != nil {
+		if keys := cliRowKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": true}, values: map[string][]string{}}})); len(keys) > 0 && !slices.Contains(keys, "package") {
+			example = "{{." + keys[0] + "}}"
+		}
+	}
 	if len(spec.Flags) > 0 {
 		b.WriteString("\nOptions:\n")
 		width := 0
@@ -391,7 +417,7 @@ func verbHelp(spec *cliVerbSpec) string {
 			width = max(width, len(labels[i]))
 		}
 		for i, flag := range spec.Flags {
-			text := flag.Description
+			text := strings.ReplaceAll(flag.Description, "{{.package}}", example)
 			if flag.Repeatable {
 				text += " (repeatable)"
 			}
@@ -414,7 +440,7 @@ func verbHelp(spec *cliVerbSpec) string {
 	}
 	if spec.hasFlag("format") && spec.Row != nil {
 		b.WriteString("\n")
-		b.WriteString(wrapHelp("Templates: --format '{{.package}}' prints one line per row, and a 'table ' prefix adds an aligned header row. Type \\t for a tab. Template fields are the JSON keys of one row; null prints as empty text. Funcs: json, join, lower, upper.", 0))
+		b.WriteString(wrapHelp("Templates: --format '"+example+"' prints one line per row, and a 'table ' prefix adds an aligned header row. Type \\t for a tab. Template fields are the JSON keys of one row; null prints as empty text. Funcs: json, join, lower, upper.", 0))
 		rowKeys := func(dryRun bool) []string {
 			return cliRowKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": dryRun}, values: map[string][]string{}}}))
 		}
@@ -490,8 +516,9 @@ Options such as --project, --include-ignored, and --no-color may also appear
 before the command.
 
 Without a command, guget starts the interactive TUI in DIRECTORY or the current
-directory. TUI options include --project, --theme, --sort-by, --no-mouse,
---no-color, --log-file, --verbose, --no-update-check, and --include-ignored.
+directory. TUI options include --project, --select, --theme, --sort-by,
+--no-mouse, --no-color, --log-file, --verbose, --no-update-check, and
+--include-ignored.
 Run "guget --help" for the full TUI option list.
 `)
 	return b.String()
@@ -506,7 +533,7 @@ func tuiUsageEpilogue() string {
 // appear before a verb, so the value is not mistaken for the verb.
 func cliGlobalValueFlags() map[string]bool {
 	flags := map[string]bool{
-		Flag_Verbosity: true, "verbose": true, Flag_LogFile: true, Flag_Theme: true, Flag_SortBy: true,
+		Flag_Verbosity: true, "verbose": true, Flag_LogFile: true, Flag_Theme: true, Flag_SortBy: true, Flag_Select: true,
 	}
 	for _, spec := range cliVerbRegistry {
 		for _, flag := range spec.Flags {

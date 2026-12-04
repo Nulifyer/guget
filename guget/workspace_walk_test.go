@@ -322,3 +322,28 @@ func TestDispatchCLI_ListIncludeIgnored(t *testing.T) {
 		t.Fatalf("--include-ignored list: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }
+
+func TestWalkEntersPackagesBesideAWorkspaceRootForMembersOnly(t *testing.T) {
+	isolateGitExcludes(t, "")
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "package.json"), `{"workspaces":["packages/*"]}`)
+	mustWriteFile(t, filepath.Join(root, "packages", "ui", "package.json"), `{"name":"ui"}`)
+	// A .NET file under packages is still NuGet's restore folder's business.
+	mustWriteFile(t, filepath.Join(root, "packages", "Lib.1.0.0", "Lib.csproj"), `<Project/>`)
+	// Beside a solution, packages is NuGet's folder and stays skipped.
+	mustWriteFile(t, filepath.Join(root, "dotnet", "App.sln"), "")
+	mustWriteFile(t, filepath.Join(root, "dotnet", "packages", "x", "package.json"), `{}`)
+
+	tree, err := walkWorkspace(root, workspaceScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := relPaths(t, root, tree.EcosystemFiles)
+	want := []string{"package.json", "packages/ui/package.json"} // relPaths uses slashes
+	if !slices.Equal(got, want) {
+		t.Errorf("ecosystem files = %v, want %v", got, want)
+	}
+	if len(tree.ProjectFiles) != 0 {
+		t.Errorf("project files = %v, want none", relPaths(t, root, tree.ProjectFiles))
+	}
+}

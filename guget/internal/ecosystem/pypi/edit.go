@@ -1,0 +1,343 @@
+package pypi
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// Versioning is PEP 440's version rules, with Poetry's constraint syntax
+// (^, ~, bare versions, ||) understood beside PEP 440 specifiers.
+type Versioning struct{}
+
+func (a *Adapter) Versioning() ecosystem.Versioning { return Versioning{} }
+
+func (Versioning) Compare(a, b string) (int, bool) {
+	va, err1 := ParseVersion(a)
+	vb, err2 := ParseVersion(b)
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	return CompareVersions(va, vb), true
+}
+
+// Floor is the version of the spec's ==, >=, ~=, ^, ~, or bare clause when
+// the rest of the spec is only upper bounds and exclusions.
+func (Versioning) Floor(spec string) string {
+	c, err := parseConstraint(spec)
+	if err != nil {
+		return ""
+	}
+	cl, ok := floorClause(c)
+	if !ok {
+		return ""
+	}
+	return spec[cl.start:cl.end]
+}
+
+// Rewrite replaces the floor's version and nothing else. It fails when the
+// new version would break the spec's other clauses: >=2.0,<3 cannot move
+// to 3.1.
+func (Versioning) Rewrite(spec, version string) (string, bool) {
+	next, _, _, ok := rewriteSpec(spec, version)
+	return next, ok
+}
+
+// rewriteSpec is Rewrite that also returns the byte range of spec it
+// replaced.
+func rewriteSpec(spec, version string) (string, int, int, bool) {
+	c, err := parseConstraint(spec)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	floor, ok := floorClause(c)
+	if !ok {
+		return "", 0, 0, false
+	}
+	v, err := ParseVersion(version)
+	if err != nil || strings.ContainsAny(version, " \t,;|()[]\"'\\") {
+		return "", 0, 0, false
+	}
+	if floor.op == "~=" && len(v.release) < 2 {
+		return "", 0, 0, false
+	}
+	for _, cl := range c.alts[0] {
+		if cl.start != floor.start && !cl.matches(v) {
+			return "", 0, 0, false
+		}
+	}
+	return spec[:floor.start] + version + spec[floor.end:], floor.start, floor.end, true
+}
+
+// UpdateVersion rewrites the version of project.Dependencies[index] in the
+// file that owns it, changing only the version inside the requirement
+// string or line. Lockfiles are left to the tool (see RefreshCommand).
+func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+	if index < 0 || index >= len(project.Dependencies) {
+		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
+	}
+	dep := &project.Dependencies[index]
+	if !dep.Edit.Supported {
+		return edit.Change{}, errors.New(dep.Edit.Reason)
+	}
+	if _, err := ParseVersion(version); err != nil {
+		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
+	}
+	if _, _, _, ok := rewriteSpec(dep.EffectiveSpec, version); !ok {
+		return edit.Change{}, fmt.Errorf("%q cannot be moved to %s", dep.EffectiveSpec, version)
+	}
+	before, err := os.ReadFile(dep.VersionOwner)
+	if err != nil {
+		return edit.Change{}, err
+	}
+	decls, err := ownerDecls(dep.VersionOwner, before)
+	if err != nil {
+		return edit.Change{}, fmt.Errorf("%s: %w", dep.VersionOwner, err)
+	}
+	// Load lists an owner's declarations in document order, so the
+	// dependency is the n-th declaration like it in its owner, where n
+	// counts the matching dependencies before it. A requirements file has
+	// no sections; its lines take the kind of whatever names the file.
+	anyKind := filepath.Base(dep.VersionOwner) != "pyproject.toml"
+	same := func(name, kind, spec string) bool {
+		return normalize(name) == normalize(dep.Name) && spec == dep.EffectiveSpec && (anyKind || kind == dep.Kind)
+	}
+	n := 0
+	for _, d := range project.Dependencies[:index] {
+		if d.VersionOwner == dep.VersionOwner && same(d.Name, d.Kind, d.EffectiveSpec) {
+			n++
+		}
+	}
+	var target *decl
+	for i := range decls {
+		if d := &decls[i]; same(d.name, d.kind, d.spec) {
+			if n == 0 {
+				target = d
+				break
+			}
+			n--
+		}
+	}
+	if target == nil {
+		return edit.Change{}, fmt.Errorf("%s: %s %s changed since it was read", dep.VersionOwner, dep.Name, dep.EffectiveSpec)
+	}
+	if target.at == nil {
+		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
+	}
+	_, start, end, _ := rewriteSpec(target.spec, version)
+	from, to := target.at(start), target.at(end-1)+1
+	if to-from != end-start || string(before[from:to]) != target.spec[start:end] {
+		return edit.Change{}, fmt.Errorf("%s: the version of %s is split across lines", dep.VersionOwner, dep.Name)
+	}
+	after := make([]byte, 0, len(before)+len(version))
+	after = append(after, before[:from]...)
+	after = append(after, version...)
+	after = append(after, before[to:]...)
+	return edit.NewChange(dep.VersionOwner, before, after)
+}
+
+// ownerDecls re-reads the declarations of a file that owns versions.
+func ownerDecls(path string, data []byte) ([]decl, error) {
+	if filepath.Base(path) == "pyproject.toml" {
+		p, err := parsePyproject(path, data)
+		if err != nil {
+			return nil, err
+		}
+		return p.decls, nil
+	}
+	return parseRequirements(data, func(string) string { return "" }).decls, nil
+}
+
+// RefreshCommands updates the lockfile to the edited manifest while keeping
+// every other locked version: uv lock, poetry lock (with --no-update for
+// Poetry 1, whose lock otherwise upgrades everything), pdm lock
+// --update-reuse, or pip-compile / uv pip compile rebuilt from the command
+// recorded in a compiled requirements file, which keeps existing pins.
+func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
+	if project.Lockfile == "" {
+		return nil, false
+	}
+	dir := filepath.Dir(project.Lockfile)
+	one := func(argv ...string) ([]ecosystem.Command, bool) {
+		return []ecosystem.Command{{Dir: dir, Argv: argv}}, true
+	}
+	switch filepath.Base(project.Lockfile) {
+	case "uv.lock":
+		return one("uv", "lock")
+	case "poetry.lock":
+		data, err := os.ReadFile(project.Lockfile)
+		if err == nil && poetryMajor(data) == 1 {
+			return one("poetry", "lock", "--no-update")
+		}
+		return one("poetry", "lock")
+	case "pdm.lock":
+		return one("pdm", "lock", "--update-reuse")
+	}
+	if !strings.HasSuffix(project.Manifest, ".in") {
+		return nil, false
+	}
+	data, err := os.ReadFile(project.Lockfile)
+	if err != nil {
+		return nil, false
+	}
+	header := parseRequirements(data, func(string) string { return "" }).compile
+	argv, ok := compileCommand(header, project.Manifest, project.Lockfile)
+	if !ok {
+		return nil, false
+	}
+	return one(argv...)
+}
+
+// compileFlag describes one option guget passes on from a compile header.
+type compileFlag struct {
+	value func(string) bool // nil for a flag without a value
+	drop  bool              // recognized but not passed on (upgrades)
+}
+
+func anyName(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if !isAlnum(v[i]) && !strings.ContainsRune("_.+-:", rune(v[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// indexURL accepts an http(s) index URL without credentials, which a header
+// would only show redacted.
+func indexURL(v string) bool {
+	return (strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://")) &&
+		!strings.ContainsAny(v, "@ \t\n'\"`$;&|<>")
+}
+
+func flagSet(bools []string, values map[string]func(string) bool, drops map[string]bool) map[string]compileFlag {
+	m := map[string]compileFlag{}
+	for _, b := range bools {
+		m[b] = compileFlag{}
+	}
+	for name, check := range values {
+		m[name] = compileFlag{value: check}
+	}
+	for name, hasValue := range drops {
+		f := compileFlag{drop: true}
+		if hasValue {
+			f.value = func(string) bool { return true }
+		}
+		m[name] = f
+	}
+	return m
+}
+
+var pipCompileFlags = flagSet(
+	[]string{"--generate-hashes", "--allow-unsafe", "--strip-extras", "--no-strip-extras", "--emit-index-url",
+		"--no-emit-index-url", "--emit-trusted-host", "--no-emit-trusted-host", "--annotate", "--no-annotate",
+		"--header", "--no-header", "--pre", "--emit-options", "--no-emit-options", "--reuse-hashes",
+		"--no-reuse-hashes", "--emit-find-links", "--no-emit-find-links", "--all-extras", "--no-config",
+		"-q", "--quiet", "-v", "--verbose"},
+	map[string]func(string) bool{"--resolver": anyName, "--annotation-style": anyName, "--newline": anyName,
+		"--extra": anyName, "--unsafe-package": anyName, "--index-url": indexURL, "-i": indexURL,
+		"--extra-index-url": indexURL, "--trusted-host": anyName},
+	map[string]bool{"--upgrade": false, "-U": false, "--upgrade-package": true, "-P": true, "--rebuild": false},
+)
+
+var uvCompileFlags = flagSet(
+	[]string{"--generate-hashes", "--universal", "--no-annotate", "--no-header", "--emit-index-url",
+		"--emit-index-annotation", "--emit-find-links", "--emit-build-options", "--no-strip-extras",
+		"--strip-extras", "--all-extras", "--no-deps", "-q", "--quiet", "-v", "--verbose"},
+	map[string]func(string) bool{"--python-version": anyName, "--python-platform": anyName,
+		"--annotation-style": anyName, "--extra": anyName, "--prerelease": anyName, "--resolution": anyName,
+		"--index-strategy": anyName, "--index-url": indexURL, "-i": indexURL, "--extra-index-url": indexURL,
+		"--default-index": indexURL, "--index": indexURL, "--no-emit-package": anyName, "--torch-backend": anyName},
+	map[string]bool{"--upgrade": false, "-U": false, "--upgrade-package": true, "-P": true, "--refresh": false},
+)
+
+// compileCommand rebuilds a pip-compile or uv pip compile command from the
+// one a compiled file's header records. Only known options with plain
+// values are kept, upgrade options are dropped, and the input and output
+// are given as absolute paths. ok is false when the header names another
+// input or output, or an option guget does not know: the command is not
+// run as written, since the header is text anyone could have edited.
+func compileCommand(header []string, manifest, lockfile string) ([]string, bool) {
+	var tool []string
+	var flags map[string]compileFlag
+	switch {
+	case len(header) > 0 && header[0] == "pip-compile":
+		tool, flags = []string{"pip-compile"}, pipCompileFlags
+	case len(header) > 2 && header[0] == "uv" && header[1] == "pip" && header[2] == "compile":
+		tool, flags = []string{"uv", "pip", "compile"}, uvCompileFlags
+	default:
+		return nil, false
+	}
+	base := filepath.Dir(lockfile)
+	same := func(arg, want string) bool {
+		if !filepath.IsAbs(arg) {
+			arg = filepath.Join(base, arg)
+		}
+		return filepath.Clean(arg) == filepath.Clean(want)
+	}
+	argv := append([]string(nil), tool...)
+	inputs := 0
+	args := header[len(tool):]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			if !same(arg, manifest) {
+				return nil, false
+			}
+			inputs++
+			continue
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		if name == "-o" || name == "--output-file" {
+			if !hasValue {
+				if i+1 >= len(args) {
+					return nil, false
+				}
+				i++
+				value = args[i]
+			}
+			if !same(value, lockfile) {
+				return nil, false
+			}
+			continue
+		}
+		f, known := flags[name]
+		if !known {
+			return nil, false
+		}
+		if f.value == nil {
+			if hasValue {
+				return nil, false
+			}
+			if !f.drop {
+				argv = append(argv, name)
+			}
+			continue
+		}
+		if !hasValue {
+			if i+1 >= len(args) {
+				return nil, false
+			}
+			i++
+			value = args[i]
+		}
+		if !f.value(value) {
+			return nil, false
+		}
+		if !f.drop {
+			argv = append(argv, name+"="+value)
+		}
+	}
+	if inputs != 1 {
+		return nil, false
+	}
+	return append(argv, "-o", lockfile, manifest), true
+}

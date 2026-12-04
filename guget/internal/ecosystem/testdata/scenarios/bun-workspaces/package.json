@@ -1,0 +1,13 @@
+{
+  "name": "acme-monorepo",
+  "private": true,
+  "workspaces": {
+    "packages": ["apps/*", "packages/*"],
+    "catalog": {
+      "react": "^18.2.0"
+    }
+  },
+  "devDependencies": {
+    "prettier": "~3.1.0"
+  }
+}

@@ -1,0 +1,318 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	style "github.com/nulifyer/guget/internal/ui/style"
+)
+
+func (m *App) renderEcoDetail(row packageRow) string {
+	e := row.eco
+	dep := e.dep
+	p := e.project()
+	w := max(10, m.detail.vp.Width()-2)
+	var s strings.Builder
+
+	s.WriteString(hyperlink(p.adapter.PackageURL(dep), styleAccentBold.Render(dep.Name)) + "\n")
+	where := []string{m.ecosystemName(p.project.Ecosystem), ecoProjectName(p)}
+	if len(e.refs) > 1 {
+		where[1] = fmt.Sprintf("%d projects", len(e.refs))
+	}
+	if tool := p.project.Tool; tool != "" && tool != "none" && !strings.EqualFold(tool, string(p.project.Ecosystem)) && !strings.EqualFold(tool, where[0]) {
+		where = append(where, p.project.Tool)
+	}
+	if dep.Kind != "" {
+		where = append(where, dep.Kind)
+	}
+	s.WriteString(styleSubtle.Render(strings.Join(where, " · ")) + "\n\n")
+
+	if row.loading {
+		s.WriteString(m.ctx.Spinner.View() + " " + styleAccent.Render("Loading package data...") + "\n\n")
+	}
+	if row.err != nil {
+		s.WriteString(styleRed.Render(wordWrap("Error: "+redactCredentials(row.err.Error()), w)) + "\n\n")
+	}
+	if e.unchecked != "" {
+		s.WriteString(styleMuted.Render("Not checked") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(e.unchecked, w)) + "\n\n")
+	}
+	if e.stale && p.project.Lockfile != "" {
+		// The row's status is that of the requested version; say what is
+		// installed until r runs, and what that version is known for.
+		lockfile := filepath.Base(p.project.Lockfile)
+		notice := fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, dep.Resolved, dep.EffectiveSpec, lockfileUpdateHint(p))
+		if n := len(e.installedAdvisories); n > 0 {
+			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", dep.Resolved, plural(n, "known vulnerability"))
+		}
+		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
+	}
+	if e.readOnly() {
+		s.WriteString(styleYellow.Render("Read-only") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(sentence(dep.Edit.Reason), w)) + "\n\n")
+	}
+	if a := e.assessment; a != nil && len(a.Advisories) > 0 {
+		heading := "Vulnerabilities"
+		if e.stale {
+			heading += " in " + e.current // the version the assessment describes
+		} else if dep.Resolved != "" {
+			heading += " in " + dep.Resolved
+		}
+		s.WriteString(styleRedBold.Render(heading) + "\n")
+		for _, adv := range a.Advisories {
+			s.WriteString(renderEcoAdvisory(adv, w))
+		}
+		s.WriteString("\n")
+	}
+	if a := e.assessment; a != nil && a.AdvisoryErr != "" && len(a.Advisories) == 0 {
+		heading := styleYellow // a failure: retrying may help
+		if ecosystem.Deliberate(a.AdvisoryErr) {
+			heading = styleMuted // left out on purpose, such as a private package
+		}
+		s.WriteString(heading.Render("Vulnerabilities not checked") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(sentence(redactCredentials(a.AdvisoryErr)), w)) + "\n\n")
+	}
+	if a := e.assessment; a != nil && a.Successor != "" {
+		s.WriteString(stylePurple.Render("New major version") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(a.Successor+" is published under a new module path. Moving to it means changing imports, so Guget leaves it to you.", w)) + "\n\n")
+	}
+	if a := e.assessment; a != nil && a.Deprecated != "" {
+		s.WriteString(styleYellow.Render("Deprecated") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(a.Deprecated, w)) + "\n\n")
+	}
+	if e.stable != "" && !e.readOnly() {
+		if rewritten, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.stable); ok {
+			s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
+			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("%s is outside %s. Press a to rewrite it to %s.", e.stable, dep.EffectiveSpec, rewritten), w)) + "\n\n")
+		}
+	}
+	vendored := dep.Role == ecosystem.RoleVendored
+	if dep.Via != "" && dep.VersionOwner != "" && !vendored {
+		s.WriteString(styleMuted.Render("Defined in") + "\n")
+		owner := m.relativePath(dep.VersionOwner)
+		if dep.VersionRef != "" {
+			owner += styleSubtle.Render(" · ") + styleCyan.Render(dep.VersionRef)
+		}
+		s.WriteString(styleCyan.Render(owner) + "\n")
+		if shared := m.sharedVersionCount(dep); shared > 1 {
+			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("Shared by %d declarations; an update changes them all.", shared), w)) + "\n")
+		}
+		s.WriteString("\n")
+	}
+	switch {
+	case vendored:
+		s.WriteString(styleMuted.Render("Found in") + "\n")
+		s.WriteString(styleSubtle.Render(m.relativePath(dep.VersionOwner)) + "\n\n")
+	case dep.Spec != "":
+		s.WriteString(styleMuted.Render("Requested") + "\n")
+		requested := dep.Spec
+		if dep.EffectiveSpec != "" && dep.EffectiveSpec != dep.Spec {
+			requested += " → " + dep.EffectiveSpec
+		}
+		s.WriteString(styleText.Render(requested) + "\n\n")
+	}
+	switch {
+	case dep.Resolved != "" && (p.project.Lockfile != "" || vendored):
+		// Without a lockfile nothing is installed at a known version; the
+		// Requested block above is the whole story.
+		s.WriteString(styleMuted.Render("Installed") + "\n")
+		line := styleText.Render(dep.Resolved)
+		if p.project.Lockfile != "" && !vendored {
+			line += "  " + styleSubtle.Render(filepath.Base(p.project.Lockfile))
+		}
+		s.WriteString(line + "\n\n")
+	case p.project.Lockfile != "":
+		s.WriteString(styleMuted.Render("Installed") + "\n")
+		s.WriteString(styleSubtle.Render("not in "+filepath.Base(p.project.Lockfile)) + "\n\n")
+	}
+	if dep.Edit.Supported && !e.readOnly() {
+		s.WriteString(styleMuted.Render("Updating") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
+	}
+	if a := e.assessment; a != nil && (a.Wanted != "" || a.Latest != "") {
+		s.WriteString(styleMuted.Render("Available") + "\n")
+		if a.Wanted != "" {
+			s.WriteString(styleText.Render(a.Wanted) + styleSubtle.Render("  newest in range") + "\n")
+		}
+		if a.Latest != "" && a.Latest != a.Wanted {
+			s.WriteString(styleText.Render(a.Latest) + styleSubtle.Render("  latest stable") + "\n")
+		}
+		s.WriteString("\n")
+	}
+	if len(e.refs) > 1 {
+		s.WriteString(styleMuted.Render("Projects") + "\n")
+		names := make(map[string]int)
+		for _, ref := range e.refs {
+			names[ecoProjectName(ref.project)]++
+		}
+		for _, ref := range e.refs {
+			name := ecoProjectName(ref.project)
+			line := styleText.Render(name)
+			if names[name] > 1 {
+				// Two builds of one project (pom.xml and build.gradle) or
+				// two folders with the same name.
+				line += "  " + styleSubtle.Render(m.relativePath(ref.project.project.Manifest))
+			}
+			s.WriteString("  " + line + "\n")
+		}
+		s.WriteString("\n")
+	}
+	if dep.Source != "" && dep.Role != ecosystem.RoleVendored {
+		source := dep.Source
+		if a := e.assessment; a != nil && a.Source != "" {
+			source = a.Source
+		}
+		s.WriteString(styleMuted.Render("Source") + "\n")
+		s.WriteString(styleSubtle.Render(redactURL(source)) + "\n")
+	}
+	return s.String()
+}
+
+// renderEcoAdvisory is one advisory in the detail: severity and ID, then
+// the title and the fixing version on lines of their own, indented under
+// the ID. A narrow panel puts the severity on its own line too, so nothing
+// wraps back to the left edge.
+func renderEcoAdvisory(adv ecosystem.Advisory, width int) string {
+	severity := strings.ToLower(adv.Severity)
+	if severity == "" || severity == "unknown" {
+		severity = "–"
+	}
+	id := advisoryLabel(adv.URL)
+	if id == "" {
+		id = adv.Title
+	}
+	sevStyle := severityStyle(adv.Severity)
+	indent := "           " // under the ID: 2 + severity column 8 + 1
+	var out strings.Builder
+	if width < 32 {
+		indent = "    "
+		out.WriteString("  " + sevStyle.Render(severity) + "\n")
+		out.WriteString(indent + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
+	} else {
+		out.WriteString("  " + sevStyle.Render(padRight(severity, 8)) + " " + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
+	}
+	room := max(10, width-len(indent))
+	if adv.Title != "" && adv.Title != id {
+		for _, l := range strings.Split(wordWrap(adv.Title, room), "\n") {
+			out.WriteString(indent + styleSubtle.Render(l) + "\n")
+		}
+	}
+	if adv.Fixed != "" {
+		fixed := wordWrap("fixed in "+shortVersion(adv.Fixed), room)
+		for i, l := range strings.Split(fixed, "\n") {
+			if i == 0 && strings.HasPrefix(l, "fixed in ") {
+				out.WriteString(indent + styleSubtle.Render("fixed in ") + styleGreen.Render(strings.TrimPrefix(l, "fixed in ")) + "\n")
+				continue
+			}
+			out.WriteString(indent + styleGreen.Render(l) + "\n")
+		}
+	}
+	return out.String()
+}
+
+// sharedVersionCount counts the declarations whose version is the same
+// shared entry as dep's.
+func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
+	if dep.VersionRef == "" {
+		return 0
+	}
+	count := 0
+	seen := make(map[string]bool)
+	for _, p := range m.eco.projects {
+		for _, other := range p.project.Dependencies {
+			if other.VersionOwner != dep.VersionOwner || other.VersionRef != dep.VersionRef || other.Via != dep.Via {
+				continue
+			}
+			// A workspace member and its root may list the same project.
+			key := p.project.Manifest + "\x00" + other.Name + "\x00" + other.Kind
+			if !seen[key] {
+				seen[key] = true
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// ecoUpdateExplanation says what u and a write, into which file, and what
+// brings the lockfile along.
+func ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
+	owner := filepath.Base(dep.VersionOwner)
+	if owner == "." || owner == "" {
+		owner = filepath.Base(p.project.Manifest)
+	}
+	var writes []string
+	if e.update != "" {
+		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.update); ok && spec != dep.EffectiveSpec {
+			keys := "u to rewrite "
+			if p.updateTarget == UpdateTargetStable {
+				keys = "u or a to rewrite " // both go to the latest stable
+			}
+			writes = append(writes, keys+dep.EffectiveSpec+" to "+spec)
+		}
+	}
+	if e.stable != "" {
+		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.stable); ok && spec != dep.EffectiveSpec {
+			writes = append(writes, "a to rewrite "+dep.EffectiveSpec+" to "+spec)
+		}
+	}
+	// "Press" before a key, so a lone letter does not read as a word.
+	text := "The u and a keys edit " + owner + " only."
+	if len(writes) > 0 {
+		text = "Press " + strings.Join(writes, ", or ") + ". Only " + owner + " changes."
+	}
+	if p.project.Lockfile != "" {
+		text += " Then " + refreshHint(p) + " to update " + filepath.Base(p.project.Lockfile) + "."
+	}
+	return text
+}
+
+// sentence capitalizes reason and ends it with a period.
+func sentence(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	reason = strings.ToUpper(reason[:1]) + reason[1:]
+	if !strings.HasSuffix(reason, ".") {
+		reason += "."
+	}
+	return reason
+}
+
+func severityStyle(severity string) style.Style {
+	switch strings.ToLower(severity) {
+	case "critical", "high":
+		return styleRed
+	case "moderate", "medium":
+		return styleYellow
+	}
+	return styleSubtle
+}
+
+// refreshHint tells how to bring p's lockfile up to date: r when guget can
+// run the package manager, or the tool's own install.
+func refreshHint(p *ecoProject) string {
+	if steps := lockfileRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+		return "r runs " + steps[0].String()
+	}
+	return "run " + p.project.Tool + " install"
+}
+
+// lockfileUpdateHint is a sentence saying how to bring p's lockfile up to
+// date.
+func lockfileUpdateHint(p *ecoProject) string {
+	if steps := lockfileRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+		return "Press r to run " + steps[0].String() + "."
+	}
+	return "Run " + p.project.Tool + " install to update it."
+}
+
+func (m *App) relativePath(path string) string {
+	if rel, err := filepath.Rel(m.projectDir, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return path
+}

@@ -1,0 +1,542 @@
+// Package libman is guget's adapter for client-side libraries in .NET web
+// projects: libraries a LibMan manifest (libman.json) restores, and libraries
+// copied into wwwroot/lib with no manifest, as the ASP.NET Core templates do
+// for Bootstrap and jQuery.
+package libman
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// Providers LibMan supports. jsDelivr and unpkg serve npm packages, so their
+// metadata and advisories come from the npm registry.
+const (
+	ProviderCdnjs      = "cdnjs"
+	ProviderJsDelivr   = "jsdelivr"
+	ProviderUnpkg      = "unpkg"
+	ProviderFileSystem = "filesystem"
+	// ProviderVendored marks files copied into wwwroot/lib with no manifest.
+	ProviderVendored = "vendored"
+)
+
+// CdnjsAPI is cdnjs's metadata API.
+const CdnjsAPI = "https://api.cdnjs.com/"
+
+type Adapter struct {
+	npm      *npm.Registry
+	fetch    *fetch.Client
+	cdnjsAPI string
+	cdnjs    *fetch.Cache[cdnjsDoc]
+
+	mu sync.Mutex
+	// confirmed holds the vendored libraries (by VersionOwner) whose name
+	// npm's public registry knows as a package, so they may be audited and
+	// linked. A name only a private registry knows is not confirmed.
+	confirmed map[string]bool
+}
+
+type Options struct {
+	// NPM answers for jsDelivr, unpkg, and vendored libraries.
+	NPM *npm.Registry
+	// HTTP performs cdnjs requests; nil uses a default client.
+	HTTP ecosystem.HTTPDoer
+	// CdnjsAPI overrides the cdnjs API base URL, for tests.
+	CdnjsAPI string
+}
+
+func New(opts Options) *Adapter {
+	a := &Adapter{npm: opts.NPM, fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), cdnjsAPI: opts.CdnjsAPI,
+		cdnjs: fetch.NewCache[cdnjsDoc](cdnjsTTL), confirmed: map[string]bool{}}
+	if a.cdnjsAPI == "" {
+		a.cdnjsAPI = CdnjsAPI
+	}
+	return a
+}
+
+func (a *Adapter) ID() ecosystem.ID { return ecosystem.LibMan }
+
+// Versioning is exact versions under node-semver ordering: libman.json pins
+// every library to one version.
+func (a *Adapter) Versioning() ecosystem.Versioning { return npm.ExactVersioning{} }
+
+func (a *Adapter) Wants(name string) bool {
+	if name == "libman.json" {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".csproj", ".fsproj", ".vbproj":
+		return true // checked for wwwroot/lib
+	}
+	return false
+}
+
+type manifestFile struct {
+	DefaultProvider    string `json:"defaultProvider"`
+	DefaultDestination string `json:"defaultDestination"`
+	Libraries          []struct {
+		Library     string   `json:"library"`
+		Provider    string   `json:"provider"`
+		Destination string   `json:"destination"`
+		Files       []string `json:"files"`
+	} `json:"libraries"`
+}
+
+func (a *Adapter) Load(_ string, files []string) ([]ecosystem.Project, []string) {
+	if a.npm != nil {
+		// .npmrc may have changed since the last load.
+		a.npm.ResetConfig()
+	}
+	var warnings []string
+	byDir := map[string]*ecosystem.Project{}
+	destinations := map[string][]string{} // project dir -> libman destinations
+	for _, file := range files {
+		if filepath.Base(file) != "libman.json" {
+			continue
+		}
+		dir := filepath.Dir(file)
+		project, dests, err := loadManifest(file)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", file, err))
+			continue
+		}
+		byDir[dir] = project
+		destinations[dir] = dests
+	}
+	for _, file := range files {
+		if filepath.Base(file) == "libman.json" {
+			continue
+		}
+		dir := filepath.Dir(file)
+		vendored := vendoredLibraries(dir, destinations[dir])
+		if len(vendored) == 0 {
+			continue
+		}
+		project := byDir[dir]
+		if project == nil {
+			project = &ecosystem.Project{Ecosystem: ecosystem.LibMan, Manifest: file, Name: filepath.Base(dir), Tool: "none"}
+			byDir[dir] = project
+		}
+		project.Dependencies = append(project.Dependencies, vendored...)
+	}
+	dirs := make([]string, 0, len(byDir))
+	for dir := range byDir {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	projects := make([]ecosystem.Project, 0, len(dirs))
+	for _, dir := range dirs {
+		byDir[dir].Inputs = a.projectInputs(byDir[dir])
+		projects = append(projects, *byDir[dir])
+	}
+	return projects, warnings
+}
+
+func loadManifest(path string) (*ecosystem.Project, []string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var m manifestFile
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Dir(path)
+	project := &ecosystem.Project{Ecosystem: ecosystem.LibMan, Manifest: path, Name: filepath.Base(dir), Tool: "libman", Dependencies: []ecosystem.Dependency{}}
+	var dests []string
+	for _, lib := range m.Libraries {
+		provider := lib.Provider
+		if provider == "" {
+			provider = m.DefaultProvider
+		}
+		dest := lib.Destination
+		if dest == "" {
+			dest = m.DefaultDestination
+		}
+		if dest != "" {
+			dests = append(dests, filepath.Clean(filepath.Join(dir, filepath.FromSlash(dest))))
+		}
+		name, version := splitLibrary(lib.Library)
+		dep := ecosystem.Dependency{
+			Name: name, Kind: "library", Spec: version, EffectiveSpec: version, Resolved: version,
+			VersionOwner: path, Source: provider,
+		}
+		switch {
+		case provider == ProviderFileSystem:
+			dep.Edit.Reason = "filesystem libraries have no registry versions"
+		case version == "":
+			dep.Edit.Reason = "the library has no version"
+		case provider == ProviderJsDelivr && strings.HasPrefix(name, "gh/"):
+			dep.Edit.Reason = "jsDelivr GitHub libraries are not supported yet"
+		case provider == ProviderCdnjs || provider == ProviderJsDelivr || provider == ProviderUnpkg:
+			dep.Edit.Supported = true
+		default:
+			dep.Edit.Reason = fmt.Sprintf("unknown provider %q", provider)
+		}
+		project.Dependencies = append(project.Dependencies, dep)
+	}
+	return project, dests, nil
+}
+
+// splitLibrary splits "name@version" at the last @, so scoped names such as
+// "@microsoft/signalr@6.0.0" keep their scope.
+func splitLibrary(library string) (name, version string) {
+	at := strings.LastIndex(library, "@")
+	if at <= 0 {
+		return library, ""
+	}
+	return library[:at], library[at+1:]
+}
+
+// bannerVersion matches the version in a library's license banner:
+// "jQuery v3.7.1", "Bootstrap  v5.3.3", "Plugin - v1.21.0", "@version v4.0.0".
+var bannerVersion = regexp.MustCompile(`(?:\bv|@version\s+v?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\b`)
+
+// vendoredLibraries finds libraries copied into dir/wwwroot/lib that no
+// LibMan destination covers, reading each one's version from its banner.
+func vendoredLibraries(dir string, libmanDests []string) []ecosystem.Dependency {
+	lib := filepath.Join(dir, "wwwroot", "lib")
+	entries, err := os.ReadDir(lib)
+	if err != nil {
+		return nil
+	}
+	var out []ecosystem.Dependency
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		libDir := filepath.Join(lib, entry.Name())
+		if coveredBy(libDir, libmanDests) {
+			continue
+		}
+		version, file := readBanner(libDir, entry.Name())
+		dep := ecosystem.Dependency{
+			Name: entry.Name(), Kind: "vendored", Role: ecosystem.RoleVendored, Resolved: version, VersionOwner: file, Source: ProviderVendored,
+			Edit: ecosystem.EditSupport{Reason: "files copied into wwwroot/lib with no manifest; add the library to libman.json to manage it"},
+		}
+		if file == "" {
+			dep.VersionOwner = libDir
+		}
+		out = append(out, dep)
+	}
+	return out
+}
+
+func coveredBy(dir string, dests []string) bool {
+	for _, dest := range dests {
+		if dir == dest || strings.HasPrefix(dest, dir+string(filepath.Separator)) || strings.HasPrefix(dir, dest+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// readBanner returns the banner version of the library in libDir and the
+// file it came from. It prefers dist/<name>.js, then other unminified
+// JavaScript, then CSS, reading only each file's first 4 KB.
+func readBanner(libDir, name string) (string, string) {
+	var candidates []string
+	_ = filepath.WalkDir(libDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".js", ".css":
+			candidates = append(candidates, path)
+		}
+		return nil
+	})
+	rank := func(path string) int {
+		base := strings.ToLower(filepath.Base(path))
+		switch {
+		case base == name+".js":
+			return 0
+		case strings.HasSuffix(base, ".js") && !strings.Contains(base, ".min."):
+			return 1
+		case strings.HasSuffix(base, ".js"):
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if ri, rj := rank(candidates[i]), rank(candidates[j]); ri != rj {
+			return ri < rj
+		}
+		return candidates[i] < candidates[j]
+	})
+	for _, path := range candidates {
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		head := make([]byte, 4096)
+		n, _ := io.ReadFull(f, head)
+		f.Close()
+		head = head[:n]
+		// Only the leading comment is a banner.
+		if end := bytes.Index(head, []byte("*/")); end >= 0 {
+			head = head[:end]
+		}
+		if m := bannerVersion.FindSubmatch(head); m != nil {
+			return string(m[1]), path
+		}
+	}
+	return "", ""
+}
+
+// cdnjsDoc is what cdnjs says about one library.
+type cdnjsDoc struct {
+	Version  string   `json:"version"`
+	Versions []string `json:"versions"`
+}
+
+// cdnjsTTL is how long a cdnjs answer is reused.
+const cdnjsTTL = 15 * time.Minute
+
+// lookupCdnjs asks cdnjs about name once however many callers ask
+// concurrently. An answer is reused for cdnjsTTL; a failure is not kept, so
+// the next caller asks again.
+func (a *Adapter) lookupCdnjs(ctx context.Context, name string) (string, []string, error) {
+	req := fetch.Request{URL: a.cdnjsAPI + "libraries/" + url.PathEscape(name) + "?fields=version,versions"}
+	doc, err := fetch.Get(ctx, a.fetch, a.cdnjs, req, func(resp *fetch.Response) (cdnjsDoc, error) {
+		var doc cdnjsDoc
+		err := json.Unmarshal(resp.Body, &doc)
+		return doc, err
+	})
+	if err != nil {
+		if fetch.IsContext(err) {
+			return "", nil, err
+		}
+		return "", nil, fmt.Errorf("cdnjs %s: %w", name, err)
+	}
+	return doc.Version, doc.Versions, nil
+}
+
+func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
+	out := make([][]ecosystem.Assessment, len(projects))
+	var wg sync.WaitGroup
+	for i, project := range projects {
+		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
+		dir := filepath.Dir(project.Manifest)
+		for j, dep := range project.Dependencies {
+			out[i][j].Advisories = []ecosystem.Advisory{}
+			if err := ctx.Err(); err != nil {
+				out[i][j].Err = err.Error()
+				continue
+			}
+			wg.Add(1)
+			go func(result *ecosystem.Assessment, dep ecosystem.Dependency) {
+				defer wg.Done()
+				switch dep.Source {
+				case ProviderCdnjs:
+					latest, _, err := a.lookupCdnjs(ctx, dep.Name)
+					if err != nil {
+						result.Err = err.Error()
+						return
+					}
+					result.Latest = latest
+				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
+					if a.npm == nil {
+						result.Err = "no npm registry configured"
+						return
+					}
+					pkg, err := a.npm.Lookup(ctx, dir, dep.Name)
+					if dep.Source == ProviderVendored {
+						// Only npm's public registry vouches that a folder
+						// name is a public package; a private registry
+						// knowing it says the opposite.
+						a.mu.Lock()
+						a.confirmed[dep.VersionOwner] = err == nil && pkg.Public
+						a.mu.Unlock()
+						if err == nil && !pkg.Public && dep.Resolved != "" {
+							result.AdvisoryErr = fmt.Sprintf("%sonly %s knows %s, so its name is not sent to a public advisory service", ecosystem.NotChecked, pkg.Registry, dep.Name)
+						}
+					}
+					if err != nil {
+						result.Err = err.Error()
+						return
+					}
+					result.Latest = pkg.Latest
+					result.Deprecated = pkg.Deprecated[dep.Resolved]
+				}
+			}(&out[i][j], dep)
+		}
+	}
+	wg.Wait()
+	// cdnjs and vendored libraries are matched to npm advisories by name,
+	// which holds for the common libraries (jquery, bootstrap) but is an
+	// approximation for cdnjs names that differ from npm's.
+	audit := map[string][]string{}
+	for _, project := range projects {
+		for _, dep := range project.Dependencies {
+			if a.auditable(dep) {
+				name := advisoryName(dep)
+				audit[name] = appendUnique(audit[name], dep.Resolved)
+			}
+		}
+	}
+	var lookup func(name, version string) []ecosystem.Advisory
+	var auditErr error
+	switch {
+	case ctx.Err() != nil:
+		auditErr = ctx.Err()
+	case a.npm == nil:
+	case len(audit) > 0:
+		lookup, auditErr = a.npm.Audit(ctx, filepath.Dir(projects[0].Manifest), audit)
+	}
+	for i, project := range projects {
+		for j, dep := range project.Dependencies {
+			switch {
+			case !a.auditable(dep):
+				if out[i][j].AdvisoryErr == "" {
+					out[i][j].AdvisoryErr = ecosystem.NotChecked + skipReason(dep)
+				}
+			case auditErr != nil:
+				out[i][j].AdvisoryErr = auditErr.Error()
+			case lookup == nil:
+				out[i][j].AdvisoryErr = ecosystem.NotChecked + "no npm registry is configured for advisories"
+			default:
+				out[i][j].Advisories = lookup(advisoryName(dep), dep.Resolved)
+			}
+		}
+	}
+	return out
+}
+
+// skipReason says why dep's advisories are deliberately not checked.
+func skipReason(dep ecosystem.Dependency) string {
+	switch {
+	case dep.Source == ProviderFileSystem:
+		return "filesystem libraries are local files"
+	case strings.HasPrefix(dep.Name, "gh/"):
+		return "jsDelivr GitHub libraries have no advisory source"
+	case dep.Resolved == "":
+		return "the version is unknown"
+	case dep.Source == ProviderVendored:
+		return "npm's public registry does not know a package named " + dep.Name
+	}
+	return "unknown provider " + dep.Source
+}
+
+// auditable reports whether dep's name may be sent for an advisory check,
+// which can reach OSV, a public service. Libraries from the public CDNs have
+// public names. A vendored folder's name could be anything, so it is sent
+// only once npm's public registry knows a package by that name; filesystem
+// libraries are local files and never sent.
+func (a *Adapter) auditable(dep ecosystem.Dependency) bool {
+	if dep.Resolved == "" || strings.HasPrefix(dep.Name, "gh/") {
+		return false
+	}
+	switch dep.Source {
+	case ProviderCdnjs, ProviderJsDelivr, ProviderUnpkg:
+		return true
+	case ProviderVendored:
+		return a.isConfirmed(dep)
+	}
+	return false
+}
+
+func (a *Adapter) isConfirmed(dep ecosystem.Dependency) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.confirmed[dep.VersionOwner]
+}
+
+// cdnjsNpmNames maps cdnjs library names to the npm package that advisories
+// name, for the common libraries whose names differ.
+var cdnjsNpmNames = map[string]string{
+	"twitter-bootstrap": "bootstrap",
+	"jquery-validate":   "jquery-validation",
+	"aspnet-signalr":    "@aspnet/signalr",
+	"jqueryui":          "jquery-ui",
+	"moment.js":         "moment",
+	"lodash.js":         "lodash",
+	"underscore.js":     "underscore",
+	"handlebars.js":     "handlebars",
+	"toastr.js":         "toastr",
+	"Chart.js":          "chart.js",
+	"datatables":        "datatables.net",
+	"dompurify":         "dompurify",
+}
+
+// advisoryName is the npm package whose advisories apply to dep.
+func advisoryName(dep ecosystem.Dependency) string {
+	if dep.Source == ProviderCdnjs {
+		if name, ok := cdnjsNpmNames[dep.Name]; ok {
+			return name
+		}
+	}
+	return dep.Name
+}
+
+func appendUnique(values []string, v string) []string {
+	for _, existing := range values {
+		if existing == v {
+			return values
+		}
+	}
+	return append(values, v)
+}
+
+// UpdateVersion rewrites "name@old" to "name@version" for
+// project.Dependencies[index] in libman.json, keeping every other byte.
+// Running libman restore then fetches the files. When the same library is
+// declared more than once (into different destinations), the index picks
+// which occurrence changes, counting in file order.
+func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+	if index < 0 || index >= len(project.Dependencies) {
+		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
+	}
+	dep := project.Dependencies[index]
+	if !dep.Edit.Supported {
+		return edit.Change{}, errors.New(dep.Edit.Reason)
+	}
+	before, err := os.ReadFile(dep.VersionOwner)
+	if err != nil {
+		return edit.Change{}, err
+	}
+	same := func(d ecosystem.Dependency) bool {
+		return d.Name == dep.Name && d.Spec == dep.Spec && d.VersionOwner == dep.VersionOwner && d.Kind == dep.Kind
+	}
+	nth, total := 0, 0
+	for i, d := range project.Dependencies {
+		if same(d) {
+			if i < index {
+				nth++
+			}
+			total++
+		}
+	}
+	old := []byte(strconv.Quote(dep.Name + "@" + dep.Spec))
+	if bytes.Count(before, old) != total {
+		return edit.Change{}, fmt.Errorf("%s: expected %d of %s", dep.VersionOwner, total, old)
+	}
+	at := 0
+	for range nth {
+		at += bytes.Index(before[at:], old) + len(old)
+	}
+	at += bytes.Index(before[at:], old)
+	after := make([]byte, 0, len(before)+len(version))
+	after = append(after, before[:at]...)
+	after = append(after, strconv.Quote(dep.Name+"@"+version)...)
+	after = append(after, before[at+len(old):]...)
+	return edit.NewChange(dep.VersionOwner, before, after)
+}

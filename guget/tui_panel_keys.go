@@ -46,16 +46,28 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		}
 		return m.updatePackage(key == "a" || key == "A", scope)
 	case "v":
+		if problem := m.selectedRowRefusal("Choosing a version"); problem != "" {
+			return m.refusalStatus("No version picker", problem)
+		}
 		m.openVersionPicker()
 	case "n":
+		if problem := m.selectedRowRefusal("Release notes"); problem != "" {
+			return m.refusalStatus("No release notes", problem)
+		}
 		return m.openReleaseNotes()
 	case "t":
+		if problem := m.selectedRowRefusal("The dependency tree"); problem != "" {
+			return m.refusalStatus("No tree", problem)
+		}
 		return m.openDepTree()
 	case "o":
 		m.cyclePackageSort()
 	case "O":
 		m.reversePackageSort()
 	case "d":
+		if problem := m.selectedRowRefusal("Removing"); problem != "" {
+			return m.refusalStatus("Not removed", problem)
+		}
 		if m.canMutate() && m.packages.cursor < len(m.packages.rows) {
 			if problem := m.removeProblem(m.packages.rows[m.packages.cursor]); problem != "" {
 				return m.refusalStatus("Not removed", problem)
@@ -69,9 +81,15 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 func (p *detailPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 	switch k.String() {
 	case "v":
+		if problem := p.app.selectedRowRefusal("Choosing a version"); problem != "" {
+			return p.app.refusalStatus("No version picker", problem)
+		}
 		p.app.openVersionPicker()
 		return nil
 	case "n":
+		if problem := p.app.selectedRowRefusal("Release notes"); problem != "" {
+			return p.app.refusalStatus("No release notes", problem)
+		}
 		return p.app.openReleaseNotes()
 	}
 	var effect ui.Effect

@@ -157,7 +157,7 @@ func TestConfigCommandRejectsInvalidInput(t *testing.T) {
 	}{
 		{[]string{"set", "theme", "neon"}, `invalid value "neon" for theme`},
 		{[]string{"set", "mouse", "maybe"}, `invalid value "maybe" for mouse: expected true or false`},
-		{[]string{"set", "colour", "false"}, `unknown setting "colour" (expected one of theme, sort, mouse, update-check, verbosity, color, update-target)`},
+		{[]string{"set", "colour", "false"}, `unknown setting "colour" (expected one of theme, sort, mouse, update-check, verbosity, color, update-target, ecosystems)`},
 		{[]string{"get", "nope"}, `unknown setting "nope"`},
 		{[]string{"unset", "nope"}, `unknown setting "nope"`},
 		{[]string{"set", "theme"}, "Usage: guget config"},
@@ -221,6 +221,7 @@ func TestConfigCommandShowJSON(t *testing.T) {
 		`verbosity="warn"/default/"warn"`,
 		`color=false/env/true`,
 		`update-target="compatible-stable"/default/"compatible-stable"`,
+		`ecosystems="all"/default/"all"`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("settings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
