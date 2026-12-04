@@ -184,10 +184,16 @@ func TestRestoreProjectsPassesInteractiveFlag(t *testing.T) {
 
 func TestDispatchCLI_MutationRejectsUnusedInteractiveFlag(t *testing.T) {
 	root := t.TempDir()
-	project := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk" />`)
-	code, _, stderr := runCLIForTest(t, "add", "Example.Core", "--file", project, "--version", "1.0.0", "--project", root, "--interactive")
+	project := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example.Core" Version="1.0.0" /></ItemGroup></Project>`)
+	code, _, stderr := runCLIForTest(t, "remove", "Example.Core", "--file", project, "--project", root, "--interactive")
 	if code != ExitUsage || !strings.Contains(stderr, "--interactive requires --restore") {
 		t.Fatalf("code = %d, stderr = %q", code, stderr)
+	}
+	// add and update read package metadata, where a credential provider may
+	// ask the user to sign in, so --interactive stands alone for them.
+	code, _, stderr = runCLIForTest(t, "add", "Other.Package", "--file", project, "--version", "1.0.0", "--project", root, "--interactive", "--dry-run")
+	if code != ExitSuccess || interactiveCredentials() {
+		t.Fatalf("add --interactive: code = %d, stderr = %q, interactive after the command = %v", code, stderr, interactiveCredentials())
 	}
 }
 

@@ -268,6 +268,10 @@ type ParsedProject struct {
 	// imports, and the project file. RestoreSources is nil when unset.
 	RestoreSources                  *string
 	RestoreAdditionalProjectSources string
+
+	// Audit is the project's NuGetAudit, NuGetAuditLevel, and
+	// NuGetAuditSuppress configuration.
+	Audit projectAudit
 }
 
 // SourceFileForPackage returns the file path where pkgName is defined.
@@ -381,6 +385,7 @@ func parseCsprojCached(filePath string, cache *msbuildstatic.ParseCache) (*Parse
 	}
 	result.LockFile = lockFileSettings(evaluation)
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
+	result.Audit = auditSettings(filePath, evaluation)
 	result.AddTargets = addTargets(evaluation, result.FileName)
 
 	if len(result.DiscoveryErrors) > 0 {

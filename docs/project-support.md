@@ -44,6 +44,10 @@ MSBuild:
   declares nothing. `Remove` removes earlier items.
 - When an ID is declared twice, restore uses the first declaration (NU1504,
   NU1506), and so does Guget.
+- `NuGetAudit`, `NuGetAuditLevel`, and `NuGetAuditSuppress` items decide which
+  vulnerabilities a project reports, as in restore. A setting or suppression
+  under a condition Guget cannot decide is ignored, so Guget never hides a
+  vulnerability that restore reports. Such a suppression never blocks an edit.
 
 When a condition, import, or switch depends on something Guget cannot see,
 such as `$(Configuration)`, edits are checked with MSBuild evaluation first.

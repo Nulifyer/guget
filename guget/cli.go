@@ -52,10 +52,12 @@ func init() {
 			{Name: "deprecated", Description: "only rows whose version is deprecated; fetches metadata"},
 			{Name: "metadata", Description: "fetch package metadata from the sources to fill the update, vulnerability, and deprecation fields of every row"},
 			flagUpdateTarget,
+			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Notes: []string{
 			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. --outdated lists rows with an update target: for NuGet the newest version the update-target policy allows for the project's frameworks; for other ecosystems the version u writes in the TUI, the newest the declared range allows, or the latest under the stable policy. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
-			"Exit status 7 means some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata is missing; warnings say what. 3 means every source failed.",
+			"Vulnerabilities follow NuGet audit: each NuGet project's NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply, and the vulnerability data of the <auditSources> in NuGet.Config (or of the package sources when there are none) adds to what the sources' package metadata reports.",
+			"Exit status 7 means some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata or vulnerability data is missing; warnings say what. 3 means every source failed.",
 		},
 		Row: func(*cliInvocation) any { return cliPackageRow{} },
 		Run: (*cliRuntime).runList,
@@ -70,6 +72,7 @@ func init() {
 			{Name: "direct", Description: "only direct references"},
 			{Name: "include-transitive", Description: "add transitive packages: NuGet's from restore, other ecosystems' from their lockfiles or the package manager's graph"},
 			{Name: "versions", Description: "also list the versions the sources of the declaring projects publish, newest first; fetches metadata"},
+			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Notes: []string{"With --versions, table, TSV, jsonl, and templates print one row per published version instead of one per reference; the JSON document has both, in packages and versions."},
 		Row: func(inv *cliInvocation) any {
@@ -94,8 +97,11 @@ func init() {
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
 			{Name: "source", Value: "NAME", Repeatable: true, Description: "search only this configured NuGet source, or this source of an ecosystem whose manifest names one (a LibMan provider such as unpkg, a Cargo registry such as crates-io); see guget sources"},
+			{Name: "prerelease", Description: "include NuGet prerelease versions; on by default when the update-target setting is compatible"},
+			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Notes: []string{
+			"For NuGet, version is the newest stable version, or the newest version with --prerelease; downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing.",
 			"Go modules and PyPI have no search service: for them QUERY is looked up as an exact package name, and the result is that package or nothing.",
 			"Exit status 7 means some sources failed and the results come from the rest; 3 means every searched source failed; 4 means the workspace has several ecosystems and --ecosystem does not choose.",
 		},
@@ -202,7 +208,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec.Flags = joinFlags(workspaceFlags(), scope, selectors, extra, []cliFlagSpec{
 		{Name: "dry-run", Description: "print the planned changes without writing files"},
 		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects, or update the lockfiles of other ecosystems' projects (libman restore for LibMan)"},
-		{Name: "interactive", Description: "let dotnet restore prompt for package-source authentication; requires --restore"},
+		interactiveMutationFlag(verb),
 	}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags())
 	spec.Notes = append([]string{"A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}, spec.Notes...)
 	spec.Validate = func(inv *cliInvocation) error { return validateMutation(verb, inv) }
@@ -227,8 +233,10 @@ func validateMutation(verb string, inv *cliInvocation) error {
 	if args.bools["all"] == (len(files) > 0) {
 		return errors.New("choose exactly one mutation scope: repeatable --file or --all")
 	}
-	if args.bools["interactive"] && !args.bools["restore"] {
-		return errors.New("--interactive requires --restore for mutation commands")
+	// add and update read package metadata, so a credential provider may
+	// prompt even without --restore; remove contacts no source.
+	if verb == "remove" && args.bools["interactive"] && !args.bools["restore"] {
+		return errors.New("--interactive requires --restore for remove")
 	}
 	if verb == "remove" {
 		return nil
@@ -333,6 +341,14 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	if spec.hasFlag("project") {
 		inv.settingWarnings = r.settingWarnings
 		r.emitWarnings(inv.settingWarnings)
+	}
+	if spec.hasFlag("interactive") && inv.args.bools["interactive"] {
+		// Credential providers may prompt; a sign-in can outlast the
+		// default timeouts, so only an explicit --timeout bounds it.
+		defer setInteractiveCredentials(true, r.stderr)()
+		if inv.args.value("timeout", "") == "" {
+			inv.timeout = 0
+		}
 	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if inv.timeout > 0 {
@@ -1296,6 +1312,11 @@ type searchRow struct {
 	// Deprecated is the registry's deprecation of the whole package, or
 	// null.
 	Deprecated *string `json:"deprecated"`
+	// Downloads and Verified are what a NuGet source reports for the
+	// package (total downloads, and whether nuget.org verified the owner's
+	// ID prefix), or null.
+	Downloads *int64 `json:"downloads"`
+	Verified  *bool  `json:"verified"`
 }
 
 type searchDocument struct {
@@ -1500,6 +1521,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 // searchNuGet searches the workspace's HTTP NuGet sources, or the --source
 // ones, exact matches first.
 func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, query string) (rows []searchRow, warnings []string, attempted, failed int) {
+	prerelease := inv.args.bools["prerelease"] || cliUpdateTarget(inv.args).alwaysPrerelease()
 	wantedSources := make(map[string]bool)
 	for _, name := range inv.args.values["source"] {
 		wantedSources[strings.ToLower(name)] = true
@@ -1520,7 +1542,7 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 			warnings = append(warnings, fmt.Sprintf("source %s unavailable: %v", source.Name, err))
 			continue
 		}
-		results, err := service.SearchContext(ctx, query, 50)
+		results, err := service.SearchOptionsContext(ctx, query, 50, prerelease)
 		if err != nil {
 			failed++
 			warnings = append(warnings, fmt.Sprintf("source %s search failed: %v", source.Name, err))
@@ -1536,7 +1558,7 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 			}
 			seen[key] = true
 			authors := append([]string{}, result.Authors...)
-			rows = append(rows, searchRow{Ecosystem: string(ecosystem.NuGet), Package: result.ID, Version: result.Version, Description: result.Description, Authors: authors, Source: source.Name})
+			rows = append(rows, searchRow{Ecosystem: string(ecosystem.NuGet), Package: result.ID, Version: result.Version, Description: result.Description, Authors: authors, Source: source.Name, Downloads: result.TotalDownloads, Verified: result.Verified})
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

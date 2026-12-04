@@ -183,7 +183,7 @@ func (m *App) renderDetailVulnerabilities(row packageRow) string {
 	var vulns []installedAdvisory
 	for _, v := range row.info.Versions {
 		if row.installedVersions.Contains(v.SemVer.versionKey()) || v.SemVer.Equal(row.ref.Version) {
-			for _, advisory := range v.Vulnerabilities {
+			for _, advisory := range reportedVulnerabilities(v.Vulnerabilities, row.auditProjects) {
 				vulns = append(vulns, installedAdvisory{advisory, v.SemVer.String()})
 			}
 		}
@@ -418,7 +418,7 @@ func (m *App) renderDetailVersionList(row packageRow, w int) string {
 		}
 
 		extras := ""
-		if len(v.Vulnerabilities) > 0 {
+		if len(reportedVulnerabilities(v.Vulnerabilities, row.auditProjects)) > 0 {
 			extras += styleRed.Render(" ▲")
 		}
 		if v.SemVer.IsPreRelease() {

@@ -43,7 +43,9 @@ guget search Newtonsoft.Json --project ./src --source nuget.org --format json --
 
 HTTP(S) sources need NuGet V3 metadata endpoints for browsing and search. Some sources
 support restore but omit optional metadata such as release notes or vulnerability
-information.
+information. Guget does not support NuGet V2 feeds. A source that answers with
+XML, or with a service index that has no V3 resources, gets an error that says
+so; use the source's V3 service index, a URL ending in `index.json`.
 
 ## Use a private source
 
@@ -99,6 +101,44 @@ The interactive restore command can prompt for authentication. Successful restor
 does not establish that Guget's metadata lookup can access the source. For 401/403
 errors, see [authentication troubleshooting](troubleshooting.md#private-source-authentication-fails).
 
+Credential providers, such as the Azure Artifacts Credential Provider, run
+without prompting. When a provider needs you to sign in, pass `--interactive`
+to `list`, `show`, `search`, `add`, or `update`:
+
+```bash
+guget search Contoso.Core --project ./src --source company --interactive
+```
+
+The provider prints a device code and a sign-in URL on stderr, as
+`dotnet restore --interactive` does, and Guget waits until you finish or
+`--timeout` passes. Providers cache the token, so later commands need no
+prompt until it expires. In the TUI, providers never prompt.
+
+## Use a proxy
+
+Guget uses the `http_proxy` setting in the `<config>` section of your user
+NuGet configuration, as NuGet does, and otherwise the `HTTP_PROXY`,
+`HTTPS_PROXY`, and `NO_PROXY` environment variables:
+
+```xml
+<configuration>
+  <config>
+    <add key="http_proxy" value="http://proxy.example.com:8080" />
+    <add key="no_proxy" value="*.example.com,localhost" />
+  </config>
+</configuration>
+```
+
+NuGet reads these settings from user configuration files only, not from a
+`NuGet.Config` in the workspace or from machine-wide files. `no_proxy` entries
+are wildcards matched against the scheme, host, and port of each request.
+`http_proxy.user` and `http_proxy.password` apply only on Windows, where the
+password is encrypted for the current user. On other platforms NuGet ignores
+them too, and Guget warns; put the credentials in the proxy URL instead.
+
+Guget does not support `<clientCertificates>`. It warns for each source that
+has one and sends requests to it without a client certificate.
+
 ## Restrict packages to sources
 
 Package Source Mapping associates package ID patterns with configured source
@@ -135,6 +175,38 @@ Inspect `patterns` in `guget sources --format json` output for the workspace.
 Public-source enrichment is available only when the public source is configured
 and eligible for the package. A missing vulnerability notice does not establish
 complete audit coverage.
+
+## Vulnerability sources
+
+Guget reports the vulnerabilities that restore's NuGet audit reports. Besides
+the vulnerabilities in a source's package metadata, it downloads the
+vulnerability data that the `<auditSources>` in NuGet.Config publish:
+
+```xml
+<configuration>
+  <auditSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </auditSources>
+</configuration>
+```
+
+Audit sources merge across configuration files like package sources, and
+`disabledPackageSources` and `packageSourceCredentials` apply to them. With no
+audit sources, Guget uses the vulnerability data of the package sources, as
+restore does. A source that publishes none adds nothing. An audit source that
+publishes none gets a warning, like NU1905 in restore.
+
+The download is the source's whole vulnerability database, a few files that
+Guget caches for 30 minutes. It sends no package names, so package source
+mapping does not restrict it, as in restore. A private package's name still
+goes only to the sources its mapping allows.
+
+Each project's `NuGetAudit`, `NuGetAuditLevel`, and `NuGetAuditSuppress`
+settings then apply; see
+[find outdated, vulnerable, and deprecated packages](cli.md#find-outdated-vulnerable-and-deprecated-packages).
+Guget does not read `NuGetAuditMode`: `list --include-transitive` checks
+transitive rows whatever it says.
 
 ## Use a local or UNC source
 

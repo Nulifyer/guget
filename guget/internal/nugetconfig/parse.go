@@ -13,11 +13,16 @@ import (
 
 // configFile holds the sections of one NuGet.Config that affect sources.
 type configFile struct {
-	path        string
-	sources     section[sourceItem]
-	disabled    section[string]
-	credentials []credentialItem
-	mapping     section[mappingItem]
+	path         string
+	sources      section[sourceItem]
+	auditSources section[sourceItem]
+	disabled     section[string]
+	credentials  []credentialItem
+	mapping      section[mappingItem]
+	config       section[sourceItem] // <config> key/value items
+	// certificates names the sources <clientCertificates> gives a
+	// certificate to.
+	certificates []string
 }
 
 // section keeps the items after the last <clear/>; cleared records that the
@@ -85,6 +90,16 @@ func parseConfigFile(path string, data []byte) (*configFile, error) {
 		switch sectionElement.XMLName.Local {
 		case "packageSources":
 			err = parseSources(sectionElement, &file.sources)
+		case "auditSources":
+			err = parseSources(sectionElement, &file.auditSources)
+		case "config":
+			parseConfig(sectionElement, &file.config)
+		case "clientCertificates":
+			for _, child := range sectionElement.Children {
+				if name, ok := child.attr("packageSource"); ok && strings.TrimSpace(name) != "" {
+					file.certificates = append(file.certificates, strings.TrimSpace(name))
+				}
+			}
 		case "disabledPackageSources":
 			err = parseDisabled(sectionElement, &file.disabled)
 		case "packageSourceCredentials":
@@ -125,6 +140,22 @@ func parseSources(element xmlElement, target *section[sourceItem]) error {
 		}
 	}
 	return nil
+}
+
+// parseConfig keeps the <config> items with a key and a value. Guget reads
+// only the proxy keys, so an item it does not use never makes the file
+// unusable.
+func parseConfig(element xmlElement, target *section[sourceItem]) {
+	for _, child := range element.Children {
+		switch {
+		case child.is("clear"):
+			target.clear()
+		case child.is("add"):
+			if key, value, err := addKeyValue(child); err == nil {
+				target.items = append(target.items, sourceItem{key: key, value: value})
+			}
+		}
+	}
 }
 
 func parseDisabled(element xmlElement, target *section[string]) error {

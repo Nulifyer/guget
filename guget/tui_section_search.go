@@ -24,6 +24,9 @@ func (m *App) openSearch() ui.Effect {
 	m.search = packageSearch{
 		sectionBase: sectionBase{app: m, baseWidth: 90, minWidth: 56, maxMargin: 4, requestID: m.nextRequestID()},
 		input:       m.search.input,
+		// Prereleases are searched when the update-target policy follows
+		// them; ctrl+t changes that for this search.
+		prerelease: m.updateTarget.alwaysPrerelease(),
 	}
 	m.search.input.Reset()
 	m.search.active = true
@@ -211,6 +214,13 @@ func (s *packageSearch) HandleKey(msg ui.KeyEvent) ui.Effect {
 	case "ctrl+s":
 		return s.cycleSource(1)
 
+	case "ctrl+t":
+		if s.ecoMode() || s.fetchingVersion {
+			return nil
+		}
+		s.prerelease = !s.prerelease
+		return s.researchQuery()
+
 	case "enter":
 		if s.loading || s.fetchingVersion || s.cursor < 0 || s.cursor >= s.resultCount() {
 			return nil
@@ -297,6 +307,7 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 	}
 	services := s.app.ctx.NugetServices
 	allows := s.app.searchAllows()
+	prerelease := s.prerelease
 	requestID, id := s.requestID, s.debounceID
 	ctx, cancel := context.WithCancel(s.app.lifecycle)
 	s.cancel = cancel
@@ -316,7 +327,7 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 		ch := make(chan sourceResult, len(services))
 		for index, svc := range services {
 			go func(index int, svc *NugetService) {
-				results, err := svc.SearchContext(ctx, query, 50)
+				results, err := svc.SearchOptionsContext(ctx, query, 50, prerelease)
 				ch <- sourceResult{results: results, err: err, source: svc.SourceName(), url: svc.SourceURL(), index: index}
 			}(index, svc)
 		}
@@ -404,6 +415,15 @@ func (s *packageSearch) fetchPackageCmd(id, source string) ui.Effect {
 			services = append(services, service)
 		}
 	}
+	// The versions offered carry the vulnerabilities the target project's
+	// audit sources, or every project's, list.
+	scope := workspaceScope
+	if project := s.app.selectedProject(); project != nil {
+		if scopes := s.app.ctx.SourceMapping.scopesForPaths(project.FilePath); len(scopes) == 1 {
+			scope = scopes[0]
+		}
+	}
+	vulnerabilitySources := s.app.ctx.SourceMapping.vulnerabilitySources(scope)
 	requestID := s.requestID
 	ctx, cancel := context.WithCancel(s.app.lifecycle)
 	s.cancel = cancel
@@ -416,6 +436,7 @@ func (s *packageSearch) fetchPackageCmd(id, source string) ui.Effect {
 		for _, svc := range services {
 			info, err := svc.SearchExactContext(ctx, id)
 			if err == nil {
+				info = withKnownVulnerabilities(ctx, vulnerabilitySources, packageMetadata{Info: info}).Info
 				return packageFetchedMsg{requestID: requestID, info: info, source: svc.SourceName()}
 			}
 			lastErr = err
@@ -539,6 +560,11 @@ func (s *packageSearch) Render() string {
 			names = append(names, source)
 		}
 		title += "  from " + strings.Join(names, " ")
+	}
+	if s.prerelease && !s.ecoMode() {
+		// ctrl+t turns prereleases on and off; the title says when they
+		// are on, so a search without them looks as it always has.
+		title += "  +prerelease"
 	}
 	lines = append(lines, overlayTitleLine(title, innerW))
 

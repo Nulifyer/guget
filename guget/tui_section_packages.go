@@ -438,8 +438,10 @@ func defaultVersionCursor(versions []PackageVersion, targets Set[TargetFramework
 
 // assessRow fills a row's version, vulnerability, and deprecation fields from
 // the assessment of refs under the app's policy. latestStable is what the
-// stable policy (and the a key) would choose.
-func (m *App) assessRow(row *packageRow, refs []PackageReference, targets Set[TargetFramework]) {
+// stable policy (and the a key) would choose. A vulnerability counts when
+// restore reports it for one of projects, under its NuGetAudit settings.
+func (m *App) assessRow(row *packageRow, refs []PackageReference, targets Set[TargetFramework], projects []*ParsedProject) {
+	row.auditProjects = projects
 	if row.info == nil {
 		return
 	}
@@ -452,7 +454,7 @@ func (m *App) assessRow(row *packageRow, refs []PackageReference, targets Set[Ta
 	row.latestCompatible = assessment.Candidate
 	row.latestStable = stable.Candidate
 	row.updateTarget = assessment.Target
-	row.vulnerable = assessment.Vulnerable()
+	row.vulnerable = len(reportedAdvisories(assessment.Advisories, projects)) > 0
 	row.deprecated = assessment.Deprecated()
 	row.deprecation = nil
 	if row.deprecated {
@@ -647,7 +649,7 @@ func (m *App) nugetPackageRows() []packageRow {
 				diverged:          diverged,
 				oldest:            oldest,
 			}
-			m.assessRow(&row, g.refs, frameworks[strings.ToLower(name)])
+			m.assessRow(&row, g.refs, frameworks[strings.ToLower(name)], g.projects)
 			for i, version := range versions {
 				if installedUnusable(res.pkg, version, g.projects[i].TargetFrameworks) {
 					row.unusable = append(row.unusable, unusableInstall{version: version.String(), project: g.projects[i].FileName})
@@ -668,7 +670,7 @@ func (m *App) nugetPackageRows() []packageRow {
 				loading: m.ctx.PendingPackages.Contains(ref.Name),
 			}
 			row.ref.Version = rowVersion(ref, res.pkg)
-			m.assessRow(&row, []PackageReference{ref}, frameworks[strings.ToLower(ref.Name)])
+			m.assessRow(&row, []PackageReference{ref}, frameworks[strings.ToLower(ref.Name)], []*ParsedProject{sel})
 			// The same frameworks as the Available column: the selected
 			// project's and those of projects sharing the version's owner.
 			if installedUnusable(res.pkg, row.ref.Version, frameworks[strings.ToLower(ref.Name)]) {

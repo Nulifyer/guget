@@ -8,17 +8,13 @@ import (
 )
 
 // resolve merges files ordered highest priority first; files from index
-// machineStart on are machine-wide. Each section is merged independently: a
-// closer file wins for the same name, and <clear/> drops what lower-priority
-// files contribute to that section only.
-func resolve(files []*configFile, machineStart int, defaults *configFile, env Environment) *Settings {
+// machineStart on are machine-wide, and files[userStart:machineStart] are the
+// user-level ones. Each section is merged independently: a closer file wins
+// for the same name, and <clear/> drops what lower-priority files contribute
+// to that section only.
+func resolve(files []*configFile, userStart, machineStart int, defaults *configFile, env Environment) *Settings {
 	settings := &Settings{}
 
-	type loadedSource struct {
-		source  Source
-		enabled bool
-		machine bool
-	}
 	disabled := make(map[string]bool)
 	for _, file := range files {
 		for _, key := range file.disabled.items {
@@ -29,58 +25,29 @@ func resolve(files []*configFile, machineStart int, defaults *configFile, env En
 		}
 	}
 	credentials := credentialsByName(files)
+	userStart = min(userStart, len(files))
+	proxy := resolveProxy(files[userStart:max(userStart, min(machineStart, len(files)))], env, &settings.Warnings)
 
-	var loaded []loadedSource
-	names := make(map[string]bool)
-	for index, file := range files {
-		for _, item := range file.sources.items {
-			if lower := strings.ToLower(item.key); !names[lower] {
-				names[lower] = true
-				loaded = append(loaded, loadedSource{
-					source:  buildSource(item, file.path, credentials, env, &settings.Warnings),
-					enabled: !disabled[item.key],
-					machine: index >= machineStart,
-				})
-			}
-		}
-		if file.sources.cleared {
-			break
-		}
+	settings.Sources = resolveSourceList(files, machineStart, defaults, func(f *configFile) *section[sourceItem] { return &f.sources }, disabled, credentials, env, &settings.Warnings)
+	// Audit sources are read like package sources, with the same disabled
+	// list and credentials (NuGet PackageSourceProvider.LoadAuditSources);
+	// restore uses the enabled ones (DependencyGraphSpecRequestProvider
+	// GetAuditSources).
+	settings.AuditSources = resolveSourceList(files, machineStart, defaults, func(f *configFile) *section[sourceItem] { return &f.auditSources }, disabled, credentials, env, &settings.Warnings)
+	for i := range settings.Sources {
+		settings.Sources[i].Proxy = proxy
+	}
+	for i := range settings.AuditSources {
+		settings.AuditSources[i].Proxy = proxy
 	}
 
-	if defaults != nil {
-		// NuGetDefaults.config sources survive <clear/> unless a loaded source,
-		// enabled or not, has the same name or location. Only the defaults file
-		// itself can disable them or supply their credentials.
-		defaultsDisabled := make(map[string]bool)
-		for _, key := range defaults.disabled.items {
-			defaultsDisabled[strings.ToLower(key)] = true
-		}
-		defaultsCredentials := credentialsByName([]*configFile{defaults})
-		var added []loadedSource
-		for _, item := range defaults.sources.items {
-			source := buildSource(item, defaults.path, defaultsCredentials, env, &settings.Warnings)
-			duplicate := false
-			for _, existing := range loaded {
-				duplicate = duplicate || strings.EqualFold(existing.source.Name, source.Name) || strings.EqualFold(existing.source.URL, source.URL)
+	certified := make(map[string]bool)
+	for _, file := range files {
+		for _, name := range file.certificates {
+			if !certified[strings.ToLower(name)] {
+				certified[strings.ToLower(name)] = true
+				settings.Warnings = append(settings.Warnings, fmt.Sprintf("source %q: client certificates from <clientCertificates> are not supported; requests are sent without one", name))
 			}
-			if !duplicate {
-				added = append(added, loadedSource{source: source, enabled: !defaultsDisabled[strings.ToLower(item.key)]})
-			}
-		}
-		at := len(loaded)
-		for index, existing := range loaded {
-			if existing.machine {
-				at = index
-				break
-			}
-		}
-		loaded = append(loaded[:at], append(added, loaded[at:]...)...)
-	}
-
-	for _, candidate := range loaded {
-		if candidate.enabled {
-			settings.Sources = append(settings.Sources, candidate.source)
 		}
 	}
 
@@ -101,6 +68,114 @@ func resolve(files []*configFile, machineStart int, defaults *configFile, env En
 		settings.Mapping = mapping
 	}
 	return settings
+}
+
+// resolveSourceList returns the enabled sources of one source section
+// (<packageSources> or <auditSources>) in restore order.
+func resolveSourceList(files []*configFile, machineStart int, defaults *configFile, pick func(*configFile) *section[sourceItem], disabled map[string]bool, credentials map[string]credentialItem, env Environment, warnings *[]string) []Source {
+	type loadedSource struct {
+		source  Source
+		enabled bool
+		machine bool
+	}
+	var loaded []loadedSource
+	names := make(map[string]bool)
+	for index, file := range files {
+		list := pick(file)
+		for _, item := range list.items {
+			if lower := strings.ToLower(item.key); !names[lower] {
+				names[lower] = true
+				loaded = append(loaded, loadedSource{
+					source:  buildSource(item, file.path, credentials, env, warnings),
+					enabled: !disabled[item.key],
+					machine: index >= machineStart,
+				})
+			}
+		}
+		if list.cleared {
+			break
+		}
+	}
+
+	if defaults != nil {
+		// NuGetDefaults.config sources survive <clear/> unless a loaded source,
+		// enabled or not, has the same name or location. Only the defaults file
+		// itself can disable them or supply their credentials.
+		defaultsDisabled := make(map[string]bool)
+		for _, key := range defaults.disabled.items {
+			defaultsDisabled[strings.ToLower(key)] = true
+		}
+		defaultsCredentials := credentialsByName([]*configFile{defaults})
+		var added []loadedSource
+		for _, item := range pick(defaults).items {
+			source := buildSource(item, defaults.path, defaultsCredentials, env, warnings)
+			duplicate := false
+			for _, existing := range loaded {
+				duplicate = duplicate || strings.EqualFold(existing.source.Name, source.Name) || strings.EqualFold(existing.source.URL, source.URL)
+			}
+			if !duplicate {
+				added = append(added, loadedSource{source: source, enabled: !defaultsDisabled[strings.ToLower(item.key)]})
+			}
+		}
+		at := len(loaded)
+		for index, existing := range loaded {
+			if existing.machine {
+				at = index
+				break
+			}
+		}
+		loaded = append(loaded[:at], append(added, loaded[at:]...)...)
+	}
+
+	var sources []Source
+	for _, candidate := range loaded {
+		if candidate.enabled {
+			sources = append(sources, candidate.source)
+		}
+	}
+	return sources
+}
+
+// resolveProxy reads the http_proxy family of <config> keys from the
+// user-level files, as NuGet ProxyCache.GetUserConfiguredProxy does: it loads
+// the default settings with no solution root and no machine-wide files, so a
+// repository's NuGet.Config cannot set a proxy. The user name and password
+// apply only on Windows, where the password is DPAPI-encrypted; NuGet ignores
+// them elsewhere. no_proxy is a comma-separated list of host wildcards.
+func resolveProxy(files []*configFile, env Environment, warnings *[]string) Proxy {
+	value := func(key string) string {
+		for _, file := range files {
+			for _, item := range file.config.items {
+				if strings.EqualFold(item.key, key) {
+					return expandEnv(item.value, env)
+				}
+			}
+			if file.config.cleared {
+				break
+			}
+		}
+		return ""
+	}
+	host := strings.TrimSpace(value("http_proxy"))
+	if host == "" {
+		return Proxy{}
+	}
+	proxy := Proxy{URL: host, Bypass: value("no_proxy")}
+	user, password := value("http_proxy.user"), value("http_proxy.password")
+	if user == "" || password == "" {
+		return proxy
+	}
+	if env.goos() != "windows" {
+		*warnings = append(*warnings, "http_proxy.user and http_proxy.password apply only on Windows; NuGet ignores them here too")
+		return proxy
+	}
+	decrypted, err := decryptPassword(password)
+	if err != nil {
+		*warnings = append(*warnings, fmt.Sprintf("http_proxy.password unavailable: %v", err))
+		return proxy
+	}
+	proxy.Username, proxy.Password = user, decrypted
+	return proxy
 }
 
 func credentialsByName(files []*configFile) map[string]credentialItem {

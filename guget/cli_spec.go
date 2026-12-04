@@ -167,6 +167,20 @@ var (
 		Description: "update-target policy: compatible-stable, compatible, or stable", Default: "the update-target setting"}
 )
 
+// flagInteractiveSignIn lets NuGet credential providers prompt on the
+// commands that read package metadata.
+var flagInteractiveSignIn = cliFlagSpec{Name: "interactive",
+	Description: "let NuGet credential providers ask you to sign in (a device code for Azure Artifacts); prompts go to stderr, and only an explicit --timeout limits the wait"}
+
+// interactiveMutationFlag is --interactive of add, update, and remove. add
+// and update read package metadata, so providers may prompt for them too.
+func interactiveMutationFlag(verb string) cliFlagSpec {
+	if verb == "remove" {
+		return cliFlagSpec{Name: "interactive", Description: "let dotnet restore prompt for package-source authentication; requires --restore"}
+	}
+	return cliFlagSpec{Name: "interactive", Description: "let NuGet credential providers ask you to sign in while reading package metadata, and dotnet restore prompt with --restore; prompts go to stderr"}
+}
+
 func timeoutFlag(defaultValue string) cliFlagSpec {
 	flag := cliFlagSpec{Name: "timeout", Value: "DURATION",
 		Description: "stop after DURATION such as 30s or 2m and exit 124"}

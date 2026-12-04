@@ -104,6 +104,15 @@ type packageReadyMsg struct {
 	result     nugetResult
 }
 
+// packageAuditedMsg brings a package's metadata with the vulnerabilities
+// its sources' VulnerabilityInfo lists, after packageReadyMsg showed base.
+type packageAuditedMsg struct {
+	generation int
+	name       string
+	base       *PackageInfo // the metadata the vulnerabilities were added to
+	info       *PackageInfo
+}
+
 type packageRowsRefreshMsg struct{}
 
 type reloadRequestedMsg struct {
@@ -392,7 +401,8 @@ type packageRow struct {
 	updateRequirements []updateDependencyRequirement
 	diverged           bool
 	oldest             SemVer
-	vulnerable         bool                  // an installed version has ≥1 known vulnerability
+	vulnerable         bool                  // an installed version has ≥1 known vulnerability restore reports
+	auditProjects      []*ParsedProject      // the projects whose audit settings decide what is reported
 	deprecated         bool                  // an installed version is deprecated in the registry
 	deprecation        *InstalledDeprecation // the first deprecated installed version
 	unusable           []unusableInstall     // installed versions a referencing project's frameworks cannot use
@@ -557,6 +567,8 @@ type packageSearch struct {
 	// are empty otherwise.
 	sources []string
 	source  string
+	// prerelease includes prereleases in NuGet results (ctrl+t).
+	prerelease bool
 }
 
 type confirmRemove struct {

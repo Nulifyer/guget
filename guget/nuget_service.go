@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,13 +56,15 @@ func (n *IntOrString) UnmarshalJSON(b []byte) error {
 
 // SearchResult is what comes back from the NuGet search endpoint.
 type SearchResult struct {
-	ID             string          `json:"id"`
-	Version        string          `json:"version"` // latest stable
-	Description    string          `json:"description"`
-	Authors        StringOrArray   `json:"authors"`
-	Tags           StringOrArray   `json:"tags"`
-	TotalDownloads int             `json:"totalDownloads"`
-	Verified       bool            `json:"verified"`
+	ID          string        `json:"id"`
+	Version     string        `json:"version"` // latest stable, or latest when searching prereleases
+	Description string        `json:"description"`
+	Authors     StringOrArray `json:"authors"`
+	Tags        StringOrArray `json:"tags"`
+	// TotalDownloads and Verified are nil when the source does not report
+	// them; nuget.org reports both.
+	TotalDownloads *int64          `json:"totalDownloads"`
+	Verified       *bool           `json:"verified"`
 	Versions       []searchVersion `json:"versions"`
 	Source         string          `json:"-"` // set after search, not from JSON
 }
@@ -240,7 +244,7 @@ func newAuthTransport(source NugetSource) *authTransport {
 		username = "nobody"
 	}
 	return &authTransport{
-		base:       http.DefaultTransport,
+		base:       sourceTransport(source.Proxy),
 		sourceURL:  source.URL,
 		sourceName: source.Name,
 		username:   username,
@@ -658,7 +662,7 @@ func NewNugetServiceContext(ctx context.Context, source NugetSource) (*NugetServ
 	svc := &NugetService{
 		sourceURL:  source.URL,
 		sourceName: source.Name,
-		client:     &http.Client{Transport: newAuthTransport(source), Timeout: 15 * time.Second},
+		client:     newSourceHTTPClient(source, 15*time.Second),
 	}
 	if err := svc.resolveEndpointsContext(ctx); err != nil {
 		return nil, err
@@ -673,6 +677,9 @@ func (s *NugetService) resolveEndpoints() error {
 func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 	var idx serviceIndex
 	if err := s.getJSONContext(ctx, s.sourceURL, &idx); err != nil {
+		if errors.Is(err, errXMLResponse) {
+			return errNuGetV2Feed
+		}
 		return fmt.Errorf("fetching service index: %w", err)
 	}
 	var searchVer, regVer SemVer
@@ -701,6 +708,9 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
 		logWarn("[%s] SearchQueryService not found in service index — search unavailable", s.sourceName)
 	}
 	if s.regBase == "" {
+		if len(idx.Resources) == 0 {
+			return errNuGetV2Feed
+		}
 		return fmt.Errorf("RegistrationsBaseUrl not found in service index")
 	}
 	// Ensure trailing slash so callers can simply append path segments.
@@ -745,21 +755,28 @@ func (s *NugetService) Search(query string, take int) ([]SearchResult, error) {
 }
 
 func (s *NugetService) SearchContext(ctx context.Context, query string, take int) ([]SearchResult, error) {
+	return s.SearchOptionsContext(ctx, query, take, false)
+}
+
+// SearchOptionsContext searches with prereleases included when prerelease
+// is set; each result's Version is then the newest version, prerelease or
+// not, as the search service reports it.
+func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
 	if s.deferred != nil {
 		ready, err := s.deferred.resolve(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return ready.SearchContext(ctx, query, take)
+		return ready.SearchOptionsContext(ctx, query, take, prerelease)
 	}
 	if s.adoSearchBase != "" {
-		return s.searchADOContext(ctx, query, take)
+		return s.searchADOContext(ctx, query, take, prerelease)
 	}
-	logDebug("[%s] search query=%q take=%d", s.sourceName, query, take)
+	logDebug("[%s] search query=%q take=%d prerelease=%v", s.sourceName, query, take, prerelease)
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("take", strconv.Itoa(take))
-	params.Set("prerelease", "false")
+	params.Set("prerelease", strconv.FormatBool(prerelease))
 	params.Set("semVerLevel", "2.0.0")
 	var resp searchResponse
 	if s.searchBase == "" {
@@ -778,10 +795,10 @@ func (s *NugetService) SearchContext(ctx context.Context, query string, take int
 // are searched directly in parallel so the user sees the full package
 // catalogue without the 25-30 s penalty of the query2 fan-out.
 func (s *NugetService) searchADO(query string, take int) ([]SearchResult, error) {
-	return s.searchADOContext(context.Background(), query, take)
+	return s.searchADOContext(context.Background(), query, take, false)
 }
 
-func (s *NugetService) searchADOContext(ctx context.Context, query string, take int) ([]SearchResult, error) {
+func (s *NugetService) searchADOContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
 	logDebug("[%s] ADO REST API search query=%q take=%d upstreams=%d", s.sourceName, query, take, len(s.adoUpstreams))
 
 	type searchResult struct {
@@ -802,7 +819,7 @@ func (s *NugetService) searchADOContext(ctx context.Context, query string, take 
 	// 2. Search each public upstream source directly.
 	for _, upstream := range s.adoUpstreams {
 		go func(loc string) {
-			results, err := s.searchUpstreamContext(ctx, loc, query, take)
+			results, err := s.searchUpstreamContext(ctx, loc, query, take, prerelease)
 			ch <- searchResult{results, err, loc}
 		}(upstream)
 	}
@@ -884,10 +901,10 @@ func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, 
 // The SearchQueryService URL for each upstream is resolved once and cached
 // on the NugetService so subsequent searches skip the service index fetch.
 func (s *NugetService) searchUpstream(serviceIndexURL, query string, take int) ([]SearchResult, error) {
-	return s.searchUpstreamContext(context.Background(), serviceIndexURL, query, take)
+	return s.searchUpstreamContext(context.Background(), serviceIndexURL, query, take, false)
 }
 
-func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexURL, query string, take int) ([]SearchResult, error) {
+func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexURL, query string, take int, prerelease bool) ([]SearchResult, error) {
 	logDebug("[upstream] searching %s for %q", serviceIndexURL, query)
 
 	searchBase, err := s.resolveUpstreamSearchBaseContext(ctx, serviceIndexURL)
@@ -899,7 +916,7 @@ func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexUR
 	params := url.Values{}
 	params.Set("q", query)
 	params.Set("take", strconv.Itoa(take))
-	params.Set("prerelease", "false")
+	params.Set("prerelease", strconv.FormatBool(prerelease))
 	params.Set("semVerLevel", "2.0.0")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchBase+"?"+params.Encode(), nil)
@@ -1166,6 +1183,13 @@ func (s *StringOrArray) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// errXMLResponse reports an XML answer where JSON was expected, which is
+// how a NuGet V2 feed answers at its root.
+var errXMLResponse = errors.New("the response is XML, not JSON")
+
+// errNuGetV2Feed explains a source that answers like a NuGet V2 feed.
+var errNuGetV2Feed = errors.New("this looks like a NuGet V2 feed, which Guget does not support; use the source's NuGet V3 service index (a URL ending in index.json)")
+
 // httpStatusError is returned by getJSON for non-200 responses so callers can
 // inspect the status code and decide whether to treat it as a hard failure.
 type httpStatusError struct {
@@ -1235,9 +1259,36 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 		return &httpStatusError{Code: resp.StatusCode, URL: u}
 	}
 	decStart := time.Now()
-	err = json.NewDecoder(resp.Body).Decode(dst)
+	body := bufio.NewReader(resp.Body)
+	if first, _ := firstNonSpace(body); first == '<' {
+		return errXMLResponse
+	}
+	err = json.NewDecoder(body).Decode(dst)
 	logTrace("[%s] JSON decode %s (%s)", s.sourceName, u, time.Since(decStart))
 	return err
+}
+
+// firstNonSpace peeks past leading whitespace and a UTF-8 byte order mark
+// and returns the first other byte without consuming it.
+func firstNonSpace(r *bufio.Reader) (byte, error) {
+	for {
+		peek, err := r.Peek(1)
+		if err != nil {
+			return 0, err
+		}
+		switch peek[0] {
+		case ' ', '\t', '\r', '\n':
+			_, _ = r.ReadByte()
+		case 0xEF:
+			if bom, _ := r.Peek(3); bytes.Equal(bom, []byte{0xEF, 0xBB, 0xBF}) {
+				_, _ = r.Discard(3)
+				continue
+			}
+			return peek[0], nil
+		default:
+			return peek[0], nil
+		}
+	}
 }
 
 // normFramework shortens a registration targetFramework string for display

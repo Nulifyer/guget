@@ -66,7 +66,7 @@ func setComponentVisualState(m *App, state string) {
 		m.openSearch()
 		m.search.input.SetValue("OpenTelemetry")
 		m.search.loading = false
-		m.search.results = []SearchResult{{ID: "OpenTelemetry", Version: "1.12.0", Description: "Instrumentation and telemetry for distributed applications", TotalDownloads: 1700000, Source: "fixture-feed"}, {ID: "OpenTelemetry.Extensions.Hosting", Version: "1.12.0", Description: "Hosting integration with dependency injection", Source: "fixture-feed"}}
+		m.search.results = []SearchResult{{ID: "OpenTelemetry", Version: "1.12.0", Description: "Instrumentation and telemetry for distributed applications", TotalDownloads: new(int64(1700000)), Source: "fixture-feed"}, {ID: "OpenTelemetry.Extensions.Hosting", Version: "1.12.0", Description: "Hosting integration with dependency injection", Source: "fixture-feed"}}
 	case "remove":
 		m.confirmRemove = newConfirmRemove(m, m.packages.rows[0].ref.Name)
 	case "update":

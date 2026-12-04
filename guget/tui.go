@@ -280,6 +280,18 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, ui.Tick(25*time.Millisecond, func(time.Time) ui.Event { return packageRowsRefreshMsg{} }))
 		}
 
+	case packageAuditedMsg:
+		// Only metadata still shown gains the vulnerabilities; a newer
+		// fetch of the package already has its own.
+		if result, ok := m.ctx.Results[msg.name]; ok && msg.generation == m.workspaceGeneration && result.pkg == msg.base {
+			result.pkg = msg.info
+			m.ctx.Results[msg.name] = result
+			if !m.packageRefreshPending {
+				m.packageRefreshPending = true
+				cmds = append(cmds, ui.Tick(25*time.Millisecond, func(time.Time) ui.Event { return packageRowsRefreshMsg{} }))
+			}
+		}
+
 	case packageRowsRefreshMsg:
 		m.packageRefreshPending = false
 		selectedPackage := m.packageSelection().name

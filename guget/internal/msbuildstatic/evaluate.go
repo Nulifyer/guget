@@ -155,6 +155,14 @@ type Download struct {
 // is an input as much as a file that was read. No file has this digest.
 var AbsentInput = [sha256.Size]byte{'a', 'b', 's', 'e', 'n', 't'}
 
+// AuditSuppression is a NuGetAuditSuppress item: an advisory URL whose
+// vulnerabilities NuGet audit does not report for the project.
+type AuditSuppression struct {
+	URL         string
+	Owner       string // file with the Include
+	Conditional bool   // a condition could not be decided statically
+}
+
 type Evaluation struct {
 	ProjectPath string
 	// Inputs holds the digest of the exact bytes of every file read, and
@@ -176,7 +184,9 @@ type Evaluation struct {
 	CentralVersions               []CentralVersion
 	Downloads                     []Download
 	ProjectReferences             []string // absolute paths
-	UsesSDK                       bool
+	// AuditSuppressions are the NuGetAuditSuppress items, in order.
+	AuditSuppressions []AuditSuppression
+	UsesSDK           bool
 	// Reasons explains why MSBuild evaluation could differ from this result.
 	// It is conservative: using an SDK, a condition, or an import is a reason.
 	Reasons []string

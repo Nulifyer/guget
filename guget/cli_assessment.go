@@ -44,9 +44,10 @@ type cliMetadata struct {
 }
 
 // metadataContext bounds the metadata phase with the default timeout unless
-// the user gave --timeout, which already bounds the whole command.
+// the user gave --timeout, which already bounds the whole command, or
+// --interactive, whose sign-in may take longer.
 func metadataContext(ctx context.Context, inv *cliInvocation) (context.Context, context.CancelFunc) {
-	if inv.args.value("timeout", "") != "" {
+	if inv.args.value("timeout", "") != "" || interactiveCredentials() {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, defaultMetadataTimeout)
@@ -120,6 +121,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 			defer wg.Done()
 			for request := range jobs {
 				byScope := fetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopesOf[strings.ToLower(request.ID)])
+				byScope = auditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
 				mu.Lock()
 				result.packages[strings.ToLower(request.ID)] = byScope
 				mu.Unlock()
@@ -173,6 +175,27 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 			}
 		}
 		result.warnings = append(result.warnings, warnings...)
+	}
+	// Vulnerability data is downloaded once per source, so its failure is
+	// reported once. An audit source without data is NuGet's warning NU1905;
+	// a failed download (NU1900) leaves vulnerabilities unchecked.
+	reported := make(map[string]bool)
+	for _, request := range sorted {
+		byScope := result.packages[strings.ToLower(request.ID)]
+		for _, scope := range scopesOf[strings.ToLower(request.ID)] {
+			for _, failure := range byScope[scope].AuditFailures {
+				if reported[failure.Source] {
+					continue
+				}
+				reported[failure.Source] = true
+				if errors.Is(failure.Err, errNoVulnerabilityData) {
+					result.warnings = append(result.warnings, fmt.Sprintf("audit source %s provides no vulnerability data", failure.Source))
+					continue
+				}
+				result.incomplete = true
+				result.warnings = append(result.warnings, fmt.Sprintf("vulnerability data from source %s unavailable, so some vulnerabilities are not checked: %v", failure.Source, failure.Err))
+			}
+		}
 	}
 	return result
 }
@@ -233,7 +256,13 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 				}
 			}
 		}
-		setAssessmentFields(row, assessPackage(info, []PackageReference{ref}, frameworks, policy))
+		assessment := assessPackage(info, []PackageReference{ref}, frameworks, policy)
+		// Report what restore reports for the row's project: its
+		// NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply.
+		if project := projects[row.ProjectPath]; project != nil {
+			assessment.Advisories = reportedAdvisories(assessment.Advisories, []*ParsedProject{project})
+		}
+		setAssessmentFields(row, assessment)
 	}
 }
 

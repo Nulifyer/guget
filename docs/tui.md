@@ -197,6 +197,11 @@ App.csproj may not use source nuget.org for Serilog 4.0.0; see its NuGet
 configuration`. Nothing is written; choose a version from a source that
 project lists, or change its NuGet configuration.
 
+NuGet results show the newest stable version. Press `Ctrl+T` in the search
+dialog to include prereleases; the title shows `+prerelease` while they are
+included. They are included from the start when the
+[update target](settings.md#update-target) is `compatible`.
+
 ## Remove a package
 
 Select the project and package, then press `d`. Review the package name and
@@ -354,6 +359,14 @@ A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
 
 The help overlay (`?`) repeats these markers and the Available convention under
 **Package list**.
+
+`▲` and the vulnerabilities in the detail panel follow NuGet audit, as
+restore reports them: each project's `NuGetAudit`, `NuGetAuditLevel`, and
+`NuGetAuditSuppress` apply, and the vulnerability data of the audit sources
+adds to the package metadata. In All Projects a vulnerability counts when any
+project referencing the package reports it. See
+[vulnerability sources](sources.md#vulnerability-sources). The audit data can
+arrive a moment after a package's versions.
 
 Missing vulnerability metadata does not establish that a package is safe.
 Review the package detail and your restore/audit results when assessing an update.

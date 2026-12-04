@@ -28,6 +28,10 @@ type packageMetadata struct {
 	Failures []sourceFailure
 	// Err is set when no source supplied the package.
 	Err error
+	// AuditFailures lists sources whose vulnerability data
+	// (VulnerabilityInfo) was unavailable, so Info can lack vulnerabilities
+	// they know of.
+	AuditFailures []sourceFailure
 }
 
 // fetchPackageMetadata asks every allowed source for packageID in parallel
@@ -55,6 +59,8 @@ func noEligibleSource(services []*NugetService, mapped bool, packageID string) e
 // index, each from only the sources that scope may use for the package.
 // Scopes that may use the same sources share one fetch, so a workspace with
 // one source configuration asks each source once per package.
+// auditScopedMetadata adds the vulnerability data of each scope's audit
+// sources.
 func fetchScopedPackageMetadata(ctx context.Context, services []*NugetService, mapping *PackageSourceMapping, packageID string, scopes []int) map[int]packageMetadata {
 	positions := make(map[*NugetService]int, len(services))
 	for i, service := range services {
@@ -82,6 +88,38 @@ func fetchScopedPackageMetadata(ctx context.Context, services []*NugetService, m
 	return result
 }
 
+// auditScopedMetadata returns byScope with the vulnerabilities each scope's
+// audit sources (or package sources) list in their VulnerabilityInfo added
+// to its versions. Scopes that share metadata and vulnerability sources
+// share the result, so intersectScopedMetadata still sees one part.
+func auditScopedMetadata(ctx context.Context, mapping *PackageSourceMapping, byScope map[int]packageMetadata) map[int]packageMetadata {
+	type shared struct {
+		info    *PackageInfo
+		sources string
+	}
+	audited := make(map[shared]packageMetadata)
+	result := make(map[int]packageMetadata, len(byScope))
+	for scope, metadata := range byScope {
+		sources := mapping.vulnerabilitySources(scope)
+		if len(sources) == 0 || metadata.Info == nil {
+			result[scope] = metadata
+			continue
+		}
+		var key strings.Builder
+		for _, source := range sources {
+			fmt.Fprintf(&key, "%s\x00%s\x00%v\x01", source.Source.Name, source.Source.URL, source.Audit)
+		}
+		id := shared{metadata.Info, key.String()}
+		annotated, ok := audited[id]
+		if !ok {
+			annotated = withKnownVulnerabilities(ctx, sources, metadata)
+			audited[id] = annotated
+		}
+		result[scope] = annotated
+	}
+	return result
+}
+
 // errNoCommonVersion reports a package whose referencing projects use
 // different sources that have no version in common.
 var errNoCommonVersion = errors.New("no version is available from the sources of every project that references it")
@@ -90,11 +128,13 @@ var errNoCommonVersion = errors.New("no version is available from the sources of
 // scopes into what every one of them can use: only the versions (by NuGet
 // version equality) each scope has, unlisted when any scope lists it so.
 // Package-level fields come from a scope that supplies the newest common
-// version, chosen as mergePackageInfos chooses. A scope without metadata
-// leaves nothing every scope can use, so its error is the result.
+// version, chosen as mergePackageInfos chooses. A version's vulnerabilities
+// are those any scope knows of, since restore reports an advisory for the
+// project whose audit sources list it. A scope without metadata leaves
+// nothing every scope can use, so its error is the result.
 func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) packageMetadata {
 	var parts []packageMetadata
-	var failures []sourceFailure
+	var failures, auditFailures []sourceFailure
 	seen := make(map[*PackageInfo]bool)
 	for _, scope := range scopes {
 		metadata := byScope[scope]
@@ -103,11 +143,17 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 				failures = append(failures, failure)
 			}
 		}
+		for _, failure := range metadata.AuditFailures {
+			if !slices.ContainsFunc(auditFailures, func(f sourceFailure) bool { return f.Source == failure.Source }) {
+				auditFailures = append(auditFailures, failure)
+			}
+		}
 		if metadata.Err != nil || metadata.Info == nil {
 			if metadata.Err == nil {
 				metadata.Err = errPackageNotFound
 			}
 			metadata.Failures = failures
+			metadata.AuditFailures = auditFailures
 			return metadata
 		}
 		if !seen[metadata.Info] {
@@ -116,15 +162,17 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 		}
 	}
 	if len(parts) == 0 {
-		return packageMetadata{Err: errPackageNotFound}
+		return packageMetadata{Err: errPackageNotFound, AuditFailures: auditFailures}
 	}
 	if len(parts) == 1 {
 		parts[0].Failures = failures
+		parts[0].AuditFailures = auditFailures
 		return parts[0]
 	}
 	type presence struct {
-		count    int
-		unlisted bool
+		count           int
+		unlisted        bool
+		vulnerabilities []PackageVulnerability
 	}
 	versions := make(map[string]*presence)
 	for _, part := range parts {
@@ -142,6 +190,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 			}
 			p.count++
 			p.unlisted = p.unlisted || v.Unlisted
+			p.vulnerabilities = mergeVulnerabilities(p.vulnerabilities, v.Vulnerabilities)
 		}
 	}
 	common := func(part packageMetadata) []PackageVersion {
@@ -149,6 +198,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 		for _, v := range part.Info.Versions {
 			if p := versions[v.SemVer.versionKey()]; p != nil && p.count == len(parts) {
 				v.Unlisted = p.unlisted
+				v.Vulnerabilities = mergeVulnerabilities(v.Vulnerabilities, p.vulnerabilities)
 				if v.Source == "" {
 					v.Source = part.Source
 				}
@@ -160,7 +210,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 	}
 	first := common(parts[0])
 	if len(first) == 0 {
-		return packageMetadata{Failures: failures, Err: fmt.Errorf("package %q: %w", parts[0].Info.ID, errNoCommonVersion)}
+		return packageMetadata{Failures: failures, AuditFailures: auditFailures, Err: fmt.Errorf("package %q: %w", parts[0].Info.ID, errNoCommonVersion)}
 	}
 	newest := newestForMetadata(first)
 	chosen, chosenVersions := parts[0], first
@@ -175,7 +225,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 	if latest := ParseSemVer(merged.LatestVersion); !latest.IsValid() || !latest.Equal(newest.SemVer) {
 		merged.LatestVersion = newest.SemVer.String()
 	}
-	return packageMetadata{Info: &merged, Source: chosen.Source, Failures: failures}
+	return packageMetadata{Info: &merged, Source: chosen.Source, Failures: failures, AuditFailures: auditFailures}
 }
 
 // newestForMetadata returns the version SearchExact takes package-level

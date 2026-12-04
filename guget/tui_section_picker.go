@@ -99,6 +99,15 @@ func newVersionPicker(m *App, pkgName string, versions []PackageVersion, targets
 	}
 }
 
+// auditProjects are the projects whose NuGet audit settings decide which
+// vulnerabilities the picker marks: the target project, or every project.
+func (s *versionPicker) auditProjects() []*ParsedProject {
+	if s.targetProject != nil {
+		return []*ParsedProject{s.targetProject}
+	}
+	return s.app.ctx.ParsedProjects
+}
+
 func (m *App) openVersionPicker() {
 	if m.packages.cursor >= len(m.packages.rows) {
 		return
@@ -159,11 +168,12 @@ func (s *versionPicker) Render() string {
 		selected := i == s.cursor
 		compat := versionCompatible(v, s.targets)
 		isPre := v.SemVer.IsPreRelease()
-		isVulnerable := len(v.Vulnerabilities) > 0
+		reported := reportedVulnerabilities(v.Vulnerabilities, s.auditProjects())
+		isVulnerable := len(reported) > 0
 
 		// Compute highest vulnerability severity for colouring.
 		maxSeverity := 0
-		for _, vuln := range v.Vulnerabilities {
+		for _, vuln := range reported {
 			if int(vuln.Severity) > maxSeverity {
 				maxSeverity = int(vuln.Severity)
 			}

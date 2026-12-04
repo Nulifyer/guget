@@ -83,7 +83,7 @@ func resolveWorkspaceSources(projects []*ParsedProject) (workspaceSources, error
 			report(fmt.Errorf("%s: %w", projectPath, err))
 			continue
 		}
-		scope := sourceScope{sources: sources, mapping: settings.Mapping}
+		scope := sourceScope{sources: sources, mapping: settings.Mapping, auditSources: settings.AuditSources}
 		scope.key = scope.signature()
 		index, seen := scopes[scope.key]
 		if !seen {
@@ -105,6 +105,9 @@ func resolveWorkspaceSources(projects []*ParsedProject) (workspaceSources, error
 			if !slices.Contains(result.Sources, source) {
 				result.Sources = append(result.Sources, source)
 			}
+		}
+		for _, source := range settings.AuditSources {
+			logRegisterSecret(source.Password)
 		}
 	}
 	if len(errs) > 0 {
@@ -158,7 +161,30 @@ type PackageSourceMapping struct {
 type sourceScope struct {
 	sources []NugetSource
 	mapping *nugetconfig.Mapping
-	key     string // signature, computed once
+	// auditSources are the <auditSources> of the project's configuration.
+	auditSources []NugetSource
+	key          string // signature, computed once
+}
+
+// vulnerabilitySources are the sources whose VulnerabilityInfo restore
+// checks the scope's packages against: its audit sources, or its HTTP
+// package sources when it has none (NuGet AuditUtility; package sources
+// without the resource are skipped). Package source mapping does not apply:
+// the download names no package.
+func (s sourceScope) vulnerabilitySources() []vulnerabilitySource {
+	var sources []vulnerabilitySource
+	if len(s.auditSources) > 0 {
+		for _, source := range s.auditSources {
+			sources = append(sources, vulnerabilitySource{Source: source, Audit: true})
+		}
+		return sources
+	}
+	for _, source := range s.sources {
+		if source.IsHTTP() {
+			sources = append(sources, vulnerabilitySource{Source: source})
+		}
+	}
+	return sources
 }
 
 func (s sourceScope) includes(name, url string) bool {
@@ -183,6 +209,9 @@ func (s sourceScope) signature() string {
 	}
 	for _, name := range s.mapping.Sources() {
 		fmt.Fprintf(&b, "map %s=%s\n", strings.ToLower(name), strings.Join(s.mapping.Patterns(name), ","))
+	}
+	for _, source := range s.auditSources {
+		fmt.Fprintf(&b, "audit %s\x00%s\x00%x\n", source.Name, source.URL, sha256.Sum256([]byte(source.Username+"\x00"+source.Password)))
 	}
 	return b.String()
 }
@@ -282,6 +311,26 @@ func (m *PackageSourceMapping) eligibleServices(services []*NugetService, index 
 		logWarn("Package %q matches no available package source mapping", packageID)
 	}
 	return eligible
+}
+
+// vulnerabilitySources returns the sources whose vulnerability data applies
+// to the scope at index; the workspace scope uses those of every scope.
+func (m *PackageSourceMapping) vulnerabilitySources(index int) []vulnerabilitySource {
+	if m == nil {
+		return nil
+	}
+	if index >= 0 && index < len(m.scopes) {
+		return m.scopes[index].vulnerabilitySources()
+	}
+	var all []vulnerabilitySource
+	for _, scope := range m.scopes {
+		for _, source := range scope.vulnerabilitySources() {
+			if !slices.Contains(all, source) {
+				all = append(all, source)
+			}
+		}
+	}
+	return all
 }
 
 // scopeMapped reports whether the scope at index uses package source mapping.

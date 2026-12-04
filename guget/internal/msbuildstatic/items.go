@@ -11,13 +11,14 @@ const (
 	typeGlobal     = "globalpackagereference"
 	typeDownload   = "packagedownload"
 	typeProjectRef = "projectreference"
+	typeSuppress   = "nugetauditsuppress"
 )
 
 // packageItemType returns the lowercase item type when name is one the
 // evaluator models. MSBuild item types are case-insensitive.
 func packageItemType(name string) string {
 	switch lower := strings.ToLower(name); lower {
-	case typeReference, typeVersion, typeGlobal, typeDownload, typeProjectRef:
+	case typeReference, typeVersion, typeGlobal, typeDownload, typeProjectRef, typeSuppress:
 		return lower
 	}
 	return ""
@@ -77,6 +78,10 @@ func (e *evaluator) evaluateItems() {
 				continue
 			}
 			conditional := condition == unknown || element.uncertain
+			if kind == typeSuppress {
+				e.suppressionItem(lists, child, element.file, conditional)
+				continue
+			}
 			if conditional {
 				e.gap("%s %s in %s is conditional", child.name, itemSpec(child), filepath.Base(element.file))
 			}
@@ -92,6 +97,47 @@ func (e *evaluator) evaluateItems() {
 		}
 	}
 	e.finish(lists)
+}
+
+// suppressionItem applies a NuGetAuditSuppress Include or Remove. A
+// suppression never changes a package declaration, so what static
+// evaluation cannot decide about one is not a gap: an Include it cannot
+// expand suppresses nothing, and one a condition or Remove leaves uncertain is
+// kept as conditional, so the advisory is still reported.
+func (e *evaluator) suppressionItem(lists map[string][]*item, element *node, file string, conditional bool) {
+	attribute := "Include"
+	if !hasAttr(element, attribute) {
+		if !hasAttr(element, "Remove") {
+			return
+		}
+		attribute = "Remove"
+	}
+	expanded := e.scope(file).expand(element.attrValue(attribute))
+	if !expanded.Known {
+		if attribute == "Remove" {
+			for _, existing := range lists[typeSuppress] {
+				existing.conditional = true
+			}
+		}
+		return
+	}
+	for _, id := range splitList(expanded.Text) {
+		if attribute == "Include" {
+			lists[typeSuppress] = append(lists[typeSuppress], &item{kind: typeSuppress, id: id, file: file, conditional: conditional})
+			continue
+		}
+		kept := lists[typeSuppress][:0]
+		for _, existing := range lists[typeSuppress] {
+			switch {
+			case !strings.EqualFold(existing.id, id):
+				kept = append(kept, existing)
+			case conditional:
+				existing.conditional = true
+				kept = append(kept, existing)
+			}
+		}
+		lists[typeSuppress] = kept
+	}
 }
 
 func hasAttr(element *node, name string) bool {
@@ -370,5 +416,8 @@ func (e *evaluator) finish(lists map[string][]*item) {
 	}
 	for _, reference := range lists[typeProjectRef] {
 		result.ProjectReferences = appendUnique(result.ProjectReferences, reference.id)
+	}
+	for _, suppression := range lists[typeSuppress] {
+		result.AuditSuppressions = append(result.AuditSuppressions, AuditSuppression{URL: suppression.id, Owner: suppression.file, Conditional: suppression.conditional})
 	}
 }

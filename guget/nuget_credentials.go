@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,82 @@ import (
 )
 
 var errProviderNotApplicable = errors.New("provider does not handle this source")
+
+// interactiveCredentialTimeout bounds one interactive credential provider
+// call, long enough to finish a device-code sign-in in a browser.
+const interactiveCredentialTimeout = 5 * time.Minute
+
+// Interactive sign-in (--interactive) lets credential providers prompt, as
+// dotnet restore --interactive does. Providers get IsNonInteractive=false and
+// CanShowDialog=false, so they use a device code and say where to sign in;
+// those messages go to promptOutput. Without it, providers run
+// non-interactively as before.
+var interactive struct {
+	mu           sync.Mutex
+	on           bool
+	promptOutput io.Writer
+}
+
+// signIn serialises interactive provider calls, so prompts never interleave
+// and a later source can use the token the first sign-in cached.
+var signIn sync.Mutex
+
+// setInteractiveCredentials turns interactive sign-in on or off for the
+// process, writing provider prompts to prompt. The returned function
+// restores the previous state.
+func setInteractiveCredentials(on bool, prompt io.Writer) func() {
+	if _, isFile := prompt.(*os.File); prompt != nil && !isFile {
+		// Provider stderr is copied in from another goroutine.
+		prompt = &lockedWriter{w: prompt}
+	}
+	interactive.mu.Lock()
+	previousOn, previousOutput := interactive.on, interactive.promptOutput
+	interactive.on, interactive.promptOutput = on, prompt
+	interactive.mu.Unlock()
+	return func() {
+		interactive.mu.Lock()
+		interactive.on, interactive.promptOutput = previousOn, previousOutput
+		interactive.mu.Unlock()
+	}
+}
+
+// lockedWriter serialises writes to w.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// interactiveCredentials reports whether credential providers may prompt.
+func interactiveCredentials() bool {
+	interactive.mu.Lock()
+	defer interactive.mu.Unlock()
+	return interactive.on
+}
+
+// credentialPromptOutput is where provider prompts go: the configured
+// writer, else standard error.
+func credentialPromptOutput() io.Writer {
+	interactive.mu.Lock()
+	defer interactive.mu.Unlock()
+	if interactive.promptOutput != nil {
+		return interactive.promptOutput
+	}
+	return os.Stderr
+}
+
+// providerTimeout is how long one provider call may take.
+func providerTimeout() time.Duration {
+	if interactiveCredentials() {
+		return interactiveCredentialTimeout
+	}
+	return 10 * time.Second
+}
 
 type sourceCredential struct {
 	Username string
@@ -56,6 +133,10 @@ func fetchFromCredentialProvider(sourceURL, sourceName string, isRetry bool) (*s
 	providers := findCredentialProviders()
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("no credential providers found")
+	}
+	if interactiveCredentials() {
+		signIn.Lock()
+		defer signIn.Unlock()
 	}
 
 	type providerResult struct {
@@ -348,7 +429,7 @@ func invokeProvider(provider credentialProvider, sourceURL string, isRetry bool)
 
 // invokeProviderV1 calls a credential provider using the V1 command-line args protocol.
 func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry bool) (*sourceCredential, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout())
 	defer cancel()
 
 	var cmd *exec.Cmd
@@ -357,12 +438,18 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 		retryStr = "true"
 	}
 	args := []string{"-Uri", sourceURL, "-NonInteractive", "-IsRetry", retryStr}
+	if interactiveCredentials() {
+		args = []string{"-Uri", sourceURL, "-IsRetry", retryStr}
+	}
 	if provider.isDLL {
 		dotnetArgs := append([]string{"exec", provider.path}, args...)
 		cmd = exec.CommandContext(ctx, "dotnet", dotnetArgs...)
 		logTrace("invokeProviderV1: running dotnet exec %s", filepath.Base(provider.path))
 	} else {
 		cmd = exec.CommandContext(ctx, provider.path, args...)
+	}
+	if interactiveCredentials() {
+		cmd.Stderr = credentialPromptOutput()
 	}
 	out, err := cmd.Output()
 	if err != nil {
@@ -398,7 +485,8 @@ func invokeProviderV1(provider credentialProvider, sourceURL string, isRetry boo
 
 // invokeProviderV2 calls a credential provider using the V2 stdin/stdout JSON protocol.
 func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry bool) (*sourceCredential, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	prompting := interactiveCredentials()
+	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout())
 	defer cancel()
 
 	// CredentialProvider.Microsoft requires -Plugin to enter V2 mode.
@@ -415,6 +503,9 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 		cmd = exec.CommandContext(ctx, provider.path, args...)
 	}
 
+	if prompting {
+		cmd.Stderr = credentialPromptOutput()
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("creating stdin pipe: %w", err)
@@ -465,7 +556,7 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 	payloadJSON, _ := json.Marshal(map[string]any{
 		"Uri":              sourceURL,
 		"IsRetry":          isRetry,
-		"IsNonInteractive": true,
+		"IsNonInteractive": !prompting,
 		"CanShowDialog":    false,
 	})
 	writePluginMessage(stdin, pluginMessage{
@@ -484,6 +575,23 @@ func invokeProviderV2(provider credentialProvider, sourceURL string, isRetry boo
 			continue
 		}
 		logTrace("invokeProviderV2: received %s/%s (RequestId=%s)", msg.Type, msg.Method, msg.RequestId)
+
+		// An interactive provider says how to sign in through Log requests,
+		// which NuGet shows at minimal verbosity and acknowledges.
+		if prompting && msg.Type == "Request" && msg.Method == "Log" {
+			var entry struct {
+				LogLevel string `json:"LogLevel"`
+				Message  string `json:"Message"`
+			}
+			if json.Unmarshal(msg.Payload, &entry) == nil && entry.Message != "" {
+				switch strings.ToLower(entry.LogLevel) {
+				case "minimal", "warning", "error":
+					fmt.Fprintln(credentialPromptOutput(), entry.Message)
+				}
+			}
+			writePluginMessage(stdin, pluginMessage{RequestId: msg.RequestId, Type: "Response", Method: "Log", Payload: json.RawMessage(`{"ResponseCode":"Success"}`)})
+			continue
+		}
 
 		if msg.RequestId == credReqId && msg.Type == "Response" {
 			var creds v2CredentialPayload

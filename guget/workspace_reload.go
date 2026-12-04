@@ -518,6 +518,23 @@ func fetchPackageMetadataAsync(ctx context.Context, send func(ui.Event), generat
 						name:       name,
 						result:     nugetResult{pkg: metadata.Info, source: metadata.Source, err: metadata.Err},
 					})
+					// Vulnerability data is a download per source that a slow
+					// source can hold up, so the package is shown first and
+					// its vulnerabilities follow.
+					if metadata.Info == nil {
+						continue
+					}
+					auditedByScope := auditScopedMetadata(ctx, sourceMapping, byScope)
+					if ctx.Err() != nil {
+						return
+					}
+					changed := false
+					for scope, audited := range auditedByScope {
+						changed = changed || audited.Info != byScope[scope].Info
+					}
+					if audited := intersectScopedMetadata(packageScopes.indexes, auditedByScope); changed && audited.Info != nil {
+						send(packageAuditedMsg{generation: generation, name: name, base: metadata.Info, info: audited.Info})
+					}
 				}
 			}()
 		}

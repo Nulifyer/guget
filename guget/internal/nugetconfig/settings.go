@@ -54,6 +54,19 @@ type Source struct {
 	URL      string
 	Username string
 	Password string
+	// Proxy is the proxy NuGet.Config sets for every source; the zero value
+	// leaves the choice to the environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY).
+	Proxy Proxy
+}
+
+// Proxy is the http_proxy setting of the user's NuGet.Config. Username and
+// Password are set only on Windows, as NuGet uses them only there. Bypass
+// is the raw no_proxy value.
+type Proxy struct {
+	URL      string
+	Username string
+	Password string
+	Bypass   string
 }
 
 // IsHTTP reports whether the source is an HTTP(S) feed rather than a local or
@@ -70,10 +83,13 @@ type File struct {
 
 // Settings is the effective NuGet configuration for one restore root.
 type Settings struct {
-	Files    []File   // consumed files, highest priority first
-	Sources  []Source // enabled sources in restore order
-	Mapping  *Mapping // nil when package source mapping is not configured
-	Warnings []string // non-fatal problems; never contain secret values
+	Files   []File   // consumed files, highest priority first
+	Sources []Source // enabled sources in restore order
+	// AuditSources are the enabled <auditSources>, whose vulnerability data
+	// restore uses instead of the package sources' when there are any.
+	AuditSources []Source
+	Mapping      *Mapping // nil when package source mapping is not configured
+	Warnings     []string // non-fatal problems; never contain secret values
 }
 
 // Load resolves the configuration NuGet restore uses for a project whose
@@ -200,6 +216,7 @@ func LoadCached(root string, env Environment, cache *Cache) (*Settings, error) {
 			}
 		}
 	}
+	userStart := len(files)
 	if userDir := userSettingsDir(env); userDir != "" {
 		userConfig := filepath.Join(userDir, "NuGet.Config")
 		if !add(userConfig) {
@@ -224,7 +241,7 @@ func LoadCached(root string, env Environment, cache *Cache) (*Settings, error) {
 	if len(errs) > 0 {
 		return &Settings{Files: loader.consumed}, errors.Join(errs...)
 	}
-	settings := resolve(files, userFiles, defaults, env)
+	settings := resolve(files, userStart, userFiles, defaults, env)
 	settings.Files = loader.consumed
 	return settings, nil
 }

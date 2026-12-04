@@ -138,11 +138,32 @@ project in the workspace uses. Unlisted versions never count. Vulnerabilities an
 deprecation apply to the exact version a row uses. A `PackageDownload` row is
 never assessed: its fields stay `null` and no filter keeps it.
 
+Vulnerabilities follow [NuGet audit](sources.md#vulnerability-sources). Each
+source's package metadata reports some. Guget adds the vulnerability data of
+the `<auditSources>` in NuGet.Config, or of the package sources when there are
+no audit sources, as restore does. Then each project's settings apply:
+
+- `NuGetAudit` set to `false` hides every vulnerability of the project's rows.
+- `NuGetAuditLevel` (`low`, `moderate`, `high`, or `critical`) hides lower
+  severities.
+- A `NuGetAuditSuppress` item hides the advisory whose URL it names exactly.
+
 Fetching metadata stops after 30 seconds and the command exits 124, unless
 you pass `--timeout`, which then bounds the whole command. When the metadata
 of some packages is missing, for example because a package is on no source or
 one source failed, those rows keep `null` fields, filters drop them, a warning
 names them, and the command exits 7. When every source fails, it exits 3.
+When a source's vulnerability data cannot be read, a warning names the source,
+vulnerabilities are not checked against that data, and the command exits 7. An
+audit source that publishes no vulnerability data only gets a warning, as in
+restore (NU1905).
+
+Sources that need a sign-in, such as Azure Artifacts, get credentials from
+NuGet credential providers without prompting. Pass `--interactive` to `list`,
+`show`, `search`, `add`, or `update` to let a provider ask you to sign in, as
+`dotnet restore --interactive` does. The provider prints a device code and a
+sign-in URL on stderr and waits until you finish. With `--interactive`, only
+`--timeout` limits the wait.
 
 Package rows have these fields:
 
@@ -227,7 +248,10 @@ than one ecosystem. A name the projects cannot use exits 1, and the message
 lists the ones they can. Other ecosystems pick their registries from their
 configuration, so `--source` with them exits 1. Search stops after 30 seconds
 unless you pass `--timeout`. Search returns package results, not a complete
-version history or a compatibility guarantee. Local and UNC sources support
+version history or a compatibility guarantee. For NuGet, `version` is the
+newest stable version. `--prerelease` includes prereleases, so `version` can be
+a prerelease. It is on by default when the [update
+target](settings.md#update-target) is `compatible`. Local and UNC sources support
 restore but cannot supply search metadata, so search skips them with a warning
 and still exits 0. When some sources fail, the results come from the rest and
 the command exits 7. When every searched source fails, it exits 3. See [package
@@ -268,6 +292,8 @@ Search rows have these fields:
 | `authors` | Package authors, or `[]`. Other ecosystems give `[]`. |
 | `source` | Name of the NuGet source, or the registry, that returned the package. |
 | `deprecated` | Another ecosystem's deprecation of the whole package, or `null`. |
+| `downloads` | Total downloads a NuGet source reports, or `null`. nuget.org reports them. |
+| `verified` | `true` when a NuGet source reports the package ID prefix as verified (reserved), `false` when it reports it as not verified, `null` when it says nothing. |
 
 ## Preview and apply an update
 
@@ -526,7 +552,9 @@ mode is restored with `--force-evaluate`, so NuGet regenerates its
 you name and never adds `--force-evaluate`. See
 [project support](project-support.md#restore-after-an-edit).
 
-On add, update, and remove, `--interactive` requires `--restore` as well.
+On remove, `--interactive` requires `--restore` as well. On add and update,
+`--interactive` also lets credential providers prompt while Guget reads package
+metadata.
 A failed restore can follow a successful file edit. Check the changed reference
 before retrying; restore failure does not roll the edit back.
 
