@@ -36,7 +36,7 @@ func describeGraph(g ecosystem.Graph) []string {
 		}
 		var reqs []string
 		for _, r := range n.Requires {
-			reqs = append(reqs, g.Nodes[r].Name+"@"+g.Nodes[r].Version)
+			reqs = append(reqs, g.Nodes[r.Node].Name+"@"+g.Nodes[r.Node].Version)
 		}
 		sort.Strings(reqs)
 		if len(reqs) > 0 {
@@ -172,6 +172,24 @@ func TestGradleGraph(t *testing.T) {
 	}
 	if got := describeGraph(g); !slices.Equal(got, want) {
 		t.Errorf("graph\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Each edge keeps the version its dependent requested: beta asks for
+	// delta 1.0, which Gradle raised to 1.1.
+	var specs []string
+	for _, n := range g.Nodes {
+		for _, e := range n.Requires {
+			specs = append(specs, n.Name+" -> "+g.Nodes[e.Node].Name+" "+e.Spec)
+		}
+	}
+	slices.Sort(specs)
+	wantSpecs := []string{
+		":lib -> com.example:beta 1.5",
+		"com.example:alpha -> com.example:beta 1.5",
+		"com.example:alpha -> com.example:delta 1.1",
+		"com.example:beta -> com.example:delta 1.0",
+	}
+	if !slices.Equal(specs, wantSpecs) {
+		t.Errorf("edge specs\n%s\nwant\n%s", strings.Join(specs, "\n"), strings.Join(wantSpecs, "\n"))
 	}
 	cmd := runner.cmds[0]
 	if cmd.Dir != root || !slices.Equal(cmd.Argv[1:], []string{"-q", "--console=plain", ":app:dependencies", "--configuration", "runtimeClasspath"}) {

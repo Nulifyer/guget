@@ -332,7 +332,7 @@ dependencies = [
 				s += "*"
 			}
 			for _, r := range n.Requires {
-				s += " " + g.Nodes[r].Name + "@" + g.Nodes[r].Version
+				s += " " + g.Nodes[r.Node].Name + "@" + g.Nodes[r.Node].Version
 			}
 			out = append(out, s)
 		}

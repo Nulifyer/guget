@@ -2,6 +2,7 @@ package maven
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -338,4 +339,150 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 		return "", false
 	}
 	return version, true
+}
+
+// Matches tests version against spec the way the resolvers read it. A Maven
+// version range ("[1.0,2.0)", "(,1.0],[1.2,)", "[1.5]") contains the
+// versions within its bounds under ComparableVersion ordering, qualifiers
+// such as -alpha included, as Maven Resolver selects. A plain version
+// matches only itself, as Maven Resolver's constraint for it does; Gradle
+// treats it as a minimum when versions conflict, which the check does not
+// model. Gradle's prefix ("1.+", "+") matches versions that start with the
+// prefix, and a strict "1.0!!" or "[1.0,2.0)!!1.5" matches what the part
+// before "!!" does. ok is false for a dynamic selector (latest.release,
+// RELEASE), a build-script expression, or a version that is not plain.
+func (Versioning) Matches(spec, version string) (bool, bool) {
+	if !isPlainVersion(version) {
+		return false, false
+	}
+	spec = strings.TrimSpace(spec)
+	if strict, _, ok := strings.Cut(spec, "!!"); ok {
+		spec = strict
+	}
+	switch {
+	case spec == "+":
+		return true, true
+	case strings.HasSuffix(spec, ".+") && isPlainVersion(strings.TrimSuffix(spec, ".+")):
+		return strings.HasPrefix(version, strings.TrimSuffix(spec, "+")), true
+	case isPlainVersion(spec):
+		return compareVersions(spec, version) == 0, true
+	}
+	ranges, ok := parseVersionRanges(spec)
+	if !ok {
+		return false, false
+	}
+	for _, r := range ranges {
+		if r.contains(version) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func (Versioning) Prerelease(version string) bool {
+	return isPlainVersion(version) && isPrerelease(version)
+}
+
+// Release is the leading dot-separated numbers of version, zero where it
+// has fewer than three: "31.1-jre" is 31.1.0, "2.0-M3" is 2.0.0.
+func (Versioning) Release(version string) (int, int, int, bool) {
+	if !isPlainVersion(version) {
+		return 0, 0, 0, false
+	}
+	var n [3]int
+	rest := version
+	for i := range n {
+		end := 0
+		for end < len(rest) && isDigit(rest[end]) {
+			end++
+		}
+		if end == 0 {
+			if i == 0 {
+				return 0, 0, 0, false
+			}
+			break
+		}
+		v, err := strconv.Atoi(rest[:end])
+		if err != nil {
+			return 0, 0, 0, false
+		}
+		n[i] = v
+		if end == len(rest) || rest[end] != '.' {
+			break
+		}
+		rest = rest[end+1:]
+	}
+	return n[0], n[1], n[2], true
+}
+
+// versionRange is one bracketed restriction of a Maven version range. An
+// empty bound is unbounded.
+type versionRange struct {
+	lower, upper                   string
+	lowerInclusive, upperInclusive bool
+}
+
+func (r versionRange) contains(v string) bool {
+	if r.lower != "" {
+		c := compareVersions(v, r.lower)
+		if c < 0 || c == 0 && !r.lowerInclusive {
+			return false
+		}
+	}
+	if r.upper != "" {
+		c := compareVersions(v, r.upper)
+		if c > 0 || c == 0 && !r.upperInclusive {
+			return false
+		}
+	}
+	return true
+}
+
+// parseVersionRanges reads a version range spec as Maven's VersionRange
+// does: one or more restrictions, each "[a,b]", "(a,b)", a mix, or "[a]",
+// separated by commas. ok is false for anything else.
+func parseVersionRanges(spec string) ([]versionRange, bool) {
+	var out []versionRange
+	rest := strings.TrimSpace(spec)
+	for rest != "" {
+		if rest[0] != '[' && rest[0] != '(' {
+			return nil, false
+		}
+		end := strings.IndexAny(rest, "])")
+		if end < 0 {
+			return nil, false
+		}
+		body := strings.TrimSpace(rest[1:end])
+		r := versionRange{lowerInclusive: rest[0] == '[', upperInclusive: rest[end] == ']'}
+		lower, upper, comma := strings.Cut(body, ",")
+		lower, upper = strings.TrimSpace(lower), strings.TrimSpace(upper)
+		switch {
+		case !comma:
+			// "[1.0]" is exactly 1.0; "(1.0)" means nothing to Maven.
+			if !r.lowerInclusive || !r.upperInclusive || !isPlainVersion(lower) {
+				return nil, false
+			}
+			r.lower, r.upper = lower, lower
+		case strings.Contains(upper, ","),
+			lower != "" && !isPlainVersion(lower),
+			upper != "" && !isPlainVersion(upper),
+			lower != "" && upper != "" && compareVersions(lower, upper) > 0:
+			return nil, false
+		default:
+			r.lower, r.upper = lower, upper
+		}
+		out = append(out, r)
+		rest = strings.TrimSpace(rest[end+1:])
+		if rest == "" {
+			break
+		}
+		if rest[0] != ',' {
+			return nil, false
+		}
+		rest = strings.TrimSpace(rest[1:])
+		if rest == "" {
+			return nil, false
+		}
+	}
+	return out, len(out) > 0
 }

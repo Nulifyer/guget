@@ -55,8 +55,67 @@ func TestOracleRequirements(t *testing.T) {
 			if wanted != want {
 				t.Errorf("pick = %q: guget wants %q, cargo locks %q", req, wanted, want)
 			}
+			// Matches must agree with the resolver: the newest version it
+			// accepts, yanked ones aside, is the one cargo locks.
+			if best := newestMatch(t, req, "pick"); best != want {
+				t.Errorf("pick = %q: the newest version Matches accepts is %q, cargo locks %q", req, best, want)
+			}
 		})
 	}
+}
+
+// TestOracleMatches checks Versioning.Matches one version at a time: cargo
+// resolves "req, =V" exactly when V meets req. Only stable versions are
+// asked, because "=V" with a prerelease V would itself let prereleases of
+// that release in; TestOracleRequirements covers prereleases.
+func TestOracleMatches(t *testing.T) {
+	o := newOracle(t, "")
+	v := Versioning{}
+	reqs := []string{
+		"1", "^1.2", "~1.2", "1.2.*", "1.*", ">=1.2, <1.3", "=1.2.0", "0.1", "0.2.1", "~0", "0",
+		"<1", ">1.2", "^1.3.0-beta.1", ">=2.0.0-alpha.1", "~1.3.0-beta", "0.0.3", "^0.0", "1.2",
+		"<=1.2.5", "~1", "1.2.5", ">=0.2, <=1.0.0", "^0.1.5", "~0.2.0",
+	}
+	checks := 0
+	for _, req := range reqs {
+		for _, c := range universe {
+			if c.name != "pick" || c.yanked || v.Prerelease(c.version) {
+				continue
+			}
+			want, ok := v.Matches(req, c.version)
+			if !ok {
+				t.Fatalf("Matches(%q, %q) cannot judge", req, c.version)
+			}
+			dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pick", req+", ="+c.version)})
+			_, err := o.cargo(dir, "generate-lockfile")
+			checks++
+			if (err == nil) != want {
+				t.Errorf("Matches(%q, %q) = %v, but cargo resolves %q: %v", req, c.version, want, req+", ="+c.version, err == nil)
+			}
+		}
+	}
+	t.Logf("%d requirements, %d checks", len(reqs), checks)
+}
+
+// newestMatch is the newest version of crate in the oracle universe, yanked
+// ones left out, that Versioning.Matches accepts for req.
+func newestMatch(t *testing.T, req, crate string) string {
+	t.Helper()
+	v := Versioning{}
+	best := ""
+	for _, c := range universe {
+		if c.name != crate || c.yanked {
+			continue
+		}
+		match, ok := v.Matches(req, c.version)
+		if !ok {
+			t.Fatalf("Matches(%q, %q) cannot judge", req, c.version)
+		}
+		if match && (best == "" || Newer(c.version, best)) {
+			best = c.version
+		}
+	}
+	return best
 }
 
 // TestOracleOrdering checks guget's version order against cargo's: for each

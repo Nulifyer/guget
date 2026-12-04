@@ -87,12 +87,14 @@ func (b *graphBuilder) node(key, name, version string) (int, bool) {
 	return len(b.nodes) - 1, true
 }
 
-func (b *graphBuilder) edge(from, to int) {
+// edge adds from -> to with the specifier from declares, keeping the first
+// edge when there are several.
+func (b *graphBuilder) edge(from, to int, spec string) {
 	if from == to || b.edges[[2]int{from, to}] {
 		return
 	}
 	b.edges[[2]int{from, to}] = true
-	b.nodes[from].Requires = append(b.nodes[from].Requires, to)
+	b.nodes[from].Requires = append(b.nodes[from].Requires, ecosystem.Edge{Node: to, Spec: spec})
 }
 
 // uvLockDep is one dependency of a uv.lock package. version and source are
@@ -180,7 +182,9 @@ func (b *graphBuilder) uvLock(data []byte, lockDir, projectDir string) error {
 		if from < 0 {
 			b.nodes[n].Direct = true
 		} else {
-			b.edge(from, n)
+			// uv.lock records only which version each dependency
+			// resolved to, not the specifier asking for it.
+			b.edge(from, n, "")
 		}
 		queue = append(queue, item{i, d.Extra})
 	}
@@ -239,6 +243,9 @@ type lockEdge struct {
 	// extra names the package's own extra that brings the edge in, or is
 	// empty for an edge that always applies.
 	extra string
+	// spec is the version specifier the package declares for it, or empty
+	// when the lockfile gives none or several (one per marker).
+	spec string
 }
 
 // namedPackage is one [[package]] of poetry.lock or pdm.lock.
@@ -265,7 +272,7 @@ func (b *graphBuilder) namedLock(data []byte, project ecosystem.Project, read fu
 	nodeOf := map[int]int{}
 	done := map[int]map[string]bool{}
 	var queue []item
-	visit := func(from int, name string, extras []string) {
+	visit := func(from int, name string, extras []string, spec string) {
 		for _, i := range byName[normalize(name)] {
 			key := normalize(pkgs[i].name) + "@" + pkgs[i].version
 			n, _ := b.node(key, pkgs[i].name, pkgs[i].version)
@@ -273,7 +280,7 @@ func (b *graphBuilder) namedLock(data []byte, project ecosystem.Project, read fu
 			if from < 0 {
 				b.nodes[n].Direct = true
 			} else {
-				b.edge(from, n)
+				b.edge(from, n, spec)
 			}
 			queue = append(queue, item{i, extras})
 		}
@@ -283,7 +290,7 @@ func (b *graphBuilder) namedLock(data []byte, project ecosystem.Project, read fu
 		if normalize(dep.Name) == "python" || dep.Edit.Reason == "workspace member" {
 			continue
 		}
-		visit(-1, dep.Name, rootExtras[normalize(dep.Name)])
+		visit(-1, dep.Name, rootExtras[normalize(dep.Name)], "")
 	}
 	for len(queue) > 0 {
 		it := queue[0]
@@ -303,7 +310,7 @@ func (b *graphBuilder) namedLock(data []byte, project ecosystem.Project, read fu
 		}
 		for _, e := range pkgs[it.pkg].edges {
 			if e.extra == "" && first || e.extra != "" && active[normalize(e.extra)] {
-				visit(nodeOf[it.pkg], e.name, e.extras)
+				visit(nodeOf[it.pkg], e.name, e.extras, e.spec)
 			}
 		}
 	}
@@ -344,6 +351,15 @@ func poetryEdges(data []byte) ([]namedPackage, error) {
 			if list, ok := p.Dependencies[name].([]any); ok {
 				constraints = list
 			}
+			spec := ""
+			if len(constraints) == 1 {
+				switch c := constraints[0].(type) {
+				case string:
+					spec = c
+				case map[string]any:
+					spec, _ = c["version"].(string)
+				}
+			}
 			for _, c := range constraints {
 				if t, ok := c.(map[string]any); ok {
 					if o, _ := t["optional"].(bool); o {
@@ -359,11 +375,11 @@ func poetryEdges(data []byte) ([]namedPackage, error) {
 				}
 			}
 			if !optional {
-				np.edges = append(np.edges, lockEdge{name: name, extras: extras})
+				np.edges = append(np.edges, lockEdge{name: name, extras: extras, spec: spec})
 				continue
 			}
 			for _, extra := range optionalIn[normalize(name)] {
-				np.edges = append(np.edges, lockEdge{name: name, extras: extras, extra: extra})
+				np.edges = append(np.edges, lockEdge{name: name, extras: extras, extra: extra, spec: spec})
 			}
 		}
 		out = append(out, np)
@@ -403,11 +419,11 @@ func pdmEdges(data []byte) ([]namedPackage, error) {
 				continue
 			}
 			if len(p.Extras) == 0 {
-				out[i].edges = append(out[i].edges, lockEdge{name: r.name, extras: r.extras})
+				out[i].edges = append(out[i].edges, lockEdge{name: r.name, extras: r.extras, spec: r.spec})
 				continue
 			}
 			for _, extra := range p.Extras {
-				out[i].edges = append(out[i].edges, lockEdge{name: r.name, extras: r.extras, extra: extra})
+				out[i].edges = append(out[i].edges, lockEdge{name: r.name, extras: r.extras, extra: extra, spec: r.spec})
 			}
 		}
 	}
@@ -565,8 +581,10 @@ func (b *graphBuilder) compiled(data []byte, project ecosystem.Project) {
 				continue
 			}
 			if r, err := parseRequirement(name[0]); err == nil {
+				// A compiled file's "# via" comments name the dependent
+				// but not its specifier.
 				if from, ok := nodeOf[normalize(r.name)]; ok {
-					b.edge(from, n)
+					b.edge(from, n, "")
 				}
 			}
 		}

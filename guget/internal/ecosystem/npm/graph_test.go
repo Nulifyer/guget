@@ -21,7 +21,7 @@ func graphEdges(g ecosystem.Graph) []string {
 			out = append(out, "* "+id)
 		}
 		for _, r := range n.Requires {
-			out = append(out, id+" -> "+g.Nodes[r].Name+"@"+g.Nodes[r].Version)
+			out = append(out, id+" -> "+g.Nodes[r.Node].Name+"@"+g.Nodes[r.Node].Version)
 		}
 	}
 	sort.Strings(out)
@@ -196,4 +196,51 @@ func mustRead(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestGraphEdgeSpecs checks the range each edge carries: the dependent's
+// declared range where the lockfile records it, and none where it records
+// only the resolved version (pnpm snapshots).
+func TestGraphEdgeSpecs(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		want []string
+	}{
+		{"npm", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0", "with-peer@1.0.0 -> alpha@1.0.0 ^1.0.0"}},
+		{"pnpm", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ", "with-opt@1.0.0 -> mid@1.0.0 ", "with-peer@1.0.0 -> alpha@1.0.0 "}},
+		{"yarn", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0"}},
+		{"bun", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0", "with-peer@1.0.0 -> alpha@1.0.0 ^1.0.0"}},
+		{"berry", []string{"dep-a@1.2.0 -> dep-b@2.1.0 ^2.1.0", "with-opt@1.0.0 -> mid@1.0.0 ^1.0.0"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			a, projects := loadGraphFixture(t, tc.tool)
+			g, err := a.Graph(context.Background(), projects["root"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, n := range g.Nodes {
+				for _, e := range n.Requires {
+					got = append(got, n.Name+"@"+n.Version+" -> "+g.Nodes[e.Node].Name+"@"+g.Nodes[e.Node].Version+" "+e.Spec)
+				}
+			}
+			sort.Strings(got)
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Errorf("edges:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+			// A linked workspace package's edges come from its own manifest
+			// or importer, which every lockfile records with ranges.
+			app, err := a.Graph(context.Background(), projects["app"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range app.Nodes {
+				for _, e := range n.Requires {
+					if n.Name == "lib" && app.Nodes[e.Node].Name == "zeta" && e.Spec != "^1.0.0" {
+						t.Errorf("lib -> zeta spec = %q, want ^1.0.0", e.Spec)
+					}
+				}
+			}
+		})
+	}
 }

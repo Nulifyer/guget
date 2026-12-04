@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -512,6 +514,53 @@ func (Versioning) Floor(spec string) string {
 }
 
 func (Versioning) Rewrite(_, version string) (string, bool) { return version, true }
+
+// Matches follows what `go get -u` would move a requirement to without
+// changing the module path: under minimal version selection the version a
+// go.mod names is a minimum, so a version matches when it is at least the
+// spec, has the spec's major version, and is +incompatible exactly when the
+// spec is. A prerelease, which includes a pseudo-version, matches only a
+// spec that is itself a prerelease, as `go get -u` offers prereleases only
+// then. ok is false when either is not a semantic version.
+func (Versioning) Matches(spec, version string) (bool, bool) {
+	if !semver.IsValid(spec) || !semver.IsValid(version) {
+		return false, false
+	}
+	switch {
+	case semver.Compare(version, spec) < 0,
+		semver.Major(version) != semver.Major(spec),
+		(semver.Build(version) == "+incompatible") != (semver.Build(spec) == "+incompatible"),
+		semver.Prerelease(version) != "" && semver.Prerelease(spec) == "":
+		return false, true
+	}
+	return true, true
+}
+
+// Prerelease is true for a semantic-version prerelease, which includes
+// every pseudo-version.
+func (Versioning) Prerelease(version string) bool {
+	return semver.IsValid(version) && semver.Prerelease(version) != ""
+}
+
+// Release reads the numbers of a semantic version; a pseudo-version gives
+// the release it is a prerelease of (v1.2.4-0.2023... is 1.2.4).
+func (Versioning) Release(version string) (int, int, int, bool) {
+	if !semver.IsValid(version) {
+		return 0, 0, 0, false
+	}
+	core := strings.TrimPrefix(semver.Canonical(version), "v")
+	core, _, _ = strings.Cut(core, "-")
+	core, _, _ = strings.Cut(core, "+")
+	var n [3]int
+	for i, part := range strings.SplitN(core, ".", 3) {
+		v, err := strconv.Atoi(part)
+		if err != nil {
+			return 0, 0, 0, false
+		}
+		n[i] = v
+	}
+	return n[0], n[1], n[2], true
+}
 
 var (
 	_ ecosystem.Adapter           = (*Adapter)(nil)

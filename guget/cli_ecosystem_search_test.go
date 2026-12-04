@@ -85,7 +85,7 @@ func TestShowListsPublishedVersionsAndTransitivePackages(t *testing.T) {
 				{Version: "1.3.0", Published: published}, {Version: "1.2.0-beta.1", Prerelease: true}, {Version: "1.0.0", Deprecated: "use String.prototype.padStart"},
 			}}},
 			graph: &ecosystem.Graph{From: "package-lock.json", Nodes: []ecosystem.GraphNode{
-				{Name: "left-pad", Version: "1.0.0", Direct: true, Requires: []int{1}},
+				{Name: "left-pad", Version: "1.0.0", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
 				{Name: "repeat-string", Version: "1.6.1"},
 			}},
 		}

@@ -48,6 +48,45 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 	return next, ok
 }
 
+// Matches is PEP 440's SpecifierSet.contains as pip's resolver applies it,
+// and Poetry's constraints beside it: a prerelease (or development
+// release) matches only when the spec names a prerelease itself. An empty
+// spec matches every final release. ok is false when spec is not a
+// specifier or version is not a PEP 440 version.
+func (Versioning) Matches(spec, version string) (bool, bool) {
+	c, err := parseConstraint(spec)
+	if err != nil {
+		return false, false
+	}
+	v, err := ParseVersion(version)
+	if err != nil {
+		return false, false
+	}
+	if v.IsPrerelease() && !c.explicitPrerelease() {
+		return false, true
+	}
+	return c.allows(v), true
+}
+
+// Prerelease is PEP 440's is_prerelease: an a, b, or rc release, or a
+// development release.
+func (Versioning) Prerelease(version string) bool {
+	v, err := ParseVersion(version)
+	return err == nil && v.IsPrerelease()
+}
+
+// Release is the first three release numbers, zero where the version
+// leaves them out; the epoch is not part of it.
+func (Versioning) Release(version string) (int, int, int, bool) {
+	v, err := ParseVersion(version)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	var n [3]int
+	copy(n[:], v.release)
+	return n[0], n[1], n[2], true
+}
+
 // rewriteSpec is Rewrite that also returns the byte range of spec it
 // replaced.
 func rewriteSpec(spec, version string) (string, int, int, bool) {

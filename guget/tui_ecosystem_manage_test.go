@@ -42,9 +42,9 @@ func newManagedEcosystemApp(t *testing.T) (*App, string, *fakeManager) {
 			"react@18.2.0": {{Name: "loose-envify", Spec: "^1.1.0"}, {Name: "fsevents", Spec: "~2.3.0", Kind: "optionalDependencies", Condition: "darwin"}},
 		},
 		graph: &ecosystem.Graph{From: "package-lock.json", Nodes: []ecosystem.GraphNode{
-			{Name: "react", Version: "18.2.0", Direct: true, Requires: []int{1}},
-			{Name: "loose-envify", Version: "1.4.0", Requires: []int{2}},
-			{Name: "js-tokens", Version: "4.0.0", Requires: []int{1}}, // a cycle
+			{Name: "react", Version: "18.2.0", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
+			{Name: "loose-envify", Version: "1.4.0", Requires: []ecosystem.Edge{{Node: 2}}},
+			{Name: "js-tokens", Version: "4.0.0", Requires: []ecosystem.Edge{{Node: 1}}}, // a cycle
 			{Name: "vite", Version: "5.0.0", Direct: true},
 		}},
 		registries: []ecosystem.Registry{

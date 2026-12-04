@@ -145,10 +145,12 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i]}
 		for _, j := range edges[i] {
 			if k, ok := at[j]; ok {
-				node.Requires = append(node.Requires, k)
+				// Cargo.lock lists dependencies by name and version only,
+				// so an edge carries no requirement.
+				node.Requires = append(node.Requires, ecosystem.Edge{Node: k})
 			}
 		}
-		sort.Ints(node.Requires)
+		ecosystem.SortEdges(node.Requires)
 		g.Nodes[n] = node
 	}
 	return g, nil

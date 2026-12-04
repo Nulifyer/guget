@@ -729,8 +729,8 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 			direct++
 		}
 		for _, r := range node.Requires {
-			if r >= 0 && r < len(required) {
-				required[r] = true
+			if r.Node >= 0 && r.Node < len(required) {
+				required[r.Node] = true
 			}
 		}
 	}
@@ -746,6 +746,13 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 		sort.SliceStable(out, func(a, b int) bool {
 			return strings.ToLower(g.Nodes[out[a]].Name) < strings.ToLower(g.Nodes[out[b]].Name)
 		})
+		return out
+	}
+	edgeNodes := func(edges []ecosystem.Edge) []int {
+		out := make([]int, len(edges))
+		for k, e := range edges {
+			out[k] = e.Node
+		}
 		return out
 	}
 	var lines []string
@@ -767,7 +774,7 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 			branch, next = "", ""
 		}
 		line := styleBorder.Render(prefix+branch) + styleText.Render(node.Name) + " " + styleSubtle.Render(node.Version)
-		children := byName(node.Requires)
+		children := byName(edgeNodes(node.Requires))
 		if drawn[i] && len(children) > 0 {
 			lines = append(lines, truncateStyled(line+styleMuted.Render(" (above)"), max(1, width)))
 			return

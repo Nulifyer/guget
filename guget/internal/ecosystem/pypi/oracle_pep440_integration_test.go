@@ -19,8 +19,11 @@ import (
 // packagingOracle answers PEP 440 questions with the packaging library pip
 // vendors (or a standalone packaging): which strings are versions and their
 // normal form, how every pair orders, which versions each specifier set
-// contains, what SpecifierSet.filter (pip's pre-release rule) keeps the
-// highest of, and whether given (spec, version) pairs are valid and match.
+// contains, which it contains under pip's pre-release rule when final
+// releases exist (a pre-release counts only when the spec names one), what
+// SpecifierSet.filter
+// (pip's pre-release rule) keeps the highest of, and whether given (spec,
+// version) pairs are valid and match.
 const packagingOracle = `
 import json, sys
 try:
@@ -32,7 +35,7 @@ except ImportError:
     from packaging.version import Version, InvalidVersion
     from packaging.specifiers import SpecifierSet, InvalidSpecifier
 req = json.load(sys.stdin)
-out = {"packaging": pkg.__version__, "normal": {}, "cmp": {}, "contains": {}, "best": {}, "checks": []}
+out = {"packaging": pkg.__version__, "normal": {}, "cmp": {}, "contains": {}, "matches": {}, "best": {}, "checks": []}
 vs = []
 for s in req["versions"]:
     try:
@@ -51,6 +54,10 @@ for spec in req["specs"]:
         out["contains"][spec] = None
         continue
     out["contains"][spec] = [s for s in vs if ss.contains(Version(s), prereleases=True)]
+    # contains() with prereleases=None accepts a lone pre-release since
+    # packaging 26 (nothing else is offered); filter(), which pip selects
+    # with, drops it when the spec names none and a final release exists.
+    out["matches"][spec] = [s for s in vs if ss.contains(Version(s), prereleases=bool(ss.prereleases))]
     kept = list(ss.filter(vs))
     out["best"][spec] = str(max((Version(s) for s in kept))) if kept else ""
 for spec, version in req["checks"]:
@@ -66,6 +73,7 @@ type packagingAnswer struct {
 	Normal    map[string]*string   `json:"normal"`
 	Cmp       map[string]int       `json:"cmp"`
 	Contains  map[string]*[]string `json:"contains"`
+	Matches   map[string][]string  `json:"matches"`
 	Best      map[string]string    `json:"best"`
 	Checks    []*bool              `json:"checks"`
 }
@@ -205,6 +213,15 @@ func TestPEP440MatchesPackaging(t *testing.T) {
 		for _, v := range valid {
 			if got := c.allows(v); got != in[v.raw] {
 				t.Errorf("%q allows %q = %v, packaging says %v", spec, v.raw, got, in[v.raw])
+			}
+		}
+		matches := map[string]bool{}
+		for _, s := range ans.Matches[spec] {
+			matches[s] = true
+		}
+		for _, v := range valid {
+			if got, ok := vs.Matches(spec, v.raw); !ok || got != matches[v.raw] {
+				t.Errorf("Matches(%q, %q) = %v (ok %v), packaging's contains says %v", spec, v.raw, got, ok, matches[v.raw])
 			}
 		}
 		got := ""

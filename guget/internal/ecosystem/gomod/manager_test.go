@@ -283,16 +283,18 @@ example.com/c@v1.2.0 example.com/a@v1.0.0
 	for _, n := range graph.Nodes {
 		g := node{id: n.Name + "@" + n.Version, direct: n.Direct}
 		for _, j := range n.Requires {
-			g.requires = append(g.requires, graph.Nodes[j].Name)
+			g.requires = append(g.requires, graph.Nodes[j.Node].Name+" "+j.Spec)
 		}
 		got = append(got, g)
 	}
 	// c@v1.0.0 is not selected, so d, which only it needs, is still in the
-	// build list but nothing selected requires it.
+	// build list but nothing selected requires it. Each edge keeps the
+	// version the requiring go.mod names: a asks for c v1.0.0, and b's
+	// v1.2.0 is selected.
 	want := []node{
-		{"example.com/a@v1.1.0", true, []string{"example.com/b", "example.com/c"}},
-		{"example.com/b@v1.0.0", false, []string{"example.com/c"}},
-		{"example.com/c@v1.2.0", false, []string{"example.com/a"}},
+		{"example.com/a@v1.1.0", true, []string{"example.com/b v1.0.0", "example.com/c v1.0.0"}},
+		{"example.com/b@v1.0.0", false, []string{"example.com/c v1.2.0"}},
+		{"example.com/c@v1.2.0", false, []string{"example.com/a v1.0.0"}},
 		{"example.com/d@v0.1.0", false, nil},
 	}
 	if !reflect.DeepEqual(got, want) || graph.From != "go mod graph" {

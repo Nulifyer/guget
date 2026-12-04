@@ -188,16 +188,18 @@ func (b *graphBuilder) node(name, version string) int {
 	return len(b.g.Nodes) - 1
 }
 
-func (b *graphBuilder) require(from, to int) {
+// require adds from -> to with the version from asks for, keeping the
+// first edge when there are several.
+func (b *graphBuilder) require(from, to int, spec string) {
 	if from == to {
 		return
 	}
 	for _, r := range b.g.Nodes[from].Requires {
-		if r == to {
+		if r.Node == to {
 			return
 		}
 	}
-	b.g.Nodes[from].Requires = append(b.g.Nodes[from].Requires, to)
+	b.g.Nodes[from].Requires = append(b.g.Nodes[from].Requires, ecosystem.Edge{Node: to, Spec: spec})
 }
 
 // parseTGF reads dependency:tree's Trivial Graph Format: node lines
@@ -283,7 +285,8 @@ func parseTGF(data []byte) (ecosystem.Graph, error) {
 			if id == rootID {
 				b.g.Nodes[to].Direct = true
 			} else if fromOK {
-				b.require(from, to)
+				// TGF names only the version Maven selected.
+				b.require(from, to, "")
 			}
 			visit(c, depth+1)
 		}
@@ -383,7 +386,7 @@ func parseGradleTree(data []byte) ecosystem.Graph {
 			continue // malformed indentation
 		}
 		stack = stack[:depth]
-		name, version, ok := gradleTreeEntry(entry)
+		name, version, spec, ok := gradleTreeEntry(entry)
 		if !ok {
 			stack = append(stack, -1)
 			continue
@@ -392,25 +395,28 @@ func parseGradleTree(data []byte) ecosystem.Graph {
 		if depth == 0 {
 			b.g.Nodes[i].Direct = true
 		} else if parent := stack[depth-1]; parent >= 0 {
-			b.require(parent, i)
+			b.require(parent, i, spec)
 		}
 		stack = append(stack, i)
 	}
 	return b.g
 }
 
-// gradleTreeEntry reads one entry of a dependencies tree.
-func gradleTreeEntry(entry string) (name, version string, ok bool) {
+// gradleTreeEntry reads one entry of a dependencies tree: the module, the
+// version Gradle selected, and the version its dependent requested
+// ("1.0" in "g:a:1.0 -> 1.2"), which is empty when the request names none
+// or is a rich version.
+func gradleTreeEntry(entry string) (name, version, requestedVersion string, ok bool) {
 	for _, mark := range []string{" (c)", " (n)"} {
 		if strings.HasSuffix(entry, mark) {
-			return "", "", false
+			return "", "", "", false
 		}
 	}
 	entry = strings.TrimSuffix(entry, " (*)")
 	entry = strings.TrimSuffix(entry, " FAILED")
 	if path, ok := strings.CutPrefix(entry, "project "); ok {
 		path, _, _ = strings.Cut(path, " ")
-		return path, "", true
+		return path, "", "", true
 	}
 	requested, selected, arrow := strings.Cut(entry, " -> ")
 	if arrow {
@@ -424,14 +430,17 @@ func gradleTreeEntry(entry string) (name, version string, ok bool) {
 	requested, _, _ = strings.Cut(requested, " ")
 	parts := strings.Split(requested, ":")
 	if len(parts) < 2 {
-		return "", "", false
+		return "", "", "", false
 	}
 	name = parts[0] + ":" + parts[1]
+	if len(parts) >= 3 {
+		requestedVersion = parts[2]
+	}
 	switch {
 	case arrow:
 		version = selected
 	case len(parts) >= 3:
 		version = parts[2]
 	}
-	return name, version, true
+	return name, version, requestedVersion, true
 }

@@ -53,6 +53,9 @@ func (a *Adapter) Info() ecosystem.Info {
 			"unpkg.com":            "unpkg",
 			"registry.npmjs.org":   "npmjs",
 		},
+		// A library names one exact version, and LibMan's own update
+		// command moves it to any newer one.
+		UpdatePastSpec: true,
 	}
 }
 

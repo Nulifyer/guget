@@ -82,7 +82,7 @@ func graphEdges(g ecosystem.Graph, withVersions bool) treeEdges {
 			out.direct[id(n)] = true
 		}
 		for _, r := range n.Requires {
-			out.edges[id(n)+" -> "+id(g.Nodes[r])] = true
+			out.edges[id(n)+" -> "+id(g.Nodes[r.Node])] = true
 		}
 	}
 	return out

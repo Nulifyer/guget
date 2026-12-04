@@ -162,13 +162,15 @@ func parseGraph(out []byte, direct map[string]bool) (ecosystem.Graph, error) {
 	}
 	for i, path := range paths {
 		seen := map[int]bool{}
+		// An edge's version is the one the requiring module's go.mod
+		// names: under minimal version selection, its minimum.
 		for _, to := range edges[node{path, selected[path]}] {
 			if j := index[to.path]; !seen[j] {
 				seen[j] = true
-				graph.Nodes[i].Requires = append(graph.Nodes[i].Requires, j)
+				graph.Nodes[i].Requires = append(graph.Nodes[i].Requires, ecosystem.Edge{Node: j, Spec: to.version})
 			}
 		}
-		sort.Ints(graph.Nodes[i].Requires)
+		ecosystem.SortEdges(graph.Nodes[i].Requires)
 	}
 	return graph, nil
 }

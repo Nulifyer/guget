@@ -57,6 +57,49 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 	return c.prefix + version, true
 }
 
+// Matches is the semver crate's VersionReq::matches, which Cargo's
+// resolver uses: a bare version is a caret requirement, and a prerelease
+// matches only a comparator that names a prerelease of the same
+// major.minor.patch. ok is false when spec is not a version requirement or
+// version is not a full version.
+func (Versioning) Matches(spec, version string) (bool, bool) {
+	r, err := parseReq(spec)
+	if err != nil {
+		return false, false
+	}
+	v, err := parseVersion(version)
+	if err != nil {
+		return false, false
+	}
+	return r.matches(v), true
+}
+
+func (Versioning) Prerelease(version string) bool {
+	v, err := parseLenient(version)
+	return err == nil && len(v.pre) > 0
+}
+
+// Release reads partial versions the way Compare does: "1.2" is 1.2.0.
+func (Versioning) Release(version string) (int, int, int, bool) {
+	v, err := parseLenient(version)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v.major), int(v.minor), int(v.patch), true
+}
+
+// exactPin reports whether spec is one "=" comparator naming a full
+// version, which cargo update never moves. "=1.2" still lets the patch
+// move, so it is no pin.
+func exactPin(spec string) bool {
+	r, err := parseReq(spec)
+	if err != nil || r.star || len(r.comparators) != 1 {
+		return false
+	}
+	c := r.comparators[0]
+	return c.op == opExact && c.v.minor != nil && c.v.patch != nil && !c.v.wildcard
+}
+
 // rewritable returns the one comparator of spec when guget can rewrite it.
 func rewritable(spec string) (comparator, bool) {
 	r, err := parseReq(spec)

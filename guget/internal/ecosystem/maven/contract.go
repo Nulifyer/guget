@@ -26,6 +26,9 @@ func (a *Adapter) Info() ecosystem.Info {
 			"dl.google.com": "google", "maven.google.com": "google",
 			"plugins.gradle.org": "gradle",
 		},
+		// Specs are exact versions, and the Versions Maven Plugin and
+		// Gradle's version updates move them across majors.
+		UpdatePastSpec: true,
 	}
 }
 

@@ -342,7 +342,7 @@ func TestGradleGraphMatchesGradle(t *testing.T) {
 	for _, n := range g.Nodes {
 		nodes = append(nodes, n.Name+":"+n.Version)
 		for _, r := range n.Requires {
-			edges = append(edges, n.Name+" -> "+g.Nodes[r].Name+":"+g.Nodes[r].Version)
+			edges = append(edges, n.Name+" -> "+g.Nodes[r.Node].Name+":"+g.Nodes[r.Node].Version)
 		}
 	}
 	sort.Strings(nodes)

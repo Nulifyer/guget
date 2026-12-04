@@ -21,7 +21,7 @@ func flatGraph(g ecosystem.Graph) (nodes, edges []string) {
 		}
 		nodes = append(nodes, s)
 		for _, r := range n.Requires {
-			edges = append(edges, n.Name+" -> "+g.Nodes[r].Name)
+			edges = append(edges, n.Name+" -> "+g.Nodes[r.Node].Name)
 		}
 	}
 	sort.Strings(nodes)
@@ -124,6 +124,9 @@ func TestGraph(t *testing.T) {
 		from     string
 		nodes    []string
 		edges    []string
+		// specs are the edges with the specifier each carries; uv.lock and
+		// compiled requirements record none.
+		specs []string
 	}{
 		{
 			name: "uv workspace member",
@@ -196,6 +199,7 @@ content-hash = "x"
 			manifest: "pyproject.toml", from: "poetry.lock",
 			nodes: []string{"*black 24.1.0", "*requests 2.32.0", "click 8.1.7", "idna 3.7", "pysocks 1.7.1"},
 			edges: []string{"black -> click", "requests -> idna", "requests -> pysocks"},
+			specs: []string{"black -> click >=8.0.0", "requests -> idna >=2.5,<4", "requests -> pysocks >=1.5.6,!=1.5.7"},
 		},
 		{
 			name: "pdm",
@@ -237,6 +241,7 @@ groups = ["test"]
 			manifest: "pyproject.toml", from: "pdm.lock",
 			nodes: []string{"*pytest 8.1.1", "*requests 2.32.0", "idna 3.7", "pysocks 1.7.1"},
 			edges: []string{"requests -> idna", "requests -> pysocks"},
+			specs: []string{"requests -> idna <4,>=2.5", "requests -> pysocks !=1.5.7,>=1.5.6"},
 		},
 		{
 			name: "pip-compile",
@@ -273,6 +278,7 @@ werkzeug==3.0.1
 			manifest: "requirements.in", from: "requirements.txt",
 			nodes: []string{"*flask 3.0.0", "*requests 2.32.0", "idna 3.7", "pysocks 1.7.1", "werkzeug 3.0.1"},
 			edges: []string{"flask -> werkzeug", "requests -> idna", "requests -> pysocks"},
+			specs: []string{"flask -> werkzeug ", "requests -> idna ", "requests -> pysocks "},
 		},
 	}
 	for _, tc := range cases {
@@ -284,6 +290,18 @@ werkzeug==3.0.1
 			nodes, edges := flatGraph(g)
 			if !reflect.DeepEqual(nodes, tc.nodes) || !reflect.DeepEqual(edges, tc.edges) || g.From != tc.from {
 				t.Errorf("graph from %s =\n%q\n%q\nwant\n%q\n%q", g.From, nodes, edges, tc.nodes, tc.edges)
+			}
+			if tc.specs != nil {
+				var specs []string
+				for _, n := range g.Nodes {
+					for _, r := range n.Requires {
+						specs = append(specs, n.Name+" -> "+g.Nodes[r.Node].Name+" "+r.Spec)
+					}
+				}
+				sort.Strings(specs)
+				if !reflect.DeepEqual(specs, tc.specs) {
+					t.Errorf("edge specs =\n%q\nwant\n%q", specs, tc.specs)
+				}
 			}
 		})
 	}

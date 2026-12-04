@@ -355,9 +355,9 @@ func TestMavenGraphMatchesDependencyTree(t *testing.T) {
 			n := g.Nodes[i]
 			got = append(got, fmt.Sprintf("%d %s:%s", depth, n.Name, n.Version))
 			for _, r := range n.Requires {
-				if !seen[r] {
-					seen[r] = true
-					walk(r, depth+1, seen)
+				if !seen[r.Node] {
+					seen[r.Node] = true
+					walk(r.Node, depth+1, seen)
 				}
 			}
 		}

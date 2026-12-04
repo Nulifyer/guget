@@ -621,6 +621,11 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 		a.mu.Unlock()
 	}
 	dep.Role = roleOf(d.kind)
+	// ==X (and Poetry's bare X) is one version that pip install --upgrade,
+	// uv lock --upgrade, and poetry update all leave where it is.
+	if c, err := parseConstraint(d.spec); err == nil && reason == "" {
+		dep.Pinned = c.exactPin()
+	}
 	switch {
 	case reason != "":
 		dep.Edit = ecosystem.EditSupport{Reason: reason}

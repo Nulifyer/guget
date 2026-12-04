@@ -88,11 +88,17 @@ type graphBuilder struct {
 	graph  ecosystem.Graph
 	nodes  map[string]int // name@version -> index
 	edges  map[[2]int]bool
-	expand func(loc string) (name, version string, children []string, ok bool)
+	expand func(loc string) (name, version string, children []graphChild, ok bool)
 	seen   map[string]int // location -> node, once expanded
 }
 
-func newGraphBuilder(expand func(loc string) (name, version string, children []string, ok bool)) *graphBuilder {
+// graphChild is one dependency of a location: where it resolves, and the
+// range the dependent declares for it when the lockfile records one.
+type graphChild struct {
+	loc, spec string
+}
+
+func newGraphBuilder(expand func(loc string) (name, version string, children []graphChild, ok bool)) *graphBuilder {
 	return &graphBuilder{graph: ecosystem.Graph{Nodes: []ecosystem.GraphNode{}}, nodes: map[string]int{}, edges: map[[2]int]bool{}, expand: expand, seen: map[string]int{}}
 }
 
@@ -106,21 +112,22 @@ func (b *graphBuilder) node(name, version string) int {
 	return len(b.graph.Nodes) - 1
 }
 
-// walk adds the direct locations and everything they reach.
-func (b *graphBuilder) walk(direct []string) {
+// walk adds the direct locations and everything they reach. When a node
+// requires another along several paths, the first edge's spec is kept.
+func (b *graphBuilder) walk(direct []graphChild) {
 	type item struct {
-		loc    string
+		graphChild
 		parent int // -1 for a direct dependency
 	}
 	queue := make([]item, 0, len(direct))
-	for _, loc := range direct {
-		queue = append(queue, item{loc, -1})
+	for _, c := range direct {
+		queue = append(queue, item{c, -1})
 	}
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
 		idx, expanded := b.seen[it.loc]
-		var children []string
+		var children []graphChild
 		if !expanded {
 			name, version, kids, ok := b.expand(it.loc)
 			if !ok {
@@ -134,14 +141,14 @@ func (b *graphBuilder) walk(direct []string) {
 			b.graph.Nodes[idx].Direct = true
 		} else if it.parent != idx && !b.edges[[2]int{it.parent, idx}] {
 			b.edges[[2]int{it.parent, idx}] = true
-			b.graph.Nodes[it.parent].Requires = append(b.graph.Nodes[it.parent].Requires, idx)
+			b.graph.Nodes[it.parent].Requires = append(b.graph.Nodes[it.parent].Requires, ecosystem.Edge{Node: idx, Spec: it.spec})
 		}
 		for _, child := range children {
 			queue = append(queue, item{child, idx})
 		}
 	}
 	for i := range b.graph.Nodes {
-		sort.Ints(b.graph.Nodes[i].Requires)
+		ecosystem.SortEdges(b.graph.Nodes[i].Requires)
 	}
 }
 
@@ -179,6 +186,17 @@ func (d lockDeps) names(dev bool) []string {
 		maps = append(maps, d.DevDependencies)
 	}
 	return sortedKeys(maps...)
+}
+
+// spec is the range the lockfile records for name, from the first map that
+// lists it.
+func (d lockDeps) spec(name string) string {
+	for _, m := range []map[string]string{d.Dependencies, d.OptionalDependencies, d.PeerDependencies, d.DevDependencies} {
+		if r, ok := m[name]; ok {
+			return r
+		}
+	}
+	return ""
 }
 
 // packageLockGraph walks package-lock.json's packages map. Each dependency
@@ -220,16 +238,16 @@ func packageLockGraph(data []byte, rel string) (*graphBuilder, error) {
 			}
 		}
 	}
-	children := func(from string, names []string) []string {
-		var out []string
-		for _, name := range names {
+	children := func(from string, deps lockDeps, dev bool) []graphChild {
+		var out []graphChild
+		for _, name := range deps.names(dev) {
 			if loc, ok := resolve(from, name); ok {
-				out = append(out, loc)
+				out = append(out, graphChild{loc, deps.spec(name)})
 			}
 		}
 		return out
 	}
-	b := newGraphBuilder(func(loc string) (string, string, []string, bool) {
+	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		entry := doc.Packages[loc]
 		name := entry.Name
 		if name == "" {
@@ -240,11 +258,11 @@ func packageLockGraph(data []byte, rel string) (*graphBuilder, error) {
 			if !ok {
 				return "", "", nil, false
 			}
-			return name, target.Version, children(entry.Resolved, target.names(true)), true
+			return name, target.Version, children(entry.Resolved, target.lockDeps, true), true
 		}
-		return name, entry.Version, children(loc, entry.names(false)), true
+		return name, entry.Version, children(loc, entry.lockDeps, false), true
 	})
-	b.walk(children(rel, project.names(true)))
+	b.walk(children(rel, project.lockDeps, true))
 	return b, nil
 }
 
@@ -281,20 +299,23 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 		}
 		return version // an alias, locked as realname@version
 	}
-	importerChildren := func(dir string, node *yamlNode) []string {
-		var out []string
+	importerChildren := func(dir string, node *yamlNode) []graphChild {
+		var out []graphChild
 		for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
 			deps := node.get(section)
 			if deps == nil || !deps.isMap {
 				continue
 			}
 			for _, name := range deps.keys {
-				out = append(out, childLoc(dir, name, deps.values[name].str("version")))
+				entry := deps.values[name]
+				out = append(out, graphChild{childLoc(dir, name, entry.str("version")), entry.str("specifier")})
 			}
 		}
 		return out
 	}
-	b := newGraphBuilder(func(loc string) (string, string, []string, bool) {
+	// Snapshots record each package's dependencies by resolved version
+	// only, so their edges carry no spec.
+	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		if dir, ok := strings.CutPrefix(loc, "importer:"); ok {
 			node := importers.get(dir)
 			if dir == "" {
@@ -314,7 +335,7 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 		if at <= 0 {
 			return "", "", nil, false
 		}
-		var kids []string
+		var kids []graphChild
 		if snap := snapshot(loc); snap != nil {
 			for _, section := range []string{"dependencies", "optionalDependencies"} {
 				deps := snap.get(section)
@@ -322,7 +343,7 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 					continue
 				}
 				for _, name := range deps.keys {
-					kids = append(kids, childLoc("", name, deps.values[name].scalar))
+					kids = append(kids, graphChild{loc: childLoc("", name, deps.values[name].scalar)})
 				}
 			}
 		}
@@ -408,20 +429,21 @@ func yarnClassicGraph(data []byte, project ecosystem.Project) (*graphBuilder, er
 	if err != nil {
 		return nil, err
 	}
-	manifestChildren := func(m *manifest) []string {
-		var out []string
+	manifestChildren := func(m *manifest) []graphChild {
+		var out []graphChild
 		for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
 			for _, name := range m.order[section] {
-				out = append(out, name+"@"+m.sections[section][name])
+				spec := m.sections[section][name]
+				out = append(out, graphChild{name + "@" + spec, spec})
 			}
 		}
 		return out
 	}
-	b := newGraphBuilder(func(loc string) (string, string, []string, bool) {
+	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		if entry, ok := entries[loc]; ok && entry.version != "" {
-			var kids []string
+			var kids []graphChild
 			for _, name := range sortedKeys(entry.deps) {
-				kids = append(kids, name+"@"+entry.deps[name])
+				kids = append(kids, graphChild{name + "@" + entry.deps[name], entry.deps[name]})
 			}
 			return entry.name, entry.version, kids, true
 		}
@@ -470,14 +492,16 @@ func berryGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 	if project == nil {
 		return nil, fmt.Errorf("the lockfile has no workspace %q; run yarn install", wsPath)
 	}
-	children := func(e *yarnEntry) []string {
-		var out []string
+	// Yarn 2+ writes a registry range as "npm:^1.2.0"; the edge keeps the
+	// range as package.json writes it.
+	children := func(e *yarnEntry) []graphChild {
+		var out []graphChild
 		for _, name := range sortedKeys(e.deps) {
-			out = append(out, name+"@"+e.deps[name])
+			out = append(out, graphChild{name + "@" + e.deps[name], strings.TrimPrefix(e.deps[name], "npm:")})
 		}
 		return out
 	}
-	b := newGraphBuilder(func(loc string) (string, string, []string, bool) {
+	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		e, ok := entries[loc]
 		if !ok {
 			name, rng := splitDescriptor(loc)
@@ -526,16 +550,16 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 		}
 		return "", false
 	}
-	children := func(parent []string, names []string) []string {
-		var out []string
-		for _, name := range names {
+	children := func(parent []string, deps lockDeps, dev bool) []graphChild {
+		var out []graphChild
+		for _, name := range deps.names(dev) {
 			if loc, ok := resolve(parent, name); ok {
-				out = append(out, loc)
+				out = append(out, graphChild{loc, deps.spec(name)})
 			}
 		}
 		return out
 	}
-	b := newGraphBuilder(func(loc string) (string, string, []string, bool) {
+	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		entry := doc.Packages[loc]
 		var id string
 		if len(entry) == 0 || json.Unmarshal(entry[0], &id) != nil {
@@ -548,7 +572,7 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 			if !ok {
 				return "", "", nil, false
 			}
-			return name, member.Version, children(segments, member.names(true)), true
+			return name, member.Version, children(segments, member.lockDeps, true), true
 		}
 		var deps lockDeps
 		for _, field := range entry[1:] {
@@ -557,13 +581,13 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 				break
 			}
 		}
-		return name, version, children(segments, deps.names(false)), true
+		return name, version, children(segments, deps, false), true
 	})
 	var prefix []string
 	if rel != "" {
 		prefix = []string{ws.Name}
 	}
-	b.walk(children(prefix, ws.names(true)))
+	b.walk(children(prefix, ws.lockDeps, true))
 	return b, nil
 }
 

@@ -419,6 +419,35 @@ func TestOracleAssess(t *testing.T) {
 				if res.Latest != want {
 					t.Errorf("%s %s: Latest = %s, go list -u says %s", dep.Name, dep.Resolved, res.Latest, want)
 				}
+				// Matches is go get -u within the current major: the newest
+				// listed version it accepts is go's update whenever that
+				// update keeps the major and +incompatible status. The
+				// candidates are the tagged versions and go's own update,
+				// which is the proxy's @latest pseudo-version when no tag
+				// reaches the current one.
+				current := dep.Resolved
+				best := current
+				candidates := append(o.listModules(dir, "-versions", dep.Name)[0].Versions, want)
+				for _, v := range candidates {
+					if strings.Contains(tc.tail, "exclude "+dep.Name+" "+v+"\n") {
+						continue
+					}
+					match, ok := o.a.Versioning().Matches(current, v)
+					if !ok {
+						t.Errorf("Matches(%s, %s) cannot judge", current, v)
+					}
+					if match && semver.Compare(v, best) > 0 {
+						best = v
+					}
+				}
+				sameLine := semver.Major(want) == semver.Major(current) &&
+					(semver.Build(want) == "+incompatible") == (semver.Build(current) == "+incompatible")
+				switch {
+				case sameLine && best != want:
+					t.Errorf("%s %s: newest version Matches accepts is %s, go list -u says %s", dep.Name, current, best, want)
+				case !sameLine && (semver.Major(best) != semver.Major(current) || best == want):
+					t.Errorf("%s %s: Matches left the major version: %s (go list -u says %s)", dep.Name, current, best, want)
+				}
 				wantDep := m.Deprecated
 				if len(m.Retracted) > 0 {
 					wantDep = "retracted: " + strings.Join(m.Retracted, " ")
@@ -710,7 +739,7 @@ func TestOracleGraph(t *testing.T) {
 		for _, n := range graph.Nodes {
 			var got []string
 			for _, j := range n.Requires {
-				got = append(got, graph.Nodes[j].Name+"@"+graph.Nodes[j].Version)
+				got = append(got, graph.Nodes[j.Node].Name+"@"+graph.Nodes[j.Node].Version)
 			}
 			want := edges[n.Name+"@"+n.Version]
 			sort.Strings(want)

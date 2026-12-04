@@ -172,7 +172,7 @@ func TestOracleGraph(t *testing.T) {
 					direct = append(direct, id)
 				}
 				for _, r := range n.Requires {
-					links = append(links, id+" -> "+g.Nodes[r].Name+"@"+g.Nodes[r].Version)
+					links = append(links, id+" -> "+g.Nodes[r.Node].Name+"@"+g.Nodes[r.Node].Version)
 				}
 			}
 			wantNodes, wantDirect, wantLinks := cargoGraph(tc.roots, tc.keep)

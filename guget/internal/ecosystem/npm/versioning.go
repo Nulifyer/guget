@@ -54,3 +54,54 @@ func (ExactVersioning) Floor(spec string) string {
 }
 
 func (ExactVersioning) Rewrite(_, version string) (string, bool) { return version, true }
+
+// Matches reads spec loosely and tests version with includePrerelease off,
+// as npm does when it installs a dependency: "^1.2.0" does not match
+// 1.3.0-beta.1, but "^1.3.0-beta.0" does. ok is false for a spec that is not
+// a semver range (a dist-tag, workspace:, catalog:, an npm: alias, file:, a
+// git URL) or a version that is not semver.
+func (Versioning) Matches(spec, version string) (bool, bool) {
+	r, err := npmsemver.ParseRangeLoose(spec)
+	if err != nil {
+		return false, false
+	}
+	v, err := npmsemver.Parse(version)
+	if err != nil {
+		return false, false
+	}
+	return r.Satisfies(v), true
+}
+
+func (Versioning) Prerelease(version string) bool {
+	v, err := npmsemver.Parse(version)
+	return err == nil && v.IsPrerelease()
+}
+
+func (Versioning) Release(version string) (int, int, int, bool) {
+	return release(version)
+}
+
+// release is version's major, minor, and patch under node-semver.
+func release(version string) (int, int, int, bool) {
+	v, err := npmsemver.Parse(version)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v.Major), int(v.Minor), int(v.Patch), true
+}
+
+// Matches is true only for the spec's own version: a LibMan spec names
+// exactly one version, and libman restore installs that one. ok is false
+// when either is not a semver version.
+func (ExactVersioning) Matches(spec, version string) (bool, bool) {
+	s, err1 := npmsemver.Parse(spec)
+	v, err2 := npmsemver.Parse(version)
+	if err1 != nil || err2 != nil {
+		return false, false
+	}
+	return npmsemver.Compare(s, v) == 0, true
+}
+
+func (ExactVersioning) Prerelease(version string) bool { return Versioning{}.Prerelease(version) }
+
+func (ExactVersioning) Release(version string) (int, int, int, bool) { return release(version) }

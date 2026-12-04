@@ -10,6 +10,7 @@ package ecosystem
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -56,6 +57,11 @@ type Project struct {
 	// or empty for a standalone project or the root itself.
 	WorkspaceRoot string       `json:"workspaceRoot,omitempty"`
 	Dependencies  []Dependency `json:"dependencies"`
+	// Platforms are what the project declares it runs on, in the
+	// ecosystem's own words: target frameworks ("net8.0"), a requires-python
+	// specifier, a rust-version, a go line. Empty when it declares none.
+	// Each PublishedVersion's Compat is judged against them.
+	Platforms []string `json:"platforms,omitempty"`
 	// Inputs are the absolute paths of every file whose change alters what
 	// Load reports for the project: the manifest, the lockfile, catalogs,
 	// property files, and registry settings, including ones that do not
@@ -101,6 +107,27 @@ type Dependency struct {
 	// provider.
 	Source string      `json:"source,omitempty"`
 	Edit   EditSupport `json:"edit"`
+	// Condition is when the declaration applies, as written: a target
+	// framework condition, a PEP 508 marker, a Cargo cfg target. Empty when
+	// it always applies.
+	Condition string `json:"condition,omitempty"`
+	// ReferenceOwner is the file that declares the reference when that is
+	// not Manifest: the project file of a central package version, the props
+	// file of a global reference, an inherited POM. Empty means Manifest.
+	ReferenceOwner string `json:"referenceOwner,omitempty"`
+	// Pinned is true when the declaration names one exact version that the
+	// ecosystem's own bulk update never moves: Cargo "=1.2.3", Python
+	// "==1.2.3", NuGet "[1.2.3]". Bulk updates from All Projects skip it.
+	Pinned bool `json:"pinned,omitempty"`
+	// Notes are detail lines the adapter writes about the declaration, such
+	// as a global reference or the central version an override replaces.
+	Notes []Note `json:"notes,omitempty"`
+}
+
+// Note is one labelled detail line about a dependency.
+type Note struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
 }
 
 // Role is what a dependency is for, across ecosystems.
@@ -118,6 +145,8 @@ const (
 	RoleParent   Role = "parent"   // the project's parent POM
 	RoleVendored Role = "vendored" // files copied into the project, with no manifest entry
 	RoleCompile  Role = "compile"  // compile time only, not shipped (compileOnly, provided)
+	RoleDownload Role = "download" // downloaded on restore and not referenced (NuGet PackageDownload); Edit.Supported is false
+	RoleImplicit Role = "implicit" // added by the SDK or build evaluation, not written by the project
 )
 
 // Via is how a version reaches a declaration that does not write it.
@@ -128,6 +157,7 @@ const (
 	ViaProperty  Via = "property"  // a Maven property, gradle.properties, or a build-script variable
 	ViaWorkspace Via = "workspace" // inherited from the workspace (Cargo workspace = true)
 	ViaOverride  Via = "override"  // an npm override or yarn resolution
+	ViaCentral   Via = "central"   // a central package version (Directory.Packages.props); VersionRef is the package ID
 )
 
 // EditSupport says whether guget can change the dependency's version.
@@ -138,11 +168,27 @@ type EditSupport struct {
 
 // Assessment is what a registry says about one dependency.
 type Assessment struct {
+	// Versions are every published version of the package, newest first,
+	// flagged for the project that declares the dependency: Unlisted for
+	// versions its package manager would not install, Compat against its
+	// Platforms. Empty when the adapter does not list them yet.
+	Versions []PublishedVersion `json:"versions,omitempty"`
+	// Recommended is the registry's own pointer to the version a new
+	// install gets, when the registry keeps one that may be older than the
+	// newest stable version (npm's latest dist-tag). A latest-version update
+	// never goes past it. Usually empty.
+	Recommended string `json:"recommended,omitempty"`
 	// Wanted is the highest published version the effective spec allows, as
 	// npm outdated reports it. Empty when the spec is not a version range.
+	//
+	// Deprecated: the update policy computes this from Versions. Wanted is
+	// removed once every caller uses Versions.
 	Wanted string `json:"wanted,omitempty"`
 	// Latest is the version the registry recommends (npm's latest dist-tag,
 	// a CDN's current version).
+	//
+	// Deprecated: the update policy computes this from Versions and
+	// Recommended. Latest is removed once every caller uses them.
 	Latest string `json:"latest,omitempty"`
 	// Deprecated is the deprecation message of the resolved version, or why
 	// it was yanked or retracted.
@@ -246,6 +292,24 @@ type Info struct {
 	// Registries shortens public registry hosts for a narrow Source column,
 	// such as "registry.npmjs.org" to "npmjs".
 	Registries map[string]string
+	// UpdatePastSpec is true for an ecosystem whose specs name one exact
+	// version and whose own tools update across majors (LibMan, Maven): an
+	// update may then leave the spec, where elsewhere it stays inside it.
+	UpdatePastSpec bool
+	// Help is the ecosystem's rows of the help table: what each guget verb
+	// does here, and the native command it stands for.
+	Help []HelpRow
+}
+
+// HelpRow is one line of an ecosystem's help table.
+type HelpRow struct {
+	// Verb is guget's word for the action: "update", "add", "restore".
+	Verb string
+	// Native is the ecosystem's own command for it, such as "npm update",
+	// or empty when it has none.
+	Native string
+	// Note says how the action differs here, or is empty.
+	Note string
 }
 
 // Versioning is one ecosystem's version rules, so that the TUI and CLI can
@@ -261,6 +325,72 @@ type Versioning interface {
 	// Rewrite is spec moved to version in the spec's own style: "^1.2.3" to
 	// 2.0.0 is "^2.0.0". ok is false when the spec has no style to keep.
 	Rewrite(spec, version string) (string, bool)
+	// Matches reports whether the ecosystem's resolver would accept version
+	// for spec, including its rule for prereleases: "^1.2.0" matches 1.4.0
+	// but not 1.5.0-beta.1 under npm. ok is false when the resolver cannot
+	// judge spec as a version requirement (a git, path, workspace, or tag
+	// spec) or version is not a version of this ecosystem.
+	Matches(spec, version string) (match, ok bool)
+	// Prerelease reports whether the ecosystem treats version as a
+	// prerelease. It is false for a string that is not a version.
+	Prerelease(version string) bool
+	// Release is version's major, minor, and patch numbers, zero where the
+	// version leaves them out. ok is false when version does not start with
+	// a numeric release.
+	Release(version string) (major, minor, patch int, ok bool)
+}
+
+// Change is how far an update moves a version.
+type Change int
+
+const (
+	// ChangeUnknown is a move whose size cannot be told: one side is not a
+	// version with a numeric release.
+	ChangeUnknown Change = iota
+	ChangePatch
+	ChangeMinor
+	ChangeMajor
+)
+
+func (c Change) String() string {
+	switch c {
+	case ChangePatch:
+		return "patch"
+	case ChangeMinor:
+		return "minor"
+	case ChangeMajor:
+		return "major"
+	}
+	return "unknown"
+}
+
+// UpdateType classifies a move from one version to another by the first
+// release number that changes, with the caret rule for 0.x: below 1.0.0 the
+// first non-zero number is the major one, so 0.2.0 to 0.3.0 is a major
+// change and so is 0.0.3 to 0.0.4. A move that keeps the release numbers
+// and changes only the prerelease or build (1.2.0-beta.1 to 1.2.0) is a
+// patch. The direction of the move does not matter.
+func UpdateType(v Versioning, from, to string) Change {
+	fMaj, fMin, fPat, ok1 := v.Release(from)
+	tMaj, tMin, tPat, ok2 := v.Release(to)
+	if !ok1 || !ok2 {
+		return ChangeUnknown
+	}
+	switch {
+	case fMaj != tMaj:
+		return ChangeMajor
+	case fMin != tMin:
+		if fMaj == 0 {
+			return ChangeMajor
+		}
+		return ChangeMinor
+	case fPat != tPat:
+		if fMaj == 0 && fMin == 0 {
+			return ChangeMajor
+		}
+		return ChangePatch
+	}
+	return ChangePatch
 }
 
 // LockfileRefresher is an Adapter that can bring a project's lockfile up to
@@ -305,6 +435,48 @@ type PublishedVersion struct {
 	Deprecated string `json:"deprecated,omitempty"`
 	// Prerelease is true for a version the ecosystem treats as a prerelease.
 	Prerelease bool `json:"prerelease,omitempty"`
+	// Unlisted is true for a version the package manager would not pick for
+	// a new install: unlisted, yanked, retracted, or held back by a
+	// release-age gate. guget never offers it as an update.
+	Unlisted bool `json:"unlisted,omitempty"`
+	// Compat is whether the version runs on the asking project's Platforms.
+	Compat Compatibility `json:"compat,omitempty"`
+	// Requires are the dependencies the version declares, when the registry
+	// gives them in the same answer (NuGet dependency groups, with the
+	// target framework as Condition). Empty when not fetched.
+	Requires []DeclaredDependency `json:"requires,omitempty"`
+}
+
+// Compatibility is whether a published version runs on a project's
+// platforms.
+type Compatibility int
+
+const (
+	// CompatUnknown is a version nothing is known against; it counts as
+	// compatible.
+	CompatUnknown Compatibility = iota
+	// Compatible is a version that declares support for the project's
+	// platforms.
+	Compatible
+	// Fallback is a version usable only through a fallback the project
+	// allows, such as NuGet's AssetTargetFallback.
+	Fallback
+	// Incompatible is a version the project's platforms cannot use: no
+	// matching target framework, a requires-python or rust-version the
+	// project does not meet.
+	Incompatible
+)
+
+func (c Compatibility) String() string {
+	switch c {
+	case Compatible:
+		return "compatible"
+	case Fallback:
+		return "fallback"
+	case Incompatible:
+		return "incompatible"
+	}
+	return "unknown"
 }
 
 // PackageInfo is what the registries a project uses say about one package,
@@ -363,11 +535,30 @@ type DeclaredDependency struct {
 type GraphNode struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Source is the registry the package was resolved from, when the
+	// graph's origin records it; empty when unknown. A package from a
+	// private source must not be asked about at a public service.
+	Source string `json:"source,omitempty"`
 	// Direct is true for a package the project declares itself.
 	Direct bool `json:"direct,omitempty"`
-	// Requires are the indexes of the nodes this one depends on, in the
-	// same Graph.
-	Requires []int `json:"requires,omitempty"`
+	// Requires are the nodes this one depends on, in the same Graph, each
+	// once.
+	Requires []Edge `json:"requires,omitempty"`
+}
+
+// Edge is one dependency from a GraphNode to another.
+type Edge struct {
+	// Node is the index of the required node in the same Graph.
+	Node int `json:"node"`
+	// Spec is the version requirement the requiring package declares for
+	// it, as the graph's origin records it ("^4.17.0"); empty when the
+	// origin records only the resolved version.
+	Spec string `json:"spec,omitempty"`
+}
+
+// SortEdges orders edges by node index, as GraphNode.Requires keeps them.
+func SortEdges(edges []Edge) {
+	sort.SliceStable(edges, func(i, j int) bool { return edges[i].Node < edges[j].Node })
 }
 
 // Graph is a project's resolved dependency graph: every package installed,
