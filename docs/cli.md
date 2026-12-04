@@ -618,7 +618,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file, and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits. |
@@ -937,9 +937,19 @@ link or a Cargo path dependency, is left out with a warning that gives the
 reason, as in the TUI's [read-only rows](tui.md#read-only-rows). When no
 selected declaration can be edited, the command exits 4.
 
-`update` edits only the manifest. A warning names the lockfile and suggests
-`--restore`, which then runs the lockfile command, as `r` does. A failed
-lockfile update exits 6 after the edit. When no registry supplies the
+Inside the declared range, when the project's lockfile records the package,
+`update` moves the lockfile alone with the package manager's own one-package
+update and leaves the manifest as it is: `cargo update --precise`,
+`uv lock --upgrade-package`, and, when the version is the one the tool would
+choose itself, `poetry update`, `pdm update`, and `npm update`. The
+[TUI](tui.md#update-a-package-in-another-ecosystem) lists the commands. The
+plan lists such a move with the operation `update lockfile` and the lockfile
+as its path; a dry run runs nothing. The command runs without `--restore`,
+because it is the update, and a failed one exits 6.
+
+Every other `update` edits only the manifest. A warning names the lockfile
+and suggests `--restore`, which then runs the lockfile command, as `r` does.
+A failed lockfile update exits 6 after the edit. When no registry supplies the
 package, `update` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
 exits 7.

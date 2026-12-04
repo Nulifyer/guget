@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -269,7 +270,10 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
-	refs := m.ecoScopeRefs(e, scope)
+	refs, pinned := m.withoutPins(m.ecoScopeRefs(e, scope), scope)
+	if len(refs) == 0 && pinned > 0 {
+		return m.noticeStatus(fmt.Sprintf("%s unchanged: pinned to an exact version; select its project to update it there", row.ref.Name))
+	}
 	v := e.versioning()
 	for _, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
@@ -285,6 +289,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		}
 		return version, false
 	})
+	up.pinned = pinned
 	if len(up.edited) == 0 {
 		return m.noticeStatus(fmt.Sprintf("%s is already at %s", row.ref.Name, version))
 	}
@@ -304,15 +309,25 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 	if m.eco.pending == nil {
 		m.eco.pending = pendingChanges{}
 	}
-	touched := touchedByUpdate(up.edited, m.eco.projects, m.eco.pending.add)
-	skipped, loading, again := up.skipped, up.loading, up.again
+	touchedByUpdate(up.edited, m.eco.projects, m.eco.pending.add)
+	projects := m.eco.projects
+	skipped, loading, again, pinned := up.skipped, up.loading, up.again, up.pinned
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
-	return m.writeEcoChanges("Not updated", start, func() ecoWrite {
-		if err := up.makeChanges(); err != nil {
+	return m.writeEcoChanges("Not updated", start, func(ctx context.Context) ecoWrite {
+		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
-		hint := ecoLockfileHint(touched)
-		return ecoWrite{changes: up.changes, summary: func(changed int) string {
+		// A lockfile move brings its own lockfile along; only the manifest
+		// edits leave one behind.
+		hint := ecoLockfileHint(touchedByUpdate(up.changeRefs, projects, nil))
+		w := ecoWrite{changes: up.changes, moves: up.moves}
+		if len(up.moves) > 0 {
+			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
+			if pinned > 0 {
+				w.movesDone += fmt.Sprintf("; %d pinned left alone", pinned)
+			}
+		}
+		w.summary = func(changed int) string {
 			summary := mutationSummary("update", name, written, changed, 0)
 			if changed > 0 {
 				if skipped > 0 {
@@ -324,17 +339,40 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 				if again > 0 {
 					summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
 				}
+				if pinned > 0 {
+					summary += fmt.Sprintf("; %d pinned left alone", pinned)
+				}
 				summary += hint
 			}
 			return summary
-		}}
+		}
+		return w
 	})
+}
+
+// lockfileMoveSummary is the status after an update's lockfile moves of
+// name succeed: "Updated serde to 1.0.200 in Cargo.lock".
+func lockfileMoveSummary(name string, versions []string, moves []lockfileRefresh) string {
+	written := "the newest in range"
+	if len(slices.Compact(slices.Sorted(slices.Values(versions)))) == 1 {
+		written = versions[0]
+	}
+	where := moves[0].lockfile
+	if len(moves) > 1 {
+		where = plural(len(moves), "lockfile")
+	}
+	return fmt.Sprintf("Updated %s to %s in %s", name, written, where)
 }
 
 // ecoWrite is a change to other ecosystems' manifests, planned off the
 // event loop by writeEcoChanges.
 type ecoWrite struct {
 	changes []edit.Change
+	// moves are lockfile commands to run once changes are written: an
+	// update's moves inside the declared spec. movesDone is the status
+	// when they all succeed.
+	moves     []lockfileRefresh
+	movesDone string
 	// problem refuses the change; nothing is written.
 	problem string
 	// notice is the status when there is nothing to write.
@@ -349,16 +387,19 @@ type ecoWrite struct {
 // freeze the TUI. The workspace counts as saving until the result arrives,
 // so other changes wait. refused is the status of a refusal, such as "Not
 // updated"; start is logged as the action begins.
-func (m *App) writeEcoChanges(refused, start string, plan func() ecoWrite) ui.Effect {
+func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) ecoWrite) ui.Effect {
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
 	ctx := m.ecoContext()
 	selection := m.rowReloadSelection()
 	logging.Info("%s", start)
 	return func() ui.Event {
-		w := plan()
+		w := plan(ctx)
 		if w.problem != "" {
 			return writeResultMsg{refused: refused, problem: w.problem}
+		}
+		if len(w.changes) == 0 && len(w.moves) > 0 {
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, selection: selection}
 		}
 		if len(w.changes) == 0 {
 			return writeResultMsg{notice: w.notice}
@@ -377,6 +418,8 @@ func (m *App) writeEcoChanges(refused, start string, plan func() ecoWrite) ui.Ef
 			written:   len(result.Changed),
 			reload:    len(result.Changed) > 0,
 			selection: selection,
+			moves:     w.moves,
+			movesDone: w.movesDone,
 		}
 	}
 }
@@ -438,7 +481,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		return nil
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
-	return m.writeEcoChanges("Not removed", start, func() ecoWrite {
+	return m.writeEcoChanges("Not removed", start, func(context.Context) ecoWrite {
 		plan, err := planEcoRemove(refs)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
@@ -496,7 +539,7 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 		m.eco.pending.addName(p.project.Manifest, name, kind)
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
-	return m.writeEcoChanges("Not added", start, func() ecoWrite {
+	return m.writeEcoChanges("Not added", start, func(context.Context) ecoWrite {
 		plan, err := planEcoAddFrom(targets, kinds, name, version, from)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}

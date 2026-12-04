@@ -180,34 +180,34 @@ func TestUpdateVersionRefusesFilesTheVersionLacks(t *testing.T) {
 	jquery, bootstrap, vue, lodash := indexOf(p, "jquery"), indexOf(p, "bootstrap"), indexOf(p, "vue"), indexOf(p, "lodash.js")
 
 	// A glob matching nothing (*.map) is skipped, as LibMan skips it.
-	if _, err := a.UpdateVersion(p, jquery, "3.7.1"); err != nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, jquery, "3.7.1")); err != nil {
 		t.Errorf("jquery 3.7.1 has every file: %v", err)
 	}
-	_, err := a.UpdateVersion(p, jquery, "4.0.0")
+	_, err := manifestChange(a.UpdateVersion(context.Background(), p, jquery, "4.0.0"))
 	if err == nil || !strings.Contains(err.Error(), "does not have jquery.slim.js") || !strings.Contains(err.Error(), "dist/jquery.slim.js, jquery.js") {
 		t.Errorf("jquery 4.0.0 lacks jquery.slim.js: %v", err)
 	}
 	// A fileMappings file is checked below its root.
-	if _, err := a.UpdateVersion(p, bootstrap, "5.3.3"); err != nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, bootstrap, "5.3.3")); err != nil {
 		t.Errorf("bootstrap 5.3.3: %v", err)
 	}
-	if _, err := a.UpdateVersion(p, bootstrap, "6.0.0"); err == nil || !strings.Contains(err.Error(), "dist/js/bootstrap.js") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, bootstrap, "6.0.0")); err == nil || !strings.Contains(err.Error(), "dist/js/bootstrap.js") {
 		t.Errorf("bootstrap 6.0.0 lacks dist/js/bootstrap.js: %v", err)
 	}
 	// jsDelivr minifies on request, so the .min file is there.
-	if _, err := a.UpdateVersion(p, vue, "3.5.0"); err != nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, vue, "3.5.0")); err != nil {
 		t.Errorf("vue 3.5.0: %v", err)
 	}
 	// A library naming no file asks no provider.
 	before := len(f.requests())
-	if _, err := a.UpdateVersion(p, lodash, "4.17.21"); err != nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, lodash, "4.17.21")); err != nil {
 		t.Errorf("lodash: %v", err)
 	}
 	if after := f.requests(); len(after) != before {
 		t.Errorf("updating a library with every file asked %v", after[before:])
 	}
 	// A version the provider does not know cannot be checked.
-	if _, err := a.UpdateVersion(p, jquery, "9.9.9"); err == nil || !strings.Contains(err.Error(), "couldn't check") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, jquery, "9.9.9")); err == nil || !strings.Contains(err.Error(), "couldn't check") {
 		t.Errorf("unknown version: %v", err)
 	}
 }
@@ -225,7 +225,7 @@ func TestAssessFetchesTheLatestFileList(t *testing.T) {
 	if !slices.Contains(asked, "/cdnjs/libraries/jquery/4.0.0?fields=files") || slices.Contains(asked, "/cdnjs/libraries/lodash.js/4.0.0?fields=files") {
 		t.Errorf("requests = %v; want jquery 4.0.0's files only", asked)
 	}
-	if _, err := a.UpdateVersion(p, 0, "4.0.0"); err != nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "4.0.0")); err != nil {
 		t.Fatal(err)
 	}
 	if again := f.requests(); len(again) != len(asked) {

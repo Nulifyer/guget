@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,7 +87,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 			t.Fatalf("%s: %d projects", tc.file, len(projects))
 		}
 		before, _ := os.ReadFile(path)
-		change, err := a.UpdateVersion(projects[0], depIndex(t, projects[0], tc.name), tc.version)
+		change, err := manifestChange(a.UpdateVersion(context.Background(), projects[0], depIndex(t, projects[0], tc.name), tc.version))
 		if err != nil {
 			t.Errorf("%s %s: %v", tc.file, tc.name, err)
 			continue
@@ -126,7 +127,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 		if tc.project == 1 {
 			project = reqs[0]
 		}
-		_, err := a.UpdateVersion(project, depIndex(t, project, tc.name), tc.version)
+		_, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, tc.name), tc.version))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("UpdateVersion(%s, %s) error = %v, want %q", tc.name, tc.version, err, tc.want)
 		}
@@ -138,7 +139,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(editPEP621, "httpx==0.25.2", "httpx==0.26.0", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.UpdateVersion(pep621[0], depIndex(t, pep621[0], "httpx"), "0.27.0"); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), pep621[0], depIndex(t, pep621[0], "httpx"), "0.27.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("stale manifest: %v", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestUpdateVersionDynamicRequirementsFile(t *testing.T) {
 	})
 	a := testAdapter(nil)
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
-	change, err := a.UpdateVersion(projects[0], depIndex(t, projects[0], "attrs"), "24.2.0")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), projects[0], depIndex(t, projects[0], "attrs"), "24.2.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ dependencies = [
 		{3, "24.1", strings.Replace(manifest, "attrs>=23 ;", "attrs>=24.1 ;", 1)},
 	}
 	for _, tc := range cases {
-		change, err := a.UpdateVersion(p, tc.index, tc.version)
+		change, err := manifestChange(a.UpdateVersion(context.Background(), p, tc.index, tc.version))
 		if err != nil {
 			t.Errorf("UpdateVersion(%d): %v", tc.index, err)
 			continue
@@ -209,7 +210,7 @@ dependencies = [
 		}
 	}
 	for _, bad := range []int{-1, 4} {
-		if _, err := a.UpdateVersion(p, bad, "1.0"); err == nil || !strings.Contains(err.Error(), "has no dependency") {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), p, bad, "1.0")); err == nil || !strings.Contains(err.Error(), "has no dependency") {
 			t.Errorf("UpdateVersion(%d) error = %v", bad, err)
 		}
 	}
@@ -250,7 +251,7 @@ priority = "supplemental"
 	if got := rows(projects[0]); !reflect.DeepEqual(got, want) {
 		t.Errorf("deps:\n got %+v\nwant %+v", got, want)
 	}
-	change, err := a.UpdateVersion(projects[0], 3, "2.33.0")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), projects[0], 3, "2.33.0"))
 	if err != nil || string(change.After) != strings.Replace(manifest, `"^2.32"`, `"^2.33.0"`, 1) {
 		t.Errorf("dev requests edit: %v\n%s", err, change.After)
 	}

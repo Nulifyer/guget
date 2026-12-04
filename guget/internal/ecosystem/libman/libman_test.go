@@ -126,7 +126,7 @@ func TestUpdateVersionRewritesLibraryOnly(t *testing.T) {
 			index = i
 		}
 	}
-	change, err := a.UpdateVersion(p, index, "3.7.1")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), p, index, "3.7.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestUpdateVersionRewritesLibraryOnly(t *testing.T) {
 		t.Errorf("after =\n%s", change.After)
 	}
 	for _, bad := range []int{-1, len(p.Dependencies)} {
-		if _, err := a.UpdateVersion(p, bad, "3.7.1"); err == nil {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), p, bad, "3.7.1")); err == nil {
 			t.Errorf("index %d is out of range but was accepted", bad)
 		}
 	}
@@ -151,7 +151,7 @@ func TestUpdateVersionPicksDuplicateByIndex(t *testing.T) {
 	if len(p.Dependencies) != 2 {
 		t.Fatalf("dependencies = %+v", p.Dependencies)
 	}
-	change, err := a.UpdateVersion(p, 1, "3.7.1")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), p, 1, "3.7.1"))
 	if err != nil {
 		t.Fatal(err)
 	}

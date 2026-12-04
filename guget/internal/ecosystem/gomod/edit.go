@@ -1,6 +1,7 @@
 package gomod
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,7 +19,16 @@ import (
 // in place: its require line in a go.mod, or the replacement version of its
 // replace line in a go.work. Every other byte of the file is kept. go.sum is
 // not changed; RefreshCommands updates it.
-func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// editVersion is UpdateVersion's manifest edit.
+func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

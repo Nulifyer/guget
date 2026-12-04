@@ -51,6 +51,10 @@ type Options struct {
 
 // Adapter implements ecosystem.Adapter for Python projects.
 type Adapter struct {
+	// picks are the newest versions the requirements of Poetry and PDM
+	// dependencies allow, as Assess saw them (lockfileMove).
+	picks ecosystem.PickMemo
+
 	fetch  *fetch.Client
 	index  string
 	osv    *osv.Client

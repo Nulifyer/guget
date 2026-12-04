@@ -170,6 +170,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
      - On a change, `--interactive` requires `--restore`. Use interactive authentication only when authorized and attached to a terminal.
    - **Other ecosystems:**
      - `add`, `update`, and `remove` edit only the manifest. A warning names the lockfile, and `--restore` runs that ecosystem's lockfile command. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
+     - Exception: an `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package runs the package manager's one-package update (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`) and leaves the manifest unchanged. The plan row's operation is `update lockfile`; a failure exits 6.
      - Without `--restore`, report that the lockfile is behind.
 
 5. Inspect package state again after applying. Confirm the requested version took effect in each selected framework or manifest, and identify effects through shared owners. Report changed files and restore or lockfile results separately. A successful dry run proves nothing changed. A restore or output failure can follow a successful file edit; inspect state before retrying.

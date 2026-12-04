@@ -540,6 +540,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			}
 			assessFromPage(&out[i][j], dep, r.page, project.Tool, rules[i])
 			out[i][j].Versions = lists.forDep(r.page, dep.Name, rules[i], out[i][j].Wanted)
+			if pickedByTool(project, dep) {
+				a.picks.Set(project, dep, ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions))
+			}
 		}
 	}
 	return out

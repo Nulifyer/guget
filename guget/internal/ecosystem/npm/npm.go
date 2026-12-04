@@ -20,6 +20,9 @@ import (
 type Adapter struct {
 	client *registryClient
 	osv    *osv.Client
+	// picks are npm update's choices for the dependencies Assess saw that
+	// it could move in the lockfile alone (lockfileMove).
+	picks ecosystem.PickMemo
 }
 
 // Options configures an Adapter. The zero value uses the real registries.

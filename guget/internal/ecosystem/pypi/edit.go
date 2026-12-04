@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -117,10 +118,93 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 	return spec[:floor.start] + version + spec[floor.end:], floor.start, floor.end, true
 }
 
-// UpdateVersion rewrites the version of project.Dependencies[index] in the
+// UpdateVersion moves project.Dependencies[index] to version. In a uv,
+// Poetry, or PDM project whose lockfile resolves the dependency, a version
+// inside the declared requirement is the tool's own one-package update
+// (lockfileMove), which changes only the lockfile. Every other update is a
+// manifest edit (editVersion). It asks no index.
+func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	if commands, ok := a.lockfileMove(project, index, version); ok {
+		return ecosystem.Update{Commands: commands}, nil
+	}
+	change, err := a.editVersion(project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// lockfileMove is the lockfile tool's update of one package, run in the
+// lockfile's directory, when version satisfies the requirement as written:
+//
+//   - uv: uv lock --upgrade-package name==version, which moves the package
+//     to exactly that version and keeps every other locked version.
+//   - Poetry: poetry update name --lock, which writes only poetry.lock.
+//   - PDM: pdm update name --no-sync, which writes only pdm.lock and keeps
+//     the other locked versions (its default reuse strategy). PDM looks
+//     the name up in the default group unless told otherwise, so only a
+//     runtime dependency moves this way.
+//
+// Poetry and PDM take no version: they move the package to the newest
+// version the requirement allows. The move applies only upwards and when
+// that newest version, as the last Assess saw it (pickedByTool), is
+// version; otherwise, as for a dependency Assess has not seen, the
+// manifest is edited. An exact "==1.2.3" pin matches 1.2.3 alone, so
+// moving a pin edits the manifest and keeps "==".
+func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version string) ([]ecosystem.Command, bool) {
+	if index < 0 || index >= len(project.Dependencies) || project.Lockfile == "" {
+		return nil, false
+	}
+	d := project.Dependencies[index]
+	if !d.Edit.Supported || d.Source == "" || d.Resolved == "" || strings.HasPrefix(d.Name, "-") {
+		return nil, false
+	}
+	if _, err := ParseVersion(version); err != nil {
+		return nil, false
+	}
+	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
+		return nil, false
+	}
+	moves, ok := (Versioning{}).Compare(d.Resolved, version)
+	if !ok || moves == 0 {
+		return nil, false
+	}
+	one := func(argv ...string) ([]ecosystem.Command, bool) {
+		return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: argv}}, true
+	}
+	if filepath.Base(project.Lockfile) == "uv.lock" {
+		return one("uv", "lock", "--upgrade-package", d.Name+"=="+version)
+	}
+	if !pickedByTool(project, d) || moves > 0 {
+		return nil, false
+	}
+	if c, ok := (Versioning{}).Compare(a.picks.Get(project, d), version); !ok || c != 0 {
+		return nil, false
+	}
+	if filepath.Base(project.Lockfile) == "poetry.lock" {
+		return one("poetry", "update", d.Name, "--lock")
+	}
+	return one("pdm", "update", d.Name, "--no-sync")
+}
+
+// pickedByTool reports whether d is a dependency whose lockfile tool moves
+// it to the newest version its requirement allows rather than to a version
+// guget names: any dependency of a Poetry project, and a runtime dependency
+// of a PDM project.
+func pickedByTool(project ecosystem.Project, d ecosystem.Dependency) bool {
+	switch filepath.Base(project.Lockfile) {
+	case "poetry.lock":
+		return true
+	case "pdm.lock":
+		return d.Role == ecosystem.RoleRuntime
+	}
+	return false
+}
+
+// editVersion rewrites the version of project.Dependencies[index] in the
 // file that owns it, changing only the version inside the requirement
-// string or line. Lockfiles are left to the tool (see RefreshCommand).
-func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+// string or line. Lockfiles are left to the tool (see RefreshCommands).
+func (a *Adapter) editVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

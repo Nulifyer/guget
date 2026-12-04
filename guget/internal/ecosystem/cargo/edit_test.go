@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,7 +97,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 		}
 		for _, tt := range tests {
 			_, project, a := editTree(t, content)
-			change, err := a.UpdateVersion(project, depIndex(t, project, tt.kind, tt.name, tt.spec), tt.version)
+			change, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, tt.kind, tt.name, tt.spec), tt.version))
 			if err != nil {
 				t.Errorf("crlf=%v %s: %v", crlf, tt.name, err)
 				continue
@@ -145,7 +146,7 @@ func TestUpdateVersionRefusals(t *testing.T) {
 		{byName("bare"), "1.4", "is not a version"},
 	}
 	for _, tt := range tests {
-		_, err := a.UpdateVersion(project, tt.dep, tt.version)
+		_, err := manifestChange(a.UpdateVersion(context.Background(), project, tt.dep, tt.version))
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("UpdateVersion(%d, %s) = %v, want error containing %q", tt.dep, tt.version, err, tt.want)
 		}
@@ -153,6 +154,8 @@ func TestUpdateVersionRefusals(t *testing.T) {
 }
 
 func TestUpdateVersionWorkspaceInheritance(t *testing.T) {
+	// In range with Cargo.lock these move the lockfile (TestUpdateVersionMovesTheLockfileInRange);
+	// this checks where the manifest edit lands.
 	root := workspaceTree(t)
 	a := newTestAdapter(t, Options{})
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml"), filepath.Join(root, "crates/app/Cargo.toml")})
@@ -179,7 +182,7 @@ func TestUpdateVersionWorkspaceInheritance(t *testing.T) {
 		{virtual, "workspace", "tokio", "1.32", "1.41.0", `tokio = "1.32"`, `tokio = "1.41.0"`},
 	}
 	for _, tt := range tests {
-		change, err := a.UpdateVersion(tt.project, depIndex(t, tt.project, tt.kind, tt.name, tt.spec), tt.version)
+		change, err := a.editVersion(tt.project, depIndex(t, tt.project, tt.kind, tt.name, tt.spec), tt.version)
 		if err != nil {
 			t.Errorf("%s: %v", tt.name, err)
 			continue
@@ -192,7 +195,7 @@ func TestUpdateVersionWorkspaceInheritance(t *testing.T) {
 		}
 	}
 	// The member's own declarations edit the member.
-	change, err := a.UpdateVersion(app, depIndex(t, app, "dependencies", "anyhow", "1.0"), "1.0.80")
+	change, err := a.editVersion(app, depIndex(t, app, "dependencies", "anyhow", "1.0"), "1.0.80")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +203,7 @@ func TestUpdateVersionWorkspaceInheritance(t *testing.T) {
 		string(change.After) != strings.Replace(appManifest, `anyhow = "1.0" # comment`, `anyhow = "1.0.80" # comment`, 1) {
 		t.Errorf("anyhow edit = %s %q", change.Path, change.After)
 	}
-	if _, err := a.UpdateVersion(app, depIndex(t, app, "dependencies", "missing", "workspace"), "1.0.0"); err == nil || !strings.Contains(err.Error(), "workspace does not declare") {
+	if _, err := a.editVersion(app, depIndex(t, app, "dependencies", "missing", "workspace"), "1.0.0"); err == nil || !strings.Contains(err.Error(), "workspace does not declare") {
 		t.Errorf("missing inherited dep: %v", err)
 	}
 }
@@ -213,14 +216,14 @@ func TestUpdateVersionStaleFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(editManifest, `caret = "^0.4"`, `caret = "^0.9"`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.UpdateVersion(project, caret, "1.0.0"); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("changed version: %v", err)
 	}
 	// A declaration was inserted above it, shifting the indexes.
 	if err := os.WriteFile(path, []byte(strings.Replace(editManifest, "[dependencies]\n", "[dependencies]\nnewcomer = \"1\"\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.UpdateVersion(project, caret, "1.0.0"); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, caret, "1.0.0")); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("shifted declarations: %v", err)
 	}
 }

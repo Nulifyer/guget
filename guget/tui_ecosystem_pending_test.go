@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,9 +18,10 @@ type catalogAdapter struct {
 	versioningAdapter
 }
 
-func (catalogAdapter) UpdateVersion(p ecosystem.Project, i int, version string) (edit.Change, error) {
+func (catalogAdapter) UpdateVersion(_ context.Context, p ecosystem.Project, i int, version string) (ecosystem.Update, error) {
 	dep := p.Dependencies[i]
-	return edit.NewChange(dep.VersionOwner, []byte(dep.Spec), []byte(version))
+	change, err := edit.NewChange(dep.VersionOwner, []byte(dep.Spec), []byte(version))
+	return ecosystem.Update{Changes: []edit.Change{change}}, err
 }
 
 func TestSharedCatalogEditIsPendingForEveryModule(t *testing.T) {

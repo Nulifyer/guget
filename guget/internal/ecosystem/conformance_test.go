@@ -377,11 +377,32 @@ func conform(t *testing.T, f *fixture) {
 					continue
 				}
 				edited++
-				change, err := a.UpdateVersion(p, j, f.bump)
+				update, err := a.UpdateVersion(context.Background(), p, j, f.bump)
 				if err != nil {
 					t.Errorf("UpdateVersion(%s %s, %s): %v", p.Manifest, d.Name, f.bump, err)
 					continue
 				}
+				// A move inside the spec is the package manager's command
+				// in the lockfile's directory, and edits nothing.
+				if len(update.Commands) > 0 {
+					if p.Lockfile == "" || len(update.Changes) > 0 {
+						t.Errorf("UpdateVersion(%s %s, %s) = %d edits and %v, want commands alone, for a project with a lockfile", p.Manifest, d.Name, f.bump, len(update.Changes), update.Commands)
+					}
+					if match, ok := a.Versioning().Matches(d.EffectiveSpec, f.bump); !ok || !match {
+						t.Errorf("UpdateVersion(%s %s, %s) moves the lockfile outside the spec %q", p.Manifest, d.Name, f.bump, d.EffectiveSpec)
+					}
+					for _, c := range update.Commands {
+						if len(c.Argv) == 0 || c.Dir != filepath.Dir(p.Lockfile) {
+							t.Errorf("UpdateVersion(%s %s): command %v runs in %s, want the lockfile's directory", p.Manifest, d.Name, c.Argv, c.Dir)
+						}
+					}
+					continue
+				}
+				if len(update.Changes) != 1 {
+					t.Errorf("UpdateVersion(%s %s, %s) = %d edits, want one", p.Manifest, d.Name, f.bump, len(update.Changes))
+					continue
+				}
+				change := update.Changes[0]
 				if filepath.Clean(change.Path) != filepath.Clean(d.VersionOwner) {
 					t.Errorf("UpdateVersion(%s %s) changes %s, want its VersionOwner %s", p.Manifest, d.Name, change.Path, d.VersionOwner)
 				}

@@ -37,6 +37,9 @@ type lockfilesRefreshedMsg struct {
 	// timedOut names the lockfile whose command passed timeout.
 	timedOut string
 	timeout  time.Duration
+	// success, when set, is the status after every run succeeds, such as
+	// an update's "Updated serde to 1.0.200 in Cargo.lock".
+	success string
 }
 
 // refreshLockfiles runs the refresh commands of projects off the event loop,
@@ -50,6 +53,16 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 		// The tool would read manifests guget is still writing.
 		return m.errorStatus("Lockfiles not updated: wait for the save to finish, then press r again")
 	}
+	return m.runLockfileSteps(steps, "")
+}
+
+// runLockfileSteps runs steps' commands off the event loop as one tool job,
+// one step after another, continuing past failures. Esc stops them. With
+// success set, it is the status when every step succeeds.
+func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effect {
+	if m.eco.refreshing > 0 {
+		return m.errorStatus("Lockfile not updated: wait for " + m.refreshWait() + " to finish, then try again")
+	}
 	m.eco.refreshing = len(steps)
 	m.eco.restoring = allRestore(steps)
 	targets := make([]string, len(steps))
@@ -61,7 +74,7 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 	logging.Info("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout := m.toolTimeout
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{planned: len(steps)}
+		result := lockfilesRefreshedMsg{planned: len(steps), success: success}
 		for i, step := range steps {
 			if ctx.Err() != nil {
 				result.stopped = true
@@ -149,6 +162,8 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		return fmt.Sprintf("✗ %d of %d lockfiles failed to update; l for logs", msg.failed, msg.runs), true
 	case msg.err != nil:
 		return fmt.Sprintf("✗ %d of %d lockfile updates and LibMan restores failed; l for logs", msg.failed, msg.runs), true
+	case msg.success != "":
+		return "✓ " + msg.success, false
 	case msg.runs == 1:
 		return "✓ " + strings.ToUpper(verb[:1]) + verb[1:] + "d " + msg.only, false
 	case msg.restores == 0:

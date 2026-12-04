@@ -1,21 +1,67 @@
 package cargo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// UpdateVersion rewrites the version requirement of project.Dependencies[dep]
+// UpdateVersion moves project.Dependencies[dep] to version. Inside the
+// declared requirement, with a Cargo.lock that resolves the crate, it is
+// cargo update's own move (lockfileMove), which changes only Cargo.lock.
+// Otherwise it is a manifest edit (editVersion).
+func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	if commands, ok := lockfileMove(project, dep, version); ok {
+		return ecosystem.Update{Commands: commands}, nil
+	}
+	change, err := a.editVersion(project, dep, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// lockfileMove is "cargo update -p name@resolved --precise version", run in
+// the lockfile's directory: it moves the one crate in Cargo.lock to exactly
+// version and leaves the manifests and every other locked crate alone. The
+// resolved version in the package ID picks the right entry when Cargo.lock
+// holds the crate at more than one version. It applies only when version
+// satisfies the requirement as written (an exact "=1.2.3" pin is matched
+// by 1.2.3 alone, so moving a pin edits the manifest and keeps the "=")
+// and the lockfile resolves the dependency from a registry.
+func lockfileMove(project ecosystem.Project, dep int, version string) ([]ecosystem.Command, bool) {
+	if dep < 0 || dep >= len(project.Dependencies) || project.Lockfile == "" {
+		return nil, false
+	}
+	d := project.Dependencies[dep]
+	if !d.Edit.Supported || d.Source == "" || d.Resolved == "" || d.Resolved == version || strings.HasPrefix(d.Name, "-") {
+		return nil, false
+	}
+	if _, err := parseVersion(version); err != nil {
+		return nil, false
+	}
+	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
+		return nil, false
+	}
+	return []ecosystem.Command{{
+		Dir:  filepath.Dir(project.Lockfile),
+		Argv: []string{"cargo", "update", "-p", d.Name + "@" + d.Resolved, "--precise", version},
+	}}, true
+}
+
+// editVersion rewrites the version requirement of project.Dependencies[dep]
 // in the file that owns it: the project's Cargo.toml, or the workspace
 // root's [workspace.dependencies] entry for an inherited dependency. It
 // keeps the requirement's operator and every other byte of the file, and
 // changes only that one declaration. Cargo.lock is not changed.
-func (a *Adapter) UpdateVersion(project ecosystem.Project, dep int, version string) (edit.Change, error) {
+func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string) (edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, dep)
 	}

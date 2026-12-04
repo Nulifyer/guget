@@ -184,5 +184,5 @@ func (r *cliRuntime) finishEcoEdit(ctx context.Context, inv *cliInvocation, doc 
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.applyEcoChanges(ctx, inv, doc, verb, plan.changes, steps, projects, partial)
+	return r.applyEcoChanges(ctx, inv, doc, verb, plan.changes, nil, steps, projects, partial)
 }

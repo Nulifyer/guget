@@ -84,7 +84,7 @@ func TestSingleByteEncodedPOM(t *testing.T) {
 		if !d.Edit.Supported {
 			t.Fatalf("%s: %+v", tc.dep, d)
 		}
-		change, err := a.UpdateVersion(p, depIndex(t, p, tc.dep), tc.version)
+		change, err := manifestChange(a.UpdateVersion(context.Background(), p, depIndex(t, p, tc.dep), tc.version))
 		if err != nil {
 			t.Fatal(err)
 		}

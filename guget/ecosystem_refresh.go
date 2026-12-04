@@ -95,30 +95,41 @@ func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfil
 		if !ok || len(commands) == 0 || len(commands[0].Argv) == 0 {
 			continue
 		}
-		var key strings.Builder
-		for _, c := range commands {
-			key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
-		}
-		if i, seen := byKey[key.String()]; seen {
+		key := commandsKey(commands)
+		if i, seen := byKey[key]; seen {
 			out[i].manifests = append(out[i].manifests, p.project.Manifest)
 			continue
 		}
-		byKey[key.String()] = len(out)
-		lockfile := filepath.Base(p.project.Lockfile)
-		restores := p.project.Ecosystem == ecosystem.LibMan
-		switch {
-		case restores:
-			lockfile = ecoProjectName(p) + "'s LibMan libraries"
-		case p.project.Lockfile == "":
-			lockfile = p.project.Tool + " lockfile"
+		byKey[key] = len(out)
+		step := lockfileStep(p, commands)
+		if p.project.Ecosystem == ecosystem.LibMan {
+			step.restores = true
+			step.lockfile = ecoProjectName(p) + "'s LibMan libraries"
+			step.path = p.project.Manifest
 		}
-		path := p.project.Lockfile
-		if restores || path == "" {
-			path = p.project.Manifest
-		}
-		out = append(out, lockfileRefresh{commands: commands, lockfile: lockfile, restores: restores, manifests: []string{p.project.Manifest}, path: path})
+		out = append(out, step)
 	}
 	return out
+}
+
+// commandsKey identifies a command list, so that projects sharing one run
+// it once.
+func commandsKey(commands []ecosystem.Command) string {
+	var key strings.Builder
+	for _, c := range commands {
+		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
+	}
+	return key.String()
+}
+
+// lockfileStep is commands run for p's lockfile: a refresh, or an update's
+// lockfile move.
+func lockfileStep(p *ecoProject, commands []ecosystem.Command) lockfileRefresh {
+	lockfile, path := filepath.Base(p.project.Lockfile), p.project.Lockfile
+	if path == "" {
+		lockfile, path = p.project.Tool+" lockfile", p.project.Manifest
+	}
+	return lockfileRefresh{commands: commands, lockfile: lockfile, manifests: []string{p.project.Manifest}, path: path}
 }
 
 // ecoRefreshRefusal explains why r cannot refresh p's lockfile, or is empty.

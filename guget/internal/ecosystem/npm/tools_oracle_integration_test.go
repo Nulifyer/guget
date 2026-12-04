@@ -810,7 +810,7 @@ func TestUpdateVersionRefreshesAFrozenLockfile(t *testing.T) {
 			a := oracleAdapter(t)
 			for _, member := range []string{"", "packages/app"} {
 				p := loadProject(t, a, dir, member)
-				change, err := a.UpdateVersion(p, depIndex(t, p, "dep-a"), "1.2.0")
+				change, err := manifestChange(a.UpdateVersion(context.Background(), p, depIndex(t, p, "dep-a"), "1.2.0"))
 				if err != nil {
 					t.Fatal(err)
 				}

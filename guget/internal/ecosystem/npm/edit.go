@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,12 +14,109 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 )
 
-// UpdateVersion rewrites the version of project.Dependencies[index] in place,
+// UpdateVersion moves project.Dependencies[index] to version. For an npm
+// project whose package-lock.json resolves the dependency, a version inside
+// the declared range that npm update would pick itself is npm update's own
+// move (lockfileMove), which changes only the lockfile. Every other update
+// is a manifest edit (editVersion). It asks no registry.
+func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	if commands, ok := a.lockfileMove(project, index, version); ok {
+		return ecosystem.Update{Commands: commands}, nil
+	}
+	change, err := a.editVersion(project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// lockfileMove is "npm update name --package-lock-only --ignore-scripts
+// --no-save", run in the lockfile's directory. npm update moves a package to
+// the version npm would install for its declared range and, since npm 7,
+// never writes package.json; --no-save keeps it so when the user's .npmrc
+// sets save=true, --package-lock-only leaves node_modules alone, and
+// --ignore-scripts runs no lifecycle script, as the lockfile refresh does.
+//
+// npm update takes no version, so the move applies only when version is
+// the one it picks, as the last Assess saw it (updatePick); a dependency
+// Assess has not seen is edited in the manifest. pnpm, Yarn, and Bun update
+// by rewriting the range, so their updates stay manifest edits.
+func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version string) ([]ecosystem.Command, bool) {
+	if index < 0 || index >= len(project.Dependencies) {
+		return nil, false
+	}
+	d := project.Dependencies[index]
+	if !movable(project, d) {
+		return nil, false
+	}
+	if c, ok := (Versioning{}).Compare(d.Resolved, version); !ok || c >= 0 {
+		return nil, false // npm update does not go down
+	}
+	if match, ok := (Versioning{}).Matches(d.EffectiveSpec, version); !ok || !match {
+		return nil, false
+	}
+	if c, ok := (Versioning{}).Compare(a.picks.Get(project, d), version); !ok || c != 0 {
+		return nil, false
+	}
+	return []ecosystem.Command{{
+		Dir:  filepath.Dir(project.Lockfile),
+		Argv: []string{"npm", "update", d.Name, "--package-lock-only", "--ignore-scripts", "--no-save"},
+	}}, true
+}
+
+// movable reports whether npm update can move d of project in its lockfile
+// alone: an npm project with a package-lock.json that resolves d from a
+// registry. An override, an alias, or a peer moves with its manifest entry.
+func movable(project ecosystem.Project, d ecosystem.Dependency) bool {
+	switch filepath.Base(project.Lockfile) {
+	case "package-lock.json", "npm-shrinkwrap.json":
+	default:
+		return false
+	}
+	return project.Tool == "npm" && d.Edit.Supported && d.Source != "" && d.Resolved != "" && d.Via == "" &&
+		d.Spec == d.EffectiveSpec && d.Kind != "peerDependencies" && !strings.HasPrefix(d.Name, "-")
+}
+
+// updatePick is npm update's choice for spec among versions, newest first,
+// given the latest dist-tag. It follows npm-pick-manifest as the npm update
+// documentation describes it: the latest dist-tag when the range allows
+// it, else the newest version the range allows, passing over deprecated
+// versions while any other fits. Versions a release-age gate holds back
+// (Unlisted) are never picked. npm also prefers versions whose engines
+// field fits the local Node.js, which guget cannot know; such a pick shows
+// after the reload.
+func updatePick(versions []ecosystem.PublishedVersion, latest, spec string) string {
+	fits := func(pv ecosystem.PublishedVersion) bool {
+		match, ok := (Versioning{}).Matches(spec, pv.Version)
+		return ok && match && !pv.Unlisted
+	}
+	var newest, newestLive string
+	for _, pv := range versions {
+		if !fits(pv) {
+			continue
+		}
+		if pv.Version == latest && pv.Deprecated == "" {
+			return latest
+		}
+		if newest == "" {
+			newest = pv.Version
+		}
+		if newestLive == "" && pv.Deprecated == "" {
+			newestLive = pv.Version
+		}
+	}
+	if newestLive != "" {
+		return newestLive
+	}
+	return newest
+}
+
+// editVersion rewrites the version of project.Dependencies[index] in place,
 // in the file that owns it (the project manifest, the catalog for a catalog:
 // spec, or the file holding an override), keeping the range operator and
 // every other byte of the file. The lockfile is not changed; installing
 // updates it.
-func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *Adapter) editVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

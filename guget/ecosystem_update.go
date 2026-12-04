@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -11,15 +12,29 @@ import (
 // ecosystem other than NuGet. The TUI's u/a/U/A and the CLI's update plan it
 // the same way.
 type ecoUpdate struct {
-	changes  []edit.Change
-	edited   []ecoRef // edited[i] is the declaration changes[i] writes
-	versions []string // versions[i] is the version changes[i] writes
+	edited   []ecoRef // the declarations the update moves
+	versions []string // versions[i] is the version edited[i] moves to
+	// changes are the manifest edits makeChanges planned; changeRefs[i] is
+	// the declaration changes[i] writes, to changeVersions[i].
+	changes        []edit.Change
+	changeRefs     []ecoRef
+	changeVersions []string
+	// moves are the lockfile commands of the declarations that move inside
+	// their spec with no manifest edit (ecosystem.Update.Commands), each
+	// command list once: workspace members that share a lockfile and a
+	// locked version share one. moved[i] is such a declaration, moving to
+	// movedVersions[i].
+	moves         []lockfileRefresh
+	moved         []ecoRef
+	movedVersions []string
 	// targets are the distinct versions written.
 	targets map[string]bool
 	// skipped declarations are already at or past their target; loading
 	// ones have no assessment yet; again ones share a file another change
 	// already writes and need another run; readOnly ones cannot be edited.
 	skipped, loading, again, readOnly int
+	// pinned are exact pins a bulk TUI update left out (withoutPins).
+	pinned int
 	// readOnlyReason is the adapter's reason for the first read-only one.
 	readOnlyReason string
 	// unchanged are the skipped declarations, with the version each is at.
@@ -34,9 +49,9 @@ type ecoUpdate struct {
 // one change only; a second entry in it (two named catalogs in one
 // pnpm-workspace.yaml) is counted in again, to be taken from the file as
 // written on the next run.
-func planEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loading bool)) (ecoUpdate, error) {
+func planEcoUpdate(ctx context.Context, refs []ecoRef, pick func(packageRow) (target string, loading bool)) (ecoUpdate, error) {
 	up := chooseEcoUpdate(refs, pick)
-	return up, up.makeChanges()
+	return up, up.makeChanges(ctx)
 }
 
 // chooseEcoUpdate is the first half of planEcoUpdate: it picks each
@@ -79,18 +94,40 @@ func chooseEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loadin
 	return up
 }
 
-// makeChanges is the second half of planEcoUpdate: the adapters write each
-// chosen version into its manifest's text. They read the files, and LibMan
-// can ask its provider for a version's file list, so the TUI runs it off
-// the event loop.
-func (up *ecoUpdate) makeChanges() error {
-	up.changes = up.changes[:0]
+// makeChanges is the second half of planEcoUpdate: the adapters plan each
+// chosen version, as a manifest edit or, inside the declared spec, as the
+// package manager's own lockfile move. They read the files, and some ask a
+// registry (LibMan for a version's file list, npm and Python for the
+// version their tool would pick), so the TUI runs it off the event loop.
+// It runs no command.
+func (up *ecoUpdate) makeChanges(ctx context.Context) error {
+	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
+	up.moves, up.moved, up.movedVersions = nil, nil, nil
+	moveAt := make(map[string]int)
 	for i, ref := range up.edited {
-		change, err := ref.project.adapter.UpdateVersion(ref.project.project, ref.index, up.versions[i])
+		update, err := ref.project.adapter.UpdateVersion(ctx, ref.project.project, ref.index, up.versions[i])
 		if err != nil {
 			return err
 		}
-		up.changes = append(up.changes, change)
+		for _, change := range update.Changes {
+			up.changes = append(up.changes, change)
+			up.changeRefs = append(up.changeRefs, ref)
+			up.changeVersions = append(up.changeVersions, up.versions[i])
+		}
+		if len(update.Commands) == 0 || len(update.Commands[0].Argv) == 0 {
+			continue
+		}
+		up.moved = append(up.moved, ref)
+		up.movedVersions = append(up.movedVersions, up.versions[i])
+		key := commandsKey(update.Commands)
+		if at, seen := moveAt[key]; seen {
+			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
+				up.moves[at].manifests = append(up.moves[at].manifests, manifest)
+			}
+			continue
+		}
+		moveAt[key] = len(up.moves)
+		up.moves = append(up.moves, lockfileStep(ref.project, update.Commands))
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package maven
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func checkEdits(t *testing.T, root string, cases []editCase) {
 	projects := loadTree(t, a, root)
 	for _, c := range cases {
 		project := findProject(t, projects, c.project)
-		change, err := a.UpdateVersion(project, depIndex(t, project, c.name), c.version)
+		change, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, c.name), c.version))
 		if err != nil {
 			t.Errorf("%s %s: %v", c.project, c.name, err)
 			continue
@@ -161,7 +162,7 @@ func TestUpdateVersionGradleReferences(t *testing.T) {
 		"  implementation 'g:twice:1.0'\n  testImplementation 'g:twice:1.1'\n  implementation 'g:twice:1.0'\n",
 		"  implementation 'g:twice:1.0'\n  testImplementation 'g:twice:1.0'\n  implementation 'g:twice:1.1'\n",
 	} {
-		change, err := a.UpdateVersion(lib, twice[k], "1.1")
+		change, err := manifestChange(a.UpdateVersion(context.Background(), lib, twice[k], "1.1"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +171,7 @@ func TestUpdateVersionGradleReferences(t *testing.T) {
 		}
 	}
 	for _, index := range []int{-1, len(lib.Dependencies)} {
-		if _, err := a.UpdateVersion(lib, index, "1.1"); err == nil {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), lib, index, "1.1")); err == nil {
 			t.Errorf("UpdateVersion(%d) succeeded", index)
 		}
 	}
@@ -185,7 +186,7 @@ func TestUpdateVersionMavenDuplicateDeclarations(t *testing.T) {
 	})
 	a := New(Options{})
 	project := loadTree(t, a, root)[0]
-	change, err := a.UpdateVersion(project, 1, "2.0")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), project, 1, "2.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,7 @@ func TestUpdateVersionErrors(t *testing.T) {
 			projects = maven
 		}
 		project := findProject(t, projects, tt.project)
-		_, err := a.UpdateVersion(project, depIndex(t, project, tt.name), tt.vers)
+		_, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, tt.name), tt.vers))
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s %s: err = %v, want %q", tt.project, tt.name, err, tt.want)
 		}
@@ -237,7 +238,7 @@ func TestUpdateVersionDetectsStaleFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "build.gradle"), []byte("dependencies { implementation 'g:a:1.5' }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.UpdateVersion(projects[0], 0, "2.0"); err == nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), projects[0], 0, "2.0")); err == nil {
 		t.Error("UpdateVersion succeeded against a file that changed after Load")
 	}
 }

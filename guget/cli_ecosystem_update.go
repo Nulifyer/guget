@@ -85,7 +85,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
 		}
 	}
-	up, err := planEcoUpdate(refs, func(row packageRow) (string, bool) {
+	up, err := planEcoUpdate(ctx, refs, func(row packageRow) (string, bool) {
 		if !latest {
 			if current := row.eco.current; current != "" {
 				if c, ok := row.eco.versioning().Compare(current, version); ok && c == 0 {
@@ -105,7 +105,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	if up.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this update writes; run the command again to update them", up.again, packageID))
 	}
-	if latest && len(up.changes) == 0 && up.skipped > 0 && !useStable && explicitFiles {
+	if latest && len(up.edited) == 0 && up.skipped > 0 && !useStable && explicitFiles {
 		// Say what a would do, as the TUI's status line does.
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
@@ -116,8 +116,19 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		}
 	}
 	for i, change := range up.changes {
-		dep := up.edited[i].project.project.Dependencies[up.edited[i].index]
-		doc.Changes = append(doc.Changes, planRow{Operation: "update version", Package: dep.Name, Version: up.versions[i], Path: change.Path})
+		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
+		doc.Changes = append(doc.Changes, planRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path})
+	}
+	// A move inside the declared spec changes the lockfile alone; list it
+	// once per lockfile and version.
+	moveRows := make(map[planRow]bool)
+	for i, ref := range up.moved {
+		dep := ref.project.project.Dependencies[ref.index]
+		row := planRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.movedVersions[i], Path: ref.project.project.Lockfile}
+		if !moveRows[row] {
+			moveRows[row] = true
+			doc.Changes = append(doc.Changes, row)
+		}
 	}
 	// Like NuGet's update, name each file left alone because nothing newer
 	// qualifies, once per file.
@@ -131,22 +142,28 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		doc.Changes = append(doc.Changes, planRow{Operation: unchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner})
 	}
 	doc.Skipped = up.skipped
-	touched := touchedByUpdate(up.edited, projects, nil)
+	touched := touchedByUpdate(up.changeRefs, projects, nil)
 	steps := lockfileRefreshes(touched, nil)
 	if len(steps) > 0 && !args.bools["restore"] && len(up.changes) > 0 {
 		warnings = append(warnings, lockfileHint(doc.Workspace, steps, up.edited[0].project.project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.applyEcoChanges(ctx, inv, doc, "update", up.changes, steps, projects, partial)
+	return r.applyEcoChanges(ctx, inv, doc, "update", up.changes, up.moves, steps, projects, partial)
 }
+
+// lockfileMoveOperation marks a plan row for an update inside the declared
+// spec that the package manager makes in the lockfile alone, leaving the
+// manifest as it is.
+const lockfileMoveOperation = "update lockfile"
 
 // applyEcoChanges finishes add, update, or remove in an ecosystem other
 // than NuGet once doc holds the planned rows and warnings: a dry run emits
 // the plan; otherwise the changes are applied as one transaction, rolled
-// back on failure, and with --restore the lockfiles in steps are updated.
-// partial turns a success into ExitPartial.
-func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, changes []edit.Change, steps []lockfileRefresh, projects []*ecoProject, partial bool) ExitCode {
+// back on failure, then an update's lockfile moves run, and with --restore
+// the lockfiles in steps are updated. A failed move exits 6, as a failed
+// lockfile update does. partial turns a success into ExitPartial.
+func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, changes []edit.Change, moves, steps []lockfileRefresh, projects []*ecoProject, partial bool) ExitCode {
 	args := inv.args
 	if args.bools["dry-run"] {
 		if args.bools["restore"] {
@@ -195,15 +212,34 @@ func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, do
 	for _, path := range doc.Changed {
 		fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, path)
 	}
+	code := ExitSuccess
+	if len(moves) > 0 {
+		rows, moveCode := r.refreshLockfiles(ctx, moves, projects)
+		for i, row := range rows {
+			if row.Status == "succeeded" && !slices.Contains(doc.Changed, moves[i].path) {
+				doc.Changed = append(doc.Changed, moves[i].path)
+				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, moves[i].path)
+			}
+		}
+		if moveCode == ExitInterrupted {
+			return moveCode
+		}
+		if moveCode != ExitSuccess {
+			code = moveCode
+			doc.Status = "failed"
+			inv.failure = restoreFailure(rows)
+			message := inv.failure
+			doc.Error = &message
+		}
+	}
 	if len(doc.Changed) == 0 {
 		fmt.Fprintln(r.stderr, "no changes needed")
-	} else {
+	} else if code == ExitSuccess {
 		doc.Status = "changed"
 	}
-	code := ExitSuccess
 	if args.bools["restore"] {
 		doc.Restore = "skipped"
-		if len(doc.Changed) > 0 && len(steps) > 0 {
+		if code == ExitSuccess && len(doc.Changed) > 0 && len(steps) > 0 {
 			rows, refreshCode := r.refreshLockfiles(ctx, steps, projects)
 			code = refreshCode
 			doc.Restore = "succeeded"

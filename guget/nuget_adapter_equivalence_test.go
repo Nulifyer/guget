@@ -263,7 +263,7 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 				continue
 			}
 			edited++
-			change, err := adapter.UpdateVersion(project, j, "9.0.0")
+			change, err := manifestChange(adapter.UpdateVersion(context.Background(), project, j, "9.0.0"))
 			if err != nil {
 				t.Errorf("%s %s: UpdateVersion: %v", project.Name, d.Name, err)
 				continue

@@ -1,6 +1,7 @@
 package maven
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,16 @@ import (
 // <properties> entry of a POM, a version catalog entry, a gradle.properties
 // value, a variable in a build script, or the version inside a
 // "group:artifact:version" string. Every other byte of the file is kept.
-func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// editVersion is UpdateVersion's manifest edit.
+func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

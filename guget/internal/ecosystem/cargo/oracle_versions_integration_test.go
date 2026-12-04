@@ -286,15 +286,24 @@ func TestOracleUpdateTarget(t *testing.T) {
 			projects := loadAll(t, a, dir)
 			result := ecosystem.AssessAll(context.Background(), a, projects)
 			latest := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0]).Latest
-			change, err := a.UpdateVersion(projects[0], 0, latest)
+			update, err := a.UpdateVersion(context.Background(), projects[0], 0, latest)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(change.Path, change.After, 0o644); err != nil {
-				t.Fatal(err)
-			}
 			logBefore := lockedVersion(t, dir, "log")
-			runRefresh(t, o, a, dir, filepath.Join(dir, "Cargo.toml"))
+			if len(update.Commands) > 0 {
+				// Inside the requirement: cargo's own move, in the lockfile.
+				runMove(t, o, dir, update)
+			} else {
+				change, err := manifestChange(update, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(change.Path, change.After, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				runRefresh(t, o, a, dir, filepath.Join(dir, "Cargo.toml"))
+			}
 			if got := lockedVersion(t, dir, "pick"); got != latest {
 				t.Errorf("after refresh pick is locked at %s, want %s", got, latest)
 			}
@@ -303,6 +312,63 @@ func TestOracleUpdateTarget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A version inside the requirement is cargo update --precise's move: the
+// lockfile reaches exactly that version, below the newest the requirement
+// allows, the manifest keeps every byte, and no other crate moves.
+func TestOracleLockfileMove(t *testing.T) {
+	o := newOracle(t, "")
+	a := o.adapter()
+	dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pick", "1.2") + "log = \"0.4\"\n"})
+	o.mustCargo(t, dir, "generate-lockfile")
+	o.mustCargo(t, dir, "update", "-p", "pick", "--precise", "1.2.0")
+	o.mustCargo(t, dir, "update", "-p", "log", "--precise", "0.4.20")
+	manifest := filepath.Join(dir, "Cargo.toml")
+	before, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := loadAll(t, a, dir)
+	update, err := a.UpdateVersion(context.Background(), projects[0], 0, "1.2.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(update.Changes) != 0 || len(update.Commands) == 0 {
+		t.Fatalf("update = %d edits, %v; want cargo's lockfile move", len(update.Changes), update.Commands)
+	}
+	runMove(t, o, dir, update)
+	if got := lockedVersion(t, dir, "pick"); got != "1.2.5" {
+		t.Errorf("pick is locked at %s, want 1.2.5 (1.3.0 is newer and allowed)", got)
+	}
+	if got := lockedVersion(t, dir, "log"); got != "0.4.20" {
+		t.Errorf("the move took log from 0.4.20 to %s", got)
+	}
+	if after, _ := os.ReadFile(manifest); string(after) != string(before) {
+		t.Errorf("the move changed Cargo.toml:\n%s", after)
+	}
+
+	// Past the requirement it is a manifest edit.
+	update, err = a.UpdateVersion(context.Background(), loadAll(t, a, dir)[0], 0, "2.0.0-alpha.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(update.Commands) != 0 || len(update.Changes) != 1 {
+		t.Errorf("past the requirement: %d edits, %v; want one edit", len(update.Changes), update.Commands)
+	}
+}
+
+// runMove runs an update's lockfile commands with the oracle's cargo, then
+// checks cargo accepts the lockfile with --locked.
+func runMove(t *testing.T, o *oracle, dir string, update ecosystem.Update) {
+	t.Helper()
+	for _, c := range update.Commands {
+		if c.Argv[0] != "cargo" {
+			t.Fatalf("command %v is not cargo's", c.Argv)
+		}
+		o.mustCargo(t, c.Dir, c.Argv[1:]...)
+	}
+	o.mustCargo(t, dir, "metadata", "--locked", "--format-version", "1")
 }
 
 // runRefresh runs the adapter's RefreshCommands for the project at

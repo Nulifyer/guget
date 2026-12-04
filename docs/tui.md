@@ -606,12 +606,37 @@ Guget leaves out versions the package manager would refuse:
   under **New major version** but is never offered, because moving to it
   changes imports.
 
-Guget edits only the manifest, or the file holding the shared entry. The
-status line says how to bring the lockfile along, for example
+When the new version is inside the declared range and the project's
+lockfile records the package, `u` and `a` move the lockfile alone, with the
+package manager's own one-package update, and leave the manifest as it is:
+
+| Lockfile | Command |
+| --- | --- |
+| `Cargo.lock` | `cargo update -p NAME@INSTALLED --precise VERSION` |
+| `uv.lock` | `uv lock --upgrade-package NAME==VERSION` |
+| `poetry.lock` | `poetry update NAME --lock` |
+| `pdm.lock` | `pdm update NAME --no-sync`, for a package in the default group |
+| `package-lock.json` | `npm update NAME --package-lock-only --ignore-scripts --no-save` |
+
+npm, Poetry, and PDM take no version: they move the package to the newest
+version the range allows (npm stops at the `latest` dist-tag and passes over
+deprecated versions). Guget runs them only when that is the version you
+chose, as the last status check saw it, and edits the manifest otherwise.
+The command runs like a lockfile update: the footer shows it, `Esc` stops
+it, and the status line then says, for example,
+`✓ Updated serde to 1.0.200 in Cargo.lock`.
+
+Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and
+pip-tools, Guget edits only the manifest, or the file holding the shared
+entry. The status line says how to bring the lockfile along, for example
 `✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. While a
 lockfile update runs, `u` and `a` refuse with `Not updated: wait for the
 lockfile update to finish`, or `wait for the LibMan restore to finish` while
 `libman restore` runs.
+
+An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, moves only from
+its own project, and stays a pin. From All Projects, and with `U` and `A`,
+pinned declarations are left alone and the status line counts them.
 
 ### Add, remove, and inspect packages in another ecosystem
 

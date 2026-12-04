@@ -146,6 +146,11 @@ type writeResultMsg struct {
 	refused, problem string
 	// notice is the status of a change that needed no write.
 	notice string
+	// moves are lockfile commands to start once the write succeeds: an
+	// update's moves inside the declared spec. movesDone is the status
+	// when they all succeed.
+	moves     []lockfileRefresh
+	movesDone string
 }
 
 type restoreResultMsg struct {

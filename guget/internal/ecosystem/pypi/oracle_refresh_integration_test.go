@@ -3,6 +3,7 @@
 package pypi
 
 import (
+	"context"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,7 @@ func TestUpdateThenRefreshIsLocked(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("no %s in %+v", tc.dep, p.Dependencies)
 			}
-			change, err := a.UpdateVersion(p, i, tc.to)
+			change, err := manifestChange(a.UpdateVersion(context.Background(), p, i, tc.to))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -37,7 +38,7 @@ func TestUpdateRefusesToLeaveAPnpmPatchUnused(t *testing.T) {
 				files["pnpm-workspace.yaml"] = tc.yaml
 			}
 			a, p := toolProject(t, "pnpm", files)
-			_, err := a.UpdateVersion(p, depIndex(t, p, tc.pkg), tc.version)
+			_, err := manifestChange(a.UpdateVersion(context.Background(), p, depIndex(t, p, tc.pkg), tc.version))
 			switch {
 			case tc.refusal == "" && err != nil:
 				t.Errorf("refused: %v", err)

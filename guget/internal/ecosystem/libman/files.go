@@ -379,13 +379,13 @@ func missingFiles(mappings []mapping, libraryFiles []string) []string {
 // version lacks a file libman.json names literally, as LibMan's LIB018 does
 // (BaseProvider.GenerateGoalState). A library naming no file literally takes
 // every file or globs, which cannot be missing, so no provider is asked.
-func (a *Adapter) checkFilesExist(m manifestFile, entry libraryEntry, provider, name, version string) error {
+func (a *Adapter) checkFilesExist(ctx context.Context, m manifestFile, entry libraryEntry, provider, name, version string) error {
 	dest := entry.destination(m.DefaultDestination, name, version)
 	mappings := entry.mappings(dest)
 	if len(literalFiles(mappings)) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), fileListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, fileListTimeout)
 	defer cancel()
 	files, err := a.libraryFiles(ctx, provider, name, version)
 	if err != nil {

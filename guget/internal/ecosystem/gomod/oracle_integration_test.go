@@ -610,7 +610,7 @@ func TestOracleRefresh(t *testing.T) {
 		o := o.with(t)
 		gugetDir, goDir := setup(t)
 		project := o.load(gugetDir)
-		change, err := o.a.UpdateVersion(project, indexByName(t, project, "example.com/needs"), "v1.1.0")
+		change, err := manifestChange(o.a.UpdateVersion(context.Background(), project, indexByName(t, project, "example.com/needs"), "v1.1.0"))
 		o.apply([]edit.Change{change}, err)
 		project = o.load(gugetDir)
 		o.refresh(project, []int{indexByName(t, project, "example.com/needs")})

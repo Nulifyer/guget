@@ -345,7 +345,13 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.queuedRestore = nil
 			msg.selection = nil
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
+		} else if len(msg.moves) > 0 && msg.written == 0 {
+			// Only the lockfile moves: its command's footer takes over.
+			cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone))
 		} else {
+			if len(msg.moves) > 0 {
+				cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone))
+			}
 			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
 			status := "✓ Saved"
 			if msg.written > 0 && msg.skipped > 0 {

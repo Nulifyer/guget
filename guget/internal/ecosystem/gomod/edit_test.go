@@ -1,6 +1,7 @@
 package gomod
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,7 +111,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 			}
 			dir := writeTree(t, files)
 			project := loadOne(t, dir, tt.file)
-			change, err := testAdapter(nil).UpdateVersion(project, indexOf(t, project, tt.dep, tt.nth), tt.version)
+			change, err := manifestChange(testAdapter(nil).UpdateVersion(context.Background(), project, indexOf(t, project, tt.dep, tt.nth), tt.version))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,7 +144,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 		{2, "v1.0.0", "has no dependency 2"},
 		{-1, "v1.0.0", "has no dependency -1"},
 	} {
-		if _, err := a.UpdateVersion(project, tt.dep, tt.version); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), project, tt.dep, tt.version)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("UpdateVersion(%d, %s) error = %v, want %q", tt.dep, tt.version, err, tt.want)
 		}
 	}
@@ -152,7 +153,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.UpdateVersion(project, 0, "v1.3.0"); err == nil || !strings.Contains(err.Error(), "no longer declares") {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), project, 0, "v1.3.0")); err == nil || !strings.Contains(err.Error(), "no longer declares") {
 		t.Errorf("error = %v", err)
 	}
 }

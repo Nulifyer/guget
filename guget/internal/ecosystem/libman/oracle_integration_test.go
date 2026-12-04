@@ -665,7 +665,7 @@ func TestOracleUpdateMatchesLibmanUpdateTo(t *testing.T) {
 			project := loadProject(t, a, guget)
 			index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == c.name })
 			spec, _ := a.Versioning().Rewrite(project.Dependencies[index].Spec, c.version)
-			change, err := a.UpdateVersion(project, index, spec)
+			change, err := manifestChange(a.UpdateVersion(context.Background(), project, index, spec))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -977,7 +977,7 @@ func TestOracleUpdateRefusesFilesLibmanRefuses(t *testing.T) {
 				a := f.adapter(t)
 				guget := workdir(t, manifest)
 				project := loadProject(t, a, guget)
-				change, err := a.UpdateVersion(project, 0, "2.0.0")
+				change, err := manifestChange(a.UpdateVersion(context.Background(), project, 0, "2.0.0"))
 				if c.missing != "" {
 					out := f.libmanFails(t, tool, "update", "moved", "--to", "2.0.0")
 					if !strings.Contains(out, "LIB018") || !strings.Contains(out, c.missing) {

@@ -277,11 +277,19 @@ type Adapter interface {
 	// as OSV. A package from a private registry or index is checked against
 	// that registry alone, or not at all.
 	Assess(ctx context.Context, projects []Project, emit func(project, dep int, a Assessment))
-	// UpdateVersion plans changing the version of project.Dependencies[dep]
-	// to version, keeping the spec's style (a ^ range stays a ^ range). The
+	// UpdateVersion plans moving project.Dependencies[dep] to version. The
 	// index, not the name, picks the declaration: a package can be declared
 	// more than once (renamed, under different markers or targets).
-	UpdateVersion(project Project, dep int, version string) (edit.Change, error)
+	//
+	// When version is inside the declared spec and the project's package
+	// manager can move its lockfile to exactly that version without touching
+	// the manifest (cargo update --precise, uv lock --upgrade-package), the
+	// update is that command alone, as the tool's own update would do it.
+	// Otherwise it is a manifest edit keeping the spec's style (a ^ range
+	// stays a ^ range, an exact pin stays exact). It may read files and ask
+	// the registries the project uses, under the same privacy rule as Assess;
+	// it runs nothing.
+	UpdateVersion(ctx context.Context, project Project, dep int, version string) (Update, error)
 	// Versioning is the ecosystem's version rules.
 	Versioning() Versioning
 	// Info describes the ecosystem for display and for editors.
@@ -322,6 +330,19 @@ func AssessAll(ctx context.Context, a Adapter, projects []Project) [][]Assessmen
 		mu.Unlock()
 	})
 	return out
+}
+
+// Update is a planned version change of one declaration.
+type Update struct {
+	// Changes are the file edits, applied together. Empty when the
+	// lockfile alone moves.
+	Changes []edit.Change
+	// Commands move the lockfile to the new version, run in order in each
+	// command's Dir after Changes are written: the package manager's own
+	// command for updating one package inside its declared spec. Empty when
+	// Changes are the whole update; the lockfile command that follows a
+	// manifest edit brings the lockfile along.
+	Commands []Command
 }
 
 // Info describes an ecosystem.
@@ -700,6 +721,57 @@ type SourceChooser interface {
 	// source (a LibMan "provider" field when it differs from the default, a
 	// Cargo `registry = "name"`).
 	AddDependencySource(project Project, name, version, kind, source string) ([]edit.Change, error)
+}
+
+// NewestMatching is the newest of versions, which are newest first, that
+// spec matches under v and that is neither Unlisted nor Incompatible: the
+// version a resolver that always takes the newest allowed version picks
+// for spec. It is empty when none matches or v cannot judge spec.
+func NewestMatching(v Versioning, spec string, versions []PublishedVersion) string {
+	for _, pv := range versions {
+		if pv.Unlisted || pv.Compat == Incompatible {
+			continue
+		}
+		if match, ok := v.Matches(spec, pv.Version); ok && match {
+			return pv.Version
+		}
+	}
+	return ""
+}
+
+// PickMemo remembers, for each declaration an adapter's Assess saw, the
+// version the project's package manager would move it to on its own
+// one-package update (npm update, poetry update), so that UpdateVersion can
+// tell whether that command reaches the version asked for without asking
+// the registry again. A declaration Assess has not seen has no entry, and
+// UpdateVersion then edits the manifest. Safe for concurrent use; the zero
+// value is ready.
+type PickMemo struct {
+	mu sync.Mutex
+	m  map[pickKey]string
+}
+
+type pickKey struct{ manifest, name, spec, source string }
+
+func keyOf(project Project, dep Dependency) pickKey {
+	return pickKey{project.Manifest, dep.Name, dep.EffectiveSpec, dep.Source}
+}
+
+// Set records version as the tool's pick for dep of project.
+func (p *PickMemo) Set(project Project, dep Dependency, version string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = make(map[pickKey]string)
+	}
+	p.m[keyOf(project, dep)] = version
+}
+
+// Get is the pick Set last recorded for dep of project, or "".
+func (p *PickMemo) Get(project Project, dep Dependency) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.m[keyOf(project, dep)]
 }
 
 // Newer reports whether a is a newer version than b under v. Versions v

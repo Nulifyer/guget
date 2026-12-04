@@ -323,6 +323,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			assessFromPackument(&out[jb.i][jb.j], dep, doc, gate, now)
 			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate)
 			out[jb.i][jb.j].Recommended = recommended(doc)
+			if movable(project, dep) {
+				a.picks.Set(project, dep, updatePick(out[jb.i][jb.j].Versions, out[jb.i][jb.j].Recommended, dep.EffectiveSpec))
+			}
 		}(jb)
 	}
 	wg.Wait()

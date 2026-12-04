@@ -86,7 +86,7 @@ func applyChange(t *testing.T, a *Adapter, p ecosystem.Project, name, version st
 
 func applyChangeAt(t *testing.T, a *Adapter, p ecosystem.Project, index int, version string) (string, []string) {
 	t.Helper()
-	change, err := a.UpdateVersion(p, index, version)
+	change, err := manifestChange(a.UpdateVersion(context.Background(), p, index, version))
 	if err != nil {
 		t.Fatalf("UpdateVersion(%d, %s): %v", index, version, err)
 	}
@@ -119,11 +119,11 @@ func TestUpdateVersionKeepsRangeStyleAndBytes(t *testing.T) {
 			t.Errorf("%s: %s changed %q, want [%q]", tc.name, path, changed, tc.want)
 		}
 	}
-	if _, err := a.UpdateVersion(client, depIndex(t, client, "typescript"), "5.7.0"); err == nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), client, depIndex(t, client, "typescript"), "5.7.0")); err == nil {
 		t.Error("a compound range must not be rewritten")
 	}
 	for _, index := range []int{-1, len(client.Dependencies)} {
-		if _, err := a.UpdateVersion(client, index, "1.0.0"); err == nil {
+		if _, err := manifestChange(a.UpdateVersion(context.Background(), client, index, "1.0.0")); err == nil {
 			t.Errorf("index %d is out of range but was accepted", index)
 		}
 	}
@@ -168,7 +168,7 @@ func TestUpdateVersionEditsCatalogOwner(t *testing.T) {
 		t.Errorf("pnpm quoted key: %s changed %q", path, changed)
 	}
 	app := pnpm["packages/app/package.json"]
-	if _, err := a.UpdateVersion(app, depIndex(t, app, "@demo/shared"), "2.0.0"); err == nil {
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), app, depIndex(t, app, "@demo/shared"), "2.0.0")); err == nil {
 		t.Error("a workspace link must not be rewritten")
 	}
 }

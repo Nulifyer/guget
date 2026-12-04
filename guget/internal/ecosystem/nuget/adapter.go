@@ -338,7 +338,16 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 // supported owners, central floating versions. It reads the project again,
 // so the plan reflects the files as they are now. The editor keeps an exact
 // pin's brackets. It never runs MSBuild unless Options.Runner allows it.
-func (a *Adapter) UpdateVersion(project ecosystem.Project, dep int, version string) (edit.Change, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, project, dep, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// editVersion is UpdateVersion's manifest edit.
+func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
@@ -351,7 +360,7 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, dep int, version stri
 		return edit.Change{}, err
 	}
 	plan, _, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{{Project: parsed}}, MutationOptions{
-		Context:         context.Background(),
+		Context:         ctx,
 		StaticOwnership: true,
 		Runner:          a.runner(),
 	})

@@ -70,13 +70,17 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	if !m.canMutate() {
 		return nil
 	}
-	refs := m.ecoScopeRefs(e, scope)
+	refs, pinned := m.withoutPins(m.ecoScopeRefs(e, scope), scope)
+	if len(refs) == 0 && pinned > 0 {
+		return m.noticeStatus(fmt.Sprintf("%s unchanged: pinned to an exact version; select its project to update it there", row.ref.Name))
+	}
 	up := chooseEcoUpdate(refs, func(row packageRow) (string, bool) {
 		if row.loading {
 			return "", true
 		}
 		return ecoUpdateTarget(row.eco, useStable), false
 	})
+	up.pinned = pinned
 	skipped, loading, targets := up.skipped, up.loading, up.targets
 	if len(up.edited) == 0 {
 		if loading > 0 && skipped == 0 {
@@ -103,4 +107,21 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		written = "the newest in range"
 	}
 	return m.applyEcoUpdate(up, row.ref.Name, written, key)
+}
+
+// withoutPins leaves exact pins out of a bulk update, as NuGet's update
+// does: from All Projects, or with U or A, a pinned declaration stays where
+// it is, and the count of those left out is returned. Inside one project
+// u and a move a pin, and the edit keeps it a pin.
+func (m *App) withoutPins(refs []ecoRef, scope actionScope) ([]ecoRef, int) {
+	if scope != scopeAll && m.selectedEco() != nil {
+		return refs, 0
+	}
+	kept := make([]ecoRef, 0, len(refs))
+	for _, ref := range refs {
+		if !ref.project.project.Dependencies[ref.index].Pinned {
+			kept = append(kept, ref)
+		}
+	}
+	return kept, len(refs) - len(kept)
 }

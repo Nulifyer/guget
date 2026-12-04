@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -38,6 +37,17 @@ func init() {
 			fmt.Fprintf(os.Stderr, "npm error line %d\n", i)
 		}
 		os.Exit(1)
+	case "record":
+		// One line per run in GUGET_FAKE_TOOL_LOG: the directory, a tab,
+		// and the command line.
+		dir, _ := os.Getwd()
+		line := dir + "\t" + strings.Join(append([]string{strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")}, os.Args[1:]...), " ") + "\n"
+		f, err := os.OpenFile(os.Getenv("GUGET_FAKE_TOOL_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		f.WriteString(line)
+		f.Close()
 	}
 	os.Exit(0)
 }
@@ -420,9 +430,9 @@ type countingAdapter struct {
 	updates atomic.Int32
 }
 
-func (a *countingAdapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *countingAdapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	a.updates.Add(1)
-	return a.Adapter.UpdateVersion(project, index, version)
+	return a.Adapter.UpdateVersion(ctx, project, index, version)
 }
 
 // An adapter reads the manifest to plan an edit, and LibMan's can ask its

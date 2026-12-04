@@ -619,7 +619,16 @@ func appendUnique(values []string, v string) []string {
 // declared more than once (into different destinations), the index picks
 // which occurrence changes, counting in file order. It refuses a version
 // that lacks a file the entry names, as libman update does (LIB018).
-func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
+	change, err := a.editVersion(ctx, project, index, version)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+}
+
+// editVersion is UpdateVersion's manifest edit.
+func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
@@ -659,7 +668,7 @@ func (a *Adapter) UpdateVersion(project ecosystem.Project, index int, version st
 	if err != nil {
 		return edit.Change{}, err
 	}
-	if err := a.checkFilesExist(m, entry, dep.Source, dep.Name, version); err != nil {
+	if err := a.checkFilesExist(ctx, m, entry, dep.Source, dep.Name, version); err != nil {
 		return edit.Change{}, err
 	}
 	after := make([]byte, 0, len(before)+len(version))
