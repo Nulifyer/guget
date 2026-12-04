@@ -50,6 +50,7 @@ func libraryDep(project ecosystem.Project, name string) ecosystem.Dependency {
 // private repositories (Nexus, Artifactory) have no search API guget can
 // rely on.
 func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
+	ctx = withProxy(ctx, a.proxyFor(project))
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("type a search term, or group:artifact to look up one package")
@@ -174,6 +175,7 @@ func (a *Adapter) packageRepos(project ecosystem.Project, name string) (group, a
 // repository come from the POM of the newest stable version and its
 // parents. A Gradle plugin id is looked up through its marker artifact.
 func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
+	ctx = withProxy(ctx, a.proxyFor(project))
 	group, artifact, repos, err := a.packageRepos(project, name)
 	if err != nil {
 		return ecosystem.PackageInfo{}, err
@@ -270,23 +272,33 @@ func describe(info *ecosystem.PackageInfo, set *pomSet, p *pomFile) {
 	if info.Homepage == info.Repository {
 		info.Homepage = ""
 	}
-	if r := p.root.path("distributionManagement", "relocation"); r != nil {
-		g, art, v := r.childText("groupId"), r.childText("artifactId"), r.childText("version")
-		if g == "" {
-			g = p.group()
-		}
-		if art == "" {
-			art = p.artifactID
-		}
-		to := g + ":" + art
-		if v != "" {
-			to += ":" + v
-		}
-		info.Deprecated = "relocated to " + to
-		if msg := strings.TrimSpace(r.childText("message")); msg != "" {
-			info.Deprecated += ": " + msg
-		}
+	info.Deprecated = relocation(p)
+}
+
+// relocation describes the <relocation> p's distributionManagement
+// declares, naming the new coordinates, or is empty. Maven follows it with
+// a warning; a missing groupId, artifactId, or version keeps p's own.
+func relocation(p *pomFile) string {
+	r := p.root.path("distributionManagement", "relocation")
+	if r == nil {
+		return ""
 	}
+	g, art, v := r.childText("groupId"), r.childText("artifactId"), r.childText("version")
+	if g == "" {
+		g = p.group()
+	}
+	if art == "" {
+		art = p.artifactID
+	}
+	to := g + ":" + art
+	if v != "" {
+		to += ":" + v
+	}
+	out := "relocated to " + to
+	if msg := strings.TrimSpace(r.childText("message")); msg != "" {
+		out += ": " + msg
+	}
+	return out
 }
 
 func (n *xmlNode) textOrEmpty() string {
@@ -398,6 +410,7 @@ func dependencyNodes(p *pomFile) []*xmlNode { return p.root.path("dependencies")
 // parents; a missing version is looked up in their dependencyManagement and
 // the BOMs they import. Nothing is resolved transitively.
 func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, name, version string) ([]ecosystem.DeclaredDependency, error) {
+	ctx = withProxy(ctx, a.proxyFor(project))
 	group, artifact, repos, err := a.packageRepos(project, name)
 	if err != nil {
 		return nil, err
@@ -600,6 +613,10 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 			plugins = []repoRef{{id: idPortal}}
 		}
 		for _, r := range plugins {
+			add(r, true)
+		}
+		// buildscript repositories serve the build's own classpath.
+		for _, r := range pr.script {
 			add(r, true)
 		}
 	}

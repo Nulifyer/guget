@@ -96,6 +96,7 @@ func originBound(doer ecosystem.HTTPDoer) ecosystem.HTTPDoer {
 	default:
 		return doer
 	}
+	base.Transport = proxied(base.Transport)
 	next := base.CheckRedirect
 	base.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if next != nil {
@@ -116,6 +117,60 @@ func originBound(doer ecosystem.HTTPDoer) ecosystem.HTTPDoer {
 		return nil
 	}
 	return base
+}
+
+type proxyKey struct{}
+
+// withProxy marks ctx with the proxy configuration of the project a request
+// is made for. nil leaves the transport's own choice (the environment's
+// proxy variables, by default).
+func withProxy(ctx context.Context, c *proxyConfig) context.Context {
+	if c == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, proxyKey{}, c)
+}
+
+// proxied makes rt choose the proxy a request's context names, when it
+// names one. A transport that is not an *http.Transport is used as it is,
+// without proxies.
+func proxied(rt http.RoundTripper) http.RoundTripper {
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	t, ok := rt.(*http.Transport)
+	if !ok {
+		return rt
+	}
+	t = t.Clone()
+	fallback := t.Proxy
+	t.Proxy = func(req *http.Request) (*url.URL, error) {
+		if c, ok := req.Context().Value(proxyKey{}).(*proxyConfig); ok {
+			return c.proxyFor(req.URL), nil
+		}
+		if fallback == nil {
+			return nil, nil
+		}
+		return fallback(req)
+	}
+	return t
+}
+
+// proxyFor is the proxy configuration of project, or nil.
+func (a *Adapter) proxyFor(project ecosystem.Project) *proxyConfig {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.proxies[project.Manifest]
+}
+
+func (a *Adapter) setProxy(manifest string, c *proxyConfig) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c == nil {
+		delete(a.proxies, manifest)
+		return
+	}
+	a.proxies[manifest] = c
 }
 
 func sameOrigin(a, b *url.URL) bool {
@@ -163,6 +218,14 @@ func credentialID(c *credential) string {
 type settingsData struct {
 	mirrors []mirror
 	servers map[string]*mavenServer
+	// profiles are the user's profiles, then the global ones with other
+	// ids; activeProfiles are both files' <activeProfiles>.
+	profiles       []settingsProfile
+	activeProfiles []string
+	// proxies are the active <proxy> elements, the user's first.
+	proxies []proxyDef
+	// problems say why a proxy cannot be used.
+	problems []string
 }
 
 // mavenServer is a <server> of settings.xml: its credential, or the reason
@@ -174,14 +237,25 @@ type mavenServer struct {
 }
 
 // readSettings reads the global settings.xml, then the user's, which wins
-// for a server or mirror with the same id, as Maven merges them.
-func readSettings(user, global string) *settingsData {
+// for a server, mirror, proxy, or profile with the same id, as Maven merges
+// them. security is settings-security.xml, which holds the master password
+// of encrypted passwords.
+func readSettings(user, global, security string) *settingsData {
 	out := &settingsData{servers: map[string]*mavenServer{}}
+	sec := &secDispatcher{path: security}
 	var userMirrors, globalMirrors []mirror
+	var userProfiles, globalProfiles []settingsProfile
+	type idProxy struct {
+		id    string
+		proxy *proxyDef
+	}
+	var userProxies, globalProxies []idProxy
 	for _, f := range []struct {
-		path    string
-		mirrors *[]mirror
-	}{{global, &globalMirrors}, {user, &userMirrors}} {
+		path     string
+		mirrors  *[]mirror
+		profiles *[]settingsProfile
+		proxies  *[]idProxy
+	}{{global, &globalMirrors, &globalProfiles, &globalProxies}, {user, &userMirrors, &userProfiles, &userProxies}} {
 		if f.path == "" {
 			continue
 		}
@@ -202,8 +276,23 @@ func readSettings(user, global string) *settingsData {
 			*f.mirrors = append(*f.mirrors, mirror{id: m.childText("id"), url: u, mirrorOf: m.childText("mirrorOf"), from: f.path})
 		}
 		for _, s := range root.child("servers").all("server") {
-			if srv := readServer(s, f.path); srv != nil {
+			if srv := readServer(s, f.path, sec); srv != nil {
 				out.servers[srv.id] = srv
+			}
+		}
+		*f.profiles = readProfiles(root, f.path)
+		for _, n := range root.child("activeProfiles").all("activeProfile") {
+			if id := strings.TrimSpace(n.text); id != "" && !slices.Contains(out.activeProfiles, id) {
+				out.activeProfiles = append(out.activeProfiles, id)
+			}
+		}
+		for _, n := range root.child("proxies").all("proxy") {
+			p, problem := readProxy(n, f.path, sec)
+			if problem != "" {
+				out.problems = append(out.problems, problem+"; guget connects without that proxy")
+			}
+			if p != nil {
+				*f.proxies = append(*f.proxies, idProxy{strings.TrimSpace(n.childText("id")), p})
 			}
 		}
 	}
@@ -217,6 +306,20 @@ func readSettings(user, global string) *settingsData {
 			out.mirrors = append(out.mirrors, m)
 		}
 	}
+	out.profiles = userProfiles
+	for _, p := range globalProfiles {
+		if !slices.ContainsFunc(userProfiles, func(u settingsProfile) bool { return u.id == p.id }) {
+			out.profiles = append(out.profiles, p)
+		}
+	}
+	for _, p := range userProxies {
+		out.proxies = append(out.proxies, *p.proxy)
+	}
+	for _, p := range globalProxies {
+		if p.id == "" || !slices.ContainsFunc(userProxies, func(u idProxy) bool { return u.id == p.id }) {
+			out.proxies = append(out.proxies, *p.proxy)
+		}
+	}
 	return out
 }
 
@@ -225,8 +328,9 @@ func readSettings(user, global string) *settingsData {
 var encrypted = regexp.MustCompile(`(^|[^\\])\{[A-Za-z0-9+/=]+\}`)
 
 // readServer reads a <server>: username and password for basic auth, and
-// <configuration><httpHeaders> properties. nil when it has neither.
-func readServer(n *xmlNode, path string) *mavenServer {
+// <configuration><httpHeaders> properties. nil when it has neither. A
+// password Maven 3 encrypted is decrypted with sec's master password.
+func readServer(n *xmlNode, path string, sec *secDispatcher) *mavenServer {
 	id := strings.TrimSpace(n.childText("id"))
 	if id == "" {
 		return nil
@@ -237,9 +341,11 @@ func readServer(n *xmlNode, path string) *mavenServer {
 		srv.problem = problem
 		return srv
 	}
+	// Maven decrypts only the password (DefaultSettingsDecrypter); other
+	// values that look encrypted are not used.
 	value := func(raw string) (string, string) {
-		if encrypted.MatchString(raw) {
-			return "", where + " has a value encrypted with settings-security.xml, which guget does not decrypt"
+		if encrypted.MatchString(raw) || maven4Encrypted.MatchString(raw) {
+			return "", where + " has a value that looks encrypted where Maven expects plain text"
 		}
 		v, missing := interpolateSettings(raw)
 		if missing != "" {
@@ -252,7 +358,7 @@ func readServer(n *xmlNode, path string) *mavenServer {
 	if problem != "" {
 		return fail(problem)
 	}
-	password, problem := value(n.childText("password"))
+	password, problem := settingsSecret(n.childText("password"), where, sec)
 	if problem != "" {
 		return fail(problem)
 	}

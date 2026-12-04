@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -103,6 +104,9 @@ type gradleProject struct {
 	props    *propsFile
 	lockfile string
 	lock     map[string]string
+	// scriptLock is buildscript-gradle.lockfile (and, for the root,
+	// settings-gradle.lockfile): the locks of classpath dependencies.
+	scriptLock map[string]string
 }
 
 // gradleLoader reads each file once per Load.
@@ -248,21 +252,59 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 		homeProps = l.properties(homePropsPath)
 	}
 	warn := warnOnce(warnings)
+	// Init scripts run before every build and can add, replace, or remove
+	// its repositories; guget does not run them.
+	var initScripts []string
+	if len(builds) > 0 {
+		initScripts = gradleInitScripts(a.gradleUserHomeDir())
+		for _, path := range initScripts {
+			warn(path + ": Gradle runs this init script for every build, and it can change the repositories a build uses; guget does not read it")
+		}
+	}
 	var projects []ecosystem.Project
 	for _, b := range builds {
 		b.rootProps = l.properties(filepath.Join(b.dir, "gradle.properties"))
 		rootManifest := b.projects[0].manifest
+		proxies := gradleProxies(homeProps, b.rootProps)
+		settingsLock := filepath.Join(b.dir, "settings-gradle.lockfile")
 		for _, gp := range b.projects {
 			gp.props = l.properties(filepath.Join(gp.dir, "gradle.properties"))
 			lockPath := filepath.Join(gp.dir, "gradle.lockfile")
-			if data, err := os.ReadFile(lockPath); err == nil {
-				gp.lockfile, gp.lock = lockPath, parseLockfile(data)
+			scriptLock := filepath.Join(gp.dir, "buildscript-gradle.lockfile")
+			lockPaths := []string{lockPath, scriptLock}
+			if gp.path == ":" {
+				lockPaths = append(lockPaths, settingsLock)
 			}
+			var locks []string
+			gp.scriptLock = map[string]string{}
+			for _, path := range lockPaths {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				locks = append(locks, path)
+				switch path {
+				case lockPath:
+					gp.lockfile, gp.lock = lockPath, parseLockfile(data)
+				default:
+					for name, v := range parseLockfile(data) {
+						if _, ok := gp.scriptLock[name]; !ok {
+							gp.scriptLock[name] = v
+						}
+					}
+				}
+			}
+			a.setLocks(gp.manifest, locks)
 			project := ecosystem.Project{
 				Ecosystem: ecosystem.Maven, Manifest: gp.manifest, Tool: "gradle", Lockfile: gp.lockfile,
 				Dependencies: []ecosystem.Dependency{},
 			}
+			if project.Lockfile == "" && len(locks) > 0 {
+				project.Lockfile = locks[0]
+			}
 			project.Inputs = []string{gp.manifest, lockPath, filepath.Join(gp.dir, "gradle.properties"), filepath.Join(b.dir, "gradle.properties")}
+			project.Inputs = append(project.Inputs, lockPaths[1:]...)
+			project.Inputs = append(project.Inputs, initScripts...)
 			if b.rootScript != nil {
 				project.Inputs = append(project.Inputs, b.rootScript.path)
 			}
@@ -286,25 +328,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			if gp.path == ":" && b.settings != nil {
 				scripts = append(scripts, b.settings)
 			}
-			// Repositories in the order Gradle prefers them: the project's
-			// own, those the root script gives every project, then the
-			// settings script's (dependencyResolutionManagement and
-			// pluginManagement).
-			var repos projectRepos
-			for _, s := range []*script{gp.script, b.rootScript, b.settings} {
-				if s == nil {
-					continue
-				}
-				libs, plugins := s.repositories()
-				for _, r := range libs {
-					repos.libs = appendRef(repos.libs, r)
-					repos.declaredIn(r, s.path)
-				}
-				for _, r := range plugins {
-					repos.plugins = appendRef(repos.plugins, r)
-					repos.declaredIn(r, s.path)
-				}
-			}
+			repos := gradleRepos(b, gp, warn)
 			for _, s := range scripts {
 				if s == nil {
 					continue
@@ -325,11 +349,144 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				}
 			}
 			a.setCreds(gp.manifest, creds)
+			a.setProxy(gp.manifest, proxies)
 			a.setGradleProject(gp.manifest, b.dir, gp.path)
 			projects = append(projects, project)
 		}
 	}
 	return projects
+}
+
+// repoHandler collects the declarations of one Gradle repository handler,
+// from one or more scripts, and its exclusiveContent filters.
+type repoHandler struct {
+	decls   []handlerDecl
+	filters []handlerFilter
+}
+
+type handlerDecl struct {
+	ref  repoRef
+	from string
+	// exclusive names the exclusiveContent block declaring it, or "".
+	exclusive string
+}
+
+type handlerFilter struct{ key, rules string }
+
+// add adds the declarations s makes in the given scopes.
+func (h *repoHandler) add(s *script, scopes ...repoScope) {
+	if s == nil {
+		return
+	}
+	repos, filters := s.repoDecls()
+	key := func(block int) string { return s.path + "\x00" + strconv.Itoa(block) }
+	for _, r := range repos {
+		if !slices.Contains(scopes, r.scope) {
+			continue
+		}
+		d := handlerDecl{ref: r.ref, from: s.path}
+		if r.exclusive >= 0 {
+			d.exclusive = key(r.exclusive)
+		}
+		h.decls = append(h.decls, d)
+	}
+	for _, f := range filters {
+		if slices.Contains(scopes, f.scope) {
+			h.filters = append(h.filters, handlerFilter{key(f.block), f.rules})
+		}
+	}
+}
+
+// resolve lists the handler's repositories with exclusiveContent applied:
+// Gradle (ExclusiveContentRepositorySpec) gives the repositories inside
+// forRepository the filter's includes, and every other repository of the
+// handler, whenever declared, the matching excludes.
+func (h *repoHandler) resolve(pr *projectRepos) []repoRef {
+	var out []repoRef
+	for _, d := range h.decls {
+		r := d.ref
+		for _, f := range h.filters {
+			rules := f.rules
+			if f.key != d.exclusive {
+				rules = excludeRules(rules)
+			}
+			if rules != "" {
+				r.content = appendRules(r.content, rules)
+			}
+		}
+		out = appendRef(out, r)
+		pr.declaredIn(r, d.from)
+	}
+	return out
+}
+
+func appendRules(content, rules string) string {
+	if content == "" {
+		return rules
+	}
+	return content + "\n" + rules
+}
+
+// gradleRepos chooses the repositories Gradle asks for gp's dependencies
+// (DefaultDependencyManagementServices.createRepositoriesSupplier in Gradle
+// 8): the project's own, declared by its script and by the root script's
+// allprojects and subprojects blocks, unless it has none or
+// repositoriesMode is PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS; then the
+// settings' dependencyResolutionManagement repositories. Plugins come from
+// pluginManagement's, and buildscript classpath dependencies from the
+// buildscript block's alone.
+func gradleRepos(b *gradleBuild, gp *gradleProject, warn func(string)) projectRepos {
+	var pr projectRepos
+	var project, settings, plugins, script repoHandler
+	if gp.path != ":" {
+		project.add(b.rootScript, scopeAll, scopeChildren)
+	}
+	project.add(gp.script, scopeProject, scopeAll)
+	script.add(gp.script, scopeScript)
+	mode := "PREFER_PROJECT"
+	if b.settings != nil {
+		settings.add(b.settings, scopeProject, scopeAll, scopeChildren, scopeSettings)
+		plugins.add(b.settings, scopePlugins)
+		if gp.path == ":" {
+			script.add(b.settings, scopeScript)
+		}
+		mode = b.settings.repositoriesMode()
+	}
+	projectLibs := project.resolve(&pr)
+	switch {
+	case mode == "PREFER_PROJECT" && len(projectLibs) > 0:
+		pr.libs = projectLibs
+	default:
+		if mode == "FAIL_ON_PROJECT_REPOS" && len(projectLibs) > 0 {
+			warn(fmt.Sprintf("%s declares repositories, but %s sets repositoriesMode to FAIL_ON_PROJECT_REPOS, so Gradle fails the build; guget uses the settings' repositories", gp.manifest, b.settings.path))
+		}
+		pr.from = nil
+		pr.libs = settings.resolve(&pr)
+	}
+	pr.plugins = plugins.resolve(&pr)
+	pr.script = script.resolve(&pr)
+	return pr
+}
+
+// gradleInitScripts are the init scripts Gradle runs for every build from
+// the Gradle user home: init.gradle(.kts) and init.d/*.gradle(.kts).
+func gradleInitScripts(home string) []string {
+	if home == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range []string{"init.gradle", "init.gradle.kts"} {
+		if path := filepath.Join(home, name); fileExists(path) {
+			out = append(out, path)
+		}
+	}
+	entries, _ := os.ReadDir(filepath.Join(home, "init.d"))
+	for _, e := range entries {
+		if !e.IsDir() && (strings.HasSuffix(e.Name(), ".gradle") || strings.HasSuffix(e.Name(), ".gradle.kts")) {
+			out = append(out, filepath.Join(home, "init.d", e.Name()))
+		}
+	}
+	return out
 }
 
 // loadCatalogs reads the build's version catalogs: gradle/libs.versions.toml
@@ -427,7 +584,11 @@ func (a *Adapter) finishGradleDep(dep *ecosystem.Dependency, b *gradleBuild, gp 
 	} else {
 		dep.Edit.Supported = true
 	}
-	if v, ok := gp.lock[dep.Name]; ok {
+	lock := gp.lock
+	if dep.Kind == "classpath" {
+		lock = gp.scriptLock
+	}
+	if v, ok := lock[dep.Name]; ok {
 		dep.Resolved = v
 	} else if isPlainVersion(dep.EffectiveSpec) {
 		dep.Resolved = dep.EffectiveSpec

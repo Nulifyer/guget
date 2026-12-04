@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -196,6 +197,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 		group, artifact string
 		repos           []string
 		creds           map[string]*credential
+		proxy           *proxyConfig
 		versions        []string
 		answered        string
 		err             error
@@ -231,13 +233,17 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			// Projects asking a repository with different credentials may
 			// get different answers, so they do not share a lookup.
 			creds := a.credsFor(project)
+			proxy := a.proxyFor(project)
 			key := group + ":" + artifact
 			for _, repo := range repos {
 				key += "\x00" + repo + "\x00" + credentialID(a.credIn(creds, repo))
 			}
+			if proxy != nil {
+				key += "\x00proxy=" + proxy.id
+			}
 			jb := jobs[key]
 			if jb == nil {
-				jb = &job{group: group, artifact: artifact, repos: repos, creds: creds}
+				jb = &job{group: group, artifact: artifact, repos: repos, creds: creds, proxy: proxy}
 				jobs[key] = jb
 			}
 			uses = append(uses, use{i, j, jb})
@@ -248,8 +254,41 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 		wg.Add(1)
 		go func(jb *job) {
 			defer wg.Done()
-			jb.versions, jb.answered, jb.err = a.lookup(ctx, jb.group, jb.artifact, jb.repos, jb.creds)
+			jb.versions, jb.answered, jb.err = a.lookup(withProxy(ctx, jb.proxy), jb.group, jb.artifact, jb.repos, jb.creds)
 		}(jb)
+	}
+	wg.Wait()
+	// A resolved version whose POM relocates the artifact is deprecated in
+	// favour of the new coordinates. The POM comes from the repository that
+	// answered, with its credentials.
+	type pomKey struct {
+		jb      *job
+		version string
+	}
+	var poms []pomKey
+	for _, u := range uses {
+		dep := projects[u.i].Dependencies[u.j]
+		k := pomKey{u.job, dep.Resolved}
+		if u.job.err == nil && strings.Contains(dep.Name, ":") && isPlainVersion(dep.Resolved) && slices.Contains(u.job.versions, dep.Resolved) && !slices.Contains(poms, k) {
+			poms = append(poms, k)
+		}
+	}
+	relocated := map[pomKey]string{}
+	var mu sync.Mutex
+	for _, k := range poms {
+		wg.Add(1)
+		go func(k pomKey) {
+			defer wg.Done()
+			p, _, err := a.getPOM(withProxy(ctx, k.jb.proxy), []string{k.jb.answered}, k.jb.creds, k.jb.group, k.jb.artifact, k.version)
+			if err != nil {
+				return
+			}
+			if msg := relocation(p); msg != "" {
+				mu.Lock()
+				relocated[k] = msg
+				mu.Unlock()
+			}
+		}(k)
 	}
 	wg.Wait()
 	var audit []advisoryUse
@@ -270,6 +309,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			current = Versioning{}.Floor(dep.EffectiveSpec)
 		}
 		result.Latest = pickLatest(u.job.versions, current)
+		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
 		switch {
 		case !a.public(u.job.answered):
 			// Coordinates from the project's own repository may be private.

@@ -109,7 +109,10 @@ func TestRepositoryForms(t *testing.T) {
 }`,
 	} {
 		s := lexScript(name, []byte(src))
-		libs, _ := s.repositories()
+		var libs []repoRef
+		for _, r := range s.declaredRepos() {
+			libs = append(libs, r.ref)
+		}
 		var ids []string
 		for _, r := range libs {
 			ids = append(ids, r.id+r.url)

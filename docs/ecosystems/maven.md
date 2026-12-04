@@ -13,16 +13,20 @@ to update a Gradle lockfile.
 
 | File | What Guget reads |
 | --- | --- |
-| `pom.xml` | `<parent>`, `<dependencies>`, `<dependencyManagement>`, `<build><plugins>`, `<pluginManagement>`, `<extensions>`, `<properties>`, `<repositories>`, `<pluginRepositories>`, and `<modules>`, including the modules of profiles. |
+| `pom.xml` | `<parent>`, `<dependencies>`, `<dependencyManagement>`, `<build><plugins>`, `<pluginManagement>`, `<extensions>`, `<properties>`, `<repositories>`, `<pluginRepositories>`, and `<modules>`, including the modules of profiles, and the repositories of active profiles. |
 | Parent POMs | The POM at `<relativePath>` (`../pom.xml` by default), or another POM of the workspace with the parent's coordinates, for properties, managed versions, and repositories. |
-| `settings.gradle`, `settings.gradle.kts` | `include`, `projectDir`, `rootProject.name`, `includeBuild`, catalogs named in `versionCatalogs`, `pluginManagement` and `dependencyResolutionManagement` repositories, and plugins. |
-| `build.gradle`, `build.gradle.kts` | `dependencies`, `constraints`, `plugins`, `repositories` with their content filters, and string variables and extra properties that hold versions. |
+| `settings.gradle`, `settings.gradle.kts` | `include`, `projectDir`, `rootProject.name`, `includeBuild`, catalogs named in `versionCatalogs`, `pluginManagement` and `dependencyResolutionManagement` repositories, `repositoriesMode`, and plugins. |
+| `build.gradle`, `build.gradle.kts` | `dependencies`, `constraints`, `plugins`, `repositories` with their content filters and `exclusiveContent`, and string variables and extra properties that hold versions. |
 | `gradle/libs.versions.toml` and other catalogs | `[versions]`, `[libraries]`, `[plugins]`, and `[bundles]`. |
-| `gradle.properties` | Properties a build script reads a version or a credential from, in the project's folder and the build's root. |
-| `~/.gradle/gradle.properties` | Properties a build script reads a credential from. `GRADLE_USER_HOME` moves it. |
+| `gradle.properties` | Properties a build script reads a version or a credential from, in the project's folder and the build's root. The build root's `systemProp.http.proxyHost` and related properties, for the proxy. |
+| `~/.gradle/gradle.properties` | Properties a build script reads a credential from, and proxy properties, which win over the build's. `GRADLE_USER_HOME` moves it. |
+| `~/.gradle/init.gradle`, `~/.gradle/init.d/*.gradle(.kts)` | Nothing. Guget warns that they exist, because they can change a build's repositories. |
 | `gradle.lockfile` | The installed version of each locked module. |
-| `~/.m2/settings.xml` | `<mirrors>`, which replace the repositories they mirror, and `<servers>`, which hold their credentials. A `-s` or `--settings` in `MAVEN_ARGS` names another file. |
-| `conf/settings.xml` of the Maven installation | The same, for every user. The user's file wins for a mirror or server with the same ID. Guget finds the installation through `MAVEN_HOME` or the `mvn` on `PATH`, unless `MAVEN_ARGS` names a file with `-gs` or `--global-settings`. |
+| `buildscript-gradle.lockfile`, `settings-gradle.lockfile` | The installed version of each locked `classpath` dependency. |
+| `gradle/verification-metadata.xml` | The checksum kinds it holds, so a lockfile update also updates it. |
+| `~/.m2/settings.xml` | `<mirrors>`, which replace the repositories they mirror; `<servers>`, which hold their credentials; `<profiles>` and `<activeProfiles>`, whose repositories the project uses; and `<proxies>`. A `-s` or `--settings` in `MAVEN_ARGS` names another file. |
+| `conf/settings.xml` of the Maven installation | The same, for every user. The user's file wins for a mirror, server, proxy, or profile with the same ID. Guget finds the installation through `MAVEN_HOME` or the `mvn` on `PATH`, unless `MAVEN_ARGS` names a file with `-gs` or `--global-settings`. |
+| `~/.m2/settings-security.xml` | The master password of encrypted passwords in `settings.xml`. A `-Dsettings.security=<file>` in `MAVEN_ARGS` or `MAVEN_OPTS` names another file. |
 
 A POM's projects are its modules, followed through `<modules>`. A Gradle
 build's projects are the root and each project `settings.gradle` includes.
@@ -45,23 +49,96 @@ workspace, or a version managed by a parent or a BOM outside the workspace.
 
 The repositories a project uses are its sources.
 `guget sources --ecosystem maven` and the TUI's `s` panel list them, public
-repositories first.
+repositories first. Each source row shows the scope `libraries`, `plugins`,
+or `all`, with any content filter. Guget asks a repository about a package
+only when Maven or Gradle would ask it, in the same order, so a private
+package's name never reaches a repository the build does not use for it.
 
-- Maven asks the repositories the POM and its parents declare, in that
-  order, then Maven Central, which every POM inherits. A repository with the
-  ID `central` replaces Maven Central. A `<mirror>` in `~/.m2/settings.xml`
-  replaces each repository it mirrors, as Maven does: a mirror naming the
-  repository's ID wins over `*`, `external:*`, and `external:http:*`, and
-  `!id` excludes a repository.
-  `<pluginRepositories>` serve plugins and extensions.
-- Gradle asks exactly the repositories the build declares: the project's
-  own, the root script's, then `dependencyResolutionManagement` in the
-  settings. Content filters such as `includeGroup` and `excludeModule` are
-  honored. Plugins come from the `pluginManagement` repositories, or the
-  Gradle Plugin Portal when none are declared. `mavenLocal()` is never asked.
+### Maven
 
-Each source row shows the scope `libraries`, `plugins`, or `all`, with any
-content filter.
+Maven asks repositories in this order:
+
+1. The repositories of the active `settings.xml` profiles. A profile is
+   active when `<activeProfiles>` names it, when it is active by default,
+   or when `-P` in `MAVEN_ARGS` names it. `-P !id` deactivates it.
+2. The repositories of the POM's active profiles. A POM profile is active
+   when `<activeProfiles>` or `-P` names it. A POM profile active by default
+   is active only while no other profile of that POM is.
+3. The POM's own repositories, then its parents'.
+4. Maven Central, which every POM inherits.
+
+Each profile Maven activates puts its repositories in front of the ones
+before it, so the last active profile comes first. A repository keeps the
+first place its ID appears, and later ones with the same ID are dropped. A
+repository with the ID `central`, in a profile or a POM, replaces Maven
+Central, so a company repository named `central` keeps every lookup away
+from Maven Central. `<pluginRepositories>` serve plugins and extensions in
+the same way.
+
+A `<mirror>` in `~/.m2/settings.xml` replaces each repository it mirrors,
+as Maven does: a mirror naming the repository's ID wins over `*`,
+`external:*`, and `external:http:*`, and `!id` excludes a repository.
+
+Guget does not evaluate profile activation by JDK, operating system,
+property, or file, or read `-P` from `.mvn/maven.config`.
+
+### Gradle
+
+Gradle asks only the repositories the build declares:
+
+- A project's repositories are those in its own `repositories { }` block and
+  in the root script's `allprojects { }` and `subprojects { }` blocks. The
+  root script's own top-level `repositories { }` block serves only the root
+  project.
+- When a project declares any repositories, Gradle uses them and ignores the
+  settings' `dependencyResolutionManagement` repositories. A project with
+  none uses the settings' repositories.
+- With `repositoriesMode` set to `PREFER_SETTINGS` or
+  `FAIL_ON_PROJECT_REPOS`, Gradle uses only the settings' repositories.
+  With `FAIL_ON_PROJECT_REPOS`, Gradle fails the build when a project
+  declares repositories, and Guget warns.
+- `classpath` dependencies of a `buildscript { }` block come from that
+  block's repositories alone.
+- Plugins come from the `pluginManagement` repositories, or the Gradle
+  Plugin Portal when none are declared.
+
+Content filters such as `includeGroup` and `excludeModule` are honored.
+`exclusiveContent { forRepository { ... } filter { ... } }` sends the
+groups and modules its filter includes to its repository only. No other
+repository of the same block, Maven Central included, is asked for them,
+even when it is declared first:
+
+```kotlin
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { url = uri("https://repo.corp.example/m2") } }
+        filter { includeGroup("com.corp") }
+    }
+}
+```
+
+`mavenLocal()` is never asked. An init script in `~/.gradle/init.gradle` or
+`~/.gradle/init.d/` runs before every build and can change its repositories.
+Guget does not run or read init scripts, so it warns when one exists.
+
+### Proxies
+
+Guget sends repository requests through the proxy Maven or Gradle would use:
+
+- For Maven, the first active `<proxy>` in `settings.xml` whose
+  `<protocol>` matches the repository's. A proxy for `http` also serves
+  `https` repositories when there is no `https` proxy, as Maven does. Hosts
+  in `<nonProxyHosts>`, such as `localhost|*.corp.example`, are reached
+  directly. `<username>` and `<password>` go to the proxy.
+- For Gradle, the `systemProp.https.proxyHost`, `proxyPort`, `proxyUser`, and
+  `proxyPassword` properties for `https` repositories, and the
+  `systemProp.http.*` ones for `http` repositories, from
+  `~/.gradle/gradle.properties` or the build's root `gradle.properties`.
+  `systemProp.http.nonProxyHosts` applies to both.
+
+Without a configured proxy, Guget uses the `HTTPS_PROXY`, `HTTP_PROXY`, and
+`NO_PROXY` environment variables.
 
 ### Credentials
 
@@ -101,10 +178,14 @@ Guget sends `<username>` and `<password>` as basic authentication, and each
 `<httpHeaders>` property as a header. `${env.NAME}` and `${user.home}` are
 replaced as Maven replaces them.
 
-Guget does not decrypt a password encrypted with `settings-security.xml`,
-written as `{...}`. It warns that it cannot use that server, names the
-server, and asks the repository without credentials. Use `${env.NAME}` for
-the password instead.
+A server or proxy password encrypted with `mvn --encrypt-password`, written
+as `{...}`, is decrypted with the master password in
+`~/.m2/settings-security.xml`, as Maven 3 does, following a `<relocation>`
+to another file. Guget warns, names the server, and asks the repository
+without credentials when `settings-security.xml` is missing or its master
+password does not decrypt the value. Maven 4's encrypted format,
+`{[name=...,cipher=...]...}`, is not decrypted: Guget warns the same way.
+Use `${env.NAME}` for that password instead.
 
 For Gradle, the repository's `credentials` block holds the credentials.
 Guget reads these forms:
@@ -158,9 +239,10 @@ Package names are `groupId:artifactId`.
   and returns that package alone, or nothing. The query never goes to a
   search service, so it is safe for private artifacts.
 - Any other query goes to Maven Central's search API at
-  `search.maven.org`. It finds artifacts on Maven Central only. Private
-  repositories such as Nexus and Artifactory have no search API Guget can
-  rely on, so look up a private artifact by its exact `group:artifact`.
+  `search.maven.org`. It finds artifacts on Maven Central only. Nexus
+  (`/service/rest/v1/search`) and Artifactory (`/api/search/gavc`) have
+  search APIs, but Guget does not use them yet, so look up a private
+  artifact by its exact `group:artifact`.
 - A Gradle build that does not declare `mavenCentral()` has no search
   service. Guget refuses free-text queries there and asks for the exact
   `group:artifact`.
@@ -175,6 +257,12 @@ in Maven's order. The newest stable version's POM supplies the description,
 license, authors, and source repository; a parent POM supplies the ones the
 POM inherits. A POM that declares a `<relocation>` marks the package as
 relocated, with the new coordinates.
+
+When Guget checks for updates, it also reads the POM of each dependency's
+installed version from the repository that listed it. If that POM declares
+a `<relocation>`, the dependency is marked deprecated with
+`relocated to <group>:<artifact>` and the relocation's message. Maven still
+resolves a relocated artifact, with a warning.
 
 In a Gradle project, a plugin ID such as `org.jetbrains.kotlin.jvm` is looked
 up through its marker artifact, `org.jetbrains.kotlin.jvm.gradle.plugin`.
@@ -215,8 +303,11 @@ Maven allows one declaration of each artifact in `<dependencies>`. Guget
 refuses to add an artifact already declared there, in any scope. Change the
 existing declaration instead.
 
-Maven has no command that adds a dependency, so there is no tool output to
-copy. Guget's oracle tests check that Maven resolves the result: the added
+Since maven-dependency-plugin 3.11.0, Maven can add and remove a dependency
+with `mvn dependency:add` and `mvn dependency:remove`. Guget edits the POM
+itself, without running Maven, and does not yet follow those goals' options,
+such as `-Dalign=true`, which leaves out a version the POM already manages.
+Guget's oracle tests check that Maven resolves the result: the added
 dependency appears in `mvn dependency:tree` with its scope.
 
 ## Add a package to a Gradle project
@@ -273,7 +364,7 @@ block. The `dependencies` blocks inside `buildscript`, `subprojects`, and
 at its end. A Gradle root project with only a settings file has no build
 script to add to.
 
-Gradle has no command that adds a dependency either. The oracle tests check
+Gradle has no command that adds a dependency. The oracle tests check
 that `gradle dependencies` resolves the added library in the configuration
 it was added to.
 
@@ -331,19 +422,41 @@ rule.
 
 Maven has no lockfile. Guget runs nothing after a Maven change.
 
-A Gradle project with dependency locking has a `gradle.lockfile`. After an
-update, add, or remove, `guget restore` and `--restore` run, in the build's
+A Gradle project with dependency locking has a `gradle.lockfile`, and a
+`buildscript-gradle.lockfile` when it locks its build script's classpath. The
+root project may also have a `settings-gradle.lockfile`. After an update,
+add, or remove, `guget restore` and `--restore` run, in the build's
 directory:
 
 ```bash
 ./gradlew :app:dependencies --update-locks com.example:lib
 ```
 
-The coordinates are the dependencies Guget changed, and every declaration
-that shares their catalog version or property. When nothing is listed, such
-as after a removal, Guget runs `--write-locks`, which re-resolves the whole
-lockfile. Guget uses `gradlew` from the build's directory, `sh gradlew` when
-the wrapper is not executable, `gradlew.bat` on Windows, or `gradle` from
+The coordinates are the dependencies Guget changed or removed, and every
+declaration that shares their catalog version or property. `--update-locks`
+leaves every other locked version alone, so a dynamic version such as `1.+`
+is not re-resolved, and lets a removed module and what only it needed drop
+out of the lockfile. Guget runs `--write-locks`, which re-resolves every
+lock, only when nothing is listed, or when a plugin changed in a build that
+locks its build script's classpath, where the plugin's implementation is
+locked under coordinates the plugin ID does not name. A plugin change in a
+build without a `buildscript-gradle.lockfile` needs no lockfile update.
+
+When the build has `gradle/verification-metadata.xml`, the same command also
+updates it, with the checksum kinds the file already uses, and `pgp` when it
+verifies signatures:
+
+```bash
+./gradlew :app:dependencies --update-locks com.example:lib --write-verification-metadata pgp,sha256
+```
+
+A build that verifies dependencies but has no lockfile runs
+`./gradlew help --write-verification-metadata sha256`. Gradle marks the
+entries it adds with `origin="Generated by Gradle"`. Review them before you
+commit them, because Gradle records whatever checksums it downloaded.
+
+Guget uses `gradlew` from the build's directory, `sh gradlew` when the
+wrapper is not executable, `gradlew.bat` on Windows, or `gradle` from
 `PATH`.
 
 ## Dependency trees
@@ -374,9 +487,11 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 
 ## Limits
 
-- Guget does not decrypt passwords encrypted with `settings-security.xml`,
-  read credentials from an init script or a plugin, or use AWS or Google
+- Guget does not decrypt Maven 4's encrypted passwords, read repositories
+  or credentials from an init script or a plugin, or use AWS or Google
   Cloud credentials.
+- Guget does not evaluate profile activation by JDK, operating system,
+  property, or file, or read `.mvn/maven.config`.
 - Free-text search covers Maven Central only. Google's Maven repository, the
   Gradle Plugin Portal, and private repositories need the exact
   `group:artifact`.
@@ -399,9 +514,16 @@ open the workspace that holds the parent.
 no credentials it could use for that repository. Check that its source row
 is marked as authenticated, and look for a warning when Guget loads the
 workspace. For Maven, the `<server>` ID must match the repository's ID, or
-the ID of the mirror that replaces it. Replace an encrypted password with
+the ID of the mirror that replaces it. An encrypted password needs
+`~/.m2/settings-security.xml`; replace a Maven 4 encrypted password with
 `${env.NAME}`. For Gradle, set the environment variable or Gradle property
 the `credentials` block reads.
+
+**A company repository times out, but Maven or Gradle reaches it.** The build
+tool may reach it through a proxy that Guget does not see. Guget reads the
+proxy from `<proxies>` in `settings.xml` and from the `systemProp.*.proxy*`
+properties in `gradle.properties`, not from `MAVEN_OPTS`, `GRADLE_OPTS`, or
+`-D` options.
 
 **Search finds nothing for an internal artifact.** Free-text search covers
 Maven Central only. Type the exact `group:artifact`.

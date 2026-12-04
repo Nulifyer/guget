@@ -59,7 +59,7 @@ func TestReadSettingsServers(t *testing.T) {
     <mirror><id>shared</id><mirrorOf>*</mirrorOf><url>https://user-shared.test/</url></mirror>
   </mirrors>
 </settings>`)
-	s := readSettings(user, global)
+	s := readSettings(user, global, filepath.Join(dir, "none.xml"))
 
 	if got := s.servers["corp"].cred.auth; got != fetch.BasicAuth("deploy", "s3cret") {
 		t.Errorf("corp: the user's server should win and ${env.} expand; auth = %q", got)

@@ -74,10 +74,12 @@ func outputTail(outputs ...[]byte) string {
 // resolves POMs only, and reads its TGF output. A Gradle project with
 // dependency locking is read from gradle.lockfile, which records every
 // locked module but not what requires what; without one, guget runs
-// "gradle dependencies" for the runtime classpath and reads its tree.
+// "gradle dependencies" for the runtime classpath and reads its tree. The
+// buildscript and settings lockfiles lock the build's own classpath, not
+// the project's, so they are not read as its graph.
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	if project.Tool == "gradle" {
-		if project.Lockfile != "" {
+		if project.Lockfile != "" && filepath.Base(project.Lockfile) == "gradle.lockfile" {
 			data, err := os.ReadFile(project.Lockfile)
 			if err != nil {
 				return ecosystem.Graph{}, err

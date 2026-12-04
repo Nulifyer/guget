@@ -253,9 +253,14 @@ dependencies {
 		}
 	}
 	rootProject := findProject(t, projects, "notations")
-	want := []repoRef{{id: idGoogle}, {url: "https://maven.example.com/releases/"}, {url: "https://other.example.com/m2/"}}
+	// allprojects repositories serve the libraries; buildscript's serve the
+	// classpath dependencies alone.
+	want := []repoRef{{url: "https://maven.example.com/releases/"}, {url: "https://other.example.com/m2/"}}
 	if got := a.repos[rootProject.Manifest].libs; !slices.Equal(got, want) {
 		t.Errorf("repositories = %+v, want %+v", got, want)
+	}
+	if got, want := a.repos[rootProject.Manifest].script, []repoRef{{id: idGoogle}}; !slices.Equal(got, want) {
+		t.Errorf("buildscript repositories = %+v, want %+v", got, want)
 	}
 	if rel(root, rootProject.Manifest) != "build.gradle" {
 		t.Errorf("root manifest = %s", rootProject.Manifest)
@@ -427,7 +432,8 @@ func TestMalformedInputDoesNotPanic(t *testing.T) {
 			s.decls()
 			s.defs()
 			s.settings()
-			s.repositories()
+			s.repoDecls()
+			s.repositoriesMode()
 		}
 	}
 	for _, in := range []string{"[libraries]\nx = { module = 1 }", "[versions]\na = [", "a.b = 'x'\n[[plugins]]\n", ""} {

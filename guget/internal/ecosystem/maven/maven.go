@@ -46,6 +46,11 @@ type Options struct {
 	// that MAVEN_ARGS passes, else conf/settings.xml of $MAVEN_HOME or of
 	// the mvn on PATH.
 	MavenGlobalSettings string
+	// MavenSettingsSecurity is the settings-security.xml holding the master
+	// password of encrypted settings.xml passwords; empty means the
+	// -Dsettings.security that MAVEN_ARGS or MAVEN_OPTS passes, else
+	// ~/.m2/settings-security.xml.
+	MavenSettingsSecurity string
 	// GradleUserHome is the directory whose gradle.properties Gradle builds
 	// read; empty means $GRADLE_USER_HOME, else ~/.gradle.
 	GradleUserHome string
@@ -62,6 +67,7 @@ type Adapter struct {
 	osv                     *osv.Client
 	settingsXML             string
 	globalSettingsXML       string
+	securityXML             string
 	gradleUserHome          string
 	search                  string
 	run                     Runner
@@ -87,6 +93,16 @@ type Adapter struct {
 	// answered for a name in Assess, or "" once a non-public one has.
 	maybePrivate map[string]bool
 	answered     map[string]string
+	// proxies holds, for each manifest, how its project reaches
+	// repositories; absent means directly (or as the environment says).
+	proxies map[string]*proxyConfig
+	// removed holds, for each manifest, the coordinates RemoveDependency
+	// took out, so RefreshCommands can update just their locks.
+	removed map[string][]string
+	// locks holds, for each Gradle manifest, its dependency lockfiles that
+	// exist: gradle.lockfile, buildscript-gradle.lockfile, and for the root
+	// project, settings-gradle.lockfile.
+	locks map[string][]string
 }
 
 type gradleRef struct{ dir, path string }
@@ -95,10 +111,11 @@ func New(opts Options) *Adapter {
 	a := &Adapter{
 		fetch:   fetch.New(fetch.Options{HTTP: originBound(opts.HTTP), MaxInFlight: maxInFlight}),
 		central: withSlash(opts.Central), google: withSlash(opts.Google), portal: withSlash(opts.PluginPortal),
-		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings,
+		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings, securityXML: opts.MavenSettingsSecurity,
 		gradleUserHome: opts.GradleUserHome, search: opts.Search, run: opts.Run, creds: map[string]map[string]*credential{},
 		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, aggregators: map[string]string{},
 		maybePrivate: map[string]bool{}, answered: map[string]string{},
+		proxies: map[string]*proxyConfig{}, removed: map[string][]string{}, locks: map[string][]string{},
 	}
 	if a.central == "" {
 		a.central = DefaultCentral

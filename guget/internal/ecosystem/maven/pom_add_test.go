@@ -300,3 +300,30 @@ func TestRemovePOMRejectsStaleIndex(t *testing.T) {
 		t.Error("out-of-range index accepted")
 	}
 }
+
+// A version the parent in the workspace manages at the requested value is
+// left out, so the managed entry keeps owning it; another version is
+// written as a literal.
+func TestAddPOMLeavesOutManagedVersion(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"pom.xml": `<project><groupId>g</groupId><artifactId>parent</artifactId><version>1</version><packaging>pom</packaging>
+  <modules><module>app</module></modules>
+  <properties><lib.version>2.0</lib.version></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>${lib.version}</version></dependency>
+  </dependencies></dependencyManagement>
+</project>`,
+		"app/pom.xml": "<project>\n  <parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent>\n  <artifactId>app</artifactId>\n</project>\n",
+	})
+	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
+	app := findProject(t, loadTree(t, a, root), "app")
+	for version, want := range map[string]bool{"2.0": false, "2.1": true} {
+		changes, err := a.AddDependency(app, "com.example:lib", version, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(changes[0].After), "<version>"+version+"</version>"); got != want {
+			t.Errorf("adding %s writes a version = %v, want %v:\n%s", version, got, want, changes[0].After)
+		}
+	}
+}

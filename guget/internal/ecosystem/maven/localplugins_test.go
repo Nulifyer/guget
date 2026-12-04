@@ -2,6 +2,7 @@ package maven
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -127,8 +128,9 @@ dependencies {
 	}
 	repos.mu.Unlock()
 	sort.Strings(hit)
-	want := []string{"google/com/android/application/com.android.application.gradle.plugin", "google/com/android/tools/build/gradle"}
-	if len(hit) != len(want) || hit[0] != want[0] || hit[1] != want[1] {
+	// The resolved library's POM is read for a relocation.
+	want := []string{"google/com/android/application/com.android.application.gradle.plugin", "google/com/android/tools/build/gradle", "google/com/android/tools/build/gradle/8.2.2/gradle-8.2.2.pom"}
+	if !slices.Equal(hit, want) {
 		t.Errorf("requested %v, want %v", hit, want)
 	}
 }

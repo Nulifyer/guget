@@ -382,24 +382,91 @@ func (s *pomSet) managedVersion(p *pomFile, d pomDecl) (versionInfo, string) {
 	return versionInfo{}, "no version declared"
 }
 
+// activeProfiles are q's profiles Maven activates: those named by the
+// active profile ids (settings.xml <activeProfiles> and -P), else those
+// active by default, less those -P deactivates. Activation by JDK, OS,
+// property, or file is not evaluated.
+func activeProfiles(q *pomFile, active, inactive []string) []*xmlNode {
+	var named, byDefault []*xmlNode
+	for _, prof := range q.root.child("profiles").all("profile") {
+		id := strings.TrimSpace(prof.childText("id"))
+		switch {
+		case slices.Contains(inactive, id):
+		case slices.Contains(active, id):
+			named = append(named, prof)
+		case strings.EqualFold(strings.TrimSpace(prof.path("activation", "activeByDefault").textOrEmpty()), "true"):
+			byDefault = append(byDefault, prof)
+		}
+	}
+	if len(named) > 0 {
+		return named
+	}
+	return byDefault
+}
+
+// declaredRepoRef is a repository and the file declaring it.
+type declaredRepoRef struct {
+	ref  repoRef
+	from string
+}
+
+// injectRepos puts a profile's repositories before those already there,
+// replacing any with the same id, as Maven's profile injection does
+// (MavenModelMerger, source dominant).
+func injectRepos(profile, model []declaredRepoRef) []declaredRepoRef {
+	out := slices.Clone(profile)
+	for _, r := range model {
+		if !slices.ContainsFunc(out, func(x declaredRepoRef) bool { return x.ref.id != "" && x.ref.id == r.ref.id }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // repositories lists the http(s) repositories p and its ancestors declare,
-// in Maven's order (the POM's own first), with their ids and without
-// credentials: <repositories> serve dependencies, <pluginRepositories>
-// serve plugins and extensions.
-func (s *pomSet) repositories(p *pomFile) projectRepos {
+// in Maven's order, with their ids and without credentials: <repositories>
+// serve dependencies, <pluginRepositories> serve plugins and extensions.
+// For each POM, its active profiles' repositories come before its own, and
+// for p itself the active settings.xml profiles' come before those
+// (DefaultModelBuilder injects them last, each in front). A child's
+// repository wins over an ancestor's with the same id.
+func (s *pomSet) repositories(p *pomFile, external []settingsProfile, active, inactive []string) projectRepos {
 	var out projectRepos
-	for _, q := range s.chain(p) {
-		for _, section := range []struct {
-			list, item string
-			into       *[]repoRef
-		}{{"repositories", "repository", &out.libs}, {"pluginRepositories", "pluginRepository", &out.plugins}} {
-			for _, repo := range q.root.child(section.list).all(section.item) {
-				if u := cleanRepoURL(s.interpolate(q, repo.childText("url"))); u != "" {
-					r := repoRef{id: repo.childText("id"), url: u}
-					*section.into = appendRef(*section.into, r)
-					out.declaredIn(r, q.path)
-				}
+	read := func(q *pomFile, n *xmlNode, list, item string) []declaredRepoRef {
+		var refs []declaredRepoRef
+		for _, repo := range n.child(list).all(item) {
+			if u := cleanRepoURL(s.interpolate(q, repo.childText("url"))); u != "" {
+				refs = append(refs, declaredRepoRef{repoRef{id: strings.TrimSpace(repo.childText("id")), url: u}, q.path})
 			}
+		}
+		return refs
+	}
+	for _, q := range s.chain(p) {
+		libs := read(q, q.root, "repositories", "repository")
+		plugins := read(q, q.root, "pluginRepositories", "pluginRepository")
+		for _, prof := range activeProfiles(q, active, inactive) {
+			libs = injectRepos(read(q, prof, "repositories", "repository"), libs)
+			plugins = injectRepos(read(q, prof, "pluginRepositories", "pluginRepository"), plugins)
+		}
+		if q == p {
+			for _, ext := range external {
+				var el, ep []declaredRepoRef
+				for _, r := range ext.libs {
+					el = append(el, declaredRepoRef{r, ext.from})
+				}
+				for _, r := range ext.plugins {
+					ep = append(ep, declaredRepoRef{r, ext.from})
+				}
+				libs, plugins = injectRepos(el, libs), injectRepos(ep, plugins)
+			}
+		}
+		for _, r := range libs {
+			out.libs = appendRepo(out.libs, r.ref)
+			out.declaredIn(r.ref, r.from)
+		}
+		for _, r := range plugins {
+			out.plugins = appendRepo(out.plugins, r.ref)
+			out.declaredIn(r.ref, r.from)
 		}
 	}
 	return out
@@ -462,6 +529,18 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 		}
 	}
 
+	// The settings.xml profiles and -P options apply to every project.
+	settings := a.mavenSettings()
+	argActive, argInactive := mavenArgsProfiles(os.Getenv("MAVEN_ARGS"))
+	external := activeSettingsProfiles(settings, argActive, argInactive)
+	active := append(slices.Clone(settings.activeProfiles), argActive...)
+	proxies := a.mavenProxies()
+	warn := warnOnce(warnings)
+	if len(order) > 0 {
+		for _, problem := range settings.problems {
+			warn(problem)
+		}
+	}
 	var projects []ecosystem.Project
 	for _, path := range order {
 		p := set.files[path]
@@ -476,9 +555,10 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 			project.Dependencies = append(project.Dependencies, a.pomDependency(set, p, d))
 		}
 		project.Inputs = a.pomInputs(set, p, aggregator)
-		repos := set.repositories(p)
+		repos := set.repositories(p, external, active, argInactive)
 		a.setRepos(path, repos)
-		a.setCreds(path, a.mavenCredentials(repos, warnOnce(warnings)))
+		a.setCreds(path, a.mavenCredentials(repos, warn))
+		a.setProxy(path, proxies)
 		projects = append(projects, project)
 	}
 	return projects
@@ -529,8 +609,8 @@ func (a *Adapter) pomDependency(set *pomSet, p *pomFile, d pomDecl) ecosystem.De
 
 // pomInputs are the files whose change alters what Load reports for p: the
 // POM, its ancestors (or where a missing parent would be), the aggregators
-// that list it as a module, and the settings.xml files whose mirrors and
-// servers apply.
+// that list it as a module, the settings.xml files whose mirrors, servers,
+// profiles, and proxies apply, and settings-security.xml.
 func (a *Adapter) pomInputs(set *pomSet, p *pomFile, aggregator map[string]string) []string {
 	chain := set.chain(p)
 	var out []string
@@ -543,7 +623,7 @@ func (a *Adapter) pomInputs(set *pomSet, p *pomFile, aggregator map[string]strin
 	for agg := aggregator[p.path]; agg != "" && !slices.Contains(out, agg); agg = aggregator[agg] {
 		out = append(out, agg)
 	}
-	for _, path := range []string{a.mavenSettingsPath(), a.mavenGlobalSettingsPath()} {
+	for _, path := range []string{a.mavenSettingsPath(), a.mavenGlobalSettingsPath(), a.mavenSecurityPath()} {
 		if path != "" {
 			out = appendUnique(out, path)
 		}

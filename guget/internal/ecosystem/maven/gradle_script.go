@@ -547,19 +547,52 @@ var contentRules = map[string]int{
 	"excludeGroup": 1, "excludeGroupByRegex": 1, "excludeGroupAndSubgroups": 1, "excludeModule": 2, "excludeModuleByRegex": 2,
 }
 
-// repositories lists the repositories the script declares, in order:
-// predefined ones (mavenCentral(), google { content { ... } }) and http(s)
-// maven { url } ones, each with its content filter. Those under
-// pluginManagement serve plugins; the rest serve libraries.
-func (s *script) repositories() (libs, plugins []repoRef) {
-	for _, r := range s.declaredRepos() {
-		if s.underBlock(r.tok, "pluginManagement") {
-			plugins = appendRef(plugins, r.ref)
-		} else {
-			libs = appendRef(libs, r.ref)
+// repoScope is the repository handler a declaration adds to. Gradle keeps
+// one per project, one in the settings for dependencyResolutionManagement,
+// one for pluginManagement, and one per buildscript block.
+type repoScope int
+
+const (
+	scopeProject  repoScope = iota // the script's own project: repositories { }
+	scopeAll                       // allprojects { repositories { } }: this project and the ones below
+	scopeChildren                  // subprojects { repositories { } }: the projects below only
+	scopeSettings                  // dependencyResolutionManagement { repositories { } }
+	scopePlugins                   // pluginManagement { repositories { } }
+	scopeScript                    // buildscript { repositories { } }: the script's own classpath
+)
+
+// repoScope is the handler a repository declared at token i adds to.
+func (s *script) repoScope(i int) repoScope {
+	switch {
+	case s.underBlock(i, "pluginManagement"):
+		return scopePlugins
+	case s.underBlock(i, "buildscript"):
+		return scopeScript
+	case s.underBlock(i, "dependencyResolutionManagement"):
+		return scopeSettings
+	case s.underBlock(i, "subprojects"):
+		return scopeChildren
+	case s.underBlock(i, "allprojects"):
+		return scopeAll
+	}
+	return scopeProject
+}
+
+// repositoriesMode is the settings script's
+// dependencyResolutionManagement.repositoriesMode: PREFER_PROJECT (the
+// default), PREFER_SETTINGS, or FAIL_ON_PROJECT_REPOS.
+func (s *script) repositoriesMode() string {
+	mode := "PREFER_PROJECT"
+	for i, t := range s.toks {
+		if t.kind != tIdent || !s.underBlock(i, "dependencyResolutionManagement") {
+			continue
+		}
+		switch t.text {
+		case "PREFER_PROJECT", "PREFER_SETTINGS", "FAIL_ON_PROJECT_REPOS":
+			mode = t.text
 		}
 	}
-	return libs, plugins
+	return mode
 }
 
 // declaredRepo is one repository declaration of a script.
@@ -567,13 +600,43 @@ type declaredRepo struct {
 	tok   int // the declaring token
 	block int // the repository's own { } block, or -1
 	ref   repoRef
+	scope repoScope
+	// exclusive is the exclusiveContent block whose forRepository declares
+	// the repository, or -1.
+	exclusive int
+}
+
+// exclusiveFilter is the filter of an exclusiveContent block: the
+// artifacts it matches come only from the repositories its forRepository
+// declares, and no other repository of the same handler is asked for them.
+type exclusiveFilter struct {
+	block int
+	scope repoScope
+	rules string // include rules, in repoRef.content's form
 }
 
 // declaredRepos lists the script's repository declarations in order, each
 // with its content filter.
 func (s *script) declaredRepos() []declaredRepo {
-	type declared = declaredRepo
-	var repos []declared
+	repos, _ := s.repoDecls()
+	return repos
+}
+
+// repoDecls lists the script's repository declarations in order, each with
+// its own content filter, and its exclusiveContent filters.
+func (s *script) repoDecls() ([]declaredRepo, []exclusiveFilter) {
+	var repos []declaredRepo
+	declared := func(tok, block int, ref repoRef) declaredRepo {
+		d := declaredRepo{tok: tok, block: block, ref: ref, scope: s.repoScope(tok), exclusive: -1}
+		for b := s.toks[tok].block; b >= 0; b = s.blocks[b].parent {
+			label := s.blocks[b].label
+			if p := s.blocks[b].parent; (label == "forRepository" || label == "forRepositories") && p >= 0 && s.blocks[p].label == "exclusiveContent" {
+				d.exclusive = p
+				break
+			}
+		}
+		return d
+	}
 	// blockAfter is the block a { at token k opens, or -1 when there is
 	// none at k.
 	blockAfter := func(k int) int {
@@ -611,9 +674,9 @@ func (s *script) declaredRepos() []declaredRepo {
 			// google(), google { ... }, google() { ... }
 			switch {
 			case s.isPunct(i+1, "(") && s.isPunct(i+2, ")"):
-				repos = append(repos, declared{i, blockAfter(i + 3), repoRef{id: gradleShortcuts[t.text]}})
+				repos = append(repos, declared(i, blockAfter(i+3), repoRef{id: gradleShortcuts[t.text]}))
 			case s.isPunct(i+1, "{"):
-				repos = append(repos, declared{i, blockAfter(i + 1), repoRef{id: gradleShortcuts[t.text]}})
+				repos = append(repos, declared(i, blockAfter(i+1), repoRef{id: gradleShortcuts[t.text]}))
 			}
 		case t.text == "maven" && s.isPunct(i+1, "("):
 			j := i + 2
@@ -624,7 +687,7 @@ func (s *script) declaredRepos() []declaredRepo {
 				j += 2
 			}
 			if u := urlAt(j); u != "" {
-				repos = append(repos, declared{i, blockAfter(closeParen(i + 1)), repoRef{url: u}})
+				repos = append(repos, declared(i, blockAfter(closeParen(i+1)), repoRef{url: u}))
 			}
 		case (t.text == "url" || t.text == "setUrl") && s.inBlock(i, "maven"):
 			j := i + 1
@@ -635,14 +698,21 @@ func (s *script) declaredRepos() []declaredRepo {
 				j += 2
 			}
 			if u := urlAt(j); u != "" {
-				repos = append(repos, declared{i, t.block, repoRef{url: u}})
+				repos = append(repos, declared(i, t.block, repoRef{url: u}))
 			}
 		}
 	}
-	// Content filters belong to the repository whose block holds them.
+	var filters []exclusiveFilter
+	for b, blk := range s.blocks {
+		if open := s.openBrace(b); blk.label == "exclusiveContent" && open >= 0 {
+			filters = append(filters, exclusiveFilter{block: b, scope: s.repoScope(open)})
+		}
+	}
+	// Content filters belong to the repository whose block holds them; an
+	// exclusiveContent filter { } belongs to its exclusiveContent block.
 	for i, t := range s.toks {
 		n := contentRules[t.text]
-		if t.kind != tIdent || n == 0 || !(s.underBlock(i, "content") || s.underBlock(i, "mavenContent")) {
+		if t.kind != tIdent || n == 0 || !(s.underBlock(i, "content") || s.underBlock(i, "mavenContent") || s.underBlock(i, "filter")) {
 			continue
 		}
 		first := i + 1 // Groovy's includeGroup 'g'
@@ -669,12 +739,33 @@ func (s *script) declaredRepos() []declaredRepo {
 					found = true
 				}
 			}
+			if s.blocks[b].label == "exclusiveContent" && strings.HasPrefix(args[0], "include") {
+				for f := range filters {
+					if filters[f].block == b {
+						filters[f].rules = appendRule(filters[f].rules, args)
+						found = true
+					}
+				}
+			}
 			if found {
 				break
 			}
 		}
 	}
-	return repos
+	return repos, filters
+}
+
+// excludeRules turns include rules into the exclude rules matching the
+// same artifacts.
+func excludeRules(rules string) string {
+	if rules == "" {
+		return ""
+	}
+	var out []string
+	for _, line := range strings.Split(rules, "\n") {
+		out = append(out, "exclude"+strings.TrimPrefix(line, "include"))
+	}
+	return strings.Join(out, "\n")
 }
 
 // unescapeGradle undoes a string literal's backslash escapes, so that

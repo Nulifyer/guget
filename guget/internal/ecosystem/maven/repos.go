@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -100,6 +101,9 @@ const (
 type projectRepos struct {
 	libs    []repoRef
 	plugins []repoRef
+	// script are the repositories of Gradle's buildscript blocks, the only
+	// ones Gradle asks for the build script's classpath dependencies.
+	script []repoRef
 	// from is the file that declares each repository, the first one when
 	// several do.
 	from map[repoRef]string
@@ -118,6 +122,17 @@ func (pr *projectRepos) declaredIn(r repoRef, path string) {
 func appendRef(refs []repoRef, r repoRef) []repoRef {
 	for _, existing := range refs {
 		if existing == r {
+			return refs
+		}
+	}
+	return append(refs, r)
+}
+
+// appendRepo adds r to refs as Maven merges repositories: by id, the one
+// already there winning.
+func appendRepo(refs []repoRef, r repoRef) []repoRef {
+	for _, existing := range refs {
+		if existing == r || (r.id != "" && existing.id == r.id) {
 			return refs
 		}
 	}
@@ -150,22 +165,17 @@ func (a *Adapter) urlOf(r repoRef) string {
 // the order it asks them, and no others: asking a repository the build
 // does not use would tell it the name of a possibly private artifact.
 //
-// Gradle asks exactly the repositories declared (the project's, the root
-// script's, and the settings' dependencyResolutionManagement); plugins come
-// from pluginManagement's repositories, or the Plugin Portal when none are
-// declared. Maven asks the declared repositories, then Central, which every
-// POM inherits from the super POM; mirrors in settings.xml replace the
-// repositories they mirror.
+// Gradle asks exactly the repositories declared, as loadGradle chose them
+// (the project's, or the settings' dependencyResolutionManagement, by
+// repositoriesMode, with exclusiveContent filters); plugins come from
+// pluginManagement's repositories, or the Plugin Portal when none are
+// declared, and buildscript classpath dependencies from the buildscript
+// block's repositories. Maven asks the declared repositories (active
+// profiles' first), then Central, which every POM inherits from the super
+// POM; mirrors in settings.xml replace the repositories they mirror.
 func (a *Adapter) reposFor(dep ecosystem.Dependency, project ecosystem.Project, plugin bool) []string {
-	a.mu.Lock()
-	pr := a.repos[project.Manifest]
-	a.mu.Unlock()
+	refs := a.declaredFor(dep, project, plugin)
 	maven := project.Tool == "maven"
-	refs := pr.libs
-	if plugin || (maven && (dep.Kind == "plugin" || dep.Kind == "extension")) {
-		refs = pr.plugins
-	}
-	refs = append([]repoRef(nil), refs...)
 	var mirrors []mirror
 	switch {
 	case maven:
@@ -195,16 +205,27 @@ func (a *Adapter) reposFor(dep ecosystem.Dependency, project ecosystem.Project, 
 	return out
 }
 
-// noRepository says why reposFor found nowhere to ask for dep.
-func (a *Adapter) noRepository(dep ecosystem.Dependency, project ecosystem.Project, plugin bool) string {
+// declaredFor are the repositories project declares for dep's kind, in
+// order: plugin repositories for plugins (and Maven extensions), Gradle's
+// buildscript repositories for classpath dependencies, library
+// repositories otherwise.
+func (a *Adapter) declaredFor(dep ecosystem.Dependency, project ecosystem.Project, plugin bool) []repoRef {
 	a.mu.Lock()
 	pr := a.repos[project.Manifest]
 	a.mu.Unlock()
-	refs := pr.libs
-	if plugin {
-		refs = pr.plugins
+	maven := project.Tool == "maven"
+	switch {
+	case plugin || (maven && (dep.Kind == "plugin" || dep.Kind == "extension")):
+		return slices.Clone(pr.plugins)
+	case !maven && dep.Kind == "classpath":
+		return slices.Clone(pr.script)
 	}
-	for _, r := range refs {
+	return slices.Clone(pr.libs)
+}
+
+// noRepository says why reposFor found nowhere to ask for dep.
+func (a *Adapter) noRepository(dep ecosystem.Dependency, project ecosystem.Project, plugin bool) string {
+	for _, r := range a.declaredFor(dep, project, plugin) {
 		if a.urlOf(r) != "" {
 			group, _, _ := artifactOf(dep)
 			return "no repository this build declares accepts " + group
@@ -227,7 +248,7 @@ func (a *Adapter) mavenMirrors() []mirror { return a.mavenSettings().mirrors }
 // mavenSettings reads the user's and the global settings.xml once.
 func (a *Adapter) mavenSettings() *settingsData {
 	a.mirrorsOnce.Do(func() {
-		a.settings = readSettings(a.mavenSettingsPath(), a.mavenGlobalSettingsPath())
+		a.settings = readSettings(a.mavenSettingsPath(), a.mavenGlobalSettingsPath(), a.mavenSecurityPath())
 	})
 	return a.settings
 }

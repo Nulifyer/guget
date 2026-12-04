@@ -105,15 +105,16 @@ func TestRolesAndViaGradle(t *testing.T) {
 func TestInputs(t *testing.T) {
 	settings := filepath.Join(t.TempDir(), "settings.xml")
 	global := filepath.Join(t.TempDir(), "global-settings.xml")
+	security := filepath.Join(t.TempDir(), "settings-security.xml")
 	gradleHome := t.TempDir()
-	a := New(Options{MavenSettings: settings, MavenGlobalSettings: global, GradleUserHome: gradleHome})
+	a := New(Options{MavenSettings: settings, MavenGlobalSettings: global, MavenSettingsSecurity: security, GradleUserHome: gradleHome})
 	mroot := scenario(t, "maven-multimodule")
 	projects := loadTree(t, a, mroot)
 	j := func(root string, parts ...string) string { return filepath.Join(append([]string{root}, parts...)...) }
 	for name, want := range map[string][]string{
-		"shop-parent": {j(mroot, "pom.xml"), settings, global},
-		"shop-core":   {j(mroot, "shop-core", "pom.xml"), j(mroot, "pom.xml"), settings, global},
-		"shop-api":    {j(mroot, "packages", "shop-api", "pom.xml"), j(mroot, "pom.xml"), settings, global},
+		"shop-parent": {j(mroot, "pom.xml"), settings, global, security},
+		"shop-core":   {j(mroot, "shop-core", "pom.xml"), j(mroot, "pom.xml"), settings, global, security},
+		"shop-api":    {j(mroot, "packages", "shop-api", "pom.xml"), j(mroot, "pom.xml"), settings, global, security},
 	} {
 		if got := findProject(t, projects, name).Inputs; !slices.Equal(got, want) {
 			t.Errorf("%s Inputs = %v\nwant %v", name, got, want)
@@ -124,7 +125,7 @@ func TestInputs(t *testing.T) {
 	projects = loadTree(t, a, groot)
 	app := findProject(t, projects, "app")
 	for _, want := range []string{
-		j(groot, "app", "build.gradle.kts"), j(groot, "app", "gradle.lockfile"),
+		j(groot, "app", "build.gradle.kts"), j(groot, "app", "gradle.lockfile"), j(groot, "app", "buildscript-gradle.lockfile"),
 		j(groot, "app", "gradle.properties"), // read if created
 		j(groot, "gradle.properties"), j(groot, "build.gradle.kts"), j(groot, "settings.gradle.kts"),
 		j(groot, "gradle", "libs.versions.toml"),

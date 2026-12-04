@@ -41,7 +41,11 @@ func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}
 	if project.Tool == "gradle" {
-		return a.removeGradle(project, index)
+		changes, err := a.removeGradle(project, index)
+		if err == nil {
+			a.noteRemoved(project.Manifest, project.Dependencies[index].Name)
+		}
+		return changes, err
 	}
 	return removePOM(project, index)
 }
@@ -128,6 +132,12 @@ func addPOM(project ecosystem.Project, group, artifact, version, scope string) (
 	}
 	if scope == "compile" {
 		scope = ""
+	}
+	// A version the POM or its parents in the workspace already manage at
+	// exactly this value is left out, as mvn dependency:add -Dalign=true
+	// does, so the managed entry keeps owning it.
+	if info, _ := set.managedVersion(p, pomDecl{group: group, artifact: artifact, kind: "compile"}); info.effective == version {
+		version = ""
 	}
 	data := p.data
 	nl := newline(data)
