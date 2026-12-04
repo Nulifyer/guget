@@ -2,6 +2,7 @@ package gomod
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestProxyCredentialsStayOutOfOutput(t *testing.T) {
 					t.Errorf("%s Source = %q, want %q", dep.Name, dep.Source, srv.URL)
 				}
 			}
-			res := a.Assess(context.Background(), projects)
+			res := ecosystem.AssessAll(context.Background(), a, projects)
 			for j, r := range res[0] {
 				if text := r.Err + r.AdvisoryErr; strings.Contains(text, "s3cr3t") || strings.Contains(text, "alice") {
 					t.Errorf("%s leaks credentials: %+v", projects[0].Dependencies[j].Name, r)

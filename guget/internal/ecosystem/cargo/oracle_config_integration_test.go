@@ -115,7 +115,7 @@ func TestOracleRustVersion(t *testing.T) {
 			fresh := o.tree(files)
 			a := o.adapter()
 			projects := loadAll(t, a, fresh)
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if got.Err != "" {
 				t.Fatalf("assess: %s", got.Err)
 			}
@@ -218,7 +218,7 @@ func TestOracleTokenFromStdout(t *testing.T) {
 	fresh := o.tree(map[string]string{"Cargo.toml": manifest})
 	a := o.adapter()
 	projects := loadAll(t, a, fresh)
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.Err != "" || chosen(projects[0].Dependencies[0].EffectiveSpec, got).Candidate != "2.1.0" {
 		t.Errorf("assessment = %+v", got)
 	}
@@ -251,7 +251,7 @@ func TestOracleCredentialPlugin(t *testing.T) {
 	fresh := o.tree(map[string]string{"Cargo.toml": manifest})
 	a := o.adapter()
 	projects := loadAll(t, a, fresh)
-	if got := a.Assess(context.Background(), projects)[0][0]; got.Err != "" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Err != "" {
 		t.Fatalf("assessment = %+v", got)
 	}
 	if gugetAuth := reg.auth(indexPath("corp-lib")); gugetAuth != cargoAuth {
@@ -291,7 +291,7 @@ func TestOracleAuthRequiresProvider(t *testing.T) {
 		return map[string]string{"CARGO_HOME": o.home, "CARGO_REGISTRIES_CORP_TOKEN": "Bearer s3cret"}[k]
 	}})
 	projects := loadAll(t, a, o.tree(map[string]string{"Cargo.toml": manifest}))
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if !strings.Contains(got.Err, "credential provider") {
 		t.Errorf("assessment = %+v", got)
 	}

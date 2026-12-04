@@ -71,7 +71,7 @@ func TestRequiresPython(t *testing.T) {
 			dir := writeTree(t, map[string]string{"pyproject.toml": tc.pyproject})
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if got.Wanted != tc.wanted || got.Latest != "2.0" {
 				t.Errorf("Assess = %+v, want wanted %s latest 2.0", got, tc.wanted)
 			}
@@ -101,7 +101,7 @@ func TestRequiresPythonFromHTML(t *testing.T) {
 	dir := writeTree(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib\"]\n"})
 	a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
-	if got := a.Assess(context.Background(), projects)[0][0]; got.Wanted != "1.0" || got.Latest != "2.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0" || got.Latest != "2.0" {
 		t.Errorf("Assess = %+v", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestUploadLimits(t *testing.T) {
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: func(k string) string { return tc.env[k] },
 				Home: filepath.Join(dir, "home"), SystemConfigDir: filepath.Join(dir, "etc"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, tc.manifest)})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if got.Latest != tc.latest || got.Wanted != tc.latest {
 				t.Errorf("Assess = %+v, want %s", got, tc.latest)
 			}

@@ -236,7 +236,7 @@ func quietOSVClient(t *testing.T) *osv.Client {
 
 func TestCredentialsGoOnlyToTheirRepository(t *testing.T) {
 	a, project, central, corp, gitlab, outside, corpURL := credFixture(t, true)
-	out := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+	out := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	latest := map[string]string{}
 	for j, dep := range project.Dependencies {
 		if out[j].Err != "" {
@@ -283,7 +283,7 @@ func TestCredentialsGoOnlyToTheirRepository(t *testing.T) {
 
 func TestMissingCredentialsFailRedacted(t *testing.T) {
 	a, project, _, corp, _, _, _ := credFixture(t, false)
-	out := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+	out := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	j := depIndex(t, project, "com.corp:secret")
 	if !strings.Contains(out[j].Err, "401") {
 		t.Errorf("Err = %q, want the 401 reported", out[j].Err)

@@ -187,7 +187,7 @@ func TestAuditFailureIsAnAdvisoryError(t *testing.T) {
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "libman.json"), []byte(`{"defaultProvider":"cdnjs","libraries":[{"library":"jquery@3.4.1","destination":"wwwroot/lib/jquery"}]}`), 0o644)
 	p := load(t, a, root)["libman.json"]
-	got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
 	if got.Err != "" || got.AdvisoryErr == "" || got.Latest != "3.7.1" {
 		t.Errorf("jquery = %+v; want AdvisoryErr with Latest intact", got)
 	}
@@ -232,7 +232,7 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 		{"library":"jquery@3.4.1","destination":"wwwroot/lib/jquery"},
 		{"provider":"unpkg","library":"bootstrap@4.6.2","destination":"wwwroot/lib/bootstrap"}]}`), 0o644)
 	p := load(t, a, root)["libman.json"]
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	jq, bs := results[0], results[1]
 	if jq.Latest != "3.7.1" || len(jq.Advisories) != 1 || jq.Err != "" {
 		t.Errorf("jquery = %+v", jq)

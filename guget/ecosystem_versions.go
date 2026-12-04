@@ -46,7 +46,7 @@ func lockfileBehind(dep ecosystem.Dependency, v ecosystem.Versioning) (requested
 	return floor, true
 }
 
-// assessRequested asks adapter about projects, as adapter.Assess does, but
+// assessRequested asks adapter about projects, as ecosystem.AssessAll does, but
 // describes the version each manifest asks for. NuGet's status follows the
 // requested version before restore, and so does every other ecosystem's: a
 // dependency whose lockfile is behind is assessed at the requested version,
@@ -84,7 +84,7 @@ func assessRequested(ctx context.Context, adapter ecosystem.Adapter, projects []
 			behindProjects = append(behindProjects, only)
 		}
 	}
-	assessments = adapter.Assess(ctx, asked)
+	assessments = ecosystem.AssessAll(ctx, adapter, asked)
 	if len(behindProjects) == 0 {
 		return assessments, nil
 	}
@@ -93,7 +93,7 @@ func assessRequested(ctx context.Context, adapter ecosystem.Adapter, projects []
 		installed[i] = make([][]ecosystem.Advisory, len(project.Dependencies))
 	}
 	at := 0
-	for _, result := range padAssessments(adapter.Assess(ctx, behindProjects), behindProjects) {
+	for _, result := range ecosystem.AssessAll(ctx, adapter, behindProjects) {
 		for _, a := range result {
 			i, j := behindAt[at][0], behindAt[at][1]
 			at++
@@ -103,19 +103,6 @@ func assessRequested(ctx context.Context, adapter ecosystem.Adapter, projects []
 		}
 	}
 	return assessments, installed
-}
-
-// padAssessments gives every dependency of projects an assessment, empty
-// where the adapter returned none.
-func padAssessments(results [][]ecosystem.Assessment, projects []ecosystem.Project) [][]ecosystem.Assessment {
-	out := make([][]ecosystem.Assessment, len(projects))
-	for i, project := range projects {
-		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
-		if i < len(results) {
-			copy(out[i], results[i])
-		}
-	}
-	return out
 }
 
 // computeEcoVersions works out dep's versions under the update-target

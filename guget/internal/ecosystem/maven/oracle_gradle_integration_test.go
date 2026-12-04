@@ -272,7 +272,7 @@ func TestGradleUpdateTargetMatchesDynamicVersion(t *testing.T) {
 	root := writeTree(t, files)
 	a := o.adapter(t)
 	projects := loadTree(t, a, root)
-	got := a.Assess(context.Background(), projects)
+	got := ecosystem.AssessAll(context.Background(), a, projects)
 
 	probe := files["build.gradle"] + `
 tasks.register('latest') {

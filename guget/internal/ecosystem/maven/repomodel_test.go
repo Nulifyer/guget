@@ -85,7 +85,7 @@ func TestSettingsProfileReplacesCentral(t *testing.T) {
 	if got, want := a.reposFor(plugin, p, false), []string{srv.URL + "/pluginsrepo/"}; !slices.Equal(got, want) {
 		t.Errorf("plugin repositories = %v, want %v", got, want)
 	}
-	out := a.Assess(context.Background(), projects)[0]
+	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	if r := out[depIndex(t, p, "com.corp:billing")]; r.Latest != "1.1" || r.Err != "" {
 		t.Errorf("billing = %+v", r)
 	}
@@ -232,7 +232,7 @@ include ':app'
 					i = k
 				}
 			}
-			out := a.Assess(context.Background(), projects)[i]
+			out := ecosystem.AssessAll(context.Background(), a, projects)[i]
 			if r := out[depIndex(t, p, "com.corp:billing")]; r.Latest != "1.1" {
 				t.Errorf("billing = %+v, want 1.1 from the corp repository", r)
 			}
@@ -288,7 +288,7 @@ func TestGradleRepositoriesMode(t *testing.T) {
 			if want := []string{srv.URL + "/" + tt.want + "/"}; !slices.Equal(got, want) {
 				t.Errorf("repositories = %v, want %v", got, want)
 			}
-			a.Assess(context.Background(), projects)
+			ecosystem.AssessAll(context.Background(), a, projects)
 			if tt.want == "settings" {
 				assertPrivate(t, repos, "com.corp:billing")
 			}
@@ -311,7 +311,7 @@ dependencies { implementation 'org.slf4j:slf4j-api:2.0.0' }
 	if got, want := a.reposFor(findDep(t, p, "com.corp:tool", "classpath"), p, false), []string{srv.URL + "/corp/"}; !slices.Equal(got, want) {
 		t.Errorf("classpath repositories = %v, want %v", got, want)
 	}
-	a.Assess(context.Background(), []ecosystem.Project{p})
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 	assertPrivate(t, repos, "com.corp:tool")
 }
 
@@ -383,7 +383,7 @@ func TestMavenSettingsProxy(t *testing.T) {
     <dependency><groupId>org.example</groupId><artifactId>lib</artifactId><version>1.0</version></dependency>
   </dependencies></project>`})
 	projects := loadTree(t, a, root)
-	r := a.Assess(context.Background(), projects)[0][0]
+	r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	// The local repository is a non-proxy host and answers directly.
 	if r.Latest != "1.5" || len(direct.urls()) == 0 {
 		t.Fatalf("assessment = %+v, direct requests %v", r, direct.urls())
@@ -417,7 +417,7 @@ func TestGradleSystemPropProxy(t *testing.T) {
 		"build.gradle":      "repositories { maven { url 'http://repo.invalid/m2' } }\ndependencies { implementation 'org.example:lib:1.0' }\n",
 	})
 	projects := loadTree(t, a, root)
-	if r := a.Assess(context.Background(), projects)[0][0]; r.Latest != "1.5" {
+	if r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; r.Latest != "1.5" {
 		t.Fatalf("assessment = %+v", r)
 	}
 	seen := proxy.urls()
@@ -549,7 +549,7 @@ func TestEncryptedServerPassword(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Errorf("warnings = %v", warnings)
 	}
-	if r := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]; r.Latest != "2.0" || r.Err != "" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; r.Latest != "2.0" || r.Err != "" {
 		t.Errorf("assessment = %+v, want the repository answering with the decrypted password", r)
 	}
 
@@ -559,7 +559,7 @@ func TestEncryptedServerPassword(t *testing.T) {
 		return writeFile(t, filepath.Join(dir, "settings-security.xml"), `<settingsSecurity><relocation>`+target+`</relocation></settingsSecurity>`)
 	}
 	a, p, warnings, _ = encryptedFixture(t, "{"+pbeEncrypt(t, "s3cret", master)+"}", relocated)
-	if r := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]; len(warnings) != 0 || r.Latest != "2.0" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; len(warnings) != 0 || r.Latest != "2.0" {
 		t.Errorf("relocated: warnings %v, assessment %+v", warnings, r)
 	}
 }
@@ -581,7 +581,7 @@ func TestEncryptedPasswordProblems(t *testing.T) {
 		if len(warnings) != 1 || !strings.Contains(warnings[0], "server corp") || !strings.Contains(warnings[0], tt.want) || strings.Contains(warnings[0], "s3cret") {
 			t.Errorf("%s: warnings = %v, want one containing %q", tt.name, warnings, tt.want)
 		}
-		a.Assess(context.Background(), []ecosystem.Project{p})
+		ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 		for _, auth := range auths() {
 			if auth != "" {
 				t.Errorf("%s: sent Authorization %q", tt.name, auth)
@@ -628,7 +628,7 @@ func TestAssessRelocation(t *testing.T) {
   <dependency><groupId>org.example</groupId><artifactId>lib</artifactId><version>8.0.33</version></dependency>
   <dependency><groupId>org.example</groupId><artifactId>lib</artifactId><version>9.9</version><scope>test</scope></dependency>
 </dependencies></project>`}))[0]
-	out := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	out := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	want := "relocated to com.mysql:mysql-connector-j: MySQL Connector/J artifacts moved to reverse-DNS compliant Maven 2+ coordinates."
 	if got := out[0].Deprecated; got != want {
 		t.Errorf("Deprecated = %q, want %q", got, want)

@@ -336,7 +336,7 @@ func TestAssessMatchesPipUVAndPoetry(t *testing.T) {
 		dep := ecosystem.Dependency{Name: tc.name, Spec: tc.spec, EffectiveSpec: tc.spec, Source: srv.URL + "/simple/"}
 		for _, name := range sortedKeys(picks) {
 			want := picks[name]
-			r := a.Assess(context.Background(), []ecosystem.Project{{Tool: name, Dependencies: []ecosystem.Dependency{dep}}})[0][0]
+			r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{{Tool: name, Dependencies: []ecosystem.Dependency{dep}}})[0][0]
 			if r.Err != "" {
 				t.Fatalf("%s: %s", req, r.Err)
 			}

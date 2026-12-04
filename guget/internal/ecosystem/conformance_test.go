@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -175,16 +176,47 @@ func conform(t *testing.T, f *fixture) {
 		}
 	})
 
-	results := a.Assess(context.Background(), projects)
+	// Assess streams: one emit per dependency, never two at once.
+	results := make([][]ecosystem.Assessment, len(projects))
+	calls := make([][]int, len(projects))
+	for i, p := range projects {
+		results[i] = make([]ecosystem.Assessment, len(p.Dependencies))
+		calls[i] = make([]int, len(p.Dependencies))
+	}
+	var emitMu sync.Mutex
+	var inEmit atomic.Int32
+	var concurrent bool
+	var outOfRange []string
+	a.Assess(context.Background(), projects, func(i, j int, r ecosystem.Assessment) {
+		if inEmit.Add(1) > 1 {
+			emitMu.Lock()
+			concurrent = true
+			emitMu.Unlock()
+		}
+		defer inEmit.Add(-1)
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		if i < 0 || i >= len(results) || j < 0 || j >= len(results[i]) {
+			outOfRange = append(outOfRange, fmt.Sprintf("(%d, %d)", i, j))
+			return
+		}
+		calls[i][j]++
+		results[i][j] = r
+	})
 
 	t.Run("Assess", func(t *testing.T) {
 		skipKnown(t, "Assess")
-		if len(results) != len(projects) {
-			t.Fatalf("Assess returned %d rows for %d projects", len(results), len(projects))
+		if concurrent {
+			t.Error("Assess called emit from two goroutines at once")
+		}
+		if len(outOfRange) > 0 {
+			t.Errorf("Assess emitted for dependencies that do not exist: %s", strings.Join(outOfRange, ", "))
 		}
 		for i, p := range projects {
-			if len(results[i]) != len(p.Dependencies) {
-				t.Errorf("%s: %d assessments for %d dependencies", p.Manifest, len(results[i]), len(p.Dependencies))
+			for j, d := range p.Dependencies {
+				if calls[i][j] != 1 {
+					t.Errorf("%s: %s %s: emitted %d times, want once", p.Manifest, d.Kind, d.Name, calls[i][j])
+				}
 			}
 		}
 	})

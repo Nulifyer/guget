@@ -50,7 +50,7 @@ func trapRepo(t *testing.T) *httptest.Server {
 // assessed is each dependency's latest version, or its error.
 func assessed(a *Adapter, project ecosystem.Project) map[string]string {
 	out := map[string]string{}
-	for j, r := range a.Assess(context.Background(), []ecosystem.Project{project})[0] {
+	for j, r := range ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0] {
 		name := project.Dependencies[j].Name
 		if r.Err != "" {
 			out[name] = "error: " + r.Err

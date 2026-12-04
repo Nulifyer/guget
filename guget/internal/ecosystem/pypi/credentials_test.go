@@ -179,7 +179,7 @@ func TestCredentialSources(t *testing.T) {
 					t.Fatalf("%d projects, warnings %v", len(projects), warnings)
 				}
 				p := projects[0]
-				got := a.Assess(context.Background(), projects)[0][0]
+				got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 				info, pkgErr := a.Package(context.Background(), p, "corp-utils")
 				regs := a.Registries(p)
 				var corp ecosystem.Registry

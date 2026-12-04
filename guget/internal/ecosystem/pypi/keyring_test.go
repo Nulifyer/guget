@@ -169,7 +169,7 @@ func TestKeyringCredentials(t *testing.T) {
 					t.Fatalf("%d projects, warnings %v", len(projects), warnings)
 				}
 				p := projects[0]
-				got := a.Assess(context.Background(), projects)[0][0]
+				got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 				var corp ecosystem.Registry
 				for _, r := range a.Registries(p) {
 					if r.URL == "https://corp.test/simple/" {
@@ -242,7 +242,7 @@ func TestKeyringNotAsked(t *testing.T) {
 				manifest = filepath.Join(dir, "requirements.txt")
 			}
 			projects, _ := a.Load(dir, []string{manifest})
-			a.Assess(context.Background(), projects)
+			ecosystem.AssessAll(context.Background(), a, projects)
 			a.Registries(projects[0])
 			if calls := kr.called(); len(calls) > 0 {
 				t.Errorf("keyring asked: %q", calls)
@@ -266,7 +266,7 @@ func TestPipKeyringAfter401(t *testing.T) {
 	if calls := kr.called(); len(calls) > 0 {
 		t.Errorf("keyring asked before a 401: %q", calls)
 	}
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.Err != "" || got.Wanted != "1.0" {
 		t.Errorf("Assess = %+v", got)
 	}
@@ -414,7 +414,7 @@ func TestKeyringAnswerStaysOut(t *testing.T) {
 	doer := twoIndexes(t, newWheelIndex(t, nil), refuse)
 	a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux", Keyring: kr.run})
 	projects, warnings := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
-	got := a.Assess(context.Background(), projects)
+	got := ecosystem.AssessAll(context.Background(), a, projects)
 	out, _ := json.Marshal([]any{projects, got, warnings, a.Registries(projects[0])})
 	if strings.Contains(string(out), "top-secret") {
 		t.Errorf("output carries the keyring's answer: %s", out)

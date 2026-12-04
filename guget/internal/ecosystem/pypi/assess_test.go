@@ -158,7 +158,7 @@ func TestAssess(t *testing.T) {
 		t.Fatalf("Source = %q, want credentials removed", projects[0].Dependencies[0].Source)
 	}
 
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 	type row struct{ Wanted, Latest, Deprecated, Err string }
 	got := func(i, j int) row {
 		r := out[i][j]
@@ -211,7 +211,7 @@ func TestAssess(t *testing.T) {
 	}
 
 	// A second Assess answers from the cache, but retries failures.
-	a.Assess(context.Background(), projects)
+	ecosystem.AssessAll(context.Background(), a, projects)
 	if n := index.count("requests"); n != 2 {
 		t.Errorf("requests fetched %d times after a second Assess", n)
 	}
@@ -244,7 +244,7 @@ func TestAssessHTMLIndex(t *testing.T) {
 		{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Source: srv.URL + "/simple/"},
 		{Name: "odd", Spec: ">=1", EffectiveSpec: ">=1", Source: srv.URL + "/simple/"},
 	}}
-	out := a.Assess(context.Background(), []ecosystem.Project{project})
+	out := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})
 	if r := out[0][0]; r.Err != "" || r.Latest != "13.5.0" || r.Wanted != "13.5.0" {
 		t.Errorf("rich = %+v, want 13.5.0 with 13.7.1 yanked", r)
 	}
@@ -268,7 +268,7 @@ func TestAssessCanceledAndLocal(t *testing.T) {
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	out := a.Assess(ctx, []ecosystem.Project{project})
+	out := ecosystem.AssessAll(ctx, a, []ecosystem.Project{project})
 	if out[0][0].Err != "canceled" {
 		t.Errorf("Err = %q", out[0][0].Err)
 	}
@@ -327,7 +327,7 @@ func TestAssessAdvisoryFailureKeepsVersions(t *testing.T) {
 	defer osvSrv.Close()
 	a := New(Options{HTTP: pypiAt(srv), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}), Env: noEnv, Home: t.TempDir()})
 	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Resolved: "13.0.0", Source: DefaultIndex}}}
-	r := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]
+	r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
 	if r.Err != "" || r.Wanted != "13.7.1" || r.Latest != "13.7.1" || !strings.Contains(r.AdvisoryErr, "503") {
 		t.Errorf("assessment = %+v", r)
 	}

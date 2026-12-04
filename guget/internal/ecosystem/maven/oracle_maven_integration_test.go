@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,7 +163,7 @@ func TestMavenUpdateTargetMatchesVersionsPlugin(t *testing.T) {
 	}
 	a := o.adapter(t)
 	projects := loadTree(t, a, root)
-	got := a.Assess(context.Background(), projects)
+	got := ecosystem.AssessAll(context.Background(), a, projects)
 	checked := 0
 	for j, dep := range projects[0].Dependencies {
 		res := got[0][j]

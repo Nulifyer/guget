@@ -189,7 +189,7 @@ func TestAssessKeepsPrivateNamesPrivate(t *testing.T) {
 		t.Errorf("sources = %v, want %v", sources, want)
 	}
 
-	out := a.Assess(context.Background(), projects)[0]
+	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	// requests: the lockfile proves PyPI served it, so OSV may see it.
 	if out[0].AdvisoryErr != "" || out[0].Latest != "2.32.3" {
 		t.Errorf("requests = %+v", out[0])

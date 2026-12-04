@@ -343,7 +343,7 @@ func TestAssessPseudoUpgrade(t *testing.T) {
 	})
 	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil)})
 	project := managerProject(t, a, "module m\n\nrequire github.com/acme/head v1.0.1-0.20240101000000-aaaaaaaaaaaa\n")
-	res := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]
+	res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
 	if res.Err != "" || res.Latest != "v1.0.1-0.20240301000000-bbbbbbbbbbbb" || res.Wanted != res.Latest {
 		t.Errorf("a pseudo-version that no tag reaches is offered @latest, as go list -m -u does: %+v", res)
 	}

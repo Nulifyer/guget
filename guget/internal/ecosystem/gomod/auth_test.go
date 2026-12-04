@@ -173,7 +173,7 @@ func TestGoAuth(t *testing.T) {
 				OSV: osv.New(osv.Options{HTTP: failingDoer{t}}),
 			})
 			project := managerProject(t, a, "module m\n\nrequire github.com/acme/lib v1.0.0\n")
-			r := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]
+			r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
 			if tt.wantErr != "" {
 				if !strings.Contains(r.Err, tt.wantErr) {
 					t.Errorf("Err = %q, want %q", r.Err, tt.wantErr)
@@ -204,7 +204,7 @@ func TestGoAuthNotRerunForMissingModules(t *testing.T) {
 	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, authExec: fe.run,
 		Env: envOf(map[string]string{"GOAUTH": "my-auth"}), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, a, "module m\n\nrequire (\n\tgithub.com/a/one v1.0.0\n\tgithub.com/a/two v1.0.0\n)\n")
-	for _, r := range a.Assess(context.Background(), []ecosystem.Project{project})[0] {
+	for _, r := range ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0] {
 		if !strings.Contains(r.Err, "not found") {
 			t.Errorf("Err = %q", r.Err)
 		}

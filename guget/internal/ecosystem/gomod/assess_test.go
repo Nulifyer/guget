@@ -242,7 +242,7 @@ func TestAssess(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatal(warnings)
 	}
-	results := a.Assess(context.Background(), projects)
+	results := ecosystem.AssessAll(context.Background(), a, projects)
 	if len(results) != 2 || len(results[0]) != len(projects[0].Dependencies) {
 		t.Fatalf("result shape %d", len(results))
 	}
@@ -328,7 +328,7 @@ func TestAssess(t *testing.T) {
 
 	// A second Assess is served from the cache.
 	before := proxy.hit("/github.com/acme/lib/@v/list")
-	a.Assess(context.Background(), projects)
+	ecosystem.AssessAll(context.Background(), a, projects)
 	if proxy.hit("/github.com/acme/lib/@v/list") != before {
 		t.Error("second Assess refetched")
 	}
@@ -434,7 +434,7 @@ func TestAssessErrors(t *testing.T) {
 		a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
 		dir := writeTree(t, map[string]string{"go.mod": mod})
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-		res := a.Assess(context.Background(), projects)
+		res := ecosystem.AssessAll(context.Background(), a, projects)
 		host := strings.TrimPrefix(srv.URL, "http://")
 		if res[0][0].Err != host+": 502 Bad Gateway" {
 			t.Errorf("Err = %q", res[0][0].Err)
@@ -442,7 +442,7 @@ func TestAssessErrors(t *testing.T) {
 		// Failures are not cached.
 		proxy.status = 0
 		proxy.modules = map[string]fakeModule{"github.com/acme/lib": {list: []string{"v1.0.0"}}}
-		res = a.Assess(context.Background(), projects)
+		res = ecosystem.AssessAll(context.Background(), a, projects)
 		if res[0][0].Err != "" || res[0][0].Wanted != "v1.0.0" {
 			t.Errorf("after recovery: %+v", res[0][0])
 		}
@@ -451,7 +451,7 @@ func TestAssessErrors(t *testing.T) {
 		a := New(Options{Env: envOf(map[string]string{"GOPROXY": "direct"}), HTTP: failingDoer{t}})
 		dir := writeTree(t, map[string]string{"go.mod": mod})
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-		res := a.Assess(context.Background(), projects)
+		res := ecosystem.AssessAll(context.Background(), a, projects)
 		for _, r := range res[0] {
 			if !strings.Contains(r.Err, "guget asks module proxies only") {
 				t.Errorf("Err = %q", r.Err)
@@ -465,7 +465,7 @@ func TestAssessErrors(t *testing.T) {
 		a := New(Options{HTTP: mirror(srv), Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
 		dir := writeTree(t, map[string]string{"go.mod": mod})
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-		res := a.Assess(context.Background(), projects)
+		res := ecosystem.AssessAll(context.Background(), a, projects)
 		// The versions still stand.
 		if r := res[0][0]; !strings.HasPrefix(r.AdvisoryErr, "advisories: ") || r.Err != "" || r.Wanted != "v1.0.0" {
 			t.Errorf("got %+v", r)
@@ -478,7 +478,7 @@ func TestAssessErrors(t *testing.T) {
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		res := a.Assess(ctx, projects)
+		res := ecosystem.AssessAll(ctx, a, projects)
 		for _, r := range res[0] {
 			if r.Err == "" {
 				t.Errorf("cancelled Assess gave no error: %+v", r)
@@ -541,7 +541,7 @@ func TestNetrcCredentials(t *testing.T) {
 				OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
 			dir := writeTree(t, map[string]string{"go.mod": "module m\n\nrequire github.com/acme/lib v1.0.0\n"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-			if r := a.Assess(context.Background(), projects)[0][0]; r.Err != "" {
+			if r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; r.Err != "" {
 				t.Fatalf("Assess: %s", r.Err)
 			}
 			proxy.mu.Lock()
@@ -676,7 +676,7 @@ func TestAdvisoriesOnlyForPublicProxy(t *testing.T) {
 			a := New(opts)
 			dir := writeTree(t, map[string]string{"go.mod": mod})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-			res := a.Assess(context.Background(), projects)
+			res := ecosystem.AssessAll(context.Background(), a, projects)
 			if r := res[0][0]; r.Err != "" || r.Wanted != "v1.0.0" || r.Advisories == nil {
 				t.Errorf("got %+v", r)
 			}

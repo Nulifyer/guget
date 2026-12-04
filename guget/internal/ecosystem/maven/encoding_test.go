@@ -2,6 +2,7 @@ package maven
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,7 +55,7 @@ func TestAssessReadsPluginPortalMetadata(t *testing.T) {
 	projects := loadTree(t, a, writeTree(t, map[string]string{
 		"build.gradle.kts": `plugins { id("org.springframework.boot") version "3.2.2" }`,
 	}))
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.Err != "" || got.Latest != "3.3.0" {
 		t.Errorf("assessment = %+v", got)
 	}

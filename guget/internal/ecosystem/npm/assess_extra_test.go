@@ -126,7 +126,7 @@ func TestPublicRegistryFallsBackToOSV(t *testing.T) {
 		client, asked := fakeOSV(t)
 		a := New(Options{HTTP: router, Home: t.TempDir(), Env: envMap(nil), OSV: client})
 		p := loadDir(t, a, root)["package.json"]
-		results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+		results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 		minimist := depResult(t, p, results, "minimist")
 		if minimist.Err != "" || minimist.AdvisoryErr != "" || len(minimist.Advisories) != 1 || minimist.Advisories[0].Fixed != "1.2.6" || minimist.Advisories[0].Severity != "critical" {
 			t.Errorf("status %d: minimist = %+v", status, minimist)
@@ -155,7 +155,7 @@ func TestPrivateRegistryIsNeverSentToOSV(t *testing.T) {
 	client, asked := fakeOSV(t)
 	a := New(Options{Home: t.TempDir(), Env: envMap(nil), OSV: client})
 	p := loadDir(t, a, root)["package.json"]
-	for i, got := range a.Assess(context.Background(), []ecosystem.Project{p})[0] {
+	for i, got := range ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0] {
 		if got.Err != "" || !ecosystem.Deliberate(got.AdvisoryErr) || got.Latest != "1.2.8" || got.Wanted == "" {
 			t.Errorf("%s = %+v; want AdvisoryErr with Wanted and Latest intact", p.Dependencies[i].Name, got)
 		}
@@ -176,7 +176,7 @@ func TestUncheckedRowsSayWhy(t *testing.T) {
 	})
 	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": srv.URL})})
 	p := loadDir(t, a, root)["package.json"]
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	if got := depResult(t, p, results, "left-pad"); got.AdvisoryErr != ecosystem.NotChecked+"no lockfile pins a version" || got.Latest != "1.3.0" {
 		t.Errorf("unlocked left-pad = %+v", got)
 	}
@@ -228,7 +228,7 @@ func TestBulkAdvisoryFixedFromPackument(t *testing.T) {
 	})
 	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": srv.URL})})
 	p := loadDir(t, a, root)["package.json"]
-	got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
 	if len(got.Advisories) != 2 || got.Advisories[0].Fixed != "1.2.6" || got.Advisories[1].Fixed != "" {
 		t.Errorf("advisories = %+v; want Fixed 1.2.6 (skipping the prerelease) and none for the unfixed one", got.Advisories)
 	}
@@ -281,7 +281,7 @@ func TestReleaseAgeGateHidesYoungVersions(t *testing.T) {
 	if p.Tool != "pnpm" {
 		t.Fatalf("tool = %s", p.Tool)
 	}
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	if got := depResult(t, p, results, "left-pad"); got.Wanted != "1.1.0" || got.Latest != "1.1.0" {
 		t.Errorf("left-pad = %+v; 1.2.0 is a day old and the gate is two days", got)
 	}
@@ -349,7 +349,7 @@ func TestAssessVersionsAreSharedAcrossProjects(t *testing.T) {
 	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": registry.URL}), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
 	projects := loadDir(t, a, root)
 	pa, pb := projects["a/package.json"], projects["b/package.json"]
-	results := a.Assess(context.Background(), []ecosystem.Project{pa, pb})
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{pa, pb})
 	va, vb := results[0][0].Versions, results[1][0].Versions
 	if got := versionSummary(va); got != "10.0.0-alpha(pre) 3.0.0-rc.1(pre) 2.0.0 1.5.0(deprecated) 1.0.0" {
 		t.Errorf("Versions = %s", got)

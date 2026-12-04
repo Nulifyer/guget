@@ -296,7 +296,7 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 	root, _ := adapterWorkspace(t)
 	snapshot, adapter, projects, parsed := loadBoth(t, root)
 	ctx := context.Background()
-	results := adapter.Assess(ctx, projects)
+	results := ecosystem.AssessAll(ctx, adapter, projects)
 
 	// The CLI's metadata: each package once, each project reading only
 	// its own sources' answer.

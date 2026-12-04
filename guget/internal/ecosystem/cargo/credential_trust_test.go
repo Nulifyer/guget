@@ -2,6 +2,7 @@ package cargo
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestProjectConfigCannotRunProviderPrograms(t *testing.T) {
 			writeUserCargoConfig(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n"+userExtra)
 			root := writeTree(t, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n", ".cargo/config.toml": project})
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if !strings.Contains(got.Err, "a project file") || !strings.Contains(got.Err, filepath.Join(root, ".cargo", "config.toml")) {
 				t.Errorf("assessment = %+v, want a refusal naming the project file", got)
 			}
@@ -80,7 +81,7 @@ func TestProjectConfigCannotRunProviderPrograms(t *testing.T) {
 		root := filepath.Join(home, "src", "app")
 		writeTreeAt(t, root, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n"})
 		projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-		got := a.Assess(context.Background(), projects)[0][0]
+		got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 		if got.Err != "" || !strings.HasPrefix(index.auth[indexPath("corp-a")], "Bearer ") {
 			t.Errorf("assessment = %+v, Authorization %q", got, index.auth[indexPath("corp-a")])
 		}
@@ -93,7 +94,7 @@ func TestProjectConfigCannotRunProviderPrograms(t *testing.T) {
 		project := "[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\ncredential-provider = \"cargo:token\"\n"
 		root := writeTree(t, map[string]string{"Cargo.toml": corpManifest, "Cargo.lock": "version = 4\n", ".cargo/config.toml": project})
 		projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-		got := a.Assess(context.Background(), projects)[0][0]
+		got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 		if got.Err != "" || index.auth[indexPath("corp-a")] != "Bearer s3cret" {
 			t.Errorf("assessment = %+v, Authorization %q", got, index.auth[indexPath("corp-a")])
 		}

@@ -152,7 +152,7 @@ func TestAssessFilteredOut(t *testing.T) {
 	projects := loadTree(t, a, writeTree(t, map[string]string{
 		"build.gradle": "repositories { google { content { includeGroup 'androidx.core' } } }\ndependencies { implementation 'com.example:shared:1.0' }",
 	}))
-	r := a.Assess(t.Context(), projects)[0][0]
+	r := ecosystem.AssessAll(t.Context(), a, projects)[0][0]
 	if r.Err != "" || r.Latest != "" || r.AdvisoryErr != ecosystem.NotChecked+"no repository this build declares accepts com.example" {
 		t.Errorf("assessment = %+v", r)
 	}

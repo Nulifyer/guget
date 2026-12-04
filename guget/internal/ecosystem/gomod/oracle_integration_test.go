@@ -396,7 +396,7 @@ func TestOracleAssess(t *testing.T) {
 				"go.mod":  goMod("example.com/app", "1.21", tc.reqs...) + tc.tail,
 				"main.go": goSource("app"),
 			})
-			got := o.a.Assess(context.Background(), []ecosystem.Project{project})[0]
+			got := ecosystem.AssessAll(context.Background(), o.a, []ecosystem.Project{project})[0]
 			byPath := map[string]goListModule{}
 			for _, m := range o.listModules(dir, "-u", "-retracted", "all") {
 				byPath[m.Path] = m

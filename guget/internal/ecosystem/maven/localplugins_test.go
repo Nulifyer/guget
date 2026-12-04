@@ -2,6 +2,7 @@ package maven
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"slices"
 	"sort"
 	"testing"
@@ -113,7 +114,7 @@ dependencies {
 
 	// Only the versioned artifacts are looked up: no workspace plugin and
 	// nothing without a version reaches a repository.
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 	for i, p := range projects {
 		for j, d := range p.Dependencies {
 			if r := out[i][j]; r.Err != "" {

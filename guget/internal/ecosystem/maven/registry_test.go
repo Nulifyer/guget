@@ -186,7 +186,7 @@ func TestAssess(t *testing.T) {
 		"m/sub/pom.xml": `<project><parent><groupId>g</groupId><artifactId>m</artifactId><version>1</version></parent><artifactId>sub</artifactId></project>`,
 	})
 	projects := loadTree(t, a, root)
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 
 	if len(out) != len(projects) {
 		t.Fatalf("got %d results for %d projects", len(out), len(projects))
@@ -315,7 +315,7 @@ func TestAssess(t *testing.T) {
 
 	// A second Assess is answered from the cache, except for failures.
 	before := repos.hitCount("central/com/example/shared")
-	a.Assess(context.Background(), projects)
+	ecosystem.AssessAll(context.Background(), a, projects)
 	if got := repos.hitCount("central/com/example/shared"); got != before {
 		t.Errorf("cached artifact requested again (%d -> %d)", before, got)
 	}
@@ -337,7 +337,7 @@ func TestAssessHonoursContext(t *testing.T) {
 	projects := loadTree(t, a, root)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	out := a.Assess(ctx, projects)
+	out := ecosystem.AssessAll(ctx, a, projects)
 	if !strings.Contains(out[0][0].Err, "canceled") {
 		t.Errorf("Err = %q, want a cancellation", out[0][0].Err)
 	}
@@ -355,7 +355,7 @@ func TestAssessManyArtifactsStaysBounded(t *testing.T) {
 	a, _ := newTestAdapter(t, repos)
 	projects := loadTree(t, a, writeTree(t, map[string]string{"build.gradle": deps.String()}))
 	start := time.Now()
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 	for j, r := range out[0] {
 		if r.Latest != "2.0" || r.Err != "" {
 			t.Errorf("dependency %d: %+v", j, r)
@@ -379,7 +379,7 @@ func TestAssessReportsAdvisoryFailure(t *testing.T) {
 	defer down.Close()
 	a := New(Options{HTTP: srv.Client(), Central: srv.URL + "/central/", OSV: osv.New(osv.Options{HTTP: down.Client(), API: down.URL})})
 	projects := loadTree(t, a, writeTree(t, map[string]string{"build.gradle": "repositories { mavenCentral() }\ndependencies { implementation 'g:a:1.0' }"}))
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.Latest != "1.1" || got.Err != "" || !strings.Contains(got.AdvisoryErr, "503") {
 		t.Errorf("assessment = %+v", got)
 	}

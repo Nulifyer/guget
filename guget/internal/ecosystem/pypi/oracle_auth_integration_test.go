@@ -175,7 +175,7 @@ func TestCredentialsMatchTheTools(t *testing.T) {
 
 				a := oracleAdapter(srv, home, gugetEnv)
 				p := loadOne(t, a, manifest)
-				r := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
+				r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
 				got := chosen(p.Dependencies[0].EffectiveSpec, r).Candidate
 				t.Logf("%s: tool %q, guget %q %s", c.name, pick, got, r.Err)
 				if with {
@@ -229,7 +229,7 @@ func TestIncludesMatchPip(t *testing.T) {
 	}
 	a := oracleAdapter(srv, home, nil)
 	p := loadOne(t, a, top)
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	got := map[string]string{}
 	for i, d := range p.Dependencies {
 		if results[i].Err != "" {

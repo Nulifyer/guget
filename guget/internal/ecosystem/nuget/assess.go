@@ -33,7 +33,13 @@ import (
 // project's target frameworks. The framework reduction is cached per
 // framework pair (framework.CompatibilityFor), so the cost is one cache
 // lookup per version, target framework and declared package framework.
-func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
+func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
+	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
+}
+
+// assessAll is Assess's answers for every dependency at once: result[i][j]
+// describes projects[i].Dependencies[j].
+func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
 	results := make([][]ecosystem.Assessment, len(projects))
 	parsed := make([]*msbuild.ParsedProject, len(projects))
 	var readable []*msbuild.ParsedProject

@@ -198,7 +198,7 @@ catalogs:
 	if react.Resolved != "18.3.1" || react.Source != registry.URL+"/" {
 		t.Errorf("react resolved %q source %q", react.Resolved, react.Source)
 	}
-	a.Assess(context.Background(), []ecosystem.Project{p})
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.Contains(asked, "/react Bearer mt") {

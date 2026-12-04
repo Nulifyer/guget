@@ -37,14 +37,14 @@ func TestCancelledAssessDoesNotPoisonCdnjsCache(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := a.Assess(cancelled, []ecosystem.Project{p})[0][0]; got.Err == "" {
+	if got := ecosystem.AssessAll(cancelled, a, []ecosystem.Project{p})[0][0]; got.Err == "" {
 		t.Errorf("cancelled assess = %+v, want an error", got)
 	}
 	// Also a fetch cancelled while in flight.
 	if _, _, err := a.lookupCdnjs(cancelled, "jquery"); err == nil {
 		t.Error("lookup with a cancelled context succeeded")
 	}
-	got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
 	if got.Err != "" || got.Latest != "3.7.1" {
 		t.Errorf("fresh assess after a cancelled one = %+v", got)
 	}
@@ -152,7 +152,7 @@ func auditFixture(t *testing.T, public bool, known ...string) (*Adapter, ecosyst
 	if len(p.Dependencies) != 3 {
 		t.Fatalf("dependencies = %+v", p.Dependencies)
 	}
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	mu.Lock()
 	defer mu.Unlock()
 	return a, p, results, append([]string(nil), osvAsked...)

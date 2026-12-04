@@ -49,7 +49,7 @@ func TestProxyWalk(t *testing.T) {
 				OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 			dir := writeTree(t, map[string]string{"go.mod": "module m\n\nrequire github.com/acme/lib v1.0.0\n"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-			r := a.Assess(context.Background(), projects)[0][0]
+			r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if r.Err != tt.wantErr || r.Source != tt.wantSource {
 				t.Errorf("Err %q, Source %q; want %q, %q", r.Err, r.Source, tt.wantErr, tt.wantSource)
 			}
@@ -89,7 +89,7 @@ func TestPrivateModuleSkipsPublicProxy(t *testing.T) {
 	if src := projects[0].Dependencies[0].Source; src != corpSrv.URL {
 		t.Errorf("Source = %q", src)
 	}
-	r := a.Assess(context.Background(), projects)[0][0]
+	r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if r.Err != "" || r.Wanted != "v1.0.0" || r.AdvisoryErr != "not checked: private module (GOPRIVATE)" {
 		t.Errorf("got %+v", r)
 	}
@@ -140,7 +140,7 @@ func TestAdvisoryPolicy(t *testing.T) {
 			a := New(Options{HTTP: corpSrv.Client(), Env: envOf(tt.env), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
 			dir := writeTree(t, map[string]string{"go.mod": mod})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-			res := a.Assess(context.Background(), projects)[0]
+			res := ecosystem.AssessAll(context.Background(), a, projects)[0]
 			var asked []string
 			for j, w := range tt.want {
 				dep := projects[0].Dependencies[j]
@@ -213,7 +213,7 @@ func TestCompatibleWanted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 			project := managerProject(t, a, "module m\n\n"+tt.header+reqs)
-			res := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+			res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 			for j, w := range tt.want {
 				if res[j].Err != "" || res[j].Wanted != w {
 					t.Errorf("%s: Wanted %q (%s), want %q", project.Dependencies[j].Name, res[j].Wanted, res[j].Err, w)
@@ -244,7 +244,7 @@ func TestFileProxy(t *testing.T) {
 	}
 	a := New(Options{Env: envOf(map[string]string{"GOPROXY": u}), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, a, "module m\n\nrequire github.com/acme/lib v1.0.0\n")
-	if r := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]; r.Err != "" || r.Latest != "v1.1.0" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]; r.Err != "" || r.Latest != "v1.1.0" {
 		t.Errorf("got %+v", r)
 	}
 }

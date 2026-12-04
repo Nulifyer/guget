@@ -464,7 +464,13 @@ func mergePages(pages []*projectPage) *projectPage {
 	return out
 }
 
-func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
+func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
+	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
+}
+
+// assessAll is Assess's answers for every dependency at once: result[i][j]
+// describes projects[i].Dependencies[j].
+func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
 	out := make([][]ecosystem.Assessment, len(projects))
 	cands := make([][][]string, len(projects))
 	rules := make([]projectRules, len(projects))

@@ -1155,7 +1155,7 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 	}
 	a := oracleAdapter(t)
 	p := loadProject(t, a, dir, "")
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	for i, dep := range p.Dependencies {
 		want, ok := outdated[dep.Name]
 		if !ok {

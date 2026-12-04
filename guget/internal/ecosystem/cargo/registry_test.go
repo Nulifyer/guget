@@ -168,7 +168,7 @@ func assessWorkspace(t *testing.T, osvFail bool) (*Adapter, *fakeIndex, []ecosys
 		filepath.Join(root, "crates/app/Cargo.toml"),
 		filepath.Join(root, "crates/skipped/Cargo.toml"),
 	})
-	return a, index, projects, a.Assess(context.Background(), projects)
+	return a, index, projects, ecosystem.AssessAll(context.Background(), a, projects)
 }
 
 func TestAssess(t *testing.T) {
@@ -238,17 +238,17 @@ func TestAssess(t *testing.T) {
 	}
 
 	// A second Assess within the TTL is served from the cache.
-	a.Assess(context.Background(), projects)
+	ecosystem.AssessAll(context.Background(), a, projects)
 	if index.hits["se/rd/serde"] != 1 {
 		t.Errorf("serde refetched within TTL: %d", index.hits["se/rd/serde"])
 	}
 	// After the TTL it revalidates with the ETag.
 	a.crates.Now = func() time.Time { return time.Now().Add(2 * cacheTTL) }
-	again := a.Assess(context.Background(), projects)
+	again := ecosystem.AssessAll(context.Background(), a, projects)
 	if index.hits["se/rd/serde"] != 2 || index.notMod == 0 {
 		t.Errorf("serde after TTL: hits %d, 304s %d", index.hits["se/rd/serde"], index.notMod)
 	}
-	if !reflect.DeepEqual(again, a.Assess(context.Background(), projects)) {
+	if !reflect.DeepEqual(again, ecosystem.AssessAll(context.Background(), a, projects)) {
 		t.Error("revalidated results differ")
 	}
 }
@@ -315,7 +315,7 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 		if dep.Source == a.index {
 			t.Errorf("%s: Source is still crates.io", tt.name)
 		}
-		got := a.Assess(context.Background(), projects)[0][0]
+		got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 		if !strings.Contains(got.Err, tt.wantErr) || (tt.wantErr == "" && got.Err != "") || got.Latest != tt.wantLatest || got.AdvisoryErr != tt.wantNote {
 			t.Errorf("%s: %+v", tt.name, got)
 		}
@@ -331,7 +331,7 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 	root := writeTree(t, map[string]string{"Cargo.toml": manifest, "Cargo.lock": lock})
 	a := newTestAdapter(t, Options{Index: cratesSrv.URL, OSV: osv.New(osv.Options{API: osvSrv.URL})})
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	if got := a.Assess(context.Background(), projects)[0][0]; got.AdvisoryErr != "" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.AdvisoryErr != "" {
 		t.Errorf("checked crate has AdvisoryErr %q", got.AdvisoryErr)
 	}
 	if !reflect.DeepEqual(osvNames, []string{"serde"}) {
@@ -343,7 +343,7 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 	osvNames = nil
 	root = writeTree(t, map[string]string{"Cargo.toml": manifest})
 	projects, _ = a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.AdvisoryErr != "not checked: no Cargo.lock pins a version" || got.Latest != "9.9.9" {
 		t.Errorf("unlocked row = %+v", got)
 	}
@@ -365,7 +365,7 @@ func TestAssessPrereleaseAndBounds(t *testing.T) {
 		{Name: "mixed", EffectiveSpec: "0.9", Source: a.index},
 		{Name: "anyver", EffectiveSpec: "", Source: a.index},
 	}}
-	got := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	want := []struct{ wanted, latest string }{
 		{"1.0.0-alpha.2", "1.0.0-alpha.2"}, // only prereleases exist
 		{"1.0.0-rc.2", "0.9.0"},
@@ -402,7 +402,7 @@ gitreg = { version = "1", registry = "gitreg" }
 	defer osvSrv.Close()
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: osvSrv.URL})})
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	got := a.Assess(context.Background(), projects)[0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	if got[0].Wanted != "1.2.0" || got[0].Err != "" {
 		t.Errorf("corp-lib = %+v", got[0])
 	}
@@ -443,7 +443,7 @@ func TestAssessConcurrencyAndCancel(t *testing.T) {
 		deps[i].Source = a.index
 	}
 	project := ecosystem.Project{Dependencies: deps}
-	got := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	for i, g := range got {
 		if g.Wanted != "1.0.0" {
 			t.Errorf("dep %d = %+v", i, g)
@@ -459,7 +459,7 @@ func TestAssessConcurrencyAndCancel(t *testing.T) {
 	for i := range deps {
 		deps[i].Source = b.index
 	}
-	for _, g := range b.Assess(ctx, []ecosystem.Project{{Dependencies: deps}})[0] {
+	for _, g := range ecosystem.AssessAll(ctx, b, []ecosystem.Project{{Dependencies: deps}})[0] {
 		if g.Err == "" {
 			t.Errorf("cancelled Assess returned %+v", g)
 			break

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,7 +144,7 @@ func TestTokenFromStdout(t *testing.T) {
 	if r := a.Registries(projects[0]); r[1].Name != "corp" || r[1].Authenticated {
 		t.Errorf("before any provider ran, registries = %+v", r)
 	}
-	got := a.Assess(context.Background(), projects)[0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	if got[0].Wanted != "1.1.0" || got[1].Wanted != "2.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}
@@ -166,7 +167,7 @@ func TestTokenFromStdout(t *testing.T) {
 	config = "[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\ncredential-provider = " + tomlArray("cargo:token-from-stdout", exe, "--guget-fake-token", "arg", "{index_url}") + "\n"
 	root, _, _ = loadCorp(t, b, config)
 	projects, _ = b.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	if got := b.Assess(context.Background(), projects)[0][0]; got.Err != "" {
+	if got := ecosystem.AssessAll(context.Background(), b, projects)[0][0]; got.Err != "" {
 		t.Fatalf("assessment = %+v", got)
 	}
 	if auth := index.auth[indexPath("corp-a")]; auth != "Bearer arg:sparse+"+srv.URL+"/" {
@@ -195,7 +196,7 @@ func TestTokenFromStdoutFailures(t *testing.T) {
 			}
 			root, _, _ := loadCorp(t, a, config)
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			got := a.Assess(context.Background(), projects)[0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 			for _, g := range got {
 				if !strings.Contains(g.Err, want) || !strings.Contains(g.Err, "requires authentication") {
 					t.Errorf("error = %q, want %q", g.Err, want)
@@ -217,7 +218,7 @@ func TestCredentialPlugin(t *testing.T) {
 	config := "[registry]\nglobal-credential-providers = [\"cargo:token\", \"vault\"]\n[credential-alias]\nvault = " + tomlArray(exe, "ok", log) + "\n[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\n"
 	root, _, _ := loadCorp(t, a, config)
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	got := a.Assess(context.Background(), projects)[0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	if got[0].Err != "" || got[1].Err != "" {
 		t.Fatalf("assessments = %+v", got)
 	}
@@ -255,7 +256,7 @@ func TestCredentialPluginFallsBackToToken(t *testing.T) {
 			config := "[registry]\nglobal-credential-providers = [\"cargo:token\", \"vault\"]\n[credential-alias]\nvault = " + tomlArray(exe, mode) + "\n[registries.corp]\nindex = \"sparse+" + srv.URL + "/\"\n"
 			root, _, _ := loadCorp(t, a, config)
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if want == "" {
 				// Cargo stops at a provider that fails, rather than trying the next.
 				if !strings.Contains(got.Err, "the vault is locked") {
@@ -276,7 +277,7 @@ func TestAuthRequiredNeedsConfiguredProvider(t *testing.T) {
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	root, _, _ := loadCorp(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if !strings.Contains(got.Err, "global-credential-providers") || strings.Contains(got.Err, "s3cret") {
 		t.Errorf("assessment = %+v", got)
 	}
@@ -296,7 +297,7 @@ func TestTokenSentOnlyWhenRequired(t *testing.T) {
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	root, _, _ := loadCorp(t, a, "[registry]\nglobal-credential-providers = [\"cargo:token\"]\n[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	if got := a.Assess(context.Background(), projects)[0][0]; got.Wanted != "1.0.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0.0" {
 		t.Fatalf("assessment = %+v", got)
 	}
 	for path, auth := range index.auth {
@@ -345,7 +346,7 @@ func TestConfigJSONUnauthorized(t *testing.T) {
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	root, _, _ := loadCorp(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	got := a.Assess(context.Background(), projects)[0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	if got[0].Wanted != "1.4.0" || got[1].Wanted != "2.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}

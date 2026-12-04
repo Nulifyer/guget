@@ -224,7 +224,7 @@ func TestAssessReportsWantedLatestDeprecatedAndAdvisories(t *testing.T) {
 	}})
 	projects := loadDir(t, a, copyScenario(t, "npm-workspaces"))
 	core, cli := projects["packages/core/package.json"], projects["packages/cli/package.json"]
-	results := a.Assess(context.Background(), []ecosystem.Project{core, cli})
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{core, cli})
 
 	byName := func(p ecosystem.Project, r []ecosystem.Assessment, name string) ecosystem.Assessment {
 		for i, d := range p.Dependencies {

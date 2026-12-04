@@ -172,7 +172,7 @@ func TestHTTPCAInfo(t *testing.T) {
 			writeCert(t, srv, filepath.Join(root, "certs", "ca.pem"))
 			a := newTestAdapter(t, Options{Index: srv.URL, Env: func(k string) string { return tc.env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if got.Wanted != tc.wanted {
 				t.Errorf("assessment = %+v", got)
 			}
@@ -188,7 +188,7 @@ func TestHTTPCAInfo(t *testing.T) {
 	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "couldn't read http.cainfo") }) {
 		t.Errorf("warnings = %q", warnings)
 	}
-	if got := a.Assess(context.Background(), projects)[0][0]; !strings.Contains(got.Err, "http.cainfo") {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; !strings.Contains(got.Err, "http.cainfo") {
 		t.Errorf("assessment with an unreadable cainfo = %+v", got)
 	}
 }
@@ -229,7 +229,7 @@ func TestHTTPProxy(t *testing.T) {
 			root := writeTree(t, files)
 			a := newTestAdapter(t, Options{Index: "http://index.invalid/", Env: func(k string) string { return tc.env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			if got := a.Assess(context.Background(), projects)[0][0]; got.Wanted != "1.0.9" {
+			if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0.9" {
 				t.Errorf("assessment = %+v", got)
 			}
 		})
@@ -379,7 +379,7 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	}
 	a := newTestAdapter(t, Options{Index: srv.URL, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	_, projects := loadTree(t, a, files)
-	got := a.Assess(context.Background(), projects)
+	got := ecosystem.AssessAll(context.Background(), a, projects)
 	want := map[string]string{"allow": "4.5.20", "app": "4.0.32", "solo": "4.5.20", "v2": "4.5.20", "fallback": "4.0.32", "inherit": "4.0.32"}
 	seen := 0
 	for i, p := range projects {
@@ -439,7 +439,7 @@ func TestAssessYankMessage(t *testing.T) {
 		"Cargo.toml": pkg + "[dependencies]\noops = \"1\"\n",
 		"Cargo.lock": "version = 4\n\n[[package]]\nname = \"oops\"\nversion = \"1.0.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
 	})
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if got.Deprecated != "version 1.0.1 is yanked" {
 		t.Errorf("before the crate document is fetched: %q", got.Deprecated)
 	}
@@ -451,7 +451,7 @@ func TestAssessYankMessage(t *testing.T) {
 	if _, err := a.Package(context.Background(), projects[0], "oops"); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.Assess(context.Background(), projects)[0][0]; got.Deprecated != "version 1.0.1 is yanked: breaks on Windows" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Deprecated != "version 1.0.1 is yanked: breaks on Windows" {
 		t.Errorf("after: %q", got.Deprecated)
 	}
 }
@@ -473,7 +473,7 @@ func TestKeyringProviderNotRead(t *testing.T) {
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "guget does not read tokens from "+keyring) {
 		t.Errorf("warnings = %q", warnings)
 	}
-	got := a.Assess(context.Background(), projects)[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	if !strings.Contains(got.Err, "requires authentication") || !strings.Contains(got.Err, "guget does not read "+keyring) {
 		t.Errorf("assessment = %+v", got)
 	}

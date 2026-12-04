@@ -215,7 +215,7 @@ func TestPackageURLAfterAssess(t *testing.T) {
 	if a.PackageURL(billing) != "" || a.PackageURL(shared) != "" {
 		t.Errorf("links before Assess in a project with a private repository")
 	}
-	a.Assess(context.Background(), projects)
+	ecosystem.AssessAll(context.Background(), a, projects)
 	if got := a.PackageURL(billing); got != "" {
 		t.Errorf("PackageURL(billing) = %q; only the private repository has it", got)
 	}

@@ -218,7 +218,7 @@ func TestAssessFetchesTheLatestFileList(t *testing.T) {
 	p := project(t, a, map[string]string{"libman.json": `{"defaultProvider":"cdnjs","libraries":[
 		{"library":"jquery@3.7.1","destination":"lib/jquery","files":["jquery.js"]},
 		{"library":"lodash.js@4.17.20","destination":"lib/lodash"}]}`})
-	if got := a.Assess(context.Background(), []ecosystem.Project{p})[0]; got[0].Latest != "4.0.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]; got[0].Latest != "4.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}
 	asked := f.requests()
@@ -268,7 +268,7 @@ func TestAssessUsesCdnjsAutoupdateForAdvisories(t *testing.T) {
 	p := project(t, a, map[string]string{"libman.json": `{"defaultProvider":"cdnjs","libraries":[
 		{"library":"font-awesome@5.15.4","destination":"lib/fa"},
 		{"library":"twitter-bootstrap@4.6.2","destination":"lib/bs"}]}`})
-	for _, got := range a.Assess(context.Background(), []ecosystem.Project{p})[0] {
+	for _, got := range ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0] {
 		if got.Err != "" || got.AdvisoryErr != "" {
 			t.Errorf("assessment = %+v", got)
 		}

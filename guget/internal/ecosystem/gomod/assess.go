@@ -23,7 +23,13 @@ import (
 // a Wanted version whose go line the project allows.
 const maxCompatProbes = 16
 
-func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
+func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
+	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
+}
+
+// assessAll is Assess's answers for every dependency at once: result[i][j]
+// describes projects[i].Dependencies[j].
+func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
 	out := make([][]ecosystem.Assessment, len(projects))
 	// served is the proxy that answered for each dependency, or "".
 	served := make([][]string, len(projects))

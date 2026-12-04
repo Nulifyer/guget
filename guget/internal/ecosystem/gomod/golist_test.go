@@ -42,7 +42,7 @@ func TestGoListFallback(t *testing.T) {
 			ran = nil
 			a := New(Options{Env: envOf(tt.env), GoList: tt.opt, Run: run, HTTP: failingDoer{t}, OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 			project := managerProject(t, a, mod)
-			res := a.Assess(context.Background(), []ecosystem.Project{project})[0]
+			res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 			type view struct{ Wanted, Latest, Deprecated, Source, Err string }
 			got := []view{}
 			for _, r := range res {
@@ -75,7 +75,7 @@ func TestGoListFallback(t *testing.T) {
 		return nil, errors.New("no")
 	}, OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, off, mod)
-	if r := off.Assess(context.Background(), []ecosystem.Project{project})[0][0]; r.Err != "private module (GOPRIVATE); guget does not fetch it" {
+	if r := ecosystem.AssessAll(context.Background(), off, []ecosystem.Project{project})[0][0]; r.Err != "private module (GOPRIVATE); guget does not fetch it" {
 		t.Errorf("without the opt-in: %+v", r)
 	}
 }
@@ -107,7 +107,7 @@ func TestGoListKeepsPrivatePathsPrivate(t *testing.T) {
 					return []byte(`{"Path":"corp.example/lib","Version":"v1.0.0","Versions":["v1.0.0"]}`), nil
 				}})
 			project := managerProject(t, a, "module m\n\nrequire corp.example/lib v1.0.0\n")
-			r := a.Assess(context.Background(), []ecosystem.Project{project})[0][0]
+			r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
 			if ran != tt.safe || (r.Err == "") != tt.safe {
 				t.Errorf("go list ran: %v; result %+v", ran, r)
 			}

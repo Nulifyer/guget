@@ -106,7 +106,7 @@ func TestAssessTriesDeclaredRepositoriesFirst(t *testing.T) {
 	root := writeTree(t, map[string]string{"pom.xml": acmePOM(srv.URL)})
 	projects := loadTree(t, a, root)
 	shop := findProject(t, projects, "shop")
-	out := a.Assess(context.Background(), projects)[0]
+	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 
 	billing := out[depIndex(t, shop, "com.acme:billing")]
 	if billing.Latest != "2.1" || billing.Source != srv.URL+"/custom/" || billing.AdvisoryErr != "not checked: found only in "+repoLabel(srv.URL) {
@@ -145,7 +145,7 @@ func TestAssessUsesMavenMirrors(t *testing.T) {
 		"gr/build.gradle": "repositories { mavenCentral() }\ndependencies { implementation 'g:a:1.0' }",
 	})
 	projects := loadTree(t, a, root)
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 
 	for i, p := range projects {
 		if p.Name != "shop" {
@@ -231,7 +231,7 @@ func TestAssessGradleAsksOnlyDeclaredRepositories(t *testing.T) {
 		"pm/build.gradle":    "plugins { id 'org.example.tool' version '1.0' }\n",
 	})
 	projects := loadTree(t, a, root)
-	out := a.Assess(context.Background(), projects)
+	out := ecosystem.AssessAll(context.Background(), a, projects)
 	result := func(project, name string) ecosystem.Assessment {
 		for i, p := range projects {
 			if p.Name == project {
@@ -289,7 +289,7 @@ func TestAssessMavenImplicitCentral(t *testing.T) {
     <dependency><groupId>com.example</groupId><artifactId>shared</artifactId><version>1.0</version></dependency>
     <dependency><groupId>androidx.core</groupId><artifactId>core</artifactId><version>1.12.0</version></dependency>
   </dependencies></project>`}))
-	out := a.Assess(context.Background(), projects)[0]
+	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	x := projects[0]
 	if r := out[depIndex(t, x, "com.example:shared")]; r.Latest != "1.2" || r.Err != "" {
 		t.Errorf("shared = %+v", r)

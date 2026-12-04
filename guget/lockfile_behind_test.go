@@ -21,7 +21,7 @@ type resolvedAdapter struct {
 func (a *resolvedAdapter) ID() ecosystem.ID                       { return ecosystem.NPM }
 func (a *resolvedAdapter) PackageURL(ecosystem.Dependency) string { return "" }
 
-func (a *resolvedAdapter) Assess(_ context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
+func (a *resolvedAdapter) Assess(_ context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
 	var asked []string
 	out := make([][]ecosystem.Assessment, len(projects))
 	for i, project := range projects {
@@ -35,7 +35,7 @@ func (a *resolvedAdapter) Assess(_ context.Context, projects []ecosystem.Project
 		}
 	}
 	a.asked = append(a.asked, asked)
-	return out
+	ecosystem.EmitAll(out, emit)
 }
 
 func behindDependency(name, spec, resolved string) ecosystem.Dependency {

@@ -136,7 +136,7 @@ func TestOracleCompatibleUpdate(t *testing.T) {
 				}
 			}
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-			got := a.Assess(context.Background(), projects)[0][0]
+			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			o := offer(projects[0].Dependencies[0], got)
 			if got.Err != "" || o.Candidate != want || o.Latest != "v1.3.0" {
 				t.Errorf("chosen %s, latest %s (%s); go get keeps the go line within %s up to %s", o.Candidate, o.Latest, got.Err, limit, want)
@@ -166,7 +166,7 @@ func TestOracleGoList(t *testing.T) {
 	if len(projects) != 1 || len(projects[0].Dependencies) != 2 {
 		t.Fatalf("Load: %+v", projects)
 	}
-	res := a.Assess(context.Background(), projects)[0]
+	res := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	for i, dep := range projects[0].Dependencies {
 		t.Logf("%s: %+v", dep.Name, res[i])
 		var m struct {

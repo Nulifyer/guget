@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nulifyer/guget/internal/edit"
@@ -264,13 +265,18 @@ type Adapter interface {
 	Load(root string, files []string) (projects []Project, warnings []string)
 	// Assess asks the registries about every dependency of projects, which
 	// all came from this adapter's Load. Each package is fetched once however
-	// many projects use it. result[i][j] describes projects[i].Dependencies[j].
+	// many projects use it. It calls emit once for each dependency,
+	// with a describing projects[project].Dependencies[dep], as soon as that
+	// answer is ready, and returns after the last call. emit is never called
+	// from two goroutines at once. An adapter that gathers every answer
+	// before it has any passes them on with EmitAll; AssessAll collects the
+	// calls for a caller that wants them all at once.
 	//
 	// Package names are private information: only packages that come from
 	// the ecosystem's public registry may be sent to a public service such
 	// as OSV. A package from a private registry or index is checked against
 	// that registry alone, or not at all.
-	Assess(ctx context.Context, projects []Project) [][]Assessment
+	Assess(ctx context.Context, projects []Project, emit func(project, dep int, a Assessment))
 	// UpdateVersion plans changing the version of project.Dependencies[dep]
 	// to version, keeping the spec's style (a ^ range stays a ^ range). The
 	// index, not the name, picks the declaration: a package can be declared
@@ -285,6 +291,37 @@ type Adapter interface {
 	// package must not be linked to a public site that may host another
 	// package of the same name.
 	PackageURL(dep Dependency) string
+}
+
+// EmitAll passes results to emit in order: results[i][j] as dependency j of
+// project i. Adapters that answer for every dependency at once use it to
+// implement Assess.
+func EmitAll(results [][]Assessment, emit func(project, dep int, a Assessment)) {
+	for i, row := range results {
+		for j, a := range row {
+			emit(i, j, a)
+		}
+	}
+}
+
+// AssessAll runs a's Assess and collects its answers: result[i][j]
+// describes projects[i].Dependencies[j]. A dependency Assess gave no answer
+// for keeps the zero Assessment.
+func AssessAll(ctx context.Context, a Adapter, projects []Project) [][]Assessment {
+	out := make([][]Assessment, len(projects))
+	for i, project := range projects {
+		out[i] = make([]Assessment, len(project.Dependencies))
+	}
+	var mu sync.Mutex
+	a.Assess(ctx, projects, func(project, dep int, assessment Assessment) {
+		if project < 0 || project >= len(out) || dep < 0 || dep >= len(out[project]) {
+			return
+		}
+		mu.Lock()
+		out[project][dep] = assessment
+		mu.Unlock()
+	})
+	return out
 }
 
 // Info describes an ecosystem.

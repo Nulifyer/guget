@@ -24,7 +24,7 @@ func pickManifest(dep, req string) string {
 func assessOne(t *testing.T, a *Adapter, dir string) (wanted, latest string) {
 	t.Helper()
 	projects := loadAll(t, a, dir)
-	result := a.Assess(context.Background(), projects)
+	result := ecosystem.AssessAll(context.Background(), a, projects)
 	r := result[0][0]
 	if r.Err != "" {
 		t.Fatalf("assess: %s", r.Err)
@@ -284,7 +284,7 @@ func TestOracleUpdateTarget(t *testing.T) {
 			dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pick", req) + "log = \"0.4\"\n"})
 			o.mustCargo(t, dir, "generate-lockfile")
 			projects := loadAll(t, a, dir)
-			result := a.Assess(context.Background(), projects)
+			result := ecosystem.AssessAll(context.Background(), a, projects)
 			latest := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0]).Latest
 			change, err := a.UpdateVersion(projects[0], 0, latest)
 			if err != nil {

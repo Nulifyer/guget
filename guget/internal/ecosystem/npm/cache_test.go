@@ -64,7 +64,7 @@ func TestCancelledAssessDoesNotPoisonCache(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := a.Assess(cancelled, []ecosystem.Project{p})[0][0]; got.Err == "" {
+	if got := ecosystem.AssessAll(cancelled, a, []ecosystem.Project{p})[0][0]; got.Err == "" {
 		t.Errorf("cancelled assess = %+v, want an error", got)
 	}
 
@@ -74,7 +74,7 @@ func TestCancelledAssessDoesNotPoisonCache(t *testing.T) {
 	reg.mu.Unlock()
 	inflight, cancelInflight := context.WithCancel(context.Background())
 	done := make(chan ecosystem.Assessment)
-	go func() { done <- a.Assess(inflight, []ecosystem.Project{p})[0][0] }()
+	go func() { done <- ecosystem.AssessAll(inflight, a, []ecosystem.Project{p})[0][0] }()
 	for reg.requests.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}
@@ -87,7 +87,7 @@ func TestCancelledAssessDoesNotPoisonCache(t *testing.T) {
 	reg.block = nil
 	reg.mu.Unlock()
 
-	got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
+	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
 	if got.Err != "" || got.Latest != "1.3.0" {
 		t.Errorf("fresh assess after cancelled ones = %+v", got)
 	}
@@ -99,20 +99,20 @@ func TestPackumentFailureIsNotCachedAndSuccessExpires(t *testing.T) {
 	p := leftPadProject(t, a)
 
 	reg.fail.Store(true)
-	if got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]; got.Err == "" {
+	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; got.Err == "" {
 		t.Fatalf("failing registry: %+v", got)
 	}
 	reg.fail.Store(false)
-	if got := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]; got.Err != "" || got.Latest != "1.3.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; got.Err != "" || got.Latest != "1.3.0" {
 		t.Errorf("after the registry recovered: %+v", got)
 	}
 	before := reg.requests.Load()
-	a.Assess(context.Background(), []ecosystem.Project{p})
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 	if n := reg.requests.Load(); n != before {
 		t.Errorf("a fresh document was fetched again: %d requests, want %d", n, before)
 	}
 	a.client.docs.Now = func() time.Time { return time.Now().Add(docTTL + time.Second) }
-	a.Assess(context.Background(), []ecosystem.Project{p})
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
 	if n := reg.requests.Load(); n != before+1 {
 		t.Errorf("an expired document was not fetched again: %d requests, want %d", n, before+1)
 	}

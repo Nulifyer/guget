@@ -430,7 +430,7 @@ func TestPnpm11PrivateRoutesStayPrivate(t *testing.T) {
 	if d := findDep(t, p, "dependencies", "@corp/secret"); d.Source != "https://npm.corp.example/" {
 		t.Errorf("@corp/secret source = %s", d.Source)
 	}
-	results := a.Assess(context.Background(), []ecosystem.Project{p})[0]
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	for _, name := range []string{"@corp/secret", "inner-lib", "left-pad"} {
 		if got := depResult(t, p, results, name); got.Err != "" || got.Latest != "2.1.0" {
 			t.Errorf("%s = %+v", name, got)
