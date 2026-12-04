@@ -56,39 +56,36 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	}
 	if version == "" && scope != scopeAll {
 		if row.loading {
-			return m.setStatus(row.ref.Name+" is still loading", false)
+			return m.noticeStatus(row.ref.Name + " is still loading")
 		}
-		return m.setStatus(row.ref.Name+" is up to date", false)
+		return m.noticeStatus(row.ref.Name + " is up to date")
 	}
 	if !useStable && e.update == "" && scope != scopeAll {
-		return m.setStatus(fmt.Sprintf("Nothing newer within %s; a updates %s to %s", e.dep.EffectiveSpec, row.ref.Name, version), false)
+		return m.noticeStatus(fmt.Sprintf("Nothing newer within %s; a updates %s to %s", e.dep.EffectiveSpec, row.ref.Name, version))
 	}
 	if m.eco.refreshing > 0 {
 		// The package manager is reading the manifests guget would write.
-		return m.setStatus("Not updated: wait for "+m.refreshWait()+" to finish", true)
+		return m.errorStatus("Not updated: wait for " + m.refreshWait() + " to finish")
 	}
 	if !m.canMutate() {
 		return nil
 	}
 	refs := m.ecoScopeRefs(e, scope)
-	up, err := planEcoUpdate(refs, func(row packageRow) (string, bool) {
+	up := chooseEcoUpdate(refs, func(row packageRow) (string, bool) {
 		if row.loading {
 			return "", true
 		}
 		return ecoUpdateTarget(row.eco, useStable), false
 	})
-	if err != nil {
-		return m.refusalStatus("Not updated", err.Error())
-	}
 	skipped, loading, targets := up.skipped, up.loading, up.targets
-	if len(up.changes) == 0 {
+	if len(up.edited) == 0 {
 		if loading > 0 && skipped == 0 {
-			return m.setStatus(row.ref.Name+" is still loading", false)
+			return m.noticeStatus(row.ref.Name + " is still loading")
 		}
 		if skipped > 0 {
-			return m.setStatus(fmt.Sprintf("%s unchanged: every declaration is already at or past its target", row.ref.Name), false)
+			return m.noticeStatus(fmt.Sprintf("%s unchanged: every declaration is already at or past its target", row.ref.Name))
 		}
-		return m.setStatus(row.ref.Name+" unchanged", false)
+		return m.noticeStatus(row.ref.Name + " unchanged")
 	}
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {

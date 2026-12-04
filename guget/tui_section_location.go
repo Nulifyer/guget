@@ -21,7 +21,7 @@ func (m *App) openLocationPickerOrAdd(pkgName, version string, project *ParsedPr
 	if strings.HasSuffix(strings.ToLower(project.FilePath), ".props") {
 		for _, consumer := range m.ctx.ParsedProjects {
 			if central := projectCPMTarget(consumer); central != "" && snapshotOwnerKey(central) == snapshotOwnerKey(project.FilePath) {
-				return m.setStatus("Select a project to add a centrally managed package", true)
+				return m.errorStatus("Select a project to add a centrally managed package")
 			}
 		}
 		return m.addPackageToProject(pkgName, version, project)

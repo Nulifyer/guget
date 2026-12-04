@@ -99,7 +99,7 @@ func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 func (s *ecoVersionPicker) choose(scope actionScope) ui.Effect {
 	m := s.app
 	if !m.canMutate() {
-		return m.setStatus("Wait for the save or workspace reload to finish", false)
+		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	if s.cursor < 0 || s.cursor >= len(s.info.Versions) {
 		return nil
@@ -297,7 +297,7 @@ func (s *ecoChooser) HandleKey(msg ui.KeyEvent) ui.Effect {
 		choose := s.choose
 		s.closeOverlay()
 		if len(chosen) == 0 {
-			return s.app.setStatus("Nothing selected", true)
+			return s.app.errorStatus("Nothing selected")
 		}
 		return choose(chosen)
 	}

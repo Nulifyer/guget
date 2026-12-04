@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // useSettingsFile points GUGET_CONFIG at a temporary file holding content;
@@ -157,7 +158,7 @@ func TestConfigCommandRejectsInvalidInput(t *testing.T) {
 	}{
 		{[]string{"set", "theme", "neon"}, `invalid value "neon" for theme`},
 		{[]string{"set", "mouse", "maybe"}, `invalid value "maybe" for mouse: expected true or false`},
-		{[]string{"set", "colour", "false"}, `unknown setting "colour" (expected one of theme, sort, mouse, update-check, verbosity, color, update-target, ecosystems)`},
+		{[]string{"set", "colour", "false"}, `unknown setting "colour" (expected one of theme, sort, mouse, update-check, verbosity, color, update-target, ecosystems, tool-timeout)`},
 		{[]string{"get", "nope"}, `unknown setting "nope"`},
 		{[]string{"unset", "nope"}, `unknown setting "nope"`},
 		{[]string{"set", "theme"}, "Usage: guget config"},
@@ -222,6 +223,7 @@ func TestConfigCommandShowJSON(t *testing.T) {
 		`color=false/env/true`,
 		`update-target="compatible-stable"/default/"compatible-stable"`,
 		`ecosystems="all"/default/"all"`,
+		`tool-timeout="10m"/default/"10m"`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("settings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -272,5 +274,21 @@ func TestConfigCommandIsRegistered(t *testing.T) {
 				t.Fatalf("%s completion lacks %q:\n%s", shell, word, stdout.String())
 			}
 		}
+	}
+}
+
+func TestToolTimeoutSetting(t *testing.T) {
+	for _, value := range []string{"10m", "90s", "1h30m", "0"} {
+		if _, err := validToolTimeout(value); err != nil {
+			t.Errorf("%q refused: %v", value, err)
+		}
+	}
+	for _, value := range []string{"", "10", "500ms", "-1m", "soon"} {
+		if _, err := validToolTimeout(value); err == nil {
+			t.Errorf("%q accepted", value)
+		}
+	}
+	if parseToolTimeout("90s") != 90*time.Second || parseToolTimeout("0") >= 0 {
+		t.Fatalf("parse: %s %s", parseToolTimeout("90s"), parseToolTimeout("0"))
 	}
 }

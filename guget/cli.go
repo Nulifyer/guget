@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -288,6 +289,9 @@ type cliRuntime struct {
 	// settingWarnings report invalid ecosystems or update-target values,
 	// which are ignored.
 	settingWarnings []string
+	// toolTimeout is the tool-timeout setting, the time limit of each
+	// lockfile command.
+	toolTimeout time.Duration
 }
 
 func runCLICommand(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -309,6 +313,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	settings := effectiveSettings()
 	setEnabledEcosystems(settings.Ecosystems)
 	r.settingWarnings = settingWarnings(settings.Values)
+	r.toolTimeout = settings.ToolTimeout
 	if r.newService == nil {
 		r.newService = NewNugetServiceContext
 	}

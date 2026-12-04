@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // guget edits manifests itself but cannot resolve a lockfile without the
@@ -28,6 +25,9 @@ type lockfileRefresh struct {
 	lockfile  string
 	restores  bool     // the commands restore library files (LibMan)
 	manifests []string // the projects it brings up to date
+	// path is the lockfile, or for LibMan the libman.json, the footer
+	// names while the commands run.
+	path string
 }
 
 // verb is what the commands do to step.lockfile, in the present tense:
@@ -116,7 +116,11 @@ func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfil
 		case p.project.Lockfile == "":
 			lockfile = p.project.Tool + " lockfile"
 		}
-		out = append(out, lockfileRefresh{commands: commands, lockfile: lockfile, restores: restores, manifests: []string{p.project.Manifest}})
+		path := p.project.Lockfile
+		if restores || path == "" {
+			path = p.project.Manifest
+		}
+		out = append(out, lockfileRefresh{commands: commands, lockfile: lockfile, restores: restores, manifests: []string{p.project.Manifest}, path: path})
 	}
 	return out
 }
@@ -135,44 +139,40 @@ func ecoRefreshRefusal(p *ecoProject) string {
 	return "Guget does not know how to update " + filepath.Base(p.project.Lockfile)
 }
 
-// runRefresh runs step's commands in order, stopping at the first failure,
-// and logs their output.
-func runRefresh(ctx context.Context, step lockfileRefresh) error {
-	return runRefreshTo(ctx, step, nil)
+// refreshRun is how runRefreshWith runs one lockfile update.
+type refreshRun struct {
+	// output, when set, receives the tools' output as they run (the CLI's
+	// stderr).
+	output io.Writer
+	// timeout limits each command; 0 is toolrun.DefaultTimeout and a
+	// negative value means no limit.
+	timeout time.Duration
+	// starting, when set, is called as each command starts.
+	starting func(ecosystem.Command)
 }
 
-// runRefreshTo runs step's commands in order, stopping at the first
-// failure. With output set, the tools write to it as they run; otherwise
-// their output is logged when one fails.
+// runRefreshTo runs step's commands in order with the default time limit,
+// stopping at the first failure. With output set, the tools write to it as
+// they run.
 func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) error {
+	return runRefreshWith(ctx, step, refreshRun{output: output}).Err
+}
+
+// runRefreshWith runs step's commands in order through toolrun, which logs
+// them and stops one past its time limit, and stops at the first failure.
+// The result is the last command's. A missing tool's error says it is not
+// installed or not on PATH.
+func runRefreshWith(ctx context.Context, step lockfileRefresh, o refreshRun) toolrun.Result {
+	label := strings.ToUpper(step.gerund()[:1]) + step.gerund()[1:] + " " + step.lockfile
+	var result toolrun.Result
 	for _, c := range step.commands {
-		logging.Info("%s %s: %s (in %s)", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), c.Dir)
-		cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
-		cmd.Dir = c.Dir
-		if len(c.Env) > 0 {
-			cmd.Env = append(os.Environ(), c.Env...)
+		if o.starting != nil {
+			o.starting(c)
 		}
-		// A daemon the tool leaves running, such as Gradle's on Windows, can
-		// keep the output pipes open after the tool exits.
-		cmd.WaitDelay = ecosystem.ToolWaitDelay
-		var out []byte
-		var err error
-		if output != nil {
-			cmd.Stdout, cmd.Stderr = output, output
-			err = cmd.Run()
-		} else {
-			out, err = cmd.CombinedOutput()
-		}
-		err = ecosystem.ToolErr(err)
-		switch {
-		case errors.Is(err, exec.ErrNotFound):
-			err = fmt.Errorf("%s is not installed or not on PATH", c.Argv[0])
-			logging.Warn("%s %s failed: %v", step.gerund(), step.lockfile, err)
-			return err
-		case err != nil:
-			logging.Warn("%s %s failed: %s: %v\n%s", step.gerund(), step.lockfile, strings.Join(c.Argv, " "), err, strings.TrimSpace(string(out)))
-			return err
+		result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
+		if result.Err != nil {
+			return result
 		}
 	}
-	return nil
+	return result
 }

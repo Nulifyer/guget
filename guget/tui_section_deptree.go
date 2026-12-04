@@ -3,22 +3,26 @@ package main
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
+	"time"
 
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
 )
 
-func runDepTreeCmd(ctx context.Context, project *ParsedProject, requestID int) ui.Effect {
+// runDepTreeCmd runs dotnet list for project's transitive packages through
+// toolrun, so the run is logged and limited like a restore. Closing the
+// overlay ends ctx and stops it.
+func runDepTreeCmd(ctx context.Context, project *ParsedProject, requestID int, timeout time.Duration) ui.Effect {
 	return func() ui.Event {
-		cmd := exec.CommandContext(ctx, "dotnet", "list", project.FilePath, "package", "--include-transitive")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return depTreeReadyMsg{requestID: requestID, err: fmt.Errorf("dotnet list: %w\n%s", err, strings.TrimSpace(string(out)))}
+		run := toolrun.Run(ctx, toolrun.Command{Argv: []string{"dotnet", "list", project.FilePath, "package", "--include-transitive"}},
+			toolrun.Options{Label: "Dependency tree of " + project.FileName, Timeout: timeout, Capture: true})
+		if run.Err != nil {
+			return depTreeReadyMsg{requestID: requestID, err: fmt.Errorf("dotnet list: %w\n%s", run.Err, strings.TrimSpace(string(run.Output)))}
 		}
-		return depTreeReadyMsg{requestID: requestID, content: string(out)}
+		return depTreeReadyMsg{requestID: requestID, content: string(run.Output)}
 	}
 }
 
@@ -78,11 +82,11 @@ func (m *App) openDepTree() ui.Effect {
 func (m *App) openTransitiveDepTree() ui.Effect {
 	proj := m.selectedProject()
 	if proj == nil {
-		return m.setStatus("▲ Select a project first", true)
+		return m.errorStatus("▲ Select a project first")
 	}
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, proj.FileName+" (transitive packages)", true)
-	return runDepTreeCmd(m.depTree.ctx, proj, m.depTree.requestID)
+	return runDepTreeCmd(m.depTree.ctx, proj, m.depTree.requestID, m.toolTimeout)
 }
 
 func (m *App) depTreeOverlaySize() (w, h int) {

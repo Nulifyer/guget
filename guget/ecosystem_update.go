@@ -35,6 +35,14 @@ type ecoUpdate struct {
 // pnpm-workspace.yaml) is counted in again, to be taken from the file as
 // written on the next run.
 func planEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loading bool)) (ecoUpdate, error) {
+	up := chooseEcoUpdate(refs, pick)
+	return up, up.makeChanges()
+}
+
+// chooseEcoUpdate is the first half of planEcoUpdate: it picks each
+// declaration's target from the rows alone, reading no file, so the TUI can
+// run it on the event loop.
+func chooseEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loading bool)) ecoUpdate {
 	up := ecoUpdate{targets: make(map[string]bool)}
 	owners := make(map[string]ecosystem.Dependency)
 	for _, ref := range refs {
@@ -65,15 +73,26 @@ func planEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loading 
 		}
 		owners[dep.VersionOwner] = dep
 		up.targets[target] = true
-		change, err := ref.project.adapter.UpdateVersion(ref.project.project, ref.index, target)
-		if err != nil {
-			return up, err
-		}
-		up.changes = append(up.changes, change)
 		up.edited = append(up.edited, ref)
 		up.versions = append(up.versions, target)
 	}
-	return up, nil
+	return up
+}
+
+// makeChanges is the second half of planEcoUpdate: the adapters write each
+// chosen version into its manifest's text. They read the files, and LibMan
+// can ask its provider for a version's file list, so the TUI runs it off
+// the event loop.
+func (up *ecoUpdate) makeChanges() error {
+	up.changes = up.changes[:0]
+	for i, ref := range up.edited {
+		change, err := ref.project.adapter.UpdateVersion(ref.project.project, ref.index, up.versions[i])
+		if err != nil {
+			return err
+		}
+		up.changes = append(up.changes, change)
+	}
+	return nil
 }
 
 // touchedByUpdate returns the projects whose lockfiles an update changes:

@@ -266,6 +266,37 @@ If a reload fails while a file is being saved, you can keep browsing the previou
 view. Finish or repair the save, then reload successfully before making changes.
 After a restore failure, open logs with `l` and inspect the message before retrying. See [restore troubleshooting](troubleshooting.md#restore-failed-after-an-edit).
 
+### While a restore runs
+
+A restore, a lockfile update, or `libman restore` runs while you keep
+browsing. The footer says which command runs on what, the step when there are
+several, and, after 2 seconds, how long the command has run:
+
+```text
+⠋ 2/3 npm install · web/package-lock.json · 12s · esc to stop · l for logs
+```
+
+After 10 seconds it adds the keys to stop the command and to read the log. On
+a narrow terminal it shortens the command, then the keys. When `R` starts
+both a .NET restore and lockfile updates, the footer shows the first and
+`+1 more running`.
+
+Press `Esc` to stop every command that runs, and every process those
+commands started. The status line then says what was stopped, for example
+`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`. Guget
+writes no files during a restore, so stopping leaves nothing half-written by
+Guget; a tool may have written part of its own work, and Guget reloads the
+workspace to show the files as they are. Edits waiting for a restore stay
+pending. `q` and `Ctrl+C` quit, which stops the commands too. With nothing
+running, `Esc` quits as before.
+
+Each command has a time limit of 10 minutes, set by the `tool-timeout`
+[setting](settings.md#keys). A command that passes it is stopped the same
+way, the status line says, for example, `✗ Updating package-lock.json timed
+out after 10m; l for logs`, and the log names the command and its last
+output. The commands get no input, so a tool that asks a question fails
+instead of waiting for an answer you cannot give.
+
 ## Browse dependencies and release notes
 
 Select a package and press `t` for its declared dependency tree. To see a full
@@ -313,10 +344,25 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `l` | Show or hide logs. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
-| `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. |
+| `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. While a restore or lockfile update runs, `Esc` stops it instead of quitting. |
 
 Below 20 terminal rows, logs fill the area above the footer. Use the arrow keys
 to scroll and press `l` to return to the package panels.
+
+### Logs
+
+The log panel is the session's history. Every change you make or command you
+run adds a line when it starts and one when it ends: updates, adds, removes,
+restores, lockfile updates, reloads, and saves. Each command Guget runs logs
+its command line, folder, duration, and exit status, and a failure logs the
+command's last 40 lines of output. Every refusal and failure the status line
+shows is logged with its full reason.
+
+The panel keeps these `info` entries whatever the `verbosity`
+[setting](settings.md). Set `verbosity` to `debug` to also see each line of a
+command's output as it arrives, or to `trace` for more detail. `verbosity`
+alone decides what `--log-file` receives. Credentials are hidden in every
+entry.
 
 Start with a theme or sort preference:
 
@@ -661,8 +707,9 @@ project reports `Not updated:` and the reason, such as `web has no lockfile
 to update`, or, for copied libraries, `Not restored: Web has no libman.json
 libraries to restore`.
 
-The footer shows `updating lockfile...` while commands run, or
-`restoring LibMan libraries...` for `libman restore`. Then the status line
+While commands run, the footer names the running command and the lockfile,
+or the `libman.json` for `libman restore`, and `Esc` stops them; see
+[while a restore runs](#while-a-restore-runs). Then the status line
 shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`,
 `✓ Restored Web's LibMan libraries`, or a failure such as
 `✗ Updating Cargo.lock failed; l for logs`. When the tool is missing, it says

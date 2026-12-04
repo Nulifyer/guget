@@ -42,7 +42,7 @@ var mainKeyBindings = []mainKeyBinding{
 	{"s", nil, "s", "toggle sources panel", "View toggles"},
 	{"?", nil, "?", "toggle this help", "View toggles"},
 	{"ctrl+x", nil, "ctrl+x", "dismiss Guget update notice for this release", "View toggles"},
-	{"ctrl+c", []string{"esc", "q"}, "esc / q / ctrl+c", "quit; ctrl+c also quits from overlays", "View toggles"},
+	{"ctrl+c", []string{"esc", "q"}, "esc / q / ctrl+c", "quit; ctrl+c also quits from overlays. While a restore or lockfile update runs, esc stops it and every process it started instead", "View toggles"},
 }
 
 func mainKey(key string) string {

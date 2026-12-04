@@ -27,7 +27,7 @@ func (p *projectPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 	case "enter":
 		p.app.focus = focusPackages
 	case "u", "U", "a", "A":
-		return p.app.setStatus("Press Enter to focus packages, then select a package to update", false)
+		return p.app.noticeStatus("Press Enter to focus packages, then select a package to update")
 	}
 	return nil
 }

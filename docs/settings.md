@@ -58,11 +58,25 @@ next source instead. When a key appears twice, the later line wins.
 | `color` | `true` | `true` or `false` | `--no-color` sets `false` |
 | `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible`, `stable` | `--update-target` on `list` and `update` |
 | `ecosystems` | `"all"` | `all`, or a list of `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, and `maven` separated by commas | |
+| `tool-timeout` | `"10m"` | A duration of at least `1s`, such as `90s`, `10m`, or `1h30m`, or `0` for no limit | |
 
 `theme`, `sort`, `mouse`, `update-check`, `verbosity`, and `color` apply to the
 TUI. The CLI commands such as `list` and `update` ignore them. `update-target`
 and `ecosystems` apply to both; see [update target](#update-target) and
 [ecosystems](#ecosystems).
+
+`verbosity` sets what the TUI writes to `--log-file`, and adds `debug` and
+`trace` entries to the log panel. The log panel always keeps `info` entries,
+whatever the setting, because they are the history of what you did and what
+Guget ran; see [logs](tui.md#logs).
+
+`tool-timeout` limits each command Guget runs for you: in the TUI, `dotnet
+restore`, the package managers that update lockfiles, `libman restore`, and
+`dotnet list` for the dependency tree; in the CLI, the lockfile and LibMan
+commands of `restore` and `--restore`. A command that passes the limit is
+stopped together with every process it started, and the restore or update
+reports that it timed out. Raise it when restores on a slow machine, such as
+one with real-time virus scanning, need longer.
 
 ## Update target
 
@@ -177,6 +191,7 @@ GUGET_THEME=nord GUGET_MOUSE=false guget --project ./src
 | `color` | `GUGET_COLOR` | `NO_COLOR` set to any non-empty value sets `false` |
 | `update-target` | `GUGET_UPDATE_TARGET` | |
 | `ecosystems` | `GUGET_ECOSYSTEMS` | |
+| `tool-timeout` | `GUGET_TOOL_TIMEOUT` | |
 
 True or false variables also accept `1`, `0`, `yes`, `no`, `on`, and `off`. An
 empty variable counts as unset. When both a `GUGET_` variable and its older

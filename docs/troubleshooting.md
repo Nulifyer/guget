@@ -224,6 +224,23 @@ regenerated lockfile. See
 For a write or rollback error, inspect the reported files and your version-control
 diff before taking further action.
 
+## A restore or lockfile update seems stuck
+
+The footer names the command that runs and how long it has run. Press `l` to
+see what Guget started, and set `verbosity` to `debug` to see each line of the
+tool's output as it arrives. A .NET project with a JavaScript front end, such
+as an ASP.NET Core and React template, runs `npm install` inside `dotnet
+restore`, which can take minutes with no output. Real-time virus scanning on a
+locked-down Windows machine slows every tool down.
+
+Press `Esc` to stop the commands. A command stops on its own after the
+`tool-timeout` [setting](settings.md#keys), 10 minutes unless set, and the log
+shows its last output. Raise the setting when a slow machine needs longer:
+
+```bash
+guget config set tool-timeout 30m
+```
+
 ## A command stops with exit code 124
 
 A time limit expired, and Guget printed `guget: timed out after` and the
@@ -272,7 +289,8 @@ Start the TUI with a log file:
 guget --project ./src -v debug --log-file guget.log
 ```
 
-Press `l` to view logs in the TUI. The panel retains recent entries; use the file
-for a longer session. Review logs for sensitive information before sharing them.
+Press `l` to view logs in the TUI. The panel keeps the session's actions at
+`info` level whatever `-v` says, and retains recent entries; use the file for
+a longer session. The file receives the level `-v` sets. Review logs for sensitive information before sharing them.
 Include your Guget version, operating system, .NET SDK version, command, and the
 error message when reporting a problem.

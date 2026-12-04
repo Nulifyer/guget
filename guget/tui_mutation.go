@@ -155,6 +155,7 @@ func (m *App) startMutation(verb, packageID, version string, targets []mutationT
 			return m.refusalStatus("Not updated", problem)
 		}
 	}
+	logging.Info("%s", mutationStartText(verb, packageID, version, len(targets)))
 	// The status row keeps its text: the footer announces a save only once
 	// it has run for savingNoticeDelay, and the result replaces it.
 	m.ctx.Saving = true
@@ -214,6 +215,21 @@ func (m *App) startMutation(verb, packageID, version string, targets []mutationT
 		completion.reload = false
 		return mutationReconciledMsg{writeResultMsg: completion, generation: generation, snapshot: snapshot, revisions: revisions}
 	}
+}
+
+// mutationStartText is the log entry of a package change as it starts:
+// "Updating A to 2.0.0 (2 projects)".
+func mutationStartText(verb, packageID, version string, projects int) string {
+	scope := " (" + plural(projects, "project") + ")"
+	switch verb {
+	case "update":
+		return "Updating " + packageID + " to " + version + scope
+	case "add":
+		return "Adding " + packageID + " " + version + scope
+	case "remove":
+		return "Removing " + packageID + scope
+	}
+	return verb + " " + packageID + scope
 }
 
 func mutationSummary(verb, packageID, version string, written, skipped int) string {

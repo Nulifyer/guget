@@ -102,6 +102,13 @@ type App struct {
 	savingSince time.Time
 	// clock replaces time.Now in tests of time-dependent behavior.
 	clock func() time.Time
+	// restoreJob and refreshJob are the running dotnet restore and
+	// lockfile update, for the footer and esc; lastToolJob numbers them.
+	restoreJob, refreshJob *toolJob
+	lastToolJob            int
+	// toolTimeout limits each restore or lockfile command: the
+	// tool-timeout setting, 0 for the default, negative for no limit.
+	toolTimeout time.Duration
 }
 
 func (m *App) nextRequestID() int {
@@ -167,6 +174,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 		scanOptions:          workspaceScanOptions{IncludeIgnored: flags.IncludeIgnored, AllowEcosystemOnly: true},
 		mouse:                !flags.NoMouse,
 		updateTarget:         updateTargetOrDefault(flags.UpdateTarget),
+		toolTimeout:          flags.ToolTimeout,
 		updateChecksDisabled: flags.NoUpdateCheck,
 		sourceSignature:      workspaceSourceSignature(snapshot.Sources, snapshot.SourceMapping),
 		sourceInputRevisions: snapshot.InputRevisions,
@@ -328,7 +336,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case writeResultMsg:
 		m.ctx.Saving = false
-		if msg.err != nil {
+		if msg.refused != "" {
+			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
+		} else if msg.notice != "" {
+			cmds = append(cmds, m.noticeStatus(msg.notice))
+		} else if msg.err != nil {
 			m.queuedRestore = nil
 			msg.selection = nil
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
@@ -343,6 +355,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			if msg.summary != "" {
 				status = msg.summary
 			}
+			if msg.written > 0 {
+				logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
+			} else {
+				logging.Info("%s", status)
+			}
 			cmds = append(cmds, m.setStatus(status, false))
 			m.lastWriteNotice = m.ctx.StatusLine
 			m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
@@ -353,16 +370,22 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.maybeStartQueuedReload()
 		}
 
+	case toolStepMsg:
+		m.handleToolStep(msg)
+
 	case lockfilesRefreshedMsg:
 		cmds = append(cmds, m.handleLockfilesRefreshed(msg))
 
 	case restoreResultMsg:
 		m.ctx.Restoring = false
-		if msg.err == nil {
+		endToolJob(&m.restoreJob)
+		if msg.err == nil && !msg.stopped {
 			m.pendingRestoreChanges = slices.DeleteFunc(m.pendingRestoreChanges, func(path string) bool { return slices.Contains(msg.covered, path) })
 		}
 		m.restoringProjects = 0
-		cmds = append(cmds, m.setStatus(restoreSummary(msg)))
+		status, isErr := restoreSummary(msg)
+		logActionEnd(status, isErr)
+		cmds = append(cmds, m.setStatus(status, isErr))
 
 	case searchDebounceMsg:
 		if m.search.active && msg.requestID == m.search.requestID && msg.id == m.search.debounceID && msg.query == m.search.lastQuery && msg.query != "" {
@@ -428,9 +451,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case openURLResultMsg:
 		if msg.err != nil {
-			cmds = append(cmds, m.setStatus("▲ "+msg.err.Error(), true))
+			cmds = append(cmds, m.errorStatus("▲ "+msg.err.Error()))
 		} else {
-			cmds = append(cmds, m.setStatus("Opened "+shortURLHost(msg.url), false))
+			cmds = append(cmds, m.noticeStatus("Opened "+shortURLHost(msg.url)))
 		}
 
 	case releaseListReadyMsg:
@@ -575,6 +598,20 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	return nil
 }
 
+// noticeStatus sets a plain status line and records it in the log: the
+// outcome of an action, or why a request did not start yet.
+func (m *App) noticeStatus(text string) ui.Effect {
+	logging.Info("%s", strings.TrimPrefix(text, "✓ "))
+	return m.setStatus(text, false)
+}
+
+// errorStatus sets an error status line and records it in the log, so the
+// log keeps every refusal and failure the status row showed.
+func (m *App) errorStatus(text string) ui.Effect {
+	logging.Warn("%s", strings.TrimPrefix(text, "▲ "))
+	return m.setStatus(text, true)
+}
+
 // saveFailureStatus logs a failed or refused save in full and returns its
 // status line. A refusal explains what to do instead, and that part must not
 // be lost when the status row cuts the sentence short.
@@ -602,6 +639,11 @@ func (m *App) saveFailureText(err error) string {
 func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	if _, pressed := msg.(ui.KeyPress); !pressed {
 		return nil
+	}
+	if msg.String() == "esc" && len(m.toolJobs()) > 0 {
+		// Esc stops running commands instead of quitting; q and ctrl+c
+		// still quit, and stop them too.
+		return m.stopToolJobs()
 	}
 	switch mainKey(msg.String()) {
 	case "ctrl+x":
@@ -669,6 +711,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			if m.eco.refreshing == 0 {
 				return m.refreshLockfiles([]*ecoProject{eco})
 			}
+			logging.Info("r: %s is already running; esc stops it", m.refreshWait())
 			return nil
 		}
 		if m.selectedProject() == nil {
@@ -677,6 +720,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		if !m.ctx.Restoring {
 			return m.restore(scopeSelected)
 		}
+		logging.Info("r: the restore is already running; esc stops it")
 
 	case "R":
 		return m.restoreEverything()

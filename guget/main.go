@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -21,6 +22,9 @@ func versionString() string {
 }
 
 type logBuffer struct {
+	// mirror receives the entries written before the TUI starts, so a
+	// fatal error is visible; nil is stderr.
+	mirror     io.Writer
 	mu         sync.Mutex
 	lines      []string
 	send       func(ui.Event)
@@ -46,7 +50,11 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 	b.mu.Unlock()
 	if send == nil {
 		// Before the TUI starts, mirror to stderr so fatal errors are visible.
-		fmt.Fprintln(os.Stderr, line)
+		mirror := b.mirror
+		if mirror == nil {
+			mirror = os.Stderr
+		}
+		fmt.Fprintln(mirror, line)
 	}
 	return len(p), nil
 }
@@ -107,6 +115,10 @@ type BuiltFlags struct {
 	Select string
 	// UpdateTarget is the update-target setting; it has no TUI flag.
 	UpdateTarget string
+	// ToolTimeout is the tool-timeout setting: the time limit of each
+	// restore or lockfile command. Zero is toolrun.DefaultTimeout and a
+	// negative value means no limit.
+	ToolTimeout time.Duration
 }
 
 func BuildFlags(flags map[string]IParsedFlag) BuiltFlags {
@@ -233,6 +245,7 @@ func initCLI(settings Settings) BuiltFlags {
 	parsedFlags, _ := ParseFlags()
 	builtFlags := BuildFlags(parsedFlags)
 	builtFlags.UpdateTarget = settings.UpdateTarget
+	builtFlags.ToolTimeout = settings.ToolTimeout
 
 	logging.SetLevel(logging.ParseLevel(builtFlags.Verbosity))
 	logging.SetColor(!builtFlags.NoColor)
@@ -280,8 +293,14 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Capture all startup logs for the TUI log panel.
-	buf := &logBuffer{}
+	// Capture all startup logs for the TUI log panel. The panel is the
+	// session's history of actions, so it records info entries whatever the
+	// verbosity; a more verbose setting adds debug and trace entries. The
+	// verbosity alone decides what reaches --log-file and, before the TUI
+	// starts, stderr.
+	verbosity := logging.ParseLevel(builtFlags.Verbosity)
+	buf := &logBuffer{mirror: logging.LevelFilter(os.Stderr, verbosity)}
+	logging.SetLevel(max(verbosity, logging.LevelInfo))
 	if builtFlags.LogFile != "" {
 		f, err := os.Create(builtFlags.LogFile)
 		if err != nil {
@@ -289,7 +308,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer f.Close()
-		logging.SetOutput(io.MultiWriter(buf, f))
+		logging.SetOutput(io.MultiWriter(buf, logging.LevelFilter(f, verbosity)))
 	} else {
 		logging.SetOutput(buf)
 	}

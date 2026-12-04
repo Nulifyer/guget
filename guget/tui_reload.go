@@ -45,7 +45,7 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 		m.pendingReload = req
 		m.hasPendingReload = true
 		if !m.ctx.Loading && !m.ctx.Saving && !m.keepWriteNotice(req) {
-			m.setStatus("Reload queued", false)
+			m.noticeStatus("Reload queued")
 		}
 		return
 	}
@@ -273,6 +273,11 @@ func (m *App) keepWriteNotice(req reloadRequestedMsg) bool {
 
 func (m *App) finishReloadSuccess() {
 	m.ctx.Reloading = false
+	if m.activeReload.reason == initialLoadReason {
+		logging.Info("Workspace loaded")
+	} else {
+		logging.Info("Workspace %s (%s)", reloadStatusText(m.activeReload), m.activeReload.reason)
+	}
 	if m.activeReload.saveError != nil {
 		m.setStatus(m.saveFailureText(m.activeReload.saveError), true)
 		if m.hasPendingReload && m.pendingReload.automatic {

@@ -1,12 +1,14 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -24,10 +26,21 @@ type lockfilesRefreshedMsg struct {
 	err      error
 	// updated are the manifests whose lockfile is now up to date.
 	updated []string
+	// planned counts the runs the update was to make; done, those that
+	// succeeded.
+	planned, done int
+	// stopped is set when esc stopped the update, during stoppedCommand on
+	// stoppedTarget after stoppedAfter.
+	stopped                       bool
+	stoppedCommand, stoppedTarget string
+	stoppedAfter                  time.Duration
+	// timedOut names the lockfile whose command passed timeout.
+	timedOut string
+	timeout  time.Duration
 }
 
 // refreshLockfiles runs the refresh commands of projects off the event loop,
-// one after another, continuing past failures.
+// one after another, continuing past failures. Esc stops them.
 func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 	steps := lockfileRefreshes(projects, m.eco.pending)
 	if len(steps) == 0 {
@@ -35,29 +48,56 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 	}
 	if m.ctx.Saving {
 		// The tool would read manifests guget is still writing.
-		return m.setStatus("Lockfiles not updated: wait for the save to finish, then press r again", true)
+		return m.errorStatus("Lockfiles not updated: wait for the save to finish, then press r again")
 	}
 	m.eco.refreshing = len(steps)
 	m.eco.restoring = allRestore(steps)
-	ctx := m.lifecycle
-	if ctx == nil {
-		ctx = context.Background()
+	targets := make([]string, len(steps))
+	for i, step := range steps {
+		targets[i] = m.workspacePath(step.path)
 	}
+	job, ctx, report := m.startToolJob(len(steps), toolCommandText(steps[0].commands[0].Argv), targets[0])
+	m.refreshJob = job
+	logging.Info("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
+	timeout := m.toolTimeout
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{}
-		for _, step := range steps {
+		result := lockfilesRefreshedMsg{planned: len(steps)}
+		for i, step := range steps {
+			if ctx.Err() != nil {
+				result.stopped = true
+				result.stoppedCommand, result.stoppedTarget = toolCommandText(step.commands[0].Argv), targets[i]
+				break
+			}
 			result.runs++
 			result.only = step.lockfile
 			if step.restores {
 				result.restores++
 			}
-			if err := runRefresh(ctx, step); err != nil {
+			var command string
+			run := runRefreshWith(ctx, step, refreshRun{timeout: timeout, starting: func(c ecosystem.Command) {
+				command = toolCommandText(c.Argv)
+				report(i+1, command, targets[i])
+			}})
+			var timedOut *toolrun.TimeoutError
+			switch {
+			case run.Stopped():
+				result.runs--
+				result.stopped = true
+				result.stoppedCommand, result.stoppedTarget, result.stoppedAfter = command, targets[i], run.Duration
+			case errors.As(run.Err, &timedOut):
 				result.failed++
-				result.err = err
-				continue
+				result.err = run.Err
+				result.timedOut, result.timeout = step.lockfile, timedOut.Limit
+			case run.Err != nil:
+				result.failed++
+				result.err = run.Err
+			default:
+				result.done++
+				result.updated = append(result.updated, step.manifests...)
 			}
-			logging.Info("%sd %s", step.verb(), step.lockfile)
-			result.updated = append(result.updated, step.manifests...)
+			if result.stopped {
+				break
+			}
 		}
 		return result
 	}
@@ -65,14 +105,19 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 
 func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.eco.refreshing = 0
+	endToolJob(&m.refreshJob)
 	for _, manifest := range msg.updated {
 		delete(m.eco.pending, manifest)
 	}
 	var effects []ui.Effect
-	if msg.failed < msg.runs {
+	if msg.done > 0 || msg.stopped {
+		// A stopped tool may have written part of its work; the reload
+		// shows the files as they are.
 		m.requestReload(reloadRequestedMsg{reason: "lockfiles updated", selection: m.rowReloadSelection()})
 	}
-	effects = append(effects, m.setStatus(lockfileRefreshSummary(msg)))
+	status, isErr := lockfileRefreshSummary(msg)
+	logActionEnd(status, isErr)
+	effects = append(effects, m.setStatus(status, isErr))
 	return ui.Batch(effects...)
 }
 
@@ -82,6 +127,19 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		verb, gerund = "restore", "Restoring"
 	}
 	switch {
+	case msg.stopped:
+		text := "■ " + stoppedText(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)
+		if msg.planned > 1 {
+			text += fmt.Sprintf("; %d of %d done", msg.done, msg.planned)
+		}
+		if msg.failed > 0 {
+			text += fmt.Sprintf(", %d failed; l for logs", msg.failed)
+		}
+		return text, msg.failed > 0
+	case msg.timedOut != "" && msg.runs == 1:
+		return "✗ " + gerund + " " + msg.only + " timed out after " + toolrun.FormatDuration(msg.timeout) + "; l for logs", true
+	case msg.timedOut != "":
+		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
 	case msg.err != nil && msg.runs == 1:
 		if strings.Contains(msg.err.Error(), "not installed") {
 			return "✗ Could not " + verb + " " + msg.only + ": " + msg.err.Error(), true
@@ -141,9 +199,13 @@ func (m *App) restoreEverything() ui.Effect {
 	var effects []ui.Effect
 	if hasDotnet && !m.ctx.Restoring {
 		effects = append(effects, m.restore(scopeAll))
+	} else if hasDotnet {
+		logging.Info("R: the restore is already running; esc stops it")
 	}
 	if hasLockfiles && m.eco.refreshing == 0 {
 		effects = append(effects, m.refreshLockfiles(m.eco.projects))
+	} else if hasLockfiles {
+		logging.Info("R: %s is already running; esc stops it", m.refreshWait())
 	}
 	return ui.Batch(effects...)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/userconfig"
 )
@@ -17,6 +18,7 @@ const (
 	settingColor        = "color"
 	settingUpdateTarget = "update-target"
 	settingEcosystems   = "ecosystems"
+	settingToolTimeout  = "tool-timeout"
 )
 
 var verbosityLevels = []string{"none", "error", "err", "warn", "warning", "info", "debug", "dbg", "trace", "trc"}
@@ -79,6 +81,10 @@ func settingKeys() []userconfig.Key {
 			Name: settingEcosystems, Default: allEcosystems, Validate: parseEcosystems,
 			Description: "package ecosystems guget reads: all, or a list such as nuget or nuget,npm",
 		},
+		{
+			Name: settingToolTimeout, Default: "10m", Validate: validToolTimeout,
+			Description: "time limit of each restore, lockfile update, or dependency graph command guget runs, such as 10m or 1h; 0 means no limit",
+		},
 	}
 }
 
@@ -92,6 +98,8 @@ type Settings struct {
 	Color        bool
 	UpdateTarget string
 	Ecosystems   string
+	// ToolTimeout limits each external tool run; negative means no limit.
+	ToolTimeout time.Duration
 
 	Values userconfig.Values
 }
@@ -112,6 +120,7 @@ func loadSettings(env userconfig.Environment) Settings {
 		Color:        get(settingColor) == "true",
 		UpdateTarget: get(settingUpdateTarget),
 		Ecosystems:   get(settingEcosystems),
+		ToolTimeout:  parseToolTimeout(get(settingToolTimeout)),
 		Values:       values,
 	}
 }
@@ -120,4 +129,25 @@ func loadSettings(env userconfig.Environment) Settings {
 // and the user's settings file. It reads the file on every call.
 func effectiveSettings() Settings {
 	return loadSettings(userconfig.Environment{})
+}
+
+// validToolTimeout accepts a Go duration such as 90s, 10m or 1h30m, or 0 for
+// no limit.
+func validToolTimeout(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	d, err := time.ParseDuration(value)
+	if value == "0" || err == nil && d >= time.Second {
+		return value, nil
+	}
+	return "", fmt.Errorf("expected a duration of at least 1s such as 10m or 1h, or 0 for no limit")
+}
+
+// parseToolTimeout is the run time limit of a valid tool-timeout value: a
+// negative duration for 0, which means no limit.
+func parseToolTimeout(value string) time.Duration {
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return -1
+	}
+	return d
 }

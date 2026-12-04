@@ -1,0 +1,466 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/toolrun"
+	ui "github.com/nulifyer/guget/internal/ui"
+	spinner "github.com/nulifyer/guget/internal/ui/spinner"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// The test binary doubles as a fake package manager: installed on PATH
+// under a tool's name, it runs the mode GUGET_FAKE_TOOL names instead of
+// the tests.
+func init() {
+	switch os.Getenv("GUGET_FAKE_TOOL") {
+	case "":
+		return
+	case "hang":
+		fmt.Println("resolving the dependency tree...")
+		time.Sleep(time.Hour)
+	case "fail":
+		for i := 1; i <= 60; i++ {
+			fmt.Fprintf(os.Stderr, "npm error line %d\n", i)
+		}
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// installFakeTool puts the test binary on PATH as name, running mode.
+func installFakeTool(t *testing.T, name, mode string) {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, name)
+	if runtime.GOOS == "windows" {
+		target += ".exe"
+		data, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink(self, target); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GUGET_FAKE_TOOL", mode)
+}
+
+// fakeClock is a clock tests move by hand.
+type fakeClock struct{ offset atomic.Int64 }
+
+var fakeClockBase = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+func (c *fakeClock) now() time.Time          { return fakeClockBase.Add(time.Duration(c.offset.Load())) }
+func (c *fakeClock) advance(d time.Duration) { c.offset.Add(int64(d)) }
+func footerText(m *App) string               { return text.Strip(m.renderFooter()) }
+func statusRow(m *App) string                { return strings.TrimRight(strings.Split(footerText(m), "\n")[1], " ") }
+func (g *goldenApp) logged() string          { return strings.Join(g.m.ctx.LogLines, "\n") }
+func (g *goldenApp) statusRow() string       { return statusRow(g.m) }
+func (g *goldenApp) handleKey(key string)    { g.handle(ui.KeyPress(goldenKey(key))) }
+func (g *goldenApp) pumpUntil(what string, within time.Duration, done func() bool) {
+	g.t.Helper()
+	deadline := time.After(within)
+	for !done() {
+		select {
+		case e := <-g.events:
+			g.handle(e)
+		case <-time.After(20 * time.Millisecond):
+		case <-deadline:
+			g.t.Fatalf("%s did not happen within %s; status row %q; log:\n%s", what, within, g.statusRow(), g.logged())
+		}
+	}
+}
+
+// captureAppLog sends the log to the app's log panel, at info level as the
+// TUI does, for the rest of the test.
+func captureAppLog(t *testing.T, g *goldenApp) {
+	t.Helper()
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	buf := &logBuffer{mirror: io.Discard}
+	buf.send = func(e ui.Event) {
+		select {
+		case g.events <- e:
+		case <-g.m.lifecycle.Done():
+		}
+	}
+	logging.SetOutput(buf)
+	logging.SetLevel(logging.LevelInfo)
+}
+
+// A lockfile update that hangs must leave the TUI usable: the footer says
+// what runs, for how long, and how to stop it; the keys still move the
+// selection; esc stops the tool and says so; a run past the time limit ends
+// with a timeout and a log entry. A failure's output tail reaches the log
+// panel.
+func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
+	newApp := func(t *testing.T, mode string) (*goldenApp, *fakeClock) {
+		root := filepath.Join(t.TempDir(), "golden-npm")
+		writeGoldenNPMWorkspace(t, root)
+		installFakeTool(t, "npm", mode)
+		g := newGoldenApp(t, root, 100, 30)
+		captureAppLog(t, g)
+		g.selectProject("@golden/web")
+		clock := &fakeClock{}
+		g.m.clock = clock.now
+		return g, clock
+	}
+
+	t.Run("stop", func(t *testing.T) {
+		g, clock := newApp(t, "hang")
+		g.handleKey("R")
+		status := g.statusRow()
+		if !strings.Contains(status, "npm install --package-lock-only --ignore-scripts · package-lock.json") {
+			t.Fatalf("the footer does not say what runs: %q", status)
+		}
+		clock.advance(12 * time.Second)
+		status = g.statusRow()
+		if !strings.Contains(status, "npm install") || !strings.Contains(status, "12s") || !strings.Contains(status, "esc stop · l logs") {
+			t.Fatalf("the footer lacks the elapsed time or the hint: %q", status)
+		}
+
+		// Navigation works while the tool runs.
+		before := g.m.packages.cursor
+		g.handleKey("down")
+		if g.m.packages.cursor == before {
+			t.Fatal("down did not move the selection while the tool ran")
+		}
+		g.handleKey("up")
+		if g.m.packages.cursor != before {
+			t.Fatal("up did not move the selection back")
+		}
+
+		g.handleKey("esc")
+		if !strings.Contains(g.statusRow(), "stopping…") {
+			t.Fatalf("the footer does not show the stop: %q", g.statusRow())
+		}
+		g.pumpUntil("the stop", 15*time.Second, func() bool { return g.m.refreshJob == nil })
+		if g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped npm install (package-lock.json) after ") {
+			t.Fatalf("status %q", g.m.ctx.StatusLine)
+		}
+		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "stopped npm install") })
+		if !strings.Contains(g.logged(), "Stopping npm install --package-lock-only --ignore-scripts (package-lock.json) at your request") {
+			t.Fatalf("log:\n%s", g.logged())
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		g, _ := newApp(t, "hang")
+		g.m.toolTimeout = 300 * time.Millisecond
+		g.handleKey("R")
+		g.pumpUntil("the timeout", 15*time.Second, func() bool { return g.m.refreshJob == nil })
+		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ Updating package-lock.json timed out after 300ms; l for logs" {
+			t.Fatalf("status %q", g.m.ctx.StatusLine)
+		}
+		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "[ERROR]") })
+		if logged := g.logged(); !strings.Contains(logged, "npm install --package-lock-only --ignore-scripts timed out after") || !strings.Contains(logged, "resolving the dependency tree...") {
+			t.Fatalf("log:\n%s", logged)
+		}
+	})
+
+	t.Run("failure", func(t *testing.T) {
+		g, _ := newApp(t, "fail")
+		g.handleKey("R")
+		g.pumpUntil("the failure", 15*time.Second, func() bool { return g.m.refreshJob == nil })
+		if g.m.ctx.StatusLine != "✗ Updating package-lock.json failed; l for logs" {
+			t.Fatalf("status %q", g.m.ctx.StatusLine)
+		}
+		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "npm error line 60") })
+		g.handleKey("l")
+		g.m.refreshLogView()
+		panel := text.Strip(g.m.log.vp.GetContent())
+		for _, want := range []string{"failed after", "(exit status 1)", "npm error line 21", "npm error line 60"} {
+			if !strings.Contains(panel, want) {
+				t.Errorf("the log panel lacks %q:\n%s", want, panel)
+			}
+		}
+		if strings.Contains(panel, "npm error line 20\n") {
+			t.Errorf("the log panel shows more than the last %d lines:\n%s", toolrun.TailLines, panel)
+		}
+	})
+}
+
+// The footer while commands run, at 80 columns.
+func TestToolJobFooter(t *testing.T) {
+	initTheme("auto-dark", false)
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	clock := &fakeClock{}
+	m.clock = clock.now
+	job, _, _ := m.startToolJob(1, "dotnet restore", "App.csproj")
+	m.restoreJob, m.ctx.Restoring = job, true
+	clock.advance(time.Second)
+	if got := statusRow(m); got != "  ⠋ dotnet restore · App.csproj" {
+		t.Errorf("1 step at 1s: %q", got)
+	}
+	endToolJob(&m.restoreJob)
+	m.ctx.Restoring = false
+
+	job, _, _ = m.startToolJob(3, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
+	m.refreshJob, m.eco.refreshing = job, 3
+	m.handleToolStep(toolStepMsg{job: job.id, step: 2, command: "npm install --package-lock-only --ignore-scripts", target: "web/package-lock.json"})
+	clock.advance(12 * time.Second)
+	got := statusRow(m)
+	if got != "  ⠋ 2/3 npm install · web/package-lock.json · 12s · esc to stop · l for logs" {
+		t.Errorf("3 steps at 12s: %q", got)
+	}
+	for _, line := range strings.Split(footerText(m), "\n") {
+		if text.StringWidth(line) > 80 {
+			t.Errorf("footer row is %d cells: %q", text.StringWidth(line), line)
+		}
+	}
+	m.ctx.Width = 140
+	if got := statusRow(m); !strings.Contains(got, "2/3 npm install --package-lock-only --ignore-scripts · web/package-lock.json · 12s · esc to stop · l for logs") {
+		t.Errorf("wide footer: %q", got)
+	}
+	m.ctx.Width = 80
+	m.stopToolJobs()
+	if got := statusRow(m); got != "  ⠋ 2/3 npm install · web/package-lock.json · stopping…" {
+		t.Errorf("stopping: %q", got)
+	}
+
+	for _, test := range []struct {
+		name  string
+		got   func() (string, bool)
+		want  string
+		isErr bool
+	}{
+		{"stopped", func() (string, bool) {
+			return lockfileRefreshSummary(lockfilesRefreshedMsg{planned: 3, runs: 1, done: 1, stopped: true, stoppedCommand: "npm install --package-lock-only", stoppedTarget: "web/package-lock.json", stoppedAfter: 12400 * time.Millisecond})
+		}, "■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done", false},
+		{"timed out", func() (string, bool) {
+			return lockfileRefreshSummary(lockfilesRefreshedMsg{runs: 1, failed: 1, only: "package-lock.json", err: errors.New("x"), timedOut: "package-lock.json", timeout: 10 * time.Minute})
+		}, "✗ Updating package-lock.json timed out after 10m; l for logs", true},
+		{"failed", func() (string, bool) {
+			return lockfileRefreshSummary(lockfilesRefreshedMsg{runs: 1, failed: 1, only: "package-lock.json", err: errors.New("exit status 1")})
+		}, "✗ Updating package-lock.json failed; l for logs", true},
+		{"restore stopped", func() (string, bool) {
+			return restoreSummary(restoreResultMsg{planned: 3, projects: 2, done: 1, stopped: true, stoppedCommand: "dotnet restore", stoppedTarget: "Api.csproj", stoppedAfter: 3 * time.Second})
+		}, "■ Stopped dotnet restore (Api.csproj) after 3s; 1 of 3 projects restored", false},
+		{"restore timed out", func() (string, bool) {
+			return restoreSummary(restoreResultMsg{projects: 1, failed: 1, err: errors.New("x"), timedOut: "Api.csproj", timeout: 10 * time.Minute})
+		}, "✗ Restore of Api.csproj timed out after 10m; l for logs", true},
+	} {
+		if got, isErr := test.got(); got != test.want || isErr != test.isErr {
+			t.Errorf("%s: %q, %v; want %q, %v", test.name, got, isErr, test.want, test.isErr)
+		}
+	}
+}
+
+// The spinner says something is happening, so it turns in every busy state,
+// whatever the motion settings.
+func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
+	initTheme("auto-dark", false)
+	for _, state := range []struct {
+		name    string
+		prepare func(m *App)
+		overlay bool
+	}{
+		{"restore", func(m *App) {
+			m.restoreJob, _, _ = m.startToolJob(1, "dotnet restore", "App.csproj")
+			m.ctx.Restoring = true
+		}, false},
+		{"lockfile update", func(m *App) {
+			m.refreshJob, _, _ = m.startToolJob(2, "npm install", "package-lock.json")
+			m.eco.refreshing = 2
+		}, false},
+		{"restore without a job", func(m *App) { m.ctx.Restoring, m.restoringProjects = true, 2 }, false},
+		{"lockfile update without a job", func(m *App) { m.eco.refreshing = 1 }, false},
+		{"save", func(m *App) { m.ctx.Saving, m.savingSince = true, m.timeNow().Add(-time.Minute) }, false},
+		{"reload", func(m *App) { m.ctx.Reloading = true }, false},
+		{"package metadata", func(m *App) { m.ctx.LoadingTotal, m.ctx.LoadingDone = 4, 1 }, false},
+		{"dependency tree", func(m *App) { m.depTree = newDepTreeOverlay(m, "Tree", true) }, true},
+		{"search", func(m *App) {
+			m.openSearch()
+			m.search.loading = true
+		}, true},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			m, _, _ := newActionTestApp(t, "")
+			m.HandleEvent(ui.ResizeEvent{Width: 100, Height: 30})
+			state.prepare(m)
+			view := func() string {
+				if state.overlay {
+					return text.Strip(m.Render().Content)
+				}
+				return statusRow(m)
+			}
+			seen := map[string]bool{}
+			for range len(spinner.Dot) {
+				frame := view()
+				if !strings.ContainsAny(frame, strings.Join(spinner.Dot, "")) {
+					t.Fatalf("no spinner in %q", frame)
+				}
+				seen[frame] = true
+				m.HandleEvent(spinner.TickMsg{})
+			}
+			if len(seen) != len(spinner.Dot) {
+				t.Fatalf("%d different frames over %d ticks", len(seen), len(spinner.Dot))
+			}
+		})
+	}
+}
+
+// Esc quits when nothing runs, and stops what runs otherwise.
+func TestEscStopsRunningCommandsBeforeQuitting(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.lifecycle = ctx
+	job, jobCtx, _ := m.startToolJob(1, "dotnet restore", "App.csproj")
+	m.restoreJob, m.ctx.Restoring = job, true
+	m.queuedRestore = m.ctx.ParsedProjects
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {
+		t.Fatal("esc returned an effect while a restore ran")
+	}
+	if jobCtx.Err() == nil || !job.stopping || m.queuedRestore != nil {
+		t.Fatal("esc did not stop the restore and drop the queued one")
+	}
+	// A second esc while it stops does not quit.
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {
+		t.Fatal("esc quit while the restore was stopping")
+	}
+	m.HandleEvent(restoreResultMsg{stopped: true, planned: 1, projects: 1, stoppedCommand: "dotnet restore", stoppedTarget: "App.csproj"})
+	if m.restoreJob != nil || m.ctx.Restoring || m.ctx.StatusLine != "■ Stopped dotnet restore (App.csproj)" {
+		t.Fatalf("after the stop: job %v status %q", m.restoreJob, m.ctx.StatusLine)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	if effect == nil {
+		t.Fatal("esc did not quit once nothing ran")
+	}
+}
+
+// User actions leave a history in the log panel at info level whatever the
+// verbosity, while --log-file keeps the verbosity's level.
+func TestLogPanelKeepsInfoWhileTheLogFileKeepsTheVerbosity(t *testing.T) {
+	saved := logging.Current()
+	defer logging.Restore(saved)
+	var panel, file safeBuffer
+	verbosity := logging.LevelWarn
+	logging.SetLevel(max(verbosity, logging.LevelInfo))
+	logging.SetOutput(io.MultiWriter(&panel, logging.LevelFilter(&file, verbosity)))
+	logging.Info("%s", mutationStartText("update", "A", "2.0.0", 2))
+	logging.Warn("Not updated: something")
+	if got := panel.String(); !strings.Contains(got, "[INFO]") || !strings.Contains(got, "Updating A to 2.0.0 (2 projects)") || !strings.Contains(got, "[WARN]") {
+		t.Fatalf("panel %q", got)
+	}
+	if got := file.String(); strings.Contains(got, "[INFO]") || !strings.Contains(got, "[WARN]") {
+		t.Fatalf("log file %q", got)
+	}
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// r runs dotnet restore through the same runner: the footer names it, and
+// esc stops it.
+func TestRestoreShowsItsCommandAndStopsOnEsc(t *testing.T) {
+	initTheme("auto-dark", false)
+	installFakeTool(t, "dotnet", "hang")
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 100, Height: 30})
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r', Text: "r"}))
+	if got := statusRow(m); !strings.Contains(got, "dotnet restore · App.csproj") {
+		t.Fatalf("status row %q", got)
+	}
+	done := make(chan ui.Event, 1)
+	go func() { done <- effect() }()
+	time.Sleep(200 * time.Millisecond) // let the tool start
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	select {
+	case result := <-done:
+		m.HandleEvent(result)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the restore did not stop")
+	}
+	if m.ctx.Restoring || m.restoreJob != nil || !strings.HasPrefix(m.ctx.StatusLine, "■ Stopped dotnet restore (App.csproj)") {
+		t.Fatalf("restoring %v status %q", m.ctx.Restoring, m.ctx.StatusLine)
+	}
+}
+
+// countingAdapter counts the edits an adapter plans.
+type countingAdapter struct {
+	ecosystem.Adapter
+	updates atomic.Int32
+}
+
+func (a *countingAdapter) UpdateVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
+	a.updates.Add(1)
+	return a.Adapter.UpdateVersion(project, index, version)
+}
+
+// An adapter reads the manifest to plan an edit, and LibMan's can ask its
+// provider for a file list: the key handler leaves that to the effect, so
+// a slow disk or network cannot freeze the TUI.
+func TestEcosystemUpdatePlansOffTheEventLoop(t *testing.T) {
+	m, root := newMixedEcosystemApp(t)
+	counting := &countingAdapter{}
+	for _, p := range m.eco.projects {
+		if p.project.Ecosystem == ecosystem.NPM {
+			counting.Adapter = p.adapter
+			p.adapter = counting
+		}
+	}
+	m.packages.cursor = rowNamed(t, m, "react")
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if effect == nil || !m.ctx.Saving || counting.updates.Load() != 0 {
+		t.Fatalf("effect %v saving %v: the key handler planned %d edits", effect != nil, m.ctx.Saving, counting.updates.Load())
+	}
+	if again := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); again != nil {
+		t.Fatal("a second update started while the first was planned")
+	}
+	result, ok := effect().(writeResultMsg)
+	if !ok || result.err != nil || result.written != 1 || counting.updates.Load() != 1 {
+		t.Fatalf("result %+v, %d edits planned", result, counting.updates.Load())
+	}
+	m.HandleEvent(result)
+	if m.ctx.Saving || !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated react to 18.3.1") {
+		t.Fatalf("saving %v status %q", m.ctx.Saving, m.ctx.StatusLine)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(string(data), `"react": "^18.3.1"`) {
+		t.Fatalf("package.json:\n%s", data)
+	}
+
+	// A refusal found while planning arrives as a status, and nothing is
+	// written.
+	m.HandleEvent(writeResultMsg{refused: "Not updated", problem: "libman.json names a file 3.7.1 does not have"})
+	if !m.ctx.StatusIsErr || m.ctx.StatusLine != "▲ Not updated: libman.json names a file 3.7.1 does not have" {
+		t.Fatalf("refusal status %q", m.ctx.StatusLine)
+	}
+}

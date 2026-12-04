@@ -114,7 +114,7 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 	}
 	m.eco.awaiting = ecoAwait{requestID: m.nextRequestID(), action: action, row: row, project: p}
 	if action != "add" {
-		m.setStatus("Loading "+name+" from its registry...", false)
+		m.noticeStatus("Loading " + name + " from its registry...")
 	}
 	return fetchEcoPackageCmd(m.ecoContext(), p, from, name, key, m.eco.awaiting.requestID)
 }
@@ -264,10 +264,10 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
 	if m.eco.refreshing > 0 {
-		return m.setStatus("Not updated: wait for "+m.refreshWait()+" to finish", true)
+		return m.errorStatus("Not updated: wait for " + m.refreshWait() + " to finish")
 	}
 	if !m.canMutate() {
-		return m.setStatus("Wait for the save or workspace reload to finish", false)
+		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	refs := m.ecoScopeRefs(e, scope)
 	v := e.versioning()
@@ -277,7 +277,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
 		}
 	}
-	up, err := planEcoUpdate(refs, func(r packageRow) (string, bool) {
+	up := chooseEcoUpdate(refs, func(r packageRow) (string, bool) {
 		if current := r.eco.current; current != "" {
 			if c, ok := v.Compare(current, version); ok && c == 0 {
 				return "", false
@@ -285,11 +285,8 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		}
 		return version, false
 	})
-	if err != nil {
-		return m.refusalStatus("Not updated", err.Error())
-	}
-	if len(up.changes) == 0 {
-		return m.setStatus(fmt.Sprintf("%s is already at %s", row.ref.Name, version), false)
+	if len(up.edited) == 0 {
+		return m.noticeStatus(fmt.Sprintf("%s is already at %s", row.ref.Name, version))
 	}
 	key := "u"
 	if scope == scopeAll {
@@ -298,14 +295,10 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	return m.applyEcoUpdate(up, row.ref.Name, version, key)
 }
 
-// applyEcoUpdate applies a planned update of name, which wrote written, and
+// applyEcoUpdate writes a chosen update of name, which wrote written, and
 // reports it on the status line; key is the key that runs it again for a
 // second entry in a file.
 func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect {
-	plan, err := edit.NewPlan(up.changes...)
-	if err != nil {
-		return m.refusalStatus("Not updated", err.Error())
-	}
 	// Remember the edits for the next lockfile update. A write that fails
 	// leaves an extra name here, which only widens that update.
 	if m.eco.pending == nil {
@@ -313,41 +306,74 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 	}
 	touched := touchedByUpdate(up.edited, m.eco.projects, m.eco.pending.add)
 	skipped, loading, again := up.skipped, up.loading, up.again
-	hint := ecoLockfileHint(touched)
-	return m.applyEcoPlan(plan, func(changed int) string {
-		summary := mutationSummary("update", name, written, changed, 0)
-		if changed > 0 {
-			if skipped > 0 {
-				summary += fmt.Sprintf("; %d already newer", skipped)
-			}
-			if loading > 0 {
-				summary += fmt.Sprintf("; %d still loading", loading)
-			}
-			if again > 0 {
-				summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
-			}
-			summary += hint
+	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
+	return m.writeEcoChanges("Not updated", start, func() ecoWrite {
+		if err := up.makeChanges(); err != nil {
+			return ecoWrite{problem: err.Error()}
 		}
-		return summary
+		hint := ecoLockfileHint(touched)
+		return ecoWrite{changes: up.changes, summary: func(changed int) string {
+			summary := mutationSummary("update", name, written, changed, 0)
+			if changed > 0 {
+				if skipped > 0 {
+					summary += fmt.Sprintf("; %d already newer", skipped)
+				}
+				if loading > 0 {
+					summary += fmt.Sprintf("; %d still loading", loading)
+				}
+				if again > 0 {
+					summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
+				}
+				summary += hint
+			}
+			return summary
+		}}
 	})
 }
 
-// applyEcoPlan writes plan off the event loop and reloads; summary words
-// the result from the number of files changed.
-func (m *App) applyEcoPlan(plan edit.Plan, summary func(changed int) string) ui.Effect {
+// ecoWrite is a change to other ecosystems' manifests, planned off the
+// event loop by writeEcoChanges.
+type ecoWrite struct {
+	changes []edit.Change
+	// problem refuses the change; nothing is written.
+	problem string
+	// notice is the status when there is nothing to write.
+	notice string
+	// summary words the result from the number of files changed.
+	summary func(changed int) string
+}
+
+// writeEcoChanges plans a change with plan and writes it, both off the
+// event loop: the adapters read the manifests to plan, LibMan's can ask its
+// provider for a version's file list, and a slow disk or network must not
+// freeze the TUI. The workspace counts as saving until the result arrives,
+// so other changes wait. refused is the status of a refusal, such as "Not
+// updated"; start is logged as the action begins.
+func (m *App) writeEcoChanges(refused, start string, plan func() ecoWrite) ui.Effect {
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
 	ctx := m.ecoContext()
 	selection := m.rowReloadSelection()
+	logging.Info("%s", start)
 	return func() ui.Event {
-		result, err := plan.ApplyContextBuffered(ctx)
+		w := plan()
+		if w.problem != "" {
+			return writeResultMsg{refused: refused, problem: w.problem}
+		}
+		if len(w.changes) == 0 {
+			return writeResultMsg{notice: w.notice}
+		}
+		transaction, err := edit.NewPlan(w.changes...)
+		if err != nil {
+			return writeResultMsg{refused: refused, problem: err.Error()}
+		}
+		result, err := transaction.ApplyContextBuffered(ctx)
 		if len(result.Unrecovered) > 0 {
 			err = fmt.Errorf("%w; inspect unrecovered files before retrying: %s", err, strings.Join(result.Unrecovered, ", "))
 		}
-		text := summary(len(result.Changed))
 		return writeResultMsg{
 			err:       err,
-			summary:   text,
+			summary:   w.summary(len(result.Changed)),
 			written:   len(result.Changed),
 			reload:    len(result.Changed) > 0,
 			selection: selection,
@@ -406,39 +432,38 @@ func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
 
 func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 	if m.eco.refreshing > 0 {
-		return m.setStatus("Not removed: wait for "+m.refreshWait()+" to finish", true)
+		return m.errorStatus("Not removed: wait for " + m.refreshWait() + " to finish")
 	}
 	if !m.canMutate() {
 		return nil
 	}
-	plan, err := planEcoRemove(refs)
-	if err != nil {
-		return m.refusalStatus("Not removed", err.Error())
-	}
-	if len(plan.changes) == 0 {
-		if plan.refused > 0 {
-			return m.refusalStatus("Not removed", strings.TrimSuffix(plan.refusal, "."))
+	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
+	return m.writeEcoChanges("Not removed", start, func() ecoWrite {
+		plan, err := planEcoRemove(refs)
+		if err != nil {
+			return ecoWrite{problem: err.Error()}
 		}
-		return m.setStatus(name+" unchanged", false)
-	}
-	transaction, err := edit.NewPlan(plan.changes...)
-	if err != nil {
-		return m.refusalStatus("Not removed", err.Error())
-	}
-	hint := ecoLockfileHint(plan.touched)
-	refused, refusal, again := plan.refused, plan.refusal, plan.again
-	return m.applyEcoPlan(transaction, func(changed int) string {
-		summary := mutationSummary("remove", name, "", changed, 0)
-		if changed > 0 {
-			if refused > 0 {
-				summary += fmt.Sprintf("; %d not removed: %s", refused, strings.TrimSuffix(refusal, "."))
+		if len(plan.changes) == 0 {
+			if plan.refused > 0 {
+				return ecoWrite{problem: strings.TrimSuffix(plan.refusal, ".")}
 			}
-			if again > 0 {
-				summary += fmt.Sprintf("; press d again for %d more in the same file", again)
-			}
-			summary += hint
+			return ecoWrite{notice: name + " unchanged"}
 		}
-		return summary
+		hint := ecoLockfileHint(plan.touched)
+		refused, refusal, again := plan.refused, plan.refusal, plan.again
+		return ecoWrite{changes: plan.changes, summary: func(changed int) string {
+			summary := mutationSummary("remove", name, "", changed, 0)
+			if changed > 0 {
+				if refused > 0 {
+					summary += fmt.Sprintf("; %d not removed: %s", refused, strings.TrimSuffix(refusal, "."))
+				}
+				if again > 0 {
+					summary += fmt.Sprintf("; press d again for %d more in the same file", again)
+				}
+				summary += hint
+			}
+			return summary
+		}}
 	})
 }
 
@@ -447,54 +472,56 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 // addEcoPackage declares name at version in kind in each target.
 func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) ui.Effect {
 	if m.eco.refreshing > 0 {
-		return m.setStatus("Not added: wait for "+m.refreshWait()+" to finish", true)
+		return m.errorStatus("Not added: wait for " + m.refreshWait() + " to finish")
 	}
 	if !m.canMutate() {
-		return m.setStatus("Wait for the save or workspace reload to finish", false)
+		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	kinds := make([]string, len(targets))
 	for i := range kinds {
 		kinds[i] = kind
 	}
 	from := m.eco.addFrom
-	plan, err := planEcoAddFrom(targets, kinds, name, version, from)
-	if err != nil {
-		return m.refusalStatus("Not added", err.Error())
-	}
 	written := version
 	if from != "" {
 		written += " from " + from
 	}
-	if len(plan.changes) == 0 {
-		if plan.refused > 0 {
-			return m.refusalStatus("Not added", strings.TrimSuffix(plan.refusal, "."))
-		}
-		return m.setStatus(name+" unchanged", false)
-	}
-	transaction, err := edit.NewPlan(plan.changes...)
-	if err != nil {
-		return m.refusalStatus("Not added", err.Error())
-	}
+	// Remember the edit for the next lockfile update before planning it. A
+	// target the adapter refuses keeps an extra name here, which matches no
+	// declaration of that project and so changes nothing.
 	if m.eco.pending == nil {
 		m.eco.pending = pendingChanges{}
 	}
-	for _, p := range plan.touched {
+	for _, p := range targets {
 		m.eco.pending.addName(p.project.Manifest, name, kind)
 	}
-	hint := ecoLockfileHint(plan.touched)
-	refused, refusal, again := plan.refused, plan.refusal, plan.again
-	return m.applyEcoPlan(transaction, func(changed int) string {
-		summary := mutationSummary("add", name, written, changed, 0)
-		if changed > 0 {
-			if refused > 0 {
-				summary += fmt.Sprintf("; %d not added: %s", refused, strings.TrimSuffix(refusal, "."))
-			}
-			if again > 0 {
-				summary += fmt.Sprintf("; %d more share a file, add them again", again)
-			}
-			summary += hint
+	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
+	return m.writeEcoChanges("Not added", start, func() ecoWrite {
+		plan, err := planEcoAddFrom(targets, kinds, name, version, from)
+		if err != nil {
+			return ecoWrite{problem: err.Error()}
 		}
-		return summary
+		if len(plan.changes) == 0 {
+			if plan.refused > 0 {
+				return ecoWrite{problem: strings.TrimSuffix(plan.refusal, ".")}
+			}
+			return ecoWrite{notice: name + " unchanged"}
+		}
+		hint := ecoLockfileHint(plan.touched)
+		refused, refusal, again := plan.refused, plan.refusal, plan.again
+		return ecoWrite{changes: plan.changes, summary: func(changed int) string {
+			summary := mutationSummary("add", name, written, changed, 0)
+			if changed > 0 {
+				if refused > 0 {
+					summary += fmt.Sprintf("; %d not added: %s", refused, strings.TrimSuffix(refusal, "."))
+				}
+				if again > 0 {
+					summary += fmt.Sprintf("; %d more share a file, add them again", again)
+				}
+				summary += hint
+			}
+			return summary
+		}}
 	})
 }
 
@@ -570,7 +597,7 @@ func (m *App) chooseEcoTargets(name, version, kind string, source *ecoProject, t
 	}
 	switch {
 	case enabled == 0:
-		return m.setStatus("▲ "+name+" is in every "+m.ecosystemName(id)+" project", true)
+		return m.errorStatus("▲ " + name + " is in every " + m.ecosystemName(id) + " project")
 	case len(items) == 1:
 		return m.addEcoPackage(name, version, kind, []*ecoProject{candidates[last]})
 	}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -26,9 +28,9 @@ func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
 		// the result of the update before, on every key repeat.
 		return nil
 	case m.workspaceStale:
-		return m.setStatus("Workspace is out of date; fix files and Ctrl+R before updating", true)
+		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
 	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows):
-		return m.setStatus("Select a package to update", false)
+		return m.noticeStatus("Select a package to update")
 	}
 	if row := m.packages.rows[m.packages.cursor]; row.eco != nil {
 		return m.updateEcoPackage(row, useStable, scope)
@@ -251,7 +253,7 @@ func (m *App) restore(scope actionScope) ui.Effect {
 		// Keep the requested scope while the user continues navigating. Start SDK
 		// restore only after the write and its local reconciliation have completed.
 		m.queuedRestore = append([]*ParsedProject(nil), projects...)
-		return m.setStatus("Restore queued after saving package changes", false)
+		return m.noticeStatus("Restore queued after saving package changes")
 	}
 	return m.startRestore(projects)
 }
@@ -263,13 +265,52 @@ func (m *App) startRestore(projects []*ParsedProject) ui.Effect {
 	steps := planRestore(m.ctx.ParsedProjects, projects, covered)
 	m.ctx.Restoring = true
 	m.restoringProjects = len(steps)
-	return runDotnetRestore(m.lifecycle, steps, covered)
+	ctx := m.lifecycle
+	report := func(int, string, string) {}
+	var names []string
+	for _, step := range steps {
+		if step.Project.FilePath != "" {
+			names = append(names, step.Project.FileName)
+		}
+	}
+	if len(names) > 0 {
+		first := steps[slices.IndexFunc(steps, func(s restoreStep) bool { return s.Project.FilePath != "" })]
+		m.restoreJob, ctx, report = m.startToolJob(len(names), restoreCommandText(first), first.Project.FileName)
+		logging.Info("Restore started: %s", strings.Join(names, ", "))
+	}
+	return runDotnetRestoreWith(ctx, steps, covered, m.toolTimeout, report)
+}
+
+// restoreCommandText is a restore step's command line without the project
+// path, which the footer shows as the target.
+func restoreCommandText(step restoreStep) string {
+	parts := []string{"dotnet"}
+	for _, arg := range step.Args {
+		if arg != step.Project.FilePath {
+			parts = append(parts, arg)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // restoreSummary is the status line for a finished restore. The planner can
 // restore more projects than the user selected, so the line says how many ran
 // and why, and names the project when there was only one.
 func restoreSummary(msg restoreResultMsg) (string, bool) {
+	if msg.stopped {
+		text := "■ " + stoppedText(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)
+		if msg.planned > 1 {
+			text += fmt.Sprintf("; %d of %d projects restored", msg.done, msg.planned)
+		}
+		return text, false
+	}
+	if msg.timedOut != "" {
+		limit := toolrun.FormatDuration(msg.timeout)
+		if msg.projects <= 1 {
+			return "✗ Restore of " + msg.timedOut + " timed out after " + limit + "; l for logs", true
+		}
+		return fmt.Sprintf("✗ Restore failed for %d of %d projects (%s timed out after %s); l for logs", msg.failed, msg.projects, msg.timedOut, limit), true
+	}
 	if msg.err != nil {
 		if msg.projects <= 1 {
 			return "✗ Restore failed" + restoreProjectSuffix(msg.only) + "; l for logs", true
@@ -316,13 +357,33 @@ func restoreProjectSuffix(name string) string {
 // runDotnetRestore runs every step off the event loop and continues past
 // failures, reporting the last one.
 func runDotnetRestore(ctx context.Context, steps []restoreStep, covered []string) ui.Effect {
+	return runDotnetRestoreWith(ctx, steps, covered, 0, func(int, string, string) {})
+}
+
+// runDotnetRestoreWith is runDotnetRestore with each command limited to
+// timeout (0 is the default limit) and report told as each restore starts.
+// Ending ctx stops the running restore and skips the rest.
+func runDotnetRestoreWith(ctx context.Context, steps []restoreStep, covered []string, timeout time.Duration, report func(step int, command, target string)) ui.Effect {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return func() ui.Event {
 		var lastErr error
 		result := restoreResultMsg{covered: covered}
 		for _, step := range steps {
+			if step.Project.FilePath != "" {
+				result.planned++
+			}
+		}
+		for _, step := range steps {
 			p := step.Project
 			if p.FilePath == "" {
 				continue
+			}
+			if ctx.Err() != nil {
+				result.stopped = true
+				result.stoppedCommand, result.stoppedTarget = restoreCommandText(step), p.FileName
+				break
 			}
 			step = step.WithCurrentLockFile()
 			result.projects++
@@ -339,15 +400,25 @@ func runDotnetRestore(ctx context.Context, steps []restoreStep, covered []string
 			if step.ForceEvaluate {
 				logging.Info("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", p.FileName)
 			}
-			logging.Debug("dotnet %s", strings.Join(step.Args, " "))
-			cmd := exec.CommandContext(ctx, "dotnet", step.Args...)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				logging.Warn("restore failed for %s: %v\n%s", p.FilePath, err, strings.TrimSpace(string(out)))
-				lastErr = fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(out)))
+			command := restoreCommandText(step)
+			report(result.projects, command, p.FileName)
+			run := toolrun.Run(ctx, toolrun.Command{Argv: append([]string{"dotnet"}, step.Args...)}, toolrun.Options{Label: "Restoring " + p.FileName, Timeout: timeout})
+			switch {
+			case run.Stopped():
+				result.stopped = true
+				result.stoppedCommand, result.stoppedTarget, result.stoppedAfter = command, p.FileName, run.Duration
+			case run.Err != nil:
+				lastErr = fmt.Errorf("%w\n%s", run.Err, strings.Join(run.Tail, "\n"))
 				result.failed++
-			} else {
-				logging.Info("restore succeeded for %s", p.FileName)
+				var timeout *toolrun.TimeoutError
+				if errors.As(run.Err, &timeout) {
+					result.timedOut, result.timeout = p.FileName, timeout.Limit
+				}
+			default:
+				result.done++
+			}
+			if result.stopped {
+				break
 			}
 		}
 		result.err = lastErr

@@ -42,7 +42,7 @@ func (s *versionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 		return s.applyPickerVersion(scopeAll)
 	case "enter":
 		if !s.app.canMutate() {
-			return s.app.setStatus("Wait for the save or workspace reload to finish", false)
+			return s.app.noticeStatus("Wait for the save or workspace reload to finish")
 		}
 		if v := s.selectedVersion(); v != nil {
 			s.closeOverlay()
@@ -67,7 +67,7 @@ func (s *versionPicker) routeAddVersion(version string) ui.Effect {
 
 func (s *versionPicker) applyPickerVersion(scope actionScope) ui.Effect {
 	if !s.app.canMutate() {
-		return s.app.setStatus("Wait for the save or workspace reload to finish", false)
+		return s.app.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	v := s.selectedVersion()
 	if v == nil {

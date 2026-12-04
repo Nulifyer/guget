@@ -126,7 +126,7 @@ func (s *projectPicker) confirmSelection() ui.Effect {
 	}
 	s.closeOverlay()
 	if len(selected) == 0 {
-		return s.app.setStatus("No projects selected", true)
+		return s.app.errorStatus("No projects selected")
 	}
 	// Single project: use the full flow (may open location picker if ambiguous).
 	if len(selected) == 1 {

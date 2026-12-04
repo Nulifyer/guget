@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/set"
@@ -139,6 +140,12 @@ type writeResultMsg struct {
 	skipped   int      // number of pinned refs skipped during scope=all update
 	reload    bool
 	selection *reloadSelection
+	// refused names the status of a change that planning refused off the
+	// event loop, such as "Not updated", and problem says why. Nothing was
+	// written.
+	refused, problem string
+	// notice is the status of a change that needed no write.
+	notice string
 }
 
 type restoreResultMsg struct {
@@ -151,6 +158,17 @@ type restoreResultMsg struct {
 	// failed, those that failed. only names the project of a single restore.
 	projects, affected, regenerated, failed int
 	only                                    string
+	// planned counts the restores the run was to make; done, those that
+	// succeeded.
+	planned, done int
+	// stopped is set when esc stopped the run, during stoppedCommand on
+	// stoppedTarget after stoppedAfter.
+	stopped                       bool
+	stoppedCommand, stoppedTarget string
+	stoppedAfter                  time.Duration
+	// timedOut names the project whose restore passed timeout.
+	timedOut string
+	timeout  time.Duration
 }
 
 type resizeDebounceMsg struct {

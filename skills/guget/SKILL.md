@@ -224,6 +224,7 @@ A failed apply can list `changed`, `rolledBack`, `conflicting`, and `unrecovered
 
 - **Keys for commands:** `update-target` and `ecosystems` affect commands. `ecosystems` defaults to `all`. With `nuget` left out, `add` to a .NET project and any command whose `--ecosystem` names only `nuget` exit 4 and name where the setting comes from; every command still works on the ecosystems turned on.
 - **TUI keys:** `theme`, `sort`, `mouse`, `update-check`, `verbosity`, and `color`.
+- **`tool-timeout`** (default `10m`, `0` for none) limits each lockfile or LibMan command `restore` and `--restore` run; a command past it is stopped with the processes it started and its row fails.
 - **Precedence:** flags override `GUGET_<KEY>` environment variables, such as `GUGET_UPDATE_TARGET` and `GUGET_ECOSYSTEMS`, which override the file.
 - Change settings only when the user asks.
 

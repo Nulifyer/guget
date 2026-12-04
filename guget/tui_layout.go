@@ -386,7 +386,9 @@ func (m *App) renderFooter() string {
 
 	// Status line — always reserve the row so height is stable.
 	statusStr := ""
-	if m.ctx.Restoring {
+	if len(m.toolJobs()) > 0 {
+		statusStr = m.toolJobStatus(w - m.scopeStripRoom(w))
+	} else if m.ctx.Restoring {
 		statusStr = m.ctx.Spinner.View() + styleAccent.Render(restoringStatus(m.restoringProjects))
 	} else if m.eco.refreshing > 0 {
 		statusStr = m.ctx.Spinner.View() + styleAccent.Render(refreshingStatus(m.eco.refreshing, m.eco.restoring))
@@ -445,27 +447,7 @@ func (m *App) withScopeStrip(status string, width int) string {
 	if !m.multiEcosystem() || m.overlayActive() {
 		return status
 	}
-	present := m.presentEcosystems()
-	choices := append([]ecosystem.ID{""}, present...)
-	at := max(0, slices.Index(choices, m.eco.filter))
-	name := func(id ecosystem.ID) string {
-		if id == "" {
-			return "all"
-		}
-		return m.ecosystemName(id)
-	}
-
-	full := styleAccentBold.Render("e/E") + " " + styleSubtle.Render("show")
-	for i, id := range choices {
-		if i == at {
-			full += "  " + styleMuted.Render("[") + styleAccentBold.Render(name(id)) + styleMuted.Render("]")
-		} else {
-			full += "  " + styleSubtle.Render(name(id))
-		}
-	}
-	short := styleAccentBold.Render("e/E") + " " + styleMuted.Render("‹") + styleAccentBold.Render(name(choices[at])) +
-		styleMuted.Render("›") + " " + styleSubtle.Render(fmt.Sprintf("%d/%d", at+1, len(choices)))
-
+	full, short := m.scopeStrips()
 	statusW := style.Width(status)
 	const gap = 2
 	for _, strip := range []string{full, short} {
@@ -482,4 +464,42 @@ func (m *App) withScopeStrip(status string, width int) string {
 	}
 	status = truncateStyled(status, width-stripW-gap)
 	return status + strings.Repeat(" ", width-style.Width(status)-stripW) + short
+}
+
+// scopeStripRoom is the width withScopeStrip takes from a status row of
+// width cells at least: its short form and the gap, or 0 without a strip.
+func (m *App) scopeStripRoom(width int) int {
+	if !m.multiEcosystem() || m.overlayActive() {
+		return 0
+	}
+	_, short := m.scopeStrips()
+	if room := style.Width(short) + 2; room <= width {
+		return room
+	}
+	return 0
+}
+
+// scopeStrips are the ecosystem filter's full and short forms.
+func (m *App) scopeStrips() (full, short string) {
+	present := m.presentEcosystems()
+	choices := append([]ecosystem.ID{""}, present...)
+	at := max(0, slices.Index(choices, m.eco.filter))
+	name := func(id ecosystem.ID) string {
+		if id == "" {
+			return "all"
+		}
+		return m.ecosystemName(id)
+	}
+
+	full = styleAccentBold.Render("e/E") + " " + styleSubtle.Render("show")
+	for i, id := range choices {
+		if i == at {
+			full += "  " + styleMuted.Render("[") + styleAccentBold.Render(name(id)) + styleMuted.Render("]")
+		} else {
+			full += "  " + styleSubtle.Render(name(id))
+		}
+	}
+	short = styleAccentBold.Render("e/E") + " " + styleMuted.Render("‹") + styleAccentBold.Render(name(choices[at])) +
+		styleMuted.Render("›") + " " + styleSubtle.Render(fmt.Sprintf("%d/%d", at+1, len(choices)))
+	return full, short
 }

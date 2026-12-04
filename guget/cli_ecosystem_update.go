@@ -231,7 +231,9 @@ func (r *cliRuntime) applyEcoChanges(ctx context.Context, inv *cliInvocation, do
 func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefresh, projects []*ecoProject) ([]restoreRow, ExitCode) {
 	refresh := r.refresh
 	if refresh == nil {
-		refresh = runRefreshTo
+		refresh = func(ctx context.Context, step lockfileRefresh, output io.Writer) error {
+			return runRefreshWith(ctx, step, refreshRun{output: output, timeout: r.toolTimeout}).Err
+		}
 	}
 	byManifest := map[string]*ecoProject{}
 	for _, p := range projects {

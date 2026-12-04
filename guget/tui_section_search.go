@@ -18,7 +18,7 @@ import (
 
 func (m *App) openSearch() ui.Effect {
 	if !m.canMutate() {
-		return m.setStatus("Wait for the save or workspace reload to finish", false)
+		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	if m.search.cancel != nil {
 		m.search.cancel()
@@ -174,7 +174,7 @@ func (s *packageSearch) chooseEcoResult() ui.Effect {
 	if eco := s.app.selectedEco(); eco != nil && declares(eco, selected.Name) {
 		s.closeOverlay()
 		s.input.Blur()
-		return s.app.setStatus("▲ "+selected.Name+" is in project", true)
+		return s.app.errorStatus("▲ " + selected.Name + " is in project")
 	}
 	s.fetchingVersion = true
 	s.err = nil
@@ -240,7 +240,7 @@ func (s *packageSearch) HandleKey(msg ui.KeyEvent) ui.Effect {
 				if strings.EqualFold(ref.Name, selected.ID) {
 					s.closeOverlay()
 					s.input.Blur()
-					return s.app.setStatus("▲ "+selected.ID+" is in project", true)
+					return s.app.errorStatus("▲ " + selected.ID + " is in project")
 				}
 			}
 		}
