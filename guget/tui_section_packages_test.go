@@ -1,10 +1,11 @@
 package main
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/model"
 
 	"github.com/nulifyer/guget/internal/ui/style"
 	ansi "github.com/nulifyer/guget/internal/ui/text"
@@ -105,12 +106,7 @@ func TestStatusSortListsADependencyBeforeTheRowsThatNeedIt(t *testing.T) {
 			}
 			done := make(chan string, 1)
 			go func() {
-				sortPackageRowsByName(rows)
-				sortPackageRowsByStatus(rows)
-				if tt.reversed {
-					slices.Reverse(rows)
-				}
-				hoistUpdateDependencies(rows)
+				model.SortFunc(rows, (*packageRow).model, model.SortStatus, !tt.reversed)
 				names := make([]string, len(rows))
 				for i, row := range rows {
 					names[i] = row.ref.Name
@@ -126,5 +122,30 @@ func TestStatusSortListsADependencyBeforeTheRowsThatNeedIt(t *testing.T) {
 				t.Fatal("the sort did not finish")
 			}
 		})
+	}
+}
+
+// One precedence for every ecosystem: a deprecated row with an update shows
+// the update glyph, and the tallies still count it as deprecated.
+func TestDeprecatedRowWithAnUpdateShowsTheUpdateAndCountsAsDeprecated(t *testing.T) {
+	initTheme("auto-dark", false)
+	update := &PackageVersion{SemVer: ParseSemVer("2.0.0")}
+	info := &PackageInfo{Versions: []PackageVersion{{SemVer: ParseSemVer("2.0.0")}, {SemVer: ParseSemVer("1.0.0")}}}
+	rows := []packageRow{
+		{ref: PackageReference{Name: "Old", Version: ParseSemVer("1.0.0")}, info: info, source: "nuget.org", deprecated: true, latestCompatible: update, updateTarget: update},
+		{ref: PackageReference{Name: "Vuln", Version: ParseSemVer("1.0.0")}, info: info, source: "nuget.org", vulnerable: true, latestCompatible: update, updateTarget: update},
+	}
+	if got := rows[0].statusIcon(); got != "↑" {
+		t.Errorf("deprecated with an update: %q, want ↑", got)
+	}
+	if got := rows[1].statusIcon(); got != "▲" {
+		t.Errorf("vulnerable with an update: %q, want ▲", got)
+	}
+	if got := ansi.Strip(sectionTallies(rows)); got != "▲1 ~1 ↑1" {
+		t.Errorf("tallies %q, want ▲1 ~1 ↑1", got)
+	}
+	model.SortFunc(rows, (*packageRow).model, model.SortStatus, true)
+	if rows[0].ref.Name != "Vuln" {
+		t.Errorf("status sort put %s first, want the vulnerable row", rows[0].ref.Name)
 	}
 }

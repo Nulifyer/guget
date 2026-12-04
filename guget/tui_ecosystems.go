@@ -476,7 +476,7 @@ func heldRanks(old, next *ecoProject) []int {
 			if j < len(old.held) && old.held[j] > 0 && newEcoPackageRow(old, j).loading {
 				rank = old.held[j] // still waiting from an earlier edit
 			} else {
-				rank = statusSortRank(newEcoPackageRow(old, j)) + 1
+				rank = newEcoPackageRow(old, j).eco.Rank() + 1
 			}
 			if held == nil {
 				held = make([]int, len(next.project.Dependencies))

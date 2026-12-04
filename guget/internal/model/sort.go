@@ -26,22 +26,31 @@ const (
 // in either direction, so updating the list from the top reaches a
 // dependency before its dependents.
 func Sort(rows []Row, mode SortMode, asc bool) {
-	slices.SortStableFunc(rows, func(a, b Row) int { return strings.Compare(a.Name, b.Name) })
+	SortFunc(rows, func(r *Row) *Row { return r }, mode, asc)
+}
+
+// SortFunc is Sort for a list whose items each hold a Row, which row
+// returns.
+func SortFunc[T any](items []T, row func(*T) *Row, mode SortMode, asc bool) {
+	by := func(key func(a, b *Row) int) func(a, b T) int {
+		return func(a, b T) int { return key(row(&a), row(&b)) }
+	}
+	slices.SortStableFunc(items, by(func(a, b *Row) int { return strings.Compare(a.Name, b.Name) }))
 	switch mode {
 	case SortSource:
-		slices.SortStableFunc(rows, func(a, b Row) int { return strings.Compare(a.Source, b.Source) })
+		slices.SortStableFunc(items, by(func(a, b *Row) int { return strings.Compare(a.Source, b.Source) }))
 	case SortCurrent:
-		slices.SortStableFunc(rows, func(a, b Row) int { return a.CurrentPublished.Compare(b.CurrentPublished) })
+		slices.SortStableFunc(items, by(func(a, b *Row) int { return a.CurrentPublished.Compare(b.CurrentPublished) }))
 	case SortAvailable:
-		slices.SortStableFunc(rows, func(a, b Row) int { return a.TargetPublished.Compare(b.TargetPublished) })
+		slices.SortStableFunc(items, by(func(a, b *Row) int { return a.TargetPublished.Compare(b.TargetPublished) }))
 	case SortStatus:
-		slices.SortStableFunc(rows, func(a, b Row) int { return cmp.Compare(a.Rank(), b.Rank()) })
+		slices.SortStableFunc(items, by(func(a, b *Row) int { return cmp.Compare(a.Rank(), b.Rank()) }))
 	}
 	if !asc {
-		slices.Reverse(rows)
+		slices.Reverse(items)
 	}
 	if mode == SortStatus {
-		hoistBlockers(rows)
+		hoistBlockers(items, row)
 	}
 }
 
@@ -49,12 +58,16 @@ func Sort(rows []Row, mode SortMode, asc bool) {
 // before the first row that needs it. A blocker brings its own blockers
 // along. Every other row keeps its place, and rows that wait for each other
 // keep their order.
-func hoistBlockers(rows []Row) {
+func hoistBlockers[T any](items []T, row func(*T) *Row) {
+	rows := make([]*Row, len(items))
+	for i := range items {
+		rows[i] = row(&items[i])
+	}
 	key := func(r *Row, name string) string { return string(r.Ecosystem) + "\x00" + nameKey(r.Ecosystem, name) }
 	index := make(map[string]int, len(rows))
 	blocked := false
 	for i := range rows {
-		k := key(&rows[i], rows[i].Name)
+		k := key(rows[i], rows[i].Name)
 		if _, seen := index[k]; !seen {
 			index[k] = i
 		}
@@ -69,7 +82,7 @@ func hoistBlockers(rows []Row) {
 	needs := make([][]int, len(rows))
 	for i := range rows {
 		for _, b := range rows[i].Blockers {
-			j, found := index[key(&rows[i], b.Name)]
+			j, found := index[key(rows[i], b.Name)]
 			if found && j != i && rows[j].Update != "" && !slices.Contains(needs[i], j) {
 				needs[i] = append(needs[i], j)
 			}
@@ -107,7 +120,7 @@ func hoistBlockers(rows []Row) {
 	if !moved {
 		return
 	}
-	ordered := make([]Row, 0, len(rows))
+	ordered := make([]T, 0, len(items))
 	placed := make([]bool, len(rows))
 	var place func(i int)
 	place = func(i int) {
@@ -118,10 +131,10 @@ func hoistBlockers(rows []Row) {
 		for _, j := range before[i] {
 			place(j)
 		}
-		ordered = append(ordered, rows[i])
+		ordered = append(ordered, items[i])
 	}
 	for i := range rows {
 		place(i)
 	}
-	copy(rows, ordered)
+	copy(items, ordered)
 }

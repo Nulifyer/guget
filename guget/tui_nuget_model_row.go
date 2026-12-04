@@ -75,6 +75,8 @@ func nugetModelRow(r packageRow) model.Row {
 		row.Target = target.SemVer.String()
 	}
 	if stable != nil {
+		// Unlike Build's, this can be older than Target: a stable choice
+		// beside a prerelease target under the compatible policy.
 		row.Stable = stable.SemVer.String()
 	}
 	if r.updateTarget != nil {
@@ -115,7 +117,14 @@ func nugetModelRow(r packageRow) model.Row {
 	if r.err != nil {
 		row.State, row.Problem = model.Failed, r.err.Error()
 	}
-	if r.loading {
+	switch {
+	case r.loading && (r.info != nil || r.err != nil):
+		// A package fetched again keeps the place its earlier answer gave
+		// it in the status sort.
+		row.Held = row.Rank() + 1
+		row.State = model.Loading
+	case r.loading, r.info == nil && r.err == nil && r.latestCompatible == nil && r.latestStable == nil && r.updateTarget == nil:
+		// No answer yet: no metadata, no error, and no versions.
 		row.State = model.Loading
 	}
 	return row

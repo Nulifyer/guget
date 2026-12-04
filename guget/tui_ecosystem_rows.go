@@ -218,46 +218,6 @@ func requestedText(r *model.Row) (text, tag string) {
 	return text, tag
 }
 
-// status is the row's glyph by this list's own precedence, which the TUI's
-// status sort shares. model.Row.Status has the single precedence for every
-// ecosystem (update before deprecated); the list moves to it together with
-// NuGet's rows.
-func (r *ecoRow) status(row packageRow) (string, style.Style) {
-	switch {
-	case row.loading:
-		return ".", styleAccent
-	// The same precedence as the status sort: error, vulnerable,
-	// deprecated, then updates.
-	case row.err != nil:
-		return "✗", styleRed
-	case row.vulnerable:
-		return "▲", styleRed
-	case r.Unchecked != "":
-		return "?", styleMuted
-	case row.deprecated:
-		return "~", styleYellow
-	case r.Update != "" && r.Stable != "":
-		return "⇑", stylePurple
-	case r.Update != "":
-		return "↑", styleYellow
-	case r.OffersUpdate():
-		// Only a has a version: outside the spec. A latest version the
-		// project's platforms cannot use is not offered, as NuGet's
-		// incompatible versions are not.
-		return "⇑", stylePurple
-	case r.Target == "" && (r.Dep.Source == "" || r.Current == ""):
-		// Nothing to compare: a workspace link, or a declaration with no
-		// version of its own (BOM-managed). ✓ would claim it was checked.
-		return "-", styleMuted
-	case r.Assessment != nil && r.Target == "" && r.Offer.Latest == "":
-		// No registry was asked (a build with no repositories), or the
-		// projects of a merged row share no version: nothing says the
-		// row is current.
-		return "?", styleMuted
-	}
-	return "✓", styleGreen
-}
-
 // blockersTag follows the Available column's target when the update waits
 // for other packages' updates first.
 const blockersTag = " [deps]"
@@ -379,20 +339,31 @@ func truncateName(name string, width int) string {
 	return truncateMiddle(last, width)
 }
 
-// sectionTallies counts the rows that need attention, by status glyph.
+// sectionTallies counts the rows that need attention: vulnerable, failed,
+// deprecated, and with an update (⇑ and ↑). A deprecated row counts as
+// deprecated whatever its status glyph shows. Rows still loading count
+// nowhere.
 func sectionTallies(rows []packageRow) string {
-	order := []string{"▲", "✗", "~", "⇑", "↑"}
-	counts := make(map[string]int)
-	styles := make(map[string]style.Style)
-	for _, row := range rows {
-		icon := row.statusIcon()
-		counts[icon]++
-		styles[icon] = row.statusStyle()
+	deprecated := model.Filter{Deprecated: true}
+	counts := make(map[model.Status]int)
+	for i := range rows {
+		r := rows[i].model()
+		status := r.Status()
+		if status == model.StatusLoading {
+			continue
+		}
+		if status != model.StatusDeprecated {
+			counts[status]++
+		}
+		if deprecated.Match(*r) {
+			counts[model.StatusDeprecated]++
+		}
 	}
 	var parts []string
-	for _, icon := range order {
-		if counts[icon] > 0 {
-			parts = append(parts, styles[icon].Render(fmt.Sprintf("%s%d", icon, counts[icon])))
+	for _, status := range []model.Status{model.StatusVulnerable, model.StatusFailed, model.StatusDeprecated, model.StatusLatest, model.StatusUpdate} {
+		if counts[status] > 0 {
+			glyph := statusGlyphs[status]
+			parts = append(parts, glyph.style.Render(fmt.Sprintf("%s%d", glyph.icon, counts[status])))
 		}
 	}
 	return strings.Join(parts, " ")

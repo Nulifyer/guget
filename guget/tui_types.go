@@ -69,6 +69,22 @@ func (s packageSortMode) next() packageSortMode {
 	return (s + 1) % 5
 }
 
+// model is the model's sort for the mode.
+func (s packageSortMode) model() model.SortMode {
+	switch s {
+	case sortByName:
+		return model.SortName
+	case sortBySource:
+		return model.SortSource
+	case sortByCurrent:
+		return model.SortCurrent
+	case sortByAvailable:
+		return model.SortAvailable
+	default:
+		return model.SortStatus
+	}
+}
+
 func parseSortFlag(s string) (packageSortMode, bool) {
 	name, dir, _ := strings.Cut(s, ":")
 	mode := parseSortMode(name)
@@ -489,65 +505,36 @@ func (r packageRow) hasUpdate() bool {
 	return r.updateTarget != nil
 }
 
+// statusGlyphs are the list's glyph and style for each model.Status, the
+// one precedence every ecosystem shares.
+var statusGlyphs = map[model.Status]struct {
+	icon  string
+	style *style.Style
+}{
+	model.StatusLoading:          {".", &styleAccent},
+	model.StatusVulnerable:       {"▲", &styleRed},
+	model.StatusFailed:           {"✗", &styleRed},
+	model.StatusLatest:           {"⇑", &stylePurple},
+	model.StatusUpdate:           {"↑", &styleYellow},
+	model.StatusDeprecated:       {"~", &styleYellow},
+	model.StatusUnusable:         {"!", &styleYellow},
+	model.StatusUnchecked:        {"?", &styleMuted},
+	model.StatusNothingToCompare: {"-", &styleMuted},
+	model.StatusCurrent:          {"✓", &styleGreen},
+}
+
 func (r packageRow) statusIcon() string {
 	if r.rule != nil {
 		return ""
 	}
-	if r.eco != nil {
-		icon, _ := r.eco.status(r)
-		return icon
-	}
-	if r.loading {
-		return "."
-	}
-	if r.vulnerable {
-		return "▲"
-	}
-	if r.err != nil {
-		return "✗"
-	}
-	if r.updateTarget != nil {
-		if r.latestStable != nil && r.latestStable.SemVer.IsNewerThan(r.updateTarget.SemVer) {
-			return "⇑"
-		}
-		return "↑"
-	}
-	if r.deprecated {
-		return "~"
-	}
-	if len(r.unusable) > 0 {
-		return "!"
-	}
-	return "✓"
+	return statusGlyphs[r.model().Status()].icon
 }
 
 func (r packageRow) statusStyle() style.Style {
-	if r.eco != nil {
-		_, s := r.eco.status(r)
-		return s
+	if r.rule != nil {
+		return styleGreen
 	}
-	if r.loading {
-		return styleAccent
-	}
-	if r.vulnerable {
-		return styleRed
-	}
-	if r.err != nil {
-		return styleRed
-	}
-	if r.updateTarget != nil {
-		if r.latestStable != nil && r.latestStable.SemVer.IsNewerThan(r.updateTarget.SemVer) {
-			return stylePurple
-		}
-		return styleYellow
-	}
-	if r.deprecated {
-		return styleYellow
-	}
-	if len(r.unusable) > 0 {
-		return styleYellow
-	}
-	return styleGreen
+	return *statusGlyphs[r.model().Status()].style
 }
 
 // --- Component state types ---

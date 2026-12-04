@@ -58,6 +58,7 @@ func TestInstalledVersionTheFrameworksCannotUseIsFlagged(t *testing.T) {
 	// An available update, a vulnerability, or a deprecation keeps its own
 	// marker; the note still appears.
 	a.updateTarget = &PackageVersion{SemVer: ParseSemVer("4.0.0")}
+	a.nuget = nil // convert the row again, with the update
 	if a.statusIcon() != "↑" {
 		t.Fatalf("update marker lost: %q", a.statusIcon())
 	}

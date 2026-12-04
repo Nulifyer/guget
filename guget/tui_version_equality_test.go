@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/nulifyer/guget/internal/model"
 	"os"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestShortInstalledVersionMatchesRegistrationVersion(t *testing.T) {
 	}
 
 	rows := []packageRow{row, {ref: PackageReference{Name: "B", Version: ParseSemVer("2.0.0.0")}, info: row.info}}
-	sortPackageRowsByCurrent(rows)
+	model.SortFunc(rows, (*packageRow).model, model.SortCurrent, true)
 	if rows[0].ref.Name != "A" {
 		t.Fatal("sorting by current must find 1.0's publish date through 1.0.0")
 	}

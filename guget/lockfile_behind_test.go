@@ -94,8 +94,8 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	if got := text.Strip(renderPackageName(zod, 30, false)); strings.Contains(got, lockBehindTag) {
 		t.Errorf("zod has the tag without a lockfile behind: %q", got)
 	}
-	if statusSortRank(hono) <= statusSortRank(zod) {
-		t.Errorf("hono (rank %d) sorts with the vulnerable rows, before zod (rank %d)", statusSortRank(hono), statusSortRank(zod))
+	if hono.model().Rank() <= zod.model().Rank() {
+		t.Errorf("hono (rank %d) sorts with the vulnerable rows, before zod (rank %d)", hono.model().Rank(), zod.model().Rank())
 	}
 
 	m, _ := newMixedEcosystemApp(t)

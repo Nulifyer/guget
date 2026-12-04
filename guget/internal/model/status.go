@@ -74,7 +74,7 @@ func (r *Row) Status() Status {
 		return StatusVulnerable
 	case r.State == Failed:
 		return StatusFailed
-	case r.Update != "" && r.Stable != "":
+	case r.Update != "" && r.Stable != "" && r.stableBeyondUpdate():
 		return StatusLatest
 	case r.Update != "":
 		return StatusUpdate
@@ -97,6 +97,18 @@ func (r *Row) Status() Status {
 		return StatusUnchecked
 	}
 	return StatusCurrent
+}
+
+// stableBeyondUpdate reports whether a writes a newer version than u. Build
+// only sets Stable newer than Target, which is u's version; NuGet's list,
+// until it builds its rows here, also shows a stable choice older than a
+// prerelease target (under the compatible policy), which is no ⇑.
+func (r *Row) stableBeyondUpdate() bool {
+	if len(r.Refs) == 0 {
+		return true
+	}
+	c, ok := r.Versioning().Compare(r.Stable, r.Update)
+	return !ok || c > 0
 }
 
 // Rank is the row's place in the status sort, worst first, in the order of

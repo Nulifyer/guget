@@ -1,11 +1,9 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
@@ -653,206 +651,12 @@ func (m *App) nugetPackageRows() []packageRow {
 	return m.sortedPackageRows(rows)
 }
 
-// sortedPackageRows sorts rows by the list's sort mode and direction.
+// sortedPackageRows sorts rows by the list's sort mode and direction
+// (model.Sort), with the status sort's hoist of the rows other rows'
+// updates wait for.
 func (m *App) sortedPackageRows(rows []packageRow) []packageRow {
-	switch m.packages.sortMode {
-	case sortByName:
-		sortPackageRowsByName(rows)
-	case sortBySource:
-		sortPackageRowsByName(rows)
-		sortPackageRowsBySource(rows)
-	case sortByCurrent:
-		sortPackageRowsByName(rows)
-		sortPackageRowsByCurrent(rows)
-	case sortByAvailable:
-		sortPackageRowsByName(rows)
-		sortPackageRowsByAvailable(rows)
-	default: // sortByStatus
-		sortPackageRowsByName(rows)
-		sortPackageRowsByStatus(rows)
-	}
-
-	if !m.packages.sortDir {
-		slices.Reverse(rows)
-	}
-	if m.packages.sortMode == sortByStatus {
-		// After the direction, so a dependency precedes its dependents in
-		// both: the list is updated from the top either way.
-		hoistUpdateDependencies(rows)
-	}
+	model.SortFunc(rows, (*packageRow).model, m.packages.sortMode.model(), m.packages.sortDir)
 	return rows
-}
-
-func sortPackageRowsByName(rows []packageRow) {
-	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return strings.Compare(a.ref.Name, b.ref.Name)
-	})
-}
-
-func sortPackageRowsByStatus(rows []packageRow) {
-	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return cmp.Compare(statusSortRank(a), statusSortRank(b))
-	})
-}
-
-// statusSortRank orders rows worst first: error, vulnerable, deprecated,
-// update available, then the rest. A row of another ecosystem that is
-// loading again after an edit keeps the rank it had (model.Row.Held).
-func statusSortRank(r packageRow) int {
-	if r.eco != nil && r.loading && r.eco.Held > 0 {
-		return r.eco.Held - 1
-	}
-	if r.err != nil {
-		return 0
-	}
-	if r.vulnerable {
-		return 1
-	}
-	if r.deprecated {
-		return 2
-	}
-	if r.hasUpdate() {
-		return 3
-	}
-	return 4
-}
-
-// hoistUpdateDependencies moves each row that another row's update waits for
-// (packageRow.updateRequirements) to just before the first row that needs
-// it, so updating the list from the top reaches a dependency before its
-// dependents. A dependency brings its own dependencies along. Every other
-// row keeps its place, and rows that require each other keep their order.
-func hoistUpdateDependencies(rows []packageRow) {
-	index := make(map[string]int, len(rows))
-	blocked := false
-	for i, row := range rows {
-		id := strings.ToLower(row.ref.Name)
-		if _, seen := index[id]; !seen {
-			index[id] = i
-		}
-		blocked = blocked || len(row.updateRequirements) > 0
-	}
-	if !blocked {
-		return
-	}
-	// A requirement counts only when its package has a row here that an
-	// update can change; one without a row, or already at its target,
-	// would not help by moving.
-	needs := make([][]int, len(rows))
-	for i, row := range rows {
-		for _, requirement := range row.updateRequirements {
-			j, found := index[strings.ToLower(requirement.packageID)]
-			if found && j != i && rows[j].updateTarget != nil && !slices.Contains(needs[i], j) {
-				needs[i] = append(needs[i], j)
-			}
-		}
-	}
-	// A requirement inside a cycle orders nothing: drop i -> j when j leads
-	// back to i. What remains has no cycle, so the placement below ends.
-	reaches := func(from, to int) bool {
-		seen := make([]bool, len(rows))
-		stack := []int{from}
-		for len(stack) > 0 {
-			at := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if at == to {
-				return true
-			}
-			if seen[at] {
-				continue
-			}
-			seen[at] = true
-			stack = append(stack, needs[at]...)
-		}
-		return false
-	}
-	before := make([][]int, len(rows))
-	moved := false
-	for i := range rows {
-		for _, j := range needs[i] {
-			if !reaches(j, i) {
-				before[i] = append(before[i], j)
-				moved = moved || j > i
-			}
-		}
-	}
-	if !moved {
-		return
-	}
-	ordered := make([]packageRow, 0, len(rows))
-	placed := make([]bool, len(rows))
-	var place func(i int)
-	place = func(i int) {
-		if placed[i] {
-			return
-		}
-		placed[i] = true
-		for _, j := range before[i] {
-			place(j)
-		}
-		ordered = append(ordered, rows[i])
-	}
-	for i := range rows {
-		place(i)
-	}
-	copy(rows, ordered)
-}
-
-func sortPackageRowsBySource(rows []packageRow) {
-	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return strings.Compare(a.source, b.source)
-	})
-}
-
-// sortPackageRowsByCurrent sorts by the published date of the currently
-// installed version (newest first).
-func sortPackageRowsByCurrent(rows []packageRow) {
-	type versionKey struct {
-		info    *PackageInfo
-		version string
-	}
-	dates := make(map[versionKey]time.Time, len(rows))
-	for _, r := range rows {
-		key := versionKey{r.info, r.effectiveVersion().VersionKey()}
-		if _, ok := dates[key]; ok {
-			continue
-		}
-		dates[key] = time.Time{}
-		if r.info != nil {
-			for _, v := range r.info.Versions {
-				if v.SemVer.VersionKey() == key.version {
-					dates[key] = v.Published
-					break
-				}
-			}
-		}
-	}
-	published := func(r packageRow) time.Time {
-		return dates[versionKey{r.info, r.effectiveVersion().VersionKey()}]
-	}
-	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return published(a).Compare(published(b))
-	})
-}
-
-// sortPackageRowsByAvailable sorts by the published date of the best available
-// upgrade version: latestCompatible → latestStable → latest overall (newest first).
-func sortPackageRowsByAvailable(rows []packageRow) {
-	published := func(r packageRow) time.Time {
-		if v := r.latestCompatible; v != nil {
-			return v.Published
-		}
-		if v := r.latestStable; v != nil {
-			return v.Published
-		}
-		if r.info != nil && len(r.info.Versions) > 0 {
-			return r.info.Versions[0].Published
-		}
-		return time.Time{}
-	}
-	slices.SortStableFunc(rows, func(a, b packageRow) int {
-		return published(a).Compare(published(b))
-	})
 }
 
 func (m *App) refreshDetail() {
