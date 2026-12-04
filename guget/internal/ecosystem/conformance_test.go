@@ -257,16 +257,19 @@ func conform(t *testing.T, f *fixture) {
 			t.Log("the adapter does not implement LockfileRefresher; the rule does not apply")
 			return
 		}
-		locked := 0
+		refreshed := 0
 		for _, p := range projects {
-			if p.Lockfile == "" {
-				continue
-			}
-			locked++
 			cmds, ok := r.RefreshCommands(p, nil)
-			if !ok || len(cmds) == 0 {
+			if p.Lockfile != "" && (!ok || len(cmds) == 0) {
 				t.Errorf("%s (lockfile %s): RefreshCommands = %v, %v; want at least one command", p.Manifest, p.Lockfile, cmds, ok)
 				continue
+			}
+			if !ok {
+				continue
+			}
+			refreshed++
+			if len(cmds) == 0 {
+				t.Errorf("%s: RefreshCommands is ok with no commands", p.Manifest)
 			}
 			for _, c := range cmds {
 				if len(c.Argv) == 0 || c.Argv[0] == "" {
@@ -277,8 +280,8 @@ func conform(t *testing.T, f *fixture) {
 				}
 			}
 		}
-		if locked == 0 {
-			t.Error("fixture problem: no project has a lockfile")
+		if refreshed == 0 {
+			t.Error("fixture problem: no project has anything to refresh")
 		}
 	})
 }

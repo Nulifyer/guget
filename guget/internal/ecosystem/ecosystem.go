@@ -11,6 +11,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/edit"
 )
@@ -256,7 +257,10 @@ type LockfileRefresher interface {
 	// changed lists the dependencies (indexes into project.Dependencies)
 	// guget edited since the lockfile was last updated, for tools that can
 	// limit an update to them; it may be empty. ok is false when the project
-	// has no lockfile or the adapter knows no command.
+	// has nothing to refresh or the adapter knows no command. An ecosystem
+	// with no lockfile may still have a step that installs what the manifest
+	// names (LibMan's restore, which copies library files); it returns that,
+	// and so does a project about to get its first lockfile (go.sum).
 	RefreshCommands(project Project, changed []int) (commands []Command, ok bool)
 }
 
@@ -266,6 +270,187 @@ type Command struct {
 	Dir  string
 	Argv []string
 	Env  []string
+}
+
+// The interfaces below are what make an adapter a full package manager, as
+// guget is for NuGet: finding packages, adding and removing them, listing
+// their versions and dependencies, and naming the registries a project uses.
+// Every adapter implements all of them; a method refuses with an error that
+// says why when its ecosystem cannot do something (Go has no search service,
+// for example), and guget shows that error to the user.
+
+// PublishedVersion is one version a registry lists for a package.
+type PublishedVersion struct {
+	Version string `json:"version"`
+	// Published is when the version was published; zero when the registry
+	// does not say.
+	Published time.Time `json:"published,omitzero"`
+	// Deprecated says why the version should not be used: a deprecation
+	// message, a yank or retraction reason. Empty when nothing is wrong.
+	Deprecated string `json:"deprecated,omitempty"`
+	// Prerelease is true for a version the ecosystem treats as a prerelease.
+	Prerelease bool `json:"prerelease,omitempty"`
+}
+
+// PackageInfo is what the registries a project uses say about one package,
+// whether or not the project declares it.
+type PackageInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Authors are the package's authors or maintainers, as the registry
+	// names them.
+	Authors []string `json:"authors,omitempty"`
+	License string   `json:"license,omitempty"`
+	// Repository is the package's source repository URL, used for release
+	// notes; empty when the registry does not name one.
+	Repository string `json:"repository,omitempty"`
+	// Homepage is the project's site, when it differs from Repository.
+	Homepage string `json:"homepage,omitempty"`
+	// Source is the registry that answered.
+	Source string `json:"source,omitempty"`
+	// Versions are every version a new install could pick, newest first,
+	// following the package manager's own rules for what to leave out
+	// (yanked crates and unlisted versions are left out; deprecated and
+	// retracted ones stay, with Deprecated set).
+	Versions []PublishedVersion `json:"versions"`
+	// Deprecated is a deprecation of the whole package, such as npm's
+	// deprecation of every version or an archived Go module.
+	Deprecated string `json:"deprecated,omitempty"`
+}
+
+// SearchResult is one package a registry search found.
+type SearchResult struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Latest is the version the registry recommends.
+	Latest string `json:"latest,omitempty"`
+	// Downloads is the registry's download count, or 0 when it gives none.
+	Downloads int64 `json:"downloads,omitempty"`
+	// Source is the registry that answered.
+	Source     string `json:"source,omitempty"`
+	Deprecated string `json:"deprecated,omitempty"`
+}
+
+// DeclaredDependency is one dependency a package version declares.
+type DeclaredDependency struct {
+	Name string `json:"name"`
+	// Spec is the version requirement as the package states it.
+	Spec string `json:"spec"`
+	// Kind is the section, in the ecosystem's words (dependencies,
+	// optionalDependencies, an extra's name, a Maven scope).
+	Kind string `json:"kind,omitempty"`
+	// Condition is a marker, target, or platform the dependency applies
+	// under, as written; empty when it always applies.
+	Condition string `json:"condition,omitempty"`
+}
+
+// GraphNode is one package in a project's resolved dependency graph.
+type GraphNode struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Direct is true for a package the project declares itself.
+	Direct bool `json:"direct,omitempty"`
+	// Requires are the indexes of the nodes this one depends on, in the
+	// same Graph.
+	Requires []int `json:"requires,omitempty"`
+}
+
+// Graph is a project's resolved dependency graph: every package installed,
+// direct and transitive, and what requires what.
+type Graph struct {
+	Nodes []GraphNode `json:"nodes"`
+	// From names where the graph came from: the lockfile, or the tool
+	// command guget ran ("go mod graph").
+	From string `json:"from"`
+}
+
+// Registry is one package source a project uses.
+type Registry struct {
+	// Name is the registry's name in the project's configuration (an npm
+	// scope, a Cargo registry name, a Maven repository id), or empty.
+	Name string `json:"name,omitempty"`
+	URL  string `json:"url"`
+	// Scope says which packages come from it ("@corp/*", "all",
+	// "GOPRIVATE=corp.example/*"), in the ecosystem's own terms.
+	Scope string `json:"scope,omitempty"`
+	// Public is true for the ecosystem's public registry (registry.npmjs.org,
+	// crates.io, proxy.golang.org, PyPI, Maven Central).
+	Public bool `json:"public,omitempty"`
+	// Authenticated is true when guget found credentials for it; the
+	// credentials themselves are never returned.
+	Authenticated bool `json:"authenticated,omitempty"`
+	// ConfiguredIn is the file or environment variable that names it, or
+	// empty for a built-in default.
+	ConfiguredIn string `json:"configuredIn,omitempty"`
+}
+
+// PackageManager is an Adapter that can do for its ecosystem what guget does
+// for NuGet. Methods that need a registry use the registries and credentials
+// project's configuration names, exactly as Assess does, and follow the same
+// privacy rule: a private package's name never reaches a public service.
+type PackageManager interface {
+	Adapter
+	// Search finds packages matching query in the registries project uses,
+	// best match first, at most limit. An ecosystem without a search service
+	// looks up query as an exact name instead and returns that package alone,
+	// or nothing.
+	Search(ctx context.Context, project Project, query string, limit int) ([]SearchResult, error)
+	// Package fetches what the registries project uses say about name.
+	Package(ctx context.Context, project Project, name string) (PackageInfo, error)
+	// Dependencies lists what version of name declares, from registry
+	// metadata.
+	Dependencies(ctx context.Context, project Project, name, version string) ([]DeclaredDependency, error)
+	// Graph reads project's resolved dependency graph from its lockfile, or
+	// runs the package manager's read-only graph command when the ecosystem
+	// keeps none in a file. It fails, saying why, when the project has no
+	// resolution to read.
+	Graph(ctx context.Context, project Project) (Graph, error)
+	// Registries lists the package sources project uses, public first.
+	Registries(project Project) []Registry
+	// AddKinds are the sections a dependency can be added to in project, in
+	// the ecosystem's words, the default first ("dependencies",
+	// "devDependencies"; "dependencies", "dev-dependencies"; "implementation",
+	// "testImplementation").
+	AddKinds(project Project) []string
+	// AddDependency plans declaring name at version in kind, written the way
+	// the project's package manager writes a new dependency (npm's save
+	// prefix, a bare Cargo version, a Go require line, the project's existing
+	// style for Python and Gradle). It refuses when name is already declared
+	// in that kind. Some ecosystems write more than one file (a Gradle version
+	// catalog and the build script).
+	AddDependency(project Project, name, version, kind string) ([]edit.Change, error)
+	// RemoveDependency plans deleting the declaration project.Dependencies[dep],
+	// keeping shared entries (catalog entries, version properties, workspace
+	// dependencies) that other declarations still use. It refuses, saying
+	// why, when the declaration cannot be removed by editing project's files
+	// (an inherited or vendored dependency).
+	RemoveDependency(project Project, dep int) ([]edit.Change, error)
+}
+
+// SourceChooser is a PackageManager whose new dependencies can come from
+// more than one source, named in the manifest itself: LibMan's providers
+// (cdnjs, jsdelivr, unpkg), Cargo's registries. It is these ecosystems'
+// counterpart to NuGet's --source. An ecosystem whose source follows from the
+// package name (npm scopes) or from the project's configuration alone does not
+// implement it.
+//
+// A source is named the way the manifest names it ("unpkg", "my-registry",
+// and "crates-io" for crates.io). The empty source is the default, so each
+// method with "" behaves exactly as its PackageManager counterpart.
+type SourceChooser interface {
+	PackageManager
+	// AddSources are the sources a new dependency of project can come from,
+	// the default first.
+	AddSources(project Project) []string
+	// SearchSource is Search in one source.
+	SearchSource(ctx context.Context, project Project, source, query string, limit int) ([]SearchResult, error)
+	// PackageSource is Package from one source.
+	PackageSource(ctx context.Context, project Project, source, name string) (PackageInfo, error)
+	// AddDependencySource is AddDependency taking the package from source,
+	// written the way the ecosystem's tool writes a dependency from that
+	// source (a LibMan "provider" field when it differs from the default, a
+	// Cargo `registry = "name"`).
+	AddDependencySource(project Project, name, version, kind, source string) ([]edit.Change, error)
 }
 
 // Newer reports whether a is a newer version than b under v. Versions v
