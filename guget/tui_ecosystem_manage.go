@@ -11,6 +11,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -236,8 +237,9 @@ func (m *App) openEcoVersionPicker(row packageRow, info ecosystem.PackageInfo) u
 }
 
 // ecoScopeRefs are the declarations an update of row changes: the row's
-// own, or with scopeAll every editable declaration of the package with the
-// same kind in its ecosystem.
+// own, or with scopeAll every declaration of the package in its ecosystem,
+// matched by name as All Projects merges rows. The plan counts and leaves
+// out the read-only ones.
 func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 	if scope != scopeAll {
 		return e.refs
@@ -249,7 +251,7 @@ func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 			continue
 		}
 		for i, dep := range p.project.Dependencies {
-			if dep.Name == e.Dep.Name && dep.Kind == e.Dep.Kind && dep.Edit.Supported {
+			if model.SamePackage(id, dep.Name, e.Dep.Name) {
 				refs = append(refs, ecoRef{p, i})
 			}
 		}
@@ -261,7 +263,8 @@ func (m *App) ecoScopeRefs(e *ecoRow, scope actionScope) []ecoRef {
 // every declaration of the package (U), each in its spec's own style.
 func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope) ui.Effect {
 	e := row.eco
-	if e.readOnly() {
+	refs := m.ecoScopeRefs(e, scope)
+	if allReadOnly(refs) {
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
 	if m.eco.refreshing > 0 {
@@ -270,28 +273,22 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
-	refs, pinned := m.withoutPins(m.ecoScopeRefs(e, scope), scope)
-	if len(refs) == 0 && pinned > 0 {
-		return m.noticeStatus(fmt.Sprintf("%s unchanged: pinned to an exact version; select its project to update it there", row.ref.Name))
-	}
 	v := e.versioning()
+	skipPins := m.updateSkipsPins(scope)
 	for _, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
+		if (dep.Pinned && skipPins) || !dep.Edit.Supported {
+			continue // left where it is
+		}
 		if _, ok := v.Rewrite(dep.EffectiveSpec, version); !ok {
 			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
 		}
 	}
-	up := chooseEcoUpdate(refs, func(r packageRow) (string, bool) {
-		if current := r.eco.Current; current != "" {
-			if c, ok := v.Compare(current, version); ok && c == 0 {
-				return "", false
-			}
-		}
-		return version, false
+	up := chooseEcoUpdate(refs, skipPins, func(r model.Row) (string, bool) {
+		return versionUnlessAt(r, version), false
 	})
-	up.pinned = pinned
 	if len(up.edited) == 0 {
-		return m.noticeStatus(fmt.Sprintf("%s is already at %s", row.ref.Name, version))
+		return m.noticeStatus(up.nothingWritten(row.ref.Name, version))
 	}
 	key := "u"
 	if scope == scopeAll {
@@ -311,7 +308,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 	}
 	touchedByUpdate(up.edited, m.eco.projects, m.eco.pending.add)
 	projects := m.eco.projects
-	skipped, loading, again, pinned := up.skipped, up.loading, up.again, up.pinned
+	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
 	return m.writeEcoChanges("Not updated", start, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
@@ -324,11 +321,13 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 		if len(up.moves) > 0 {
 			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
 			if pinned > 0 {
-				w.movesDone += fmt.Sprintf("; %d pinned left alone", pinned)
+				w.movesDone += "; " + pinsSkippedNote(pinned)
 			}
 		}
 		w.summary = func(changed int) string {
-			summary := mutationSummary("update", name, written, changed, 0)
+			// Pins are counted as NuGet's update counts them, and the
+			// status says what moves them.
+			summary := mutationSummary("update", name, written, changed, pinned)
 			if changed > 0 {
 				if skipped > 0 {
 					summary += fmt.Sprintf("; %d already newer", skipped)
@@ -339,9 +338,14 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string) ui.Effect 
 				if again > 0 {
 					summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
 				}
-				if pinned > 0 {
-					summary += fmt.Sprintf("; %d pinned left alone", pinned)
+				if readOnly > 0 {
+					summary += fmt.Sprintf("; %d read-only skipped", readOnly)
 				}
+			}
+			if pinned > 0 {
+				summary += "; select a project to update a pin"
+			}
+			if changed > 0 {
 				summary += hint
 			}
 			return summary

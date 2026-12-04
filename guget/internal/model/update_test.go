@@ -1,0 +1,91 @@
+package model_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
+)
+
+// ChooseUpdate gives each declaration its own row's target, leaves out
+// what it cannot or need not move, and with SkipPins counts the exact pins
+// it held behind their target.
+func TestChooseUpdate(t *testing.T) {
+	const crates = "https://index.crates.io/"
+	with := func(d ecosystem.Dependency, change func(*ecosystem.Dependency)) ecosystem.Dependency {
+		change(&d)
+		return d
+	}
+	free := project(cargoAdapter, "free", dep("serde", "1.0.0", "1.0.0", crates))
+	pinBehind := project(cargoAdapter, "pin-behind", with(dep("serde", "=1.0.0", "1.0.0", crates), func(d *ecosystem.Dependency) { d.Pinned = true }))
+	pinAt := project(cargoAdapter, "pin-at", with(dep("serde", "=2.0.0", "2.0.0", crates), func(d *ecosystem.Dependency) { d.Pinned = true }))
+	current := project(cargoAdapter, "current", dep("serde", "2.0.0", "2.0.0", crates))
+	readOnly := project(cargoAdapter, "read-only", with(dep("serde", "1.0.0", "1.0.0", crates), func(d *ecosystem.Dependency) {
+		d.Edit = ecosystem.EditSupport{Reason: "inherited from the workspace"}
+	}))
+	loading := project(cargoAdapter, "loading", dep("serde", "1.0.0", "1.0.0", crates))
+	list := versions(cargoAdapter.v, "2.0.0", "1.5.0", "1.0.0")
+	for _, p := range []*model.Project{free, pinBehind, pinAt, current, readOnly} {
+		p.Assessments = []ecosystem.Assessment{{Versions: list}}
+	}
+	for _, p := range []*model.Project{free, pinBehind, pinAt, current, readOnly, loading} {
+		p.Dependencies[0].VersionOwner = p.Manifest
+	}
+	refs := []model.Ref{{Project: free}, {Project: pinBehind}, {Project: pinAt}, {Project: current}, {Project: readOnly}, {Project: loading}}
+	pick := func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		return r.UpdateTo(true), false
+	}
+
+	c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: true}, pick)
+	if len(c.Edited) != 1 || c.Edited[0].Project != free || !slices.Equal(c.Versions, []string{"2.0.0"}) || !slices.Equal(c.Targets, []string{"2.0.0"}) {
+		t.Errorf("edited %v to %v, targets %v", c.Edited, c.Versions, c.Targets)
+	}
+	if c.Pinned != 1 || c.Skipped != 1 || c.Loading != 1 || c.ReadOnly != 1 || c.ReadOnlyReason != "inherited from the workspace" {
+		t.Errorf("pinned %d skipped %d loading %d read-only %d (%q)", c.Pinned, c.Skipped, c.Loading, c.ReadOnly, c.ReadOnlyReason)
+	}
+	if len(c.Unchanged) != 1 || c.Unchanged[0].Project != current || c.UnchangedVersions[0] != "2.0.0" {
+		t.Errorf("unchanged %v at %v", c.Unchanged, c.UnchangedVersions)
+	}
+
+	// Inside a project the pin moves like any other declaration.
+	c = model.ChooseUpdate(refs, model.UpdateOptions{}, pick)
+	if c.Pinned != 0 || len(c.Edited) != 2 || c.Edited[1].Project != pinBehind || c.Skipped != 2 {
+		t.Errorf("without SkipPins: edited %v, pinned %d, skipped %d", c.Edited, c.Pinned, c.Skipped)
+	}
+
+	// Two declarations sharing one entry move once; a second entry in the
+	// same file waits for the next run.
+	a := project(npmAdapter, "a", with(dep("react", "^18.2.0", "18.2.0", npmjs), func(d *ecosystem.Dependency) {
+		d.Via, d.VersionRef, d.VersionOwner = ecosystem.ViaCatalog, "default", "/w/pnpm-workspace.yaml"
+	}))
+	b := project(npmAdapter, "b", a.Dependencies[0])
+	other := project(npmAdapter, "other", with(a.Dependencies[0], func(d *ecosystem.Dependency) { d.VersionRef = "react18" }))
+	for _, p := range []*model.Project{a, b, other} {
+		p.Assessments = []ecosystem.Assessment{{Versions: versions(npmAdapter.v, "18.3.1", "18.2.0")}}
+	}
+	c = model.ChooseUpdate([]model.Ref{{Project: a}, {Project: b}, {Project: other}}, model.UpdateOptions{}, pick)
+	if len(c.Edited) != 1 || c.Again != 1 {
+		t.Errorf("edited %d, again %d", len(c.Edited), c.Again)
+	}
+}
+
+func TestSamePackage(t *testing.T) {
+	for _, tc := range []struct {
+		id   ecosystem.ID
+		a, b string
+		want bool
+	}{
+		{ecosystem.PyPI, "Requests_OAuthlib", "requests-oauthlib", true},
+		{ecosystem.NuGet, "Newtonsoft.Json", "newtonsoft.json", true},
+		{ecosystem.Cargo, "serde", "serde_json", false},
+		{ecosystem.NPM, "react", "react", true},
+	} {
+		if got := model.SamePackage(tc.id, tc.a, tc.b); got != tc.want {
+			t.Errorf("SamePackage(%s, %q, %q) = %v", tc.id, tc.a, tc.b, got)
+		}
+	}
+}

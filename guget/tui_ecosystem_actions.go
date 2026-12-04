@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -45,7 +46,8 @@ func (m *App) nugetProjectRefusal(action string) string {
 // All Projects every project declaring the package in that ecosystem.
 func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope) ui.Effect {
 	e := row.eco
-	if e.readOnly() {
+	refs := m.ecoScopeRefs(e, scope)
+	if allReadOnly(refs) {
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
 	version := e.Update
@@ -70,26 +72,14 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	if !m.canMutate() {
 		return nil
 	}
-	refs, pinned := m.withoutPins(m.ecoScopeRefs(e, scope), scope)
-	if len(refs) == 0 && pinned > 0 {
-		return m.noticeStatus(fmt.Sprintf("%s unchanged: pinned to an exact version; select its project to update it there", row.ref.Name))
-	}
-	up := chooseEcoUpdate(refs, func(row packageRow) (string, bool) {
-		if row.loading {
+	up := chooseEcoUpdate(refs, m.updateSkipsPins(scope), func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
 			return "", true
 		}
-		return row.eco.UpdateTo(useStable), false
+		return r.UpdateTo(useStable), false
 	})
-	up.pinned = pinned
-	skipped, loading, targets := up.skipped, up.loading, up.targets
 	if len(up.edited) == 0 {
-		if loading > 0 && skipped == 0 {
-			return m.noticeStatus(row.ref.Name + " is still loading")
-		}
-		if skipped > 0 {
-			return m.noticeStatus(fmt.Sprintf("%s unchanged: every declaration is already at or past its target", row.ref.Name))
-		}
-		return m.noticeStatus(row.ref.Name + " unchanged")
+		return m.noticeStatus(up.nothingWritten(row.ref.Name, ""))
 	}
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {
@@ -97,10 +87,8 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	}
 	// Each declaration got its own target; name it only when they agree.
 	written := version
-	if len(targets) == 1 {
-		for target := range targets {
-			written = target
-		}
+	if len(up.targets) == 1 {
+		written = up.targets[0]
 	} else if useStable {
 		written = "the latest stable version"
 	} else {
@@ -109,19 +97,57 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	return m.applyEcoUpdate(up, row.ref.Name, written, key)
 }
 
-// withoutPins leaves exact pins out of a bulk update, as NuGet's update
-// does: from All Projects, or with U or A, a pinned declaration stays where
-// it is, and the count of those left out is returned. Inside one project
-// u and a move a pin, and the edit keeps it a pin.
-func (m *App) withoutPins(refs []ecoRef, scope actionScope) ([]ecoRef, int) {
-	if scope != scopeAll && m.selectedEco() != nil {
-		return refs, 0
-	}
-	kept := make([]ecoRef, 0, len(refs))
+// allReadOnly reports whether guget can edit none of refs. An All Projects
+// row is refused only then; its editable declarations move and the plan
+// counts the others.
+func allReadOnly(refs []ecoRef) bool {
 	for _, ref := range refs {
-		if !ref.project.project.Dependencies[ref.index].Pinned {
-			kept = append(kept, ref)
+		if ref.project.project.Dependencies[ref.index].Edit.Supported {
+			return false
 		}
 	}
-	return kept, len(refs) - len(kept)
+	return true
+}
+
+// updateSkipsPins reports whether an update in scope leaves exact pins
+// where they are, as NuGet's update does: from All Projects, or with U or
+// A across every project. Inside one project u, a, and v move a pin, and
+// the edit keeps it a pin.
+func (m *App) updateSkipsPins(scope actionScope) bool {
+	return scope == scopeAll || m.selectedEco() == nil
+}
+
+// pinsSkippedNote says how many exact pins a bulk update left behind its
+// target, and what moves them. NuGet's and the other ecosystems' updates
+// share it.
+func pinsSkippedNote(n int) string {
+	return fmt.Sprintf("%d pinned skipped; select a project to update a pin", n)
+}
+
+// nothingWritten is the status of an update that chose no declaration to
+// move: still loading, held by pins, or already at the target. at names
+// the target when it was one version, as v chooses.
+func (up *ecoUpdate) nothingWritten(name, at string) string {
+	switch {
+	case up.loading > 0 && up.skipped == 0 && up.pinned == 0:
+		return name + " is still loading"
+	case up.pinned > 0:
+		return name + ": " + pinsSkippedNote(up.pinned)
+	case up.skipped > 0 && at != "":
+		return fmt.Sprintf("%s is already at %s", name, at)
+	case up.skipped > 0:
+		return fmt.Sprintf("%s unchanged: every declaration is already at or past its target", name)
+	}
+	return name + " unchanged"
+}
+
+// versionUnlessAt is version, or empty for a row already at it: what v
+// and update --version write into one declaration.
+func versionUnlessAt(r model.Row, version string) string {
+	if r.Current != "" {
+		if c, ok := r.Versioning().Compare(r.Current, version); ok && c == 0 {
+			return ""
+		}
+	}
+	return version
 }

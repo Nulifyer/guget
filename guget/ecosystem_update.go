@@ -6,11 +6,13 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // ecoUpdate is a planned version change of one package's declarations in an
-// ecosystem other than NuGet. The TUI's u/a/U/A and the CLI's update plan it
-// the same way.
+// ecosystem other than NuGet. The TUI's u/a/U/A and v, and the CLI's
+// update, plan it the same way: model.ChooseUpdate picks each
+// declaration's target from the rows, then makeChanges asks the adapter.
 type ecoUpdate struct {
 	edited   []ecoRef // the declarations the update moves
 	versions []string // versions[i] is the version edited[i] moves to
@@ -27,13 +29,13 @@ type ecoUpdate struct {
 	moves         []lockfileRefresh
 	moved         []ecoRef
 	movedVersions []string
-	// targets are the distinct versions written.
-	targets map[string]bool
+	// targets are the distinct versions written, in the order chosen.
+	targets []string
 	// skipped declarations are already at or past their target; loading
 	// ones have no assessment yet; again ones share a file another change
 	// already writes and need another run; readOnly ones cannot be edited.
 	skipped, loading, again, readOnly int
-	// pinned are exact pins a bulk TUI update left out (withoutPins).
+	// pinned are exact pins a bulk TUI update left behind their target.
 	pinned int
 	// readOnlyReason is the adapter's reason for the first read-only one.
 	readOnlyReason string
@@ -49,49 +51,60 @@ type ecoUpdate struct {
 // one change only; a second entry in it (two named catalogs in one
 // pnpm-workspace.yaml) is counted in again, to be taken from the file as
 // written on the next run.
-func planEcoUpdate(ctx context.Context, refs []ecoRef, pick func(packageRow) (target string, loading bool)) (ecoUpdate, error) {
-	up := chooseEcoUpdate(refs, pick)
+func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (ecoUpdate, error) {
+	up := chooseEcoUpdate(refs, false, pick)
 	return up, up.makeChanges(ctx)
 }
 
-// chooseEcoUpdate is the first half of planEcoUpdate: it picks each
-// declaration's target from the rows alone, reading no file, so the TUI can
-// run it on the event loop.
-func chooseEcoUpdate(refs []ecoRef, pick func(packageRow) (target string, loading bool)) ecoUpdate {
-	up := ecoUpdate{targets: make(map[string]bool)}
-	owners := make(map[string]ecosystem.Dependency)
-	for _, ref := range refs {
-		dep := ref.project.project.Dependencies[ref.index]
-		if !dep.Edit.Supported {
-			up.readOnly++
-			if up.readOnlyReason == "" {
-				up.readOnlyReason = dep.Edit.Reason
-			}
-			continue
-		}
-		target, loading := pick(newEcoPackageRow(ref.project, ref.index))
-		if loading {
-			up.loading++
-			continue
-		}
-		if target == "" {
-			up.skipped++
-			up.unchanged = append(up.unchanged, ref)
-			up.unchangedVersions = append(up.unchangedVersions, ecoCurrentVersion(ref))
-			continue
-		}
-		if first, written := owners[dep.VersionOwner]; written {
-			if !sameEntry(dep, first) {
-				up.again++
-			}
-			continue
-		}
-		owners[dep.VersionOwner] = dep
-		up.targets[target] = true
-		up.edited = append(up.edited, ref)
-		up.versions = append(up.versions, target)
+// chooseEcoUpdate is the first half of planEcoUpdate: model.ChooseUpdate
+// picks each declaration's target from the rows alone, reading no file, so
+// the TUI can run it on the event loop. skipPins leaves exact pins where
+// they are and counts those behind their target.
+func chooseEcoUpdate(refs []ecoRef, skipPins bool, pick model.UpdatePick) ecoUpdate {
+	mrefs, owners := modelRefs(refs)
+	c := model.ChooseUpdate(mrefs, model.UpdateOptions{SkipPins: skipPins}, pick)
+	return ecoUpdate{
+		edited:            ecoRefsOf(c.Edited, owners),
+		versions:          c.Versions,
+		targets:           c.Targets,
+		skipped:           c.Skipped,
+		loading:           c.Loading,
+		again:             c.Again,
+		readOnly:          c.ReadOnly,
+		pinned:            c.Pinned,
+		readOnlyReason:    c.ReadOnlyReason,
+		unchanged:         ecoRefsOf(c.Unchanged, owners),
+		unchangedVersions: c.UnchangedVersions,
 	}
-	return up
+}
+
+// modelRefs are refs as the row model reads them, with one model project
+// for each of the TUI's, and the map back.
+func modelRefs(refs []ecoRef) ([]model.Ref, map[*model.Project]*ecoProject) {
+	byProject := make(map[*ecoProject]*model.Project)
+	owners := make(map[*model.Project]*ecoProject)
+	out := make([]model.Ref, len(refs))
+	for i, ref := range refs {
+		mp, ok := byProject[ref.project]
+		if !ok {
+			mp = ref.project.modelProject()
+			byProject[ref.project], owners[mp] = mp, ref.project
+		}
+		out[i] = model.Ref{Project: mp, Dep: ref.index}
+	}
+	return out, owners
+}
+
+// ecoRefsOf maps model references back to the TUI's projects.
+func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]ecoRef, len(refs))
+	for i, ref := range refs {
+		out[i] = ecoRef{owners[ref.Project], ref.Dep}
+	}
+	return out
 }
 
 // makeChanges is the second half of planEcoUpdate: the adapters plan each
@@ -155,27 +168,4 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 		}
 	}
 	return touched
-}
-
-// sameEntry reports whether two declarations take their version from the
-// same place: one shared entry, or the same line.
-func sameEntry(a, b ecosystem.Dependency) bool {
-	if a.VersionOwner != b.VersionOwner {
-		return false
-	}
-	if a.VersionRef != "" || b.VersionRef != "" {
-		return a.Via == b.Via && a.VersionRef == b.VersionRef
-	}
-	// A file listed twice, as a workspace member and through its root.
-	return true
-}
-
-// ecoCurrentVersion is the version a declaration is at, as its row shows it:
-// the installed version, or the spec's when the lockfile is behind.
-func ecoCurrentVersion(ref ecoRef) string {
-	row := newEcoPackageRow(ref.project, ref.index)
-	if row.eco.Current != "" {
-		return row.eco.Current
-	}
-	return row.eco.Dep.Spec
 }

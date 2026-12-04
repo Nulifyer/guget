@@ -239,7 +239,7 @@ func TestTUIBulkUpdateLeavesExactPinsAlone(t *testing.T) {
 	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil {
 		t.Errorf("u from All Projects wrote: %+v", effect())
 	}
-	if !strings.Contains(m.ctx.StatusLine, "pinned to an exact version") {
+	if m.ctx.StatusLine != "serde: 1 pinned skipped; select a project to update a pin" {
 		t.Errorf("status = %q", m.ctx.StatusLine)
 	}
 

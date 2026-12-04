@@ -272,7 +272,7 @@ func TestPlanEcoUpdateRecordsUnchangedDeclarations(t *testing.T) {
 	p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, updateTarget: UpdateTargetCompatibleStable,
 		project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Name: "web", Manifest: "/w/package.json", Dependencies: []ecosystem.Dependency{dep}},
 		assessments: []ecosystem.Assessment{{Versions: npmVersions("18.3.1", "18.2.0")}}}
-	up, err := planEcoUpdate(context.Background(), []ecoRef{{p, 0}}, func(row packageRow) (string, bool) { return row.eco.UpdateTo(true), false })
+	up, err := planEcoUpdate(context.Background(), []ecoRef{{p, 0}}, func(row model.Row) (string, bool) { return row.UpdateTo(true), false })
 	if err != nil {
 		t.Fatal(err)
 	}

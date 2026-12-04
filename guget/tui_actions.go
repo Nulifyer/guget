@@ -110,7 +110,7 @@ func (m *App) planQuickUpdate(row packageRow, useStable bool, scope actionScope)
 			pinsBehind++
 		}
 	}
-	onlyPinsBehind := fmt.Sprintf("%s: %d pinned skipped; select a project to update a pin", row.ref.Name, pinsBehind)
+	onlyPinsBehind := row.ref.Name + ": " + pinsSkippedNote(pinsBehind)
 	if assessment.Target == nil {
 		for _, installed := range assessment.Installed {
 			if installed.IsNewerThan(target.SemVer) {

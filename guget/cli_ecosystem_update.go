@@ -11,6 +11,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // runEcoUpdate is update for one ecosystem other than NuGet: the TUI's u
@@ -85,16 +86,11 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
 		}
 	}
-	up, err := planEcoUpdate(ctx, refs, func(row packageRow) (string, bool) {
+	up, err := planEcoUpdate(ctx, refs, func(row model.Row) (string, bool) {
 		if !latest {
-			if current := row.eco.Current; current != "" {
-				if c, ok := row.eco.versioning().Compare(current, version); ok && c == 0 {
-					return "", false
-				}
-			}
-			return version, false
+			return versionUnlessAt(row, version), false
 		}
-		return row.eco.UpdateTo(useStable), false
+		return row.UpdateTo(useStable), false
 	})
 	if err != nil {
 		return inv.fail(ExitRefused, "edit refused: %v", err)
