@@ -3,11 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -333,4 +340,44 @@ func TestSearchAddRefusesASourceTheTargetProjectCannotUse(t *testing.T) {
 			t.Fatal("add to Secure from its own source refused")
 		}
 	})
+}
+
+// The search overlay sends the user's text to every source, except that a
+// query the mapping gives to a private source alone, a private package's
+// ID, never reaches nuget.org.
+func TestSearchKeepsAPrivatelyMappedQueryFromNuGetOrg(t *testing.T) {
+	feeds := newTestFeeds(t)
+	mapping := feeds.mapping(t, map[string][]string{"corp": {"Contoso.*"}, "nuget.org": {"*"}})
+	var mu sync.Mutex
+	heard := map[string][]string{}
+	service := func(name string) *NugetService {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			heard[name] = append(heard[name], r.URL.Query().Get("q"))
+			mu.Unlock()
+			io.WriteString(w, `{"data":[]}`)
+		}))
+		t.Cleanup(server.Close)
+		return feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), SearchBase: server.URL + "/query", SourceName: name, SourceURL: feeds.url(name)})
+	}
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.NugetServices = []*NugetService{service("nuget.org"), service("corp")}
+	m.ctx.SourceMapping = mapping
+	m.selectProjectByPath("")
+	m.openSearch()
+	for _, query := range []string{"Contoso.Secret", "Json"} {
+		m.search.lastQuery = query
+		m.HandleEvent(m.search.doSearchCmd(query)())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Contains(heard["nuget.org"], "Contoso.Secret") {
+		t.Errorf("nuget.org heard a private package's name: %q", heard["nuget.org"])
+	}
+	if !slices.Contains(heard["corp"], "Contoso.Secret") || !slices.Contains(heard["corp"], "Json") {
+		t.Errorf("corp heard %q, want both queries", heard["corp"])
+	}
+	if !slices.Contains(heard["nuget.org"], "Json") {
+		t.Errorf("nuget.org heard %q, want the public query", heard["nuget.org"])
+	}
 }

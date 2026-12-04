@@ -137,6 +137,9 @@ type ecoState struct {
 	// addFrom is the source the add in progress takes its package from,
 	// chosen in the search with ctrl+s; empty is the default source.
 	addFrom string
+	// placesRequest is the request ID of the AddPlaces read an add is
+	// waiting for, or zero.
+	placesRequest int
 	// restoring is set while every running lockfile command restores
 	// LibMan libraries, for the footer and status wording.
 	restoring bool

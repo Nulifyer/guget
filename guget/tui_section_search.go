@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
@@ -58,14 +59,39 @@ func (s *packageSearch) FooterKeys() []kv {
 
 // resetSources offers the sources of the ecosystem searched, when its
 // manifests name one and there is more than one to choose, starting at the
-// default.
-func (s *packageSearch) resetSources() {
+// default. An adapter's AddSources may read configuration files (Cargo's
+// config.toml), so the sources are read in an effect; until they arrive
+// the search uses the default source.
+func (s *packageSearch) resetSources() ui.Effect {
 	s.sources, s.source = nil, ""
 	if !s.ecoMode() || len(s.ecoProjects) == 0 {
+		return nil
+	}
+	p := s.ecoProjects[0]
+	if _, ok := p.adapter.(ecosystem.SourceChooser); !ok {
+		return nil
+	}
+	snapshot := &ecoProject{adapter: p.adapter, project: p.project}
+	requestID, eco := s.requestID, s.eco
+	return func() ui.Event {
+		return searchSourcesMsg{requestID: requestID, eco: eco, sources: addSources(snapshot)}
+	}
+}
+
+// searchSourcesMsg carries the sources of the ecosystem a search asks.
+type searchSourcesMsg struct {
+	requestID int
+	eco       ecosystem.ID
+	sources   []string
+}
+
+// sourcesReady offers the sources read for the ecosystem still searched.
+func (s *packageSearch) sourcesReady(msg searchSourcesMsg) {
+	if !s.active || msg.requestID != s.requestID || msg.eco != s.eco || s.sources != nil {
 		return
 	}
-	if sources := addSources(s.ecoProjects[0]); len(sources) > 1 {
-		s.sources, s.source = sources, sources[0]
+	if len(msg.sources) > 1 {
+		s.sources, s.source = msg.sources, msg.sources[0]
 	}
 }
 
@@ -158,8 +184,7 @@ func (s *packageSearch) cycleEcosystem(delta int) ui.Effect {
 	at := max(0, slices.Index(s.ecoChoices, s.eco))
 	s.eco = s.ecoChoices[(at+delta+len(s.ecoChoices))%len(s.ecoChoices)]
 	s.ecoProjects = s.app.searchProjects(s.eco)
-	s.resetSources()
-	return s.researchQuery()
+	return ui.Batch(s.resetSources(), s.researchQuery())
 }
 
 func (s *packageSearch) resultCount() int {
@@ -308,8 +333,12 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 	if s.ecoMode() {
 		return s.doEcoSearchCmd(query)
 	}
-	services := s.app.ctx.NugetServices
 	allows := s.app.searchAllows()
+	// A query that names a privately mapped package is not sent to
+	// nuget.org.
+	services := nuget.SearchServices(s.app.ctx.NugetServices, query, func(service *NugetService, id string) bool {
+		return allows(service.SourceName(), service.SourceURL(), id)
+	})
 	prerelease := s.prerelease
 	requestID, id := s.requestID, s.debounceID
 	ctx, cancel := context.WithCancel(s.app.lifecycle)
@@ -381,21 +410,22 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 // doEcoSearchCmd searches the registries of the search's projects.
 func (s *packageSearch) doEcoSearchCmd(query string) ui.Effect {
 	projects, name, source := s.ecoProjects, s.app.ecosystemName(s.eco), s.chosenSource()
-	if source != "" {
-		// Search from the projects whose manifests can name the source.
-		var offering []*ecoProject
-		for _, p := range projects {
-			if _, err := chooseSource(p, source); err == nil {
-				offering = append(offering, p)
-			}
-		}
-		projects = offering
-	}
 	requestID, id := s.requestID, s.debounceID
 	ctx, cancel := context.WithCancel(s.app.ecoContext())
 	s.cancel = cancel
 	return func() ui.Event {
 		defer cancel()
+		if source != "" {
+			// Search from the projects whose manifests can name the
+			// source; AddSources may read their configuration.
+			var offering []*ecoProject
+			for _, p := range projects {
+				if _, err := chooseSource(p, source); err == nil {
+					offering = append(offering, p)
+				}
+			}
+			projects = offering
+		}
 		if len(projects) == 0 {
 			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("no %s project to search from", name)}
 		}

@@ -302,10 +302,15 @@ instead of waiting for an answer you cannot give.
 Select a package and press `t` for its declared dependency tree. To see a full
 transitive graph, first select an individual project, then press `T`. This shows
 the project's graph, rather than only the selected package's dependencies.
-The transitive view uses the .NET SDK and may need a successful restore.
+The transitive view uses the .NET SDK and may need a successful restore. Other
+ecosystems read the graph from the lockfile or their tool (`go mod graph`, the
+Maven dependency plugin); when the selected package is also required by
+another package, the paths to it are listed above the tree. A tool that runs
+past the [tool timeout](settings.md) is stopped, and the tree says so.
 
 Press `n` for release notes. Use `1` for GitHub releases and `2` for NuSpec notes,
-when available. `Tab` switches between the version list and note content. Use
+when available. Other ecosystems show GitHub releases of the repository their
+registry names. `Tab` switches between the version list and note content. Use
 arrow keys to navigate or scroll, and `Esc` to close.
 
 Some sources or packages do not provide release notes, dependency metadata, or

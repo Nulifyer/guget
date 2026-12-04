@@ -246,8 +246,9 @@ type releaseListReadyMsg struct {
 	err         error
 	owner       string // set when repo was discovered late (e.g. from nuspec)
 	repo        string
-	nuspecNotes string // piggy-backed nuspec release notes (avoids a second fetch)
-	nuspecVer   string // version the nuspec notes belong to
+	nuspecNotes string // piggy-backed registry release notes (avoids a second fetch)
+	nuspecErr   error  // why the piggy-backed notes could not be read
+	nuspecVer   string // version the registry notes belong to
 }
 
 type releaseNotesReadyMsg struct {
@@ -256,14 +257,6 @@ type releaseNotesReadyMsg struct {
 	body      string
 	htmlURL   string
 	err       error
-}
-
-// nuspecVersionListReadyMsg signals that the list of versions for the NuSpec
-// tab is available (sourced from PackageInfo.Versions or a fresh fetch).
-type nuspecVersionListReadyMsg struct {
-	versions []string // version strings, newest first
-	svc      *NugetService
-	err      error
 }
 
 // nuspecVersionNotesReadyMsg delivers the <releaseNotes> for a single version.
@@ -366,24 +359,29 @@ type releaseNotesOverlay struct {
 	nsCursor     int
 	nsNotes      string // <releaseNotes> for selected version
 	nsErr        error
-	nsSvc        *NugetService     // service to fetch nuspec notes from
-	nsPkgID      string            // package ID for nuspec fetches
+	nsNotesErr   error             // why the selected version's notes could not be read
+	nsPkgID      string            // package name for registry-notes fetches
 	nsNotesCache map[string]string // version → cached release notes (avoids re-fetching)
+	// notes reads the registry's own release notes (NuGet's .nuspec) for
+	// notesProject; nil when the package's registry publishes none, and
+	// only the GitHub tab shows.
+	notes        ecosystem.NotesSource
+	notesProject ecosystem.Project
 
 	// Derived state: which tabs are available (set after fetches complete)
 	ghAvailable bool
 	nsAvailable bool
-	// githubOnly hides the NuSpec tab: a package outside NuGet has GitHub
-	// releases only.
-	githubOnly bool
 }
 
 type sourcesOverlay struct {
 	sectionBase // baseWidth=90, minWidth=40, maxMargin=4
 	vp          viewport.Model
 	// eco are the registries of the workspace's projects outside NuGet,
-	// read when the overlay opens; nil in a NuGet-only workspace.
+	// read in an effect when the overlay opens; nil in a NuGet-only
+	// workspace.
 	eco []ecoRegistry
+	// loading is true while eco is being read.
+	loading bool
 }
 
 type helpOverlay struct {

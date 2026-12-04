@@ -9,6 +9,36 @@ import (
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
+// sourcesReadyMsg carries the registries of the projects outside NuGet.
+type sourcesReadyMsg struct {
+	requestID int
+	eco       []ecoRegistry
+}
+
+// openSources shows the sources overlay. NuGet's sources are already
+// resolved; other ecosystems' registries come from each adapter's
+// Registries, which reads configuration files, so they are read in an
+// effect while the overlay shows that they are loading.
+func (m *App) openSources() ui.Effect {
+	m.sources.requestID = m.nextRequestID()
+	m.sources.eco, m.sources.loading = nil, false
+	m.ctx.StatusLine = ""
+	if len(m.eco.projects) == 0 {
+		return nil
+	}
+	// The effect reads copies, so a reload replacing the projects meanwhile
+	// does not race with it.
+	projects := make([]*ecoProject, len(m.eco.projects))
+	for i, p := range m.eco.projects {
+		projects[i] = &ecoProject{adapter: p.adapter, project: p.project}
+	}
+	m.sources.loading = true
+	requestID := m.sources.requestID
+	return func() ui.Event {
+		return sourcesReadyMsg{requestID: requestID, eco: ecoRegistries(projects)}
+	}
+}
+
 func (s *sourcesOverlay) FooterKeys() []kv {
 	return []kv{{"↑↓", "scroll"}, {"esc", "close"}}
 }
@@ -97,6 +127,9 @@ func (s *sourcesOverlay) Render() string {
 // section per ecosystem. Credentials never show: only whether Guget found
 // some.
 func (s *sourcesOverlay) ecoSourceLines(innerW int) []string {
+	if s.loading {
+		return []string{s.app.ctx.Spinner.View() + " " + styleSubtle.Render("Loading other ecosystems' sources..."), ""}
+	}
 	var lines []string
 	var section ecosystem.ID
 	for _, r := range s.eco {

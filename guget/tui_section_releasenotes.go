@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -49,37 +51,75 @@ func (m *App) openReleaseNotes() ui.Effect {
 	if row.info == nil {
 		return nil
 	}
-	m.ctx.StatusLine = ""
 
-	m.releaseNotes.closeOverlay()
-	title := row.info.ID + " — Release Notes"
-	rn := newReleaseNotesOverlay(m, title)
-	rn.nsPkgID = row.info.ID
-
-	// Find the NuGet service for this package's source.
+	// The NuSpec tab reads from the one source that answered for the
+	// package, which source mapping allowed to hear its name. Until NuGet
+	// rows load through nuget.Adapter, the TUI's own services stand in for
+	// the adapter's VersionNotes.
+	var answered []*NugetService
 	for _, s := range m.ctx.NugetServices {
 		if strings.EqualFold(s.SourceName(), row.source) {
-			rn.nsSvc = s
+			answered = append(answered, s)
+			break
+		}
+	}
+	req := releaseNotesRequest{
+		name:         row.info.ID,
+		repositories: []string{row.info.RepositoryURL},
+		latest:       row.info.LatestVersion,
+	}
+	if req.repositories[0] == "" {
+		req.repositories[0] = row.info.ProjectURL
+	}
+	for _, v := range row.info.Versions {
+		req.versions = append(req.versions, v.SemVer.String())
+	}
+	if len(answered) > 0 {
+		req.notes = nuget.FeedNotes(answered)
+	}
+	return m.showReleaseNotes(req)
+}
+
+// releaseNotesRequest is what the release-notes overlay shows for one
+// package, whatever its ecosystem.
+type releaseNotesRequest struct {
+	// name is the package's name as its registry spells it.
+	name string
+	// repositories are where to look for GitHub releases, in order: the
+	// first that names a GitHub repository is used.
+	repositories []string
+	// versions are the published versions, newest first, for the
+	// registry's own notes.
+	versions []string
+	// latest is the version whose notes are read to discover a GitHub
+	// repository when the registry has no version list.
+	latest string
+	// notes reads the registry's own notes; nil when the ecosystem's
+	// registries publish none, and the overlay then shows GitHub releases
+	// alone.
+	notes   ecosystem.NotesSource
+	project ecosystem.Project
+}
+
+// showReleaseNotes opens the release-notes overlay: GitHub releases of the
+// package's repository, and the registry's own notes when its adapter is a
+// NotesSource. When no repository is a GitHub one, the newest version's
+// notes are read for the repository they name. Every fetch runs in an
+// effect, ended when the overlay closes.
+func (m *App) showReleaseNotes(req releaseNotesRequest) ui.Effect {
+	m.ctx.StatusLine = ""
+	m.releaseNotes.closeOverlay()
+	rn := newReleaseNotesOverlay(m, req.name+" — Release Notes")
+	rn.notes, rn.notesProject, rn.nsPkgID = req.notes, req.project, req.name
+
+	var owner, repo string
+	for _, candidate := range req.repositories {
+		if owner, repo = parseGitHubRepo(candidate); owner != "" && repo != "" {
 			break
 		}
 	}
 
-	// Build NuSpec version list from the already-fetched PackageInfo.
-	nsVersions := make([]string, 0, len(row.info.Versions))
-	for _, v := range row.info.Versions {
-		nsVersions = append(nsVersions, v.SemVer.String())
-	}
-
-	// Check for GitHub repository URL.
-	repoURL := row.info.RepositoryURL
-	if repoURL == "" {
-		repoURL = row.info.ProjectURL
-	}
-	owner, repo := parseGitHubRepo(repoURL)
-
 	var cmds []ui.Effect
-
-	// GitHub fetch
 	if owner != "" && repo != "" {
 		rn.ghOwner = owner
 		rn.ghRepo = repo
@@ -87,55 +127,42 @@ func (m *App) openReleaseNotes() ui.Effect {
 		cmds = append(cmds, fetchGitHubReleasesCmd(rn.ctx, owner, repo, rn.requestID))
 	}
 
-	// NuSpec: we have the version list already; start fetching notes for the latest version.
-	if rn.nsSvc != nil && len(nsVersions) > 0 {
-		rn.nsVersions = nsVersions
+	notes, project, pkgID, requestID, ctx := rn.notes, rn.notesProject, rn.nsPkgID, rn.requestID, rn.ctx
+	switch {
+	case notes != nil && len(req.versions) > 0:
+		// Start with the newest version's notes.
+		rn.nsVersions = req.versions
 		rn.nsLoading = true
-		svc := rn.nsSvc
-		pkgID := rn.nsPkgID
-		latestVer := nsVersions[0]
-		requestID := rn.requestID
-
+		latestVer := req.versions[0]
 		if owner == "" {
-			// No GitHub repo in metadata — fetch nuspec once, extract both repo
-			// URL (to discover GitHub releases) and inline release notes.
+			// No GitHub repository in the metadata: one read of the
+			// newest version gives its notes and the repository it names.
 			rn.ghLoading = true
 			cmds = append(cmds, func() ui.Event {
-				body := svc.FetchNuspecContext(rn.ctx, pkgID, latestVer)
-				notes := ExtractNuspecReleaseNotes(body)
-				nuspecRepo := ExtractNuspecRepoURL(body)
-				if nuspecOwner, nuspecRepoName := parseGitHubRepo(nuspecRepo); nuspecOwner != "" && nuspecRepoName != "" {
+				found, err := notes.VersionNotes(ctx, project, pkgID, latestVer)
+				msg := releaseListReadyMsg{requestID: requestID, nuspecNotes: found.Text, nuspecErr: err, nuspecVer: latestVer}
+				if nuspecOwner, nuspecRepoName := parseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
 					logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
-					releases, err := FetchGitHubReleasesContext(rn.ctx, nuspecOwner, nuspecRepoName, 20)
-					return releaseListReadyMsg{
-						requestID: requestID,
-						releases:  releases, err: err,
-						owner: nuspecOwner, repo: nuspecRepoName,
-						nuspecNotes: notes, nuspecVer: latestVer,
-					}
+					msg.releases, msg.err = FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
+					msg.owner, msg.repo = nuspecOwner, nuspecRepoName
+					return msg
 				}
-				return releaseListReadyMsg{
-					requestID:   requestID,
-					err:         fmt.Errorf("no repository found"),
-					nuspecNotes: notes, nuspecVer: latestVer,
-				}
+				msg.err = fmt.Errorf("no repository found")
+				return msg
 			})
 		} else {
-			cmds = append(cmds, fetchNuspecVersionNotesCmd(rn.ctx, svc, pkgID, latestVer, requestID))
+			cmds = append(cmds, fetchVersionNotesCmd(ctx, notes, project, pkgID, latestVer, requestID))
 		}
-	} else if owner == "" && rn.nsSvc != nil {
-		// No versions available but we can still try to discover GitHub repo from nuspec.
+	case notes != nil && owner == "":
+		// No versions, but the registry's notes may still name a GitHub
+		// repository.
 		rn.ghLoading = true
-		svc := rn.nsSvc
-		pkgID := rn.nsPkgID
-		version := row.info.LatestVersion
-		requestID := rn.requestID
+		version := req.latest
 		cmds = append(cmds, func() ui.Event {
-			body := svc.FetchNuspecContext(rn.ctx, pkgID, version)
-			nuspecRepo := ExtractNuspecRepoURL(body)
-			if nuspecOwner, nuspecRepoName := parseGitHubRepo(nuspecRepo); nuspecOwner != "" && nuspecRepoName != "" {
+			found, _ := notes.VersionNotes(ctx, project, pkgID, version)
+			if nuspecOwner, nuspecRepoName := parseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
 				logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
-				releases, err := FetchGitHubReleasesContext(rn.ctx, nuspecOwner, nuspecRepoName, 20)
+				releases, err := FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
 				return releaseListReadyMsg{requestID: requestID, releases: releases, err: err, owner: nuspecOwner, repo: nuspecRepoName}
 			}
 			return releaseListReadyMsg{requestID: requestID, err: fmt.Errorf("no repository found")}
@@ -147,8 +174,9 @@ func (m *App) openReleaseNotes() ui.Effect {
 		rn.nsErr = fmt.Errorf("no release notes available")
 	}
 
-	// Default to GitHub tab if we're fetching it, otherwise NuSpec.
-	if rn.ghLoading {
+	// Default to the GitHub tab if it is being fetched, otherwise the
+	// registry's notes.
+	if rn.ghLoading || rn.notes == nil {
 		rn.activeTab = tabReleases
 	} else {
 		rn.activeTab = tabNuSpec
@@ -165,12 +193,33 @@ func fetchGitHubReleasesCmd(ctx context.Context, owner, repo string, requestID i
 	}
 }
 
-func fetchNuspecVersionNotesCmd(ctx context.Context, svc *NugetService, pkgID, version string, requestID int) ui.Effect {
+// fetchVersionNotesCmd reads the registry's notes of one version.
+func fetchVersionNotesCmd(ctx context.Context, notes ecosystem.NotesSource, project ecosystem.Project, pkgID, version string, requestID int) ui.Effect {
 	return func() ui.Event {
-		body := svc.FetchNuspecContext(ctx, pkgID, version)
-		notes := ExtractNuspecReleaseNotes(body)
-		return nuspecVersionNotesReadyMsg{requestID: requestID, version: version, notes: notes}
+		found, err := notes.VersionNotes(ctx, project, pkgID, version)
+		return nuspecVersionNotesReadyMsg{requestID: requestID, version: version, notes: found.Text, err: err}
 	}
+}
+
+// versionNotesReady records the registry's notes of version, or why they
+// could not be read; a failure is not cached, so selecting the version
+// again retries it. It reports whether version is the one selected.
+func (s *releaseNotesOverlay) versionNotesReady(version, notes string, err error) bool {
+	if err == nil {
+		if notes != "" {
+			s.nsAvailable = true
+		}
+		if s.nsNotesCache == nil {
+			s.nsNotesCache = make(map[string]string)
+		}
+		s.nsNotesCache[version] = notes
+	}
+	if version != s.selectedNuSpecVersion() {
+		return false
+	}
+	s.nsLoading = false
+	s.nsNotes, s.nsNotesErr = notes, err
+	return true
 }
 
 func (s *releaseNotesOverlay) fetchReleaseNotesCmd(rel GitHubRelease) ui.Effect {
@@ -223,7 +272,7 @@ func (s *releaseNotesOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 		}
 		return nil
 	case "2":
-		if s.nsAvailable || s.nsLoading || len(s.nsVersions) > 0 {
+		if s.notes != nil && (s.nsAvailable || s.nsLoading || len(s.nsVersions) > 0) {
 			s.activeTab = tabNuSpec
 			s.updateViewportContent()
 		}
@@ -281,14 +330,14 @@ func (s *releaseNotesOverlay) selectCursor(index int) ui.Effect {
 		ver := s.nsVersions[index]
 		if cached, ok := s.nsNotesCache[ver]; ok {
 			s.nsLoading = false
-			s.nsNotes = cached
+			s.nsNotes, s.nsNotesErr = cached, nil
 			s.updateViewportContent()
 			return nil
 		}
 		s.nsLoading = true
-		s.nsNotes = ""
-		if s.nsSvc != nil {
-			return fetchNuspecVersionNotesCmd(s.ctx, s.nsSvc, s.nsPkgID, ver, s.requestID)
+		s.nsNotes, s.nsNotesErr = "", nil
+		if s.notes != nil {
+			return fetchVersionNotesCmd(s.ctx, s.notes, s.notesProject, s.nsPkgID, ver, s.requestID)
 		}
 	}
 	return nil
@@ -435,7 +484,9 @@ func (s *releaseNotesOverlay) buildNuSpecContent() string {
 	}
 
 	body := s.nsNotes
-	if body == "" {
+	if s.nsNotesErr != nil {
+		body = styleRed.Render("Error: " + logging.RedactCredentials(s.nsNotesErr.Error()))
+	} else if body == "" {
 		body = styleMuted.Render("(no release notes for this version)")
 	}
 	if s.vp.Width() > 0 {
@@ -457,7 +508,10 @@ func (s *releaseNotesOverlay) tabLabel(tab releaseNotesTab) string {
 		}
 		return label
 	case tabNuSpec:
-		label := "NuSpec"
+		label := "Notes"
+		if s.notes != nil {
+			label = s.notes.NotesLabel()
+		}
 		if s.nsLoading && len(s.nsVersions) == 0 {
 			return label + " " + s.app.ctx.Spinner.View()
 		}
@@ -498,7 +552,8 @@ func (s *releaseNotesOverlay) Render() string {
 		nsLabel = styleMuted.Render("[2] ") + styleAccentBold.Render(nsLabel)
 	}
 	tabBar := ghLabel + styleBorder.Render(" │ ") + nsLabel
-	if s.githubOnly {
+	if s.notes == nil {
+		// GitHub releases are the only notes this package has.
 		tabBar = ghLabel
 	}
 	close := overlayCloseRegion(overlayW, s.HandleKey)

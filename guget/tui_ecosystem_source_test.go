@@ -40,7 +40,12 @@ func newChoosingEcosystemApp(t *testing.T) (*App, string, *fakeChooser) {
 func TestSearchSwitchesSourceAndAddsFromIt(t *testing.T) {
 	m, root, chooser := newChoosingEcosystemApp(t)
 	selectEcoProject(t, m, ecosystem.NPM)
-	press(m, '/')
+	// The sources are read off the event loop.
+	effect := press(m, '/')
+	if m.search.sources != nil || effect == nil {
+		t.Fatalf("sources read on the event loop: %v", m.search.sources)
+	}
+	follow(t, m, effect)
 	if !slices.Equal(m.search.sources, []string{"npmjs", "unpkg"}) || m.search.source != "npmjs" {
 		t.Fatalf("sources %v, source %q", m.search.sources, m.search.source)
 	}
@@ -74,7 +79,7 @@ func TestSearchSwitchesSourceAndAddsFromIt(t *testing.T) {
 	if frame = text.Strip(m.Render().Content); !strings.Contains(frame, "tiny-lib · from unpkg") {
 		t.Errorf("picker does not name the source:\n%s", frame)
 	}
-	press(m, ui.KeyEnter) // version
+	follow(t, m, press(m, ui.KeyEnter)) // version
 	if !m.ecoChoice.active {
 		t.Fatalf("kind chooser inactive; status %q", m.ctx.StatusLine)
 	}

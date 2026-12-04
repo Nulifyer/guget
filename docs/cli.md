@@ -297,8 +297,15 @@ use, once for each distinct set of registries. Go modules and PyPI have no
 search service, so for them the query is looked up as an exact package name.
 A private package's name is sent only to the registry it comes from.
 
+NuGet's search sends the query to every configured source, as `dotnet package
+search` does, with one exception: a query that package source mapping gives
+only to private sources, such as `Contoso.Secret` under a `Contoso.*` mapping,
+is a private package's ID and is not sent to nuget.org. The TUI's search
+follows the same rule.
+
 `--source` takes a configured NuGet source name and can be repeated. Check names
-with `sources` first; an unknown name exits 1.
+with `sources` first; an unknown name exits 1. A named source is always
+searched.
 
 For LibMan and Cargo, whose manifests name where each package comes from,
 `--source` searches one of those sources instead: a LibMan provider (`cdnjs`,

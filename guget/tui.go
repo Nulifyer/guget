@@ -474,17 +474,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		}
 		// Apply piggy-backed nuspec release notes if present.
 		if msg.nuspecVer != "" {
-			if msg.nuspecNotes != "" {
-				m.releaseNotes.nsAvailable = true
-			}
-			if m.releaseNotes.nsNotesCache == nil {
-				m.releaseNotes.nsNotesCache = make(map[string]string)
-			}
-			m.releaseNotes.nsNotesCache[msg.nuspecVer] = msg.nuspecNotes
-			if msg.nuspecVer == m.releaseNotes.selectedNuSpecVersion() {
-				m.releaseNotes.nsLoading = false
-				m.releaseNotes.nsNotes = msg.nuspecNotes
-			}
+			m.releaseNotes.versionNotesReady(msg.nuspecVer, msg.nuspecNotes, msg.nuspecErr)
 		}
 		if msg.err != nil {
 			m.releaseNotes.ghErr = msg.err
@@ -525,21 +515,23 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		if !m.releaseNotes.active || msg.requestID != m.releaseNotes.requestID {
 			break
 		}
-		if msg.notes != "" {
-			m.releaseNotes.nsAvailable = true
-		}
-		if m.releaseNotes.nsNotesCache == nil {
-			m.releaseNotes.nsNotesCache = make(map[string]string)
-		}
-		m.releaseNotes.nsNotesCache[msg.version] = msg.notes
-		if msg.version == m.releaseNotes.selectedNuSpecVersion() {
-			m.releaseNotes.nsLoading = false
-			m.releaseNotes.nsNotes = msg.notes
+		if m.releaseNotes.versionNotesReady(msg.version, msg.notes, msg.err) {
 			m.releaseNotes.updateViewportContent()
 		}
 
 	case ecoPackageMsg:
 		cmds = append(cmds, m.handleEcoPackage(msg))
+
+	case ecoPlacesMsg:
+		cmds = append(cmds, m.handleEcoPlaces(msg))
+
+	case searchSourcesMsg:
+		m.search.sourcesReady(msg)
+
+	case sourcesReadyMsg:
+		if m.sources.active && msg.requestID == m.sources.requestID {
+			m.sources.loading, m.sources.eco = false, msg.eco
+		}
 
 	case ecoTreeReadyMsg:
 		m.handleEcoTreeReady(msg)
@@ -691,12 +683,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	case "s":
 		m.sources.active = !m.sources.active
 		if m.sources.active {
-			m.sources.eco = nil
-			if len(m.eco.projects) > 0 {
-				m.sources.eco = ecoRegistries(m.eco.projects)
-			}
-			m.sources.requestID = m.nextRequestID()
-			m.ctx.StatusLine = ""
+			return m.openSources()
 		}
 
 	case "?":
@@ -760,8 +747,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		effect := m.openSearch()
 		m.search.ecoChoices, m.search.eco = choices, first
 		m.search.ecoProjects = m.searchProjects(first)
-		m.search.resetSources()
-		return effect
+		return ui.Batch(effect, m.search.resetSources())
 
 	case "[":
 		m.resizeFocused(-2)

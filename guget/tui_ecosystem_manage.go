@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/remediation"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -581,8 +582,10 @@ func (c pendingChanges) addName(manifest, name, kind string) {
 	c[manifest][pendingKey(ecosystem.Dependency{Name: name, Kind: kind})] = true
 }
 
-// chooseEcoKind continues an add once its version is chosen: the section to
-// add to, when the project offers more than one, then the projects.
+// chooseEcoKind continues an add once its version is chosen: the place to
+// add to, when the project offers more than one, then the projects. An
+// adapter's AddPlaces may read the manifest (pyproject.toml groups, a
+// Gradle script), so it runs in an effect while the status line says so.
 func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []*ecoProject) ui.Effect {
 	kindProject := source
 	if len(targets) > 0 {
@@ -592,20 +595,59 @@ func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []
 	if err != nil {
 		return m.refusalStatus("Not added", err.Error())
 	}
-	kinds := ecosystem.PlaceKinds(pm.AddPlaces(kindProject.project))
-	if len(kinds) == 0 {
-		return m.refusalStatus("Not added", ecoProjectName(kindProject)+" offers no section to add a package to")
+	m.eco.placesRequest = m.nextRequestID()
+	msg := ecoPlacesMsg{requestID: m.eco.placesRequest, name: name, version: version, source: source, targets: targets, kindProject: kindProject}
+	project := kindProject.project
+	m.setStatus("Finding where "+name+" can be added...", false)
+	return func() ui.Event {
+		msg.places = pm.AddPlaces(project)
+		return msg
 	}
-	if len(kinds) == 1 {
-		return m.chooseEcoTargets(name, version, kinds[0], source, targets)
+}
+
+// ecoPlacesMsg carries the places an add can write to, and the add they
+// continue.
+type ecoPlacesMsg struct {
+	requestID     int
+	name, version string
+	source        *ecoProject
+	targets       []*ecoProject
+	kindProject   *ecoProject
+	places        []ecosystem.AddPlace
+}
+
+// handleEcoPlaces asks for the place to add to, when there is a choice,
+// and continues the add. A place in another file than the manifest names
+// that file.
+func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
+	if msg.requestID != m.eco.placesRequest {
+		return nil
 	}
-	items := make([]ecoChoiceItem, len(kinds))
-	for i, kind := range kinds {
-		items[i] = ecoChoiceItem{label: kind}
+	m.eco.placesRequest = 0
+	m.ctx.StatusLine, m.ctx.StatusIsErr = "", false
+	name, version, source, targets, places := msg.name, msg.version, msg.source, msg.targets, msg.places
+	if len(places) == 0 {
+		return m.refusalStatus("Not added", ecoProjectName(msg.kindProject)+" offers no section to add a package to")
 	}
-	items[0].note = "default"
+	if len(places) == 1 {
+		return m.chooseEcoTargets(name, version, places[0].Kind, source, targets)
+	}
+	items := make([]ecoChoiceItem, len(places))
+	for i, place := range places {
+		var notes []string
+		if i == 0 {
+			notes = append(notes, "default")
+		}
+		if place.File != "" && place.File != msg.kindProject.project.Manifest {
+			notes = append(notes, m.relativePath(place.File))
+		}
+		if place.Description != "" {
+			notes = append(notes, place.Description)
+		}
+		items[i] = ecoChoiceItem{label: place.Kind, note: strings.Join(notes, " · ")}
+	}
 	m.ecoChoice = newEcoChooser(m, "Add as", name+" "+version, items, false, func(chosen []int) ui.Effect {
-		return m.chooseEcoTargets(name, version, kinds[chosen[0]], source, targets)
+		return m.chooseEcoTargets(name, version, places[chosen[0]].Kind, source, targets)
 	})
 	return nil
 }
@@ -692,11 +734,19 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 	}
 }
 
-// openEcoGraph shows the selected project's resolved graph (T).
+// openEcoGraph shows the selected project's resolved graph (T). When the
+// package under the cursor is one of the project's and something else in
+// the graph requires it too, the paths to it come first.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
 	requestID, ctx := m.depTree.requestID, m.depTree.ctx
+	selected := ""
+	if m.packages.cursor < len(m.packages.rows) {
+		if row := m.packages.rows[m.packages.cursor]; row.eco != nil && row.eco.project() == p {
+			selected = row.eco.Dep.Name
+		}
+	}
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -710,7 +760,13 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if g.From != "" {
 			title += ", from " + g.From
 		}
-		return ecoTreeReadyMsg{requestID: requestID, title: title + ")", render: func(width int) string { return renderEcoGraph(g, width) }}
+		why := ecoGraphWhy(g, p.project.Ecosystem, selected)
+		return ecoTreeReadyMsg{requestID: requestID, title: title + ")", render: func(width int) string {
+			if why == nil {
+				return renderEcoGraph(g, width)
+			}
+			return renderEcoWhy(g, selected, why, width) + "\n" + renderEcoGraph(g, width)
+		}}
 	}
 }
 
@@ -779,6 +835,52 @@ func (m *App) renderEcoDeps(deps []ecosystem.DeclaredDependency, width int) stri
 		sb.WriteString("\n")
 	}
 	return sb.String()
+}
+
+// ecoGraphWhyLimit is how many paths to the selected package T shows above
+// the tree.
+const ecoGraphWhyLimit = 8
+
+// ecoWhyPaths are the paths remediation.Why found to one package, and
+// whether the limit left some out.
+type ecoWhyPaths struct {
+	paths []remediation.Path
+	more  bool
+}
+
+// ecoGraphWhy is the paths in g from the packages the project declares to
+// name, or nil when they would add nothing to the tree: no package was
+// selected, or the only path is the declaration itself.
+func ecoGraphWhy(g ecosystem.Graph, id ecosystem.ID, name string) *ecoWhyPaths {
+	if name == "" {
+		return nil
+	}
+	paths, more := remediation.Why(g, func(node ecosystem.GraphNode) bool { return samePackage(id, node.Name, name) }, ecoGraphWhyLimit)
+	if len(paths) == 0 || len(paths) == 1 && len(paths[0]) == 1 {
+		return nil
+	}
+	return &ecoWhyPaths{paths: paths, more: more}
+}
+
+// renderEcoWhy lists the paths to name, root first, one per line.
+func renderEcoWhy(g ecosystem.Graph, name string, why *ecoWhyPaths, width int) string {
+	lines := []string{styleAccentBold.Render("Why " + name + " is installed")}
+	for _, path := range why.paths {
+		var parts []string
+		for k, node := range path {
+			n := g.Nodes[node]
+			part := styleText.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+			if k == len(path)-1 {
+				part = styleAccent.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+			}
+			parts = append(parts, part)
+		}
+		lines = append(lines, truncateStyled("  "+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
+	}
+	if why.more {
+		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … more than %d paths; the shortest are shown", ecoGraphWhyLimit)))
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // Limits that keep a large graph's tree readable and cheap to draw.
@@ -883,15 +985,18 @@ func (m *App) openEcoReleaseNotes(row packageRow) ui.Effect {
 }
 
 // openEcoReleaseNotesWith shows the GitHub releases of the package's
-// repository, or says where its notes may be when it has none on GitHub.
+// repository, and the registry's own notes when the adapter is a
+// NotesSource, or says where its notes may be when it has neither.
 func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo) ui.Effect {
+	p := row.eco.project()
+	notes, _ := p.adapter.(ecosystem.NotesSource)
 	owner, repo := parseGitHubRepo(info.Repository)
 	if owner == "" {
 		owner, repo = parseGitHubRepo(info.Homepage)
 	}
-	if owner == "" || repo == "" {
+	if (owner == "" || repo == "") && notes == nil {
 		name := row.ref.Name
-		switch page := row.eco.project().adapter.PackageURL(row.eco.Dep); {
+		switch page := p.adapter.PackageURL(row.eco.Dep); {
 		case info.Repository != "":
 			return m.refusalStatus("No release notes", fmt.Sprintf("Guget reads release notes from GitHub releases; %s's repository is %s", name, logging.RedactURL(info.Repository)))
 		case page != "":
@@ -900,16 +1005,21 @@ func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo
 			return m.refusalStatus("No release notes", name+" names no GitHub repository, where Guget reads release notes")
 		}
 	}
-	m.ctx.StatusLine = ""
-	m.releaseNotes.closeOverlay()
 	name := info.Name
 	if name == "" {
 		name = row.ref.Name
 	}
-	rn := newReleaseNotesOverlay(m, name+" — Release Notes")
-	rn.githubOnly = true
-	rn.ghOwner, rn.ghRepo, rn.ghLoading = owner, repo, true
-	rn.activeTab = tabReleases
-	m.releaseNotes = rn
-	return fetchGitHubReleasesCmd(rn.ctx, owner, repo, rn.requestID)
+	req := releaseNotesRequest{
+		name:         name,
+		repositories: []string{info.Repository, info.Homepage},
+		notes:        notes,
+		project:      p.project,
+	}
+	for _, v := range info.Versions {
+		req.versions = append(req.versions, v.Version)
+	}
+	if len(req.versions) > 0 {
+		req.latest = req.versions[0]
+	}
+	return m.showReleaseNotes(req)
 }

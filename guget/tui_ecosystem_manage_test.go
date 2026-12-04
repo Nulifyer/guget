@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -139,9 +141,14 @@ func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing
 	}
 
 	// npm offers two sections, so a choice follows; the selected project
-	// is the target, so no project choice does.
-	press(m, ui.KeyEnter)
-	if !m.ecoChoice.active || len(m.ecoChoice.items) != 2 {
+	// is the target, so no project choice does. The places are read off
+	// the event loop, with a status saying so.
+	effect := press(m, ui.KeyEnter)
+	if m.ecoChoice.active || effect == nil || !strings.Contains(m.ctx.StatusLine, "Finding where left-pad can be added") {
+		t.Fatalf("places read on the event loop: chooser %v status %q", m.ecoChoice.active, m.ctx.StatusLine)
+	}
+	follow(t, m, effect)
+	if !m.ecoChoice.active || len(m.ecoChoice.items) != 2 || m.ctx.StatusLine != "" {
 		t.Fatalf("kind chooser: active %v items %+v", m.ecoChoice.active, m.ecoChoice.items)
 	}
 	press(m, ui.KeyDown)
@@ -182,7 +189,7 @@ func TestAddFromAllProjectsPicksTheEcosystem(t *testing.T) {
 	}
 	searchFor(t, m, "left")
 	follow(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
-	press(m, ui.KeyEnter) // version
+	follow(t, m, press(m, ui.KeyEnter)) // version
 	// One npm project: the default section, then straight to the write.
 	write, ok := follow(t, m, press(m, ui.KeyEnter))
 	if !ok || write.err != nil || write.written != 1 {
@@ -296,7 +303,7 @@ func TestReleaseNotesNeedAGitHubRepository(t *testing.T) {
 	fake.packages["react"] = info
 	m.eco.packages = nil
 	effect := follow2(t, m, press(m, 'n'))
-	if !m.releaseNotes.active || !m.releaseNotes.githubOnly || m.releaseNotes.ghOwner != "facebook" || effect == nil {
+	if !m.releaseNotes.active || m.releaseNotes.notes != nil || m.releaseNotes.ghOwner != "facebook" || effect == nil {
 		t.Fatalf("GitHub: active %v owner %q status %q", m.releaseNotes.active, m.releaseNotes.ghOwner, m.ctx.StatusLine)
 	}
 	if frame := text.Strip(m.Render().Content); strings.Contains(frame, "NuSpec") || !strings.Contains(frame, "react — Release Notes") {
@@ -316,8 +323,17 @@ func follow2(t *testing.T, m *App, effect ui.Effect) ui.Effect {
 
 func TestSourcesListEveryEcosystemWithoutCredentials(t *testing.T) {
 	m, _, _ := newManagedEcosystemApp(t)
-	press(m, 's')
-	if !m.sources.active || len(m.sources.eco) != 2 {
+	effect := press(m, 's')
+	// The registries come from the adapters, which read configuration
+	// files, so they load off the event loop.
+	if !m.sources.active || !m.sources.loading || effect == nil {
+		t.Fatalf("s: active %v loading %v effect %v", m.sources.active, m.sources.loading, effect != nil)
+	}
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading other ecosystems' sources...") {
+		t.Errorf("no loading state:\n%s", frame)
+	}
+	follow(t, m, effect)
+	if !m.sources.active || m.sources.loading || len(m.sources.eco) != 2 {
 		t.Fatalf("sources %v eco %+v", m.sources.active, m.sources.eco)
 	}
 	frame := text.Strip(m.Render().Content)
@@ -377,3 +393,110 @@ func TestAdapterRefusalsShowTheirReason(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// notesManager is a fakeManager whose registry publishes release notes
+// with each version, as NuGet's .nuspec does.
+type notesManager struct {
+	*fakeManager
+	notes map[string]ecosystem.ReleaseNotes // by name@version
+	asked []string                          // manifest name@version, in order
+}
+
+func (n *notesManager) NotesLabel() string { return "Changelog" }
+
+func (n *notesManager) VersionNotes(_ context.Context, project ecosystem.Project, name, version string) (ecosystem.ReleaseNotes, error) {
+	n.asked = append(n.asked, filepath.Base(project.Manifest)+" "+name+"@"+version)
+	found, ok := n.notes[name+"@"+version]
+	if !ok {
+		return ecosystem.ReleaseNotes{}, errors.New(name + "@" + version + ": the registry timed out")
+	}
+	return found, nil
+}
+
+// An adapter that is a NotesSource gets the registry-notes tab under its own
+// label, even without a GitHub repository, and its notes are read for the
+// row's own project; a version whose notes fail says why.
+func TestReleaseNotesReadAnAdaptersOwnNotes(t *testing.T) {
+	m, _, fake := newManagedEcosystemApp(t)
+	notes := &notesManager{fakeManager: fake, notes: map[string]ecosystem.ReleaseNotes{
+		"react@19.0.0": {Text: "Actions and the use hook."},
+	}}
+	for _, p := range m.eco.projects {
+		if p.adapter == ecosystem.Adapter(fake) {
+			p.adapter = notes
+		}
+	}
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 'n'))
+	if !m.releaseNotes.active || m.releaseNotes.notes == nil || m.releaseNotes.activeTab != tabNuSpec {
+		t.Fatalf("n: active %v notes %v tab %v status %q", m.releaseNotes.active, m.releaseNotes.notes != nil, m.releaseNotes.activeTab, m.ctx.StatusLine)
+	}
+	if len(notes.asked) != 1 || !strings.HasSuffix(notes.asked[0], " react@19.0.0") {
+		t.Fatalf("asked %q, want the newest version once", notes.asked)
+	}
+	frame := text.Strip(m.Render().Content)
+	for _, want := range []string{"react — Release Notes", "[2] Changelog", "Actions and the use hook.", "18.2.0"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("frame lacks %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "NuSpec") {
+		t.Errorf("frame names NuGet's notes:\n%s", frame)
+	}
+
+	follow(t, m, m.releaseNotes.selectCursor(2))
+	frame = text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "Error: react@18.3.1: the registry timed out") {
+		t.Errorf("failed notes do not say why:\n%s", frame)
+	}
+}
+
+// T on a package that another package requires too shows the paths to it,
+// from remediation.Why, above the tree.
+func TestGraphShowsWhyTheSelectedPackageIsInstalled(t *testing.T) {
+	m, _, fake := newManagedEcosystemApp(t)
+	fake.graph.Nodes[3].Requires = []ecosystem.Edge{{Node: 0}} // vite requires react
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, "react")
+	follow(t, m, press(m, 'T'))
+	content := text.Strip(m.depTree.content)
+	for _, want := range []string{"Why react is installed\n  react 18.2.0\n  vite 5.0.0 → react 18.2.0\n", "4 packages, 2 direct"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("T content lacks %q:\n%s", want, content)
+		}
+	}
+	press(m, ui.KeyEscape)
+
+	// A package only the project declares gets the tree alone.
+	m.packages.cursor = rowNamed(t, m, "vite")
+	follow(t, m, press(m, 'T'))
+	if content := text.Strip(m.depTree.content); strings.Contains(content, "Why vite") {
+		t.Errorf("a path of one package is shown:\n%s", content)
+	}
+}
+
+// The place chooser names a place's file when it is not the manifest, and
+// its description, from the adapter's AddPlaces.
+func TestAddPlacesNameTheirFileAndDescription(t *testing.T) {
+	m, root, fake := newManagedEcosystemApp(t)
+	selectEcoProject(t, m, ecosystem.NPM)
+	manifest := m.selectedEco().project.Manifest
+	fake.places = []ecosystem.AddPlace{
+		{File: manifest, Kind: "dependencies"},
+		{File: filepath.Join(root, "ClientApp", "requirements-dev.txt"), Kind: "dev", Description: "development tools"},
+	}
+	follow(t, m, m.chooseEcoKind("left-pad", "1.3.0", m.selectedEco(), nil))
+	if !m.ecoChoice.active || len(m.ecoChoice.items) != 2 {
+		t.Fatalf("chooser active %v items %+v status %q", m.ecoChoice.active, m.ecoChoice.items, m.ctx.StatusLine)
+	}
+	if got := m.ecoChoice.items[0]; got.label != "dependencies" || got.note != "default" {
+		t.Errorf("first place %+v", got)
+	}
+	want := filepath.Join("ClientApp", "requirements-dev.txt") + " · development tools"
+	if got := m.ecoChoice.items[1]; got.label != "dev" || !strings.HasSuffix(got.note, want) {
+		t.Errorf("second place %+v, want note ending %q", got, want)
+	}
+}

@@ -24,6 +24,8 @@ type fakeManager struct {
 	graphErr   error
 	registries []ecosystem.Registry
 	kinds      []string
+	// places, when set, are AddPlaces' answer as is.
+	places []ecosystem.AddPlace
 	// searched counts Search calls.
 	searched int
 }
@@ -76,6 +78,9 @@ func (f *fakeManager) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreS
 func (f *fakeManager) Registries(ecosystem.Project) []ecosystem.Registry { return f.registries }
 
 func (f *fakeManager) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	if f.places != nil {
+		return f.places
+	}
 	if f.kinds == nil {
 		return ecosystem.PlacesIn(project.Manifest, "dependencies", "devDependencies")
 	}

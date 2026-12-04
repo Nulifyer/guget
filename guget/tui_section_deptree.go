@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -13,12 +12,13 @@ import (
 )
 
 // runDepTreeCmd runs dotnet list for project's transitive packages through
-// toolrun, so the run is logged and limited like a restore. Closing the
-// overlay ends ctx and stops it.
-func runDepTreeCmd(ctx context.Context, project *ParsedProject, requestID int, timeout time.Duration) ui.Effect {
+// toolrun, so the run is logged and limited like a restore. The time limit
+// is the tool-timeout setting, which ctx carries (toolrun.WithLimit).
+// Closing the overlay ends ctx and stops it.
+func runDepTreeCmd(ctx context.Context, project *ParsedProject, requestID int) ui.Effect {
 	return func() ui.Event {
 		run := toolrun.Run(ctx, toolrun.Command{Argv: []string{"dotnet", "list", project.FilePath, "package", "--include-transitive"}},
-			toolrun.Options{Label: "Dependency tree of " + project.FileName, Timeout: timeout, Capture: true})
+			toolrun.Options{Label: "Dependency tree of " + project.FileName, Capture: true})
 		if run.Err != nil {
 			return depTreeReadyMsg{requestID: requestID, err: fmt.Errorf("dotnet list: %w\n%s", run.Err, strings.TrimSpace(string(run.Output)))}
 		}
@@ -33,6 +33,9 @@ func newDepTreeOverlay(m *App, title string, loading bool) depTreeOverlay {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
+	// Every tool the tree starts (dotnet list, an adapter's graph command)
+	// ends within the tool-timeout setting.
+	ctx = toolrun.WithLimit(ctx, m.toolTimeout)
 	dt := depTreeOverlay{
 		ctx: ctx, cancel: cancel,
 		sectionBase: sectionBase{app: m, basePct: 80, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
@@ -86,7 +89,7 @@ func (m *App) openTransitiveDepTree() ui.Effect {
 	}
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, proj.FileName+" (transitive packages)", true)
-	return runDepTreeCmd(m.depTree.ctx, proj, m.depTree.requestID, m.toolTimeout)
+	return runDepTreeCmd(m.depTree.ctx, proj, m.depTree.requestID)
 }
 
 func (m *App) depTreeOverlaySize() (w, h int) {
@@ -203,7 +206,13 @@ func (s *depTreeOverlay) refreshContent() {
 
 func (s *depTreeOverlay) buildContent() string {
 	if s.err != nil {
-		return styleRed.Render("Error: " + s.err.Error())
+		// Wrapped, not cut at the edge: a tool's error ends with why it
+		// stopped (a timeout, a missing SDK).
+		msg := styleRed.Render("Error: " + s.err.Error())
+		if s.vp.Width() > 0 {
+			msg = style.NewStyle().Width(s.vp.Width()).Render(msg)
+		}
+		return msg
 	}
 	if s.loading {
 		return "Loading..."

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
@@ -533,5 +535,43 @@ func TestRestoreDeadlineReportsInterruption(t *testing.T) {
 	}
 	if _, code := runtime.restoreProjects(ctx, planRestore(nil, []*ParsedProject{{FilePath: "App.csproj"}}, nil), false); code != ExitInterrupted {
 		t.Fatalf("deadline returned %d", code)
+	}
+}
+
+// A search for a package ID the mapping gives to a private source alone
+// never reaches nuget.org; other queries, and --source nuget.org, do.
+func TestSearchKeepsAPrivatelyMappedQueryFromNuGetOrgCLI(t *testing.T) {
+	root := t.TempDir()
+	writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/>
+<add key="nuget.org" value="https://public.example.test/index.json"/><add key="corp" value="https://corp.example.test/index.json"/></packageSources>
+<packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource><packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping></configuration>`)
+	var mu sync.Mutex
+	var heard []string
+	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		mu.Lock()
+		heard = append(heard, request.URL.Host+" "+request.URL.Query().Get("q"))
+		mu.Unlock()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"totalHits":0,"data":[]}`)), Header: make(http.Header), Request: request}, nil
+	})
+	runtime := cliRuntime{
+		stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard,
+		newService: func(_ context.Context, source NugetSource) (*NugetService, error) {
+			host := strings.TrimSuffix(strings.TrimPrefix(source.URL, "https://"), "/index.json")
+			return feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: source.Name, SourceURL: source.URL, SearchBase: "https://" + host + "/search", Client: &http.Client{Transport: transport}}), nil
+		},
+	}
+	for _, args := range [][]string{{"Contoso.Secret"}, {"Json"}, {"Contoso.Named", "--source", "nuget.org"}} {
+		runtime.dispatch(context.Background(), append([]string{"search", "--project", root, "--format", "json"}, args...))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"corp.example.test Contoso.Secret", "corp.example.test Json", "public.example.test Json", "public.example.test Contoso.Named"} {
+		if !slices.Contains(heard, want) {
+			t.Errorf("no request %q in %q", want, heard)
+		}
+	}
+	if slices.Contains(heard, "public.example.test Contoso.Secret") {
+		t.Errorf("nuget.org heard a private package's name: %q", heard)
 	}
 }

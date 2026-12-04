@@ -1558,6 +1558,21 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 	return code
 }
 
+// searchableSource lets nuget.SearchServices choose among configured
+// sources.
+type searchableSource struct{ NugetSource }
+
+func (s searchableSource) SourceName() string { return s.Name }
+func (s searchableSource) SourceURL() string  { return s.URL }
+
+func searchableSources(sources []NugetSource) []searchableSource {
+	out := make([]searchableSource, len(sources))
+	for i, s := range sources {
+		out[i] = searchableSource{s}
+	}
+	return out
+}
+
 // searchNuGet searches the workspace's HTTP NuGet sources, or the --source
 // ones, exact matches first.
 func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, query string) (rows []searchRow, warnings []string, attempted, failed int) {
@@ -1567,7 +1582,18 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 		wantedSources[strings.ToLower(name)] = true
 	}
 	seen := make(map[string]bool)
-	for _, source := range snapshot.Sources {
+	sources := snapshot.Sources
+	if len(wantedSources) == 0 {
+		// A query that names a privately mapped package is not sent to
+		// nuget.org; --source nuget.org still asks it on request.
+		sources = nil
+		for _, s := range nuget.SearchServices(searchableSources(snapshot.Sources), query, func(s searchableSource, id string) bool {
+			return snapshot.SourceMapping.Allows(s.Name, s.URL, id)
+		}) {
+			sources = append(sources, s.NugetSource)
+		}
+	}
+	for _, source := range sources {
 		if len(wantedSources) > 0 && !wantedSources[strings.ToLower(source.Name)] {
 			continue
 		}

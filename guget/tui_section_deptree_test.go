@@ -2,9 +2,15 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
@@ -38,5 +44,41 @@ func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
 			}
 			m.depTree.closeOverlay()
 		})
+	}
+}
+
+// T's dotnet list ends at the tool-timeout setting, which reaches it
+// through the overlay's context, and the tree says it timed out.
+func TestTransitiveTreeStopsAtTheToolTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hanging dotnet is a shell script")
+	}
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "dotnet"), "#!/bin/sh\nexec sleep 30\n")
+	if err := os.Chmod(filepath.Join(dir, "dotnet"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	m, _, _ := newActionTestApp(t, "")
+	m.toolTimeout = 200 * time.Millisecond
+	m.selectProjectIndex(1)
+	effect := m.openTransitiveDepTree()
+	if effect == nil || !m.depTree.loading {
+		t.Fatalf("T: effect %v loading %v status %q", effect != nil, m.depTree.loading, m.ctx.StatusLine)
+	}
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading dependency tree...") {
+		t.Errorf("no loading state:\n%s", frame)
+	}
+	start := time.Now()
+	m.HandleEvent(effect())
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("dotnet list ran %v past a 200ms limit", elapsed)
+	}
+	if m.depTree.err == nil || !strings.Contains(m.depTree.err.Error(), "did not finish within 200ms") {
+		t.Fatalf("err = %v", m.depTree.err)
+	}
+	// The message wraps; its end, the limit, must still show.
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Error: dotnet list") || !strings.Contains(frame, "200ms") {
+		t.Errorf("the tree does not say it timed out:\n%s", frame)
 	}
 }
