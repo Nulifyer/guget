@@ -61,7 +61,7 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		return m.noticeStatus(row.ref.Name + " is up to date")
 	}
 	if !useStable && e.update == "" && scope != scopeAll {
-		return m.noticeStatus(fmt.Sprintf("Nothing newer within %s; a updates %s to %s", e.dep.EffectiveSpec, row.ref.Name, version))
+		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.ref.Name, version))
 	}
 	if m.eco.refreshing > 0 {
 		// The package manager is reading the manifests guget would write.

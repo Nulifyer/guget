@@ -259,9 +259,9 @@ func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 	if a.Source != "" {
 		row.Source = stringPtr(a.Source)
 	}
-	v := computeEcoVersions(dep, &a, p.adapter.Versioning(), p.updateTarget)
+	v := computeEcoVersions(dep, []*ecosystem.Assessment{&a}, p.adapter.Versioning(), p.adapter.Info(), p.updateTarget)
 	row.UpdateTarget = stringPtr(v.update)
-	row.LatestStable, row.LatestVersion = stringPtr(a.Latest), stringPtr(a.Latest)
+	row.LatestStable, row.LatestVersion = stringPtr(v.offer.Latest), stringPtr(v.offer.Latest)
 	deprecated := a.Deprecated != ""
 	row.Deprecated = &deprecated
 	if deprecated {

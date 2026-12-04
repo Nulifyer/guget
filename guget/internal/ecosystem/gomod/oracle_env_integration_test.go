@@ -2,8 +2,9 @@
 
 package gomod
 
-// These tests compare guget's reading of GOPROXY lists, GOAUTH, and its
-// go-version filter of Wanted with the real go command. They skip when go
+// These tests compare guget's reading of GOPROXY lists, GOAUTH, and the
+// versions updates.Choose picks from its assessments (with their go-line
+// compatibility) with the real go command. They skip when go
 // is not on PATH.
 
 import (
@@ -26,6 +27,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // TestOracleProxyWalk compares, for several GOPROXY lists, whether the go
@@ -77,10 +79,22 @@ func TestOracleProxyWalk(t *testing.T) {
 	}
 }
 
-// TestOracleCompatibleWanted checks Wanted against `go get`: Wanted is the
-// newest version after which the project's go line stays within its go or
-// toolchain line, whichever is newer.
-func TestOracleCompatibleWanted(t *testing.T) {
+// offer is what updates.Choose offers dep from its assessment under the
+// default policy, as the TUI and CLI compute it.
+func offer(dep ecosystem.Dependency, r ecosystem.Assessment) updates.Offer {
+	return updates.Choose(updates.Input{
+		V:           Versioning{},
+		Versions:    r.Versions,
+		Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
+		Recommended: r.Recommended,
+	}, updates.CompatibleStable)
+}
+
+// TestOracleCompatibleUpdate checks u's target against `go get`: Choose
+// over the assessment's Versions, whose Compat follows each version's go
+// line, offers the newest version after which the project's go line stays
+// within its go or toolchain line, whichever is newer.
+func TestOracleCompatibleUpdate(t *testing.T) {
 	path := "example.com/gov"
 	at := func(day int, goLine string) oracleVersion {
 		return ov(day, map[string]string{"go.mod": goMod(path, goLine), "p.go": goSource("p")})
@@ -123,8 +137,9 @@ func TestOracleCompatibleWanted(t *testing.T) {
 			}
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 			got := a.Assess(context.Background(), projects)[0][0]
-			if got.Err != "" || got.Wanted != want || got.Latest != "v1.3.0" {
-				t.Errorf("Wanted %s, Latest %s (%s); go get keeps the go line within %s up to %s", got.Wanted, got.Latest, got.Err, limit, want)
+			o := offer(projects[0].Dependencies[0], got)
+			if got.Err != "" || o.Candidate != want || o.Latest != "v1.3.0" {
+				t.Errorf("chosen %s, latest %s (%s); go get keeps the go line within %s up to %s", o.Candidate, o.Latest, got.Err, limit, want)
 			}
 		})
 	}
@@ -171,8 +186,12 @@ func TestOracleGoList(t *testing.T) {
 		if m.Update != nil {
 			want = m.Update.Version
 		}
-		if r := res[i]; r.Err != "" || r.Latest != want || r.Deprecated != m.Deprecated || r.Source != "go list" {
-			t.Errorf("%s: %+v; go list -u says %s, deprecated %q", dep.Name, r, want, m.Deprecated)
+		latest := offer(dep, res[i]).LatestUpdate
+		if latest == "" {
+			latest = dep.Resolved
+		}
+		if r := res[i]; r.Err != "" || latest != want || r.Deprecated != m.Deprecated || r.Source != "go list" {
+			t.Errorf("%s: latest %s, %+v; go list -u says %s, deprecated %q", dep.Name, latest, r, want, m.Deprecated)
 		}
 		info, err := a.Package(context.Background(), projects[0], dep.Name)
 		if err != nil {

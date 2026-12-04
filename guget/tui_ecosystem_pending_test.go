@@ -32,7 +32,7 @@ func TestSharedCatalogEditIsPendingForEveryModule(t *testing.T) {
 			VersionOwner: catalog, Via: ecosystem.ViaCatalog, VersionRef: "a", Edit: ecosystem.EditSupport{Supported: true}}
 		return &ecoProject{adapter: adapter, project: ecosystem.Project{Ecosystem: ecosystem.Maven, Name: name,
 			Manifest: filepath.Join(filepath.Dir(catalog), name, "build.gradle.kts"), Dependencies: []ecosystem.Dependency{dep}},
-			assessments: []ecosystem.Assessment{{Latest: "2.0.0"}}}
+			assessments: []ecosystem.Assessment{{Versions: published(npm.ExactVersioning{}, "2.0.0", "1.0.0")}}}
 	}
 	app, lib := module("app"), module("lib")
 	m.eco.projects = []*ecoProject{app, lib}
@@ -58,7 +58,7 @@ func TestTwoCatalogEntriesInOneFileUpdateOneAtATime(t *testing.T) {
 			VersionOwner: catalog, Via: ecosystem.ViaCatalog, VersionRef: entry, Edit: ecosystem.EditSupport{Supported: true}}
 		return &ecoProject{adapter: adapter, project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: name,
 			Manifest: filepath.Join(filepath.Dir(catalog), name, "package.json"), Dependencies: []ecosystem.Dependency{dep}},
-			assessments: []ecosystem.Assessment{{Latest: "2.0.0"}}}
+			assessments: []ecosystem.Assessment{{Versions: published(npm.ExactVersioning{}, "2.0.0", "1.0.0")}}}
 	}
 	app, legacy := module("app", "react"), module("legacy", "legacy/react")
 	m.eco.projects = []*ecoProject{app, legacy}

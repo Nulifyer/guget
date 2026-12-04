@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 // These tests compare how guget and cargo read Cargo's configuration, pick
@@ -63,11 +65,14 @@ func TestOracleConfigFileChoice(t *testing.T) {
 	}
 }
 
-// TestOracleRustVersion compares Wanted with the version cargo locks for a
-// new lockfile. Resolver 3 (explicit, or from edition 2024) prefers versions
-// whose rust-version fits the package's, and falls back when none does;
-// resolver 2 ignores rust-version; resolver.incompatible-rust-versions
-// overrides both.
+// TestOracleRustVersion compares the version updates.Choose picks from
+// guget's assessment with the one cargo locks for a new lockfile. Resolver
+// 3 (explicit, or from edition 2024) prefers versions whose rust-version
+// fits the package's, and falls back when none does; resolver 2 ignores
+// rust-version; resolver.incompatible-rust-versions overrides both. guget
+// offers no version the package's rust-version cannot use, so where cargo
+// falls back, Choose offers none and every version the requirement matches
+// is marked Incompatible.
 func TestOracleRustVersion(t *testing.T) {
 	o := newOracle(t, "")
 	o.addRegistry(t, "msrv", []fakeCrate{
@@ -111,10 +116,32 @@ func TestOracleRustVersion(t *testing.T) {
 			a := o.adapter()
 			projects := loadAll(t, a, fresh)
 			got := a.Assess(context.Background(), projects)[0][0]
-			if got.Err != "" || got.Wanted != locked {
-				t.Errorf("guget wanted %q (%s), cargo locked %s", got.Wanted, got.Err, locked)
+			if got.Err != "" {
+				t.Fatalf("assess: %s", got.Err)
 			}
-			t.Logf("cargo locked %s %s", crate, locked)
+			pick := chosen(tc.req, got).Candidate
+			if pick == "" {
+				// Nothing the requirement matches fits: cargo falls back to
+				// the newest match, which guget must have marked.
+				for _, pv := range got.Versions {
+					if m, _ := (Versioning{}).Matches(tc.req, pv.Version); m && pv.Compat != ecosystem.Incompatible {
+						t.Errorf("Choose offers nothing, but %s matches %s and is not marked Incompatible", pv.Version, tc.req)
+					}
+				}
+				best := ""
+				for _, pv := range got.Versions { // newest first
+					if m, _ := (Versioning{}).Matches(tc.req, pv.Version); m && !pv.Unlisted {
+						best = pv.Version
+						break
+					}
+				}
+				if best != locked {
+					t.Errorf("cargo fell back to %s; the newest match guget lists is %s", locked, best)
+				}
+			} else if pick != locked {
+				t.Errorf("guget chose %q, cargo locked %s", pick, locked)
+			}
+			t.Logf("cargo locked %s %s; guget chose %q", crate, locked, pick)
 		})
 	}
 }
@@ -192,7 +219,7 @@ func TestOracleTokenFromStdout(t *testing.T) {
 	a := o.adapter()
 	projects := loadAll(t, a, fresh)
 	got := a.Assess(context.Background(), projects)[0][0]
-	if got.Err != "" || got.Wanted != "2.1.0" {
+	if got.Err != "" || chosen(projects[0].Dependencies[0].EffectiveSpec, got).Candidate != "2.1.0" {
 		t.Errorf("assessment = %+v", got)
 	}
 	if gugetAuth := reg.auth(indexPath("corp-lib")); gugetAuth != cargoAuth {

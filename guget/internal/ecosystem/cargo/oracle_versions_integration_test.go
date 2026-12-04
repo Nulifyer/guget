@@ -12,13 +12,15 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 func pickManifest(dep, req string) string {
 	return "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n" + dep + " = \"" + req + "\"\n"
 }
 
-// assessOne loads the package in dir and assesses its one dependency.
+// assessOne loads the package in dir and assesses its one dependency:
+// the version guget offers for its requirement (chosen) and the latest.
 func assessOne(t *testing.T, a *Adapter, dir string) (wanted, latest string) {
 	t.Helper()
 	projects := loadAll(t, a, dir)
@@ -27,13 +29,27 @@ func assessOne(t *testing.T, a *Adapter, dir string) (wanted, latest string) {
 	if r.Err != "" {
 		t.Fatalf("assess: %s", r.Err)
 	}
-	return r.Wanted, r.Latest
+	o := chosen(projects[0].Dependencies[0].EffectiveSpec, r)
+	return o.Candidate, o.Latest
 }
 
-// TestOracleRequirements checks that the version guget's Assess reports as
-// Wanted is the one cargo's resolver locks for the same requirement, for
-// caret, tilde, wildcard, comparison, and prerelease requirements, with a
-// yanked version in the way.
+// chosen is what updates.Choose offers a requirement from scratch over an
+// assessment's Versions, under the default policy: the version a new
+// lockfile should lock. The floor is the requirement's own, and it is not
+// treated as a pin, since cargo's resolver honours "=" too.
+func chosen(spec string, r ecosystem.Assessment) updates.Offer {
+	return updates.Choose(updates.Input{
+		V:           Versioning{},
+		Versions:    r.Versions,
+		Floors:      []updates.Floor{{Spec: spec}},
+		Recommended: r.Recommended,
+	}, updates.CompatibleStable)
+}
+
+// TestOracleRequirements checks that the version updates.Choose picks from
+// guget's assessment is the one cargo's resolver locks for the same
+// requirement, for caret, tilde, wildcard, comparison, and prerelease
+// requirements, with a yanked version in the way.
 func TestOracleRequirements(t *testing.T) {
 	o := newOracle(t, "")
 	t.Logf("%s", cargoVersion(t))
@@ -257,8 +273,8 @@ func TestOracleSearch(t *testing.T) {
 	}
 }
 
-// TestOracleUpdateTarget moves requirements to the Latest version guget
-// reports, refreshes Cargo.lock with RefreshCommands, and checks cargo then
+// TestOracleUpdateTarget moves requirements to the latest version
+// updates.Choose offers (what a writes), refreshes Cargo.lock with RefreshCommands, and checks cargo then
 // accepts the lockfile in --locked mode with that version locked.
 func TestOracleUpdateTarget(t *testing.T) {
 	o := newOracle(t, "")
@@ -269,7 +285,7 @@ func TestOracleUpdateTarget(t *testing.T) {
 			o.mustCargo(t, dir, "generate-lockfile")
 			projects := loadAll(t, a, dir)
 			result := a.Assess(context.Background(), projects)
-			latest := result[0][0].Latest
+			latest := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0]).Latest
 			change, err := a.UpdateVersion(projects[0], 0, latest)
 			if err != nil {
 				t.Fatal(err)

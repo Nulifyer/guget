@@ -176,10 +176,11 @@ func TestCredentialsMatchTheTools(t *testing.T) {
 				a := oracleAdapter(srv, home, gugetEnv)
 				p := loadOne(t, a, manifest)
 				r := a.Assess(context.Background(), []ecosystem.Project{p})[0][0]
-				t.Logf("%s: tool %q, guget %q %s", c.name, pick, r.Wanted, r.Err)
+				got := chosen(p.Dependencies[0].EffectiveSpec, r).Candidate
+				t.Logf("%s: tool %q, guget %q %s", c.name, pick, got, r.Err)
 				if with {
-					if r.Err != "" || r.Wanted != pick {
-						t.Errorf("guget Wanted %q (%s); %s picks %q", r.Wanted, r.Err, c.tool, pick)
+					if r.Err != "" || got != pick {
+						t.Errorf("guget chose %q (%s); %s picks %q", got, r.Err, c.tool, pick)
 					}
 				} else if !strings.Contains(r.Err, "credentials missing or refused") {
 					t.Errorf("guget without credentials: %+v", r)
@@ -195,8 +196,8 @@ func TestCredentialsMatchTheTools(t *testing.T) {
 }
 
 // TestIncludesMatchPip compares the requirements guget reads through -r
-// and -c, and the versions it wants for them, with what pip install
-// --dry-run and uv pip compile select for the same files.
+// and -c, and the versions updates.Choose picks for them, with what pip
+// install --dry-run and uv pip compile select for the same files.
 func TestIncludesMatchPip(t *testing.T) {
 	python := tool(t, "python3")
 	uv := tool(t, "uv")
@@ -234,7 +235,7 @@ func TestIncludesMatchPip(t *testing.T) {
 		if results[i].Err != "" {
 			t.Fatalf("%s: %s", d.Name, results[i].Err)
 		}
-		got[normalize(d.Name)] = results[i].Wanted
+		got[normalize(d.Name)] = chosen(d.EffectiveSpec, results[i]).Candidate
 	}
 	t.Logf("pip %v\nuv %v\nguget %v", pip, uvPicks, got)
 	for name, picks := range map[string]map[string]string{"pip": pip, "uv": uvPicks} {

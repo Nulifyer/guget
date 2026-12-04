@@ -174,7 +174,7 @@ func TestInformationalAdvisoryRowIsNotVulnerableInTheTUI(t *testing.T) {
 		Ecosystem: ecosystem.NPM, Name: "app", Manifest: "/w/package.json",
 		Dependencies: []ecosystem.Dependency{behindDependency("atty", "0.2.14", "0.2.14")},
 	}}
-	p.assessments = []ecosystem.Assessment{{Wanted: "0.2.14", Latest: "0.2.14", Advisories: []ecosystem.Advisory{{
+	p.assessments = []ecosystem.Assessment{{Versions: npmVersions("0.2.14"), Advisories: []ecosystem.Advisory{{
 		ID: "RUSTSEC-2024-0375", Aliases: []string{}, Title: "`atty` is unmaintained", Severity: "unknown",
 		URL: "https://osv.dev/vulnerability/RUSTSEC-2024-0375", Range: "*", Informational: "unmaintained",
 	}}}}

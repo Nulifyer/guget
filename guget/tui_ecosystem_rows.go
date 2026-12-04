@@ -70,15 +70,18 @@ func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
 			rows = append(rows, row)
 		}
 	}
+	for _, row := range rows {
+		if len(row.eco.refs) > 1 {
+			row.eco.versions() // choose for every project the row stands for
+		}
+	}
 	return rows
 }
 
 func newEcoPackageRow(p *ecoProject, i int) packageRow {
 	dep := p.project.Dependencies[i]
 	e := &ecoRow{refs: []ecoRef{{p, i}}, dep: dep}
-	if i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i]) {
-		e.assessment = &p.assessments[i]
-	}
+	e.assessment = e.refs[0].assessment()
 	row := packageRow{
 		ref:    PackageReference{Name: dep.Name, Requested: dep.Spec},
 		source: ecoSourceLabel(p.adapter, dep),
@@ -127,9 +130,40 @@ func vulnerabilityCount(advisories []ecosystem.Advisory) int {
 }
 
 // versions fills current, update, stable, and target from the declaration
-// and the assessment.
+// and the assessments of every project the row stands for.
 func (r *ecoRow) versions() {
-	r.ecoVersions = computeEcoVersions(r.dep, r.assessment, r.versioning(), r.project().updateTarget)
+	assessments := []*ecosystem.Assessment{r.assessment}
+	for _, ref := range r.refs[1:] {
+		assessments = append(assessments, ref.assessment())
+	}
+	r.ecoVersions = computeEcoVersions(r.dep, assessments, r.versioning(), r.project().adapter.Info(), r.project().updateTarget)
+}
+
+// assessment is the reference's current assessment, or nil while it loads
+// or after its manifest changed.
+func (ref ecoRef) assessment() *ecosystem.Assessment {
+	p := ref.project
+	if ref.index < len(p.assessments) && (ref.index >= len(p.stale) || !p.stale[ref.index]) {
+		return &p.assessments[ref.index]
+	}
+	return nil
+}
+
+// notOfferedWhy completes "Nothing newer ..." for a row whose only newer
+// version is a's: outside the spec, or one the project's platforms cannot
+// use.
+func (r *ecoRow) notOfferedWhy() string {
+	if r.offer.LatestCompat == ecosystem.Incompatible {
+		return "that this project can use"
+	}
+	return "within " + r.dep.EffectiveSpec
+}
+
+// offersUpdate reports whether u or a has a version to write that the row
+// counts as an update: a latest version that only passes the spec does,
+// one the project's platforms cannot use does not unless u also has one.
+func (r *ecoRow) offersUpdate() bool {
+	return r.update != "" || (r.stable != "" && r.offer.LatestCompat != ecosystem.Incompatible)
 }
 
 // versioning is the version rules of the row's ecosystem.
@@ -266,15 +300,19 @@ func (r *ecoRow) status(row packageRow) (string, style.Style) {
 		return "⇑", stylePurple
 	case r.update != "":
 		return "↑", styleYellow
-	case r.stable != "":
+	case r.offersUpdate():
+		// Only a has a version: outside the spec. A latest version the
+		// project's platforms cannot use is not offered, as NuGet's
+		// incompatible versions are not.
 		return "⇑", stylePurple
 	case r.target == "" && (r.dep.Source == "" || r.current == ""):
 		// Nothing to compare: a workspace link, or a declaration with no
 		// version of its own (BOM-managed). ✓ would claim it was checked.
 		return "-", styleMuted
-	case r.assessment != nil && r.assessment.Wanted == "" && r.assessment.Latest == "":
-		// No registry was asked (a build with no repositories): nothing
-		// says the row is current.
+	case r.assessment != nil && r.target == "" && r.offer.Latest == "":
+		// No registry was asked (a build with no repositories), or the
+		// projects of a merged row share no version: nothing says the
+		// row is current.
 		return "?", styleMuted
 	}
 	return "✓", styleGreen

@@ -138,7 +138,7 @@ func TestStableUpdateTargetMovesUPastTheRange(t *testing.T) {
 	} {
 		p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, updateTarget: tc.policy,
 			project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Manifest: "package.json", Dependencies: []ecosystem.Dependency{dep}},
-			assessments: []ecosystem.Assessment{{Wanted: "18.3.1", Latest: "19.0.0"}}}
+			assessments: []ecosystem.Assessment{{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")}}}
 		e := newEcoPackageRow(p, 0).eco
 		if e.update != tc.update || e.stable != tc.stable {
 			t.Errorf("%s: update %q stable %q; want %q %q", tc.policy, e.update, e.stable, tc.update, tc.stable)

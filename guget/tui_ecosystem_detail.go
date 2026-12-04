@@ -125,8 +125,17 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	}
 	if e.stable != "" && !e.readOnly() {
 		if rewritten, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.stable); ok {
+			why := fmt.Sprintf("%s is outside %s.", e.stable, dep.EffectiveSpec)
+			if e.offer.LatestCompat == ecosystem.Incompatible {
+				// Platforms is a rust-version or requires-python; Go's
+				// go line is not listed there.
+				why = fmt.Sprintf("%s does not run on what this project declares.", e.stable)
+				if len(p.project.Platforms) > 0 {
+					why = fmt.Sprintf("%s does not run on what this project declares (%s).", e.stable, strings.Join(p.project.Platforms, ", "))
+				}
+			}
 			s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
-			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("%s is outside %s. Press a to rewrite it to %s.", e.stable, dep.EffectiveSpec, rewritten), w)) + "\n\n")
+			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("%s Press a to rewrite it to %s.", why, rewritten), w)) + "\n\n")
 		}
 	}
 	vendored := dep.Role == ecosystem.RoleVendored
@@ -172,13 +181,21 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleMuted.Render("Updating") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
 	}
-	if a := e.assessment; a != nil && (a.Wanted != "" || a.Latest != "") {
+	if o := e.offer; o.Candidate != "" || o.Latest != "" {
 		s.WriteString(styleMuted.Render("Available") + "\n")
-		if a.Wanted != "" {
-			s.WriteString(styleText.Render(a.Wanted) + styleSubtle.Render("  newest in range") + "\n")
+		// The policy's choice is "in range" only when the spec limits it.
+		inRange := p.updateTarget != UpdateTargetStable && !p.adapter.Info().UpdatePastSpec &&
+			!dep.Pinned && dep.Role != ecosystem.RoleVendored
+		showCandidate := o.Candidate != "" && (o.Candidate != o.Latest || inRange)
+		if showCandidate {
+			what := "newest in range"
+			if !inRange {
+				what = "newest usable"
+			}
+			s.WriteString(styleText.Render(o.Candidate) + styleSubtle.Render("  "+what+changeLabel(o.Update, o.UpdateChange)) + "\n")
 		}
-		if a.Latest != "" && a.Latest != a.Wanted {
-			s.WriteString(styleText.Render(a.Latest) + styleSubtle.Render("  latest stable") + "\n")
+		if o.Latest != "" && (!showCandidate || o.Latest != o.Candidate) {
+			s.WriteString(styleText.Render(o.Latest) + styleSubtle.Render("  latest stable"+changeLabel(o.LatestUpdate, o.LatestChange)) + "\n")
 		}
 		s.WriteString("\n")
 	}
@@ -283,6 +300,16 @@ func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
 		}
 	}
 	return count
+}
+
+// changeLabel names how far an update moves the row, after the version it
+// describes: " · minor". Empty when update is not an update or its size is
+// unknown.
+func changeLabel(update string, change ecosystem.Change) string {
+	if update == "" || change == ecosystem.ChangeUnknown {
+		return ""
+	}
+	return " · " + change.String()
 }
 
 // ecoUpdateExplanation says what u and a write, into which file, and what

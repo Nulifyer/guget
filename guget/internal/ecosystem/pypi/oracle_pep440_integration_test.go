@@ -14,6 +14,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/toml"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // packagingOracle answers PEP 440 questions with the packaging library pip
@@ -254,10 +255,14 @@ func TestPEP440MatchesPackaging(t *testing.T) {
 	t.Logf("%d versions, %d comparisons, %d specifiers, %d Floor/Rewrite checks", len(valid), compared, len(oracleSpecs), len(checks))
 }
 
-// TestAssessMatchesPipUVAndPoetry compares guget's Wanted (for each name
-// and spec) with what pip install --dry-run, uv pip compile, and poetry
-// lock select from the same index: yanked versions skipped unless pinned, pre-releases only when
-// asked for or when nothing else matches.
+// TestAssessMatchesPipUVAndPoetry compares what updates.Choose picks from
+// guget's assessment (for each name and spec, from scratch) with what pip
+// install --dry-run, uv pip compile, and poetry lock select from the same
+// index: yanked versions skipped unless pinned, pre-releases only when
+// asked for or when nothing else matches. One difference is accepted: for
+// a bare name whose every release is a prerelease, Choose offers nothing
+// (no spec to fall back on, no installed prerelease to follow), where the
+// tools take the newest prerelease.
 func TestAssessMatchesPipUVAndPoetry(t *testing.T) {
 	python := tool(t, "python3")
 	uv := tool(t, "uv")
@@ -335,12 +340,52 @@ func TestAssessMatchesPipUVAndPoetry(t *testing.T) {
 			if r.Err != "" {
 				t.Fatalf("%s: %s", req, r.Err)
 			}
-			if r.Wanted != want {
-				t.Errorf("%s in a %s project: Wanted = %q; %s picks %q", req, name, r.Wanted, name, want)
+			o := chosen(tc.spec, r)
+			if tc.spec == "" && o.Candidate == "" && onlyPrereleases(r.Versions) && want != "" {
+				t.Logf("%s: Choose offers no prerelease to a bare name; %s picks %q", req, name, want)
+				continue
 			}
-			if tc.spec == "" && r.Latest != want {
-				t.Errorf("%s: Latest = %q; %s picks %q", req, r.Latest, name, want)
+			if name == "pip" && want == "" && (Versioning{}).Prerelease(o.Candidate) && yankedFinalMatches(tc.spec, r.Versions) {
+				// pip decides on prereleases before it drops yanked
+				// versions; Choose drops them first, as uv and Poetry do.
+				t.Logf("%s: pip finds nothing past the yanked final; Choose falls back to %q as uv does", req, o.Candidate)
+				continue
+			}
+			if o.Candidate != want {
+				t.Errorf("%s in a %s project: guget chose %q; %s picks %q", req, name, o.Candidate, name, want)
+			}
+			if tc.spec == "" && o.Latest != want {
+				t.Errorf("%s: guget's latest %q; %s picks %q", req, o.Latest, name, want)
 			}
 		}
 	}
+}
+
+// chosen is what updates.Choose offers a requirement from scratch over an
+// assessment's Versions, under the default policy: the version a new
+// install should select. The floor is the spec's own and is not treated as
+// a pin, since the tools honour == too.
+func chosen(spec string, r ecosystem.Assessment) updates.Offer {
+	return updates.Choose(updates.Input{V: Versioning{}, Versions: r.Versions, Floors: []updates.Floor{{Spec: spec}}, Recommended: r.Recommended}, updates.CompatibleStable)
+}
+
+// yankedFinalMatches reports whether spec matches a final release that is
+// listed as Unlisted (yanked).
+func yankedFinalMatches(spec string, versions []ecosystem.PublishedVersion) bool {
+	for _, v := range versions {
+		if m, _ := (Versioning{}).Matches(spec, v.Version); m && v.Unlisted && !v.Prerelease {
+			return true
+		}
+	}
+	return false
+}
+
+// onlyPrereleases reports whether every listed version is a prerelease.
+func onlyPrereleases(versions []ecosystem.PublishedVersion) bool {
+	for _, v := range versions {
+		if !v.Unlisted && !v.Prerelease {
+			return false
+		}
+	}
+	return true
 }

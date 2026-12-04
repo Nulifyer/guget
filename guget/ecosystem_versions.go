@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // ecoVersions is what guget offers for one dependency of an ecosystem other
@@ -13,16 +14,21 @@ type ecoVersions struct {
 	// current is the version the dependency is at: the installed version,
 	// or the spec's own version when that is newer (the lockfile is behind).
 	current string
-	// update is what u (and update --latest) writes: the newest version the
-	// spec allows, or for an exact version (LibMan) the latest; under the
-	// stable update target, the latest. stable is what a (and update
-	// --latest-stable) writes when newer still: the latest, outside the
-	// spec's range.
+	// update is what u (and update --latest) writes: updates.Choose's
+	// update under the update-target policy, which stays within the spec
+	// unless the ecosystem's specs name one exact version (LibMan, Maven).
+	// stable is what a (and update --latest-stable) writes when newer
+	// still: the latest stable version (npm: no newer than the latest
+	// dist-tag), outside the spec's range or past what the project's
+	// platforms can use.
 	update, stable string
 	// target is the first version offered: update, or the version the spec
 	// allows when it is not newer than current.
 	target string
 	stale  bool // the lockfile resolves an older version than the spec asks
+	// offer is updates.Choose's result the versions above come from; zero
+	// until the first assessment answers.
+	offer updates.Offer
 }
 
 // lockfileBehind reports whether dep's lockfile resolves an older version
@@ -112,48 +118,159 @@ func padAssessments(results [][]ecosystem.Assessment, projects []ecosystem.Proje
 	return out
 }
 
-// computeEcoVersions works out dep's versions from its assessment (nil or
-// failed: only current is known) under the update-target policy.
-func computeEcoVersions(dep ecosystem.Dependency, a *ecosystem.Assessment, v ecosystem.Versioning, policy UpdateTarget) ecoVersions {
+// computeEcoVersions works out dep's versions under the update-target
+// policy from updates.Choose over its assessments: one for a project's row,
+// or one per project for an All Projects row that merges the same
+// declaration (same spec, resolved version, and source) in several
+// projects. Only current is known while the first assessment is missing or
+// failed; later ones that are missing or failed are left out.
+func computeEcoVersions(dep ecosystem.Dependency, assessments []*ecosystem.Assessment, v ecosystem.Versioning, info ecosystem.Info, policy UpdateTarget) ecoVersions {
 	var r ecoVersions
 	versionNewer := func(a, b string) bool { return ecosystem.Newer(v, a, b) }
-	floor := v.Floor(dep.EffectiveSpec)
+	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}
 	if dep.Role == ecosystem.RoleVendored {
-		floor = dep.Resolved // the files are the version
+		// The files are the version, and no spec limits a move.
+		floor.Spec = ""
 	}
 	r.current = dep.Resolved
 	if requested, behind := lockfileBehind(dep, v); behind {
 		r.stale, r.current = true, requested
-	} else if floor != "" && r.current == "" {
-		r.current = floor
+	} else if r.current == "" && dep.Role != ecosystem.RoleVendored {
+		r.current = v.Floor(dep.EffectiveSpec)
 	}
-	if a == nil || a.Err != "" {
+	floor.Version = r.current
+	if len(assessments) == 0 || assessments[0] == nil || assessments[0].Err != "" {
 		return r
 	}
-	candidate := a.Wanted
-	if candidate == "" && floor != "" {
-		candidate = a.Latest // an exact version: LibMan, or npm without a range
+	in := updates.Input{
+		V:           v,
+		Versions:    commonVersions(v, assessments),
+		Floors:      []updates.Floor{floor},
+		PastSpec:    info.UpdatePastSpec,
+		Recommended: recommendedOf(v, assessments),
 	}
-	if candidate != "" && (r.current == "" || !versionNewer(r.current, candidate)) {
-		r.target = candidate
-		if r.current != "" && versionNewer(candidate, r.current) {
-			r.update = candidate
-		}
+	o := updates.Choose(in, policy)
+	r.offer = o
+	if r.current == "" && floor.Spec == "" {
+		// Nothing to compare: vendored files that name no version, or a
+		// declaration whose version comes from elsewhere (a BOM).
+		return r
+	}
+	if o.Candidate != "" && (r.current == "" || !versionNewer(r.current, o.Candidate)) {
+		r.target = o.Candidate
+	}
+	if r.current != "" {
+		// A spec with no version of its own ("*") has nothing to be newer
+		// than.
+		r.update = o.Update
 	}
 	best := r.current
 	if r.target != "" && (best == "" || versionNewer(r.target, best)) {
 		best = r.target
 	}
-	if a.Latest != "" && best != "" && versionNewer(a.Latest, best) {
-		r.stable = a.Latest
-	}
-	// The stable update target moves past the declared range, as a does.
-	// compatible and compatible-stable both stay within it: the range is
-	// what the project declares it is compatible with.
-	if policy == UpdateTargetStable && r.stable != "" {
-		r.update, r.target, r.stable = r.stable, r.stable, ""
+	// a writes the latest when it is newer still: outside the spec's
+	// range, or past what the project's platforms can use. Under the
+	// stable policy u already writes it.
+	if o.LatestUpdate != "" && best != "" && versionNewer(o.LatestUpdate, best) {
+		r.stable = o.LatestUpdate
 	}
 	return r
+}
+
+// commonVersions is the version list Choose works over for a row's
+// assessments, newest first: the one list, or for several the versions
+// every list has, Unlisted when any list says so and with the worst
+// compatibility of any project. Missing and failed assessments are left
+// out.
+func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment) []ecosystem.PublishedVersion {
+	var lists [][]ecosystem.PublishedVersion
+	for _, a := range assessments {
+		if a == nil || a.Err != "" {
+			continue
+		}
+		if len(lists) > 0 && sameList(lists[0], a.Versions) {
+			continue // adapters share one list between projects
+		}
+		lists = append(lists, a.Versions)
+	}
+	if len(lists) <= 1 {
+		if len(lists) == 0 {
+			return nil
+		}
+		return lists[0]
+	}
+	out := make([]ecosystem.PublishedVersion, 0, len(lists[0]))
+	for _, pv := range lists[0] {
+		keep := true
+		for _, other := range lists[1:] {
+			match, ok := findVersion(v, other, pv.Version)
+			if !ok {
+				keep = false
+				break
+			}
+			pv.Unlisted = pv.Unlisted || match.Unlisted
+			pv.Compat = worseCompat(pv.Compat, match.Compat)
+		}
+		if keep {
+			out = append(out, pv)
+		}
+	}
+	return out
+}
+
+func sameList(a, b []ecosystem.PublishedVersion) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// findVersion finds version in list, by the ecosystem's equality where it
+// can compare them and by spelling otherwise.
+func findVersion(v ecosystem.Versioning, list []ecosystem.PublishedVersion, version string) (ecosystem.PublishedVersion, bool) {
+	for _, pv := range list {
+		if pv.Version == version {
+			return pv, true
+		}
+	}
+	for _, pv := range list {
+		if c, ok := v.Compare(pv.Version, version); ok && c == 0 {
+			return pv, true
+		}
+	}
+	return ecosystem.PublishedVersion{}, false
+}
+
+// worseCompat is the less usable of two compatibilities; unknown counts as
+// compatible.
+func worseCompat(a, b ecosystem.Compatibility) ecosystem.Compatibility {
+	rank := func(c ecosystem.Compatibility) int {
+		switch c {
+		case ecosystem.Incompatible:
+			return 3
+		case ecosystem.Fallback:
+			return 2
+		case ecosystem.Compatible:
+			return 1
+		}
+		return 0
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
+}
+
+// recommendedOf is the oldest of the assessments' Recommended pointers, so
+// a merged row's latest is one every project's registry recommends.
+func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) string {
+	out := ""
+	for _, a := range assessments {
+		if a == nil || a.Err != "" || a.Recommended == "" {
+			continue
+		}
+		if out == "" || ecosystem.Newer(v, out, a.Recommended) {
+			out = a.Recommended
+		}
+	}
+	return out
 }
 
 // ecoUpdateTarget is what u writes for one row, the newest version its spec

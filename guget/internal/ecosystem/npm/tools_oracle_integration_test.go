@@ -33,6 +33,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 type fakeVersion struct {
@@ -1112,9 +1113,14 @@ func TestGraphMatchesTheTool(t *testing.T) {
 }
 
 // TestAssessMatchesNpmOutdated installs old exact versions, widens the
-// ranges, and compares guget's Wanted and Latest with npm outdated, which
-// picks the wanted version the way npm install does: the latest tag when
-// the range allows it, a version that is not deprecated over one that is.
+// ranges, and compares what updates.Choose offers from guget's assessment
+// with npm outdated. npm picks the wanted version the way npm install
+// does: the latest tag when the range allows it, a version that is not
+// deprecated over one that is. guget's u takes the newest version the
+// range allows instead (the update-target policy), so wanted must be a
+// listed version the range matches, and u may pass it only for one of
+// those two preferences. a is capped by the latest tag, so it equals npm's
+// latest.
 func TestAssessMatchesNpmOutdated(t *testing.T) {
 	e := newToolEnv(t, "npm", startOracleRegistry(t))
 	pins := map[string][2]string{
@@ -1156,12 +1162,44 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 			t.Errorf("npm outdated does not list %s", dep.Name)
 			continue
 		}
-		if got := results[i]; got.Wanted != want.Wanted || got.Latest != want.Latest || got.Err != "" {
-			t.Errorf("%s %s: guget wanted %q latest %q (err %q), npm outdated wanted %q latest %q",
-				dep.Name, dep.Spec, got.Wanted, got.Latest, got.Err, want.Wanted, want.Latest)
+		got := results[i]
+		if got.Err != "" {
+			t.Errorf("%s: %s", dep.Name, got.Err)
+			continue
+		}
+		o := updates.Choose(updates.Input{
+			V:           Versioning{},
+			Versions:    got.Versions,
+			Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
+			Recommended: got.Recommended,
+		}, updates.CompatibleStable)
+		if o.Latest != want.Latest {
+			t.Errorf("%s %s: guget's latest %q, npm outdated latest %q", dep.Name, dep.Spec, o.Latest, want.Latest)
+		}
+		wanted := listed(got.Versions, want.Wanted)
+		if m, _ := (Versioning{}).Matches(dep.EffectiveSpec, want.Wanted); wanted == nil || wanted.Unlisted || !m {
+			t.Errorf("%s %s: npm wants %q, which guget does not list as a version the range matches", dep.Name, dep.Spec, want.Wanted)
+			continue
+		}
+		switch candidate := listed(got.Versions, o.Candidate); {
+		case candidate == nil || ecosystem.Newer(Versioning{}, want.Wanted, o.Candidate):
+			t.Errorf("%s %s: guget offers %q, older than npm's wanted %q", dep.Name, dep.Spec, o.Candidate, want.Wanted)
+		case o.Candidate != want.Wanted && want.Wanted != got.Recommended && candidate.Deprecated == "":
+			t.Errorf("%s %s: guget offers %q, npm wants %q, which is neither the latest tag nor avoiding a deprecation",
+				dep.Name, dep.Spec, o.Candidate, want.Wanted)
 		}
 	}
 	t.Logf("%d dependencies agree with npm outdated", len(p.Dependencies))
+}
+
+// listed is the entry of versions for version, or nil.
+func listed(versions []ecosystem.PublishedVersion, version string) *ecosystem.PublishedVersion {
+	for i := range versions {
+		if versions[i].Version == version {
+			return &versions[i]
+		}
+	}
+	return nil
 }
 
 // TestVersioningMatchesNodeSemver checks Floor against node-semver's

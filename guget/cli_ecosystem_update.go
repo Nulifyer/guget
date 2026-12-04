@@ -110,7 +110,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
 			if row.eco.update == "" && row.eco.stable != "" {
-				warnings = append(warnings, fmt.Sprintf("nothing newer within %s; --latest-stable updates %s to %s", row.eco.dep.EffectiveSpec, packageID, row.eco.stable))
+				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest-stable updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.stable))
 				break
 			}
 		}

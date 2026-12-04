@@ -235,7 +235,7 @@ func TestEcoListRowFollowsTheTUIVersions(t *testing.T) {
 		p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, updateTarget: tc.policy,
 			project: ecosystem.Project{Ecosystem: ecosystem.NPM, Name: "web", Manifest: "/w/package.json", Dependencies: []ecosystem.Dependency{dep, vendored}},
 			assessments: []ecosystem.Assessment{
-				{Wanted: "18.3.1", Latest: "19.0.0", Deprecated: "use 19", AdvisoryErr: "osv.dev: 503"},
+				{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0"), Deprecated: "use 19", AdvisoryErr: "osv.dev: 503"},
 				{Err: "no npm package jquery-ui"},
 			}}
 		row := ecoListRow(p, 0, true)
@@ -270,7 +270,7 @@ func TestPlanEcoUpdateRecordsUnchangedDeclarations(t *testing.T) {
 		VersionOwner: "/w/package.json", Source: "https://registry.npmjs.org/", Edit: ecosystem.EditSupport{Supported: true}}
 	p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, updateTarget: UpdateTargetCompatibleStable,
 		project:     ecosystem.Project{Ecosystem: ecosystem.NPM, Name: "web", Manifest: "/w/package.json", Dependencies: []ecosystem.Dependency{dep}},
-		assessments: []ecosystem.Assessment{{Wanted: "18.3.1", Latest: "18.3.1"}}}
+		assessments: []ecosystem.Assessment{{Versions: npmVersions("18.3.1", "18.2.0")}}}
 	up, err := planEcoUpdate([]ecoRef{{p, 0}}, func(row packageRow) (string, bool) { return ecoUpdateTarget(row.eco, true), false })
 	if err != nil {
 		t.Fatal(err)

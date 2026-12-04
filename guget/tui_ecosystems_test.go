@@ -32,10 +32,10 @@ func newMixedEcosystemApp(t *testing.T) (*App, string) {
 	mustWriteFile(t, filepath.Join(root, "Web", "wwwroot", "lib", "bootstrap", "dist", "js", "bootstrap.js"), "/*!\n  * Bootstrap v5.3.3 (https://getbootstrap.com/)\n  */\n")
 
 	assessments := map[string]ecosystem.Assessment{
-		"react":     {Wanted: "18.3.1", Latest: "19.0.0"},
-		"vite":      {Wanted: "5.4.21", Latest: "5.4.21", Advisories: []ecosystem.Advisory{{Title: "fs.deny bypass", Severity: "moderate", URL: "https://github.com/advisories/GHSA-test"}}},
-		"jquery":    {Latest: "3.7.1"},
-		"bootstrap": {Latest: "5.3.8"},
+		"react":     {Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")},
+		"vite":      {Versions: npmVersions("5.4.21", "5.0.0"), Advisories: []ecosystem.Advisory{{Title: "fs.deny bypass", Severity: "moderate", URL: "https://github.com/advisories/GHSA-test"}}},
+		"jquery":    {Versions: npmVersions("3.7.1", "3.5.1")},
+		"bootstrap": {Versions: npmVersions("5.3.8", "5.3.3")},
 	}
 	load := loadEcosystemProjects(root, newEcosystemAdapters(),
 		[]string{filepath.Join(root, "ClientApp", "package.json"), filepath.Join(root, "Web", "libman.json")},
@@ -285,11 +285,12 @@ func TestLockfileRefreshNamesTheChangedDependencies(t *testing.T) {
 // versioningAdapter is an adapter that only knows its version rules.
 type versioningAdapter struct {
 	ecosystem.Adapter
-	v ecosystem.Versioning
+	v    ecosystem.Versioning
+	info ecosystem.Info
 }
 
 func (a versioningAdapter) Versioning() ecosystem.Versioning { return a.v }
-func (versioningAdapter) Info() ecosystem.Info               { return ecosystem.Info{} }
+func (a versioningAdapter) Info() ecosystem.Info             { return a.info }
 
 func TestEcoRowVersions(t *testing.T) {
 	for _, tc := range []struct {
@@ -299,19 +300,19 @@ func TestEcoRowVersions(t *testing.T) {
 		current, update, stable, icon string
 	}{
 		{"within range", ecosystem.Dependency{Spec: "^18.2.0", EffectiveSpec: "^18.2.0", Resolved: "18.2.0", Source: "r", Edit: ecosystem.EditSupport{Supported: true}},
-			ecosystem.Assessment{Wanted: "18.3.1", Latest: "18.3.1"}, "18.2.0", "18.3.1", "", "↑"},
+			ecosystem.Assessment{Versions: npmVersions("18.3.1", "18.2.0")}, "18.2.0", "18.3.1", "", "↑"},
 		{"only outside range", ecosystem.Dependency{Spec: "^18.2.0", EffectiveSpec: "^18.2.0", Resolved: "18.3.1", Source: "r", Edit: ecosystem.EditSupport{Supported: true}},
-			ecosystem.Assessment{Wanted: "18.3.1", Latest: "19.0.0"}, "18.3.1", "", "19.0.0", "⇑"},
+			ecosystem.Assessment{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")}, "18.3.1", "", "19.0.0", "⇑"},
 		// After u rewrites the spec and before an install, the spec is ahead
 		// of the lockfile: the row is not offered the same update again.
 		{"lockfile behind spec", ecosystem.Dependency{Spec: "^18.3.1", EffectiveSpec: "^18.3.1", Resolved: "18.2.0", Source: "r", Edit: ecosystem.EditSupport{Supported: true}},
-			ecosystem.Assessment{Wanted: "18.3.1", Latest: "18.3.1"}, "18.3.1", "", "", "✓"},
+			ecosystem.Assessment{Versions: npmVersions("18.3.1", "18.2.0")}, "18.3.1", "", "", "✓"},
 		{"exact LibMan version", ecosystem.Dependency{Kind: "library", Spec: "3.5.1", EffectiveSpec: "3.5.1", Resolved: "3.5.1", Source: "cdnjs", Edit: ecosystem.EditSupport{Supported: true}},
-			ecosystem.Assessment{Latest: "3.7.1"}, "3.5.1", "3.7.1", "", "↑"},
+			ecosystem.Assessment{Versions: npmVersions("3.7.1", "3.5.1")}, "3.5.1", "3.7.1", "", "↑"},
 		{"vendored", ecosystem.Dependency{Kind: "vendored", Resolved: "5.3.3", Source: "vendored"},
-			ecosystem.Assessment{Latest: "5.3.8"}, "5.3.3", "5.3.8", "", "↑"},
+			ecosystem.Assessment{Versions: npmVersions("5.3.8", "5.3.3")}, "5.3.3", "5.3.8", "", "↑"},
 		{"vendored without a version", ecosystem.Dependency{Kind: "vendored", Source: "vendored"},
-			ecosystem.Assessment{Latest: "0.9.1"}, "", "", "", "?"},
+			ecosystem.Assessment{Versions: npmVersions("0.9.1")}, "", "", "", "?"},
 		{"vendored with no npm package", ecosystem.Dependency{Name: "adminLTE", Kind: "vendored", Resolved: "3.0.4", Source: "vendored"},
 			ecosystem.Assessment{Err: "adminLTE: 404 Not Found"}, "3.0.4", "", "", "?"},
 		{"workspace link", ecosystem.Dependency{Spec: "workspace:*", EffectiveSpec: "workspace:*"},
@@ -321,7 +322,9 @@ func TestEcoRowVersions(t *testing.T) {
 			if tc.dep.Kind == "vendored" {
 				tc.dep.Role = ecosystem.RoleVendored
 			}
-			p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}}, project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: []ecosystem.Dependency{tc.dep}}, assessments: []ecosystem.Assessment{tc.a}}
+			// LibMan's specs name one exact version, which an update leaves.
+			info := ecosystem.Info{UpdatePastSpec: tc.dep.Kind == "library"}
+			p := &ecoProject{adapter: versioningAdapter{v: npm.Versioning{}, info: info}, project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: []ecosystem.Dependency{tc.dep}}, assessments: []ecosystem.Assessment{tc.a}}
 			row := newEcoPackageRow(p, 0)
 			e := row.eco
 			if e.current != tc.current || e.update != tc.update || e.stable != tc.stable || row.statusIcon() != tc.icon {
@@ -356,10 +359,10 @@ func TestReloadKeepsAssessmentsOfUnchangedDependencies(t *testing.T) {
 		}
 	}
 	old := &ecoProject{adapter: adapter, project: ecosystem.Project{Dependencies: deps("^1.0.0")},
-		assessments: []ecosystem.Assessment{{Wanted: "1.2.0"}, {Wanted: "1.3.0"}}}
+		assessments: []ecosystem.Assessment{{Versions: npmVersions("1.2.0")}, {Versions: npmVersions("1.3.0")}}}
 	next := &ecoProject{adapter: adapter, project: ecosystem.Project{Dependencies: deps("^2.0.0")}}
 	next.assessments, next.stale = carryAssessments(old, next)
-	if row := newEcoPackageRow(next, 0); row.loading || row.eco.assessment == nil || row.eco.assessment.Wanted != "1.2.0" {
+	if row := newEcoPackageRow(next, 0); row.loading || row.eco.assessment == nil || row.eco.assessment.Versions[0].Version != "1.2.0" {
 		t.Errorf("unchanged a lost its assessment: loading %v", row.loading)
 	}
 	if row := newEcoPackageRow(next, 1); !row.loading {
@@ -402,7 +405,7 @@ func TestEditedDependencyKeepsItsPlaceWhileItLoads(t *testing.T) {
 		list := make([]ecosystem.Assessment, len(p.project.Dependencies))
 		for i, dep := range p.project.Dependencies {
 			if dep.Name == "react" {
-				list[i] = ecosystem.Assessment{Wanted: "18.3.1", Latest: "19.0.0"}
+				list[i] = ecosystem.Assessment{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")}
 			}
 		}
 		assessments = append(assessments, list)
@@ -463,7 +466,7 @@ func assessAllCurrent(m *App, projects []*ecoProject) {
 		list := make([]ecosystem.Assessment, len(p.project.Dependencies))
 		for i, dep := range p.project.Dependencies {
 			if dep.Name == "react" {
-				list[i] = ecosystem.Assessment{Wanted: "18.3.1", Latest: "19.0.0"}
+				list[i] = ecosystem.Assessment{Versions: npmVersions("19.0.0", "18.3.1", "18.2.0")}
 			}
 		}
 		assessments = append(assessments, list)

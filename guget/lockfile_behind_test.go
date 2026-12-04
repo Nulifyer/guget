@@ -27,7 +27,7 @@ func (a *resolvedAdapter) Assess(_ context.Context, projects []ecosystem.Project
 	for i, project := range projects {
 		for _, dep := range project.Dependencies {
 			asked = append(asked, dep.Name+"@"+dep.Resolved)
-			assessment := ecosystem.Assessment{Wanted: "4.13.23", Latest: "4.13.23"}
+			assessment := ecosystem.Assessment{Versions: npmVersions("4.13.23")}
 			if ecosystem.Newer(a.v, "4.13.0", dep.Resolved) {
 				assessment.Advisories = []ecosystem.Advisory{{Title: "bypass in " + dep.Resolved, Severity: "high", Fixed: "4.13.0"}}
 			}

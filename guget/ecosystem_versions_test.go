@@ -1,0 +1,184 @@
+package main
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/gomod"
+	"github.com/nulifyer/guget/internal/ecosystem/libman"
+	"github.com/nulifyer/guget/internal/ecosystem/maven"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+)
+
+// published is an Assessment.Versions list, newest first as adapters give
+// it, with prereleases marked by v.
+func published(v ecosystem.Versioning, versions ...string) []ecosystem.PublishedVersion {
+	out := make([]ecosystem.PublishedVersion, 0, len(versions))
+	for _, version := range versions {
+		out = append(out, ecosystem.PublishedVersion{Version: version, Prerelease: v.Prerelease(version)})
+	}
+	return out
+}
+
+// npmVersions is published under npm's rules.
+func npmVersions(versions ...string) []ecosystem.PublishedVersion {
+	return published(npm.Versioning{}, versions...)
+}
+
+// TestEcoRowsChooseVersions checks that rows of every ecosystem other than
+// NuGet take u's and a's versions from updates.Choose over the assessment's
+// Versions, with the adapter's own version rules and Info. Each case is one
+// where the shared rules choose differently from the adapter's old Wanted
+// and Latest, which the comments give.
+func TestEcoRowsChooseVersions(t *testing.T) {
+	npmAdapter := npm.New(npm.Options{})
+	libmanAdapter := libman.New(libman.Options{NPM: npmAdapter.Registry()})
+	goAdapter := gomod.New(gomod.Options{})
+	cargoAdapter := cargo.New(cargo.Options{})
+	pypiAdapter := pypi.New(pypi.Options{})
+	mavenAdapter := maven.New(maven.Options{})
+	incompatible := func(list []ecosystem.PublishedVersion, versions ...string) []ecosystem.PublishedVersion {
+		for i := range list {
+			if slices.Contains(versions, list[i].Version) {
+				list[i].Compat = ecosystem.Incompatible
+			}
+		}
+		return list
+	}
+	dep := func(spec, resolved string) ecosystem.Dependency {
+		return ecosystem.Dependency{Name: "pkg", Spec: spec, EffectiveSpec: spec, Resolved: resolved, Source: "https://registry.example/",
+			Edit: ecosystem.EditSupport{Supported: true}}
+	}
+	pinned := func(d ecosystem.Dependency) ecosystem.Dependency { d.Pinned = true; return d }
+	for _, tc := range []struct {
+		name    string
+		adapter ecosystem.Adapter
+		dep     ecosystem.Dependency
+		a       ecosystem.Assessment
+		policy  UpdateTarget
+		// update and stable are what u and a write; icon the status.
+		update, stable, icon string
+		change               ecosystem.Change // of u's version, when there is one
+	}{
+		// npm: the latest dist-tag caps a, not u. Old: Wanted followed
+		// npm-pick-manifest to the tag, 1.4.0.
+		{name: "npm u passes the latest tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"),
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "2.0.0", "1.5.0", "1.4.0", "1.0.0"), Recommended: "1.4.0"},
+			update: "1.5.0", icon: "↑", change: ecosystem.ChangeMinor},
+		// npm under stable: u is the latest, which the tag still caps.
+		// Old: Latest, the tag, which is the same here.
+		{name: "npm stable stops at the tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"), policy: UpdateTargetStable,
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "2.0.0", "1.5.0", "1.4.0", "1.0.0"), Recommended: "1.4.0"},
+			update: "1.4.0", icon: "↑", change: ecosystem.ChangeMinor},
+		// LibMan names one exact version, which u leaves; a prerelease the
+		// CDN calls its current version is not offered to a stable
+		// reference. Old: u wrote the CDN's version, 4.0.0-beta.1.
+		{name: "LibMan skips a prerelease", adapter: libmanAdapter, dep: dep("3.5.1", "3.5.1"),
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "4.0.0-beta.1", "3.7.1", "3.5.1")},
+			update: "3.7.1", icon: "↑", change: ecosystem.ChangeMinor},
+		// A reference written at a prerelease gets newer prereleases until
+		// a newer stable exists. Old: u wrote the CDN's version, 3.7.1.
+		{name: "LibMan follows a prerelease", adapter: libmanAdapter, dep: dep("4.0.0-beta.1", "4.0.0-beta.1"),
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "4.0.0-beta.2", "4.0.0-beta.1", "3.7.1")},
+			update: "4.0.0-beta.2", icon: "↑", change: ecosystem.ChangePatch},
+		// Go: a version whose go line the project does not meet is
+		// neither u's target nor an update. Old: Latest v1.3.0 made the
+		// row ⇑.
+		{name: "Go leaves an incompatible go line", adapter: goAdapter, dep: dep("v1.2.0", "v1.2.0"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(gomod.Versioning{}, "v1.3.0", "v1.2.0", "v1.0.0"), "v1.3.0")},
+			stable: "v1.3.0", icon: "✓"},
+		{name: "Go updates within its go line", adapter: goAdapter, dep: dep("v1.0.0", "v1.0.0"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(gomod.Versioning{}, "v1.3.0", "v1.2.0", "v1.0.0"), "v1.3.0")},
+			update: "v1.2.0", stable: "v1.3.0", icon: "⇑", change: ecosystem.ChangeMinor},
+		// Cargo: an exact pin does not limit u, which stays within the
+		// rust-version. Old: Wanted was the pin itself, so only a moved it,
+		// to 1.10.0.
+		{name: "Cargo moves a pin within rust-version", adapter: cargoAdapter, dep: pinned(dep("=1.5.4", "1.5.4")),
+			a:      ecosystem.Assessment{Versions: incompatible(published(cargo.Versioning{}, "1.10.0", "1.9.0", "1.5.4"), "1.10.0")},
+			update: "1.9.0", stable: "1.10.0", icon: "⇑", change: ecosystem.ChangeMinor},
+		// Python: requires-python. Old: Latest 3.0 ignored it and made the
+		// row ⇑.
+		{name: "Python leaves an unsupported requires-python", adapter: pypiAdapter, dep: dep(">=2.0", "2.5"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(pypi.Versioning{}, "3.0", "2.5", "2.0"), "3.0")},
+			stable: "3.0", icon: "✓"},
+		// Python: an == pin moves with u. Old: Wanted was the pin.
+		{name: "Python moves a pin", adapter: pypiAdapter, dep: pinned(dep("==2.0", "2.0")),
+			a:      ecosystem.Assessment{Versions: incompatible(published(pypi.Versioning{}, "3.0", "2.5", "2.0"), "3.0")},
+			update: "2.5", stable: "3.0", icon: "⇑", change: ecosystem.ChangeMinor},
+		// Maven: a reference at a release candidate gets the next one.
+		// Old: Latest was the newest release, 1.5.0, older than the
+		// reference, so nothing was offered.
+		{name: "Maven follows a release candidate", adapter: mavenAdapter, dep: dep("2.0.0-RC1", "2.0.0-RC1"),
+			a:      ecosystem.Assessment{Versions: published(maven.Versioning{}, "2.0.0-RC2", "2.0.0-RC1", "1.5.0")},
+			update: "2.0.0-RC2", icon: "↑", change: ecosystem.ChangePatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.policy
+			if policy == "" {
+				policy = UpdateTargetCompatibleStable
+			}
+			for i := range tc.a.Versions {
+				if tc.a.Versions[i].Prerelease != tc.adapter.Versioning().Prerelease(tc.a.Versions[i].Version) {
+					t.Fatalf("%s: prerelease flag disagrees with %s's rules", tc.a.Versions[i].Version, tc.adapter.ID())
+				}
+			}
+			p := &ecoProject{adapter: tc.adapter, updateTarget: policy,
+				project:     ecosystem.Project{Ecosystem: tc.adapter.ID(), Name: "app", Manifest: "/w/manifest", Dependencies: []ecosystem.Dependency{tc.dep}},
+				assessments: []ecosystem.Assessment{tc.a}}
+			row := newEcoPackageRow(p, 0)
+			e := row.eco
+			if e.update != tc.update || e.stable != tc.stable || row.statusIcon() != tc.icon {
+				t.Errorf("update %q stable %q icon %q; want %q %q %q", e.update, e.stable, row.statusIcon(), tc.update, tc.stable, tc.icon)
+			}
+			if tc.update != "" && e.offer.UpdateChange != tc.change {
+				t.Errorf("u's change %s, want %s", e.offer.UpdateChange, tc.change)
+			}
+			// The CLI reports the same versions.
+			cli := ecoListRow(p, 0, true)
+			if got := derefString(cli.UpdateTarget); got != tc.update {
+				t.Errorf("CLI updateTarget %q, want %q", got, tc.update)
+			}
+		})
+	}
+}
+
+// TestMergedEcoRowChoosesForEveryProject checks an All Projects row that
+// stands for one declaration in two Python projects: u takes only a
+// version both indexes list and both projects' requires-python allows.
+func TestMergedEcoRowChoosesForEveryProject(t *testing.T) {
+	adapter := pypi.New(pypi.Options{})
+	d := ecosystem.Dependency{Name: "pkg", Spec: ">=2.0", EffectiveSpec: ">=2.0", Resolved: "2.0", Source: "https://pypi.org/simple/",
+		Edit: ecosystem.EditSupport{Supported: true}}
+	project := func(name string, versions []ecosystem.PublishedVersion) *ecoProject {
+		return &ecoProject{adapter: adapter, updateTarget: UpdateTargetCompatibleStable,
+			project:     ecosystem.Project{Ecosystem: ecosystem.PyPI, Name: name, Manifest: "/w/" + name + "/pyproject.toml", Dependencies: []ecosystem.Dependency{d}},
+			assessments: []ecosystem.Assessment{{Versions: versions}}}
+	}
+	modern := project("modern", published(pypi.Versioning{}, "3.1", "3.0", "2.6", "2.5", "2.0"))
+	legacy := project("legacy", published(pypi.Versioning{}, "3.0", "2.6", "2.5", "2.0"))
+	legacy.assessments[0].Versions[1].Compat = ecosystem.Incompatible // 2.6 needs a newer Python
+	rows := (&App{}).ecoRows([]*ecoProject{modern, legacy}, true)
+	if len(rows) != 1 || len(rows[0].eco.refs) != 2 {
+		t.Fatalf("rows = %d, want one merged row", len(rows))
+	}
+	e := rows[0].eco
+	// 3.1 is not in legacy's index and 2.6 is not usable there; 3.0 and
+	// 2.5 are. The spec allows 3.0.
+	if e.update != "3.0" || e.offer.Latest != "3.0" || e.offer.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("update %q latest %q change %s; want 3.0, 3.0, major", e.update, e.offer.Latest, e.offer.UpdateChange)
+	}
+	// Each project alone is offered its own newest.
+	if e := newEcoPackageRow(modern, 0).eco; e.update != "3.1" {
+		t.Errorf("modern alone: update %q, want 3.1", e.update)
+	}
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
