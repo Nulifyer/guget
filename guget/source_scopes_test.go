@@ -197,7 +197,7 @@ func TestScopedMetadataSharesFetchesForTheSameSources(t *testing.T) {
 	}
 	services := feeds.services(t, "private", "public")
 	mapping := snapshot.SourceMapping
-	scopes := mapping.scopesForPaths(secure, other)
+	scopes := mapping.ScopesForPaths(secure, other)
 	if len(scopes) != 2 {
 		t.Fatalf("scopes = %v", scopes)
 	}

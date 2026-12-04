@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/nulifyer/guget/internal/nugetconfig"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 )
 
 // Include every loaded package/import owner, plus ancestor configuration paths

@@ -139,7 +139,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 
 	before := m.packageSelection()
 	offset := m.detail.vp.YOffset()
-	previousScopes := m.ctx.SourceMapping.packageScopesFor(m.ctx.ParsedProjects, m.ctx.PropsProjects)
+	previousScopes := packageScopesFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, m.ctx.PropsProjects)
 	m.applyWorkspaceSnapshot(msg.snapshot)
 	m.startEcosystemLoad(msg.snapshot)
 	m.workspaceStale = false
@@ -261,7 +261,7 @@ func (m *App) startPackageFetch(names []string, initial bool) {
 
 	ctx, cancel := context.WithCancel(m.lifecycle)
 	m.metadataCancel = cancel
-	scopes := m.ctx.SourceMapping.packageScopesFor(m.ctx.ParsedProjects, m.ctx.PropsProjects)
+	scopes := packageScopesFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, m.ctx.PropsProjects)
 	fetchPackageMetadataAsync(ctx, m.send, m.workspaceGeneration, m.ctx.NugetServices, m.ctx.SourceMapping, scopes, names)
 }
 

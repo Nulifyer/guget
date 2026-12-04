@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/nugetconfig"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 )
 
 func nugetOrgService(t *testing.T) *NugetService {

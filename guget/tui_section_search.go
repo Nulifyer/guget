@@ -421,11 +421,11 @@ func (s *packageSearch) fetchPackageCmd(id, source string) ui.Effect {
 	// audit sources, or every project's, list.
 	scope := workspaceScope
 	if project := s.app.selectedProject(); project != nil {
-		if scopes := s.app.ctx.SourceMapping.scopesForPaths(project.FilePath); len(scopes) == 1 {
+		if scopes := s.app.ctx.SourceMapping.ScopesForPaths(project.FilePath); len(scopes) == 1 {
 			scope = scopes[0]
 		}
 	}
-	vulnerabilitySources := s.app.ctx.SourceMapping.vulnerabilitySources(scope)
+	vulnerabilitySources := s.app.ctx.SourceMapping.VulnerabilitySources(scope)
 	requestID := s.requestID
 	ctx, cancel := context.WithCancel(s.app.lifecycle)
 	s.cancel = cancel

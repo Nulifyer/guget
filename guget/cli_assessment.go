@@ -70,7 +70,7 @@ type metadataRequest struct {
 // forProject returns packageID's metadata from the sources the project's
 // own NuGet configuration allows for it.
 func (m cliMetadata) forProject(packageID, projectPath string) packageMetadata {
-	scopes := m.mapping.scopesForPaths(projectPath)
+	scopes := m.mapping.ScopesForPaths(projectPath)
 	return intersectScopedMetadata(scopes, m.packages[strings.ToLower(packageID)])
 }
 
@@ -115,7 +115,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 	jobs := make(chan metadataRequest)
 	scopesOf := make(map[string][]int, len(requests))
 	for _, request := range requests {
-		scopesOf[strings.ToLower(request.ID)] = snapshot.SourceMapping.scopesForPaths(request.Projects...)
+		scopesOf[strings.ToLower(request.ID)] = snapshot.SourceMapping.ScopesForPaths(request.Projects...)
 	}
 	for range min(8, len(requests)) {
 		wg.Add(1)

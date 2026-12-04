@@ -252,7 +252,7 @@ func (m *App) handleMutationReconciled(msg mutationReconciledMsg) ui.Effect {
 	before := m.packageSelection()
 	offset := m.detail.vp.YOffset()
 	m.activeReload = reloadRequestedMsg{reason: "package files changed", selection: msg.selection}
-	previousScopes := m.ctx.SourceMapping.packageScopesFor(m.ctx.ParsedProjects, m.ctx.PropsProjects)
+	previousScopes := packageScopesFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, m.ctx.PropsProjects)
 	m.applyWorkspaceSnapshot(msg.snapshot)
 	m.workspaceGeneration++
 	next, missing := planPackageReload(msg.snapshot, m.ctx.Results, false, previousScopes)

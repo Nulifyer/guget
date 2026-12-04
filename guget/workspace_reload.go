@@ -454,7 +454,7 @@ func workspaceSourceSignature(sources []NugetSource, mapping *PackageSourceMappi
 		parts = append(parts, strings.ToLower(source.Name)+"="+strings.TrimRight(strings.ToLower(source.URL), "/"))
 	}
 	sort.Strings(parts)
-	return strings.Join(parts, "\n") + "\n" + mapping.signature()
+	return strings.Join(parts, "\n") + "\n" + mapping.Signature()
 }
 
 // planPackageReload keeps the current metadata of packages still in the
@@ -465,11 +465,11 @@ func planPackageReload(snapshot *workspaceSnapshot, current map[string]nugetResu
 	names := distinctPackageNames(snapshot.ParsedProjects, snapshot.PropsProjects)
 	next := make(map[string]nugetResult, len(names))
 	toFetch := make([]string, 0, len(names))
-	scopes := snapshot.SourceMapping.packageScopesFor(snapshot.ParsedProjects, snapshot.PropsProjects)
+	scopes := packageScopesFor(snapshot.SourceMapping, snapshot.ParsedProjects, snapshot.PropsProjects)
 
 	for _, name := range names {
 		if !invalidateAll {
-			if res, ok := current[name]; ok && res.pkg != nil && res.err == nil && (previous == nil || previous(name).key == scopes(name).key) {
+			if res, ok := current[name]; ok && res.pkg != nil && res.err == nil && (previous == nil || previous(name).Key == scopes(name).Key) {
 				next[name] = res
 				continue
 			}
@@ -505,8 +505,8 @@ func fetchPackageMetadataAsync(ctx context.Context, send func(ui.Event), generat
 						return
 					}
 					packageScopes := scopes(name)
-					byScope := fetchScopedPackageMetadata(ctx, nugetServices, sourceMapping, name, packageScopes.indexes)
-					metadata := intersectScopedMetadata(packageScopes.indexes, byScope)
+					byScope := fetchScopedPackageMetadata(ctx, nugetServices, sourceMapping, name, packageScopes.Indexes)
+					metadata := intersectScopedMetadata(packageScopes.Indexes, byScope)
 					if ctx.Err() != nil {
 						return
 					}
@@ -534,7 +534,7 @@ func fetchPackageMetadataAsync(ctx context.Context, send func(ui.Event), generat
 					for scope, audited := range auditedByScope {
 						changed = changed || audited.Info != byScope[scope].Info
 					}
-					if audited := intersectScopedMetadata(packageScopes.indexes, auditedByScope); changed && audited.Info != nil {
+					if audited := intersectScopedMetadata(packageScopes.Indexes, auditedByScope); changed && audited.Info != nil {
 						send(packageAuditedMsg{generation: generation, name: name, base: metadata.Info, info: audited.Info})
 					}
 				}

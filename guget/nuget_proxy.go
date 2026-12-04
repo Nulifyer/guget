@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/nugetconfig"
 )
 
 // proxyTransports shares one transport per NuGet.Config proxy, so sources

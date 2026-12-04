@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -71,8 +72,8 @@ func fetchScopedPackageMetadata(ctx context.Context, services []*NugetService, m
 	result := make(map[int]packageMetadata, len(scopes))
 	fetched := make(map[string]packageMetadata)
 	for _, scope := range scopes {
-		eligible := mapping.eligibleServices(services, scope, packageID)
-		empty := noEligibleSource(services, mapping.scopeMapped(scope), packageID)
+		eligible := nugetconfig.EligibleServices(mapping, services, scope, packageID)
+		empty := noEligibleSource(services, mapping.ScopeMapped(scope), packageID)
 		var key strings.Builder
 		for _, service := range eligible {
 			fmt.Fprintf(&key, "%d,", positions[service])
@@ -102,7 +103,7 @@ func auditScopedMetadata(ctx context.Context, mapping *PackageSourceMapping, byS
 	audited := make(map[shared]packageMetadata)
 	result := make(map[int]packageMetadata, len(byScope))
 	for scope, metadata := range byScope {
-		sources := mapping.vulnerabilitySources(scope)
+		sources := mapping.VulnerabilitySources(scope)
 		if len(sources) == 0 || metadata.Info == nil {
 			result[scope] = metadata
 			continue

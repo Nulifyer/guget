@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/nugetconfig"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 )
 
 // Search asks the source for prereleases with --prerelease or when the

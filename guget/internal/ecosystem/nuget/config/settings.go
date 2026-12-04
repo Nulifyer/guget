@@ -1,7 +1,7 @@
-// Package nugetconfig resolves package sources, credentials, and package source
+// Package config resolves package sources, credentials, and package source
 // mapping the way NuGet restore does. It reads NuGet.Config files and the
 // process environment but never contacts a package source.
-package nugetconfig
+package config
 
 import (
 	"crypto/sha256"

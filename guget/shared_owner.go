@@ -89,7 +89,7 @@ func sharedAddOwners(mapping *PackageSourceMapping, targets []*ParsedProject, pa
 
 func appendSharedOwner(owners []sharedOwner, mapping *PackageSourceMapping, path string, consumers []*ParsedProject) []sharedOwner {
 	owner := sharedOwner{path: path, consumers: consumers}
-	owner.scopes = mapping.scopesForPaths(owner.consumerPaths()...)
+	owner.scopes = mapping.ScopesForPaths(owner.consumerPaths()...)
 	if len(owner.scopes) < 2 {
 		return owners
 	}

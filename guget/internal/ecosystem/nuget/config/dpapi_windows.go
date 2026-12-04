@@ -1,6 +1,6 @@
 //go:build windows
 
-package nugetconfig
+package config
 
 import (
 	"encoding/base64"

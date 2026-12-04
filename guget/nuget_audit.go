@@ -70,15 +70,6 @@ func reportedVulnerabilities(vulnerabilities []PackageVulnerability, projects []
 	return kept
 }
 
-// vulnerabilitySource is a source whose VulnerabilityInfo a scope uses.
-type vulnerabilitySource struct {
-	Source NugetSource
-	// Audit is set for an <auditSources> entry, which should provide
-	// vulnerability data (NU1905 when it does not). A package source
-	// without the resource is skipped silently.
-	Audit bool
-}
-
 // errNoVulnerabilityData reports an audit source without vulnerability data.
 var errNoVulnerabilityData = errors.New("provides no vulnerability data")
 
