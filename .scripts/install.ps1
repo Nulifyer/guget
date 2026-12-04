@@ -200,7 +200,14 @@ try {
         }
     }
 
-    Write-Host "Done! $(guget --version)"
+    # Report the copy just installed, and say so when PATH runs another one.
+    $InstalledExe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'guget.exe'))
+    Write-Host "Done! $(& $InstalledExe --version)"
+    $PathGuget = Get-Command guget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($PathGuget -and [IO.Path]::GetFullPath($PathGuget.Source) -ne $InstalledExe) {
+        $PathVersion = try { & $PathGuget.Source --version } catch { 'unknown version' }
+        Write-Host "Warning: 'guget' on your PATH is $($PathGuget.Source) ($PathVersion), not the one just installed. Remove it, or put $InstallDir before $(Split-Path $PathGuget.Source) on PATH."
+    }
 }
 finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue

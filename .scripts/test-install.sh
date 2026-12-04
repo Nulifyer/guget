@@ -96,6 +96,20 @@ run_installer bash "$REPO_ROOT/.scripts/install.sh"
 test "$("$INSTALL_PATH/guget" --version)" = 'guget installer-test'
 run_installer env GUGET_PRERELEASE=1 bash "$REPO_ROOT/.scripts/install.sh"
 test "$("$INSTALL_PATH/guget" --version)" = 'guget installer-test-rc.1'
+
+# "Done!" names the version just installed. An older guget earlier on PATH
+# would shadow it, so the installer warns and names that copy.
+mkdir -p "$TEST_ROOT/stale"
+printf '#!/bin/sh\necho "guget stale"\n' > "$TEST_ROOT/stale/guget"
+chmod +x "$TEST_ROOT/stale/guget"
+env HOME="$TEST_HOME" GUGET_TEST_RELEASE="$TEST_ROOT/release" GUGET_TEST_SKILLS="$TEST_ROOT/skills" \
+  GUGET_INSTALL="$INSTALL_PATH" PATH="$TEST_ROOT/stale:$INSTALL_PATH:$TEST_ROOT/tools:$PATH" \
+  bash "$REPO_ROOT/.scripts/install.sh" > "$TEST_ROOT/shadow.log" 2>&1
+grep -qx 'Done! guget installer-test' "$TEST_ROOT/shadow.log" || fail "Done! did not name the installed version"
+grep -qF "Warning: 'guget' on your PATH is $TEST_ROOT/stale/guget (guget stale)" "$TEST_ROOT/shadow.log" ||
+  fail "Installer did not warn about the guget that shadows it"
+run_installer bash "$REPO_ROOT/.scripts/install.sh" > "$TEST_ROOT/unshadowed.log" 2>&1
+if grep -q "Warning: 'guget' on your PATH" "$TEST_ROOT/unshadowed.log"; then fail "Installer warned without a shadowing guget"; fi
 if run_installer bash "$REPO_ROOT/.scripts/install.sh" --pre > "$TEST_ROOT/unknown.log" 2>&1; then
   fail "Installer accepted an unknown option"
 fi

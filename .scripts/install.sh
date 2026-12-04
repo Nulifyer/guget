@@ -144,6 +144,10 @@ install -m 755 "$TMP/guget" "$INSTALL_DIR/guget"
 
 echo "Installed to $INSTALL_DIR/guget"
 
+# The guget a new terminal runs, from PATH as it is before this script adds to
+# it. Another copy earlier on PATH would shadow the one just installed.
+PATH_GUGET=$(command -v guget 2>/dev/null || true)
+
 # ── Add to PATH if needed ─────────────────────────────────────────────────────
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;  # already in PATH, nothing to do
@@ -247,4 +251,7 @@ if [ "$SKILL" != no ]; then
   fi
 fi
 
-echo "Done! $(guget --version)"
+echo "Done! $("$INSTALL_DIR/guget" --version)"
+if [ -n "$PATH_GUGET" ] && [ ! "$PATH_GUGET" -ef "$INSTALL_DIR/guget" ]; then
+  echo "Warning: 'guget' on your PATH is $PATH_GUGET ($("$PATH_GUGET" --version 2>/dev/null || echo "unknown version")), not the one just installed. Remove it, or put $INSTALL_DIR before $(dirname "$PATH_GUGET") on PATH." >&2
+fi
