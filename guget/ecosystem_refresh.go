@@ -91,11 +91,7 @@ func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfil
 	var out []lockfileRefresh
 	byKey := make(map[string]int)
 	for _, p := range projects {
-		refresher, ok := p.adapter.(ecosystem.LockfileRefresher)
-		if !ok {
-			continue
-		}
-		commands, ok := refresher.RefreshCommands(p.project, pending.indexes(p))
+		commands, ok := p.refreshCommands(pending.indexes(p))
 		if !ok || len(commands) == 0 || len(commands[0].Argv) == 0 {
 			continue
 		}

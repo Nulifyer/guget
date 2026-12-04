@@ -49,6 +49,45 @@ type ecoProject struct {
 	// updateTarget is the update-target setting when the project loaded:
 	// under stable, u goes to the latest rather than the newest in range.
 	updateTarget UpdateTarget
+	// refresh is the lockfile command with no pending change, planned when
+	// the project loads. Some adapters read the lockfile to choose it
+	// (Poetry 1 or 2, Yarn classic or Berry), and the detail panel and the
+	// footer ask for it on every frame. Nil until planned.
+	refresh *plannedRefresh
+}
+
+type plannedRefresh struct {
+	commands []ecosystem.Command
+	ok       bool
+}
+
+// planRefresh fills p.refresh. Call it off the event loop, before the
+// project reaches the TUI.
+func (p *ecoProject) planRefresh() {
+	refresher, ok := p.adapter.(ecosystem.LockfileRefresher)
+	if !ok {
+		p.refresh = &plannedRefresh{}
+		return
+	}
+	commands, ok := refresher.RefreshCommands(p.project, nil)
+	p.refresh = &plannedRefresh{commands: commands, ok: ok}
+}
+
+// refreshCommands is the adapter's lockfile command for p after the
+// changes to the dependencies at changed: the planned one when nothing is
+// pending.
+func (p *ecoProject) refreshCommands(changed []int) ([]ecosystem.Command, bool) {
+	if len(changed) == 0 {
+		if p.refresh == nil {
+			p.planRefresh()
+		}
+		return p.refresh.commands, p.refresh.ok
+	}
+	refresher, ok := p.adapter.(ecosystem.LockfileRefresher)
+	if !ok {
+		return nil, false
+	}
+	return refresher.RefreshCommands(p.project, changed)
 }
 
 type treePos int
@@ -166,6 +205,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		for i, adapter := range adapters {
 			for _, project := range load.projects[i] {
 				p := &ecoProject{adapter: adapter, project: project, updateTarget: policy}
+				p.planRefresh()
 				byAdapter[i] = append(byAdapter[i], p)
 				loaded = append(loaded, p)
 			}

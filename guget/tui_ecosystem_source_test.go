@@ -149,6 +149,7 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 	for _, p := range m.eco.projects {
 		if p.project.Ecosystem == ecosystem.LibMan {
 			p.adapter = libmanRestorer{p.adapter}
+			p.refresh = nil // planned with the adapter it replaces
 		}
 	}
 	web := selectLibManProject(t, m, "libman")
@@ -166,6 +167,7 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 
 	// A LibMan project of vendored copies alone has nothing to restore.
 	web.project.Tool = "none"
+	web.refresh = nil
 	selectLibManProject(t, m, "none")
 	press(m, 'r')
 	if !strings.Contains(m.ctx.StatusLine, "Not restored") || !strings.Contains(m.ctx.StatusLine, "has no libman.json libraries to restore") {
