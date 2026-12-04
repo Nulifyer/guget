@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/nulifyer/guget/internal/selfupdate"
@@ -52,5 +53,23 @@ func (r *cliRuntime) runSelfUpdateWith(ctx context.Context, inv *cliInvocation, 
 		return ExitWrite
 	}
 	fmt.Fprintf(r.stdout, "Updated guget to %s.\n", release.Version)
+	r.refreshSkill(ctx, updater, release)
 	return ExitSuccess
+}
+
+// refreshSkill brings existing copies of the guget agent skill up to the
+// installed release. The binary is already replaced, so a failure here is a
+// warning, not a failed update.
+func (r *cliRuntime) refreshSkill(ctx context.Context, updater *selfupdate.Updater, release selfupdate.Release) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	updated, err := updater.RefreshSkill(ctx, release, home)
+	for _, dir := range updated {
+		fmt.Fprintf(r.stdout, "Updated the guget agent skill in %s.\n", dir)
+	}
+	if err != nil {
+		fmt.Fprintf(r.stderr, "Warning: %v\n", err)
+	}
 }

@@ -41,8 +41,12 @@ type Updater struct {
 	client       *http.Client
 	releaseURL   string
 	downloadBase string
+	skillBase    string // the repository's raw files, by tag
 	goos, goarch string
 }
+
+// errNotFound is a download that does not exist (HTTP 404).
+var errNotFound = errors.New("not found")
 
 // New accepts an optional HTTP client so callers can control network transport.
 func New(current string, client *http.Client) *Updater {
@@ -52,6 +56,7 @@ func New(current string, client *http.Client) *Updater {
 	return &Updater{current: current, client: client,
 		releaseURL:   "https://api.github.com/repos/nulifyer/guget/releases/latest",
 		downloadBase: "https://github.com/nulifyer/guget/releases/download/",
+		skillBase:    "https://raw.githubusercontent.com/nulifyer/guget/",
 		goos:         runtime.GOOS, goarch: runtime.GOARCH}
 }
 
@@ -96,6 +101,9 @@ func (u *Updater) get(ctx context.Context, url string, limit int64) ([]byte, err
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("download returned HTTP %d: %w", resp.StatusCode, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download returned HTTP %d", resp.StatusCode)
 	}

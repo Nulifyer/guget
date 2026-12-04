@@ -34,7 +34,15 @@ jobs:
       - name: Check for extension changes
         id: changes
         run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${GITHUB_SHA}^" 2>/dev/null || true)
+          # The Marketplace takes only X.Y.Z versions, so a pre-release tag
+          # publishes no extension. Compare with the last stable tag, so the
+          # next stable release publishes what changed since then.
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "Pre-release $GITHUB_REF_NAME: the extension is not published."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' "${GITHUB_SHA}^" 2>/dev/null || true)
           if [ -z "$PREV_TAG" ] || ! git diff --quiet "$PREV_TAG" HEAD -- vscode-guget/; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else

@@ -1,8 +1,48 @@
 #!/usr/bin/env bash
+# Installs the latest stable guget release.
+#
+#   curl -fsSL https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.sh | bash
+#   curl -fsSL .../install.sh | bash -s -- --prerelease
+#
+# --prerelease (or GUGET_PRERELEASE=1) installs the newest release, including
+# pre-releases. GUGET_INSTALL picks the installation directory.
+#
+# The guget agent skill (skills/guget in the repository, at the installed
+# release's tag) is updated wherever a copy already exists in
+# ~/.agents/skills or ~/.claude/skills. When ~/.agents exists without one, the
+# installer asks before adding it. --skill adds it without asking; --no-skill
+# (or GUGET_SKILL=0) leaves skills alone.
 set -e
 
 REPO="nulifyer/guget"
 INSTALL_DIR="${GUGET_INSTALL:-}"
+PRERELEASE="${GUGET_PRERELEASE:-}"
+SKILL="${GUGET_SKILL:-}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --prerelease) PRERELEASE=1 ;;
+    --skill) SKILL=1 ;;
+    --no-skill) SKILL=0 ;;
+    -h|--help)
+      echo "Usage: install.sh [--prerelease] [--skill | --no-skill]"
+      echo "  --prerelease  install the newest release, including pre-releases"
+      echo "  --skill       add the guget agent skill to ~/.agents/skills without asking"
+      echo "  --no-skill    do not add or update the guget agent skill"
+      echo "  GUGET_INSTALL picks the installation directory."
+      exit 0 ;;
+    *) echo "Unknown option: $arg (expected --prerelease, --skill, or --no-skill)"; exit 1 ;;
+  esac
+done
+case "$PRERELEASE" in
+  ""|0|false) PRERELEASE="" ;;
+  *) PRERELEASE=1 ;;
+esac
+case "$SKILL" in
+  "") SKILL=ask ;;
+  0|false|no) SKILL=no ;;
+  *) SKILL=yes ;;
+esac
 
 # ── OS detection ──────────────────────────────────────────────────────────────
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -20,13 +60,20 @@ case "$ARCH" in
   *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-# ── Fetch latest release tag ──────────────────────────────────────────────────
+# ── Fetch the release tag ─────────────────────────────────────────────────────
+# releases/latest is the newest stable release. The release list starts with
+# the newest release of any kind, pre-releases included.
+if [ -n "$PRERELEASE" ]; then
+  RELEASE_URL="https://api.github.com/repos/$REPO/releases?per_page=1"
+else
+  RELEASE_URL="https://api.github.com/repos/$REPO/releases/latest"
+fi
 if command -v curl &>/dev/null; then
-  VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep '"tag_name"' | sed 's/.*"tag_name": *"\(.*\)".*/\1/')
+  VERSION=$(curl -fsSL "$RELEASE_URL" \
+    | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
 elif command -v wget &>/dev/null; then
-  VERSION=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep '"tag_name"' | sed 's/.*"tag_name": *"\(.*\)".*/\1/')
+  VERSION=$(wget -qO- "$RELEASE_URL" \
+    | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
 else
   echo "Error: curl or wget is required"; exit 1
 fi
@@ -125,5 +172,79 @@ esac
 # When run as a subshell (curl ... | bash) it has no effect on the parent,
 # but the profile update above ensures guget is available in new terminals.
 export PATH="$INSTALL_DIR:$PATH"
+
+# ── Agent skill ───────────────────────────────────────────────────────────────
+# The skill comes from the repository at the installed tag, so it matches this
+# binary. Copies that are symlinks belong to someone else (a checkout, a system
+# package) and are left alone. Releases older than the skill have none.
+SKILL_FILES="SKILL.md agents/openai.yaml"
+SKILL_URL="https://raw.githubusercontent.com/$REPO/$TAG/skills/guget"
+
+download_skill() {
+  mkdir -p "$TMP/skill/agents"
+  for f in $SKILL_FILES; do
+    if command -v curl &>/dev/null; then
+      curl -fsSL "$SKILL_URL/$f" -o "$TMP/skill/$f" 2>/dev/null || return 1
+    else
+      wget -qO "$TMP/skill/$f" "$SKILL_URL/$f" 2>/dev/null || return 1
+    fi
+  done
+}
+
+copy_skill() {
+  mkdir -p "$1/agents"
+  for f in $SKILL_FILES; do
+    cp "$TMP/skill/$f" "$1/$f"
+  done
+}
+
+ask_skill() {
+  # The script itself may be stdin (curl | bash), so ask the terminal.
+  if { exec 3</dev/tty; } 2>/dev/null; then
+    printf 'Add the guget agent skill to %s? [Y/n] ' "$1" >/dev/tty
+    read -r answer <&3 || answer=n
+    exec 3<&-
+    case "$answer" in [nN]*) return 1 ;; esac
+    return 0
+  fi
+  echo "To add the guget agent skill to $1, run the installer again with --skill."
+  return 1
+}
+
+if [ "$SKILL" != no ]; then
+  SKILL_UPDATED=()
+  SKILL_EXISTING=""
+  for root in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    dir="$root/guget"
+    if [ -f "$dir/SKILL.md" ] || [ -L "$dir" ]; then
+      SKILL_EXISTING=1
+      # Skip a link, and a folder reached twice (~/.claude/skills is often a
+      # link to ~/.agents/skills).
+      if [ ! -L "$dir" ] && ! { [ "${#SKILL_UPDATED[@]}" -gt 0 ] && [ "$dir" -ef "${SKILL_UPDATED[0]}" ]; }; then
+        SKILL_UPDATED+=("$dir")
+      fi
+    fi
+  done
+  SKILL_NEW=""
+  if [ -z "$SKILL_EXISTING" ]; then
+    if [ "$SKILL" = yes ] || { [ -d "$HOME/.agents" ] && ask_skill "$HOME/.agents/skills/guget"; }; then
+      SKILL_NEW="$HOME/.agents/skills/guget"
+    fi
+  fi
+  if [ "${#SKILL_UPDATED[@]}" -gt 0 ] || [ -n "$SKILL_NEW" ]; then
+    if download_skill; then
+      for dir in "${SKILL_UPDATED[@]}"; do
+        copy_skill "$dir"
+        echo "Updated the guget agent skill in $dir"
+      done
+      if [ -n "$SKILL_NEW" ]; then
+        copy_skill "$SKILL_NEW"
+        echo "Added the guget agent skill to $SKILL_NEW"
+      fi
+    else
+      echo "guget $TAG has no agent skill to install; skipped it."
+    fi
+  fi
+fi
 
 echo "Done! $(guget --version)"

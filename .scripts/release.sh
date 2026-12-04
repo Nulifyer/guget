@@ -21,7 +21,7 @@ hdr()  { echo -e "\n${BOLD}${CYAN}  ▸ $*${RESET}"; }
 dim()  { echo -e "  ${DIM}$*${RESET}"; }
 
 # ── Banner ────────────────────────────────────────────────────────────────────
-echo -e "\n${BOLD}${MAGENTA}  GoNugetTui Release${RESET}"
+echo -e "\n${BOLD}${MAGENTA}  guget release${RESET}"
 sep
 
 # ── Version ───────────────────────────────────────────────────────────────────

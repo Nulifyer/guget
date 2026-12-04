@@ -119,6 +119,35 @@ try {
     if ($LASTEXITCODE -ne 0) { Fail "Installed binary failed verification" }
     Ok "Verified: $verOutput"
 
+    # ── Agent skill ──────────────────────────────────────────────────────────────
+    # Bring existing copies of the guget agent skill up to this checkout, as the
+    # installer does for a release. Links (such as one to this checkout) are left
+    # alone, and no copy is added; install.ps1 -Skill adds one.
+    $SkillSource = Join-Path $RepoRoot 'skills/guget'
+    $SkillSeen   = @()
+    foreach ($SkillRoot in @((Join-Path $HOME '.agents/skills'), (Join-Path $HOME '.claude/skills'))) {
+        $SkillDir  = Join-Path $SkillRoot 'guget'
+        $SkillItem = Get-Item -LiteralPath $SkillDir -Force -ErrorAction SilentlyContinue
+        if (-not $SkillItem -or ($SkillItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        if (-not (Test-Path -LiteralPath (Join-Path $SkillDir 'SKILL.md'))) { continue }
+        # ~/.claude/skills is often a link to ~/.agents/skills; update that folder once.
+        $SkillKey = $SkillDir
+        $SkillRootItem = Get-Item -LiteralPath $SkillRoot -Force
+        if (($SkillRootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $SkillRootItem.Target) {
+            $SkillRootTarget = @($SkillRootItem.Target)[0]
+            if (-not [IO.Path]::IsPathRooted($SkillRootTarget)) { $SkillRootTarget = Join-Path (Split-Path $SkillRoot) $SkillRootTarget }
+            $SkillKey = Join-Path ([IO.Path]::GetFullPath($SkillRootTarget)) 'guget'
+        }
+        if ($SkillSeen -contains $SkillKey) { continue }
+        $SkillSeen += $SkillKey
+        foreach ($SkillFile in @('SKILL.md', 'agents/openai.yaml')) {
+            $SkillDest = Join-Path $SkillDir $SkillFile
+            New-Item -ItemType Directory -Force -Path (Split-Path $SkillDest) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $SkillSource $SkillFile) -Destination $SkillDest -Force
+        }
+        Ok "Updated the guget agent skill in $SkillDir"
+    }
+
     Write-Host ""
     Write-Host "  Done!" -ForegroundColor Green
     Write-Host ""

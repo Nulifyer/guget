@@ -1,8 +1,10 @@
 # Install and update Guget
 
-Guget runs on Linux, macOS, and Windows, on amd64 and arm64. Install the
-[.NET SDK](https://dotnet.microsoft.com/download) for the projects you manage.
-The TUI needs a terminal of at least 80 columns by 12 rows.
+Guget runs on Linux, macOS, and Windows, on amd64 and arm64. For .NET
+projects, install the [.NET SDK](https://dotnet.microsoft.com/download). Guget
+reads the other ecosystems' manifests and lockfiles itself; it runs their
+package managers only to update lockfiles. The TUI needs a terminal of at least
+80 columns by 12 rows.
 
 ## Install on Linux or macOS
 
@@ -44,6 +46,60 @@ To choose the destination:
 $env:GUGET_INSTALL = "$env:LOCALAPPDATA\Programs\guget"
 irm https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.ps1 | iex
 ```
+
+## Install a pre-release
+
+The installers pick the latest stable release. To install the newest release,
+pre-releases included, pass `--prerelease`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.sh | bash -s -- --prerelease
+```
+
+In PowerShell, set `GUGET_PRERELEASE`:
+
+```powershell
+$env:GUGET_PRERELEASE = "1"
+irm https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.ps1 | iex
+```
+
+When no pre-release is newer than the latest stable release, both install that
+stable release. `guget self-update` only installs stable releases: run the
+installer again for the next pre-release. Once a stable release is newer than
+your pre-release, `self-update` offers it.
+
+## Add the agent skill
+
+Guget comes with an [agent skill](https://agentskills.io) that teaches coding
+agents to inspect and upgrade dependencies through the Guget CLI. Codex, GitHub
+Copilot, and OpenCode read skills from `~/.agents/skills`; Claude Code reads
+them from `~/.claude/skills`.
+
+The installers take the skill from the repository at the release they install,
+so it matches that release:
+
+- A copy in `~/.agents/skills/guget` or `~/.claude/skills/guget` is updated
+  without asking.
+- When `~/.agents` exists and neither folder has a copy, the installer asks
+  before adding one to `~/.agents/skills/guget`. Without a terminal to ask in,
+  it prints how to add it instead.
+- A copy that is a symbolic link or junction is left alone, for example one
+  that points into a Guget checkout.
+- A release from before the skill existed leaves any copy as it is.
+
+To add the skill without being asked, or to leave skills alone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.sh | bash -s -- --skill
+curl -fsSL https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.sh | bash -s -- --no-skill
+```
+
+In PowerShell, set `GUGET_SKILL` to `1` or `0` before running the installer.
+`GUGET_SKILL` works with `install.sh` too.
+
+To use the skill with Claude Code as well, link `~/.claude/skills/guget` to
+`~/.agents/skills/guget`. The link is left alone, and the copy it points to is
+kept up to date.
 
 ## Install manually
 
@@ -87,7 +143,8 @@ On Windows PowerShell:
 ```
 
 These scripts build and install the checkout. `GUGET_INSTALL` also selects their
-destination. Contributor checks are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+destination. They also update existing copies of the
+[agent skill](#add-the-agent-skill) from the checkout, but never add one. Contributor checks are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Update Guget
 
@@ -103,6 +160,11 @@ Quit running TUI sessions, then install the update:
 guget self-update
 guget version
 ```
+
+`self-update` also updates existing copies of the
+[agent skill](#add-the-agent-skill) to the new release. It never adds one, and
+if that update fails, the new executable stays installed and Guget prints a
+warning.
 
 The installation directory must be writable. Development builds must install a
 release first. If a package manager owns your installation, update through that

@@ -25,6 +25,18 @@ func TestSelfUpdateCLI(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			r := cliRuntime{stdout: &stdout, stderr: &stderr}
+			// Self-update refreshes the agent skill under the home folder;
+			// keep it away from the real one.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			skill := filepath.Join(home, ".agents", "skills", "guget", "SKILL.md")
+			if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(skill, []byte("old skill"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			var archive bytes.Buffer
 			ext, binary := ".tar.gz", "guget"
 			if runtime.GOOS == "windows" {
@@ -60,6 +72,8 @@ func TestSelfUpdateCLI(t *testing.T) {
 				}
 				body := fmt.Sprintf(`{"tag_name":"v1.3.0","assets":[{"name":%q},{"name":"checksums.txt"}]}`, name)
 				switch {
+				case strings.Contains(req.URL.Path, "/v1.3.0/skills/guget/"):
+					body = "skill " + req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]
 				case strings.HasSuffix(req.URL.Path, "/checksums.txt"):
 					sum := sha256.Sum256(archive.Bytes())
 					if kind == "bad checksum" {
@@ -129,6 +143,16 @@ func TestSelfUpdateCLI(t *testing.T) {
 			}
 			if kind == "install" && !strings.Contains(stdout.String(), "Updated guget to 1.3.0") {
 				t.Fatalf("stdout=%q", stdout.String())
+			}
+			wantSkill := "old skill"
+			if kind == "install" {
+				wantSkill = "skill SKILL.md"
+				if !strings.Contains(stdout.String(), "Updated the guget agent skill in "+filepath.Dir(skill)) {
+					t.Fatalf("stdout=%q", stdout.String())
+				}
+			}
+			if data, _ := os.ReadFile(skill); string(data) != wantSkill {
+				t.Fatalf("skill=%q", data)
 			}
 			if kind == "dev" || kind == "help" || kind == "bad flags" || kind == "positional" {
 				if requests != 0 {

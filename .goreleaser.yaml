@@ -32,6 +32,12 @@ archives:
       - LICENSE
       - README.md
 
+release:
+  # A tag with a prerelease suffix, such as v1.13.0-rc.1, is published as a
+  # GitHub pre-release. /releases/latest skips it, so self-update and the
+  # installers stay on stable unless asked (install.sh --prerelease).
+  prerelease: auto
+
 checksum:
   name_template: "checksums.txt"
 

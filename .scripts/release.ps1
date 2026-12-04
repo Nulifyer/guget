@@ -35,7 +35,7 @@ function Dim($t) { Write-Host "  $t" -ForegroundColor DarkGray }
 
 # ── Banner ────────────────────────────────────────────────────────────────────
 Write-Host ""
-Write-Host "  GoNugetTui Release" -ForegroundColor Magenta
+Write-Host "  guget release" -ForegroundColor Magenta
 Sep
 
 # ── Version ───────────────────────────────────────────────────────────────────

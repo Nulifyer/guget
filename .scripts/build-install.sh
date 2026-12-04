@@ -95,4 +95,23 @@ if ! VER_OUTPUT=$("$INSTALL_DIR/guget" --version 2>&1); then
 fi
 ok "Verified: $VER_OUTPUT"
 
+# ── Agent skill ──────────────────────────────────────────────────────────────
+# Bring existing copies of the guget agent skill up to this checkout, as the
+# installer does for a release. Links (such as one to this checkout) are left
+# alone, and no copy is added; install.sh --skill adds one.
+SKILL_SOURCE="$REPO_ROOT/skills/guget"
+SKILL_DONE=""
+for dir in "$HOME/.agents/skills/guget" "$HOME/.claude/skills/guget"; do
+  [[ -f "$dir/SKILL.md" && ! -L "$dir" ]] || continue
+  # ~/.claude/skills is often a link to ~/.agents/skills.
+  [[ -n "$SKILL_DONE" && "$dir" -ef "$SKILL_DONE" ]] && continue
+  [[ "$dir" -ef "$SKILL_SOURCE" ]] && continue
+  for file in SKILL.md agents/openai.yaml; do
+    mkdir -p "$(dirname "$dir/$file")"
+    cp "$SKILL_SOURCE/$file" "$dir/$file"
+  done
+  SKILL_DONE="$dir"
+  ok "Updated the guget agent skill in $dir"
+done
+
 echo -e "\n  ${BOLD}${GREEN}Done!${RESET}\n"
