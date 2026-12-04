@@ -72,24 +72,34 @@ func (a *Adapter) sourceFor(dir string, d *depEntry) string {
 	} else if name == "crates-io" {
 		return a.index
 	}
-	envName := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 	index := a.registryIndexOf(cfg, name)
-	token := a.env("CARGO_REGISTRIES_" + envName + "_TOKEN")
-	if token == "" {
-		token = cfg.Registries[name].Token
-	}
-	if token == "" {
-		token = a.credentials()[name]
-	}
+	token := a.registryToken(cfg, name)
 	if index == "" {
 		return a.remember(registryInfo{err: fmt.Sprintf("alternate registry %s is not configured in .cargo/config.toml", name)}, name, "registry "+name)
 	}
 	return a.remember(a.sparseInfo(index, token, "alternate registry "+name), name, "registry "+name)
 }
 
+// registryToken is the token Cargo sends to a named registry: from
+// CARGO_REGISTRIES_<NAME>_TOKEN, the configuration, or credentials.toml.
+func (a *Adapter) registryToken(cfg cargoConfig, name string) string {
+	if token := a.env("CARGO_REGISTRIES_" + envName(name) + "_TOKEN"); token != "" {
+		return token
+	}
+	if token := cfg.Registries[name].Token; token != "" {
+		return token
+	}
+	return a.credentials()[name]
+}
+
+// envName is a registry name as Cargo spells it in environment variables.
+func envName(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+}
+
 // registryIndexOf is the index URL configured for a named registry.
 func (a *Adapter) registryIndexOf(cfg cargoConfig, name string) string {
-	if index := a.env("CARGO_REGISTRIES_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_INDEX"); index != "" {
+	if index := a.env("CARGO_REGISTRIES_" + envName(name) + "_INDEX"); index != "" {
 		return index
 	}
 	return cfg.Registries[name].Index
@@ -143,6 +153,15 @@ type sourceConfig struct {
 type cargoConfig struct {
 	Registries map[string]registryConfig `toml:"registries"`
 	Sources    map[string]sourceConfig   `toml:"source"`
+	Registry   struct {
+		// Default is the registry cargo add, cargo search, and cargo
+		// publish use when none is named.
+		Default string `toml:"default"`
+	} `toml:"registry"`
+	// origin records the file each registry, source, and registry.default
+	// came from, for Registries; keys are "registries.NAME",
+	// "source.NAME", and "registry.default".
+	origin map[string]string
 }
 
 // replacement follows name's replace-with chain to the source Cargo uses.
@@ -193,7 +212,7 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 			}
 		}
 	}
-	merged := cargoConfig{Registries: map[string]registryConfig{}, Sources: map[string]sourceConfig{}}
+	merged := cargoConfig{Registries: map[string]registryConfig{}, Sources: map[string]sourceConfig{}, origin: map[string]string{}}
 	for i := len(files) - 1; i >= 0; i-- {
 		data, err := os.ReadFile(files[i])
 		if err != nil {
@@ -207,6 +226,7 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 			prev := merged.Registries[name]
 			if r.Index != "" {
 				prev.Index = r.Index
+				merged.origin["registries."+name] = files[i]
 			}
 			if r.Token != "" {
 				prev.Token = r.Token
@@ -215,6 +235,11 @@ func (a *Adapter) cargoConfig(dir string) cargoConfig {
 		}
 		for name, src := range cfg.Sources {
 			merged.Sources[name] = src // a nearer file's definition wins whole
+			merged.origin["source."+name] = files[i]
+		}
+		if cfg.Registry.Default != "" {
+			merged.Registry.Default = cfg.Registry.Default
+			merged.origin["registry.default"] = files[i]
 		}
 	}
 	return merged
@@ -266,9 +291,24 @@ type crateFile struct {
 }
 
 type indexVersion struct {
+	name   string // the crate's name as published, which may differ in case
 	raw    string
 	v      version
 	yanked bool
+	// pubtime is when the version was published, for indexes that say.
+	pubtime time.Time
+	deps    []indexDep
+}
+
+// indexDep is one dependency of a version, as the index lists it.
+type indexDep struct {
+	Name     string `json:"name"`
+	Req      string `json:"req"`
+	Optional bool   `json:"optional"`
+	Target   string `json:"target"`
+	Kind     string `json:"kind"`
+	// Package is the crate's real name when the dependency renames it.
+	Package string `json:"package"`
 }
 
 // crate returns the versions the registry lists for name, from the cache
@@ -340,8 +380,11 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 			continue
 		}
 		var entry struct {
-			Vers   string `json:"vers"`
-			Yanked bool   `json:"yanked"`
+			Name    string     `json:"name"`
+			Vers    string     `json:"vers"`
+			Yanked  bool       `json:"yanked"`
+			Pubtime string     `json:"pubtime"`
+			Deps    []indexDep `json:"deps"`
 		}
 		if json.Unmarshal(line, &entry) != nil {
 			continue
@@ -350,7 +393,11 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, indexVersion{raw: entry.Vers, v: v, yanked: entry.Yanked})
+		iv := indexVersion{name: entry.Name, raw: entry.Vers, v: v, yanked: entry.Yanked, deps: entry.Deps}
+		if t, err := time.Parse(time.RFC3339, entry.Pubtime); err == nil {
+			iv.pubtime = t
+		}
+		out = append(out, iv)
 	}
 	return out, scanner.Err()
 }

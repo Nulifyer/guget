@@ -1,0 +1,246 @@
+//go:build integration
+
+package cargo
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+func pickManifest(dep, req string) string {
+	return "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n" + dep + " = \"" + req + "\"\n"
+}
+
+// assessOne loads the package in dir and assesses its one dependency.
+func assessOne(t *testing.T, a *Adapter, dir string) (wanted, latest string) {
+	t.Helper()
+	projects := loadAll(t, a, dir)
+	result := a.Assess(context.Background(), projects)
+	r := result[0][0]
+	if r.Err != "" {
+		t.Fatalf("assess: %s", r.Err)
+	}
+	return r.Wanted, r.Latest
+}
+
+// TestOracleRequirements checks that the version guget's Assess reports as
+// Wanted is the one cargo's resolver locks for the same requirement, for
+// caret, tilde, wildcard, comparison, and prerelease requirements, with a
+// yanked version in the way.
+func TestOracleRequirements(t *testing.T) {
+	o := newOracle(t, "")
+	t.Logf("%s", cargoVersion(t))
+	a := o.adapter()
+	reqs := []string{
+		"1", "^1.2", "~1.2", "1.2.*", "1.*", "*", ">=1.2, <1.3", "=1.2.0", "0.1", "0.2.1", "~0", "0",
+		"<1", ">1.2", "^1.3.0-beta.1", "=2.0.0-alpha.1", ">=2.0.0-alpha.1", "1.3.0-beta.1", "~1.3.0-beta",
+		"0.0.3", "^0.0", ">=1.0.0, <2.0.0-0", "1.4", "^2.0.0-alpha", ">=1.3.0-beta.1, <1.3.0", "<=1.2.5", "~1",
+		"1.2.5", ">=0.2, <=1.0.0", "2.0.0-alpha.1", "3",
+	}
+	for _, req := range reqs {
+		t.Run(req, func(t *testing.T) {
+			dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pick", req)})
+			want := ""
+			if _, err := o.cargo(dir, "generate-lockfile"); err == nil {
+				want = lockedVersion(t, dir, "pick")
+			}
+			wanted, _ := assessOne(t, a, dir)
+			if wanted != want {
+				t.Errorf("pick = %q: guget wants %q, cargo locks %q", req, wanted, want)
+			}
+		})
+	}
+}
+
+// TestOracleOrdering checks guget's version order against cargo's: for each
+// version, cargo's resolver picks the highest version below it, which must
+// be the one guget's Compare puts just before it.
+func TestOracleOrdering(t *testing.T) {
+	o := newOracle(t, "")
+	var versions []string
+	for _, c := range universe {
+		if c.name == "pre" {
+			versions = append(versions, c.version)
+		}
+	}
+	v := Versioning{}
+	sort.Slice(versions, func(i, j int) bool {
+		c, ok := v.Compare(versions[i], versions[j])
+		if !ok {
+			t.Fatalf("cannot compare %s and %s", versions[i], versions[j])
+		}
+		return c < 0
+	})
+	t.Logf("guget order: %v", versions)
+	for i := 1; i < len(versions); i++ {
+		req := ">=" + versions[0] + ", <" + versions[i]
+		dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pre", req)})
+		o.mustCargo(t, dir, "generate-lockfile")
+		if got := lockedVersion(t, dir, "pre"); got != versions[i-1] {
+			t.Errorf("pre = %q: cargo locks %s, guget orders %s just below %s", req, got, versions[i-1], versions[i])
+		}
+	}
+}
+
+var addedVersion = regexp.MustCompile(`(?m)^(\S+) = "([^"]+)"$`)
+
+// TestOracleLatest checks the version guget reports as Latest, and the one
+// Search offers, against the version cargo add picks for a new dependency.
+func TestOracleLatest(t *testing.T) {
+	o := newOracle(t, "")
+	a := o.adapter()
+	for _, name := range []string{"pick", "serde", "onlypre", "yankedtop", "pre"} {
+		t.Run(name, func(t *testing.T) {
+			dir := o.tree(map[string]string{"Cargo.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"})
+			o.mustCargo(t, dir, "add", name)
+			data, _ := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
+			want := ""
+			for _, m := range addedVersion.FindAllStringSubmatch(string(data), -1) {
+				if m[1] == name {
+					want = m[2]
+				}
+			}
+			if want == "" {
+				t.Fatalf("cargo add wrote:\n%s", data)
+			}
+			_, latest := assessOne(t, a, dir)
+			if latest != want {
+				t.Errorf("guget Latest = %s, cargo add picks %s", latest, want)
+			}
+			projects := loadAll(t, a, dir)
+			reg := a.registryFor(projects[0].Dependencies[0].Source)
+			versions, err := a.crate(context.Background(), reg, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := latestOf(versions); got != want {
+				t.Errorf("exact-name search offers %s, cargo add picks %s", got, want)
+			}
+			pkg, err := a.Package(context.Background(), projects[0], name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if top := newestStable(pkg.Versions); top != want {
+				t.Errorf("Package's newest stable version is %s, cargo add picks %s", top, want)
+			}
+			info := pkg
+			for _, pv := range info.Versions {
+				for _, c := range universe {
+					if c.name == name && c.version == pv.Version && c.yanked {
+						t.Errorf("Package lists yanked %s", pv.Version)
+					}
+				}
+			}
+		})
+	}
+}
+
+// newestStable is the first stable version of a newest-first list, or the
+// first version when every one is a prerelease.
+func newestStable(versions []ecosystem.PublishedVersion) string {
+	for _, v := range versions {
+		if !v.Prerelease {
+			return v.Version
+		}
+	}
+	if len(versions) > 0 {
+		return versions[0].Version
+	}
+	return ""
+}
+
+var searchLine = regexp.MustCompile(`^(\S+) = "([^"]+)"`)
+
+// TestOracleSearch compares guget's search with cargo search against the
+// same registry, which names its web API in config.json: the same crates,
+// in the same order, at the same versions.
+func TestOracleSearch(t *testing.T) {
+	o := newOracle(t, "")
+	a := o.adapter()
+	dir := o.tree(map[string]string{"Cargo.toml": pkgHeader})
+	project := loadAll(t, a, dir)[0]
+	for _, q := range []string{"ra", "pre", "log", "nothing-matches"} {
+		t.Run(q, func(t *testing.T) {
+			// cargo search refuses a replaced crates.io, so name the
+			// replacement registry; guget searches it on its own.
+			out, err := o.cargo(dir, "search", "--registry", "fake", q, "--limit", "3")
+			if err != nil {
+				t.Fatalf("cargo search: %v\n%s", err, out)
+			}
+			var want []string
+			for _, line := range splitLines(out) {
+				if m := searchLine.FindStringSubmatch(line); m != nil {
+					want = append(want, m[1]+"@"+m[2])
+				}
+			}
+			if len(want) == 0 && q != "nothing-matches" {
+				t.Fatalf("cargo search found nothing:\n%s", out)
+			}
+			results, err := a.Search(context.Background(), project, q, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range results {
+				got = append(got, r.Name+"@"+r.Latest)
+			}
+			if strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Errorf("guget found %v, cargo search %v", got, want)
+			}
+		})
+	}
+}
+
+// TestOracleUpdateTarget moves requirements to the Latest version guget
+// reports, refreshes Cargo.lock with RefreshCommands, and checks cargo then
+// accepts the lockfile in --locked mode with that version locked.
+func TestOracleUpdateTarget(t *testing.T) {
+	o := newOracle(t, "")
+	a := o.adapter()
+	for _, req := range []string{"0.1", "~1.2", "=1.0.0", ">=0.2", "^0.0.3"} {
+		t.Run(req, func(t *testing.T) {
+			dir := o.tree(map[string]string{"Cargo.toml": pickManifest("pick", req) + "log = \"0.4\"\n"})
+			o.mustCargo(t, dir, "generate-lockfile")
+			projects := loadAll(t, a, dir)
+			result := a.Assess(context.Background(), projects)
+			latest := result[0][0].Latest
+			change, err := a.UpdateVersion(projects[0], 0, latest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(change.Path, change.After, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			logBefore := lockedVersion(t, dir, "log")
+			runRefresh(t, o, a, dir, filepath.Join(dir, "Cargo.toml"))
+			if got := lockedVersion(t, dir, "pick"); got != latest {
+				t.Errorf("after refresh pick is locked at %s, want %s", got, latest)
+			}
+			if got := lockedVersion(t, dir, "log"); got != logBefore {
+				t.Errorf("refresh moved log from %s to %s", logBefore, got)
+			}
+		})
+	}
+}
+
+// runRefresh runs the adapter's RefreshCommands for the project at
+// manifest, then checks cargo accepts the lockfile with --locked.
+func runRefresh(t *testing.T, o *oracle, a *Adapter, dir, manifest string) {
+	t.Helper()
+	project := projectAt(t, loadAll(t, a, dir), manifest)
+	commands, ok := a.RefreshCommands(project, nil)
+	if !ok {
+		t.Fatal("no refresh commands")
+	}
+	for _, c := range commands {
+		o.mustCargo(t, c.Dir, c.Argv[1:]...)
+	}
+	o.mustCargo(t, filepath.Dir(project.Lockfile), "metadata", "--locked", "--format-version", "1")
+}

@@ -28,6 +28,9 @@ type Options struct {
 	// Index is the base URL of crates.io's sparse index; empty uses
 	// DefaultIndex.
 	Index string
+	// API is the base URL of crates.io's web API, for search and crate
+	// descriptions; empty uses DefaultAPI.
+	API string
 	// OSV answers advisory queries; nil uses the public API through HTTP.
 	OSV *osv.Client
 	// Home is the user's home directory, for ~/.cargo; empty uses
@@ -36,6 +39,10 @@ type Options struct {
 	// Env looks up environment variables (CARGO_HOME,
 	// CARGO_REGISTRIES_*); nil uses os.Getenv.
 	Env func(string) string
+	// Environ lists the environment as KEY=value, to find registries
+	// defined only by CARGO_REGISTRIES_<NAME>_INDEX. nil uses os.Environ
+	// when Env is nil too, and an empty environment when Env is set.
+	Environ func() []string
 }
 
 // Adapter implements ecosystem.Adapter for Cargo packages.
@@ -45,23 +52,45 @@ type Adapter struct {
 	osv   *osv.Client
 	home  string
 	env   func(string) string
+	// environ lists the environment, for registries defined there only.
+	environ func() []string
 
 	mu         sync.Mutex
 	registries map[string]registryInfo // Dependency.Source -> how to reach it
 	// crates holds each crate's index file by request (index, name,
 	// credential).
 	crates *fetch.Cache[crateFile]
+
+	api string
+	// configs holds registries' config.json; apiDocs holds web API answers.
+	configs *fetch.Cache[indexConfig]
+	apiDocs *fetch.Cache[[]byte]
 }
+
+// DefaultAPI is crates.io's web API.
+const DefaultAPI = "https://crates.io/"
 
 func New(opts Options) *Adapter {
 	a := &Adapter{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, home: opts.Home, env: opts.Env,
-		registries: map[string]registryInfo{}, crates: fetch.NewCache[crateFile](cacheTTL)}
+		registries: map[string]registryInfo{}, crates: fetch.NewCache[crateFile](cacheTTL),
+		api: opts.API, configs: fetch.NewCache[indexConfig](cacheTTL), apiDocs: fetch.NewCache[[]byte](cacheTTL)}
 	if a.index == "" {
 		a.index = DefaultIndex
 	}
 	a.index = withSlash(a.index)
+	if a.api == "" {
+		a.api = DefaultAPI
+	}
+	a.api = withSlash(a.api)
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
+	}
+	a.environ = opts.Environ
+	if a.environ == nil {
+		a.environ = func() []string { return nil }
+		if a.env == nil {
+			a.environ = os.Environ
+		}
 	}
 	if a.env == nil {
 		a.env = os.Getenv
@@ -144,36 +173,8 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				memberOf[member] = ws
 			}
 		}
-		// Members are the members globs, and path dependencies of members
-		// that lie inside the workspace.
-		queue := []string{path}
-		for _, member := range expandMembers(ws.dir, m.members, m.exclude) {
+		for _, member := range workspaceMembers(path, m, load) {
 			claim(member)
-			queue = append(queue, member)
-		}
-		seen := map[string]bool{}
-		for len(queue) > 0 {
-			current := queue[0]
-			queue = queue[1:]
-			if seen[current] {
-				continue
-			}
-			seen[current] = true
-			cm := load(current)
-			if cm == nil {
-				continue
-			}
-			for _, dep := range cm.deps {
-				if dep.path == "" {
-					continue
-				}
-				dir := filepath.Join(filepath.Dir(current), filepath.FromSlash(dep.path))
-				target := filepath.Join(dir, "Cargo.toml")
-				if target != path && within(ws.dir, dir) && !excluded(ws.dir, dir, m.exclude) && fileExists(target) {
-					claim(target)
-					queue = append(queue, target)
-				}
-			}
 		}
 		return ws
 	}
@@ -387,6 +388,52 @@ func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosyst
 		return nil, false
 	}
 	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}}}, true
+}
+
+// workspaceMembers lists the member manifests of the workspace whose root
+// manifest is path, as Cargo finds them: the members globs, and the path
+// dependencies of members that lie inside the workspace and are not
+// excluded. The root itself is not listed.
+func workspaceMembers(path string, m *manifest, load func(string) *manifest) []string {
+	dir := filepath.Dir(path)
+	var out []string
+	listed := map[string]bool{path: true}
+	queue := []string{path}
+	for _, member := range expandMembers(dir, m.members, m.exclude) {
+		if !listed[member] {
+			listed[member] = true
+			out = append(out, member)
+		}
+		queue = append(queue, member)
+	}
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if seen[current] {
+			continue
+		}
+		seen[current] = true
+		cm := load(current)
+		if cm == nil {
+			continue
+		}
+		for _, dep := range cm.deps {
+			if dep.path == "" {
+				continue
+			}
+			target := filepath.Join(filepath.Dir(current), filepath.FromSlash(dep.path), "Cargo.toml")
+			if !within(dir, filepath.Dir(target)) || excluded(dir, filepath.Dir(target), m.exclude) || !fileExists(target) {
+				continue
+			}
+			if !listed[target] {
+				listed[target] = true
+				out = append(out, target)
+			}
+			queue = append(queue, target)
+		}
+	}
+	return out
 }
 
 func fileExists(path string) bool {
