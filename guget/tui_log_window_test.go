@@ -151,11 +151,21 @@ func logRefreshAllocs(t *testing.T, entries int) float64 {
 	}
 	m.updateLogView()
 	entry := testLogLine(1)
-	return testing.AllocsPerRun(50, func() {
-		m.appendLog(entry)
-		m.refreshLogView()
-		_ = m.log.vp.View()
-	})
+	// AllocsPerRun counts the whole process's allocations, so goroutines
+	// other tests left running can add to one measurement; the fewest of
+	// three is the refresh's own cost.
+	fewest := -1.0
+	for range 3 {
+		n := testing.AllocsPerRun(50, func() {
+			m.appendLog(entry)
+			m.refreshLogView()
+			_ = m.log.vp.View()
+		})
+		if fewest < 0 || n < fewest {
+			fewest = n
+		}
+	}
+	return fewest
 }
 
 // A log update must cost what the panel shows, not what the buffer holds:
