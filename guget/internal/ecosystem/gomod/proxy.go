@@ -58,11 +58,15 @@ type proxyClient struct {
 	// base URL, so a proxy's credentials are never part of a key.
 	modules *fetch.Cache[*moduleInfo]
 	latest  *fetch.Cache[*moduleInfo]
+	// files holds a version's .info and .mod documents, which never change
+	// once published, keyed by fetch.Key of their URL.
+	files *fetch.Cache[[]byte]
 }
 
 func newProxyClient(doer ecosystem.HTTPDoer, env *goEnv) *proxyClient {
 	return &proxyClient{fetch: fetch.New(fetch.Options{HTTP: doer, MaxBody: maxBody}), env: env,
-		modules: fetch.NewCache[*moduleInfo](cacheTTL), latest: fetch.NewCache[*moduleInfo](cacheTTL)}
+		modules: fetch.NewCache[*moduleInfo](cacheTTL), latest: fetch.NewCache[*moduleInfo](cacheTTL),
+		files: fetch.NewCache[[]byte](cacheTTL)}
 }
 
 // moduleKey is the cache key for path on proxy.
@@ -91,14 +95,21 @@ func (c *proxyClient) fetchModule(ctx context.Context, proxy, path string) (*mod
 	info := &moduleInfo{}
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	for scanner.Scan() {
-		v := strings.TrimSpace(scanner.Text())
-		if semver.IsValid(v) && module.CheckPathMajor(v, pathMajor(path)) == nil {
+		// As in the go command, a list line may carry a timestamp after the
+		// version, and pseudo-versions in it are ignored: they are not
+		// releases, and @latest names one when there is nothing else.
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 0 {
+			continue
+		}
+		v := fields[0]
+		if semver.IsValid(v) && !module.IsPseudoVersion(v) && module.CheckPathMajor(v, pathMajor(path)) == nil {
 			info.versions = append(info.versions, v)
 		}
 	}
 	semver.Sort(info.versions)
 	latest := latestVersion(info.versions)
-	if latest == "" || module.IsPseudoVersion(latest) {
+	if latest == "" {
 		v, err := c.latestOf(ctx, proxy, path)
 		if err != nil {
 			return nil, describe(proxy, err)
@@ -237,6 +248,37 @@ func (c *proxyClient) successor(ctx context.Context, proxy, path string, version
 	return found
 }
 
+// versionFile fetches one document of path at version from proxy: "info"
+// or "mod". A missing document is errNotFound.
+func (c *proxyClient) versionFile(ctx context.Context, proxy, path, version, ext string) ([]byte, error) {
+	escaped, err := module.EscapePath(path)
+	if err != nil {
+		return nil, fmt.Errorf("invalid module path: %w", err)
+	}
+	ev, err := module.EscapeVersion(version)
+	if err != nil {
+		return nil, fmt.Errorf("invalid version: %w", err)
+	}
+	target := proxy + "/" + escaped + "/@v/" + ev + "." + ext
+	return c.files.Get(ctx, fetch.Key(fetch.Request{URL: target}), func(ctx context.Context, _ *[]byte) ([]byte, error) {
+		return c.get(ctx, target)
+	})
+}
+
+// versionTime is when version of path was published, as its .info says;
+// zero when the proxy does not say.
+func (c *proxyClient) versionTime(ctx context.Context, proxy, path, version string) (time.Time, error) {
+	body, err := c.versionFile(ctx, proxy, path, version, "info")
+	if err != nil {
+		return time.Time{}, err
+	}
+	var doc struct{ Time time.Time }
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return time.Time{}, nil
+	}
+	return doc.Time, nil
+}
+
 func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
 	req := fetch.Request{URL: target}
 	if u, err := url.Parse(target); err == nil && u.User == nil {
@@ -263,7 +305,7 @@ func describe(proxy string, err error) error {
 	case fetch.IsContext(err):
 		return err
 	case errors.Is(err, errNotFound):
-		return fmt.Errorf("not found on %s", proxyHost(proxy))
+		return fmt.Errorf("%w on %s", errNotFound, proxyHost(proxy))
 	case errors.As(err, &fe):
 		return err // already "host: reason"
 	}

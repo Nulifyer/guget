@@ -1,6 +1,8 @@
 // Package gomod is guget's adapter for Go modules. It reads go.mod and
 // go.work files with golang.org/x/mod and asks module proxies (the GOPROXY
-// protocol) about versions over HTTP, without running the go command.
+// protocol) about versions over HTTP. It runs the go command only to read
+// the module graph, which Go keeps in no file, and RefreshCommands name the
+// commands that update go.sum.
 package gomod
 
 import (
@@ -30,6 +32,7 @@ type Adapter struct {
 	env    *goEnv
 	client *proxyClient
 	osv    *osv.Client
+	run    Runner
 }
 
 // Options configures an Adapter. The zero value uses the real environment,
@@ -46,11 +49,13 @@ type Options struct {
 	Env func(string) string
 	// OSV answers advisory queries; nil uses the public API.
 	OSV *osv.Client
+	// Run runs the go command for Graph; nil runs it for real.
+	Run Runner
 }
 
 func New(opts Options) *Adapter {
 	env := newGoEnv(opts)
-	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env), osv: opts.OSV}
+	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env), osv: opts.OSV, run: opts.Run}
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
 	}
@@ -357,9 +362,19 @@ const localToolchain = "GOTOOLCHAIN=local"
 // version raises) in line with go.mod with `go mod tidy`, then re-vendors
 // when the module or its workspace vendors its dependencies. A go.work
 // project has a command only when the workspace is vendored: otherwise
-// building the workspace updates go.work.sum. changed is not needed: the go
-// command works from go.mod alone.
-func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
+// building the workspace updates go.work.sum.
+//
+// `go mod tidy` drops a requirement no package of the module imports, which
+// would undo adding a module the code does not use yet. So the changed
+// requirements no .go file imports are then fetched with `go get
+// path@version`, which is how the go command itself adds a module: it
+// records the module and its go.sum lines, marked // indirect until code
+// imports it. `go mod download` alone is not enough: it records only go.mod
+// checksums, and the build then fails for want of the module's own.
+//
+// A module with requirements and no go.sum yet gets the same commands, which
+// create go.sum.
+func (a *Adapter) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
 	dir := filepath.Dir(project.Manifest)
 	command := func(dir string, extraEnv []string, argv ...string) ecosystem.Command {
 		return ecosystem.Command{Dir: dir, Argv: argv, Env: append([]string{localToolchain}, extraEnv...)}
@@ -374,10 +389,14 @@ func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosyst
 	default:
 		return nil, false
 	}
-	if project.Lockfile == "" {
+	if project.Lockfile == "" && !hasRequirements(project) {
 		return nil, false
 	}
 	commands := []ecosystem.Command{command(dir, nil, "go", "mod", "tidy")}
+	if get := a.unimported(project, changed); len(get) > 0 {
+		// GOWORK=off: like tidy, resolve the module on its own.
+		commands = append(commands, command(dir, []string{"GOWORK=off"}, append([]string{"go", "get"}, get...)...))
+	}
 	if vendored(dir) {
 		// In a workspace, `go mod vendor` refuses to run; the module's own
 		// vendor directory is the one GOWORK=off builds use.
@@ -393,6 +412,44 @@ func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosyst
 		}
 	}
 	return commands, true
+}
+
+func hasRequirements(project ecosystem.Project) bool {
+	for _, dep := range project.Dependencies {
+		if dep.Kind == KindRequire || dep.Kind == KindIndirect {
+			return true
+		}
+	}
+	return false
+}
+
+// unimported lists "path@version" for the changed requirements that no
+// package of the module imports, which `go mod tidy` would drop.
+func (a *Adapter) unimported(project ecosystem.Project, changed []int) []string {
+	if len(changed) == 0 {
+		return nil
+	}
+	f, _, err := parseMod(project.Manifest)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, i := range changed {
+		if i < 0 || i >= len(project.Dependencies) {
+			continue
+		}
+		dep := project.Dependencies[i]
+		if (dep.Kind != KindRequire && dep.Kind != KindIndirect) || !semver.IsValid(dep.Spec) || seen[dep.Name] ||
+			dep.Edit.Reason == "workspace module" {
+			continue
+		}
+		seen[dep.Name] = true
+		if usesOf(filepath.Dir(project.Manifest), f, dep.Name) == "" {
+			out = append(out, dep.Name+"@"+dep.Spec)
+		}
+	}
+	return out
 }
 
 // vendored reports whether dir holds vendor/modules.txt, which the go

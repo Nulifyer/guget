@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -24,6 +25,7 @@ type fakeModule struct {
 	list   []string
 	latest string            // @latest version; "" means 404
 	mods   map[string]string // version -> go.mod
+	times  map[string]string // version -> .info Time
 }
 
 type fakeProxy struct {
@@ -61,6 +63,14 @@ func (p *fakeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]string{"Version": m.latest, "Time": "2024-01-01T00:00:00Z"})
 			return
 		}
+	case strings.HasSuffix(path, ".info"):
+		mod, version, _ := strings.Cut(strings.TrimSuffix(path, ".info"), "/@v/")
+		if m, ok := p.modules[mod]; ok {
+			if when, ok := m.times[version]; ok {
+				json.NewEncoder(w).Encode(map[string]string{"Version": version, "Time": when})
+				return
+			}
+		}
 	case strings.HasSuffix(path, ".mod"):
 		mod, version, _ := strings.Cut(strings.TrimSuffix(path, ".mod"), "/@v/")
 		if m, ok := p.modules[mod]; ok {
@@ -77,6 +87,17 @@ func (p *fakeProxy) hit(path string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.hits[path]
+}
+
+// requests counts every request the proxy has served.
+func (p *fakeProxy) requests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, c := range p.hits {
+		n += c
+	}
+	return n
 }
 
 func newFakeProxy(t *testing.T, modules map[string]fakeModule) (*fakeProxy, *httptest.Server) {
@@ -444,6 +465,42 @@ func TestNetrcCredentials(t *testing.T) {
 	a.Assess(context.Background(), projects)
 	if len(proxy.auth) == 0 || proxy.auth[0] != "alice" {
 		t.Errorf("auth users = %v", proxy.auth)
+	}
+}
+
+// TestNetrcPath follows cmd/go/internal/auth.netrcPath: NETRC wins; Windows
+// uses USERPROFILE, preferring _netrc and falling back to .netrc; elsewhere
+// HOME/.netrc.
+func TestNetrcPath(t *testing.T) {
+	home := t.TempDir()
+	env := func(vars map[string]string) func(string) string {
+		return func(k string) string { return vars[k] }
+	}
+	cases := []struct {
+		name, goos string
+		vars       map[string]string
+		legacy     bool // _netrc exists
+		want       string
+	}{
+		{"NETRC wins", "windows", map[string]string{"NETRC": "/n", "USERPROFILE": home}, true, "/n"},
+		{"unix HOME", "linux", map[string]string{"HOME": home, "USERPROFILE": "/ignored"}, false, filepath.Join(home, ".netrc")},
+		{"windows ignores HOME", "windows", map[string]string{"HOME": "/ignored", "USERPROFILE": home}, false, filepath.Join(home, ".netrc")},
+		{"windows prefers _netrc", "windows", map[string]string{"USERPROFILE": home}, true, filepath.Join(home, "_netrc")},
+		{"no home", "linux", nil, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			legacy := filepath.Join(home, "_netrc")
+			_ = os.Remove(legacy)
+			if tc.legacy {
+				if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := netrcPathFor(env(tc.vars), tc.goos); got != tc.want {
+				t.Errorf("netrcPathFor = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

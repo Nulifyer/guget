@@ -69,7 +69,9 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 					continue
 				}
 				dep := projects[r.i].Dependencies[r.j]
-				assessFromInfo(&out[r.i][r.j], dep.Resolved, info, excludes[projects[r.i].Manifest][dep.Name])
+				excluded := excludes[projects[r.i].Manifest][dep.Name]
+				assessFromInfo(&out[r.i][r.j], dep.Resolved, info, excluded)
+				a.pseudoUpgrade(ctx, &out[r.i][r.j], jb.proxy, jb.path, dep.Resolved, info, excluded)
 			}
 		}()
 	}
@@ -171,6 +173,25 @@ func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted,
 	return wanted, latest
 }
 
+// pseudoUpgrade applies the go command's last resort for a module at a
+// pseudo-version that no tagged version reaches: `go get -u` and `go list
+// -m -u` then offer what the proxy's @latest names, when it is newer and
+// neither retracted nor excluded. That is usually a newer pseudo-version.
+func (a *Adapter) pseudoUpgrade(ctx context.Context, result *ecosystem.Assessment, proxy, path, current string, info *moduleInfo, excluded map[string]bool) {
+	if !module.IsPseudoVersion(current) || result.Latest != current {
+		return
+	}
+	v, err := a.client.latestOf(ctx, proxy, path)
+	if err != nil || !semver.IsValid(v) || semver.Compare(v, current) <= 0 || excluded[v] || retracted(v, info) != nil ||
+		module.CheckPathMajor(v, pathMajor(path)) != nil {
+		return
+	}
+	result.Latest = v
+	if semver.Major(v) == semver.Major(current) && semver.Build(v) == semver.Build(current) {
+		result.Wanted = v
+	}
+}
+
 func firstOf(values ...string) string {
 	for _, v := range values {
 		if v != "" {
@@ -199,10 +220,7 @@ func retraction(current string, info *moduleInfo) string {
 	if r == nil {
 		return ""
 	}
-	if r.Rationale == "" {
-		return "retracted by the module author"
-	}
-	return "retracted: " + strings.ReplaceAll(r.Rationale, "\n", " ")
+	return retractionText(r)
 }
 
 // assessAdvisories asks OSV about every module version fetched from the

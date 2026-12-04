@@ -49,6 +49,34 @@ func (e *goEnv) get(key string) string {
 	return e.file[key]
 }
 
+// origin names where a go setting came from: the environment variable, the
+// go env file, or "" when it is unset.
+func (e *goEnv) origin(key string) string {
+	if key == "GOPROXY" && e.proxy != "" {
+		return key
+	}
+	if e.lookup(key) != "" {
+		return key
+	}
+	e.fileOnce.Do(e.readFile)
+	if e.file[key] != "" {
+		return e.filePath()
+	}
+	return ""
+}
+
+// proxyList is the GOPROXY setting in effect.
+func (e *goEnv) proxyList() string {
+	value := e.proxy
+	if value == "" {
+		value = e.get("GOPROXY")
+	}
+	if value == "" {
+		value = DefaultProxy
+	}
+	return value
+}
+
 // filePath is the go env file this adapter reads, or "" when it reads none.
 func (e *goEnv) filePath() string {
 	path := e.lookup("GOENV")
@@ -111,16 +139,8 @@ func (e *goEnv) route(path string) route {
 		why := "private module (" + setting + ")"
 		return route{source: SourceDirect, reason: why + "; guget does not fetch it", why: why}
 	}
-	value := e.proxy
-	if value == "" {
-		value = e.get("GOPROXY")
-	}
-	if value == "" {
-		value = DefaultProxy
-	}
 	first := ""
-	for _, entry := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '|' }) {
-		entry = strings.TrimSpace(entry)
+	for _, entry := range proxyEntries(e.proxyList()) {
 		if first == "" {
 			first = entry
 		}
@@ -132,6 +152,17 @@ func (e *goEnv) route(path string) route {
 		return route{source: SourceOff, reason: "GOPROXY=off; guget asks module proxies only", why: "GOPROXY=off"}
 	}
 	return route{source: SourceDirect, reason: "GOPROXY names no module proxy; guget asks module proxies only", why: "GOPROXY names no module proxy"}
+}
+
+// proxyEntries splits a GOPROXY list at its "," and "|" separators.
+func proxyEntries(value string) []string {
+	var out []string
+	for _, entry := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '|' }) {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // redact drops the user name, password, and any secret query parameter from
@@ -172,22 +203,35 @@ func proxyURL(entry string) string {
 // .netrc for proxies that require them (GOAUTH=netrc, the default).
 type netrc map[string][2]string
 
+// netrcPath follows the go command: NETRC, else the home directory that
+// os.UserHomeDir names (USERPROFILE on Windows, HOME elsewhere). Windows
+// prefers _netrc when it exists and falls back to .netrc.
 func (e *goEnv) netrcPath() string {
-	if p := e.lookup("NETRC"); p != "" {
+	return netrcPathFor(e.lookup, runtime.GOOS)
+}
+
+func netrcPathFor(lookup func(string) string, goos string) string {
+	if p := lookup("NETRC"); p != "" {
 		return p
 	}
-	home := e.lookup("HOME")
-	name := ".netrc"
-	if runtime.GOOS == "windows" {
-		if home == "" {
-			home = e.lookup("USERPROFILE")
-		}
-		name = "_netrc"
+	home := lookup("HOME")
+	if goos == "windows" {
+		home = lookup("USERPROFILE")
 	}
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, name)
+	if goos == "windows" {
+		if legacy := filepath.Join(home, "_netrc"); fileExistsAt(legacy) {
+			return legacy
+		}
+	}
+	return filepath.Join(home, ".netrc")
+}
+
+func fileExistsAt(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func readNetrc(path string) netrc {

@@ -1,0 +1,311 @@
+# Manage Go modules
+
+Guget manages the requirements in a module's `go.mod` and the `replace`
+versions in a `go.work`. It reads these files and asks module proxies about
+versions over HTTP, the same way the go command does. It runs the go command
+only to update `go.sum` and to read the module graph.
+
+## Files Guget reads
+
+| File | What Guget reads |
+| --- | --- |
+| `go.mod` | The module path, `require` lines (with `// indirect`), `replace`, `exclude`, and `tool` directives. Each `go.mod` is a project named by its module path. |
+| `go.sum` | Only whether it exists. It is the project's lockfile. |
+| `go.work` | Its `use` and `replace` directives. A `go.work` is a project of its own, and each module it uses is a member of it. Guget reads the used modules even in folders it would otherwise skip, such as `vendor/`. |
+| `go.work.sum` | Only whether it exists. It is the `go.work` project's lockfile. |
+| `vendor/modules.txt` | Only whether it exists, to know that a module or workspace is vendored. |
+| `.go` files | Their imports, before Guget removes a requirement or updates `go.sum`. |
+| The go env file | `GOPROXY`, `GOPRIVATE`, and `GONOPROXY` set with `go env -w`. It is the file `GOENV` names, or `go/env` in your user configuration folder. |
+| `.netrc` | Credentials for module proxies: the file `NETRC` names, or `~/.netrc`. On Windows, `%USERPROFILE%\_netrc`, or `%USERPROFILE%\.netrc` when there is no `_netrc`, as the go command reads them. |
+
+A requirement is a package of kind `require`, or `indirect` when its line
+ends in `// indirect`. Its requested and installed version are the same
+version, because `go.mod` names one exact version and minimal version
+selection never goes below it. A `replace` in `go.work` that names a version
+is a package of kind `replace`.
+
+Guget cannot change some requirements, and says why in the detail panel:
+
+- A module the workspace uses (`workspace module`). Its code comes from your
+  folder, not a version.
+- A module that a `replace` directive points somewhere else, in `go.mod` or
+  in `go.work`. Change the `replace` instead.
+- A version that is not a semantic version.
+
+## Sources and privacy
+
+Guget uses the module proxies that `GOPROXY` names, as the go command does.
+The environment wins over the go env file. Without either, it is
+`https://proxy.golang.org,direct`.
+
+```bash
+guget sources --project ./src --ecosystem go --format json
+```
+
+`guget sources` and the TUI's `s` panel list each `GOPROXY` entry, with the
+public proxy first. Each row says where it was configured: `GOPROXY` for the
+environment, the go env file's path, or nothing for the default. A proxy URL
+is shown without its user name and password. **Authenticated** is set when
+the URL holds credentials or `.netrc` has an entry for its host. `direct` and
+`off` entries are listed as they are. When `GOPRIVATE` or `GONOPROXY` is set,
+a last row named `direct` shows its patterns, such as
+`GOPRIVATE=corp.example/*`.
+
+Guget asks only the first proxy URL in `GOPROXY`. It does not fall back to
+later entries when that proxy has no such module, and it never fetches from
+version control (`direct`).
+
+A private module's path never reaches a public service:
+
+- A module that matches `GONOPROXY`, or `GOPRIVATE` when `GONOPROXY` is not
+  set, is not fetched at all. Its row says `private module (GOPRIVATE); guget
+  does not fetch it`. Search, versions, and dependencies refuse it with the
+  same message.
+- Guget checks advisories with [OSV](https://osv.dev) only for modules
+  fetched through `https://proxy.golang.org`. A module from any other proxy
+  shows `Not checked: <host> is not the public Go proxy`.
+- The module name links to `pkg.go.dev`, and Guget offers its repository for
+  release notes, only for modules fetched through `proxy.golang.org`.
+
+See [vulnerabilities and privacy](../tui.md#vulnerabilities-and-privacy) for
+the rules across ecosystems.
+
+## Search for a module
+
+```bash
+guget search github.com/spf13/cobra --project ./src --ecosystem go --format json
+```
+
+Go has no search service, so Guget looks your query up as a full module path.
+It returns that module with its recommended version, or nothing when the
+proxy does not know it. A query that is not a module path, such as `cobra`,
+fails with a message that asks for a full path. Search for a module's path on
+[pkg.go.dev](https://pkg.go.dev) first. A package path inside a module, such
+as `github.com/spf13/cobra/doc`, is not found; use the module's path.
+
+The recommended version is the one `go get path@latest` picks: the newest
+release that is neither retracted nor excluded by your `go.mod`, then the
+newest prerelease, and for a module with no tags, the pseudo-version the
+proxy's `@latest` names.
+
+In the TUI, press `/` to look up a module and add it.
+
+## List a module's versions
+
+```bash
+guget show github.com/spf13/cobra --versions --ecosystem go --project ./src
+```
+
+In the TUI, press `v`. Versions come from the proxy's version list, newest
+first, with the publish time each version's `.info` gives. They follow the
+go command's rules:
+
+- Versions of another major version's path are not listed. `example.com/lib`
+  lists `v1.x` and `v0.x` versions, and `+incompatible` versions for modules
+  that never adopted a `/v2` path. `example.com/lib/v2` lists `v2.x`.
+- Pseudo-versions are left out, unless the module has no tagged version. Then
+  the list is the one pseudo-version `go get` would pick.
+- Versions your `go.mod` excludes are left out.
+- Versions that the module's latest `go.mod` retracts stay, marked with the
+  retraction's reason, such as `retracted: broken build`.
+- A module whose latest `go.mod` has a `// Deprecated:` comment shows that
+  message for the whole module.
+
+These match `go list -m -versions -retracted`.
+
+## Add a module
+
+```bash
+guget add github.com/spf13/cobra --version v1.8.1 --project ./src --file svc/go.mod --dry-run
+```
+
+The only kind is `require`; Go has no development dependencies. The version
+must be a full semantic version with its `v`, such as `v1.8.1`, a
+`+incompatible` version, or a pseudo-version. Its major version must match the
+path: `v2.0.0` belongs to `example.com/lib/v2`, not `example.com/lib`. A new
+major version is a different module, so add the `/v2` path.
+
+Guget writes a direct requirement where the go command keeps direct
+requirements. This is the line `go mod tidy` writes when your code imports
+the module:
+
+- From `go 1.17` on, the new line goes into the last `require` block that
+  holds only direct requirements without comments, where sorting puts it.
+  A single `require` line of that kind becomes a block of two.
+- With no such block, a new `require` line goes before the block of
+  `// indirect` requirements, or after the last `require` statement, or at
+  the end of the file.
+- Before `go 1.17`, the line goes into the last `require` statement.
+
+```go
+require (
+	github.com/spf13/cobra v1.8.1
+	golang.org/x/text v0.21.0
+)
+
+require github.com/inconshreveable/mousetrap v1.1.0 // indirect
+```
+
+Guget keeps every other byte of `go.mod`: indentation, line endings,
+comments, and the order of existing lines. The go command reformats the whole
+file when it writes it, and from `go 1.27` it also gathers all requirements
+into one direct and one indirect block. A single block that mixes direct and
+`// indirect` lines is split in two by the go command; Guget adds the new line
+to that block instead. The requirements are the same either way.
+
+`go get` itself writes a newly added module with `// indirect`, even when your
+code imports it, and `go mod tidy` removes the marker later. Guget writes the
+line `go mod tidy` would leave.
+
+Guget refuses to add a module that `go.mod` already requires, directly or
+`// indirect`. Change its version instead. A `go.work` has no requirements;
+add the module to the `go.mod` of a module the workspace uses.
+
+## Remove a module
+
+```bash
+guget remove github.com/spf13/cobra --project ./src --file svc/go.mod --dry-run
+```
+
+Guget deletes what `go mod edit -droprequire=github.com/spf13/cobra` deletes:
+every `require` line for the module, with the comment lines directly above
+it. A block left with one line becomes a single `require` line, and an empty
+block goes, as the go command writes them. `replace` and `exclude` directives
+for the module stay, as they do with the go command.
+
+Guget refuses while the module is still used, because `go mod tidy` would add
+it back:
+
+- a `.go` file of the module, tests included, imports one of its packages;
+- a `tool` directive names one of its packages.
+
+The message names the file or tool, such as `example.com/svc still uses
+github.com/spf13/cobra (imported by cmd/root.go)`. Remove the use first.
+Guget ignores `vendor/`, `testdata/`, folders starting with `.` or `_`, and
+folders with their own `go.mod`, as the go command does. An import belongs to
+the required module with the longest matching path, so removing
+`example.com/lib` is allowed while only `example.com/lib/sub`, a module of
+its own, is imported.
+
+An `// indirect` requirement can be removed. If another module still needs
+it, the next `go.sum` update lists it again as `// indirect`, at the version
+that module asks for.
+
+A `replace` in `go.work` is not a requirement. Guget refuses to remove it and
+suggests `go work edit -dropreplace=<path>`.
+
+## Update a module
+
+`u`, `a`, and `guget update` rewrite the version on the requirement's line,
+or the replacement version of a `go.work` `replace`, and change nothing else.
+`go.mod` names one exact version, so the version replaces the old one.
+
+Guget offers the versions the go command would. **Latest** is what `go list
+-m -u` reports as the update:
+
+- The newest release that is neither retracted nor excluded and is not older
+  than the current version. A prerelease is offered only when the current
+  version is itself a prerelease or pseudo-version and no release reaches it.
+- `+incompatible` versions are offered only when the current version is one,
+  or when the module has nothing else.
+- For a module at a pseudo-version that no tag reaches, the version the
+  proxy's `@latest` names, when it is newer. That is usually a newer
+  pseudo-version.
+
+A newer major version lives at another path, such as `example.com/lib/v3`,
+so changing the version cannot reach it. The detail panel names it, such as
+`example.com/lib/v3 v3.1.0 is published under a new module path`. Add the
+new path and change your imports to move to it.
+
+A current version that is retracted shows the retraction's reason. A
+deprecated module shows its deprecation message.
+
+## Update go.sum
+
+`r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
+`remove` run, in the module's folder:
+
+1. `go mod tidy`, which records the checksums of every module the build
+   needs, raises requirements the new versions need, and drops requirements
+   nothing imports.
+2. `go get path@version` for each module Guget added or changed since the
+   last update that no `.go` file imports yet, with `GOWORK=off`. `go mod
+   tidy` drops such a module, so this puts it back the way `go get` adds a
+   module, marked `// indirect` until code imports it.
+3. `go mod vendor`, when the module has `vendor/modules.txt`. In a workspace
+   it runs with `GOWORK=off`.
+4. `go work vendor` in the workspace's folder, when the workspace is
+   vendored.
+
+Every command runs with `GOTOOLCHAIN=local`, so the go command never
+downloads the toolchain a `go.mod` asks for. A module with requirements but
+no `go.sum` yet gets the same commands, which create `go.sum`. A `go.work`
+has a command only when the workspace is vendored: building the workspace
+updates `go.work.sum`.
+
+`go mod download` alone is not enough after a change: it records only the
+`go.mod` checksums, and the build then fails with `missing go.sum entry`.
+
+## Dependency trees
+
+`t` in the TUI shows what a version of a module requires: the `require` lines
+of that version's `go.mod`, as the proxy serves it (`@v/<version>.mod`).
+
+`T` and `guget list --include-transitive` show the resolved module graph. Go
+keeps no graph in a file, so Guget runs `go mod graph`, which only reads, and
+reports where the graph came from as `go mod graph`:
+
+- For a `go.mod`, the module's own graph, with `GOWORK=off`,
+  `GOFLAGS=-mod=mod`, and `GOTOOLCHAIN=local`. `-mod=mod` lets the go command
+  read a `go.mod` Guget changed before `go.sum` was updated; `go mod graph`
+  still writes nothing.
+- For a `go.work`, the workspace's graph, in workspace mode.
+
+Each module appears once, at the version minimal version selection picks: the
+highest version of it anywhere in the graph, as `go list -m all` reports.
+Each module's children are the modules its own `go.mod` requires, at their
+selected versions. A module is direct when the project's `go.mod` requires it
+without `// indirect`.
+
+`go mod graph` fetches the `go.mod` files it needs through your own
+`GOPROXY`, so it needs network access the first time, and it fails when the
+go command is not installed.
+
+## Limits
+
+- Search finds a module by its full path only.
+- Guget asks only the first proxy URL in `GOPROXY`, and never fetches from
+  version control. Modules that match `GOPRIVATE` or `GONOPROXY` show their
+  versions from `go.mod` but no updates, versions, or advisories.
+- A `go.work` `replace` can have its version changed but cannot be removed.
+- Guget does not change `replace`, `exclude`, `retract`, `tool`, `go`, or
+  `toolchain` directives.
+- Moving to a new major version means changing the module path and your
+  imports. Guget names the successor but does not make that change.
+
+## Troubleshooting
+
+**`search cobra` finds nothing.** Go has no search service. Use the full
+module path, such as `github.com/spf13/cobra`.
+
+**A module shows `private module (GOPRIVATE); guget does not fetch it`.** Its
+path matches `GOPRIVATE` or `GONOPROXY`. The go command fetches it from
+version control; Guget does not. Update it with `go get path@version`.
+
+**A module shows `not found on <host>`.** The first proxy in `GOPROXY` does
+not have it. Check the path, or put a proxy that serves it first.
+
+**Removing a module is refused because something uses it.** Delete the
+imports or the `tool` directive the message names, then remove it again.
+
+**An added module disappeared after `go mod tidy`.** Nothing imports it yet,
+and `go mod tidy` drops unused requirements. Guget's own `go.sum` update puts
+it back as `// indirect`. Import one of its packages to keep it for good.
+
+**`go build` reports `missing go.sum entry`.** `go.sum` is out of date after
+an edit. Press `r` in the TUI or run `guget restore`.
+
+**The `go.sum` update fails with `go.mod requires go >= 1.xx (running go
+1.yy; GOTOOLCHAIN=local)`.** The `go.mod` asks for a newer go than the one
+installed, and Guget runs the go command with `GOTOOLCHAIN=local` so that it
+never downloads a toolchain. Install that Go version.
