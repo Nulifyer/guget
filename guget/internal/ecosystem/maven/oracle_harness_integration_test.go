@@ -267,8 +267,10 @@ func (g *gradleEnv) gradle(t *testing.T, dir string, args ...string) (string, er
 	cmd := exec.CommandContext(ctx, "gradle", append([]string{"--console=plain", "--warning-mode=none"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = g.env()
+	// On Windows the Gradle daemon inherits these pipes and holds them open.
+	cmd.WaitDelay = ecosystem.ToolWaitDelay
 	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return string(out), ecosystem.ToolErr(err)
 }
 
 func (g *gradleEnv) mustGradle(t *testing.T, dir string, args ...string) string {
@@ -287,7 +289,8 @@ func (g *gradleEnv) runner() Runner {
 		c.Env = append(g.env(), cmd.Env...)
 		var stdout, stderr bytes.Buffer
 		c.Stdout, c.Stderr = &stdout, &stderr
-		if err := c.Run(); err != nil {
+		c.WaitDelay = ecosystem.ToolWaitDelay
+		if err := ecosystem.ToolErr(c.Run()); err != nil {
 			return nil, fmt.Errorf("%v\n%s%s", err, stdout.String(), stderr.String())
 		}
 		return stdout.Bytes(), nil

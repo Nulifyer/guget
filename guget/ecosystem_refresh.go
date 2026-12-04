@@ -151,6 +151,9 @@ func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) e
 		if len(c.Env) > 0 {
 			cmd.Env = append(os.Environ(), c.Env...)
 		}
+		// A daemon the tool leaves running, such as Gradle's on Windows, can
+		// keep the output pipes open after the tool exits.
+		cmd.WaitDelay = ecosystem.ToolWaitDelay
 		var out []byte
 		var err error
 		if output != nil {
@@ -159,6 +162,7 @@ func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) e
 		} else {
 			out, err = cmd.CombinedOutput()
 		}
+		err = ecosystem.ToolErr(err)
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
 			err = fmt.Errorf("%s is not installed or not on PATH", c.Argv[0])

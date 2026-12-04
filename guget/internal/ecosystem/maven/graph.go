@@ -25,7 +25,9 @@ func runCommand(ctx context.Context, cmd ecosystem.Command) ([]byte, error) {
 	c.Env = append(os.Environ(), cmd.Env...)
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
-	if err := c.Run(); err != nil {
+	// The Gradle daemon can keep these pipes open after gradle exits.
+	c.WaitDelay = ecosystem.ToolWaitDelay
+	if err := ecosystem.ToolErr(c.Run()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
