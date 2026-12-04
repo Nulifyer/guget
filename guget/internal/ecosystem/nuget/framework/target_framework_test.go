@@ -1,12 +1,10 @@
-package main
+package framework
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/nulifyer/guget/internal/set"
 )
 
 // dotNetFrameworkName mirrors NuGetFramework.DotNetFrameworkName for tests.
@@ -15,7 +13,7 @@ func dotNetFrameworkName(f TargetFramework) string {
 		return f.Framework + ",Version=v0.0"
 	}
 	version, profile := f.Version, f.Profile
-	if sameFramework(f, fwDotNet) { // FullNameReplacements: dotnet → dotnet5.0
+	if SameFramework(f, fwDotNet) { // FullNameReplacements: dotnet → dotnet5.0
 		version = fwDotNet50.Version
 	}
 	s := f.Framework + ",Version=v" + versionDisplay(version)
@@ -57,7 +55,7 @@ func TestFrameworkParseMatchesNuGetTable(t *testing.T) {
 				t.Errorf("NuGetFrameworkParseTests.cs:%d Parse(%q) = %+v, want Unsupported", tc.line, tc.input, f)
 			}
 		case "same":
-			if other := ParseTargetFramework(tc.want); !sameFramework(f, other) {
+			if other := ParseTargetFramework(tc.want); !SameFramework(f, other) {
 				t.Errorf("NuGetFrameworkParseTests.cs:%d Parse(%q) = %+v, want same as %q (%+v)", tc.line, tc.input, f, tc.want, other)
 			}
 		case "profile":
@@ -290,87 +288,13 @@ func TestParseTargetFrameworkShortNames(t *testing.T) {
 
 func TestParsePackageFrameworkKeepsDisplayForm(t *testing.T) {
 	for raw, want := range map[string]string{".NETFramework4.6.2": "net462", ".NETStandard2.0": "netstandard2.0", "net8.0-windows7.0": "net8.0-windows7.0", "": "any"} {
-		f := parsePackageFramework(raw)
+		f := ParsePackageFramework(raw)
 		if f.String() != want {
-			t.Errorf("parsePackageFramework(%q).String() = %q, want %q", raw, f.String(), want)
+			t.Errorf("ParsePackageFramework(%q).String() = %q, want %q", raw, f.String(), want)
 		}
 	}
-	if !parsePackageFramework("").isAny() {
+	if !ParsePackageFramework("").isAny() {
 		t.Fatal("an empty dependency group framework is NuGet's any framework")
-	}
-}
-
-func packageVersionFor(version string, frameworks ...string) PackageVersion {
-	v := PackageVersion{SemVer: ParseSemVer(version)}
-	for _, f := range frameworks {
-		v.Frameworks = append(v.Frameworks, parsePackageFramework(f))
-	}
-	return v
-}
-
-func targetsOf(frameworks ...string) set.Set[TargetFramework] {
-	targets := set.New[TargetFramework]()
-	for _, f := range frameworks {
-		targets.Add(ParseTargetFramework(f))
-	}
-	return targets
-}
-
-func TestCompatibilityForTargets(t *testing.T) {
-	cases := []struct {
-		name       string
-		version    PackageVersion
-		targets    set.Set[TargetFramework]
-		want       FrameworkCompatibility
-		compatible bool
-	}{
-		{"no declared frameworks", packageVersionFor("1.0.0"), targetsOf("net48"), FrameworkCompatible, true},
-		{"no targets", packageVersionFor("1.0.0", "net8.0"), targetsOf(), FrameworkCompatible, true},
-		{"every target compatible", packageVersionFor("1.0.0", ".NETStandard2.0"), targetsOf("net48", "net8.0"), FrameworkCompatible, true},
-		{"one target incompatible", packageVersionFor("1.0.0", "net8.0"), targetsOf("net48", "net8.0"), FrameworkIncompatible, false},
-		{"weakest target wins", packageVersionFor("1.0.0", ".NETFramework4.7.2"), targetsOf("net48", "net8.0"), FrameworkFallback, true},
-		{"unknown targets are skipped", packageVersionFor("1.0.0", "net8.0"), targetsOf("net8.0", "$(TargetFrameworksForLibraries)"), FrameworkCompatible, true},
-		{"only unknown targets", packageVersionFor("1.0.0", "net8.0"), targetsOf("$(TargetFrameworks)"), FrameworkCompatible, true},
-		{"platform package needs the platform", packageVersionFor("1.0.0", "net8.0-windows7.0"), targetsOf("net8.0"), FrameworkIncompatible, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.version.compatibilityFor(tc.targets); got != tc.want {
-				t.Fatalf("compatibilityFor = %v, want %v", got, tc.want)
-			}
-			if got := versionCompatible(tc.version, tc.targets); got != tc.compatible {
-				t.Fatalf("versionCompatible = %v, want %v", got, tc.compatible)
-			}
-		})
-	}
-}
-
-// The picker, its default cursor and the Available column must reach the
-// same answer for every combination, including unknown project targets.
-func TestPickerCursorAndAvailableAgree(t *testing.T) {
-	versions := []PackageVersion{
-		packageVersionFor("4.0.0-beta", "net8.0"),
-		packageVersionFor("3.0.0", "net9.0"),
-		packageVersionFor("2.1.0", ".NETFramework4.7.2"),
-		packageVersionFor("2.0.0", ".NETStandard2.0"),
-		packageVersionFor("1.0.0"),
-	}
-	for _, targets := range []set.Set[TargetFramework]{
-		targetsOf("net8.0"), targetsOf("net8.0", "$(Unknown)"), targetsOf("$(Unknown)"),
-		targetsOf("net48"), targetsOf("net8.0-windows"), targetsOf("netstandard1.6"), targetsOf(),
-	} {
-		info := &PackageInfo{Versions: versions}
-		latest := assessPackage(info, nil, targets, UpdateTargetCompatibleStable).Candidate
-		cursor := defaultVersionCursor(versions, targets, nil, UpdateTargetCompatibleStable)
-		if latest == nil {
-			t.Fatalf("%v: no compatible version", targets.ToSlice())
-		}
-		if !versions[cursor].SemVer.Equal(latest.SemVer) {
-			t.Errorf("%v: cursor on %s, Available shows %s", targets.ToSlice(), versions[cursor].SemVer, latest.SemVer)
-		}
-		if !versionCompatible(versions[cursor], targets) {
-			t.Errorf("%v: picker marks the default %s incompatible", targets.ToSlice(), versions[cursor].SemVer)
-		}
 	}
 }
 

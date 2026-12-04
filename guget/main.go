@@ -338,14 +338,14 @@ func enrichFromNugetOrg(info, nugetInfo *PackageInfo) {
 	nugetVersions := make(map[string]PackageVersion, len(nugetInfo.Versions))
 	nugetVulns := make(map[string][]PackageVulnerability, len(nugetInfo.Versions))
 	for _, v := range nugetInfo.Versions {
-		nugetVersions[v.SemVer.versionKey()] = v
+		nugetVersions[v.SemVer.VersionKey()] = v
 		if len(v.Vulnerabilities) > 0 {
-			nugetVulns[v.SemVer.versionKey()] = v.Vulnerabilities
+			nugetVulns[v.SemVer.VersionKey()] = v.Vulnerabilities
 		}
 	}
 
 	for i := range info.Versions {
-		key := info.Versions[i].SemVer.versionKey()
+		key := info.Versions[i].SemVer.VersionKey()
 		if public, ok := nugetVersions[key]; ok {
 			info.Versions[i].NugetOrgPublished = public.Published
 		}

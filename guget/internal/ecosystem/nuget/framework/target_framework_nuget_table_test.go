@@ -1,4 +1,4 @@
-package main
+package framework
 
 // Ported mechanically from NuGet.Client test/NuGet.Core.Tests/NuGet.Frameworks.Test
 // (CompatibilityTests.cs, CompatibilityPCLTests.cs at NuGet.Client 5621ae8).

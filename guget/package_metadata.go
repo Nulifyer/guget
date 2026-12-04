@@ -180,7 +180,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 	for _, part := range parts {
 		counted := make(map[string]bool)
 		for _, v := range part.Info.Versions {
-			key := v.SemVer.versionKey()
+			key := v.SemVer.VersionKey()
 			if counted[key] {
 				continue
 			}
@@ -198,7 +198,7 @@ func intersectScopedMetadata(scopes []int, byScope map[int]packageMetadata) pack
 	common := func(part packageMetadata) []PackageVersion {
 		var kept []PackageVersion
 		for _, v := range part.Info.Versions {
-			if p := versions[v.SemVer.versionKey()]; p != nil && p.count == len(parts) {
+			if p := versions[v.SemVer.VersionKey()]; p != nil && p.count == len(parts) {
 				v.Unlisted = p.unlisted
 				v.Vulnerabilities = mergeVulnerabilities(v.Vulnerabilities, p.vulnerabilities)
 				if v.Source == "" {
@@ -340,7 +340,7 @@ func mergePackageInfos(infos []*PackageInfo, sources []string) (*PackageInfo, st
 			if v.Source == "" {
 				v.Source = sources[i]
 			}
-			key := v.SemVer.versionKey()
+			key := v.SemVer.VersionKey()
 			existing, ok := index[key]
 			switch {
 			case !ok:

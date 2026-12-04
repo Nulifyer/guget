@@ -637,7 +637,7 @@ func (m *App) nugetPackageRows() []packageRow {
 
 			installed := set.New[string]()
 			for _, version := range versions {
-				installed.Add(version.versionKey())
+				installed.Add(version.VersionKey())
 			}
 			row := packageRow{
 				installedVersions: installed,
@@ -855,14 +855,14 @@ func sortPackageRowsByCurrent(rows []packageRow) {
 	}
 	dates := make(map[versionKey]time.Time, len(rows))
 	for _, r := range rows {
-		key := versionKey{r.info, r.effectiveVersion().versionKey()}
+		key := versionKey{r.info, r.effectiveVersion().VersionKey()}
 		if _, ok := dates[key]; ok {
 			continue
 		}
 		dates[key] = time.Time{}
 		if r.info != nil {
 			for _, v := range r.info.Versions {
-				if v.SemVer.versionKey() == key.version {
+				if v.SemVer.VersionKey() == key.version {
 					dates[key] = v.Published
 					break
 				}
@@ -870,7 +870,7 @@ func sortPackageRowsByCurrent(rows []packageRow) {
 		}
 	}
 	published := func(r packageRow) time.Time {
-		return dates[versionKey{r.info, r.effectiveVersion().versionKey()}]
+		return dates[versionKey{r.info, r.effectiveVersion().VersionKey()}]
 	}
 	slices.SortStableFunc(rows, func(a, b packageRow) int {
 		return published(a).Compare(published(b))

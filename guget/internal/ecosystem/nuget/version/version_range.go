@@ -1,4 +1,4 @@
-package main
+package version
 
 import (
 	"strings"
@@ -356,13 +356,13 @@ func (r VersionRange) isBetter(current SemVer, hasCurrent bool, considering SemV
 	return current.Compare(considering) > 0
 }
 
-// requestedVersion returns the version guget treats as current for a
+// RequestedVersion returns the version guget treats as current for a
 // PackageReference expression. It is known only when restore's choice follows
 // from the expression alone once that version exists: a bare version, an
 // exact pin, or a non-floating range with an inclusive lower bound. For
 // floating, exclusive, or unbounded expressions the result is invalid and its
 // Raw is the expression; resolveRequestedVersion can pick it from a feed.
-func requestedVersion(expression string) SemVer {
+func RequestedVersion(expression string) SemVer {
 	r, ok := ParseVersionRange(expression)
 	if !ok || r.IsFloating() || !r.IsMinInclusive() {
 		return SemVer{Raw: strings.TrimSpace(expression), invalid: true}
@@ -370,23 +370,9 @@ func requestedVersion(expression string) SemVer {
 	return r.Min
 }
 
-// resolveRequestedVersion returns the version restore would select for an
-// expression from the given candidates, if any satisfies it.
-func resolveRequestedVersion(expression string, versions []PackageVersion) (SemVer, bool) {
-	r, ok := ParseVersionRange(expression)
-	if !ok {
-		return SemVer{}, false
-	}
-	candidates := make([]SemVer, 0, len(versions))
-	for _, v := range versions {
-		candidates = append(candidates, v.SemVer)
-	}
-	return r.FindBestMatch(candidates)
-}
-
-// requestNamesVersion reports whether a requested expression is exactly v:
+// RequestNamesVersion reports whether a requested expression is exactly v:
 // a bare version or an exact [v] pin equal to v under NuGet comparison.
-func requestNamesVersion(requested string, v SemVer) bool {
+func RequestNamesVersion(requested string, v SemVer) bool {
 	s := strings.TrimSpace(requested)
 	if len(s) > 2 && s[0] == '[' && s[len(s)-1] == ']' && !strings.Contains(s, ",") {
 		s = s[1 : len(s)-1]

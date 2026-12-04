@@ -1,4 +1,4 @@
-package main
+package version
 
 // Ported mechanically from NuGet.Client test/NuGet.Core.Tests/NuGet.Versioning.Test
 // (NuGet.Client 5621ae8). Each row is one [InlineData] row; line is its line

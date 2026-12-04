@@ -238,10 +238,10 @@ func assessFloors(info *PackageInfo, computed packageFloors, frameworks set.Set[
 
 	seen := set.New[string]()
 	for _, f := range floors {
-		if !f.installed || seen.Contains(f.version.versionKey()) {
+		if !f.installed || seen.Contains(f.version.VersionKey()) {
 			continue
 		}
-		seen.Add(f.version.versionKey())
+		seen.Add(f.version.VersionKey())
 		a.Installed = append(a.Installed, f.version)
 	}
 	slices.SortFunc(a.Installed, SemVer.Compare)

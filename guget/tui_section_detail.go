@@ -184,7 +184,7 @@ func (m *App) renderDetailVulnerabilities(row packageRow) string {
 	}
 	var vulns []installedAdvisory
 	for _, v := range row.info.Versions {
-		if row.installedVersions.Contains(v.SemVer.versionKey()) || v.SemVer.Equal(row.ref.Version) {
+		if row.installedVersions.Contains(v.SemVer.VersionKey()) || v.SemVer.Equal(row.ref.Version) {
 			for _, advisory := range reportedVulnerabilities(v.Vulnerabilities, row.auditProjects) {
 				vulns = append(vulns, installedAdvisory{advisory, v.SemVer.String()})
 			}
@@ -388,7 +388,7 @@ func (m *App) renderDetailVersionList(row packageRow, w int) string {
 		if i < limit {
 			continue
 		}
-		vs := v.SemVer.versionKey()
+		vs := v.SemVer.VersionKey()
 		isPinned := isInstalled(v.SemVer) || (hasLatestPatch && v.SemVer.Equal(latestPatch))
 		if isPinned && !pinnedSeen.Contains(vs) {
 			pinnedSeen.Add(vs)

@@ -1,4 +1,4 @@
-package main
+package framework
 
 import (
 	"net/url"
@@ -95,20 +95,21 @@ func (tf TargetFramework) isPCL() bool {
 func (tf TargetFramework) hasProfile() bool  { return tf.Profile != "" }
 func (tf TargetFramework) hasPlatform() bool { return tf.Platform != "" }
 
-// frameworkKey is NuGetFramework equality (NuGetFrameworkFullComparer):
+// FrameworkKey is NuGetFramework equality (NuGetFrameworkFullComparer):
 // identifier, profile and platform ignore case.
-type frameworkKey struct {
+type FrameworkKey struct {
 	framework, profile, platform string
 	version, platformVersion     fwVersion
 }
 
-func (tf TargetFramework) key() frameworkKey {
-	return frameworkKey{strings.ToLower(tf.Framework), strings.ToLower(tf.Profile), strings.ToLower(tf.Platform), tf.Version, tf.PlatformVersion}
+// Key returns the value NuGet compares for framework equality.
+func (tf TargetFramework) Key() FrameworkKey {
+	return FrameworkKey{strings.ToLower(tf.Framework), strings.ToLower(tf.Profile), strings.ToLower(tf.Platform), tf.Version, tf.PlatformVersion}
 }
 
-// sameFramework is NuGetFramework.Equals. As in NuGet, the parser's single
+// SameFramework is NuGetFramework.Equals. As in NuGet, the parser's single
 // Unsupported value equals itself.
-func sameFramework(a, b TargetFramework) bool { return a.key() == b.key() }
+func SameFramework(a, b TargetFramework) bool { return a.Key() == b.Key() }
 
 func (tf TargetFramework) String() string {
 	if tf.Raw != "" {
@@ -154,10 +155,10 @@ func ParseTargetFramework(raw string) TargetFramework {
 	return f
 }
 
-// parsePackageFramework parses a registration dependency group's
+// ParsePackageFramework parses a registration dependency group's
 // targetFramework. An empty value is NuGet's "any framework" group. Raw keeps
 // guget's short display form.
-func parsePackageFramework(raw string) TargetFramework {
+func ParsePackageFramework(raw string) TargetFramework {
 	if strings.TrimSpace(raw) == "" {
 		f := frameworkAny
 		f.Raw = "any"
@@ -166,6 +167,33 @@ func parsePackageFramework(raw string) TargetFramework {
 	f := ParseTargetFramework(raw)
 	f.Raw = normFramework(raw)
 	return f
+}
+
+// normFramework shortens a registration targetFramework string for display
+// (e.g. ".NETFramework4.6.2" → "net462", ".NETStandard2.0" → "netstandard2.0").
+// An empty string returns "any". Compatibility parses the original string.
+func normFramework(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "any"
+	}
+	low := strings.ToLower(strings.ReplaceAll(raw, " ", ""))
+
+	// Handle explicit .NET prefixes from the NuGet API
+	switch {
+	case strings.HasPrefix(low, ".netstandard"):
+		return strings.TrimPrefix(low, ".")
+	case strings.HasPrefix(low, ".netframework"):
+		// .NETFramework4.6.2 → net462
+		ver := strings.TrimPrefix(low, ".netframework")
+		ver = strings.ReplaceAll(ver, ".", "")
+		return "net" + ver
+	case strings.HasPrefix(low, ".netcoreapp"):
+		return strings.TrimPrefix(low, ".")
+	case strings.HasPrefix(low, ".net"):
+		return strings.TrimPrefix(low, ".")
+	}
+	return low
 }
 
 func parseSpecialFramework(s string) (TargetFramework, bool) {
@@ -477,15 +505,15 @@ func (tf TargetFramework) CompatibilityWith(packageFrameworks []TargetFramework)
 	return FrameworkIncompatible
 }
 
-// compatibilityFor is the single compatibility decision for a package version
+// CompatibilityFor is the single compatibility decision for a package version
 // against a set of project targets, used by the version picker, its default
-// cursor and the Available column alike. A version without declared
-// frameworks supports everything. Targets NuGet cannot parse (unevaluated
-// MSBuild expressions) carry no information and are skipped, so a version
-// is never rejected for them. The result is the weakest level across the
-// remaining targets.
-func (v PackageVersion) compatibilityFor(targets set.Set[TargetFramework]) FrameworkCompatibility {
-	if len(v.Frameworks) == 0 {
+// cursor and the Available column alike. frameworks are the version's
+// declared frameworks; a version without any supports everything. Targets
+// NuGet cannot parse (unevaluated MSBuild expressions) carry no information
+// and are skipped, so a version is never rejected for them. The result is the
+// weakest level across the remaining targets.
+func CompatibilityFor(frameworks []TargetFramework, targets set.Set[TargetFramework]) FrameworkCompatibility {
+	if len(frameworks) == 0 {
 		return FrameworkCompatible
 	}
 	level := FrameworkCompatible
@@ -493,7 +521,7 @@ func (v PackageVersion) compatibilityFor(targets set.Set[TargetFramework]) Frame
 		if target.IsUnsupported() {
 			continue
 		}
-		level = min(level, target.CompatibilityWith(v.Frameworks))
+		level = min(level, target.CompatibilityWith(frameworks))
 		if level == FrameworkIncompatible {
 			break
 		}
@@ -503,13 +531,13 @@ func (v PackageVersion) compatibilityFor(targets set.Set[TargetFramework]) Frame
 
 type compatibilityProvider struct {
 	mu    sync.Mutex
-	cache map[[2]frameworkKey]bool
+	cache map[[2]FrameworkKey]bool
 }
 
-var frameworkCompat = &compatibilityProvider{cache: map[[2]frameworkKey]bool{}}
+var frameworkCompat = &compatibilityProvider{cache: map[[2]FrameworkKey]bool{}}
 
 func (p *compatibilityProvider) isCompatible(target, candidate TargetFramework) bool {
-	cacheKey := [2]frameworkKey{target.key(), candidate.key()}
+	cacheKey := [2]FrameworkKey{target.Key(), candidate.Key()}
 	p.mu.Lock()
 	result, ok := p.cache[cacheKey]
 	p.mu.Unlock()
@@ -524,7 +552,7 @@ func (p *compatibilityProvider) isCompatible(target, candidate TargetFramework) 
 }
 
 func (p *compatibilityProvider) isCompatibleCore(target, candidate TargetFramework) bool {
-	if sameFramework(target, candidate) {
+	if SameFramework(target, candidate) {
 		return true
 	}
 	if !target.isSpecificFramework() || !candidate.isSpecificFramework() {

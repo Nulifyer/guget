@@ -1,4 +1,4 @@
-package main
+package version
 
 import (
 	"fmt"
@@ -43,12 +43,12 @@ func TestVersioningMatchesNuGetTable(t *testing.T) {
 		switch tc.kind {
 		case "equal":
 			x, y := mustVersion(t, where, a[0]), mustVersion(t, where, a[1])
-			if !x.Equal(y) || !y.Equal(x) || x.Compare(y) != 0 || x.versionKey() != y.versionKey() {
+			if !x.Equal(y) || !y.Equal(x) || x.Compare(y) != 0 || x.VersionKey() != y.VersionKey() {
 				t.Errorf("%s: %q and %q should be equal", where, a[0], a[1])
 			}
 		case "notequal":
 			x, y := mustVersion(t, where, a[0]), mustVersion(t, where, a[1])
-			if x.Equal(y) || x.versionKey() == y.versionKey() {
+			if x.Equal(y) || x.VersionKey() == y.VersionKey() {
 				t.Errorf("%s: %q and %q should differ", where, a[0], a[1])
 			}
 		case "less":
@@ -192,7 +192,7 @@ func TestParseSemVerRejectsWhatNuGetRejects(t *testing.T) {
 func TestSemVerEqualityIsNuGetEquality(t *testing.T) {
 	for _, pair := range [][2]string{{"1.0", "1.0.0"}, {"1.0.0", "1.0.0.0"}, {"1.0.0-BETA", "1.0.0-beta"}, {"1.0.0+a", "1.0.0+b"}, {"01.0", "1.0.0"}} {
 		a, b := ParseSemVer(pair[0]), ParseSemVer(pair[1])
-		if !a.Equal(b) || a.versionKey() != b.versionKey() {
+		if !a.Equal(b) || a.VersionKey() != b.VersionKey() {
 			t.Errorf("%q and %q are the same NuGet version", pair[0], pair[1])
 		}
 	}
@@ -224,7 +224,7 @@ func TestVersionRangeExpressions(t *testing.T) {
 		hasMax           bool
 		max              string
 		minPrerelease    bool
-		requestedVersion string // "" when guget cannot know the resolved version
+		RequestedVersion string // "" when guget cannot know the resolved version
 	}{
 		{"1.0.0", false, true, "1.0.0", true, false, "", false, "1.0.0"},
 		{"1.0", false, true, "1.0.0", true, false, "", false, "1.0"},
@@ -254,34 +254,21 @@ func TestVersionRangeExpressions(t *testing.T) {
 		if tc.hasMax && r.Max.Normalized() != tc.max {
 			t.Errorf("%q upper bound %s, want %s", tc.expression, r.Max.Normalized(), tc.max)
 		}
-		v := requestedVersion(tc.expression)
-		if tc.requestedVersion == "" {
+		v := RequestedVersion(tc.expression)
+		if tc.RequestedVersion == "" {
 			if v.IsValid() || v.String() != tc.expression {
-				t.Errorf("requestedVersion(%q) = %+v, want unknown showing the expression", tc.expression, v)
+				t.Errorf("RequestedVersion(%q) = %+v, want unknown showing the expression", tc.expression, v)
 			}
-		} else if !v.IsValid() || v.String() != tc.requestedVersion {
-			t.Errorf("requestedVersion(%q) = %+v, want %s", tc.expression, v, tc.requestedVersion)
+		} else if !v.IsValid() || v.String() != tc.RequestedVersion {
+			t.Errorf("RequestedVersion(%q) = %+v, want %s", tc.expression, v, tc.RequestedVersion)
 		}
 	}
 	for _, bad := range []string{"", "abc", "(1.0.0)", "[2.0,1.0]", "1.2.3.4.5", "[1.0.0, 1.1.*)"} {
 		if _, ok := ParseVersionRange(bad); ok {
 			t.Errorf("%q should not parse", bad)
 		}
-		if v := requestedVersion(bad); v.IsValid() {
-			t.Errorf("requestedVersion(%q) = %+v, want unknown", bad, v)
-		}
-	}
-}
-
-func TestResolveRequestedVersionUsesRestoreChoice(t *testing.T) {
-	var versions []PackageVersion
-	for _, v := range []string{"2.0.0", "1.5.0", "1.2.0-beta", "1.0.0"} {
-		versions = append(versions, PackageVersion{SemVer: ParseSemVer(v)})
-	}
-	for expression, want := range map[string]string{"1.*": "1.5.0", "*": "2.0.0", "(1.0.0,)": "1.5.0", "(,2.0.0]": "1.0.0", "[3.0.0,)": ""} {
-		got, ok := resolveRequestedVersion(expression, versions)
-		if (want == "") == ok || (ok && got.String() != want) {
-			t.Errorf("resolve %q = %v %v, want %q", expression, got, ok, want)
+		if v := RequestedVersion(bad); v.IsValid() {
+			t.Errorf("RequestedVersion(%q) = %+v, want unknown", bad, v)
 		}
 	}
 }
@@ -289,20 +276,8 @@ func TestResolveRequestedVersionUsesRestoreChoice(t *testing.T) {
 func TestRequestNamesVersion(t *testing.T) {
 	target := ParseSemVer("1.0.0")
 	for requested, want := range map[string]bool{"1.0.0": true, "1.0": true, "[1.0]": true, "[1.0.0]": true, "1.0.0.0": true, "1.0.1": false, "[1.0,2.0)": false, "1.*": false, "$(V)": false} {
-		if got := requestNamesVersion(requested, target); got != want {
-			t.Errorf("requestNamesVersion(%q, 1.0.0) = %v, want %v", requested, got, want)
+		if got := RequestNamesVersion(requested, target); got != want {
+			t.Errorf("RequestNamesVersion(%q, 1.0.0) = %v, want %v", requested, got, want)
 		}
-	}
-}
-
-func TestPackageReferenceRequestedRange(t *testing.T) {
-	ref := PackageReference{Name: "A", Version: requestedVersion("[1.0.0-beta,)"), Requested: "[1.0.0-beta,)"}
-	r, ok := ref.RequestedRange()
-	if !ok || !r.LowerBoundIsPreRelease() || r.Min.Normalized() != "1.0.0-beta" {
-		t.Fatalf("RequestedRange = %+v %v", r, ok)
-	}
-	bare := PackageReference{Name: "A", Version: ParseSemVer("2.0.0")}
-	if r, ok := bare.RequestedRange(); !ok || !r.Min.Equal(ParseSemVer("2.0")) || r.LowerBoundIsPreRelease() {
-		t.Fatalf("RequestedRange without Requested = %+v %v", r, ok)
 	}
 }

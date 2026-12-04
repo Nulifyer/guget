@@ -1,4 +1,4 @@
-package main
+package framework
 
 import (
 	"strconv"
@@ -208,7 +208,7 @@ type frameworkNameProvider struct {
 	identifiers        map[string]string // lower identifier → identifier
 	profileShortToLong map[string]string
 	profileLongs       map[string]string
-	equivalent         map[frameworkKey][]TargetFramework
+	equivalent         map[FrameworkKey][]TargetFramework
 	equivalentKeys     []TargetFramework
 	equivalentProfiles map[string]map[string][]string
 	compatibility      map[string][]compatibilityMapping
@@ -225,7 +225,7 @@ func newFrameworkNameProvider() *frameworkNameProvider {
 	p := &frameworkNameProvider{
 		synonyms: map[string]string{}, identifiers: map[string]string{},
 		profileShortToLong: map[string]string{}, profileLongs: map[string]string{},
-		equivalent: map[frameworkKey][]TargetFramework{}, equivalentProfiles: map[string]map[string][]string{},
+		equivalent: map[FrameworkKey][]TargetFramework{}, equivalentProfiles: map[string]map[string][]string{},
 		compatibility: map[string][]compatibilityMapping{}, subsets: map[string][]string{},
 		portable: map[int][]TargetFramework{}, portableOptional: map[int][]TargetFramework{}, portableCompat: map[int][]frameworkRange{},
 	}
@@ -431,26 +431,26 @@ func newFrameworkNameProvider() *frameworkNameProvider {
 func (p *frameworkNameProvider) addEquivalentFrameworks(a, b TargetFramework) {
 	stack := []TargetFramework{a, b}
 	var seen []TargetFramework
-	seenKeys := map[frameworkKey]bool{}
+	seenKeys := map[FrameworkKey]bool{}
 	for len(stack) > 0 {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if seenKeys[next.key()] {
+		if seenKeys[next.Key()] {
 			continue
 		}
-		seenKeys[next.key()] = true
+		seenKeys[next.Key()] = true
 		seen = append(seen, next)
-		if existing, ok := p.equivalent[next.key()]; ok {
+		if existing, ok := p.equivalent[next.Key()]; ok {
 			stack = append(stack, existing...)
 		} else {
-			p.equivalent[next.key()] = nil
+			p.equivalent[next.Key()] = nil
 			p.equivalentKeys = append(p.equivalentKeys, next)
 		}
 	}
 	for _, f := range seen {
 		for _, other := range seen {
-			if !sameFramework(f, other) {
-				p.equivalent[f.key()] = appendFramework(p.equivalent[f.key()], other)
+			if !SameFramework(f, other) {
+				p.equivalent[f.Key()] = appendFramework(p.equivalent[f.Key()], other)
 			}
 		}
 	}
@@ -458,7 +458,7 @@ func (p *frameworkNameProvider) addEquivalentFrameworks(a, b TargetFramework) {
 
 func appendFramework(list []TargetFramework, f TargetFramework) []TargetFramework {
 	for _, existing := range list {
-		if sameFramework(existing, f) {
+		if SameFramework(existing, f) {
 			return list
 		}
 	}
@@ -488,7 +488,7 @@ func (p *frameworkNameProvider) profile(short string) (string, bool) {
 // equivalentFrameworks ports TryGetEquivalentFrameworks(NuGetFramework).
 func (p *frameworkNameProvider) equivalentFrameworks(f TargetFramework) []TargetFramework {
 	var result []TargetFramework
-	for _, eq := range p.equivalent[f.key()] {
+	for _, eq := range p.equivalent[f.Key()] {
 		result = appendFramework(result, eq)
 	}
 	base := append(append([]TargetFramework(nil), result...), f)
@@ -499,7 +499,7 @@ func (p *frameworkNameProvider) equivalentFrameworks(f TargetFramework) []Target
 	}
 	out := result[:0]
 	for _, r := range result {
-		if !sameFramework(r, f) {
+		if !SameFramework(r, f) {
 			out = append(out, r)
 		}
 	}
@@ -532,15 +532,15 @@ func (p *frameworkNameProvider) compatibilityMappings(f TargetFramework) []frame
 // expand ports FrameworkExpander.Expand: every framework a project targeting
 // f can also consume.
 func (p *frameworkNameProvider) expand(f TargetFramework) []TargetFramework {
-	seen := map[frameworkKey]bool{f.key(): true}
+	seen := map[FrameworkKey]bool{f.Key(): true}
 	stack := []TargetFramework{f}
 	var out []TargetFramework
 	for len(stack) > 0 {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		for _, e := range p.expandOnce(next) {
-			if !seen[e.key()] {
-				seen[e.key()] = true
+			if !seen[e.Key()] {
+				seen[e.Key()] = true
 				out = append(out, e)
 				stack = append(stack, e)
 			}
@@ -551,7 +551,7 @@ func (p *frameworkNameProvider) expand(f TargetFramework) []TargetFramework {
 		if number, ok := portableProfileNumber(f.Profile); ok {
 			for _, r := range p.portableCompat[number] {
 				out = append(out, r.min)
-				if !sameFramework(r.min, r.max) {
+				if !SameFramework(r.min, r.max) {
 					out = append(out, r.max)
 				}
 			}
@@ -570,7 +570,7 @@ func (p *frameworkNameProvider) expandOnce(f TargetFramework) []TargetFramework 
 	}
 	for _, r := range p.compatibilityMappings(f) {
 		out = append(out, r.min)
-		if !sameFramework(r.min, r.max) {
+		if !SameFramework(r.min, r.max) {
 			out = append(out, r.max)
 		}
 	}
@@ -579,15 +579,15 @@ func (p *frameworkNameProvider) expandOnce(f TargetFramework) []TargetFramework 
 
 // equivalentClosure ports CompatibilityProvider.GetEquivalentFrameworksClosure.
 func (p *frameworkNameProvider) equivalentClosure(f TargetFramework) []TargetFramework {
-	seen := map[frameworkKey]bool{f.key(): true}
+	seen := map[FrameworkKey]bool{f.Key(): true}
 	stack := []TargetFramework{f}
 	var out []TargetFramework
 	for len(stack) > 0 {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		for _, eq := range p.equivalentFrameworks(next) {
-			if !seen[eq.key()] {
-				seen[eq.key()] = true
+			if !seen[eq.Key()] {
+				seen[eq.Key()] = true
 				out = append(out, eq)
 				stack = append(stack, eq)
 			}
@@ -645,15 +645,15 @@ func (p *frameworkNameProvider) portableFrameworksFromShortNames(names string) (
 // Xamarin frameworks are set aside.
 func (p *frameworkNameProvider) portableProfile(supported []TargetFramework) (int, bool) {
 	var deduped []TargetFramework
-	existing := map[frameworkKey]bool{}
+	existing := map[FrameworkKey]bool{}
 	for _, f := range supported {
-		if existing[f.key()] {
+		if existing[f.Key()] {
 			continue
 		}
 		deduped = append(deduped, f)
-		existing[f.key()] = true
+		existing[f.Key()] = true
 		for _, eq := range p.equivalentClosure(f) {
-			existing[eq.key()] = true
+			existing[eq.Key()] = true
 		}
 	}
 	for _, number := range p.portableOrder {
@@ -661,7 +661,7 @@ func (p *frameworkNameProvider) portableProfile(supported []TargetFramework) (in
 		if len(frameworks) > len(deduped) {
 			continue
 		}
-		reduced := map[frameworkKey]bool{}
+		reduced := map[FrameworkKey]bool{}
 		for _, f := range deduped {
 			optional := false
 			for _, o := range p.portableOptional[number] {
@@ -670,10 +670,10 @@ func (p *frameworkNameProvider) portableProfile(supported []TargetFramework) (in
 				}
 			}
 			if !optional {
-				reduced[f.key()] = true
+				reduced[f.Key()] = true
 			}
 		}
-		if p.someEquivalentPermutationEquals(frameworks, map[frameworkKey]bool{}, reduced) {
+		if p.someEquivalentPermutationEquals(frameworks, map[FrameworkKey]bool{}, reduced) {
 			return number, true
 		}
 	}
@@ -683,7 +683,7 @@ func (p *frameworkNameProvider) portableProfile(supported []TargetFramework) (in
 // someEquivalentPermutationEquals reports whether replacing each framework by
 // itself or one of its equivalents can produce exactly the target set
 // (GetEquivalentPermutations followed by SetEquals).
-func (p *frameworkNameProvider) someEquivalentPermutationEquals(frameworks []TargetFramework, chosen, target map[frameworkKey]bool) bool {
+func (p *frameworkNameProvider) someEquivalentPermutationEquals(frameworks []TargetFramework, chosen, target map[FrameworkKey]bool) bool {
 	if len(frameworks) == 0 {
 		if len(chosen) != len(target) {
 			return false
@@ -695,9 +695,9 @@ func (p *frameworkNameProvider) someEquivalentPermutationEquals(frameworks []Tar
 		}
 		return true
 	}
-	options := append([]TargetFramework{frameworks[0]}, p.equivalent[frameworks[0].key()]...)
+	options := append([]TargetFramework{frameworks[0]}, p.equivalent[frameworks[0].Key()]...)
 	for _, option := range options {
-		k := option.key()
+		k := option.Key()
 		if !target[k] {
 			continue
 		}

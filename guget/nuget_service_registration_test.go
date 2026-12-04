@@ -56,7 +56,7 @@ func TestSearchExactHonoursListedAndParsesLongFrameworkNames(t *testing.T) {
 		t.Fatalf("net48 can use the netstandard2.0 build; got %v", got)
 	}
 	frameworks := info.Versions[2].Frameworks
-	if len(frameworks) != 2 || frameworks[0].String() != "net472" || !sameFramework(frameworks[0], fwNet472) {
+	if len(frameworks) != 2 || frameworks[0].String() != "net472" || !sameFramework(frameworks[0], ParseTargetFramework("net472")) {
 		t.Fatalf("frameworks = %+v", frameworks)
 	}
 }

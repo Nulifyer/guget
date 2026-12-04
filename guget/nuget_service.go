@@ -1069,8 +1069,8 @@ func (s *NugetService) SearchExactContext(ctx context.Context, packageID string)
 			var frameworks []TargetFramework
 			for _, dg := range ce.DependencyGroups {
 				framework := parsePackageFramework(dg.TargetFramework)
-				if !seen.Contains(framework.key()) {
-					seen.Add(framework.key())
+				if !seen.Contains(framework.Key()) {
+					seen.Add(framework.Key())
 					frameworks = append(frameworks, framework)
 				}
 			}
@@ -1292,33 +1292,6 @@ func firstNonSpace(r *bufio.Reader) (byte, error) {
 			return peek[0], nil
 		}
 	}
-}
-
-// normFramework shortens a registration targetFramework string for display
-// (e.g. ".NETFramework4.6.2" → "net462", ".NETStandard2.0" → "netstandard2.0").
-// An empty string returns "any". Compatibility parses the original string.
-func normFramework(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "any"
-	}
-	low := strings.ToLower(strings.ReplaceAll(raw, " ", ""))
-
-	// Handle explicit .NET prefixes from the NuGet API
-	switch {
-	case strings.HasPrefix(low, ".netstandard"):
-		return strings.TrimPrefix(low, ".")
-	case strings.HasPrefix(low, ".netframework"):
-		// .NETFramework4.6.2 → net462
-		ver := strings.TrimPrefix(low, ".netframework")
-		ver = strings.ReplaceAll(ver, ".", "")
-		return "net" + ver
-	case strings.HasPrefix(low, ".netcoreapp"):
-		return strings.TrimPrefix(low, ".")
-	case strings.HasPrefix(low, ".net"):
-		return strings.TrimPrefix(low, ".")
-	}
-	return low
 }
 
 // resourceTypeVersion parses the version suffix from a NuGet service index resource type,

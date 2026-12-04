@@ -1,4 +1,4 @@
-package main
+package version
 
 import (
 	"encoding/xml"
@@ -28,7 +28,7 @@ type SemVer struct {
 
 // ParseSemVer parses a single NuGet version (NuGetVersion.TryParse). Version
 // ranges and floating versions are not versions; use ParseVersionRange or
-// requestedVersion for project version expressions.
+// RequestedVersion for project version expressions.
 func ParseSemVer(s string) SemVer {
 	if v, ok := parseNuGetVersion(s); ok {
 		return v
@@ -338,9 +338,9 @@ func (v SemVer) appendNormalized(b []byte) []byte {
 	return b
 }
 
-// versionKey identifies a version for maps and sets: versions NuGet treats as
+// VersionKey identifies a version for maps and sets: versions NuGet treats as
 // equal share a key, and invalid versions never share one with a valid version.
-func (v SemVer) versionKey() string {
+func (v SemVer) VersionKey() string {
 	if v.invalid {
 		return "\x00" + v.Raw
 	}
