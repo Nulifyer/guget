@@ -1,0 +1,201 @@
+package updates_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+	"github.com/nulifyer/guget/internal/updates"
+)
+
+// versions builds a version list, newest first, from specs in any order: a
+// "!" suffix marks a version unlisted, "~x" incompatible, "~f" usable
+// through a fallback, "~c" compatible; otherwise Compat is unknown.
+func versions(v ecosystem.Versioning, specs ...string) []ecosystem.PublishedVersion {
+	var out []ecosystem.PublishedVersion
+	for _, spec := range specs {
+		var p ecosystem.PublishedVersion
+		spec, p.Unlisted = strings.CutSuffix(spec, "!")
+		version, compat, _ := strings.Cut(spec, "~")
+		switch compat {
+		case "x":
+			p.Compat = ecosystem.Incompatible
+		case "f":
+			p.Compat = ecosystem.Fallback
+		case "c":
+			p.Compat = ecosystem.Compatible
+		}
+		p.Version, p.Prerelease = version, v.Prerelease(version)
+		out = append(out, p)
+	}
+	slices.SortStableFunc(out, func(a, b ecosystem.PublishedVersion) int {
+		c, _ := v.Compare(b.Version, a.Version)
+		return c
+	})
+	return out
+}
+
+func floor(version, spec string) updates.Floor { return updates.Floor{Version: version, Spec: spec} }
+
+func pin(version, spec string) updates.Floor {
+	return updates.Floor{Version: version, Spec: spec, Pinned: true}
+}
+
+const (
+	patch = ecosystem.ChangePatch
+	minor = ecosystem.ChangeMinor
+	major = ecosystem.ChangeMajor
+)
+
+func TestChoose(t *testing.T) {
+	semver, exact := npm.Versioning{}, npm.ExactVersioning{}
+	pep440, nuget := pypi.Versioning{}, nugetversion.Versioning{}
+	cases := []struct {
+		name        string
+		v           ecosystem.Versioning
+		versions    []string
+		floors      []updates.Floor
+		pastSpec    bool
+		recommended string
+		policy      updates.Policy
+		want        updates.Offer
+	}{
+		// Ranges: u stays inside the spec, a leaves it.
+		{"npm u stays in range", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.2.0", Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major}},
+		{"npm compatible stays in range", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Compatible,
+			updates.Offer{Candidate: "1.2.0", Prerelease: true, Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major}},
+		{"npm stable leaves the range", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Stable,
+			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
+		{"unknown policy is compatible-stable", semver, []string{"1.0.0", "1.2.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", "latest",
+			updates.Offer{Candidate: "1.2.0", Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major}},
+		// Recommended caps a, and u only under stable.
+		{"recommended caps a", semver, []string{"1.0.0", "1.2.0", "2.0.0", "3.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "2.0.0", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.2.0", Update: "1.2.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: minor, LatestChange: major}},
+		{"recommended caps u under stable", semver, []string{"1.0.0", "1.2.0", "2.0.0", "3.0.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "2.0.0", updates.Stable,
+			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
+		{"recommended does not cap compatible u", semver, []string{"1.0.0", "1.2.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "1.0.0", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.2.0", Update: "1.2.0", Latest: "1.0.0", UpdateChange: minor}},
+		// The prerelease rule.
+		{"prerelease floor follows prereleases the spec allows", semver, []string{"1.0.0-beta.1", "1.0.0-beta.2", "1.1.0-beta.1"}, []updates.Floor{floor("1.0.0-beta.1", "^1.0.0-beta.1")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.0.0-beta.2", Prerelease: true, Update: "1.0.0-beta.2", Latest: "1.1.0-beta.1", LatestUpdate: "1.1.0-beta.1", UpdateChange: patch, LatestChange: minor}},
+		{"prerelease floor moves to a newer stable", semver, []string{"1.0.0-beta.1", "1.0.0", "1.0.1-beta.1"}, []updates.Floor{floor("1.0.0-beta.1", "^1.0.0-beta.1")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.0.0", Update: "1.0.0", Latest: "1.0.0", LatestUpdate: "1.0.0", UpdateChange: patch, LatestChange: patch}},
+		{"compatible counts prereleases the resolver accepts", semver, []string{"1.0.0", "1.1.0", "1.2.0-beta.1"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Compatible,
+			updates.Offer{Candidate: "1.1.0", Prerelease: true, Update: "1.1.0", Latest: "1.1.0", LatestUpdate: "1.1.0", UpdateChange: minor, LatestChange: minor}},
+		{"the spec's lower bound decides the prerelease rule", nuget, []string{"11.0.0", "11.1.0-beta"}, []updates.Floor{floor("11.0.0", "[11.0.0-preview.1,)")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "11.1.0-beta", Prerelease: true, Update: "11.1.0-beta", Latest: "11.1.0-beta", LatestUpdate: "11.1.0-beta", UpdateChange: minor, LatestChange: minor}},
+		{"a stable lower bound ignores prereleases", nuget, []string{"11.0.0", "11.1.0-beta"}, []updates.Floor{floor("11.0.0", "11.0.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "11.0.0", Latest: "11.0.0"}},
+		// Compatibility.
+		{"incompatible newer version is skipped and named", semver, []string{"1.0.0", "1.1.0", "1.2.0~x"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.1.0", Update: "1.1.0", Latest: "1.2.0", LatestCompat: ecosystem.Incompatible, LatestUpdate: "1.2.0", UpdateChange: minor, LatestChange: minor, Skipped: "1.2.0"}},
+		{"stable takes the incompatible version", semver, []string{"1.0.0", "1.1.0", "1.2.0~x"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Stable,
+			updates.Offer{Candidate: "1.2.0", Compat: ecosystem.Incompatible, Update: "1.2.0", Latest: "1.2.0", LatestCompat: ecosystem.Incompatible, LatestUpdate: "1.2.0", UpdateChange: minor, LatestChange: minor}},
+		{"fallback counts as compatible", nuget, []string{"1.0.0~c", "2.0.0~f"}, []updates.Floor{floor("1.0.0", "1.0.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0.0", Compat: ecosystem.Fallback, Update: "2.0.0", Latest: "2.0.0", LatestCompat: ecosystem.Fallback, LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
+		{"nothing compatible", nuget, []string{"1.0.0~x", "2.0.0~x"}, []updates.Floor{floor("1.0.0", "1.0.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{Latest: "2.0.0", LatestCompat: ecosystem.Incompatible, LatestUpdate: "2.0.0", LatestChange: major, Skipped: "2.0.0"}},
+		// Pins and specs.
+		{"a pin's spec does not limit u", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{pin("1.0.0", "1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
+		{"an exact spec holds u", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", LatestChange: major}},
+		{"a spec the resolver cannot judge allows nothing", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "workspace:*")}, false, "", updates.CompatibleStable,
+			updates.Offer{Latest: "2.0.0", LatestUpdate: "2.0.0", LatestChange: major}},
+		{"exact versions update past the spec", exact, []string{"3.6.0", "3.7.1", "4.0.0"}, []updates.Floor{floor("3.6.0", "3.6.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "4.0.0", Update: "4.0.0", Latest: "4.0.0", LatestUpdate: "4.0.0", UpdateChange: major, LatestChange: major}},
+		{"exact versions stay without PastSpec", exact, []string{"3.6.0", "3.7.1", "4.0.0"}, []updates.Floor{floor("3.6.0", "3.6.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "3.6.0", Latest: "4.0.0", LatestUpdate: "4.0.0", LatestChange: major}},
+		// Floors.
+		{"never below the version in use", semver, []string{"1.0.0", "1.2.0"}, []updates.Floor{floor("1.5.0", "^1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.2.0", Latest: "1.2.0"}},
+		{"diverged floors converge", semver, []string{"1.0.0", "1.2.0", "1.5.0"}, []updates.Floor{floor("1.0.0", "^1.0.0"), floor("1.5.0", "^1.5.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.5.0", Update: "1.5.0", Latest: "1.5.0", LatestUpdate: "1.5.0", UpdateChange: minor, LatestChange: minor}},
+		{"a floor with no known version is raised by anything", nuget, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("", "(,3.0.0)")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0"}},
+		{"the spec's floor stands in for an unknown version", nuget, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("", "2.0.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0.0", Latest: "2.0.0"}},
+		{"unlisted versions never count", semver, []string{"1.0.0", "1.1.0!"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Compatible,
+			updates.Offer{Candidate: "1.0.0", Prerelease: true, Latest: "1.0.0"}},
+		{"adding takes the candidate", semver, []string{"1.0.0", "2.0.0-beta"}, nil, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.0.0", Update: "1.0.0", Latest: "1.0.0", LatestUpdate: "1.0.0"}},
+		{"0.x minor is major", semver, []string{"0.2.0", "0.3.0"}, []updates.Floor{floor("0.2.0", ">=0.2.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "0.3.0", Update: "0.3.0", Latest: "0.3.0", LatestUpdate: "0.3.0", UpdateChange: major, LatestChange: major}},
+		{"no common version", nuget, nil, []updates.Floor{floor("1.0.0", "1.0.0")}, true, "", updates.CompatibleStable,
+			updates.Offer{NoCommonVersion: true}},
+		// pip takes prereleases when no final release satisfies the spec.
+		{"pip falls back to prereleases", pep440, []string{"1.0", "2.0b1", "2.0b2"}, []updates.Floor{floor("", ">=1.5")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0b2", Prerelease: true, Update: "2.0b2", Latest: "1.0", UpdateChange: major}},
+		{"pip keeps finals when one matches", pep440, []string{"1.0", "1.6", "2.0b1"}, []updates.Floor{floor("1.6", ">=1.5")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.6", Latest: "1.6"}},
+		{"pip's fallback ignores unusable finals", pep440, []string{"1.6~x", "2.0b1"}, []updates.Floor{floor("", ">=1.5")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0b1", Prerelease: true, Update: "2.0b1", Latest: "1.6", LatestCompat: ecosystem.Incompatible, LatestUpdate: "1.6", UpdateChange: major, LatestChange: minor}},
+		{"no fallback without the capability", semver, []string{"1.0.0", "2.0.0-beta.1"}, []updates.Floor{floor("", ">=1.5.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Latest: "1.0.0"}},
+		{"a spec naming a prerelease moves to the newer stable", pep440, []string{"2.0b1", "2.0b2", "2.0", "2.1b1"}, []updates.Floor{floor("2.0b1", ">=2.0b1")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.0", Update: "2.0", Latest: "2.0", LatestUpdate: "2.0", UpdateChange: patch, LatestChange: patch}},
+		{"compatible keeps pip's prerelease exclusion", pep440, []string{"1.0", "1.1", "1.2b1"}, []updates.Floor{floor("1.0", ">=1.0")}, false, "", updates.Compatible,
+			updates.Offer{Candidate: "1.1", Prerelease: true, Update: "1.1", Latest: "1.1", LatestUpdate: "1.1", UpdateChange: minor, LatestChange: minor}},
+		{"a pinned pip spec does not limit u", pep440, []string{"1.0", "1.1"}, []updates.Floor{pin("1.0", "==1.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.1", Update: "1.1", Latest: "1.1", LatestUpdate: "1.1", UpdateChange: minor, LatestChange: minor}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := updates.Input{V: tc.v, Versions: versions(tc.v, tc.versions...), Floors: tc.floors, PastSpec: tc.pastSpec, Recommended: tc.recommended}
+			if got := updates.Choose(in, tc.policy); got != tc.want {
+				t.Fatalf("Choose =\n  %+v\nwant\n  %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Under stable, u is a.
+func TestChooseStableUpdateIsLatest(t *testing.T) {
+	v := npm.Versioning{}
+	in := updates.Input{V: v, Versions: versions(v, "1.0.0", "1.1.0~x", "2.0.0-beta.1", "2.0.0", "3.0.0"), Floors: []updates.Floor{floor("1.0.0", "^1.0.0")}, Recommended: "2.0.0"}
+	o := updates.Choose(in, updates.Stable)
+	if o.Update != o.LatestUpdate || o.Candidate != o.Latest || o.Update != "2.0.0" {
+		t.Fatalf("offer = %+v", o)
+	}
+}
+
+func TestParsePolicy(t *testing.T) {
+	for _, value := range []string{"compatible-stable", "Compatible", " stable "} {
+		if _, ok := updates.ParsePolicy(value); !ok {
+			t.Fatalf("%q rejected", value)
+		}
+	}
+	if _, ok := updates.ParsePolicy("latest"); ok {
+		t.Fatal("unknown policy accepted")
+	}
+	if updates.PolicyOrDefault("") != updates.CompatibleStable || updates.PolicyOrDefault("STABLE") != updates.Stable {
+		t.Fatal("PolicyOrDefault")
+	}
+	if updates.Stable.ChecksCompatibility() || !updates.CompatibleStable.ChecksCompatibility() ||
+		!updates.Compatible.AlwaysPrerelease() || updates.CompatibleStable.AlwaysPrerelease() {
+		t.Fatal("policy rules")
+	}
+}
+
+// The pypi Versioning is the only one with pip's prerelease fallback.
+func TestPrereleaseFallbackCapability(t *testing.T) {
+	if _, ok := ecosystem.Versioning(pypi.Versioning{}).(updates.PrereleaseFallback); !ok {
+		t.Fatal("pypi.Versioning lacks MatchesPrerelease")
+	}
+	for _, v := range []ecosystem.Versioning{npm.Versioning{}, npm.ExactVersioning{}, nugetversion.Versioning{}} {
+		if _, ok := v.(updates.PrereleaseFallback); ok {
+			t.Fatalf("%T has a prerelease fallback", v)
+		}
+	}
+	if m, ok := (pypi.Versioning{}).MatchesPrerelease(">=1.5", "2.0b1"); !m || !ok {
+		t.Fatal("MatchesPrerelease(>=1.5, 2.0b1)")
+	}
+	if m, ok := (pypi.Versioning{}).MatchesPrerelease("<2.0", "2.0b1"); m || !ok {
+		t.Fatal("MatchesPrerelease(<2.0, 2.0b1) must follow PEP 440's exclusive ordering")
+	}
+}

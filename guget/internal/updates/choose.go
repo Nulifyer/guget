@@ -1,0 +1,352 @@
+package updates
+
+import "github.com/nulifyer/guget/internal/ecosystem"
+
+// Floor is one reference's place in the version line: what one declaration
+// of the package is at.
+type Floor struct {
+	// Version is the version in use: the installed or restored version, or
+	// what restore would select for a floating spec. Empty when unknown;
+	// the spec's own floor (Versioning.Floor) then stands in for it, and a
+	// floor with neither is below every version.
+	Version string
+	// Spec is the declared expression. Its floor decides the prerelease
+	// rule: a reference written at a prerelease follows prereleases, as
+	// `dotnet package update` does for a prerelease MinVersion. A floor with
+	// no spec (vendored files) uses Version for that instead.
+	Spec string
+	// Pinned is an exact pin. Its spec does not limit an update: moving a
+	// pin is always a choice the user makes on purpose.
+	Pinned bool
+}
+
+// Input is everything Choose needs about one package in one scope: a
+// project, or every project sharing a decision such as All Projects or a
+// central version.
+type Input struct {
+	V ecosystem.Versioning
+	// Versions are the versions every reference can use, newest first:
+	// for several references, the intersection of their lists, with
+	// Unlisted set when any list has it so and Compat the worst over every
+	// project. Empty means no version is available to every reference.
+	Versions []ecosystem.PublishedVersion
+	// Floors are the references the choice applies to. With none, the
+	// choice is for a new reference: any candidate is an update.
+	Floors []Floor
+	// PastSpec lets the compatible policies leave the spec
+	// (ecosystem.Info.UpdatePastSpec): the spec names one exact version and
+	// the ecosystem's own tools update across majors (NuGet, LibMan, Maven).
+	PastSpec bool
+	// Recommended is the registry's own latest pointer
+	// (ecosystem.Assessment.Recommended). The stable choice never goes
+	// past it. Empty when the registry keeps none.
+	Recommended string
+}
+
+// Offer is what a package's references are offered under one policy.
+type Offer struct {
+	// Candidate is the newest listed version the policy allows, whether or
+	// not it is newer than what the references are at: the Available
+	// column. Empty when none qualifies.
+	Candidate string
+	// Compat is Candidate's compatibility with the scope's platforms.
+	// Under stable it can be Incompatible.
+	Compat ecosystem.Compatibility
+	// Prerelease reports whether prereleases were candidates: always under
+	// compatible, otherwise while the newest reference follows prereleases
+	// and no stable version newer than it qualifies, or when the
+	// ecosystem's resolver falls back to prereleases (pip).
+	Prerelease bool
+	// Update is Candidate when it is an update, what u writes: no reference
+	// would move below its version and at least one would move up. Empty
+	// when the references are up to date under the policy.
+	Update string
+	// Latest is the stable policy's choice, what a writes, whether or not
+	// it is newer: the same walk ignoring spec and compatibility, and never
+	// past Recommended. Under stable it equals Candidate.
+	Latest string
+	// LatestCompat is Latest's compatibility with the scope's platforms.
+	LatestCompat ecosystem.Compatibility
+	// LatestUpdate is Latest when it is an update, by the same test as
+	// Update. Under stable it equals Update.
+	LatestUpdate string
+	// UpdateChange and LatestChange are how far Update and LatestUpdate
+	// move from the oldest known floor, the version a merged row shows:
+	// patch, minor, or major, with the caret rule for 0.x. Unknown when
+	// there is no update or no known floor. They never block an update.
+	UpdateChange, LatestChange ecosystem.Change
+	// Skipped is Latest when the policy passed over it only because the
+	// scope's platforms cannot use it, and it is newer than Candidate and
+	// than the oldest known floor: NuGet's "not usable by every target
+	// framework" detail. Empty under stable.
+	Skipped string
+	// NoCommonVersion reports an empty Versions: the references' sources
+	// share no version (NuGet's errNoCommonVersion). Nothing else is set.
+	NoCommonVersion bool
+}
+
+// PrereleaseFallback is a Versioning whose resolver takes prereleases for a
+// spec when no final release satisfies it, as pip and Poetry do. Its
+// Matches leaves prereleases out (unless the spec names one); this method
+// is the same test with prereleases allowed.
+type PrereleaseFallback interface {
+	MatchesPrerelease(spec, version string) (match, ok bool)
+}
+
+// Choose picks the versions a package's references are offered under
+// policy p; an unknown policy means compatible-stable. It is NuGet's
+// update-target computation applied to every ecosystem's data:
+//
+//  1. Unlisted versions never count.
+//  2. Prereleases count under compatible, or when the newest floor's spec
+//     is written at a prerelease; such a floor follows prereleases until a
+//     qualifying stable newer than it is listed, then takes the newest
+//     stable.
+//  3. Under the compatible policies a version qualifies only when Compat is
+//     not Incompatible and, unless PastSpec, every non-pinned floor's spec
+//     matches it. With a PrereleaseFallback Versioning, a spec no listed,
+//     usable final release matches lets prereleases in.
+//  4. Under stable, spec and compatibility do not count, and no version past
+//     Recommended does.
+//  5. An update never moves a floor down.
+func Choose(in Input, p Policy) Offer {
+	p, ok := ParsePolicy(string(p))
+	if !ok {
+		p = CompatibleStable
+	}
+	if len(in.Versions) == 0 {
+		return Offer{NoCommonVersion: true}
+	}
+	c := newChooser(in)
+	var o Offer
+	var latestPrerelease bool
+	o.Latest, o.LatestCompat, latestPrerelease = c.walk(Stable)
+	if p == Stable {
+		o.Candidate, o.Compat, o.Prerelease = o.Latest, o.LatestCompat, latestPrerelease
+	} else {
+		o.Candidate, o.Compat, o.Prerelease = c.walk(p)
+	}
+	if o.Candidate != "" && c.isUpdate(o.Candidate) {
+		o.Update = o.Candidate
+		o.UpdateChange = c.change(o.Update)
+	}
+	if o.Latest != "" && c.isUpdate(o.Latest) {
+		o.LatestUpdate = o.Latest
+		o.LatestChange = c.change(o.LatestUpdate)
+	}
+	if p != Stable && o.Latest != "" && o.LatestCompat == ecosystem.Incompatible &&
+		(o.Candidate == "" || c.newer(o.Latest, o.Candidate)) &&
+		(!c.haveFloor || c.newer(o.Latest, c.oldest)) {
+		o.Skipped = o.Latest
+	}
+	return o
+}
+
+// chooser holds the floors of one Input, which every policy shares.
+type chooser struct {
+	in     Input
+	floors []floor
+	// newest and oldest are the newest and oldest known floor versions.
+	newest, oldest string
+	haveFloor      bool
+	// followsPrerelease is the prerelease rule before the policy: a floor
+	// at the newest version (or any floor, when none is known) is written
+	// at a prerelease.
+	followsPrerelease bool
+}
+
+type floor struct {
+	Floor
+	version string // Version, else the spec's floor; valid when known
+	known   bool
+}
+
+func newChooser(in Input) *chooser {
+	c := &chooser{in: in, floors: make([]floor, 0, len(in.Floors))}
+	for _, f := range in.Floors {
+		x := floor{Floor: f, version: f.Version}
+		if !c.valid(x.version) {
+			x.version = in.V.Floor(f.Spec)
+		}
+		x.known = c.valid(x.version)
+		if x.known {
+			if !c.haveFloor || c.newer(x.version, c.newest) {
+				c.newest = x.version
+			}
+			if !c.haveFloor || c.newer(c.oldest, x.version) {
+				c.oldest = x.version
+			}
+			c.haveFloor = true
+		}
+		c.floors = append(c.floors, x)
+	}
+	for _, f := range c.floors {
+		if c.writtenAtPrerelease(f.Floor) && (!c.haveFloor || (f.known && c.equal(f.version, c.newest))) {
+			c.followsPrerelease = true
+			break
+		}
+	}
+	return c
+}
+
+// writtenAtPrerelease reports whether f's spec is written at a prerelease
+// (NuGet: VersionRange.MinVersion.IsPrerelease).
+func (c *chooser) writtenAtPrerelease(f Floor) bool {
+	if f.Spec == "" {
+		return c.in.V.Prerelease(f.Version)
+	}
+	return c.in.V.Prerelease(c.in.V.Floor(f.Spec))
+}
+
+func (c *chooser) valid(v string) bool {
+	if v == "" {
+		return false
+	}
+	_, ok := c.in.V.Compare(v, v)
+	return ok
+}
+
+func (c *chooser) newer(a, b string) bool { return ecosystem.Newer(c.in.V, a, b) }
+
+func (c *chooser) equal(a, b string) bool {
+	n, ok := c.in.V.Compare(a, b)
+	return ok && n == 0
+}
+
+// isUpdate reports whether moving every floor to v raises at least one and
+// lowers none. A floor whose version is unknown is raised by anything.
+func (c *chooser) isUpdate(v string) bool {
+	raises, lowers := len(c.floors) == 0, false
+	for _, f := range c.floors {
+		switch {
+		case !f.known:
+			raises = true
+		case c.newer(v, f.version):
+			raises = true
+		case !c.equal(v, f.version):
+			lowers = true
+		}
+	}
+	return raises && !lowers
+}
+
+func (c *chooser) change(to string) ecosystem.Change {
+	if !c.haveFloor {
+		return ecosystem.ChangeUnknown
+	}
+	return ecosystem.UpdateType(c.in.V, c.oldest, to)
+}
+
+// walk is the policy's choice over the newest-first versions: the
+// candidate, its compatibility, and whether prereleases counted.
+func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
+	checks := p.ChecksCompatibility()
+	specs := c.specChecks(p)
+	prerelease := p.AlwaysPrerelease() || c.followsPrerelease || specs.fallback
+	// A prerelease floor follows prereleases only until a qualifying
+	// stable version newer than it is listed.
+	untilStable := prerelease && !p.AlwaysPrerelease() && c.haveFloor
+	capped := p == Stable && c.valid(c.in.Recommended)
+
+	var candidate, newerStable string
+	var candidateCompat, newerStableCompat ecosystem.Compatibility
+	for _, v := range c.in.Versions { // newest first
+		if candidate != "" && (!untilStable || newerStable != "" || !c.newer(candidate, c.newest)) {
+			break
+		}
+		if v.Unlisted || !c.valid(v.Version) {
+			continue
+		}
+		pre := c.in.V.Prerelease(v.Version)
+		if pre && !prerelease {
+			continue
+		}
+		needStable := untilStable && newerStable == "" && !pre && c.newer(v.Version, c.newest)
+		if candidate != "" && !needStable {
+			continue
+		}
+		if checks && v.Compat == ecosystem.Incompatible {
+			continue
+		}
+		if capped && c.newer(v.Version, c.in.Recommended) {
+			continue
+		}
+		if !specs.allow(v.Version) {
+			continue
+		}
+		if needStable {
+			newerStable, newerStableCompat = v.Version, v.Compat
+		}
+		if candidate == "" {
+			candidate, candidateCompat = v.Version, v.Compat
+		}
+	}
+	if newerStable != "" {
+		return newerStable, newerStableCompat, false
+	}
+	return candidate, candidateCompat, prerelease
+}
+
+// specChecks is the spec test of one policy: every non-pinned floor's spec
+// must match, under the compatible policies of an ecosystem whose updates
+// stay inside the spec.
+type specChecks struct {
+	v     ecosystem.Versioning
+	specs []specCheck
+	// fallback reports that some spec takes prereleases because no final
+	// release matches it.
+	fallback bool
+}
+
+type specCheck struct {
+	spec     string
+	fallback PrereleaseFallback // set when the spec takes prereleases
+}
+
+func (c *chooser) specChecks(p Policy) specChecks {
+	s := specChecks{v: c.in.V}
+	if !p.ChecksCompatibility() || c.in.PastSpec {
+		return s
+	}
+	fb, hasFallback := c.in.V.(PrereleaseFallback)
+	for _, f := range c.floors {
+		if f.Pinned || f.Spec == "" {
+			continue
+		}
+		check := specCheck{spec: f.Spec}
+		if hasFallback && !c.finalMatches(f.Spec) {
+			check.fallback, s.fallback = fb, true
+		}
+		s.specs = append(s.specs, check)
+	}
+	return s
+}
+
+// finalMatches reports whether a listed, usable final release satisfies
+// spec: pip's test for whether a spec takes prereleases.
+func (c *chooser) finalMatches(spec string) bool {
+	for _, v := range c.in.Versions {
+		if v.Unlisted || v.Compat == ecosystem.Incompatible || c.in.V.Prerelease(v.Version) {
+			continue
+		}
+		if m, ok := c.in.V.Matches(spec, v.Version); ok && m {
+			return true
+		}
+	}
+	return false
+}
+
+// allow reports whether every spec accepts version. A spec the resolver
+// cannot judge (a git, path, or workspace spec) accepts nothing.
+func (s specChecks) allow(version string) bool {
+	for _, check := range s.specs {
+		match, ok := s.v.Matches(check.spec, version)
+		if !match && check.fallback != nil && s.v.Prerelease(version) {
+			match, ok = check.fallback.MatchesPrerelease(check.spec, version)
+		}
+		if !ok || !match {
+			return false
+		}
+	}
+	return true
+}

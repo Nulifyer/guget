@@ -44,22 +44,26 @@ func versionText(v *PackageVersion) string {
 	return v.SemVer.String()
 }
 
-func TestAssessPackageChoosesTheUpdateTarget(t *testing.T) {
+// updateTargetCase is one row of the update-target table, shared with the
+// updates.Choose equivalence test.
+type updateTargetCase struct {
+	name       string
+	versions   []string
+	refs       []string
+	frameworks string
+	policy     UpdateTarget
+	target     string // update target, "-" for none
+	candidate  string
+	compat     FrameworkCompatibility
+}
+
+func updateTargetCases() []updateTargetCase {
 	// The issue #14 feed: a stable line, previews of the next major, and a
 	// newer major that only supports a newer framework.
 	issue := []string{"10.6.0", "10.7.0", "11.0.0-preview.6", "11.0.0-preview.7"}
 	// Later: 11.0.0 shipped, a patch followed, and the next major previews.
 	released := append(append([]string(nil), issue...), "11.0.0", "11.0.1", "12.0.0-preview.1")
-	cases := []struct {
-		name       string
-		versions   []string
-		refs       []string
-		frameworks string
-		policy     UpdateTarget
-		target     string // update target, "-" for none
-		candidate  string
-		compat     FrameworkCompatibility
-	}{
+	return []updateTargetCase{
 		{"default stays stable for a stable reference", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatibleStable, "10.7.0", "10.7.0", FrameworkCompatible},
 		{"default follows a prerelease reference", issue, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
 		{"compatible counts prereleases", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatible, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
@@ -93,7 +97,10 @@ func TestAssessPackageChoosesTheUpdateTarget(t *testing.T) {
 		{"stable takes an incompatible newer stable", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0@net9.0"}, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.0", "11.0.0", FrameworkIncompatible},
 		{"diverged references move to a stable newer than the newest", []string{"1.0.0", "3.0.0-beta", "3.0.0", "4.0.0-alpha"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", FrameworkCompatible},
 	}
-	for _, test := range cases {
+}
+
+func TestAssessPackageChoosesTheUpdateTarget(t *testing.T) {
+	for _, test := range updateTargetCases() {
 		t.Run(test.name, func(t *testing.T) {
 			a := assessPackage(testPackage(test.versions...), testRefs(test.refs...), targetsOf(test.frameworks), test.policy)
 			if got := versionText(a.Target); got != test.target {

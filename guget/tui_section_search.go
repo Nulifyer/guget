@@ -28,7 +28,7 @@ func (m *App) openSearch() ui.Effect {
 		input:       m.search.input,
 		// Prereleases are searched when the update-target policy follows
 		// them; ctrl+t changes that for this search.
-		prerelease: m.updateTarget.alwaysPrerelease(),
+		prerelease: m.updateTarget.AlwaysPrerelease(),
 	}
 	m.search.input.Reset()
 	m.search.active = true

@@ -1523,7 +1523,7 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 // searchNuGet searches the workspace's HTTP NuGet sources, or the --source
 // ones, exact matches first.
 func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapshot *workspaceSnapshot, query string) (rows []searchRow, warnings []string, attempted, failed int) {
-	prerelease := inv.args.bools["prerelease"] || cliUpdateTarget(inv.args).alwaysPrerelease()
+	prerelease := inv.args.bools["prerelease"] || cliUpdateTarget(inv.args).AlwaysPrerelease()
 	wantedSources := make(map[string]bool)
 	for _, name := range inv.args.values["source"] {
 		wantedSources[strings.ToLower(name)] = true
