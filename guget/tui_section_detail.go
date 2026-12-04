@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -64,13 +65,14 @@ func (m *App) renderDetail(row packageRow) string {
 		w = 10
 	}
 
+	mr := m.nugetModelRow(row)
 	var s strings.Builder
 	s.WriteString(m.renderDetailHeader(row, w))
 	s.WriteString(m.renderDetailVulnerabilities(row))
 	s.WriteString(m.renderDetailDeprecation(row, w))
 	s.WriteString(m.renderDetailSource(row))
 	s.WriteString(m.renderDetailDefinedIn(row))
-	s.WriteString(m.renderDetailReferenceKind(row))
+	s.WriteString(renderDetailNotes(mr, 0))
 	s.WriteString(m.renderDetailRequested(row))
 	s.WriteString(m.renderDetailProjectVersions(row))
 	s.WriteString(m.renderDetailVersionList(row, w))
@@ -145,12 +147,9 @@ func (m *App) renderDetailUpdateRequirements(row packageRow) string {
 		}
 		s.WriteString(styleSubtle.Render(strings.Join(installs, " ")+" v marks the versions that do.") + "\n\n")
 	}
-	if skipped := row.skippedStable(); skipped != nil {
-		// The status icon and u ignore this version; say why it is in the
-		// Available column's parentheses and how to take it anyway.
-		s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
-		s.WriteString(styleSubtle.Render(skipped.SemVer.String()+" is not usable by every target framework of the affected projects. Press a to update to it anyway.") + "\n\n")
-	}
+	// The status icon and u ignore a skipped version; say why it is in the
+	// Available column's parentheses and how to take it anyway.
+	s.WriteString(renderDetailNotOffered(m.nugetModelRow(row), 0))
 	if len(row.updateRequirements) == 0 {
 		return s.String()
 	}
@@ -264,26 +263,6 @@ func (m *App) renderDetailDefinedIn(row packageRow) string {
 		styleCyan.Render(filepath.Base(sourceFile)) + "\n\n"
 }
 
-// renderDetailReferenceKind names what restore does differently with the
-// selected project's reference: a GlobalPackageReference, which every project
-// importing its file gets with PrivateAssets=All, or explicit PrivateAssets.
-func (m *App) renderDetailReferenceKind(row packageRow) string {
-	sel := m.selectedProject()
-	if sel == nil {
-		return ""
-	}
-	if row.ref.Global {
-		owner := filepath.Base(sel.SourceFileForPackage(row.ref.Name))
-		return styleMuted.Render("Global reference") + "\n" +
-			styleSubtle.Render("Every project importing "+owner+" gets it, with PrivateAssets=All.") + "\n\n"
-	}
-	if row.ref.PrivateAssets != "" {
-		return styleMuted.Render("Private assets") + "\n" +
-			styleSubtle.Render(row.ref.PrivateAssets) + "\n\n"
-	}
-	return ""
-}
-
 // renderDetailRequested shows the selected project's request in full when
 // it is a range, a floating version, or a pin: the Requested column cuts a
 // long one short. All Projects lists requests under Project versions.
@@ -299,53 +278,22 @@ func (m *App) renderDetailProjectVersions(row packageRow) string {
 	if !row.diverged && m.selectedProject() != nil && !errors.Is(row.err, errNoCommonVersion) {
 		return ""
 	}
-
-	var s strings.Builder
-	s.WriteString(styleMuted.Render("Project versions") + "\n")
-	for _, p := range m.ctx.ParsedProjects {
-		for ref := range p.Packages {
-			if strings.EqualFold(ref.Name, row.ref.Name) {
-				requested := ref.Requested
-				if requested == "" {
-					requested = ref.Version.String()
-				}
-				ver := styleText.Render(requested)
-				versions := ver
-				if ref.Locked {
-					versions += styleYellow.Render(" pinned")
-				}
-				if ref.Global {
-					versions += styleMuted.Render(" global")
-				}
-				for _, requirement := range row.updateRequirements {
-					if requirement.project.FilePath == p.FilePath {
-						versions += styleYellow.Render(" [deps]")
-						break
-					}
-				}
-				if sourceFile := p.SourceFileForPackage(ref.Name); sourceFile != p.FilePath {
-					versions += " " + styleCyan.Render("("+filepath.Base(sourceFile)+")")
-				}
-				panelW := m.detail.vp.Width()
-				nameWidth := min(20, panelW-style.Width(versions)-3)
-				line := ""
-				if nameWidth >= 8 {
-					line = "  " + styleSubtle.Render(padRight(truncate(p.FileName, nameWidth), nameWidth)) + " " + versions
-				} else {
-					// Too narrow for one row: the file name on its own row and
-					// the version under it, both kept inside the panel so the
-					// final wrap cannot push a remainder to column 0.
-					line = styleSubtle.Render(truncate(p.FileName, max(1, panelW)))
-					for _, piece := range text.Wrap(versions, max(1, panelW-2)) {
-						line += "\n  " + piece
-					}
-				}
-				s.WriteString(line + "\n")
+	// Every project's declaration, also in a project's view of a row with
+	// no common version.
+	mr := m.detailRow(row)
+	mr.Refs = m.nugetDeclarationRefs(row.ref.Name)
+	names := make([]string, len(mr.Refs))
+	for i, ref := range mr.Refs {
+		names[i] = ref.Project.Name
+	}
+	return m.renderDeclarations(mr, names, func(ref model.Ref) string {
+		for _, requirement := range row.updateRequirements {
+			if requirement.project.FilePath == ref.Project.Manifest {
+				return styleYellow.Render(" [deps]")
 			}
 		}
-	}
-	s.WriteString("\n")
-	return s.String()
+		return ""
+	})
 }
 
 func (m *App) renderDetailVersionList(row packageRow, w int) string {

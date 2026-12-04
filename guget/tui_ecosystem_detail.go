@@ -124,23 +124,14 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleYellow.Render("Deprecated") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(a.Deprecated, w)) + "\n\n")
 	}
-	if e.Stable != "" && !e.readOnly() {
-		if rewritten, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Stable); ok {
-			why := fmt.Sprintf("%s is outside %s.", e.Stable, dep.EffectiveSpec)
-			if e.Offer.LatestCompat == ecosystem.Incompatible {
-				// Platforms is a rust-version or requires-python; Go's
-				// go line is not listed there.
-				why = fmt.Sprintf("%s does not run on what this project declares.", e.Stable)
-				if len(p.project.Platforms) > 0 {
-					why = fmt.Sprintf("%s does not run on what this project declares (%s).", e.Stable, strings.Join(p.project.Platforms, ", "))
-				}
-			}
-			s.WriteString(stylePurple.Render("Newer version not offered") + "\n")
-			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("%s Press a to rewrite it to %s.", why, rewritten), w)) + "\n\n")
-		}
+	if !e.readOnly() {
+		s.WriteString(renderDetailNotOffered(e.Row, w))
 	}
 	vendored := dep.Role == ecosystem.RoleVendored
-	if dep.Via != "" && dep.VersionOwner != "" && !vendored {
+	// A merged row whose projects are at different versions lists each
+	// declaration under Project versions instead of the first one's here.
+	describeFirst := !(len(e.refs) > 1 && e.Diverged)
+	if describeFirst && dep.Via != "" && dep.VersionOwner != "" && !vendored {
 		s.WriteString(styleMuted.Render("Defined in") + "\n")
 		owner := m.relativePath(dep.VersionOwner)
 		if dep.VersionRef != "" {
@@ -152,7 +143,11 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		}
 		s.WriteString("\n")
 	}
+	if describeFirst {
+		s.WriteString(renderDetailNotes(e.Row, w))
+	}
 	switch {
+	case !describeFirst:
 	case vendored:
 		s.WriteString(styleMuted.Render("Found in") + "\n")
 		s.WriteString(styleSubtle.Render(m.relativePath(dep.VersionOwner)) + "\n\n")
@@ -165,6 +160,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleText.Render(requested) + "\n\n")
 	}
 	switch {
+	case !describeFirst:
 	case dep.Resolved != "" && (p.project.Lockfile != "" || vendored):
 		// Without a lockfile nothing is installed at a known version; the
 		// Requested block above is the whole story.
@@ -178,46 +174,14 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleMuted.Render("Installed") + "\n")
 		s.WriteString(styleSubtle.Render("not in "+filepath.Base(p.project.Lockfile)) + "\n\n")
 	}
+	if len(e.refs) > 1 {
+		s.WriteString(m.renderEcoDeclarations(e))
+	}
 	if dep.Edit.Supported && !e.readOnly() {
 		s.WriteString(styleMuted.Render("Updating") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
 	}
-	if o := e.Offer; o.Candidate != "" || o.Latest != "" {
-		s.WriteString(styleMuted.Render("Available") + "\n")
-		// The policy's choice is "in range" only when the spec limits it.
-		inRange := p.updateTarget != UpdateTargetStable && !p.adapter.Info().UpdatePastSpec &&
-			!dep.Pinned && dep.Role != ecosystem.RoleVendored
-		showCandidate := o.Candidate != "" && (o.Candidate != o.Latest || inRange)
-		if showCandidate {
-			what := "newest in range"
-			if !inRange {
-				what = "newest usable"
-			}
-			s.WriteString(styleText.Render(o.Candidate) + styleSubtle.Render("  "+what+changeLabel(o.Update, o.UpdateChange)) + "\n")
-		}
-		if o.Latest != "" && (!showCandidate || o.Latest != o.Candidate) {
-			s.WriteString(styleText.Render(o.Latest) + styleSubtle.Render("  latest stable"+changeLabel(o.LatestUpdate, o.LatestChange)) + "\n")
-		}
-		s.WriteString("\n")
-	}
-	if len(e.refs) > 1 {
-		s.WriteString(styleMuted.Render("Projects") + "\n")
-		names := make(map[string]int)
-		for _, ref := range e.refs {
-			names[ecoProjectName(ref.project)]++
-		}
-		for _, ref := range e.refs {
-			name := ecoProjectName(ref.project)
-			line := styleText.Render(name)
-			if names[name] > 1 {
-				// Two builds of one project (pom.xml and build.gradle) or
-				// two folders with the same name.
-				line += "  " + styleSubtle.Render(m.relativePath(ref.project.project.Manifest))
-			}
-			s.WriteString("  " + line + "\n")
-		}
-		s.WriteString("\n")
-	}
+	s.WriteString(renderDetailAvailable(e.Row))
 	if dep.Source != "" && dep.Role != ecosystem.RoleVendored {
 		source := dep.Source
 		if a := e.Assessment; a != nil && a.Source != "" {
@@ -227,6 +191,24 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleSubtle.Render(logging.RedactURL(source)) + "\n")
 	}
 	return s.String()
+}
+
+// renderEcoDeclarations lists the declarations of a row merged from several
+// projects. Two builds of one project (pom.xml and build.gradle), or two
+// folders with the same name, are told apart by their manifests.
+func (m *App) renderEcoDeclarations(e *ecoRow) string {
+	counts := make(map[string]int)
+	for _, ref := range e.refs {
+		counts[ecoProjectName(ref.project)]++
+	}
+	names := make([]string, len(e.refs))
+	for i, ref := range e.refs {
+		names[i] = ecoProjectName(ref.project)
+		if counts[names[i]] > 1 {
+			names[i] = m.relativePath(ref.project.project.Manifest)
+		}
+	}
+	return m.renderDeclarations(e.Row, names, nil)
 }
 
 // renderEcoAdvisory is one advisory in the detail: severity and ID, then
@@ -301,16 +283,6 @@ func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
 		}
 	}
 	return count
-}
-
-// changeLabel names how far an update moves the row, after the version it
-// describes: " · minor". Empty when update is not an update or its size is
-// unknown.
-func changeLabel(update string, change ecosystem.Change) string {
-	if update == "" || change == ecosystem.ChangeUnknown {
-		return ""
-	}
-	return " · " + change.String()
 }
 
 // ecoUpdateExplanation says what u and a write, into which file, and what

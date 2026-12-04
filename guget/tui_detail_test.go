@@ -1,0 +1,141 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// detailTestProject is an npm project with a lockfile whose dependencies
+// are assessed with versions.
+func detailTestProject(name, dir string, deps ...ecosystem.Dependency) *ecoProject {
+	adapter := &resolvedAdapter{versioningAdapter: versioningAdapter{v: npm.Versioning{}}}
+	p := &ecoProject{adapter: adapter, project: ecosystem.Project{
+		Ecosystem: ecosystem.NPM, Name: name, Tool: "npm",
+		Manifest: dir + "/package.json", Lockfile: dir + "/package-lock.json", Dependencies: deps,
+	}}
+	for range deps {
+		p.assessments = append(p.assessments, ecosystem.Assessment{Versions: npmVersions("4.13.23", "4.2.1", "4.0.5")})
+	}
+	return p
+}
+
+func detailTestApp(t *testing.T) *App {
+	t.Helper()
+	m := NewApp(".", &workspaceSnapshot{}, nil, BuiltFlags{})
+	m.ctx.Width, m.ctx.Height = 140, 40
+	m.relayout()
+	return m
+}
+
+func ecoRowNamed(t *testing.T, rows []packageRow, name string) packageRow {
+	t.Helper()
+	for _, row := range rows {
+		if row.eco != nil && row.eco.Name == name {
+			return row
+		}
+	}
+	t.Fatalf("no row %q", name)
+	return packageRow{}
+}
+
+// A merged All Projects row whose projects are at different versions lists
+// every project's request, installed version, and version owner, instead
+// of describing only the first project's declaration.
+func TestMergedDivergedRowListsEachDeclaration(t *testing.T) {
+	m := detailTestApp(t)
+	shared := behindDependency("hono", "^4.2.0", "4.2.1")
+	shared.VersionOwner = "/w/package.json" // a workspace root sets it
+	web := detailTestProject("web", "/w/web", behindDependency("hono", "^4.0.0", "4.0.5"))
+	api := detailTestProject("api", "/w/api", shared)
+
+	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	if !row.eco.Diverged || len(row.eco.refs) != 2 {
+		t.Fatalf("row is not a diverged merge of two projects: diverged %v, refs %d", row.eco.Diverged, len(row.eco.refs))
+	}
+	detail := text.Strip(m.renderDetail(row))
+	lines := strings.Split(detail, "\n")
+	var block []string
+	for i, line := range lines {
+		if line == "Project versions" {
+			for _, l := range lines[i+1:] {
+				if strings.TrimSpace(l) == "" {
+					break
+				}
+				block = append(block, strings.Join(strings.Fields(l), " "))
+			}
+		}
+	}
+	// A line too long for the panel puts the project name on a row of its
+	// own, so compare words.
+	want := "web ^4.0.0 installed 4.0.5 api ^4.2.0 installed 4.2.1 (/w/package.json)"
+	if got := strings.Join(block, " "); got != want {
+		t.Fatalf("Project versions = %q, want %q\n%s", got, want, detail)
+	}
+	for _, firstOnly := range []string{"\nRequested\n", "\nInstalled\n", "\nDefined in\n", "\nProjects\n"} {
+		if strings.Contains(detail, firstOnly) {
+			t.Errorf("detail still describes one declaration under %q:\n%s", strings.TrimSpace(firstOnly), detail)
+		}
+	}
+
+	// At one version, the shared blocks still describe the declaration and
+	// the projects are listed with it.
+	api.project.Dependencies[0] = behindDependency("hono", "^4.0.0", "4.0.5")
+	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	detail = text.Strip(m.renderDetail(row))
+	for _, want := range []string{"Requested\n^4.0.0", "Installed\n4.0.5", "Project versions\n"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+}
+
+// The adapter's notes on a declaration show in every ecosystem's detail,
+// for a row of one declaration only.
+func TestDetailShowsAdapterNotes(t *testing.T) {
+	m := detailTestApp(t)
+	dep := behindDependency("hono", "^4.0.0", "4.0.5")
+	dep.Notes = []ecosystem.Note{{Label: "Override", Text: "overrides the version the workspace sets"}}
+	web := detailTestProject("web", "/w/web", dep)
+	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web}, false), "hono")
+	if detail := text.Strip(m.renderDetail(row)); !strings.Contains(detail, "Override\noverrides the version the workspace sets") {
+		t.Fatalf("note is not shown:\n%s", detail)
+	}
+
+	api := detailTestProject("api", "/w/api", behindDependency("hono", "^4.2.0", "4.2.1"))
+	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	if detail := text.Strip(m.renderDetail(row)); strings.Contains(detail, "Override") {
+		t.Fatalf("a merged row shows the first declaration's note:\n%s", detail)
+	}
+}
+
+// NuGet rows reach the shared sections through the converter: a version
+// the frameworks cannot use is Offer.Skipped and what a writes, with the
+// change it makes.
+func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
+	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/></ItemGroup></Project>`)
+	m.selectPackageByName("A")
+	row := selectedRow(m)
+	mr := m.nugetModelRow(row)
+	if mr.Ecosystem != ecosystem.NuGet || mr.Name != "A" || len(mr.Refs) != 1 || mr.Dep.Spec != "1.0.0" {
+		t.Fatalf("converted row = %+v", mr)
+	}
+	if len(mr.Dep.Notes) != 1 || mr.Dep.Notes[0].Label != "Private assets" || mr.Dep.Notes[0].Text != "all" {
+		t.Fatalf("notes = %+v", mr.Dep.Notes)
+	}
+	// The fixture's 3.0.0 needs net9.0; 2.0.0 runs on net8.0.
+	o := mr.Offer
+	if o.Skipped != "3.0.0" || mr.Stable != "3.0.0" || o.LatestCompat != ecosystem.Incompatible {
+		t.Errorf("skipped %q, stable %q, latest compat %v; want 3.0.0 skipped", o.Skipped, mr.Stable, o.LatestCompat)
+	}
+	if o.Update != "2.0.0" || o.UpdateChange != ecosystem.ChangeMajor || mr.Current != "1.0.0" {
+		t.Errorf("update %q (%v) from %q; want 2.0.0, major, from 1.0.0", o.Update, o.UpdateChange, mr.Current)
+	}
+	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	if !strings.Contains(detail, "Newer version not offered 3.0.0 is not usable by every target framework of the affected projects. Press a to update to it anyway.") {
+		t.Errorf("detail does not explain the skipped version: %s", detail)
+	}
+}
