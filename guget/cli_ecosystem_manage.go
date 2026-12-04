@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // add and remove for ecosystems other than NuGet: the adapter plans the
@@ -60,7 +61,7 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 	name, version := args.positionals[0], args.value("version", "")
 	first := targets[0]
 	displayName := first.adapter.Info().DisplayName
-	if _, ok := first.adapter.Versioning().Compare(version, version); !ok {
+	if _, ok := first.adapter.Versioning().Compare(version, version); version != "" && !ok {
 		return inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
 	}
 	kinds := make([]string, len(targets))
@@ -105,6 +106,17 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 				return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 			}
 			return inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
+		}
+		if version == "" {
+			// Without --version: the update target of a new reference in
+			// the first target's registries; the others must publish it.
+			policy := cliUpdateTarget(args)
+			doc.UpdateTarget = stringPtr(string(policy))
+			offer := updates.Choose(updates.Input{V: p.adapter.Versioning(), Versions: info.Versions, PastSpec: p.adapter.Info().UpdatePastSpec}, policy)
+			if version = offer.Update; version == "" {
+				cancel()
+				return inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(p))
+			}
 		}
 		if !versionPublished(info, p.adapter.Versioning(), version) {
 			cancel()

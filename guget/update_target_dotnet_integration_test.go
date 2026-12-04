@@ -296,7 +296,7 @@ func TestUpdateTargetStableMatchesDotnet(t *testing.T) {
 		mustWriteFile(t, project, appProject)
 		stdout.Reset()
 		stderr.Reset()
-		code := cli.dispatch(context.Background(), []string{"update", id, "--latest", "--update-target", "stable", "--project", repo, "--file", project, "--format", "json"})
+		code := cli.dispatch(context.Background(), []string{"update", id, "--latest", "--project", repo, "--file", project, "--format", "json"})
 		if code != ExitSuccess {
 			t.Fatalf("guget update %s: code=%d stderr=%s", id, code, stderr.String())
 		}

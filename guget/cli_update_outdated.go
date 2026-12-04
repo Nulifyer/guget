@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/set"
+)
+
+// chooseAddVersion is the version add writes without --version: the
+// update target of a new reference (Choose with no floors) under policy,
+// from the versions the NuGet sources of every target publish, and of
+// every project that takes its version from the same central file, for
+// the frameworks of all of them.
+func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*ParsedProject, owners []sharedOwner, policy UpdateTarget) (string, ExitCode) {
+	projects := append([]*ParsedProject(nil), targets...)
+	for _, owner := range owners {
+		for _, consumer := range owner.Consumers {
+			if !slices.Contains(projects, consumer) {
+				projects = append(projects, consumer)
+			}
+		}
+	}
+	paths := make([]string, len(projects))
+	answered := false
+	frameworks := set.New[TargetFramework]()
+	for i, project := range projects {
+		paths[i] = project.FilePath
+		if metadata.forProject(packageID, project.FilePath).Info != nil {
+			answered = true
+		}
+		for framework := range project.TargetFrameworks {
+			frameworks.Add(framework)
+		}
+	}
+	if !answered {
+		return "", inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
+	}
+	combined := intersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)])
+	if combined.Info == nil {
+		return "", inv.fail(ExitRefused, "edit refused: no version of %s is available from the NuGet sources of every project it would be added for (%s); pass --version", packageID, projectNames(projects))
+	}
+	target := assessPackage(combined.Info, nil, frameworks, policy).Target
+	if target == nil {
+		return "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest for the latest stable version", packageID, policy, projectNames(projects))
+	}
+	return target.SemVer.String(), ExitSuccess
+}
+
+func projectNames(projects []*ParsedProject) string {
+	names := make([]string, len(projects))
+	for i, project := range projects {
+		names[i] = project.FileName
+	}
+	return strings.Join(names, ", ")
+}
+
+// nestedRun runs one verb inside the current command, with its result
+// captured as JSON in document instead of written. Its diagnostics go to
+// the same stderr. It returns the verb's exit code and failure message.
+func (r *cliRuntime) nestedRun(ctx context.Context, verb string, argv []string, document any) (ExitCode, string) {
+	spec := lookupCLIVerb(verb)
+	var stdout bytes.Buffer
+	sub := *r
+	sub.stdout = &stdout
+	inv, err := sub.prepareInvocation(spec, append(argv, "--format", "json"))
+	if err != nil {
+		return ExitUsage, err.Error()
+	}
+	code := spec.Run(&sub, ctx, inv)
+	if stdout.Len() > 0 {
+		if err := json.Unmarshal(stdout.Bytes(), document); err != nil && code == ExitSuccess {
+			return ExitWrite, fmt.Sprintf("read the result of %s: %v", verb, err)
+		}
+	}
+	return code, inv.failure
+}
+
+// passFlags copies the flags named in names from args, as argv.
+func passFlags(args cliArgs, names ...string) []string {
+	var argv []string
+	for _, name := range names {
+		if args.bools[name] {
+			argv = append(argv, "--"+name)
+		}
+		for _, value := range args.values[name] {
+			argv = append(argv, "--"+name, value)
+		}
+	}
+	return argv
+}
+
+// outdatedPackage is one package update without PACKAGE moves: in one
+// ecosystem, and in the --file targets (absolute paths) that have it
+// outdated.
+type outdatedPackage struct {
+	ecosystem, name string
+	files           []string
+}
+
+// runUpdateOutdated is update without PACKAGE: every outdated direct
+// package of the scope, each updated as update PACKAGE would. A package is
+// outdated when it has an update target under the policy, as in guget list
+// --outdated. Each package is its own plan and write; a failure of one is
+// reported and the rest go on, except a failed write, a timeout, or an
+// interrupt, which stop the run.
+func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
+	args := inv.args
+	dryRun := args.bools["dry-run"]
+	all := args.bools["all"]
+	policy := cliUpdateTarget(args)
+	doc.UpdateTarget = stringPtr(string(policy))
+	scope := newCLIEcosystemScope(args)
+	if code := inv.refuseWhenScopeOff(scope); code != ExitSuccess {
+		return code
+	}
+	snapshot, code := r.loadCLIWorkspaceWith(ctx, inv, scope.wantsOthers(), func(root string) { doc.Workspace = root })
+	if code != ExitSuccess {
+		return code
+	}
+	projects, warnings := loadCLIEcoProjects(snapshot, scope, policy)
+	matched, rest := ecoFileTargets(projects, doc.Workspace, args.values["file"])
+	var ecoTargets []*ecoProject
+	if all {
+		ecoTargets = projects
+	} else {
+		for _, raw := range args.values["file"] {
+			for _, p := range matched[raw] {
+				if !slices.Contains(ecoTargets, p) {
+					ecoTargets = append(ecoTargets, p)
+				}
+			}
+		}
+	}
+	var targets []*ParsedProject
+	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
+		var err error
+		if targets, err = mutationTargets(snapshot, doc.Workspace, rest, all, ""); err != nil {
+			return inv.fail(ExitUsage, "%v", err)
+		}
+	} else if len(rest) > 0 {
+		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
+	}
+
+	// Ask every source about every direct package of the scope at once,
+	// NuGet's while the other ecosystems' registries answer.
+	type nugetCandidate struct {
+		project *ParsedProject
+		ref     PackageReference
+	}
+	var candidates []nugetCandidate
+	var requests []metadataRequest
+	index := map[string]int{}
+	for _, project := range targets {
+		for ref := range project.Packages {
+			candidates = append(candidates, nugetCandidate{project, ref})
+			key := strings.ToLower(ref.Name)
+			i, seen := index[key]
+			if !seen {
+				i = len(requests)
+				index[key] = i
+				requests = append(requests, metadataRequest{ID: ref.Name})
+			}
+			if !slices.Contains(requests[i].Projects, project.FilePath) {
+				requests[i].Projects = append(requests[i].Projects, project.FilePath)
+			}
+		}
+	}
+	slices.SortFunc(candidates, func(a, b nugetCandidate) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.ref.Name), strings.ToLower(b.ref.Name)), strings.Compare(a.project.FilePath, b.project.FilePath))
+	})
+	metaCtx, cancel := metadataContext(ctx, inv)
+	var ecoDone sync.WaitGroup
+	ecoDone.Add(1)
+	go func() {
+		defer ecoDone.Done()
+		assessCLIEcoProjects(metaCtx, ecoTargets, func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
+	}()
+	metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
+	ecoDone.Wait()
+	timedOut := metadataTimedOut(ctx, metaCtx)
+	cancel()
+	if ctx.Err() != nil {
+		return ExitInterrupted
+	}
+	if timedOut {
+		return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+	}
+	warnings = append(warnings, metadata.warnings...)
+	partial := metadata.failed > 0 || metadata.incomplete
+
+	var packages []*outdatedPackage
+	byKey := map[string]*outdatedPackage{}
+	pinned, readOnly := 0, 0
+	add := func(id, name, file string) {
+		key := id + "\x00" + strings.ToLower(name)
+		p := byKey[key]
+		if p == nil {
+			p = &outdatedPackage{ecosystem: id, name: name}
+			byKey[key] = p
+			packages = append(packages, p)
+		}
+		if !slices.Contains(p.files, file) {
+			p.files = append(p.files, file)
+		}
+	}
+	for _, c := range candidates {
+		target := latestVersionSelector(snapshot, func(project *ParsedProject) *PackageInfo {
+			return metadata.forProject(c.ref.Name, project.FilePath).Info
+		}, policy)
+		if _, outdated := target(c.project, c.ref); !outdated {
+			continue
+		}
+		if c.ref.Locked && !args.bools["include-pinned"] {
+			pinned++
+			continue
+		}
+		add(string(ecosystem.NuGet), c.ref.Name, c.project.FilePath)
+	}
+	ecoRows := ecoListRows(ecoTargets, "", true)
+	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, ecoRows)
+	warnings = append(warnings, ecoWarnings...)
+	partial = partial || ecoPartial
+	for _, row := range ecoRows {
+		if !row.Direct || row.UpdateTarget == nil {
+			continue
+		}
+		if !row.EditSupported {
+			readOnly++
+			continue
+		}
+		add(row.Ecosystem, row.Package, row.ProjectPath)
+	}
+	notes := warnings
+	if pinned > 0 {
+		notes = append(notes, fmt.Sprintf("%d outdated exact pin(s) left unchanged; pass --include-pinned to update them", pinned))
+	}
+	if readOnly > 0 {
+		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", readOnly))
+	}
+	doc.Warnings = append(doc.Warnings, notes...)
+	r.emitWarnings(notes)
+	if len(packages) == 0 {
+		fmt.Fprintln(r.stderr, "no outdated packages")
+	}
+
+	common := passFlags(args, "project", includeIgnoredFlag, "interactive", "timeout")
+	selector := passFlags(args, "latest", "latest-stable", "latest-compatible", "update-target", "include-pinned", "dry-run")
+	updated, failed := 0, 0
+	firstFailure, firstCode := "", ExitSuccess
+	edited := map[string]bool{}
+	for _, p := range packages {
+		argv := []string{p.name, "--ecosystem", p.ecosystem}
+		if all {
+			argv = append(argv, "--all")
+		} else {
+			for _, file := range p.files {
+				argv = append(argv, "--file", file)
+			}
+		}
+		argv = append(append(argv, selector...), common...)
+		sub := &planDocument{}
+		code, failure := r.nestedRun(ctx, "update", argv, sub)
+		doc.Changes = append(doc.Changes, sub.Changes...)
+		doc.Skipped += sub.Skipped
+		doc.Changed = append(doc.Changed, sub.Changed...)
+		doc.RolledBack = append(doc.RolledBack, sub.RolledBack...)
+		doc.Conflicting = append(doc.Conflicting, sub.Conflicting...)
+		doc.Unrecovered = append(doc.Unrecovered, sub.Unrecovered...)
+		for _, warning := range sub.Warnings {
+			if !slices.Contains(doc.Warnings, warning) {
+				doc.Warnings = append(doc.Warnings, warning)
+			}
+		}
+		if len(sub.Changed) > 0 {
+			edited[p.ecosystem] = true
+		}
+		switch code {
+		case ExitSuccess:
+			updated++
+			continue
+		case ExitPartial:
+			updated++
+			partial = true
+			continue
+		case ExitWrite, ExitTimeout, ExitInterrupted:
+			doc.Status = "failed"
+			inv.failure = failure
+			message := logging.RedactCredentials(failure)
+			doc.Error = &message
+			inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns})
+			return code
+		}
+		failed++
+		warning := fmt.Sprintf("%s (%s) left unchanged: %s", p.name, p.ecosystem, failure)
+		doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+		if firstFailure == "" {
+			firstFailure, firstCode = warning, code
+		}
+	}
+
+	result := ExitSuccess
+	switch {
+	case failed > 0 && updated == 0:
+		result = firstCode
+		inv.failure = firstFailure
+		message := logging.RedactCredentials(firstFailure)
+		doc.Error = &message
+	case failed > 0 || partial:
+		result = ExitPartial
+	}
+	if dryRun {
+		if args.bools["restore"] {
+			doc.Restore = "skipped-dry-run"
+		}
+		if result != ExitSuccess && result != ExitPartial {
+			doc.Status = failureStatus(result)
+		}
+		if code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumns}); code != ExitSuccess {
+			return code
+		}
+		return result
+	}
+	switch {
+	case result != ExitSuccess && result != ExitPartial:
+		doc.Status = failureStatus(result)
+	case len(doc.Changed) > 0:
+		doc.Status = "changed"
+	default:
+		doc.Status = "unchanged"
+	}
+	if args.bools["restore"] {
+		doc.Restore = "skipped"
+		if len(edited) > 0 {
+			restoreArgs := append([]string{"--all"}, passFlags(args, "project", includeIgnoredFlag, "interactive")...)
+			for _, id := range slices.Sorted(maps.Keys(edited)) {
+				restoreArgs = append(restoreArgs, "--ecosystem", id)
+			}
+			restore := &restoreDocument{}
+			code, failure := r.nestedRun(ctx, "restore", restoreArgs, restore)
+			doc.Restore = "succeeded"
+			if code != ExitSuccess {
+				doc.Restore = "failed"
+				inv.failure = failure
+				message := logging.RedactCredentials(failure)
+				doc.Error = &message
+				result = code
+			}
+		}
+	}
+	if code := inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns}); code != ExitSuccess {
+		fmt.Fprintln(r.stderr, "guget: package changes were applied; result output failed, inspect files before retrying")
+		return code
+	}
+	return result
+}

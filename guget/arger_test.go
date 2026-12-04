@@ -327,3 +327,23 @@ func TestCLIParseRejectsInvalidArgumentsHelper(t *testing.T) {
 	ParseFlags()
 	os.Exit(0)
 }
+
+// An alias, like a verb, starts the CLI even after TUI flags that take a
+// value; any other word is left to the TUI.
+func TestCLIAliasesAreRoutedBeforeTUIParsing(t *testing.T) {
+	for _, alias := range cliAliases {
+		for _, args := range [][]string{
+			{alias.Name},
+			{"--theme", "dark", alias.Name},
+			{"--verbosity", "debug", "--no-color", alias.Name, "--project", "."},
+		} {
+			routed, ok := routeCLIArgs(args)
+			if !ok || routed[0] != alias.Name {
+				t.Errorf("route %q = %q, %v", args, routed, ok)
+			}
+		}
+	}
+	if _, ok := routeCLIArgs([]string{"installer"}); ok {
+		t.Fatal("a word that is no alias was routed to the CLI")
+	}
+}

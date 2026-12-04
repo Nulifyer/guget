@@ -139,7 +139,7 @@ func TestListOutdatedAssessesEachProjectFromItsOwnSources(t *testing.T) {
 func TestUpdateLatestUsesOnlyTheProjectsOwnSources(t *testing.T) {
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
 		root, secure, other, _ := scopedWorkspace(t, mapping, true, false)
-		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--latest", "--file", secure, "--dry-run", "--project", root, "--format", "json")
+		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--dry-run", "--project", root, "--format", "json")
 		if code != ExitSuccess {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
@@ -151,7 +151,7 @@ func TestUpdateLatestUsesOnlyTheProjectsOwnSources(t *testing.T) {
 			t.Fatalf("secure plan = %+v; want 1.1.0, never the public 99.0.0", plan.Changes)
 		}
 
-		code, stdout, stderr = runHermetic(t, "update", "Contoso.Lib", "--latest", "--all", "--dry-run", "--project", root, "--format", "json")
+		code, stdout, stderr = runHermetic(t, "update", "Contoso.Lib", "--all", "--dry-run", "--project", root, "--format", "json")
 		if code != ExitSuccess {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}

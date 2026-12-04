@@ -192,3 +192,24 @@ func (f *twoFileRemover) RemoveDependency(project ecosystem.Project, dep int) ([
 	second, err := edit.NewChange(f.other, []byte("stale"), []byte("after"))
 	return append(changes, second), err
 }
+
+// add without --version takes the update target of a new reference from the
+// registries the manifest uses, in every ecosystem.
+func TestAddWithoutVersionChoosesFromTheRegistry(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := mixedWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "add", "is-odd", "--project", root, "--file", "web/package.json", "--dry-run", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if len(plan.Changes) != 1 || plan.Changes[0].Version != "3.0.1" || plan.UpdateTarget == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	code, _, stderr = runHermetic(t, "add", "not-published", "--project", root, "--file", "web/package.json", "--dry-run")
+	if code != ExitSource {
+		t.Fatalf("unknown package: code %d: %s", code, stderr)
+	}
+}

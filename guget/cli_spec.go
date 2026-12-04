@@ -121,8 +121,9 @@ func lookupCLIVerb(name string) *cliVerbSpec {
 	return cliVerbRegistry[strings.ToLower(name)]
 }
 
+// isCLIVerb reports a verb or one of its aliases (cli_vocabulary.go).
 func isCLIVerb(arg string) bool {
-	return lookupCLIVerb(arg) != nil
+	return lookupCLIVerb(arg) != nil || lookupCLIAlias(arg) != nil
 }
 
 func cliVerbsInOrder() []*cliVerbSpec {
@@ -415,6 +416,18 @@ func verbHelp(spec *cliVerbSpec) string {
 		description = strings.ToUpper(spec.Summary[:1]) + spec.Summary[1:] + "."
 	}
 	b.WriteString(wrapHelp(description, 0))
+	if aliases := aliasHelp(spec.Name); aliases != "" {
+		b.WriteString("\n")
+		b.WriteString(wrapHelp(aliases, 0))
+	}
+	if table := ecosystemHelp(spec.Name); table != "" {
+		b.WriteString("\n")
+		b.WriteString(table)
+	}
+	if keys := tuiHelp(spec.Name); keys != "" {
+		b.WriteString("\n")
+		b.WriteString(wrapHelp(keys, 0))
+	}
 	// The --format example names a field this verb's rows have.
 	example := "{{.package}}"
 	if spec.Row != nil {
@@ -524,6 +537,8 @@ func cliUsage() string {
 	for i, spec := range specs {
 		fmt.Fprintf(&b, "  %-*s  %s\n", width, labels[i], spec.Summary)
 	}
+	b.WriteString("\n")
+	b.WriteString(wrapHelp(aliasSummary(), 0))
 	b.WriteString(`
 Run "guget help COMMAND" or "guget COMMAND --help" for a command's options.
 Options such as --project, --include-ignored, and --no-color may also appear
@@ -540,7 +555,7 @@ Run "guget --help" for the full TUI option list.
 
 // tuiUsageEpilogue ends `guget --help` with the CLI commands.
 func tuiUsageEpilogue() string {
-	return wrapHelp("Commands: "+strings.Join(cliVerbNames(), ", ")+". Run \"guget help\" for the command-line interface or \"guget help COMMAND\" for one command.", 0)
+	return wrapHelp("Commands: "+strings.Join(cliVerbNames(), ", ")+". "+aliasSummary()+" Run \"guget help\" for the command-line interface or \"guget help COMMAND\" for one command.", 0)
 }
 
 // cliGlobalValueFlags lists long flags that take a separate value when they

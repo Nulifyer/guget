@@ -158,7 +158,7 @@ func init() {
 	})
 	registerCLIVerb(cliVerbSpec{
 		Name: "help", Order: 120, Summary: "show help for Guget or one command",
-		Positionals: []cliPositionalSpec{{Name: "COMMAND", Optional: true, Kind: valueChoice, ChoicesFunc: cliVerbNames}},
+		Positionals: []cliPositionalSpec{{Name: "COMMAND", Optional: true, Kind: valueChoice, ChoicesFunc: cliVerbAndAliasNames}},
 		Flags:       tailFlags(),
 		Run:         (*cliRuntime).runHelp,
 	})
@@ -179,25 +179,21 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Summary = "add a package to explicit --file targets"
 		spec.Description = "Add PACKAGE to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). In a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix. One add writes to one ecosystem."
 		scope[0].Description = "add to this discovered project or manifest, relative to --project"
-		selectors = append(selectors,
-			cliFlagSpec{Name: "latest-compatible", Description: "select the newest compatible version (not available for add; exits 4)"},
-			cliFlagSpec{Name: "latest-stable", Description: "select the newest stable version (not available for add; exits 4)"})
+		selectors = append(selectors, versionSelectorFlags("add")...)
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
 		spec.Notes = append(spec.Notes,
+			"Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the latest stable version instead. In a central package management workspace the version must be available from the NuGet sources of every project that takes its version from Directory.Packages.props.",
 			"For other ecosystems the version is checked against the registries the manifest uses: exit status 3 means no registry answered, and 4 means the version is not published or PACKAGE is already declared in that section. guget edits manifests only; --restore then updates their lockfiles with the package manager, or runs libman restore.",
 			"--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source. A name the manifest cannot use exits 1 and lists the ones it can; other ecosystems pick the source from their configuration and exit 1 for any --source.")
 	case "update":
-		spec.Summary = "update explicit --file targets or --all"
-		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle as u and a do in the TUI. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. NuGet exact pins such as [1.2.3] are skipped by --all and refused for --file unless --include-pinned is given."
-		selectors = append(selectors,
-			cliFlagSpec{Name: "latest", Description: "write each declaration's update target under the update-target policy (u in the TUI); one with nothing newer is left unchanged"},
-			cliFlagSpec{Name: "latest-compatible", Description: "alias of --latest --update-target compatible-stable: the newest version the framework, or another ecosystem's declared range, allows"},
-			cliFlagSpec{Name: "latest-stable", Description: "alias of --latest --update-target stable: the latest stable version, the one dotnet package update chooses (a in the TUI)"},
-			flagUpdateTarget)
+		spec.Summary = "update one package, or every outdated package, in --file targets or --all"
+		spec.Positionals[0].Optional = true
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI; one with nothing newer is left unchanged. --latest moves it to the latest stable version, as a does. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. NuGet exact pins such as [1.2.3] are skipped by --all and refused for --file unless --include-pinned is given.\n\nWithout PACKAGE, update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest to the latest stable version: the packages guget list --outdated --direct reports. Exact pins are skipped unless --include-pinned is given. Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."
+		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Notes = append(spec.Notes,
 			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0. guget edits their manifests only; --restore then updates their lockfiles with the package manager, as guget restore does.",
-			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and --latest chose from the rest. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
-		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
+			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and the version was chosen from the rest, or, without PACKAGE, that some packages were updated and others failed. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
+		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact NuGet [x.y.z] pins"})
 	case "remove":
 		spec.Summary = "remove a package from --file targets or --all"
@@ -228,6 +224,23 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	return spec
 }
 
+// versionSelectorFlags are the flags beside --version that choose what add
+// and update write. Without any of them both write the update target, as u
+// does in the TUI.
+func versionSelectorFlags(verb string) []cliFlagSpec {
+	what := "each declaration"
+	if verb == "add" {
+		what = "the new reference"
+	}
+	return []cliFlagSpec{
+		{Name: "latest", Description: "give " + what + " the latest stable version, whatever the frameworks or the declared range allow (a in the TUI); the version dotnet package update chooses"},
+		{Name: "latest-stable", Description: "the same as --latest"},
+		{Name: "latest-compatible", Description: "give " + what + " the update target under the compatible-stable policy, the same as --update-target compatible-stable"},
+		{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets,
+			Description: "the update-target policy for the version written when no other selector is given: compatible-stable, compatible, or stable", Default: "the update-target setting"},
+	}
+}
+
 func validateMutation(verb string, inv *cliInvocation) error {
 	args := inv.args
 	files := args.values["file"]
@@ -251,14 +264,14 @@ func validateMutation(verb string, inv *cliInvocation) error {
 			selectors++
 		}
 	}
-	if selectors != 1 {
-		if verb == "update" {
-			return errors.New("choose exactly one version selector: --version, --latest, --latest-compatible, or --latest-stable")
-		}
-		return errors.New("choose exactly one version selector: --version, --latest-compatible, or --latest-stable")
+	if selectors > 1 {
+		return errors.New("choose at most one version selector: --version, --latest (or --latest-stable), or --latest-compatible; without one, the update target is written")
 	}
-	if args.value("update-target", "") != "" && !args.bools["latest"] {
-		return errors.New("--update-target applies only to --latest; --latest-compatible and --latest-stable name their own target")
+	if args.value("update-target", "") != "" && selectors > 0 {
+		return errors.New("--update-target chooses the update target, which is written when no version selector is given; --version, --latest, --latest-stable, and --latest-compatible name their own version")
+	}
+	if len(args.positionals) == 0 && args.value("version", "") != "" {
+		return errors.New("--version needs a PACKAGE; without one, update moves every outdated package to its update target or, with --latest, to the latest stable version")
 	}
 	// Other ecosystems write their own version syntax (^1.2.3 is not a
 	// NuGet version); the version is checked once the ecosystem is known.
@@ -335,6 +348,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 		fmt.Fprint(r.stderr, cliUsage())
 		return ExitUsage
 	}
+	argv, alias := resolveCLIAlias(argv)
 	spec := lookupCLIVerb(argv[0])
 	if spec == nil {
 		fmt.Fprintf(r.stderr, "guget: unknown command %q\n\n%s", argv[0], cliUsage())
@@ -346,7 +360,11 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	}
 	inv, err := r.prepareInvocation(spec, argv[1:])
 	if err != nil {
-		return r.usageError(spec, err)
+		code := r.usageError(spec, err)
+		if alias != nil && alias.Hint != "" {
+			fmt.Fprintln(r.stderr, alias.Hint)
+		}
+		return code
 	}
 	// Workspace commands read the ecosystems and update-target settings;
 	// say when one was ignored. config reports every setting itself.
@@ -594,7 +612,8 @@ func (r *cliRuntime) runHelp(_ context.Context, inv *cliInvocation) ExitCode {
 		fmt.Fprint(r.stdout, cliUsage())
 		return ExitSuccess
 	}
-	spec := lookupCLIVerb(inv.args.positionals[0])
+	name, _ := resolveCLIAlias(inv.args.positionals[:1])
+	spec := lookupCLIVerb(name[0])
 	if spec == nil {
 		fmt.Fprintf(r.stderr, "guget: unknown command %q\n", inv.args.positionals[0])
 		return ExitUsage
@@ -1623,10 +1642,12 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		doc.Status = "unchanged"
 	}
 	inv.document = doc
-	latest := verb == "update" && (args.bools["latest"] || args.bools["latest-compatible"] || args.bools["latest-stable"])
-	if verb == "add" && (args.bools["latest-compatible"] || args.bools["latest-stable"]) {
-		return inv.fail(ExitRefused, "add needs an explicit --version; latest-version selection is available for update")
+	if verb == "update" && len(args.positionals) == 0 {
+		return r.runUpdateOutdated(ctx, inv, doc)
 	}
+	// latest: update chooses each declaration's version from the package
+	// metadata (the update target, or the latest stable version).
+	latest := verb == "update" && args.value("version", "") == ""
 	scope := newCLIEcosystemScope(args)
 	if verb != "update" && !ecosystemEnabled(ecosystem.NuGet) && !scope.wantsOthers() {
 		return inv.fail(ExitRefused, "%s", nugetDisabledMessage())
@@ -1668,9 +1689,12 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		owners = sharedAddOwners(snapshot.SourceMapping, targets, packageID)
 	}
 	explicitVersion := args.value("version", "")
-	checkShared := !latest && len(owners) > 0 && projectedit.ValidateVersion(explicitVersion) == nil
+	// add without --version writes the version the policy chooses for a new
+	// reference, then checks it like an explicit one.
+	chooseForAdd := verb == "add" && explicitVersion == ""
+	checkShared := !latest && len(owners) > 0 && (chooseForAdd || projectedit.ValidateVersion(explicitVersion) == nil)
 	var metadata cliMetadata
-	if latest || checkShared {
+	if latest || checkShared || chooseForAdd {
 		metaCtx, cancel := metadataContext(ctx, inv)
 		request := metadataRequest{ID: packageID}
 		for _, target := range targets {
@@ -1694,6 +1718,16 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		}
 		doc.Warnings = redactAll(metadata.warnings)
 		r.emitWarnings(metadata.warnings)
+	}
+	if chooseForAdd {
+		policy := cliUpdateTarget(args)
+		doc.UpdateTarget = stringPtr(string(policy))
+		version, code := chooseAddVersion(inv, snapshot, metadata, packageID, targets, owners, policy)
+		if code != ExitSuccess {
+			return code
+		}
+		explicitVersion = version
+		partialMetadata = metadata.incomplete
 	}
 	if checkShared {
 		for _, owner := range owners {
@@ -1775,7 +1809,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 			return version, ok
 		}
 	}
-	plan, rows, skipped, err := planPackageMutation(verb, packageID, args.value("version", ""), mutationTargetsFor(targets), options)
+	plan, rows, skipped, err := planPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
 	if err != nil {
 		var evaluation evaluationError
 		var pinned pinnedPackageError

@@ -1,0 +1,97 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func planSummary(document planDocument) string {
+	var rows []string
+	for _, change := range document.Changes {
+		rows = append(rows, filepath.Base(change.Path)+" "+change.Operation+" "+change.Package+" "+change.Version)
+	}
+	return strings.Join(rows, " | ")
+}
+
+// update without PACKAGE moves every outdated direct package of the scope to
+// its update target, or with --latest to the latest stable version. Exact
+// pins are left alone unless --include-pinned is given.
+func TestUpdateWithoutPackageUpdatesEveryOutdatedPackage(t *testing.T) {
+	t.Run("all projects, update target", func(t *testing.T) {
+		root, projects := latestWorkspace(t)
+		code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--dry-run", "--format", "json")
+		document := decodePlan(t, stdout)
+		if code != ExitSuccess || document.Status != "dry-run" || document.UpdateTarget == nil || *document.UpdateTarget != "compatible-stable" {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+		}
+		if got := planSummary(document); !strings.Contains(got, "Behind.csproj update version Example 2.0.0") || strings.Contains(got, "Pinned.csproj update") {
+			t.Fatalf("plan = %s", got)
+		}
+		if !strings.Contains(strings.Join(document.Warnings, "\n"), "exact pin(s) left unchanged") {
+			t.Fatalf("warnings = %q", document.Warnings)
+		}
+		if projectVersion(t, projects["Behind"]) != "1.0.0" {
+			t.Fatal("a dry run wrote a project")
+		}
+	})
+	t.Run("--latest writes the latest stable version", func(t *testing.T) {
+		root, projects := latestWorkspace(t)
+		code, stdout, stderr := runHermetic(t, "update", "--latest", "--all", "--project", root, "--format", "json")
+		document := decodePlan(t, stdout)
+		if code != ExitSuccess || document.Status != "changed" || *document.UpdateTarget != "stable" {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+		}
+		if projectVersion(t, projects["Behind"]) != "3.0.0" || projectVersion(t, projects["Ahead"]) != "3.0.0" || projectVersion(t, projects["Pinned"]) != "[1.0.0]" {
+			t.Fatalf("versions: %s %s %s", projectVersion(t, projects["Behind"]), projectVersion(t, projects["Ahead"]), projectVersion(t, projects["Pinned"]))
+		}
+	})
+	t.Run("--file limits the scope; --include-pinned moves pins", func(t *testing.T) {
+		root, projects := latestWorkspace(t)
+		code, stdout, stderr := runHermetic(t, "update", "--file", projects["Pinned"], "--include-pinned", "--project", root, "--dry-run", "--format", "json")
+		document := decodePlan(t, stdout)
+		if code != ExitSuccess || planSummary(document) != "Pinned.csproj update version Example 2.0.0" {
+			t.Fatalf("code=%d plan=%s stderr=%s", code, planSummary(document), stderr)
+		}
+	})
+	t.Run("nothing outdated", func(t *testing.T) {
+		root, projects := latestWorkspace(t)
+		code, stdout, stderr := runHermetic(t, "update", "--file", projects["Ahead"], "--project", root, "--format", "json")
+		document := decodePlan(t, stdout)
+		if code != ExitSuccess || document.Status != "unchanged" || len(document.Changes) != 0 || !strings.Contains(stderr, "no outdated packages") {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+		}
+	})
+	t.Run("usage errors", func(t *testing.T) {
+		root, projects := latestWorkspace(t)
+		for _, args := range [][]string{
+			{"update", "--all", "--version", "2.0.0"},
+			{"update", "--file", projects["Behind"], "--all"},
+			{"update"},
+			{"update", "--file", filepath.Join(root, "Nowhere", "Nowhere.csproj")},
+		} {
+			code, _, stderr := runHermetic(t, append(args, "--project", root)...)
+			if code != ExitUsage {
+				t.Errorf("%v: code=%d stderr=%s", args, code, stderr)
+			}
+		}
+	})
+}
+
+// Other ecosystems take part through their adapters: npm's u target stays
+// in the declared range.
+func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, npmManager)
+	root := mixedWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--ecosystem", "npm", "--project", root, "--dry-run", "--format", "json")
+	document := decodePlan(t, stdout)
+	if got := planSummary(document); code != ExitSuccess || !strings.Contains(got, "package.json update version left-pad 1.3.0") {
+		t.Fatalf("code=%d plan=%s stderr=%s", code, got, stderr)
+	}
+	code, stdout, stderr = runHermetic(t, "update", "--file", "web/package.json", "--project", root, "--dry-run", "--format", "json")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package.json update version left-pad 1.3.0" {
+		t.Fatalf("--file: code=%d plan=%s stderr=%s", code, got, stderr)
+	}
+}

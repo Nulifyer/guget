@@ -14,7 +14,7 @@ import (
 )
 
 // runEcoUpdate is update for one ecosystem other than NuGet: the TUI's u
-// (--latest), a (--latest-stable), or an explicit --version, written into
+// (no selector), a (--latest), or an explicit --version, written into
 // each declaration in refs through the adapter, with the TUI's planner.
 // projects are every loaded project, for the lockfiles --restore updates.
 func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *planDocument, refs []ecoRef, projects []*ecoProject, explicitFiles bool, warnings []string) ExitCode {
@@ -22,7 +22,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 	packageID := args.positionals[0]
 	version := args.value("version", "")
 	latest := version == ""
-	useStable := args.bools["latest-stable"]
+	useStable := args.bools["latest"] || args.bools["latest-stable"]
 	name := refs[0].project.adapter.Info().DisplayName
 
 	editable := 0
@@ -110,7 +110,7 @@ func (r *cliRuntime) runEcoUpdate(ctx context.Context, inv *cliInvocation, doc *
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
 			if row.eco.update == "" && row.eco.stable != "" {
-				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest-stable updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.stable))
+				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.stable))
 				break
 			}
 		}

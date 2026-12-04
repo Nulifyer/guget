@@ -55,7 +55,7 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
 		root, secure, _, _ := sharedCentralWorkspace(t, mapping, true, false)
 		for _, scope := range [][]string{{"--file", secure}, {"--all"}} {
-			args := append([]string{"update", "Contoso.Lib", "--latest", "--dry-run", "--project", root, "--format", "json"}, scope...)
+			args := append([]string{"update", "Contoso.Lib", "--dry-run", "--project", root, "--format", "json"}, scope...)
 			code, stdout, stderr := runHermetic(t, args...)
 			if code != ExitSuccess {
 				t.Fatalf("%v: code=%d stderr=%s", scope, code, stderr)
@@ -70,7 +70,7 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 		// With no newer common version the owner stays unchanged, and a
 		// warning names the projects sharing it.
 		root, secure, _, _ = sharedCentralWorkspace(t, mapping, false, false)
-		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--latest", "--file", secure, "--project", root, "--format", "json")
+		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 		plan := decodePlan(t, stdout)
 		if code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Operation != unchangedOperation || !strings.Contains(centralProps(t, root), `Version="1.0.0"`) {
 			t.Fatalf("code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)
@@ -84,7 +84,7 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 func TestSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged(t *testing.T) {
 	root, secure, _, feeds := sharedCentralWorkspace(t, false, true, false)
 	feeds.failing["public"] = true
-	code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--latest", "--file", secure, "--project", root, "--format", "json")
+	code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 	plan := decodePlan(t, stdout)
 	if code != ExitPartial || len(plan.Changes) != 1 || plan.Changes[0].Operation != unchangedOperation || !strings.Contains(stderr, "Other.csproj takes its version from there too") {
 		t.Fatalf("--latest: code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)

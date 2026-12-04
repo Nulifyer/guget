@@ -254,7 +254,7 @@ func projectVersion(t *testing.T, path string) string {
 
 func TestUpdateLatestPicksEachProjectsTarget(t *testing.T) {
 	root, projects := latestWorkspace(t)
-	code, stdout, stderr := runHermetic(t, "update", "Example", "--all", "--latest", "--project", root, "--format", "json")
+	code, stdout, stderr := runHermetic(t, "update", "Example", "--all", "--project", root, "--format", "json")
 	document := decodePlan(t, stdout)
 	if code != ExitSuccess || document.Status != "changed" || document.UpdateTarget == nil || *document.UpdateTarget != "compatible-stable" {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
@@ -279,10 +279,12 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		args []string
 		want string
 	}{
+		{[]string{}, "2.0.0"},
+		{[]string{"--latest"}, "3.0.0"},
 		{[]string{"--latest-stable"}, "3.0.0"},
-		{[]string{"--latest", "--update-target", "stable"}, "3.0.0"},
+		{[]string{"--update-target", "stable"}, "3.0.0"},
 		{[]string{"--latest-compatible"}, "2.0.0"},
-		{[]string{"--latest", "--update-target", "compatible"}, "4.0.0-beta"},
+		{[]string{"--update-target", "compatible"}, "4.0.0-beta"},
 	}
 	for _, test := range cases {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
@@ -297,7 +299,7 @@ func TestUpdateLatestSelectors(t *testing.T) {
 	}
 	t.Run("nothing newer is unchanged", func(t *testing.T) {
 		root, projects := latestWorkspace(t)
-		code, stdout, stderr := runHermetic(t, "update", "Example", "--file", projects["Ahead"], "--project", root, "--latest", "--format", "json")
+		code, stdout, stderr := runHermetic(t, "update", "Example", "--file", projects["Ahead"], "--project", root, "--format", "json")
 		document := decodePlan(t, stdout)
 		if code != ExitSuccess || document.Status != "unchanged" || len(document.Changes) != 1 || document.Changes[0].Operation != unchangedOperation {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
@@ -309,6 +311,8 @@ func TestUpdateLatestSelectors(t *testing.T) {
 			{"--latest", "--version", "2.0.0"},
 			{"--latest", "--latest-stable"},
 			{"--latest-stable", "--update-target", "stable"},
+			{"--latest", "--update-target", "stable"},
+			{"--latest-compatible", "--update-target", "compatible"},
 			{"--version", "2.0.0", "--update-target", "stable"},
 		} {
 			code, _, stderr := runHermetic(t, append([]string{"update", "Example", "--file", projects["Behind"], "--project", root}, args...)...)
@@ -325,11 +329,57 @@ func TestUpdateLatestSelectors(t *testing.T) {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
 	})
-	t.Run("add still needs a version", func(t *testing.T) {
-		root, projects := latestWorkspace(t)
-		code, _, _ := runHermetic(t, "add", "Other", "--file", projects["Behind"], "--project", root, "--latest-stable")
-		if code != ExitRefused {
-			t.Fatalf("code=%d", code)
+}
+
+// add without --version writes the update target of a new reference: the
+// newest stable version the project's frameworks can use; --latest the
+// latest stable version, and --update-target the policy's choice.
+func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{}, "2.0.0"},
+		{[]string{"--latest"}, "3.0.0"},
+		{[]string{"--latest-stable"}, "3.0.0"},
+		{[]string{"--latest-compatible"}, "2.0.0"},
+		{[]string{"--update-target", "compatible"}, "4.0.0-beta"},
+	}
+	for _, test := range cases {
+		t.Run(strings.Join(append([]string{"add"}, test.args...), " "), func(t *testing.T) {
+			root, _ := latestWorkspace(t)
+			fresh := writeCLIProject(t, root, "Fresh", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+			args := append([]string{"add", "Example", "--file", fresh, "--project", root, "--format", "json"}, test.args...)
+			code, stdout, stderr := runHermetic(t, args...)
+			document := decodePlan(t, stdout)
+			if code != ExitSuccess || len(document.Changes) != 1 || document.Changes[0].Version != test.want || document.UpdateTarget == nil {
+				t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+			}
+			if got := projectVersion(t, fresh); got != test.want {
+				t.Fatalf("written version %q, want %q", got, test.want)
+			}
+		})
+	}
+	t.Run("package on no source", func(t *testing.T) {
+		root, _ := latestWorkspace(t)
+		fresh := writeCLIProject(t, root, "Fresh", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		code, _, stderr := runHermetic(t, "add", "Missing", "--file", fresh, "--project", root, "--dry-run")
+		if code != ExitSource || !strings.Contains(stderr, "no source supplied metadata") {
+			t.Fatalf("code=%d stderr=%s", code, stderr)
+		}
+	})
+	t.Run("central package management writes the version to the props file", func(t *testing.T) {
+		root, _ := latestWorkspace(t)
+		mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>`)
+		fresh := writeCLIProject(t, root, "Fresh", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+		code, stdout, stderr := runHermetic(t, "add", "Example", "--file", fresh, "--project", root, "--format", "json")
+		if code != ExitSuccess {
+			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+		}
+		props, _ := os.ReadFile(filepath.Join(root, "Directory.Packages.props"))
+		project, _ := os.ReadFile(fresh)
+		if !strings.Contains(string(props), `<PackageVersion Include="Example" Version="2.0.0"`) || strings.Contains(string(project), "Version=") {
+			t.Fatalf("props:\n%s\nproject:\n%s", props, project)
 		}
 	})
 }

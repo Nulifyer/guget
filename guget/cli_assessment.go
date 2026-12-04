@@ -18,13 +18,14 @@ import (
 // and MSBuild evaluation are not bounded by it.
 var defaultMetadataTimeout = 30 * time.Second
 
-// cliUpdateTarget returns the update-target policy for an invocation: an
-// alias flag, then --update-target, then the user setting.
+// cliUpdateTarget returns the update-target policy for an invocation: a
+// selector flag of add or update (--latest and --latest-stable mean stable),
+// then --update-target, then the user setting.
 func cliUpdateTarget(args cliArgs) UpdateTarget {
 	switch {
 	case args.bools["latest-compatible"]:
 		return UpdateTargetCompatibleStable
-	case args.bools["latest-stable"]:
+	case args.bools["latest"], args.bools["latest-stable"]:
 		return UpdateTargetStable
 	}
 	if raw := args.value("update-target", ""); raw != "" {
