@@ -1,6 +1,6 @@
 ---
 name: guget
-description: Use for inspecting and upgrading dependencies in a local workspace with guget. It covers NuGet PackageReference projects (C#, F#, VB) plus npm, pnpm, yarn, bun, LibMan, Go modules, Cargo, Python, and Maven/Gradle manifests. Use it to list, show, find outdated or vulnerable packages, search registries, add, update, or remove packages, and update lockfiles. Prefer guget to editing manifests or project XML by hand, or to a package manager's add and remove commands such as dotnet add package, npm install, or cargo add. Excludes publishing packages, packages.config edits, and SDK, toolchain, or global tool upgrades.
+description: Use for inspecting and upgrading dependencies in a local workspace with guget. It covers NuGet PackageReference projects (C#, F#, VB) plus npm, pnpm, yarn, bun, LibMan, Go modules, Cargo, Python, and Maven/Gradle manifests. Use it to list, show, find outdated or vulnerable packages, explain why a package is installed, search registries, add, update, or remove packages, and update lockfiles. Prefer guget to editing manifests or project XML by hand, or to a package manager's add and remove commands such as dotnet add package, npm install, or cargo add. Excludes publishing packages, packages.config edits, and SDK, toolchain, or global tool upgrades.
 license: GPL-3.0-only
 ---
 
@@ -16,7 +16,11 @@ guget version
 guget help update
 ```
 
-Help lists every flag a command accepts and the fields its templates can use. Older releases lack some flags in this skill, such as `--ecosystem`, `--latest`, `--include-pinned`, and `--kind`. Check help before relying on a flag. A release whose `guget help add` has no `--kind` searches, adds, and removes NuGet packages only.
+Help lists every flag a command accepts, the fields its templates can use, what the command does in each ecosystem, and its aliases. Older releases lack some commands and flags in this skill, such as `why`, `--ecosystem`, `--include-pinned`, and `--kind`. Check help before relying on one. A release whose `guget help add` has no `--kind` searches, adds, and removes NuGet packages only.
+
+`--latest` changed meaning. It now writes the latest stable version, as the TUI's `a` does, and `update` with no version flag writes the update target. In older releases `--latest` meant the update target. If `guget help update` does not describe `--latest` as the latest stable version, use the old meaning.
+
+The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
 NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager to update a lockfile, to run `libman restore`, and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
 
@@ -48,6 +52,14 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    A partial result (exit 7) can support inspecting declarations, but unresolved evaluation or ownership must block dependent edits.
 
    `--framework TFM` and `--direct` narrow NuGet rows; `--framework` leaves out other ecosystems' rows. `--include-transitive` adds installed but undeclared packages (`direct: false`) in every ecosystem: from restore output for NuGet, otherwise from the lockfile or the package manager's read-only graph command. A project whose graph cannot be read adds a warning and exits 7.
+
+   To learn why a package is installed, ask for the paths from each project's declared packages to it:
+
+   ```bash
+   guget why <package> --project <workspace> --format json
+   ```
+
+   Each row in `paths` is one path, root first, with `direct`, `path` (`name` and `version` per step), and `chain` as text. Paths come from the lockfile or the package manager's graph command. NuGet's restored listing has no edges, so a transitive NuGet row has `path: null`; suggest `dotnet nuget why <project> <package>`. A project whose graph cannot be read is named in a warning and the command exits 7.
 
 2. Find what needs updating. These `list` flags fetch registry metadata and fill `updateTarget`, `vulnerable`, `advisories`, `deprecated`, and related fields:
 
@@ -91,13 +103,14 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - **`search` scope:** without `--ecosystem`, it searches NuGet when the workspace has .NET projects, else the one other ecosystem present. Several other ecosystems and no .NET projects exit 4 until `--ecosystem` names one. PyPI has no search service, so the query is looked up as an exact name. Go searches pkg.go.dev, except that a private module path is looked up exactly through the configured proxies. `--prerelease` includes NuGet prereleases (on by default under `compatible`); NuGet results carry `downloads` and `verified`, `null` when the source reports nothing.
    - **`--source`** names a NuGet source (repeatable), a LibMan provider (`cdnjs`, `jsdelivr`, or `unpkg`), or a Cargo registry (`crates-io` or one from `.cargo/config.toml`). Other ecosystems pick registries from their configuration, and `--source` with them exits 1. An unknown name exits 1.
    - **`show --versions`** adds a `versions` array for a declared package, newest first per ecosystem, with `published`, `prerelease`, `source`, and `deprecated` (a deprecation, yank, or retraction). For a package not declared yet, use `search`.
-   - **Restore-only:** NuGet local and UNC sources supply no search or version metadata, so `--outdated` and `--latest` cannot assess packages only they hold.
+   - **Restore-only:** NuGet local and UNC sources supply no search or version metadata, so `--outdated` and `update` without `--version` cannot assess packages only they hold.
 
 3. Preview with explicit project scope:
 
    ```bash
    guget update <package> --version <version> --project <workspace> --file <project-or-manifest> --dry-run --format json
-   guget update <package> --latest --project <workspace> --all --dry-run --format json
+   guget update <package> --project <workspace> --all --dry-run --format json
+   guget update --project <workspace> --all --dry-run --format json
    guget add <package> --version <version> --project <workspace> --file <project-or-manifest> --dry-run --format json
    guget add <package> --version <version> --kind <section> --source <name> --project <workspace> --file <manifest> --dry-run --format json
    guget remove <package> --project <workspace> --file <project-or-manifest> --dry-run --format json
@@ -109,7 +122,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - When more than one ecosystem declares the package, `update` and `remove` exit 4. Choose one with `--ecosystem`.
 
    **Add**
-   - `add` needs `--version`; its `--latest-*` flags exit 4. guget checks the version against the registries the manifest uses: an invalid version exits 1, one the registries do not publish exits 4 naming the newest, and no registry answering exits 3. A deprecated, yanked, or retracted version is added with a warning. A package already declared in that section exits 4.
+   - Without `--version`, `add` writes the update target of a new reference: the newest stable version every target's frameworks (or, elsewhere, registries) allow. `--latest` writes the latest stable version. Prefer the user's exact version when they gave one. guget checks the version against the registries the manifest uses: an invalid version exits 1, one the registries do not publish exits 4 naming the newest, and no registry answering exits 3. A deprecated, yanked, or retracted version is added with a warning. A package already declared in that section exits 4.
    - Other ecosystems get the declaration their package manager would write: npm's save prefix (`^1.2.3`), a bare Cargo version, a Go `require` line, the project's existing style for Python, and a Gradle version catalog entry together with the build script line.
    - `--kind` chooses the section in the ecosystem's words, such as `devDependencies`, `dev-dependencies`, a Python dependency group, or `testImplementation`. Without it, the package goes to regular dependencies. A section the manifest cannot take exits 1 and lists the valid ones.
    - `--source` applies to LibMan and Cargo only (see above); guget writes a LibMan `provider` or a Cargo `registry = "name"` when it differs from the default.
@@ -122,9 +135,10 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - LibMan remove also deletes the library's files and the folders it empties, as `libman uninstall` does; each deleted file is a `delete file` row in `changes`.
 
    **Version flags**
-   - `update` takes exactly one of `--version`, `--latest`, `--latest-compatible` (`--latest --update-target compatible-stable`), or `--latest-stable` (`--latest --update-target stable`).
-   - `--update-target` works only with `--latest`.
-   - `--latest` writes each declaration's own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
+   - `update` takes at most one of `--version`, `--latest` (the latest stable version, like `a`), `--latest-stable` (the same), or `--latest-compatible` (`--update-target compatible-stable`). With none, it writes the update target, like `u`.
+   - `--update-target` works only without those flags.
+   - Each declaration gets its own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
+   - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
 
    **NuGet exact pins**
    - `update --all` skips them (operation `skip (pinned)`, counted in `skipped`), and `update --file` refuses them with exit 4.
@@ -186,6 +200,7 @@ Every JSON document has `schemaVersion`, `command`, `status`, `error`, and `warn
 
 - **Where rows sit:**
   - `packages` for `list` and `show`, plus `versions` for `show --versions`;
+  - `paths` for `why`;
   - `projects` for `detect` and `restore`;
   - `sources` for `sources`;
   - `results` for `search`;

@@ -26,7 +26,32 @@ Without a command, `guget` and `guget ./src` start the TUI. `--no-color` is
 accepted everywhere but has no effect on CLI output, which is never colored.
 
 Every command also covers npm, LibMan, Go, Cargo, Python, and Maven/Gradle
-projects; see [other ecosystems](#other-ecosystems).
+projects; see [other ecosystems](#other-ecosystems). Each command's help has a
+table of what it reads or runs in each ecosystem.
+
+## Commands and aliases
+
+Guget uses one word for each action, in every ecosystem and in the TUI:
+
+| Command | Does | Aliases |
+| --- | --- | --- |
+| `list` | List the packages of every project. | `ls`; `outdated` is `list --outdated`; `audit` is `list --vulnerable` |
+| `show PACKAGE` | Show one package across projects. | `info` |
+| `why PACKAGE` | Show the paths from direct packages to a package. | |
+| `search QUERY` | Search the workspace's sources. | |
+| `add PACKAGE` | Add a package to projects or manifests. | |
+| `update [PACKAGE]` | Update one package, or every outdated package. | `upgrade` |
+| `remove PACKAGE` | Remove a package. | `uninstall`, `rm` |
+| `restore` | Restore .NET projects and update lockfiles. | `install` |
+| `sources` | Show the sources each ecosystem uses. | |
+| `config` | Show or change settings. | |
+| `detect` | Report the ecosystems in the workspace. | |
+| `version` | Print the Guget version. | |
+
+An alias runs its command, with the same flags and help, so
+`guget outdated --project ./src` is `guget list --outdated --project ./src`.
+`install` restores, as `npm install` with no arguments does; it does not add a
+package. Use `add` for that.
 
 ## Inspect packages
 
@@ -62,6 +87,41 @@ from the lockfile, or from the package manager's read-only graph command when
 the ecosystem keeps none in a file, such as `go mod graph`. A project whose
 graph cannot be read adds a warning and the command exits 7, as an
 unrestored .NET project does.
+
+### Find why a package is installed
+
+`why` shows how a package reaches each project: one row per path, from a
+package the project declares to the package you name, shortest first.
+
+```bash
+guget why minimist --project ./src
+guget why minimist --project ./src --format json
+```
+
+```text
+ECOSYSTEM  PROJECT  VERSION  PATH
+npm        web      1.2.8    mkdirp 0.5.6 > minimist 1.2.8
+npm        web      0.0.10   optimist 0.6.1 > minimist 0.0.10
+```
+
+A declared package is a path of one. Each project shows at most 10 paths;
+a warning says when there are more. The paths come from the same resolved
+graph `T` shows in the TUI: the lockfile, or `go mod graph`,
+`mvn dependency:tree`, or `gradle dependencies` where the ecosystem keeps no
+lockfile Guget reads. A project whose graph cannot be read, such as a Python
+project without a lockfile, is named in a warning, its declarations still
+appear as paths of one, and the command exits 7.
+
+NuGet is different. `dotnet package list --include-transitive` says whether a
+package is direct or transitive in each project and framework, but not what
+requires it. A transitive NuGet row has `path` set to `null` and says so;
+`dotnet nuget why PROJECT PACKAGE` shows the paths.
+
+Each JSON row has `ecosystem`, `project`, `projectPath`, `package`, `version`,
+`targetFramework` (NuGet only), `direct`, `path` (a list of `name` and
+`version`, root first), `chain` (the path as text), and `from` (the lockfile
+or command the path came from). A package no project installs gives an empty
+`paths` array and a warning.
 
 ### Show the published versions of a package
 
@@ -322,23 +382,40 @@ guget show Newtonsoft.Json --project ./src --format json
 
 An invalid `--version` string exits 1 before Guget reads the workspace.
 
-### Update to the latest version
+### Let Guget choose the version
 
-Instead of `--version`, let Guget choose each project's version:
+Without `--version`, `update` chooses each project's version:
 
 ```bash
-guget update Newtonsoft.Json --latest --project ./src --all --dry-run --format json
-guget update Newtonsoft.Json --latest --update-target stable --project ./src --all
+guget update Newtonsoft.Json --project ./src --all --dry-run --format json
+guget update Newtonsoft.Json --latest --project ./src --all
 ```
 
-`--latest` writes, for each project, the version that `list --outdated` shows
-as its `updateTarget`, under the [update target](settings.md#update-target)
-setting or `--update-target`. It compares with the requested lower bound, as
+| Flag | Writes | TUI key |
+| --- | --- | --- |
+| none | The update target: the version `list --outdated` shows as `updateTarget`, under the [update target](settings.md#update-target) setting or `--update-target`. | `u` |
+| `--latest` | The latest stable version, whatever the frameworks allow. This is what `dotnet package update` chooses. | `a` |
+| `--latest-stable` | The same as `--latest`. | `a` |
+| `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
+| `--version VERSION` | That version. | |
+
+The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
 nothing newer keeps its version; the plan lists it with the operation
 `unchanged`, and the command still exits 0. `--update-target stable` chooses
-what `dotnet package update` chooses, except that a reference on a prerelease
-moves to a newer stable version once one is listed.
+what `--latest` chooses, except that a reference on a prerelease moves to a
+newer stable version once one is listed.
+
+Give at most one of `--version`, `--latest`, `--latest-stable`, and
+`--latest-compatible`. `--update-target` works only without them. Other
+combinations exit 1. Exact pins follow the same rules as an explicit version.
+The document's `updateTarget` key names the policy used, or is `null` for
+`--version`.
+
+> [!NOTE]
+> Before this release, `--latest` meant the update target and needed no other
+> flag. It now means the latest stable version, as the `a` key does. For the
+> update target, leave the selector out.
 
 With `--all`, each project gets its own target, as with `dotnet package
 update`, so projects can end on different versions. The TUI's `U` works
@@ -352,10 +429,10 @@ version from that file, selected or not. When those projects use different
 NuGet sources, Guget writes only a version that the sources of every one of
 them list:
 
-- `--latest` chooses the target from the versions they all have. When they
-  have no newer common version, the file keeps its version, the plan lists it
-  as `unchanged`, and a warning names the projects. When a source failed for
-  one of them, the warning says so and the command exits 7.
+- Without `--version`, Guget chooses the target from the versions they all
+  have. When they have no newer common version, the file keeps its version,
+  the plan lists it as `unchanged`, and a warning names the projects. When a
+  source failed for one of them, the warning says so and the command exits 7.
 - `--version` checks the version against each project's sources and exits 4,
   naming the projects whose sources lack it. It exits 3 when a source failed
   and the version cannot be checked.
@@ -363,26 +440,37 @@ them list:
   targets with different sources share.
 
 When every project sharing the file uses the same sources, `--version` and
-`add` do not contact the sources, as before.
-
-Two shorter forms name the target themselves:
-
-| Flag | Same as |
-| --- | --- |
-| `--latest-compatible` | `--latest --update-target compatible-stable` |
-| `--latest-stable` | `--latest --update-target stable` |
-
-Give exactly one of `--version`, `--latest`, `--latest-compatible`, and
-`--latest-stable`. `--update-target` works only with `--latest`. Other
-combinations exit 1. Exact pins follow the same rules as an explicit version.
-The document's `updateTarget` key names the target used, or is `null` for
-`--version`.
+`add --version` do not contact the sources.
 
 Fetching metadata stops after 30 seconds and the command exits 124, unless you
 pass `--timeout`. When no source supplies the package, the command exits 3.
 When a source fails but another answers, Guget chooses from the versions it
-has, warns, and exits 7 after the edit. `add` still needs `--version`: its `--latest-compatible` and
-`--latest-stable` exit 4.
+has, warns, and exits 7 after the edit.
+
+### Update every outdated package
+
+Leave out the package to update everything that is outdated:
+
+```bash
+guget update --project ./src --all --dry-run
+guget update --project ./src --file App/App.csproj
+guget update --latest --project ./src --all --restore
+```
+
+`update` without a package moves every outdated direct package of the
+`--file` targets, or of the whole workspace with `--all`, to its update
+target, or to the latest stable version with `--latest`. A package is
+outdated when `list --outdated --direct` would list it. `--ecosystem` limits
+the run to some ecosystems. Exact pins are skipped with a warning unless you
+pass `--include-pinned`, and read-only declarations are skipped with a
+warning.
+
+Guget plans and writes one package at a time, as `update PACKAGE` would, and
+the result document holds every change. When one package fails, for example
+because its edit is refused, a warning names it and the others still go on;
+the command then exits 7. A failed write, a timeout, or an interrupt stops
+the run. With `--restore`, one restore of each edited ecosystem runs at the
+end, as `guget restore --all --ecosystem ID` would.
 
 ### Exact pins
 
@@ -422,10 +510,18 @@ files afterward.
 ## Add a package
 
 ```bash
-guget add Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --dry-run --format json
+guget add Newtonsoft.Json --project ./src --file App/App.csproj --dry-run --format json
 guget add Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --restore
 guget show Newtonsoft.Json --project ./src --format json
 ```
+
+Without `--version`, `add` writes the update target of a new reference: under
+the default `compatible-stable` policy, the newest stable version that every
+target's frameworks can use, from the versions every target's sources list.
+`--latest` writes the latest stable version, and `--update-target` and
+`--latest-compatible` work as for [update](#let-guget-choose-the-version).
+The document's `updateTarget` names the policy. When no source supplies the
+package, `add` exits 3; when no version qualifies, it exits 4.
 
 In a CPM workspace, `add` writes a reference without a version, and a new
 `PackageVersion` goes to the central file the project imports. When the package
@@ -469,6 +565,10 @@ default source. Guget writes the choice the way the tool does: a LibMan
 message lists the ones it can. The other ecosystems pick their registries
 from their configuration, and a .NET project from its NuGet sources and
 package source mapping; `--source` with them exits 1.
+
+Without `--version`, `add` takes the newest version the first target's
+registries publish under the update-target policy: the newest stable one by
+default. The other targets must publish it too.
 
 Before writing, `add` checks the version against the registries the manifest
 uses, or against the `--source` it names. A version that is not valid in the
@@ -530,7 +630,8 @@ guget restore --project ./src --file App/App.csproj
 guget restore --project ./src --all --format json
 ```
 
-Restore runs `dotnet restore` for each project in turn. A failing project does
+`guget install` is the same command. Restore runs `dotnet restore` for each
+project in turn. A failing project does
 not stop the others; the command exits 6 when any project failed. `dotnet`
 output goes to stderr, and the result rows go to stdout. In a workspace with
 other ecosystems, `restore` also updates lockfiles; see
@@ -714,7 +815,7 @@ These fields describe the declaration, and are `null` for NuGet rows:
 `--metadata`, `--outdated`, `--vulnerable`, and `--deprecated` assess these
 rows too:
 
-- `updateTarget` is the version `update --latest` writes, under the
+- `updateTarget` is the version `update` writes without a selector, under the
   [update target](settings.md#other-ecosystems): the newest version the
   declared range allows, or under `stable` the latest version. It is `null`
   when nothing newer qualifies. `--outdated` keeps rows that have one, as for
@@ -810,16 +911,16 @@ manifest, and `--all` covers every declaration of the package in that
 ecosystem:
 
 ```bash
-guget update react --latest --project ./src --all --dry-run --format json
-guget update serde --latest-stable --project ./src --file tool/Cargo.toml
+guget update react --project ./src --all --dry-run --format json
+guget update serde --latest --project ./src --file tool/Cargo.toml
 guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
 ```
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
-| `--latest` | The newest version the declared range allows, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
+| none | The newest version the declared range allows, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
 | `--latest-compatible` | The newest version the declared range allows. | `u` |
-| `--latest-stable` | The latest version, outside the range if need be. | `a` |
+| `--latest`, `--latest-stable` | The latest version, outside the range if need be. | `a` |
 | `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
 
 The range keeps its style: `^1.2.3` becomes `^1.3.0`. A version from a shared
@@ -839,7 +940,7 @@ selected declaration can be edited, the command exits 4.
 `update` edits only the manifest. A warning names the lockfile and suggests
 `--restore`, which then runs the lockfile command, as `r` does. A failed
 lockfile update exits 6 after the edit. When no registry supplies the
-package, `update --latest` exits 3; when some declarations get no metadata,
+package, `update` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
 exits 7.
 
@@ -1125,13 +1226,11 @@ if jq -e '.packages | length > 0' vulnerable.json > /dev/null; then
 fi
 ```
 
-List available updates, then apply them package by package:
+Preview every available update, then apply them:
 
 ```bash
-guget list --project ./src --outdated --direct --format '{{.package}}' --no-headers | sort -u |
-  while read -r package; do
-    guget update "$package" --latest --project ./src --all --format json
-  done
+guget update --project ./src --all --dry-run --format json
+guget update --project ./src --all --format json
 ```
 
 Fail a pipeline when an edit is refused, and keep the refusal for the log:

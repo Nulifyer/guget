@@ -246,7 +246,7 @@ guget config set tool-timeout 30m
 A time limit expired, and Guget printed `guget: timed out after` and the
 duration. `search` stops after 30 seconds by default. `list` with
 `--outdated`, `--vulnerable`, `--deprecated`, or `--metadata`, and `update`
-with `--latest`, stop fetching package metadata after 30 seconds. Pass a longer
+or `add` without `--version`, stop fetching package metadata after 30 seconds. Pass a longer
 `--timeout`, such as `--timeout 2m`, for a slow source. `--timeout` bounds the
 whole command, including workspace scanning and MSBuild evaluation.
 

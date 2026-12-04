@@ -83,7 +83,8 @@ one with real-time virus scanning, need longer.
 `update-target` decides which version Guget offers as a package's update, in
 every ecosystem: the TUI's Available column, status marker, `u` and `U` keys,
 and version-picker default, and the CLI's `updateTarget` field,
-`list --outdated`, and `update --latest`.
+`list --outdated`, and the version `update` and `add` write without
+`--version` or `--latest`.
 
 | Value | Update target |
 | --- | --- |
@@ -140,13 +141,13 @@ guget list --project ./src --outdated --update-target stable
 For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, the range
 a project declares plays the part of framework compatibility:
 
-| Value | `u`, `U`, and `update --latest` write |
+| Value | `u`, `U`, and `update` without a selector write |
 | --- | --- |
 | `compatible-stable` | The newest version the declared range allows. |
 | `compatible` | The same as `compatible-stable`. |
 | `stable` | The latest version, outside the range if need be, as `a` does. |
 
-`a`, `A`, and `update --latest-stable` always write the latest version.
+`a`, `A`, and `update --latest` always write the latest version.
 `update --latest-compatible` always stays within the range. Each ecosystem
 decides which versions count as prereleases and when it offers one; see
 [Other ecosystems](tui.md#update-a-package-in-another-ecosystem).

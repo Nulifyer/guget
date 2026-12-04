@@ -229,7 +229,7 @@ source, even when restore succeeds.
 
 A package that only local sources supply has no version metadata, so Guget cannot
 find its update target. `list --outdated` warns about it and exits 7, or exits 3
-when no package in the listing has metadata. `update --latest` exits 3. Use
+when no package in the listing has metadata. `update` without `--version` exits 3. Use
 `update --version` to write a version that only a local source has.
 
 ## How Guget finds configuration
@@ -261,7 +261,7 @@ shows all of them, with each source's mapped patterns from every project.
 Versions and updates still come from each project's own configuration, as
 `dotnet restore` resolves each project alone: a project only gets a package from
 a source its own configuration lists and, under its own mapping, maps the
-package to. `list` and `update --latest` assess each project separately. The
+package to. `list` and `update` assess each project separately. The
 TUI shows a package's versions only when every project referencing it can
 use them, offers search results from the selected project's sources (from any
 project's sources in All Projects), and refuses an add when the version comes
