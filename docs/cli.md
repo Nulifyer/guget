@@ -518,7 +518,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, and `unchanged`, with one row per file, and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits. |

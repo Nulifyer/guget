@@ -567,11 +567,6 @@ lockfile update runs, `u` and `a` refuse with `Not updated: wait for the
 lockfile update to finish`, or `wait for the LibMan restore to finish` while
 `libman restore` runs.
 
-`v`, `d`, `n`, and `t` work only on NuGet rows. On another row they report
-that the action is not available for that ecosystem, or that the row is
-read-only. `T` and `/` report that they are for .NET projects when another
-ecosystem's project is selected.
-
 ### Add, remove, and inspect packages in another ecosystem
 
 The keys that work on NuGet packages work the same way on other ecosystems'
@@ -579,8 +574,8 @@ projects and rows. Each asks the registries that the selected project's own
 configuration names, such as `.npmrc`, `GOPROXY`, or Cargo's configuration,
 with the same [privacy rule](#vulnerabilities-and-privacy) as the status
 checks. When an ecosystem cannot do something, the status line says why.
-For example, Go and PyPI have no search service, so `/` looks up the exact
-name you type.
+For example, PyPI has no search service, so `/` looks up the exact name you
+type.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |
@@ -732,7 +727,7 @@ private registry is never sent.
 | --- | --- | --- |
 | npm | Packages from `registry.npmjs.org` or `registry.yarnpkg.com`. A scoped package is not sent when you have credentials for that registry, because it may be private. | Packages from any other registry, mirrors included. |
 | LibMan | cdnjs, jsDelivr, and unpkg libraries, under their npm names. Vendored libraries only after the npm registry confirms a package by that name. | Filesystem libraries, and jsDelivr `gh/` libraries. |
-| Go | Modules fetched through `proxy.golang.org`. | Modules matching `GOPRIVATE` or `GONOPROXY`, which Guget does not fetch at all; modules served by another proxy; workspace and replaced modules. |
+| Go | Public modules: not private, and checked against `sum.golang.org` or served by `proxy.golang.org`, whichever proxy Guget fetched them through. | Modules matching `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY`; modules from another proxy when `GOSUMDB` is off or names your own checksum database; workspace and replaced modules. |
 | Cargo | crates.io crates with a version in `Cargo.lock`. | Crates from another registry or from a replaced crates.io source; path and git dependencies. |
 | Python | PyPI packages with a version that a lockfile or an exact `==` pin gives, when PyPI is the only index the project installs that package from. | Every package that could come from another index, unless the lockfile records PyPI as its source. |
 | Maven/Gradle | Artifacts that Maven Central, Google's Maven repository, or the Gradle Plugin Portal answered for, with a plain resolved version. | Artifacts found only in another repository, and Gradle plugins. |

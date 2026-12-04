@@ -102,7 +102,8 @@ func init() {
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
 		Notes: []string{
 			"For NuGet, version is the newest stable version, or the newest version with --prerelease; downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing.",
-			"Go modules and PyPI have no search service: for them QUERY is looked up as an exact package name, and the result is that package or nothing.",
+			"PyPI has no search service: for Python, QUERY is looked up as an exact package name, and the result is that package or nothing.",
+			"Go searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev.",
 			"Exit status 7 means some sources failed and the results come from the rest; 3 means every searched source failed; 4 means the workspace has several ecosystems and --ecosystem does not choose.",
 		},
 		Row: func(*cliInvocation) any { return searchRow{} },

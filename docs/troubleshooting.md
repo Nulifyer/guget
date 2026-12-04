@@ -147,9 +147,12 @@ Empty results can also mean that no matching package was found. Check the JSON
 `warnings` and exit status to distinguish a successful empty search from source
 failure or incomplete results.
 
-Go modules and PyPI have no search service. For them, Guget looks the query
-up as an exact module or package name, so `search gin` finds nothing while
-`search github.com/gin-gonic/gin` finds the module. In a workspace with
+PyPI has no search service. For Python, Guget looks the query up as an
+exact package name, so `search djang` finds nothing while `search django`
+finds the package. Go search uses pkg.go.dev; a query that matches your
+`GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY` patterns is never sent there, and
+is looked up as an exact module path through your proxies instead. In a
+workspace with
 projects in several ecosystems, `guget search` searches NuGet, or the only
 other ecosystem, unless `--ecosystem` names one; in the TUI, `/` searches the
 selected project's ecosystem.

@@ -59,7 +59,11 @@ func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, n
 	}
 	for _, change := range changes {
 		c.changes = append(c.changes, change)
-		c.rows = append(c.rows, planRow{Operation: operation, Package: name, Version: version, Path: change.Path})
+		op := operation
+		if change.Delete {
+			op = "delete file" // a LibMan library's installed file
+		}
+		c.rows = append(c.rows, planRow{Operation: op, Package: name, Version: version, Path: change.Path})
 	}
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)

@@ -288,19 +288,29 @@ shown.
 
 Guget finds credentials where each tool finds them:
 
-- **npm, pnpm, yarn, and bun:** `.npmrc` tokens and passwords, `.yarnrc.yml`
-  for yarn 4, and `bunfig.toml` for bun, with `${NAME}` expanded.
-- **Go:** user names and passwords in a `GOPROXY` URL, and `.netrc`.
-- **Cargo:** `CARGO_REGISTRIES_<NAME>_TOKEN`, `token` in
-  `[registries.<name>]`, and `$CARGO_HOME/credentials.toml`.
-- **Python:** the index URL, uv's `UV_INDEX_<NAME>_*` variables, Poetry's
-  `POETRY_HTTP_BASIC_<NAME>_*` variables and `auth.toml`, and `.netrc`.
-  Guget does not read the system keyring.
+- **npm, pnpm, yarn, and bun:** `.npmrc` tokens and passwords (including
+  npm's global npmrc), `.yarnrc.yml` for yarn 4, and `bunfig.toml` for bun,
+  with `${NAME}` expanded; an unset variable gives no credential. pnpm 11
+  and later also read `auth.ini`, the global `config.yaml`,
+  `pnpm_config_*` variables, and a `tokenHelper` set in a user-level file.
+- **Go:** user names and passwords in a `GOPROXY` URL, and `GOAUTH`
+  (`netrc` by default, `git`, or a command).
+- **Cargo:** the credential providers Cargo would ask: `cargo:token`
+  (`CARGO_REGISTRIES_<NAME>_TOKEN`, `$CARGO_HOME/credentials.toml`, `token`
+  in `[registries.<name>]`), `cargo:token-from-stdout`, and provider
+  programs. Guget runs a provider program only when it is set in
+  `$CARGO_HOME/config.toml` or a `CARGO_*` variable, never from a project's
+  own `.cargo/config.toml`. Cargo's built-in OS keyring providers are not
+  read.
+- **Python:** the index URL, uv's `UV_INDEX_<NAME>_*` variables and
+  credential store, Poetry's `POETRY_HTTP_BASIC_<NAME>_*` variables and
+  `auth.toml`, PDM's configuration, `.netrc`, and the `keyring` command when
+  the tool's settings say to use it.
 - **Maven:** `<server>` entries in `~/.m2/settings.xml` and the Maven
   installation's `conf/settings.xml`, matched by repository or mirror ID,
-  with `${env.NAME}` expanded. Passwords encrypted with
-  `settings-security.xml` are not decrypted; Guget warns and asks without
-  credentials.
+  with `${env.NAME}` expanded. Passwords encrypted with Maven 3's
+  `settings-security.xml` are decrypted; Maven 4's encrypted format is not,
+  and Guget warns and asks without credentials.
 - **Gradle:** the repository's `credentials { }` block or
   `credentials(PasswordCredentials::class)`, with values from literals,
   environment variables, `ORG_GRADLE_PROJECT_*`, or `gradle.properties`.

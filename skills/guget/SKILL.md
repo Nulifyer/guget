@@ -60,6 +60,9 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - **Combining:** the filters combine as "any of". `--metadata` keeps every row.
    - **Missing metadata:** rows whose metadata is missing keep `null` fields and are dropped by filters. For other ecosystems, `metadataError` and `advisoryError` say why. A registry problem makes the command exit 7.
    - **Private packages:** a package found only in a private registry gets an `advisoryError` such as `not checked: found only in …`. That gap is deliberate and does not make the result partial.
+   - **Informational advisories:** an advisory with `informational` set (such as RustSec `unmaintained` or `unsound`) is a warning, not a vulnerability; it does not set `vulnerable`. Mention it, but do not call the package vulnerable.
+   - **NuGet audit settings:** NuGet vulnerabilities follow each project's `NuGetAudit`, `NuGetAuditLevel`, and `NuGetAuditSuppress`, from `<auditSources>` when configured. A source whose vulnerability data cannot be read makes the command exit 7.
+   - **`--interactive`** on `list`, `show`, `search`, `add`, and `update` lets NuGet credential providers prompt (up to five minutes). Use it only when authorized and attached to a terminal.
    - **`lockfileBehind: true`:** the lockfile installs an older version than the manifest asks for. `vulnerable`, `advisories`, and `updateTarget` then describe the requested version. Report that the lockfile needs updating.
 
    The update target follows the `update-target` setting (`guget config get update-target`) unless you pass `--update-target`:
@@ -85,7 +88,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
 
    - **Match exactly:** the package name, ecosystem, source, and version. Search is not a complete version or compatibility report.
    - **`sources`** lists NuGet sources and every other ecosystem's registries, with `public`, `authenticated`, and `configuredIn`. It never shows credentials.
-   - **`search` scope:** without `--ecosystem`, it searches NuGet when the workspace has .NET projects, else the one other ecosystem present. Several other ecosystems and no .NET projects exit 4 until `--ecosystem` names one. Go and PyPI have no search service, so the query is looked up as an exact name.
+   - **`search` scope:** without `--ecosystem`, it searches NuGet when the workspace has .NET projects, else the one other ecosystem present. Several other ecosystems and no .NET projects exit 4 until `--ecosystem` names one. PyPI has no search service, so the query is looked up as an exact name. Go searches pkg.go.dev, except that a private module path is looked up exactly through the configured proxies. `--prerelease` includes NuGet prereleases (on by default under `compatible`); NuGet results carry `downloads` and `verified`, `null` when the source reports nothing.
    - **`--source`** names a NuGet source (repeatable), a LibMan provider (`cdnjs`, `jsdelivr`, or `unpkg`), or a Cargo registry (`crates-io` or one from `.cargo/config.toml`). Other ecosystems pick registries from their configuration, and `--source` with them exits 1. An unknown name exits 1.
    - **`show --versions`** adds a `versions` array for a declared package, newest first per ecosystem, with `published`, `prerelease`, `source`, and `deprecated` (a deprecation, yank, or retraction). For a package not declared yet, use `search`.
    - **Restore-only:** NuGet local and UNC sources supply no search or version metadata, so `--outdated` and `--latest` cannot assess packages only they hold.
@@ -116,7 +119,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - A `--file` manifest that does not declare the package is left alone.
    - It exits 4 when removal needs more than the target's own files: a Go module that code still imports, a Maven parent POM or BOM import, or a vendored client library.
    - When two declarations share one file, a warning says to run the command again for the second.
-   - LibMan remove leaves the library files on disk; tell the user.
+   - LibMan remove also deletes the library's files and the folders it empties, as `libman uninstall` does; each deleted file is a `delete file` row in `changes`.
 
    **Version flags**
    - `update` takes exactly one of `--version`, `--latest`, `--latest-compatible` (`--latest --update-target compatible-stable`), or `--latest-stable` (`--latest --update-target stable`).
