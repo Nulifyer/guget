@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/creds"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/toml"
 )
@@ -268,26 +269,7 @@ func (a *Adapter) poetryCredentials(cfg poetryAuth, name string) (user, pass str
 // netrcPath is the file pip, uv and Poetry read: NETRC, else ~/.netrc,
 // else ~/_netrc.
 func (a *Adapter) netrcPath() string {
-	if p := a.env("NETRC"); p != "" {
-		return p
-	}
-	if a.home == "" {
-		return ""
-	}
-	path := filepath.Join(a.home, ".netrc")
-	if !fileExists(path) {
-		if alt := filepath.Join(a.home, "_netrc"); fileExists(alt) {
-			return alt
-		}
-	}
-	return path
-}
-
-// netrc is a parsed .netrc: login and password by machine, and the default
-// entry's.
-type netrc struct {
-	hosts map[string][2]string
-	def   *[2]string
+	return creds.Path(a.env("NETRC"), a.home, ".netrc", "_netrc")
 }
 
 // netrcCache keeps the parsed file until it changes.
@@ -295,7 +277,7 @@ type netrcCache struct {
 	path string
 	mod  time.Time
 	size int64
-	n    netrc
+	n    creds.Lookup
 }
 
 // netrcAuth is the Authorization header .netrc gives for host, or "".
@@ -317,120 +299,19 @@ func (a *Adapter) netrcAuth(host string, withDefault bool) string {
 		if err != nil {
 			return ""
 		}
-		c = &netrcCache{path: path, mod: info.ModTime(), size: info.Size(), n: parseNetrc(data)}
+		c = &netrcCache{path: path, mod: info.ModTime(), size: info.Size(), n: creds.Python.Parse(data)}
 		a.mu.Lock()
 		a.netrc = c
 		a.mu.Unlock()
 	}
-	entry, ok := c.n.hosts[strings.ToLower(host)]
-	if !ok && withDefault && c.n.def != nil {
-		entry, ok = *c.n.def, true
+	user, pass, ok := c.n.Machine(host)
+	if !ok && withDefault {
+		user, pass, ok = c.n.Default()
 	}
-	if !ok || entry[1] == "" {
+	if !ok || pass == "" {
 		return ""
 	}
-	return fetch.BasicAuth(entry[0], entry[1])
-}
-
-// parseNetrc reads a .netrc the way Python's netrc module does: tokens
-// separated by white space, "quoted" tokens, backslash escapes, # comments,
-// and macdef bodies skipped up to a blank line. A later entry for a machine
-// replaces an earlier one. The login falls back to the account, as
-// requests does.
-func parseNetrc(data []byte) netrc {
-	n := netrc{hosts: map[string][2]string{}}
-	text := string(data)
-	i := 0
-	next := func() (string, bool) {
-		for {
-			for i < len(text) && strings.IndexByte(" \t\r\n", text[i]) >= 0 {
-				i++
-			}
-			if i >= len(text) {
-				return "", false
-			}
-			if text[i] != '#' {
-				break
-			}
-			for i < len(text) && text[i] != '\n' {
-				i++
-			}
-		}
-		var b strings.Builder
-		if text[i] == '"' {
-			i++
-			for i < len(text) && text[i] != '"' {
-				if text[i] == '\\' && i+1 < len(text) {
-					i++
-				}
-				b.WriteByte(text[i])
-				i++
-			}
-			i++
-			return b.String(), true
-		}
-		for i < len(text) && strings.IndexByte(" \t\r\n", text[i]) < 0 {
-			if text[i] == '\\' && i+1 < len(text) {
-				i++
-			}
-			b.WriteByte(text[i])
-			i++
-		}
-		return b.String(), true
-	}
-	var (
-		host               string
-		isDefault, inEntry bool
-		login, account     string
-		password           string
-	)
-	flush := func() {
-		if !inEntry {
-			return
-		}
-		if login == "" {
-			login = account
-		}
-		entry := [2]string{login, password}
-		if isDefault {
-			n.def = &entry
-		} else {
-			n.hosts[strings.ToLower(host)] = entry
-		}
-		inEntry, isDefault, host, login, account, password = false, false, "", "", "", ""
-	}
-	for {
-		tok, ok := next()
-		if !ok {
-			break
-		}
-		switch tok {
-		case "machine":
-			flush()
-			host, _ = next()
-			inEntry = true
-		case "default":
-			flush()
-			isDefault, inEntry = true, true
-		case "login", "user":
-			login, _ = next()
-		case "account":
-			account, _ = next()
-		case "password":
-			password, _ = next()
-		case "macdef":
-			flush()
-			next()
-			// The body runs to the first empty line.
-			if end := strings.Index(text[i:], "\n\n"); end >= 0 {
-				i += end + 2
-			} else {
-				i = len(text)
-			}
-		}
-	}
-	flush()
-	return n
+	return fetch.BasicAuth(user, pass)
 }
 
 // hostOf is the host name of an index or file URL, without a port, which

@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/creds"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 )
 
 // authTimeout bounds one GOAUTH command or `git credential fill`.
@@ -155,10 +158,10 @@ func (g *goAuth) run(ctx context.Context, target, status string) {
 	for _, words := range slices.Backward(g.entries) {
 		switch words[0] {
 		case "netrc":
-			for _, l := range slices.Backward(parseNetrc(readFileString(g.env.netrcPath()))) {
+			for _, l := range slices.Backward(creds.GoCommand.Netrc(g.env.netrcPath()).Entries()) {
 				h := http.Header{}
-				h.Set("Authorization", basicAuth(l.login, l.password))
-				g.store(l.machine, h)
+				h.Set("Authorization", fetch.BasicAuth(l.Login, l.Password))
+				g.store(l.Machine, h)
 			}
 		case "git":
 			if target == "" {
@@ -290,7 +293,7 @@ func (g *goAuth) gitCredential(ctx context.Context, dir, target string) (string,
 		return "", nil, fmt.Errorf("git credential fill gave no credential for %s", redact(target))
 	}
 	h := http.Header{}
-	h.Set("Authorization", basicAuth(user, password))
+	h.Set("Authorization", fetch.BasicAuth(user, password))
 	return prefix, h, nil
 }
 
@@ -422,23 +425,6 @@ func splitQuoted(s string) ([]string, error) {
 	return out, nil
 }
 
-func basicAuth(user, password string) string {
-	r := http.Request{Header: http.Header{}}
-	r.SetBasicAuth(user, password)
-	return r.Header.Get("Authorization")
-}
-
-func readFileString(path string) string {
-	if path == "" {
-		return ""
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
 // netrcPath follows the go command: NETRC, else the home directory that
 // os.UserHomeDir names (USERPROFILE on Windows, HOME elsewhere). Windows
 // prefers _netrc when it exists and falls back to .netrc.
@@ -447,70 +433,8 @@ func (e *goEnv) netrcPath() string {
 }
 
 func netrcPathFor(lookup func(string) string, goos string) string {
-	if p := lookup("NETRC"); p != "" {
-		return p
-	}
-	home := lookup("HOME")
 	if goos == "windows" {
-		home = lookup("USERPROFILE")
+		return creds.Path(lookup("NETRC"), lookup("USERPROFILE"), "_netrc")
 	}
-	if home == "" {
-		return ""
-	}
-	if goos == "windows" {
-		if legacy := filepath.Join(home, "_netrc"); fileExistsAt(legacy) {
-			return legacy
-		}
-	}
-	return filepath.Join(home, ".netrc")
-}
-
-func fileExistsAt(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
-}
-
-// netrcLine is one usable .netrc entry.
-type netrcLine struct{ machine, login, password string }
-
-// parseNetrc reads .netrc as cmd/go/internal/auth.parseNetrc does: tokens
-// come in name-value pairs within a line, an entry counts only once it has
-// a machine, a login, and a password, "default" ends the file, and a macdef
-// runs to the next empty line. A machine is matched against a request's
-// host and port, so "machine proxy.example" does not cover
-// proxy.example:8443.
-func parseNetrc(data string) []netrcLine {
-	var out []netrcLine
-	var l netrcLine
-	inMacro := false
-	for line := range strings.SplitSeq(data, "\n") {
-		if inMacro {
-			if line == "" {
-				inMacro = false
-			}
-			continue
-		}
-		f := strings.Fields(line)
-		i := 0
-		for ; i < len(f)-1; i += 2 {
-			switch f[i] {
-			case "machine":
-				l = netrcLine{machine: f[i+1]}
-			case "login":
-				l.login = f[i+1]
-			case "password":
-				l.password = f[i+1]
-			case "macdef":
-				inMacro = true
-			}
-			if l.machine != "" && l.login != "" && l.password != "" {
-				out = append(out, l)
-				l = netrcLine{}
-			}
-		}
-		if i < len(f) && f[i] == "default" {
-			break
-		}
-	}
-	return out
+	return creds.Path(lookup("NETRC"), lookup("HOME"))
 }

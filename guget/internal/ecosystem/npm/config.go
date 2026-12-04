@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 	"github.com/nulifyer/guget/internal/toml"
 )
@@ -673,7 +674,7 @@ func (cr *npmrcCreds) header() string {
 	case cr.username.value != "" && cr.password.value != "":
 		if usable(cr.username) && usable(cr.password) {
 			if password, ok := decodeBase64(cr.password.value); ok {
-				return basicAuth(cr.username.value, password)
+				return fetch.BasicAuth(cr.username.value, password)
 			}
 		}
 	case cr.auth.value != "":
@@ -732,10 +733,6 @@ func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrc
 			}
 		}
 	}
-}
-
-func basicAuth(user, password string) string {
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
 }
 
 // expandNpmrc replaces environment references in an .npmrc value as npm
@@ -980,7 +977,7 @@ func (c *registryClient) applyYarnrcYML(cfg *registryConfig, dir string) {
 // anything else is taken as already encoded.
 func identAuth(ident string) string {
 	if user, password, ok := strings.Cut(ident, ":"); ok {
-		return basicAuth(user, password)
+		return fetch.BasicAuth(user, password)
 	}
 	return "Basic " + ident
 }
@@ -1092,7 +1089,7 @@ func (c *registryClient) bunRegistry(value any) (registry, auth string) {
 			auth = "Bearer " + expand(token)
 		} else if user, _ := v["username"].(string); user != "" {
 			password, _ := v["password"].(string)
-			auth = basicAuth(expand(user), expand(password))
+			auth = fetch.BasicAuth(expand(user), expand(password))
 		}
 	default:
 		return "", ""
@@ -1104,7 +1101,7 @@ func (c *registryClient) bunRegistry(value any) (registry, auth string) {
 	if u.User != nil {
 		if auth == "" {
 			password, _ := u.User.Password()
-			auth = basicAuth(u.User.Username(), password)
+			auth = fetch.BasicAuth(u.User.Username(), password)
 		}
 		u.User = nil
 	}

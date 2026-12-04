@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 )
 
 // flavorPnpm11 is the configuration pnpm 11 and later read, which differs
@@ -164,7 +165,7 @@ func (cr *pnpmCreds) header() string {
 		return "Basic " + cr.auth.value
 	case usable(cr.username) && usable(cr.password):
 		if password, ok := decodeBase64(cr.password.value); ok {
-			return basicAuth(cr.username.value, password)
+			return fetch.BasicAuth(cr.username.value, password)
 		}
 	}
 	return ""
