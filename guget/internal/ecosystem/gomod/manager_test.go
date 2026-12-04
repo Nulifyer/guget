@@ -110,7 +110,8 @@ func TestPackageRepositoryOnlyFromPublicProxy(t *testing.T) {
 
 func TestSearch(t *testing.T) {
 	p, srv := newFakeProxy(t, managerModules)
-	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(map[string]string{"GOPRIVATE": "corp.example/*"})})
+	siteFake, site := newFakePkgsite(t, nil, nil)
+	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, PkgSite: site.URL, Env: envOf(map[string]string{"GOPRIVATE": "corp.example/*"})})
 	project := managerProject(t, a, "module m\n")
 	ctx := context.Background()
 
@@ -128,8 +129,12 @@ func TestSearch(t *testing.T) {
 	if results, err := a.Search(ctx, project, "", 5); err != nil || len(results) != 0 {
 		t.Errorf("empty query: %v, %v", results, err)
 	}
-	if _, err := a.Search(ctx, project, "yaml parser", 5); err == nil || !strings.Contains(err.Error(), "no package search service") {
+	// Without GOSUMDB and the public proxy, nothing is known public.
+	if _, err := a.Search(ctx, project, "yaml parser", 5); err == nil || !strings.Contains(err.Error(), "is not the public Go proxy") {
 		t.Errorf("keyword query: %v", err)
+	}
+	if heard := siteFake.requests(); len(heard) > 0 {
+		t.Errorf("pkg.go.dev heard %q", heard)
 	}
 	before := p.requests()
 	_, err = a.Search(ctx, project, "corp.example/secret", 5)

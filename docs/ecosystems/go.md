@@ -3,19 +3,21 @@
 Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does. It runs the go command
-only to update `go.sum` and to read the module graph.
+only to update `go.sum` and to read the module graph, and, when you opt in,
+to ask about modules no proxy serves.
 
 ## Files Guget reads
 
 | File | What Guget reads |
 | --- | --- |
-| `go.mod` | The module path, `require` lines (with `// indirect`), `replace`, `exclude`, and `tool` directives. Each `go.mod` is a project named by its module path. |
+| `go.mod` | The module path, the `go` and `toolchain` lines, `require` lines (with `// indirect`), `replace`, `exclude`, and `tool` directives. Each `go.mod` is a project named by its module path. |
 | `go.sum` | Only whether it exists. It is the project's lockfile. |
-| `go.work` | Its `use` and `replace` directives. A `go.work` is a project of its own, and each module it uses is a member of it. Guget reads the used modules even in folders it would otherwise skip, such as `vendor/`. |
+| `go.work` | Its `go`, `toolchain`, `use`, and `replace` directives. A `go.work` is a project of its own, and each module it uses is a member of it. Guget reads the used modules even in folders it would otherwise skip, such as `vendor/`. |
 | `go.work.sum` | Only whether it exists. It is the `go.work` project's lockfile. |
 | `vendor/modules.txt` | Only whether it exists, to know that a module or workspace is vendored. |
 | `.go` files | Their imports, before Guget removes a requirement or updates `go.sum`. |
-| The go env file | `GOPROXY`, `GOPRIVATE`, and `GONOPROXY` set with `go env -w`. It is the file `GOENV` names, or `go/env` in your user configuration folder. |
+| The go env file | Settings made with `go env -w`, such as `GOPROXY`, `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, and `GOAUTH`. It is the file `GOENV` names, or `go/env` in your user configuration folder. |
+| `$GOROOT/go.env` | The defaults your Go installation ships, such as `GOPROXY=https://proxy.golang.org,direct` and `GOSUMDB=sum.golang.org`. See [Settings](#settings). |
 | `.netrc` | Credentials for module proxies: the file `NETRC` names, or `~/.netrc`. On Windows, `%USERPROFILE%\_netrc`, or `%USERPROFILE%\.netrc` when there is no `_netrc`, as the go command reads them. |
 
 A requirement is a package of kind `require`, or `indirect` when its line
@@ -32,61 +34,181 @@ Guget cannot change some requirements, and says why in the detail panel:
   in `go.work`. Change the `replace` instead.
 - A version that is not a semantic version.
 
+## Settings
+
+Guget reads each go setting the way the go command does: the environment
+wins over the go env file, which wins over `$GOROOT/go.env`. An empty
+environment variable counts as unset. A setting the go env file names, even
+with an empty value, hides the one in `go.env`.
+
+Guget finds `GOROOT` from the `GOROOT` variable, then from the go env file,
+then from the `go` command on your `PATH`: the folder two levels above it,
+after following symlinks, when that folder holds `pkg/tool`. The go command
+looks above its own executable in the same way. When Guget finds no Go
+installation, it reads no `go.env`. `GOPROXY` then defaults to
+`https://proxy.golang.org,direct`, and `GOSUMDB` is unset.
+
+`guget sources` and the TUI's `s` panel name the variable or the file each
+`GOPROXY` came from, and the project reloads when the go env file or
+`go.env` changes.
+
 ## Sources and privacy
 
-Guget uses the module proxies that `GOPROXY` names, as the go command does.
-The environment wins over the go env file. Without either, it is
-`https://proxy.golang.org,direct`.
+Guget uses the module proxies that `GOPROXY` names, in order, as the go
+command does:
+
+- After a `404 Not Found` or `410 Gone`, Guget tries the next entry.
+- After any other error, it tries the next entry only when a `|` follows the
+  failed entry. After a `,` the error stands. For example,
+  `GOPROXY=https://a.example|https://b.example` asks `b.example` when
+  `a.example` is down; `https://a.example,https://b.example` does not.
+- `direct` and `off` end the list; later entries are ignored. Guget never
+  fetches from version control, so a module that only `direct` would find
+  shows `not found on proxy.golang.org; GOPROXY then falls back to direct,
+  which guget does not fetch`, unless you [ask the go command](#modules-no-proxy-serves).
+- An entry without a scheme, such as `goproxy.cn`, means `https://`. A
+  `file://` entry is read from disk.
+
+The row's source is the first proxy in `GOPROXY`. When a later one answers,
+the detail panel names the proxy that did.
 
 ```bash
 guget sources --project ./src --ecosystem go --format json
 ```
 
-`guget sources` and the TUI's `s` panel list each `GOPROXY` entry, with the
-public proxy first. Each row says where it was configured: `GOPROXY` for the
-environment, the go env file's path, or nothing for the default. A proxy URL
-is shown without its user name and password. **Authenticated** is set when
-the URL holds credentials or `.netrc` has an entry for its host. `direct` and
-`off` entries are listed as they are. When `GOPRIVATE` or `GONOPROXY` is set,
-a last row named `direct` shows its patterns, such as
-`GOPRIVATE=corp.example/*`.
+`guget sources` and the TUI's `s` panel list each `GOPROXY` entry the go
+command uses, with the public proxy first. Each row says where it was
+configured: `GOPROXY` for the environment, the go env file's path, the path
+of `go.env`, or nothing for the default. A proxy URL is shown without its
+user name and password. `direct` and `off` entries are listed as they are.
+When `GOPRIVATE` or `GONOPROXY` is set, a last row named `direct` shows its
+patterns, such as `GOPRIVATE=corp.example/*`.
 
-Guget asks only the first proxy URL in `GOPROXY`. It does not fall back to
-later entries when that proxy has no such module, and it never fetches from
-version control (`direct`).
+**Authenticated** is set when the proxy's URL holds credentials, or when
+`GOAUTH` gives credentials for it (see [Proxy credentials](#proxy-credentials)).
 
-A private module's path never reaches a public service:
+### Private modules
+
+A module is private when its path matches `GOPRIVATE`, `GONOSUMDB`, or
+`GONOPROXY`. `GONOSUMDB` and `GONOPROXY` default to `GOPRIVATE`. A private
+module's path never reaches OSV, pkg.go.dev, or `proxy.golang.org`:
 
 - A module that matches `GONOPROXY`, or `GOPRIVATE` when `GONOPROXY` is not
-  set, is not fetched at all. Its row says `private module (GOPRIVATE); guget
-  does not fetch it`. Search, versions, and dependencies refuse it with the
-  same message.
-- Guget checks advisories with [OSV](https://osv.dev) only for modules
-  fetched through `https://proxy.golang.org`. A module from any other proxy
-  shows `Not checked: <host> is not the public Go proxy`.
-- The module name links to `pkg.go.dev`, and Guget offers its repository for
-  release notes, only for modules fetched through `proxy.golang.org`.
+  set, is not fetched through any proxy. Its row says `private module
+  (GOPRIVATE); guget does not fetch it`. Versions and dependencies refuse it
+  with the same message.
+- When you set `GONOPROXY` so that a private module goes through `GOPROXY`,
+  Guget skips `https://proxy.golang.org` in the list for that module. The go
+  command would try it after a corporate proxy that says `404`.
+
+### Advisories
+
+Guget checks advisories with [OSV](https://osv.dev) for public modules only.
+A module is public when the go command checks it against the public checksum
+database, `sum.golang.org`: it is not private, and `GOSUMDB` names
+`sum.golang.org` (with or without a key or URL, or as its alias
+`sum.golang.google.cn`). The go command already sends such a module's path to
+`sum.golang.org`. A module that `https://proxy.golang.org` serves is public
+too, since that proxy serves public modules only.
+
+This does not depend on which proxy serves the module. Behind a corporate
+proxy such as Artifactory or Athens, public modules still get advisories,
+and so do modules fetched with `GOPROXY=direct`. Other modules show why they
+were not checked:
+
+| Message | Why |
+| --- | --- |
+| `Not checked: private module (GOPRIVATE)` | The path matches `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY`, as named. |
+| `Not checked: GOSUMDB=off and <host> is not the public Go proxy` | No checksum database, and a proxy other than `proxy.golang.org` served the module. |
+| `Not checked: GOSUMDB names <name> and <host> is not the public Go proxy` | Your own checksum database, which may serve private modules. |
+| `Not checked: <host> is not the public Go proxy` | `GOSUMDB` is not set, as when Guget finds no Go installation. |
+
+The module name links to `pkg.go.dev`, and Guget offers its repository for
+release notes, only for public modules.
 
 See [vulnerabilities and privacy](../tui.md#vulnerabilities-and-privacy) for
 the rules across ecosystems.
 
+### Proxy credentials
+
+Guget sends credentials to `https://` proxies as `GOAUTH` (Go 1.24 and
+later) says, the way the go command does. `GOAUTH` is a `;`-separated list;
+without it, Guget uses `netrc`. Plain `http://` proxies get no credentials,
+except those written in the proxy URL itself.
+
+| Entry | What Guget does |
+| --- | --- |
+| `netrc` | Sends the `.netrc` login and password for the proxy's host. An entry needs both a login and a password, and a `machine` must name the host as the URL does, with its port: `machine proxy.example:8443` for `https://proxy.example:8443`. Entries after `default` are ignored. |
+| `off` | Sends no credentials. It cannot be combined with other entries. |
+| `git <dir>` | After a proxy answers `401` or `403`, runs `git credential fill` in `<dir>`, an absolute path, and sends the user name and password git returns. Git is told not to prompt. |
+| any other command | Runs the command (words split on spaces, quotes allowed) once before the first request. It prints URL prefixes and the headers to send to them, as `go help goauth` describes. After a `401` or `403`, Guget runs it again with the URL as its last argument and the response's status line on its input, then retries once. |
+
+Earlier entries win when two give credentials for the same URL prefix. A
+request uses the credentials of its longest matching prefix.
+
+Guget differs from the go command in a few ways, to keep the TUI quick and
+free of side effects:
+
+- The go command runs the commands again after any `4xx` answer. Guget does
+  after `401` or `403`, and after `404` or `410` only when the request
+  carried no credentials and no earlier run for that host found any.
+- A command's input holds the response's status line only, not its
+  headers.
+- Guget never runs `git credential approve` or `git credential reject`.
+
+An invalid `GOAUTH`, such as `off;netrc`, makes every `https://` request
+fail with the reason, as it does for the go command.
+
+### Modules no proxy serves
+
+Set `GUGET_GO_LIST=1` to have Guget ask the go command about modules it
+cannot fetch through a proxy: private modules that `GONOPROXY` or
+`GOPRIVATE` sends to version control, and modules `GOPROXY` leaves to
+`direct`. For each one, Guget runs this in the project's folder:
+
+```bash
+go list -m -u -versions -json <path>@latest
+```
+
+The go command fetches the module as it would for a build, with your own git
+credentials. It runs with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=mod`, and, for a
+`go.mod`, `GOWORK=off`, writes nothing, and is stopped after 60 seconds. The
+row's source is then `go list`. Its versions leave out retracted versions,
+as `go list -versions` does, and have no publication times. The go-version
+filter below does not apply to them. Advisories stay unchecked for private
+modules.
+
+Guget does not run the go command for a private module whose path the go
+command would send to a public service: one it checks against
+`sum.golang.org` (`GOSUMDB` is on and `GONOSUMDB`, or `GOPRIVATE`, does not
+cover it), or one whose `GOPROXY` list includes `proxy.golang.org`. Such a
+module keeps its error.
+
 ## Search for a module
 
 ```bash
+guget search yaml --project ./src --ecosystem go --format json
 guget search github.com/spf13/cobra --project ./src --ecosystem go --format json
 ```
 
-Go has no search service, so Guget looks your query up as a full module path.
-It returns that module with its recommended version, or nothing when the
-proxy does not know it. A query that is not a module path, such as `cobra`,
-fails with a message that asks for a full path. Search for a module's path on
-[pkg.go.dev](https://pkg.go.dev) first. A package path inside a module, such
-as `github.com/spf13/cobra/doc`, is not found; use the module's path.
+Guget searches [pkg.go.dev](https://pkg.go.dev) with its
+[search API](https://pkg.go.dev/v1/api), best match first. Each result is a
+module, with the synopsis of its best-matching package and the version
+pkg.go.dev lists. pkg.go.dev ranks results by how many packages import them;
+it reports no download counts, so `downloads` is empty.
 
-The recommended version is the one `go get path@latest` picks: the newest
-release that is neither retracted nor excluded by your `go.mod`, then the
-newest prerelease, and for a module with no tags, the pseudo-version the
-proxy's `@latest` names.
+When your query is a module path, Guget also looks it up through your
+proxies, and that module comes first with its recommended version: the one
+`go get path@latest` picks, the newest release that is neither retracted nor
+excluded by your `go.mod`, then the newest prerelease, and for a module with
+no tags, the pseudo-version the proxy's `@latest` names.
+
+Your query reaches pkg.go.dev only under the rule that lets a module reach
+OSV: it matches none of `GOPRIVATE`, `GONOSUMDB`, and `GONOPROXY`, `GOSUMDB`
+names `sum.golang.org` or `GOPROXY` starts with `proxy.golang.org`, and
+`GOPROXY` is not `off`. Otherwise Guget looks the query up as a full module
+path through your proxies only, and refuses a query that is not one. Results
+whose path matches those settings are left out.
 
 In the TUI, press `/` to look up a module and add it.
 
@@ -96,9 +218,9 @@ In the TUI, press `/` to look up a module and add it.
 guget show github.com/spf13/cobra --versions --ecosystem go --project ./src
 ```
 
-In the TUI, press `v`. Versions come from the proxy's version list, newest
-first, with the publish time each version's `.info` gives. They follow the
-go command's rules:
+In the TUI, press `v`. Versions come from the version list of the first
+proxy that has the module, newest first, with the publish time each
+version's `.info` gives. They follow the go command's rules:
 
 - Versions of another major version's path are not listed. `example.com/lib`
   lists `v1.x` and `v0.x` versions, and `+incompatible` versions for modules
@@ -112,6 +234,12 @@ go command's rules:
   message for the whole module.
 
 These match `go list -m -versions -retracted`.
+
+For a public module, the details also name its license, as pkg.go.dev
+detects it (`Apache-2.0, MIT`), and its repository. The repository is the
+GitHub, GitLab, Bitbucket, or Codeberg repository for a path on those hosts,
+otherwise the one pkg.go.dev names, otherwise the `Origin` URL in the newest
+version's `.info`, which covers vanity paths such as `go.uber.org/zap`.
 
 ## Add a module
 
@@ -200,8 +328,8 @@ suggests `go work edit -dropreplace=<path>`.
 or the replacement version of a `go.work` `replace`, and change nothing else.
 `go.mod` names one exact version, so the version replaces the old one.
 
-Guget offers the versions the go command would. **Latest** is what `go list
--m -u` reports as the update:
+Guget offers the versions the go command would. **Latest**, which `a`
+writes, is what `go list -m -u` reports as the update:
 
 - The newest release that is neither retracted nor excluded and is not older
   than the current version. A prerelease is offered only when the current
@@ -211,6 +339,30 @@ Guget offers the versions the go command would. **Latest** is what `go list
 - For a module at a pseudo-version that no tag reaches, the version the
   proxy's `@latest` names, when it is newer. That is usually a newer
   pseudo-version.
+
+**Wanted**, which `u` writes, is the safe update: the newest of those
+versions with the same major version whose own `go.mod` does not ask for a
+newer Go than your project. It is Go's counterpart of the framework
+compatibility Guget checks for NuGet packages. Since Go 1.21, `go get` and
+`go mod tidy` raise your `go` line to the highest `go` line of the modules
+they select, so a version that needs a newer Go would change your
+project's minimum Go version:
+
+- The limit is your `go.mod`'s `go` line, or its `toolchain` line when that
+  names a newer release. With `go 1.21` and `toolchain go1.22.3`, a module
+  that needs `go 1.22` is offered; `go get` still raises your `go` line to
+  `1.22`, which the toolchain you build with supports.
+- Versions compare as the go command compares them: `go 1.21` is older than
+  `go 1.21.0`, so with `go 1.21` a module that says `go 1.21.0` is held back.
+- A version whose `go.mod` has no `go` line, or that Guget cannot read, is
+  not held back. A project with no `go` line holds nothing back.
+- Guget reads the `go.mod` of the candidates from the newest down, up to 16
+  of them. When none fits, Wanted is the current version: `u` writes
+  nothing, and `a` still offers Latest.
+- For a `go.work` replacement, the limit comes from the `go.work`.
+
+Latest is not filtered, so a version that needs a newer Go still shows as
+Latest, and `a` writes it.
 
 A newer major version lives at another path, such as `example.com/lib/v3`,
 so changing the version cannot reach it. The detail panel names it, such as
@@ -273,10 +425,12 @@ go command is not installed.
 
 ## Limits
 
-- Search finds a module by its full path only.
-- Guget asks only the first proxy URL in `GOPROXY`, and never fetches from
-  version control. Modules that match `GOPRIVATE` or `GONOPROXY` show their
-  versions from `go.mod` but no updates, versions, or advisories.
+- Guget never fetches from version control itself. Modules that match
+  `GOPRIVATE` or `GONOPROXY`, and modules only `direct` would find, show
+  their versions from `go.mod` but no updates or versions, unless you set
+  `GUGET_GO_LIST=1`. Private modules get no advisories.
+- Search needs pkg.go.dev. With your module settings private or `GOPROXY`
+  off, it finds a module by its full path only.
 - A `go.work` `replace` can have its version changed but cannot be removed.
 - Guget does not change `replace`, `exclude`, `retract`, `tool`, `go`, or
   `toolchain` directives.
@@ -285,15 +439,35 @@ go command is not installed.
 
 ## Troubleshooting
 
-**`search cobra` finds nothing.** Go has no search service. Use the full
-module path, such as `github.com/spf13/cobra`.
+**`search` says it does not send the query to pkg.go.dev.** The query
+matches `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY`, `GOPROXY` is `off`, or
+neither `GOSUMDB` nor `GOPROXY` points at the public Go services. Search for
+the full module path, such as `github.com/spf13/cobra`.
 
 **A module shows `private module (GOPRIVATE); guget does not fetch it`.** Its
 path matches `GOPRIVATE` or `GONOPROXY`. The go command fetches it from
-version control; Guget does not. Update it with `go get path@version`.
+version control; Guget does not. Set `GUGET_GO_LIST=1` to have Guget ask the
+go command, or update it with `go get path@version`.
 
-**A module shows `not found on <host>`.** The first proxy in `GOPROXY` does
-not have it. Check the path, or put a proxy that serves it first.
+**A module shows `not found on <host>`.** No proxy in `GOPROXY` has it, and
+the list does not fall back to `direct`. Check the path, or add a proxy that
+serves it.
+
+**A module shows `<host>: 403 Forbidden` though a later proxy has it.** The
+entry is followed by `,`, which moves on only after `404` or `410`. Use `|`
+after it to move on after any error, or check the proxy's credentials.
+
+**A proxy answers `401 Unauthorized` though `.netrc` has its host.** The go
+command, and Guget, match the `machine` against the host and port, need a
+`password`, and read nothing after `default`. Write `machine
+proxy.example:8443` for a proxy on port 8443, or set `GOAUTH` (see
+[Proxy credentials](#proxy-credentials)). Credentials go to `https://`
+proxies only.
+
+**`u` does not offer the newest version, but `a` does.** That version's
+`go.mod` asks for a newer Go than your `go` or `toolchain` line, so `go get`
+would raise your project's minimum Go version. See
+[Update a module](#update-a-module).
 
 **Removing a module is refused because something uses it.** Delete the
 imports or the `tool` directive the message names, then remove it again.

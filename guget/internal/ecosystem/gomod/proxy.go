@@ -7,10 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -18,7 +23,6 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
-	"time"
 )
 
 const (
@@ -49,9 +53,7 @@ type moduleInfo struct {
 type proxyClient struct {
 	fetch *fetch.Client
 	env   *goEnv
-
-	netrcOnce sync.Once
-	netrc     netrc
+	auth  *goAuth
 
 	// modules holds what each proxy says about each module path; latest
 	// holds @latest probes. Both are keyed by fetch.Key of the module's
@@ -61,12 +63,19 @@ type proxyClient struct {
 	// files holds a version's .info and .mod documents, which never change
 	// once published, keyed by fetch.Key of their URL.
 	files *fetch.Cache[[]byte]
+	// pkgsite holds pkg.go.dev's answers, keyed by request URL.
+	pkgsite    *fetch.Cache[[]byte]
+	pkgsiteURL string
 }
 
-func newProxyClient(doer ecosystem.HTTPDoer, env *goEnv) *proxyClient {
-	return &proxyClient{fetch: fetch.New(fetch.Options{HTTP: doer, MaxBody: maxBody}), env: env,
+func newProxyClient(doer ecosystem.HTTPDoer, env *goEnv, run authExec, pkgsite string) *proxyClient {
+	if pkgsite == "" {
+		pkgsite = PkgSite
+	}
+	return &proxyClient{fetch: fetch.New(fetch.Options{HTTP: doer, MaxBody: maxBody}), env: env, auth: newGoAuth(env, run),
 		modules: fetch.NewCache[*moduleInfo](cacheTTL), latest: fetch.NewCache[*moduleInfo](cacheTTL),
-		files: fetch.NewCache[[]byte](cacheTTL)}
+		files: fetch.NewCache[[]byte](cacheTTL), pkgsite: fetch.NewCache[[]byte](cacheTTL),
+		pkgsiteURL: strings.TrimRight(pkgsite, "/")}
 }
 
 // moduleKey is the cache key for path on proxy.
@@ -120,10 +129,13 @@ func (c *proxyClient) fetchModule(ctx context.Context, proxy, path string) (*mod
 		}
 		latest = v
 	}
-	if latest != "" {
-		if err := c.readModFile(ctx, proxy, escaped, path, latest, info); err != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	if latest == "" {
+		// An empty list and no @latest: the go command's query finds no
+		// version here, which it treats like a 404 and tries the next proxy.
+		return nil, describe(proxy, errNotFound)
+	}
+	if err := c.readModFile(ctx, proxy, path, latest, info); err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	info.successor = c.successor(ctx, proxy, path, info.versions)
 	if ctx.Err() != nil {
@@ -164,12 +176,8 @@ func latestVersion(versions []string) string {
 
 // readModFile reads the deprecation and retractions from version's go.mod.
 // A missing or unreadable go.mod leaves them empty.
-func (c *proxyClient) readModFile(ctx context.Context, proxy, escaped, path, version string, info *moduleInfo) error {
-	ev, err := module.EscapeVersion(version)
-	if err != nil {
-		return err
-	}
-	body, err := c.get(ctx, proxy+"/"+escaped+"/@v/"+ev+".mod")
+func (c *proxyClient) readModFile(ctx context.Context, proxy, path, version string, info *moduleInfo) error {
+	body, err := c.versionFile(ctx, proxy, path, version, "mod")
 	if err != nil {
 		return err
 	}
@@ -265,29 +273,132 @@ func (c *proxyClient) versionFile(ctx context.Context, proxy, path, version, ext
 	})
 }
 
-// versionTime is when version of path was published, as its .info says;
-// zero when the proxy does not say.
-func (c *proxyClient) versionTime(ctx context.Context, proxy, path, version string) (time.Time, error) {
+// versionInfo is what version's .info says: when it was published, and the
+// repository URL its Origin names (an https URL only). Both are zero when the
+// proxy does not say.
+func (c *proxyClient) versionInfo(ctx context.Context, proxy, path, version string) (time.Time, string, error) {
 	body, err := c.versionFile(ctx, proxy, path, version, "info")
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", err
 	}
-	var doc struct{ Time time.Time }
+	var doc struct {
+		Time   time.Time
+		Origin struct{ URL string }
+	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return time.Time{}, nil
+		return time.Time{}, "", nil
 	}
-	return doc.Time, nil
+	origin := ""
+	if u, err := url.Parse(doc.Origin.URL); err == nil && u.Scheme == "https" && u.User == nil && u.Host != "" {
+		origin = strings.TrimSuffix(doc.Origin.URL, ".git")
+	}
+	return doc.Time, origin, nil
+}
+
+// goLine is the go directive of version's go.mod as proxy serves it, as a
+// go/version string ("go1.22"), or "" when it has none.
+func (c *proxyClient) goLine(ctx context.Context, proxy, path, version string) (string, error) {
+	body, err := c.versionFile(ctx, proxy, path, version, "mod")
+	if err != nil {
+		return "", err
+	}
+	f, err := modfile.ParseLax(path+"@"+version+"/go.mod", body, nil)
+	if err != nil {
+		return "", err
+	}
+	if f.Go == nil {
+		return "", nil
+	}
+	return "go" + f.Go.Version, nil
+}
+
+// errDirect is a module no proxy before GOPROXY's "direct" serves: the go
+// command would fetch it from version control, which guget does not do.
+var errDirect = errors.New("GOPROXY then falls back to direct, which guget does not fetch")
+
+// try calls f with each proxy of r in turn, the way the go command's
+// modfetch.TryProxies walks GOPROXY: it stops at the first success; a 404 or
+// 410 moves on to the next entry, and so does any other error when "|"
+// follows the entry; "direct" and "off" end the walk. It returns the proxy
+// that answered. When none did, the error is the most useful one, as the go
+// command ranks them: reaching direct, then a proxy's own failure, then
+// "not found", naming every proxy that said so.
+func (c *proxyClient) try(ctx context.Context, r route, f func(proxy string) error) (string, error) {
+	if len(r.proxies) == 0 {
+		return "", errors.New(r.reason)
+	}
+	var notFound []string
+	var failure error
+	end := ""
+	for _, spec := range r.proxies {
+		if !spec.isProxy() {
+			end = spec.url
+			break
+		}
+		err := f(spec.url)
+		if err == nil {
+			return spec.url, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		nf := errors.Is(err, errNotFound)
+		if nf {
+			notFound = append(notFound, proxyHost(spec.url))
+		} else {
+			failure = err
+		}
+		if !nf && !spec.fallBackOnError {
+			break
+		}
+	}
+	where := strings.Join(notFound, ", ")
+	switch {
+	case end == "direct" && failure != nil:
+		return "", fmt.Errorf("%w; %w", failure, errDirect)
+	case end == "direct" && where != "":
+		return "", fmt.Errorf("%w on %s; %w", errNotFound, where, errDirect)
+	case end == "direct":
+		return "", errDirect
+	case failure != nil:
+		return "", failure
+	case end == "off":
+		return "", fmt.Errorf("%w on %s, and GOPROXY then says off", errNotFound, where)
+	}
+	return "", fmt.Errorf("%w on %s", errNotFound, where)
+}
+
+// lookupModule fetches what the first proxy of r that has path says about
+// it, and names that proxy.
+func (c *proxyClient) lookupModule(ctx context.Context, r route, path string) (string, *moduleInfo, error) {
+	var info *moduleInfo
+	proxy, err := c.try(ctx, r, func(proxy string) error {
+		var err error
+		info, err = c.module(ctx, proxy, path)
+		return err
+	})
+	return proxy, info, err
 }
 
 func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
+	if strings.HasPrefix(target, "file:") {
+		return readFileURL(target)
+	}
 	req := fetch.Request{URL: target}
-	if u, err := url.Parse(target); err == nil && u.User == nil {
-		c.netrcOnce.Do(func() { c.netrc = readNetrc(c.env.netrcPath()) })
-		if cred, ok := c.netrc[u.Hostname()]; ok {
-			req.Auth = fetch.BasicAuth(cred[0], cred[1])
+	sent, err := c.auth.headers(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	withHeaders(&req, sent)
+	resp, err := c.fetch.Do(ctx, req)
+	var fe *fetch.Error
+	if errors.As(err, &fe) && fe.StatusCode >= 400 && fe.StatusCode < 500 {
+		if h, ok := c.auth.retry(ctx, target, fe.StatusCode, fe.Reason, sent); ok {
+			req = fetch.Request{URL: target}
+			withHeaders(&req, h)
+			resp, err = c.fetch.Do(ctx, req)
 		}
 	}
-	resp, err := c.fetch.Do(ctx, req)
 	if fetch.IsNotFound(err) {
 		return nil, errNotFound
 	}
@@ -295,6 +406,42 @@ func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, err
 	}
 	return resp.Body, nil
+}
+
+// withHeaders puts GOAUTH headers on req: Authorization as req.Auth, which
+// fetch keeps out of errors and cache keys, the rest as headers.
+func withHeaders(req *fetch.Request, h http.Header) {
+	for name, values := range h {
+		if http.CanonicalHeaderKey(name) == "Authorization" && len(values) > 0 {
+			req.Auth = values[0]
+			continue
+		}
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		req.Header[name] = values
+	}
+}
+
+// readFileURL reads a file:// GOPROXY document from disk; a missing one is
+// errNotFound, as the go command treats it.
+func readFileURL(target string) ([]byte, error) {
+	u, err := url.Parse(target)
+	if err != nil {
+		return nil, err
+	}
+	p := filepath.FromSlash(u.Path)
+	if runtime.GOOS == "windows" && len(u.Path) > 2 && u.Path[0] == '/' && u.Path[2] == ':' {
+		p = filepath.FromSlash(u.Path[1:]) // file:///C:/dir is C:\dir
+	}
+	data, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read %s", redact(target), filepath.Base(p))
+	}
+	return data, nil
 }
 
 // describe turns a proxy failure into a short message naming the proxy's

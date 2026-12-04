@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -19,21 +20,80 @@ import (
 
 var _ ecosystem.PackageManager = (*Adapter)(nil)
 
-// Search looks query up as an exact module path: Go has no search service,
-// and a module proxy answers only for a path it is given. The path goes
-// through the same GOPROXY, GOPRIVATE, and GONOPROXY rules as Assess, so a
-// private module is refused with the same reason and never reaches a proxy.
-// A path the proxy does not know gives no result.
+// defaultSearchLimit is how many results Search returns when limit is not
+// positive.
+const defaultSearchLimit = 20
+
+// Search asks pkg.go.dev's search API (https://pkg.go.dev/v1/api) for
+// modules matching query, best match first, one result per module, with the
+// synopsis of its best-matching package. When query is itself a module
+// path, the module proxies are asked for it first, and it leads the results.
+//
+// A query reaches pkg.go.dev only under the rule that lets a module path
+// reach OSV: it matches none of GOPRIVATE, GONOSUMDB, and GONOPROXY, and
+// GOSUMDB names sum.golang.org or GOPROXY starts with the public proxy; and
+// GOPROXY is not off. Any other query is looked up as an exact module path
+// through the proxies the go command would use for it, under the same rules
+// as Assess, or refused when it is not a module path. Results whose path
+// matches those settings are left out, since the go command would fetch
+// such a path elsewhere.
 func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
-	path := strings.TrimSpace(query)
-	if path == "" {
+	q := strings.TrimSpace(query)
+	if q == "" {
 		return nil, nil
 	}
-	if err := module.CheckPath(path); err != nil {
-		return nil, fmt.Errorf("Go has no package search service, so Guget looks up a full module path such as golang.org/x/text; %q is not one", path)
+	if limit <= 0 {
+		limit = defaultSearchLimit
 	}
-	r, info, err := a.lookup(ctx, path)
-	if errors.Is(err, errNotFound) {
+	isPath := module.CheckPath(q) == nil
+	r := a.env.route(q)
+	if r.source == SourceOff || !a.env.public(q, r.first()) {
+		if !isPath {
+			why := "GOPROXY=off"
+			if r.source != SourceOff {
+				why = a.env.notPublicReason(q, r.first())
+			}
+			return nil, fmt.Errorf("guget does not send %q to pkg.go.dev (%s); look up a full module path such as golang.org/x/text", q, why)
+		}
+		return a.exactSearch(ctx, project, q)
+	}
+	var out []ecosystem.SearchResult
+	var exactErr error
+	if isPath {
+		out, exactErr = a.exactSearch(ctx, project, q)
+	}
+	found, err := a.client.search(ctx, q, min(2*limit, maxSearchLimit))
+	if err != nil {
+		if len(out) > 0 {
+			return out, nil
+		}
+		if exactErr != nil {
+			return nil, exactErr
+		}
+		return nil, fmt.Errorf("pkg.go.dev search: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range out {
+		seen[r.Name] = true
+	}
+	for _, r := range found {
+		if len(out) >= limit {
+			break
+		}
+		if seen[r.ModulePath] || module.CheckPath(r.ModulePath) != nil || a.env.privateSetting(r.ModulePath) != "" {
+			continue
+		}
+		seen[r.ModulePath] = true
+		out = append(out, ecosystem.SearchResult{Name: r.ModulePath, Description: r.Synopsis, Latest: r.Version, Source: a.client.pkgsiteURL})
+	}
+	return out, nil
+}
+
+// exactSearch looks path up as a module path through the proxies that serve
+// it. A path no proxy has gives no result.
+func (a *Adapter) exactSearch(ctx context.Context, project ecosystem.Project, path string) ([]ecosystem.SearchResult, error) {
+	proxy, info, err := a.lookup(ctx, project, path)
+	if errors.Is(err, errNotFound) && !errors.Is(err, errDirect) {
 		return nil, nil
 	}
 	if err != nil {
@@ -43,21 +103,27 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	if latest == "" {
 		return nil, nil
 	}
-	return []ecosystem.SearchResult{{Name: path, Latest: latest, Source: r.source, Deprecated: info.deprecated}}, nil
+	return []ecosystem.SearchResult{{Name: path, Latest: latest, Source: sourceOf(proxy), Deprecated: info.deprecated}}, nil
 }
 
-// lookup fetches what the proxy that serves path says about it, or says why
-// guget does not ask: the same rule Assess follows.
-func (a *Adapter) lookup(ctx context.Context, path string) (route, *moduleInfo, error) {
+// lookup fetches what the first proxy that has path says about it, walking
+// GOPROXY as Assess does, or says why guget does not ask. It returns the
+// proxy that answered.
+//
+// With GUGET_GO_LIST=1, a module the go command would fetch directly is
+// asked of the go command in project's directory instead; the proxy is then
+// "".
+func (a *Adapter) lookup(ctx context.Context, project ecosystem.Project, path string) (string, *moduleInfo, error) {
 	r := a.env.route(path)
-	if r.proxy == "" {
-		return r, nil, fmt.Errorf("%s: %s", path, r.reason)
+	proxy, info, err := a.client.lookupModule(ctx, r, path)
+	if err != nil && project.Manifest != "" && a.needsGoList(r, err) {
+		proxy = ""
+		info, err = a.goListModule(ctx, project, path)
 	}
-	info, err := a.client.module(ctx, r.proxy, path)
 	if err != nil {
-		return r, nil, fmt.Errorf("%s: %w", path, err)
+		return "", nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return r, info, nil
+	return proxy, info, nil
 }
 
 // recommended is the version `go get path@latest` picks: the highest
@@ -87,18 +153,32 @@ const maxInfoFetches = 8
 // Pseudo-versions are left out unless the module has no tagged version, when
 // the one @latest names is what `go get` would pick. Versions of another
 // major version's path (/v2) are not versions of this module.
+//
+// For a public module, License and Repository come from pkg.go.dev's
+// /v1/module; Repository is the code host's repository for a path on one,
+// and otherwise pkg.go.dev's, or the Origin URL of the newest version's .info
+// for a vanity path pkg.go.dev does not know.
 func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
 	if err := module.CheckPath(name); err != nil {
 		return ecosystem.PackageInfo{}, fmt.Errorf("%q is not a module path: %v", name, err)
 	}
-	r, info, err := a.lookup(ctx, name)
+	proxy, info, err := a.lookup(ctx, project, name)
 	if err != nil {
 		return ecosystem.PackageInfo{}, err
 	}
 	excluded := a.excludes([]ecosystem.Project{project})[project.Manifest][name]
-	out := ecosystem.PackageInfo{Name: name, Source: r.source, Deprecated: info.deprecated, Versions: []ecosystem.PublishedVersion{}}
-	if isPublicProxy(r.proxy) {
-		out.Repository = repositoryURL(name)
+	out := ecosystem.PackageInfo{Name: name, Source: sourceOf(proxy), Deprecated: info.deprecated, Versions: []ecosystem.PublishedVersion{}}
+	public := a.env.public(name, proxy)
+	var details pkgsiteModule
+	var detailsDone sync.WaitGroup
+	if public {
+		detailsDone.Add(1)
+		go func() {
+			defer detailsDone.Done()
+			// pkg.go.dev's answer only adds detail; without it the versions
+			// still stand.
+			details, _ = a.client.moduleDetails(ctx, name)
+		}()
 	}
 	for i := len(info.versions) - 1; i >= 0; i-- {
 		v := info.versions[i]
@@ -112,9 +192,13 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		out.Versions = append(out.Versions, pv)
 	}
 
+	origins := make([]string, len(out.Versions))
 	sem := make(chan struct{}, maxInfoFetches)
 	var wg sync.WaitGroup
 	for i := range out.Versions {
+		if proxy == "" {
+			break // the go command answered: no .info to read
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -125,14 +209,30 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 			}
 			defer func() { <-sem }()
 			// A version without .info still lists; it has no time.
-			out.Versions[i].Published, _ = a.client.versionTime(ctx, r.proxy, name, out.Versions[i].Version)
+			var when time.Time
+			when, origins[i], _ = a.client.versionInfo(ctx, proxy, name, out.Versions[i].Version)
+			out.Versions[i].Published = when
 		}()
 	}
 	wg.Wait()
+	detailsDone.Wait()
 	if err := ctx.Err(); err != nil {
 		return ecosystem.PackageInfo{}, err
 	}
+	if public {
+		out.License = details.license()
+		out.Repository = firstOf(repositoryURL(name), httpsURL(details.RepoURL), firstOf(origins...))
+	}
 	return out, nil
+}
+
+// httpsURL is u when it is an https URL without credentials, else "".
+func httpsURL(u string) string {
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Host == "" {
+		return ""
+	}
+	return u
 }
 
 // repositoryURL is the source repository of a module on a code host whose
@@ -150,20 +250,23 @@ func repositoryURL(path string) string {
 	return "https://" + strings.Join(parts[:3], "/")
 }
 
-// Dependencies lists the requirements of version's go.mod, as the proxy
-// serves it (@v/VERSION.mod). A requirement marked // indirect has Kind
-// "indirect"; the others "require".
+// Dependencies lists the requirements of version's go.mod, as the first
+// proxy that has it serves it (@v/VERSION.mod). A requirement marked //
+// indirect has Kind "indirect"; the others "require".
 func (a *Adapter) Dependencies(ctx context.Context, _ ecosystem.Project, name, version string) ([]ecosystem.DeclaredDependency, error) {
 	if err := module.Check(name, version); err != nil {
 		return nil, err
 	}
-	r := a.env.route(name)
-	if r.proxy == "" {
-		return nil, fmt.Errorf("%s: %s", name, r.reason)
-	}
-	body, err := a.client.versionFile(ctx, r.proxy, name, version, "mod")
+	var body []byte
+	_, err := a.client.try(ctx, a.env.route(name), func(proxy string) error {
+		var err error
+		if body, err = a.client.versionFile(ctx, proxy, name, version, "mod"); err != nil {
+			return describe(proxy, err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("%s@%s: %w", name, version, describe(r.proxy, err))
+		return nil, fmt.Errorf("%s@%s: %w", name, version, err)
 	}
 	f, err := modfile.ParseLax(name+"@"+version+"/go.mod", body, nil)
 	if err != nil {
@@ -180,15 +283,21 @@ func (a *Adapter) Dependencies(ctx context.Context, _ ecosystem.Project, name, v
 	return out, nil
 }
 
-// Registries lists the module proxies GOPROXY names, in the order the go
-// command tries them with the public proxy first, then the direct route that
-// GOPRIVATE or GONOPROXY sends private modules on. Credentials in a proxy
-// URL are dropped; Authenticated says whether the URL or .netrc has them.
+// Registries lists the GOPROXY entries the go command walks, in its order
+// with the public proxy first, then the direct route that GOPRIVATE or
+// GONOPROXY sends private modules on. Credentials in a proxy URL are
+// dropped. Authenticated says whether requests to the proxy carry
+// credentials: from the URL itself, or from GOAUTH (.netrc by default) for
+// an https proxy, as the go command sends them.
 func (a *Adapter) Registries(ecosystem.Project) []ecosystem.Registry {
 	var out []ecosystem.Registry
 	proxyFrom := a.env.origin("GOPROXY")
-	pattern, setting := a.env.privatePatterns()
-	for i, entry := range proxyEntries(a.env.proxyList()) {
+	pattern, setting := a.env.noProxyPatterns()
+	specs, err := parseProxyList(a.env.proxyList())
+	if err != nil {
+		out = append(out, ecosystem.Registry{URL: redact(a.env.proxyList()), Scope: "none: " + err.Error(), ConfiguredIn: proxyFrom})
+	}
+	for i, spec := range specs {
 		scope := "all"
 		if i > 0 {
 			scope = "modules the entries before it do not serve"
@@ -197,17 +306,15 @@ func (a *Adapter) Registries(ecosystem.Project) []ecosystem.Registry {
 			scope += " except " + setting + "=" + pattern
 		}
 		reg := ecosystem.Registry{Scope: scope, ConfiguredIn: proxyFrom}
-		switch u := proxyURL(entry); {
-		case entry == "direct":
+		switch spec.url {
+		case "direct":
 			reg.Name, reg.URL = "direct", "direct"
-		case entry == "off":
+		case "off":
 			reg.Name, reg.URL, reg.Scope = "off", "off", "none: GOPROXY=off fetches nothing"
-		case u != "":
-			reg.URL = redact(u)
-			reg.Public = isPublicProxy(u)
-			reg.Authenticated = a.client.hasCredentials(u)
 		default:
-			reg.URL = redact(entry)
+			reg.URL = redact(spec.url)
+			reg.Public = isPublicProxy(spec.url)
+			reg.Authenticated = a.client.hasCredentials(spec.url)
 		}
 		out = append(out, reg)
 	}
@@ -221,7 +328,8 @@ func (a *Adapter) Registries(ecosystem.Project) []ecosystem.Registry {
 }
 
 // hasCredentials reports whether requests to proxy carry credentials: in
-// the URL itself or from .netrc.
+// the URL itself, or from GOAUTH. Finding out may run the GOAUTH commands,
+// as the go command does before its first request.
 func (c *proxyClient) hasCredentials(proxy string) bool {
 	u, err := url.Parse(proxy)
 	if err != nil {
@@ -230,9 +338,9 @@ func (c *proxyClient) hasCredentials(proxy string) bool {
 	if u.User != nil {
 		return true
 	}
-	c.netrcOnce.Do(func() { c.netrc = readNetrc(c.env.netrcPath()) })
-	_, ok := c.netrc[u.Hostname()]
-	return ok
+	ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
+	defer cancel()
+	return c.auth.usable(ctx, proxy)
 }
 
 // AddKinds is "require" for a go.mod: Go has no separate sections such as

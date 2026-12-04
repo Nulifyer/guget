@@ -33,6 +33,7 @@ type Adapter struct {
 	client *proxyClient
 	osv    *osv.Client
 	run    Runner
+	goList bool
 }
 
 // Options configures an Adapter. The zero value uses the real environment,
@@ -43,19 +44,29 @@ type Options struct {
 	// Proxy overrides GOPROXY, for tests.
 	Proxy string
 	// Env looks up environment variables (GOPROXY, GOPRIVATE, GONOPROXY,
-	// GOENV, NETRC, HOME). nil uses os.Getenv and also reads the go env
-	// file that `go env -w` writes; with a custom Env that file is read only
-	// when Env names it through GOENV.
+	// GONOSUMDB, GOSUMDB, GOAUTH, GOENV, GOROOT, NETRC, HOME). nil uses
+	// os.Getenv and also reads the go env file that `go env -w` writes and
+	// $GOROOT/go.env, finding GOROOT from the go command on PATH; with a
+	// custom Env the go env file is read only when Env names it through
+	// GOENV, and go.env only when Env names GOROOT.
 	Env func(string) string
 	// OSV answers advisory queries; nil uses the public API.
 	OSV *osv.Client
 	// Run runs the go command for Graph; nil runs it for real.
 	Run Runner
+	// PkgSite is the pkg.go.dev API's base URL, for tests; "" is PkgSite.
+	PkgSite string
+	// GoList asks the go command (through Run) about modules no module
+	// proxy serves, as GUGET_GO_LIST=1 in Env does.
+	GoList bool
+
+	// authExec runs GOAUTH commands, for tests; nil runs them for real.
+	authExec authExec
 }
 
 func New(opts Options) *Adapter {
 	env := newGoEnv(opts)
-	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env), osv: opts.OSV, run: opts.Run}
+	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env, opts.authExec, opts.PkgSite), osv: opts.OSV, run: opts.Run, goList: opts.GoList}
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
 	}
@@ -223,7 +234,8 @@ func (a *Adapter) workProject(ws *workspace) ecosystem.Project {
 // inputs are the files whose change alters what Load reports for a project:
 // its own files, the go.work it belongs to and every go.mod that go.work
 // uses (their module paths decide which requirements are workspace
-// modules), and the go env file that can set GOPROXY and GOPRIVATE.
+// modules), and the go env file and $GOROOT/go.env, which can set GOPROXY
+// and GOPRIVATE.
 func (a *Adapter) inputs(ws *workspace, own ...string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -249,6 +261,7 @@ func (a *Adapter) inputs(ws *workspace, own ...string) []string {
 		}
 	}
 	add(a.env.filePath())
+	add(a.env.gorootEnvPath())
 	return out
 }
 
@@ -467,11 +480,12 @@ func (a *Adapter) Info() ecosystem.Info {
 	}
 }
 
-// PackageURL is the module's page on pkg.go.dev, for modules fetched through
-// the public proxy only: pkg.go.dev knows nothing of private modules, and
-// the same path there may be someone else's.
+// PackageURL is the module's page on pkg.go.dev, for public modules only:
+// those the go command checks against sum.golang.org, or fetches through the
+// public proxy. pkg.go.dev knows nothing of private modules, and the same
+// path there may be someone else's.
 func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
-	if dep.Source == "" || !isPublicProxy(a.env.route(dep.Name).proxy) {
+	if dep.Source == "" || !a.env.public(dep.Name, a.env.route(dep.Name).first()) {
 		return ""
 	}
 	return "https://pkg.go.dev/" + dep.Name

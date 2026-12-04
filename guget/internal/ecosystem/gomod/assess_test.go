@@ -26,6 +26,7 @@ type fakeModule struct {
 	latest string            // @latest version; "" means 404
 	mods   map[string]string // version -> go.mod
 	times  map[string]string // version -> .info Time
+	origin string            // .info Origin.URL of every version with a time
 }
 
 type fakeProxy struct {
@@ -67,7 +68,11 @@ func (p *fakeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mod, version, _ := strings.Cut(strings.TrimSuffix(path, ".info"), "/@v/")
 		if m, ok := p.modules[mod]; ok {
 			if when, ok := m.times[version]; ok {
-				json.NewEncoder(w).Encode(map[string]string{"Version": version, "Time": when})
+				doc := map[string]any{"Version": version, "Time": when}
+				if m.origin != "" {
+					doc["Origin"] = map[string]string{"VCS": "git", "URL": m.origin}
+				}
+				json.NewEncoder(w).Encode(doc)
 				return
 			}
 		}
@@ -258,7 +263,7 @@ func TestAssess(t *testing.T) {
 		"github.com/docker/thing":    {"v17.3.0+incompatible", "v20.10.0+incompatible", "", "github.com/docker/thing/v21 v21.0.1", ""},
 		"gopkg.in/yaml.v2":           {"v2.4.0", "v2.4.0", "", "gopkg.in/yaml.v3 v3.0.1", ""},
 		"github.com/BurntSushi/toml": {"v1.4.0", "v1.4.0", "", "", ""},
-		"github.com/gone/away":       {Err: "not found on proxy.golang.org"},
+		"github.com/gone/away":       {Err: "not found on proxy.golang.org; GOPROXY then falls back to direct, which guget does not fetch"},
 		"corp.example/secret":        {Err: "private module (GOPRIVATE); guget does not fetch it"},
 		"example.com/local":          {},
 	}
@@ -452,19 +457,63 @@ func (f failingDoer) Do(r *http.Request) (*http.Response, error) {
 	return nil, context.Canceled
 }
 
+func newFakeTLSProxy(t *testing.T, modules map[string]fakeModule) (*fakeProxy, *httptest.Server) {
+	p := &fakeProxy{t: t, modules: modules, hits: map[string]int{}}
+	srv := httptest.NewTLSServer(p)
+	t.Cleanup(srv.Close)
+	return p, srv
+}
+
+// TestNetrcCredentials follows the go command: .netrc credentials (GOAUTH's
+// default) go to https proxies only, need a password, and match the
+// request's host and port.
 func TestNetrcCredentials(t *testing.T) {
-	proxy, srv := newFakeProxy(t, map[string]fakeModule{"github.com/acme/lib": {list: []string{"v1.0.0"}}})
+	modules := map[string]fakeModule{"github.com/acme/lib": {list: []string{"v1.0.0"}}}
+	tlsProxy, tlsSrv := newFakeTLSProxy(t, modules)
+	plainProxy, plainSrv := newFakeProxy(t, modules)
+	tlsHost := strings.TrimPrefix(tlsSrv.URL, "https://")
+	plainHost := strings.TrimPrefix(plainSrv.URL, "http://")
+	hostname, _, _ := strings.Cut(tlsHost, ":")
 	osvSrv := fakeOSV(t, nil, nil, new([]string))
-	host := strings.TrimPrefix(srv.URL, "http://")
-	hostname, _, _ := strings.Cut(host, ":")
-	home := writeTree(t, map[string]string{"netrc": "machine other.example login nope password x\nmachine " + hostname + "\n  login alice\n  password s3cret\n"})
-	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(map[string]string{"NETRC": filepath.Join(home, "netrc")}),
-		OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
-	dir := writeTree(t, map[string]string{"go.mod": "module m\n\nrequire github.com/acme/lib v1.0.0\n"})
-	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-	a.Assess(context.Background(), projects)
-	if len(proxy.auth) == 0 || proxy.auth[0] != "alice" {
-		t.Errorf("auth users = %v", proxy.auth)
+	for _, tt := range []struct {
+		name, netrc, goauth string
+		plain               bool
+		want                string
+	}{
+		{name: "host and port", netrc: "machine other.example login nope password x\nmachine " + tlsHost + "\n  login alice\n  password s3cret\n", want: "alice"},
+		{name: "GOAUTH=netrc", netrc: "machine " + tlsHost + " login alice password s3cret\n", goauth: "netrc", want: "alice"},
+		{name: "no password", netrc: "machine " + tlsHost + " login alice\n"},
+		{name: "host without port", netrc: "machine " + hostname + " login alice password s3cret\n"},
+		{name: "GOAUTH=off", netrc: "machine " + tlsHost + " login alice password s3cret\n", goauth: "off"},
+		{name: "plain http", netrc: "machine " + plainHost + " login alice password s3cret\n", plain: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			proxy, srv := tlsProxy, tlsSrv
+			if tt.plain {
+				proxy, srv = plainProxy, plainSrv
+			}
+			proxy.mu.Lock()
+			proxy.auth = nil
+			proxy.mu.Unlock()
+			home := writeTree(t, map[string]string{"netrc": tt.netrc})
+			a := New(Options{HTTP: srv.Client(), Proxy: srv.URL,
+				Env: envOf(map[string]string{"NETRC": filepath.Join(home, "netrc"), "GOAUTH": tt.goauth}),
+				OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL})})
+			dir := writeTree(t, map[string]string{"go.mod": "module m\n\nrequire github.com/acme/lib v1.0.0\n"})
+			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
+			if r := a.Assess(context.Background(), projects)[0][0]; r.Err != "" {
+				t.Fatalf("Assess: %s", r.Err)
+			}
+			proxy.mu.Lock()
+			auth := proxy.auth
+			proxy.mu.Unlock()
+			if tt.want == "" && len(auth) > 0 || tt.want != "" && (len(auth) == 0 || auth[0] != tt.want) {
+				t.Errorf("auth users = %v, want %q", auth, tt.want)
+			}
+			if got := a.Registries(ecosystem.Project{})[0].Authenticated; got != (tt.want != "") {
+				t.Errorf("Registries Authenticated = %v", got)
+			}
+		})
 	}
 }
 
@@ -504,12 +553,50 @@ func TestNetrcPath(t *testing.T) {
 	}
 }
 
-func TestReadNetrc(t *testing.T) {
-	dir := writeTree(t, map[string]string{"n": "machine a.example login u1 password p1\ndefault login d password dp\nmachine b.example login u2\n"})
-	got := readNetrc(filepath.Join(dir, "n"))
-	want := netrc{"a.example": {"u1", "p1"}, "default": {"d", "dp"}, "b.example": {"u2", ""}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v", got)
+// TestParseNetrc is cmd/go/internal/auth's TestParseNetrc: an entry needs a
+// machine, login, and password; macdef and default end what counts.
+func TestParseNetrc(t *testing.T) {
+	const data = `
+machine incomplete
+password none
+
+machine api.github.com
+  login user
+  password pwd
+
+machine incomlete.host
+  login justlogin
+
+machine test.host
+login user2
+password pwd2
+
+machine oneline login user3 password pwd3
+
+machine ignore.host macdef ignore
+  login nobody
+  password nothing
+
+machine hasmacro.too macdef ignore-next-lines login user4 password pwd4
+  login nobody
+  password nothing
+
+default
+login anonymous
+password gopher@golang.org
+
+machine after.default
+login oops
+password too-late-in-file
+`
+	want := []netrcLine{
+		{"api.github.com", "user", "pwd"},
+		{"test.host", "user2", "pwd2"},
+		{"oneline", "user3", "pwd3"},
+		{"hasmacro.too", "user4", "pwd4"},
+	}
+	if got := parseNetrc(data); !reflect.DeepEqual(got, want) {
+		t.Errorf("parseNetrc:\n got %q\nwant %q", got, want)
 	}
 }
 

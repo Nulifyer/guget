@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,7 +140,7 @@ func TestLoadSourceFollowsGoEnvironment(t *testing.T) {
 		{name: "default", corp: "https://proxy.golang.org", pub: "https://proxy.golang.org"},
 		{name: "goprivate", env: map[string]string{"GOPRIVATE": "corp.example"}, corp: "direct", pub: "https://proxy.golang.org", corpReason: "private module (GOPRIVATE); guget does not fetch it"},
 		{name: "gonoproxy wins", env: map[string]string{"GOPRIVATE": "nothing.example", "GONOPROXY": "*.example"}, corp: "direct", pub: "https://proxy.golang.org", corpReason: "private module (GONOPROXY); guget does not fetch it"},
-		{name: "direct first then proxy", env: map[string]string{"GOPROXY": "direct,https://goproxy.io/"}, corp: "https://goproxy.io", pub: "https://goproxy.io"},
+		{name: "direct ends the list", env: map[string]string{"GOPROXY": "direct,https://goproxy.io/"}, corp: "direct", pub: "direct", corpReason: "GOPROXY names no module proxy; guget asks module proxies only"},
 		{name: "scheme-less entry", env: map[string]string{"GOPROXY": "goproxy.cn|direct"}, corp: "https://goproxy.cn", pub: "https://goproxy.cn"},
 		{name: "direct only", env: map[string]string{"GOPROXY": "direct"}, corp: "direct", pub: "direct", corpReason: "GOPROXY names no module proxy; guget asks module proxies only"},
 		{name: "off", env: map[string]string{"GOPROXY": "off"}, corp: "off", pub: "off", corpReason: "GOPROXY=off; guget asks module proxies only"},
@@ -163,18 +165,103 @@ func TestLoadSourceFollowsGoEnvironment(t *testing.T) {
 func TestGoEnvFile(t *testing.T) {
 	dir := writeTree(t, map[string]string{"env": "GOPROXY=https://corp.example/proxy\nGOPRIVATE=corp.example\n"})
 	a := New(Options{Env: envOf(map[string]string{"GOENV": filepath.Join(dir, "env"), "GOPRIVATE": "other.example"})})
-	if r := a.env.route("github.com/x/y"); r.proxy != "https://corp.example/proxy" {
-		t.Errorf("proxy = %q", r.proxy)
+	if r := a.env.route("github.com/x/y"); r.first() != "https://corp.example/proxy" {
+		t.Errorf("proxy = %q", r.first())
 	}
 	// The environment wins over the file.
-	if r := a.env.route("corp.example/lib"); r.proxy == "" {
+	if r := a.env.route("corp.example/lib"); r.first() == "" {
 		t.Errorf("corp.example/lib should not be private: %+v", r)
 	}
-	if r := a.env.route("other.example/lib"); r.proxy != "" {
+	if r := a.env.route("other.example/lib"); r.first() != "" {
 		t.Errorf("other.example/lib should be private: %+v", r)
 	}
 }
 
+// TestGoEnvLayers follows cmd/go/internal/cfg: the environment wins over
+// the go env file, which wins over $GOROOT/go.env, even where it sets a key
+// to nothing; GOROOT may come from the go env file.
+func TestGoEnvLayers(t *testing.T) {
+	goroot := writeTree(t, map[string]string{
+		"go.env":           "# defaults\nGOPROXY=https://goroot.example\nGOSUMDB=sum.golang.org\nGOTOOLCHAIN=auto\nGOAUTH=netrc\n",
+		"pkg/tool/keep.go": "",
+	})
+	user := writeTree(t, map[string]string{"env": "GOPROXY=https://user.example\nGOAUTH=\nGOROOT=" + goroot + "\n"})
+	for _, tt := range []struct {
+		name       string
+		env        map[string]string
+		key, value string
+		origin     string
+	}{
+		{"go.env alone", map[string]string{"GOROOT": goroot}, "GOPROXY", "https://goroot.example", filepath.Join(goroot, "go.env")},
+		{"go env file wins", map[string]string{"GOENV": filepath.Join(user, "env")}, "GOPROXY", "https://user.example", filepath.Join(user, "env")},
+		{"empty in go env file wins", map[string]string{"GOENV": filepath.Join(user, "env")}, "GOAUTH", "", ""},
+		{"go.env fills the rest", map[string]string{"GOENV": filepath.Join(user, "env")}, "GOSUMDB", "sum.golang.org", filepath.Join(goroot, "go.env")},
+		{"environment wins", map[string]string{"GOENV": filepath.Join(user, "env"), "GOSUMDB": "off"}, "GOSUMDB", "off", "GOSUMDB"},
+		{"no GOROOT", nil, "GOSUMDB", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := New(Options{Env: envOf(tt.env)})
+			if got := a.env.get(tt.key); got != tt.value {
+				t.Errorf("get(%s) = %q, want %q", tt.key, got, tt.value)
+			}
+			if got := a.env.origin(tt.key); got != tt.origin {
+				t.Errorf("origin(%s) = %q, want %q", tt.key, got, tt.origin)
+			}
+		})
+	}
+	a := New(Options{Env: envOf(map[string]string{"GOROOT": goroot})})
+	dir := writeTree(t, map[string]string{"go.mod": "module m\n"})
+	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
+	if !slices.Contains(projects[0].Inputs, filepath.Join(goroot, "go.env")) {
+		t.Errorf("Inputs lack go.env: %q", projects[0].Inputs)
+	}
+}
+
+// TestFindGOROOT finds GOROOT above the go command on PATH, through a
+// symlink, as the go command finds its own.
+func TestFindGOROOT(t *testing.T) {
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name = "go.exe"
+	}
+	goroot := writeTree(t, map[string]string{"bin/" + name: "", "pkg/tool/keep": ""})
+	if err := os.Chmod(filepath.Join(goroot, "bin", name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := t.TempDir()
+	if err := os.Symlink(filepath.Join(goroot, "bin", name), filepath.Join(link, name)); err != nil {
+		t.Skip("cannot make a symlink:", err)
+	}
+	t.Setenv("PATH", link)
+	e := &goEnv{lookup: func(string) string { return "" }, realEnv: true}
+	got, _ := filepath.EvalSymlinks(e.findGOROOT(""))
+	want, _ := filepath.EvalSymlinks(goroot)
+	if got != want {
+		t.Errorf("findGOROOT = %q, want %q", got, want)
+	}
+}
+
+func TestParseProxyList(t *testing.T) {
+	for _, tt := range []struct {
+		in   string
+		want []proxySpec
+		err  bool
+	}{
+		{in: "https://a.example,https://b.example|direct", want: []proxySpec{{"https://a.example", false}, {"https://b.example", true}, {"direct", false}}},
+		{in: "a.example/go|off,https://never.example", want: []proxySpec{{"https://a.example/go", true}, {"off", false}}},
+		{in: " , https://a.example/ ,", want: []proxySpec{{"https://a.example", false}}},
+		{in: "direct,https://ignored.example", want: []proxySpec{{"direct", false}}},
+		{in: "file:///srv/proxy", want: []proxySpec{{"file:///srv/proxy", false}}},
+		{in: ",", err: true},
+		{in: "bogus", err: true},
+		{in: "ftp://a.example", err: true},
+	} {
+		got, err := parseProxyList(tt.in)
+		if (err != nil) != tt.err || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("parseProxyList(%q) = %+v, %v; want %+v, error %v", tt.in, got, err, tt.want, tt.err)
+		}
+	}
+}
 func TestLoadWorkspace(t *testing.T) {
 	dir := writeTree(t, map[string]string{
 		"go.work": `go 1.23

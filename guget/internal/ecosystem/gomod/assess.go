@@ -2,6 +2,8 @@ package gomod
 
 import (
 	"context"
+	"errors"
+	"go/version"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -15,37 +17,44 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
 
+// maxCompatProbes bounds the .mod files guget reads per module looking for
+// a Wanted version whose go line the project allows.
+const maxCompatProbes = 16
+
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]ecosystem.Assessment {
 	out := make([][]ecosystem.Assessment, len(projects))
+	// served is the proxy that answered for each dependency, or "".
+	served := make([][]string, len(projects))
 	type ref struct{ i, j int }
 	type job struct {
-		proxy, path string
-		refs        []ref
+		r    route
+		path string
+		refs []ref
 	}
 	jobs := map[string]*job{}
 	var order []string
 	for i, project := range projects {
 		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
+		served[i] = make([]string, len(project.Dependencies))
 		for j, dep := range project.Dependencies {
 			out[i][j].Advisories = []ecosystem.Advisory{}
 			if dep.Source == "" {
 				continue // replaced or a workspace module
 			}
 			r := a.env.route(dep.Name)
-			if r.proxy == "" {
+			if len(r.proxies) == 0 && !a.needsGoList(r, nil) {
 				out[i][j].Err = r.reason
 				continue
 			}
-			key := r.proxy + " " + dep.Name
-			if jobs[key] == nil {
-				jobs[key] = &job{proxy: r.proxy, path: dep.Name}
-				order = append(order, key)
+			if jobs[dep.Name] == nil {
+				jobs[dep.Name] = &job{r: r, path: dep.Name}
+				order = append(order, dep.Name)
 			}
-			jobs[key].refs = append(jobs[key].refs, ref{i, j})
+			jobs[dep.Name].refs = append(jobs[dep.Name].refs, ref{i, j})
 		}
 	}
 
-	excludes := a.excludes(projects)
+	settings := a.modSettings(projects)
 	sem := make(chan struct{}, maxConcurrentFetches)
 	var wg sync.WaitGroup
 	for _, key := range order {
@@ -62,49 +71,166 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 				return
 			}
 			defer func() { <-sem }()
-			info, err := a.client.module(ctx, jb.proxy, jb.path)
+			var proxy string
+			var info *moduleInfo
+			err := errors.New(jb.r.reason)
+			if len(jb.r.proxies) > 0 {
+				proxy, info, err = a.client.lookupModule(ctx, jb.r, jb.path)
+			}
 			for _, r := range jb.refs {
-				if err != nil {
-					out[r.i][r.j].Err = err.Error()
+				dep := projects[r.i].Dependencies[r.j]
+				res := &out[r.i][r.j]
+				refProxy, refInfo, refErr := proxy, info, err
+				if refErr != nil && a.needsGoList(jb.r, refErr) {
+					refProxy = ""
+					refInfo, refErr = a.goListModule(ctx, projects[r.i], jb.path)
+				}
+				if refErr != nil {
+					res.Err = refErr.Error()
 					continue
 				}
-				dep := projects[r.i].Dependencies[r.j]
-				excluded := excludes[projects[r.i].Manifest][dep.Name]
-				assessFromInfo(&out[r.i][r.j], dep.Resolved, info, excluded)
-				a.pseudoUpgrade(ctx, &out[r.i][r.j], jb.proxy, jb.path, dep.Resolved, info, excluded)
+				ms := settings[projects[r.i].Manifest]
+				excluded := ms.excluded[dep.Name]
+				assessFromInfo(res, dep.Resolved, refInfo, excluded)
+				if refProxy == "" {
+					// The go command answered; the proxy-only steps (a newer
+					// pseudo-version, go lines of candidate versions) do not
+					// apply.
+					res.Source = sourceGoList
+					continue
+				}
+				served[r.i][r.j] = refProxy
+				a.pseudoUpgrade(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded)
+				a.compatibleWanted(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
+				if src := redact(refProxy); src != dep.Source {
+					res.Source = src
+				}
 			}
 		}()
 	}
 	wg.Wait()
-	a.assessAdvisories(ctx, projects, out)
+	a.assessAdvisories(ctx, projects, out, served)
 	return out
 }
 
-// excludes reads the exclude directives of each go.mod, which Load does not
-// carry in the project: manifest -> module path -> excluded versions.
-func (a *Adapter) excludes(projects []ecosystem.Project) map[string]map[string]map[string]bool {
-	out := map[string]map[string]map[string]bool{}
+// modSetting is what a go.mod or go.work says that Load does not carry in
+// the project.
+type modSetting struct {
+	// excluded is module path -> versions its exclude directives name.
+	excluded map[string]map[string]bool
+	// goLimit is the newest go version the project accepts without raising
+	// its go line: the go line, or the toolchain line when that is newer,
+	// as a go/version string ("go1.22.3"). Empty when it has no go line.
+	goLimit string
+}
+
+// modSettings reads each project's go.mod or go.work: manifest -> settings.
+func (a *Adapter) modSettings(projects []ecosystem.Project) map[string]modSetting {
+	out := map[string]modSetting{}
 	for _, project := range projects {
-		if filepath.Base(project.Manifest) != "go.mod" {
-			continue
-		}
 		if _, done := out[project.Manifest]; done {
 			continue
 		}
-		byPath := map[string]map[string]bool{}
-		out[project.Manifest] = byPath
-		f, _, err := parseMod(project.Manifest)
-		if err != nil {
-			continue
-		}
-		for _, ex := range f.Exclude {
-			if byPath[ex.Mod.Path] == nil {
-				byPath[ex.Mod.Path] = map[string]bool{}
+		ms := modSetting{excluded: map[string]map[string]bool{}}
+		out[project.Manifest] = ms
+		var goLine, toolchain string
+		switch filepath.Base(project.Manifest) {
+		case "go.mod":
+			f, _, err := parseMod(project.Manifest)
+			if err != nil {
+				continue
 			}
-			byPath[ex.Mod.Path][ex.Mod.Version] = true
+			for _, ex := range f.Exclude {
+				if ms.excluded[ex.Mod.Path] == nil {
+					ms.excluded[ex.Mod.Path] = map[string]bool{}
+				}
+				ms.excluded[ex.Mod.Path][ex.Mod.Version] = true
+			}
+			if f.Go != nil {
+				goLine = f.Go.Version
+			}
+			if f.Toolchain != nil {
+				toolchain = f.Toolchain.Name
+			}
+		case "go.work":
+			f, _, err := parseWork(project.Manifest)
+			if err != nil {
+				continue
+			}
+			if f.Go != nil {
+				goLine = f.Go.Version
+			}
+			if f.Toolchain != nil {
+				toolchain = f.Toolchain.Name
+			}
 		}
+		ms.goLimit = goLimit(goLine, toolchain)
+		out[project.Manifest] = ms
 	}
 	return out
+}
+
+// goLimit is the go version a project accepts from a dependency's go line
+// without `go get` raising its own: the go line, or the toolchain line when
+// that names a newer release. "" when there is no go line, which leaves
+// every version allowed.
+func goLimit(goLine, toolchain string) string {
+	if goLine == "" || !version.IsValid("go"+goLine) {
+		return ""
+	}
+	limit := "go" + goLine
+	// A toolchain name may carry a suffix ("go1.22.3+auto"); go/version
+	// reads what precedes it.
+	if version.IsValid(toolchain) && version.Compare(toolchain, limit) > 0 {
+		limit = toolchain
+	}
+	return limit
+}
+
+// excludes is the exclude directives of each go.mod: manifest -> module path
+// -> excluded versions.
+func (a *Adapter) excludes(projects []ecosystem.Project) map[string]map[string]map[string]bool {
+	out := map[string]map[string]map[string]bool{}
+	for manifest, ms := range a.modSettings(projects) {
+		out[manifest] = ms.excluded
+	}
+	return out
+}
+
+// compatibleWanted keeps Wanted, the safe update, within the project's go
+// line: Go's counterpart of NuGet's framework compatibility. Since Go 1.21
+// `go get` raises the main module's go line to the highest go line of the
+// modules it selects (https://go.dev/doc/toolchain#get), so a version whose
+// go.mod asks for a newer go than limit is no safe update. Wanted becomes the
+// newest version choose would offer whose go line does not exceed limit, or
+// current when none within maxCompatProbes does. A go.mod with no go line,
+// or one guget cannot read, does not hold a version back. Latest stays as
+// it is.
+func (a *Adapter) compatibleWanted(ctx context.Context, result *ecosystem.Assessment, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) {
+	if limit == "" || !semver.IsValid(current) || result.Wanted == "" || result.Wanted == current {
+		return
+	}
+	skip := map[string]bool{}
+	for v := range excluded {
+		skip[v] = true
+	}
+	wanted := result.Wanted
+	for range maxCompatProbes {
+		if wanted == current {
+			break
+		}
+		line, err := a.client.goLine(ctx, proxy, path, wanted)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil || line == "" || !version.IsValid(line) || version.Compare(line, limit) <= 0 {
+			result.Wanted = wanted
+			return
+		}
+		skip[wanted] = true
+		wanted, _ = choose(current, info, skip)
+	}
+	result.Wanted = current
 }
 
 func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool) {
@@ -223,17 +349,18 @@ func retraction(current string, info *moduleInfo) string {
 	return retractionText(r)
 }
 
-// assessAdvisories asks OSV about every module version fetched from the
-// public proxy, in one batch. Other module paths stay on this machine, and
-// their rows say they were not checked.
-func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment) {
+// assessAdvisories asks OSV about every public module version, in one
+// batch. Other module paths stay on this machine, and their rows say they
+// were not checked. served[i][j] is the proxy that answered for the
+// dependency, or "".
+func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment, served [][]string) {
 	type ref struct{ i, j int }
 	index := map[osv.Query]int{}
 	var queries []osv.Query
 	var refs [][]ref
 	for i, project := range projects {
 		for j, dep := range project.Dependencies {
-			if why := a.uncheckedReason(dep); why != "" {
+			if why := a.uncheckedReason(dep, served[i][j]); why != "" {
 				out[i][j].AdvisoryErr = why
 				continue
 			}
@@ -274,30 +401,32 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 }
 
 // uncheckedReason says why dep's advisories are not looked up, or "" when
-// they are (or, for a workspace module, do not apply).
-func (a *Adapter) uncheckedReason(dep ecosystem.Dependency) string {
+// they are (or, for a workspace module, do not apply). servedBy is the proxy
+// that answered for it, or "". Whether a module may be named to OSV depends
+// on the go command's own settings, not on which proxy serves it: a module
+// the go command checks against sum.golang.org is public, behind a corporate
+// proxy too, and one GOPRIVATE, GONOSUMDB, or GONOPROXY names is not.
+func (a *Adapter) uncheckedReason(dep ecosystem.Dependency, servedBy string) string {
 	if dep.Source == "" {
 		if dep.Edit.Reason == "workspace module" {
 			return ""
 		}
-		return "not checked: " + dep.Edit.Reason
+		return ecosystem.NotChecked + dep.Edit.Reason
 	}
-	r := a.env.route(dep.Name)
+	if servedBy == "" {
+		servedBy = a.env.route(dep.Name).first()
+	}
 	switch {
-	case r.proxy == "":
-		return "not checked: " + r.why
-	case !isPublicProxy(r.proxy):
-		return "not checked: " + proxyHost(r.proxy) + " is not the public Go proxy"
+	case !a.env.public(dep.Name, servedBy):
+		return ecosystem.NotChecked + a.env.notPublicReason(dep.Name, servedBy)
 	case !semver.IsValid(dep.Resolved):
-		return "not checked: no version"
+		return ecosystem.NotChecked + "no version"
 	}
 	return ""
 }
 
 // isPublicProxy reports whether proxy is the Go team's public module mirror,
-// proxy.golang.org. Only modules served by it are known to be public: a
-// corporate GOPROXY serves internal modules too, so a module fetched through
-// any other proxy must not be named to OSV.
+// proxy.golang.org, which serves public modules only.
 func isPublicProxy(proxy string) bool {
 	u, err := url.Parse(proxy)
 	return err == nil && u.Scheme == "https" && u.User == nil &&
