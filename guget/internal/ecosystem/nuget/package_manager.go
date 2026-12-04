@@ -223,16 +223,19 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	return out
 }
 
-// AddKinds: NuGet adds a PackageReference, with its version in a central
-// PackageVersion when the project uses central package management.
-func (a *Adapter) AddKinds(ecosystem.Project) []string { return []string{"PackageReference"} }
+// AddPlaces: NuGet adds a PackageReference to the project file, with its
+// version in a central PackageVersion when the project uses central
+// package management.
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, "PackageReference")
+}
 
 // AddDependency plans adding name at version as the CLI's add does: a
 // PackageReference in the project, and a PackageVersion in
 // Directory.Packages.props under central package management. A project
 // that static evaluation cannot read completely needs MSBuild evaluation,
 // which runs only with Options.Runner.
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if kind != "" && kind != "PackageReference" {
 		return nil, fmt.Errorf("NuGet adds a PackageReference, not %s", kind)
 	}
@@ -244,7 +247,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 		return nil, fmt.Errorf("%s already references %s", parsed.FileName, name)
 	}
 	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{{Project: parsed}}, MutationOptions{
-		Context: context.Background(),
+		Context: ctx,
 		Runner:  a.runner(),
 	})
 	if err != nil {
@@ -256,7 +259,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 // RemoveDependency plans removing the reference as the TUI's remove does.
 // It refuses a GlobalPackageReference or a reference inherited from an
 // imported file, which other projects share, and a PackageDownload.
-func (a *Adapter) RemoveDependency(project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
@@ -269,7 +272,7 @@ func (a *Adapter) RemoveDependency(project ecosystem.Project, dep int) ([]edit.C
 		return nil, err
 	}
 	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
-		Context:         context.Background(),
+		Context:         ctx,
 		StaticOwnership: true,
 		Runner:          a.runner(),
 	})

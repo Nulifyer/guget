@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,7 +30,7 @@ import (
 //
 // A [workspace.dependencies] entry is removed directly only when no member
 // inherits it. Cargo.lock is not changed; RefreshCommands updates it.
-func (a *Adapter) RemoveDependency(project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, dep)
 	}

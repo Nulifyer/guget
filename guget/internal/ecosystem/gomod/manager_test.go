@@ -235,12 +235,12 @@ func TestRegistries(t *testing.T) {
 	}
 }
 
-func TestAddKinds(t *testing.T) {
+func TestAddPlaces(t *testing.T) {
 	a := testAdapter(nil)
-	if got := a.AddKinds(ecosystem.Project{Manifest: "/x/go.mod"}); !reflect.DeepEqual(got, []string{"require"}) {
+	if got := ecosystem.PlaceKinds(a.AddPlaces(ecosystem.Project{Manifest: "/x/go.mod"})); !reflect.DeepEqual(got, []string{"require"}) {
 		t.Errorf("go.mod: %v", got)
 	}
-	if got := a.AddKinds(ecosystem.Project{Manifest: "/x/go.work"}); got != nil {
+	if got := ecosystem.PlaceKinds(a.AddPlaces(ecosystem.Project{Manifest: "/x/go.work"})); got != nil {
 		t.Errorf("go.work: %v", got)
 	}
 }

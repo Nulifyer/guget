@@ -139,7 +139,7 @@ func (r *cliRuntime) runEcoAdd(ctx context.Context, inv *cliInvocation, doc *pla
 	}
 	cancel()
 
-	plan, err := planEcoAddFrom(targets, kinds, name, version, source)
+	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source)
 	if err != nil {
 		return inv.fail(ExitRefused, "edit refused: %v", err)
 	}
@@ -161,7 +161,7 @@ func (r *cliRuntime) runEcoRemove(ctx context.Context, inv *cliInvocation, doc *
 	if len(refs) == 0 {
 		return inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 	}
-	plan, err := planEcoRemove(refs)
+	plan, err := planEcoRemove(ctx, refs)
 	if err != nil {
 		return inv.fail(ExitRefused, "edit refused: %v", err)
 	}

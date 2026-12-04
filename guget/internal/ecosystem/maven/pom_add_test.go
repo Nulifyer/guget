@@ -1,10 +1,13 @@
 package maven
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 func addToPOM(t *testing.T, pom, name, version, scope string) string {
@@ -12,7 +15,7 @@ func addToPOM(t *testing.T, pom, name, version, scope string) string {
 	root := writeTree(t, map[string]string{"pom.xml": pom})
 	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	project := loadTree(t, a, root)[0]
-	changes, err := a.AddDependency(project, name, version, scope)
+	changes, err := a.AddDependency(context.Background(), project, name, version, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,13 +154,13 @@ func TestAddPOMRefusals(t *testing.T) {
 		{"com.example:other", "[1,2)", "compile", "not a version"},
 		{"com.example:other", "1.0", "implementation", "choose one of compile, test, provided, runtime"},
 	} {
-		_, err := a.AddDependency(project, tt.name, tt.version, tt.kind)
+		_, err := a.AddDependency(context.Background(), project, tt.name, tt.version, tt.kind)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("AddDependency(%s, %s, %s) = %v, want %q", tt.name, tt.version, tt.kind, err, tt.want)
 		}
 	}
-	if got := a.AddKinds(project); strings.Join(got, ",") != "compile,test,provided,runtime" {
-		t.Errorf("AddKinds = %v", got)
+	if got := ecosystem.PlaceKinds(a.AddPlaces(project)); strings.Join(got, ",") != "compile,test,provided,runtime" {
+		t.Errorf("AddPlaces = %v", got)
 	}
 }
 
@@ -203,7 +206,7 @@ func TestRemovePOM(t *testing.T) {
 	remove := func(name, kind string) (string, error) {
 		for i, d := range project.Dependencies {
 			if d.Name == name && d.Kind == kind {
-				changes, err := a.RemoveDependency(project, i)
+				changes, err := a.RemoveDependency(context.Background(), project, i)
 				if err != nil {
 					return "", err
 				}
@@ -275,7 +278,7 @@ func TestRemovePOMKeepsPropertyOfParentPOM(t *testing.T) {
 	root := writeTree(t, map[string]string{"pom.xml": pom})
 	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	project := loadTree(t, a, root)[0]
-	changes, err := a.RemoveDependency(project, depIndex(t, project, "com.example:lib"))
+	changes, err := a.RemoveDependency(context.Background(), project, depIndex(t, project, "com.example:lib"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,10 +296,10 @@ func TestRemovePOMRejectsStaleIndex(t *testing.T) {
 	if err := os.WriteFile(project.Manifest, []byte(`<project><artifactId>a</artifactId></project>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RemoveDependency(project, 0); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+	if _, err := a.RemoveDependency(context.Background(), project, 0); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
 		t.Errorf("err = %v", err)
 	}
-	if _, err := a.RemoveDependency(project, 5); err == nil {
+	if _, err := a.RemoveDependency(context.Background(), project, 5); err == nil {
 		t.Error("out-of-range index accepted")
 	}
 }
@@ -318,7 +321,7 @@ func TestAddPOMLeavesOutManagedVersion(t *testing.T) {
 	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	app := findProject(t, loadTree(t, a, root), "app")
 	for version, want := range map[string]bool{"2.0": false, "2.1": true} {
-		changes, err := a.AddDependency(app, "com.example:lib", version, "")
+		changes, err := a.AddDependency(context.Background(), app, "com.example:lib", version, "")
 		if err != nil {
 			t.Fatal(err)
 		}

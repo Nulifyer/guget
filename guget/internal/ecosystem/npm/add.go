@@ -2,6 +2,7 @@ package npm
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ import (
 //
 // It refuses when name is already declared in kind: changing its version is
 // UpdateVersion's job.
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if !slices.Contains(dependencySections, kind) {
 		return nil, fmt.Errorf("package.json has no %q section; use one of %s", kind, strings.Join(dependencySections, ", "))
 	}
@@ -318,7 +319,7 @@ func validatePackageName(name string) error {
 //
 // Other declarations of the same package in other sections stay. It
 // refuses when an npm override still refers to the dependency as $name.
-func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

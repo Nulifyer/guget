@@ -135,7 +135,7 @@ func readAll(t *testing.T, root string, files map[string]string) map[string]stri
 }
 
 // TestGradleAddAndRemoveAcceptedByGradle adds a library in every kind
-// AddKinds offers, to a Kotlin DSL build with a version catalog and a
+// AddPlaces offers, to a Kotlin DSL build with a version catalog and a
 // Groovy build without one, has Gradle resolve the configuration it lands
 // in, then removes it and checks the build is byte-for-byte as before.
 func TestGradleAddAndRemoveAcceptedByGradle(t *testing.T) {
@@ -154,17 +154,17 @@ func TestGradleAddAndRemoveAcceptedByGradle(t *testing.T) {
 				p = q
 			}
 		}
-		kinds := a.AddKinds(p)
+		kinds := ecosystem.PlaceKinds(a.AddPlaces(p))
 		wantKinds := []string{"implementation", "api", "testImplementation", "compileOnly", "runtimeOnly"}
 		if build == "groovy" {
 			wantKinds = slices.Delete(wantKinds, 1, 2) // plain java has no api
 		}
 		if !slices.Equal(kinds, wantKinds) {
-			t.Errorf("%s: AddKinds = %v, want %v", build, kinds, wantKinds)
+			t.Errorf("%s: AddPlaces = %v, want %v", build, kinds, wantKinds)
 		}
 		for _, kind := range kinds {
 			t.Run(build+"/"+kind, func(t *testing.T) {
-				changes, err := a.AddDependency(p, "com.example:delta", "1.1", kind)
+				changes, err := a.AddDependency(context.Background(), p, "com.example:delta", "1.1", kind)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -192,7 +192,7 @@ func TestGradleAddAndRemoveAcceptedByGradle(t *testing.T) {
 				if idx < 0 {
 					t.Fatalf("guget does not read the added declaration back: %+v", reloaded.Dependencies)
 				}
-				changes, err = a.RemoveDependency(reloaded, idx)
+				changes, err = a.RemoveDependency(context.Background(), reloaded, idx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -238,7 +238,7 @@ func TestGradleRemoveKeepsSharedCatalogEntry(t *testing.T) {
 	a := o.adapter(t)
 	for i, project := range []string{"app", "lib"} {
 		p := findProject(t, loadTree(t, a, root), project)
-		changes, err := a.RemoveDependency(p, depIndex(t, p, "com.example:alpha"))
+		changes, err := a.RemoveDependency(context.Background(), p, depIndex(t, p, "com.example:alpha"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -422,7 +422,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 		t.Error("lockfile does not lock alpha 1.2")
 	}
 
-	changes, err := a.AddDependency(p, "com.example:delta", "1.1", "runtimeOnly")
+	changes, err := a.AddDependency(context.Background(), p, "com.example:delta", "1.1", "runtimeOnly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 		t.Error("lockfile does not lock the added delta 1.1")
 	}
 
-	changes, err = a.RemoveDependency(p, depIndex(t, p, "com.example:delta"))
+	changes, err = a.RemoveDependency(context.Background(), p, depIndex(t, p, "com.example:delta"))
 	if err != nil {
 		t.Fatal(err)
 	}

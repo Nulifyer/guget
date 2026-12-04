@@ -86,7 +86,7 @@ func TestOracleAddFromRegistry(t *testing.T) {
 			a := o.adapter()
 			manifest := filepath.Join(gugetDir, tc.dir, "Cargo.toml")
 			project := projectAt(t, loadAll(t, a, gugetDir), manifest)
-			changes, err := a.AddDependencySource(project, tc.dep[0], tc.dep[1], tc.dep[2], tc.dep[3])
+			changes, err := a.AddDependencySource(context.Background(), project, tc.dep[0], tc.dep[1], tc.dep[2], tc.dep[3])
 			if err != nil {
 				t.Fatal(err)
 			}

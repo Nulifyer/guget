@@ -46,8 +46,8 @@ func (f *fakeChooser) PackageSource(_ context.Context, _ ecosystem.Project, sour
 
 // AddDependencySource writes the source after the version, "^2.0.0+unpkg",
 // so a test can see which source the add used.
-func (f *fakeChooser) AddDependencySource(project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
-	return f.AddDependency(project, name, version+"+"+source, kind)
+func (f *fakeChooser) AddDependencySource(ctx context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
+	return f.AddDependency(ctx, project, name, version+"+"+source, kind)
 }
 
 // npmChooser makes npm a SourceChooser with the sources npmjs (the default)

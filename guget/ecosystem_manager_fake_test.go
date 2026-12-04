@@ -75,16 +75,16 @@ func (f *fakeManager) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreS
 
 func (f *fakeManager) Registries(ecosystem.Project) []ecosystem.Registry { return f.registries }
 
-func (f *fakeManager) AddKinds(ecosystem.Project) []string {
+func (f *fakeManager) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
 	if f.kinds == nil {
-		return []string{"dependencies", "devDependencies"}
+		return ecosystem.PlacesIn(project.Manifest, "dependencies", "devDependencies")
 	}
-	return f.kinds
+	return ecosystem.PlacesIn(project.Manifest, f.kinds...)
 }
 
 // AddDependency writes "name": "^version" first in the manifest's kind
 // object, as npm would.
-func (f *fakeManager) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (f *fakeManager) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	for _, dep := range project.Dependencies {
 		if dep.Name == name && dep.Kind == kind {
 			return nil, errors.New(name + " is already in " + kind)
@@ -105,7 +105,7 @@ func (f *fakeManager) AddDependency(project ecosystem.Project, name, version, ki
 }
 
 // RemoveDependency deletes the declaration's line.
-func (f *fakeManager) RemoveDependency(project ecosystem.Project, dep int) ([]edit.Change, error) {
+func (f *fakeManager) RemoveDependency(_ context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
 	d := project.Dependencies[dep]
 	if !d.Edit.Supported {
 		return nil, errors.New(d.Edit.Reason)

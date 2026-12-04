@@ -2,6 +2,7 @@ package maven
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +15,7 @@ import (
 // AddDependency declares name at version in kind: a <dependency> in a POM's
 // <dependencies>, or a declaration in a Gradle build script (and its
 // version catalog when the build has one).
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	group, artifact, ok := isCoordinate(name)
 	if !ok {
 		return nil, fmt.Errorf("%q is not a package name; write it as group:artifact", name)
@@ -22,7 +23,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 	if !isPlainVersion(version) {
 		return nil, fmt.Errorf("%q is not a version", version)
 	}
-	kinds := a.AddKinds(project)
+	kinds := a.addKinds(project)
 	if kind == "" {
 		kind = kinds[0]
 	}
@@ -36,7 +37,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 }
 
 // RemoveDependency deletes the declaration project.Dependencies[index].
-func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

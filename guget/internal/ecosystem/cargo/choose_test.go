@@ -76,7 +76,7 @@ func TestAddDependencySource(t *testing.T) {
 				root, projects = loadTree(t, a, map[string]string{"Cargo.toml": pkg, ".cargo/config.toml": tc.config})
 			}
 			project := projectFor(t, projects, filepath.Join(root, filepath.FromSlash(tc.manifest)))
-			changes, err := a.AddDependencySource(project, tc.dep, tc.version, tc.kind, tc.source)
+			changes, err := a.AddDependencySource(context.Background(), project, tc.dep, tc.version, tc.kind, tc.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +89,7 @@ func TestAddDependencySource(t *testing.T) {
 
 	a := newTestAdapter(t, Options{})
 	_, projects := loadTree(t, a, map[string]string{"Cargo.toml": pkg})
-	if _, err := a.AddDependencySource(projects[0], "x", "1.0.0", "dependencies", "nowhere"); err == nil || !strings.Contains(err.Error(), `no registry named "nowhere"`) {
+	if _, err := a.AddDependencySource(context.Background(), projects[0], "x", "1.0.0", "dependencies", "nowhere"); err == nil || !strings.Contains(err.Error(), `no registry named "nowhere"`) {
 		t.Errorf("unknown registry: %v", err)
 	}
 }

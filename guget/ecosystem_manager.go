@@ -80,22 +80,22 @@ func (c *ecoChangePlan) refuse(err error) {
 
 // planEcoAdd plans declaring name at version in kind in each target. A
 // target the adapter refuses is counted, not fatal; the caller decides.
-func planEcoAdd(targets []*ecoProject, name, version, kind string) (ecoChangePlan, error) {
+func planEcoAdd(ctx context.Context, targets []*ecoProject, name, version, kind string) (ecoChangePlan, error) {
 	kinds := make([]string, len(targets))
 	for i := range kinds {
 		kinds[i] = kind
 	}
-	return planEcoAddKinds(targets, kinds, name, version)
+	return planEcoAddKinds(ctx, targets, kinds, name, version)
 }
 
 // planEcoAddKinds is planEcoAdd with a kind for each target.
-func planEcoAddKinds(targets []*ecoProject, kinds []string, name, version string) (ecoChangePlan, error) {
-	return planEcoAddFrom(targets, kinds, name, version, "")
+func planEcoAddKinds(ctx context.Context, targets []*ecoProject, kinds []string, name, version string) (ecoChangePlan, error) {
+	return planEcoAddFrom(ctx, targets, kinds, name, version, "")
 }
 
 // planEcoAddFrom is planEcoAddKinds taking the package from source, a name
 // AddSources lists; the empty source is the default.
-func planEcoAddFrom(targets []*ecoProject, kinds []string, name, version, source string) (ecoChangePlan, error) {
+func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string) (ecoChangePlan, error) {
 	var plan ecoChangePlan
 	for i, p := range targets {
 		pm, err := packageManagerOf(p.adapter)
@@ -104,11 +104,11 @@ func planEcoAddFrom(targets []*ecoProject, kinds []string, name, version, source
 		}
 		var changes []edit.Change
 		if chooser, ok := p.adapter.(ecosystem.SourceChooser); ok && source != "" {
-			changes, err = chooser.AddDependencySource(p.project, name, version, kinds[i], source)
+			changes, err = chooser.AddDependencySource(ctx, p.project, name, version, kinds[i], source)
 		} else if source != "" {
 			err = errSourceFromConfiguration(p)
 		} else {
-			changes, err = pm.AddDependency(p.project, name, version, kinds[i])
+			changes, err = pm.AddDependency(ctx, p.project, name, version, kinds[i])
 		}
 		if err != nil {
 			plan.refuse(fmt.Errorf("%s: %w", ecoProjectName(p), err))
@@ -121,7 +121,7 @@ func planEcoAddFrom(targets []*ecoProject, kinds []string, name, version, source
 
 // planEcoRemove plans deleting each declaration in refs. A declaration the
 // adapter refuses (inherited, vendored) is counted, not fatal.
-func planEcoRemove(refs []ecoRef) (ecoChangePlan, error) {
+func planEcoRemove(ctx context.Context, refs []ecoRef) (ecoChangePlan, error) {
 	var plan ecoChangePlan
 	for _, ref := range refs {
 		pm, err := packageManagerOf(ref.project.adapter)
@@ -129,7 +129,7 @@ func planEcoRemove(refs []ecoRef) (ecoChangePlan, error) {
 			return plan, err
 		}
 		dep := ref.project.project.Dependencies[ref.index]
-		changes, err := pm.RemoveDependency(ref.project.project, ref.index)
+		changes, err := pm.RemoveDependency(ctx, ref.project.project, ref.index)
 		if err != nil {
 			plan.refuse(err)
 			continue
@@ -142,7 +142,7 @@ func planEcoRemove(refs []ecoRef) (ecoChangePlan, error) {
 // addKind is the section an add writes to: the requested one when the
 // project offers it, or the project's default. It fails naming the choices.
 func addKind(pm ecosystem.PackageManager, p *ecoProject, requested string) (string, error) {
-	kinds := pm.AddKinds(p.project)
+	kinds := ecosystem.PlaceKinds(pm.AddPlaces(p.project))
 	if len(kinds) == 0 {
 		return "", fmt.Errorf("%s offers no section to add a package to", ecoProjectName(p))
 	}

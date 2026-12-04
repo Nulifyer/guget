@@ -93,7 +93,7 @@ func TestRefreshAfterRemoval(t *testing.T) {
 	})
 	a := New(Options{})
 	p := loadTree(t, a, root)[0]
-	changes, err := a.RemoveDependency(p, depIndex(t, p, "g:a"))
+	changes, err := a.RemoveDependency(context.Background(), p, depIndex(t, p, "g:a"))
 	if err != nil {
 		t.Fatal(err)
 	}

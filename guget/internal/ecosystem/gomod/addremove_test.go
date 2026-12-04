@@ -1,6 +1,7 @@
 package gomod
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -145,7 +146,7 @@ func TestAddDependencyMatchesGoCommand(t *testing.T) {
 					}
 					dir := writeTree(t, map[string]string{"go.mod": before})
 					project := loadOne(t, dir, "go.mod")
-					got := planOne(t)(a.AddDependency(project, path, "v1.2.3", KindRequire))
+					got := planOne(t)(a.AddDependency(context.Background(), project, path, "v1.2.3", KindRequire))
 					want := goCommandAdd(t, []byte(before), path, "v1.2.3")
 					restructured := l.restructured != "" && goVersion >= l.restructured
 					if restructured {
@@ -193,7 +194,7 @@ func TestRemoveDependencyMatchesGoCommand(t *testing.T) {
 			t.Run(c.name+"/"+r.Mod.Path, func(t *testing.T) {
 				dir := writeTree(t, map[string]string{"go.mod": before})
 				project := loadOne(t, dir, "go.mod")
-				got := planOne(t)(a.RemoveDependency(project, indexOf(t, project, r.Mod.Path, 0)))
+				got := planOne(t)(a.RemoveDependency(context.Background(), project, indexOf(t, project, r.Mod.Path, 0)))
 				want := goCommandDrop(t, []byte(before), r.Mod.Path)
 				if c.name == "block of one" && r.Mod.Path == "github.com/d/d" {
 					if g, w := reqSummary(t, got), reqSummary(t, want); !reflect.DeepEqual(g, w) {
@@ -231,7 +232,7 @@ func TestAddDependencyKeepsBytes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := writeTree(t, map[string]string{"go.mod": tt.before})
-			got := planOne(t)(a.AddDependency(loadOne(t, dir, "go.mod"), "github.com/c/middle", "v1.2.3", ""))
+			got := planOne(t)(a.AddDependency(context.Background(), loadOne(t, dir, "go.mod"), "github.com/c/middle", "v1.2.3", ""))
 			if got != tt.after {
 				t.Errorf("got\n%q\nwant\n%q", got, tt.after)
 			}
@@ -258,13 +259,13 @@ func TestAddDependencyRefuses(t *testing.T) {
 		{"itself", "example.com/m", "v1.0.0", "", "is this module's own path"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := a.AddDependency(project, tt.path, tt.version, tt.kind)
+			_, err := a.AddDependency(context.Background(), project, tt.path, tt.version, tt.kind)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q", err, tt.want)
 			}
 		})
 	}
-	if _, err := a.AddDependency(ecosystem.Project{Manifest: filepath.Join(dir, "go.work")}, "github.com/n/n", "v1.0.0", ""); err == nil {
+	if _, err := a.AddDependency(context.Background(), ecosystem.Project{Manifest: filepath.Join(dir, "go.work")}, "github.com/n/n", "v1.0.0", ""); err == nil {
 		t.Error("go.work accepted a requirement")
 	}
 	for _, ok := range []struct{ path, version string }{
@@ -273,7 +274,7 @@ func TestAddDependencyRefuses(t *testing.T) {
 		{"gopkg.in/yaml.v3", "v3.0.1"},
 		{"github.com/n/n", "v0.0.0-20240102030405-abcdefabcdef"},
 	} {
-		if _, err := a.AddDependency(project, ok.path, ok.version, KindRequire); err != nil {
+		if _, err := a.AddDependency(context.Background(), project, ok.path, ok.version, KindRequire); err != nil {
 			t.Errorf("%s %s: %v", ok.path, ok.version, err)
 		}
 	}
@@ -284,7 +285,7 @@ func TestRemoveDependencyKeepsBytes(t *testing.T) {
 	before := "module m\r\n\r\ngo 1.21\r\n\r\nrequire (\r\n\tgithub.com/b/b v1.0.0 // keep\r\n\tgithub.com/d/d v1.0.0\r\n\tgithub.com/f/f v1.0.0\r\n)\r\n"
 	dir := writeTree(t, map[string]string{"go.mod": before})
 	project := loadOne(t, dir, "go.mod")
-	got := planOne(t)(a.RemoveDependency(project, indexOf(t, project, "github.com/d/d", 0)))
+	got := planOne(t)(a.RemoveDependency(context.Background(), project, indexOf(t, project, "github.com/d/d", 0)))
 	if want := "module m\r\n\r\ngo 1.21\r\n\r\nrequire (\r\n\tgithub.com/b/b v1.0.0 // keep\r\n\tgithub.com/f/f v1.0.0\r\n)\r\n"; got != want {
 		t.Errorf("got %q", got)
 	}
@@ -292,7 +293,7 @@ func TestRemoveDependencyKeepsBytes(t *testing.T) {
 	dup := "module m\n\ngo 1.21\n\nrequire github.com/b/b v1.0.0\n\nrequire (\n\tgithub.com/b/b v1.1.0\n\tgithub.com/d/d v1.0.0\n)\n"
 	dir = writeTree(t, map[string]string{"go.mod": dup})
 	project = loadOne(t, dir, "go.mod")
-	got = planOne(t)(a.RemoveDependency(project, indexOf(t, project, "github.com/b/b", 1)))
+	got = planOne(t)(a.RemoveDependency(context.Background(), project, indexOf(t, project, "github.com/b/b", 1)))
 	if want := goCommandDrop(t, []byte(dup), "github.com/b/b"); got != want {
 		t.Errorf("--- guget\n%s--- go mod edit\n%s", got, want)
 	}
@@ -322,7 +323,7 @@ func TestRemoveDependencyRefusesWhileUsed(t *testing.T) {
 		"github.com/v/v":     "", // only vendor and testdata use it
 		"github.com/w/w":     "", // only another module and an ignored directory use it
 	} {
-		_, err := a.RemoveDependency(project, indexOf(t, project, path, 0))
+		_, err := a.RemoveDependency(context.Background(), project, indexOf(t, project, path, 0))
 		switch {
 		case want == "" && err != nil:
 			t.Errorf("%s: %v", path, err)
@@ -338,7 +339,7 @@ func TestRemoveDependencyRefusesGoWorkReplace(t *testing.T) {
 		"m/go.mod": "module example.com/m\n",
 	})
 	project := loadOne(t, dir, "go.work")
-	_, err := testAdapter(nil).RemoveDependency(project, 0)
+	_, err := testAdapter(nil).RemoveDependency(context.Background(), project, 0)
 	if err == nil || !strings.Contains(err.Error(), "go work edit -dropreplace=github.com/x/y") {
 		t.Errorf("err = %v", err)
 	}

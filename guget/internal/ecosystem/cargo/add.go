@@ -1,6 +1,7 @@
 package cargo
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -21,9 +22,14 @@ var (
 // --dev and --build.
 var addKinds = []string{"dependencies", "dev-dependencies", "build-dependencies"}
 
-// AddKinds are Cargo's dependency tables for a package. A virtual workspace
+// addKinds are Cargo's dependency tables for a package. A virtual workspace
 // manifest has no package, and cargo add refuses it, so it has none.
-func (a *Adapter) AddKinds(project ecosystem.Project) []string {
+// AddPlaces are addKinds in project's Cargo.toml.
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, a.addKinds(project)...)
+}
+
+func (a *Adapter) addKinds(project ecosystem.Project) []string {
 	m, err := readManifest(project.Manifest)
 	if err != nil || !m.hasPackage {
 		return nil
@@ -34,8 +40,8 @@ func (a *Adapter) AddKinds(project ecosystem.Project) []string {
 // AddDependency plans what cargo add name@version (with --dev or --build
 // for those kinds) writes to project's Cargo.toml, taking the crate from the
 // registry cargo add uses without --registry. See AddDependencySource.
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	return a.AddDependencySource(project, name, version, kind, "")
+func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	return a.AddDependencySource(ctx, project, name, version, kind, "")
 }
 
 // AddDependencySource plans what cargo add --registry source name@version
@@ -55,7 +61,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 // table is sorted, at its end when not, and in a new table at the end of
 // the file when there is none. Cargo.lock is not changed; RefreshCommands
 // brings it up to date.
-func (a *Adapter) AddDependencySource(project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
+func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
 	if !slices.Contains(addKinds, kind) {
 		return nil, fmt.Errorf("Cargo has no %q table; use dependencies, dev-dependencies, or build-dependencies", kind)
 	}

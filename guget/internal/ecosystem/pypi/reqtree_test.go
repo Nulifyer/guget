@@ -117,7 +117,7 @@ func TestRequirementsIncludesEdits(t *testing.T) {
 	}
 
 	// pytest is removed from dev.txt, the file that declares it.
-	changes, err := a.RemoveDependency(p, 1)
+	changes, err := a.RemoveDependency(context.Background(), p, 1)
 	if err != nil || len(changes) != 1 || changes[0].Path != at("dev/requirements-dev.txt") ||
 		string(changes[0].After) != "-r ../base.txt\n--extra-index-url https://extra.test/simple\n-r missing.txt\n" {
 		t.Errorf("RemoveDependency pytest: %v %+v", err, changes)
@@ -125,10 +125,10 @@ func TestRequirementsIncludesEdits(t *testing.T) {
 
 	// Adding what an included file lists is refused; a constraint alone is
 	// not a dependency.
-	if _, err := a.AddDependency(p, "Flask", "2.3.0", ""); err == nil || !strings.Contains(err.Error(), "base.txt") {
+	if _, err := a.AddDependency(context.Background(), p, "Flask", "2.3.0", ""); err == nil || !strings.Contains(err.Error(), "base.txt") {
 		t.Errorf("AddDependency flask: %v", err)
 	}
-	if changes, err := a.AddDependency(p, "numpy", "1.26.4", ""); err != nil || changes[0].Path != at("requirements.txt") {
+	if changes, err := a.AddDependency(context.Background(), p, "numpy", "1.26.4", ""); err != nil || changes[0].Path != at("requirements.txt") {
 		t.Errorf("AddDependency numpy: %v", err)
 	}
 }

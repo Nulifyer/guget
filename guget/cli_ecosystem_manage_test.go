@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -184,8 +185,8 @@ type twoFileRemover struct {
 	other string
 }
 
-func (f *twoFileRemover) RemoveDependency(project ecosystem.Project, dep int) ([]edit.Change, error) {
-	changes, err := f.fakeManager.RemoveDependency(project, dep)
+func (f *twoFileRemover) RemoveDependency(ctx context.Context, project ecosystem.Project, dep int) ([]edit.Change, error) {
+	changes, err := f.fakeManager.RemoveDependency(ctx, project, dep)
 	if err != nil {
 		return nil, err
 	}

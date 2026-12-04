@@ -1,6 +1,7 @@
 package maven
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestAddGradleWithoutCatalog(t *testing.T) {
 			root := writeTree(t, map[string]string{tt.file: tt.script})
 			a := gradleAdapter(t)
 			p := manifestProject(t, a, root, tt.file)
-			changes, err := a.AddDependency(p, "com.example:lib", "2.0", tt.kind)
+			changes, err := a.AddDependency(context.Background(), p, "com.example:lib", "2.0", tt.kind)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +140,7 @@ func TestAddGradleCatalog(t *testing.T) {
 			root := writeTree(t, map[string]string{"build.gradle.kts": script, "gradle/libs.versions.toml": tt.catalog})
 			a := gradleAdapter(t)
 			p := manifestProject(t, a, root, "build.gradle.kts")
-			changes, err := a.AddDependency(p, "com.example:lib", "2.0", "api")
+			changes, err := a.AddDependency(context.Background(), p, "com.example:lib", "2.0", "api")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,20 +164,20 @@ func TestAddGradleRefusals(t *testing.T) {
 	})
 	a := gradleAdapter(t)
 	app := manifestProject(t, a, root, "app/build.gradle")
-	if kinds := a.AddKinds(app); strings.Join(kinds, ",") != "implementation,testImplementation,compileOnly,runtimeOnly" {
-		t.Errorf("AddKinds without java-library = %v", kinds)
+	if kinds := ecosystem.PlaceKinds(a.AddPlaces(app)); strings.Join(kinds, ",") != "implementation,testImplementation,compileOnly,runtimeOnly" {
+		t.Errorf("AddPlaces without java-library = %v", kinds)
 	}
 	for _, tt := range []struct{ name, version, kind, want string }{
 		{"com.example:lib", "2.0", "implementation", "already declares com.example:lib in implementation"},
 		{"com.example:lib", "2.0", "testImplementation", "already has com.example:lib as libs.lib at 1.0"},
 		{"com.example:lib", "2.0", "api", "choose one of implementation, testImplementation"},
 	} {
-		if _, err := a.AddDependency(app, tt.name, tt.version, tt.kind); err == nil || !strings.Contains(err.Error(), tt.want) {
+		if _, err := a.AddDependency(context.Background(), app, tt.name, tt.version, tt.kind); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("AddDependency(%s, %s) = %v, want %q", tt.name, tt.kind, err, tt.want)
 		}
 	}
 	rootProject := manifestProject(t, a, root, "settings.gradle")
-	if _, err := a.AddDependency(rootProject, "com.example:x", "1", "implementation"); err == nil || !strings.Contains(err.Error(), "no build script") {
+	if _, err := a.AddDependency(context.Background(), rootProject, "com.example:x", "1", "implementation"); err == nil || !strings.Contains(err.Error(), "no build script") {
 		t.Errorf("adding to a settings-only root = %v", err)
 	}
 }
@@ -220,7 +221,7 @@ web = ["web"]
 		t.Helper()
 		for i, d := range app.Dependencies {
 			if d.Name == name && (spec == "" || d.Spec == spec) {
-				changes, err := a.RemoveDependency(app, i)
+				changes, err := a.RemoveDependency(context.Background(), app, i)
 				return changed(t, root, changes), err
 			}
 		}

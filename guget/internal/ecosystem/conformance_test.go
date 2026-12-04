@@ -347,12 +347,15 @@ func conform(t *testing.T, f *fixture) {
 				}
 			}
 		})
-		t.Run("AddKinds", func(t *testing.T) {
-			skipKnown(t, "PackageManager/AddKinds")
+		t.Run("AddPlaces", func(t *testing.T) {
+			skipKnown(t, "PackageManager/AddPlaces")
 			for _, p := range projects {
-				for _, k := range pm.AddKinds(p) {
-					if k == "" {
-						t.Errorf("%s: AddKinds contains an empty kind", p.Manifest)
+				for _, place := range pm.AddPlaces(p) {
+					if place.Kind == "" {
+						t.Errorf("%s: AddPlaces contains an empty kind", p.Manifest)
+					}
+					if !filepath.IsAbs(place.File) {
+						t.Errorf("%s: AddPlaces file %q is not absolute", p.Manifest, place.File)
 					}
 				}
 			}
@@ -360,7 +363,7 @@ func conform(t *testing.T, f *fixture) {
 		if sc, ok := a.(ecosystem.SourceChooser); ok {
 			t.Run("AddSources", func(t *testing.T) {
 				for _, p := range projects {
-					if kinds := pm.AddKinds(p); len(kinds) > 0 && len(sc.AddSources(p)) == 0 {
+					if places := pm.AddPlaces(p); len(places) > 0 && len(sc.AddSources(p)) == 0 {
 						t.Errorf("%s: a project that can add dependencies lists no AddSources", p.Manifest)
 					}
 				}

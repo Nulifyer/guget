@@ -24,7 +24,7 @@ var (
 const kindLibrary = "library"
 
 // cdnProviders are the providers guget can search, list versions for, and
-// add libraries from, in the order AddKinds offers them after the default.
+// add libraries from, in the order AddPlaces offers them after the default.
 var cdnProviders = []string{ProviderCdnjs, ProviderJsDelivr, ProviderUnpkg}
 
 // providerURLs are the CDNs' public addresses, for Registries.
@@ -287,9 +287,11 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	return out
 }
 
-// AddKinds is "library", the only kind of LibMan library. Where a library
+// AddPlaces is "library" in libman.json, the only kind of LibMan library. Where a library
 // comes from is its source: see AddSources.
-func (a *Adapter) AddKinds(ecosystem.Project) []string { return []string{kindLibrary} }
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, kindLibrary)
+}
 
 // AddSources are the providers a library can be added from, the one Search
 // and Package use by default first. The filesystem provider is left out: it
@@ -306,8 +308,8 @@ func (a *Adapter) AddSources(project ecosystem.Project) []string {
 }
 
 // AddDependency is AddDependencySource from the default provider.
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
-	return a.AddDependencySource(project, name, version, kind, "")
+func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+	return a.AddDependencySource(ctx, project, name, version, kind, "")
 }
 
 // AddDependencySource writes the libraries entry `libman install
@@ -323,7 +325,7 @@ func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind s
 //
 // libman.json may define a library once, so a name already there is
 // refused (LibMan reports LIB019 for a second definition).
-func (a *Adapter) AddDependencySource(project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
+func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
 	name, version = strings.TrimSpace(name), strings.TrimSpace(version)
 	switch {
 	case name == "":
@@ -430,7 +432,7 @@ func destinationFor(doc *manifestDoc, dir, name string) string {
 // list; when the provider cannot be asked, nothing is removed, as libman
 // uninstall removes nothing when it cannot work them out. A vendored copy
 // has no entry to remove.
-func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

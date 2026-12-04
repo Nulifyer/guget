@@ -3,6 +3,7 @@
 package cargo
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,14 +215,14 @@ func TestOracleAddRemove(t *testing.T) {
 				project := projectAt(t, loadAll(t, a, gugetDir), manifest)
 				switch {
 				case op.add != nil:
-					changes, err := a.AddDependency(project, op.add[0], op.add[1], op.add[2])
+					changes, err := a.AddDependency(context.Background(), project, op.add[0], op.add[1], op.add[2])
 					if err != nil {
 						t.Fatalf("add %v: %v", op.add, err)
 					}
 					apply(t, changes)
 				default:
 					i := declIndex(t, manifest, op.remove[0], op.remove[1], op.remove[2])
-					changes, err := a.RemoveDependency(project, i)
+					changes, err := a.RemoveDependency(context.Background(), project, i)
 					if err != nil {
 						t.Fatalf("remove %v: %v", op.remove, err)
 					}
@@ -253,7 +254,7 @@ func TestOracleAddDefaultRegistry(t *testing.T) {
 	o.mustCargo(t, cargoDir, "add", "log@0.4.20")
 	a := o.adapter()
 	project := loadAll(t, a, gugetDir)[0]
-	changes, err := a.AddDependency(project, "log", "0.4.20", "dependencies")
+	changes, err := a.AddDependency(context.Background(), project, "log", "0.4.20", "dependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,10 +275,10 @@ func TestOracleRefusesUnderscoreTables(t *testing.T) {
 	}
 	a := o.adapter()
 	project := loadAll(t, a, dir)[0]
-	if _, err := a.AddDependency(project, "log", "0.4.20", "dev-dependencies"); err == nil || !strings.Contains(err.Error(), "dev_dependencies") {
+	if _, err := a.AddDependency(context.Background(), project, "log", "0.4.20", "dev-dependencies"); err == nil || !strings.Contains(err.Error(), "dev_dependencies") {
 		t.Errorf("add: %v", err)
 	}
-	if _, err := a.RemoveDependency(project, 0); err == nil || !strings.Contains(err.Error(), "dev_dependencies") {
+	if _, err := a.RemoveDependency(context.Background(), project, 0); err == nil || !strings.Contains(err.Error(), "dev_dependencies") {
 		t.Errorf("remove: %v", err)
 	}
 }

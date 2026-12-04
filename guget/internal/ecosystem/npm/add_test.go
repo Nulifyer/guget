@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -71,7 +72,7 @@ func TestAddDependencyWritesTheSavePrefixInSortedPlace(t *testing.T) {
 	for _, tool := range []string{"npm", "pnpm", "yarn", "berry", "bun"} {
 		t.Run(tool, func(t *testing.T) {
 			a, p := toolProject(t, tool, map[string]string{"package.json": sortedDeps})
-			changes, err := a.AddDependency(p, "left-pad", "1.3.0", "dependencies")
+			changes, err := a.AddDependency(context.Background(), p, "left-pad", "1.3.0", "dependencies")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +86,7 @@ func TestAddDependencyWritesTheSavePrefixInSortedPlace(t *testing.T) {
 
 func TestAddDependencyCreatesASectionAtTheEnd(t *testing.T) {
 	a, p := toolProject(t, "npm", map[string]string{"package.json": sortedDeps})
-	changes, err := a.AddDependency(p, "@corp/thing", "2.0.0-beta.1", "devDependencies")
+	changes, err := a.AddDependency(context.Background(), p, "@corp/thing", "2.0.0-beta.1", "devDependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestAddDependencyKeepsTheFileLayout(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, p := toolProject(t, "npm", map[string]string{"package.json": tc.before})
-			changes, err := a.AddDependency(p, "mid", "1.0.0", "dependencies")
+			changes, err := a.AddDependency(context.Background(), p, "mid", "1.0.0", "dependencies")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,11 +134,11 @@ func TestAddDependencyKeepsTheFileLayout(t *testing.T) {
 
 func TestAddDependencyRefusesAnExistingDeclaration(t *testing.T) {
 	a, p := toolProject(t, "npm", map[string]string{"package.json": sortedDeps})
-	if _, err := a.AddDependency(p, "alpha", "2.0.0", "dependencies"); err == nil || !strings.Contains(err.Error(), "already declares alpha") {
+	if _, err := a.AddDependency(context.Background(), p, "alpha", "2.0.0", "dependencies"); err == nil || !strings.Contains(err.Error(), "already declares alpha") {
 		t.Fatalf("err = %v", err)
 	}
 	for _, bad := range [][3]string{{"alpha beta", "1.0.0", "dependencies"}, {"mid", "latest", "dependencies"}, {"mid", "1.0.0", "bundledDependencies"}, {"@corp", "1.0.0", "dependencies"}} {
-		if _, err := a.AddDependency(p, bad[0], bad[1], bad[2]); err == nil {
+		if _, err := a.AddDependency(context.Background(), p, bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("AddDependency%v succeeded", bad)
 		}
 	}
@@ -190,7 +191,7 @@ func TestAddDependencyMovesBetweenSectionsLikeTheTool(t *testing.T) {
 			if version == "" {
 				version = "1.0.0"
 			}
-			changes, err := a.AddDependency(p, tc.name, version, tc.kind)
+			changes, err := a.AddDependency(context.Background(), p, tc.name, version, tc.kind)
 			if tc.refused {
 				if err == nil || !strings.Contains(err.Error(), "first") {
 					t.Fatalf("err = %v, want a refusal", err)
@@ -258,7 +259,7 @@ func TestSavePrefixFollowsEachToolsSettings(t *testing.T) {
 			files[k] = v
 		}
 		a, p := toolProject(t, tc.tool, files)
-		changes, err := a.AddDependency(p, "left-pad", "1.3.0", "dependencies")
+		changes, err := a.AddDependency(context.Background(), p, "left-pad", "1.3.0", "dependencies")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +279,7 @@ func TestAddDependencySortsLikeTheTool(t *testing.T) {
 			if err := os.WriteFile(p.Manifest, []byte(data), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			changes, err := a.AddDependency(p, name, "1.0.0", "dependencies")
+			changes, err := a.AddDependency(context.Background(), p, name, "1.0.0", "dependencies")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,7 +338,7 @@ func TestAddDependencyUsesPnpmCatalogs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, p := toolProject(t, "pnpm", map[string]string{"package.json": pkg, "pnpm-workspace.yaml": tc.workspace})
-			changes, err := a.AddDependency(p, "mid", tc.version, "dependencies")
+			changes, err := a.AddDependency(context.Background(), p, "mid", tc.version, "dependencies")
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("err = %v, want %q", err, tc.err)
@@ -361,7 +362,7 @@ func TestAddDependencyUsesPnpmCatalogs(t *testing.T) {
 
 func TestAddDependencyQuotesScopedCatalogKeys(t *testing.T) {
 	a, p := toolProject(t, "pnpm", map[string]string{"package.json": `{"name":"p"}`, "pnpm-workspace.yaml": "catalogMode: strict\n"})
-	changes, err := a.AddDependency(p, "@corp/thing", "1.5.0", "devDependencies")
+	changes, err := a.AddDependency(context.Background(), p, "@corp/thing", "1.5.0", "devDependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestAddDependencyUsesBunCatalog(t *testing.T) {
 `
 	a, p := toolProject(t, "bun", map[string]string{"package.json": pkg})
 	for version, want := range map[string]string{"1.4.0": "catalog:", "2.0.0": "^2.0.0"} {
-		changes, err := a.AddDependency(p, "mid", version, "dependencies")
+		changes, err := a.AddDependency(context.Background(), p, "mid", version, "dependencies")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -402,7 +403,7 @@ func TestAddDependencyWritesTheWorkspaceMember(t *testing.T) {
 		"package.json":              `{"name":"root","workspaces":["packages/*"]}`,
 		"packages/app/package.json": "{\n  \"name\": \"app\"\n}\n",
 	}, "packages/app/package.json")
-	changes, err := a.AddDependency(p, "mid", "1.0.0", "dependencies")
+	changes, err := a.AddDependency(context.Background(), p, "mid", "1.0.0", "dependencies")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +416,7 @@ func removeAt(t *testing.T, a *Adapter, p ecosystem.Project, kind, name string) 
 	t.Helper()
 	for i, d := range p.Dependencies {
 		if d.Name == name && d.Kind == kind {
-			changes, err := a.RemoveDependency(p, i)
+			changes, err := a.RemoveDependency(context.Background(), p, i)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -460,17 +461,17 @@ func TestRemoveDependencyDropsAnEmptySectionExceptYarn1(t *testing.T) {
 
 func TestRemoveDependencyRefusesAStaleOrReferencedDeclaration(t *testing.T) {
 	a, p := toolProject(t, "npm", map[string]string{"package.json": `{"dependencies":{"foo":"^1.0.0"},"overrides":{"bar":{"foo":"$foo"}}}`})
-	if _, err := a.RemoveDependency(p, 0); err == nil || !strings.Contains(err.Error(), "$foo") {
+	if _, err := a.RemoveDependency(context.Background(), p, 0); err == nil || !strings.Contains(err.Error(), "$foo") {
 		t.Fatalf("err = %v", err)
 	}
 	a, p = toolProject(t, "npm", map[string]string{"package.json": `{"dependencies":{"foo":"^1.0.0"}}`})
 	if err := os.WriteFile(p.Manifest, []byte(`{"dependencies":{"foo":"^2.0.0"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RemoveDependency(p, 0); err == nil || !strings.Contains(err.Error(), "changed since") {
+	if _, err := a.RemoveDependency(context.Background(), p, 0); err == nil || !strings.Contains(err.Error(), "changed since") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := a.RemoveDependency(p, 5); err == nil {
+	if _, err := a.RemoveDependency(context.Background(), p, 5); err == nil {
 		t.Fatal("an index out of range must fail")
 	}
 }

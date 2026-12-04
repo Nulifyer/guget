@@ -562,9 +562,9 @@ func TestOracleAddMatchesLibmanInstall(t *testing.T) {
 			var changes []edit.Change
 			var err error
 			if c.source == "" {
-				changes, err = a.AddDependency(loadProject(t, a, guget), c.lib, c.version, "library")
+				changes, err = a.AddDependency(context.Background(), loadProject(t, a, guget), c.lib, c.version, "library")
 			} else {
-				changes, err = a.AddDependencySource(loadProject(t, a, guget), c.lib, c.version, "library", c.source)
+				changes, err = a.AddDependencySource(context.Background(), loadProject(t, a, guget), c.lib, c.version, "library", c.source)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -628,7 +628,7 @@ func TestOracleRemoveMatchesLibmanUninstall(t *testing.T) {
 			project := loadProject(t, a, guget)
 			name, _ := splitLibrary(c.lib)
 			index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == name })
-			changes, err := a.RemoveDependency(project, index)
+			changes, err := a.RemoveDependency(context.Background(), project, index)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -840,7 +840,7 @@ func TestOracleFilesystemProvider(t *testing.T) {
 	if _, err := a.Package(context.Background(), project, dep.Name); err == nil {
 		t.Error("Package listed versions for a filesystem library")
 	}
-	changes, err := a.RemoveDependency(project, index)
+	changes, err := a.RemoveDependency(context.Background(), project, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -934,7 +934,7 @@ func TestOracleRemoveDeletesWhatLibmanUninstallDeletes(t *testing.T) {
 			}
 			name, _ := splitLibrary(lib)
 			index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == name })
-			changes, err := a.RemoveDependency(project, index)
+			changes, err := a.RemoveDependency(context.Background(), project, index)
 			if err != nil {
 				t.Fatal(err)
 			}

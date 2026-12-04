@@ -805,24 +805,61 @@ type PackageManager interface {
 	Graph(ctx context.Context, project Project) (Graph, error)
 	// Registries lists the package sources project uses, public first.
 	Registries(project Project) []Registry
-	// AddKinds are the sections a dependency can be added to in project, in
-	// the ecosystem's words, the default first ("dependencies",
-	// "devDependencies"; "dependencies", "dev-dependencies"; "implementation",
-	// "testImplementation").
-	AddKinds(project Project) []string
-	// AddDependency plans declaring name at version in kind, written the way
-	// the project's package manager writes a new dependency (npm's save
-	// prefix, a bare Cargo version, a Go require line, the project's existing
-	// style for Python and Gradle). It refuses when name is already declared
-	// in that kind. Some ecosystems write more than one file (a Gradle version
-	// catalog and the build script).
-	AddDependency(project Project, name, version, kind string) ([]edit.Change, error)
+	// AddPlaces are where a dependency can be added in project, the default
+	// first: each a section ("dependencies", "devDependencies";
+	// "implementation", "testImplementation") of a file.
+	AddPlaces(project Project) []AddPlace
+	// AddDependency plans declaring name at version in kind (an AddPlace's
+	// Kind), written the way the project's package manager writes a new
+	// dependency (npm's save prefix, a bare Cargo version, a Go require
+	// line, the project's existing style for Python and Gradle). It refuses
+	// when name is already declared in that kind. Some ecosystems write more
+	// than one file (a Gradle version catalog and the build script). ctx
+	// limits any request or program the plan needs (NuGet's MSBuild
+	// evaluation).
+	AddDependency(ctx context.Context, project Project, name, version, kind string) ([]edit.Change, error)
 	// RemoveDependency plans deleting the declaration project.Dependencies[dep],
 	// keeping shared entries (catalog entries, version properties, workspace
 	// dependencies) that other declarations still use. It refuses, saying
 	// why, when the declaration cannot be removed by editing project's files
 	// (an inherited or vendored dependency).
-	RemoveDependency(project Project, dep int) ([]edit.Change, error)
+	RemoveDependency(ctx context.Context, project Project, dep int) ([]edit.Change, error)
+}
+
+// AddPlace is one place a new dependency can be declared.
+type AddPlace struct {
+	// File is the file the declaration goes in.
+	File string
+	// Kind is the section, in the ecosystem's words, that AddDependency
+	// takes.
+	Kind string
+	// Description says more about the place when Kind alone does not ("the
+	// socks extra"); usually empty.
+	Description string
+}
+
+// PlacesIn is kinds, in order, as places in file.
+func PlacesIn(file string, kinds ...string) []AddPlace {
+	if len(kinds) == 0 {
+		return nil
+	}
+	places := make([]AddPlace, len(kinds))
+	for i, kind := range kinds {
+		places[i] = AddPlace{File: file, Kind: kind}
+	}
+	return places
+}
+
+// PlaceKinds are the Kinds of places, in order.
+func PlaceKinds(places []AddPlace) []string {
+	if len(places) == 0 {
+		return nil
+	}
+	kinds := make([]string, len(places))
+	for i, p := range places {
+		kinds[i] = p.Kind
+	}
+	return kinds
 }
 
 // SourceChooser is a PackageManager whose new dependencies can come from
@@ -848,7 +885,7 @@ type SourceChooser interface {
 	// written the way the ecosystem's tool writes a dependency from that
 	// source (a LibMan "provider" field when it differs from the default, a
 	// Cargo `registry = "name"`).
-	AddDependencySource(project Project, name, version, kind, source string) ([]edit.Change, error)
+	AddDependencySource(ctx context.Context, project Project, name, version, kind, source string) ([]edit.Change, error)
 }
 
 // NewestMatching is the newest of versions, which are newest first, that

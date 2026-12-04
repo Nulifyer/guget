@@ -653,7 +653,7 @@ func TestAddMatchesTheTool(t *testing.T) {
 					out, toolErr := e.add(toolDir, tc.member, tc.pkg, tc.kind)
 					a := oracleAdapter(t)
 					p := loadProject(t, a, gugetDir, tc.member)
-					changes, err := a.AddDependency(p, tc.pkg, tc.version, tc.kind)
+					changes, err := a.AddDependency(context.Background(), p, tc.pkg, tc.version, tc.kind)
 					if tc.refuse[tool] {
 						if err == nil {
 							t.Fatalf("guget added %s; %s refuses or ignores it", tc.pkg, tool)
@@ -785,7 +785,7 @@ func TestRemoveMatchesTheTool(t *testing.T) {
 					if index < 0 {
 						t.Fatalf("no %s %s", tc.kind, tc.pkg)
 					}
-					changes, err := a.RemoveDependency(p, index)
+					changes, err := a.RemoveDependency(context.Background(), p, index)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -481,8 +481,8 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		return nil
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
-	return m.writeEcoChanges("Not removed", start, func(context.Context) ecoWrite {
-		plan, err := planEcoRemove(refs)
+	return m.writeEcoChanges("Not removed", start, func(ctx context.Context) ecoWrite {
+		plan, err := planEcoRemove(ctx, refs)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -539,8 +539,8 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 		m.eco.pending.addName(p.project.Manifest, name, kind)
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
-	return m.writeEcoChanges("Not added", start, func(context.Context) ecoWrite {
-		plan, err := planEcoAddFrom(targets, kinds, name, version, from)
+	return m.writeEcoChanges("Not added", start, func(ctx context.Context) ecoWrite {
+		plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, from)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -588,7 +588,7 @@ func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []
 	if err != nil {
 		return m.refusalStatus("Not added", err.Error())
 	}
-	kinds := pm.AddKinds(kindProject.project)
+	kinds := ecosystem.PlaceKinds(pm.AddPlaces(kindProject.project))
 	if len(kinds) == 0 {
 		return m.refusalStatus("Not added", ecoProjectName(kindProject)+" offers no section to add a package to")
 	}

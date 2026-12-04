@@ -308,7 +308,7 @@ func TestRemoveDependencyDeletesTheFilesLibmanInstalled(t *testing.T) {
 	root := filepath.Dir(p.Manifest)
 	remove := func(name string) []string {
 		t.Helper()
-		changes, err := a.RemoveDependency(p, indexOf(p, name))
+		changes, err := a.RemoveDependency(context.Background(), p, indexOf(p, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -341,7 +341,7 @@ func TestRemoveDependencyDeletesTheFilesLibmanInstalled(t *testing.T) {
 		t.Errorf("removing literal files asked %v", after[before:])
 	}
 
-	changes, err := a.RemoveDependency(p, indexOf(p, "jquery"))
+	changes, err := a.RemoveDependency(context.Background(), p, indexOf(p, "jquery"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestRemoveDependencyWithoutFilesOnDiskAsksNoProvider(t *testing.T) {
 	f := &fakeProviders{}
 	a := f.serve(t)
 	p := project(t, a, map[string]string{"libman.json": `{"defaultProvider":"cdnjs","libraries":[{"library":"jquery@3.7.1","destination":"wwwroot/lib/jquery"}]}`})
-	changes, err := a.RemoveDependency(p, 0)
+	changes, err := a.RemoveDependency(context.Background(), p, 0)
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("changes = %d, %v; want the libman.json edit alone", len(changes), err)
 	}
@@ -380,7 +380,7 @@ func TestRemoveDependencyRefusesWhenTheFilesCannotBeListed(t *testing.T) {
 		"libman.json":                  `{"defaultProvider":"cdnjs","libraries":[{"library":"jquery@3.7.1","destination":"wwwroot/lib/jquery"}]}`,
 		"wwwroot/lib/jquery/jquery.js": "x",
 	})
-	if _, err := a.RemoveDependency(p, 0); err == nil || !strings.Contains(err.Error(), "couldn't list the files of jquery 3.7.1") {
+	if _, err := a.RemoveDependency(context.Background(), p, 0); err == nil || !strings.Contains(err.Error(), "couldn't list the files of jquery 3.7.1") {
 		t.Errorf("RemoveDependency = %v", err)
 	}
 }
@@ -401,7 +401,7 @@ func TestRemoveDependencyDeletesFilesystemLibraryFiles(t *testing.T) {
 	})
 	root := filepath.Dir(p.Manifest)
 	for name, want := range map[string]string{"vendor/widgets/": "wwwroot/widgets/a.js", "vendor/one.js": "wwwroot/one/renamed.js"} {
-		changes, err := a.RemoveDependency(p, indexOf(p, name))
+		changes, err := a.RemoveDependency(context.Background(), p, indexOf(p, name))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -41,9 +41,9 @@ func project(t *testing.T, a *Adapter, files map[string]string) ecosystem.Projec
 func addResult(t *testing.T, p ecosystem.Project, name, version, source string) string {
 	t.Helper()
 	a := New(Options{})
-	changes, err := a.AddDependencySource(p, name, version, "library", source)
+	changes, err := a.AddDependencySource(context.Background(), p, name, version, "library", source)
 	if source == "" {
-		changes, err = a.AddDependency(p, name, version, "")
+		changes, err = a.AddDependency(context.Background(), p, name, version, "")
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -188,13 +188,13 @@ func TestAddDependencyRefuses(t *testing.T) {
 		{"lodash@4.17.21", "4.17.21", "library", "cdnjs", "without a version"},
 		{"", "1.0.0", "library", "cdnjs", "no library name"},
 	} {
-		if _, err := a.AddDependencySource(p, c.name, c.version, c.kind, c.source); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := a.AddDependencySource(context.Background(), p, c.name, c.version, c.kind, c.source); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("AddDependencySource(%q, %q, %q, %q) = %v, want an error about %q", c.name, c.version, c.kind, c.source, err, c.want)
 		}
 	}
 	// A project with only vendored copies has no libman.json to add to.
 	vendored := project(t, a, map[string]string{"Web.csproj": "<Project/>", "wwwroot/lib/jquery/jquery.js": "/*! jQuery v3.7.1 */"})
-	if _, err := a.AddDependency(vendored, "bootstrap", "5.3.3", "library"); err == nil || !strings.Contains(err.Error(), "libman init") {
+	if _, err := a.AddDependency(context.Background(), vendored, "bootstrap", "5.3.3", "library"); err == nil || !strings.Contains(err.Error(), "libman init") {
 		t.Errorf("vendored-only add = %v, want a libman init hint", err)
 	}
 }
@@ -262,7 +262,7 @@ func TestRemoveDependencyWritesWhatLibmanUninstallWrites(t *testing.T) {
 	}
 	remove := func(p ecosystem.Project, i int) string {
 		t.Helper()
-		changes, err := a.RemoveDependency(p, i)
+		changes, err := a.RemoveDependency(context.Background(), p, i)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -309,15 +309,15 @@ func TestRemoveDependencyRefuses(t *testing.T) {
 	a := New(Options{})
 	p := project(t, a, map[string]string{"libman.json": canonical, "Web.csproj": "<Project/>", "wwwroot/lib/bootstrap/bootstrap.js": "/*! Bootstrap v5.3.3 */"})
 	vendored := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Kind == "vendored" })
-	if _, err := a.RemoveDependency(p, vendored); err == nil || !strings.Contains(err.Error(), "delete its folder") {
+	if _, err := a.RemoveDependency(context.Background(), p, vendored); err == nil || !strings.Contains(err.Error(), "delete its folder") {
 		t.Errorf("vendored remove = %v", err)
 	}
-	if _, err := a.RemoveDependency(p, len(p.Dependencies)); err == nil {
+	if _, err := a.RemoveDependency(context.Background(), p, len(p.Dependencies)); err == nil {
 		t.Error("an index out of range was accepted")
 	}
 	// The file changed after Load: the entry is no longer what was read.
 	os.WriteFile(p.Manifest, []byte(strings.Replace(canonical, "jquery@3.7.1", "jquery@3.6.0", 1)), 0o644)
-	if _, err := a.RemoveDependency(p, 0); err == nil || !strings.Contains(err.Error(), "changed since") {
+	if _, err := a.RemoveDependency(context.Background(), p, 0); err == nil || !strings.Contains(err.Error(), "changed since") {
 		t.Errorf("stale remove = %v", err)
 	}
 }
@@ -514,8 +514,8 @@ func TestGraphRegistriesKindsAndDependencies(t *testing.T) {
 		t.Errorf("registries = %v, want %v", regs, want)
 	}
 
-	if got, want := a.AddKinds(p), []string{"library"}; !slices.Equal(got, want) {
-		t.Errorf("AddKinds = %v, want %v", got, want)
+	if got, want := ecosystem.PlaceKinds(a.AddPlaces(p)), []string{"library"}; !slices.Equal(got, want) {
+		t.Errorf("AddPlaces = %v, want %v", got, want)
 	}
 	if got, want := a.AddSources(p), []string{"jsdelivr", "cdnjs", "unpkg"}; !slices.Equal(got, want) {
 		t.Errorf("AddSources = %v, want %v", got, want)

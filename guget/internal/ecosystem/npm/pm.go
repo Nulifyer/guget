@@ -59,12 +59,12 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 	return out
 }
 
-// AddKinds are the package.json sections every package manager's add
+// AddPlaces are the package.json sections every package manager's add
 // command can write: dependencies (the default), devDependencies (-D),
 // peerDependencies (--save-peer, --peer, -P), and optionalDependencies (-O,
 // --optional).
-func (a *Adapter) AddKinds(ecosystem.Project) []string {
-	return append([]string(nil), dependencySections...)
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, dependencySections...)
 }
 
 // searchResponse is the registry's /-/v1/search answer.

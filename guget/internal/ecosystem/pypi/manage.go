@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,7 +16,7 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// optionalPrefix marks an AddKinds entry that adds to an extra:
+// optionalPrefix marks an addKinds entry that adds to an extra:
 // "optional:socks" is [project.optional-dependencies] socks.
 const optionalPrefix = "optional:"
 
@@ -97,11 +98,23 @@ func (d *tomlDoc) has(path ...string) bool {
 	return false
 }
 
-// AddKinds lists where a dependency can go: the project's dependencies,
+// addKinds lists where a dependency can go: the project's dependencies,
 // then the dev group, the other dependency groups, and the extras (as
 // "optional:<extra>") the manifest already has. A requirements file has
 // one list.
-func (a *Adapter) AddKinds(project ecosystem.Project) []string {
+// AddPlaces are addKinds in project's manifest; an extra's place says
+// which extra it is.
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	places := ecosystem.PlacesIn(project.Manifest, a.addKinds(project)...)
+	for i, p := range places {
+		if extra, ok := strings.CutPrefix(p.Kind, optionalPrefix); ok {
+			places[i].Description = "the " + extra + " extra"
+		}
+	}
+	return places
+}
+
+func (a *Adapter) addKinds(project ecosystem.Project) []string {
 	kinds := []string{"dependencies"}
 	if filepath.Base(project.Manifest) != "pyproject.toml" {
 		return kinds
@@ -139,9 +152,9 @@ func (a *Adapter) AddKinds(project ecosystem.Project) []string {
 
 // AddDependency declares name at version the way the project's tool would:
 // uv add, poetry add, or pdm add for a pyproject.toml, and a name==version
-// line for a requirements file. kind is one of AddKinds, a new dependency
+// line for a requirements file. kind is one of addKinds, a new dependency
 // group's name, or "optional:<extra>" for a new extra.
-func (a *Adapter) AddDependency(project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	name = strings.TrimSpace(name)
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q is not a Python package name", name)
@@ -668,7 +681,7 @@ func checked(data []byte) ([]byte, error) {
 // RemoveDependency deletes the declaration project.Dependencies[dep] the
 // way uv remove or poetry remove does, and for a requirements file deletes
 // its line.
-func (a *Adapter) RemoveDependency(project ecosystem.Project, index int) ([]edit.Change, error) {
+func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return nil, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
 	}

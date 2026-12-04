@@ -668,10 +668,15 @@ func describeContent(content string) string {
 // (the default, written without a <scope>), test, provided, runtime.
 var mavenScopes = []string{"compile", "test", "provided", "runtime"}
 
-// AddKinds are Maven scopes for a POM, and Gradle configurations for a
+// addKinds are Maven scopes for a POM, and Gradle configurations for a
 // build script: implementation, api where the java-library or Android
 // library plugin provides it, testImplementation, compileOnly, runtimeOnly.
-func (a *Adapter) AddKinds(project ecosystem.Project) []string {
+// AddPlaces are addKinds in project's POM or build script.
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, a.addKinds(project)...)
+}
+
+func (a *Adapter) addKinds(project ecosystem.Project) []string {
 	if project.Tool != "gradle" {
 		return slices.Clone(mavenScopes)
 	}

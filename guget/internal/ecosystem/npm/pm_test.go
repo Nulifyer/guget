@@ -227,11 +227,11 @@ func TestRegistriesNamePublicFirstWithOrigins(t *testing.T) {
 	}
 }
 
-func TestAddKindsDefaultFirst(t *testing.T) {
+func TestAddPlacesDefaultFirst(t *testing.T) {
 	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
-	got := a.AddKinds(ecosystem.Project{})
+	got := ecosystem.PlaceKinds(a.AddPlaces(ecosystem.Project{}))
 	if strings.Join(got, ",") != "dependencies,devDependencies,peerDependencies,optionalDependencies" {
-		t.Errorf("AddKinds = %v", got)
+		t.Errorf("AddPlaces = %v", got)
 	}
 }
 

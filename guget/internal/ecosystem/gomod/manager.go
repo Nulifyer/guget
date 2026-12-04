@@ -343,10 +343,15 @@ func (c *proxyClient) hasCredentials(proxy string) bool {
 	return c.auth.usable(ctx, proxy)
 }
 
-// AddKinds is "require" for a go.mod: Go has no separate sections such as
+// addKinds is "require" for a go.mod: Go has no separate sections such as
 // dev dependencies, and "// indirect" is the go command's to write. A
 // go.work declares no requirements.
-func (a *Adapter) AddKinds(project ecosystem.Project) []string {
+// AddPlaces are addKinds in project's go.mod.
+func (a *Adapter) AddPlaces(project ecosystem.Project) []ecosystem.AddPlace {
+	return ecosystem.PlacesIn(project.Manifest, a.addKinds(project)...)
+}
+
+func (a *Adapter) addKinds(project ecosystem.Project) []string {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil
 	}
