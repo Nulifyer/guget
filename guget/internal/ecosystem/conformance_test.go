@@ -53,6 +53,9 @@ type fixture struct {
 	// Empty when the adapter rightly asks no registry (GOPRIVATE).
 	privateAsked []string
 	privateReg   *fakeServer
+	// router carries every request the adapter makes, so the PackageManager
+	// privacy rule can see which hosts heard which names.
+	router *router
 	// bump is a version UpdateVersion moves every editable dependency to.
 	bump string
 	// skip maps a rule to a known adapter finding; that rule is skipped
@@ -223,6 +226,74 @@ func conform(t *testing.T, f *fixture) {
 		}
 	})
 
+	t.Run("PackageManager", func(t *testing.T) {
+		pm, ok := a.(ecosystem.PackageManager)
+		if !ok {
+			t.Fatalf("%T does not implement ecosystem.PackageManager", a)
+		}
+		ctx := context.Background()
+		// A private package's name stays private through every method that
+		// asks a registry about a declared package. A refusal is fine; a
+		// request to a public host naming the package is not.
+		for _, name := range f.private {
+			t.Run("Privacy/"+name, func(t *testing.T) {
+				skipKnown(t, "PackageManager/Privacy/"+name)
+				for _, p := range projects {
+					for _, d := range p.Dependencies {
+						if d.Name != name {
+							continue
+						}
+						_, _ = pm.Package(ctx, p, name)
+						version := d.Resolved
+						if version == "" {
+							version = f.bump
+						}
+						_, _ = pm.Dependencies(ctx, p, name, version)
+					}
+				}
+				if hits := f.router.heardBy(name); len(hits) > 0 {
+					t.Errorf("private package %s reached a public host: %q", name, hits)
+				}
+				if slices.Contains(f.osv.names(), name) {
+					t.Errorf("private package %s reached OSV", name)
+				}
+			})
+		}
+		t.Run("Registries", func(t *testing.T) {
+			skipKnown(t, "PackageManager/Registries")
+			for _, p := range projects {
+				regs := pm.Registries(p)
+				if len(regs) == 0 {
+					t.Errorf("%s: Registries is empty", p.Manifest)
+				}
+				for _, r := range regs {
+					if u, err := url.Parse(r.URL); err == nil && u.User != nil {
+						t.Errorf("%s: Registries returns credentials in %q", p.Manifest, r.URL)
+					}
+				}
+			}
+		})
+		t.Run("AddKinds", func(t *testing.T) {
+			skipKnown(t, "PackageManager/AddKinds")
+			for _, p := range projects {
+				for _, k := range pm.AddKinds(p) {
+					if k == "" {
+						t.Errorf("%s: AddKinds contains an empty kind", p.Manifest)
+					}
+				}
+			}
+		})
+		if sc, ok := a.(ecosystem.SourceChooser); ok {
+			t.Run("AddSources", func(t *testing.T) {
+				for _, p := range projects {
+					if kinds := pm.AddKinds(p); len(kinds) > 0 && len(sc.AddSources(p)) == 0 {
+						t.Errorf("%s: a project that can add dependencies lists no AddSources", p.Manifest)
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("UpdateVersion", func(t *testing.T) {
 		skipKnown(t, "UpdateVersion")
 		edited := 0
@@ -322,7 +393,7 @@ func npmFixture(t *testing.T) *fixture {
 	})
 	a := npm.New(npm.Options{HTTP: rt, Home: t.TempDir(), Env: envOf(nil), OSV: o.client(rt)})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"@acme/secret", "internal-tool"}, public: []string{"left-pad", "is-odd"},
 		privateReg: private, privateAsked: []string{"secret", "internal-tool"},
 		bump: "9.9.9",
@@ -351,7 +422,7 @@ func libmanFixture(t *testing.T) *fixture {
 	reg := npm.New(npm.Options{HTTP: rt, Home: t.TempDir(), Env: envOf(nil), OSV: o.client(rt)}).Registry()
 	a := libman.New(libman.Options{NPM: reg, HTTP: rt, CdnjsAPI: cdnjs.URL() + "/"})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"acme-internal", "acme-widgets"}, public: []string{"jquery"},
 		privateReg: private, privateAsked: []string{"acme-internal"},
 		bump: "3.7.1",
@@ -414,7 +485,7 @@ func goPrivateFixture(t *testing.T) *fixture {
 	env := map[string]string{"GOPRIVATE": "corp.example.com", "HOME": t.TempDir(), "GOENV": "off"}
 	a := gomod.New(gomod.Options{HTTP: rt, Env: envOf(env), OSV: o.client(rt)})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"corp.example.com/secret"}, public: []string{"github.com/pub/lib"},
 		privateReg: private, bump: "v1.9.9",
 	}
@@ -431,7 +502,7 @@ func goPrivateProxyFixture(t *testing.T) *fixture {
 	env := map[string]string{"GOPROXY": private.URL(), "HOME": t.TempDir(), "GOENV": "off"}
 	a := gomod.New(gomod.Options{HTTP: rt, Env: envOf(env), OSV: o.client(rt)})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private:    []string{"corp.example.com/secret", "github.com/pub/lib"},
 		privateReg: private, privateAsked: []string{"corp.example.com/secret/@", "github.com/pub/lib/@"},
 		bump: "v1.9.9",
@@ -512,7 +583,7 @@ dependencies = ["internal-fork"]
 	})
 	a := cargo.New(cargo.Options{HTTP: rt, Index: public.URL() + "/", OSV: o.client(rt), Home: t.TempDir(), Env: envOf(nil)})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"corp-lib", "internal-fork"}, public: []string{"serde"},
 		privateReg: private, privateAsked: []string{"/alt/", "/mirror/"},
 		bump: "9.9.9",
@@ -573,7 +644,7 @@ source = { editable = "." }
 		Home: filepath.Join(root, "home"), SystemConfigDir: filepath.Join(root, "etc"),
 	})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"corp-utils", "corp-extra"}, public: []string{"requests"},
 		privateReg: private, privateAsked: []string{"corp-utils", "corp-extra"},
 		bump: "9.9.9",
@@ -639,9 +710,12 @@ dependencies {
 	a := maven.New(maven.Options{
 		HTTP: rt, Central: public.URL() + "/central/", Google: public.URL() + "/google/", PluginPortal: public.URL() + "/portal/",
 		OSV: o.client(rt), MavenSettings: filepath.Join(t.TempDir(), "settings.xml"),
+		// Keep the fixture away from the real Maven installation's settings
+		// and ~/.gradle/gradle.properties.
+		MavenGlobalSettings: filepath.Join(t.TempDir(), "none.xml"), GradleUserHome: t.TempDir(),
 	})
 	return &fixture{
-		adapter: a, root: root, osv: o,
+		adapter: a, root: root, osv: o, router: rt,
 		private: []string{"com.acme:secret", "com.acme:gradle-secret"}, public: []string{"junit:junit", "com.google.guava:guava"},
 		privateReg: private, privateAsked: []string{"/com/acme/secret/", "/com/acme/gradle-secret/"},
 		bump: "99.0.0",
@@ -756,6 +830,33 @@ type router struct {
 	t      *testing.T
 	hosts  map[string]*fakeServer
 	direct *http.Client
+	mu     sync.Mutex
+	log    []string // "host path?query", unescaped, as the adapter sent it
+}
+
+// publicHosts are the ecosystems' public services. A private package's name
+// must never reach one of them.
+var publicHosts = []string{
+	"registry.npmjs.org", "registry.yarnpkg.com", "api.cdnjs.com", "data.jsdelivr.com", "cdn.jsdelivr.net", "unpkg.com",
+	"proxy.golang.org", "sum.golang.org", "pkg.go.dev",
+	"index.crates.io", "crates.io", "static.crates.io",
+	"pypi.org", "files.pythonhosted.org",
+	"repo.maven.apache.org", "repo1.maven.org", "search.maven.org", "central.sonatype.com", "plugins.gradle.org",
+	"api.osv.dev",
+}
+
+// heardBy lists the requests to public hosts that mention name.
+func (r *router) heardBy(name string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var hits []string
+	for _, line := range r.log {
+		host, rest, _ := strings.Cut(line, " ")
+		if slices.Contains(publicHosts, host) && strings.Contains(strings.ToLower(rest), strings.ToLower(name)) {
+			hits = append(hits, line)
+		}
+	}
+	return hits
 }
 
 func newRouter(t *testing.T, hosts map[string]*fakeServer) *router {
@@ -763,6 +864,13 @@ func newRouter(t *testing.T, hosts map[string]*fakeServer) *router {
 }
 
 func (r *router) Do(req *http.Request) (*http.Response, error) {
+	target := req.URL.Path
+	if q, err := url.QueryUnescape(req.URL.RawQuery); err == nil && q != "" {
+		target += "?" + q
+	}
+	r.mu.Lock()
+	r.log = append(r.log, req.URL.Hostname()+" "+target)
+	r.mu.Unlock()
 	if f := r.hosts[req.URL.Hostname()]; f != nil {
 		target, _ := url.Parse(f.URL())
 		clone := req.Clone(req.Context())
