@@ -201,6 +201,9 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 		versions        []string
 		answered        string
 		err             error
+		// list is versions as Assess reports them, built on first use and
+		// shared by every dependency the job answers.
+		list []ecosystem.PublishedVersion
 	}
 	type use struct {
 		i, j int
@@ -309,6 +312,10 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 			current = Versioning{}.Floor(dep.EffectiveSpec)
 		}
 		result.Latest = pickLatest(u.job.versions, current)
+		if u.job.list == nil {
+			u.job.list = publishedVersions(u.job.versions)
+		}
+		result.Versions = u.job.list
 		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
 		switch {
 		case !a.public(u.job.answered):

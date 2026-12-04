@@ -132,6 +132,25 @@ func TestVersionReason(t *testing.T) {
 	}
 }
 
+func TestPinnedSpec(t *testing.T) {
+	for spec, want := range map[string]bool{
+		"[1.2.3]":     true,
+		"[ 1.2.3 ]":   true,
+		"1.2.3!!":     true,
+		"1.2.3":       false,
+		"[1.0,2.0)":   false,
+		"[1.0,)":      false,
+		"[1.0,2.0)!!": false,
+		"1.+!!":       false,
+		"${v}!!":      false,
+		"":            false,
+	} {
+		if got := pinnedSpec(spec); got != want {
+			t.Errorf("pinnedSpec(%q) = %v, want %v", spec, got, want)
+		}
+	}
+}
+
 func TestPickLatest(t *testing.T) {
 	versions := []string{"1.0", "1.1", "2.0.0-RC1", "1.2", "2.0.0-M1", "1.10", "3.0.0-SNAPSHOT"}
 	if got := pickLatest(versions, "1.0"); got != "1.10" {
@@ -145,5 +164,29 @@ func TestPickLatest(t *testing.T) {
 	}
 	if got := pickLatest([]string{"0.1-alpha"}, "0.1-alpha"); got != "0.1-alpha" {
 		t.Errorf("only prerelease = %q", got)
+	}
+}
+
+func TestLoadMarksExactPins(t *testing.T) {
+	a, _ := newTestAdapter(t, &fakeRepos{t: t, hits: map[string]int{}, versions: map[string][]string{}, statuses: map[string][]int{}})
+	root := writeTree(t, map[string]string{
+		"pom.xml": `<project><groupId>g</groupId><artifactId>app</artifactId><version>1</version><dependencies>
+  <dependency><groupId>com.example</groupId><artifactId>pinned</artifactId><version>[1.2.3]</version></dependency>
+  <dependency><groupId>com.example</groupId><artifactId>ranged</artifactId><version>[1.0,2.0)</version></dependency>
+  <dependency><groupId>com.example</groupId><artifactId>plain</artifactId><version>1.2.3</version></dependency>
+</dependencies></project>`,
+		"gradle-app/build.gradle": "dependencies {\n    implementation 'com.example:strict:1.2.3!!'\n    implementation 'com.example:loose:1.2.3'\n}\n",
+	})
+	pinned := map[string]bool{}
+	for _, p := range loadTree(t, a, root) {
+		for _, d := range p.Dependencies {
+			pinned[d.Name] = d.Pinned
+		}
+	}
+	want := map[string]bool{"com.example:pinned": true, "com.example:ranged": false, "com.example:plain": false, "com.example:strict": true, "com.example:loose": false}
+	for name, w := range want {
+		if got, ok := pinned[name]; !ok || got != w {
+			t.Errorf("%s: Pinned = %v (loaded %v), want %v", name, got, ok, w)
+		}
 	}
 }

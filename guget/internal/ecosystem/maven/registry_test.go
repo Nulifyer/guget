@@ -257,6 +257,31 @@ func TestAssess(t *testing.T) {
 		}
 	}
 
+	// Versions lists the metadata's versions newest first, and dependencies
+	// answered by the same lookup share one list.
+	shared := map[string][]ecosystem.PublishedVersion{}
+	for i, p := range projects {
+		for j, d := range p.Dependencies {
+			if d.Name == "com.example:shared" {
+				shared[p.Name] = out[i][j].Versions
+			}
+		}
+	}
+	var listed []string
+	for _, v := range shared["a"] {
+		if v.Prerelease {
+			listed = append(listed, v.Version+"(pre)")
+		} else {
+			listed = append(listed, v.Version)
+		}
+	}
+	if g := strings.Join(listed, " "); g != "2.0.0-SNAPSHOT(pre) 2.0-RC1(pre) 1.2 1.1 1.0" {
+		t.Errorf("com.example:shared Versions = %s", g)
+	}
+	if b := shared["b"]; len(b) == 0 || &b[0] != &shared["a"][0] {
+		t.Error("projects a and b do not share com.example:shared's version list")
+	}
+
 	// Only artifacts a public repository answered for go to OSV: never one
 	// found only in the project's own repository, nor plugin markers.
 	repos.mu.Lock()

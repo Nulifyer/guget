@@ -599,6 +599,7 @@ func (a *Adapter) pomDependency(set *pomSet, p *pomFile, d pomDecl) ecosystem.De
 	if isPlainVersion(dep.EffectiveSpec) {
 		dep.Resolved = dep.EffectiveSpec
 	}
+	dep.Pinned = pinnedSpec(dep.EffectiveSpec)
 	if info.reason != "" {
 		dep.Edit.Reason = info.reason
 	} else {

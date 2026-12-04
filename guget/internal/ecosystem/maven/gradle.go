@@ -593,6 +593,7 @@ func (a *Adapter) finishGradleDep(dep *ecosystem.Dependency, b *gradleBuild, gp 
 	} else if isPlainVersion(dep.EffectiveSpec) {
 		dep.Resolved = dep.EffectiveSpec
 	}
+	dep.Pinned = pinnedSpec(dep.EffectiveSpec)
 	group, _, _ := strings.Cut(dep.Name, ":")
 	dep.Source = a.repoFor(group)
 	if plugin {

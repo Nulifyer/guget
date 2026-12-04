@@ -295,6 +295,22 @@ func isAlnum(c byte) bool {
 	return isDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// pinnedSpec reports whether spec names one exact version the build tool
+// holds to whatever else asks for: Maven's single-version range "[1.2.3]",
+// or Gradle's strict "1.2.3!!".
+func pinnedSpec(spec string) bool {
+	spec = strings.TrimSpace(spec)
+	if v, ok := strings.CutSuffix(spec, "!!"); ok {
+		return isPlainVersion(v)
+	}
+	if inner, ok := strings.CutPrefix(spec, "["); ok {
+		if inner, ok := strings.CutSuffix(inner, "]"); ok {
+			return isPlainVersion(strings.TrimSpace(inner))
+		}
+	}
+	return false
+}
+
 // versionReason explains why spec cannot be edited, or is empty when it is
 // a plain version.
 func versionReason(spec string) string {
