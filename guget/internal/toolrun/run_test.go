@@ -1,0 +1,267 @@
+package toolrun
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/logging"
+)
+
+// The test binary doubles as the fake tool: with GUGET_TOOLRUN_FAKE set it
+// runs the mode named there instead of the tests.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("GUGET_TOOLRUN_FAKE"); mode != "" {
+		os.Exit(fakeTool(mode))
+	}
+	os.Exit(m.Run())
+}
+
+func fakeTool(mode string) int {
+	switch mode {
+	case "lines":
+		for i := 1; i <= 100; i++ {
+			fmt.Printf("line %d\n", i)
+		}
+		fmt.Fprintln(os.Stderr, "token=hunter22 on stderr")
+		return 3
+	case "ok":
+		fmt.Print("first\r\nsecond\rthird")
+		return 0
+	case "stdin":
+		data, err := io.ReadAll(os.Stdin)
+		fmt.Printf("read %d bytes, err %v\n", len(data), err)
+		return 0
+	case "hang":
+		fmt.Println("waiting forever")
+		time.Sleep(time.Hour)
+	case "parent":
+		// Start a child that outlives this process unless the whole tree
+		// is stopped, and say its process ID.
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "GUGET_TOOLRUN_FAKE=hang")
+		if err := child.Start(); err != nil {
+			fmt.Println("error", err)
+			return 1
+		}
+		fmt.Printf("child %d\n", child.Process.Pid)
+		time.Sleep(time.Hour)
+	}
+	return 2
+}
+
+func fake(mode string) Command {
+	return Command{Argv: []string{os.Args[0]}, Env: []string{"GUGET_TOOLRUN_FAKE=" + mode}}
+}
+
+// captureLog sends the logger's output at level to a buffer for the test.
+func captureLog(t *testing.T, level logging.Level) *syncBuffer {
+	t.Helper()
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	buf := &syncBuffer{}
+	logging.SetOutput(buf)
+	logging.SetLevel(level)
+	return buf
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestRunLogsEachLineAndTheOutcome(t *testing.T) {
+	log := captureLog(t, logging.LevelDebug)
+	ok := fake("ok")
+	ok.Dir = t.TempDir()
+	result := Run(context.Background(), ok, Options{Label: "Updating x.lock", Capture: true})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if got := strings.Join(result.Tail, "|"); got != "first|second|third" {
+		t.Fatalf("tail %q", got)
+	}
+	if string(result.Output) != "first\r\nsecond\rthird" {
+		t.Fatalf("output %q", result.Output)
+	}
+	text := log.String()
+	for _, want := range []string{"[INFO]", "Updating x.lock: started " + os.Args[0], "(in " + ok.Dir + ")", ": first", ": second", ": third", "Updating x.lock: finished", "(exit status 0)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("log lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestRunKeepsTheLastLinesOfAFailureAndRedactsThem(t *testing.T) {
+	log := captureLog(t, logging.LevelWarn)
+	var shown bytes.Buffer
+	result := Run(context.Background(), fake("lines"), Options{Output: &shown})
+	var exit *exec.ExitError
+	if !errors.As(result.Err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("err %v", result.Err)
+	}
+	if len(result.Tail) != TailLines || result.Tail[0] != "line 62" || result.Tail[TailLines-1] != "token=hunter22 on stderr" {
+		t.Fatalf("tail %q", result.Tail)
+	}
+	if !strings.Contains(shown.String(), "line 1\n") {
+		t.Fatal("Output did not receive the tool's output")
+	}
+	text := log.String()
+	if !strings.Contains(text, "[WARN]") || !strings.Contains(text, "failed after") || !strings.Contains(text, "(exit status 3)") || !strings.Contains(text, "line 99\nline 100\n") {
+		t.Fatalf("warning:\n%s", text)
+	}
+	if strings.Contains(text, "hunter22") || strings.Contains(text, "line 61\n") {
+		t.Fatalf("warning shows a secret or more than the tail:\n%s", text)
+	}
+}
+
+func TestRunGivesTheToolNoInput(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	result := Run(context.Background(), fake("stdin"), Options{Timeout: 10 * time.Second})
+	if result.Err != nil || len(result.Tail) != 1 || result.Tail[0] != "read 0 bytes, err <nil>" {
+		t.Fatalf("%v %q", result.Err, result.Tail)
+	}
+}
+
+func TestRunStopsAToolPastItsTimeLimit(t *testing.T) {
+	log := captureLog(t, logging.LevelWarn)
+	start := time.Now()
+	result := Run(context.Background(), fake("hang"), Options{Label: "Restoring", Timeout: 300 * time.Millisecond})
+	if !result.TimedOut() || result.Stopped() {
+		t.Fatalf("err %v", result.Err)
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Fatalf("stopping took %s", took)
+	}
+	if !strings.Contains(result.Err.Error(), "did not finish within 300ms") {
+		t.Fatalf("message %q", result.Err)
+	}
+	if text := log.String(); !strings.Contains(text, "[ERROR]") || !strings.Contains(text, "timed out after") || !strings.Contains(text, "waiting forever") {
+		t.Fatalf("log:\n%s", text)
+	}
+}
+
+func TestRunStopsWhenTheCallerCancels(t *testing.T) {
+	log := captureLog(t, logging.LevelInfo)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	result := Run(ctx, fake("hang"), Options{})
+	if !result.Stopped() || result.TimedOut() || !errors.Is(result.Err, context.Canceled) {
+		t.Fatalf("err %v", result.Err)
+	}
+	if text := log.String(); !strings.Contains(text, "stopped "+os.Args[0]) {
+		t.Fatalf("log:\n%s", text)
+	}
+}
+
+func TestRunStopsEveryProcessTheToolStarted(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pids := make(chan int, 1)
+	reader, writer := io.Pipe()
+	go func() {
+		buf := make([]byte, 256)
+		var seen string
+		for {
+			n, err := reader.Read(buf)
+			seen += string(buf[:n])
+			if i := strings.Index(seen, "child "); i >= 0 {
+				if end := strings.IndexByte(seen[i:], '\n'); end > 0 {
+					pid, _ := strconv.Atoi(seen[i+len("child ") : i+end])
+					pids <- pid
+					io.Copy(io.Discard, reader)
+					return
+				}
+			}
+			if err != nil {
+				pids <- 0
+				return
+			}
+		}
+	}()
+	done := make(chan Result, 1)
+	go func() { done <- Run(ctx, fake("parent"), Options{Output: writer}) }()
+	var pid int
+	select {
+	case pid = <-pids:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fake tool did not start its child")
+	}
+	if pid == 0 {
+		t.Fatal("no child process ID")
+	}
+	cancel()
+	select {
+	case result := <-done:
+		if !result.Stopped() {
+			t.Fatalf("err %v", result.Err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not return after the cancel")
+	}
+	writer.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for processAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child process %d outlived the stopped tool", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRunNamesAMissingTool(t *testing.T) {
+	log := captureLog(t, logging.LevelWarn)
+	result := Run(context.Background(), Command{Argv: []string{"guget-no-such-tool"}}, Options{})
+	var missing *NotFoundError
+	if !errors.As(result.Err, &missing) || !errors.Is(result.Err, exec.ErrNotFound) || result.Err.Error() != "guget-no-such-tool is not installed or not on PATH" {
+		t.Fatalf("err %v", result.Err)
+	}
+	if !strings.Contains(log.String(), "could not run guget-no-such-tool") {
+		t.Fatalf("log:\n%s", log)
+	}
+}
+
+func TestFormatDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		850 * time.Millisecond:         "850ms",
+		12 * time.Second:               "12s",
+		125 * time.Second:              "2m05s",
+		10 * time.Minute:               "10m",
+		2 * time.Hour:                  "2h",
+		time.Hour + 2*time.Minute + 59: "1h02m",
+	} {
+		if got := FormatDuration(d); got != want {
+			t.Errorf("FormatDuration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestToolName(t *testing.T) {
+	for in, want := range map[string]string{"npm": "npm", `C:\Program Files\nodejs\npm.cmd`: "npm", "/usr/bin/dotnet": "dotnet", "gradlew.bat": "gradlew", "x.y": "x.y"} {
+		if got := toolName(in); got != want {
+			t.Errorf("toolName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

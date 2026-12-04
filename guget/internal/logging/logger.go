@@ -240,3 +240,43 @@ func Fatal(format string, v ...interface{}) {
 	}
 	os.Exit(1)
 }
+
+// LevelFilter returns a writer that passes on to w only the entries at
+// level or more severe. It reads each entry's level from its tag, such as
+// [INFO], which works because the logger writes an entry with one Write
+// call and without color to any writer set with SetOutput. A fatal entry
+// and text without a tag always pass, as Fatal prints whatever the level. The TUI uses it to show its log panel at info level while a
+// --log-file keeps the verbosity setting's level.
+func LevelFilter(w io.Writer, level Level) io.Writer {
+	return levelFilter{w: w, level: level}
+}
+
+type levelFilter struct {
+	w     io.Writer
+	level Level
+}
+
+func (f levelFilter) Write(p []byte) (int, error) {
+	if entryLevel(p) > f.level {
+		return len(p), nil
+	}
+	return f.w.Write(p)
+}
+
+// entryLevel is the level of a log entry from its tag, or LevelNone for a
+// fatal entry and text without a tag.
+func entryLevel(p []byte) Level {
+	tags := []struct {
+		tag   string
+		level Level
+	}{
+		{"[TRACE]", LevelTrace}, {"[DEBUG]", LevelDebug}, {"[INFO]", LevelInfo},
+		{"[WARN]", LevelWarn}, {"[ERROR]", LevelError},
+	}
+	for _, t := range tags {
+		if len(p) >= len(t.tag) && string(p[:len(t.tag)]) == t.tag {
+			return t.level
+		}
+	}
+	return LevelNone
+}

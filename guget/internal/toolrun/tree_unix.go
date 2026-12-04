@@ -1,0 +1,62 @@
+//go:build !windows
+
+package toolrun
+
+import (
+	"os/exec"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// processTree stops a tool and every process it started. On Unix the tool
+// runs in a process group of its own, so one signal reaches all of them:
+// SIGTERM first, so the tool can clean up, then SIGKILL after killGrace.
+// A tool given guget's terminal directly stays in the terminal's group, so
+// it can still use the terminal and the user's Ctrl+C reaches it; stopping
+// it kills the tool alone.
+type processTree struct {
+	cmd     *exec.Cmd
+	group   bool
+	mu      sync.Mutex
+	stopped bool
+	killer  *time.Timer
+}
+
+func newProcessTree(cmd *exec.Cmd, ownGroup bool) *processTree {
+	if ownGroup {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	return &processTree{cmd: cmd, group: ownGroup}
+}
+
+func (t *processTree) started() {}
+
+// stop is exec.Cmd.Cancel: it runs when the run's context ends.
+func (t *processTree) stop() error {
+	if !t.group {
+		return t.cmd.Process.Kill()
+	}
+	pid := t.cmd.Process.Pid
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stopped = true
+	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
+		return t.cmd.Process.Kill()
+	}
+	t.killer = time.AfterFunc(killGrace, func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	return nil
+}
+
+// release runs after the tool exits. A stopped tool's children may outlive
+// it; they are killed now.
+func (t *processTree) release() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.killer != nil {
+		t.killer.Stop()
+	}
+	if t.stopped && t.cmd.Process != nil {
+		syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
