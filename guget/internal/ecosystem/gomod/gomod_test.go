@@ -98,7 +98,7 @@ func TestLoadStandaloneModule(t *testing.T) {
 	p := projects[0]
 	want := ecosystem.Project{
 		Ecosystem: ecosystem.Go, Manifest: filepath.Join(dir, "go.mod"), Name: "example.com/svc", Tool: "go",
-		Lockfile: filepath.Join(dir, "go.sum"),
+		Lockfile: filepath.Join(dir, "go.sum"), Platforms: []string{"go 1.24.0", "toolchain go1.24.2"},
 	}
 	got := p
 	got.Dependencies, got.Inputs = nil, nil // Inputs: TestRolesAndInputs

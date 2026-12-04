@@ -289,6 +289,23 @@ func TestAssess(t *testing.T) {
 	if other := results[1][0]; other.Wanted != "v1.4.0" || other.Deprecated != "" {
 		t.Errorf("other project: %+v", other)
 	}
+
+	// Versions lists every tagged version, newest first. Retracted ones
+	// are Unlisted, and so are the ones the project's go.mod excludes.
+	// Only the go.mod Assess read (the latest version's) is judged against
+	// the project's go 1.22.
+	if g := versionSummary(got["github.com/acme/lib"].Versions); g != "v1.5.0(unlisted,compatible) v1.4.0(unlisted) v1.3.0-rc.1(pre) v1.2.0 v1.1.0 v1.0.0(unlisted) v0.9.0" {
+		t.Errorf("acme/lib Versions = %s", g)
+	}
+	if g := versionSummary(results[1][0].Versions); g != "v1.5.0(unlisted) v1.4.0 v1.3.0-rc.1(pre) v1.2.0 v1.1.0 v1.0.0(unlisted) v0.9.0" {
+		t.Errorf("other project's acme/lib Versions = %s", g)
+	}
+	if g := versionSummary(got["github.com/untagged/tool"].Versions); g != "v0.0.0-20240301000000-bbbbbbbbbbbb(pre)" {
+		t.Errorf("untagged/tool Versions = %s", g)
+	}
+	if g := versionSummary(got["github.com/docker/thing"].Versions); g != "v20.10.0+incompatible v17.3.0+incompatible v1.13.1(compatible)" {
+		t.Errorf("docker/thing Versions = %s", g)
+	}
 	if n := proxy.hit("/github.com/acme/lib/@v/list"); n != 1 {
 		t.Errorf("acme/lib list fetched %d times", n)
 	}
@@ -315,6 +332,29 @@ func TestAssess(t *testing.T) {
 	if proxy.hit("/github.com/acme/lib/@v/list") != before {
 		t.Error("second Assess refetched")
 	}
+}
+
+// versionSummary writes versions as "v1.2.0(unlisted,pre,compatible)".
+func versionSummary(versions []ecosystem.PublishedVersion) string {
+	var parts []string
+	for _, v := range versions {
+		var flags []string
+		if v.Unlisted {
+			flags = append(flags, "unlisted")
+		}
+		if v.Prerelease {
+			flags = append(flags, "pre")
+		}
+		if v.Compat != ecosystem.CompatUnknown {
+			flags = append(flags, v.Compat.String())
+		}
+		if len(flags) > 0 {
+			parts = append(parts, v.Version+"("+strings.Join(flags, ",")+")")
+		} else {
+			parts = append(parts, v.Version)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func TestChoose(t *testing.T) {

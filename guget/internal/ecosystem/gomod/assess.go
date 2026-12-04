@@ -6,6 +6,8 @@ import (
 	"go/version"
 	"net/url"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -55,6 +57,7 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	}
 
 	settings := a.modSettings(projects)
+	lists := &versionLists{lists: map[*moduleInfo][]ecosystem.PublishedVersion{}}
 	sem := make(chan struct{}, maxConcurrentFetches)
 	var wg sync.WaitGroup
 	for _, key := range order {
@@ -97,11 +100,13 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 					// pseudo-version, go lines of candidate versions) do not
 					// apply.
 					res.Source = sourceGoList
+					res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, nil, res.Wanted, res.Latest)
 					continue
 				}
 				served[r.i][r.j] = refProxy
 				a.pseudoUpgrade(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded)
 				a.compatibleWanted(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
+				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit), res.Wanted, res.Latest)
 				if src := redact(refProxy); src != dep.Source {
 					res.Source = src
 				}
@@ -111,6 +116,121 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project) [][]
 	wg.Wait()
 	a.assessAdvisories(ctx, projects, out, served)
 	return out
+}
+
+// versionLists holds the version list of each module, built once per
+// Assess call and shared by every requirement on it that needs no change
+// of its own.
+type versionLists struct {
+	mu    sync.Mutex
+	lists map[*moduleInfo][]ecosystem.PublishedVersion
+}
+
+// base is info's versions newest first. A retracted version is Unlisted,
+// with its retraction as Deprecated, since the go command never selects
+// one for an upgrade.
+func (l *versionLists) base(info *moduleInfo) []ecosystem.PublishedVersion {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if list, ok := l.lists[info]; ok {
+		return list
+	}
+	list := make([]ecosystem.PublishedVersion, 0, len(info.versions))
+	for _, v := range info.versions {
+		list = append(list, publishedVersion(v, info))
+	}
+	sortNewestFirst(list)
+	l.lists[info] = list
+	return list
+}
+
+func publishedVersion(v string, info *moduleInfo) ecosystem.PublishedVersion {
+	pv := ecosystem.PublishedVersion{Version: v, Prerelease: semver.Prerelease(v) != ""}
+	if r := retracted(v, info); r != nil {
+		pv.Unlisted, pv.Deprecated = true, retractionText(r)
+	}
+	return pv
+}
+
+// sortNewestFirst orders list by semantic version, newest first; versions
+// equal but for build metadata keep a fixed order.
+func sortNewestFirst(list []ecosystem.PublishedVersion) {
+	sort.SliceStable(list, func(i, j int) bool {
+		if c := semver.Compare(list[i].Version, list[j].Version); c != 0 {
+			return c > 0
+		}
+		return list[i].Version > list[j].Version
+	})
+}
+
+// projectVersions is base as one requirement sees it: versions its go.mod
+// excludes are Unlisted too, compat (nil for none) judges each version
+// against the project's go line, and extra versions Assess offers that
+// the list lacks (a pseudo-version from @latest) are added. It returns
+// base itself when nothing differs, so requirements share one list.
+func projectVersions(base []ecosystem.PublishedVersion, info *moduleInfo, excluded map[string]bool, compat func(string) ecosystem.Compatibility, extra ...string) []ecosystem.PublishedVersion {
+	listed := func(v string) bool {
+		for i := range base {
+			if base[i].Version == v {
+				return true
+			}
+		}
+		return false
+	}
+	var missing []string
+	for _, v := range extra {
+		if semver.IsValid(v) && !listed(v) && !slices.Contains(missing, v) {
+			missing = append(missing, v)
+		}
+	}
+	differs := len(missing) > 0
+	for i := 0; i < len(base) && !differs; i++ {
+		v := base[i].Version
+		differs = (excluded[v] && !base[i].Unlisted) || (compat != nil && compat(v) != ecosystem.CompatUnknown)
+	}
+	if !differs {
+		return base
+	}
+	list := make([]ecosystem.PublishedVersion, len(base), len(base)+len(missing))
+	copy(list, base)
+	for _, v := range missing {
+		list = append(list, publishedVersion(v, info))
+	}
+	if len(missing) > 0 {
+		sortNewestFirst(list)
+	}
+	for i := range list {
+		if excluded[list[i].Version] {
+			list[i].Unlisted = true
+		}
+		if compat != nil {
+			list[i].Compat = compat(list[i].Version)
+		}
+	}
+	return list
+}
+
+// goLineCompat judges a version of path by the go line of its go.mod, for
+// the go.mod files proxy already served: a go line newer than limit is
+// Incompatible, since `go get` would raise the project's own to it. A
+// version whose go.mod guget has not read stays CompatUnknown; nothing is
+// fetched for it. nil when limit is empty.
+func (a *Adapter) goLineCompat(proxy, path, limit string) func(string) ecosystem.Compatibility {
+	if limit == "" {
+		return nil
+	}
+	return func(v string) ecosystem.Compatibility {
+		line, ok := a.client.cachedGoLine(proxy, path, v)
+		switch {
+		case !ok:
+			return ecosystem.CompatUnknown
+		case line == "" || (version.IsValid(line) && version.Compare(line, limit) <= 0):
+			return ecosystem.Compatible
+		case version.IsValid(line):
+			return ecosystem.Incompatible
+		}
+		return ecosystem.CompatUnknown
+	}
 }
 
 // modSetting is what a go.mod or go.work says that Load does not carry in

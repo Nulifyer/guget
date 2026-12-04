@@ -197,11 +197,18 @@ func TestCompatibleWanted(t *testing.T) {
 	for _, tt := range []struct {
 		name, header string
 		want         [3]string // Wanted of lib, old, new
+		// compat is lib's Versions with their Compat: only the go.mod
+		// files Assess read anyway are judged.
+		compat string
 	}{
-		{"go 1.21", "go 1.21\n", [3]string{"v1.1.0", "v1.1.0", "v1.0.0"}},
-		{"go 1.21.0", "go 1.21.0\n", [3]string{"v1.2.0", "v1.1.0", "v1.0.0"}},
-		{"toolchain newer than go", "go 1.21\n\ntoolchain go1.23.4\n", [3]string{"v1.3.0", "v1.1.0", "v1.0.0"}},
-		{"no go line", "", [3]string{"v1.3.0", "v1.1.0", "v1.1.0"}},
+		{"go 1.21", "go 1.21\n", [3]string{"v1.1.0", "v1.1.0", "v1.0.0"},
+			"v1.3.0:incompatible v1.2.0:incompatible v1.1.0:compatible v1.0.0:unknown"},
+		{"go 1.21.0", "go 1.21.0\n", [3]string{"v1.2.0", "v1.1.0", "v1.0.0"},
+			"v1.3.0:incompatible v1.2.0:compatible v1.1.0:unknown v1.0.0:unknown"},
+		{"toolchain newer than go", "go 1.21\n\ntoolchain go1.23.4\n", [3]string{"v1.3.0", "v1.1.0", "v1.0.0"},
+			"v1.3.0:compatible v1.2.0:unknown v1.1.0:unknown v1.0.0:unknown"},
+		{"no go line", "", [3]string{"v1.3.0", "v1.1.0", "v1.1.0"},
+			"v1.3.0:unknown v1.2.0:unknown v1.1.0:unknown v1.0.0:unknown"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
@@ -214,6 +221,13 @@ func TestCompatibleWanted(t *testing.T) {
 			}
 			if res[0].Latest != "v1.3.0" || res[2].Latest != "v1.1.0" {
 				t.Errorf("Latest was filtered: %q, %q", res[0].Latest, res[2].Latest)
+			}
+			var compat []string
+			for _, v := range res[0].Versions {
+				compat = append(compat, v.Version+":"+v.Compat.String())
+			}
+			if got := strings.Join(compat, " "); got != tt.compat {
+				t.Errorf("lib Versions = %s\nwant %s", got, tt.compat)
 			}
 		})
 	}

@@ -259,18 +259,54 @@ func (c *proxyClient) successor(ctx context.Context, proxy, path string, version
 // versionFile fetches one document of path at version from proxy: "info"
 // or "mod". A missing document is errNotFound.
 func (c *proxyClient) versionFile(ctx context.Context, proxy, path, version, ext string) ([]byte, error) {
-	escaped, err := module.EscapePath(path)
+	target, err := versionFileURL(proxy, path, version, ext)
 	if err != nil {
-		return nil, fmt.Errorf("invalid module path: %w", err)
+		return nil, err
 	}
-	ev, err := module.EscapeVersion(version)
-	if err != nil {
-		return nil, fmt.Errorf("invalid version: %w", err)
-	}
-	target := proxy + "/" + escaped + "/@v/" + ev + "." + ext
 	return c.files.Get(ctx, fetch.Key(fetch.Request{URL: target}), func(ctx context.Context, _ *[]byte) ([]byte, error) {
 		return c.get(ctx, target)
 	})
+}
+
+// versionFileURL is where proxy serves one document of path at version.
+func versionFileURL(proxy, path, version, ext string) (string, error) {
+	escaped, err := module.EscapePath(path)
+	if err != nil {
+		return "", fmt.Errorf("invalid module path: %w", err)
+	}
+	ev, err := module.EscapeVersion(version)
+	if err != nil {
+		return "", fmt.Errorf("invalid version: %w", err)
+	}
+	return proxy + "/" + escaped + "/@v/" + ev + "." + ext, nil
+}
+
+// cachedGoLine is goLine for a go.mod already fetched, without fetching
+// it. ok is false when it has not been fetched or cannot be read.
+func (c *proxyClient) cachedGoLine(proxy, path, version string) (line string, ok bool) {
+	target, err := versionFileURL(proxy, path, version, "mod")
+	if err != nil {
+		return "", false
+	}
+	body, ok := c.files.Peek(fetch.Key(fetch.Request{URL: target}))
+	if !ok {
+		return "", false
+	}
+	return parseGoLine(path, version, body)
+}
+
+// parseGoLine reads the go directive of version's go.mod as a go/version
+// string ("go1.22"), or "" when it has none. ok is false when the file
+// cannot be read.
+func parseGoLine(path, version string, body []byte) (string, bool) {
+	f, err := modfile.ParseLax(path+"@"+version+"/go.mod", body, nil)
+	if err != nil {
+		return "", false
+	}
+	if f.Go == nil {
+		return "", true
+	}
+	return "go" + f.Go.Version, true
 }
 
 // versionInfo is what version's .info says: when it was published, and the

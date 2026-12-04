@@ -226,6 +226,7 @@ func (a *Adapter) workProject(ws *workspace) ecosystem.Project {
 	if sum := filepath.Join(ws.dir, "go.work.sum"); fileExists(sum) {
 		project.Lockfile = sum
 	}
+	project.Platforms = goPlatforms(ws.file.Go, ws.file.Toolchain)
 	for _, r := range ws.file.Replace {
 		project.Dependencies = append(project.Dependencies, a.replaceDependency(ws.path, r))
 	}
@@ -267,6 +268,20 @@ func (a *Adapter) inputs(ws *workspace, own ...string) []string {
 	return out
 }
 
+// goPlatforms are a go.mod's or go.work's go and toolchain lines as written
+// ("go 1.21", "toolchain go1.22.3"): the Go releases the project builds
+// with, against which a dependency's own go line is judged.
+func goPlatforms(goLine *modfile.Go, toolchain *modfile.Toolchain) []string {
+	var out []string
+	if goLine != nil && goLine.Version != "" {
+		out = append(out, "go "+goLine.Version)
+	}
+	if toolchain != nil && toolchain.Name != "" {
+		out = append(out, "toolchain "+toolchain.Name)
+	}
+	return out
+}
+
 func (a *Adapter) replaceDependency(owner string, r *modfile.Replace) ecosystem.Dependency {
 	if r.New.Version == "" {
 		return ecosystem.Dependency{
@@ -297,6 +312,7 @@ func (a *Adapter) modProject(path string, f *modfile.File, ws *workspace) ecosys
 	if ws != nil {
 		project.WorkspaceRoot = ws.path
 	}
+	project.Platforms = goPlatforms(f.Go, f.Toolchain)
 	for _, req := range f.Require {
 		v := req.Mod.Version
 		dep := ecosystem.Dependency{
