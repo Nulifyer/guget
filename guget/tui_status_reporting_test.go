@@ -150,6 +150,23 @@ func TestRefusalsShowOnTheRunningLine(t *testing.T) {
 	if row := statusRow(m); strings.Contains(row, "already running") {
 		t.Fatalf("the notice stayed: %q", row)
 	}
+	// The restore half ended; the lockfile half runs: a second R starts
+	// no restore again.
+	endToolJob(&m.restoreJob)
+	m.ctx.Restoring = false
+	m.refreshJob, _, _ = m.startToolJob("update", 1, "npm install --package-lock-only", "package-lock.json")
+	m.eco.refreshing = 1
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'R', Text: "R"})); effect != nil || m.ctx.Restoring || m.restoreJob != nil {
+		t.Fatalf("a second R while the lockfiles update restarted the restore: restoring %v", m.ctx.Restoring)
+	}
+	if row := statusRow(m); !strings.Contains(row, "R: the lockfile update is already running; esc stops it") {
+		t.Fatalf("the second R does not say what runs: %q", row)
+	}
+	endToolJob(&m.refreshJob)
+	m.eco.refreshing = 0
+	m.restoreJob, _, _ = m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
+	m.ctx.Restoring = true
+	clock.advance(flashFor + time.Second)
 	// r on the restoring project says the same.
 	m.focus = focusPackages
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r', Text: "r"}))

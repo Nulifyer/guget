@@ -335,18 +335,15 @@ func (m *App) restoreEverything() ui.Effect {
 	if !hasDotnet && !hasLockfiles {
 		return m.refusalStatus("Not restored", "this workspace has no .NET projects and no lockfiles Guget can update")
 	}
-	// The restore and the lockfile updates are one entry of the history.
-	m.actionTitle = "restore all"
-	var effects []ui.Effect
+	// While either half of an R runs, a second R starts nothing: the
+	// restore that ended has nothing new to restore, since changes wait
+	// for the lockfile half too, and running it again would only repeat
+	// it.
 	var running []string
-	if hasDotnet && !m.ctx.Restoring {
-		effects = append(effects, m.restore(scopeAll))
-	} else if hasDotnet {
+	if m.ctx.Restoring {
 		running = append(running, "the restore")
 	}
-	if hasLockfiles && m.eco.refreshing == 0 {
-		effects = append(effects, m.refreshLockfiles(m.eco.projects))
-	} else if hasLockfiles {
+	if m.eco.refreshing > 0 {
 		running = append(running, m.refreshWait())
 	}
 	if len(running) > 0 {
@@ -355,7 +352,16 @@ func (m *App) restoreEverything() ui.Effect {
 		if len(running) > 1 {
 			verb = " are"
 		}
-		effects = append(effects, m.noticeStatus("R: "+joinAnd(running)+verb+" already running; esc stops it"))
+		return m.noticeStatus("R: " + joinAnd(running) + verb + " already running; esc stops it")
+	}
+	// The restore and the lockfile updates are one entry of the history.
+	m.actionTitle = "restore all"
+	var effects []ui.Effect
+	if hasDotnet {
+		effects = append(effects, m.restore(scopeAll))
+	}
+	if hasLockfiles {
+		effects = append(effects, m.refreshLockfiles(m.eco.projects))
 	}
 	return ui.Batch(effects...)
 }
