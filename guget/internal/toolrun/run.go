@@ -116,6 +116,15 @@ func WithQuit(ctx, quitting context.Context) context.Context {
 	return context.WithValue(ctx, quitKey{}, quitting)
 }
 
+type startKey struct{}
+
+// WithStart has every run under ctx call starting with its command as it
+// starts, so a caller that does not build the command line itself (an
+// adapter's graph command) can still say what runs.
+func WithStart(ctx context.Context, starting func(Command)) context.Context {
+	return context.WithValue(ctx, startKey{}, starting)
+}
+
 // quitting reports whether ctx's quit context, if any, has ended.
 func quitting(ctx context.Context) bool {
 	q, ok := ctx.Value(quitKey{}).(context.Context)
@@ -227,6 +236,9 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	group := newProcessTree(cmd, !direct && !terminalInput)
 	cmd.Cancel = func() error { return group.stop(quitting(ctx)) }
 
+	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
+		starting(c)
+	}
 	if c.Dir != "" {
 		logging.Info("%sstarted %s (in %s)", prefix, name, c.Dir)
 	} else {
