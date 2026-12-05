@@ -448,16 +448,30 @@ func TestPackageSavesReuseFeedDiscovery(t *testing.T) {
 	}
 	m.requestReload(reloadRequestedMsg{reason: "manual reload"})
 	finishActionReload(t, m, messages)
+	// Discovery can start just after the reload settles.
+	awaitEvents(t, m, messages, func() bool { return hits.Load() > initial }, "manual reload did not refresh the feed")
 	manual := hits.Load()
-	if manual <= initial {
-		t.Fatal("manual reload did not refresh the feed")
-	}
 	// A source configuration change drops cached services and credentials.
 	mustWriteFile(t, config, `<configuration><packageSources><clear/><add key="renamed" value="`+counting.URL+`/v3/index.json"/></packageSources></configuration>`)
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{config}})
 	finishActionReload(t, m, messages)
-	if hits.Load() <= manual {
-		t.Fatal("NuGet.Config change kept the old feed")
+	awaitEvents(t, m, messages, func() bool { return hits.Load() > manual }, "NuGet.Config change kept the old feed")
+}
+
+// awaitEvents handles the app's events until done reports true, failing
+// with why after five seconds.
+func awaitEvents(t *testing.T, m *App, messages <-chan ui.Event, done func() bool, why string) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for !done() {
+		select {
+		case msg := <-messages:
+			executeActionCmd(t, m, m.HandleEvent(msg))
+		case <-time.After(20 * time.Millisecond):
+		case <-deadline.C:
+			t.Fatal(why)
+		}
 	}
 }
 
