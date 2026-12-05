@@ -180,9 +180,14 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.refreshWrites, m.heldWatchChanges = nil, nil
 	if msg.done > 0 || msg.stopped {
 		// A stopped tool may have written part of its work; the reload
-		// shows the files as they are. The files the tool wrote are
-		// guget's own change: the watcher must not reload them again.
-		m.requestReload(reloadRequestedMsg{reason: "lockfiles updated", selection: m.rowReloadSelection(), acknowledge: msg.wrote})
+		// shows the files as they are, and says why without claiming an
+		// update that did not happen. The files the tool wrote are guget's
+		// own change: the watcher must not reload them again.
+		reason := "lockfiles updated"
+		if msg.done == 0 {
+			reason = "lockfile command stopped"
+		}
+		m.requestReload(reloadRequestedMsg{reason: reason, selection: m.rowReloadSelection(), acknowledge: msg.wrote})
 	} else if len(held) > 0 {
 		// Nothing succeeded, yet the files changed: show them as they are.
 		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: held, automatic: true})

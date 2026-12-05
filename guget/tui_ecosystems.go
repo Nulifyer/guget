@@ -511,6 +511,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	first := len(m.eco.projects) == 0
 	if len(msg.projects) == 0 && first && m.eco.filter == "" {
 		m.resetPending(nil, false)
+		m.logReloaded()
 		return nil // nothing to show or clear
 	}
 	// Assessments of the previous load stay until the new ones arrive, so
@@ -541,6 +542,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	}
 	m.refreshProjectItems()
 	m.refreshRowsKeepingSelection()
+	m.logReloaded()
 	return m.reconcileEcoPackages()
 }
 

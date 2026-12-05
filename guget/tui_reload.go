@@ -65,16 +65,16 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 
 	go func() {
 		if req.automatic && len(req.paths) > 0 {
-			logging.Info("Workspace change detected: %s", formatReloadPaths(m.projectDir, req.paths))
+			logging.Debug("Workspace change detected: %s", formatReloadPaths(m.projectDir, req.paths))
 		} else {
-			logging.Info("Reload requested: %s", reloadStatusText(req))
+			logging.Debug("Reload requested: %s", reloadStatusText(req))
 		}
 		snapshot, err := scanWorkspaceWith(m.projectDir, m.scanOptions)
 		if err == nil {
 			err = validateWorkspaceSnapshot(snapshot)
 		}
 		if err != nil {
-			logging.Warn("Reload failed: %v", err)
+			logging.Error("Reload failed: %v", err)
 		}
 		m.send(workspaceReloadedMsg{
 			generation: generation,
@@ -119,6 +119,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 		return
 	}
 	m.applyWorkspaceSnapshot(msg.snapshot)
+	m.reloadIgnored = msg.snapshot.GitIgnored
 	m.startEcosystemLoad(msg.snapshot)
 	m.workspaceStale = false
 	// Disk state is authoritative now. The projects load and their
@@ -180,11 +181,7 @@ func (m *App) keepWriteNotice(req reloadRequestedMsg) bool {
 
 func (m *App) finishReloadSuccess() {
 	m.ctx.Reloading = false
-	if m.activeReload.reason == initialLoadReason {
-		logging.Info("Workspace loaded")
-	} else {
-		logging.Info("Workspace %s (%s)", reloadStatusText(m.activeReload), m.activeReload.reason)
-	}
+	m.noteReloaded(m.activeReload)
 	if m.activeReload.saveError != nil {
 		m.setStatus(m.saveFailureText(m.activeReload.saveError), true)
 		if m.hasPendingReload && m.pendingReload.automatic {
@@ -328,4 +325,52 @@ func (m *App) handleWatchedWorkspaceChange(msg watchedWorkspaceChangeMsg) {
 	if len(paths) > 0 {
 		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: paths, automatic: true})
 	}
+}
+
+// noteReloaded logs a finished reload as one line, once the projects of
+// every ecosystem have loaded and can be counted:
+// "reloaded (lockfiles updated): 6 projects, 30 packages". The scan's own
+// steps are debug entries.
+func (m *App) noteReloaded(req reloadRequestedMsg) {
+	what := "reloaded (" + req.reason + ")"
+	switch {
+	case req.reason == initialLoadReason:
+		what = "loaded"
+	case req.reason == "manual reload":
+		what = "reloaded (ctrl+r)"
+	case req.automatic && len(req.paths) > 0:
+		what = "reloaded (" + formatReloadPaths(m.projectDir, req.paths) + " changed)"
+	case req.automatic:
+		what = "reloaded (workspace files changed)"
+	}
+	m.pendingReloadLog = what
+	if !m.eco.loading {
+		m.logReloaded()
+	}
+}
+
+// logReloaded writes the line noteReloaded held back for the projects to
+// load.
+func (m *App) logReloaded() {
+	if m.pendingReloadLog == "" {
+		return
+	}
+	line := fmt.Sprintf("%s: %s, %s", m.pendingReloadLog, plural(len(m.eco.projects), "project"), plural(m.workspacePackageCount(), "package"))
+	if m.reloadIgnored > 0 {
+		line += fmt.Sprintf("; %s excluded by .gitignore not searched (--%s searches them)", plural(m.reloadIgnored, "path"), includeIgnoredFlag)
+	}
+	m.pendingReloadLog = ""
+	logging.Info("%s", line)
+}
+
+// workspacePackageCount is how many packages the workspace's projects
+// declare, each counted once per ecosystem.
+func (m *App) workspacePackageCount() int {
+	seen := map[string]struct{}{}
+	for _, p := range m.eco.projects {
+		for _, dep := range p.project.Dependencies {
+			seen[string(p.project.Ecosystem)+"\x00"+strings.ToLower(dep.Name)] = struct{}{}
+		}
+	}
+	return len(seen)
 }

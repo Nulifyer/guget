@@ -76,11 +76,16 @@ type App struct {
 	help          helpOverlay
 
 	workspaceGeneration int
-	activeReload        reloadRequestedMsg
-	pendingReload       reloadRequestedMsg
-	hasPendingReload    bool
-	watchInputs         *workspaceWatchInputs
-	workspaceStale      bool
+	// pendingReloadLog is the finished reload's log line, held until the
+	// projects it found have loaded and can be counted; reloadIgnored is
+	// how many paths its scan left out for .gitignore.
+	pendingReloadLog string
+	reloadIgnored    int
+	activeReload     reloadRequestedMsg
+	pendingReload    reloadRequestedMsg
+	hasPendingReload bool
+	watchInputs      *workspaceWatchInputs
+	workspaceStale   bool
 
 	resizeDebounceID     int
 	requestID            int

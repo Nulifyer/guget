@@ -33,6 +33,8 @@ type workspaceSnapshot struct {
 	// UnreadProjectFiles are .NET project files left unparsed because the
 	// ecosystems setting turns NuGet off; LibMan still looks beside them.
 	UnreadProjectFiles []string
+	// GitIgnored counts the paths the scan skipped for .gitignore.
+	GitIgnored int
 }
 
 type unsupportedPackageArtifact struct {
@@ -256,7 +258,7 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 var errWorkspaceInputsChanged = msbuild.ErrInputsChanged
 
 func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*msbuild.ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
-	logging.Info("Scanning workspace: %s", fullProjectPath)
+	logging.Debug("Scanning workspace: %s", fullProjectPath)
 
 	projectFiles := tree.ProjectFiles
 	var unread []string
@@ -265,11 +267,11 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 			return nil, nil, errors.New(nugetDisabledMessage())
 		}
 		unread, projectFiles = projectFiles, nil
-		logging.Info("NuGet is turned off by the ecosystems setting; skipping %d .NET project(s)", len(unread))
+		logging.Debug("NuGet is turned off by the ecosystems setting; skipping %d .NET project(s)", len(unread))
 	}
-	logging.Info("Found %d project(s)", len(projectFiles))
+	logging.Debug("Found %d .NET project(s) and %d other package manifest(s)", len(projectFiles), len(tree.EcosystemFiles))
 	if tree.GitIgnored > 0 {
-		logging.Info("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
+		logging.Debug("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
 	}
 
 	consumed := make(workspaceRevisionLedger)
@@ -309,7 +311,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 			return nil, nil, err
 		}
 	}
-	logging.Info("Found %d .props file(s) with packages", len(propsProjects))
+	logging.Debug("Found %d .props file(s) with packages", len(propsProjects))
 	unsupported := tree.Unsupported
 	for _, artifact := range unsupported {
 		logging.Warn("Read-only package artifact %s: %s", artifact.Path, artifact.Reason)
@@ -329,9 +331,9 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 	}
 	sources := detected.Sources
 	sourceMapping := detected.Mapping
-	logging.Info("Detected %d NuGet source(s)", len(sources))
+	logging.Debug("Detected %d NuGet source(s)", len(sources))
 	if sourceMapping.IsConfigured() {
-		logging.Info("Package source mapping is configured")
+		logging.Debug("Package source mapping is configured")
 	}
 
 	snapshot := &workspaceSnapshot{
@@ -346,6 +348,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		EcosystemFiles: tree.EcosystemFiles,
 
 		UnreadProjectFiles: unread,
+		GitIgnored:         tree.GitIgnored,
 	}
 	return snapshot, consumed, nil
 }

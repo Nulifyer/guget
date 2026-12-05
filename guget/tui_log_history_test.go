@@ -165,12 +165,38 @@ func TestRunningBlockShowsTheHungCommandUntilEscStopsIt(t *testing.T) {
 	if rows := g.m.runningRows(120); rows != nil {
 		t.Fatalf("the running block stayed after the stop: %q", rows)
 	}
+	g.pumpUntil("the reload line", 10*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (") })
+	if logged := g.logged(); strings.Contains(logged, "lockfiles updated") || !strings.Contains(logged, "reloaded (lockfile command stopped)") {
+		t.Fatalf("the reload after a stop:\n%s", logged)
+	}
 	if a := actionEntries(g.m)[0]; a.Outcome != history.Stopped {
 		t.Fatalf("outcome %v", a.Outcome)
 	}
 	if !strings.Contains(file.String(), "[INFO] "+history.Clock(fakeClockBase)+"  R      restore all") {
 		t.Fatalf("log file:\n%s", file.String())
 	}
+}
+
+// A reload is one line that counts every ecosystem's projects and
+// packages; the scan's steps are debug entries.
+func TestReloadIsOneLogLine(t *testing.T) {
+	g, _, _ := newHistoryApp(t, "record")
+	g.handle(ui.KeyPress(ui.Key{Code: 'r', Mod: ui.ModCtrl}))
+	g.pumpUntil("the reload line", 10*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (ctrl+r)") })
+	logged := g.logged()
+	if !regexp.MustCompile(`\[INFO\] \d\d:\d\d:\d\d\.\d{3} reloaded \(ctrl\+r\): 3 projects, 5 packages\n?`).MatchString(logged) {
+		t.Fatalf("reload line:\n%s", logged)
+	}
+	for _, noise := range []string{"Scanning workspace", "Found ", "Detected ", "Reload requested"} {
+		if strings.Contains(logged, noise) {
+			t.Fatalf("the log has the scan line %q at info level:\n%s", noise, logged)
+		}
+	}
+	if n := strings.Count(logged, "reloaded (ctrl+r)"); n != 1 {
+		t.Fatalf("the reload is logged %d times:\n%s", n, logged)
+	}
+	g.handleKey("R")
+	g.pumpUntil("the lockfile reload", 15*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (lockfiles updated): 3 projects") })
 }
 
 // l shows the panel, then the full screen, then hides the log; on a
