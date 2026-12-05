@@ -18,13 +18,13 @@ func (m *App) footerKeys() []kv {
 	}
 
 	if m.compactLogs() {
-		return []kv{{"↑↓", "scroll"}, {"l", "close logs"}, {"?", "help"}, {"esc/q", "quit"}}
+		return append([]kv{{"↑↓", "scroll"}, {"l", "close logs"}, {"?", "help"}}, m.quitKeys()...)
 	}
 
 	if m.awaitingWorkspace() {
 		// Nothing says yet which ecosystems the workspace has, so no
 		// package or project key can be promised.
-		return []kv{{"?", "help"}, {"esc/q", "quit"}}
+		return append([]kv{{"?", "help"}}, m.quitKeys()...)
 	}
 
 	return m.panelFooterKeys(m.focus)
@@ -34,6 +34,19 @@ func (m *App) footerKeys() []kv {
 // and LibMan projects and updates the other ecosystems' lockfiles
 // (ecoRefreshKeys).
 func (m *App) panelFooterKeys(focus focusPanel) []kv {
+	return append(m.panelKeys(focus), m.quitKeys()...)
+}
+
+// quitKeys end the key row: "q quit", and while commands run "esc stop"
+// before it, from the first second, so esc reads as stop and not quit.
+func (m *App) quitKeys() []kv {
+	if len(m.toolJobs()) > 0 {
+		return []kv{{"esc", "stop"}, {"q", "quit"}}
+	}
+	return []kv{{"q", "quit"}}
+}
+
+func (m *App) panelKeys(focus focusPanel) []kv {
 	switch focus {
 	case focusProjects:
 		return []kv{
@@ -44,7 +57,6 @@ func (m *App) panelFooterKeys(focus focusPanel) []kv {
 			{"T", "deps"},
 			tuiActionKey("/"),
 			{"?", "help"},
-			{"esc/q", "quit"},
 		}
 	case focusPackages:
 		return []kv{
@@ -60,7 +72,6 @@ func (m *App) panelFooterKeys(focus focusPanel) []kv {
 			{"^r", "reload"},
 			tuiActionKey("/"),
 			{"?", "help"},
-			{"esc/q", "quit"},
 		}
 	case focusDetail:
 		return []kv{
@@ -71,7 +82,6 @@ func (m *App) panelFooterKeys(focus focusPanel) []kv {
 			{"^r", "reload"},
 			m.ecoRefreshKeys(),
 			{"?", "help"},
-			{"esc/q", "quit"},
 		}
 	case focusLog:
 		return []kv{
@@ -80,11 +90,10 @@ func (m *App) panelFooterKeys(focus focusPanel) []kv {
 			{"[ ]", "size"},
 			{"l", "full screen"},
 			{"?", "help"},
-			{"esc/q", "quit"},
 		}
 	}
 
-	return []kv{{"?", "help"}, {"esc/q", "quit"}}
+	return []kv{{"?", "help"}}
 }
 
 func (m *App) footerLines() int {
@@ -120,8 +129,8 @@ func packHints(keys []kv, width int) [][]kv {
 }
 
 // hintDropOrder is the order hints give way in when the footer's height is
-// fixed; ? help never does.
-var hintDropOrder = []string{"/", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter", "esc/q"}
+// fixed; ? help, and esc and q, which stop and quit, never do.
+var hintDropOrder = []string{"/", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter"}
 
 // footerHints are the key hint lines. Their height is that of the tallest
 // panel's hints, so moving the focus between panels does not resize them;
@@ -133,7 +142,11 @@ func (m *App) footerHints() [][]kv {
 	if m.overlayActive() || m.compactLogs() {
 		return lines
 	}
-	reference := m.panelFooterKeys
+	// The reference ends with the longer quit keys, so the footer keeps
+	// its height when a command starts or ends.
+	reference := func(focus focusPanel) []kv {
+		return append(m.panelKeys(focus), kv{"esc", "stop"}, kv{"q", "quit"})
+	}
 	height := len(packHints(reference(m.focus), w))
 	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
 		height = max(height, len(packHints(reference(focus), w)))

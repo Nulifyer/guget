@@ -238,7 +238,12 @@ func TestLogTailSurvivesOpeningAndFocusChanges(t *testing.T) {
 }
 
 func TestTinyTerminalQuitHintsWork(t *testing.T) {
-	for _, code := range []rune{'q', ui.KeyEscape} {
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 79, 11
+	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); cmd != nil {
+		t.Fatal("esc quit a tiny terminal")
+	}
+	for _, code := range []rune{'q'} {
 		m, _, _ := newActionTestApp(t, "")
 		m.ctx.Width, m.ctx.Height = 79, 11
 		cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: code}))

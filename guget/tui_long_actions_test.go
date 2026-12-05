@@ -405,9 +405,39 @@ func TestEscStopsRunningCommandsBeforeQuitting(t *testing.T) {
 	if m.restoreJob != nil || m.ctx.Restoring || m.ctx.StatusLine != "■ Stopped dotnet restore (App.csproj)" {
 		t.Fatalf("after the stop: job %v status %q", m.restoreJob, m.ctx.StatusLine)
 	}
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
-	if effect == nil {
-		t.Fatal("esc did not quit once nothing ran")
+	// Esc never quits: once nothing runs it clears the status row.
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil || m.ctx.StatusLine != "" {
+		t.Fatalf("esc after the stop: effect %v, status %q", effect != nil, m.ctx.StatusLine)
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'q'})); effect == nil {
+		t.Fatal("q did not quit")
+	} else if _, ok := effect().(ui.QuitEvent); !ok {
+		t.Fatal("q did not quit")
+	}
+}
+
+// While a command runs, the key row says esc stops and q quits from the
+// first second, at 80 columns too, in every panel.
+func TestKeyRowSaysEscStopsWhileCommandsRun(t *testing.T) {
+	initTheme("auto-dark", true)
+	for _, width := range []int{80, 120} {
+		m, _, _ := newActionTestApp(t, "")
+		m.ctx.Width, m.ctx.Height = width, 24
+		m.relayout()
+		idle := text.Strip(m.renderFooter())
+		if !strings.Contains(idle, "q quit") || strings.Contains(idle, "esc") {
+			t.Fatalf("%d columns idle footer:\n%s", width, idle)
+		}
+		height := len(strings.Split(idle, "\n"))
+		job, _, _ := m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
+		m.restoreJob, m.ctx.Restoring = job, true
+		for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+			m.focus = focus
+			footer := text.Strip(m.renderFooter())
+			if !strings.Contains(footer, "esc stop · q quit") || len(strings.Split(footer, "\n")) != height {
+				t.Fatalf("%d columns, focus %d, footer while running:\n%s", width, focus, footer)
+			}
+		}
 	}
 }
 

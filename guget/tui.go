@@ -527,9 +527,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		}
 		m.actionKey = mainKey(msg.String())
 		if m.terminalTooSmall() {
-			switch mainKey(msg.String()) {
-			case "ctrl+c", "esc", "q":
+			switch {
+			case mainKey(msg.String()) == "ctrl+c", mainKey(msg.String()) == "q":
 				return ui.Quit
+			case msg.String() == "esc" && len(m.toolJobs()) > 0:
+				return m.stopToolJobs()
 			}
 			return nil
 		}
@@ -634,15 +636,8 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	if _, pressed := msg.(ui.KeyPress); !pressed {
 		return nil
 	}
-	if msg.String() == "esc" && len(m.toolJobs()) > 0 {
-		// Esc stops running commands instead of quitting; q and ctrl+c
-		// still quit, and stop them too.
-		return m.stopToolJobs()
-	}
-	if msg.String() == "esc" && len(m.actionQueue) > 0 {
-		// Esc clears queued actions before it quits.
-		n := m.clearActionQueue()
-		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)
+	if msg.String() == "esc" {
+		return m.escape()
 	}
 	switch mainKey(msg.String()) {
 	case "ctrl+x":
@@ -777,6 +772,23 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	return nil
 }
 
+// escape is Esc on the main screen. It never quits, so a press meant to
+// stop a command that has just ended cannot end the session: it stops the
+// running commands and clears the queue, or else clears the status row.
+// Only q and ctrl+c quit.
+func (m *App) escape() ui.Effect {
+	switch {
+	case len(m.toolJobs()) > 0:
+		// Stopping clears the queue too; q and ctrl+c also stop them.
+		return m.stopToolJobs()
+	case len(m.actionQueue) > 0:
+		n := m.clearActionQueue()
+		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)
+	}
+	m.ctx.StatusLine, m.ctx.StatusIsErr, m.flash = "", false, ""
+	return nil
+}
+
 func (m *App) resizeFocused(delta int) {
 	const (
 		borders = 6
@@ -822,7 +834,7 @@ func (m *App) Render() ui.Frame {
 		return v
 	}
 	if m.terminalTooSmall() {
-		lines := []string{fmt.Sprintf("Resize terminal to at least %d x %d.", minTerminalWidth, minTerminalHeight), "esc / q / ctrl+c quit"}
+		lines := []string{fmt.Sprintf("Resize terminal to at least %d x %d.", minTerminalWidth, minTerminalHeight), "q / ctrl+c quit"}
 		for i := range lines {
 			lines[i] = truncate(lines[i], max(0, m.ctx.Width))
 		}

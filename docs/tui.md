@@ -190,7 +190,7 @@ Each acts on the package it was pressed on, even if the cursor moved; a
 change whose package is gone after the reload is skipped, and the status
 line says so. Pressing the same key on the same package again does not
 queue it twice, and a held key does not repeat. `Esc` clears the queue
-(`■ Cleared 2 queued actions`) before it quits or stops anything. If the
+(`■ Cleared 2 queued actions`), and stops any command that runs. If the
 workspace cannot be reloaded, the queue is dropped and the status line says
 to fix the files and press `Ctrl+R`.
 
@@ -351,8 +351,10 @@ behind that keeps its output open does not hold up the stop or quitting. Guget
 writes no files during a restore, so stopping leaves nothing half-written by
 Guget; a tool may have written part of its own work, and Guget reloads the
 workspace to show the files as they are. Edits waiting for a restore stay
-pending. `q` and `Ctrl+C` quit, which stops the commands too. With nothing
-running, `Esc` quits as before.
+pending. `q` and `Ctrl+C` quit, which stops the commands too. `Esc` never
+quits: with nothing running, it clears the status row. While a command runs,
+the key row ends with `esc stop · q quit` from the first second, at every
+width.
 
 Each command has a time limit of 10 minutes, set by the `tool-timeout`
 [setting](settings.md#keys). A command that passes it is stopped the same
@@ -431,7 +433,8 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `l` | Show the log panel, then the log full screen, then hide it. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
-| `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. While a restore or lockfile update runs, `Esc` stops it instead of quitting; while changes are queued, `Esc` clears the queue. |
+| `Esc` | Stop every running command and clear queued changes; with nothing running, clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
+| `q` / `Ctrl+C` | Quit, stopping any running command. `q` also closes most overlays; `Ctrl+C` quits from any screen. |
 
 Below 20 terminal rows, the log panel does not fit beside the package panels,
 so the first `l` shows the log full screen and the second hides it. Use the
@@ -916,9 +919,11 @@ it shows:
 
 | Focus | Keys |
 | --- | --- |
-| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all (`restore/all` for LibMan), `T` deps, `/` add, `?` help, `esc/q` quit |
-| Packages | `u/U` update/all, `a/A` stable/all, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R` lockfile/all, `^r` reload, `/` add, `?` help, `esc/q` quit |
-| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R` lockfile/all, `?` help, `esc/q` quit |
+| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all (`restore/all` for LibMan), `T` deps, `/` add, `?` help, `q` quit |
+| Packages | `u/U` update/all, `a/A` stable/all, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R` lockfile/all, `^r` reload, `/` add, `?` help, `q` quit |
+| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R` lockfile/all, `?` help, `q` quit |
+
+While a command runs, `q quit` becomes `esc stop · q quit`.
 
 On a NuGet selection, the footer is the one described above for NuGet. The
 footer keeps one height, that of the panel with the most hints, as you move
