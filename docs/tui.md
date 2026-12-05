@@ -173,6 +173,26 @@ The footer shows `saving...` only for a save that takes longer than 80 ms. A
 shorter save shows just its result.
 You can continue navigating while saving, reloading, or fetching package information.
 
+### Queued changes
+
+Guget makes one package change at a time. A change you press while a save,
+a reload, or a lockfile update runs waits in a queue instead: `u`, `a`, `U`,
+`A`, `d` (after you confirm), and an add. The status row shows the queue
+after the work it waits for, for example:
+
+```text
+⠋ npm install · package-lock.json · 4s · queued: vite, react-dom
+```
+
+The queued changes run in the order you pressed them once the work ends.
+Each acts on the package it was pressed on, even if the cursor moved; a
+change whose package is gone after the reload is skipped, and the status
+line says so. Pressing the same key on the same package again does not
+queue it twice, and a held key does not repeat. `Esc` clears the queue
+(`■ Cleared 2 queued actions`) before it quits or stops anything. If the
+workspace cannot be reloaded, the queue is dropped and the status line says
+to fix the files and press `Ctrl+R`.
+
 ## Add a package
 
 1. Select the destination project and press `/`.
@@ -260,8 +280,16 @@ it. An edit stays pending until a restore that covers it succeeds, so pressing
 `r` again after a failure retries the same projects.
 
 Guget watches project files, loaded imports, and source configuration, including
-loaded files outside the opened directory. A change Guget saved itself does not
-cause a reload. Use `Ctrl+R` to request a fresh scan.
+loaded files outside the opened directory. A change Guget saved itself, and a
+lockfile a command Guget ran wrote, does not cause a reload. Use `Ctrl+R` to
+request a fresh scan. Only `Ctrl+R` ends with `✓ reloaded from disk`; a reload
+that follows Guget's own change keeps that change's result on the status line,
+and a reload after an outside change says `reloaded after 1 disk change`
+unless the status line shows an error.
+
+After a NuGet update, add, or remove, the status line ends with `; r restores`,
+and the right of the status row keeps a reminder, `1 edited file not restored ·
+r`, until a restore that covers the edit succeeds.
 If a reload fails while a file is being saved, you can keep browsing the previous
 view. Finish or repair the save, then reload successfully before making changes.
 After a restore failure, open logs with `l` and inspect the message before retrying. See [restore troubleshooting](troubleshooting.md#restore-failed-after-an-edit).
@@ -278,12 +306,34 @@ several, and, after 2 seconds, how long the command has run:
 
 After 10 seconds it adds the keys to stop the command and to read the log. On
 a narrow terminal it shortens the command, then the keys. When `R` starts
-both a .NET restore and lockfile updates, the footer shows the first and
-`+1 more running`.
+both a .NET restore and lockfile updates, the footer shows each in turn for
+2 seconds, with `+1 more running`. When one of them ends first, its result
+joins the line, for example `✗ dotnet restore failed (1 of 2)` or
+`✓ updated 3 lockfiles`.
+
+When the last command ends, the status line has one summary of everything
+`R` ran:
+
+```text
+✓ Restored 2 projects · updated 3 lockfiles in 14s
+✗ Restore failed: Api.Tests.csproj · 2 of 3 lockfiles failed (package-lock.json, Cargo.lock) · l for logs
+```
+
+A failed restore names up to three projects. Each project whose restore or
+lockfile update failed is marked `✗ restore failed` or `✗ lockfile update
+failed` in the Projects panel until a later one succeeds.
+
+While a command runs, the status row is its running line, so other messages
+show on that line for 3 seconds after the command's own text: a refusal, or
+`R: the restore is already running; esc stops it` when you press `R` or `r`
+again.
 
 Press `Esc` to stop every command that runs, and every process those
-commands started. The status line then says what was stopped, for example
-`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`. Guget
+commands started, and to clear queued changes. The status line then names
+every command that was stopped, for example
+`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`, and
+adds any failure or timeout from the same run. A process the command left
+behind that keeps its output open does not hold up the stop or quitting. Guget
 writes no files during a restore, so stopping leaves nothing half-written by
 Guget; a tool may have written part of its own work, and Guget reloads the
 workspace to show the files as they are. Edits waiting for a restore stay
@@ -294,7 +344,9 @@ Each command has a time limit of 10 minutes, set by the `tool-timeout`
 [setting](settings.md#keys). A command that passes it is stopped the same
 way, the status line says, for example, `✗ Updating package-lock.json timed
 out after 10m; l for logs`, and the log names the command and its last
-output. The commands get no input, so a tool that asks a question fails
+output. A command that fails adds the error line of its output, for example
+`✗ Updating Cargo.lock failed (failed to get regex as a dependency); l for
+logs`. The commands get no input, so a tool that asks a question fails
 instead of waiting for an answer you cannot give.
 
 ## Browse dependencies and release notes
@@ -305,8 +357,12 @@ the project's graph, rather than only the selected package's dependencies.
 The transitive view uses the .NET SDK and may need a successful restore. Other
 ecosystems read the graph from the lockfile or their tool (`go mod graph`, the
 Maven dependency plugin); when the selected package is also required by
-another package, the paths to it are listed above the tree. A tool that runs
-past the [tool timeout](settings.md) is stopped, and the tree says so.
+another package, the paths to it are listed above the tree. While the tool
+runs, the tree's loading line names it, the project, and how long it has run,
+for example `⠋ go mod graph · api/go.mod · 3s · esc to stop`; a long
+command is shortened to its first words. A tool
+that runs past the [tool timeout](settings.md) is stopped, and the tree says
+so.
 
 Once the tree shows, `T` checks the project's transitive packages for
 vulnerabilities in the background, through the project's own registries, so a
@@ -360,7 +416,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `l` | Show or hide logs. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
-| `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. While a restore or lockfile update runs, `Esc` stops it instead of quitting. |
+| `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. While a restore or lockfile update runs, `Esc` stops it instead of quitting; while changes are queued, `Esc` clears the queue. |
 
 Below 20 terminal rows, logs fill the area above the footer. Use the arrow keys
 to scroll and press `l` to return to the package panels.
@@ -406,7 +462,7 @@ change a setting.
 
 | Marker | Meaning |
 | --- | --- |
-| `.` | Metadata is loading. |
+| `⠋` (spinner) | Metadata is loading. |
 | `✗` | Metadata lookup failed, or the projects referencing the package use NuGet sources with no version of it in common. The detail panel says which: **No version for every project** lists those projects. |
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
@@ -432,6 +488,30 @@ arrive a moment after a package's versions.
 
 Missing vulnerability metadata does not establish that a package is safe.
 Review the package detail and your restore/audit results when assessing an update.
+
+### While package data loads
+
+The status row shows how many packages have their data and which sources
+have not answered yet:
+
+```text
+⠹ loading package data 7/30 · waiting for registry.npmjs.org, crates.io · 45s
+```
+
+Each ecosystem's sources have 30 seconds to answer. Each answer restarts the
+30 seconds; when none comes, Guget stops waiting, and those packages show `✗`
+with `no answer within 30s`. NuGet's own limit of 15 seconds a request still
+applies inside that time. When the load ends with packages Guget could not
+check, the status line says why and what to do:
+
+```text
+✗ 30 of 30 packages could not be checked: sources unreachable (registry.npmjs.org, crates.io); ctrl+r retries · l for logs
+```
+
+The log has one line for each source with the number of its packages that
+failed and the first error. `u` or `a` on such a package says the same, for
+example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
+for logs`.
 
 ## Other ecosystems
 
@@ -541,7 +621,7 @@ applies, in this order:
 
 | Marker | Meaning |
 | --- | --- |
-| `.` | Package data is loading. |
+| `⠋` (spinner) | Package data is loading. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `?` | A vendored library Guget cannot check: its files name no version, or no npm package has its folder's name. |
@@ -645,10 +725,12 @@ it, and the status line then says, for example,
 Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and
 pip-tools, Guget edits only the manifest, or the file holding the shared
 entry. The status line says how to bring the lockfile along, for example
-`✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. While a
-lockfile update runs, `u` and `a` refuse with `Not updated: wait for the
-lockfile update to finish`, or `wait for the LibMan restore to finish` while
-`libman restore` runs.
+`✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. A `u` or `a`
+pressed while a lockfile update or `libman restore` runs waits in the
+[queue](#queued-changes). When the command that moves the lockfile fails,
+the status line names the package and the tool's error, for example
+`✗ serde not updated: cargo update failed (failed to get regex as a
+dependency); l for logs`.
 
 An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, moves only from
 its own project, and stays a pin. From All Projects, and with `U` and `A`,
@@ -753,7 +835,7 @@ or the `libman.json` for `libman restore`, and `Esc` stops them; see
 [while a restore runs](#while-a-restore-runs). Then the status line
 shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`,
 `✓ Restored Web's LibMan libraries`, or a failure such as
-`✗ Updating Cargo.lock failed; l for logs`. When the tool is missing, it says
+`✗ Updating Cargo.lock failed (the tool's error); l for logs`. When the tool is missing, it says
 `✗ Could not update` with the lockfile name, or `✗ Could not restore` with
 the LibMan project, followed by `npm is not installed or not on PATH`, for
 example. The log panel has the
