@@ -720,6 +720,8 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		return m.cycleEcosystemFilter(-1)
 
 	case "ctrl+r":
+		// The reload asks every source again; its failures are news again.
+		m.eco.loggedFailures = nil
 		m.requestReload(reloadRequestedMsg{reason: manualReloadReason})
 
 	case "T":

@@ -333,28 +333,18 @@ func TestSilentSourceIsGivenUpAndReported(t *testing.T) {
 	}
 }
 
-// The failure summary logs one line per source with its package count.
-func TestLoadFailuresLogOneLinePerSource(t *testing.T) {
+// A load whose sources failed ends on an error status naming them. The
+// log's line per source is logSourceFailures' (TestSourceFailuresAreOneLinePerSource).
+func TestLoadFailuresEndOnAnErrorStatus(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	p := m.nugetProjects()[0]
 	for i := range p.assessments {
 		p.assessments[i] = ecosystem.Assessment{Source: "https://api.nuget.org/v3/index.json", Err: "api.nuget.org: no answer within 30s"}
 	}
 	m.eco.loadEnded, m.eco.reportLoad = true, true
-	g := &goldenApp{t: t, m: m, events: make(chan ui.Event, 64)}
-	captureAppLog(t, g)
 	m.checkLoadEnd()
 	if want := "✗ 2 of 2 packages could not be checked: source unreachable (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
 		t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
-	}
-	deadline := time.After(5 * time.Second)
-	for !strings.Contains(g.logged(), "api.nuget.org: 2 packages could not be checked: api.nuget.org: no answer within 30s") {
-		select {
-		case e := <-g.events:
-			m.HandleEvent(e)
-		case <-deadline:
-			t.Fatalf("log:\n%s", g.logged())
-		}
 	}
 }
 

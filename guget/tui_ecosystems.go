@@ -112,6 +112,10 @@ const (
 
 type ecoState struct {
 	adapters []ecosystem.Adapter
+	// loggedFailures are the source failures logged since the source last
+	// answered, by source, so a reload does not log them again
+	// (logSourceFailures).
+	loggedFailures map[string]string
 	// refreshSources asks the next load to drop what adapters remember of
 	// their sources (ecosystem.Refresher): a manual reload, or a change to
 	// a NuGet.Config.
@@ -799,6 +803,7 @@ func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 			p.assessments = msg.assessments[i]
 		}
 	}
+	m.logSourceFailures(msg.projects)
 	m.refreshRowsKeepingSelection()
 	m.checkLoadEnd()
 	for _, p := range m.eco.projects {

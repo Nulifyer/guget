@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"net/http/httptest"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/ui"
@@ -263,6 +265,74 @@ func TestLogKeyCyclesPanelFullScreenHiddenAndBracketsResize(t *testing.T) {
 	}
 	if !strings.Contains(footerText(m), "[ ] size") || !strings.Contains(footerText(m), "l full screen") {
 		t.Fatalf("footer %q", footerText(m))
+	}
+}
+
+func TestSourceFailuresAreOneLinePerSource(t *testing.T) {
+	deps := func(names ...string) []ecosystem.Dependency {
+		var out []ecosystem.Dependency
+		for _, name := range names {
+			out = append(out, ecosystem.Dependency{Name: name, Source: "https://registry.npmjs.org/"})
+		}
+		return out
+	}
+	web := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: deps("react", "lodash", "axios", "left-pad")}}
+	web.assessments = []ecosystem.Assessment{
+		{Err: `Get "https://registry.npmjs.org/react": dial tcp: connect: connection refused`},
+		{Err: `Get "https://registry.npmjs.org/lodash": dial tcp: connect: connection refused`},
+		{AdvisoryErr: "advisory service unavailable"},
+		{AdvisoryErr: ecosystem.NotChecked + "private package"},
+	}
+	api := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: []ecosystem.Dependency{
+		{Name: "react", Source: "https://registry.npmjs.org/"},
+		{Name: "@corp/ui", Source: "https://npm.corp.example/"},
+		{Name: "chalk", Source: "https://registry.npmjs.org/"},
+	}}}
+	api.assessments = []ecosystem.Assessment{
+		{Err: `Get "https://registry.npmjs.org/react": dial tcp: connect: connection refused`},
+		{Err: "401 Unauthorized", SourceName: "corp"},
+		{},
+	}
+	got := sourceFailures([]*ecoProject{web, api}, func(ecosystem.ID) string { return "npm" })
+	var lines []string
+	for _, f := range got {
+		lines = append(lines, f.line)
+	}
+	want := []string{
+		`npm registry.npmjs.org: 2 packages not checked: Get "https://registry.npmjs.org/react": dial tcp: connect: connection refused (and 1 other error; the detail panel shows each package's)`,
+		"npm vulnerability data: 1 package not checked for vulnerabilities: advisory service unavailable",
+		"npm corp: 1 package not checked: 401 Unauthorized",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Every ecosystem logs the sources that could not answer, at warn level,
+// once until the source answers again.
+func TestUnreachableRegistryIsLoggedOncePerSource(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "golden-npm")
+	writeGoldenNPMWorkspace(t, root)
+	dead := httptest.NewServer(nil)
+	dead.Close()
+	t.Setenv("npm_config_registry", dead.URL+"/")
+	g := newGoldenApp(t, root, 120, 40)
+	captureAppLog(t, g)
+	g.handle(ui.KeyPress(ui.Key{Code: 'r', Mod: ui.ModCtrl}))
+	host := strings.TrimPrefix(dead.URL, "http://")
+	line := regexp.MustCompile(`\[WARN\] [0-9:.]+ npm ` + regexp.QuoteMeta(host) + `: 4 packages not checked: .+`)
+	g.pumpUntil("the source failure", 15*time.Second, func() bool { return line.MatchString(g.logged()) })
+	logged := g.logged()
+	if n := len(line.FindAllString(logged, -1)); n != 1 {
+		t.Fatalf("%d lines for one source:\n%s", n, logged)
+	}
+	if strings.Contains(logged, "package data for") {
+		t.Fatalf("a line per package:\n%s", logged)
+	}
+	// An automatic reload finds the same failure: it is not news.
+	g.m.logSourceFailures(g.m.eco.projects)
+	if n := len(line.FindAllString(g.logged(), -1)); n != 1 {
+		t.Fatalf("the same failure was logged again:\n%s", g.logged())
 	}
 }
 

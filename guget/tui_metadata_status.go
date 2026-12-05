@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/toolrun"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -211,10 +210,10 @@ type failedLookup struct {
 	problem  string
 }
 
-// checkLoadEnd reports a load that has just ended: one log line per source
-// that failed, and an error on the status row when packages could not be
-// checked, unless every one of them had failed the load before and the
-// user did not ask to reload.
+// checkLoadEnd reports a load that has just ended: an error on the status
+// row when packages could not be checked, unless every one of them had
+// failed the load before and the user did not ask to reload. The log's
+// line per failing source is logSourceFailures'.
 func (m *App) checkLoadEnd() {
 	if !m.eco.loadEnded {
 		return
@@ -227,9 +226,6 @@ func (m *App) checkLoadEnd() {
 	m.eco.lastFailed = failedNames
 	if len(failures) == 0 {
 		return
-	}
-	for _, f := range failures {
-		logging.Warn("%s: %s could not be checked: %s", f.host, plural(len(f.packages), "package"), f.problem)
 	}
 	if !report && !slices.ContainsFunc(failedNames, func(name string) bool { return !slices.Contains(known, name) }) {
 		return
