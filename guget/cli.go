@@ -306,6 +306,10 @@ type cliRuntime struct {
 	// toolTimeout is the tool-timeout setting, the time limit of each
 	// restore and lockfile command.
 	toolTimeout time.Duration
+	// restoreChanged are the files an update without PACKAGE wrote before
+	// its nested restore, so NuGet also restores the projects they affect
+	// and regenerates their locked-mode lock files.
+	restoreChanged []string
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -1708,20 +1712,16 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	} else if len(rest) > 0 {
 		return inv.fail(ExitUsage, "--file target is not a project of the selected ecosystems: %s", rest[0])
 	}
-	steps := lockfileRefreshes(ecoTargets, nil)
-	if len(targets) == 0 && len(steps) == 0 {
+	// NuGet's steps run first, then the other ecosystems' in the order of
+	// their targets.
+	steps := planNuGetRestore(snapshot, targets, r.restoreChanged)
+	steps = append(steps, planEcoRestore(projects, ecoTargets, r.restoreChanged)...)
+	if len(steps) == 0 {
 		return inv.fail(ExitRefused, "nothing to restore: this workspace has no .NET projects and no lockfiles guget can update")
 	}
 	doc.Warnings = redactAll(warnings)
 	r.emitWarnings(warnings)
-	rows, code := r.restoreProjects(ctx, planRestore(snapshot.ParsedProjects, targets, nil), inv.args.bools["interactive"])
-	if code != ExitInterrupted && ctx.Err() == nil && len(steps) > 0 {
-		refreshed, refreshCode := r.refreshLockfiles(ctx, steps, projects)
-		rows = append(rows, refreshed...)
-		if refreshCode != ExitSuccess {
-			code = refreshCode
-		}
-	}
+	rows, code := r.runRestorePlan(ctx, steps, inv.args.bools["interactive"])
 	doc.Projects = rows
 	if code == ExitInterrupted || ctx.Err() != nil {
 		return ExitInterrupted
@@ -1753,58 +1753,6 @@ func restoreFailure(rows []restoreRow) string {
 		}
 	}
 	return fmt.Sprintf("restore failed for %d of %d project(s) or lockfile(s)", failed, len(rows))
-}
-
-// restoreProjects restores every project in order. A failing project does not
-// stop the rest; the result is ExitRestore when any failed. An interrupt or
-// timeout stops at the current project.
-// The steps come from planRestore, which adds projects an edit affects and
-// --force-evaluate for locked lock files.
-func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, interactive bool) ([]restoreRow, ExitCode) {
-	runCommand := r.runCommand
-	if runCommand == nil {
-		runCommand = r.runTool
-	}
-	// Only an interactive sign-in reads the terminal; otherwise a prompt
-	// fails at once instead of waiting.
-	var stdin io.Reader
-	if interactive {
-		stdin = r.stdin
-	}
-	rows := make([]restoreRow, 0, len(steps))
-	code := ExitSuccess
-	for _, step := range steps {
-		if ctx.Err() != nil {
-			return rows, ExitInterrupted
-		}
-		if current := step.WithCurrentLockFile(); current.ForceEvaluate != step.ForceEvaluate {
-			step = current
-			fmt.Fprintf(r.stderr, "guget: restore %s: locked-mode lock file is regenerated with --force-evaluate\n", step.Project.FilePath)
-		}
-		project := step.Project
-		row := restoreRow{Ecosystem: string(ecosystem.NuGet), Project: project.FileName, ProjectPath: project.FilePath, Status: "succeeded"}
-		if row.Project == "" {
-			row.Project = filepath.Base(project.FilePath)
-		}
-		args := append([]string(nil), step.Args...)
-		if interactive {
-			args = append(args, "--interactive")
-		}
-		row.Command = "dotnet " + strings.Join(args, " ")
-		if err := runCommand(ctx, "dotnet", args, stdin, r.stderr, r.stderr); err != nil {
-			row.Status = "failed"
-			row.Error = stringPtr(logging.RedactCredentials(err.Error()))
-			rows = append(rows, row)
-			if ctx.Err() != nil {
-				return rows, ExitInterrupted
-			}
-			fmt.Fprintf(r.stderr, "guget: restore %s: %v\n", project.FilePath, logging.RedactCredentials(err.Error()))
-			code = ExitRestore
-			continue
-		}
-		rows = append(rows, row)
-	}
-	return rows, code
 }
 
 // workspaceOutputInputs lists the files an --output file must not replace:

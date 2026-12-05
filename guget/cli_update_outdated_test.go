@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,5 +96,36 @@ func TestUpdateWithoutPackageCoversOtherEcosystems(t *testing.T) {
 	code, stdout, stderr = runHermetic(t, "update", "--file", "web/package.json", "--project", root, "--dry-run", "--format", "json")
 	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Fatalf("--file: code=%d plan=%s stderr=%s", code, got, stderr)
+	}
+}
+
+// update without PACKAGE tells its --restore what it wrote, so a project
+// whose locked-mode lock file the update invalidated is restored with
+// --force-evaluate rather than failing with NU1004; a project the update
+// left alone restores as it is.
+func TestUpdateWithoutPackageRestoreRegeneratesInvalidatedLockFiles(t *testing.T) {
+	root, projects := latestWorkspace(t)
+	mustWriteFile(t, filepath.Join(root, "Directory.Build.props"), `<Project><PropertyGroup><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><RestoreLockedMode>true</RestoreLockedMode></PropertyGroup></Project>`)
+	for _, name := range []string{"Behind", "Ahead"} {
+		mustWriteFile(t, filepath.Join(filepath.Dir(projects[name]), "packages.lock.json"), `{}`)
+	}
+	ran := map[string]string{}
+	runtime := &cliRuntime{runCommand: func(_ context.Context, name string, args []string, _ io.Reader, _, _ io.Writer) error {
+		ran[filepath.Base(args[1])] = name + " " + strings.Join(args, " ")
+		return nil
+	}}
+	code, stdout, stderr := runCLIWith(t, runtime, "update", "--all", "--project", root, "--restore", "--format", "json")
+	document := decodePlan(t, stdout)
+	if code != ExitSuccess || document.Restore != "succeeded" || projectVersion(t, projects["Behind"]) != "2.0.0" {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if got := ran["Behind.csproj"]; got != "dotnet restore "+projects["Behind"]+" --force-evaluate" {
+		t.Errorf("Behind restore = %q", got)
+	}
+	if got := ran["Ahead.csproj"]; got != "dotnet restore "+projects["Ahead"] {
+		t.Errorf("Ahead restore = %q", got)
+	}
+	if !strings.Contains(stderr, "guget: restore "+projects["Behind"]+": locked-mode lock file is regenerated with --force-evaluate") {
+		t.Errorf("stderr = %s", stderr)
 	}
 }

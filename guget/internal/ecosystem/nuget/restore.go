@@ -58,7 +58,13 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 			}
 		}
 	}
-	plan := PlanRestore(workspace, requested, changed)
+	return RestoreSteps(PlanRestore(workspace, requested, changed))
+}
+
+// RestoreSteps is plan as the contract describes it, each step's Recheck
+// looking again for its lock file just before it runs
+// (RestoreStep.WithCurrentLockFile).
+func RestoreSteps(plan []RestoreStep) []ecosystem.RestoreStep {
 	steps := make([]ecosystem.RestoreStep, len(plan))
 	for i, step := range plan {
 		steps[i] = restoreStep(step)

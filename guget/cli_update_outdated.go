@@ -351,8 +351,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			for _, id := range slices.Sorted(maps.Keys(edited)) {
 				restoreArgs = append(restoreArgs, "--ecosystem", id)
 			}
+			// The restore is told what the updates wrote, so NuGet also
+			// regenerates the locked-mode lock files they invalidated.
 			restore := &restoreDocument{}
-			code, failure := r.nestedRun(ctx, "restore", restoreArgs, restore)
+			restorer := *r
+			restorer.restoreChanged = doc.Changed
+			code, failure := restorer.nestedRun(ctx, "restore", restoreArgs, restore)
 			doc.Restore = "succeeded"
 			if code != ExitSuccess {
 				doc.Restore = "failed"

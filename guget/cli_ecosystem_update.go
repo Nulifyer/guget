@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -161,9 +159,9 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	doc.Skipped = up.skipped + len(up.pins)
 	touched := touchedByUpdate(up.changeRefs, projects, nil)
-	steps := lockfileRefreshes(touched, nil)
+	steps := planEcoRestore(projects, touched, nil)
 	if len(steps) > 0 && !args.bools["restore"] && len(up.changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, steps, up.edited[0].project.project.Ecosystem))
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), up.edited[0].project.project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
@@ -217,68 +215,41 @@ func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, 
 const lockfileMoveOperation = "update lockfile"
 
 // ecoMutationPlan is a plan of an ecosystem other than NuGet: the file
-// changes, the lockfile-only moves, and the lockfile updates --restore
-// runs (steps) once the write changed files.
-func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves, steps []lockfileRefresh, projects []*ecoProject, partial bool) mutationPlan {
+// changes, the lockfile-only moves, and the restore steps --restore runs
+// once the write changed files.
+func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves []lockfileRefresh, steps []cliRestoreStep, projects []*ecoProject, partial bool) mutationPlan {
 	plan := mutationPlan{changes: changes, moves: moves, projects: projects, partial: partial}
 	if len(steps) > 0 {
 		plan.restore = func(ctx context.Context, _ []string) ([]restoreRow, ExitCode) {
-			return r.refreshLockfiles(ctx, steps, projects)
+			return r.runRestorePlan(ctx, steps, false)
 		}
 	}
 	return plan
 }
 
-// refreshLockfiles runs each lockfile update or lockfile-only move in
-// turn through toolrun, continuing past failures, with the tools' output on
-// stderr. Each command's time limit is the tool-timeout setting that ctx
-// carries (toolrun.WithLimit, set by dispatch). It returns a restore row
-// for each, and ExitRestore when any failed.
+// refreshLockfiles runs lockfile-only moves (or other lockfile steps) as
+// restore steps (runRestorePlan), each row named by the project of
+// projects whose manifest the step brings up to date.
 func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefresh, projects []*ecoProject) ([]restoreRow, ExitCode) {
-	refresh := r.refresh
-	if refresh == nil {
-		refresh = func(ctx context.Context, step lockfileRefresh, output io.Writer) error {
-			return runRefreshWith(ctx, step, refreshRun{output: output}).Err
-		}
-	}
 	byManifest := map[string]*ecoProject{}
 	for _, p := range projects {
 		byManifest[p.project.Manifest] = p
 	}
-	rows := make([]restoreRow, 0, len(steps))
-	code := ExitSuccess
+	plan := make([]cliRestoreStep, 0, len(steps))
 	for _, step := range steps {
-		if ctx.Err() != nil {
-			return rows, ExitInterrupted
-		}
-		manifest := step.manifests[0]
-		row := restoreRow{Project: filepath.Base(filepath.Dir(manifest)), ProjectPath: manifest, Status: "succeeded", Command: step.String(), Lockfile: stringPtr(step.lockfile)}
-		if p := byManifest[manifest]; p != nil {
-			row.Ecosystem = string(p.project.Ecosystem)
-			row.Project = ecoProjectName(p)
-			if p.project.Lockfile != "" {
-				row.Lockfile = stringPtr(p.project.Lockfile)
-			}
-		}
-		if step.restores {
-			row.Lockfile = nil // LibMan restores library files; it has no lockfile
-		}
-		fmt.Fprintf(r.stderr, "guget: %s %s: %s\n", step.gerund(), step.lockfile, step.String())
-		var output io.Writer = r.stderr
-		if err := refresh(ctx, step, output); err != nil {
-			row.Status = "failed"
-			row.Error = stringPtr(logging.RedactCredentials(err.Error()))
-			rows = append(rows, row)
-			if ctx.Err() != nil {
-				return rows, ExitInterrupted
-			}
-			fmt.Fprintf(r.stderr, "guget: %s %s failed: %v\n", step.gerund(), step.lockfile, logging.RedactCredentials(err.Error()))
-			code = ExitRestore
+		if len(step.manifests) == 0 {
 			continue
 		}
-		rows = append(rows, row)
+		project := ecosystem.Project{Manifest: step.manifests[0]}
+		if p := byManifest[project.Manifest]; p != nil {
+			project = p.project
+		}
+		plan = append(plan, cliRestoreStep{
+			RestoreStep: ecosystem.RestoreStep{Commands: step.commands, Label: step.lockfile, Manifests: step.manifests, Files: step.restores},
+			project:     project,
+		})
 	}
-	return rows, code
+	return r.runRestorePlan(ctx, plan, false)
 }
 
 // onlyNuGet reports whether --ecosystem names NuGet alone.

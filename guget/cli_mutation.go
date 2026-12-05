@@ -249,8 +249,6 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 //     (Directory.Packages.props, an imported props file) is available from
 //     the sources of every project taking its version from there, and the
 //     target chosen from their common versions;
-//   - --restore planned with ProjectReference closure and --force-evaluate
-//     (nuget.PlanRestore) from the files the write changed.
 //
 // It goes once nuget.Adapter carries the CLI's evaluated mode, the shared
 // owners, and the plan rows, and the CLI loads NuGet through it.
@@ -435,9 +433,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		show:    paths.show,
 		partial: partialMetadata,
 		restore: func(ctx context.Context, changed []string) ([]restoreRow, ExitCode) {
-			steps := planRestore(snapshot.ParsedProjects, targets, changed)
-			describeRestorePlan(r.stderr, steps)
-			return r.restoreProjects(ctx, steps, interactive)
+			return r.runRestorePlan(ctx, planNuGetRestore(snapshot, targets, changed), interactive)
 		},
 	}, ExitSuccess
 }

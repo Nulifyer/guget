@@ -240,6 +240,23 @@ func adapterRestore(t *testing.T, root string, workspace, requested []*ParsedPro
 	return adapter.Restore(req)
 }
 
+// restoreProjects runs a NuGet restore plan (planRestore) as the CLI runs
+// the NuGet adapter's steps, for tests that plan without loading a
+// workspace.
+func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, interactive bool) ([]restoreRow, ExitCode) {
+	contract := nuget.RestoreSteps(steps)
+	plan := make([]cliRestoreStep, len(steps))
+	for i, step := range steps {
+		name := step.Project.FileName
+		if name == "" {
+			name = filepath.Base(step.Project.FilePath)
+		}
+		project := ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: step.Project.FilePath, Name: name}
+		plan[i] = cliRestoreStep{RestoreStep: contract[i], project: project, requested: step.Requested}
+	}
+	return r.runRestorePlan(ctx, plan, interactive)
+}
+
 func TestTUIRestoreKeepsUnrestoredEditsUntilARestoreSucceeds(t *testing.T) {
 	_, projects := restoreWorkspace(t)
 	m := NewApp(t.TempDir(), &workspaceSnapshot{}, nil, BuiltFlags{})

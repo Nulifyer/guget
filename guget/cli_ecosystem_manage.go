@@ -181,9 +181,9 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 // finishEcoEdit adds the lockfile hint to an add or remove plan and makes
 // it a mutationPlan.
 func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, projects []*ecoProject, warnings []string) mutationPlan {
-	steps := lockfileRefreshes(plan.touched, nil)
+	steps := planEcoRestore(projects, plan.touched, nil)
 	if len(steps) > 0 && !inv.args.bools["restore"] && len(plan.changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, steps, plan.touched[0].project.Ecosystem))
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), plan.touched[0].project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
