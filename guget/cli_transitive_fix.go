@@ -193,9 +193,9 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		return mutationPlan{}, inv.fail(ExitRefused, "no fix for %s can be made here; the fixes field lists each way and why it is refused", packageID)
 	}
 	warnings = append(warnings, refusals...)
-	steps := lockfileRefreshes(touched, nil)
+	steps := planEcoRestore(route.projects, touched, nil)
 	if len(steps) > 0 && !args.bools["restore"] && len(changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, steps, touched[0].project.Ecosystem))
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), touched[0].project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
