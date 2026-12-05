@@ -126,7 +126,14 @@ type ecoState struct {
 	projects   []*ecoProject
 	files      []string // the walk's manifests, kept for mutation snapshots
 	generation int
-	cancel     context.CancelFunc
+	// cancel ends the running load of the projects; each assessment run
+	// has its own (batches).
+	cancel context.CancelFunc
+	// batches are the assessment runs of the loaded projects, one per
+	// adapter, running or done. A reload that finds an adapter's projects
+	// as they were keeps its run instead of starting another.
+	batches   []*assessBatch
+	lastBatch int
 	// filter limits both lists to one ecosystem; empty shows them all.
 	filter ecosystem.ID
 	// refreshing counts the lockfile commands r is running.
@@ -186,7 +193,12 @@ type ecoState struct {
 type ecosystemsLoadedMsg struct {
 	generation int
 	projects   []*ecoProject
-	warnings   []string
+	// groups are the projects to assess, by adapter, with what their
+	// assessment depends on; reassess asks for every group to be assessed
+	// again, as ctrl+r does.
+	groups   []assessGroup
+	reassess bool
+	warnings []string
 	// inputs are every file the projects were loaded from, with the
 	// revisions read right after loading, for the watcher.
 	inputs      []string
@@ -197,7 +209,10 @@ type ecosystemsLoadedMsg struct {
 // one, while an adapter is still assessing.
 type ecosystemProgressMsg struct {
 	generation int
-	assessed   []assessedDep
+	// batch is the assessment run that sent it; zero is none, and then
+	// the generation decides whether it is current.
+	batch    int
+	assessed []assessedDep
 }
 
 type assessedDep struct {
@@ -208,6 +223,7 @@ type assessedDep struct {
 
 type ecosystemAssessedMsg struct {
 	generation  int
+	batch       int
 	projects    []*ecoProject
 	assessments [][]ecosystem.Assessment
 	// installed[i][j] are the installed version's advisories for a
@@ -280,6 +296,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 			r.Refresh()
 		}
 	}
+	reassess := m.eco.refreshSources
 	m.eco.refreshSources = false
 	ecosystemFiles := append([]string(nil), snapshot.EcosystemFiles...)
 	lifecycle := m.lifecycle
@@ -320,23 +337,152 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		}
 		// Load may have read an older revision of a file written while it
 		// ran; leave such a file without a baseline so the watcher reloads.
+		recent := map[string]bool{}
 		for path, state := range states {
 			if state.ModTime >= started.Add(-time.Second).UnixNano() {
 				delete(states, path)
+				recent[path] = true
+			}
+		}
+		var groups []assessGroup
+		for i, adapter := range adapters {
+			if len(byAdapter[i]) > 0 {
+				groups = append(groups, assessGroup{adapter: adapter, projects: byAdapter[i], signature: assessSignature(byAdapter[i], states, recent, generation)})
 			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		send(ecosystemsLoadedMsg{generation: generation, projects: arrangeEcoProjects(loaded), warnings: load.warnings, inputs: inputs, inputStates: states})
-		for i, adapter := range adapters {
-			projects := byAdapter[i]
-			if len(projects) == 0 {
+		send(ecosystemsLoadedMsg{generation: generation, projects: arrangeEcoProjects(loaded), groups: groups, reassess: reassess, warnings: load.warnings, inputs: inputs, inputStates: states})
+	}()
+}
+
+// assessGroup is one adapter's projects of a load, to assess together.
+// signature is what their assessment depends on (assessSignature).
+type assessGroup struct {
+	adapter   ecosystem.Adapter
+	projects  []*ecoProject
+	signature string
+}
+
+// assessBatch is one run of an adapter's assessment. Its answers name the
+// projects it started with (origin); a reload that kept the run sends
+// them to the reloaded projects (current), which are the same in order.
+type assessBatch struct {
+	id              int
+	adapter         ecosystem.Adapter
+	signature       string
+	origin, current []*ecoProject
+	cancel          context.CancelFunc
+	done            bool
+}
+
+// assessSignature is what an assessment of projects depends on: each
+// project's manifest, platforms, declarations, registries and the content
+// of every file it was loaded from. A file written just before the load,
+// which the load may have read in an older revision, never matches.
+func assessSignature(projects []*ecoProject, states map[string]watchedFileState, recent map[string]bool, generation int) string {
+	var b strings.Builder
+	for _, p := range projects {
+		fmt.Fprintf(&b, "%s\x00%s\x00%s\x00%s\x00%s\x01", p.project.Ecosystem, p.project.Manifest, p.project.Lockfile, strings.Join(p.project.Platforms, ","), p.updateTarget)
+		for _, dep := range p.project.Dependencies {
+			b.WriteString(ecoDepKey(dep) + "\x00" + string(dep.Role) + "\x02")
+		}
+		if pm, err := packageManagerOf(p.adapter); err == nil {
+			b.WriteString(registriesKey(p.project.Ecosystem, pm.Registries(p.project)))
+		}
+		inputs := slices.Clone(p.project.Inputs)
+		slices.Sort(inputs)
+		for _, path := range slices.Compact(inputs) {
+			switch state, ok := states[path]; {
+			case ok:
+				fmt.Fprintf(&b, "\x03%s\x00%x", path, state.Hash)
+			case recent[path]:
+				fmt.Fprintf(&b, "\x03%s\x00new in load %d", path, generation)
+			default:
+				fmt.Fprintf(&b, "\x03%s\x00missing", path)
+			}
+		}
+		b.WriteString("\x04")
+	}
+	return b.String()
+}
+
+// startAssessments assesses the groups of a load. A group whose
+// signature matches the adapter's last run keeps that run: a done run's
+// assessments carried over to the reloaded projects, and a running one's
+// answers go to them as they arrive. reassess, or a group that changed,
+// starts a new run. It returns the adapters it started a run for.
+func (m *App) startAssessments(groups []assessGroup, reassess bool) (fresh []ecosystem.Adapter) {
+	if m.send == nil {
+		return nil
+	}
+	var kept []*assessBatch
+	for _, g := range groups {
+		at := slices.IndexFunc(m.eco.batches, func(b *assessBatch) bool { return b.adapter == g.adapter })
+		if at >= 0 {
+			b := m.eco.batches[at]
+			m.eco.batches = slices.Delete(m.eco.batches, at, at+1)
+			if !reassess && b.signature == g.signature && len(b.origin) == len(g.projects) {
+				b.current = g.projects
+				kept = append(kept, b)
+				if b.done {
+					logging.Debug("%s: projects unchanged; kept their package data", g.adapter.ID())
+				} else {
+					logging.Debug("%s: projects unchanged; kept the running lookups", g.adapter.ID())
+				}
 				continue
 			}
-			go assessEcoProjects(ctx, generation, adapter, projects, send)
+			b.cancel()
 		}
-	}()
+		lifecycle := m.lifecycle
+		if lifecycle == nil {
+			lifecycle = context.Background()
+		}
+		ctx, cancel := context.WithCancel(lifecycle)
+		m.eco.lastBatch++
+		b := &assessBatch{id: m.eco.lastBatch, adapter: g.adapter, signature: g.signature, origin: g.projects, current: g.projects, cancel: cancel}
+		kept = append(kept, b)
+		fresh = append(fresh, g.adapter)
+		go assessEcoProjects(ctx, m.eco.generation, b.id, g.adapter, g.projects, m.send)
+	}
+	for _, b := range m.eco.batches {
+		b.cancel() // its adapter has no projects any more
+	}
+	m.eco.batches = kept
+	return fresh
+}
+
+// stopAssessments ends every assessment run.
+func (m *App) stopAssessments() {
+	for _, b := range m.eco.batches {
+		b.cancel()
+	}
+	m.eco.batches = nil
+}
+
+// batchProjects maps the projects an assessment message names to the
+// loaded projects its answers belong to, and reports whether the message
+// is current: from a run the loaded projects keep, or, outside any run,
+// from the running load.
+func (m *App) batchProjects(batch, generation int, projects []*ecoProject) ([]*ecoProject, bool) {
+	if batch == 0 {
+		return projects, generation == m.eco.generation
+	}
+	at := slices.IndexFunc(m.eco.batches, func(b *assessBatch) bool { return b.id == batch })
+	if at < 0 {
+		return nil, false
+	}
+	b := m.eco.batches[at]
+	out := make([]*ecoProject, len(projects))
+	for i, p := range projects {
+		j := slices.Index(b.origin, p)
+		if j < 0 || j >= len(b.current) {
+			return nil, false
+		}
+		out[i] = b.current[j]
+	}
+	return out, true
 }
 
 // progressInterval is how long assessments gather before they reach the
@@ -348,7 +494,7 @@ const progressInterval = 25 * time.Millisecond
 // as they arrive, every progressInterval, then all of them together. A
 // project with a lockfile behind its manifest is assessed at the version
 // the manifest asks for, in one batch (assessRequested).
-func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event)) {
+func assessEcoProjects(ctx context.Context, generation, batchID int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event)) {
 	// A source that sends nothing for metadataStallLimit is given up on;
 	// ctx, which a newer load ends, still decides whether results are sent.
 	guard := newStallGuard(ctx, metadataStallLimit)
@@ -371,7 +517,7 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 			markUnanswered(list, assessments, metadataStallLimit)
 		}
 		if ctx.Err() == nil {
-			send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: assessments, installed: installed})
+			send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: assessments, installed: installed})
 		}
 		return
 	}
@@ -388,7 +534,7 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 		batch, timer = nil, nil
 		mu.Unlock()
 		if len(sending) > 0 && ctx.Err() == nil {
-			send(ecosystemProgressMsg{generation: generation, assessed: sending})
+			send(ecosystemProgressMsg{generation: generation, batch: batchID, assessed: sending})
 		}
 	}
 	adapter.Assess(guard.ctx, list, func(project, dep int, a ecosystem.Assessment) {
@@ -416,7 +562,7 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 		markUnanswered(list, out, metadataStallLimit)
 	}
 	if ctx.Err() == nil {
-		send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: out})
+		send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: out})
 	}
 }
 
@@ -534,6 +680,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 		}
 	}
 	m.eco.projects = msg.projects
+	prior := loadProgress{done: m.ctx.LoadingDone, total: m.ctx.LoadingTotal, started: m.eco.loadStarted, pending: m.ctx.PendingPackages}
 	m.resetPending(msg.projects, first)
 	if m.eco.filter != "" && !slices.Contains(m.presentEcosystems(), m.eco.filter) {
 		m.eco.filter = ""
@@ -547,7 +694,46 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	m.refreshProjectItems()
 	m.refreshRowsKeepingSelection()
 	m.logReloaded()
+	if msg.groups != nil || len(msg.projects) == 0 {
+		m.carryOnLoad(prior, m.startAssessments(msg.groups, msg.reassess))
+	}
 	return m.reconcileEcoPackages()
+}
+
+// loadProgress is the footer's count of a load's lookups before a reload.
+type loadProgress struct {
+	done, total int
+	started     time.Time
+	pending     set.Set[string]
+}
+
+// carryOnLoad keeps the count and the time of the load before a reload
+// when the reload waits only for packages that load was waiting for, from
+// lookups it kept running: the footer goes on from 4/30 and 12s rather
+// than start again at 0/26 and 0s. fresh are the adapters the reload
+// started new lookups for.
+func (m *App) carryOnLoad(prior loadProgress, fresh []ecosystem.Adapter) {
+	waiting := m.ctx.LoadingTotal
+	if waiting == 0 || prior.started.IsZero() || waiting > prior.total-prior.done {
+		return
+	}
+	for name := range m.ctx.PendingPackages {
+		if !prior.pending.Contains(name) {
+			return
+		}
+	}
+	for _, p := range m.eco.projects {
+		if !slices.Contains(fresh, p.adapter) {
+			continue
+		}
+		for _, dep := range p.project.Dependencies {
+			if m.ctx.PendingPackages.Contains(dep.Name) {
+				return // a new lookup answers it
+			}
+		}
+	}
+	m.ctx.LoadingDone, m.ctx.LoadingTotal = prior.total-waiting, prior.total
+	m.eco.loadStarted = prior.started
 }
 
 // resetPending starts counting the packages projects wait for: every
@@ -751,11 +937,12 @@ func ecoProjectKey(p *ecoProject) string {
 }
 
 func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
-	if msg.generation != m.eco.generation {
-		return
-	}
 	for _, d := range msg.assessed {
-		p := d.project
+		projects, current := m.batchProjects(msg.batch, msg.generation, []*ecoProject{d.project})
+		if !current {
+			return
+		}
+		p := projects[0]
 		n := len(p.project.Dependencies)
 		if d.dep >= n {
 			continue
@@ -783,9 +970,16 @@ func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
 }
 
 func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
-	if msg.generation != m.eco.generation {
+	projects, current := m.batchProjects(msg.batch, msg.generation, msg.projects)
+	if !current {
 		return
 	}
+	for _, b := range m.eco.batches {
+		if b.id == msg.batch {
+			b.done = true
+		}
+	}
+	msg.projects = projects
 	for i, p := range msg.projects {
 		for j := range p.project.Dependencies {
 			if j >= len(p.assessments) || (j < len(p.stale) && p.stale[j]) || p.assessments[j].AdvisoriesPending {

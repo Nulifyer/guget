@@ -49,10 +49,11 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 
 	m.workspaceGeneration++
 	generation := m.workspaceGeneration
-	// Saves and other disk changes keep what adapters know of their
-	// sources; a manual reload or a NuGet.Config change asks again, so
+	// Saves, lockfile commands and other disk changes keep what adapters
+	// know of their sources, and the package data of projects that did
+	// not change; a manual reload or a NuGet.Config change asks again, so
 	// credentials and failed sources refresh.
-	reuseSources := req.reason == "package files changed" || req.automatic && len(req.paths) > 0
+	reuseSources := req.reason != manualReloadReason && req.reason != initialLoadReason
 	for _, path := range req.paths {
 		if strings.EqualFold(filepath.Base(path), "nuget.config") {
 			reuseSources = false

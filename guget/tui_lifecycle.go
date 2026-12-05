@@ -7,6 +7,7 @@ func (m *App) Disconnect() {
 	if m.eco.cancel != nil {
 		m.eco.cancel()
 	}
+	m.stopAssessments()
 	if m.search.cancel != nil {
 		m.search.cancel()
 	}

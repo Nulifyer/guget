@@ -564,6 +564,14 @@ check, the status line says why and what to do:
 ✗ 30 of 30 packages could not be checked: sources unreachable (registry.npmjs.org, crates.io); ctrl+r retries · l for logs
 ```
 
+A reload keeps the package data of each ecosystem whose projects did not
+change: the same files, dependencies, and sources. Lookups still running for
+those projects go on, so stopping a command with `Esc`, or a lockfile update
+that changed nothing, does not start the wait again: the
+`loading package data` count and time go on from where they were. A project
+whose files changed is looked up again. `Ctrl+R` always asks every source
+again, including the ones that failed.
+
 The log has one line for each source with the number of its packages that
 failed and the first error. `u` or `a` on such a package says the same, for
 example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
