@@ -84,5 +84,6 @@ func restoreStep(step RestoreStep) ecosystem.RestoreStep {
 		Reason:      step.Reason,
 		Files:       true,
 		Regenerates: step.ForceEvaluate,
+		Interactive: true,
 	}
 }

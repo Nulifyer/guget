@@ -582,6 +582,12 @@ type RestoreStep struct {
 	// Regenerates is set when the step rewrites a lockfile the edits made
 	// invalid (NuGet's --force-evaluate), for the result message.
 	Regenerates bool `json:"-"`
+	// Interactive is set when the commands take --interactive, which lets
+	// them ask on the terminal for a source's credentials (dotnet restore).
+	// They run in guget's own directory. guget adds the flag, and gives the
+	// commands the terminal as input, only when the user asks for an
+	// interactive restore; otherwise a prompt fails at once.
+	Interactive bool `json:"-"`
 }
 
 // PerProject plans req one requested project at a time with step, for

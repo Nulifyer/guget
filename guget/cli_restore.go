@@ -181,9 +181,9 @@ func explainRestorePlan(w io.Writer, steps []cliRestoreStep) {
 //
 // A step with Recheck is planned again just before it runs, so a
 // locked-mode lock file an earlier step created is regenerated with
-// --force-evaluate too. Only NuGet's dotnet restore takes --interactive,
-// and only with interactive set does it read stdin, so that a sign-in can
-// prompt; every other tool reads no input.
+// --force-evaluate too. Only an Interactive step (NuGet's dotnet restore)
+// takes --interactive, and only with interactive set does it read stdin,
+// so that a sign-in can prompt; every other tool reads no input.
 func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep, interactive bool) ([]restoreRow, ExitCode) {
 	explainRestorePlan(r.stderr, steps)
 	rows := make([]restoreRow, 0, len(steps))
@@ -215,11 +215,10 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 				row.Lockfile = stringPtr(s.project.Lockfile)
 			}
 		}
-		dotnet := s.project.Ecosystem == ecosystem.NuGet
 		step := s.refresh()
 		var err error
-		if dotnet {
-			row.Command, err = r.runDotnetRestore(ctx, s.Commands, interactive)
+		if s.Interactive {
+			row.Command, err = r.runInteractiveRestore(ctx, s.Commands, interactive)
 		} else {
 			row.Command = step.String()
 			fmt.Fprintf(r.stderr, "guget: %s %s: %s\n", step.gerund(), step.lockfile, row.Command)
@@ -232,7 +231,7 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 			if ctx.Err() != nil {
 				return rows, ExitInterrupted
 			}
-			if dotnet {
+			if s.Interactive {
 				fmt.Fprintf(r.stderr, "guget: restore %s: %v\n", manifest, logging.RedactCredentials(err.Error()))
 			} else {
 				fmt.Fprintf(r.stderr, "guget: %s %s failed: %v\n", step.gerund(), step.lockfile, logging.RedactCredentials(err.Error()))
@@ -245,12 +244,12 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 	return rows, code
 }
 
-// runDotnetRestore runs a NuGet step's dotnet restore commands in order
-// through runCommand (runTool unless a test replaces it), with
-// --interactive and the terminal as input when interactive is set, and
-// returns the command line it ran. dotnet restore is given the project's
-// path, so it runs in guget's own directory.
-func (r *cliRuntime) runDotnetRestore(ctx context.Context, commands []ecosystem.Command, interactive bool) (string, error) {
+// runInteractiveRestore runs an Interactive step's commands (NuGet's
+// dotnet restore) in order through runCommand (runTool unless a test
+// replaces it), with --interactive and the terminal as input when
+// interactive is set, and returns the command line it ran. dotnet restore
+// is given the project's path, so it runs in guget's own directory.
+func (r *cliRuntime) runInteractiveRestore(ctx context.Context, commands []ecosystem.Command, interactive bool) (string, error) {
 	runCommand := r.runCommand
 	if runCommand == nil {
 		runCommand = r.runTool
