@@ -54,9 +54,9 @@ func TestReadOnlyRowsSayTheWayForwardAndCanBeRemoved(t *testing.T) {
 			if !m.confirmRemove.active {
 				t.Fatalf("d was refused: %q", m.ctx.StatusLine)
 			}
-			effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+			effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
 			if effect == nil {
-				t.Fatalf("enter started nothing: %q", m.ctx.StatusLine)
+				t.Fatalf("y started nothing: %q", m.ctx.StatusLine)
 			}
 			written, ok := effect().(writeResultMsg)
 			if !ok || written.err != nil || written.problem != "" {

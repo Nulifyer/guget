@@ -43,7 +43,7 @@ func TestDeclaredRemovalDoesNotStartSDK(t *testing.T) {
 			if !m.confirmRemove.active {
 				t.Fatal("remove confirmation did not open")
 			}
-			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
 			if m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Removed A") {
 				t.Fatalf("remove did not finish locally: %q", m.ctx.StatusLine)
 			}

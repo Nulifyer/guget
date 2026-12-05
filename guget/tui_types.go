@@ -493,6 +493,10 @@ type confirmRemove struct {
 	// ecoRefs are the declarations an ecosystem removal deletes; nil for
 	// NuGet.
 	ecoRefs []ecoRef
+	// focus is the focused button: 0 Cancel, 1 Remove. Cancel starts
+	// focused, as in the pin and Ctrl+U questions, so enter alone
+	// removes nothing.
+	focus int
 }
 
 // confirmUpdate asks before u, U, a, A, or v moves an exact pin, from a

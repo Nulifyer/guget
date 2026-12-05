@@ -247,7 +247,21 @@ func TestRemoveConfirmsAndDeletesTheDeclaration(t *testing.T) {
 	if !m.confirmRemove.active || len(m.confirmRemove.ecoRefs) != 1 {
 		t.Fatalf("confirm %v refs %d status %q", m.confirmRemove.active, len(m.confirmRemove.ecoRefs), m.ctx.StatusLine)
 	}
-	write, ok := follow(t, m, press(m, ui.KeyEnter))
+	// Cancel is focused, as in the pin and Ctrl+U questions: enter alone
+	// removes nothing, the arrows move the focus, and y removes.
+	if frame := text.Strip(m.confirmRemove.Render()); !strings.Contains(frame, "▸ Cancel ◂") || !strings.Contains(frame, "[ Remove ]") {
+		t.Fatalf("question:\n%s", frame)
+	}
+	press(m, ui.KeyRight)
+	if frame := text.Strip(m.confirmRemove.Render()); !strings.Contains(frame, "▸ Remove ◂") {
+		t.Fatalf("right did not focus Remove:\n%s", frame)
+	}
+	press(m, ui.KeyLeft)
+	if effect := press(m, ui.KeyEnter); effect != nil || m.confirmRemove.active {
+		t.Fatalf("enter on the focused Cancel: effect %v, open %v", effect != nil, m.confirmRemove.active)
+	}
+	press(m, 'd')
+	write, ok := follow(t, m, press(m, 'y'))
 	if !ok || write.err != nil || !strings.Contains(write.summary, "Removed vite") {
 		t.Fatalf("write %+v", write)
 	}

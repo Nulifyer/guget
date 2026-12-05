@@ -306,7 +306,9 @@ included. They are included from the start when the
 ## Remove a package
 
 Select the project and package, then press `d`. Review the package name and
-confirm Remove. Press `Esc` to cancel. Restore the project afterward.
+press `y`, or move to `Remove` with the arrow keys or `Tab` and press `Enter`.
+`Cancel` starts focused, so `Enter` alone removes nothing; `Esc` cancels too.
+Restore the project afterward.
 
 Removing a reference does not automatically remove its shared central version.
 With a project selected, Guget refuses to remove a reference that the project

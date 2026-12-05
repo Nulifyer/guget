@@ -25,7 +25,7 @@ func TestRemoveOnSharedPropsRowExplainsWhatItCannotRemove(t *testing.T) {
 		if !m.confirmRemove.active {
 			t.Fatalf("%s: remove confirmation did not open: %q", name, m.ctx.StatusLine)
 		}
-		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
 	}
 	selectProjectFile(t, m, central)
 	remove("Polly")

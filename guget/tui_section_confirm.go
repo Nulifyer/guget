@@ -27,7 +27,7 @@ func newConfirmUpdate(m *App, pkgName, newVersion string, pins []pinnedDecl, upd
 }
 
 func (s *confirmRemove) FooterKeys() []kv {
-	return []kv{{"enter/y", "confirm"}, {"esc", "cancel"}}
+	return []kv{{"←→", "choose"}, {"enter", "press"}, {"y", "remove"}, {"esc", "cancel"}}
 }
 
 func (s *confirmRemove) HandleKey(msg ui.KeyEvent) ui.Effect {
@@ -38,15 +38,27 @@ func (s *confirmRemove) HandleKey(msg ui.KeyEvent) ui.Effect {
 	case "]":
 		s.Resize(4)
 		return nil
+	case "left", "right", "tab", "shift+tab", "h", "l":
+		s.focus = 1 - s.focus
 	case "esc", "n", "q":
 		s.closeOverlay()
-	case "enter", "y":
-		s.closeOverlay()
-		refs := s.ecoRefs
-		s.ecoRefs = nil
-		return s.app.removeEcoPackage(s.pkgName, refs)
+	case "enter":
+		if s.focus == 0 {
+			s.closeOverlay()
+			return nil
+		}
+		return s.confirm()
+	case "y":
+		return s.confirm()
 	}
 	return nil
+}
+
+func (s *confirmRemove) confirm() ui.Effect {
+	s.closeOverlay()
+	refs := s.ecoRefs
+	s.ecoRefs = nil
+	return s.app.removeEcoPackage(s.pkgName, refs)
 }
 
 func (s *confirmUpdate) FooterKeys() []kv {
@@ -95,11 +107,12 @@ func (s *confirmRemove) Render() string {
 		styleSubtle.Render(truncate(s.pkgName, innerW)),
 		"",
 	}
-	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey,
-		overlayButton{label: "Cancel", code: ui.KeyEscape},
-		overlayButton{label: "Remove", code: ui.KeyEnter},
-	)
-	lines = append(lines, buttonLine)
+	buttons := []overlayButton{
+		{label: "Cancel", code: ui.KeyEscape},
+		{label: "Remove", code: 'y'},
+	}
+	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
+	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
 	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
 	regions = append(regions, buttonRegions...)
 	box := styleOverlayDanger.
