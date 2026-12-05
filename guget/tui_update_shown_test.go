@@ -4,8 +4,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -150,5 +153,32 @@ func TestEscStopsCtrlU(t *testing.T) {
 	executeActionCmd(t, m, effect)
 	if !strings.HasPrefix(m.ctx.StatusLine, "■ Updated 1 of 3 packages") || !strings.Contains(m.ctx.StatusLine, "stopped: 2 not started") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}
+
+// A narrow status row keeps what to run next and drops, in turn, the names,
+// the counts per ecosystem, and the time and skips, which the log keeps.
+func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
+	m, _ := shownApp(t)
+	run := &shownUpdate{
+		since:   m.timeNow().Add(-15 * time.Second),
+		total:   24,
+		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.NPM: 11, ecosystem.Go: 3, ecosystem.Cargo: 3, ecosystem.PyPI: 1},
+		pinned:  3,
+		touched: m.eco.projects,
+	}
+	for _, width := range []int{140, 80} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
+		got, _ := m.shownSummary(run)
+		room := m.layoutWidth() - 6
+		if m.multiEcosystem() {
+			room -= 16
+		}
+		if style.Width(got) > room {
+			t.Errorf("%d columns: %q is %d cells, room %d", width, got, style.Width(got), room)
+		}
+		if !strings.HasPrefix(got, "✓ Updated 24 packages") {
+			t.Errorf("%d columns: %q", width, got)
+		}
 	}
 }

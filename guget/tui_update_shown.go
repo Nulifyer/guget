@@ -419,26 +419,53 @@ func (m *App) shownSummary(s *shownUpdate) (string, bool) {
 	if isErr {
 		text += " · l for logs"
 	}
-	if width := m.layoutWidth() - 6; style.Width(text) > width && (len(s.failed) > 0 || len(s.refused) > 0) {
-		// The names are in the log; the row keeps the counts.
-		short := []string{parts[0]}
-		if s.dropped > 0 {
-			short = append(short, fmt.Sprintf("stopped: %d not started", s.dropped))
+	// A narrow row drops detail the log keeps, in this order: the names
+	// that failed, the counts per ecosystem, then the time and what was
+	// skipped. The hint for what to run next stays.
+	width := m.layoutWidth() - 6
+	if m.multiEcosystem() {
+		width -= 16 // the short ecosystem filter, "e/E ‹all› 1/6"
+	}
+	if style.Width(text) <= width {
+		return text, isErr
+	}
+	plain := fmt.Sprintf("Updated %s", plural(updated, "package"))
+	if updated < s.total {
+		plain = fmt.Sprintf("Updated %d of %s", updated, plural(s.total, "package"))
+	}
+	var problems []string
+	if s.dropped > 0 {
+		problems = append(problems, fmt.Sprintf("stopped: %d not started", s.dropped))
+	}
+	if len(s.failed) > 0 {
+		problems = append(problems, fmt.Sprintf("%d failed", len(s.failed)))
+	}
+	if len(s.refused) > 0 {
+		problems = append(problems, fmt.Sprintf("%d not updated", len(s.refused)))
+	}
+	if len(skipped) > 0 {
+		skipped = []string{"skipped " + strings.Join(skipped, ", ")}
+	}
+	hint := ""
+	if updated > 0 {
+		hint = m.shownHint(s.touched)
+	}
+	candidate := func(lead string, rest ...[]string) string {
+		parts := []string{lead}
+		for _, r := range rest {
+			parts = append(parts, r...)
 		}
-		if len(s.failed) > 0 {
-			short = append(short, fmt.Sprintf("%d failed", len(s.failed)))
+		return glyph + strings.Join(parts, " · ") + hint + " · l for logs"
+	}
+	for _, c := range []string{
+		candidate(parts[0], problems, skipped),
+		candidate(plain+" in "+elapsed, problems, skipped),
+		candidate(plain, problems),
+	} {
+		text = c
+		if style.Width(c) <= width {
+			break
 		}
-		if len(s.refused) > 0 {
-			short = append(short, fmt.Sprintf("%d not updated", len(s.refused)))
-		}
-		if len(skipped) > 0 {
-			short = append(short, "skipped "+strings.Join(skipped, ", "))
-		}
-		text = glyph + strings.Join(short, " · ")
-		if updated > 0 {
-			text += m.shownHint(s.touched)
-		}
-		text += " · l for logs"
 	}
 	return text, isErr
 }
