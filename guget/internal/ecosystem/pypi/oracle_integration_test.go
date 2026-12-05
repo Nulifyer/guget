@@ -153,10 +153,10 @@ func oracleAdapter(srv *httptest.Server, home string, env map[string]string) *Ad
 	})
 }
 
-// refresh runs the project's RefreshCommands.
+// refresh runs the project's refreshCommands.
 func refresh(t *testing.T, a *Adapter, env []string, project ecosystem.Project) {
 	t.Helper()
-	cmds, ok := a.RefreshCommands(project, nil)
+	cmds, ok := a.refreshCommands(project, nil)
 	if !ok {
 		t.Fatalf("no refresh command for %s", project.Manifest)
 	}

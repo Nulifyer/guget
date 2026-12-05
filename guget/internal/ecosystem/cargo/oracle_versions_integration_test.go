@@ -274,7 +274,7 @@ func TestOracleSearch(t *testing.T) {
 }
 
 // TestOracleUpdateTarget moves requirements to the latest version
-// updates.Choose offers (what a writes), refreshes Cargo.lock with RefreshCommands, and checks cargo then
+// updates.Choose offers (what a writes), refreshes Cargo.lock with refreshCommands, and checks cargo then
 // accepts the lockfile in --locked mode with that version locked.
 func TestOracleUpdateTarget(t *testing.T) {
 	o := newOracle(t, "")
@@ -371,12 +371,12 @@ func runMove(t *testing.T, o *oracle, dir string, update ecosystem.Update) {
 	o.mustCargo(t, dir, "metadata", "--locked", "--format-version", "1")
 }
 
-// runRefresh runs the adapter's RefreshCommands for the project at
+// runRefresh runs the adapter's refreshCommands for the project at
 // manifest, then checks cargo accepts the lockfile with --locked.
 func runRefresh(t *testing.T, o *oracle, a *Adapter, dir, manifest string) {
 	t.Helper()
 	project := projectAt(t, loadAll(t, a, dir), manifest)
-	commands, ok := a.RefreshCommands(project, nil)
+	commands, ok := a.refreshCommands(project, nil)
 	if !ok {
 		t.Fatal("no refresh commands")
 	}

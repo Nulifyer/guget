@@ -301,15 +301,15 @@ include("app")`,
 	}
 }
 
-// refresh is RefreshCommands for a project that needs one command.
+// refresh is refreshCommands for a project that needs one command.
 func refresh(t *testing.T, a *Adapter, p ecosystem.Project, changed ...int) (string, []string, bool) {
 	t.Helper()
-	cmds, ok := a.RefreshCommands(p, changed)
+	cmds, ok := a.refreshCommands(p, changed)
 	if !ok {
 		return "", nil, false
 	}
 	if len(cmds) != 1 || len(cmds[0].Env) != 0 {
-		t.Fatalf("%s: RefreshCommands = %+v", p.Name, cmds)
+		t.Fatalf("%s: refreshCommands = %+v", p.Name, cmds)
 	}
 	return cmds[0].Dir, cmds[0].Argv, true
 }
@@ -366,7 +366,7 @@ dependencies {
 	for _, tt := range tests {
 		dir, argv, ok := refresh(t, a, findProject(t, projects, tt.project), tt.changed...)
 		if ok != tt.ok || !slices.Equal(argv, tt.argv) || (ok && rel(root, dir) != tt.dir) {
-			t.Errorf("%s %v: RefreshCommands = %q %q %v", tt.project, tt.changed, rel(root, dir), argv, ok)
+			t.Errorf("%s %v: refreshCommands = %q %q %v", tt.project, tt.changed, rel(root, dir), argv, ok)
 		}
 	}
 	// An executable wrapper runs by its absolute path, not one looked up
@@ -387,7 +387,7 @@ dependencies {
 		Lockfile: filepath.Join(root, "app", "gradle.lockfile"),
 	})
 	if !ok || dir != root || !slices.Equal(argv, []string{"gradle", ":app:dependencies", "--write-locks"}) {
-		t.Errorf("fresh RefreshCommands = %q %v %v", dir, argv, ok)
+		t.Errorf("fresh refreshCommands = %q %v %v", dir, argv, ok)
 	}
 }
 

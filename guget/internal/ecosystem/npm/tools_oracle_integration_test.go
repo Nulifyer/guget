@@ -431,7 +431,7 @@ func writeChanges(t *testing.T, changes []edit.Change) {
 // install, which fails if the lockfile does not match the manifests.
 func refreshAndFreeze(t *testing.T, e *toolEnv, a *Adapter, project ecosystem.Project, root string) {
 	t.Helper()
-	commands, ok := a.RefreshCommands(project, nil)
+	commands, ok := a.refreshCommands(project, nil)
 	if !ok {
 		t.Fatalf("no refresh command for %s", project.Lockfile)
 	}

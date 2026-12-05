@@ -468,7 +468,7 @@ func TestRefreshCommands(t *testing.T) {
 	a := testAdapter(nil)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			commands, ok := a.RefreshCommands(tt.project, []int{0})
+			commands, ok := a.refreshCommands(tt.project, []int{0})
 			if ok != (tt.want != nil) {
 				t.Fatalf("ok = %v", ok)
 			}

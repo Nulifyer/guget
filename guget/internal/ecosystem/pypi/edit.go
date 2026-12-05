@@ -228,7 +228,7 @@ func pickedByTool(project ecosystem.Project, d ecosystem.Dependency) bool {
 
 // editVersion rewrites the version of project.Dependencies[index] in the
 // file that owns it, changing only the version inside the requirement
-// string or line. Lockfiles are left to the tool (see RefreshCommands).
+// string or line. Lockfiles are left to the tool (see Restore).
 func (a *Adapter) editVersion(project ecosystem.Project, index int, version string) (edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {
 		return edit.Change{}, fmt.Errorf("%s has no dependency %d", project.Manifest, index)
@@ -319,18 +319,18 @@ func ownerDecls(path string, data []byte) ([]decl, error) {
 	return parseRequirements(data, func(string) string { return "" }).decls, nil
 }
 
-// Restore plans each requested project's RefreshCommands; workspace
+// Restore plans each requested project's refreshCommands; workspace
 // members that share a lockfile share one step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
-	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 
-// RefreshCommands updates the lockfile to the edited manifest while keeping
+// refreshCommands updates the lockfile to the edited manifest while keeping
 // every other locked version: uv lock, poetry lock (with --no-update for
 // Poetry 1, whose lock otherwise upgrades everything), pdm lock
 // --update-reuse, or pip-compile / uv pip compile rebuilt from the command
 // recorded in a compiled requirements file, which keeps existing pins.
-func (a *Adapter) RefreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
+func (a *Adapter) refreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
 	if project.Lockfile == "" {
 		return nil, false
 	}

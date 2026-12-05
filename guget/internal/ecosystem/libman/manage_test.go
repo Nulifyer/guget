@@ -525,13 +525,13 @@ func TestGraphRegistriesKindsAndDependencies(t *testing.T) {
 		t.Errorf("AddSources with a filesystem default = %v, want %v", got, want)
 	}
 
-	cmds, ok := a.RefreshCommands(p, nil)
+	cmds, ok := a.refreshCommands(p, nil)
 	if !ok || len(cmds) != 1 || cmds[0].Dir != filepath.Dir(p.Manifest) || strings.Join(cmds[0].Argv, " ") != "libman restore" {
-		t.Errorf("RefreshCommands = %+v, %v", cmds, ok)
+		t.Errorf("refreshCommands = %+v, %v", cmds, ok)
 	}
 	vendoredOnly := project(t, a, map[string]string{"Web.csproj": "<Project/>", "wwwroot/lib/jquery/jquery.js": "/*! jQuery v3.7.1 */"})
-	if cmds, ok := a.RefreshCommands(vendoredOnly, nil); ok {
-		t.Errorf("RefreshCommands for vendored copies = %+v, want none", cmds)
+	if cmds, ok := a.refreshCommands(vendoredOnly, nil); ok {
+		t.Errorf("refreshCommands for vendored copies = %+v, want none", cmds)
 	}
 
 	deps, err := a.Dependencies(context.Background(), p, "jquery", "3.7.1")

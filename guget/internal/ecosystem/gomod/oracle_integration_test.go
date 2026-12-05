@@ -194,13 +194,13 @@ func (o *oracle) apply(changes []edit.Change, err error) {
 	}
 }
 
-// refresh runs the project's RefreshCommands as guget would: without the
+// refresh runs the project's refreshCommands as guget would: without the
 // oracle's -mod=mod.
 func (o *oracle) refresh(project ecosystem.Project, changed []int) {
 	o.t.Helper()
-	commands, ok := o.a.RefreshCommands(project, changed)
+	commands, ok := o.a.refreshCommands(project, changed)
 	if !ok {
-		o.t.Fatalf("RefreshCommands(%s) = not ok", project.Manifest)
+		o.t.Fatalf("refreshCommands(%s) = not ok", project.Manifest)
 	}
 	for _, c := range commands {
 		o.t.Logf("refresh: %s %v", strings.Join(c.Argv, " "), c.Env)
@@ -580,7 +580,7 @@ func TestOracleRemoveDependency(t *testing.T) {
 	}
 }
 
-// TestOracleRefresh edits a tidy module with guget, runs RefreshCommands,
+// TestOracleRefresh edits a tidy module with guget, runs refreshCommands,
 // and checks that the go command then builds and verifies it with go.mod
 // and go.sum read-only, and that both files equal what the go command's own
 // way of making the change leaves.

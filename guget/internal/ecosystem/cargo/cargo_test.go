@@ -10,10 +10,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-var (
-	_ ecosystem.Adapter           = (*Adapter)(nil)
-	_ ecosystem.LockfileRefresher = (*Adapter)(nil)
-)
+var _ ecosystem.Adapter = (*Adapter)(nil)
 
 // writeTree writes files (slash paths relative to a new temp dir) and
 // returns the dir.
@@ -289,13 +286,13 @@ func TestLoadWorkspace(t *testing.T) {
 		t.Errorf("skipped deps = %+v", skipped.Dependencies)
 	}
 
-	commands, ok := a.RefreshCommands(app, []int{2})
+	commands, ok := a.refreshCommands(app, []int{2})
 	want1 := []ecosystem.Command{{Dir: root, Argv: []string{"cargo", "update", "--workspace"}}}
 	if !ok || !reflect.DeepEqual(commands, want1) {
-		t.Errorf("RefreshCommands(app) = %+v %v", commands, ok)
+		t.Errorf("refreshCommands(app) = %+v %v", commands, ok)
 	}
-	if _, ok := a.RefreshCommands(skipped, nil); ok {
-		t.Error("RefreshCommands without a Cargo.lock should be refused")
+	if _, ok := a.refreshCommands(skipped, nil); ok {
+		t.Error("refreshCommands without a Cargo.lock should be refused")
 	}
 
 	// Inputs: the manifest, the lock (existing or not), the root a member

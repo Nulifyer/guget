@@ -360,7 +360,7 @@ func TestRefreshCommandsFetchUnimportedChanges(t *testing.T) {
 		for _, name := range changed {
 			idx = append(idx, indexOf(t, project, name, 0))
 		}
-		commands, ok := a.RefreshCommands(project, idx)
+		commands, ok := a.refreshCommands(project, idx)
 		if !ok {
 			t.Fatal("no commands for a module with requirements and no go.sum yet")
 		}
@@ -382,7 +382,7 @@ func TestRefreshCommandsFetchUnimportedChanges(t *testing.T) {
 	}
 
 	empty := writeTree(t, map[string]string{"go.mod": "module example.com/e\n"})
-	if _, ok := a.RefreshCommands(loadOne(t, empty, "go.mod"), nil); ok {
+	if _, ok := a.refreshCommands(loadOne(t, empty, "go.mod"), nil); ok {
 		t.Error("a module with no requirements and no go.sum has nothing to refresh")
 	}
 }

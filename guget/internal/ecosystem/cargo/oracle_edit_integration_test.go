@@ -196,7 +196,7 @@ func editScenarios() []editScenario {
 // TestOracleAddRemove applies the same additions and removals with cargo
 // and with guget to copies of one tree, and compares every manifest byte
 // for byte (line endings aside for CRLF files). It then refreshes guget's
-// copy with RefreshCommands and checks cargo accepts the lockfile with
+// copy with refreshCommands and checks cargo accepts the lockfile with
 // --locked.
 func TestOracleAddRemove(t *testing.T) {
 	o := newOracle(t, "")

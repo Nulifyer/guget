@@ -59,7 +59,7 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 //
 // The line goes into the table where cargo puts it: in key order when the
 // table is sorted, at its end when not, and in a new table at the end of
-// the file when there is none. Cargo.lock is not changed; RefreshCommands
+// the file when there is none. Cargo.lock is not changed; Restore
 // brings it up to date.
 func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
 	if !slices.Contains(addKinds, kind) {

@@ -32,7 +32,7 @@ import (
 // is the last require statement. Inside a block the line goes where sorting
 // puts it. Every other byte is kept: the go command also reformats the
 // whole file, moves requirements between blocks, and re-sorts blocks, which
-// guget does not. go.sum is not touched; RefreshCommands updates it.
+// guget does not. go.sum is not touched; Restore updates it.
 func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
@@ -265,7 +265,7 @@ func appendStatement(data []byte, stmt, nl string) []byte {
 // for the path stay, as they do with the go command. It refuses when the
 // module's code (any .go file, tests included) or a tool directive still
 // uses a package of the module, because `go mod tidy` would add the
-// requirement back. go.sum is left to RefreshCommands (`go mod tidy`), which
+// requirement back. go.sum is left to Restore (`go mod tidy`), which
 // also drops requirements only the removed module needed.
 func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project, index int) ([]edit.Change, error) {
 	if index < 0 || index >= len(project.Dependencies) {

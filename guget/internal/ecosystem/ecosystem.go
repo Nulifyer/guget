@@ -605,8 +605,14 @@ func PerProject(req RestoreRequest, step func(project Project, edited []int) (Re
 }
 
 // RestoreLockfiles is PerProject for an adapter whose step is a lockfile
-// command: refresh returns a project's commands, and each step is labelled
-// with the project's lockfile.
+// command, and each step is labelled with the project's lockfile. refresh
+// returns the commands, run in order, that update project's lockfile to
+// match its manifest without upgrading anything else. edited lists the
+// dependencies (indexes into project.Dependencies) guget changed since the
+// lockfile was last updated, for tools that can limit an update to them;
+// it may be empty. refresh returns false when the project has nothing to
+// refresh or the adapter knows no command. A project about to get its
+// first lockfile (go.sum) still gets its commands.
 func RestoreLockfiles(req RestoreRequest, refresh func(project Project, edited []int) ([]Command, bool)) []RestoreStep {
 	return PerProject(req, func(project Project, edited []int) (RestoreStep, bool) {
 		commands, ok := refresh(project, edited)
@@ -651,26 +657,6 @@ func CommandsKey(commands []Command) string {
 		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
 	}
 	return key.String()
-}
-
-// LockfileRefresher is an Adapter that can bring a project's lockfile up to
-// date after its manifest changes. guget only edits manifests; regenerating
-// a lockfile needs the package manager's resolver, so it runs the tool.
-//
-// Deprecated: use Restorer. The adapters keep RefreshCommands as the
-// per-project step their Restore calls; step 14 of wave 2 removes this
-// interface.
-type LockfileRefresher interface {
-	// RefreshCommands are the commands, run in order, that update project's
-	// lockfile to match its manifest without upgrading anything else.
-	// changed lists the dependencies (indexes into project.Dependencies)
-	// guget edited since the lockfile was last updated, for tools that can
-	// limit an update to them; it may be empty. ok is false when the project
-	// has nothing to refresh or the adapter knows no command. An ecosystem
-	// with no lockfile may still have a step that installs what the manifest
-	// names (LibMan's restore, which copies library files); it returns that,
-	// and so does a project about to get its first lockfile (go.sum).
-	RefreshCommands(project Project, changed []int) (commands []Command, ok bool)
 }
 
 // Command is one program run in Dir. Env adds variables to guget's own

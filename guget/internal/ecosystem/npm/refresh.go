@@ -11,13 +11,13 @@ var (
 	_ ecosystem.Restorer = (*Adapter)(nil)
 )
 
-// Restore plans each requested project's RefreshCommands; workspace
+// Restore plans each requested project's refreshCommands; workspace
 // members that share a lockfile share one step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
-	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 
-// RefreshCommands is the package manager command that brings project's
+// refreshCommands is the package manager command that brings project's
 // lockfile in line with its manifests, run in the lockfile's directory (the
 // workspace root for a workspace member). Each command resolves only what
 // changed and keeps every other locked version; none runs install scripts.
@@ -34,7 +34,7 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 // A deno.lock is not refreshed: deno updates it on its next run. None of
 // these tools can limit the update to the changed dependencies beyond what
 // they do already, so changed is not used.
-func (a *Adapter) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
+func (a *Adapter) refreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
 	if project.Lockfile == "" {
 		return nil, false
 	}

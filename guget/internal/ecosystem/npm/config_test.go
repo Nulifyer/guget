@@ -54,7 +54,7 @@ func TestRefreshCommandPerLockfile(t *testing.T) {
 		if tc.lockfile != "" {
 			p.Lockfile = filepath.Join(root, tc.lockfile)
 		}
-		commands, ok := a.RefreshCommands(p, []int{0})
+		commands, ok := a.refreshCommands(p, []int{0})
 		if ok != (tc.want != nil) || (ok && len(commands) != 1) {
 			t.Errorf("%s: commands %+v ok %v, want one running %q", tc.lockfile, commands, ok, tc.want)
 			continue

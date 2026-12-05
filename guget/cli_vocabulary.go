@@ -117,8 +117,8 @@ type ecosystemHelpRow struct {
 const ecosystemHelpWidth = 12
 
 // verbEcosystemHelp is each verb's per-ecosystem table. The commands named
-// for restore are the ones the adapters' RefreshCommands and NuGet's
-// restore plan build; keep them in step.
+// for restore are the ones the adapters' Restore methods build; keep them
+// in step.
 var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	"list": {
 		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props and Directory.Build.props; MSBuild evaluation through dotnet when a value needs it. Transitive packages come from dotnet package list --include-transitive (needs a restore). Like dotnet package list."},

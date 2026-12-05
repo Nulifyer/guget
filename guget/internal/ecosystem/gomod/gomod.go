@@ -1,7 +1,7 @@
 // Package gomod is guget's adapter for Go modules. It reads go.mod and
 // go.work files with golang.org/x/mod and asks module proxies (the GOPROXY
 // protocol) about versions over HTTP. It runs the go command only to read
-// the module graph, which Go keeps in no file, and RefreshCommands name the
+// the module graph, which Go keeps in no file, and Restore names the
 // commands that update go.sum.
 package gomod
 
@@ -389,13 +389,13 @@ func fileExists(path string) bool {
 // go.mod asks for: guget runs it without asking first.
 const localToolchain = "GOTOOLCHAIN=local"
 
-// Restore plans each requested project's RefreshCommands; workspace
+// Restore plans each requested project's refreshCommands; workspace
 // members that share a lockfile share one step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
-	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 
-// RefreshCommands brings a module's go.sum (and any requirements the new
+// refreshCommands brings a module's go.sum (and any requirements the new
 // version raises) in line with go.mod with `go mod tidy`, then re-vendors
 // when the module or its workspace vendors its dependencies. A go.work
 // project has a command only when the workspace is vendored: otherwise
@@ -411,7 +411,7 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 //
 // A module with requirements and no go.sum yet gets the same commands, which
 // create go.sum.
-func (a *Adapter) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
+func (a *Adapter) refreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
 	dir := filepath.Dir(project.Manifest)
 	command := func(dir string, extraEnv []string, argv ...string) ecosystem.Command {
 		return ecosystem.Command{Dir: dir, Argv: argv, Env: append([]string{localToolchain}, extraEnv...)}

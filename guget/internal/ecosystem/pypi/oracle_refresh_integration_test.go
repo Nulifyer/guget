@@ -13,7 +13,7 @@ import (
 )
 
 // TestUpdateThenRefreshIsLocked runs guget's UpdateVersion, then the
-// project's RefreshCommands, and checks that the tool accepts the result
+// project's refreshCommands, and checks that the tool accepts the result
 // in locked mode and that the lockfile installs the new version.
 func TestUpdateThenRefreshIsLocked(t *testing.T) {
 	index := oracleIndex(t)

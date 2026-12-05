@@ -151,13 +151,13 @@ func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
 	return ""
 }
 
-// Restore plans each requested project's RefreshCommands; workspace
+// Restore plans each requested project's refreshCommands; workspace
 // members that share a lockfile share one step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
-	return ecosystem.RestoreLockfiles(req, a.RefreshCommands)
+	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 
-// RefreshCommands regenerate a Gradle project's dependency locks
+// refreshCommands regenerate a Gradle project's dependency locks
 // (gradle.lockfile, buildscript-gradle.lockfile, settings-gradle.lockfile):
 // for the coordinates guget changed or removed (--update-locks leaves every
 // other locked version alone, and lets the removed ones drop out), or every
@@ -172,7 +172,7 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 // uses, as Gradle's bootstrapping instructions do
 // (https://docs.gradle.org/current/userguide/dependency_verification.html);
 // a build without locks runs it with the help task. Maven has no lockfile.
-func (a *Adapter) RefreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
+func (a *Adapter) refreshCommands(project ecosystem.Project, changed []int) ([]ecosystem.Command, bool) {
 	if project.Tool != "gradle" {
 		return nil, false
 	}

@@ -49,9 +49,9 @@ func testAdapter(env map[string]string) *Adapter {
 	})
 }
 
-// refreshOne is the single command RefreshCommands returns.
+// refreshOne is the single command refreshCommands returns.
 func refreshOne(a *Adapter, p ecosystem.Project) (string, []string, bool) {
-	cmds, ok := a.RefreshCommands(p, nil)
+	cmds, ok := a.refreshCommands(p, nil)
 	if !ok || len(cmds) != 1 {
 		return "", nil, false
 	}
@@ -222,7 +222,7 @@ func TestLoadUVWorkspace(t *testing.T) {
 	}
 	dirOut, argv, ok := refreshOne(a, core)
 	if !ok || dirOut != dir || !reflect.DeepEqual(argv, []string{"uv", "lock"}) {
-		t.Errorf("RefreshCommands(core) = %s %v %v", dirOut, argv, ok)
+		t.Errorf("refreshCommands(core) = %s %v %v", dirOut, argv, ok)
 	}
 
 	// Handed the member as well (a walk that does not skip packages/), the

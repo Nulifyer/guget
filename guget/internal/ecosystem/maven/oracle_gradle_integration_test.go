@@ -383,7 +383,7 @@ func TestGradleGraphMatchesGradle(t *testing.T) {
 }
 
 // TestGradleLockfileRefreshAfterEdits changes a locked build with
-// UpdateVersion, AddDependency, and RemoveDependency, runs RefreshCommands
+// UpdateVersion, AddDependency, and RemoveDependency, runs refreshCommands
 // after each, and has Gradle resolve in strict lock mode.
 func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 	o := newGradleOracle(t)
@@ -392,7 +392,7 @@ func TestGradleLockfileRefreshAfterEdits(t *testing.T) {
 	a := o.adapter(t)
 	run := func(p ecosystem.Project, changed []int) {
 		t.Helper()
-		cmds, ok := a.RefreshCommands(p, changed)
+		cmds, ok := a.refreshCommands(p, changed)
 		if !ok {
 			t.Fatal("no refresh command")
 		}

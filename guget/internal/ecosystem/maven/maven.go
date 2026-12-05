@@ -97,7 +97,7 @@ type Adapter struct {
 	// repositories; absent means directly (or as the environment says).
 	proxies map[string]*proxyConfig
 	// removed holds, for each manifest, the coordinates RemoveDependency
-	// took out, so RefreshCommands can update just their locks.
+	// took out, so refreshCommands can update just their locks.
 	removed map[string][]string
 	// locks holds, for each Gradle manifest, its dependency lockfiles that
 	// exist: gradle.lockfile, buildscript-gradle.lockfile, and for the root

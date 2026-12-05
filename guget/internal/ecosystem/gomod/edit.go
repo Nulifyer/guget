@@ -18,7 +18,7 @@ import (
 // UpdateVersion rewrites the version token of project.Dependencies[index]
 // in place: its require line in a go.mod, or the replacement version of its
 // replace line in a go.work. Every other byte of the file is kept. go.sum is
-// not changed; RefreshCommands updates it.
+// not changed; Restore updates it.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, project, index, version)
 	if err != nil {

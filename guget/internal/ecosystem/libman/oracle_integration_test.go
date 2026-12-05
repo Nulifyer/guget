@@ -478,20 +478,20 @@ func sameJSON(t *testing.T, a, b string) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-// restore runs the project's RefreshCommands (libman restore) on guget's
+// restore runs the project's refreshCommands (libman restore) on guget's
 // file and checks every library's files arrived, which is libman accepting
 // the file.
 func (f *fakeCDN) restore(t *testing.T, dir string) {
 	t.Helper()
 	a := New(Options{})
 	project := loadProject(t, a, dir)
-	commands, ok := a.RefreshCommands(project, nil)
+	commands, ok := a.refreshCommands(project, nil)
 	if !ok || len(commands) != 1 {
-		t.Fatalf("RefreshCommands = %+v, %v", commands, ok)
+		t.Fatalf("refreshCommands = %+v, %v", commands, ok)
 	}
 	command := commands[0]
 	if command.Argv[0] != "libman" || len(command.Env) != 0 || command.Dir != dir {
-		t.Fatalf("RefreshCommands = %+v; want libman, run in %s", command, dir)
+		t.Fatalf("refreshCommands = %+v; want libman, run in %s", command, dir)
 	}
 	// f.libman runs the libman on PATH, the program Argv names, offline.
 	out := f.libman(t, command.Dir, command.Argv[1:]...)
