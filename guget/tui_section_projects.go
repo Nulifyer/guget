@@ -116,7 +116,7 @@ func projectTitle(item projectItem, width int) string {
 		return title
 	}
 	if item.isAll() {
-		return truncate("◈ All", width)
+		return truncate(glyphAllProjects+" All", width)
 	}
 	name := strings.TrimSuffix(item.name, filepath.Ext(item.name))
 	return "◦ " + truncateMiddle(name, max(0, width-2))

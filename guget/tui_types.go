@@ -399,7 +399,7 @@ func (p projectItem) isAll() bool { return p.eco == nil }
 
 func (p projectItem) Title() string {
 	if p.isAll() {
-		return "◈ All Projects"
+		return glyphAllProjects + " All Projects"
 	}
 	return "◦ " + p.name
 }

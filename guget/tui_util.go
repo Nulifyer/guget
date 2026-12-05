@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -277,7 +279,23 @@ func hyperlink(url, text string) string {
 	if !hyperlinkEnabled || url == "" {
 		return text
 	}
-	return hyperlinkBare(url, text) + " ↗"
+	return hyperlinkBare(url, text) + " " + glyphExternalLink
+}
+
+// glyphAllProjects marks All Projects, and glyphExternalLink follows a
+// link. The fonts of the legacy Windows console (Consolas, Lucida
+// Console) have neither "◈" nor "↗" and draw a box, so there they are
+// "◊" and "→", which those fonts have.
+var glyphAllProjects, glyphExternalLink = consoleGlyphs(runtime.GOOS, os.Getenv)
+
+// consoleGlyphs chooses the glyphs for the terminal: the legacy console
+// is Windows outside Windows Terminal (WT_SESSION) and outside terminals
+// that say who they are (TERM_PROGRAM), such as VS Code's.
+func consoleGlyphs(goos string, getenv func(string) string) (allProjects, externalLink string) {
+	if goos == "windows" && getenv("WT_SESSION") == "" && getenv("TERM_PROGRAM") == "" {
+		return "◊", "→"
+	}
+	return "◈", "↗"
 }
 
 func hyperlinkBare(url, text string) string {
