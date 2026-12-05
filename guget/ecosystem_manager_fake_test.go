@@ -149,3 +149,25 @@ func useFakeManagers(t *testing.T, wrap func(ecosystem.Adapter) ecosystem.Adapte
 	}
 	t.Cleanup(func() { cliEcosystemAdapters = old })
 }
+
+// Fixes, LockMove, and Override are the wrapped adapter's.
+func (f *fakeManager) Fixes() []ecosystem.FixKind {
+	if pm, ok := f.Adapter.(ecosystem.PackageManager); ok {
+		return pm.Fixes()
+	}
+	return nil
+}
+
+func (f *fakeManager) LockMove(project ecosystem.Project, name, version string) ([]ecosystem.Command, error) {
+	if pm, ok := f.Adapter.(ecosystem.PackageManager); ok {
+		return pm.LockMove(project, name, version)
+	}
+	return nil, ecosystem.UnsupportedFix("fake")
+}
+
+func (f *fakeManager) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+	if pm, ok := f.Adapter.(ecosystem.PackageManager); ok {
+		return pm.Override(ctx, project, name, version)
+	}
+	return nil, ecosystem.UnsupportedFix("fake")
+}

@@ -98,7 +98,17 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 			}
 		}
 	}
-	return parseGraph(out, direct)
+	g, err := parseGraph(out, direct)
+	if err != nil {
+		return g, err
+	}
+	// Each module gets the Source Load would give its require: the proxy
+	// that serves it, or none for a private module, which the proxies and
+	// the vulnerability database never hear about.
+	for i := range g.Nodes {
+		g.Nodes[i].Source = a.env.source(g.Nodes[i].Name)
+	}
+	return g, nil
 }
 
 // parseGraph reads `go mod graph` output: one "from to" edge per line, where

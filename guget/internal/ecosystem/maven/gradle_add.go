@@ -204,12 +204,19 @@ func (a *Adapter) addGradle(project ecosystem.Project, group, artifact, version,
 // configuration, or at the end of the block, creating the block at the end
 // of the script when there is none.
 func insertDeclaration(s *script, kind, arg string, accessor bool) []byte {
+	return insertStatement(s, kind, func(style declStyle) string { return declaration(s.kotlin, style, kind, arg, accessor) })
+}
+
+// insertStatement is insertDeclaration for any statement: write gives its
+// text in the block's quoting style, and kind places it after the last
+// declaration in that configuration.
+func insertStatement(s *script, kind string, write func(declStyle) string) []byte {
 	data := s.src
 	nl := newline(data)
 	unit := scriptIndentUnit(data)
 	b := s.topBlock("dependencies")
 	if b < 0 {
-		decl := declaration(s.kotlin, declStyle{quote: '\''}, kind, arg, accessor)
+		decl := write(declStyle{quote: '\''})
 		text := "dependencies {" + nl + unit + decl + nl + "}" + nl
 		prefix := ""
 		switch {
@@ -221,7 +228,7 @@ func insertDeclaration(s *script, kind, arg string, accessor bool) []byte {
 		}
 		return splice(data, len(data), len(data), prefix+text)
 	}
-	decl := declaration(s.kotlin, s.groovyStyle(b), kind, arg, accessor)
+	decl := write(s.groovyStyle(b))
 	open, closing := s.openBrace(b), s.closeBrace(b)
 	blockIndent := lineIndent(data, s.toks[open].pos)
 	if blockIndent == "" {

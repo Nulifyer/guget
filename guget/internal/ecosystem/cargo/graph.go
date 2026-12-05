@@ -140,9 +140,10 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 		at[i] = n
 	}
 	g := ecosystem.Graph{From: filepath.Base(project.Lockfile), Nodes: make([]ecosystem.GraphNode, len(order))}
+	dir := filepath.Dir(project.Manifest)
 	for n, i := range order {
 		p := lock.Package[i]
-		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i]}
+		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Source: a.lockSource(dir, p.Source)}
 		for _, j := range edges[i] {
 			if k, ok := at[j]; ok {
 				// Cargo.lock lists dependencies by name and version only,
@@ -154,6 +155,39 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 		g.Nodes[n] = node
 	}
 	return g, nil
+}
+
+// lockSource is the Source Load gives a dependency that resolves from a
+// Cargo.lock source field, so that a locked crate is asked about only
+// where its declaration would be: crates.io's own entry follows the
+// project's [source.crates-io] replacement, and another registry is
+// reached by its index. A git or path source has none.
+func (a *Adapter) lockSource(dir, source string) string {
+	kind, url, ok := strings.Cut(source, "+")
+	if !ok {
+		return ""
+	}
+	url, _, _ = strings.Cut(url, "#")
+	switch kind {
+	case "registry", "sparse":
+	default:
+		return ""
+	}
+	if isCratesIOIndex(url) {
+		return a.sourceFor(dir, &depEntry{})
+	}
+	index := url
+	if kind == "sparse" {
+		index = "sparse+" + url
+	}
+	return a.sourceFor(dir, &depEntry{registryIndex: index})
+}
+
+// isCratesIOIndex reports whether url is crates.io's index as Cargo.lock
+// writes it: the git index, or the sparse one.
+func isCratesIOIndex(url string) bool {
+	url = strings.TrimSuffix(url, "/")
+	return url == "https://github.com/rust-lang/crates.io-index" || url == "https://index.crates.io"
 }
 
 // packageVersion is package.version when the manifest writes it as a

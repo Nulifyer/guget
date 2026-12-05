@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
 
 // Graph reads project's resolved dependency graph from its lockfile:
@@ -69,6 +70,18 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 	}
 	graph := g.graph
 	graph.From = filepath.Base(project.Lockfile)
+	// Each package from a registry gets the Source Load would give its
+	// declaration: the registry its scope routes to. A workspace package
+	// linked in has none, so its name is never sent anywhere.
+	cfg := a.client.projectConfig(project)
+	for i, node := range graph.Nodes {
+		if g.local[node.Name+"@"+node.Version] {
+			continue
+		}
+		if _, err := npmsemver.Parse(node.Version); err == nil {
+			graph.Nodes[i].Source = cfg.registryFor(node.Name)
+		}
+	}
 	return graph, nil
 }
 
@@ -90,6 +103,9 @@ type graphBuilder struct {
 	edges  map[[2]int]bool
 	expand func(loc string) (name, version string, children []graphChild, ok bool)
 	seen   map[string]int // location -> node, once expanded
+	// local are the nodes (name@version) that are workspace packages linked
+	// in, not packages installed from a registry.
+	local map[string]bool
 }
 
 // graphChild is one dependency of a location: where it resolves, and the
@@ -99,7 +115,7 @@ type graphChild struct {
 }
 
 func newGraphBuilder(expand func(loc string) (name, version string, children []graphChild, ok bool)) *graphBuilder {
-	return &graphBuilder{graph: ecosystem.Graph{Nodes: []ecosystem.GraphNode{}}, nodes: map[string]int{}, edges: map[[2]int]bool{}, expand: expand, seen: map[string]int{}}
+	return &graphBuilder{graph: ecosystem.Graph{Nodes: []ecosystem.GraphNode{}}, nodes: map[string]int{}, edges: map[[2]int]bool{}, expand: expand, seen: map[string]int{}, local: map[string]bool{}}
 }
 
 func (b *graphBuilder) node(name, version string) int {
@@ -247,6 +263,7 @@ func packageLockGraph(data []byte, rel string) (*graphBuilder, error) {
 		}
 		return out
 	}
+	local := map[string]bool{}
 	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		entry := doc.Packages[loc]
 		name := entry.Name
@@ -258,10 +275,12 @@ func packageLockGraph(data []byte, rel string) (*graphBuilder, error) {
 			if !ok {
 				return "", "", nil, false
 			}
+			local[name+"@"+target.Version] = true
 			return name, target.Version, children(entry.Resolved, target.lockDeps, true), true
 		}
 		return name, entry.Version, children(loc, entry.lockDeps, false), true
 	})
+	b.local = local
 	b.walk(children(rel, project.lockDeps, true))
 	return b, nil
 }
@@ -315,6 +334,7 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 	}
 	// Snapshots record each package's dependencies by resolved version
 	// only, so their edges carry no spec.
+	local := map[string]bool{}
 	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		if dir, ok := strings.CutPrefix(loc, "importer:"); ok {
 			node := importers.get(dir)
@@ -325,6 +345,7 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 			if node == nil || err != nil {
 				return "", "", nil, false
 			}
+			local[m.Name+"@"+m.Version] = true
 			return m.Name, m.Version, importerChildren(dir, node), true
 		}
 		base := loc
@@ -349,6 +370,7 @@ func pnpmGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 		}
 		return strings.TrimPrefix(base[:at], "/"), base[at+1:], kids, true
 	})
+	b.local = local
 	b.walk(importerChildren(rel, importers.get(key)))
 	return b, nil
 }
@@ -439,6 +461,7 @@ func yarnClassicGraph(data []byte, project ecosystem.Project) (*graphBuilder, er
 		}
 		return out
 	}
+	local := map[string]bool{}
 	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		if entry, ok := entries[loc]; ok && entry.version != "" {
 			var kids []graphChild
@@ -449,10 +472,12 @@ func yarnClassicGraph(data []byte, project ecosystem.Project) (*graphBuilder, er
 		}
 		name, _ := splitDescriptor(loc)
 		if m := members[name]; m != nil {
+			local[m.Name+"@"+m.Version] = true
 			return m.Name, m.Version, manifestChildren(m), true
 		}
 		return "", "", nil, false
 	})
+	b.local = local
 	b.walk(manifestChildren(self))
 	return b, nil
 }
@@ -501,6 +526,7 @@ func berryGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 		}
 		return out
 	}
+	local := map[string]bool{}
 	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		e, ok := entries[loc]
 		if !ok {
@@ -514,9 +540,11 @@ func berryGraph(data []byte, lockDir, rel string) (*graphBuilder, error) {
 			if m, err := readManifest(filepath.Join(lockDir, filepath.FromSlash(dir), "package.json")); err == nil {
 				version = m.Version
 			}
+			local[e.name+"@"+version] = true
 		}
 		return e.name, version, children(e), true
 	})
+	b.local = local
 	b.walk(children(project))
 	return b, nil
 }
@@ -559,6 +587,7 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 		}
 		return out
 	}
+	local := map[string]bool{}
 	b := newGraphBuilder(func(loc string) (string, string, []graphChild, bool) {
 		entry := doc.Packages[loc]
 		var id string
@@ -572,6 +601,7 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 			if !ok {
 				return "", "", nil, false
 			}
+			local[name+"@"+member.Version] = true
 			return name, member.Version, children(segments, member.lockDeps, true), true
 		}
 		var deps lockDeps
@@ -583,6 +613,7 @@ func bunGraph(data []byte, rel string) (*graphBuilder, error) {
 		}
 		return name, version, children(segments, deps, false), true
 	})
+	b.local = local
 	var prefix []string
 	if rel != "" {
 		prefix = []string{ws.Name}

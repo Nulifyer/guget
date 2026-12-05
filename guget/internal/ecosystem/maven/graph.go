@@ -74,6 +74,14 @@ func outputTail(outputs ...[]byte) string {
 // buildscript and settings lockfiles lock the build's own classpath, not
 // the project's, so they are not read as its graph.
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+	g, err := a.graph(ctx, project)
+	if err == nil {
+		a.graphSources(project, &g)
+	}
+	return g, err
+}
+
+func (a *Adapter) graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	if project.Tool == "gradle" {
 		if project.Lockfile != "" && filepath.Base(project.Lockfile) == "gradle.lockfile" {
 			data, err := os.ReadFile(project.Lockfile)

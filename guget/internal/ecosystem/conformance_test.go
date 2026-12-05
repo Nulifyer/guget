@@ -387,6 +387,64 @@ func conform(t *testing.T, f *fixture) {
 		}
 	})
 
+	// Transitive packages are assessed as RoleTransitive dependencies whose
+	// Source the adapter's Graph fills the way Load fills a declaration's.
+	// The fixture's own packages, as transitive nodes with Load's sources,
+	// are assessed under the same privacy rule: a private one reaches no
+	// public host or OSV, and a public one is still looked up.
+	t.Run("Transitive", func(t *testing.T) {
+		skipKnown(t, "Transitive")
+		var tps []ecosystem.Project
+		for _, p := range projects {
+			var g ecosystem.Graph
+			for _, d := range p.Dependencies {
+				version := d.Resolved
+				if version == "" {
+					version = a.Versioning().Floor(d.EffectiveSpec)
+				}
+				if version == "" {
+					version = f.bump
+				}
+				g.Nodes = append(g.Nodes, ecosystem.GraphNode{Name: d.Name, Version: version, Source: d.Source})
+			}
+			tp, _ := ecosystem.TransitiveProject(p, g)
+			for _, d := range tp.Dependencies {
+				if d.Role != ecosystem.RoleTransitive || d.Edit.Supported || d.Edit.Reason == "" || d.VersionOwner == "" {
+					t.Errorf("%s: transitive %s = %+v", p.Manifest, d.Name, d)
+				}
+			}
+			tps = append(tps, tp)
+		}
+		answered := map[string]bool{}
+		var mu sync.Mutex
+		a.Assess(context.Background(), tps, func(i, j int, r ecosystem.Assessment) {
+			if r.AdvisoriesPending {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if r.Err == "" {
+				answered[tps[i].Dependencies[j].Name] = true
+			}
+		})
+		for _, name := range f.private {
+			if hits := f.router.heardBy(name); len(hits) > 0 {
+				t.Errorf("transitive private package %s reached a public host: %q", name, hits)
+			}
+			if f.publicReg != nil && f.publicReg.heard(name) {
+				t.Errorf("transitive private package %s reached the public registry (it saw %q)", name, f.publicReg.paths())
+			}
+			if slices.Contains(f.osv.names(), name) {
+				t.Errorf("transitive private package %s reached OSV", name)
+			}
+		}
+		for _, name := range f.public {
+			if !answered[name] {
+				t.Errorf("transitive public package %s got no answer; the privacy check would be vacuous", name)
+			}
+		}
+	})
+
 	t.Run("UpdateVersion", func(t *testing.T) {
 		skipKnown(t, "UpdateVersion")
 		edited := 0

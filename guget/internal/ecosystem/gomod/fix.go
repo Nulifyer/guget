@@ -1,0 +1,35 @@
+package gomod
+
+import (
+	"context"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// Fixes: Go has no lockfile to move a module in. Minimal version selection
+// takes the highest version any go.mod requires, so a require in the
+// project's own go.mod raises a module wherever it is in the graph: that
+// is Go's override, the edit go get module@version makes.
+func (a *Adapter) Fixes() []ecosystem.FixKind {
+	return []ecosystem.FixKind{ecosystem.FixBumpParent, ecosystem.FixOverride}
+}
+
+// LockMove refuses: go.sum only checks module contents; the go.mod
+// requirements choose the versions.
+func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Command, error) {
+	return nil, ecosystem.UnsupportedFix("Go has no lockfile that chooses versions (go.sum only checks them); raise the module with a require in go.mod")
+}
+
+// Override requires name at version in the project's go.mod, as go get
+// name@version does: it rewrites the module's require line when the
+// go.mod has one, // indirect or not, and adds one otherwise.
+func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
+	for i, d := range project.Dependencies {
+		if d.Name == name && d.VersionOwner == project.Manifest && d.Edit.Supported {
+			u, err := a.UpdateVersion(ctx, project, i, version)
+			return u.Changes, err
+		}
+	}
+	return a.AddDependency(ctx, project, name, version, KindRequire)
+}

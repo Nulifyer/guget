@@ -42,6 +42,7 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 	if err != nil {
 		return ecosystem.Graph{}, fmt.Errorf("%s: %w", project.Lockfile, err)
 	}
+	a.graphSources(project, b.nodes)
 	return ecosystem.Graph{Nodes: b.nodes, From: filepath.Base(project.Lockfile)}, nil
 }
 

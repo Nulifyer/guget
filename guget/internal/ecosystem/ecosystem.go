@@ -9,6 +9,8 @@ package ecosystem
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -163,6 +165,11 @@ const (
 	RoleCompile  Role = "compile"  // compile time only, not shipped (compileOnly, provided)
 	RoleDownload Role = "download" // downloaded on restore and not referenced (NuGet PackageDownload); Edit.Supported is false
 	RoleImplicit Role = "implicit" // added by the SDK or build evaluation, not written by the project
+	// RoleTransitive is a package the project does not declare but gets
+	// because another package requires it, read from the resolved graph
+	// (TransitiveProject). Its Edit is never Supported: it moves through a
+	// fix (FixKind).
+	RoleTransitive Role = "transitive"
 )
 
 // Via is how a version reaches a declaration that does not write it.
@@ -901,12 +908,91 @@ type PackageManager interface {
 	// limits any request or program the plan needs (NuGet's MSBuild
 	// evaluation).
 	AddDependency(ctx context.Context, project Project, name, version, kind string) ([]edit.Change, error)
+	// Fixes are the ways this ecosystem can move a transitive package to
+	// another version, in the order guget prefers them: FixLockMove,
+	// FixBumpParent, FixOverride. A kind left out is one the ecosystem's
+	// tools cannot do; LockMove and Override then refuse, saying why.
+	Fixes() []FixKind
+	// LockMove plans moving name, a package in project's resolved graph,
+	// to version in the lockfile alone, leaving every manifest as it is:
+	// cargo update -p name --precise version. Only a version every package
+	// requiring name already allows can be reached this way. It runs
+	// nothing; the commands run in the lockfile's directory. It refuses,
+	// saying why, when the project's tool cannot move one package in its
+	// lockfile, or cannot move it to a version it does not pick itself.
+	LockMove(project Project, name, version string) ([]Command, error)
+	// Override plans making every package in project's graph that requires
+	// name get version, by an entry in the project's own files: npm and bun
+	// overrides, pnpm overrides, yarn resolutions, a NuGet PackageReference
+	// (central transitive pinning under central package management), a
+	// Maven dependencyManagement entry, a Gradle constraint, a uv
+	// constraint, a PDM resolution override, a Go require. The lockfile
+	// follows on the next restore. It refuses, saying why, where the
+	// ecosystem has no such entry (Cargo's [patch] replaces a package's
+	// source, not its version).
+	Override(ctx context.Context, project Project, name, version string) ([]edit.Change, error)
 	// RemoveDependency plans deleting the declaration project.Dependencies[dep],
 	// keeping shared entries (catalog entries, version properties, workspace
 	// dependencies) that other declarations still use. It refuses, saying
 	// why, when the declaration cannot be removed by editing project's files
 	// (an inherited or vendored dependency).
 	RemoveDependency(ctx context.Context, project Project, dep int) ([]edit.Change, error)
+}
+
+// FixKind is one way to move a transitive package to another version.
+type FixKind string
+
+const (
+	// FixLockMove moves the package in the lockfile alone, to a version
+	// every package requiring it already allows (PackageManager.LockMove).
+	FixLockMove FixKind = "lock-move"
+	// FixBumpParent updates a package that requires it to a version whose
+	// own requirement allows the fixed version: the project's declaration
+	// through UpdateVersion, or a transitive parent through LockMove.
+	FixBumpParent FixKind = "bump-parent"
+	// FixOverride forces the version for the whole graph from the
+	// project's own files (PackageManager.Override).
+	FixOverride FixKind = "override"
+)
+
+// ErrUnsupportedFix is wrapped by a LockMove or Override refusal whose
+// reason is that the ecosystem or the project's tool cannot do it at all,
+// rather than that this package or version cannot be moved.
+var ErrUnsupportedFix = errors.New("not supported")
+
+// UnsupportedFix is a refusal wrapping ErrUnsupportedFix with its reason.
+func UnsupportedFix(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrUnsupportedFix}, args...)...)
+}
+
+// TransitiveProject is project with its declarations replaced by the
+// packages of g it does not declare: one RoleTransitive dependency for
+// each node that is not Direct, at the node's version and from the node's
+// Source, so that Assess judges them under the same rules as declared
+// ones, the privacy rule included. nodes[i] is the node that dependency i
+// came from. A node with no Name or Version is left out. The adapter's
+// Graph fills each node's Source the way its Load fills a declaration's;
+// a node with no Source is judged as a declaration with none is (npm
+// skips it).
+func TransitiveProject(project Project, g Graph) (out Project, nodes []int) {
+	out = project
+	out.Dependencies = nil
+	owner := project.Lockfile
+	if owner == "" {
+		owner = project.Manifest
+	}
+	for i, node := range g.Nodes {
+		if node.Direct || node.Name == "" || node.Version == "" {
+			continue
+		}
+		out.Dependencies = append(out.Dependencies, Dependency{
+			Name: node.Name, Kind: string(RoleTransitive), Role: RoleTransitive,
+			Resolved: node.Version, Source: node.Source, VersionOwner: owner,
+			Edit: EditSupport{Reason: "a transitive package moves through a fix: a lockfile move, its parent's update, or an override"},
+		})
+		nodes = append(nodes, i)
+	}
+	return out, nodes
 }
 
 // AddPlace is one place a new dependency can be declared.

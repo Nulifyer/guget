@@ -1,0 +1,553 @@
+package remediation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// Lookup answers the registry questions Plan asks. Both functions go
+// through the project's PackageManager, so a private package's name never
+// reaches a public service.
+type Lookup struct {
+	// Versions lists name's published versions, newest first.
+	Versions func(name string) ([]ecosystem.PublishedVersion, error)
+	// Requires lists what version of name declares.
+	Requires func(name, version string) ([]ecosystem.DeclaredDependency, error)
+}
+
+// Request is what Plan plans for: moving Graph.Nodes[Node] to Fixed or
+// later.
+type Request struct {
+	Graph ecosystem.Graph
+	V     ecosystem.Versioning
+	Node  int
+	// Fixed is the lowest version that fixes every vulnerability of the
+	// node's version (FixedVersion).
+	Fixed string
+	// Declared is the spec the project declares for a direct package, for
+	// telling a parent's update inside its spec from one past it; "" when
+	// the project declares none guget can judge.
+	Declared func(name string) string
+	// Same reports whether two names are the same package, by the
+	// ecosystem's rule; nil compares them case-insensitively.
+	Same func(a, b string) bool
+	// Supports are the fix kinds the project's package manager can make
+	// (PackageManager.Fixes).
+	Supports []ecosystem.FixKind
+	Lookup
+}
+
+// Fix is one way to move the vulnerable package.
+type Fix struct {
+	Kind ecosystem.FixKind `json:"kind"`
+	// Package is what moves: the vulnerable package for a lock move or an
+	// override, the package requiring it for a parent bump.
+	Package string `json:"package"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	// Major is set for a parent bump past the parent's declared spec or
+	// across a major version, and for an override across one: it may
+	// break the code that uses the package.
+	Major bool `json:"major"`
+	// Direct is set for a parent bump of a package the project declares,
+	// which moves through UpdateVersion; a transitive parent moves through
+	// LockMove.
+	Direct bool `json:"direct"`
+	// Note says what else the fix needs or leaves, or is empty.
+	Note string `json:"note,omitempty"`
+}
+
+// Plan lists the ways to move the request's node to its fixed version,
+// best first: a lock move inside every parent's spec, then each blocking
+// parent's update inside its declared spec, then each one past it
+// (labelled Major), then an override. Only the kinds in Supports are
+// planned. notes say why a kind was left out when that is not plain from
+// Supports (no fixed version, a parent whose requirement is unknown).
+func Plan(req Request) (fixes []Fix, notes []string) {
+	g, v := req.Graph, req.V
+	if req.Node < 0 || req.Node >= len(g.Nodes) {
+		return nil, []string{"the package is not in the resolved graph"}
+	}
+	same := req.Same
+	if same == nil {
+		same = strings.EqualFold
+	}
+	target := g.Nodes[req.Node]
+	if req.Fixed == "" {
+		return nil, []string{"no fixed version of " + target.Name + " is published"}
+	}
+	supports := func(k ecosystem.FixKind) bool { return slices.Contains(req.Supports, k) }
+	requires := cachedRequires(req.Requires)
+
+	// candidates are the fixed versions, newest first.
+	candidates := fixedVersions(v, req.Versions, target.Name, req.Fixed)
+
+	type parent struct {
+		node  int
+		spec  string
+		known bool
+	}
+	var parents []parent
+	for i, n := range g.Nodes {
+		for _, e := range n.Requires {
+			if e.Node != req.Node {
+				continue
+			}
+			spec, known := e.Spec, e.Spec != ""
+			if !known && requires != nil {
+				if deps, err := requires(n.Name, n.Version); err == nil {
+					spec, known = specFor(deps, target.Name, same)
+				}
+			}
+			parents = append(parents, parent{i, spec, known})
+		}
+	}
+	slices.SortStableFunc(parents, func(a, b parent) int {
+		return strings.Compare(strings.ToLower(g.Nodes[a.node].Name), strings.ToLower(g.Nodes[b.node].Name))
+	})
+	admits := func(spec, version string) (bool, bool) {
+		if spec == "" {
+			return true, true
+		}
+		match, ok := v.Matches(spec, version)
+		return match, ok
+	}
+	// allows is the newest candidate spec admits, "" when none does; ok is
+	// false when spec cannot be judged.
+	allows := func(spec string) (string, bool) {
+		for _, c := range candidates {
+			match, ok := admits(spec, c)
+			if !ok {
+				return "", false
+			}
+			if match {
+				return c, true
+			}
+		}
+		return "", true
+	}
+
+	var blockers []parent
+	lockTo := ""
+	if len(parents) == 0 {
+		notes = append(notes, "nothing in the resolved graph requires "+target.Name)
+	} else {
+		unknown := false
+		pick := ""
+		for _, c := range candidates {
+			all := true
+			for _, p := range parents {
+				match, ok := admits(p.spec, c)
+				if !p.known || !ok {
+					unknown = true
+				}
+				if !match || !ok || !p.known {
+					all = false
+				}
+			}
+			if all {
+				pick = c
+				break
+			}
+		}
+		for _, p := range parents {
+			if !p.known {
+				notes = append(notes, fmt.Sprintf("what %s %s requires of %s is unknown", g.Nodes[p.node].Name, g.Nodes[p.node].Version, target.Name))
+				continue
+			}
+			if c, ok := allows(p.spec); ok && c == "" {
+				blockers = append(blockers, p)
+			}
+		}
+		switch {
+		case pick != "" && supports(ecosystem.FixLockMove):
+			lockTo = pick
+			fixes = append(fixes, Fix{Kind: ecosystem.FixLockMove, Package: target.Name, From: target.Version, To: pick})
+		case pick != "":
+			lockTo = pick // the parents allow it; only an override can make the move here
+		case !unknown && len(blockers) == 0:
+			notes = append(notes, "no single fixed version of "+target.Name+" is allowed by every package requiring it")
+		}
+	}
+
+	if lockTo == "" && supports(ecosystem.FixBumpParent) {
+		var inRange, across []Fix
+		for _, p := range blockers {
+			pn := g.Nodes[p.node]
+			fix, major, why := bumpParent(req, requires, same, candidates, pn, parentsOf(g, p.node))
+			switch {
+			case fix != nil:
+				inRange = append(inRange, *fix)
+			case why != "":
+				notes = append(notes, why)
+			}
+			if major != nil && (fix == nil || major.To != fix.To) {
+				across = append(across, *major)
+			}
+		}
+		fixes = append(fixes, inRange...)
+		fixes = append(fixes, across...)
+	}
+
+	if supports(ecosystem.FixOverride) {
+		to := req.Fixed
+		for _, c := range candidates {
+			if ecosystem.UpdateType(v, target.Version, c) != ecosystem.ChangeMajor {
+				to = c
+				break
+			}
+		}
+		if lockTo != "" {
+			to = lockTo
+		}
+		fix := Fix{Kind: ecosystem.FixOverride, Package: target.Name, From: target.Version, To: to, Major: ecosystem.UpdateType(v, target.Version, to) == ecosystem.ChangeMajor}
+		if len(blockers) > 0 {
+			var names []string
+			for _, p := range blockers {
+				names = append(names, fmt.Sprintf("%s %s (%s)", g.Nodes[p.node].Name, g.Nodes[p.node].Version, p.spec))
+			}
+			fix.Note = "forces a version " + strings.Join(names, ", ") + " does not ask for"
+		}
+		fixes = append(fixes, fix)
+	}
+	return fixes, notes
+}
+
+// bumpParent finds a version of parent p whose requirement of the
+// vulnerable package allows a fixed version: the newest one inside its
+// declared spec (or its major version when the project declares none, or
+// the specs of the packages requiring it, for a transitive parent), and
+// the newest one past that, labelled Major. A transitive parent has no
+// Major move: its own parents would have to change first.
+func bumpParent(req Request, requires func(string, string) ([]ecosystem.DeclaredDependency, error), same func(a, b string) bool, candidates []string, p ecosystem.GraphNode, grand []edgeTo) (inRange, major *Fix, why string) {
+	v := req.V
+	target := req.Graph.Nodes[req.Node]
+	if req.Versions == nil || requires == nil {
+		return nil, nil, "cannot look up newer versions of " + p.Name
+	}
+	versions, err := req.Versions(p.Name)
+	if err != nil {
+		return nil, nil, fmt.Sprintf("cannot look up newer versions of %s: %v", p.Name, err)
+	}
+	declared := ""
+	if p.Direct && req.Declared != nil {
+		declared = req.Declared(p.Name)
+	}
+	inside := func(version string) bool {
+		if !p.Direct {
+			for _, e := range grand {
+				if e.spec == "" {
+					return false
+				}
+				if match, ok := v.Matches(e.spec, version); !ok || !match {
+					return false
+				}
+			}
+			return true
+		}
+		if declared != "" {
+			if match, ok := v.Matches(declared, version); ok {
+				return match
+			}
+		}
+		return ecosystem.UpdateType(v, p.Version, version) != ecosystem.ChangeMajor
+	}
+	fixes := func(version string) bool {
+		deps, err := requires(p.Name, version)
+		if err != nil {
+			return false
+		}
+		spec, found := specFor(deps, target.Name, same)
+		if !found {
+			return true // the version no longer requires it
+		}
+		for _, c := range candidates {
+			if match, ok := v.Matches(spec, c); ok && match {
+				return true
+			}
+		}
+		return false
+	}
+	var newestInside, newestPast string
+	for _, pv := range versions {
+		if pv.Unlisted || pv.Prerelease && !v.Prerelease(p.Version) || !ecosystem.Newer(v, pv.Version, p.Version) {
+			continue
+		}
+		if inside(pv.Version) {
+			if newestInside == "" {
+				newestInside = pv.Version
+			}
+		} else if newestPast == "" {
+			newestPast = pv.Version
+		}
+		if newestInside != "" && newestPast != "" {
+			break
+		}
+	}
+	if newestInside != "" && fixes(newestInside) {
+		inRange = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: newestInside, Direct: p.Direct}
+		if !p.Direct {
+			inRange.Note = "then move " + target.Name + " in the lockfile"
+		}
+	}
+	if p.Direct && newestPast != "" && fixes(newestPast) {
+		major = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: newestPast, Direct: true, Major: true}
+	}
+	if inRange == nil && major == nil {
+		why = fmt.Sprintf("no newer version of %s allows a fixed %s", p.Name, target.Name)
+		if !p.Direct {
+			why = fmt.Sprintf("no version of %s that the packages requiring it allow takes a fixed %s", p.Name, target.Name)
+		}
+	}
+	return inRange, major, why
+}
+
+type edgeTo struct {
+	node int
+	spec string
+}
+
+// parentsOf are the edges into node.
+func parentsOf(g ecosystem.Graph, node int) []edgeTo {
+	var out []edgeTo
+	for i, n := range g.Nodes {
+		for _, e := range n.Requires {
+			if e.Node == node {
+				out = append(out, edgeTo{i, e.Spec})
+			}
+		}
+	}
+	return out
+}
+
+// specFor is the requirement deps state for name; found is false when
+// they do not require it.
+func specFor(deps []ecosystem.DeclaredDependency, name string, same func(a, b string) bool) (spec string, found bool) {
+	for _, d := range deps {
+		if same(d.Name, name) {
+			return d.Spec, true
+		}
+	}
+	return "", false
+}
+
+// fixedVersions are the published versions of name at or above fixed,
+// newest first, leaving out unlisted ones and prereleases unless fixed is
+// one. Without a version list, fixed alone.
+func fixedVersions(v ecosystem.Versioning, list func(string) ([]ecosystem.PublishedVersion, error), name, fixed string) []string {
+	var out []string
+	if list != nil {
+		if versions, err := list(name); err == nil {
+			for _, pv := range versions {
+				if pv.Unlisted || pv.Prerelease && !v.Prerelease(fixed) && pv.Version != fixed {
+					continue
+				}
+				if c, ok := v.Compare(pv.Version, fixed); ok && c >= 0 {
+					out = append(out, pv.Version)
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = []string{fixed}
+	}
+	return out
+}
+
+// cachedRequires asks each name and version once.
+func cachedRequires(f func(string, string) ([]ecosystem.DeclaredDependency, error)) func(string, string) ([]ecosystem.DeclaredDependency, error) {
+	if f == nil {
+		return nil
+	}
+	type answer struct {
+		deps []ecosystem.DeclaredDependency
+		err  error
+	}
+	var mu sync.Mutex
+	seen := map[string]answer{}
+	return func(name, version string) ([]ecosystem.DeclaredDependency, error) {
+		key := name + "\x00" + version
+		mu.Lock()
+		a, ok := seen[key]
+		mu.Unlock()
+		if ok {
+			return a.deps, a.err
+		}
+		deps, err := f(name, version)
+		mu.Lock()
+		seen[key] = answer{deps, err}
+		mu.Unlock()
+		return deps, err
+	}
+}
+
+// FixedVersion is the lowest version that fixes every vulnerability among
+// advisories: the highest of their Fixed versions. unfixed names the
+// vulnerabilities that give no fixed version; fixed is then "".
+func FixedVersion(v ecosystem.Versioning, advisories []ecosystem.Advisory) (fixed string, unfixed []string) {
+	for _, a := range advisories {
+		if !a.Vulnerability() {
+			continue
+		}
+		if a.Fixed == "" {
+			id := a.ID
+			if id == "" {
+				id = a.Title
+			}
+			unfixed = append(unfixed, id)
+			continue
+		}
+		if fixed == "" || ecosystem.Newer(v, a.Fixed, fixed) {
+			fixed = a.Fixed
+		}
+	}
+	if len(unfixed) > 0 {
+		return "", unfixed
+	}
+	return fixed, nil
+}
+
+// Step is a Fix made concrete by the project's package manager: the file
+// changes and commands that apply it, or why it cannot be applied here.
+type Step struct {
+	Fix
+	Changes  []edit.Change       `json:"-"`
+	Commands []ecosystem.Command `json:"-"`
+	// Refused says why the package manager cannot make this fix; Changes
+	// and Commands are then empty. Unsupported marks a refusal because the
+	// ecosystem or tool cannot make the kind of fix at all.
+	Refused     string `json:"refused,omitempty"`
+	Unsupported bool   `json:"unsupported,omitempty"`
+}
+
+// Prepare asks pm for the changes and commands of each fix, in order. It
+// plans only; it writes and runs nothing.
+func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, fixes []Fix, same func(a, b string) bool) []Step {
+	if same == nil {
+		same = strings.EqualFold
+	}
+	steps := make([]Step, 0, len(fixes))
+	for _, f := range fixes {
+		s := Step{Fix: f}
+		var err error
+		switch {
+		case f.Kind == ecosystem.FixLockMove, f.Kind == ecosystem.FixBumpParent && !f.Direct:
+			s.Commands, err = pm.LockMove(project, f.Package, f.To)
+		case f.Kind == ecosystem.FixBumpParent:
+			dep := -1
+			for i, d := range project.Dependencies {
+				if same(d.Name, f.Package) && d.Edit.Supported {
+					dep = i
+					break
+				}
+			}
+			if dep < 0 {
+				err = fmt.Errorf("%s declares %s nowhere guget can edit", project.Name, f.Package)
+				break
+			}
+			var u ecosystem.Update
+			u, err = pm.UpdateVersion(ctx, project, dep, f.To)
+			s.Changes, s.Commands = u.Changes, u.Commands
+		case f.Kind == ecosystem.FixOverride:
+			s.Changes, err = pm.Override(ctx, project, f.Package, f.To)
+		}
+		if err != nil {
+			s.Refused = err.Error()
+			s.Unsupported = errors.Is(err, ecosystem.ErrUnsupportedFix)
+			s.Changes, s.Commands = nil, nil
+		}
+		steps = append(steps, s)
+	}
+	return steps
+}
+
+// Options are what FixPlan needs beyond the package manager.
+type Options struct {
+	// Same is the ecosystem's name rule; nil compares case-insensitively.
+	Same func(a, b string) bool
+	// Fixed, when set, is the version to move to instead of the one the
+	// advisories name.
+	Fixed string
+}
+
+// FixPlan plans and prepares the fixes of g.Nodes[node] for project: the
+// fixed version from advisories, Plan with the package manager's
+// registries for its lookups, then Prepare. notes say what was left out
+// and why. It writes and runs nothing; ctx limits its registry requests.
+func FixPlan(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, g ecosystem.Graph, node int, advisories []ecosystem.Advisory, opts Options) (steps []Step, notes []string) {
+	v := pm.Versioning()
+	fixed := opts.Fixed
+	if fixed == "" {
+		var unfixed []string
+		fixed, unfixed = FixedVersion(v, advisories)
+		if len(unfixed) > 0 {
+			return nil, []string{"no fixed version is published for " + strings.Join(unfixed, ", ")}
+		}
+		if fixed == "" {
+			return nil, []string{"no known vulnerability to fix"}
+		}
+	}
+	declared := func(name string) string {
+		for _, d := range project.Dependencies {
+			if (opts.Same != nil && opts.Same(d.Name, name) || opts.Same == nil && strings.EqualFold(d.Name, name)) && d.Role != ecosystem.RoleTransitive {
+				return d.EffectiveSpec
+			}
+		}
+		return ""
+	}
+	req := Request{
+		Graph: g, V: v, Node: node, Fixed: fixed, Declared: declared, Same: opts.Same, Supports: pm.Fixes(),
+		Lookup: Lookup{
+			Versions: func(name string) ([]ecosystem.PublishedVersion, error) {
+				info, err := pm.Package(ctx, project, name)
+				return info.Versions, err
+			},
+			Requires: func(name, version string) ([]ecosystem.DeclaredDependency, error) {
+				return pm.Dependencies(ctx, project, name, version)
+			},
+		},
+	}
+	fixes, notes := Plan(req)
+	return Prepare(ctx, pm, project, fixes, opts.Same), notes
+}
+
+// Usable is the first step that can be applied, or nil.
+func Usable(steps []Step) *Step {
+	for i := range steps {
+		if steps[i].Refused == "" && (len(steps[i].Changes) > 0 || len(steps[i].Commands) > 0) {
+			return &steps[i]
+		}
+	}
+	return nil
+}
+
+// Describe is a step in words: "move lodash 4.17.20 → 4.17.21 in the
+// lockfile", "update express 4.17.1 → 4.21.2 (major)", "override qs
+// 6.5.2 → 6.5.3".
+func Describe(f Fix) string {
+	var text string
+	switch f.Kind {
+	case ecosystem.FixLockMove:
+		text = fmt.Sprintf("move %s %s → %s in the lockfile", f.Package, f.From, f.To)
+	case ecosystem.FixBumpParent:
+		text = fmt.Sprintf("update %s %s → %s", f.Package, f.From, f.To)
+		if !f.Direct {
+			text += " in the lockfile"
+		}
+	case ecosystem.FixOverride:
+		text = fmt.Sprintf("override %s %s → %s", f.Package, f.From, f.To)
+	default:
+		text = fmt.Sprintf("%s %s %s → %s", f.Kind, f.Package, f.From, f.To)
+	}
+	if f.Major {
+		text += " (major)"
+	}
+	return text
+}
