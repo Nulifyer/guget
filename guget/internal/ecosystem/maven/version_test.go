@@ -86,25 +86,34 @@ func TestVersioning(t *testing.T) {
 	v := Versioning{}
 	for _, tt := range []struct {
 		spec, floor string
+		rewrite     string // Rewrite(spec, "9.9.9"); empty means 9.9.9
 	}{
-		{"1.2.3", "1.2.3"},
-		{"32.1.3-jre", "32.1.3-jre"},
-		{"1.0.0.Final", "1.0.0.Final"},
-		{"[1.0,2.0)", ""},
-		{"1.+", ""},
-		{"+", ""},
-		{"latest.release", ""},
-		{"RELEASE", ""},
-		{"${guava.version}", ""},
-		{"$kotlinVersion", ""},
-		{"1.0!!", ""},
-		{"", ""},
+		{"1.2.3", "1.2.3", ""},
+		{"32.1.3-jre", "32.1.3-jre", ""},
+		{"1.0.0.Final", "1.0.0.Final", ""},
+		{"[1.0,2.0)", "", ""},
+		{"1.+", "", ""},
+		{"+", "", ""},
+		{"latest.release", "", ""},
+		{"RELEASE", "", ""},
+		{"${guava.version}", "", ""},
+		{"$kotlinVersion", "", ""},
+		// A pin is its version, and a rewrite keeps its form.
+		{"1.0!!", "1.0", "9.9.9!!"},
+		{"[1.0]", "1.0", "[9.9.9]"},
+		{"[ 1.0 ]", "1.0", "[9.9.9]"},
+		{"[1.0,2.0)!!1.5", "", ""},
+		{"", "", ""},
 	} {
 		if got := v.Floor(tt.spec); got != tt.floor {
 			t.Errorf("Floor(%q) = %q, want %q", tt.spec, got, tt.floor)
 		}
+		want := tt.rewrite
+		if want == "" {
+			want = "9.9.9"
+		}
 		got, ok := v.Rewrite(tt.spec, "9.9.9")
-		if ok != (tt.floor != "") || (ok && got != "9.9.9") {
+		if ok != (tt.floor != "") || (ok && got != want) {
 			t.Errorf("Rewrite(%q) = %q, %v", tt.spec, got, ok)
 		}
 	}
@@ -122,7 +131,9 @@ func TestVersionReason(t *testing.T) {
 		"[1.0,2.0)":      "version range [1.0,2.0)",
 		"1.+":            "dynamic version 1.+",
 		"latest.release": "dynamic version latest.release",
-		"1.0!!":          "strict version 1.0!!",
+		"1.0!!":          "",
+		"[1.0]":          "",
+		"1.+!!":          "strict version 1.+!!",
 		"$v-jre":         "version comes from a build script expression",
 		"":               "no version declared",
 	} {

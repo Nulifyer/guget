@@ -229,7 +229,7 @@ dependencies {
 		{"lib", "g:unknown", "implementation", "${somethingElse}", "", "", "lib/build.gradle", "central", expr},
 		{"lib", "g:spanned", "implementation", "${spanned}", "1.0\\", "", "gradle.properties", "central", "the property value spans lines or uses escapes"},
 		{"lib", "org.jetbrains.kotlin:kotlin-stdlib", "implementation", "deps.kotlin.stdlib", "1.9.22", "1.9.22", "gradle/deps.versions.toml", "central", ""},
-		{"lib", "g:strict", "testImplementation", "1.0!!", "1.0!!", "", "lib/build.gradle", "central", "strict version 1.0!!"},
+		{"lib", "g:strict", "testImplementation", "1.0!!", "1.0!!", "1.0", "lib/build.gradle", "central", ""},
 		{"lib", "g:constrained", "implementation", "2.2", "2.2", "2.2", "lib/build.gradle", "central", ""},
 
 		{"kts", "org.example.dotted", "plugin", "2.0", "2.0", "2.0", "kts/build.gradle.kts", "portal", ""},

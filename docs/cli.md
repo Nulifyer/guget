@@ -945,12 +945,13 @@ entry, such as a catalog, a property, or `[workspace.dependencies]`, is
 changed in that entry, and the plan lists that file once. Each declaration
 moves to its own target, and a declaration already at or past its target is
 left alone, so `update` never lowers a version. Exact pins, such as Cargo's
-`=1.2.3`, Python's `==1.2.3`, or Maven's `[1.2.3]`, follow the TUI: `--all`
-and `update` without a package leave them where they are, the plan lists each
-file with the operation `skip (pinned)`, and `skipped` counts them, unless you
-pass `--include-pinned`. A pin in a manifest named with `--file` moves and
-keeps its form, as `u` moves one inside a project; only NuGet refuses a
-`--file` pin without `--include-pinned`.
+`=1.2.3`, Python's `==1.2.3`, Maven's `[1.2.3]`, or Gradle's `1.2.3!!`,
+follow the TUI: `--all` and `update` without a package leave them where they
+are, the plan lists each file with the operation `skip (pinned)`, and
+`skipped` counts them, unless you pass `--include-pinned`. A pin in a
+manifest named with `--file` moves and keeps its form, as `u` moves one
+inside a project; only NuGet refuses a `--file` pin without
+`--include-pinned`.
 
 When more than one ecosystem declares the package, such as a NuGet package
 and an npm package with the same name, `update` exits 4 and asks for

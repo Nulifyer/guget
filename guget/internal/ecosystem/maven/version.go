@@ -299,24 +299,32 @@ func isAlnum(c byte) bool {
 // holds to whatever else asks for: Maven's single-version range "[1.2.3]",
 // or Gradle's strict "1.2.3!!".
 func pinnedSpec(spec string) bool {
+	_, ok := pinnedVersion(spec)
+	return ok
+}
+
+// pinnedVersion is the version a pinned spec names: "1.2.3" for "[1.2.3]"
+// and "1.2.3!!".
+func pinnedVersion(spec string) (string, bool) {
 	spec = strings.TrimSpace(spec)
 	if v, ok := strings.CutSuffix(spec, "!!"); ok {
-		return isPlainVersion(v)
+		return v, isPlainVersion(v)
 	}
 	if inner, ok := strings.CutPrefix(spec, "["); ok {
 		if inner, ok := strings.CutSuffix(inner, "]"); ok {
-			return isPlainVersion(strings.TrimSpace(inner))
+			inner = strings.TrimSpace(inner)
+			return inner, isPlainVersion(inner)
 		}
 	}
-	return false
+	return "", false
 }
 
 // versionReason explains why spec cannot be edited, or is empty when it is
-// a plain version.
+// a plain version or a pin.
 func versionReason(spec string) string {
 	lower := strings.ToLower(spec)
 	switch {
-	case isPlainVersion(spec):
+	case isPlainVersion(spec), pinnedSpec(spec):
 		return ""
 	case spec == "":
 		return "no version declared"
@@ -333,7 +341,9 @@ func versionReason(spec string) string {
 }
 
 // Versioning is Maven's version rules. Specs are exact versions, so the
-// floor of a plain version is itself and a rewrite is the new version.
+// floor of a plain version is itself and a rewrite is the new version. A
+// pin ("[1.2.3]", "1.2.3!!") is its version too, and a rewrite keeps its
+// form.
 type Versioning struct{}
 
 func (Versioning) Compare(a, b string) (int, bool) {
@@ -347,14 +357,25 @@ func (Versioning) Floor(spec string) string {
 	if isPlainVersion(spec) {
 		return spec
 	}
+	if v, ok := pinnedVersion(spec); ok {
+		return v
+	}
 	return ""
 }
 
 func (Versioning) Rewrite(spec, version string) (string, bool) {
-	if !isPlainVersion(spec) || !isPlainVersion(version) {
+	if !isPlainVersion(version) {
 		return "", false
 	}
-	return version, true
+	switch {
+	case isPlainVersion(spec):
+		return version, true
+	case !pinnedSpec(spec):
+		return "", false
+	case strings.HasSuffix(strings.TrimSpace(spec), "!!"):
+		return version + "!!", true
+	}
+	return "[" + version + "]", true
 }
 
 // Matches tests version against spec the way the resolvers read it. A Maven

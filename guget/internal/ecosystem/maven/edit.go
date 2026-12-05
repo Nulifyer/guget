@@ -37,6 +37,11 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 	if !isPlainVersion(version) {
 		return edit.Change{}, fmt.Errorf("%q is not a version", version)
 	}
+	// A pin keeps its form: "[1.2.3]" becomes "[1.3.0]", "1.2.3!!"
+	// becomes "1.3.0!!".
+	if text, ok := (Versioning{}).Rewrite(dep.EffectiveSpec, version); ok {
+		version = text
+	}
 	// Identical declarations in one file (the same coordinates, kind, and
 	// version written twice) are told apart by their order.
 	ordinal := 0

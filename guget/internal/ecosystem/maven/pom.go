@@ -596,9 +596,7 @@ func (a *Adapter) pomDependency(set *pomSet, p *pomFile, d pomDecl) ecosystem.De
 	if info.owner != nil {
 		dep.VersionOwner = info.owner.path
 	}
-	if isPlainVersion(dep.EffectiveSpec) {
-		dep.Resolved = dep.EffectiveSpec
-	}
+	dep.Resolved = Versioning{}.Floor(dep.EffectiveSpec)
 	dep.Pinned = pinnedSpec(dep.EffectiveSpec)
 	if info.reason != "" {
 		dep.Edit.Reason = info.reason

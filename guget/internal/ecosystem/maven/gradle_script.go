@@ -24,7 +24,10 @@ type gdecl struct {
 	plugin   bool
 	accessor string // a catalog accessor (libs.foo.bar) instead of name and ver
 	ver      vsrc
-	at       int // the token starting the declaration
+	// strict is set when a version { strictly(...) } block names one
+	// version: a pin, as "1.2.3!!" is.
+	strict bool
+	at     int // the token starting the declaration
 }
 
 // excludedConfs are calls inside dependencies {} that do not declare one.
@@ -209,6 +212,11 @@ func (s *script) depAt(i int) (gdecl, bool) {
 		if s.isPunct(j+1, "+") {
 			d.ver = vsrc{text: d.ver.text, reason: "version comes from a build script expression"}
 		}
+		if d.ver.none {
+			if ver, strict, ok := s.versionBlock(j); ok {
+				d.ver, d.strict = ver, strict
+			}
+		}
 		d.kind = kind
 		return d, true
 	case s.toks[j].kind == tIdent && (s.isPunct(j+1, ":") || s.isPunct(j+1, "=")) && s.toks[j].text == "group":
@@ -218,6 +226,71 @@ func (s *script) depAt(i int) (gdecl, bool) {
 		return gdecl{kind: kind, accessor: chain}, true
 	}
 	return gdecl{}, false
+}
+
+// versionBlock reads the version { } block of a declaration whose
+// coordinate string, with no version, is token j:
+//
+//	implementation("g:a") { version { strictly("1.0") } }
+//	implementation('g:a') { version { require '1.0' } }
+//
+// A require alone is an ordinary version and a strictly alone naming one
+// version is a pin (strict). Anything else (prefer, reject, a range, or
+// several calls) is a rich version constraint, which guget shows but does
+// not edit. ok is false when there is no such block.
+func (s *script) versionBlock(j int) (ver vsrc, strict, ok bool) {
+	k := j + 1
+	if s.isPunct(k, ")") {
+		k++
+	}
+	if !s.isPunct(k, "{") || k+1 >= len(s.toks) {
+		return vsrc{}, false, false
+	}
+	dep := s.toks[k+1].block
+	type call struct {
+		name string
+		arg  int // the string argument's token, or -1
+	}
+	var calls []call
+	for i := k + 1; i < len(s.toks); i++ {
+		t := s.toks[i]
+		if t.block == dep && s.isPunct(i, "}") {
+			break
+		}
+		if t.kind != tIdent || t.block < 0 || s.blocks[t.block].label != "version" || s.blocks[t.block].parent != dep || !s.statementStart(i) {
+			continue
+		}
+		if t.text == "because" {
+			continue
+		}
+		c := call{name: t.text, arg: -1}
+		switch {
+		case s.isPunct(i+1, "(") && s.isStr(i+2) && s.isPunct(i+3, ")"):
+			c.arg = i + 2
+		case s.isStr(i + 1):
+			c.arg = i + 1
+		}
+		calls = append(calls, c)
+	}
+	if len(calls) == 0 {
+		return vsrc{}, false, false
+	}
+	if c := calls[0]; len(calls) == 1 && c.arg >= 0 && (c.name == "require" || c.name == "strictly") {
+		t := s.toks[c.arg]
+		v := s.versionFrom(t.text, t.cstart)
+		if v.reason == "" && (v.ref != "" || isPlainVersion(t.text)) {
+			return v, c.name == "strictly", true
+		}
+	}
+	for _, name := range []string{"strictly", "require", "prefer"} {
+		for _, c := range calls {
+			if c.name == name && c.arg >= 0 {
+				text := s.toks[c.arg].text
+				return vsrc{text: text, reason: "rich version constraint (" + name + " " + text + ")"}, false, true
+			}
+		}
+	}
+	return vsrc{reason: "rich version constraint"}, false, true
 }
 
 // mapNotation reads group: 'g', name: 'a', version: 'v' (Groovy) or

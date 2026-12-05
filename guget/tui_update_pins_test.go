@@ -96,7 +96,8 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 // From All Projects, as inside the pin's own project, u, U, a, and A ask
 // before they move an exact pin, naming its project and the pin as its
 // ecosystem writes it; Cancel writes nothing, and the moved pin stays a
-// pin. A pin Guget cannot edit is skipped and counted, as before.
+// pin. A declaration Guget cannot edit, such as a Maven range, is skipped
+// and counted.
 func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -108,9 +109,8 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 		pinSpec      string // the pin's spec, as the question shows it
 		freeMoved    string // the free declaration after u
 		pinMovedByU  string // the pin after u in its own project
-		// readOnly: guget cannot edit the pin at all (Maven's ranges and
-		// strict versions), so it is left alone as read-only, from every
-		// view.
+		// readOnly: guget cannot edit the declaration at all (a Maven
+		// range), so it is left alone as read-only, from every view.
 		readOnly bool
 	}{
 		{
@@ -139,8 +139,18 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 				"a-pinned/pom.xml": pomWith("pinned", "[1.0.0]"),
 				"b-free/pom.xml":   pomWith("free", "1.0.0"),
 			},
+			versions: []string{"2.0.0", "1.5.0", "1.0.0"},
+			pin:      "<version>[1.0.0]</version>", pinSpec: "[1.0.0]",
+			freeMoved: "<version>2.0.0</version>", pinMovedByU: "<version>[2.0.0]</version>",
+		},
+		{
+			name: "maven range", pkg: "org.example:lib", pinned: "a-pinned/pom.xml", free: "b-free/pom.xml",
+			files: map[string]string{
+				"a-pinned/pom.xml": pomWith("pinned", "[1.0.0,2.0.0)"),
+				"b-free/pom.xml":   pomWith("free", "1.0.0"),
+			},
 			versions:  []string{"2.0.0", "1.5.0", "1.0.0"},
-			pin:       "<version>[1.0.0]</version>",
+			pin:       "<version>[1.0.0,2.0.0)</version>",
 			freeMoved: "<version>2.0.0</version>", readOnly: true,
 		},
 	}
@@ -151,7 +161,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 					m, root := newEcoFilesApp(t, tc.files, map[string][]string{tc.pkg: tc.versions})
 					pinnedPath, freePath := filepath.Join(root, tc.pinned), filepath.Join(root, tc.free)
 					pinnedProject := ecoProjectAt(t, m, root, tc.pinned)
-					if !pinnedProject.project.Dependencies[0].Pinned {
+					if !pinnedProject.project.Dependencies[0].Pinned && !tc.readOnly {
 						t.Fatalf("%s is not loaded as a pin", tc.pin)
 					}
 					freeBefore := readFile(t, freePath)

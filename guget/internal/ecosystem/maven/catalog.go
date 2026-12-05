@@ -21,6 +21,9 @@ type catVersion struct {
 	start, end int // literal content range in the catalog, when editable
 	reason     string
 	key        string // the [versions] key as written, for a [versions] entry
+	// strict is set for { strictly = "1.2.3" } alone: a pin, as "1.2.3!!"
+	// is. value is then the plain version, and start and end bound it.
+	strict bool
 }
 
 type catEntry struct {
@@ -71,10 +74,16 @@ func stringVersion(v *toml.Value) catVersion {
 }
 
 // richVersion turns a rich version's parts into one version. A plain
-// require is an ordinary version; anything stricter is read-only.
+// require is an ordinary version, and a strictly naming one version is a
+// pin; anything else is read-only.
 func richVersion(parts map[string]*toml.Value) catVersion {
 	if req := parts["require"]; req != nil && req.Kind == toml.String && len(parts) == 1 {
 		return stringVersion(req)
+	}
+	if strict := parts["strictly"]; strict != nil && strict.Kind == toml.String && len(parts) == 1 && isPlainVersion(strict.Text) {
+		cv := stringVersion(strict)
+		cv.strict = true
+		return cv
 	}
 	cv := catVersion{present: true}
 	for _, key := range []string{"strictly", "require", "prefer"} {

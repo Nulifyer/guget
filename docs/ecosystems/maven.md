@@ -42,8 +42,19 @@ reference, or a `gradle.properties` value, is followed to the literal that
 defines it. Changing that literal changes every declaration that uses it.
 Guget shows a declaration read-only when it cannot pin the version to one
 literal: a range such as `[1.0,2.0)`, a dynamic version such as `1.+` or
-`latest.release`, a rich version constraint, a property not defined in the
-workspace, or a version managed by a parent or a BOM outside the workspace.
+`latest.release`, a rich version constraint such as `strictly` with a range
+or with `prefer` or `reject`, a property not defined in the workspace, or a
+version managed by a parent or a BOM outside the workspace.
+
+A fixed version is a pin: Maven's `[1.2.3]`, Gradle's `1.2.3!!`, and a
+`strictly` that names one version, in a build script's
+`version { strictly("1.2.3") }` block or a catalog's
+`{ strictly = "1.2.3" }`. A `require` alone is an ordinary version. As in
+every ecosystem, `u` and `a` move a pin only after a question with Cancel
+focused, `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave pins alone
+unless you pass `--include-pinned`, and the edit keeps the form: `[1.2.3]`
+becomes `[1.3.0]`, `1.2.3!!` becomes `1.3.0!!`, and `strictly` keeps its
+call or catalog entry.
 
 ## Sources and privacy
 

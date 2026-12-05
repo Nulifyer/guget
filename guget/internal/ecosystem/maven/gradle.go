@@ -530,7 +530,7 @@ func (a *Adapter) gradleDependencies(b *gradleBuild, gp *gradleProject, s *scrip
 	if d.accessor != "" {
 		return a.catalogDependencies(b, gp, d)
 	}
-	dep := ecosystem.Dependency{Name: d.name, Kind: d.kind, Role: gradleRole(d.kind), Spec: d.ver.text, EffectiveSpec: d.ver.text, VersionOwner: s.path}
+	dep := ecosystem.Dependency{Name: d.name, Kind: d.kind, Role: gradleRole(d.kind), Spec: d.ver.text, EffectiveSpec: d.ver.text, VersionOwner: s.path, Pinned: d.strict}
 	reason := d.ver.reason
 	switch {
 	case d.ver.none:
@@ -567,7 +567,7 @@ func (a *Adapter) catalogDependencies(b *gradleBuild, gp *gradleProject, d gdecl
 		v := c.version(e)
 		dep := ecosystem.Dependency{
 			Name: e.coordinate(), Kind: d.kind, Role: gradleRole(d.kind), Spec: d.accessor, EffectiveSpec: v.value, VersionOwner: c.path,
-			Via: ecosystem.ViaCatalog, VersionRef: catalogRef(e, v),
+			Via: ecosystem.ViaCatalog, VersionRef: catalogRef(e, v), Pinned: v.strict,
 		}
 		a.finishGradleDep(&dep, b, gp, plugin, v.reason)
 		out = append(out, dep)
@@ -590,10 +590,10 @@ func (a *Adapter) finishGradleDep(dep *ecosystem.Dependency, b *gradleBuild, gp 
 	}
 	if v, ok := lock[dep.Name]; ok {
 		dep.Resolved = v
-	} else if isPlainVersion(dep.EffectiveSpec) {
-		dep.Resolved = dep.EffectiveSpec
+	} else if v := (Versioning{}).Floor(dep.EffectiveSpec); v != "" {
+		dep.Resolved = v
 	}
-	dep.Pinned = pinnedSpec(dep.EffectiveSpec)
+	dep.Pinned = dep.Pinned || pinnedSpec(dep.EffectiveSpec)
 	group, _, _ := strings.Cut(dep.Name, ":")
 	dep.Source = a.repoFor(group)
 	if plugin {
