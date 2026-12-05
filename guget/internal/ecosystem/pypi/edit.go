@@ -226,6 +226,15 @@ func pickedByTool(project ecosystem.Project, d ecosystem.Dependency) bool {
 	return false
 }
 
+var _ ecosystem.LockfileMover = (*Adapter)(nil)
+
+// MovesLockfileOnly reports whether UpdateVersion moves
+// project.Dependencies[index] to version in the lockfile alone.
+func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, version string) bool {
+	_, ok := a.lockfileMove(project, index, version)
+	return ok
+}
+
 // editVersion rewrites the version of project.Dependencies[index] in the
 // file that owns it, changing only the version inside the requirement
 // string or line. Lockfiles are left to the tool (see Restore).

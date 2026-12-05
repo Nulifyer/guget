@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -358,42 +359,78 @@ func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
 }
 
 // ecoUpdateExplanation says what u and a write, into which file, and what
-// brings the lockfile along.
+// brings the lockfile along. An update the package manager makes in the
+// lockfile alone (npm update or cargo update inside the declared range)
+// names the lockfile and says the manifest keeps its range.
 func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
 	owner := filepath.Base(dep.VersionOwner)
 	if owner == "." || owner == "" {
 		owner = filepath.Base(p.project.Manifest)
 	}
-	var writes []string
+	type keyWrite struct {
+		keys, version string
+		stable        bool
+	}
+	var keyWrites []keyWrite
 	if e.Update != "" {
-		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Update); ok && spec != dep.EffectiveSpec {
-			keys := "u to rewrite "
-			if p.updateTarget == UpdateTargetStable {
-				keys = "u or a to rewrite " // both go to the latest stable
+		keys := "u"
+		if p.updateTarget == UpdateTargetStable || e.Update == e.Stable {
+			keys = "u or a" // both go to the same version
+		}
+		keyWrites = append(keyWrites, keyWrite{keys, e.Update, false})
+	}
+	if e.Stable != "" && e.Stable != e.Update {
+		keyWrites = append(keyWrites, keyWrite{"a", e.Stable, true})
+	}
+	var moves, writes []string
+	var moved []string              // the lockfiles the first lockfile-only key moves
+	rewriteStable := e.Update == "" // the key whose files the rewrite names
+	rewriting := false
+	for _, k := range keyWrites {
+		plan := m.ecoUpdateFiles(e, k.stable)
+		if plan.lockfileOnly {
+			if moved == nil {
+				moved = plan.lockfiles
 			}
-			writes = append(writes, keys+dep.EffectiveSpec+" to "+spec)
+			moves = append(moves, k.keys+" to update "+lockfileNames(moved)+" to "+k.version)
+			continue
+		}
+		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, k.version); ok && spec != dep.EffectiveSpec {
+			writes = append(writes, k.keys+" to rewrite "+dep.EffectiveSpec+" to "+spec)
+			if !rewriting {
+				rewriting, rewriteStable = true, k.stable
+			}
 		}
 	}
-	if e.Stable != "" {
-		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, e.Stable); ok && spec != dep.EffectiveSpec {
-			writes = append(writes, "a to rewrite "+dep.EffectiveSpec+" to "+spec)
+	var text string
+	if len(moves) > 0 {
+		stays := owner + " stays " + dep.EffectiveSpec
+		if len(e.refs) > 1 {
+			stays = "the manifests stay as they are"
 		}
+		text = "Press " + strings.Join(moves, ", or ") + "; " + stays + "."
+		if len(writes) == 0 {
+			return text
+		}
+		text += " "
 	}
-	// The files the first key that writes would edit: every project's on
+	// The files the first key that rewrites would edit: every project's on
 	// All Projects, so the text never says one file when two change.
-	files, pins := m.ecoUpdateFiles(e)
+	plan := m.ecoUpdateFiles(e, rewriteStable)
+	files, pins := plan.files, plan.pins
 	if len(files) == 0 {
 		files = []string{owner}
 	}
 	// "Press" before a key, so a lone letter does not read as a word.
-	text := "The u and a keys edit " + owner + " only."
 	switch {
 	case len(writes) > 0 && len(files) == 1:
-		text = "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
+		text += "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
 	case len(writes) > 0:
-		text = "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	case len(files) > 1:
-		text = "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+		text += "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+	default:
+		text += "The u and a keys edit " + owner + " only."
 	}
 	if len(pins) > 0 {
 		what := "the exact pin " + pins[0].spec
@@ -411,21 +448,42 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 	return text
 }
 
-// ecoUpdateFiles is what u (or a, when u has nothing) on e would edit: each
-// file once, by its base name or, when two share one, its path, and the
-// exact pins it would ask before moving.
-func (m *App) ecoUpdateFiles(e *ecoRow) ([]string, []pinnedDecl) {
-	useStable := e.Update == ""
+// lockfileNames is one lockfile's name, or how many there are.
+func lockfileNames(lockfiles []string) string {
+	if len(lockfiles) == 1 {
+		return lockfiles[0]
+	}
+	return plural(len(lockfiles), "lockfile")
+}
+
+// ecoKeyPlan is what u or a on a row would change.
+type ecoKeyPlan struct {
+	// files are the manifests the key edits, each once, by base name or,
+	// when two share one, by path.
+	files []string
+	// pins are the exact pins the key asks before moving.
+	pins []pinnedDecl
+	// lockfileOnly is true when every declaration the key moves moves in
+	// its lockfile alone; lockfiles name those lockfiles.
+	lockfileOnly bool
+	lockfiles    []string
+}
+
+// ecoUpdateFiles is what u (useStable false) or a on e would change. It
+// reads no file and asks no registry: the adapters answer whether a move
+// is lockfile-only from what they loaded and assessed.
+func (m *App) ecoUpdateFiles(e *ecoRow, useStable bool) ecoKeyPlan {
 	up := chooseEcoUpdate(e.refs, false, func(r model.Row) (string, bool) {
 		if r.State == model.Loading {
 			return "", true
 		}
 		return r.UpdateTo(useStable), false
 	})
-	var paths []string
+	var plan ecoKeyPlan
+	var paths, locks []string
 	seen := map[string]bool{}
-	var pins []pinnedDecl
-	for _, ref := range up.edited {
+	plan.lockfileOnly = len(up.edited) > 0
+	for i, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]
 		path := dep.VersionOwner
 		if path == "" {
@@ -436,12 +494,30 @@ func (m *App) ecoUpdateFiles(e *ecoRow) ([]string, []pinnedDecl) {
 			paths = append(paths, path)
 		}
 		if dep.Pinned {
-			pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec})
+			plan.pins = append(plan.pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec})
+		}
+		mover, ok := ref.project.adapter.(ecosystem.LockfileMover)
+		if ok && mover.MovesLockfileOnly(ref.project.project, ref.index, up.versions[i]) {
+			if lock := ref.project.project.Lockfile; !slices.Contains(locks, lock) {
+				locks = append(locks, lock)
+			}
+		} else {
+			plan.lockfileOnly = false
 		}
 	}
-	if len(pins) == 1 && m.selectedEco() != nil {
-		pins[0].project = ""
+	if len(plan.pins) == 1 && m.selectedEco() != nil {
+		plan.pins[0].project = ""
 	}
+	plan.files = m.shortPaths(paths)
+	if plan.lockfileOnly {
+		plan.lockfiles = m.shortPaths(locks)
+	}
+	return plan
+}
+
+// shortPaths names each path by its base name or, when two share one, by
+// its path relative to the workspace.
+func (m *App) shortPaths(paths []string) []string {
 	bases := map[string]int{}
 	for _, path := range paths {
 		bases[filepath.Base(path)]++
@@ -453,7 +529,7 @@ func (m *App) ecoUpdateFiles(e *ecoRow) ([]string, []pinnedDecl) {
 			names[i] = m.relativePath(path)
 		}
 	}
-	return names, pins
+	return names
 }
 
 // sentence capitalizes reason and ends it with a period.

@@ -1178,3 +1178,14 @@ func Newer(v Versioning, a, b string) bool {
 	c, ok := v.Compare(a, b)
 	return ok && c > 0
 }
+
+// LockfileMover is an adapter whose UpdateVersion moves some updates in the
+// lockfile alone (npm update, cargo update --precise, uv lock
+// --upgrade-package). MovesLockfileOnly reports whether
+// UpdateVersion(project, dep, version) would, without reading a file or
+// asking a registry, so a front end can say what an update will change
+// before it plans one. An adapter that is not a LockfileMover always edits
+// the manifest.
+type LockfileMover interface {
+	MovesLockfileOnly(project Project, dep int, version string) bool
+}

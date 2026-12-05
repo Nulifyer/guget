@@ -172,7 +172,12 @@ With All Projects selected, **Project versions** lists every project's request.
 The detail panel's **Updating** says what `u` and `a` write and names every
 file that changes, for example `Press u to rewrite 12.0.1 to 13.0.4 in 2
 files: Shop.Api.csproj, Shop.Api.Tests.csproj.` When the update moves an
-exact pin, it adds that the key asks first, with Cancel focused.
+exact pin, it adds that the key asks first, with Cancel focused. When the
+package manager moves the package inside its range in the lockfile alone
+(see [Update a package in another
+ecosystem](#update-a-package-in-another-ecosystem)), it names the lockfile
+and says the manifest keeps its range, for example `Press u to update
+package-lock.json to 5.9.3; package.json stays ^5.3.3.`
 
 With All Projects selected, the update target never lowers any project's
 version, and prereleases count when the most recent version in use was

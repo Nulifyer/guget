@@ -459,6 +459,13 @@ func conform(t *testing.T, f *fixture) {
 					t.Errorf("UpdateVersion(%s %s, %s): %v", p.Manifest, d.Name, f.bump, err)
 					continue
 				}
+				// A front end says before planning whether the update
+				// moves the lockfile alone; its answer is the plan's.
+				if mover, ok := a.(ecosystem.LockfileMover); ok {
+					if got, want := mover.MovesLockfileOnly(p, j, f.bump), len(update.Commands) > 0; got != want {
+						t.Errorf("MovesLockfileOnly(%s %s, %s) = %v, but UpdateVersion plans commands: %v", p.Manifest, d.Name, f.bump, got, want)
+					}
+				}
 				// A move inside the spec is the package manager's command
 				// in the lockfile's directory, and edits nothing.
 				if len(update.Commands) > 0 {

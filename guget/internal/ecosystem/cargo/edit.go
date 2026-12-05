@@ -56,6 +56,15 @@ func lockfileMove(project ecosystem.Project, dep int, version string) ([]ecosyst
 	}}, true
 }
 
+var _ ecosystem.LockfileMover = (*Adapter)(nil)
+
+// MovesLockfileOnly reports whether UpdateVersion moves
+// project.Dependencies[index] to version in the lockfile alone.
+func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, version string) bool {
+	_, ok := lockfileMove(project, index, version)
+	return ok
+}
+
 // editVersion rewrites the version requirement of project.Dependencies[dep]
 // in the file that owns it: the project's Cargo.toml, or the workspace
 // root's [workspace.dependencies] entry for an inherited dependency. It

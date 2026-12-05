@@ -23,6 +23,9 @@ func newEcoFilesApp(t *testing.T, files map[string]string, versions map[string][
 	for name, content := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		mustWriteFile(t, path, content)
+		if strings.HasSuffix(name, ".lock") || strings.HasSuffix(name, "-lock.json") {
+			continue // a lockfile beside a manifest
+		}
 		manifests = append(manifests, path)
 	}
 	load := loadEcosystemProjects(root, newEcosystemAdapters(), manifests, nil, false)
@@ -41,8 +44,8 @@ func newEcoFilesApp(t *testing.T, files map[string]string, versions map[string][
 			loaded = append(loaded, p)
 		}
 	}
-	if len(loaded) != len(files) {
-		t.Fatalf("loaded %d projects from %d manifests", len(loaded), len(files))
+	if len(loaded) != len(manifests) {
+		t.Fatalf("loaded %d projects from %d manifests", len(loaded), len(manifests))
 	}
 	offline(loaded)
 	m.eco.projects = arrangeEcoProjects(loaded)

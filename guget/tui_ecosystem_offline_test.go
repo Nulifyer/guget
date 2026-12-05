@@ -15,6 +15,12 @@ func (a offlineAdapter) Restore(req ecosystem.RestoreRequest) []ecosystem.Restor
 	return nil
 }
 
+// MovesLockfileOnly answers as the real adapter's UpdateVersion plans.
+func (a offlineAdapter) MovesLockfileOnly(project ecosystem.Project, dep int, version string) bool {
+	mover, ok := a.Adapter.(ecosystem.LockfileMover)
+	return ok && mover.MovesLockfileOnly(project, dep, version)
+}
+
 // offline wraps each project's adapter in an offlineAdapter.
 func offline(projects []*ecoProject) {
 	for _, p := range projects {

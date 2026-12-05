@@ -37,3 +37,28 @@ func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
 		t.Errorf("free project text:\n%s", free)
 	}
 }
+
+// An update the package manager makes in the lockfile alone says so: the
+// lockfile moves and the manifest keeps its requirement. The a key, which
+// leaves the requirement, still rewrites the manifest.
+func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
+	m, _ := newEcoFilesApp(t, map[string]string{
+		"Cargo.toml": moveManifest,
+		"Cargo.lock": moveLock,
+	}, map[string][]string{"serde": {"2.0.0", "1.0.200", "1.0.193", "1.0.190"}})
+	row := m.packages.rows[rowNamed(t, m, "serde")]
+	p := row.eco.project()
+	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
+	for _, want := range []string{
+		"Press u to update Cargo.lock to 1.0.200; Cargo.toml stays 1.0.190.",
+		"Press a to rewrite 1.0.190 to 2.0.0. Only Cargo.toml changes.",
+		"to update Cargo.lock.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("text lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "u to rewrite") {
+		t.Errorf("text says u rewrites the manifest:\n%s", got)
+	}
+}

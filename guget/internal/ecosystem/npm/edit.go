@@ -124,6 +124,15 @@ func updatePick(versions []ecosystem.PublishedVersion, latest, spec string) stri
 	return newest
 }
 
+var _ ecosystem.LockfileMover = (*Adapter)(nil)
+
+// MovesLockfileOnly reports whether UpdateVersion moves
+// project.Dependencies[index] to version in the lockfile alone.
+func (a *Adapter) MovesLockfileOnly(project ecosystem.Project, index int, version string) bool {
+	_, ok := a.lockfileMove(project, index, version)
+	return ok
+}
+
 // editVersion rewrites the version of project.Dependencies[index] in place,
 // in the file that owns it (the project manifest, the catalog for a catalog:
 // spec, or the file holding an override), keeping the range operator and
