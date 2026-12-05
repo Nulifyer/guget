@@ -347,24 +347,32 @@ func shownReason(text string) string {
 func (m *App) finishShown() ui.Effect {
 	s := m.shown
 	m.shown = nil
-	summary, isErr := m.shownSummary(s)
+	summary, full, isErr := m.shownSummary(s)
 	level := logging.LevelInfo
 	if isErr {
 		level = logging.LevelError
 	}
-	s.action.Note(level, logStatusText(summary))
+	// The log keeps the whole summary; the status row what fits.
+	s.action.Note(level, logStatusText(full))
 	if s.action.Release() {
 		m.actionEnded(s.action)
 	}
 	m.refreshLiveLog()
-	return m.setStatus(summary, isErr)
+	effect := m.setStatus(summary, isErr)
+	if !isErr {
+		// The reloads the run's own writes cause keep the summary, as
+		// they keep a single update's.
+		m.lastWriteNotice = m.ctx.StatusLine
+		m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
+	}
+	return effect
 }
 
 // shownSummary is the run's status line: "✓ Updated 24 packages (NuGet 6
 // · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned; r restores and
 // updates the lockfiles", or with failures "✗ Updated 22 of 24 packages
 // · 2 failed: axios (...), serde (...) · l for logs".
-func (m *App) shownSummary(s *shownUpdate) (string, bool) {
+func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	updated := 0
 	var counts []ecoCount
 	for _, id := range append([]ecosystem.ID{""}, ecosystemOrder...) {
@@ -403,7 +411,7 @@ func (m *App) shownSummary(s *shownUpdate) (string, bool) {
 	if len(skipped) > 0 {
 		parts = append(parts, "skipped "+strings.Join(skipped, ", "))
 	}
-	glyph, isErr := "✓ ", false
+	glyph := "✓ "
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
@@ -426,8 +434,9 @@ func (m *App) shownSummary(s *shownUpdate) (string, bool) {
 	if m.multiEcosystem() {
 		width -= 16 // the short ecosystem filter, "e/E ‹all› 1/6"
 	}
+	full = text
 	if style.Width(text) <= width {
-		return text, isErr
+		return text, full, isErr
 	}
 	plain := fmt.Sprintf("Updated %s", plural(updated, "package"))
 	if updated < s.total {
@@ -467,7 +476,7 @@ func (m *App) shownSummary(s *shownUpdate) (string, bool) {
 			break
 		}
 	}
-	return text, isErr
+	return text, full, isErr
 }
 
 // shownHint is the one key that brings the run's edits along: "; r

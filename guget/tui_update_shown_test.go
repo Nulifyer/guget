@@ -86,6 +86,10 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	if !strings.HasPrefix(status, "✓ Updated 3 packages (npm 2 · Cargo 1) in ") || !strings.Contains(status, "skipped 1 pinned") || m.ctx.StatusIsErr {
 		t.Fatalf("status %q", status)
 	}
+	// The reload its own writes cause keeps the summary on the status row.
+	if !m.keepWriteNotice(reloadRequestedMsg{reason: "disk changes detected", automatic: true}) {
+		t.Fatalf("a reload after the run would replace %q", status)
+	}
 	// One history entry holds the run.
 	var entries []string
 	for _, entry := range m.ctx.Log {
@@ -169,7 +173,10 @@ func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 	}
 	for _, width := range []int{140, 80} {
 		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
-		got, _ := m.shownSummary(run)
+		got, full, _ := m.shownSummary(run)
+		if !strings.Contains(full, "(NuGet 6 · npm 11 · Go 3 · Cargo 3 · Python 1) in 15s · skipped 3 pinned") {
+			t.Errorf("%d columns: the log gets %q", width, full)
+		}
 		room := m.layoutWidth() - 6
 		if m.multiEcosystem() {
 			room -= 16
