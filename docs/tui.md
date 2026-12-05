@@ -168,6 +168,11 @@ the Requested column when the panel cannot fit it beside Available. Select a
 project and the row: the detail panel shows it in full under **Requested**.
 With All Projects selected, **Project versions** lists every project's request.
 
+The detail panel's **Updating** says what `u` and `a` write and names every
+file that changes, for example `Press u to rewrite 12.0.1 to 13.0.4 in 2
+files: Shop.Api.csproj, Shop.Api.Tests.csproj.` When the update moves an
+exact pin, it adds that the key asks first, with Cancel focused.
+
 With All Projects selected, the update target never lowers any project's
 version, and prereleases count when the most recent version in use was
 requested as a prerelease.

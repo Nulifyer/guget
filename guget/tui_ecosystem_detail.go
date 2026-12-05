@@ -180,7 +180,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	}
 	if dep.Edit.Supported && !e.readOnly() {
 		s.WriteString(styleMuted.Render("Updating") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
+		s.WriteString(styleSubtle.Render(wordWrap(m.ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
 	}
 	s.WriteString(renderDetailAvailable(e.Row))
 	s.WriteString(renderDetailPlatforms(e.Row))
@@ -355,7 +355,7 @@ func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
 
 // ecoUpdateExplanation says what u and a write, into which file, and what
 // brings the lockfile along.
-func ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
+func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
 	owner := filepath.Base(dep.VersionOwner)
 	if owner == "." || owner == "" {
 		owner = filepath.Base(p.project.Manifest)
@@ -375,15 +375,81 @@ func ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) st
 			writes = append(writes, "a to rewrite "+dep.EffectiveSpec+" to "+spec)
 		}
 	}
+	// The files the first key that writes would edit: every project's on
+	// All Projects, so the text never says one file when two change.
+	files, pins := m.ecoUpdateFiles(e)
+	if len(files) == 0 {
+		files = []string{owner}
+	}
 	// "Press" before a key, so a lone letter does not read as a word.
 	text := "The u and a keys edit " + owner + " only."
-	if len(writes) > 0 {
-		text = "Press " + strings.Join(writes, ", or ") + ". Only " + owner + " changes."
+	switch {
+	case len(writes) > 0 && len(files) == 1:
+		text = "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
+	case len(writes) > 0:
+		text = "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+	case len(files) > 1:
+		text = "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+	}
+	if len(pins) > 0 {
+		what := "the exact pin " + pins[0].spec
+		if len(pins) > 1 {
+			what = plural(len(pins), "exact pin")
+		}
+		if pins[0].project != "" && len(pins) == 1 {
+			what += " in " + pins[0].project
+		}
+		text += " The key asks first, with Cancel focused, because it moves " + what + "."
 	}
 	if p.project.Lockfile != "" {
 		text += " Then " + refreshHint(p) + " to update " + filepath.Base(p.project.Lockfile) + "."
 	}
 	return text
+}
+
+// ecoUpdateFiles is what u (or a, when u has nothing) on e would edit: each
+// file once, by its base name or, when two share one, its path, and the
+// exact pins it would ask before moving.
+func (m *App) ecoUpdateFiles(e *ecoRow) ([]string, []pinnedDecl) {
+	useStable := e.Update == ""
+	up := chooseEcoUpdate(e.refs, false, func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		return r.UpdateTo(useStable), false
+	})
+	var paths []string
+	seen := map[string]bool{}
+	var pins []pinnedDecl
+	for _, ref := range up.edited {
+		dep := ref.project.project.Dependencies[ref.index]
+		path := dep.VersionOwner
+		if path == "" {
+			path = ref.project.project.Manifest
+		}
+		if !seen[path] {
+			seen[path] = true
+			paths = append(paths, path)
+		}
+		if dep.Pinned {
+			pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec})
+		}
+	}
+	if len(pins) == 1 && m.selectedEco() != nil {
+		pins[0].project = ""
+	}
+	bases := map[string]int{}
+	for _, path := range paths {
+		bases[filepath.Base(path)]++
+	}
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		names[i] = filepath.Base(path)
+		if bases[names[i]] > 1 {
+			names[i] = m.relativePath(path)
+		}
+	}
+	return names, pins
 }
 
 // sentence capitalizes reason and ends it with a period.
