@@ -571,8 +571,17 @@ func TestNarrowTerminalShowsThePanels(t *testing.T) {
 		}
 	}
 	m.HandleEvent(ui.ResizeEvent{Width: minTerminalWidth - 1, Height: 24})
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Resize terminal to at least 70 x 12.") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Resize terminal to at least 70 x 12.") || !strings.Contains(frame, "q / ctrl+c quit") {
 		t.Fatalf("69 columns:\n%s", frame)
+	}
+	// The screen's own hint holds: esc does not quit, q does.
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {
+		t.Fatal("esc quit the too-small screen")
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'q'})); effect == nil {
+		t.Fatal("q did not quit the too-small screen")
+	} else if _, ok := effect().(ui.QuitEvent); !ok {
+		t.Fatal("q did not quit the too-small screen")
 	}
 }
 
