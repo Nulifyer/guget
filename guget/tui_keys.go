@@ -69,7 +69,7 @@ var mainKeyBindings = []mainKeyBinding{
 		others: "toggle every ecosystem's sources, without credentials"},
 	{key: "?", label: "?", description: "toggle this help", section: "View toggles"},
 	{key: "ctrl+x", label: "ctrl+x", description: "dismiss Guget update notice for this release", section: "View toggles"},
-	{key: "esc", label: "esc", description: "stop running commands and every process they started, and clear queued changes; else clear the status row. Closes an overlay. Never quits", section: "View toggles"},
+	{key: "esc", label: "esc", description: "stop running commands and every process they started, and clear queued changes; else leave the full-screen log or a narrow terminal's detail, else clear the status row. Closes an overlay. Never quits", section: "View toggles"},
 	{key: "ctrl+c", aliases: []string{"q"}, label: "q / ctrl+c", description: "quit, stopping running commands; ctrl+c also quits from overlays", section: "View toggles"},
 }
 

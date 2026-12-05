@@ -832,6 +832,22 @@ func (m *App) escape() ui.Effect {
 	case len(m.actionQueue) > 0:
 		n := m.clearActionQueue()
 		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)
+	case m.ctx.ShowLogs && m.compactLogs():
+		// The full-screen log goes back to its panel, or away when the
+		// terminal is too short for the panel.
+		m.ctx.LogFull = false
+		if m.compactLogs() {
+			m.ctx.ShowLogs = false
+			m.focus = focusPackages
+		}
+		m.updateLogView()
+		m.relayout()
+		return nil
+	case m.narrowLayout() && m.focus == focusDetail:
+		// A narrow terminal shows the detail on demand, as enter opened
+		// it; esc goes back to the package list.
+		m.focus = focusPackages
+		return nil
 	}
 	m.ctx.StatusLine, m.ctx.StatusIsErr, m.flash = "", false, ""
 	return nil

@@ -607,4 +607,47 @@ func TestNarrowTerminalShowsAvailableAndDetailOnDemand(t *testing.T) {
 	if !strings.Contains(frame, "Projects") || strings.Contains(frame, "Package Detail") {
 		t.Fatalf("tab from the detail:\n%s", frame)
 	}
+	// Esc leaves the detail for the package list, as it closes the other
+	// views enter opens.
+	m.focus = focusPackages
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	frame = text.Strip(m.Render().Content)
+	if m.focus != focusPackages || !strings.Contains(frame, "Projects") || strings.Contains(frame, "Package Detail") {
+		t.Fatalf("esc from the detail: focus %v\n%s", m.focus, frame)
+	}
+}
+
+// Esc leaves the full-screen log for its panel, or hides it when the
+// terminal is too short for the panel; it never quits.
+func TestEscLeavesTheFullScreenLog(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
+	m.focus = focusPackages
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'l', Text: "l"}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'l', Text: "l"}))
+	if !m.ctx.LogFull {
+		t.Fatal("l l did not show the log full screen")
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {
+		t.Fatal("esc in the full-screen log returned an effect")
+	}
+	if m.ctx.LogFull || !m.ctx.ShowLogs {
+		t.Fatalf("esc: full %v shown %v, want the log panel", m.ctx.LogFull, m.ctx.ShowLogs)
+	}
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Package Detail") {
+		t.Fatalf("the panels did not come back:\n%s", frame)
+	}
+
+	// Too short for the panel: the log shows full screen at once, and esc
+	// hides it.
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 16})
+	if !m.compactLogs() {
+		t.Fatal("the log is not full screen at 80x16")
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	if m.ctx.ShowLogs || m.focus != focusPackages {
+		t.Fatalf("esc at 80x16: shown %v focus %v, want the log hidden", m.ctx.ShowLogs, m.focus)
+	}
 }

@@ -23,8 +23,8 @@ project, then press `Tab` or `Enter` to focus its packages. Use `Tab` and
 
 **Below 100 columns the package list has priority.** Two panels show at a
 time: the projects and the packages, or the packages and the package detail.
-`Enter` on a package, or `Tab` from the packages, shows the detail; `Tab`
-again returns to the projects. Requested gives way before Available, so the
+`Enter` on a package, or `Tab` from the packages, shows the detail; `Esc`
+returns to the packages, and `Tab` moves on to the projects. Requested gives way before Available, so the
 list always says what each package can move to.
 
 **All Projects includes every discovered project.** With that row selected,
@@ -506,15 +506,15 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | --- | --- |
 | `o` / `O` | Cycle package sort mode or reverse its direction. |
 | `[` / `]` | Resize the focused panel or overlay. With the log panel focused, `]` makes it taller and `[` shorter. |
-| `l` | Show the log panel, then the log full screen, then hide it. |
+| `l` | Show the log panel, then the log full screen, then hide it. `Esc` returns from full screen to the panel. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
-| `Esc` | Stop every running command and clear queued changes; with nothing running, clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
+| `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or below 100 columns the package detail, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
 | `q` / `Ctrl+C` | Quit, stopping any running command. `q` also closes most overlays; `Ctrl+C` quits from any screen. |
 
 Below 20 terminal rows, the log panel does not fit beside the package panels,
-so the first `l` shows the log full screen and the second hides it. Use the
-arrow keys to scroll.
+so the first `l` shows the log full screen and the second, or `Esc`, hides it.
+Use the arrow keys to scroll.
 
 ### Logs
 
