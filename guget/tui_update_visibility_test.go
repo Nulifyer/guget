@@ -166,3 +166,23 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 		}
 	}
 }
+
+// Ctrl+A's question says what the list already knows of its targets: a
+// move across a major version, and a target net8.0 cannot use.
+func TestCtrlAQuestionSaysWhatWillNotRestore(t *testing.T) {
+	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Mod: ui.ModCtrl}))
+	if !m.confirmShown.active {
+		t.Fatalf("ctrl+a did not ask: %q", m.ctx.StatusLine)
+	}
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 major version · 1 does not support net8.0") {
+		t.Fatalf("question:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	// Ctrl+U goes to 1.5.0, which net8.0 can use, within the major.
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	if frame := text.Strip(m.confirmShown.Render()); strings.Contains(frame, "major") || strings.Contains(frame, "support") {
+		t.Fatalf("ctrl+u question:\n%s", frame)
+	}
+}

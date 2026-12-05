@@ -217,12 +217,16 @@ selected project, and the ecosystem [`e` shows](#show-one-ecosystem). Both
 work in every ecosystem, and from the Projects panel too.
 
 One question comes first, with `Cancel` focused, so `Enter` alone changes
-nothing. It counts the packages per ecosystem and says what it skips:
+nothing. It counts the packages per ecosystem and says what it skips. When
+the list already knows that some moves cross a major version, or that a
+target does not support a project's framework, a line says how many; Guget
+looks nothing up to say so:
 
 ```text
-Update 24 packages?
-NuGet 6 · npm 11 · Go 4 · Cargo 3
-to the update target, in All Projects
+Update 25 packages?
+NuGet 6 · npm 11 · Go 4 · Cargo 3 · Python 1
+to the latest stable version, in All Projects
+12 major versions · 2 do not support net8.0
 Skipped: 3 pinned, 2 read-only
 ```
 

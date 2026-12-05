@@ -57,6 +57,9 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 			t.Fatalf("question lacks %q:\n%s", want, frame)
 		}
 	}
+	if strings.Contains(frame, "major") || strings.Contains(frame, "support") {
+		t.Fatalf("no move crosses a major or misses a platform, yet:\n%s", frame)
+	}
 	// Enter on the focused Cancel changes nothing.
 	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})); effect != nil || m.confirmShown.active || m.shown != nil {
 		t.Fatal("enter on Cancel did not cancel")
@@ -109,6 +112,10 @@ func TestCtrlAUpdatesToLatestStable(t *testing.T) {
 	m.HandleEvent(ctrl('a'))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 4 {
 		t.Fatalf("ctrl+a plan %+v", m.confirmShown.plan)
+	}
+	// The question says what it knows: react moves to its next major.
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 major version") {
+		t.Fatalf("question lacks the major move:\n%s", frame)
 	}
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	web := readFile(t, filepath.Join(root, "web/package.json"))
@@ -186,6 +193,25 @@ func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 		}
 		if !strings.HasPrefix(got, "✓ Updated 24 packages") {
 			t.Errorf("%d columns: %q", width, got)
+		}
+	}
+}
+
+// The question's risk line counts the moves across a major version and the
+// targets a project's platforms cannot use, naming the platforms when few.
+func TestShownUpdateRiskText(t *testing.T) {
+	cases := []struct {
+		plan shownUpdatePlan
+		want string
+	}{
+		{shownUpdatePlan{}, ""},
+		{shownUpdatePlan{majors: 12, unusable: 2, platforms: []string{"net8.0"}}, "12 major versions · 2 do not support net8.0"},
+		{shownUpdatePlan{unusable: 1, platforms: []string{"net8.0", "net9.0"}}, "1 does not support net8.0, net9.0"},
+		{shownUpdatePlan{unusable: 3, platforms: []string{"a", "b", "c"}}, "3 do not support what their projects declare"},
+	}
+	for _, tc := range cases {
+		if got := tc.plan.riskText(); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.plan, got, tc.want)
 		}
 	}
 }

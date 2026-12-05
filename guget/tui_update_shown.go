@@ -44,6 +44,12 @@ type shownUpdatePlan struct {
 	// pinned and readOnly are the outdated rows left alone; loading the
 	// rows whose data has not arrived.
 	pinned, readOnly, loading int
+	// majors counts the rows whose move crosses a major version, and
+	// unusable those whose target a project's platforms cannot use, as
+	// their assessments already say; platforms are those projects'
+	// platforms ("net8.0").
+	majors, unusable int
+	platforms        []string
 }
 
 type ecoCount struct {
@@ -87,6 +93,20 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 		plan.rows = append(plan.rows, row)
 		byEco[row.eco.project().project.Ecosystem]++
+		change, compat := targetRisk(row.eco.Row, stable)
+		if change == ecosystem.ChangeMajor {
+			plan.majors++
+		}
+		if compat == ecosystem.Incompatible {
+			plan.unusable++
+			for _, ref := range row.eco.refs {
+				for _, platform := range ref.project.project.Platforms {
+					if !slices.Contains(plan.platforms, platform) {
+						plan.platforms = append(plan.platforms, platform)
+					}
+				}
+			}
+		}
 	}
 	for _, id := range ecosystemOrder {
 		if byEco[id] > 0 {
@@ -94,6 +114,44 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 	}
 	return plan
+}
+
+// targetRisk is how far the row's Ctrl+U (stable false) or Ctrl+A target
+// moves it, and whether its projects' platforms can use it, from what the
+// assessment already knows; unknown when it does not say.
+func targetRisk(r model.Row, stable bool) (ecosystem.Change, ecosystem.Compatibility) {
+	o := r.Offer
+	switch target := r.UpdateTo(stable); {
+	case target == "":
+	case !stable && target == o.Update:
+		return o.UpdateChange, o.Compat
+	case target == o.LatestUpdate:
+		return o.LatestChange, o.LatestCompat
+	case target == o.Update:
+		return o.UpdateChange, o.Compat
+	}
+	return ecosystem.ChangeUnknown, ecosystem.CompatUnknown
+}
+
+// riskText is "12 major versions · 2 do not support net8.0", or "" when
+// no move is known to cross a major version or miss a platform.
+func (p shownUpdatePlan) riskText() string {
+	var parts []string
+	if p.majors > 0 {
+		parts = append(parts, plural(p.majors, "major version"))
+	}
+	if p.unusable > 0 {
+		verb := "do not support"
+		if p.unusable == 1 {
+			verb = "does not support"
+		}
+		what := "what their projects declare"
+		if len(p.platforms) > 0 && len(p.platforms) <= 2 {
+			what = strings.Join(p.platforms, ", ")
+		}
+		parts = append(parts, fmt.Sprintf("%d %s %s", p.unusable, verb, what))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // skippedText is "3 pinned, 2 read-only", or "".
@@ -617,6 +675,9 @@ func (s *confirmShown) Render() string {
 		overlayTitleLine(plan.question(), innerW),
 		styleSubtle.Render(truncate(m.countsText(plan.counts), innerW)),
 		styleSubtle.Render(truncate(target+", "+where, innerW)),
+	}
+	if risk := plan.riskText(); risk != "" {
+		lines = append(lines, styleYellow.Render(truncate(risk, innerW)))
 	}
 	if skipped := plan.skippedText(); skipped != "" {
 		lines = append(lines, styleYellow.Render(truncate("Skipped: "+skipped, innerW)))
