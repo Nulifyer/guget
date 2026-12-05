@@ -126,6 +126,15 @@ func WithStart(ctx context.Context, starting func(Command)) context.Context {
 	return context.WithValue(ctx, startKey{}, starting)
 }
 
+type outputKey struct{}
+
+// WithOutput has every run under ctx call output, from the goroutine that
+// reads the tool's output, each time the tool writes a line, so a caller
+// can tell a silent tool from a busy one.
+func WithOutput(ctx context.Context, output func()) context.Context {
+	return context.WithValue(ctx, outputKey{}, output)
+}
+
 // quitting reports whether ctx's quit context, if any, has ended.
 func quitting(ctx context.Context) bool {
 	q, ok := ctx.Value(quitKey{}).(context.Context)
@@ -227,7 +236,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	// when a process the tool started still holds them open.
 	var outputs pipes
 	if !direct {
-		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output, step: step}
+		notify, _ := ctx.Value(outputKey{}).(func())
+		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output, step: step, notify: notify}
 		var err error
 		if o.Stdout {
 			cmd.Stdout, err = outputs.add(&stdout)
@@ -377,6 +387,7 @@ type lineLog struct {
 	mu      sync.Mutex
 	tool    string
 	step    *history.StepRef
+	notify  func()
 	capture bool
 	also    io.Writer
 	all     bytes.Buffer
@@ -417,6 +428,9 @@ func (l *lineLog) end() {
 	}
 	logging.Debug("%s: %s", l.tool, line)
 	l.step.Output()
+	if l.notify != nil {
+		l.notify()
+	}
 	if len(l.last) < TailLines {
 		l.last = append(l.last, line)
 		return

@@ -280,17 +280,7 @@ func (m *App) failedLookups() ([]failedLookup, []string, int) {
 				continue
 			}
 			a := p.assessments[i]
-			host := registryHostOf(a.Source)
-			if host == "" {
-				host = registryHostOf(dep.Source)
-			}
-			if host == "" {
-				if hosts := m.eco.registryHosts[ecoProjectKey(p)]; len(hosts) > 0 {
-					host = hosts[0]
-				} else {
-					host = m.ecosystemName(p.project.Ecosystem)
-				}
-			}
+			host := m.lookupHost(p, i)
 			at := slices.IndexFunc(failures, func(f failedLookup) bool { return f.host == host })
 			if at < 0 {
 				failures = append(failures, failedLookup{host: host, problem: a.Err})
@@ -305,6 +295,48 @@ func (m *App) failedLookups() ([]failedLookup, []string, int) {
 		}
 	}
 	return failures, names, len(all)
+}
+
+// lookupHost is the host of the source dependency i of p was looked up
+// at: the assessment's, the declaration's, or the project's first
+// registry; the ecosystem's name when none is known.
+func (m *App) lookupHost(p *ecoProject, i int) string {
+	if i < len(p.assessments) {
+		if host := registryHostOf(p.assessments[i].Source); host != "" {
+			return host
+		}
+	}
+	if host := registryHostOf(p.project.Dependencies[i].Source); host != "" {
+		return host
+	}
+	if hosts := m.eco.registryHosts[ecoProjectKey(p)]; len(hosts) > 0 {
+		return hosts[0]
+	}
+	return m.ecosystemName(p.project.Ecosystem)
+}
+
+// unansweredSources are the hosts of the sources that did not answer
+// guget's own lookups for the packages of the projects of manifests in
+// this load: the sources a tool working on those projects most likely
+// waits for too.
+func (m *App) unansweredSources(manifests []string) []string {
+	var hosts []string
+	for _, p := range m.eco.projects {
+		if !slices.Contains(manifests, p.project.Manifest) {
+			continue
+		}
+		for i, dep := range p.project.Dependencies {
+			if i >= len(p.assessments) || (i < len(p.stale) && p.stale[i]) || !model.FromRegistry(dep) {
+				continue
+			}
+			if a := p.assessments[i]; a.Err != "" && isUnreachable(a.Err) {
+				if host := m.lookupHost(p, i); !slices.Contains(hosts, host) {
+					hosts = append(hosts, host)
+				}
+			}
+		}
+	}
+	return hosts
 }
 
 // isUnreachable reports whether a lookup error says the source could not

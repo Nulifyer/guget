@@ -304,8 +304,21 @@ several, and, after 2 seconds, how long the command has run:
 ⠋ 2/3 npm install · web/package-lock.json · 12s · esc to stop · l for logs
 ```
 
-After 10 seconds it adds the keys to stop the command and to read the log. On
-a narrow terminal it shortens the command, then the keys. When `R` starts
+After 10 seconds it adds the keys to stop the command and to read the log.
+After 30 seconds it shows the time limit, and when the command has written
+nothing for 30 seconds it says so. If Guget's own lookups for the project's
+packages got no answer from a source, the line names that source, because the
+command most likely waits for it too:
+
+```text
+⠋ npm install · web/package-lock.json · 2m14s of 10m · no output for 2m14s · registry.npmjs.org has not answered guget either
+```
+
+The log records the same, and after 60 seconds of silence it adds that the
+command is still running and when the time limit stops it. On a narrow
+terminal the line drops the keys, then the limit, then shortens the command
+and the source note. While the command is silent it always keeps
+`esc stop`, ahead of any other result on the line. When `R` starts
 both a .NET restore and lockfile updates, the footer shows each in turn for
 2 seconds, with `+1 more running`. When one of them ends first, its result
 joins the line, for example `✗ dotnet restore failed (1 of 2)` or

@@ -96,6 +96,10 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string)
 	m.beginJobBatch()
 	job, ctx, report := m.startToolJob(actionTitleFor(verb, targets, many), len(steps), toolCommandText(steps[0].commands[0].Argv), targets[0])
 	m.refreshJob = job
+	job.manifests = map[string][]string{}
+	for i, step := range steps {
+		job.manifests[targets[i]] = append(job.manifests[targets[i]], step.manifests...)
+	}
 	m.refreshWrites = lockfileWritePaths(steps)
 	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout := m.toolTimeout

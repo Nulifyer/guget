@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nulifyer/guget/internal/history"
@@ -27,6 +29,14 @@ const (
 	jobHintAfter    = 10 * time.Second
 )
 
+// A command that writes nothing for jobSilentAfter makes the running line
+// say so, with the time limit and the sources guget's own lookups found
+// unreachable; at jobSilentLogAfter the log says it is still running.
+const (
+	jobSilentAfter    = 30 * time.Second
+	jobSilentLogAfter = 60 * time.Second
+)
+
 // toolJob is one run of external commands the TUI started.
 type toolJob struct {
 	id     int
@@ -42,6 +52,15 @@ type toolJob struct {
 	stopping bool
 	// action is the history entry the job's commands are steps of.
 	action *history.Action
+	// lastOutput is when the running command last wrote a line, in Unix
+	// nanoseconds; the tool's output goroutine sets it.
+	lastOutput atomic.Int64
+	// manifests are the projects each target's commands work on, for the
+	// sources they likely wait for.
+	manifests map[string][]string
+	// silentLogged and sourcesLogged are set once the log has said that
+	// the running command is silent, and which sources did not answer.
+	silentLogged, sourcesLogged bool
 }
 
 // toolStepMsg reports that a job's next command started.
@@ -68,6 +87,8 @@ func (m *App) startToolJob(title string, total int, command, target string) (*to
 	m.flash = ""
 	m.lastToolJob++
 	job := &toolJob{id: m.lastToolJob, cancel: cancel, step: 1, total: total, command: command, target: target, since: m.timeNow(), action: action}
+	clock := m.timeNow
+	ctx = toolrun.WithOutput(ctx, func() { job.lastOutput.Store(clock().UnixNano()) })
 	send, id, first := m.send, job.id, true
 	report := func(step int, command, target string) {
 		if first {
@@ -87,6 +108,7 @@ func (m *App) handleToolStep(msg toolStepMsg) {
 		if job.id == msg.job {
 			job.step, job.command, job.target = msg.step, msg.command, msg.target
 			job.since = m.timeNow()
+			job.silentLogged, job.sourcesLogged = false, false
 		}
 	}
 }
@@ -142,7 +164,9 @@ const jobAlternate = 2 * time.Second
 // · 12s · esc to stop · l for logs". With several jobs it shows each in
 // turn. A job that ended while another runs adds its result, then come a
 // status set meanwhile and the queued actions. It drops the hint, then
-// shortens the command, then the rest, to fit.
+// shortens the command, then the rest, to fit; while the command is
+// silent it keeps "esc stop" ahead of the rest, since that is when the
+// key matters.
 func (m *App) toolJobStatus(width int) string {
 	jobs := m.toolJobs()
 	job := jobs[0]
@@ -156,16 +180,48 @@ func (m *App) toolJobStatus(width int) string {
 	if job.total > 1 {
 		lead += styleAccent.Render(fmt.Sprintf(" %d/%d", job.step, job.total))
 	}
-	var tail []string
+	// The parts after what runs: the elapsed time, with the limit when
+	// there is room ("2m of 10m"); the silence; the sources guget's own
+	// lookups found unreachable, in a long or a short form.
+	took, limited := "", ""
 	if job.stopping {
-		tail = append(tail, styleAccent.Render("stopping…"))
+		took = styleAccent.Render("stopping…")
 	} else if elapsed >= jobElapsedAfter {
-		tail = append(tail, styleAccent.Render(toolrun.FormatDuration(elapsed.Truncate(time.Second))))
+		d := toolrun.FormatDuration(elapsed.Truncate(time.Second))
+		took = styleAccent.Render(d)
+		if limit := m.toolLimit(); limit > 0 && elapsed >= jobSilentAfter {
+			limited = styleAccent.Render(d + " of " + toolrun.FormatDuration(limit))
+		}
 	}
+	silence, sourceLong, sourceShort := "", "", ""
+	if silent := m.jobSilence(job); !job.stopping && silent >= jobSilentAfter {
+		silence = styleYellow.Render("no output for " + toolrun.FormatDuration(silent.Truncate(time.Second)))
+		if hosts := m.unansweredSources(job.manifests[job.target]); len(hosts) > 0 {
+			sourceLong, sourceShort = styleYellow.Render(notAnsweredEither(hosts)), styleYellow.Render(hosts[0]+" not answering")
+		}
+	}
+	var rest []string
 	if len(jobs) > 1 {
-		tail = append(tail, styleSubtle.Render(fmt.Sprintf("+%d more running", len(jobs)-1)))
+		rest = append(rest, styleSubtle.Render(fmt.Sprintf("+%d more running", len(jobs)-1)))
 	}
-	tail = append(tail, m.busyTail()...)
+	rest = append(rest, m.busyTail()...)
+	tail := func(withLimit, longSource, withTook bool) []string {
+		var out []string
+		if withLimit && limited != "" {
+			out = append(out, limited)
+		} else if took != "" && (withTook || silence == "") {
+			out = append(out, took)
+		}
+		if silence != "" {
+			out = append(out, silence)
+		}
+		if longSource && sourceLong != "" {
+			out = append(out, sourceLong)
+		} else if sourceShort != "" {
+			out = append(out, sourceShort)
+		}
+		return out
+	}
 	var hints [][]string
 	if !job.stopping && elapsed >= jobHintAfter {
 		long := []string{styleAccentBold.Render("esc") + styleSubtle.Render(" to stop")}
@@ -176,7 +232,12 @@ func (m *App) toolJobStatus(width int) string {
 		}
 		hints = [][]string{long, short}
 	}
-	hints = append(hints, nil)
+	escOnly := []string{styleAccentBold.Render("esc") + styleSubtle.Render(" stop")}
+	if silence != "" && len(hints) > 0 {
+		hints = append(hints, escOnly)
+	} else {
+		hints = append(hints, nil)
+	}
 	what := func(command string) string {
 		var parts []string
 		if command != "" {
@@ -187,20 +248,111 @@ func (m *App) toolJobStatus(width int) string {
 		}
 		return strings.Join(parts, sep)
 	}
-	compose := func(command string, hint []string) string {
+	compose := func(command string, tail, hint []string) string {
 		parts := append([]string{what(command)}, tail...)
-		parts = append(parts, hint...)
+		if silence != "" {
+			parts = append(append(parts, hint...), rest...)
+		} else {
+			parts = append(append(parts, rest...), hint...)
+		}
 		return lead + " " + strings.Join(parts, sep)
 	}
-	commands := []string{job.command, shortCommand(job.command), ""}
-	for _, command := range commands {
+	// What gives way, in order: the keys, the limit, the command's
+	// options, the long form of the source note, the command, and the
+	// elapsed time when the silence says as much.
+	full, short := job.command, shortCommand(job.command)
+	forms := []struct {
+		command                 string
+		limit, longSource, took bool
+	}{
+		{full, true, true, true}, {full, false, true, true},
+		{short, true, true, true}, {short, false, true, true}, {short, false, false, true},
+		{"", false, true, true}, {"", false, false, true}, {"", false, false, false},
+	}
+	for _, f := range forms {
 		for _, hint := range hints {
-			if s := compose(command, hint); style.Width(s) <= width {
+			if s := compose(f.command, tail(f.limit, f.longSource, f.took), hint); style.Width(s) <= width {
 				return s
 			}
 		}
 	}
-	return truncateStyled(compose("", nil), width)
+	if silence != "" && len(hints) > 1 {
+		return truncateStyled(compose("", tail(false, false, false), escOnly), width)
+	}
+	return truncateStyled(compose("", tail(false, false, false), nil), width)
+}
+
+// toolLimit is each command's time limit: the tool-timeout setting, or 0
+// when it sets none.
+func (m *App) toolLimit() time.Duration {
+	switch {
+	case m.toolTimeout < 0:
+		return 0
+	case m.toolTimeout == 0:
+		return toolrun.DefaultTimeout
+	}
+	return m.toolTimeout
+}
+
+// jobSilence is how long job's running command has written nothing.
+func (m *App) jobSilence(job *toolJob) time.Duration {
+	since := job.since
+	if last := job.lastOutput.Load(); last != 0 && time.Unix(0, last).After(since) {
+		since = time.Unix(0, last)
+	}
+	return max(0, m.timeNow().Sub(since))
+}
+
+// notAnsweredEither says that the sources hosts did not answer guget's
+// own lookups: "registry.npmjs.org has not answered guget either".
+func notAnsweredEither(hosts []string) string {
+	verb := " has"
+	if len(hosts) > 1 {
+		verb = " have"
+	}
+	listed := hosts
+	if len(listed) > 2 {
+		listed = append(slices.Clone(hosts[:2]), "…")
+	}
+	return strings.Join(listed, ", ") + verb + " not answered guget either"
+}
+
+// noteSilentJobs logs, in each running job's action, that its command has
+// written nothing for a while: at jobSilentAfter the sources guget's own
+// lookups for its projects found unreachable, at jobSilentLogAfter that it
+// still runs. Each once per command.
+func (m *App) noteSilentJobs() {
+	for _, job := range m.toolJobs() {
+		if job.stopping {
+			continue
+		}
+		silent := m.jobSilence(job)
+		if silent < jobSilentAfter {
+			continue
+		}
+		where := shortCommand(job.command)
+		if job.target != "" {
+			where += " (" + job.target + ")"
+		}
+		if !job.sourcesLogged {
+			if hosts := m.unansweredSources(job.manifests[job.target]); len(hosts) > 0 {
+				job.sourcesLogged = true
+				job.action.Note(logging.LevelWarn, where+" has written nothing for "+toolrun.FormatDuration(silent.Truncate(time.Second))+"; "+notAnsweredEither(hosts))
+				m.refreshLiveLog()
+			}
+		}
+		if !job.silentLogged && silent >= jobSilentLogAfter {
+			job.silentLogged = true
+			text := where + " is still running and has written nothing for " + toolrun.FormatDuration(silent.Truncate(time.Second))
+			if limit := m.toolLimit(); limit > 0 {
+				text += "; it is stopped at " + toolrun.FormatDuration(limit) + " (tool-timeout setting), or esc stops it now"
+			} else {
+				text += "; esc stops it"
+			}
+			job.action.Note(logging.LevelInfo, text)
+			m.refreshLiveLog()
+		}
+	}
 }
 
 // busyTail are the parts a busy line adds after what runs: a status set

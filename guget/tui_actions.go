@@ -121,6 +121,10 @@ func (m *App) startRestore(projects []*ecoProject) ui.Effect {
 		}
 		m.beginJobBatch()
 		m.restoreJob, ctx, report = m.startToolJob(actionTitleFor("restore", names, "projects"), len(steps), restoreCommandText(steps[0]), steps[0].Label)
+		m.restoreJob.manifests = map[string][]string{}
+		for _, step := range steps {
+			m.restoreJob.manifests[step.Label] = append(m.restoreJob.manifests[step.Label], step.Manifests...)
+		}
 		logging.Debug("Restore started: %s", strings.Join(names, ", "))
 	}
 	return runRestoreSteps(ctx, steps, covered, m.toolTimeout, report)
