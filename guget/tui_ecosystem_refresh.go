@@ -331,8 +331,9 @@ func (m *App) ecoRefreshKeys() kv {
 
 // restoreEverything is R: restore every .NET project and update every other
 // ecosystem's lockfiles, each when there is something to do and it is not
-// already running.
-func (m *App) restoreEverything() ui.Effect {
+// already running. key is the key pressed: r on All Projects does what R
+// does, and an answer names the key the user pressed.
+func (m *App) restoreEverything(key string) ui.Effect {
 	hasDotnet := len(m.nugetProjects()) > 0
 	hasLockfiles := len(lockfileRefreshes(m.eco.projects, nil)) > 0
 	if !hasDotnet && !hasLockfiles {
@@ -355,7 +356,7 @@ func (m *App) restoreEverything() ui.Effect {
 		if len(running) > 1 {
 			verb = " are"
 		}
-		return m.noticeStatus("R: " + joinAnd(running) + verb + " already running; esc stops it")
+		return m.noticeStatus(key + ": " + joinAnd(running) + verb + " already running; esc stops it")
 	}
 	// The restore and the lockfile updates are one entry of the history.
 	m.actionTitle = "restore all"

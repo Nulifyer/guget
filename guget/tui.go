@@ -831,10 +831,10 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			}
 			return m.noticeStatus("r: " + m.refreshWait() + " is already running; esc stops it")
 		}
-		return m.restoreEverything()
+		return m.restoreEverything("r")
 
 	case "R":
-		return m.restoreEverything()
+		return m.restoreEverything("R")
 
 	case "e":
 		return m.cycleEcosystemFilter(1)

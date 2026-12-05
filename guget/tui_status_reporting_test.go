@@ -197,6 +197,13 @@ func TestRefusalsShowOnTheRunningLine(t *testing.T) {
 	if row := statusRow(m); !strings.Contains(row, "r: the restore is already running; esc stops it") {
 		t.Fatalf("r while restoring is not on the running line: %q", row)
 	}
+	// r on All Projects does what R does, and answers as r.
+	clock.advance(flashFor + time.Second)
+	m.selectProjectByKey("")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r', Text: "r"}))
+	if row := statusRow(m); !strings.Contains(row, "r: the restore is already running; esc stops it") {
+		t.Fatalf("r on All Projects while restoring: %q", row)
+	}
 }
 
 // Package actions pressed while a reload, a save, or a lockfile command
