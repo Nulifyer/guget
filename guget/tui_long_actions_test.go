@@ -553,3 +553,52 @@ func TestEcosystemUpdatePlansOffTheEventLoop(t *testing.T) {
 		t.Fatalf("refusal status %q", m.ctx.StatusLine)
 	}
 }
+
+// Esc's stop drops the queued changes too; the stop's summary says so and
+// names them when they fit, not only the log.
+func TestEscStopSaysWhichQueuedChangesItDropped(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{140, "■ Stopped dotnet restore (App.csproj) · 1 queued change dropped (A)"},
+		{60, "■ Stopped dotnet restore (App.csproj) · 1 queued change dropped"},
+	} {
+		m, _, _ := newActionTestApp(t, "")
+		m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		m.lifecycle = ctx
+		job, _, _ := m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
+		m.restoreJob, m.ctx.Restoring = job, true
+		m.selectPackageByName("A")
+		m.queueUpdate(selectedRow(m), false, scopeSelected)
+		if got := m.queuedNames(); len(got) != 1 {
+			t.Fatalf("queue %v, want A", got)
+		}
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+		m.HandleEvent(ui.ResizeEvent{Width: tc.width, Height: 40})
+		m.HandleEvent(restoreResultMsg{stopped: true, planned: 1, projects: 1, stoppedCommand: "dotnet restore", stoppedTarget: "App.csproj"})
+		if m.ctx.StatusLine != tc.want {
+			t.Errorf("%d columns: status %q, want %q", tc.width, m.ctx.StatusLine, tc.want)
+		}
+		if m.droppedOnStop != nil {
+			t.Errorf("the dropped changes outlive the summary: %v", m.droppedOnStop)
+		}
+	}
+}
+
+// At 80 columns the stop summary of several jobs is cut in its middle; the
+// dropped changes come right after what was stopped, so they stay.
+func TestDroppedChangesSurviveANarrowStopSummary(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	failed := restoreOutcome(restoreResultMsg{projects: 2, done: 1, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"Api.Tests.csproj"}})
+	m.jobBatch = &jobBatch{since: m.timeNow(), outcomes: []jobOutcome{failed}}
+	m.droppedOnStop = []string{"Newtonsoft.Json"}
+	stopped := lockfileOutcome(lockfilesRefreshedMsg{runs: 3, planned: 3, stopped: true, stoppedCommand: "npm install", stoppedTarget: "src/client/package-lock.json", stoppedAfter: 11 * time.Second}, "■ Stopped npm install", false)
+	m.finishJob(stopped)
+	if !strings.Contains(m.ctx.StatusLine, "1 queued change dropped") || !strings.HasPrefix(m.ctx.StatusLine, "■ Stopped") {
+		t.Errorf("status %q", m.ctx.StatusLine)
+	}
+}

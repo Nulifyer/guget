@@ -421,8 +421,10 @@ again.
 Press `Esc` to stop every command that runs, and every process those
 commands started, and to clear queued changes. The status line then names
 every command that was stopped, for example
-`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`, and
-adds any failure or timeout from the same run. A process the command left
+`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`, then
+the queued changes it dropped, `· 1 queued change dropped (Newtonsoft.Json)`,
+and any failure or timeout from the same run. A narrow status row shortens the
+failures first, so the dropped changes stay in view. A process the command left
 behind that keeps its output open does not hold up the stop or quitting. Guget
 writes no files during a restore, so stopping leaves nothing half-written by
 Guget; a tool may have written part of its own work, and Guget reloads the

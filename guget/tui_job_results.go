@@ -88,6 +88,18 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 	// Each job's result is a note of its history entry; the combined
 	// summary is for the status row.
 	status, isErr := batch.summary(m.timeNow(), m.layoutWidth()-6)
+	if len(m.droppedOnStop) > 0 {
+		dropped := droppedNote(m.droppedOnStop, m.layoutWidth()-6-style.Width(status))
+		// Right after what was stopped: a narrow row cuts the middle of
+		// the summary, and the dropped changes are what the log alone
+		// would otherwise tell.
+		if i := strings.Index(status, " · "); i >= 0 {
+			status = status[:i] + dropped + status[i:]
+		} else {
+			status += dropped
+		}
+		m.droppedOnStop = nil
+	}
 	return m.setStatus(status, isErr)
 }
 

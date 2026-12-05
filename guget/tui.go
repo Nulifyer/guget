@@ -156,6 +156,9 @@ type App struct {
 	// any other key clears it. A lockfile command that ends then leaves
 	// the cursor's row to walk on (asyncReloadSelection).
 	heldUpdate bool
+	// droppedOnStop are the queued changes esc dropped while it stopped
+	// running commands, for the stop's summary.
+	droppedOnStop []string
 	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
 	shown *shownUpdate
 

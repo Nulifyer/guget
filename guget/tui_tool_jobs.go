@@ -151,8 +151,26 @@ func (m *App) stopToolJobs() ui.Effect {
 		m.queuedRestore = nil
 		logging.Info("Dropped the restore queued after the save")
 	}
+	// The stop's summary names the queued changes it drops: stopping a
+	// stuck command is the natural way to let them through. Ctrl+U's
+	// packages are counted by its own summary.
+	m.droppedOnStop = append(m.droppedOnStop, m.queuedNames()...)
 	m.clearActionQueue()
 	return nil
+}
+
+// droppedNote is the stop summary's note of the queued changes esc
+// dropped: " · 1 queued change dropped (Newtonsoft.Json)", without the
+// names when they would not fit in room cells.
+func droppedNote(names []string, room int) string {
+	if len(names) == 0 {
+		return ""
+	}
+	note := " · " + plural(len(names), "queued change") + " dropped"
+	if named := note + " (" + strings.Join(names, ", ") + ")"; len(names) <= 3 && style.Width(named) <= room {
+		return named
+	}
+	return note
 }
 
 // jobAlternate is how long the running line shows each job when several
