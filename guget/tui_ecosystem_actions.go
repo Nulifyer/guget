@@ -87,6 +87,12 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 			version = e.Stable
 		}
 	}
+	if version == "" && scope != scopeAll && e.Unlisted != "" {
+		// Not up to date: no source lists the version, so guget cannot
+		// tell. The detail says the same.
+		rest := " " + e.Unlisted + " is not listed by any source; v picks a version" + m.moreUpdatesNote(row.name, useStable)
+		return m.noticeStatus(m.statusName(row.name, rest) + rest)
+	}
 	if version == "" && scope != scopeAll {
 		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)

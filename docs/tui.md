@@ -591,7 +591,7 @@ change a setting.
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**. |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. |
 | `↑` | An update to the update target is available. |
 | `⇑` | An update is available, and a newer stable version exists beyond it that some framework cannot use. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
