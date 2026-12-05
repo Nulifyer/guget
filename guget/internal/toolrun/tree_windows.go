@@ -50,8 +50,9 @@ func (t *processTree) started() {
 	t.job = job
 }
 
-// stop is exec.Cmd.Cancel: it runs when the run's context ends.
-func (t *processTree) stop() error {
+// stop is exec.Cmd.Cancel: it runs when the run's context ends. Windows
+// terminates the job at once, so quitting needs nothing faster.
+func (t *processTree) stop(bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.stopped = true

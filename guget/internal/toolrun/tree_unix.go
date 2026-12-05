@@ -32,8 +32,9 @@ func newProcessTree(cmd *exec.Cmd, ownGroup bool) *processTree {
 
 func (t *processTree) started() {}
 
-// stop is exec.Cmd.Cancel: it runs when the run's context ends.
-func (t *processTree) stop() error {
+// stop is exec.Cmd.Cancel: it runs when the run's context ends. quit
+// shortens the grace before the kill, for guget quitting.
+func (t *processTree) stop(quit bool) error {
 	if !t.group {
 		return t.cmd.Process.Kill()
 	}
@@ -44,7 +45,11 @@ func (t *processTree) stop() error {
 	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
 		return t.cmd.Process.Kill()
 	}
-	t.killer = time.AfterFunc(killGrace, func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	grace := killGrace
+	if quit {
+		grace = quitGrace
+	}
+	t.killer = time.AfterFunc(grace, func() { syscall.Kill(-pid, syscall.SIGKILL) })
 	return nil
 }
 

@@ -37,8 +37,19 @@ const TailLines = 40
 const waitDelay = 10 * time.Second
 
 // killGrace is how long a stopped tool has to exit after the polite signal
-// before every process it started is killed.
-const killGrace = 3 * time.Second
+// before every process it started is killed; quitGrace replaces it when
+// guget itself is quitting (WithQuit), which must not keep the user
+// waiting.
+const (
+	killGrace = 3 * time.Second
+	quitGrace = 500 * time.Millisecond
+)
+
+// stopDrain is how long a stopped run waits for the output still in its
+// pipes before it returns. A process the tool left running can hold the
+// pipes open; the run then ends without it and the pipes drain in the
+// background.
+const stopDrain = 200 * time.Millisecond
 
 // Command is one program run.
 type Command struct {
@@ -95,6 +106,21 @@ type Result struct {
 }
 
 type limitKey struct{}
+
+type quitKey struct{}
+
+// WithQuit marks the runs under ctx as guget's own: when quitting ends,
+// a run it stops gets quitGrace, not killGrace, to exit before its
+// processes are killed.
+func WithQuit(ctx, quitting context.Context) context.Context {
+	return context.WithValue(ctx, quitKey{}, quitting)
+}
+
+// quitting reports whether ctx's quit context, if any, has ended.
+func quitting(ctx context.Context) bool {
+	q, ok := ctx.Value(quitKey{}).(context.Context)
+	return ok && q.Err() != nil
+}
 
 // WithLimit makes d the time limit of every run under ctx whose
 // Options.Timeout is zero: how the tool-timeout setting reaches the tools
@@ -171,18 +197,35 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	file, direct := o.Output.(*os.File)
 	_, terminalInput := o.Stdin.(*os.File)
 	var lines *lineLog
+	var stdout bytes.Buffer
+	// guget reads the output through pipes of its own rather than
+	// exec.Cmd's, so a stopped run can return once the tool has exited even
+	// when a process the tool started still holds them open.
+	var outputs pipes
 	if !direct {
 		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output}
-		cmd.Stdout, cmd.Stderr = lines, lines
+		var err error
+		if o.Stdout {
+			cmd.Stdout, err = outputs.add(&stdout)
+			if err == nil {
+				cmd.Stderr, err = outputs.add(lines)
+			}
+		} else {
+			cmd.Stdout, err = outputs.add(lines)
+			cmd.Stderr = cmd.Stdout
+		}
+		if err != nil {
+			outputs.abandon()
+			return Result{Err: fmt.Errorf("starting %s: %w", name, err)}
+		}
 	} else {
 		cmd.Stdout, cmd.Stderr = file, file
-	}
-	var stdout bytes.Buffer
-	if o.Stdout {
-		cmd.Stdout = &stdout
+		if o.Stdout {
+			cmd.Stdout = &stdout
+		}
 	}
 	group := newProcessTree(cmd, !direct && !terminalInput)
-	cmd.Cancel = group.stop
+	cmd.Cancel = func() error { return group.stop(quitting(ctx)) }
 
 	if c.Dir != "" {
 		logging.Info("%sstarted %s (in %s)", prefix, name, c.Dir)
@@ -191,25 +234,35 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	}
 	start := time.Now()
 	err := cmd.Start()
+	outputs.started()
 	if err == nil {
 		group.started()
 		err = cmd.Wait()
 	}
 	group.release()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// The tool exited successfully and left its pipes to a daemon; its
-		// own output was complete when it exited.
-		err = nil
+	if runCtx.Err() != nil {
+		// Stopped: what the tool wrote before it exited is wanted, a
+		// leftover process's output is not worth waiting for.
+		outputs.wait(stopDrain)
+	} else if !outputs.wait(waitDelay) {
+		// The tool exited and left its pipes to a daemon (Gradle does on
+		// Windows); its own output was complete when it exited.
+		logging.Debug("%s%s left its output open after it exited", prefix, name)
 	}
-	result := Result{Duration: time.Since(start)}
-	if o.Stdout {
-		result.Stdout = stdout.Bytes()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
 	}
 	if lines != nil {
 		lines.flush()
+	}
+	result := Result{Duration: time.Since(start)}
+	if o.Stdout {
+		result.Stdout = outputs.snapshot(&stdout)
+	}
+	if lines != nil {
 		result.Tail = lines.tail()
 		if o.Capture {
-			result.Output = lines.all.Bytes()
+			result.Output = lines.captured()
 		}
 	}
 	took := FormatDuration(result.Duration)
@@ -343,6 +396,13 @@ func (l *lineLog) end() {
 	l.next = (l.next + 1) % TailLines
 }
 
+// captured is a copy of the whole output kept so far.
+func (l *lineLog) captured() []byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return bytes.Clone(l.all.Bytes())
+}
+
 func (l *lineLog) flush() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -356,4 +416,82 @@ func (l *lineLog) tail() []string {
 	out := make([]string, 0, len(l.last))
 	out = append(out, l.last[l.next:]...)
 	return append(out, l.last[:l.next]...)
+}
+
+// pipes are the output pipes of one run: each copies what the tool writes
+// to a writer until every process holding the write end has closed it.
+type pipes struct {
+	writers []*os.File // the tool's ends, closed in guget once it started
+	readers []*os.File
+	done    []chan struct{}
+	mu      sync.Mutex // guards the writers' buffers once abandoned
+}
+
+// add makes a pipe whose output goes to w and returns the tool's end.
+func (p *pipes) add(w io.Writer) (*os.File, error) {
+	r, wr, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer r.Close()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := r.Read(buf)
+			if n > 0 {
+				p.mu.Lock()
+				w.Write(buf[:n])
+				p.mu.Unlock()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	p.writers = append(p.writers, wr)
+	p.readers = append(p.readers, r)
+	p.done = append(p.done, done)
+	return wr, nil
+}
+
+// started closes guget's copies of the tool's ends, so the copies end
+// once the tool and what it started have closed theirs.
+func (p *pipes) started() {
+	for _, w := range p.writers {
+		w.Close()
+	}
+	p.writers = nil
+}
+
+// wait waits up to d for every copy to end, and reports whether they did.
+// Copies still running go on in the background until the processes
+// holding the pipes exit.
+func (p *pipes) wait(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for _, done := range p.done {
+		select {
+		case <-done:
+		case <-timer.C:
+			return false
+		}
+	}
+	return true
+}
+
+// abandon closes both ends of pipes a failed start leaves.
+func (p *pipes) abandon() {
+	p.started()
+	for _, r := range p.readers {
+		r.Close()
+	}
+}
+
+// snapshot copies buf while a background copy may still write to it.
+func (p *pipes) snapshot(buf *bytes.Buffer) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Clone(buf.Bytes())
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -333,7 +334,10 @@ func main() {
 		root = withStartupSelection(m, manifest)
 	}
 	p := ui.NewRuntime(tuiCtx, root)
-	m.lifecycle = p.Context()
+	// The runtime's context ends when the user quits: every tool guget
+	// started is stopped then, quickly, and keeps the tool-timeout limit
+	// until then.
+	m.lifecycle = toolrun.WithQuit(toolrun.WithLimit(p.Context(), builtFlags.ToolTimeout), p.Context())
 
 	// Wire up live log forwarding to the TUI now that the program exists.
 	buf.mu.Lock()

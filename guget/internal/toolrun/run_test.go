@@ -48,6 +48,10 @@ func fakeTool(mode string) int {
 	case "hang":
 		fmt.Println("waiting forever")
 		time.Sleep(time.Hour)
+	case "detached":
+		// Start a process outside this one's process group that keeps
+		// the output open, as a daemon would, then wait to be stopped.
+		return startDetached()
 	case "parent":
 		// Start a child that outlives this process unless the whole tree
 		// is stopped, and say its process ID.
