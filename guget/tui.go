@@ -159,6 +159,11 @@ type App struct {
 	// droppedOnStop are the queued changes esc dropped while it stopped
 	// running commands, for the stop's summary.
 	droppedOnStop []string
+	// lastShownKey is the key of the Ctrl+U or Ctrl+A run that ended last,
+	// and lastShownUntil when the reloads its writes cause stop counting
+	// as its own in the log.
+	lastShownKey   string
+	lastShownUntil time.Time
 	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
 	shown *shownUpdate
 

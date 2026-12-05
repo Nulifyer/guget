@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -406,5 +407,48 @@ func TestStartupPrintsOnlyProblemsToTheTerminal(t *testing.T) {
 		if got := startupMirrorLevel(verbosity); got != want {
 			t.Errorf("verbosity %v: %v, want %v", verbosity, got, want)
 		}
+	}
+}
+
+// The reloads a Ctrl+U run causes, its writes', its lockfile moves', and
+// the watcher's just after it, log the same line, which the log panel
+// shows once with a count, not one line each.
+func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	var out syncBuffer
+	logging.SetOutput(&out)
+	logging.SetLevel(logging.LevelInfo)
+	clock := &fakeClock{}
+	m.clock = clock.now
+	m.shown = &shownUpdate{key: "ctrl+u"}
+	for _, req := range []reloadRequestedMsg{
+		{reason: "package files changed"},
+		{reason: "lockfiles updated"},
+		{reason: "package files changed"},
+	} {
+		m.noteReloaded(req)
+	}
+	m.lastShownKey, m.lastShownUntil, m.shown = "ctrl+u", clock.now().Add(shownReloadAfter), nil
+	clock.advance(2 * time.Second)
+	m.noteReloaded(reloadRequestedMsg{reason: "disk changes detected", automatic: true, paths: []string{"Cargo.lock"}})
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if i := strings.Index(line, "reloaded ("); i >= 0 {
+			lines = append(lines, line[i:])
+		}
+	}
+	if len(lines) != 4 || len(slices.Compact(slices.Clone(lines))) != 1 || !strings.HasPrefix(lines[0], "reloaded (ctrl+u changes)") {
+		t.Fatalf("reload lines %q, want four of the same", lines)
+	}
+	if !sameLogMessage(lines[0], lines[3]) {
+		t.Fatalf("the log panel would not collapse %q and %q", lines[0], lines[3])
+	}
+	// Later reloads are the watcher's own again.
+	clock.advance(shownReloadAfter)
+	m.noteReloaded(reloadRequestedMsg{reason: "disk changes detected", automatic: true, paths: []string{"Cargo.lock"}})
+	if !strings.Contains(out.String(), "reloaded (Cargo.lock changed)") {
+		t.Fatalf("a later reload:\n%s", out.String())
 	}
 }

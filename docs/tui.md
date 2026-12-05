@@ -571,7 +571,9 @@ RUNNING  22s  npm install --package-lock-only --ignore-scripts   (src/client)   
 Every other entry has a level: `ERROR` for a failure, `WARN` for a request
 Guget refused or a package it could not check, and `INFO` for the rest. Only
 the level and the outcome marks are coloured. A reload is one line that counts
-the projects and packages of every ecosystem and says why it happened. When a
+the projects and packages of every ecosystem and says why it happened. The
+reloads a `Ctrl+U` or `Ctrl+A` run causes, including those up to 5 seconds
+after it, are one line, `reloaded (ctrl+u changes)`, with a count. When a
 package source cannot answer, one `WARN` line names the source, how many
 packages it could not check, and why; it is not repeated until the source
 answers again or you press `Ctrl+R`.

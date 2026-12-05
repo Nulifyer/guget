@@ -405,6 +405,7 @@ func shownReason(text string) string {
 func (m *App) finishShown() ui.Effect {
 	s := m.shown
 	m.shown = nil
+	m.lastShownKey, m.lastShownUntil = s.key, m.timeNow().Add(shownReloadAfter)
 	summary, full, isErr := m.shownSummary(s)
 	level := logging.LevelInfo
 	if isErr {

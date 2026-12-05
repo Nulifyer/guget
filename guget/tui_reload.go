@@ -348,10 +348,32 @@ func (m *App) noteReloaded(req reloadRequestedMsg) {
 	case req.automatic:
 		what = "reloaded (workspace files changed)"
 	}
+	if key := m.shownReloadKey(); key != "" && req.reason != initialLoadReason && req.reason != "manual reload" {
+		// A Ctrl+U run writes one package after another, each a reload:
+		// one line, with its count, rather than one per write, lockfile,
+		// and file the watcher saw.
+		what = "reloaded (" + key + " changes)"
+	}
 	m.pendingReloadLog = what
 	if !m.eco.loading {
 		m.logReloaded()
 	}
+}
+
+// shownReloadAfter is how long after a Ctrl+U or Ctrl+A run its reloads,
+// and the watcher's of the files it wrote, still count as the run's.
+const shownReloadAfter = 5 * time.Second
+
+// shownReloadKey is "ctrl+u" or "ctrl+a" while such a run, or the reloads
+// just after it, run; otherwise "".
+func (m *App) shownReloadKey() string {
+	if m.shown != nil {
+		return m.shown.key
+	}
+	if m.lastShownKey != "" && m.timeNow().Before(m.lastShownUntil) {
+		return m.lastShownKey
+	}
+	return ""
 }
 
 // logReloaded writes the line noteReloaded held back for the projects to
