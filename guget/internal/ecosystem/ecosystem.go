@@ -217,6 +217,8 @@ type Assessment struct {
 	Successor string `json:"successor,omitempty"`
 	// Source is the registry that answered, when Load could only guess it
 	// (Maven tries several repositories in turn). Empty means dep.Source.
+	// With Err, it may name the registry that was asked instead: where
+	// LibMan looked for the package a vendored folder is named after.
 	Source string `json:"source,omitempty"`
 	// SourceName is the name the project's configuration gives Source (a
 	// NuGet source key); empty when it gives none.

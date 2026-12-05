@@ -49,6 +49,15 @@ func SourceLabel(adapter ecosystem.Adapter, dep ecosystem.Dependency) string {
 	return dep.Source
 }
 
+// registryHost is the host of a registry URL, or the URL itself when it
+// has none.
+func registryHost(source string) string {
+	if u, err := url.Parse(source); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return source
+}
+
 // commonVersions is the version list Choose works over for a row's
 // assessments, newest first: the one list, or for several the versions
 // every list has, Unlisted when any list says so and with the worst

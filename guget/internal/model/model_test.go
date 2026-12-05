@@ -231,10 +231,16 @@ func TestBuildUnusableInstall(t *testing.T) {
 func TestBuildVendoredUnchecked(t *testing.T) {
 	vendored := ecosystem.Dependency{Name: "jquery", Role: ecosystem.RoleVendored, Source: "vendored"}
 	p := project(npmAdapter, "site", vendored)
-	p.Assessments = []ecosystem.Assessment{{Err: "not found"}}
+	p.Assessments = []ecosystem.Assessment{{Err: "not found", Source: "https://registry.npmjs.org/"}}
 	r := model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, "")[0]
-	if r.State != model.Unchecked || !strings.Contains(r.Unchecked, "No npm package is named jquery") || r.Status() != model.StatusUnchecked || r.Source != "vendored" {
+	if r.State != model.Unchecked || !strings.Contains(r.Unchecked, "No package on registry.npmjs.org is named jquery") || r.Status() != model.StatusUnchecked || r.Source != "vendored" {
 		t.Errorf("state %d unchecked %q status %s source %q", r.State, r.Unchecked, r.Status(), r.Source)
+	}
+	// Without the registry the adapter asked, no registry is named.
+	p.Assessments = []ecosystem.Assessment{{Err: "not found"}}
+	r = model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, "")[0]
+	if !strings.Contains(r.Unchecked, "No registry has a package named jquery") {
+		t.Errorf("unchecked %q", r.Unchecked)
 	}
 }
 

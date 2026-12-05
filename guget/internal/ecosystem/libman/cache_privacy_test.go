@@ -181,6 +181,11 @@ func TestVendoredNameConfirmedByPublicRegistry(t *testing.T) {
 		if (results[i].Err != "") != wantErr || ecosystem.Deliberate(results[i].AdvisoryErr) != (d.Name != "jquery") {
 			t.Errorf("%s = %+v", d.Name, results[i])
 		}
+		// A failed lookup names the registry it asked, for the row's
+		// explanation.
+		if wantErr && results[i].Source != "https://registry.npmjs.org/" {
+			t.Errorf("%s: Source = %q, want the npm registry it asked", d.Name, results[i].Source)
+		}
 	}
 }
 

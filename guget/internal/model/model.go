@@ -465,7 +465,10 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		case a.Err != "" && d.Role == ecosystem.RoleVendored:
 			// A folder name is only a guess at the package; failing to
 			// find it is not an error in the workspace.
-			r.Unchecked = "No npm package is named " + d.Name + ", so Guget cannot check it."
+			r.Unchecked = "No registry has a package named " + d.Name + ", so Guget cannot check it."
+			if host := registryHost(a.Source); host != "" {
+				r.Unchecked = "No package on " + host + " is named " + d.Name + ", so Guget cannot check it."
+			}
 		case a.Err != "":
 			if r.Problem == "" {
 				r.Problem = a.Err

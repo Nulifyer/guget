@@ -599,6 +599,12 @@ func (r *Registry) ResetConfig() { r.client.resetConfig() }
 // including ones that do not exist yet.
 func (r *Registry) ConfigInputs(dir string) []string { return r.client.configInputs(dir, flavorNPM) }
 
+// RegistryFor is the registry .npmrc in dir names for name: the one Lookup
+// asks.
+func (r *Registry) RegistryFor(dir, name string) string {
+	return r.client.config(dir, flavorNPM).registryFor(name)
+}
+
 // Lookup fetches name from the registry configured for dir by .npmrc.
 func (r *Registry) Lookup(ctx context.Context, dir, name string) (*Package, error) {
 	cfg := r.client.config(dir, flavorNPM)

@@ -484,6 +484,11 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					}
 					if err != nil {
 						result.Err = err.Error()
+						if dep.Source == ProviderVendored {
+							// The folder name was a guess at a package;
+							// say where it was looked for.
+							result.Source = a.npm.RegistryFor(dir, dep.Name)
+						}
 						return
 					}
 					latest = pkg.Latest
