@@ -190,12 +190,28 @@ func (m *App) finishReloadSuccess() {
 		}
 	} else if m.activeReload.reason == manualReloadReason {
 		m.setStatus("✓ "+reloadStatusText(m.activeReload), false)
-	} else if m.activeReload.automatic && !m.ctx.StatusIsErr && !m.keepWriteNotice(m.activeReload) {
+	} else if m.activeReload.automatic && !m.ctx.StatusIsErr && !m.keepWriteNotice(m.activeReload) && !m.statusJustShown() {
 		// Someone else changed the files. A failure on the status row
-		// stays: it is still what the user needs to read.
+		// stays: it is still what the user needs to read; so does what a
+		// key just answered, such as a refusal or a hint.
 		m.setStatus("✓ "+reloadStatusText(m.activeReload), false)
 	}
 	m.maybeStartQueuedReload()
+}
+
+// statusJustShownFor is how long a status row stays ahead of the
+// watcher's "✓ reloaded after 1 disk change".
+const statusJustShownFor = 5 * time.Second
+
+// statusJustShown reports whether the status row holds something set in
+// the last statusJustShownFor, other than an earlier reload's line or a
+// write's notice, which keepWriteNotice times.
+func (m *App) statusJustShown() bool {
+	status := m.ctx.StatusLine
+	if status == "" || strings.HasPrefix(status, "✓ reloaded") || status == m.lastWriteNotice {
+		return false
+	}
+	return m.timeNow().Sub(m.statusAt) < statusJustShownFor
 }
 
 func (m *App) maybeStartQueuedReload() {

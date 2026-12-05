@@ -378,7 +378,8 @@ lockfile a command Guget ran wrote, does not cause a reload. Use `Ctrl+R` to
 request a fresh scan. Only `Ctrl+R` ends with `✓ reloaded from disk`; a reload
 that follows Guget's own change keeps that change's result on the status line,
 and a reload after an outside change says `reloaded after 1 disk change`
-unless the status line shows an error.
+unless the status line shows an error, or something it showed in the last 5
+seconds, such as the answer to a key.
 
 After a NuGet update, add, or remove, the status line ends with `; r restores`,
 and the right of the status row keeps a reminder, `1 edited file not restored ·

@@ -44,10 +44,26 @@ func (w *workspaceWatchInputs) setPaths(paths []string, revisions ...map[string]
 			w.baselines[path] = state
 		}
 	}
-	// A new authoritative snapshot replaces the revisions displayed previously.
-	// Keeping old acknowledgements could hide a later external revert.
-	w.acknowledged = nil
+	// A new authoritative snapshot replaces the revisions displayed
+	// previously, and an acknowledgement of a revision it read otherwise.
+	// One for a file it has no revision of stays: a lockfile guget's tool
+	// wrote is read by the ecosystem load, which leaves a file written just
+	// before it without a baseline, and a burst of reloads (Ctrl+U) must
+	// not turn guget's own write into a disk change. isAcknowledged drops
+	// an acknowledgement as soon as the disk holds other bytes, so it
+	// cannot hide a later external revert.
+	w.dropSupersededAcknowledgements(w.baselines)
 	w.mu.Unlock()
+}
+
+// dropSupersededAcknowledgements forgets the acknowledgement of each path
+// revisions has other bytes for. Called with w.mu held.
+func (w *workspaceWatchInputs) dropSupersededAcknowledgements(revisions map[string]watchedFileState) {
+	for path, ack := range w.acknowledged {
+		if state, ok := revisions[path]; ok && (state.Hash != ack.Hash || state.Owner != ack.Owner) {
+			delete(w.acknowledged, path)
+		}
+	}
 }
 
 // addPaths watches more paths, such as the files another ecosystem's
@@ -64,6 +80,7 @@ func (w *workspaceWatchInputs) addPaths(paths []string, revisions map[string]wat
 			w.baselines[path] = state
 		}
 	}
+	w.dropSupersededAcknowledgements(revisions)
 }
 
 func (w *workspaceWatchInputs) changes(prev, next map[string]watchedFileState) []string {
@@ -113,17 +130,25 @@ func (w *workspaceWatchInputs) acknowledge(states map[string]watchedFileState) {
 
 // isAcknowledged reports whether a disk state needs no reload: it is either
 // the exact revision guget committed or the revision the displayed snapshot
-// consumed. Any other content, including an external revert, still reloads.
+// consumed. Any other content, including an external revert, still reloads,
+// and forgets the acknowledgement: the file has moved on from guget's
+// bytes, so their return is a change too.
 func (w *workspaceWatchInputs) isAcknowledged(path string, state watchedFileState, exists bool) bool {
-	if w == nil || !exists {
+	if w == nil {
 		return false
 	}
-	w.mu.RLock()
-	defer w.mu.RUnlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	prior, acknowledged := w.acknowledged[path]
+	if !exists {
+		delete(w.acknowledged, path)
+		return false
+	}
 	// A metadata-only touch of the exact committed bytes needs no rescan.
-	if prior, ok := w.acknowledged[path]; ok && prior.Hash == state.Hash && prior.Owner == state.Owner {
+	if acknowledged && prior.Hash == state.Hash && prior.Owner == state.Owner {
 		return true
 	}
+	delete(w.acknowledged, path)
 	baseline, ok := w.baselines[path]
 	return ok && baseline.Hash == state.Hash && baseline.Owner == state.Owner
 }

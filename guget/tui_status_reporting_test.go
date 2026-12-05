@@ -268,9 +268,37 @@ func TestLockfileResultSurvivesTheReloadAndTheWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// More reloads of guget's own, as a Ctrl+U run makes one per package,
+	// before the watcher's poll reports the lockfile.
+	for range 3 {
+		g.m.requestReload(reloadRequestedMsg{reason: "package files changed"})
+		g.settle()
+	}
 	g.handle(watchedWorkspaceChangeMsg{paths: []string{lockfile}, states: states})
 	if g.m.ctx.Reloading || g.m.hasPendingReload {
 		t.Fatal("the watcher reloaded the lockfile guget's own command wrote")
+	}
+}
+
+// The watcher's reload after someone else's change does not replace what
+// a key just answered, such as a refusal; a while later it does.
+func TestWatcherReloadKeepsAStatusJustShown(t *testing.T) {
+	m, messages, path := newActionTestApp(t, "")
+	clock := &fakeClock{}
+	m.clock = clock.now
+	external := reloadRequestedMsg{reason: "disk changes detected", automatic: true, paths: []string{path}}
+	refusal := "Press Enter to focus packages, then u"
+	m.setStatus(refusal, false)
+	m.requestReload(external)
+	finishActionReload(t, m, messages)
+	if m.ctx.StatusLine != refusal {
+		t.Fatalf("the watcher's reload replaced the refusal: %q", m.ctx.StatusLine)
+	}
+	clock.advance(statusJustShownFor)
+	m.requestReload(external)
+	finishActionReload(t, m, messages)
+	if m.ctx.StatusLine != "✓ reloaded after 1 disk change" {
+		t.Fatalf("a later reload after someone else's change: %q", m.ctx.StatusLine)
 	}
 }
 

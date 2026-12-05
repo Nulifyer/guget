@@ -183,6 +183,9 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	held := m.heldWatchChanges
 	m.refreshWrites, m.heldWatchChanges = nil, nil
 	if msg.done > 0 || msg.stopped {
+		// The files the commands wrote are guget's own from now on, also
+		// to a watcher change that arrives before the reload below ends.
+		m.watchInputs.acknowledge(msg.wrote)
 		// A stopped tool may have written part of its work; the reload
 		// shows the files as they are, and says why without claiming an
 		// update that did not happen. The files the tool wrote are guget's

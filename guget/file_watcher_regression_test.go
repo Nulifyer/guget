@@ -96,9 +96,44 @@ func TestWorkspaceWatchAcknowledgesBytesWithoutHidingExternalSaves(t *testing.T)
 	if registry.isAcknowledged("App.csproj", external, true) || registry.isAcknowledged("App.csproj", own, false) {
 		t.Fatal("external revision/deletion was hidden")
 	}
-	registry.setPaths([]string{"App.csproj"})
+	registry.acknowledge(map[string]watchedFileState{"App.csproj": own})
+	registry.setPaths([]string{"App.csproj"}, map[string]watchedFileState{"App.csproj": external})
 	if registry.isAcknowledged("App.csproj", own, true) {
-		t.Fatal("old acknowledgement survived a new authoritative snapshot")
+		t.Fatal("old acknowledgement survived a snapshot that read other bytes")
+	}
+}
+
+// A lockfile guget's tool wrote has no baseline in the reloads that follow
+// (the ecosystem load leaves a file written just before it without one),
+// so its acknowledgement outlives them, as a Ctrl+U run reloads once per
+// package. It ends as soon as the disk holds other bytes: the return of
+// guget's bytes after an external edit still reloads.
+func TestWorkspaceWatchAcknowledgementOutlivesReloadsUntilTheFileMovesOn(t *testing.T) {
+	registry := &workspaceWatchInputs{}
+	own := watchedFileState{Hash: sha256.Sum256([]byte("lock=2"))}
+	external := watchedFileState{Hash: sha256.Sum256([]byte("lock=3"))}
+	registry.acknowledge(map[string]watchedFileState{"package-lock.json": own})
+	for range 3 {
+		registry.setPaths([]string{"package.json"}, map[string]watchedFileState{"package.json": {Size: 1}})
+		registry.addPaths([]string{"package-lock.json"}, nil)
+	}
+	if !registry.isAcknowledged("package-lock.json", own, true) {
+		t.Fatal("reloads that never read the lockfile dropped guget's own write")
+	}
+	if registry.isAcknowledged("package-lock.json", external, true) {
+		t.Fatal("an external edit was hidden")
+	}
+	if registry.isAcknowledged("package-lock.json", own, true) {
+		t.Fatal("guget's bytes coming back after an external edit were hidden")
+	}
+	registry.acknowledge(map[string]watchedFileState{"package-lock.json": own})
+	registry.addPaths([]string{"package-lock.json"}, map[string]watchedFileState{"package-lock.json": external})
+	if registry.isAcknowledged("package-lock.json", own, true) {
+		t.Fatal("an acknowledgement survived a load that read other bytes")
+	}
+	registry.acknowledge(map[string]watchedFileState{"package-lock.json": own})
+	if registry.isAcknowledged("package-lock.json", own, false) || registry.isAcknowledged("package-lock.json", own, true) {
+		t.Fatal("an acknowledgement survived the file's deletion")
 	}
 }
 
