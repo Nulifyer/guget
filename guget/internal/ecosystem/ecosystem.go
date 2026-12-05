@@ -381,6 +381,130 @@ type Update struct {
 	Commands []Command
 }
 
+// MoveBatcher is an Adapter whose package manager moves several packages of
+// one lockfile in one run: npm update a b, uv lock --upgrade-package a
+// --upgrade-package b. guget's update of every outdated package runs the
+// lockfile moves (Update.Commands) of each lockfile through it, so a run
+// of twenty packages is one tool run per lockfile, not twenty. Adapters
+// whose moves take one package per run (cargo update --precise) leave it
+// out, and BatchMoves runs each move on its own.
+type MoveBatcher interface {
+	// BatchMoves joins moves, each the Commands of one Update planned for
+	// one lockfile, into runs, in order. Every index of moves is in
+	// exactly one run; a move the tool cannot join is a run of its own.
+	BatchMoves(moves [][]Command) []MoveRun
+}
+
+// MoveRun is commands that make one or more lockfile moves at once.
+type MoveRun struct {
+	Commands []Command
+	// Moves are the indexes, into the moves given to BatchMoves, that the
+	// commands make.
+	Moves []int
+}
+
+// BatchMoves is a's MoveBatcher, or for an adapter without one, each move a
+// run of its own; moves with the same commands (workspace members that
+// share a lockfile) are one run.
+func BatchMoves(a Adapter, moves [][]Command) []MoveRun {
+	if b, ok := a.(MoveBatcher); ok {
+		return b.BatchMoves(moves)
+	}
+	return SeparateMoves(moves)
+}
+
+// SeparateMoves runs each move on its own, once for moves with the same
+// commands. An adapter's BatchMoves uses it for the moves it cannot join.
+func SeparateMoves(moves [][]Command) []MoveRun {
+	var runs []MoveRun
+	at := map[string]int{}
+	for i, commands := range moves {
+		key := CommandsKey(commands)
+		if j, seen := at[key]; seen {
+			runs[j].Moves = append(runs[j].Moves, i)
+			continue
+		}
+		at[key] = len(runs)
+		runs = append(runs, MoveRun{Commands: commands, Moves: []int{i}})
+	}
+	return runs
+}
+
+// JoinMoves is BatchMoves for a tool whose one-package move is a single
+// command whose arguments name the package: join reports, for one move's
+// argv, the arguments shared by every move it can run with (its key) and
+// the arguments that name its package; ok is false for a move it cannot
+// join. Joinable moves with the same key, directory, and environment run
+// as one command, key then every move's package arguments, in order.
+func JoinMoves(moves [][]Command, join func(argv []string) (key, args []string, ok bool)) []MoveRun {
+	type group struct {
+		run  int
+		args []string
+	}
+	var runs []MoveRun
+	groups := map[string]*group{}
+	var single [][]Command
+	var singleAt []int
+	for i, commands := range moves {
+		if len(commands) != 1 {
+			single, singleAt = append(single, commands), append(singleAt, i)
+			continue
+		}
+		c := commands[0]
+		key, args, ok := join(c.Argv)
+		if !ok {
+			single, singleAt = append(single, commands), append(singleAt, i)
+			continue
+		}
+		id := CommandsKey([]Command{{Dir: c.Dir, Argv: key, Env: c.Env}})
+		g, seen := groups[id]
+		if !seen {
+			g = &group{run: len(runs)}
+			groups[id] = g
+			runs = append(runs, MoveRun{Commands: []Command{{Dir: c.Dir, Argv: key, Env: c.Env}}})
+		}
+		if !containsRun(g.args, args) {
+			g.args = append(g.args, args...)
+		}
+		runs[g.run].Moves = append(runs[g.run].Moves, i)
+	}
+	for _, g := range groups {
+		c := &runs[g.run].Commands[0]
+		c.Argv = joinArgv(c.Argv, g.args)
+	}
+	for _, run := range SeparateMoves(single) {
+		for j, at := range run.Moves {
+			run.Moves[j] = singleAt[at]
+		}
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// joinArgv puts args where the key's package arguments go: after the
+// program and its subcommand words, before the first option.
+func joinArgv(key, args []string) []string {
+	at := len(key)
+	for i, arg := range key {
+		if i > 0 && strings.HasPrefix(arg, "-") {
+			at = i
+			break
+		}
+	}
+	out := append(append([]string(nil), key[:at]...), args...)
+	return append(out, key[at:]...)
+}
+
+// containsRun reports whether args appears as a contiguous run in list.
+func containsRun(list, args []string) bool {
+	for i := 0; i+len(args) <= len(list); i++ {
+		if slices.Equal(list[i:i+len(args)], args) {
+			return true
+		}
+	}
+	return false
+}
+
 // Info describes an ecosystem.
 type Info struct {
 	// DisplayName is how people write the ecosystem's name: "npm", "Go",

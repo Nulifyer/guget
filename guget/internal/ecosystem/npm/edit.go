@@ -55,6 +55,20 @@ func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version str
 	}}, true
 }
 
+var _ ecosystem.MoveBatcher = (*Adapter)(nil)
+
+// BatchMoves joins the npm update moves of one package-lock.json into one
+// npm update that names every package: npm update a b --package-lock-only
+// --ignore-scripts --no-save.
+func (a *Adapter) BatchMoves(moves [][]ecosystem.Command) []ecosystem.MoveRun {
+	return ecosystem.JoinMoves(moves, func(argv []string) ([]string, []string, bool) {
+		if len(argv) < 3 || argv[0] != "npm" || argv[1] != "update" || strings.HasPrefix(argv[2], "-") {
+			return nil, nil, false
+		}
+		return append([]string{"npm", "update"}, argv[3:]...), argv[2:3], true
+	})
+}
+
 var _ ecosystem.ToolPicker = (*Adapter)(nil)
 
 // NeedsPick reports whether lockfileMove could move

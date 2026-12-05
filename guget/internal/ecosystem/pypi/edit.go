@@ -175,6 +175,23 @@ func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version str
 	return one("pdm", "update", d.Name, "--no-sync")
 }
 
+var _ ecosystem.MoveBatcher = (*Adapter)(nil)
+
+// BatchMoves joins the moves of one lockfile into one run of its tool: uv
+// lock --upgrade-package a==1 --upgrade-package b==2, poetry update a b
+// --lock, pdm update a b --no-sync.
+func (a *Adapter) BatchMoves(moves [][]ecosystem.Command) []ecosystem.MoveRun {
+	return ecosystem.JoinMoves(moves, func(argv []string) ([]string, []string, bool) {
+		switch {
+		case len(argv) == 4 && argv[0] == "uv" && argv[1] == "lock" && argv[2] == "--upgrade-package":
+			return argv[:2], argv[2:], true
+		case len(argv) >= 3 && (argv[0] == "poetry" || argv[0] == "pdm") && argv[1] == "update" && !strings.HasPrefix(argv[2], "-"):
+			return append([]string{argv[0], "update"}, argv[3:]...), argv[2:3], true
+		}
+		return nil, nil, false
+	})
+}
+
 // lockedMove reports whether project.Dependencies[index] is locked at a
 // version other than version, inside its declared requirement, so that the
 // lockfile tool could move it alone; moves compares the locked version with
