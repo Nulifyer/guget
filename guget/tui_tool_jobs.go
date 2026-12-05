@@ -416,6 +416,12 @@ func (m *App) workspacePath(path string) string {
 	return path
 }
 
+// timedOutText says that a command passed the time limit and which
+// setting sets it: "timed out after 20s (tool-timeout setting)".
+func timedOutText(limit time.Duration) string {
+	return "timed out after " + toolrun.FormatDuration(limit) + " (tool-timeout setting)"
+}
+
 // stoppedText is the status line part that says what a stop ended:
 // "Stopped npm install (web/package-lock.json) after 12s".
 func stoppedText(command, target string, after time.Duration) string {

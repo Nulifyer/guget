@@ -245,11 +245,11 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		}
 		return text, msg.failed > 0
 	case msg.subject != "" && msg.timedOut != "" && msg.runs == 1:
-		return "✗ " + msg.subject + " not updated: " + shortCommand(msg.failedCommand) + " timed out after " + toolrun.FormatDuration(msg.timeout) + "; l for logs", true
+		return "✗ " + msg.subject + " not updated: " + shortCommand(msg.failedCommand) + " " + timedOutText(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "" && msg.runs == 1:
-		return "✗ " + gerund + " " + msg.only + " timed out after " + toolrun.FormatDuration(msg.timeout) + "; l for logs", true
+		return "✗ " + gerund + " " + msg.only + " " + timedOutText(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "":
-		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
+		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s, the tool-timeout setting); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
 	case msg.err != nil && msg.runs == 1 && strings.Contains(msg.err.Error(), "not installed"):
 		if msg.subject != "" {
 			return "✗ " + msg.subject + " not updated: " + msg.err.Error(), true

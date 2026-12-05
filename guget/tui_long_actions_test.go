@@ -193,10 +193,10 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g.m.toolTimeout = 300 * time.Millisecond
 		g.handleKey("R")
 		g.pumpUntil("the timeout", 15*time.Second, func() bool { return g.m.refreshJob == nil })
-		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ Updating package-lock.json timed out after 300ms; l for logs" {
+		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ Updating package-lock.json timed out after 300ms (tool-timeout setting); l for logs" {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
-		if logged := g.logged(); !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, "timed out after 300ms") || !strings.Contains(logged, "resolving the dependency tree...") {
+		if logged := g.logged(); !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, "Updating package-lock.json timed out after 300ms (tool-timeout setting)") || strings.Contains(logged, "l for logs") || !strings.Contains(logged, "resolving the dependency tree...") {
 			t.Fatalf("log:\n%s", logged)
 		}
 	})
@@ -275,7 +275,7 @@ func TestToolJobFooter(t *testing.T) {
 		}, "■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done", false},
 		{"timed out", func() (string, bool) {
 			return lockfileRefreshSummary(lockfilesRefreshedMsg{runs: 1, failed: 1, only: "package-lock.json", err: errors.New("x"), timedOut: "package-lock.json", timeout: 10 * time.Minute})
-		}, "✗ Updating package-lock.json timed out after 10m; l for logs", true},
+		}, "✗ Updating package-lock.json timed out after 10m (tool-timeout setting); l for logs", true},
 		{"failed", func() (string, bool) {
 			return lockfileRefreshSummary(lockfilesRefreshedMsg{runs: 1, failed: 1, only: "package-lock.json", err: errors.New("exit status 1")})
 		}, "✗ Updating package-lock.json failed; l for logs", true},
@@ -284,7 +284,7 @@ func TestToolJobFooter(t *testing.T) {
 		}, "■ Stopped dotnet restore (Api.csproj) after 3s; 1 of 3 projects restored", false},
 		{"restore timed out", func() (string, bool) {
 			return restoreSummary(restoreResultMsg{projects: 1, failed: 1, err: errors.New("x"), timedOut: "Api.csproj", timeout: 10 * time.Minute})
-		}, "✗ Restore of Api.csproj timed out after 10m; l for logs", true},
+		}, "✗ Restore of Api.csproj timed out after 10m (tool-timeout setting); l for logs", true},
 	} {
 		if got, isErr := test.got(); got != test.want || isErr != test.isErr {
 			t.Errorf("%s: %q, %v; want %q, %v", test.name, got, isErr, test.want, test.isErr)

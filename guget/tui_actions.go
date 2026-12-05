@@ -159,9 +159,9 @@ func restoreSummary(msg restoreResultMsg) (string, bool) {
 	if msg.timedOut != "" {
 		limit := toolrun.FormatDuration(msg.timeout)
 		if msg.projects <= 1 {
-			return "✗ Restore of " + msg.timedOut + " timed out after " + limit + "; l for logs", true
+			return "✗ Restore of " + msg.timedOut + " " + timedOutText(msg.timeout) + "; l for logs", true
 		}
-		return fmt.Sprintf("✗ Restore failed for %d of %d projects%s (%s timed out after %s); l for logs", msg.failed, msg.projects, restoreFailedNames(msg), msg.timedOut, limit), true
+		return fmt.Sprintf("✗ Restore failed for %d of %d projects%s (%s timed out after %s, the tool-timeout setting); l for logs", msg.failed, msg.projects, restoreFailedNames(msg), msg.timedOut, limit), true
 	}
 	if msg.err != nil {
 		if msg.projects <= 1 {

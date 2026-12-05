@@ -226,9 +226,14 @@ diff before taking further action.
 
 ## A restore or lockfile update seems stuck
 
-The footer names the command that runs and how long it has run. Press `l` to
-see what Guget started, and set `verbosity` to `debug` to see each line of the
-tool's output as it arrives. A .NET project with a JavaScript front end, such
+The footer names the command that runs, how long it has run, and, after 30
+seconds, its time limit. When the command has written nothing for 30 seconds
+the footer says so, and names any package source that did not answer Guget's
+own lookups for the project, such as `registry.npmjs.org has not answered
+guget either`: the command most likely waits for the same source, so check
+the network, proxy, or registry configuration. Press `l` to see what Guget
+started, and set `verbosity` to `debug` to see each line of the tool's output
+as it arrives. A .NET project with a JavaScript front end, such
 as an ASP.NET Core and React template, runs `npm install` inside `dotnet
 restore`, which can take minutes with no output. Real-time virus scanning on a
 locked-down Windows machine slows every tool down.

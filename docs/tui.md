@@ -356,8 +356,9 @@ running, `Esc` quits as before.
 Each command has a time limit of 10 minutes, set by the `tool-timeout`
 [setting](settings.md#keys). A command that passes it is stopped the same
 way, the status line says, for example, `✗ Updating package-lock.json timed
-out after 10m; l for logs`, and the log names the command and its last
-output. A command that fails adds the error line of its output, for example
+out after 10m (tool-timeout setting); l for logs`, and the log names the
+command, the setting, and the command's last output. To allow longer, run
+`guget config set tool-timeout 30m`. A command that fails adds the error line of its output, for example
 `✗ Updating Cargo.lock failed (failed to get regex as a dependency); l for
 logs`. The commands get no input, so a tool that asks a question fails
 instead of waiting for an answer you cannot give.
