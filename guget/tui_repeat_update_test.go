@@ -136,7 +136,8 @@ func TestUpdatePressDuringReloadLeavesTheStatusRow(t *testing.T) {
 }
 
 // A row the key cannot update stops the progress there: repeated presses
-// stay on it with its reason and touch no other row. A's only newer
+// stay on it with its reason, and how many updates the list still has,
+// and touch no other row. A's only newer
 // version is for net9.0, so u has nothing to write and says what a would.
 func TestRepeatedUpdatePressesStayOnARowTheyCannotUpdate(t *testing.T) {
 	packages := actionTestPackages()
@@ -145,7 +146,7 @@ func TestRepeatedUpdatePressesStayOnARowTheyCannotUpdate(t *testing.T) {
 	m.selectPackageByName("A")
 	for range 5 {
 		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) != nil || m.ctx.Saving || selectedActionPackage(m) != "A" ||
-			m.ctx.StatusLine != "Nothing newer that this project can use; a updates A to 9.0.0" {
+			m.ctx.StatusLine != "Nothing newer that this project can use; a updates A to 9.0.0 · 2 more updates above" {
 			t.Fatalf("selected=%s status=%q", selectedActionPackage(m), m.ctx.StatusLine)
 		}
 	}
@@ -223,5 +224,35 @@ func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 	m.selectPackageByName("A")
 	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.StatusLine != "Nothing newer that these projects can use; a updates A to 3.0.0" {
 		t.Fatalf("status=%q", m.ctx.StatusLine)
+	}
+}
+
+// A held u that reaches an up-to-date row says how many updates the list
+// still has below it, past the end of a section too.
+func TestUpdateOnAnUpToDateRowCountsTheUpdatesLeft(t *testing.T) {
+	m, root := newEcoFilesApp(t, map[string]string{
+		"web/package.json": `{"name":"web","dependencies":{"left-pad":"^1.3.0","react":"^18.0.0","vite":"^5.0.0"}}`,
+	}, map[string][]string{"left-pad": {"1.3.0"}, "react": {"18.3.1", "18.0.0"}, "vite": {"5.4.0", "5.0.0"}})
+	m.selectProjectByKey(ecoProjectKey(ecoProjectAt(t, m, root, "web/package.json")))
+	// By name, left-pad first, then the other way round.
+	m.packages.sortMode = sortByName
+	for _, dir := range []bool{false, true} {
+		m.packages.sortDir = dir
+		m.rebuildPackageRows()
+		if rowNamed(t, m, "left-pad") == 0 {
+			break
+		}
+	}
+	m.packages.cursor = rowNamed(t, m, "left-pad")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if want := "left-pad is up to date · 2 more updates below"; m.ctx.StatusLine != want {
+		t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
+	}
+	m.packages.sortDir = !m.packages.sortDir
+	m.rebuildPackageRows()
+	m.packages.cursor = rowNamed(t, m, "left-pad")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if !strings.HasPrefix(m.ctx.StatusLine, "left-pad is up to date · ") || !strings.HasSuffix(m.ctx.StatusLine, "above") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 }

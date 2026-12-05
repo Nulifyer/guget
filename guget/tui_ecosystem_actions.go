@@ -54,10 +54,10 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		}
 	}
 	if version == "" && scope != scopeAll {
-		return m.noticeStatus(row.name + " is up to date")
+		return m.noticeStatus(row.name + " is up to date" + m.moreUpdatesNote(row.name, useStable))
 	}
 	if !useStable && e.Update == "" && scope != scopeAll {
-		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.name, version))
+		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.name, version) + m.moreUpdatesNote(row.name, useStable))
 	}
 	if !useStable && len(e.Blockers) > 0 {
 		// u stops at an update restore would undo; a and v go ahead.
@@ -95,6 +95,31 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	return m.confirmPins(row.name, written, up, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)
 	})
+}
+
+// moreUpdatesNote is what a held u or a, stopped on name's row, leaves:
+// " · 20 more updates below", or above when none are below, or "" when
+// the key has nothing left in the list. A section's end does not hide the
+// sections after it.
+func (m *App) moreUpdatesNote(name string, useStable bool) string {
+	below, above := 0, 0
+	for i, row := range m.packages.rows {
+		if row.rule != nil || row.eco == nil || row.name == name || row.eco.readOnly() || row.eco.UpdateTo(useStable) == "" {
+			continue
+		}
+		if i > m.packages.cursor {
+			below++
+		} else {
+			above++
+		}
+	}
+	switch {
+	case below > 0:
+		return fmt.Sprintf(" · %s below", plural(below, "more update"))
+	case above > 0:
+		return fmt.Sprintf(" · %s above", plural(above, "more update"))
+	}
+	return ""
 }
 
 // confirmPins runs update, or first asks when it moves an exact pin: the

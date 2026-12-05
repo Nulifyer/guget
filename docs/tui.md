@@ -71,7 +71,10 @@ list position. With the default sort, an updated row moves down and the next
 outdated package takes its place. Holding `u` therefore updates the list row
 after row. A row the key cannot update stops this: a pinned reference asks for
 confirmation, and a `[deps]` row or a failed save reports why in the status
-line. Move past that row to continue.
+line. Move past that row to continue. When `u` stops on a row it has nothing
+for while the list has other updates, the status line counts them, past the
+end of a section too: `xunit is up to date · 20 more updates below`. To
+update them all at once, use [`Ctrl+U`](#update-every-package-shown).
 
 A `[deps]` row needs another package updated first. The status sort lists that
 package just above the first row that needs it, in either direction. Holding
