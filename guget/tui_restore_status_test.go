@@ -47,8 +47,9 @@ func TestRestoreSummarySaysHowManyProjectsRanAndWhy(t *testing.T) {
 	}
 }
 
-// A refusal explains what to do instead. The status row cuts it short, so it
-// has to point at the log panel, and the log panel has to show all of it.
+// A refusal explains what to do instead. The status row cuts its cause
+// short, so it has to point at the log panel, and the log panel has to show
+// all of it.
 func TestRefusedSaveStaysReadable(t *testing.T) {
 	initTheme("auto-dark", false)
 	m, _, path := newActionTestApp(t, "")
@@ -58,7 +59,9 @@ func TestRefusedSaveStaysReadable(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 100, Height: 30})
 	m.HandleEvent(writeResultMsg{err: refusal})
 	status := text.Strip(m.ctx.StatusLine)
-	if !m.ctx.StatusIsErr || !strings.HasPrefix(status, "▲ Save failed (l for logs): ") || strings.Contains(status, filepath.Dir(path)) || !strings.Contains(status, "GlobalPackageReference in Directory.Packages.p") {
+	// The cut falls before the way forward, which stays whole.
+	if !m.ctx.StatusIsErr || !strings.HasPrefix(status, "▲ Save failed (l for logs): ") || strings.Contains(status, filepath.Dir(path)) ||
+		!strings.Contains(status, "…; remove it from that file for all of them") {
 		t.Fatalf("status %q", status)
 	}
 	if text.StringWidth(status) > 100 {

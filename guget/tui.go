@@ -609,7 +609,7 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	}
 	maxW := m.layoutWidth() - 6 // padding + border
 	if style.Width(text) > maxW && maxW > 3 {
-		text = truncate(text, maxW)
+		text = fitStatus(text, maxW)
 	}
 	m.ctx.StatusLine = text
 	m.ctx.StatusIsErr = isErr
@@ -619,6 +619,57 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 		m.flash, m.flashIsErr, m.flashUntil = text, isErr, m.timeNow().Add(flashFor)
 	}
 	return nil
+}
+
+// statusLogPointer ends a status line whose detail is in the log.
+const statusLogPointer = " · l for logs"
+
+// fitStatus shortens a status line to width cells and keeps its way
+// forward: the log pointer at its end, and the "; r restores" or "; edit
+// package.json to change it" before that. The cut is marked with "…".
+func fitStatus(text string, width int) string {
+	if style.Width(text) <= width {
+		return text
+	}
+	body, pointer := text, ""
+	if rest, ok := strings.CutSuffix(text, statusLogPointer); ok {
+		body, pointer = rest, statusLogPointer
+	}
+	room := width - style.Width(pointer)
+	const minHead = 12 // what happened, before the way forward
+	if room < minHead {
+		return clipText(text, width)
+	}
+	if style.Width(body) <= room {
+		return body + pointer
+	}
+	if i := strings.LastIndex(body, "; "); i > 0 {
+		tail := body[i:]
+		if headRoom := room - style.Width(tail); headRoom >= minHead {
+			return clipText(body[:i], headRoom) + tail + pointer
+		}
+	}
+	return clipText(body, room) + pointer
+}
+
+// clipText is clipStyled for text that may have no style: plain text stays
+// plain, with "…" where it was cut and no space or separator before that.
+func clipText(s string, n int) string {
+	if strings.ContainsRune(s, '\x1b') {
+		return clipStyled(s, n)
+	}
+	if style.Width(s) <= n {
+		return s
+	}
+	w := 0
+	for i, r := range s {
+		rw := style.Width(string(r))
+		if w+rw > n-1 {
+			return strings.TrimRight(s[:i], " ·;,") + "…"
+		}
+		w += rw
+	}
+	return s
 }
 
 // flashFor is how long a busy line shows a status set while it runs.

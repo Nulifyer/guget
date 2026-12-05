@@ -401,10 +401,12 @@ func (m *App) renderFooter() string {
 		statusStr = line
 	} else if m.ctx.StatusLine != "" {
 		s := styleGreen
+		room := statusW
 		if m.ctx.StatusIsErr {
 			s = styleRed
+			room = w // an error keeps all of its room; the filter goes first
 		}
-		statusStr = s.Render(m.ctx.StatusLine)
+		statusStr = s.Render(fitStatus(m.ctx.StatusLine, room))
 	}
 	note := ""
 	if !m.busyLine() {

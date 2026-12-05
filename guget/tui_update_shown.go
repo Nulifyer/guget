@@ -220,9 +220,9 @@ type shownUpdate struct {
 	currentEco ecosystem.ID
 	// updated are the packages updated, per ecosystem; failed and
 	// refused name those that were not, with why.
-	updated          map[ecosystem.ID]int
-	failed, refused  []string
-	pinned, readOnly int
+	updated                   map[ecosystem.ID]int
+	failed, refused           []string
+	pinned, readOnly, loading int
 	// dropped counts the packages esc took off the queue.
 	dropped int
 	// touched are the projects whose manifests the run edited, for the
@@ -250,7 +250,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	m.liveActions = append(m.liveActions, action)
 	m.appendLogEntry(logEntry{action: action})
 	m.shown = &shownUpdate{key: key, stable: plan.stable, action: action, since: m.timeNow(), total: len(plan.rows),
-		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly}
+		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading}
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
@@ -466,6 +466,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if s.readOnly > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d read-only", s.readOnly))
 	}
+	if s.loading > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d still loading", s.loading))
+	}
 	if len(skipped) > 0 {
 		parts = append(parts, "skipped "+strings.Join(skipped, ", "))
 	}
@@ -511,25 +514,37 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.refused) > 0 {
 		problems = append(problems, fmt.Sprintf("%d not updated", len(s.refused)))
 	}
+	// What was skipped, then just how many: the question said which.
+	var skippedLong, skippedShort []string
 	if len(skipped) > 0 {
-		skipped = []string{"skipped " + strings.Join(skipped, ", ")}
+		skippedLong = []string{"skipped " + strings.Join(skipped, ", ")}
+		skippedShort = []string{fmt.Sprintf("skipped %d", s.pinned+s.readOnly+s.loading)}
 	}
 	hint := ""
 	if updated > 0 {
 		hint = m.shownHint(s.touched)
 	}
-	candidate := func(lead string, rest ...[]string) string {
+	candidate := func(lead string, pointer bool, rest ...[]string) string {
 		parts := []string{lead}
 		for _, r := range rest {
 			parts = append(parts, r...)
 		}
-		return glyph + strings.Join(parts, " · ") + hint + " · l for logs"
+		text := glyph + strings.Join(parts, " · ") + hint
+		if pointer {
+			text += statusLogPointer
+		}
+		return text
 	}
+	// A success needs the pointer to the log less than what was skipped;
+	// a failure names its packages only there.
 	for _, c := range []string{
-		candidate(parts[0], problems, skipped),
-		candidate(plain+" in "+elapsed, problems, skipped),
-		candidate(plain, problems),
-		strings.TrimSuffix(candidate(plain, problems), " · l for logs"),
+		candidate(parts[0], true, problems, skippedLong),
+		candidate(plain+" in "+elapsed, true, problems, skippedLong),
+		candidate(plain, true, problems, skippedLong),
+		candidate(plain, isErr, problems, skippedLong),
+		candidate(plain, isErr, problems, skippedShort),
+		candidate(plain, true, problems),
+		candidate(plain, false, problems),
 	} {
 		text = c
 		if style.Width(c) <= width {

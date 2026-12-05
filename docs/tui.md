@@ -326,6 +326,10 @@ the reason. If the
 line is cut short, it says `(l for logs)`: press `l` to read the whole message,
 which wraps in the log panel.
 
+A status line too long for the row is cut in its middle, marked with `…`, so
+it keeps what to do next: the key that brings an edit along (`; r restores`),
+the file to edit, and `l for logs`.
+
 ## Global, private-asset, and download-only packages
 
 A package from a [`GlobalPackageReference`](project-support.md#global-package-references)

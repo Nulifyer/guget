@@ -168,7 +168,8 @@ func TestEscStopsCtrlU(t *testing.T) {
 }
 
 // A narrow status row keeps what to run next and drops, in turn, the names,
-// the counts per ecosystem, and the time and skips, which the log keeps.
+// the counts per ecosystem, the time, the log pointer, and the skips'
+// detail, which the log keeps.
 func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 	m, _ := shownApp(t)
 	run := &shownUpdate{
@@ -194,6 +195,16 @@ func TestCtrlUSummaryFitsAt80Columns(t *testing.T) {
 		if !strings.HasPrefix(got, "✓ Updated 24 packages") {
 			t.Errorf("%d columns: %q", width, got)
 		}
+		// A success keeps what it skipped over the pointer to the log.
+		if !strings.Contains(got, "skipped ") {
+			t.Errorf("%d columns: %q drops the skips", width, got)
+		}
+	}
+	// Packages still loading when the run began are skipped too.
+	run.pinned, run.loading = 0, 5
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 30})
+	if got, full, _ := m.shownSummary(run); !strings.Contains(got, "skipped") || !strings.Contains(full, "skipped 5 still loading") {
+		t.Errorf("80 columns: %q, the log %q", got, full)
 	}
 }
 

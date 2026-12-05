@@ -550,3 +550,34 @@ func TestQueuedUpdateWaitsWhileItsPackageLoads(t *testing.T) {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 }
+
+// A status line cut to fit keeps its way forward, the "; r restores" hint
+// and the log pointer, and marks the cut with "…".
+func TestFitStatusKeepsTheWayForward(t *testing.T) {
+	cases := []struct {
+		text  string
+		width int
+		want  string
+	}{
+		{"✓ Updated A to 2.0.0 (1 file)", 74, "✓ Updated A to 2.0.0 (1 file)"},
+		{"✗ Restore failed for 1 of 2 projects · 2 of 3 lockfiles failed · l for logs", 74,
+			"✗ Restore failed for 1 of 2 projects · 2 of 3 lockfiles fail… · l for logs"},
+		{"✓ Updated 24 packages; r restores and updates the lockfiles", 56,
+			"✓ Updated 24 pack…; r restores and updates the lockfiles"},
+		{`▲ Not updated: read-only; edit src/client/package.json to change it`, 64,
+			"▲ Not updated: read-…; edit src/client/package.json to change it"},
+		{"✓ Updated 24 packages and nothing else to say about them", 30, "✓ Updated 24 packages and not…"},
+		// A cut at a separator drops the separator.
+		{"■ Stopped npm install · 1 queued change dropped · restore failed · l for logs", 64,
+			"■ Stopped npm install · 1 queued change dropped… · l for logs"},
+	}
+	for _, tc := range cases {
+		got := fitStatus(tc.text, tc.width)
+		if got != tc.want {
+			t.Errorf("fitStatus(%q, %d) = %q, want %q", tc.text, tc.width, got, tc.want)
+		}
+		if w := text.StringWidth(got); w > tc.width {
+			t.Errorf("fitStatus(%q, %d) is %d cells", tc.text, tc.width, w)
+		}
+	}
+}
