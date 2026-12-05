@@ -18,6 +18,11 @@ type Floor struct {
 	// Pinned is an exact pin. Its spec does not limit an update: moving a
 	// pin is always a choice the user makes on purpose.
 	Pinned bool
+	// Constraints limit the reference from outside its declaration (pip's
+	// constraints files), so that the package manager refuses any version
+	// they rule out, pinned or not. Under the compatible policies, unless
+	// PastSpec, a version must match them too. Empty when nothing does.
+	Constraints string
 }
 
 // Input is everything Choose needs about one package in one scope: a
@@ -109,7 +114,7 @@ type PrereleaseFallback interface {
 //     stable.
 //  3. Under the compatible policies a version qualifies only when Compat is
 //     neither Incompatible nor Unchecked and, unless PastSpec, every
-//     non-pinned floor's spec matches it. With a PrereleaseFallback
+//     non-pinned floor's spec and every floor's Constraints match it. With a PrereleaseFallback
 //     Versioning, a spec no listed, usable final release matches lets
 //     prereleases in.
 //  4. Under stable, spec and compatibility do not count, and no version past
@@ -311,8 +316,8 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 }
 
 // specChecks is the spec test of one policy: every non-pinned floor's spec
-// must match, under the compatible policies of an ecosystem whose updates
-// stay inside the spec.
+// and every floor's Constraints must match, under the compatible policies
+// of an ecosystem whose updates stay inside the spec.
 type specChecks struct {
 	v     ecosystem.Versioning
 	specs []specCheck
@@ -333,14 +338,20 @@ func (c *chooser) specChecks(p Policy) specChecks {
 	}
 	fb, hasFallback := c.in.V.(PrereleaseFallback)
 	for _, f := range c.floors {
-		if f.Pinned || f.Spec == "" {
-			continue
+		specs := []string{f.Constraints}
+		if !f.Pinned {
+			specs = append(specs, f.Spec)
 		}
-		check := specCheck{spec: f.Spec}
-		if hasFallback && !c.finalMatches(f.Spec) {
-			check.fallback, s.fallback = fb, true
+		for _, spec := range specs {
+			if spec == "" {
+				continue
+			}
+			check := specCheck{spec: spec}
+			if hasFallback && !c.finalMatches(spec) {
+				check.fallback, s.fallback = fb, true
+			}
+			s.specs = append(s.specs, check)
 		}
-		s.specs = append(s.specs, check)
 	}
 	return s
 }

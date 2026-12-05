@@ -166,3 +166,28 @@ func TestStandaloneRequirementsUnchanged(t *testing.T) {
 		t.Errorf("dependencies %+v", d)
 	}
 }
+
+// TestPinnedRequirementUnderConstraints checks that a constraints file
+// holds an exact pin: pip refuses a pin the constraints rule out, so the
+// edit does too, and a move inside them is allowed.
+func TestPinnedRequirementUnderConstraints(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"requirements.txt": "-c constraints.txt\nflask==2.0.0\n",
+		"constraints.txt":  "flask<2.3\n",
+	})
+	a := New(Options{Env: noEnv, Home: filepath.Join(dir, "home"), SystemConfigDir: filepath.Join(dir, "etc"), GOOS: "linux"})
+	projects, _ := a.Load(dir, []string{filepath.Join(dir, "requirements.txt")})
+	if len(projects) != 1 || len(projects[0].Dependencies) != 1 {
+		t.Fatalf("projects = %+v", projects)
+	}
+	p := projects[0]
+	if d := p.Dependencies[0]; !d.Pinned || d.EffectiveSpec != "==2.0.0,<2.3" || d.Constraints != "<2.3" {
+		t.Errorf("flask: pinned %v, effective %q, constraints %q", d.Pinned, d.EffectiveSpec, d.Constraints)
+	}
+	if change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "2.2.5")); err != nil || string(change.After) != "-c constraints.txt\nflask==2.2.5\n" {
+		t.Errorf("UpdateVersion 2.2.5: %v %q", err, change.After)
+	}
+	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "3.0.0")); err == nil || !strings.Contains(err.Error(), "constraints file") {
+		t.Errorf("UpdateVersion 3.0.0: %v", err)
+	}
+}

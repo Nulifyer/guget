@@ -522,6 +522,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			dep := a.dependency(d.decl, d.owner, ctx)
 			if c := tree.constraints[normalize(d.name)]; len(c) > 0 && d.url == "" {
 				dep.EffectiveSpec = withConstraints(d.spec, c)
+				dep.Constraints = withConstraints("", c)
 			}
 			project.Dependencies = append(project.Dependencies, dep)
 		}

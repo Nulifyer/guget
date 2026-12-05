@@ -386,7 +386,7 @@ func resolvedDependency(ref Ref) ecosystem.Dependency {
 }
 
 func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
-	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}
+	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Constraints: dep.Constraints}
 	if dep.Role == ecosystem.RoleVendored {
 		// The files are the version, and no spec limits a move.
 		floor.Spec = ""

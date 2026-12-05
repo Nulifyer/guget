@@ -241,14 +241,15 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 	if err != nil {
 		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
 	}
-	if _, _, _, ok := rewriteSpec(dep.Spec, version); !ok {
+	moved, _, _, ok := rewriteSpec(dep.Spec, version)
+	if !ok {
 		return edit.Change{}, fmt.Errorf("%q cannot be moved to %s", dep.Spec, version)
 	}
-	// A constraints file (-c) narrows the spec; pip would refuse a version
-	// outside it.
-	if dep.EffectiveSpec != dep.Spec {
-		if c, err := parseConstraint(dep.EffectiveSpec); err == nil && !c.allows(v) {
-			return edit.Change{}, fmt.Errorf("a constraints file rules out %s %s: the requirement with its constraints is %q", dep.Name, version, dep.EffectiveSpec)
+	// A constraints file (-c) narrows the requirement, pinned or not; pip
+	// would refuse a version outside it.
+	if dep.Constraints != "" {
+		if c, err := parseConstraint(withConstraints(moved, []string{dep.Constraints})); err == nil && !c.allows(v) {
+			return edit.Change{}, fmt.Errorf("a constraints file rules out %s %s: its constraints are %q", dep.Name, version, dep.Constraints)
 		}
 	}
 	before, target, err := locateDecl(project, index)

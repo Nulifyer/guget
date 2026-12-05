@@ -100,6 +100,11 @@ type Dependency struct {
 	// EffectiveSpec is the expression after indirection such as a catalog,
 	// or Spec when there is none.
 	EffectiveSpec string `json:"effectiveSpec"`
+	// Constraints are the limits a file outside the declaration puts on
+	// the dependency: pip's constraints files (-c). EffectiveSpec includes
+	// them; they are kept apart because they hold a Pinned dependency too.
+	// Empty when nothing constrains it.
+	Constraints string `json:"constraints,omitempty"`
 	// Resolved is the installed version according to the lockfile or the
 	// vendored file, or empty when unknown.
 	Resolved string `json:"resolved,omitempty"`

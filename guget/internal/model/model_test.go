@@ -189,6 +189,20 @@ func TestBuildCargoPinAndPolicy(t *testing.T) {
 	}
 }
 
+// TestBuildPinUnderConstraints checks that u moves a pin only within the
+// constraints a pip constraints file puts on it, as the edit refuses
+// anything else; a still leaves them.
+func TestBuildPinUnderConstraints(t *testing.T) {
+	pin := dep("flask", "==2.0.0", "2.0.0", "https://pypi.org/simple/")
+	pin.Pinned, pin.EffectiveSpec, pin.Constraints = true, "==2.0.0,<2.3", "<2.3"
+	p := project(pypiAdapter, "app", pin)
+	p.Assessments = []ecosystem.Assessment{{Versions: versions(pypi.Versioning{}, "2.0.0", "2.2.5", "2.3.0", "3.0.0")}}
+	r := model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, updates.CompatibleStable)[0]
+	if r.Update != "2.2.5" || r.Stable != "3.0.0" {
+		t.Errorf("flask: update %q stable %q, want 2.2.5 and 3.0.0", r.Update, r.Stable)
+	}
+}
+
 func TestBuildLockfileBehind(t *testing.T) {
 	v := pypi.Versioning{}
 	d := dep("pkg", ">=2.5", "2.0", "https://pypi.org/simple/")

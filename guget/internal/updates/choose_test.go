@@ -110,6 +110,8 @@ func TestChoose(t *testing.T) {
 		// Pins and specs.
 		{"a pin's spec does not limit u", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{pin("1.0.0", "1.0.0")}, false, "", updates.CompatibleStable,
 			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
+		{"a pin's constraints limit u", pep440, []string{"2.0.0", "2.2.5", "2.3.0", "3.0.0"}, []updates.Floor{{Version: "2.0.0", Spec: "==2.0.0,<2.3", Pinned: true, Constraints: "<2.3"}}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "2.2.5", Update: "2.2.5", Latest: "3.0.0", LatestUpdate: "3.0.0", UpdateChange: minor, LatestChange: major}},
 		{"an exact spec holds u", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "1.0.0")}, false, "", updates.CompatibleStable,
 			updates.Offer{Candidate: "1.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", LatestChange: major}},
 		{"a spec the resolver cannot judge allows nothing", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{floor("1.0.0", "workspace:*")}, false, "", updates.CompatibleStable,
