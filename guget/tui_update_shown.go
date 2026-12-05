@@ -429,7 +429,8 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	// A narrow row drops detail the log keeps, in this order: the names
 	// that failed, the counts per ecosystem, then the time and what was
-	// skipped. The hint for what to run next stays.
+	// skipped, and last the pointer to the log. The hint for what to run
+	// next stays.
 	width := m.layoutWidth() - 6
 	if m.multiEcosystem() {
 		width -= 16 // the short ecosystem filter, "e/E ‹all› 1/6"
@@ -470,6 +471,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		candidate(parts[0], problems, skipped),
 		candidate(plain+" in "+elapsed, problems, skipped),
 		candidate(plain, problems),
+		strings.TrimSuffix(candidate(plain, problems), " · l for logs"),
 	} {
 		text = c
 		if style.Width(c) <= width {
