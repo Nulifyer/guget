@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -922,7 +924,18 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s.pending = msg.err == nil && msg.next != nil
 	s.err = msg.err
 	if msg.err != nil {
-		s.err = fmt.Errorf("%s", logging.RedactCredentials(msg.err.Error()))
+		problem := logging.RedactCredentials(msg.err.Error())
+		var notRestored *nuget.NotRestoredError
+		if errors.As(msg.err, &notRestored) {
+			// dotnet's own words say to run restore; guget's key for it
+			// is r. Its text stays for what it says about the cause.
+			name := "The project"
+			if s.target != "" {
+				name = filepath.Base(s.target)
+			}
+			problem = name + " is not restored, or its restore is out of date: press r to restore it, then T again. dotnet said: " + problem
+		}
+		s.err = fmt.Errorf("%s", problem)
 	}
 	if msg.title != "" {
 		s.title = msg.title

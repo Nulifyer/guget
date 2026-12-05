@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -526,5 +527,25 @@ func TestEcoPackageWarningNamesThePackageOnce(t *testing.T) {
 		if got := ecoPackageWarning(test.key, test.problem); got != test.want {
 			t.Errorf("%q: %q, want %q", test.key, got, test.want)
 		}
+	}
+}
+
+// T on a project that was never restored says which key restores it, and
+// keeps dotnet's words for the cause.
+func TestTreeOfAnUnrestoredProjectNamesR(t *testing.T) {
+	m, _, _ := newManagedEcosystemApp(t)
+	m.depTree = newDepTreeOverlay(m, "Api (resolved packages)", true)
+	m.depTree.target = filepath.Join("api", "Api.csproj")
+	problem := "No assets file was found for `/w/api/obj/project.assets.json`. Please run restore before running this command."
+	m.handleEcoTreeReady(ecoTreeReadyMsg{requestID: m.depTree.requestID, err: &nuget.NotRestoredError{Problems: problem}})
+	if m.depTree.err == nil || !strings.HasPrefix(m.depTree.err.Error(), "Api.csproj is not restored, or its restore is out of date: press r to restore it, then T again.") ||
+		!strings.HasSuffix(m.depTree.err.Error(), problem) {
+		t.Fatalf("err = %v", m.depTree.err)
+	}
+	// Any other failure is shown as the tool said it.
+	m.depTree = newDepTreeOverlay(m, "Api (resolved packages)", true)
+	m.handleEcoTreeReady(ecoTreeReadyMsg{requestID: m.depTree.requestID, err: errors.New("dotnet: not installed")})
+	if m.depTree.err == nil || m.depTree.err.Error() != "dotnet: not installed" {
+		t.Fatalf("err = %v", m.depTree.err)
 	}
 }
