@@ -530,6 +530,12 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if updated > 0 {
 		hint = m.shownHint(s.touched)
 	}
+	// The fewest words for the count, before what was skipped goes:
+	// "Updated 24 · skipped 3; r restores + lockfiles".
+	terse := fmt.Sprintf("Updated %d", updated)
+	if updated < s.total {
+		terse = fmt.Sprintf("Updated %d of %d", updated, s.total)
+	}
 	// The footer's own words for r's two halves, when the hint's are too
 	// long: "; r restores + lockfiles".
 	short := strings.Replace(hint, " and updates the lockfiles", " + lockfiles", 1)
@@ -553,6 +559,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		candidate(plain, isErr, hint, problems, skippedLong),
 		candidate(plain, isErr, hint, problems, skippedShort),
 		candidate(plain, isErr, short, problems, skippedShort),
+		candidate(terse, isErr, short, problems, skippedShort),
 		candidate(plain, true, hint, problems),
 		candidate(plain, false, hint, problems),
 		candidate(plain, false, short, problems),

@@ -253,4 +253,11 @@ func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 	if !strings.Contains(full, "skipped 3 pinned; r restores and updates the lockfiles") {
 		t.Errorf("the log gets %q", full)
 	}
+	// Narrower, the count loses its words before the skips go.
+	for _, width := range []int{75, 70} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
+		if got, _, _ := m.shownSummary(run); got != "✓ Updated 24 · skipped 3; r restores + lockfiles" {
+			t.Errorf("%d columns: %q", width, got)
+		}
+	}
 }

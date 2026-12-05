@@ -106,6 +106,17 @@ func TestRestoreAllEndsWithOneSummary(t *testing.T) {
 		}
 	})
 
+	// A narrow row drops a success's asides before it cuts R's second half.
+	t.Run("narrow", func(t *testing.T) {
+		m, _ := newAppWidth(t, 70)
+		startRestoreAllJobs(m)
+		m.HandleEvent(restoreResultMsg{projects: 1, done: 1, only: "Api.csproj", affected: 1})
+		m.HandleEvent(lockfilesRefreshedMsg{runs: 2, planned: 2, done: 2})
+		if want := "✓ Restored Api.csproj · updated 2 lockfiles"; m.ctx.StatusLine != want {
+			t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
+		}
+	})
+
 	// A failure leads the summary and names the setting that timed it out;
 	// what worked follows.
 	t.Run("timed out", func(t *testing.T) {

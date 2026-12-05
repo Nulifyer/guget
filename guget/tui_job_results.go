@@ -188,7 +188,48 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 	if style.Width(text) > width {
 		text = compose(true)
 	}
+	// Still too wide: each part loses its asides, a success's first, so
+	// both halves of R stay ("Restored Api.csproj · updated 2 lockfiles")
+	// rather than the row cutting the second.
+	for _, failedToo := range []bool{false, true} {
+		if style.Width(text) <= width {
+			break
+		}
+		for i := range outcomes {
+			if failedToo || !outcomes[i].failed {
+				outcomes[i].part, outcomes[i].short = dropAsides(outcomes[i].part), dropAsides(outcomes[i].short)
+			}
+		}
+		text = compose(true)
+	}
 	return text, failed
+}
+
+// dropAsides removes the parenthesized asides of a summary part:
+// "Restored Api.csproj (1 affected by package edits)" becomes "Restored
+// Api.csproj". The log keeps them.
+func dropAsides(s string) string {
+	for {
+		open := strings.Index(s, " (")
+		if open < 0 {
+			return s
+		}
+		depth, end := 0, -1
+		for i := open + 1; i < len(s) && end < 0; i++ {
+			switch s[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					end = i
+				}
+			}
+		}
+		if end < 0 {
+			return s
+		}
+		s = s[:open] + s[end+1:]
+	}
 }
 
 // jobNotes are the running line's notes of the jobs that ended while
