@@ -237,8 +237,9 @@ func requestedText(r *model.Row) (text, tag string) {
 	text = shortVersion(text)
 	if installedDiffers(r, text) {
 		// A bare requirement such as Cargo's 1.5.4 reads as the version
-		// in use; when the lockfile has moved past it, say so:
-		// "1.5.4 → 1.13.2".
+		// in use, and a range such as ^5.3.3 as its base; when the
+		// lockfile has moved past it, say so: "1.5.4 → 1.13.2",
+		// "^5.3.3 → 5.9.3".
 		text += " → " + shortVersion(r.Dep.Resolved)
 	}
 	switch {
@@ -251,16 +252,34 @@ func requestedText(r *model.Row) (text, tag string) {
 }
 
 // installedDiffers reports whether r's lockfile installs a newer version
-// than its Requested text, a bare version, seems to say.
+// than its Requested text seems to say: a bare version, or the base of a
+// range, its first version.
 func installedDiffers(r *model.Row, text string) bool {
 	if r.Dep.Role == ecosystem.RoleVendored || r.Diverged || r.LockBehind || r.Dep.Resolved == "" || r.Dep.Resolved != r.Current {
 		return false
 	}
-	if text == r.Dep.Resolved || text == "" || text[0] < '0' || text[0] > '9' {
+	if text == r.Dep.Resolved || text == "" {
 		return false
 	}
-	return !strings.ContainsAny(text, " ,<>=^~*|[]()")
+	if text[0] >= '0' && text[0] <= '9' && !strings.ContainsAny(text, " ,<>=^~*|[]()") {
+		return true // a bare version other than the installed one
+	}
+	base := rangeBase.FindString(text)
+	if base == "" || len(r.Refs) == 0 {
+		return false // no version to compare, such as a dist-tag or a git URL
+	}
+	v := r.Versioning()
+	for _, candidate := range []string{base, base + ".0", base + ".0.0"} {
+		if c, ok := v.Compare(candidate, r.Dep.Resolved); ok {
+			return c < 0
+		}
+	}
+	return false
 }
+
+// rangeBase finds the first version in a range: 5.3.3 in ^5.3.3, 1.0 in
+// ">=1.0, <2", 1.0 in [1.0,2.0).
+var rangeBase = regexp.MustCompile(`\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?`)
 
 // blockersTag follows the Available column's target when the update waits
 // for other packages' updates first.
@@ -272,6 +291,9 @@ const blockersTag = " [deps]"
 // different versions, muted is a version older than the newest of them.
 func availableParts(r *model.Row) (target, stable string) {
 	target = styleSubtle.Render("-")
+	if installedTarget(r) {
+		return styleMuted.Render("(") + availableStyle(r, r.Stable, stylePurple).Render(shortVersion(r.Stable)) + styleMuted.Render(")"), ""
+	}
 	if r.Target != "" {
 		s := styleGreen
 		if r.Update != "" {
@@ -312,7 +334,21 @@ func availableStyle(r *model.Row, version string, update style.Style) style.Styl
 	return styleGreen
 }
 
+// installedTarget reports whether r's Available target is the version
+// already in use while a newer version is offered in parentheses: the
+// column then shows only "(7.0.2)", not the target u has already reached.
+func installedTarget(r *model.Row) bool {
+	if r.Target == "" || r.Update != "" || r.Stable == "" || r.Diverged || r.Current == "" || len(r.Blockers) > 0 {
+		return false
+	}
+	c, ok := r.Versioning().Compare(r.Target, r.Current)
+	return ok && c == 0
+}
+
 func availableText(r *model.Row) string {
+	if installedTarget(r) {
+		return "(" + shortVersion(r.Stable) + ")"
+	}
 	text := "-"
 	if r.Target != "" {
 		text = shortVersion(r.Target)

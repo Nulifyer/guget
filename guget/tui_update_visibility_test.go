@@ -101,12 +101,12 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 	}
 }
 
-// With nothing newer the project can use, u says so and names what a would
-// write.
+// With nothing newer the project can use, Available offers only what a
+// would write, and u says so and names it.
 func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible} {
 		m := visibilityApp(t, policy, "1.0.0", "2.0.0@net9.0", "3.0.0@net9.0")
-		if row := selectedRow(m); availableVersionText(row) != "1.0.0 (3.0.0)" || row.statusIcon() != "✓" {
+		if row := selectedRow(m); availableVersionText(row) != "(3.0.0)" || row.statusIcon() != "✓" {
 			t.Fatalf("%s: icon %s available %q", policy, row.statusIcon(), availableVersionText(row))
 		}
 		m.updatePackage(false, scopeSelected)

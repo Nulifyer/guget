@@ -164,7 +164,8 @@ version (the `a` choice) differs, it follows in parentheses:
 
 For example, `11.12.0 (12.2.0)` under `compatible-stable` means `u` goes to
 11.12.0 and `a` goes to 12.2.0, which a target framework cannot use. When the
-package is already at 11.12.0, its marker is `✓` and the detail panel adds
+package is already at 11.12.0, its marker is `✓`, Available shows only
+`(12.2.0)`, since `u` has nothing to install, and the detail panel adds
 **Newer version not offered** to explain the parenthesized version.
 `- (12.2.0)` means no version qualifies as the update target. A version older
 than the one in use is never shown: its place holds `-`, or the parentheses
@@ -729,8 +730,9 @@ The Package column shows a tag after the name of a dependency that is not an
 ordinary runtime dependency. The Requested column shows the declared range.
 When the version comes from a shared entry, it shows that entry's value and a
 tag. A vendored library shows the version found in its files, or `?`.
-When a requirement written as a bare version, such as Cargo's `1.5.4`, is
-installed at a newer version, the column shows both: `1.5.4 → 1.13.2`.
+When a requirement written as a bare version, such as Cargo's `1.5.4`, or a
+range, such as npm's `^5.3.3`, is installed at a newer version than it names,
+the column shows both: `1.5.4 → 1.13.2`, `^5.3.3 → 5.9.3`.
 
 | Tag | Column | Meaning |
 | --- | --- | --- |
@@ -753,7 +755,9 @@ installed at a newer version, the column shows both: `1.5.4 → 1.13.2`.
 The Available column shows the newest version the declared range allows,
 yellow when it is newer than the installed version. When the latest stable
 version is newer still, it follows in parentheses: `18.3.1 (19.3.1)` means `u` goes
-to 18.3.1 and `a` goes to 19.3.1. `-` means no version qualifies.
+to 18.3.1 and `a` goes to 19.3.1. Once 18.3.1 is installed, Requested shows
+`^18.2.0 → 18.3.1` and Available only `(19.3.1)`. `-` means no version
+qualifies.
 
 The Source column shows a short name for a public registry, such as `npmjs`,
 `goproxy`, `crates.io`, `pypi`, `central`, `google`, or `gradle`, and the host
