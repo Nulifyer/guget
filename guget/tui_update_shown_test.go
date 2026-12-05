@@ -48,6 +48,9 @@ func ctrl(r rune) ui.KeyEvent { return ui.KeyPress(ui.Key{Code: r, Mod: ui.ModCt
 func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	initTheme("auto-dark", true)
 	m, root := shownApp(t)
+	// The clock stands still, so the run takes no time even under -race.
+	now := time.Now()
+	m.clock = func() time.Time { return now }
 	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
@@ -86,7 +89,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 		t.Errorf("Cargo.toml:\n%s", cargo)
 	}
 	status := m.ctx.StatusLine
-	if !strings.HasPrefix(status, "✓ Updated 3 packages (npm 2 · Cargo 1) in ") || !strings.Contains(status, "skipped 1 pinned") || m.ctx.StatusIsErr {
+	if !strings.HasPrefix(status, "✓ Updated 3 packages (npm 2 · Cargo 1) · skipped 1 pinned") || strings.Contains(status, " in ") || m.ctx.StatusIsErr {
 		t.Fatalf("status %q", status)
 	}
 	// The reload its own writes cause keeps the summary on the status row.

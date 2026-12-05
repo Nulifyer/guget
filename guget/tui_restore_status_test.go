@@ -102,3 +102,58 @@ func TestRefusedSaveStaysReadable(t *testing.T) {
 		}
 	}
 }
+
+// The note of edits waiting for a restore names the same key as the
+// update's own hint: R when another project reads an edited file, such as
+// a Directory.Packages.props they share; r for the selected project's own
+// file, and on All Projects, where r does what R does.
+func TestPendingRestoreNoteNamesTheKeyThatRestoresEveryReader(t *testing.T) {
+	files := map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+		"Other.csproj":             `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+	}
+	m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
+	selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
+	note := func(changed ...string) string {
+		m.pendingRestoreChanges = nil
+		for _, name := range changed {
+			m.pendingRestoreChanges = append(m.pendingRestoreChanges, filepath.Join(root, name))
+		}
+		return text.Strip(m.pendingRestoreNote())
+	}
+	if got := note("Directory.Packages.props"); got != "1 edited file not restored · R" {
+		t.Errorf("shared props: %q", got)
+	}
+	if got := note("App.csproj"); got != "1 edited file not restored · r" {
+		t.Errorf("the project's own file: %q", got)
+	}
+	selectAllProjectsForTest(t, m)
+	if got := note("Directory.Packages.props"); got != "1 edited file not restored · r" {
+		t.Errorf("All Projects: %q", got)
+	}
+}
+
+// A Ctrl+U run in one project touches it once per update, each time as
+// loaded again; its summary names the same key as the reminder.
+func TestShownHintCountsAReloadedProjectOnce(t *testing.T) {
+	m, _, root := newActionTestAppFiles(t, map[string]string{
+		"App.csproj":   `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"Other.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+	}, actionTestPackages())
+	selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
+	p := m.selectedEco()
+	reloaded := *p
+	if got := m.shownHint([]*ecoProject{p, &reloaded}); got != "; r restores" {
+		t.Errorf("one project twice: %q", got)
+	}
+	var other *ecoProject
+	for _, q := range m.eco.projects {
+		if q != p {
+			other = q
+		}
+	}
+	if got := m.shownHint([]*ecoProject{p, other}); got != "; R restores" {
+		t.Errorf("two projects: %q", got)
+	}
+}

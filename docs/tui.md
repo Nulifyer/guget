@@ -376,7 +376,10 @@ unless the status line shows an error.
 
 After a NuGet update, add, or remove, the status line ends with `; r restores`,
 and the right of the status row keeps a reminder, `1 edited file not restored ·
-r`, until a restore that covers the edit succeeds.
+r`, until a restore that covers the edit succeeds. When the edited file feeds
+other projects too, such as a shared `Directory.Packages.props` with one
+project selected, both say `R`, which restores them all. A run that takes
+under a second states no time.
 If a reload fails while a file is being saved, you can keep browsing the previous
 view. Finish or repair the save, then reload successfully before making changes.
 After a restore failure, open logs with `l` and inspect the message before retrying. See [restore troubleshooting](troubleshooting.md#restore-failed-after-an-edit).

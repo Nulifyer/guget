@@ -167,7 +167,10 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		case failed:
 			text = "✗ " + text
 		default:
-			text = "✓ " + text + " in " + toolrun.FormatDuration(now.Sub(b.since).Truncate(time.Second))
+			text = "✓ " + text
+			if took := now.Sub(b.since); took >= time.Second {
+				text += " in " + toolrun.FormatDuration(took.Truncate(time.Second))
+			}
 		}
 		if failed {
 			text += " · l for logs"
@@ -400,7 +403,28 @@ func (m *App) pendingRestoreNote() string {
 		return ""
 	}
 	what := plural(len(files), "edited file")
-	return styleYellow.Render(what+" not restored") + styleMuted.Render(" · ") + styleAccentBold.Render("r")
+	return styleYellow.Render(what+" not restored") + styleMuted.Render(" · ") + styleAccentBold.Render(m.restoreKeyFor(files))
+}
+
+// restoreKeyFor is the key that restores every project files feed: r, or R
+// when a project other than the selected one reads them, as the update's
+// own hint says (shownHint). On All Projects r does what R does.
+func (m *App) restoreKeyFor(files []string) string {
+	selected := m.selectedEco()
+	if selected == nil {
+		return "r"
+	}
+	for _, p := range m.nugetProjects() {
+		if p == selected {
+			continue
+		}
+		for _, file := range files {
+			if samePath(file, p.project.Manifest) || slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) }) {
+				return "R"
+			}
+		}
+	}
+	return "r"
 }
 
 // parenList is " (a, b)", or "" for no items.

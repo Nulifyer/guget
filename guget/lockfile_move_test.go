@@ -287,6 +287,9 @@ func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
+	// The clock stands still, so the run takes no time even under -race.
+	now := time.Now()
+	m.clock = func() time.Time { return now }
 
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(writeResultMsg)
@@ -304,8 +307,9 @@ func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
 	if got := recordedCalls(t, calls); len(got) != 1 || !strings.Contains(got[0], "cargo update -p serde@1.0.193 --precise 1.0.200") {
 		t.Errorf("cargo ran %q", got)
 	}
-	// The move brought Cargo.lock along: no hint to update it.
-	if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated 1 package (Cargo 1) in ") || strings.Contains(m.ctx.StatusLine, ";") || m.shown != nil {
+	// The move brought Cargo.lock along: no hint to update it. A run under a
+	// second says no time.
+	if m.ctx.StatusLine != "✓ Updated 1 package (Cargo 1)" || m.shown != nil {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 	var entries []string

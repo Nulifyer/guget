@@ -441,7 +441,11 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 			}
 		}
 	}
-	elapsed := toolrun.FormatDuration(m.timeNow().Sub(s.since).Truncate(time.Second))
+	// " in 14s"; a run under a second says no time, not "in 0ms".
+	elapsed := ""
+	if took := m.timeNow().Sub(s.since); took >= time.Second {
+		elapsed = " in " + toolrun.FormatDuration(took.Truncate(time.Second))
+	}
 	head := fmt.Sprintf("Updated %s", plural(updated, "package"))
 	if updated < s.total {
 		head = fmt.Sprintf("Updated %d of %s", updated, plural(s.total, "package"))
@@ -449,7 +453,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(counts) > 0 {
 		head += " (" + m.countsText(counts) + ")"
 	}
-	parts := []string{head + " in " + elapsed}
+	parts := []string{head + elapsed}
 	if s.dropped > 0 {
 		parts = append(parts, fmt.Sprintf("stopped: %d not started", s.dropped))
 	}
@@ -539,7 +543,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	// a failure names its packages only there.
 	for _, c := range []string{
 		candidate(parts[0], true, problems, skippedLong),
-		candidate(plain+" in "+elapsed, true, problems, skippedLong),
+		candidate(plain+elapsed, true, problems, skippedLong),
 		candidate(plain, true, problems, skippedLong),
 		candidate(plain, isErr, problems, skippedLong),
 		candidate(plain, isErr, problems, skippedShort),
@@ -559,11 +563,23 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 // the lockfiles". On All Projects r does what R does; in a project it
 // covers that project.
 func (m *App) shownHint(touched []*ecoProject) string {
+	// Each update's reload loads the projects anew, so the run can hold
+	// several copies of one project: count each once, as loaded now.
 	var unique []*ecoProject
+	seen := map[string]bool{}
 	for _, p := range touched {
-		if !slices.Contains(unique, p) {
-			unique = append(unique, p)
+		key := ecoProjectKey(p)
+		if seen[key] {
+			continue
 		}
+		seen[key] = true
+		for _, current := range m.eco.projects {
+			if ecoProjectKey(current) == key {
+				p = current
+				break
+			}
+		}
+		unique = append(unique, p)
 	}
 	restores := slices.ContainsFunc(unique, workspaceRestore)
 	var others []*ecoProject
