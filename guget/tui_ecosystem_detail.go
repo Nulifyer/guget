@@ -55,7 +55,11 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(m.ctx.Spinner.View() + " " + styleAccent.Render("Loading package data...") + "\n\n")
 	}
 	if row.err != nil {
-		s.WriteString(styleRed.Render(wordWrap("Error: "+logging.RedactCredentials(row.err.Error()), w)) + "\n\n")
+		// The status row's words, not the Go error chain; the log has
+		// that.
+		problem := sentence(sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error())))
+		s.WriteString(styleRed.Render("Lookup failed") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(problem+" Ctrl+R retries; l shows the log.", w)) + "\n\n")
 	}
 	if e.Unchecked != "" {
 		s.WriteString(styleMuted.Render("Not checked") + "\n")

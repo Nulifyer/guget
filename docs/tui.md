@@ -662,7 +662,8 @@ again, including the ones that failed.
 The log has one line for each source with the number of its packages that
 failed and the first error. `u` or `a` on such a package says the same, for
 example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
-for logs`.
+for logs`, and the detail panel shows it under **Lookup failed** in the same
+words.
 
 ## Other ecosystems
 
