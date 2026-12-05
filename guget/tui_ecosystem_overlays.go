@@ -175,7 +175,7 @@ func (s *ecoVersionPicker) Render() string {
 		rowStyle, prefix := styleGreen, "  "
 		switch {
 		case selected:
-			rowStyle, prefix = styleAccentBold, "▶ "
+			rowStyle, prefix = styleAccentBold, glyph("▶")+" "
 		case len(v.Advisories) > 0:
 			rowStyle = advisoryStyle(v.Advisories)
 		case !usable:
@@ -372,7 +372,7 @@ func (s *ecoChooser) Render() string {
 		prefix := "  "
 		labelStyle := styleText
 		if i == s.cursor {
-			prefix = styleAccent.Render("▶ ")
+			prefix = styleAccent.Render(glyph("▶") + " ")
 			labelStyle = styleAccentBold
 		}
 		if item.disabled {

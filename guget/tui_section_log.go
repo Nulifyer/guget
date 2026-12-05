@@ -458,9 +458,9 @@ func spansString(spans []history.Span, styled bool) string {
 	var b strings.Builder
 	for _, s := range spans {
 		if styled {
-			b.WriteString(historyStyle(s.Style).Render(s.Text))
+			b.WriteString(historyStyle(s.Style).Render(glyph(s.Text)))
 		} else {
-			b.WriteString(s.Text)
+			b.WriteString(glyph(s.Text))
 		}
 	}
 	return b.String()

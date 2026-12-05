@@ -438,8 +438,8 @@ func sectionTallies(rows []packageRow) string {
 	var parts []string
 	for _, status := range []model.Status{model.StatusVulnerable, model.StatusFailed, model.StatusDeprecated, model.StatusLatest, model.StatusUpdate} {
 		if counts[status] > 0 {
-			glyph := statusGlyphs[status]
-			parts = append(parts, glyph.style.Render(fmt.Sprintf("%s%d", glyph.icon, counts[status])))
+			mark := statusGlyphs[status]
+			parts = append(parts, mark.style.Render(fmt.Sprintf("%s%d", glyph(mark.icon), counts[status])))
 		}
 	}
 	return strings.Join(parts, " ")

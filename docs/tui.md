@@ -641,6 +641,13 @@ A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
 The help overlay (`?`) repeats these markers and the Available convention under
 **Package list**.
 
+The legacy Windows console (conhost, outside Windows Terminal and terminals
+that set `TERM_PROGRAM`) uses Consolas or Lucida Console, which lack some of
+these glyphs. There guget draws `»` for `⇑`, `•` for the project bullet `◦`,
+`◊` for the All Projects marker `◈`, `→` after a link instead of `↗`, `>` for
+the selected row of a picker, and `> Cancel <` for the focused button. The
+help overlay shows the glyphs the terminal draws.
+
 `▲` and the vulnerabilities in the detail panel follow NuGet audit, as
 restore reports them: each project's `NuGetAudit`, `NuGetAuditLevel`, and
 `NuGetAuditSuppress` apply, and the vulnerability data of the audit sources

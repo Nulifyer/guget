@@ -593,7 +593,7 @@ func (s *releaseNotesOverlay) Render() string {
 		for i, rel := range s.ghReleases {
 			tag := truncate(rel.TagName, maxTagW)
 			if i == s.ghCursor {
-				allLeft = append(allLeft, styleAccent.Render("▶ "+tag))
+				allLeft = append(allLeft, styleAccent.Render(glyph("▶")+" "+tag))
 			} else {
 				allLeft = append(allLeft, styleSubtle.Render("  "+tag))
 			}
@@ -605,7 +605,7 @@ func (s *releaseNotesOverlay) Render() string {
 		for i, ver := range s.nsVersions {
 			tag := truncate(ver, maxTagW)
 			if i == s.nsCursor {
-				allLeft = append(allLeft, styleAccent.Render("▶ "+tag))
+				allLeft = append(allLeft, styleAccent.Render(glyph("▶")+" "+tag))
 			} else {
 				allLeft = append(allLeft, styleSubtle.Render("  "+tag))
 			}

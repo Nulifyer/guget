@@ -354,7 +354,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 		line := ""
 		prefix := "  "
 		if selected && focused {
-			prefix = styleAccent.Render("▶ ")
+			prefix = styleAccent.Render(glyph("▶") + " ")
 		}
 		line += prefix + icon + " " + name + current
 

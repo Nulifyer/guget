@@ -55,7 +55,7 @@ func (s *helpOverlay) refreshView() {
 	}
 	packageList := [][2]string{
 		{"↑", "update available; u applies it"},
-		{"⇑", "update available, and a newer stable version exists that a target framework cannot use"},
+		{glyph("⇑"), "update available, and a newer stable version exists that a target framework cannot use"},
 		{"✓", "up to date under the update target"},
 		{"▲  ~", "an installed version is vulnerable / deprecated"},
 		{"!", "an installed version does not support a target framework of its project"},

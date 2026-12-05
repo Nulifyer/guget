@@ -44,8 +44,8 @@ func linkMouseRegions(content string) []mouseRegion {
 		}
 		closeStart := textStart + relClose
 		end := closeStart + len(osc8Close)
-		if strings.HasPrefix(content[end:], " "+glyphExternalLink) {
-			end += len(" " + glyphExternalLink)
+		if strings.HasPrefix(content[end:], " "+glyph("↗")) {
+			end += len(" " + glyph("↗"))
 		}
 
 		if url != "" {

@@ -356,7 +356,7 @@ func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, 
 		r := s.ecoResults[i]
 		prefix, idStyle := "  ", styleText
 		if i == s.cursor {
-			prefix, idStyle = styleAccent.Render("▶ "), styleAccentBold
+			prefix, idStyle = styleAccent.Render(glyph("▶")+" "), styleAccentBold
 		}
 		source := ""
 		if r.Source != "" {

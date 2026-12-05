@@ -117,10 +117,10 @@ func projectTitle(item projectItem, width int) string {
 		return title
 	}
 	if item.isAll() {
-		return truncate(glyphAllProjects+" All", width)
+		return truncate(glyph("◈")+" All", width)
 	}
 	name := strings.TrimSuffix(item.name, filepath.Ext(item.name))
-	return "◦ " + fitProjectName(name, max(0, width-2))
+	return glyph("◦") + " " + fitProjectName(name, max(0, width-2))
 }
 
 // fitProjectName shortens a project name to width cells. The last

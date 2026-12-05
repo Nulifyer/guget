@@ -235,7 +235,7 @@ func markFocusedButton(line string, buttons []overlayButton, focus int) string {
 	for i, b := range buttons {
 		label := "[ " + b.label + " ]"
 		if i == focus {
-			line = strings.Replace(line, styleAccentBold.Render(label), styleAccentBold.Render("▸ "+b.label+" ◂"), 1)
+			line = strings.Replace(line, styleAccentBold.Render(label), styleAccentBold.Render(glyph("▸")+" "+b.label+" "+glyph("◂")), 1)
 		} else {
 			line = strings.Replace(line, styleAccentBold.Render(label), styleSubtle.Render(label), 1)
 		}
@@ -315,23 +315,44 @@ func hyperlink(url, text string) string {
 	if !hyperlinkEnabled || url == "" {
 		return text
 	}
-	return hyperlinkBare(url, text) + " " + glyphExternalLink
+	return hyperlinkBare(url, text) + " " + glyph("↗")
 }
 
-// glyphAllProjects marks All Projects, and glyphExternalLink follows a
-// link. The fonts of the legacy Windows console (Consolas, Lucida
-// Console) have neither "◈" nor "↗" and draw a box, so there they are
-// "◊" and "→", which those fonts have.
-var glyphAllProjects, glyphExternalLink = consoleGlyphs(runtime.GOOS, os.Getenv)
+// legacyConsole is the legacy Windows console: Windows outside Windows
+// Terminal (WT_SESSION) and outside terminals that say who they are
+// (TERM_PROGRAM), such as VS Code's. Its fonts, Consolas and Lucida
+// Console, lack some of the glyphs the TUI draws, and draw a box instead.
+var legacyConsole = isLegacyConsole(runtime.GOOS, os.Getenv)
 
-// consoleGlyphs chooses the glyphs for the terminal: the legacy console
-// is Windows outside Windows Terminal (WT_SESSION) and outside terminals
-// that say who they are (TERM_PROGRAM), such as VS Code's.
-func consoleGlyphs(goos string, getenv func(string) string) (allProjects, externalLink string) {
-	if goos == "windows" && getenv("WT_SESSION") == "" && getenv("TERM_PROGRAM") == "" {
-		return "◊", "→"
+func isLegacyConsole(goos string, getenv func(string) string) bool {
+	return goos == "windows" && getenv("WT_SESSION") == "" && getenv("TERM_PROGRAM") == ""
+}
+
+// legacyConsoleGlyphs replaces, in the legacy console, each glyph the TUI
+// draws that Consolas or Lucida Console lacks. The replacements are glyphs
+// both fonts draw: ASCII, Latin-1 and Windows-1252, or glyphs a review saw
+// drawn in both (box drawing, braille, ▲ ↑ ✓ ✗ ◊ →). Each keeps its
+// meaning apart: » marks a newer major and is no other package marker.
+// TestEveryDrawnGlyphHasALegacyConsoleFallback keeps the table complete.
+var legacyConsoleGlyphs = map[string]string{
+	"◈": "◊", // All Projects
+	"↗": "→", // follows a link
+	"⇑": "»", // a newer stable version a target framework cannot use
+	"◦": "•", // a project
+	"▶": ">", // the selected row of a picker
+	"▸": ">", // the focused button, left
+	"◂": "<", // the focused button, right
+	"⏱": "!", // a command that ran out of time, in the log
+}
+
+// glyph is g, or its legacy console replacement there.
+func glyph(g string) string {
+	if legacyConsole {
+		if r, ok := legacyConsoleGlyphs[g]; ok {
+			return r
+		}
 	}
-	return "◈", "↗"
+	return g
 }
 
 func hyperlinkBare(url, text string) string {

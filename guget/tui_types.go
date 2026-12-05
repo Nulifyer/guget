@@ -402,9 +402,9 @@ func (p projectItem) isAll() bool { return p.eco == nil }
 
 func (p projectItem) Title() string {
 	if p.isAll() {
-		return glyphAllProjects + " All Projects"
+		return glyph("◈") + " All Projects"
 	}
-	return "◦ " + p.name
+	return glyph("◦") + " " + p.name
 }
 
 func (p projectItem) Description() string {
@@ -447,7 +447,7 @@ func (r packageRow) statusIcon() string {
 	if r.rule != nil {
 		return ""
 	}
-	return statusGlyphs[r.model().Status()].icon
+	return glyph(statusGlyphs[r.model().Status()].icon)
 }
 
 func (r packageRow) statusStyle() style.Style {
