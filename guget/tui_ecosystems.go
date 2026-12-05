@@ -660,7 +660,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	}
 	first := len(m.eco.projects) == 0
 	if len(msg.projects) == 0 && first && m.eco.filter == "" {
-		m.resetPending(nil, false)
+		m.resetPending(nil, false, false)
 		m.logReloaded()
 		return nil // nothing to show or clear
 	}
@@ -681,7 +681,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	}
 	m.eco.projects = msg.projects
 	prior := loadProgress{done: m.ctx.LoadingDone, total: m.ctx.LoadingTotal, started: m.eco.loadStarted, pending: m.ctx.PendingPackages}
-	m.resetPending(msg.projects, first)
+	m.resetPending(msg.projects, first, msg.reassess)
 	if m.eco.filter != "" && !slices.Contains(m.presentEcosystems(), m.eco.filter) {
 		m.eco.filter = ""
 	}
@@ -739,13 +739,14 @@ func (m *App) carryOnLoad(prior loadProgress, fresh []ecosystem.Adapter) {
 // resetPending starts counting the packages projects wait for: every
 // dependency from a registry without a current assessment. first is set
 // on the first load, which the footer shows as loading the workspace's
-// packages.
-func (m *App) resetPending(projects []*ecoProject, first bool) {
+// packages. retry is set when the load asks the sources again, so failed
+// lookups are made again too.
+func (m *App) resetPending(projects []*ecoProject, first, retry bool) {
 	m.eco.pending = make(map[string]int)
 	m.ctx.PendingPackages = set.New[string]()
 	for _, p := range projects {
 		for i, dep := range p.project.Dependencies {
-			if !model.FromRegistry(dep) || dep.Role == ecosystem.RoleDownload || (i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i])) {
+			if !model.FromRegistry(dep) || dep.Role == ecosystem.RoleDownload || !p.awaitsLookup(i, retry) {
 				continue // not fetched, not listed, or already known
 			}
 			m.eco.pending[dep.Name]++
@@ -757,6 +758,15 @@ func (m *App) resetPending(projects []*ecoProject, first bool) {
 	m.eco.loadStarted = m.timeNow()
 	m.eco.loadEnded = false
 	m.eco.reportLoad = first || m.activeReload.reason == manualReloadReason
+}
+
+// awaitsLookup reports whether dependency i of p waits for a lookup: it
+// has no assessment or a stale one, or, when retry is set because the
+// load asks the sources again (Ctrl+R, a NuGet.Config change), a failed
+// one. The load ends, and reports its failures, when every such answer
+// has come.
+func (p *ecoProject) awaitsLookup(i int, retry bool) bool {
+	return i >= len(p.assessments) || (i < len(p.stale) && p.stale[i]) || (retry && p.assessments[i].Err != "")
 }
 
 // arrived counts dependency i of p as assessed.
@@ -982,7 +992,8 @@ func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 	msg.projects = projects
 	for i, p := range msg.projects {
 		for j := range p.project.Dependencies {
-			if j >= len(p.assessments) || (j < len(p.stale) && p.stale[j]) || p.assessments[j].AdvisoriesPending {
+			// A dependency the load did not count is ignored by arrived.
+			if p.awaitsLookup(j, true) || p.assessments[j].AdvisoriesPending {
 				m.arrived(p, j)
 			}
 		}

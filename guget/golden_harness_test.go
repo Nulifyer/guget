@@ -282,6 +282,9 @@ func goldenKey(name string) ui.Key {
 	case "space":
 		return ui.Key{Code: ' ', Text: " "}
 	}
+	if rest, ok := strings.CutPrefix(name, "ctrl+"); ok && len(rest) == 1 {
+		return ui.Key{Code: rune(rest[0]), Mod: ui.ModCtrl}
+	}
 	r := []rune(name)
 	if len(r) != 1 {
 		panic("unknown key " + name)

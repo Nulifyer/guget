@@ -331,6 +331,26 @@ func TestSilentSourceIsGivenUpAndReported(t *testing.T) {
 	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✗ Cannot update C: ") || !strings.Contains(status, "did not answer; ctrl+r retries") {
 		t.Fatalf("u on C: %q", status)
 	}
+
+	// The retry the status offers fails the same way: its result is the
+	// same error, not a tick.
+	g.handleKey("ctrl+r")
+	g.pumpUntil("the retry", 15*time.Second, func() bool {
+		return !g.m.ctx.Reloading && g.m.ctx.PendingPackages.Len() == 0 && strings.HasPrefix(g.m.ctx.StatusLine, "✗ 1 of 3")
+	})
+	if !g.m.ctx.StatusIsErr || !strings.HasSuffix(g.m.ctx.StatusLine, "; ctrl+r retries · l for logs") {
+		t.Fatalf("after ctrl+r: %q", g.m.ctx.StatusLine)
+	}
+
+	// A reload that keeps the package data, such as one after a disk
+	// change, does not ask the source again and so does not wait for it.
+	g.handle(reloadRequestedMsg{reason: "disk changes detected", automatic: true})
+	g.pumpUntil("the automatic reload", 5*time.Second, func() bool {
+		return !g.m.ctx.Reloading && !g.m.eco.loading
+	})
+	if n := g.m.ctx.PendingPackages.Len(); n != 0 {
+		t.Fatalf("the automatic reload waits for %d packages: %q", n, statusRow(g.m))
+	}
 }
 
 // A load whose sources failed ends on an error status naming them. The
