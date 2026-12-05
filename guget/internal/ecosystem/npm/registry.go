@@ -379,8 +379,9 @@ func publishedList(doc *packument, name string, gate *releaseGate, now time.Time
 
 // recommended is the version npm installs for a new dependency and shows
 // as npm outdated's Latest: doc's latest dist-tag, or, when that version is
-// deprecated, what npm-pick-manifest picks for "*" instead (the highest
-// version not deprecated). Empty when the tag names no published version.
+// deprecated, what npm-pick-manifest picks for "*" instead: the highest
+// stable version, preferring versions that are not deprecated. Empty when
+// the tag names no published version.
 func recommended(doc *packument) string {
 	latest := doc.DistTags["latest"]
 	meta, ok := doc.Versions[latest]
@@ -390,10 +391,28 @@ func recommended(doc *packument) string {
 	if _, err := npmsemver.Parse(latest); err != nil {
 		return ""
 	}
-	if meta.isDeprecated() {
-		return pickVersion(doc, "*", func(string) bool { return true })
+	if !meta.isDeprecated() {
+		return latest
 	}
-	return latest
+	var best npmsemver.Version
+	bestRaw, bestDeprecated := "", true
+	for raw, m := range doc.Versions {
+		v, err := npmsemver.Parse(raw)
+		if err != nil || v.IsPrerelease() {
+			continue
+		}
+		deprecated := m.isDeprecated()
+		switch {
+		case bestRaw == "",
+			bestDeprecated && !deprecated,
+			bestDeprecated == deprecated && npmsemver.Compare(v, best) > 0:
+			best, bestRaw, bestDeprecated = v, raw, deprecated
+		}
+	}
+	if bestRaw == "" {
+		return latest
+	}
+	return bestRaw
 }
 
 // gateFilter reports which versions of name a release-age gate lets the
