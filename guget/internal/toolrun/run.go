@@ -207,6 +207,17 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay
 
+	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
+		starting(c)
+	}
+	// The step exists before the output pipes' readers start, which read it.
+	step := history.FromContext(ctx).StartStep(name, c.Dir)
+	info, failure := logging.Info, logging.Error
+	if step != nil {
+		// The action shows the run; the log keeps the detail for debugging.
+		info, failure = logging.Debug, logging.Debug
+	}
+
 	file, direct := o.Output.(*os.File)
 	_, terminalInput := o.Stdin.(*os.File)
 	var lines *lineLog
@@ -216,7 +227,7 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	// when a process the tool started still holds them open.
 	var outputs pipes
 	if !direct {
-		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output}
+		lines = &lineLog{tool: toolName(c.Argv[0]), capture: o.Capture, also: o.Output, step: step}
 		var err error
 		if o.Stdout {
 			cmd.Stdout, err = outputs.add(&stdout)
@@ -229,6 +240,7 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		}
 		if err != nil {
 			outputs.abandon()
+			step.End(history.Failed, "could not start", nil)
 			return Result{Err: fmt.Errorf("starting %s: %w", name, err)}
 		}
 	} else {
@@ -240,18 +252,6 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	group := newProcessTree(cmd, !direct && !terminalInput)
 	cmd.Cancel = func() error { return group.stop(quitting(ctx)) }
 
-	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
-		starting(c)
-	}
-	step := history.FromContext(ctx).StartStep(name, c.Dir)
-	info, failure := logging.Info, logging.Error
-	if step != nil {
-		// The action shows the run; the log keeps the detail for debugging.
-		info, failure = logging.Debug, logging.Debug
-	}
-	if lines != nil {
-		lines.step = step
-	}
 	if c.Dir != "" {
 		info("%sstarted %s (in %s)", prefix, name, c.Dir)
 	} else {
