@@ -9,16 +9,18 @@ import (
 	"strings"
 	"testing"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
 const minimalProject = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`
 
-func parseTestProjects(t *testing.T, paths ...string) []*ParsedProject {
+func parseTestProjects(t *testing.T, paths ...string) []*msbuild.ParsedProject {
 	t.Helper()
-	var projects []*ParsedProject
+	var projects []*msbuild.ParsedProject
 	for _, path := range paths {
-		project, err := ParseCsproj(path)
+		project, err := msbuild.ParseCsproj(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,7 +29,7 @@ func parseTestProjects(t *testing.T, paths ...string) []*ParsedProject {
 	return projects
 }
 
-func sourceSummary(sources []NugetSource) []string {
+func sourceSummary(sources []nugetconfig.Source) []string {
 	var summary []string
 	for _, source := range sources {
 		summary = append(summary, source.Name+"="+source.URL)
@@ -54,7 +56,7 @@ func TestResolveWorkspaceSourcesAppliesProjectRestoreSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	feed := filepath.Join(root, "feed")
-	want := []NugetSource{
+	want := []nugetconfig.Source{
 		{Name: "company", URL: "https://company.test/index.json", Username: "ci", Password: "company-token"},
 		{Name: feed, URL: feed},
 	}
@@ -78,7 +80,7 @@ func TestResolveWorkspaceSourcesExpandsEnvironmentCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []NugetSource{
+	want := []nugetconfig.Source{
 		{Name: "config", URL: "https://config.test/index.json", Username: "ci-user", Password: "config-token-value"},
 		{Name: "env", URL: "https://env.test/index.json", Username: "env-user", Password: "env-token-value"},
 	}

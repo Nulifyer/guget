@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
 const contosoProject = `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Contoso.Lib" Version="1.0.0" /></ItemGroup></Project>`
@@ -84,7 +86,7 @@ func TestResolveWorkspaceSourcesScopesProjectsByTheirOwnConfiguration(t *testing
 	// pattern decides.
 	for _, check := range []struct {
 		project string
-		source  NugetSource
+		source  nugetconfig.Source
 		id      string
 		allowed bool
 	}{
@@ -194,7 +196,7 @@ func TestScopedMetadataSharesFetchesForTheSameSources(t *testing.T) {
 		t.Fatalf("scopes = %v", scopes)
 	}
 	// Secure maps Shared.Lib to public and Other has only public: one fetch.
-	byScope := fetchScopedPackageMetadata(context.Background(), services, mapping, "Shared.Lib", scopes)
+	byScope := feed.FetchScopedPackageMetadata(context.Background(), services, mapping, "Shared.Lib", scopes)
 	feeds.mu.Lock()
 	requests := feeds.requests["public"] + feeds.requests["private"]
 	feeds.mu.Unlock()

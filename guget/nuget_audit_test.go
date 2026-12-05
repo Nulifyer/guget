@@ -12,7 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 // auditServer serves NuGet V3 feeds for audit tests. A feed at /NAME/ has a
@@ -298,14 +301,14 @@ func TestListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
 func TestVulnerabilityDataIsDownloadedOncePerSource(t *testing.T) {
 	server := newAuditServer(t)
 	server.setPages("audit", map[string]string{"base": contosoAdvisories})
-	source := vulnerabilitySource{Source: NugetSource{Name: "audit", URL: server.url("audit")}, Audit: true}
+	source := nugetconfig.VulnerabilitySource{Source: nugetconfig.Source{Name: "audit", URL: server.url("audit")}, Audit: true}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			info := &PackageInfo{ID: "Contoso.Lib", Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0")}, {SemVer: ParseSemVer("2.0.0")}}}
-			got := withKnownVulnerabilities(context.Background(), []vulnerabilitySource{source}, packageMetadata{Info: info})
+			info := &feed.PackageInfo{ID: "Contoso.Lib", Versions: []feed.PackageVersion{{SemVer: nugetversion.ParseSemVer("1.0.0")}, {SemVer: nugetversion.ParseSemVer("2.0.0")}}}
+			got := feed.WithKnownVulnerabilities(context.Background(), []nugetconfig.VulnerabilitySource{source}, feed.PackageMetadata{Info: info})
 			if len(got.Info.Versions[0].Vulnerabilities) != 3 || len(got.Info.Versions[1].Vulnerabilities) != 0 || len(info.Versions[0].Vulnerabilities) != 0 {
 				t.Errorf("versions = %+v; the input must stay unchanged", got.Info.Versions)
 			}
@@ -326,13 +329,13 @@ func TestVulnerabilityDataIsDownloadedOncePerSource(t *testing.T) {
 func TestProjectAuditSettings(t *testing.T) {
 	for _, test := range []struct {
 		properties string
-		want       projectAudit
+		want       msbuild.ProjectAudit
 	}{
-		{"", projectAudit{}},
-		{"<NuGetAudit>disable</NuGetAudit>", projectAudit{Disabled: true}},
-		{"<NuGetAudit>enable</NuGetAudit><NuGetAuditLevel>Moderate</NuGetAuditLevel>", projectAudit{MinSeverity: 1}},
-		{"<NuGetAudit>maybe</NuGetAudit><NuGetAuditLevel>severe</NuGetAuditLevel>", projectAudit{}}, // NU1014: NuGet keeps the defaults
-		{"<NuGetAuditLevel> critical </NuGetAuditLevel>", projectAudit{MinSeverity: 3}},
+		{"", msbuild.ProjectAudit{}},
+		{"<NuGetAudit>disable</NuGetAudit>", msbuild.ProjectAudit{Disabled: true}},
+		{"<NuGetAudit>enable</NuGetAudit><NuGetAuditLevel>Moderate</NuGetAuditLevel>", msbuild.ProjectAudit{MinSeverity: 1}},
+		{"<NuGetAudit>maybe</NuGetAudit><NuGetAuditLevel>severe</NuGetAuditLevel>", msbuild.ProjectAudit{}}, // NU1014: NuGet keeps the defaults
+		{"<NuGetAuditLevel> critical </NuGetAuditLevel>", msbuild.ProjectAudit{MinSeverity: 3}},
 	} {
 		dir := t.TempDir()
 		path := writeCLIProject(t, dir, "App", auditProjectXML(test.properties, ""))
@@ -340,19 +343,19 @@ func TestProjectAuditSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := auditSettings(path, evaluation); fmt.Sprint(got) != fmt.Sprint(test.want) {
+		if got := msbuild.AuditSettings(path, evaluation); fmt.Sprint(got) != fmt.Sprint(test.want) {
 			t.Errorf("%s: %+v, want %+v", test.properties, got, test.want)
 		}
 	}
-	audit := projectAudit{MinSeverity: 2, Suppressed: []string{advisoryA}}
+	audit := msbuild.ProjectAudit{MinSeverity: 2, Suppressed: []string{advisoryA}}
 	for _, test := range []struct {
-		advisory PackageVulnerability
+		advisory feed.PackageVulnerability
 		want     bool
 	}{
-		{PackageVulnerability{AdvisoryURL: advisoryA, Severity: 3}, false},
-		{PackageVulnerability{AdvisoryURL: strings.ToUpper(advisoryA), Severity: 3}, true}, // suppressions match exactly
-		{PackageVulnerability{AdvisoryURL: advisoryB, Severity: 1}, false},
-		{PackageVulnerability{AdvisoryURL: advisoryB, Severity: 9}, true}, // unknown severity passes the level
+		{feed.PackageVulnerability{AdvisoryURL: advisoryA, Severity: 3}, false},
+		{feed.PackageVulnerability{AdvisoryURL: strings.ToUpper(advisoryA), Severity: 3}, true}, // suppressions match exactly
+		{feed.PackageVulnerability{AdvisoryURL: advisoryB, Severity: 1}, false},
+		{feed.PackageVulnerability{AdvisoryURL: advisoryB, Severity: 9}, true}, // unknown severity passes the level
 	} {
 		if got := audit.Reports(int(test.advisory.Severity), test.advisory.AdvisoryURL); got != test.want {
 			t.Errorf("reports(%+v) = %v, want %v", test.advisory, got, test.want)

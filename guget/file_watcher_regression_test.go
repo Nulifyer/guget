@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 func TestWorkspaceWatchDetectsContentWithPreservedMetadata(t *testing.T) {
@@ -166,7 +168,7 @@ func TestWorkspaceInputPathsIncludeParentOwnersAndAncestorConfiguration(t *testi
 	base := t.TempDir()
 	root := filepath.Join(base, "nested")
 	owner := filepath.Join(base, "common.targets")
-	snapshot := &workspaceSnapshot{ParsedProjects: []*ParsedProject{{FilePath: filepath.Join(root, "App.csproj"), AddTargets: []AddTarget{{FilePath: owner}}}}}
+	snapshot := &workspaceSnapshot{ParsedProjects: []*msbuild.ParsedProject{{FilePath: filepath.Join(root, "App.csproj"), AddTargets: []msbuild.AddTarget{{FilePath: owner}}}}}
 	paths := workspaceInputPaths(root, snapshot)
 	for _, want := range []string{owner, filepath.Join(base, "Directory.Packages.props"), filepath.Join(base, "NuGet.Config"), filepath.Join(root, "App.csproj")} {
 		if !slices.Contains(paths, want) {

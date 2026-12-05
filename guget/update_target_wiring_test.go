@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
 // TestAssessPackageMatchesTheOldComputation checks that assessPackage, now
@@ -13,7 +15,7 @@ func TestAssessPackageMatchesTheOldComputation(t *testing.T) {
 	policies := []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable, "bogus"}
 	inputs := append(equivalenceInputs(),
 		equivalenceInput{"no metadata", nil, testRefs("1.0.0"), targetsOf("net8.0")},
-		equivalenceInput{"no versions", &PackageInfo{ID: "Example"}, testRefs("1.0.0-beta"), targetsOf("net8.0")},
+		equivalenceInput{"no versions", &feed.PackageInfo{ID: "Example"}, testRefs("1.0.0-beta"), targetsOf("net8.0")},
 		equivalenceInput{"advisories", advisoryPackage(), testRefs("1.0.0", "1.1.0", "1.0"), targetsOf("net8.0")},
 	)
 	for _, input := range inputs {
@@ -26,7 +28,7 @@ func TestAssessPackageMatchesTheOldComputation(t *testing.T) {
 					t.Errorf("%s under %s: %s = %v, want %v", input.name, policy, field, g, w)
 				}
 			}
-			same := func(field string, w, g *PackageVersion) {
+			same := func(field string, w, g *feed.PackageVersion) {
 				if w != g {
 					t.Errorf("%s under %s: %s = %s, want %s (same entry)", input.name, policy, field, versionText(g), versionText(w))
 				}
@@ -53,14 +55,14 @@ func TestAssessPackageMatchesTheOldComputation(t *testing.T) {
 	}
 }
 
-func advisoryPackage() *PackageInfo {
+func advisoryPackage() *feed.PackageInfo {
 	info := testPackage("1.0.0", "1.1.0", "2.0.0")
 	for i := range info.Versions {
 		switch info.Versions[i].SemVer.String() {
 		case "1.0.0":
-			info.Versions[i].Vulnerabilities = []PackageVulnerability{{Severity: 2, AdvisoryURL: "https://example.test/a"}}
+			info.Versions[i].Vulnerabilities = []feed.PackageVulnerability{{Severity: 2, AdvisoryURL: "https://example.test/a"}}
 		case "1.1.0":
-			info.Versions[i].Deprecation = &PackageDeprecation{Reasons: []string{"Legacy"}}
+			info.Versions[i].Deprecation = &feed.PackageDeprecation{Reasons: []string{"Legacy"}}
 		}
 	}
 	return info
@@ -68,7 +70,7 @@ func advisoryPackage() *PackageInfo {
 
 // largeFeed is a feed the size of the biggest on nuget.org, with framework
 // lists, for comparing the cost of the two computations.
-func largeFeed() *PackageInfo {
+func largeFeed() *feed.PackageInfo {
 	var specs []string
 	for major := 1; major <= 40; major++ {
 		for minor := 0; minor < 40; minor++ {

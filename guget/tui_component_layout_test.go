@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/releasenotes"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -112,7 +113,7 @@ func TestGitHubCRLFNotesCannotOverwriteComponentBorders(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 120, Height: 30})
 	m.releaseNotes = newReleaseNotesOverlay(m, "Newtonsoft.Json — Release Notes")
 	m.releaseNotes.ghAvailable = true
-	m.releaseNotes.ghReleases = []GitHubRelease{{TagName: "13.0.4"}}
+	m.releaseNotes.ghReleases = []releasenotes.GitHubRelease{{TagName: "13.0.4"}}
 	m.releaseNotes.ghNotes = "## What's Changed\r\n\r\n* Fix - Fixed TimeOnly deserialization to support more formats\r\n"
 	m.releaseNotes.resizeViewport()
 	frame := m.Render()

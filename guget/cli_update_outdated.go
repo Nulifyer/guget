@@ -12,6 +12,10 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
@@ -22,8 +26,8 @@ import (
 // from the versions the NuGet sources of every target publish, and of
 // every project that takes its version from the same central file, for
 // the frameworks of all of them.
-func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*ParsedProject, owners []sharedOwner, policy UpdateTarget) (string, ExitCode) {
-	projects := append([]*ParsedProject(nil), targets...)
+func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*msbuild.ParsedProject, owners []nuget.SharedOwner, policy UpdateTarget) (string, ExitCode) {
+	projects := append([]*msbuild.ParsedProject(nil), targets...)
 	for _, owner := range owners {
 		for _, consumer := range owner.Consumers {
 			if !slices.Contains(projects, consumer) {
@@ -33,7 +37,7 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 	}
 	paths := make([]string, len(projects))
 	answered := false
-	frameworks := set.New[TargetFramework]()
+	frameworks := set.New[framework.TargetFramework]()
 	for i, project := range projects {
 		paths[i] = project.FilePath
 		if metadata.forProject(packageID, project.FilePath).Info != nil {
@@ -46,7 +50,7 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 	if !answered {
 		return "", inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
 	}
-	combined := intersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)])
+	combined := feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)])
 	if combined.Info == nil {
 		return "", inv.fail(ExitRefused, "edit refused: no version of %s is available from the NuGet sources of every project it would be added for (%s); pass --version", packageID, projectNames(projects))
 	}
@@ -57,7 +61,7 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 	return target.SemVer.String(), ExitSuccess
 }
 
-func projectNames(projects []*ParsedProject) string {
+func projectNames(projects []*msbuild.ParsedProject) string {
 	names := make([]string, len(projects))
 	for i, project := range projects {
 		names[i] = project.FileName
@@ -142,7 +146,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 		}
 	}
-	var targets []*ParsedProject
+	var targets []*msbuild.ParsedProject
 	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
 		var err error
 		if targets, err = mutationTargets(snapshot, doc.Workspace, rest, all, ""); err != nil {
@@ -155,8 +159,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// Ask every source about every direct package of the scope at once,
 	// NuGet's while the other ecosystems' registries answer.
 	type nugetCandidate struct {
-		project *ParsedProject
-		ref     PackageReference
+		project *msbuild.ParsedProject
+		ref     msbuild.PackageReference
 	}
 	var candidates []nugetCandidate
 	var requests []metadataRequest
@@ -215,7 +219,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	for _, c := range candidates {
-		target := latestVersionSelector(snapshot, func(project *ParsedProject) *PackageInfo {
+		target := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			return metadata.forProject(c.ref.Name, project.FilePath).Info
 		}, policy)
 		if _, outdated := target(c.project, c.ref); !outdated {

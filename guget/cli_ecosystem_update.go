@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -123,14 +124,14 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	for i, change := range up.changes {
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
-		doc.Changes = append(doc.Changes, planRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path})
+		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path})
 	}
 	// A move inside the declared spec changes the lockfile alone; list it
 	// once per lockfile and version.
-	moveRows := make(map[planRow]bool)
+	moveRows := make(map[nuget.PlanRow]bool)
 	for i, ref := range up.moved {
 		dep := ref.project.project.Dependencies[ref.index]
-		row := planRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.movedVersions[i], Path: ref.project.project.Lockfile}
+		row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.movedVersions[i], Path: ref.project.project.Lockfile}
 		if !moveRows[row] {
 			moveRows[row] = true
 			doc.Changes = append(doc.Changes, row)
@@ -146,7 +147,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			continue
 		}
 		seen[dep.VersionOwner] = true
-		doc.Changes = append(doc.Changes, planRow{Operation: unchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner})
+		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: nuget.UnchangedOperation, Package: dep.Name, Version: up.unchangedVersions[i], Path: dep.VersionOwner})
 	}
 	seenPins := make(map[string]bool)
 	for _, ref := range up.pins {
@@ -155,7 +156,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			continue
 		}
 		seenPins[dep.VersionOwner] = true
-		doc.Changes = append(doc.Changes, planRow{Operation: pinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner})
+		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: nuget.PinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner})
 	}
 	doc.Skipped = up.skipped + len(up.pins)
 	touched := touchedByUpdate(up.changeRefs, projects, nil)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/releasenotes"
 	ui "github.com/nulifyer/guget/internal/ui"
 	input "github.com/nulifyer/guget/internal/ui/input"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -207,7 +208,7 @@ type openURLResultMsg struct {
 
 type releaseListReadyMsg struct {
 	requestID   int
-	releases    []GitHubRelease
+	releases    []releasenotes.GitHubRelease
 	err         error
 	owner       string // set when repo was discovered late (e.g. from nuspec)
 	repo        string
@@ -308,7 +309,7 @@ type releaseNotesOverlay struct {
 
 	// GitHub tab state
 	ghLoading  bool
-	ghReleases []GitHubRelease
+	ghReleases []releasenotes.GitHubRelease
 	ghCursor   int
 	ghNotes    string // body of selected release
 	ghNotesURL string // link to the release on GitHub

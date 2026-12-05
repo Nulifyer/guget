@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
@@ -20,11 +22,11 @@ type workspaceSnapshot struct {
 	FileRevisions  map[string]watchedFileState
 	InputRevisions map[string][sha256.Size]byte
 	ProjectDir     string
-	ParsedProjects []*ParsedProject
-	PropsProjects  []*ParsedProject
-	Sources        []NugetSource
-	SourceMapping  *PackageSourceMapping
-	NugetServices  []*NugetService
+	ParsedProjects []*msbuild.ParsedProject
+	PropsProjects  []*msbuild.ParsedProject
+	Sources        []nugetconfig.Source
+	SourceMapping  *nugetconfig.PackageSourceMapping
+	NugetServices  []*feed.NugetService
 	Unsupported    []unsupportedPackageArtifact
 	SolutionFiles  []string
 	// EcosystemFiles are the other ecosystems' manifests the walk found.
@@ -64,7 +66,7 @@ func loadWorkspaceReusingServices(ctx context.Context, projectDir string, opts w
 	}
 
 	for _, src := range snapshot.Sources {
-		svc, err := newDeferredNugetService(src, snapshot.Sources)
+		svc, err := feed.NewDeferredNugetService(src, snapshot.Sources)
 		if err != nil {
 			logging.Warn("Failed to initialise NuGet source [%s]: %v", src.Name, err)
 			continue
@@ -74,7 +76,7 @@ func loadWorkspaceReusingServices(ctx context.Context, projectDir string, opts w
 	if len(snapshot.NugetServices) == 0 {
 		logging.Warn("No metadata-capable NuGet sources are available; package inspection remains available")
 	}
-	DeduplicateADOUpstreams(snapshot.NugetServices)
+	feed.DeduplicateADOUpstreams(snapshot.NugetServices)
 	// Validate the local disk view before publication. Sources initialize only
 	// when metadata/search work needs them, after projects are already visible.
 	if err := validateWorkspaceSnapshot(snapshot); err != nil {
@@ -91,7 +93,7 @@ func scanWorkspace(projectDir string) (*workspaceSnapshot, error) {
 }
 
 func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspaceSnapshot, error) {
-	return scanWorkspaceWithParser(projectDir, opts, newProjectParser())
+	return scanWorkspaceWithParser(projectDir, opts, msbuild.NewProjectParser())
 }
 
 // Validate a whole disk view, including external owners discovered during parsing.
@@ -100,7 +102,7 @@ func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspace
 // after parsing. Parsing records the exact bytes it consumed, so an input first
 // discovered through an import is validated against that consumed revision
 // instead of costing another full scan.
-func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse func(string) (*ParsedProject, error)) (*workspaceSnapshot, error) {
+func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
 	fullProjectPath, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("getting absolute project directory: %w", err)
@@ -255,7 +257,7 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 
 var errWorkspaceInputsChanged = msbuild.ErrInputsChanged
 
-func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
+func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*msbuild.ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
 	logging.Info("Scanning workspace: %s", fullProjectPath)
 
 	projectFiles := tree.ProjectFiles
@@ -273,7 +275,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 	}
 
 	consumed := make(workspaceRevisionLedger)
-	var parsedProjects []*ParsedProject
+	var parsedProjects []*msbuild.ParsedProject
 	for _, file := range projectFiles {
 		project, err := parse(file)
 		if err != nil {
@@ -354,7 +356,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 // the revisions read before parsing and against every other parse in the same
 // attempt. The scan reads all inputs again after parsing, so this does not
 // reread files per project.
-func validateConsumedInputRevisions(project *ParsedProject, baseline map[string]watchedFileState, consumed workspaceRevisionLedger) error {
+func validateConsumedInputRevisions(project *msbuild.ParsedProject, baseline map[string]watchedFileState, consumed workspaceRevisionLedger) error {
 	for path, actual := range project.InputRevisions {
 		if expected, known := baseline[path]; known && expected.Hash != actual {
 			return fmt.Errorf("%w: %s consumed a different revision", errWorkspaceInputsChanged, path)
@@ -373,13 +375,13 @@ func validateConsumedInputRevisions(project *ParsedProject, baseline map[string]
 
 // Compare the exact bytes consumed and current bytes with the baseline. A later
 // restore of the original contents cannot disguise a different parsed revision.
-func validateProjectInputRevisions(project *ParsedProject, baseline map[string]watchedFileState) error {
+func validateProjectInputRevisions(project *msbuild.ParsedProject, baseline map[string]watchedFileState) error {
 	for path, actual := range project.InputRevisions {
 		if expected, known := baseline[path]; known && expected.Hash != actual {
 			return fmt.Errorf("%w: %s consumed a different revision", errWorkspaceInputsChanged, path)
 		}
 	}
-	for _, path := range projectInputPaths(project) {
+	for _, path := range msbuild.ProjectInputPaths(project) {
 		expected, known := baseline[path]
 		if !known {
 			continue
@@ -395,7 +397,7 @@ func validateProjectInputRevisions(project *ParsedProject, baseline map[string]w
 	return nil
 }
 
-func collectPropsProjects(parsedProjects []*ParsedProject) []*ParsedProject {
+func collectPropsProjects(parsedProjects []*msbuild.ParsedProject) []*msbuild.ParsedProject {
 	propsSet := make(map[string]bool)
 	for _, p := range parsedProjects {
 		for _, source := range p.PackageSources {
@@ -414,9 +416,9 @@ func collectPropsProjects(parsedProjects []*ParsedProject) []*ParsedProject {
 	}
 	sort.Strings(propsPaths)
 
-	var propsProjects []*ParsedProject
+	var propsProjects []*msbuild.ParsedProject
 	for _, propsPath := range propsPaths {
-		pp, err := ParsePropsAsProject(propsPath)
+		pp, err := msbuild.ParsePropsAsProject(propsPath)
 		if err != nil {
 			logging.Warn("Failed to parse props file %s as project: %v", propsPath, err)
 			continue
@@ -428,7 +430,7 @@ func collectPropsProjects(parsedProjects []*ParsedProject) []*ParsedProject {
 	return propsProjects
 }
 
-func distinctPackageNames(parsedProjects []*ParsedProject, propsProjects []*ParsedProject) []string {
+func distinctPackageNames(parsedProjects []*msbuild.ParsedProject, propsProjects []*msbuild.ParsedProject) []string {
 	set := set.New[string]()
 	for _, project := range parsedProjects {
 		for pkg := range project.Packages {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -78,7 +79,7 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
 		t.Fatal(err)
 	}
-	want := planRow{Operation: "update lockfile", Package: "serde", Version: "1.0.200", Path: lockfile}
+	want := nuget.PlanRow{Operation: "update lockfile", Package: "serde", Version: "1.0.200", Path: lockfile}
 	if len(plan.Changes) != 1 || plan.Changes[0] != want {
 		t.Fatalf("dry-run changes = %+v, want %+v", plan.Changes, want)
 	}

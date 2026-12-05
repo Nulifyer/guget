@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
@@ -31,7 +32,7 @@ func TestSearchPrereleaseDownloadsAndVerified(t *testing.T) {
 			`{"id":"Example.Other","version":"1.0.0"}]}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: request}, nil
 	})
-	newService := func(_ context.Context, source NugetSource) (*NugetService, error) {
+	newService := func(_ context.Context, source nugetconfig.Source) (*feed.NugetService, error) {
 		return feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: source.Name, SourceURL: source.URL, SearchBase: "https://packages.example.test/search", RegBase: "https://packages.example.test/registration/", Client: &http.Client{Transport: transport}}), nil
 	}
 	for _, test := range []struct {

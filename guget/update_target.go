@@ -4,6 +4,9 @@ import (
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/updates"
@@ -29,14 +32,14 @@ func updateTargetOrDefault(value string) UpdateTarget { return updates.PolicyOrD
 
 // InstalledAdvisory is a vulnerability reported for an installed version.
 type InstalledAdvisory struct {
-	Version SemVer
-	PackageVulnerability
+	Version nugetversion.SemVer
+	feed.PackageVulnerability
 }
 
 // InstalledDeprecation is the deprecation of an installed version.
 type InstalledDeprecation struct {
-	Version SemVer
-	*PackageDeprecation
+	Version nugetversion.SemVer
+	*feed.PackageDeprecation
 }
 
 // PackageAssessment is guget's judgement of one package in one scope: a
@@ -49,24 +52,24 @@ type PackageAssessment struct {
 	Prerelease bool
 	// Candidate is the newest listed version the policy allows, whether or
 	// not it is newer than what is installed; nil when none qualifies.
-	Candidate *PackageVersion
+	Candidate *feed.PackageVersion
 	// CandidateCompatibility is Candidate's framework compatibility with the
 	// scope's targets. Under stable it can be FrameworkIncompatible.
-	CandidateCompatibility FrameworkCompatibility
+	CandidateCompatibility framework.FrameworkCompatibility
 	// Target is Candidate when it is an update: no reference would move
 	// below its current version and at least one would move up. Nil when the
 	// scope is up to date under the policy.
-	Target *PackageVersion
+	Target *feed.PackageVersion
 	// Latest is the stable policy's choice, what the a key writes, whether
 	// or not it is newer; LatestTarget is Latest when it is an update.
-	Latest, LatestTarget *PackageVersion
+	Latest, LatestTarget *feed.PackageVersion
 	// LatestStable is the newest listed stable version, ignoring frameworks.
-	LatestStable *PackageVersion
+	LatestStable *feed.PackageVersion
 	// LatestVersion is the newest listed version, prerelease or not.
-	LatestVersion *PackageVersion
+	LatestVersion *feed.PackageVersion
 	// Installed are the distinct versions the scope uses, oldest first.
 	// Unknown versions (an unresolved float) are left out.
-	Installed []SemVer
+	Installed []nugetversion.SemVer
 	// Advisories and Deprecations apply to the installed versions, matched by
 	// NuGet version equality.
 	Advisories   []InstalledAdvisory
@@ -89,7 +92,7 @@ func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 // target never moves any reference below its current version, and the
 // prerelease rule follows the references at the newest installed version.
 // It does no I/O.
-func assessPackage(info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework], policy UpdateTarget) PackageAssessment {
+func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
 	policy = updateTargetOrDefault(string(policy))
 	a := PackageAssessment{Policy: policy}
 	if info == nil {
@@ -134,7 +137,7 @@ func assessPackage(info *PackageInfo, refs []PackageReference, frameworks set.Se
 		seen.Add(v.VersionKey())
 		a.Installed = append(a.Installed, v)
 	}
-	slices.SortFunc(a.Installed, SemVer.Compare)
+	slices.SortFunc(a.Installed, nugetversion.SemVer.Compare)
 	for _, installed := range a.Installed {
 		for _, v := range info.Versions {
 			if !v.SemVer.Equal(installed) {
@@ -154,7 +157,7 @@ func assessPackage(info *PackageInfo, refs []PackageReference, frameworks set.Se
 
 // listedVersion is the listed version of info that Choose named: the
 // entry itself, so callers can compare pointers. Nil for an empty name.
-func listedVersion(info *PackageInfo, version string) *PackageVersion {
+func listedVersion(info *feed.PackageInfo, version string) *feed.PackageVersion {
 	if version == "" {
 		return nil
 	}
@@ -173,7 +176,7 @@ func listedVersion(info *PackageInfo, version string) *PackageVersion {
 // NuGet specs name one version and dotnet package update crosses majors,
 // so the spec never limits an update. It also returns the versions in use,
 // which the assessment reports as Installed.
-func nugetUpdateInput(info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework]) (updates.Input, []SemVer) {
+func nugetUpdateInput(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework]) (updates.Input, []nugetversion.SemVer) {
 	in := updates.Input{
 		V:        nugetversion.Versioning{},
 		PastSpec: true,
@@ -192,7 +195,7 @@ func nugetUpdateInput(info *PackageInfo, refs []PackageReference, frameworks set
 	in.CompatOf = func(i int) ecosystem.Compatibility {
 		return nugetCompatibility(info.Versions[i].CompatibilityFor(frameworks))
 	}
-	var installed []SemVer
+	var installed []nugetversion.SemVer
 	for _, ref := range refs {
 		f := updates.Floor{Spec: ref.Requested, Pinned: ref.Locked}
 		if f.Spec == "" {
@@ -209,22 +212,22 @@ func nugetUpdateInput(info *PackageInfo, refs []PackageReference, frameworks set
 
 // nugetCompatibility maps NuGet's framework compatibility to the shared
 // scale.
-func nugetCompatibility(c FrameworkCompatibility) ecosystem.Compatibility {
+func nugetCompatibility(c framework.FrameworkCompatibility) ecosystem.Compatibility {
 	switch c {
-	case FrameworkCompatible:
+	case framework.FrameworkCompatible:
 		return ecosystem.Compatible
-	case FrameworkFallback:
+	case framework.FrameworkFallback:
 		return ecosystem.Fallback
 	}
 	return ecosystem.Incompatible
 }
 
 // compatibilityLabel is the CLI and JSON name of a compatibility level.
-func compatibilityLabel(c FrameworkCompatibility) string {
+func compatibilityLabel(c framework.FrameworkCompatibility) string {
 	switch c {
-	case FrameworkCompatible:
+	case framework.FrameworkCompatible:
 		return "compatible"
-	case FrameworkFallback:
+	case framework.FrameworkFallback:
 		return "fallback"
 	}
 	return "incompatible"
@@ -232,7 +235,7 @@ func compatibilityLabel(c FrameworkCompatibility) string {
 
 // rowVersion is the version ref resolves to: its own when it names one,
 // otherwise the newest of pkg's versions its range allows.
-func rowVersion(ref PackageReference, pkg *PackageInfo) SemVer {
+func rowVersion(ref msbuild.PackageReference, pkg *feed.PackageInfo) nugetversion.SemVer {
 	if ref.Version.IsValid() || pkg == nil {
 		return ref.Version
 	}
@@ -240,7 +243,7 @@ func rowVersion(ref PackageReference, pkg *PackageInfo) SemVer {
 	if expression == "" {
 		expression = ref.Version.Raw
 	}
-	if resolved, ok := resolveRequestedVersion(expression, pkg.Versions); ok {
+	if resolved, ok := feed.ResolveRequestedVersion(expression, pkg.Versions); ok {
 		return resolved
 	}
 	return ref.Version

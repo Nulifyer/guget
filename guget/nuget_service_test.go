@@ -6,14 +6,12 @@ import (
 	"testing"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
-func nugetOrgService(t *testing.T) *NugetService {
+func nugetOrgService(t *testing.T) *feed.NugetService {
 	t.Helper()
-	svc, err := NewNugetService(NugetSource{
-		Name: "nuget.org",
-		URL:  nugetconfig.DefaultSourceURL,
-	})
+	svc, err := feed.NewNugetService(nugetconfig.Source{Name: "nuget.org", URL: nugetconfig.DefaultSourceURL})
 	if err != nil {
 		t.Fatalf("NewNugetService(nuget.org): %v", err)
 	}

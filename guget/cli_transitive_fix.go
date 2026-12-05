@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -159,7 +160,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				written[c.Path] = true
 				changes = append(changes, c)
 				if !c.ReadOnly {
-					doc.Changes = append(doc.Changes, planRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: c.Path})
+					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: c.Path})
 				}
 			}
 			if len(chosen.Changes) > 0 && !slices.Contains(touched, set.owner) {
@@ -170,7 +171,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				if !moved[key] {
 					moved[key] = true
 					moves = append(moves, lockfileStep(set.owner, chosen.Commands))
-					doc.Changes = append(doc.Changes, planRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
+					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
 				}
 			}
 		}

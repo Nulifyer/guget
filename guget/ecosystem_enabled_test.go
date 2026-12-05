@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 func TestParseEcosystems(t *testing.T) {
@@ -107,7 +108,7 @@ func TestNuGetOffRefusesNuGetCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = scanWorkspaceOnce(root, tree, func(string) (*ParsedProject, error) {
+	_, _, err = scanWorkspaceOnce(root, tree, func(string) (*msbuild.ParsedProject, error) {
 		t.Fatal("parsed a .NET project with NuGet off")
 		return nil, nil
 	}, nil, workspaceScanOptions{})

@@ -151,7 +151,7 @@ func TestRegressionClosedNuSpecOverlayCancelsHTTP(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.releaseNotes = newReleaseNotesOverlay(m, "Example")
 	m.releaseNotes.activeTab = tabNuSpec
-	m.releaseNotes.notes = nuget.FeedNotes([]*NugetService{feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), FlatBase: server.URL})})
+	m.releaseNotes.notes = nuget.FeedNotes([]*feed.NugetService{feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), FlatBase: server.URL})})
 	m.releaseNotes.nsPkgID = "Example"
 	m.releaseNotes.nsVersions = []string{"2.0.0", "1.0.0"}
 	cmd := m.releaseNotes.selectCursor(1)

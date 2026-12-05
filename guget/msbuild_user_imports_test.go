@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -34,8 +36,8 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 			t.Setenv("XDG_DATA_HOME", data)
 			t.Setenv("LOCALAPPDATA", data)
 			m, _, path := newActionTestApp(t, "")
-			project, err := ParseCsproj(path)
-			if err != nil || !project.RequiresEvaluation || !canEditLiteralDeclaration(project, "A") {
+			project, err := msbuild.ParseCsproj(path)
+			if err != nil || !project.RequiresEvaluation || !nuget.CanEditLiteralDeclaration(project, "A") {
 				t.Fatal("fixture must use the static owner")
 			}
 			before := readFile(t, path)

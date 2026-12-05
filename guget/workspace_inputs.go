@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // Include every loaded package/import owner, plus ancestor configuration paths
@@ -14,8 +15,8 @@ func workspaceInputPaths(root string, snapshot *workspaceSnapshot) []string {
 	for path := range snapshot.InputRevisions {
 		paths[path] = struct{}{}
 	}
-	for _, project := range append(append([]*ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
-		for _, path := range projectInputPaths(project) {
+	for _, project := range append(append([]*msbuild.ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
+		for _, path := range msbuild.ProjectInputPaths(project) {
 			paths[path] = struct{}{}
 		}
 	}

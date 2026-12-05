@@ -5,7 +5,7 @@ package main
 // workspace scan's ParsedProjects, UpdateVersion against the TUI's
 // static-ownership edit plan, Assess plus updates.Choose against
 // assessPackage over the CLI's per-project metadata, for every policy, and
-// Restore against planRestore. The
+// Restore against nuget.PlanRestore. The
 // adapter is not wired in yet; these tests keep the two in step until it is.
 
 import (
@@ -19,6 +19,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/updates"
@@ -104,7 +106,7 @@ func adapterWorkspace(t *testing.T) (root string, feeds *testFeeds) {
 
 // loadBoth scans the workspace as the TUI does and loads it with the
 // adapter, pairing each adapter project with its ParsedProject.
-func loadBoth(t *testing.T, root string) (*workspaceSnapshot, *nuget.Adapter, []ecosystem.Project, []*ParsedProject) {
+func loadBoth(t *testing.T, root string) (*workspaceSnapshot, *nuget.Adapter, []ecosystem.Project, []*msbuild.ParsedProject) {
 	t.Helper()
 	snapshot, err := scanWorkspace(root)
 	if err != nil {
@@ -125,9 +127,9 @@ func loadBoth(t *testing.T, root string) (*workspaceSnapshot, *nuget.Adapter, []
 	if len(projects) != len(snapshot.ParsedProjects) {
 		t.Fatalf("Load found %d projects, the scan %d", len(projects), len(snapshot.ParsedProjects))
 	}
-	parsed := make([]*ParsedProject, len(projects))
+	parsed := make([]*msbuild.ParsedProject, len(projects))
 	for i, project := range projects {
-		at := slices.IndexFunc(snapshot.ParsedProjects, func(p *ParsedProject) bool { return p.FilePath == project.Manifest })
+		at := slices.IndexFunc(snapshot.ParsedProjects, func(p *msbuild.ParsedProject) bool { return p.FilePath == project.Manifest })
 		if at < 0 {
 			t.Fatalf("Load reported %s, which the scan did not find", project.Manifest)
 		}
@@ -156,7 +158,7 @@ func TestNuGetAdapterLoadMatchesWorkspaceScan(t *testing.T) {
 			if !slices.Contains(project.Inputs, p.FilePath) {
 				t.Errorf("Inputs lack the project file: %q", project.Inputs)
 			}
-			for _, path := range projectInputPaths(p) {
+			for _, path := range msbuild.ProjectInputPaths(p) {
 				if !slices.Contains(project.Inputs, path) {
 					t.Errorf("Inputs lack %s, which the scan watches", path)
 				}
@@ -196,7 +198,7 @@ func TestNuGetAdapterLoadMatchesWorkspaceScan(t *testing.T) {
 	}
 }
 
-func checkReference(t *testing.T, p *ParsedProject, ref PackageReference, d ecosystem.Dependency) {
+func checkReference(t *testing.T, p *msbuild.ParsedProject, ref msbuild.PackageReference, d ecosystem.Dependency) {
 	t.Helper()
 	declaration := p.Declarations[strings.ToLower(ref.Name)]
 	wantKind := "PackageReference"
@@ -277,7 +279,7 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 				t.Errorf("%s %s: UpdateVersion: %v", project.Name, d.Name, err)
 				continue
 			}
-			plan, _, _, err := planPackageMutation("update", d.Name, "9.0.0", []mutationTarget{{project: parsed[i]}}, mutationOptions{staticOwnership: true, runner: refusingRunner{}})
+			plan, _, _, err := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{StaticOwnership: true, Runner: refusingRunner{}})
 			if err != nil {
 				t.Errorf("%s %s: the TUI's plan refuses what the adapter allows: %v", project.Name, d.Name, err)
 				continue
@@ -323,7 +325,7 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 			requests[at].Projects = append(requests[at].Projects, p.FilePath)
 		}
 	}
-	metadata := (&cliRuntime{newService: NewNugetServiceContext}).fetchCLIMetadata(ctx, snapshot, requests)
+	metadata := (&cliRuntime{newService: feed.NewNugetServiceContext}).fetchCLIMetadata(ctx, snapshot, requests)
 
 	compared := 0
 	for i, project := range projects {
@@ -354,7 +356,7 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 			// taking it from there, as the TUI's rows always required.
 			frameworks := p.TargetFrameworks
 			if owner := p.SourceFileForPackage(d.Name); owner != p.FilePath {
-				frameworks = set.New[TargetFramework]()
+				frameworks = set.New[framework.TargetFramework]()
 				for _, other := range parsed {
 					if _, ok := findPackage(other, d.Name); ok && other.SourceFileForPackage(d.Name) == owner {
 						for framework := range other.TargetFrameworks {
@@ -364,8 +366,8 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 				}
 			}
 			for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
-				expected := assessPackage(info, []PackageReference{ref}, frameworks, policy)
-				expected.Advisories = reportedAdvisories(expected.Advisories, []*ParsedProject{p})
+				expected := assessPackage(info, []msbuild.PackageReference{ref}, frameworks, policy)
+				expected.Advisories = reportedAdvisories(expected.Advisories, []*msbuild.ParsedProject{p})
 				compareOffer(t, where+" "+string(policy), adapter, []ecosystem.Dependency{d}, []ecosystem.Assessment{a}, expected, policy)
 			}
 			var urls []string
@@ -373,15 +375,15 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 				urls = append(urls, advisory.URL)
 			}
 			var wantURLs []string
-			for _, advisory := range assessPackage(info, []PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Advisories {
-				if auditReports([]*ParsedProject{p}, advisory.PackageVulnerability) {
+			for _, advisory := range assessPackage(info, []msbuild.PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Advisories {
+				if auditReports([]*msbuild.ParsedProject{p}, advisory.PackageVulnerability) {
 					wantURLs = append(wantURLs, advisory.AdvisoryURL)
 				}
 			}
 			if !slices.Equal(urls, wantURLs) {
 				t.Errorf("%s: advisories %q, want %q", where, urls, wantURLs)
 			}
-			wantDeprecated := len(assessPackage(info, []PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Deprecations) > 0
+			wantDeprecated := len(assessPackage(info, []msbuild.PackageReference{ref}, p.TargetFrameworks, UpdateTargetStable).Deprecations) > 0
 			if (a.Deprecated != "") != wantDeprecated {
 				t.Errorf("%s: Deprecated = %q, want deprecated %v", where, a.Deprecated, wantDeprecated)
 			}
@@ -397,9 +399,9 @@ func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {
 	// both projects' frameworks.
 	var deps []ecosystem.Dependency
 	var assessments []ecosystem.Assessment
-	var refs []PackageReference
-	frameworks := set.New[TargetFramework]()
-	var info *PackageInfo
+	var refs []msbuild.PackageReference
+	frameworks := set.New[framework.TargetFramework]()
+	var info *feed.PackageInfo
 	for i, project := range projects {
 		if project.Name != "A.csproj" && project.Name != "B.csproj" {
 			continue
@@ -437,7 +439,7 @@ func compareOffer(t *testing.T, where string, adapter *nuget.Adapter, deps []eco
 		in.Floors = append(in.Floors, updates.Floor{Version: version, Spec: d.EffectiveSpec, Pinned: d.Pinned})
 	}
 	o := updates.Choose(in, policy)
-	name := func(v *PackageVersion) string {
+	name := func(v *feed.PackageVersion) string {
 		if v == nil {
 			return ""
 		}
@@ -473,14 +475,14 @@ func joinVersions(assessments []ecosystem.Assessment) []ecosystem.PublishedVersi
 	return joined
 }
 
-// nuget.Adapter's Restore is planRestore over the adapter's projects: the
+// nuget.Adapter's Restore is nuget.PlanRestore over the adapter's projects: the
 // same dotnet restore steps, in the same order, with --force-evaluate where
-// planRestore adds it. Edited dependencies count as changes to the files
+// nuget.PlanRestore adds it. Edited dependencies count as changes to the files
 // that own their versions.
 func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
 	isolateNuGetUser(t)
 	root, parsed := restoreWorkspace(t)
-	byPath := make(map[string]*ParsedProject)
+	byPath := make(map[string]*msbuild.ParsedProject)
 	var files []string
 	for _, name := range []string{"App", "Lib", "Tool"} {
 		byPath[parsed[name].FilePath] = parsed[name]
@@ -492,7 +494,7 @@ func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
 	if len(projects) != 3 {
 		t.Fatalf("Load found %d projects", len(projects))
 	}
-	workspace := make([]*ParsedProject, len(projects))
+	workspace := make([]*msbuild.ParsedProject, len(projects))
 	index := make(map[string]int)
 	for i, p := range projects {
 		workspace[i] = byPath[p.Manifest]
@@ -509,7 +511,7 @@ func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
 		requested []string
 		changed   []string
 		edited    map[int][]int
-		// planned is what planRestore is given as changed.
+		// planned is what nuget.PlanRestore is given as changed.
 		planned []string
 	}{
 		{name: "shared file changed", requested: []string{"Tool"}, changed: []string{props}, planned: []string{props}},
@@ -519,12 +521,12 @@ func TestNuGetAdapterRestoreMatchesPlanRestore(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := ecosystem.RestoreRequest{Projects: projects, Changed: tt.changed, Edited: tt.edited}
-			var requested []*ParsedProject
+			var requested []*msbuild.ParsedProject
 			for _, name := range tt.requested {
 				req.Requested = append(req.Requested, index[name])
 				requested = append(requested, parsed[name])
 			}
-			want := planRestore(workspace, requested, tt.planned)
+			want := nuget.PlanRestore(workspace, requested, tt.planned)
 			got := adapter.Restore(req)
 			if len(got) != len(want) || len(want) == 0 {
 				t.Fatalf("Restore = %+v\nplanRestore = %v", got, stepNames(want))

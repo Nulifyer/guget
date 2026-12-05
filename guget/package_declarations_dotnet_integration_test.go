@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // packageOracle runs dotnet in an isolated home against a local folder feed
@@ -149,13 +152,13 @@ func decodeOracleJSON(output string, target any) error {
 }
 
 // gugetView is the same view from guget's static evaluation.
-func gugetView(t *testing.T, project string) (msbuildView, *ParsedProject) {
+func gugetView(t *testing.T, project string) (msbuildView, *msbuild.ParsedProject) {
 	t.Helper()
-	parsed, err := ParseCsproj(project)
+	parsed, err := msbuild.ParseCsproj(project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := msbuildView{Central: projectCPMTarget(parsed), Versions: map[string]string{}}
+	view := msbuildView{Central: nuget.ProjectCPMTarget(parsed), Versions: map[string]string{}}
 	view.CPM = view.Central != ""
 	if view.CPM {
 		view.Central = outputPathIdentity(view.Central)
@@ -166,7 +169,7 @@ func gugetView(t *testing.T, project string) (msbuildView, *ParsedProject) {
 	return view, parsed
 }
 
-func requireSameView(t *testing.T, oracle *packageOracle, project string) *ParsedProject {
+func requireSameView(t *testing.T, oracle *packageOracle, project string) *msbuild.ParsedProject {
 	t.Helper()
 	want := oracle.evaluate(t, project)
 	got, parsed := gugetView(t, project)

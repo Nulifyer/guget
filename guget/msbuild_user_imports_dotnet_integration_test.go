@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // TestUnmodeledImportsMatchDotnet checks, against MSBuild, the imports outside
@@ -53,14 +56,14 @@ func TestUnmodeledImportsMatchDotnet(t *testing.T) {
 			if view := oracle.evaluate(t, project); view.Versions["oracle.a"] != "2.0.0" {
 				t.Fatalf("MSBuild did not apply the outside import: %+v", view)
 			}
-			parsed, err := ParseCsproj(project)
+			parsed, err := msbuild.ParseCsproj(project)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Static evaluation cannot see the file, so on its own it would
 			// take the literal 1.0.0 in App.csproj as the owner.
-			if !canEditLiteralDeclaration(parsed, "Oracle.A") || unmodeledMSBuildImports() == "" {
-				t.Fatalf("the fixture must hide the outside import from static evaluation (reason %q)", unmodeledMSBuildImports())
+			if !nuget.CanEditLiteralDeclaration(parsed, "Oracle.A") || msbuild.UnmodeledMSBuildImports() == "" {
+				t.Fatalf("the fixture must hide the outside import from static evaluation (reason %q)", msbuild.UnmodeledMSBuildImports())
 			}
 			before := snapshotFiles(t, repo)
 
@@ -74,13 +77,13 @@ func TestUnmodeledImportsMatchDotnet(t *testing.T) {
 
 			// The TUI's option keeps MSBuild evaluation: without dotnet it
 			// cannot plan, and with dotnet it refuses like the CLI.
-			targets := []mutationTarget{{project: parsed}}
+			targets := []nuget.MutationTarget{{Project: parsed}}
 			withoutDotnet(t, func() {
-				if _, _, _, err := planPackageMutation("update", "Oracle.A", "3.0.0", targets, mutationOptions{staticOwnership: true}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
+				if _, _, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", targets, nuget.MutationOptions{StaticOwnership: true}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 					t.Fatalf("TUI plan without dotnet: %v", err)
 				}
 			})
-			if _, _, _, err := planPackageMutation("update", "Oracle.A", "3.0.0", targets, mutationOptions{staticOwnership: true}); err == nil || !strings.Contains(err.Error(), "evaluated version differs") {
+			if _, _, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", targets, nuget.MutationOptions{StaticOwnership: true}); err == nil || !strings.Contains(err.Error(), "evaluated version differs") {
 				t.Fatalf("TUI plan with MSBuild evaluation: %v", err)
 			}
 			if !maps.Equal(snapshotFiles(t, repo), before) {

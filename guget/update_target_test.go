@@ -1,43 +1,49 @@
 package main
 
 import (
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 // testVersion builds a listed version: "2.0.0" supports everything, a "@"
 // suffix lists frameworks ("2.0.0@net8.0,net48"), and "!" marks it unlisted.
-func testVersion(spec string) PackageVersion {
+func testVersion(spec string) feed.PackageVersion {
 	unlisted := strings.HasSuffix(spec, "!")
 	spec = strings.TrimSuffix(spec, "!")
 	version, frameworks, _ := strings.Cut(spec, "@")
-	v := PackageVersion{SemVer: ParseSemVer(version), Unlisted: unlisted}
+	v := feed.PackageVersion{SemVer: nugetversion.ParseSemVer(version), Unlisted: unlisted}
 	if frameworks != "" {
-		for _, framework := range strings.Split(frameworks, ",") {
-			v.Frameworks = append(v.Frameworks, parsePackageFramework(framework))
+		for _, name := range strings.Split(frameworks, ",") {
+			v.Frameworks = append(v.Frameworks, framework.ParsePackageFramework(name))
 		}
 	}
 	return v
 }
 
-func testPackage(specs ...string) *PackageInfo {
-	info := &PackageInfo{ID: "Example"}
+func testPackage(specs ...string) *feed.PackageInfo {
+	info := &feed.PackageInfo{ID: "Example"}
 	for _, spec := range specs {
 		info.Versions = append(info.Versions, testVersion(spec))
 	}
-	sortVersionsDesc(info.Versions)
+	feed.SortVersionsDesc(info.Versions)
 	return info
 }
 
-func testRefs(expressions ...string) []PackageReference {
-	var refs []PackageReference
+func testRefs(expressions ...string) []msbuild.PackageReference {
+	var refs []msbuild.PackageReference
 	for _, expression := range expressions {
-		refs = append(refs, PackageReference{Name: "Example", Version: requestedVersion(expression), Requested: expression})
+		refs = append(refs, msbuild.PackageReference{Name: "Example", Version: nugetversion.RequestedVersion(expression), Requested: expression})
 	}
 	return refs
 }
 
-func versionText(v *PackageVersion) string {
+func versionText(v *feed.PackageVersion) string {
 	if v == nil {
 		return "-"
 	}
@@ -54,7 +60,7 @@ type updateTargetCase struct {
 	policy     UpdateTarget
 	target     string // update target, "-" for none
 	candidate  string
-	compat     FrameworkCompatibility
+	compat     framework.FrameworkCompatibility
 }
 
 func updateTargetCases() []updateTargetCase {
@@ -64,38 +70,38 @@ func updateTargetCases() []updateTargetCase {
 	// Later: 11.0.0 shipped, a patch followed, and the next major previews.
 	released := append(append([]string(nil), issue...), "11.0.0", "11.0.1", "12.0.0-preview.1")
 	return []updateTargetCase{
-		{"default stays stable for a stable reference", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatibleStable, "10.7.0", "10.7.0", FrameworkCompatible},
-		{"default follows a prerelease reference", issue, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
-		{"compatible counts prereleases", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatible, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
-		{"stable keeps the prerelease rule", issue, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
-		{"stable ignores prereleases for a stable reference", issue, []string{"10.6.0"}, "net8.0", UpdateTargetStable, "10.7.0", "10.7.0", FrameworkCompatible},
-		{"a prerelease lower bound counts", issue, []string{"[11.0.0-preview.1,)"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
-		{"a floating prerelease range restores the newest", issue, []string{"*-*"}, "net8.0", UpdateTargetCompatibleStable, "-", "11.0.0-preview.7", FrameworkCompatible},
-		{"up to date", issue, []string{"10.7.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "10.7.0", FrameworkCompatible},
-		{"never downgrade a newer prerelease", []string{"1.0.0", "2.0.0-beta"}, []string{"2.0.0-beta"}, "net8.0", UpdateTargetStable, "-", "2.0.0-beta", FrameworkCompatible},
-		{"never downgrade below the installed version", []string{"1.0.0", "2.0.0@net9.0"}, []string{"3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "1.0.0", FrameworkCompatible},
-		{"incompatible newer version is skipped", []string{"1.0.0", "1.1.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "1.1.0", "1.1.0", FrameworkCompatible},
-		{"stable takes an incompatible version", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetStable, "2.0.0", "2.0.0", FrameworkIncompatible},
-		{"nothing compatible means no target", []string{"1.0.0@net9.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "-", FrameworkIncompatible},
-		{"fallback counts as compatible", []string{"1.0.0", "2.0.0@net48"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", FrameworkFallback},
-		{"unlisted versions are never chosen", []string{"1.0.0", "2.0.0!"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "1.0.0", FrameworkCompatible},
-		{"unparseable project frameworks are skipped", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "$(Unknown)", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", FrameworkCompatible},
-		{"diverged versions converge without lowering", []string{"1.0.0", "2.0.0", "3.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", FrameworkCompatible},
-		{"diverged versions never lower the newest", []string{"1.0.0", "2.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "2.0.0", FrameworkCompatible},
-		{"diverged versions converge on the newest prerelease", []string{"1.0.0", "2.0.0", "3.0.0-beta"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0-beta", "3.0.0-beta", FrameworkCompatible},
-		{"diverged prerelease rule follows the newest reference", []string{"1.0.0", "2.0.0", "3.0.0-beta", "3.0.0-rc"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0-rc", "3.0.0-rc", FrameworkCompatible},
-		{"no reference: adding takes the candidate", issue, nil, "net8.0", UpdateTargetCompatibleStable, "10.7.0", "10.7.0", FrameworkCompatible},
+		{"default stays stable for a stable reference", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatibleStable, "10.7.0", "10.7.0", framework.FrameworkCompatible},
+		{"default follows a prerelease reference", issue, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"compatible counts prereleases", issue, []string{"10.6.0"}, "net8.0", UpdateTargetCompatible, "11.0.0-preview.7", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"stable keeps the prerelease rule", issue, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.0-preview.7", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"stable ignores prereleases for a stable reference", issue, []string{"10.6.0"}, "net8.0", UpdateTargetStable, "10.7.0", "10.7.0", framework.FrameworkCompatible},
+		{"a prerelease lower bound counts", issue, []string{"[11.0.0-preview.1,)"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"a floating prerelease range restores the newest", issue, []string{"*-*"}, "net8.0", UpdateTargetCompatibleStable, "-", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"up to date", issue, []string{"10.7.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "10.7.0", framework.FrameworkCompatible},
+		{"never downgrade a newer prerelease", []string{"1.0.0", "2.0.0-beta"}, []string{"2.0.0-beta"}, "net8.0", UpdateTargetStable, "-", "2.0.0-beta", framework.FrameworkCompatible},
+		{"never downgrade below the installed version", []string{"1.0.0", "2.0.0@net9.0"}, []string{"3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "1.0.0", framework.FrameworkCompatible},
+		{"incompatible newer version is skipped", []string{"1.0.0", "1.1.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "1.1.0", "1.1.0", framework.FrameworkCompatible},
+		{"stable takes an incompatible version", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetStable, "2.0.0", "2.0.0", framework.FrameworkIncompatible},
+		{"nothing compatible means no target", []string{"1.0.0@net9.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "-", framework.FrameworkIncompatible},
+		{"fallback counts as compatible", []string{"1.0.0", "2.0.0@net48"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", framework.FrameworkFallback},
+		{"unlisted versions are never chosen", []string{"1.0.0", "2.0.0!"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "1.0.0", framework.FrameworkCompatible},
+		{"unparseable project frameworks are skipped", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "$(Unknown)", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", framework.FrameworkCompatible},
+		{"diverged versions converge without lowering", []string{"1.0.0", "2.0.0", "3.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", framework.FrameworkCompatible},
+		{"diverged versions never lower the newest", []string{"1.0.0", "2.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "2.0.0", framework.FrameworkCompatible},
+		{"diverged versions converge on the newest prerelease", []string{"1.0.0", "2.0.0", "3.0.0-beta"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0-beta", "3.0.0-beta", framework.FrameworkCompatible},
+		{"diverged prerelease rule follows the newest reference", []string{"1.0.0", "2.0.0", "3.0.0-beta", "3.0.0-rc"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0-rc", "3.0.0-rc", framework.FrameworkCompatible},
+		{"no reference: adding takes the candidate", issue, nil, "net8.0", UpdateTargetCompatibleStable, "10.7.0", "10.7.0", framework.FrameworkCompatible},
 		// A prerelease reference follows prereleases until a newer stable is
 		// listed, then takes the newest stable, under compatible-stable and
 		// stable. compatible keeps following prereleases.
-		{"a prerelease moves to a newer stable", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.1", "11.0.1", FrameworkCompatible},
-		{"stable moves a prerelease to a newer stable", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.1", "11.0.1", FrameworkCompatible},
-		{"compatible keeps following prereleases", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatible, "12.0.0-preview.1", "12.0.0-preview.1", FrameworkCompatible},
-		{"the stable release of the same version replaces its preview", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0"}, []string{"11.0.0-preview.7"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0", "11.0.0", FrameworkCompatible},
-		{"an older stable never replaces a prerelease", issue, []string{"11.0.0-preview.7"}, "net8.0", UpdateTargetCompatibleStable, "-", "11.0.0-preview.7", FrameworkCompatible},
-		{"the newer stable must be compatible", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0@net9.0"}, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", FrameworkCompatible},
-		{"stable takes an incompatible newer stable", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0@net9.0"}, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.0", "11.0.0", FrameworkIncompatible},
-		{"diverged references move to a stable newer than the newest", []string{"1.0.0", "3.0.0-beta", "3.0.0", "4.0.0-alpha"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", FrameworkCompatible},
+		{"a prerelease moves to a newer stable", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.1", "11.0.1", framework.FrameworkCompatible},
+		{"stable moves a prerelease to a newer stable", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.1", "11.0.1", framework.FrameworkCompatible},
+		{"compatible keeps following prereleases", released, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatible, "12.0.0-preview.1", "12.0.0-preview.1", framework.FrameworkCompatible},
+		{"the stable release of the same version replaces its preview", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0"}, []string{"11.0.0-preview.7"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0", "11.0.0", framework.FrameworkCompatible},
+		{"an older stable never replaces a prerelease", issue, []string{"11.0.0-preview.7"}, "net8.0", UpdateTargetCompatibleStable, "-", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"the newer stable must be compatible", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0@net9.0"}, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetCompatibleStable, "11.0.0-preview.7", "11.0.0-preview.7", framework.FrameworkCompatible},
+		{"stable takes an incompatible newer stable", []string{"11.0.0-preview.6", "11.0.0-preview.7", "11.0.0@net9.0"}, []string{"11.0.0-preview.6"}, "net8.0", UpdateTargetStable, "11.0.0", "11.0.0", framework.FrameworkIncompatible},
+		{"diverged references move to a stable newer than the newest", []string{"1.0.0", "3.0.0-beta", "3.0.0", "4.0.0-alpha"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", framework.FrameworkCompatible},
 	}
 }
 
@@ -151,8 +157,8 @@ func TestAssessPackageResolvesFloatingAndRestoredVersions(t *testing.T) {
 		t.Fatalf("target %s installed %v", versionText(a.Target), a.Installed)
 	}
 	// A restored version newer than the lower bound is the comparison point.
-	restored := PackageReference{Name: "Example", Requested: "1.0.0", Version: ParseSemVer("2.0.0")}
-	if a := assessPackage(info, []PackageReference{restored}, nil, UpdateTargetCompatibleStable); a.Target != nil {
+	restored := msbuild.PackageReference{Name: "Example", Requested: "1.0.0", Version: nugetversion.ParseSemVer("2.0.0")}
+	if a := assessPackage(info, []msbuild.PackageReference{restored}, nil, UpdateTargetCompatibleStable); a.Target != nil {
 		t.Fatalf("restored 2.0.0 is up to date; target %s", versionText(a.Target))
 	}
 	// No lower bound: any listed version is an update.
@@ -163,9 +169,9 @@ func TestAssessPackageResolvesFloatingAndRestoredVersions(t *testing.T) {
 
 func TestAssessPackageMatchesInstalledVersionsByNuGetEquality(t *testing.T) {
 	info := testPackage("1.0.0", "1.0.1", "2.0.0")
-	info.Versions[2].Vulnerabilities = []PackageVulnerability{{AdvisoryURL: "https://advisory.example/1", Severity: 2}}
-	info.Versions[1].Deprecation = &PackageDeprecation{Reasons: []string{"Legacy"}, AlternatePackageID: "Other"}
-	info.Versions[0].Deprecation = &PackageDeprecation{Reasons: []string{"CriticalBugs"}}
+	info.Versions[2].Vulnerabilities = []feed.PackageVulnerability{{AdvisoryURL: "https://advisory.example/1", Severity: 2}}
+	info.Versions[1].Deprecation = &feed.PackageDeprecation{Reasons: []string{"Legacy"}, AlternatePackageID: "Other"}
+	info.Versions[0].Deprecation = &feed.PackageDeprecation{Reasons: []string{"CriticalBugs"}}
 
 	// "1.0" equals 1.0.0: its advisory applies, 2.0.0's deprecation does not.
 	a := assessPackage(info, testRefs("1.0"), nil, UpdateTargetCompatibleStable)

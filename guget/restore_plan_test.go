@@ -12,11 +12,12 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // restoreWorkspace has two projects consuming one central file, a library
 // referenced by one of them, and an unrelated project with its own props.
-func restoreWorkspace(t *testing.T) (root string, projects map[string]*ParsedProject) {
+func restoreWorkspace(t *testing.T) (root string, projects map[string]*msbuild.ParsedProject) {
 	t.Helper()
 	root = t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project>`+testCPMOn+`<ItemGroup><PackageVersion Include="Shared" Version="1.0.0" /></ItemGroup></Project>`)
@@ -28,9 +29,9 @@ func restoreWorkspace(t *testing.T) (root string, projects map[string]*ParsedPro
 	}
 	mustWriteFile(t, filepath.Join(root, "Lib", "packages.lock.json"), `{}`)
 	mustWriteFile(t, filepath.Join(root, "App", "packages.lock.json"), `{}`)
-	projects = map[string]*ParsedProject{}
+	projects = map[string]*msbuild.ParsedProject{}
 	for name, path := range paths {
-		project, err := ParseCsproj(path)
+		project, err := msbuild.ParseCsproj(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +40,7 @@ func restoreWorkspace(t *testing.T) (root string, projects map[string]*ParsedPro
 	return root, projects
 }
 
-func stepNames(steps []restoreStep) []string {
+func stepNames(steps []nuget.RestoreStep) []string {
 	var names []string
 	for _, step := range steps {
 		name := strings.TrimSuffix(step.Project.FileName, ".csproj")
@@ -53,8 +54,8 @@ func stepNames(steps []restoreStep) []string {
 
 func TestRestorePlanCoversConsumersOfChangedSharedFile(t *testing.T) {
 	root, projects := restoreWorkspace(t)
-	workspace := []*ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
-	steps := planRestore(workspace, []*ParsedProject{projects["Tool"]}, []string{filepath.Join(root, "Directory.Packages.props")})
+	workspace := []*msbuild.ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
+	steps := nuget.PlanRestore(workspace, []*msbuild.ParsedProject{projects["Tool"]}, []string{filepath.Join(root, "Directory.Packages.props")})
 	// Lib before App, which references it; Tool has no lock file.
 	if got := stepNames(steps); !slices.Equal(got, []string{"Lib!", "App!", "Tool"}) {
 		t.Fatalf("steps = %v", got)
@@ -62,17 +63,16 @@ func TestRestorePlanCoversConsumersOfChangedSharedFile(t *testing.T) {
 	if !slices.Contains(steps[0].Args, "--force-evaluate") || steps[0].Args[1] != projects["Lib"].FilePath {
 		t.Fatalf("args = %v", steps[0].Args)
 	}
-	var out bytes.Buffer
-	describeRestorePlan(&out, steps)
-	if !strings.Contains(out.String(), "uses changed") || !strings.Contains(out.String(), "--force-evaluate") || strings.Contains(out.String(), "Tool") {
-		t.Fatalf("description = %s", out.String())
+	// Lib was not asked for, so its step says why it is restored; Tool was.
+	if steps[0].Requested || !strings.Contains(steps[0].Reason, "uses changed") || !steps[2].Requested {
+		t.Fatalf("steps = %+v", steps)
 	}
 }
 
 func TestRestorePlanFollowsProjectReferencesFromEditedProject(t *testing.T) {
 	_, projects := restoreWorkspace(t)
-	workspace := []*ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
-	steps := planRestore(workspace, []*ParsedProject{projects["Lib"]}, []string{projects["Lib"].FilePath})
+	workspace := []*msbuild.ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
+	steps := nuget.PlanRestore(workspace, []*msbuild.ParsedProject{projects["Lib"]}, []string{projects["Lib"].FilePath})
 	if got := stepNames(steps); !slices.Equal(got, []string{"Lib!", "App!"}) {
 		t.Fatalf("steps = %v", got)
 	}
@@ -80,9 +80,9 @@ func TestRestorePlanFollowsProjectReferencesFromEditedProject(t *testing.T) {
 
 func TestRestorePlanWithoutEditsRestoresOnlyRequestedProjects(t *testing.T) {
 	_, projects := restoreWorkspace(t)
-	workspace := []*ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
+	workspace := []*msbuild.ParsedProject{projects["App"], projects["Tool"], projects["Lib"]}
 	// A plain restore must not regenerate a valid locked lock file.
-	if got := stepNames(planRestore(workspace, []*ParsedProject{projects["App"]}, nil)); !slices.Equal(got, []string{"App"}) {
+	if got := stepNames(nuget.PlanRestore(workspace, []*msbuild.ParsedProject{projects["App"]}, nil)); !slices.Equal(got, []string{"App"}) {
 		t.Fatalf("steps = %v", got)
 	}
 }
@@ -107,11 +107,11 @@ func TestRestorePlanForceEvaluateFollowsLockedMode(t *testing.T) {
 			}
 			t.Setenv("ContinuousIntegrationBuild", "")
 			os.Unsetenv("ContinuousIntegrationBuild")
-			project, err := ParseCsproj(path)
+			project, err := msbuild.ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			steps := planRestore([]*ParsedProject{project}, []*ParsedProject{project}, []string{path})
+			steps := nuget.PlanRestore([]*msbuild.ParsedProject{project}, []*msbuild.ParsedProject{project}, []string{path})
 			if len(steps) != 1 || steps[0].ForceEvaluate != test.want {
 				t.Fatalf("steps = %+v", steps)
 			}
@@ -130,9 +130,9 @@ func TestRestoreWorkersRecheckLockFilesCreatedAfterTheScan(t *testing.T) {
 		t.Fatal("Tool must have no lock file when read")
 	}
 	mustWriteFile(t, filepath.Join(root, "Tool", "packages.lock.json"), `{}`)
-	workspace := []*ParsedProject{projects["App"], projects["Lib"], tool}
+	workspace := []*msbuild.ParsedProject{projects["App"], projects["Lib"], tool}
 	changed := []string{filepath.Join(root, "Directory.Packages.props")}
-	steps := planRestore(workspace, nil, changed)
+	steps := nuget.PlanRestore(workspace, nil, changed)
 	if got := stepNames(steps); !slices.Equal(got, []string{"Lib!", "App!", "Tool"}) {
 		t.Fatalf("planning consulted the disk: %v", got)
 	}
@@ -166,13 +166,13 @@ func TestRestoreWorkersRecheckLockFilesCreatedAfterTheScan(t *testing.T) {
 		t.Fatal("the worker changed the planned step")
 	}
 	// Not in locked mode, or not affected by an edit: no change.
-	unaffected := restoreStep{Project: tool, Args: []string{"restore", tool.FilePath}}
+	unaffected := nuget.RestoreStep{Project: tool, Args: []string{"restore", tool.FilePath}}
 	if got := unaffected.WithCurrentLockFile(); got.ForceEvaluate {
 		t.Fatal("an unaffected project regenerated its lock file")
 	}
 	unlocked := *tool
-	unlocked.LockFile.LockedMode = LockSettingFalse
-	if got := (restoreStep{Project: &unlocked, Args: []string{"restore"}, Reason: "changed"}).WithCurrentLockFile(); got.ForceEvaluate {
+	unlocked.LockFile.LockedMode = msbuild.LockSettingFalse
+	if got := (nuget.RestoreStep{Project: &unlocked, Args: []string{"restore"}, Reason: "changed"}).WithCurrentLockFile(); got.ForceEvaluate {
 		t.Fatal("a project outside locked mode regenerated its lock file")
 	}
 }
@@ -188,7 +188,7 @@ func TestRestorePlanUsesLockFileExistenceFromTheScan(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "Lib", "packages.lock.json")); err != nil {
 		t.Fatal(err)
 	}
-	adapter, loaded := loadNuGetAdapter(t, root, []*ParsedProject{projects["App"], lib, projects["Tool"]})
+	adapter, loaded := loadNuGetAdapter(t, root, []*msbuild.ParsedProject{projects["App"], lib, projects["Tool"]})
 	m := NewApp(t.TempDir(), &workspaceSnapshot{}, nil, BuiltFlags{})
 	var selected *ecoProject
 	for _, p := range loaded {
@@ -201,7 +201,7 @@ func TestRestorePlanUsesLockFileExistenceFromTheScan(t *testing.T) {
 	if effect := m.startRestore([]*ecoProject{selected}); effect == nil || m.restoringProjects != 2 {
 		t.Fatalf("restore planned %d projects", m.restoringProjects)
 	}
-	steps := adapterRestore(t, root, []*ParsedProject{projects["App"], lib, projects["Tool"]}, []*ParsedProject{lib}, m.pendingRestoreChanges)
+	steps := adapterRestore(t, root, []*msbuild.ParsedProject{projects["App"], lib, projects["Tool"]}, []*msbuild.ParsedProject{lib}, m.pendingRestoreChanges)
 	if len(steps) == 0 || steps[0].Manifests[0] != lib.FilePath || !steps[0].Regenerates {
 		t.Fatalf("planning consulted the disk instead of the scan: %+v", steps)
 	}
@@ -209,7 +209,7 @@ func TestRestorePlanUsesLockFileExistenceFromTheScan(t *testing.T) {
 
 // loadNuGetAdapter loads workspace through the NuGet adapter as the TUI
 // does, from the projects as the scan read them.
-func loadNuGetAdapter(t *testing.T, root string, workspace []*ParsedProject) (*nuget.Adapter, []ecosystem.Project) {
+func loadNuGetAdapter(t *testing.T, root string, workspace []*msbuild.ParsedProject) (*nuget.Adapter, []ecosystem.Project) {
 	t.Helper()
 	adapter := nuget.New(nuget.Options{})
 	adapter.UseParsed(workspace...)
@@ -226,7 +226,7 @@ func loadNuGetAdapter(t *testing.T, root string, workspace []*ParsedProject) (*n
 
 // adapterRestore is the adapter's restore plan for requested after the
 // edits of changed, as the TUI's r and R ask for it.
-func adapterRestore(t *testing.T, root string, workspace, requested []*ParsedProject, changed []string) []ecosystem.RestoreStep {
+func adapterRestore(t *testing.T, root string, workspace, requested []*msbuild.ParsedProject, changed []string) []ecosystem.RestoreStep {
 	t.Helper()
 	adapter, loaded := loadNuGetAdapter(t, root, workspace)
 	req := ecosystem.RestoreRequest{Projects: loaded, Changed: changed}
@@ -240,10 +240,10 @@ func adapterRestore(t *testing.T, root string, workspace, requested []*ParsedPro
 	return adapter.Restore(req)
 }
 
-// restoreProjects runs a NuGet restore plan (planRestore) as the CLI runs
+// restoreProjects runs a NuGet restore plan (nuget.PlanRestore) as the CLI runs
 // the NuGet adapter's steps, for tests that plan without loading a
 // workspace.
-func (r *cliRuntime) restoreProjects(ctx context.Context, steps []restoreStep, interactive bool) ([]restoreRow, ExitCode) {
+func (r *cliRuntime) restoreProjects(ctx context.Context, steps []nuget.RestoreStep, interactive bool) ([]restoreRow, ExitCode) {
 	contract := nuget.RestoreSteps(steps)
 	plan := make([]cliRestoreStep, len(steps))
 	for i, step := range steps {

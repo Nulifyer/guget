@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	ansi "github.com/nulifyer/guget/internal/ui/text"
@@ -47,7 +48,7 @@ func timeAgoAt(t, now time.Time) string {
 
 // versionAge labels public-feed evidence separately; a private feed can republish
 // a package today without changing when that ID/version appeared on nuget.org.
-func versionAge(v PackageVersion) string {
+func versionAge(v feed.PackageVersion) string {
 	if ago := timeAgo(v.NugetOrgPublished); ago != "" && !v.NugetOrgPublished.Equal(v.Published) {
 		return "nuget.org: " + ago
 	}

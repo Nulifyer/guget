@@ -6,6 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/set"
 )
 
@@ -21,22 +27,22 @@ func testDataDir(t *testing.T) string {
 }
 
 func TestCompatibleCandidate_UnknownTargetDoesNotBlock(t *testing.T) {
-	pkg := &PackageInfo{
+	pkg := &feed.PackageInfo{
 		ID: "Some.Package",
-		Versions: []PackageVersion{
+		Versions: []feed.PackageVersion{
 			{
-				SemVer: ParseSemVer("2.0.0"),
-				Frameworks: []TargetFramework{
-					ParseTargetFramework("netstandard2.0"),
-					ParseTargetFramework("net8.0"),
+				SemVer: nugetversion.ParseSemVer("2.0.0"),
+				Frameworks: []framework.TargetFramework{
+					framework.ParseTargetFramework("netstandard2.0"),
+					framework.ParseTargetFramework("net8.0"),
 				},
 			},
 		},
 	}
 
-	targets := set.New[TargetFramework]()
-	targets.Add(ParseTargetFramework("net8.0"))
-	targets.Add(ParseTargetFramework("$(TargetFrameworksForLibraries)"))
+	targets := set.New[framework.TargetFramework]()
+	targets.Add(framework.ParseTargetFramework("net8.0"))
+	targets.Add(framework.ParseTargetFramework("$(TargetFrameworksForLibraries)"))
 
 	v := assessPackage(pkg, nil, targets, UpdateTargetCompatibleStable).Candidate
 	if v == nil {
@@ -53,7 +59,7 @@ func TestUpdatePackageVersionPreservesExactLock(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`<Project><ItemGroup><PackageReference Include="Example.Core" Version="[1.0.0]" /></ItemGroup></Project>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdatePackageVersion(path, "Example.Core", "2.0.0"); err != nil {
+	if err := projectedit.UpdatePackageVersion(path, "Example.Core", "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
@@ -74,7 +80,7 @@ func TestAddPackageVersion(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "Directory.Packages.props")
 	os.WriteFile(tmp, []byte(content), 0644)
 
-	if err := AddPackageVersion(tmp, "Polly", "8.5.2"); err != nil {
+	if err := projectedit.AddPackageVersion(tmp, "Polly", "8.5.2"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,7 +103,7 @@ func TestAddPackageReference_NoVersion(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "Test.csproj")
 	os.WriteFile(tmp, []byte(content), 0644)
 
-	if err := AddPackageReference(tmp, "Polly", ""); err != nil {
+	if err := projectedit.AddPackageReference(tmp, "Polly", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,7 +158,7 @@ func TestUpdatePackageVersionSupportsUpdateOverrideAndChildMetadata(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := UpdatePackageVersion(path, "example.core", "2.0.0"); err != nil {
+			if err := projectedit.UpdatePackageVersion(path, "example.core", "2.0.0"); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(path)
@@ -183,7 +189,7 @@ func TestRemovePackageReferencePreservesOtherElementsAndCentralVersion(t *testin
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemovePackageReference(path, "remove.me"); err != nil {
+	if err := projectedit.RemovePackageReference(path, "remove.me"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -208,7 +214,7 @@ func TestUpdatePackageVersionRefusesVersionlessReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
-	if err := UpdatePackageVersion(path, "Example.Core", "2.0.0"); err == nil {
+	if err := projectedit.UpdatePackageVersion(path, "Example.Core", "2.0.0"); err == nil {
 		t.Fatal("expected an unsupported literal-version error")
 	}
 	after, _ := os.ReadFile(path)
@@ -224,7 +230,7 @@ func TestUpdatePackageVersionRefusesMSBuildExpressionTarget(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdatePackageVersion(path, "Example.Core", "$(ExampleVersion)"); err == nil {
+	if err := projectedit.UpdatePackageVersion(path, "Example.Core", "$(ExampleVersion)"); err == nil {
 		t.Fatal("expected property-expression target to be refused")
 	}
 	data, err := os.ReadFile(path)
@@ -243,7 +249,7 @@ func TestUpdatePackageVersionRefusesExistingMSBuildExpression(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdatePackageVersion(path, "Example.Core", "2.0.0"); err == nil {
+	if err := projectedit.UpdatePackageVersion(path, "Example.Core", "2.0.0"); err == nil {
 		t.Fatal("expected existing property expression to be refused")
 	}
 	data, _ := os.ReadFile(path)
@@ -259,10 +265,10 @@ func TestMutationRefusesDuplicatePackageNodes(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdatePackageVersion(path, "Example.Core", "3.0.0"); err == nil {
+	if err := projectedit.UpdatePackageVersion(path, "Example.Core", "3.0.0"); err == nil {
 		t.Fatal("expected duplicate conditional update to be refused")
 	}
-	if err := RemovePackageReference(path, "Example.Core"); err == nil {
+	if err := projectedit.RemovePackageReference(path, "Example.Core"); err == nil {
 		t.Fatal("expected duplicate conditional removal to be refused")
 	}
 	data, _ := os.ReadFile(path)
@@ -277,11 +283,11 @@ func TestParseCsproj_DoesNotEnableConditionalCPM(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, "Directory.Packages.props"), `<Project><PropertyGroup Condition="'$(UseCPM)' == 'true'"><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="Example.Core" Version="2.0.0" /></ItemGroup></Project>`)
 	mustWriteFile(t, projectPath, `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example.Core" /></ItemGroup></Project>`)
 
-	project, err := ParseCsproj(projectPath)
+	project, err := msbuild.ParseCsproj(projectPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if projectCPMTarget(project) != "" {
+	if nuget.ProjectCPMTarget(project) != "" {
 		t.Fatal("conditional CPM was treated as unconditionally active")
 	}
 }
@@ -295,11 +301,11 @@ func TestParseCsproj_EnablesCPMFromDirectoryBuildProps(t *testing.T) {
 	mustWriteFile(t, filepath.Join(projectDir, "Directory.Build.props"), `<Project><Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" /></Project>`)
 	mustWriteFile(t, projectPath, `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example.Core" /></ItemGroup></Project>`)
 
-	project, err := ParseCsproj(projectPath)
+	project, err := msbuild.ParseCsproj(projectPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if projectCPMTarget(project) == "" {
+	if nuget.ProjectCPMTarget(project) == "" {
 		t.Fatal("expected active CPM target")
 	}
 	for ref := range project.Packages {
@@ -310,7 +316,7 @@ func TestParseCsproj_EnablesCPMFromDirectoryBuildProps(t *testing.T) {
 	t.Fatal("central version was not resolved")
 }
 
-func pkgNameSet(proj *ParsedProject) map[string]bool {
+func pkgNameSet(proj *msbuild.ParsedProject) map[string]bool {
 	names := make(map[string]bool)
 	for ref := range proj.Packages {
 		names[ref.Name] = true

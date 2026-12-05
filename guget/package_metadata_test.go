@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -55,7 +59,9 @@ func (f *testFeeds) add(feed, id string, leaves ...testLeaf) {
 
 func (f *testFeeds) url(feed string) string { return f.server.URL + "/" + feed + "/index.json" }
 
-func (f *testFeeds) source(feed string) NugetSource { return NugetSource{Name: feed, URL: f.url(feed)} }
+func (f *testFeeds) source(feed string) nugetconfig.Source {
+	return nugetconfig.Source{Name: feed, URL: f.url(feed)}
+}
 
 func (f *testFeeds) serve(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -104,11 +110,11 @@ func (f *testFeeds) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"items": items}}})
 }
 
-func (f *testFeeds) services(t *testing.T, feeds ...string) []*NugetService {
+func (f *testFeeds) services(t *testing.T, feeds ...string) []*feed.NugetService {
 	t.Helper()
-	var services []*NugetService
-	for _, feed := range feeds {
-		service, err := NewNugetServiceContext(context.Background(), f.source(feed))
+	var services []*feed.NugetService
+	for _, name := range feeds {
+		service, err := feed.NewNugetServiceContext(context.Background(), f.source(name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +153,7 @@ func (f *testFeeds) config(feeds []string, patterns map[string][]string) string 
 }
 
 // mapping resolves a package source mapping for the patterns' feeds.
-func (f *testFeeds) mapping(t *testing.T, patterns map[string][]string) *PackageSourceMapping {
+func (f *testFeeds) mapping(t *testing.T, patterns map[string][]string) *nugetconfig.PackageSourceMapping {
 	t.Helper()
 	root := t.TempDir()
 	var feeds []string
@@ -174,7 +180,7 @@ func TestFetchPackageMetadataMergesEverySource(t *testing.T) {
 		testLeaf{Version: "1.0.0", Description: "public one", Vulnerable: true},
 		testLeaf{Version: "1.1.0", Description: "public listed"},
 		testLeaf{Version: "1.2.0", Description: "public newest", Deprecated: []string{"Legacy"}})
-	metadata := fetchPackageMetadata(context.Background(), feeds.services(t, "private", "public"), nil, "Example")
+	metadata := feed.FetchPackageMetadata(context.Background(), feeds.services(t, "private", "public"), nil, "Example")
 	if metadata.Err != nil || len(metadata.Failures) != 0 {
 		t.Fatalf("metadata = %+v", metadata)
 	}
@@ -206,7 +212,7 @@ func TestFetchPackageMetadataHonoursSourceMapping(t *testing.T) {
 	feeds.add("private", "Contoso.Core", testLeaf{Version: "1.0.0"})
 	feeds.add("public", "Contoso.Core", testLeaf{Version: "9.0.0"})
 	mapping := feeds.mapping(t, map[string][]string{"private": {"Contoso.*"}, "public": {"*"}})
-	metadata := fetchPackageMetadata(context.Background(), feeds.services(t, "private", "public"), mapping, "Contoso.Core")
+	metadata := feed.FetchPackageMetadata(context.Background(), feeds.services(t, "private", "public"), mapping, "Contoso.Core")
 	if metadata.Err != nil || len(metadata.Info.Versions) != 1 || metadata.Info.Versions[0].SemVer.String() != "1.0.0" {
 		t.Fatalf("mapping ignored: %+v", metadata)
 	}
@@ -221,16 +227,16 @@ func TestFetchPackageMetadataToleratesFailingSources(t *testing.T) {
 	feeds := newTestFeeds(t)
 	feeds.add("good", "Example", testLeaf{Version: "1.0.0"})
 	feeds.failing["bad"] = true
-	metadata := fetchPackageMetadata(context.Background(), feeds.services(t, "bad", "good"), nil, "Example")
+	metadata := feed.FetchPackageMetadata(context.Background(), feeds.services(t, "bad", "good"), nil, "Example")
 	if metadata.Err != nil || metadata.Info == nil || len(metadata.Failures) != 1 || metadata.Failures[0].Source != "bad" {
 		t.Fatalf("metadata = %+v", metadata)
 	}
-	metadata = fetchPackageMetadata(context.Background(), feeds.services(t, "bad"), nil, "Example")
+	metadata = feed.FetchPackageMetadata(context.Background(), feeds.services(t, "bad"), nil, "Example")
 	if metadata.Err == nil || metadata.Info != nil || len(metadata.Failures) != 1 {
 		t.Fatalf("metadata = %+v", metadata)
 	}
 	// Not found everywhere is an answer, not a source failure.
-	metadata = fetchPackageMetadata(context.Background(), feeds.services(t, "good"), nil, "Missing")
+	metadata = feed.FetchPackageMetadata(context.Background(), feeds.services(t, "good"), nil, "Missing")
 	if metadata.Err == nil || len(metadata.Failures) != 0 || !strings.Contains(metadata.Err.Error(), "not found") {
 		t.Fatalf("metadata = %+v", metadata)
 	}
@@ -243,8 +249,8 @@ func TestFetchPackageMetadataStopsOnCancel(t *testing.T) {
 	services := feeds.services(t, "good", "slow")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	done := make(chan packageMetadata, 1)
-	go func() { done <- fetchPackageMetadata(ctx, services, nil, "Example") }()
+	done := make(chan feed.PackageMetadata, 1)
+	go func() { done <- feed.FetchPackageMetadata(ctx, services, nil, "Example") }()
 	select {
 	case metadata := <-done:
 		if metadata.Err == nil {

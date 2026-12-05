@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -254,7 +255,7 @@ func initCLI(settings Settings) BuiltFlags {
 }
 
 type nugetResult struct {
-	pkg    *PackageInfo
+	pkg    *feed.PackageInfo
 	source string
 	err    error
 }

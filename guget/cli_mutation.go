@@ -10,6 +10,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
@@ -34,15 +36,15 @@ type planDocument struct {
 	Workspace string `json:"workspace"`
 	DryRun    bool   `json:"dryRun"`
 	// UpdateTarget is the update-target policy --latest used, or null.
-	UpdateTarget *string   `json:"updateTarget"`
-	Changes      []planRow `json:"changes"`
-	Skipped      int       `json:"skipped"`
-	Changed      []string  `json:"changed"`
-	Restore      string    `json:"restore"`
-	RolledBack   []string  `json:"rolledBack"`
-	Conflicting  []string  `json:"conflicting"`
-	Unrecovered  []string  `json:"unrecovered"`
-	Warnings     []string  `json:"warnings"`
+	UpdateTarget *string         `json:"updateTarget"`
+	Changes      []nuget.PlanRow `json:"changes"`
+	Skipped      int             `json:"skipped"`
+	Changed      []string        `json:"changed"`
+	Restore      string          `json:"restore"`
+	RolledBack   []string        `json:"rolledBack"`
+	Conflicting  []string        `json:"conflicting"`
+	Unrecovered  []string        `json:"unrecovered"`
+	Warnings     []string        `json:"warnings"`
 	// Fixes are, for update of a package the projects resolve but do not
 	// declare, every way to move it, best first; left out otherwise.
 	Fixes []fixRow `json:"fixes,omitempty"`
@@ -83,7 +85,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	dryRun := args.bools["dry-run"]
 	doc := &planDocument{
 		cliDocHeader: newDocHeader(verb, "dry-run"), DryRun: dryRun,
-		Changes: []planRow{}, Changed: []string{}, Restore: "not-requested",
+		Changes: []nuget.PlanRow{}, Changed: []string{}, Restore: "not-requested",
 		RolledBack: []string{}, Conflicting: []string{}, Unrecovered: []string{}, Warnings: []string{},
 	}
 	if !dryRun {
@@ -280,20 +282,20 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitUsage, "%v", err)
 	}
-	options := mutationOptions{ctx: ctx, runner: r.runner}
+	options := nuget.MutationOptions{Context: ctx, Runner: r.runner}
 	if verb == "update" && !args.bools["include-pinned"] {
-		options.skipLocked = args.bools["all"]
-		options.refuseLocked = !args.bools["all"]
+		options.SkipLocked = args.bools["all"]
+		options.RefuseLocked = !args.bools["all"]
 	}
 	partialMetadata := false
 	// A version written to a file other projects take it from too must be
 	// available from the sources of each of them, not only the targets.
-	var owners []sharedOwner
+	var owners []nuget.SharedOwner
 	switch verb {
 	case "update":
-		owners = sharedOwnersFor(snapshot.SourceMapping, snapshot.ParsedProjects, targets, packageID)
+		owners = nuget.SharedOwnersFor(snapshot.SourceMapping, snapshot.ParsedProjects, targets, packageID)
 	case "add":
-		owners = sharedAddOwners(snapshot.SourceMapping, targets, packageID)
+		owners = nuget.SharedAddOwners(snapshot.SourceMapping, targets, packageID)
 	}
 	explicitVersion := args.value("version", "")
 	// add without --version writes the version the policy chooses for a new
@@ -338,7 +340,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	}
 	if checkShared {
 		for _, owner := range owners {
-			problem, missing := sharedOwnerVersionProblem(owner, packageID, explicitVersion, func(project *ParsedProject) packageMetadata {
+			problem, missing := nuget.SharedOwnerVersionProblem(owner, packageID, explicitVersion, func(project *msbuild.ParsedProject) feed.PackageMetadata {
 				return metadata.forProject(packageID, project.FilePath)
 			})
 			switch {
@@ -356,7 +358,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		doc.UpdateTarget = stringPtr(string(policy))
 		// Each project updates from what its own NuGet configuration allows,
 		// as restore and dotnet package update resolve each project alone.
-		infos := make(map[*ParsedProject]*PackageInfo, len(targets))
+		infos := make(map[*msbuild.ParsedProject]*feed.PackageInfo, len(targets))
 		for _, target := range targets {
 			info := metadata.forProject(packageID, target.FilePath).Info
 			if info == nil && referencesPackage(target, packageID) {
@@ -368,15 +370,15 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			infos[target] = info
 		}
 		partialMetadata = metadata.incomplete
-		own := latestVersionSelector(snapshot, func(project *ParsedProject) *PackageInfo {
+		own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			if info, ok := infos[project]; ok {
 				return info
 			}
 			return metadata.forProject(packageID, project.FilePath).Info
 		}, policy)
-		shared := make(map[string]sharedOwner, len(owners))
+		shared := make(map[string]nuget.SharedOwner, len(owners))
 		for _, owner := range owners {
-			shared[snapshotPackageOwner(owner.Consumers[0], packageID)] = owner
+			shared[nuget.PackageOwner(owner.Consumers[0], packageID)] = owner
 		}
 		warn := func(format string, args ...any) {
 			if warning := fmt.Sprintf(format, args...); !slices.Contains(sharedWarnings, warning) {
@@ -385,17 +387,17 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 		// A shared owner gets the target of the versions every project taking
 		// its version from it can use; otherwise it is left unchanged.
-		options.selectVersion = func(project *ParsedProject, installed PackageReference) (string, bool) {
-			owner, isShared := shared[snapshotPackageOwner(project, packageID)]
+		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+			owner, isShared := shared[nuget.PackageOwner(project, packageID)]
 			if !isShared {
 				return own(project, installed)
 			}
 			name := filepath.Base(owner.Path)
-			combined := intersectScopedMetadata(owner.Scopes, metadata.packages[strings.ToLower(packageID)])
+			combined := feed.IntersectScopedMetadata(owner.Scopes, metadata.packages[strings.ToLower(packageID)])
 			if combined.Info == nil {
 				var unknown []string
 				for _, consumer := range owner.Consumers {
-					if !metadataAnswered(metadata.forProject(packageID, consumer.FilePath)) {
+					if !nuget.MetadataAnswered(metadata.forProject(packageID, consumer.FilePath)) {
 						unknown = append(unknown, consumer.FileName)
 					}
 				}
@@ -407,7 +409,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				}
 				return "", false
 			}
-			version, ok := latestVersionSelector(snapshot, func(*ParsedProject) *PackageInfo { return combined.Info }, policy)(project, installed)
+			version, ok := latestVersionSelector(snapshot, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy)(project, installed)
 			if !ok {
 				if _, newer := own(project, installed); newer {
 					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())
@@ -416,10 +418,10 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return version, ok
 		}
 	}
-	plan, rows, skipped, err := planPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
+	plan, rows, skipped, err := nuget.PlanPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
 	if err != nil {
-		var evaluation evaluationError
-		var pinned pinnedPackageError
+		var evaluation nuget.EvaluationError
+		var pinned nuget.PinnedPackageError
 		switch {
 		case ctx.Err() != nil:
 			return mutationPlan{}, ExitInterrupted
@@ -452,14 +454,14 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 }
 
 // referencesPackage reports whether the project declares packageID.
-func referencesPackage(project *ParsedProject, packageID string) bool {
+func referencesPackage(project *msbuild.ParsedProject, packageID string) bool {
 	return nuget.ReferencesPackage(project, packageID)
 }
 
-func mutationTargetsFor(projects []*ParsedProject) []mutationTarget {
-	targets := make([]mutationTarget, 0, len(projects))
+func mutationTargetsFor(projects []*msbuild.ParsedProject) []nuget.MutationTarget {
+	targets := make([]nuget.MutationTarget, 0, len(projects))
 	for _, project := range projects {
-		targets = append(targets, mutationTarget{project: project})
+		targets = append(targets, nuget.MutationTarget{Project: project})
 	}
 	return targets
 }
@@ -468,18 +470,23 @@ func mutationTargetsFor(projects []*ParsedProject) []mutationTarget {
 // returns only the projects that reference packageID, as the TUI does, so an
 // unrelated project that needs MSBuild evaluation cannot abort the plan. An
 // empty packageID selects every project.
-func mutationTargets(snapshot *workspaceSnapshot, root string, files []string, all bool, packageID string) ([]*ParsedProject, error) {
+func mutationTargets(snapshot *workspaceSnapshot, root string, files []string, all bool, packageID string) ([]*msbuild.ParsedProject, error) {
 	if all {
 		if packageID == "" {
-			return append([]*ParsedProject(nil), snapshot.ParsedProjects...), nil
+			return append([]*msbuild.ParsedProject(nil), snapshot.ParsedProjects...), nil
 		}
-		var targets []*ParsedProject
-		for _, target := range declaredPackageTargets(snapshot.ParsedProjects, packageID) {
-			targets = append(targets, target.project)
+		var targets []*msbuild.ParsedProject
+		// Only the projects that declare packageID: an action on the
+		// references shown must not evaluate unrelated projects with
+		// MSBuild or let them block the edit.
+		for _, project := range snapshot.ParsedProjects {
+			if referencesPackage(project, packageID) {
+				targets = append(targets, project)
+			}
 		}
 		return targets, nil
 	}
-	byPath := make(map[string]*ParsedProject, len(snapshot.ParsedProjects))
+	byPath := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
 	for _, project := range snapshot.ParsedProjects {
 		abs, err := filepath.Abs(project.FilePath)
 		if err != nil {
@@ -487,7 +494,7 @@ func mutationTargets(snapshot *workspaceSnapshot, root string, files []string, a
 		}
 		byPath[filepath.Clean(abs)] = project
 	}
-	var targets []*ParsedProject
+	var targets []*msbuild.ParsedProject
 	seen := make(map[string]bool)
 	for _, raw := range files {
 		path := raw

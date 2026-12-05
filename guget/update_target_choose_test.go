@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/updates"
@@ -12,9 +15,9 @@ import (
 
 type equivalenceInput struct {
 	name       string
-	info       *PackageInfo
-	refs       []PackageReference
-	frameworks set.Set[TargetFramework]
+	info       *feed.PackageInfo
+	refs       []msbuild.PackageReference
+	frameworks set.Set[framework.TargetFramework]
 }
 
 // equivalenceInputs are every input of update_target_test.go, then every
@@ -25,7 +28,7 @@ func equivalenceInputs() []equivalenceInput {
 	for _, c := range updateTargetCases() {
 		inputs = append(inputs, equivalenceInput{c.name, testPackage(c.versions...), testRefs(c.refs...), targetsOf(c.frameworks)})
 	}
-	add := func(name string, info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework]) {
+	add := func(name string, info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework]) {
 		inputs = append(inputs, equivalenceInput{name, info, refs, frameworks})
 	}
 	add("latest versions", testPackage("1.0.0", "2.0.0", "3.0.0-beta", "4.0.0!"), testRefs("1.0.0"), targetsOf("net8.0"))
@@ -35,7 +38,7 @@ func equivalenceInputs() []equivalenceInput {
 	}
 	floating := testPackage("1.0.0", "1.5.0", "2.0.0")
 	add("float restores", floating, testRefs("1.*"), nil)
-	add("restored newer than lower bound", floating, []PackageReference{{Name: "Example", Requested: "1.0.0", Version: ParseSemVer("2.0.0")}}, nil)
+	add("restored newer than lower bound", floating, []msbuild.PackageReference{{Name: "Example", Requested: "1.0.0", Version: nugetversion.ParseSemVer("2.0.0")}}, nil)
 	add("no lower bound", floating, testRefs("(,3.0.0)"), nil)
 	for _, refs := range [][]string{{"1.0"}, {"1.0.1"}, {"1.0.0", "1.0.1"}} {
 		add(fmt.Sprint("nuget equality ", refs), testPackage("1.0.0", "1.0.1", "2.0.0"), testRefs(refs...), nil)
@@ -44,7 +47,7 @@ func equivalenceInputs() []equivalenceInput {
 	pinned[0].Locked = true
 	add("exact pin", testPackage("1.0.0", "1.1.0", "2.0.0@net9.0"), pinned, targetsOf("net8.0"))
 
-	feeds := map[string]*PackageInfo{
+	feeds := map[string]*feed.PackageInfo{
 		"mixed": testPackage("1.0.0", "1.1.0@net48", "2.0.0-beta", "2.0.0-rc!", "2.0.0@net9.0", "2.1.0", "3.0.0-alpha@net9.0", "3.0.0-beta"),
 		"previews": testPackage("10.6.0", "10.7.0", "11.0.0-preview.6", "11.0.0-preview.7@net9.0", "11.0.0@net9.0", "11.0.1",
 			"12.0.0-preview.1"),
@@ -73,11 +76,11 @@ func equivalenceInputs() []equivalenceInput {
 
 // sameVersion compares NuGet's choice with Choose's: both empty, or equal
 // under NuGet's version equality.
-func sameVersion(want *PackageVersion, got string) bool {
+func sameVersion(want *feed.PackageVersion, got string) bool {
 	if want == nil {
 		return got == ""
 	}
-	return got != "" && ParseSemVer(got).Equal(want.SemVer)
+	return got != "" && nugetversion.ParseSemVer(got).Equal(want.SemVer)
 }
 
 // TestChooseMatchesAssessPackage is the proof the NuGet wiring relies on:
@@ -150,7 +153,7 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 	t.Logf("%d inputs, %d comparisons, outcomes %v", len(inputs), checked, seen)
 }
 
-// An intersection with no version left is NuGet's errNoCommonVersion.
+// An intersection with no version left is NuGet's feed.ErrNoCommonVersion.
 func TestChooseReportsNoCommonVersion(t *testing.T) {
 	o := updates.Choose(updates.Input{V: nugetversion.Versioning{}, Floors: []updates.Floor{{Version: "1.0.0", Spec: "1.0.0"}}, PastSpec: true}, UpdateTargetCompatibleStable)
 	if !o.NoCommonVersion || o.Candidate != "" || o.Update != "" || o.Latest != "" {

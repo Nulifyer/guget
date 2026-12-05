@@ -6,6 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 // A registration page with an unlisted newest version, a version NuGet
@@ -26,7 +31,7 @@ func TestSearchExactHonoursListedAndParsesLongFrameworkNames(t *testing.T) {
 		]}]}`)
 	}))
 	defer server.Close()
-	svc, err := NewNugetServiceContext(context.Background(), NugetSource{Name: "local", URL: server.URL + "/index.json"})
+	svc, err := feed.NewNugetServiceContext(context.Background(), nugetconfig.Source{Name: "local", URL: server.URL + "/index.json"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,16 +61,16 @@ func TestSearchExactHonoursListedAndParsesLongFrameworkNames(t *testing.T) {
 		t.Fatalf("net48 can use the netstandard2.0 build; got %v", got)
 	}
 	frameworks := info.Versions[2].Frameworks
-	if len(frameworks) != 2 || frameworks[0].String() != "net472" || !sameFramework(frameworks[0], ParseTargetFramework("net472")) {
+	if len(frameworks) != 2 || frameworks[0].String() != "net472" || !framework.SameFramework(frameworks[0], framework.ParseTargetFramework("net472")) {
 		t.Fatalf("frameworks = %+v", frameworks)
 	}
 }
 
 func TestUnlistedVersionsAreNeverLatest(t *testing.T) {
-	info := &PackageInfo{Versions: []PackageVersion{
-		{SemVer: ParseSemVer("3.0.0"), Unlisted: true},
-		{SemVer: ParseSemVer("2.0.0")},
-		{SemVer: ParseSemVer("1.0.0"), Unlisted: true},
+	info := &feed.PackageInfo{Versions: []feed.PackageVersion{
+		{SemVer: nugetversion.ParseSemVer("3.0.0"), Unlisted: true},
+		{SemVer: nugetversion.ParseSemVer("2.0.0")},
+		{SemVer: nugetversion.ParseSemVer("1.0.0"), Unlisted: true},
 	}}
 	if v := assessPackage(info, nil, nil, UpdateTargetStable).LatestStable; v == nil || v.SemVer.String() != "2.0.0" {
 		t.Fatalf("LatestStable = %v", v)
@@ -73,7 +78,7 @@ func TestUnlistedVersionsAreNeverLatest(t *testing.T) {
 	if v := assessPackage(info, nil, targetsOf("net8.0"), UpdateTargetCompatibleStable).Candidate; v == nil || v.SemVer.String() != "2.0.0" {
 		t.Fatalf("compatible candidate = %v", v)
 	}
-	only := &PackageInfo{Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0"), Unlisted: true}}}
+	only := &feed.PackageInfo{Versions: []feed.PackageVersion{{SemVer: nugetversion.ParseSemVer("1.0.0"), Unlisted: true}}}
 	if assessPackage(only, nil, nil, UpdateTargetStable).LatestStable != nil || assessPackage(only, nil, targetsOf("net8.0"), UpdateTargetCompatibleStable).Candidate != nil {
 		t.Fatal("an unlisted-only package has no latest version")
 	}

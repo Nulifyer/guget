@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 // packageFeed serves .nupkg files as NuGet V3 feeds, one per directory under
@@ -96,7 +98,7 @@ func (f *packageFeed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(matching, func(i, j int) bool {
-		return ParseSemVer(matching[i].version).Compare(ParseSemVer(matching[j].version)) < 0
+		return nugetversion.ParseSemVer(matching[i].version).Compare(nugetversion.ParseSemVer(matching[j].version)) < 0
 	})
 	switch {
 	case parts[1] == "flat" && parts[3] == "index.json":

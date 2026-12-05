@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -60,7 +61,7 @@ func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 				}
 				m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
 				path := filepath.Join(root, "App"+extension)
-				parsed, err := ParseCsproj(path)
+				parsed, err := msbuild.ParseCsproj(path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -78,11 +79,11 @@ func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 				if row == nil || row.eco == nil || row.eco.Current != "2.0.0" || m.ctx.Saving || m.ctx.Reloading {
 					t.Fatal("the written version did not reach the idle row")
 				}
-				parsed, err = ParseCsproj(path)
+				parsed, err = msbuild.ParseCsproj(path)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, _, err := buildMutationPlan("update", "A", "3.0.0", []*ParsedProject{parsed}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
+				if _, _, err := nuget.BuildMutationPlan("update", "A", "3.0.0", []*msbuild.ParsedProject{parsed}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 					t.Fatalf("CLI evaluation policy changed: %v", err)
 				}
 			})
@@ -131,15 +132,15 @@ func TestLiteralUpdateRetainsEvaluationForUncertainOwnership(t *testing.T) {
 			if test.targets != "" {
 				mustWriteFile(t, filepath.Join(root, "Directory.Build.targets"), test.targets)
 			}
-			project, err := ParseCsproj(path)
+			project, err := msbuild.ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if canEditLiteralDeclaration(project, "A") {
+			if nuget.CanEditLiteralDeclaration(project, "A") {
 				t.Fatal("uncertain ownership bypassed evaluation")
 			}
 			t.Setenv("PATH", t.TempDir())
-			_, _, _, err = planPackageMutation("update", "A", "2.0.0", []mutationTarget{{project: project}}, mutationOptions{staticOwnership: true})
+			_, _, _, err = nuget.PlanPackageMutation("update", "A", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{StaticOwnership: true})
 			if err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 				t.Fatalf("did not retain evaluation: %v", err)
 			}
@@ -202,7 +203,7 @@ func TestReadySharedLiteralUpdateNeedsNoSDKProcess(t *testing.T) {
 					t.Fatalf("owner: %s", data)
 				}
 				for _, name := range []string{"One", "Two"} {
-					parsed, err := ParseCsproj(filepath.Join(root, name+".csproj"))
+					parsed, err := msbuild.ParseCsproj(filepath.Join(root, name+".csproj"))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -232,11 +233,11 @@ func TestCentralLiteralUpdateRejectsAmbiguousDeclarations(t *testing.T) {
 		path := filepath.Join(root, "App.csproj")
 		mustWriteFile(t, path, `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`)
 		mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup>`+extra+`</Project>`)
-		project, err := ParseCsproj(path)
+		project, err := msbuild.ParseCsproj(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if canEditLiteralDeclaration(project, "A") {
+		if nuget.CanEditLiteralDeclaration(project, "A") {
 			t.Fatalf("ambiguous CPM accepted: %s", extra)
 		}
 	}
@@ -256,7 +257,7 @@ func TestVersionOverrideWithItemInAnotherCaseKeepsEvaluation(t *testing.T) {
 			path := filepath.Join(root, "App", "App.csproj")
 			before := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>` + items + `</ItemGroup></Project>`
 			mustWriteFile(t, path, before)
-			project, err := ParseCsproj(path)
+			project, err := msbuild.ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -270,11 +271,11 @@ func TestVersionOverrideWithItemInAnotherCaseKeepsEvaluation(t *testing.T) {
 					}
 				}
 			}
-			if canEditLiteralDeclaration(project, "A") {
+			if nuget.CanEditLiteralDeclaration(project, "A") {
 				t.Fatal("the literal check missed an item in another case")
 			}
 			t.Setenv("PATH", t.TempDir())
-			_, _, _, err = planPackageMutation("update", "A", "6.0.0", []mutationTarget{{project: project}}, mutationOptions{staticOwnership: true})
+			_, _, _, err = nuget.PlanPackageMutation("update", "A", "6.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{StaticOwnership: true})
 			if err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 				t.Fatalf("did not retain evaluation: %v", err)
 			}
@@ -315,11 +316,11 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 			if test.imported != "" {
 				owner = filepath.Join(root, "Overrides.props")
 			}
-			project, err := ParseCsproj(path)
+			project, err := msbuild.ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !project.RequiresEvaluation || !canEditLiteralDeclaration(project, "A") {
+			if !project.RequiresEvaluation || !nuget.CanEditLiteralDeclaration(project, "A") {
 				t.Fatalf("requires=%v; static evaluation should decide the override edit", project.RequiresEvaluation)
 			}
 			selectProjectFile(t, m, path)
@@ -332,11 +333,11 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 				t.Fatal("the central version changed")
 			}
 			// The CLI keeps MSBuild evaluation as the authority.
-			parsed, err := ParseCsproj(path)
+			parsed, err := msbuild.ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, _, err := planPackageMutation("update", "A", "3.0.0", []mutationTarget{{project: parsed}}, mutationOptions{runner: failingRunner{}}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
+			if _, _, _, err := nuget.PlanPackageMutation("update", "A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{Runner: failingRunner{}}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 				t.Fatalf("CLI planning skipped MSBuild: %v", err)
 			}
 		})
@@ -346,11 +347,11 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 		mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), strings.Replace(central, `</PropertyGroup>`, `<CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled></PropertyGroup>`, 1))
 		path := filepath.Join(root, "App.csproj")
 		mustWriteFile(t, path, `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="A" VersionOverride="1.0.0"/></ItemGroup></Project>`)
-		project, err := ParseCsproj(path)
+		project, err := msbuild.ParseCsproj(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, _, err = planPackageMutation("update", "A", "2.0.0", []mutationTarget{{project: project}}, mutationOptions{runner: failingRunner{}})
+		_, _, _, err = nuget.PlanPackageMutation("update", "A", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{Runner: failingRunner{}})
 		if err == nil || !strings.Contains(err.Error(), "NU1013") {
 			t.Fatalf("err = %v", err)
 		}

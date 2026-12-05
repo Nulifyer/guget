@@ -10,6 +10,11 @@ import (
 	"sync"
 	"time"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 )
@@ -38,8 +43,8 @@ func cliUpdateTarget(args cliArgs) UpdateTarget {
 // cliMetadata is the package metadata a CLI command fetched, per package and
 // source scope: each project gets only what its own sources supply.
 type cliMetadata struct {
-	packages map[string]map[int]packageMetadata // lower-case package ID → scope index
-	mapping  *PackageSourceMapping
+	packages map[string]map[int]feed.PackageMetadata // lower-case package ID → scope index
+	mapping  *nugetconfig.PackageSourceMapping
 	warnings []string
 	// failed counts packages without metadata; sourceFailed counts those
 	// whose sources failed rather than answering "not found".
@@ -51,7 +56,7 @@ type cliMetadata struct {
 // the user gave --timeout, which already bounds the whole command, or
 // --interactive, whose sign-in may take longer.
 func metadataContext(ctx context.Context, inv *cliInvocation) (context.Context, context.CancelFunc) {
-	if inv.args.value("timeout", "") != "" || interactiveCredentials() {
+	if inv.args.value("timeout", "") != "" || feed.InteractiveCredentials() {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, defaultMetadataTimeout)
@@ -71,26 +76,26 @@ type metadataRequest struct {
 
 // forProject returns packageID's metadata from the sources the project's
 // own NuGet configuration allows for it.
-func (m cliMetadata) forProject(packageID, projectPath string) packageMetadata {
+func (m cliMetadata) forProject(packageID, projectPath string) feed.PackageMetadata {
 	scopes := m.mapping.ScopesForPaths(projectPath)
-	return intersectScopedMetadata(scopes, m.packages[strings.ToLower(packageID)])
+	return feed.IntersectScopedMetadata(scopes, m.packages[strings.ToLower(packageID)])
 }
 
 // fetchCLIMetadata creates a service for every HTTP source and fetches the
 // merged metadata of each package, eight packages at a time. A package is
 // fetched once for each distinct set of sources its projects may use.
 func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSnapshot, requests []metadataRequest) cliMetadata {
-	result := cliMetadata{packages: make(map[string]map[int]packageMetadata, len(requests)), mapping: snapshot.SourceMapping}
+	result := cliMetadata{packages: make(map[string]map[int]feed.PackageMetadata, len(requests)), mapping: snapshot.SourceMapping}
 	if len(requests) == 0 {
 		return result
 	}
-	var httpSources []NugetSource
+	var httpSources []nugetconfig.Source
 	for _, source := range snapshot.Sources {
 		if source.IsHTTP() {
 			httpSources = append(httpSources, source)
 		}
 	}
-	created := make([]*NugetService, len(httpSources))
+	created := make([]*feed.NugetService, len(httpSources))
 	errs := make([]error, len(httpSources))
 	var wg sync.WaitGroup
 	for i, source := range httpSources {
@@ -101,7 +106,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		}()
 	}
 	wg.Wait()
-	var services []*NugetService
+	var services []*feed.NugetService
 	for i, service := range created {
 		if errs[i] != nil {
 			if ctx.Err() == nil {
@@ -111,7 +116,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		}
 		services = append(services, service)
 	}
-	DeduplicateADOUpstreams(services)
+	feed.DeduplicateADOUpstreams(services)
 
 	var mu sync.Mutex
 	jobs := make(chan metadataRequest)
@@ -124,8 +129,8 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		go func() {
 			defer wg.Done()
 			for request := range jobs {
-				byScope := fetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopesOf[strings.ToLower(request.ID)])
-				byScope = auditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
+				byScope := feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopesOf[strings.ToLower(request.ID)])
+				byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
 				mu.Lock()
 				result.packages[strings.ToLower(request.ID)] = byScope
 				mu.Unlock()
@@ -192,7 +197,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 					continue
 				}
 				reported[failure.Source] = true
-				if errors.Is(failure.Err, errNoVulnerabilityData) {
+				if errors.Is(failure.Err, feed.ErrNoVulnerabilityData) {
 					result.warnings = append(result.warnings, fmt.Sprintf("audit source %s provides no vulnerability data", failure.Source))
 					continue
 				}
@@ -219,11 +224,11 @@ func assessableRow(row cliPackageRow) bool { return !row.Download }
 // since an update changes them all; a transitive row against its own
 // framework. The version in use is the restored version when known.
 func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget) {
-	projects := make(map[string]*ParsedProject, len(snapshot.ParsedProjects))
+	projects := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
 	for _, project := range snapshot.ParsedProjects {
 		projects[project.FilePath] = project
 	}
-	frameworkViews := make(map[*ParsedProject]map[string]set.Set[TargetFramework])
+	frameworkViews := make(map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework])
 	for i := range rows {
 		row := &rows[i]
 		if !assessableRow(*row) {
@@ -233,7 +238,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		if info == nil {
 			continue
 		}
-		frameworks := set.New[TargetFramework]()
+		frameworks := set.New[framework.TargetFramework]()
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
 			view, ok := frameworkViews[project]
 			if !ok {
@@ -245,33 +250,33 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 			}
 		}
 		if frameworks.Len() == 0 && row.TargetFramework != nil {
-			frameworks.Add(ParseTargetFramework(*row.TargetFramework))
+			frameworks.Add(framework.ParseTargetFramework(*row.TargetFramework))
 		}
-		ref := PackageReference{Name: row.Package}
+		ref := msbuild.PackageReference{Name: row.Package}
 		if row.RequestedExpression != nil {
 			ref.Requested = *row.RequestedExpression
-			ref.Version = requestedVersion(ref.Requested)
+			ref.Version = nugetversion.RequestedVersion(ref.Requested)
 		}
 		if row.ResolvedVersion != nil {
-			if resolved := ParseSemVer(*row.ResolvedVersion); resolved.IsValid() {
+			if resolved := nugetversion.ParseSemVer(*row.ResolvedVersion); resolved.IsValid() {
 				ref.Version = resolved
 				if ref.Requested == "" {
 					ref.Requested = resolved.String()
 				}
 			}
 		}
-		assessment := assessPackage(info, []PackageReference{ref}, frameworks, policy)
+		assessment := assessPackage(info, []msbuild.PackageReference{ref}, frameworks, policy)
 		// Report what restore reports for the row's project: its
 		// NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply.
 		if project := projects[row.ProjectPath]; project != nil {
-			assessment.Advisories = reportedAdvisories(assessment.Advisories, []*ParsedProject{project})
+			assessment.Advisories = reportedAdvisories(assessment.Advisories, []*msbuild.ParsedProject{project})
 		}
 		setAssessmentFields(row, assessment)
 	}
 }
 
 func setAssessmentFields(row *cliPackageRow, a PackageAssessment) {
-	version := func(v *PackageVersion) *string {
+	version := func(v *feed.PackageVersion) *string {
 		if v == nil {
 			return nil
 		}
@@ -316,20 +321,20 @@ func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
 // from the metadata of the project's own sources (infoFor), judged against
 // the frameworks of every project sharing its version owner. It compares
 // with the requested lower bound, as dotnet package update does.
-func latestVersionSelector(snapshot *workspaceSnapshot, infoFor func(*ParsedProject) *PackageInfo, policy UpdateTarget) func(*ParsedProject, PackageReference) (string, bool) {
-	return func(project *ParsedProject, installed PackageReference) (string, bool) {
+func latestVersionSelector(snapshot *workspaceSnapshot, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget) func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) {
+	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
 		info := infoFor(project)
 		if info == nil {
 			return "", false
 		}
-		frameworks := set.New[TargetFramework]()
+		frameworks := set.New[framework.TargetFramework]()
 		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[strings.ToLower(installed.Name)] {
 			frameworks.Add(framework)
 		}
 		for framework := range project.TargetFrameworks {
 			frameworks.Add(framework)
 		}
-		target := assessPackage(info, []PackageReference{installed}, frameworks, policy).Target
+		target := assessPackage(info, []msbuild.PackageReference{installed}, frameworks, policy).Target
 		if target == nil {
 			return "", false
 		}

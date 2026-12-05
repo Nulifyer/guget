@@ -1,11 +1,8 @@
 package nuget
 
 import (
-	"fmt"
-	"io"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
@@ -174,21 +171,4 @@ func (s RestoreStep) WithCurrentLockFile() RestoreStep {
 		s.Args = append(append([]string(nil), s.Args...), "--force-evaluate")
 	}
 	return s
-}
-
-// DescribeRestorePlan explains projects restored beyond the request and the
-// lock-file handling, so a wider restore is not a surprise.
-func DescribeRestorePlan(w io.Writer, steps []RestoreStep) {
-	for _, step := range steps {
-		var notes []string
-		if step.Reason != "" && !step.Requested {
-			notes = append(notes, step.Reason)
-		}
-		if step.ForceEvaluate {
-			notes = append(notes, "locked-mode lock file is regenerated with --force-evaluate")
-		}
-		if len(notes) > 0 {
-			fmt.Fprintf(w, "guget: restore %s: %s\n", step.Project.FilePath, strings.Join(notes, "; "))
-		}
-	}
 }

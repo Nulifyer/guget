@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -133,7 +135,7 @@ func TestDeferredFeedSharesDiscoveryAndKeepsLinksNonblocking(t *testing.T) {
 	}))
 	defer server.Close()
 	defer unblock.Do(func() { close(release) })
-	svc, err := newDeferredNugetService(NugetSource{Name: "test", URL: server.URL + "/index.json"}, nil)
+	svc, err := feed.NewDeferredNugetService(nugetconfig.Source{Name: "test", URL: server.URL + "/index.json"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +179,7 @@ func TestDeferredFeedRetriesCanceledGeneration(t *testing.T) {
 		writeDeferredPackage(w, "Example")
 	}))
 	defer server.Close()
-	svc, err := newDeferredNugetService(NugetSource{Name: "test", URL: server.URL + "/index.json"}, nil)
+	svc, err := feed.NewDeferredNugetService(nugetconfig.Source{Name: "test", URL: server.URL + "/index.json"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +221,7 @@ func TestDeferredFeedKeepsSuccessfulDiscoveryAfterGenerationCancellation(t *test
 		writeDeferredPackage(w, "Example")
 	}))
 	defer server.Close()
-	svc, err := newDeferredNugetService(NugetSource{Name: "test", URL: server.URL + "/index.json"}, nil)
+	svc, err := feed.NewDeferredNugetService(nugetconfig.Source{Name: "test", URL: server.URL + "/index.json"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

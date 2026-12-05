@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/releasenotes"
 	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -462,7 +463,7 @@ func TestReleaseNotesWheelUsesPanelUnderPointer(t *testing.T) {
 	app := newMouseTestApp()
 	app.releaseNotes = newReleaseNotesOverlay(app, "Example release notes")
 	app.releaseNotes.ghAvailable = true
-	app.releaseNotes.ghReleases = []GitHubRelease{{TagName: "v2"}, {TagName: "v1"}}
+	app.releaseNotes.ghReleases = []releasenotes.GitHubRelease{{TagName: "v2"}, {TagName: "v1"}}
 	app.releaseNotes.ghNotes = strings.Repeat("line\n", 100)
 	app.releaseNotes.updateViewportContent()
 	_ = app.releaseNotes.Render()

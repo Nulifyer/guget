@@ -16,6 +16,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/releasenotes"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -71,7 +73,7 @@ func TestHeldUpdatesDoNotWaitForUnrelatedMetadata(t *testing.T) {
 			t.Fatal("the reload did not release mutations while C stayed pending")
 		}
 	}
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +193,10 @@ func TestOverlayRepliesCannotCrossOpenings(t *testing.T) {
 	oldID := m.releaseNotes.requestID
 	m.releaseNotes = newReleaseNotesOverlay(m, "B")
 	m.releaseNotes.nsVersions = []string{"1.0.0"}
-	m.releaseNotes.ghReleases = []GitHubRelease{{TagName: "v1"}}
+	m.releaseNotes.ghReleases = []releasenotes.GitHubRelease{{TagName: "v1"}}
 	m.releaseNotes.nsLoading, m.releaseNotes.ghLoading = true, true
 	for _, msg := range []ui.Event{
-		releaseListReadyMsg{requestID: oldID, owner: "wrong", releases: []GitHubRelease{{TagName: "old"}}},
+		releaseListReadyMsg{requestID: oldID, owner: "wrong", releases: []releasenotes.GitHubRelease{{TagName: "old"}}},
 		releaseNotesReadyMsg{requestID: oldID, tag: "v1", body: "wrong"},
 		nuspecVersionNotesReadyMsg{requestID: oldID, version: "1.0.0", notes: "wrong"},
 	} {

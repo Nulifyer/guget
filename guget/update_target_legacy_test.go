@@ -3,6 +3,10 @@ package main
 import (
 	"slices"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/set"
 )
 
@@ -11,7 +15,7 @@ import (
 // assessPackage and Choose against.
 
 // legacyAssessPackage is the old assessPackage.
-func legacyAssessPackage(info *PackageInfo, refs []PackageReference, frameworks set.Set[TargetFramework], policy UpdateTarget) PackageAssessment {
+func legacyAssessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
 	if info == nil {
 		return legacyAssessFloors(nil, legacyFloors{}, frameworks, policy)
 	}
@@ -23,18 +27,18 @@ func legacyAssessPackage(info *PackageInfo, refs []PackageReference, frameworks 
 // assesses several policies computes it once.
 type legacyFloors struct {
 	floors     []legacyFloor
-	newest     SemVer
+	newest     nugetversion.SemVer
 	haveNewest bool
 }
 
 type legacyFloor struct {
-	version    SemVer
+	version    nugetversion.SemVer
 	known      bool // version is set
 	installed  bool // version is the one in use, not only the lower bound
 	preRelease bool // the requested lower bound is a prerelease
 }
 
-func legacyFloorsOf(info *PackageInfo, refs []PackageReference) legacyFloors {
+func legacyFloorsOf(info *feed.PackageInfo, refs []msbuild.PackageReference) legacyFloors {
 	result := legacyFloors{floors: make([]legacyFloor, 0, len(refs))}
 	for _, ref := range refs {
 		r, parsed := ref.RequestedRange()
@@ -52,7 +56,7 @@ func legacyFloorsOf(info *PackageInfo, refs []PackageReference) legacyFloors {
 	return result
 }
 
-func legacyAssessFloors(info *PackageInfo, computed legacyFloors, frameworks set.Set[TargetFramework], policy UpdateTarget) PackageAssessment {
+func legacyAssessFloors(info *feed.PackageInfo, computed legacyFloors, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
 	if _, ok := parseUpdateTarget(string(policy)); !ok {
 		policy = UpdateTargetCompatibleStable
 	}
@@ -75,8 +79,8 @@ func legacyAssessFloors(info *PackageInfo, computed legacyFloors, frameworks set
 	// A prerelease reference follows prereleases only until a qualifying
 	// stable version newer than it is listed.
 	untilStable := a.Prerelease && !policy.AlwaysPrerelease() && haveNewest
-	var newerStable *PackageVersion
-	var newerStableCompatibility FrameworkCompatibility
+	var newerStable *feed.PackageVersion
+	var newerStableCompatibility framework.FrameworkCompatibility
 	for i := range info.Versions { // newest first
 		if a.Candidate != nil && a.LatestStable != nil && (!untilStable || newerStable != nil || !a.Candidate.SemVer.IsNewerThan(newest)) {
 			break
@@ -99,7 +103,7 @@ func legacyAssessFloors(info *PackageInfo, computed legacyFloors, frameworks set
 			continue
 		}
 		compatibility := v.CompatibilityFor(frameworks)
-		if policy.ChecksCompatibility() && compatibility == FrameworkIncompatible {
+		if policy.ChecksCompatibility() && compatibility == framework.FrameworkIncompatible {
 			continue
 		}
 		if needStable {
@@ -139,7 +143,7 @@ func legacyAssessFloors(info *PackageInfo, computed legacyFloors, frameworks set
 		seen.Add(f.version.VersionKey())
 		a.Installed = append(a.Installed, f.version)
 	}
-	slices.SortFunc(a.Installed, SemVer.Compare)
+	slices.SortFunc(a.Installed, nugetversion.SemVer.Compare)
 	for _, installed := range a.Installed {
 		for _, v := range info.Versions {
 			if !v.SemVer.Equal(installed) {

@@ -4,31 +4,23 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/set"
 )
 
-func snapshotPackageOwner(project *ParsedProject, packageID string) string {
-	return nuget.PackageOwner(project, packageID)
-}
-
-func snapshotOwnerKey(path string) string { return nuget.OwnerKey(path) }
-
-func snapshotAffectedProjects(projects, selected []*ParsedProject, packageID string) []*ParsedProject {
-	return nuget.AffectedProjects(projects, selected, packageID)
-}
-
 // Build once per view refresh. Looking up a row must not rescan every project
 // reference, which makes a large workspace's rebuild quadratic in package count.
-func packageFrameworksForView(projects []*ParsedProject, selected *ParsedProject) map[string]set.Set[TargetFramework] {
-	targets := make(map[string]set.Set[TargetFramework])
+func packageFrameworksForView(projects []*msbuild.ParsedProject, selected *msbuild.ParsedProject) map[string]set.Set[framework.TargetFramework] {
+	targets := make(map[string]set.Set[framework.TargetFramework])
 	owners := make(map[string]string)
 	if selected != nil {
 		for ref := range selected.Packages {
 			id := strings.ToLower(ref.Name)
-			owners[id] = snapshotPackageOwner(selected, id)
-			targets[id] = set.New[TargetFramework]()
-			for framework := range selected.TargetFrameworks {
-				targets[id].Add(framework)
+			owners[id] = nuget.PackageOwner(selected, id)
+			targets[id] = set.New[framework.TargetFramework]()
+			for tf := range selected.TargetFrameworks {
+				targets[id].Add(tf)
 			}
 		}
 	}
@@ -37,15 +29,15 @@ func packageFrameworksForView(projects []*ParsedProject, selected *ParsedProject
 			id := strings.ToLower(ref.Name)
 			if selected != nil {
 				owner, relevant := owners[id]
-				if !relevant || owner != snapshotPackageOwner(project, id) {
+				if !relevant || owner != nuget.PackageOwner(project, id) {
 					continue
 				}
 			}
 			if targets[id] == nil {
-				targets[id] = set.New[TargetFramework]()
+				targets[id] = set.New[framework.TargetFramework]()
 			}
-			for framework := range project.TargetFrameworks {
-				targets[id].Add(framework)
+			for tf := range project.TargetFrameworks {
+				targets[id].Add(tf)
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -14,7 +15,7 @@ const repeatTestProject = `<Project><PropertyGroup><TargetFramework>net8.0</Targ
 
 func repeatTestVersions(t *testing.T, path string) map[string]string {
 	t.Helper()
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}

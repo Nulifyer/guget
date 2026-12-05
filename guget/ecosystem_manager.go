@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 )
@@ -37,7 +38,7 @@ func packageManagerOf(adapter ecosystem.Adapter) (ecosystem.PackageManager, erro
 // lockfiles the changes leave behind.
 type ecoChangePlan struct {
 	changes []edit.Change
-	rows    []planRow
+	rows    []nuget.PlanRow
 	touched []*ecoProject
 	// again counts targets left out because another target's change
 	// already writes one of their files; another run takes them from the
@@ -79,7 +80,7 @@ func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, n
 		if change.Delete {
 			op = "delete file" // a LibMan library's installed file
 		}
-		c.rows = append(c.rows, planRow{Operation: op, Package: name, Version: version, Path: change.Path})
+		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: version, Path: change.Path})
 	}
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)

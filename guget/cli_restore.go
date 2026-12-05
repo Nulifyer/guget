@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
 )
@@ -81,7 +82,7 @@ func planAdapterRestore(adapter ecosystem.Adapter, projects []ecosystem.Project,
 // (evaluated by MSBuild where the scan did), so the plan sees what the
 // command saw; Load's warnings repeat what the scan reported and are
 // dropped.
-func planNuGetRestore(snapshot *workspaceSnapshot, targets []*ParsedProject, changed []string) []cliRestoreStep {
+func planNuGetRestore(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, changed []string) []cliRestoreStep {
 	if len(targets) == 0 {
 		return nil
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 )
 
 // TestFrameworkCompatibilityMatchesDotnetRestore restores a project against a
@@ -67,21 +69,21 @@ func TestFrameworkCompatibilityMatchesDotnetRestore(t *testing.T) {
 <CheckEolTargetFramework>false</CheckEolTargetFramework>
 </PropertyGroup><ItemGroup><PackageReference Include="%s" Version="1.0.0" /></ItemGroup></Project>`, tc.project, probeID(i)))
 			output := runCompatibilityRestore(t, project, filepath.Join(base, "nuget.config"), isolatedNuGetEnv(dir))
-			var restore FrameworkCompatibility
+			var restore framework.FrameworkCompatibility
 			switch {
 			case strings.Contains(output, "error NU1202"):
-				restore = FrameworkIncompatible
+				restore = framework.FrameworkIncompatible
 			case strings.Contains(output, "error"):
 				t.Fatalf("restore failed for another reason:\n%s", output)
 			case !strings.Contains(output, "Restored "):
 				t.Fatalf("restore did not report restoring the project:\n%s", output)
 			case strings.Contains(output, "warning NU1701"):
-				restore = FrameworkFallback
+				restore = framework.FrameworkFallback
 			default:
-				restore = FrameworkCompatible
+				restore = framework.FrameworkCompatible
 			}
 			t.Logf("restore: %v", restore)
-			got := ParseTargetFramework(tc.project).CompatibilityWith([]TargetFramework{ParseTargetFramework(tc.pkg)})
+			got := framework.ParseTargetFramework(tc.project).CompatibilityWith([]framework.TargetFramework{framework.ParseTargetFramework(tc.pkg)})
 			if got != restore {
 				t.Fatalf("restore: %v; guget: %v\n%s", restore, got, output)
 			}

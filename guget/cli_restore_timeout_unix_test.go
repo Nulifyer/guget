@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // A dotnet restore that never finishes is stopped at the tool-timeout
@@ -23,12 +26,12 @@ func TestRestoreProjectsStopsADotnetPastTheToolTimeout(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	dir := t.TempDir()
-	slow := &ParsedProject{FilePath: filepath.Join(dir, "Slow.csproj"), FileName: "Slow.csproj"}
-	fast := &ParsedProject{FilePath: filepath.Join(dir, "Fast.csproj"), FileName: "Fast.csproj"}
+	slow := &msbuild.ParsedProject{FilePath: filepath.Join(dir, "Slow.csproj"), FileName: "Slow.csproj"}
+	fast := &msbuild.ParsedProject{FilePath: filepath.Join(dir, "Fast.csproj"), FileName: "Fast.csproj"}
 	var stderr bytes.Buffer
 	runtime := cliRuntime{stdout: &bytes.Buffer{}, stderr: &stderr, toolTimeout: 300 * time.Millisecond}
 	start := time.Now()
-	rows, code := runtime.restoreProjects(context.Background(), planRestore(nil, []*ParsedProject{slow, fast}, nil), false)
+	rows, code := runtime.restoreProjects(context.Background(), nuget.PlanRestore(nil, []*msbuild.ParsedProject{slow, fast}, nil), false)
 	if took := time.Since(start); took > 20*time.Second {
 		t.Fatalf("restore took %s", took)
 	}

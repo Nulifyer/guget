@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/releasenotes"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
@@ -76,7 +77,7 @@ func (m *App) showReleaseNotes(req releaseNotesRequest) ui.Effect {
 
 	var owner, repo string
 	for _, candidate := range req.repositories {
-		if owner, repo = parseGitHubRepo(candidate); owner != "" && repo != "" {
+		if owner, repo = releasenotes.ParseGitHubRepo(candidate); owner != "" && repo != "" {
 			break
 		}
 	}
@@ -103,9 +104,9 @@ func (m *App) showReleaseNotes(req releaseNotesRequest) ui.Effect {
 			cmds = append(cmds, func() ui.Event {
 				found, err := notes.VersionNotes(ctx, project, pkgID, latestVer)
 				msg := releaseListReadyMsg{requestID: requestID, nuspecNotes: found.Text, nuspecErr: err, nuspecVer: latestVer}
-				if nuspecOwner, nuspecRepoName := parseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
+				if nuspecOwner, nuspecRepoName := releasenotes.ParseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
 					logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
-					msg.releases, msg.err = FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
+					msg.releases, msg.err = releasenotes.FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
 					msg.owner, msg.repo = nuspecOwner, nuspecRepoName
 					return msg
 				}
@@ -122,9 +123,9 @@ func (m *App) showReleaseNotes(req releaseNotesRequest) ui.Effect {
 		version := req.latest
 		cmds = append(cmds, func() ui.Event {
 			found, _ := notes.VersionNotes(ctx, project, pkgID, version)
-			if nuspecOwner, nuspecRepoName := parseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
+			if nuspecOwner, nuspecRepoName := releasenotes.ParseGitHubRepo(found.Repository); nuspecOwner != "" && nuspecRepoName != "" {
 				logging.Trace("openReleaseNotes: %s → nuspec has GitHub repo %s/%s", pkgID, nuspecOwner, nuspecRepoName)
-				releases, err := FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
+				releases, err := releasenotes.FetchGitHubReleasesContext(ctx, nuspecOwner, nuspecRepoName, 20)
 				return releaseListReadyMsg{requestID: requestID, releases: releases, err: err, owner: nuspecOwner, repo: nuspecRepoName}
 			}
 			return releaseListReadyMsg{requestID: requestID, err: fmt.Errorf("no repository found")}
@@ -150,7 +151,7 @@ func (m *App) showReleaseNotes(req releaseNotesRequest) ui.Effect {
 
 func fetchGitHubReleasesCmd(ctx context.Context, owner, repo string, requestID int) ui.Effect {
 	return func() ui.Event {
-		releases, err := FetchGitHubReleasesContext(ctx, owner, repo, 20)
+		releases, err := releasenotes.FetchGitHubReleasesContext(ctx, owner, repo, 20)
 		return releaseListReadyMsg{requestID: requestID, releases: releases, err: err}
 	}
 }
@@ -184,7 +185,7 @@ func (s *releaseNotesOverlay) versionNotesReady(version, notes string, err error
 	return true
 }
 
-func (s *releaseNotesOverlay) fetchReleaseNotesCmd(rel GitHubRelease) ui.Effect {
+func (s *releaseNotesOverlay) fetchReleaseNotesCmd(rel releasenotes.GitHubRelease) ui.Effect {
 	requestID := s.requestID
 	return func() ui.Event {
 		return releaseNotesReadyMsg{requestID: requestID, tag: rel.TagName, body: rel.Body, htmlURL: rel.HTMLURL}

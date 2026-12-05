@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/releasenotes"
 	"github.com/nulifyer/guget/internal/remediation"
 	ui "github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -1125,9 +1126,9 @@ func (m *App) openEcoReleaseNotes(row packageRow) ui.Effect {
 func (m *App) openEcoReleaseNotesWith(row packageRow, info ecosystem.PackageInfo) ui.Effect {
 	p := row.eco.project()
 	notes, _ := p.adapter.(ecosystem.NotesSource)
-	owner, repo := parseGitHubRepo(info.Repository)
+	owner, repo := releasenotes.ParseGitHubRepo(info.Repository)
 	if owner == "" {
-		owner, repo = parseGitHubRepo(info.Homepage)
+		owner, repo = releasenotes.ParseGitHubRepo(info.Homepage)
 	}
 	if (owner == "" || repo == "") && notes == nil {
 		name := row.name

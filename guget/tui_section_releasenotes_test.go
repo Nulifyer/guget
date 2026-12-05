@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/releasenotes"
 )
 
 func TestReleaseNotesIgnoreStaleNuSpecResponse(t *testing.T) {
@@ -31,7 +33,7 @@ func TestReleaseNotesIgnoreStaleNuSpecResponse(t *testing.T) {
 func TestReleaseNotesIgnoreStaleGitHubResponse(t *testing.T) {
 	app := &App{ctx: &AppContext{}, lifecycle: context.Background()}
 	app.releaseNotes.active = true
-	app.releaseNotes.ghReleases = []GitHubRelease{{TagName: "v2"}, {TagName: "v1"}}
+	app.releaseNotes.ghReleases = []releasenotes.GitHubRelease{{TagName: "v2"}, {TagName: "v1"}}
 	app.releaseNotes.ghCursor = 0
 	app.releaseNotes.ghLoading = true
 	app.releaseNotes.ghNotes = "current"

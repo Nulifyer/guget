@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
 const testCPMOn = `<PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`
@@ -28,13 +30,13 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-func findPackage(project *ParsedProject, id string) (PackageReference, bool) {
+func findPackage(project *msbuild.ParsedProject, id string) (msbuild.PackageReference, bool) {
 	for ref := range project.Packages {
 		if strings.EqualFold(ref.Name, id) {
 			return ref, true
 		}
 	}
-	return PackageReference{}, false
+	return msbuild.PackageReference{}, false
 }
 
 // nestedCentralWorkspace has a parent central file imported by a nested one.
@@ -52,7 +54,7 @@ func nestedCentralWorkspace(t *testing.T) (root, parent, nested, project string)
 
 func TestParseCsprojResolvesNestedCentralVersionOwners(t *testing.T) {
 	_, parent, nested, path := nestedCentralWorkspace(t)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +67,8 @@ func TestParseCsprojResolvesNestedCentralVersionOwners(t *testing.T) {
 	if entry := project.CentralVersions["parent.pkg"]; entry.Owner != parent || entry.Version != "1.0.0" {
 		t.Fatalf("Parent.Pkg entry = %+v", entry)
 	}
-	if projectCPMTarget(project) != nested {
-		t.Fatalf("add target = %s", projectCPMTarget(project))
+	if nuget.ProjectCPMTarget(project) != nested {
+		t.Fatalf("add target = %s", nuget.ProjectCPMTarget(project))
 	}
 	for _, target := range project.AddTargets {
 		if target.FilePath == parent {
@@ -77,21 +79,21 @@ func TestParseCsprojResolvesNestedCentralVersionOwners(t *testing.T) {
 
 func TestCPMAddUsesExistingCentralVersionFromImportedFile(t *testing.T) {
 	_, parent, nested, path := nestedCentralWorkspace(t)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Static planning is enough for these checks; keep MSBuild out of it.
 	project.RequiresEvaluation = false
 	before := readFile(t, parent) + readFile(t, nested)
-	_, _, err = buildMutationPlan("add", "Parent.Pkg", "2.0.0", []*ParsedProject{project})
+	_, _, err = nuget.BuildMutationPlan("add", "Parent.Pkg", "2.0.0", []*msbuild.ParsedProject{project})
 	if err == nil || !strings.Contains(err.Error(), "guget update Parent.Pkg --version 2.0.0") || !strings.Contains(err.Error(), parent) {
 		t.Fatalf("err = %v", err)
 	}
 	if readFile(t, parent)+readFile(t, nested) != before {
 		t.Fatal("refused add changed a central file")
 	}
-	plan, rows, err := buildMutationPlan("add", "Parent.Pkg", "1.0.0", []*ParsedProject{project})
+	plan, rows, err := nuget.BuildMutationPlan("add", "Parent.Pkg", "1.0.0", []*msbuild.ParsedProject{project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +104,7 @@ func TestCPMAddUsesExistingCentralVersionFromImportedFile(t *testing.T) {
 
 func canonicalTestPath(t *testing.T, path string) string {
 	t.Helper()
-	canonical, err := canonicalMutationPath(path)
+	canonical, err := projectedit.CanonicalPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,11 +114,11 @@ func canonicalTestPath(t *testing.T, path string) string {
 func TestUpdateEditsNestedCentralOverride(t *testing.T) {
 	requireDotnet(t)
 	_, parent, nested, path := nestedCentralWorkspace(t)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, _, err := buildMutationPlan("update", "Shared", "3.0.0", []*ParsedProject{project})
+	plan, _, err := nuget.BuildMutationPlan("update", "Shared", "3.0.0", []*msbuild.ParsedProject{project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,15 +134,15 @@ func TestUpdateRefusesVersionOnCentrallyManagedReference(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project>`+testCPMOn+`<ItemGroup><PackageVersion Include="Pkg" Version="1.0.0" /></ItemGroup></Project>`)
 	path := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Pkg" Version="1.5.0" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(project.Declarations["pkg"].Problem, "NU1008") {
 		t.Fatalf("declaration = %+v", project.Declarations["pkg"])
 	}
-	for _, options := range []mutationOptions{{}, {staticOwnership: true}} {
-		_, _, _, err := planPackageMutation("update", "Pkg", "2.0.0", []mutationTarget{{project: project}}, options)
+	for _, options := range []nuget.MutationOptions{{}, {StaticOwnership: true}} {
+		_, _, _, err := nuget.PlanPackageMutation("update", "Pkg", "2.0.0", []nuget.MutationTarget{{Project: project}}, options)
 		if err == nil || !strings.Contains(err.Error(), "NU1008") || !strings.Contains(err.Error(), "VersionOverride") {
 			t.Fatalf("err = %v", err)
 		}
@@ -156,13 +158,13 @@ func TestCentralFloatingVersionsNeedOptIn(t *testing.T) {
 		}
 		mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project>`+testCPMOn+optIn+`<ItemGroup><PackageVersion Include="Existing" Version="1.0.0" /></ItemGroup></Project>`)
 		path := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Existing" /></ItemGroup></Project>`)
-		project, err := ParseCsproj(path)
+		project, err := msbuild.ParseCsproj(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, verb := range []string{"add", "update"} {
 			id := map[string]string{"add": "New", "update": "Existing"}[verb]
-			_, _, err := buildMutationPlan(verb, id, "1.*", []*ParsedProject{project})
+			_, _, err := nuget.BuildMutationPlan(verb, id, "1.*", []*msbuild.ParsedProject{project})
 			if enabled && err != nil {
 				t.Fatalf("%s with floating versions enabled: %v", verb, err)
 			}
@@ -184,7 +186,7 @@ func globalWorkspace(t *testing.T) (central, project string) {
 
 func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 	central, path := globalWorkspace(t)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,13 +198,13 @@ func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 	if declaration.ReferenceOwner != central || declaration.VersionOwner != central || declaration.VersionSource != msbuild.VersionGlobal {
 		t.Fatalf("declaration = %+v", declaration)
 	}
-	if !canEditLiteralDeclaration(project, "Analyzer") {
+	if !nuget.CanEditLiteralDeclaration(project, "Analyzer") {
 		t.Fatal("a literal GlobalPackageReference should allow the TUI's literal edit")
 	}
-	if _, _, err := buildMutationPlan("add", "Analyzer", "1.0.0", []*ParsedProject{project}); err != nil {
+	if _, _, err := nuget.BuildMutationPlan("add", "Analyzer", "1.0.0", []*msbuild.ParsedProject{project}); err != nil {
 		t.Fatalf("add of a global package should be a no-op: %v", err)
 	}
-	plan, _, err := buildMutationPlan("update", "Analyzer", "2.0.0", []*ParsedProject{project})
+	plan, _, err := nuget.BuildMutationPlan("update", "Analyzer", "2.0.0", []*msbuild.ParsedProject{project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,14 +218,14 @@ func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 
 func TestGlobalPackageReferenceRemovalIsSharedFileEdit(t *testing.T) {
 	central, path := globalWorkspace(t)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := buildMutationPlan("remove", "Analyzer", "", []*ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "GlobalPackageReference") {
+	if _, _, err := nuget.BuildMutationPlan("remove", "Analyzer", "", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "GlobalPackageReference") {
 		t.Fatalf("selected-project removal of a global package: err = %v", err)
 	}
-	plan, _, _, err := planPackageMutation("remove", "Analyzer", "", []mutationTarget{{project: project}}, mutationOptions{removeInherited: true})
+	plan, _, _, err := nuget.PlanPackageMutation("remove", "Analyzer", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,14 +244,14 @@ func TestInheritedCentralReferenceIsRemovedFromItsReferenceOwner(t *testing.T) {
 	mustWriteFile(t, central, `<Project>`+testCPMOn+`<ItemGroup><PackageVersion Include="Shared" Version="1.0.0" /></ItemGroup></Project>`)
 	mustWriteFile(t, buildProps, `<Project><ItemGroup><PackageReference Include="Shared" /></ItemGroup></Project>`)
 	path := writeCLIProject(t, root, "App", `<Project />`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if project.ReferenceFileForPackage("Shared") != buildProps || project.SourceFileForPackage("Shared") != central {
 		t.Fatalf("owners = %s, %s", project.ReferenceFileForPackage("Shared"), project.SourceFileForPackage("Shared"))
 	}
-	plan, _, _, err := planPackageMutation("remove", "Shared", "", []mutationTarget{{project: project}}, mutationOptions{removeInherited: true})
+	plan, _, _, err := nuget.PlanPackageMutation("remove", "Shared", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,12 +267,12 @@ func TestRemoveIgnoresProjectUpdateOfInheritedReference(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "Directory.Build.props"), `<Project><ItemGroup><PackageReference Include="Shared" Version="1.0.0" /></ItemGroup></Project>`)
 	path := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Update="Shared" PrivateAssets="All" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	project.RequiresEvaluation = false
-	if _, _, err := buildMutationPlan("remove", "Shared", "", []*ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "inherited") {
+	if _, _, err := nuget.BuildMutationPlan("remove", "Shared", "", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "inherited") {
 		t.Fatalf("an Update in the project does not make the reference project-owned: err = %v", err)
 	}
 }
@@ -283,7 +285,7 @@ func TestParseCsprojReportsDownloadsReferencesAndLockFile(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "App", "packages.App.lock.json"), `{}`)
 	t.Setenv("CI", "")
 	os.Unsetenv("CI")
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +298,7 @@ func TestParseCsprojReportsDownloadsReferencesAndLockFile(t *testing.T) {
 	if len(project.ProjectReferences) != 1 || project.ProjectReferences[0] != filepath.Join(root, "Lib", "Lib.csproj") {
 		t.Fatalf("project references = %v", project.ProjectReferences)
 	}
-	want := LockFileSettings{Path: filepath.Join(root, "App", "packages.App.lock.json"), WithLockFile: LockSettingTrue, LockedMode: LockSettingUnknown, Exists: true}
+	want := msbuild.LockFileSettings{Path: filepath.Join(root, "App", "packages.App.lock.json"), WithLockFile: msbuild.LockSettingTrue, LockedMode: msbuild.LockSettingUnknown, Exists: true}
 	if project.LockFile != want {
 		t.Fatalf("lock file = %+v, want %+v", project.LockFile, want)
 	}

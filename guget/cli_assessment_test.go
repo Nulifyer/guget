@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
 // assessmentWorkspace is one net8.0 project referencing Upgradable 1.0.0,
@@ -301,7 +303,7 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		root, projects := latestWorkspace(t)
 		code, stdout, stderr := runHermetic(t, "update", "Example", "--file", projects["Ahead"], "--project", root, "--format", "json")
 		document := decodePlan(t, stdout)
-		if code != ExitSuccess || document.Status != "unchanged" || len(document.Changes) != 1 || document.Changes[0].Operation != unchangedOperation {
+		if code != ExitSuccess || document.Status != "unchanged" || len(document.Changes) != 1 || document.Changes[0].Operation != nuget.UnchangedOperation {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
 	})

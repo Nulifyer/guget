@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 
-	ui "github.com/nulifyer/guget/internal/ui"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	ui "github.com/nulifyer/guget/internal/ui"
 )
 
 // sharedCentralWorkspace is a root Directory.Packages.props pinning
@@ -74,7 +76,7 @@ func TestUpdateLatestOfASharedOwnerUsesVersionsEveryConsumerCanUse(t *testing.T)
 		root, secure, _, _ = sharedCentralWorkspace(t, mapping, false, false)
 		code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 		plan := decodePlan(t, stdout)
-		if code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Operation != unchangedOperation || !strings.Contains(centralProps(t, root), `Version="1.0.0"`) {
+		if code != ExitSuccess || len(plan.Changes) != 1 || plan.Changes[0].Operation != nuget.UnchangedOperation || !strings.Contains(centralProps(t, root), `Version="1.0.0"`) {
 			t.Fatalf("code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)
 		}
 		if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "Secure.csproj") || !strings.Contains(plan.Warnings[0], "Other.csproj") || !strings.Contains(stderr, "left unchanged") {
@@ -88,7 +90,7 @@ func TestSharedOwnerWithAFailedConsumerSourceIsLeftUnchanged(t *testing.T) {
 	feeds.failing["public"] = true
 	code, stdout, stderr := runHermetic(t, "update", "Contoso.Lib", "--file", secure, "--project", root, "--format", "json")
 	plan := decodePlan(t, stdout)
-	if code != ExitPartial || len(plan.Changes) != 1 || plan.Changes[0].Operation != unchangedOperation || !strings.Contains(stderr, "Other.csproj takes its version from there too") {
+	if code != ExitPartial || len(plan.Changes) != 1 || plan.Changes[0].Operation != nuget.UnchangedOperation || !strings.Contains(stderr, "Other.csproj takes its version from there too") {
 		t.Fatalf("--latest: code=%d plan=%+v stderr=%s", code, plan.Changes, stderr)
 	}
 	code, _, stderr = runHermetic(t, "update", "Contoso.Lib", "--version", "1.1.0", "--file", secure, "--project", root, "--format", "json")

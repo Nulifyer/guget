@@ -14,7 +14,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 func writeCLIProject(t *testing.T, root, name, contents string) string {
@@ -156,7 +160,7 @@ func TestDispatchCLI_AddIgnoresDisabledCentralPackageFile(t *testing.T) {
 }
 
 func TestRestoreProjectsPassesInteractiveFlag(t *testing.T) {
-	project := &ParsedProject{FilePath: filepath.Join(t.TempDir(), "App.csproj")}
+	project := &msbuild.ParsedProject{FilePath: filepath.Join(t.TempDir(), "App.csproj")}
 	for _, test := range []struct {
 		name        string
 		interactive bool
@@ -179,7 +183,7 @@ func TestRestoreProjectsPassesInteractiveFlag(t *testing.T) {
 					return nil
 				},
 			}
-			if _, code := runtime.restoreProjects(context.Background(), planRestore(nil, []*ParsedProject{project}, nil), test.interactive); code != ExitSuccess {
+			if _, code := runtime.restoreProjects(context.Background(), nuget.PlanRestore(nil, []*msbuild.ParsedProject{project}, nil), test.interactive); code != ExitSuccess {
 				t.Fatalf("code = %d", code)
 			}
 			if gotName != "dotnet" || strings.Join(gotArgs, "\x00") != strings.Join(test.wantArgs, "\x00") {
@@ -203,8 +207,8 @@ func TestDispatchCLI_MutationRejectsUnusedInteractiveFlag(t *testing.T) {
 	// add and update read package metadata, where a credential provider may
 	// ask the user to sign in, so --interactive stands alone for them.
 	code, _, stderr = runCLIForTest(t, "add", "Other.Package", "--file", project, "--version", "1.0.0", "--project", root, "--interactive", "--dry-run")
-	if code != ExitSuccess || interactiveCredentials() {
-		t.Fatalf("add --interactive: code = %d, stderr = %q, interactive after the command = %v", code, stderr, interactiveCredentials())
+	if code != ExitSuccess || feed.InteractiveCredentials() {
+		t.Fatalf("add --interactive: code = %d, stderr = %q, interactive after the command = %v", code, stderr, feed.InteractiveCredentials())
 	}
 }
 
@@ -294,7 +298,7 @@ func TestDispatchCLI_SearchUsesContextAwareConfiguredSource(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	runtime := cliRuntime{
 		stdin: strings.NewReader(""), stdout: &stdout, stderr: &stderr,
-		newService: func(_ context.Context, source NugetSource) (*NugetService, error) {
+		newService: func(_ context.Context, source nugetconfig.Source) (*feed.NugetService, error) {
 			return feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: source.Name, SourceURL: source.URL, SearchBase: "https://packages.example.test/search", RegBase: "https://packages.example.test/registration/", Client: &http.Client{Transport: transport}}), nil
 		},
 	}
@@ -388,7 +392,9 @@ func TestSearchFailurePreservesOutputAndReportsWarnings(t *testing.T) {
 	output := filepath.Join(root, "results.json")
 	mustWriteFile(t, output, "previous-results")
 	var stdout, stderr bytes.Buffer
-	runtime := cliRuntime{stdout: &stdout, stderr: &stderr, newService: func(context.Context, NugetSource) (*NugetService, error) { return nil, errors.New("offline") }}
+	runtime := cliRuntime{stdout: &stdout, stderr: &stderr, newService: func(context.Context, nugetconfig.Source) (*feed.NugetService, error) {
+		return nil, errors.New("offline")
+	}}
 	code := runtime.dispatch(context.Background(), []string{"search", "Example", "--project", root, "--output", output})
 	if code != ExitSource || !strings.Contains(stderr.String(), "source test unavailable") {
 		t.Fatalf("code=%d stderr=%s", code, stderr.String())
@@ -533,7 +539,7 @@ func TestRestoreDeadlineReportsInterruption(t *testing.T) {
 	runtime := cliRuntime{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard,
 		runCommand: func(ctx context.Context, _ string, _ []string, _ io.Reader, _, _ io.Writer) error { return ctx.Err() },
 	}
-	if _, code := runtime.restoreProjects(ctx, planRestore(nil, []*ParsedProject{{FilePath: "App.csproj"}}, nil), false); code != ExitInterrupted {
+	if _, code := runtime.restoreProjects(ctx, nuget.PlanRestore(nil, []*msbuild.ParsedProject{{FilePath: "App.csproj"}}, nil), false); code != ExitInterrupted {
 		t.Fatalf("deadline returned %d", code)
 	}
 }
@@ -556,7 +562,7 @@ func TestSearchKeepsAPrivatelyMappedQueryFromNuGetOrgCLI(t *testing.T) {
 	})
 	runtime := cliRuntime{
 		stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard,
-		newService: func(_ context.Context, source NugetSource) (*NugetService, error) {
+		newService: func(_ context.Context, source nugetconfig.Source) (*feed.NugetService, error) {
 			host := strings.TrimSuffix(strings.TrimPrefix(source.URL, "https://"), "/index.json")
 			return feed.NewServiceWithEndpoints(feed.Endpoints{SourceName: source.Name, SourceURL: source.URL, SearchBase: "https://" + host + "/search", Client: &http.Client{Transport: transport}}), nil
 		},

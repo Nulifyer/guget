@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 const (
@@ -117,7 +119,7 @@ func TestIntegration_SERedis_Discovery(t *testing.T) {
 	}
 
 	// Confirm the CPM file is discoverable from any project directory.
-	dpp := findDirectoryPackagesProps(filepath.Dir(files[0]))
+	dpp := msbuild.FindDirectoryPackagesProps(filepath.Dir(files[0]))
 	if dpp == "" {
 		t.Fatal("expected to find Directory.Packages.props walking up from project dir")
 	}
@@ -136,7 +138,7 @@ func TestIntegration_SERedis_CPMVersionResolution(t *testing.T) {
 
 	var failures []string
 	for _, f := range files {
-		proj, err := ParseCsproj(f)
+		proj, err := msbuild.ParseCsproj(f)
 		if err != nil {
 			t.Logf("skipping unparseable project %s: %v", filepath.Base(f), err)
 			continue
@@ -160,7 +162,7 @@ func TestIntegration_SERedis_CPMFileContents(t *testing.T) {
 	dir := seRedisDir(t)
 	cpmPath := filepath.Join(dir, "Directory.Packages.props")
 
-	proj, err := ParsePropsAsProject(cpmPath)
+	proj, err := msbuild.ParsePropsAsProject(cpmPath)
 	if err != nil {
 		t.Fatalf("ParsePropsAsProject: %v", err)
 	}
@@ -220,7 +222,7 @@ func TestIntegration_OTel_PropertyResolution(t *testing.T) {
 	dir := otelDir(t)
 	cpmPath := filepath.Join(dir, "Directory.Packages.props")
 
-	proj, err := ParsePropsAsProject(cpmPath)
+	proj, err := msbuild.ParsePropsAsProject(cpmPath)
 	if err != nil {
 		t.Fatalf("ParsePropsAsProject: %v", err)
 	}
@@ -257,7 +259,7 @@ func TestIntegration_OTel_NoEmptyVersionsInProjects(t *testing.T) {
 	emptyCount := 0
 	unresolvedCount := 0
 	for _, f := range files {
-		proj, err := ParseCsproj(f)
+		proj, err := msbuild.ParseCsproj(f)
 		if err != nil {
 			t.Logf("skipping %s: %v", filepath.Base(f), err)
 			continue

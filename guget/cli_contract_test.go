@@ -12,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
 // fakeDotnet answers the dotnet invocations made by list and show: SDK
@@ -364,7 +368,7 @@ func TestExitCodeMapping(t *testing.T) {
 	root := t.TempDir()
 	project := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="test" value="https://packages.example.test/index.json"/><add key="local" value="./local-feed"/></packageSources></configuration>`)
-	blocking := func(ctx context.Context, _ NugetSource) (*NugetService, error) {
+	blocking := func(ctx context.Context, _ nugetconfig.Source) (*feed.NugetService, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -377,7 +381,7 @@ func TestExitCodeMapping(t *testing.T) {
 	})
 	t.Run("interrupt", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		service := func(ctx context.Context, _ NugetSource) (*NugetService, error) {
+		service := func(ctx context.Context, _ nugetconfig.Source) (*feed.NugetService, error) {
 			cancel()
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -396,7 +400,7 @@ func TestExitCodeMapping(t *testing.T) {
 		}
 	})
 	t.Run("restore-only source skipped", func(t *testing.T) {
-		service := func(_ context.Context, source NugetSource) (*NugetService, error) {
+		service := func(_ context.Context, source nugetconfig.Source) (*feed.NugetService, error) {
 			return nil, errors.New("offline")
 		}
 		code, _, stderr := runCLIWith(t, &cliRuntime{newService: service}, "search", "Example", "--project", root, "--source", "local")
@@ -556,7 +560,7 @@ func TestCLINeverPrintsSourceCredentials(t *testing.T) {
 	root := t.TempDir()
 	writeCLIProject(t, root, "App", `<Project />`)
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="private" value="https://user:s3cr3t@feed.example.test/index.json"/></packageSources></configuration>`)
-	service := func(_ context.Context, source NugetSource) (*NugetService, error) {
+	service := func(_ context.Context, source nugetconfig.Source) (*feed.NugetService, error) {
 		return nil, fmt.Errorf("Get %q: connection refused", source.URL)
 	}
 	for _, args := range [][]string{
@@ -588,9 +592,9 @@ func TestUpdateSkipsAndRefusesExactPins(t *testing.T) {
 		if document.Skipped != 1 || len(document.Changes) != 2 {
 			t.Fatalf("document=%+v", document)
 		}
-		var skip *planRow
+		var skip *nuget.PlanRow
 		for i := range document.Changes {
-			if document.Changes[i].Operation == pinnedSkipOperation {
+			if document.Changes[i].Operation == nuget.PinnedSkipOperation {
 				skip = &document.Changes[i]
 			}
 		}

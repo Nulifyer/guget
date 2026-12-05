@@ -9,23 +9,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
 func TestMutationPlanReportsSkippedAndRefusedPins(t *testing.T) {
 	root := t.TempDir()
 	path := writeCLIProject(t, root, "Pinned", `<Project><ItemGroup><PackageReference Include="Example" Version="[1.0.0]" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	targets := []mutationTarget{{project: project}}
-	plan, rows, skipped, err := planPackageMutation("update", "Example", "2.0.0", targets, mutationOptions{skipLocked: true})
-	if err != nil || plan.Len() != 0 || skipped != 1 || len(rows) != 1 || rows[0].Operation != pinnedSkipOperation || rows[0].Version != "[1.0.0]" {
+	targets := []nuget.MutationTarget{{Project: project}}
+	plan, rows, skipped, err := nuget.PlanPackageMutation("update", "Example", "2.0.0", targets, nuget.MutationOptions{SkipLocked: true})
+	if err != nil || plan.Len() != 0 || skipped != 1 || len(rows) != 1 || rows[0].Operation != nuget.PinnedSkipOperation || rows[0].Version != "[1.0.0]" {
 		t.Fatalf("plan len=%d rows=%+v skipped=%d err=%v", plan.Len(), rows, skipped, err)
 	}
-	_, _, _, err = planPackageMutation("update", "Example", "2.0.0", targets, mutationOptions{refuseLocked: true})
-	var pinned pinnedPackageError
+	_, _, _, err = nuget.PlanPackageMutation("update", "Example", "2.0.0", targets, nuget.MutationOptions{RefuseLocked: true})
+	var pinned nuget.PinnedPackageError
 	if !errors.As(err, &pinned) || pinned.Version != "[1.0.0]" {
 		t.Fatalf("err=%v", err)
 	}
@@ -40,12 +42,12 @@ func (failingRunner) Run(context.Context, string, ...string) ([]byte, error) {
 func TestMutationPlanReportsEvaluationFailureSeparately(t *testing.T) {
 	root := t.TempDir()
 	path := writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = planPackageMutation("update", "Example", "2.0.0", []mutationTarget{{project: project}}, mutationOptions{runner: failingRunner{}})
-	var evaluation evaluationError
+	_, _, _, err = nuget.PlanPackageMutation("update", "Example", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{Runner: failingRunner{}})
+	var evaluation nuget.EvaluationError
 	if !errors.As(err, &evaluation) || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 		t.Fatalf("err=%v", err)
 	}
@@ -59,7 +61,7 @@ func TestMutationPlanReportsOnlyActualChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, rows, err := buildMutationPlan("update", "Example", "2.0.0", snapshot.ParsedProjects)
+	plan, rows, err := nuget.BuildMutationPlan("update", "Example", "2.0.0", snapshot.ParsedProjects)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +86,14 @@ func TestInheritedReferenceScopePreservesCentralVersions(t *testing.T) {
 	props := filepath.Join(root, "Shared.props")
 	mustWriteFile(t, props, `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /><PackageVersion Include="Keep" Version="2.0.0" /></ItemGroup></Project>`)
 	path := writeCLIProject(t, root, "App", `<Project><Import Project="../Shared.props" /></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := buildMutationPlan("remove", "Example", "", []*ParsedProject{project}); err == nil {
+	if _, _, err := nuget.BuildMutationPlan("remove", "Example", "", []*msbuild.ParsedProject{project}); err == nil {
 		t.Fatal("selected-project removal accepted inherited reference")
 	}
-	plan, _, _, err := planPackageMutation("remove", "Example", "", []mutationTarget{{project: project}}, mutationOptions{removeInherited: true})
+	plan, _, _, err := nuget.PlanPackageMutation("remove", "Example", "", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{RemoveInherited: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func TestInheritedReferenceScopePreservesCentralVersions(t *testing.T) {
 	if _, err := plan.Apply(); err != nil {
 		t.Fatal(err)
 	}
-	defined, err := fileDefinesPackage(props, "Keep")
+	defined, err := projectedit.DefinesPackage(props, "Keep")
 	if err != nil || !defined {
 		t.Fatalf("lost central version: defined=%v err=%v", defined, err)
 	}
@@ -117,11 +119,11 @@ func TestCPMAddRefusesExistingDifferentCentralVersion(t *testing.T) {
 	before := `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="Example" Version="1.0.0" /></ItemGroup></Project>`
 	mustWriteFile(t, central, before)
 	path := writeCLIProject(t, root, "App", `<Project />`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = buildMutationPlan("add", "Example", "2.0.0", []*ParsedProject{project})
+	_, _, err = nuget.BuildMutationPlan("add", "Example", "2.0.0", []*msbuild.ParsedProject{project})
 	if err == nil {
 		t.Fatal("accepted central version mismatch")
 	}
@@ -129,7 +131,7 @@ func TestCPMAddRefusesExistingDifferentCentralVersion(t *testing.T) {
 	// and covers a central version no project references yet, where update
 	// has nothing to change.
 	for _, hint := range []string{
-		"guget update Example --version 2.0.0 --all --project " + quoteShellArg(root),
+		"guget update Example --version 2.0.0 --all --project " + nuget.QuoteShellArg(root),
 		"if no project references Example yet, edit its PackageVersion in " + central + " instead",
 		"then repeat the add",
 	} {
@@ -141,7 +143,7 @@ func TestCPMAddRefusesExistingDifferentCentralVersion(t *testing.T) {
 	if string(after) != before {
 		t.Fatal("central version changed after refusal")
 	}
-	plan, _, err := buildMutationPlan("add", "Example", "1.0.0", []*ParsedProject{project})
+	plan, _, err := nuget.BuildMutationPlan("add", "Example", "1.0.0", []*msbuild.ParsedProject{project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,14 +161,14 @@ func TestInactiveImportCannotBeMutated(t *testing.T) {
 	before := `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`
 	mustWriteFile(t, props, before)
 	path := writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project="../Inactive.props" Condition="false" /></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !project.RequiresEvaluation {
 		t.Fatal("conditional import did not require evaluation")
 	}
-	if _, _, err := buildMutationPlan("update", "Example", "2.0.0", []*ParsedProject{project}); err == nil {
+	if _, _, err := nuget.BuildMutationPlan("update", "Example", "2.0.0", []*msbuild.ParsedProject{project}); err == nil {
 		t.Fatal("inactive imported dependency was editable")
 	}
 	after, _ := os.ReadFile(props)
@@ -187,11 +189,11 @@ func TestMutationPreviewUsesCanonicalOwnerPaths(t *testing.T) {
 	}
 	path := filepath.Join(real, "App.csproj")
 	mustWriteFile(t, path, `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(filepath.Join(alias, "App.csproj"))
+	project, err := msbuild.ParseCsproj(filepath.Join(alias, "App.csproj"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, rows, err := buildMutationPlan("update", "Example", "2.0.0", []*ParsedProject{project})
+	plan, rows, err := nuget.BuildMutationPlan("update", "Example", "2.0.0", []*msbuild.ParsedProject{project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,14 +223,14 @@ func TestMutationRefusesEvaluatedOwnerOutsideDeclaredScope(t *testing.T) {
 	mustWriteFile(t, second, `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`+
 		`<Import Project="Other.props" Condition="'$(MSBuildToolsVersion)' != ''" /><ItemGroup><PackageVersion Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 	path := writeCLIProject(t, root, "App", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Example" /></ItemGroup></Project>`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if project.SourceFileForPackage("Example") != second {
 		t.Fatalf("fixture must prefer the unconditional declaration statically, got %s", project.SourceFileForPackage("Example"))
 	}
-	if _, _, err := buildMutationPlan("update", "Example", "3.0.0", []*ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "differs from declared discovery") {
+	if _, _, err := nuget.BuildMutationPlan("update", "Example", "3.0.0", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "differs from declared discovery") {
 		t.Fatalf("err=%v", err)
 	}
 	for _, file := range []string{first, second} {
@@ -246,15 +248,15 @@ func TestCPMAddRejectsExplicitVersionLocationsWithoutWriting(t *testing.T) {
 	path := writeCLIProject(t, root, "App", `<Project />`)
 	props := filepath.Join(root, "Shared.props")
 	mustWriteFile(t, props, `<Project />`)
-	project, err := ParseCsproj(path)
+	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, location := range []AddTarget{{Kind: AddTargetProject, FilePath: path}, {Kind: AddTargetBuildProps, FilePath: props}} {
+	for _, location := range []msbuild.AddTarget{{Kind: msbuild.AddTargetProject, FilePath: path}, {Kind: msbuild.AddTargetBuildProps, FilePath: props}} {
 		beforeProject, _ := os.ReadFile(path)
 		beforeCentral, _ := os.ReadFile(central)
 		beforeProps, _ := os.ReadFile(props)
-		_, _, _, err := planPackageMutation("add", "Example", "1.0.0", []mutationTarget{{project: project, addTarget: &location}}, mutationOptions{})
+		_, _, _, err := nuget.PlanPackageMutation("add", "Example", "1.0.0", []nuget.MutationTarget{{Project: project, AddTarget: &location}}, nuget.MutationOptions{})
 		if err == nil || !strings.Contains(err.Error(), "uses central package management; choose "+central) {
 			t.Fatalf("unsafe explicit add: %v", err)
 		}
@@ -265,8 +267,8 @@ func TestCPMAddRejectsExplicitVersionLocationsWithoutWriting(t *testing.T) {
 			}
 		}
 	}
-	location := AddTarget{Kind: AddTargetCPM, FilePath: central}
-	plan, _, _, err := planPackageMutation("add", "Example", "1.0.0", []mutationTarget{{project: project, addTarget: &location}}, mutationOptions{})
+	location := msbuild.AddTarget{Kind: msbuild.AddTargetCPM, FilePath: central}
+	plan, _, _, err := nuget.PlanPackageMutation("add", "Example", "1.0.0", []nuget.MutationTarget{{Project: project, AddTarget: &location}}, nuget.MutationOptions{})
 	if err != nil || plan.Len() != 2 {
 		t.Fatalf("central retry: files=%d, err=%v", plan.Len(), err)
 	}

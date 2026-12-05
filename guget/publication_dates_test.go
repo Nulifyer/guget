@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 func TestPublicationAgeRejectsUnknownAndFutureDates(t *testing.T) {
@@ -28,13 +31,13 @@ func TestPublicationAgeRejectsUnknownAndFutureDates(t *testing.T) {
 }
 
 func TestPublicPublicationDatePreservesFeedProvenance(t *testing.T) {
-	feed := time.Now().Add(-time.Hour)
+	published := time.Now().Add(-time.Hour)
 	public := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
-	info := &PackageInfo{ID: "Example", Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0"), Published: feed}}}
-	upstream := &PackageInfo{ID: "Example", Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0"), Published: public}, {SemVer: ParseSemVer("2.0.0"), Published: public}}}
-	enrichFromNugetOrg(info, upstream)
+	info := &feed.PackageInfo{ID: "Example", Versions: []feed.PackageVersion{{SemVer: nugetversion.ParseSemVer("1.0.0"), Published: published}}}
+	upstream := &feed.PackageInfo{ID: "Example", Versions: []feed.PackageVersion{{SemVer: nugetversion.ParseSemVer("1.0.0"), Published: public}, {SemVer: nugetversion.ParseSemVer("2.0.0"), Published: public}}}
+	feed.EnrichFromNugetOrg(info, upstream)
 	v := info.Versions[0]
-	if !v.Published.Equal(feed) || !v.NugetOrgPublished.Equal(public) || len(info.Versions) != 1 {
+	if !v.Published.Equal(published) || !v.NugetOrgPublished.Equal(public) || len(info.Versions) != 1 {
 		t.Fatalf("publication sources lost: %#v", v)
 	}
 	if age := versionAge(v); !strings.HasPrefix(age, "nuget.org: ") || strings.Contains(age, "today") {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/model"
 )
 
@@ -288,7 +289,7 @@ func TestPlanEcoUpdateRecordsUnchangedDeclarations(t *testing.T) {
 func TestTablesShowWorkspaceRelativePaths(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "ws")
 	outside := filepath.Join(filepath.Dir(base), "elsewhere", "Directory.Packages.props")
-	rows := []planRow{
+	rows := []nuget.PlanRow{
 		{Operation: "update version", Package: "a", Version: "1.0.0", Path: filepath.Join(base, "web", "package.json")},
 		{Operation: "update version", Package: "b", Version: "2.0.0", Path: outside},
 	}

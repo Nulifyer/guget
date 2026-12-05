@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
 func sharedCoherenceFixture(t *testing.T) (string, string) {
@@ -30,7 +32,7 @@ func sharedCoherenceFixture(t *testing.T) (string, string) {
 
 func assertCoherentVersion(t *testing.T, snapshot *workspaceSnapshot, want string) {
 	t.Helper()
-	for _, project := range append(append([]*ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
+	for _, project := range append(append([]*msbuild.ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
 		for ref := range project.Packages {
 			if ref.Name == "A" && ref.Version.String() != want {
 				t.Fatalf("mixed snapshot: %s has %s, want %s", project.FilePath, ref.Version.String(), want)
@@ -49,8 +51,8 @@ func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T)
 	parses := 0
 	go func() {
 		defer close(done)
-		snapshot, scanErr = scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
-			parsed, err := ParseCsproj(file)
+		snapshot, scanErr = scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
+			parsed, err := msbuild.ParseCsproj(file)
 			parses++
 			if parses == 1 {
 				close(firstParsed)
@@ -60,7 +62,7 @@ func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T)
 		})
 	}()
 	<-firstParsed
-	if err := UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	close(resume)
@@ -77,7 +79,7 @@ func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T)
 func TestWorkspaceScanTracksNewExternalInputBeforePublishing(t *testing.T) {
 	root, owner := sharedCoherenceFixture(t)
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) { parses++; return ParseCsproj(file) })
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses++; return msbuild.ParseCsproj(file) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,13 +101,13 @@ func TestWorkspaceScanTracksNewExternalInputBeforePublishing(t *testing.T) {
 func TestWorkspaceScanRetriesDiscoveredImportEditedAfterParsing(t *testing.T) {
 	root, owner := sharedCoherenceFixture(t)
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
-		parsed, err := ParseCsproj(file)
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
+		parsed, err := msbuild.ParseCsproj(file)
 		parses++
 		if parses == 2 && err == nil {
 			// Both projects consumed 1.0.0. The import changes before the
 			// scan's closing read, so the consumed revision is stale.
-			err = UpdatePackageVersion(owner, "A", "2.0.0")
+			err = projectedit.UpdatePackageVersion(owner, "A", "2.0.0")
 		}
 		return parsed, err
 	})
@@ -173,8 +175,8 @@ func TestWorkspaceScanRetriesImportCreatedBetweenProjectParses(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "B", "B.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
 	props := filepath.Join(root, "Directory.Build.props")
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
-		parsed, err := ParseCsproj(file)
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
+		parsed, err := msbuild.ParseCsproj(file)
 		parses++
 		if parses == 1 {
 			mustWriteFile(t, props, `<Project><ItemGroup><PackageReference Include="Shared" Version="1.0.0"/></ItemGroup></Project>`)
@@ -188,7 +190,7 @@ func TestWorkspaceScanRetriesImportCreatedBetweenProjectParses(t *testing.T) {
 		t.Fatalf("parses = %d, want 4: the mixed attempt must be retried once", parses)
 	}
 	for _, project := range snapshot.ParsedProjects {
-		if !project.Packages.Contains(PackageReference{Name: "Shared", Version: requestedVersion("1.0.0"), Requested: "1.0.0"}) {
+		if !project.Packages.Contains(msbuild.PackageReference{Name: "Shared", Version: nugetversion.RequestedVersion("1.0.0"), Requested: "1.0.0"}) {
 			t.Fatalf("mixed snapshot: %s has %v", project.FilePath, project.Packages.ToSlice())
 		}
 	}
@@ -206,8 +208,8 @@ func TestWorkspaceScanRetriesImportCreatedAfterParsing(t *testing.T) {
 	mustWriteFile(t, project, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
 	props := filepath.Join(root, "App", "Directory.Build.props")
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
-		parsed, err := ParseCsproj(file)
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
+		parsed, err := msbuild.ParseCsproj(file)
 		parses++
 		if parses == 1 {
 			mustWriteFile(t, props, `<Project><ItemGroup><PackageReference Include="Shared" Version="1.0.0"/></ItemGroup></Project>`)
@@ -271,7 +273,7 @@ func TestWorkspaceScanWithMissingCandidatesTakesOnePass(t *testing.T) {
 		mustWriteFile(t, filepath.Join(root, name, name+".csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project="Optional.props" Condition="Exists('Optional.props')"/></Project>`)
 	}
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) { parses++; return ParseCsproj(file) })
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses++; return msbuild.ParseCsproj(file) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +286,8 @@ func TestWorkspaceScanWithMissingCandidatesTakesOnePass(t *testing.T) {
 func TestWorkspaceScanContinuousExternalChangesReturnUnstableError(t *testing.T) {
 	root, owner := sharedCoherenceFixture(t)
 	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
-		parsed, err := ParseCsproj(file)
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
+		parsed, err := msbuild.ParseCsproj(file)
 		parses++
 		next := `<Project><ItemGroup><PackageReference Include="A" Version="2.0.0"/></ItemGroup></Project>`
 		if parses%2 == 0 {
@@ -310,11 +312,11 @@ func TestWorkspaceScanRejectsConsumedOwnerRevisionEvenIfDiskRestored(t *testing.
 		t.Fatal(err)
 	}
 	intermediate := strings.Replace(string(stable), "1.0.0", "2.0.0", 1)
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*ParsedProject, error) {
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
 		if err := os.WriteFile(owner, []byte(intermediate), 0o644); err != nil {
 			return nil, err
 		}
-		parsed, parseErr := ParseCsproj(file)
+		parsed, parseErr := msbuild.ParseCsproj(file)
 		restoreErr := os.WriteFile(owner, stable, 0o644)
 		if parseErr != nil {
 			return nil, parseErr
@@ -336,7 +338,7 @@ func TestWorkspaceSnapshotPublicationRejectsChangesAfterDiscovery(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateWorkspaceSnapshot(snapshot); err == nil {
@@ -367,7 +369,7 @@ func TestDeferredSourceDiscoveryCannotMakeChangedWorkspaceCurrent(t *testing.T) 
 		done <- err
 	}()
 	<-entered
-	if err := UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	unblock.Do(func() { close(release) })

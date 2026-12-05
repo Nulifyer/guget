@@ -18,6 +18,8 @@ import (
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
@@ -216,7 +218,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec.Validate = func(inv *cliInvocation) error { return validateMutation(verb, inv) }
 	spec.Row = func(inv *cliInvocation) any {
 		if inv.args.bools["dry-run"] {
-			return planRow{}
+			return nuget.PlanRow{}
 		}
 		return planDocument{}
 	}
@@ -293,7 +295,7 @@ type cliRuntime struct {
 	stdin      io.Reader
 	stdout     io.Writer
 	stderr     io.Writer
-	newService func(context.Context, NugetSource) (*NugetService, error)
+	newService func(context.Context, nugetconfig.Source) (*feed.NugetService, error)
 	runCommand func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error
 	// runner runs dotnet for MSBuild evaluation and package graphs; nil runs
 	// the real SDK. Tests inject a fake.
@@ -338,7 +340,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	// Tools an adapter starts (go mod graph, mvn) take the same limit.
 	ctx = toolrun.WithLimit(ctx, r.toolTimeout)
 	if r.newService == nil {
-		r.newService = NewNugetServiceContext
+		r.newService = feed.NewNugetServiceContext
 	}
 	if r.runCommand == nil {
 		r.runCommand = r.runTool
@@ -381,7 +383,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	if spec.hasFlag("interactive") && inv.args.bools["interactive"] {
 		// Credential providers may prompt; a sign-in can outlast the
 		// default timeouts, so only an explicit --timeout bounds it.
-		defer setInteractiveCredentials(true, r.stderr)()
+		defer feed.SetInteractiveCredentials(true, r.stderr)()
 		if inv.args.value("timeout", "") == "" {
 			inv.timeout = 0
 		}
@@ -704,8 +706,8 @@ func newPathDisplay(snapshot *workspaceSnapshot) pathDisplay {
 	for _, project := range snapshot.ParsedProjects {
 		add(project.FilePath)
 	}
-	for _, project := range append(append([]*ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
-		for _, path := range projectInputPaths(project) {
+	for _, project := range append(append([]*msbuild.ParsedProject(nil), snapshot.ParsedProjects...), snapshot.PropsProjects...) {
+		for _, path := range msbuild.ProjectInputPaths(project) {
 			add(path)
 		}
 	}
@@ -854,7 +856,7 @@ var packageColumns = []cliColumn{
 	{"RESOLVED", "resolvedVersion"}, {"VERSION OWNER", "versionOwner"}, {"FRAMEWORKS", "targetFrameworks"},
 }
 
-func newPackageRow(project *ParsedProject, packageID, framework string) cliPackageRow {
+func newPackageRow(project *msbuild.ParsedProject, packageID, framework string) cliPackageRow {
 	frameworks := []string{}
 	if framework != "" {
 		frameworks = []string{framework}
@@ -879,7 +881,7 @@ func restoreCommand(root, project string) string {
 	if rel, err := filepath.Rel(root, project); err == nil {
 		file = rel
 	}
-	return "guget restore --project " + quoteShellArg(root) + " --file " + quoteShellArg(file)
+	return "guget restore --project " + nuget.QuoteShellArg(root) + " --file " + nuget.QuoteShellArg(file)
 }
 
 // packageRows inspects each project with MSBuild and the restored package
@@ -922,7 +924,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				row.setOwners(paths.show(use.ReferenceOwner), paths.show(use.VersionOwner))
 				row.Direct, row.Implicit = true, use.Implicit
 				row.EditSupported, row.EditReason = use.Edit.Supported, stringPtr(use.Edit.Reason)
-				row.Locked = isExactLock(use.EvaluatedExpression)
+				row.Locked = msbuild.IsExactLock(use.EvaluatedExpression)
 				row.Global, row.PrivateAssets = use.Global, stringPtr(use.PrivateAssets)
 				rows = append(rows, row)
 			}
@@ -934,7 +936,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				row.RequestedExpression = stringPtr(download.Version)
 				row.setOwners(paths.show(download.Owner), paths.show(download.Owner))
 				row.EditReason = stringPtr(downloadEditReason)
-				row.Locked, row.Download = isExactLock(download.Version), true
+				row.Locked, row.Download = msbuild.IsExactLock(download.Version), true
 				rows = append(rows, row)
 			}
 		} else {
@@ -981,7 +983,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 					row.RequestedExpression = stringPtr(download.Requested)
 					row.setOwners(paths.show(download.Owner), paths.show(download.Owner))
 					row.EditReason = stringPtr(downloadEditReason)
-					row.Locked, row.Download = isExactLock(download.Requested), true
+					row.Locked, row.Download = msbuild.IsExactLock(download.Requested), true
 					rows = append(rows, row)
 				}
 			}
@@ -1587,12 +1589,12 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 
 // searchableSource lets nuget.SearchServices choose among configured
 // sources.
-type searchableSource struct{ NugetSource }
+type searchableSource struct{ nugetconfig.Source }
 
 func (s searchableSource) SourceName() string { return s.Name }
 func (s searchableSource) SourceURL() string  { return s.URL }
 
-func searchableSources(sources []NugetSource) []searchableSource {
+func searchableSources(sources []nugetconfig.Source) []searchableSource {
 	out := make([]searchableSource, len(sources))
 	for i, s := range sources {
 		out[i] = searchableSource{s}
@@ -1617,7 +1619,7 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 		for _, s := range nuget.SearchServices(searchableSources(snapshot.Sources), query, func(s searchableSource, id string) bool {
 			return snapshot.SourceMapping.Allows(s.Name, s.URL, id)
 		}) {
-			sources = append(sources, s.NugetSource)
+			sources = append(sources, s.Source)
 		}
 	}
 	for _, source := range sources {
@@ -1726,7 +1728,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 			}
 		}
 	}
-	var targets []*ParsedProject
+	var targets []*msbuild.ParsedProject
 	if scope.wants(ecosystem.NuGet) && (all || len(rest) > 0) {
 		var err error
 		if targets, err = mutationTargets(snapshot, doc.Workspace, rest, all, ""); err != nil {
