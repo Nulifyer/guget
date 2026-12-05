@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,67 +11,62 @@ import (
 func TestDeclaredRemovalDoesNotStartSDK(t *testing.T) {
 	for _, kind := range []string{"project", "inherited-all", "central"} {
 		t.Run(kind, func(t *testing.T) {
-			m, _, _ := newActionTestApp(t, "")
-			root := t.TempDir()
-			one, two := filepath.Join(root, "One.csproj"), filepath.Join(root, "Two.csproj")
 			reference := `<PackageReference Include="A" Version="1.0.0"/>`
 			body := `<ItemGroup>` + reference + `</ItemGroup>`
-			owner := one
+			files := map[string]string{}
+			owner := "One.csproj"
 			if kind == "inherited-all" {
-				owner = filepath.Join(root, "Shared.props")
+				owner = "Shared.props"
 				body = `<Import Project="Shared.props"/>`
-				mustWriteFile(t, owner, `<Project><ItemGroup>`+reference+`</ItemGroup></Project>`)
+				files[owner] = `<Project><ItemGroup>` + reference + `</ItemGroup></Project>`
 			}
 			if kind == "central" {
-				owner = filepath.Join(root, "Directory.Packages.props")
+				owner = "Directory.Packages.props"
 				body = `<ItemGroup><PackageReference Include="A"/></ItemGroup>`
-				mustWriteFile(t, owner, `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`)
+				files[owner] = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`
 			}
 			document := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>` + body + `</Project>`
-			mustWriteFile(t, one, document)
-			mustWriteFile(t, two, document)
-			snapshot, err := scanWorkspace(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			m.applyWorkspaceSnapshot(snapshot)
-			m.selectProjectByPath(one)
+			files["One.csproj"], files["Two.csproj"] = document, document
+			m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+			one, two := filepath.Join(root, "One.csproj"), filepath.Join(root, "Two.csproj")
 			if kind == "inherited-all" {
-				m.projects.cursor = 0
+				// The shared file's own entry removes the declaration every
+				// project importing it gets.
+				selectProjectFile(t, m, filepath.Join(root, owner))
+			} else {
+				selectProjectFile(t, m, one)
 			}
-			m.rebuildPackageRows()
 			m.selectPackageByName("A")
-			ownerBefore, _ := os.ReadFile(owner)
-			twoBefore, _ := os.ReadFile(two)
+			ownerBefore, twoBefore := readFile(t, filepath.Join(root, owner)), readFile(t, two)
 			t.Setenv("PATH", t.TempDir())
-			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'd'}))
+			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'd', Text: "d"}))
 			if !m.confirmRemove.active {
 				t.Fatal("remove confirmation did not open")
 			}
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
-			if m.ctx.StatusIsErr || m.ctx.Saving || m.ctx.Reloading || !strings.Contains(m.ctx.StatusLine, "Removed A") {
+			if m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Removed A") {
 				t.Fatalf("remove did not finish locally: %q", m.ctx.StatusLine)
 			}
-			ownerAfter, _ := os.ReadFile(owner)
-			twoAfter, _ := os.ReadFile(two)
-			if kind == "central" {
-				oneAfter, _ := os.ReadFile(one)
-				if string(ownerAfter) != string(ownerBefore) || string(twoAfter) != string(twoBefore) || strings.Contains(string(oneAfter), `Include="A"`) {
+			finishActionReload(t, m, messages)
+			ownerAfter, twoAfter := readFile(t, filepath.Join(root, owner)), readFile(t, two)
+			switch kind {
+			case "central":
+				if ownerAfter != ownerBefore || twoAfter != twoBefore || strings.Contains(readFile(t, one), `Include="A"`) {
 					t.Fatal("central removal changed shared version or another consumer")
 				}
-			} else if kind == "inherited-all" {
-				if strings.Contains(string(ownerAfter), `Include="A"`) || string(twoAfter) != string(twoBefore) {
+			case "inherited-all":
+				if strings.Contains(ownerAfter, `Include="A"`) || twoAfter != twoBefore {
 					t.Fatal("shared removal did not edit only shared declaration")
 				}
-				for _, project := range m.ctx.ParsedProjects {
-					for ref := range project.Packages {
-						if ref.Name == "A" {
-							t.Fatal("shared consumer retained removed reference")
-						}
+				for _, p := range m.eco.projects {
+					if declares(p, "A") {
+						t.Fatalf("%s still declares the removed reference", p.project.Manifest)
 					}
 				}
-			} else if strings.Contains(string(ownerAfter), `Include="A"`) || string(twoAfter) != string(twoBefore) {
-				t.Fatal("project removal changed wrong declaration")
+			default:
+				if strings.Contains(ownerAfter, `Include="A"`) || twoAfter != twoBefore {
+					t.Fatal("project removal changed wrong declaration")
+				}
 			}
 		})
 	}

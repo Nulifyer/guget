@@ -40,7 +40,9 @@ func newEcoVersionPicker(m *App, info ecosystem.PackageInfo, source *ecoProject)
 func (s *ecoVersionPicker) defaultCursor() int {
 	var want []string
 	if e := s.row.eco; e != nil {
-		want = []string{e.Update, e.Stable, e.Current}
+		// The offered candidate comes before the current version: an
+		// installed version the project cannot use is not the default.
+		want = []string{e.Update, e.Stable, e.Offer.Candidate, e.Current}
 	}
 	for _, version := range want {
 		if version == "" {
@@ -52,9 +54,11 @@ func (s *ecoVersionPicker) defaultCursor() int {
 			}
 		}
 	}
-	for i, v := range s.info.Versions {
-		if !v.Prerelease && v.Deprecated == "" {
-			return i
+	for _, usable := range []bool{true, false} {
+		for i, v := range s.info.Versions {
+			if !v.Prerelease && v.Deprecated == "" && (!usable || v.Compat != ecosystem.Incompatible) {
+				return i
+			}
 		}
 	}
 	return 0
@@ -120,7 +124,7 @@ func (s *ecoVersionPicker) Render() string {
 	versions := s.info.Versions
 	name := s.info.Name
 	if name == "" && s.row.eco != nil {
-		name = s.row.ref.Name
+		name = s.row.name
 	}
 	if s.addMode && s.app.eco.addFrom != "" {
 		name += " · from " + s.app.eco.addFrom
@@ -148,19 +152,32 @@ func (s *ecoVersionPicker) Render() string {
 	if e := s.row.eco; e != nil {
 		current = e.Current
 	}
+	// Registries that say which versions the project can use (NuGet's
+	// target frameworks) or list advisories per version get the marks for
+	// them.
+	knowsCompat := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Compat != ecosystem.CompatUnknown })
+	knowsAdvisories := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 })
 	for i := start; i < end; i++ {
 		v := versions[i]
 		selected := i == s.cursor
+		usable := v.Compat != ecosystem.Incompatible
 		rowStyle, prefix := styleGreen, "  "
 		switch {
 		case selected:
 			rowStyle, prefix = styleAccentBold, "▶ "
+		case len(v.Advisories) > 0:
+			rowStyle = advisoryStyle(v.Advisories)
+		case !usable:
+			rowStyle = styleRed
 		case v.Deprecated != "":
 			rowStyle = styleMuted
 		case v.Prerelease:
 			rowStyle = styleYellow
 		}
 		extras := ""
+		if len(v.Advisories) > 0 {
+			extras += styleRed.Render(" ▲")
+		}
 		if v.Deprecated != "" {
 			extras += styleYellow.Render(" ~")
 		}
@@ -170,6 +187,13 @@ func (s *ecoVersionPicker) Render() string {
 		if current != "" {
 			if c, ok := s.versioning.Compare(v.Version, current); ok && c == 0 {
 				extras += styleSubtle.Render(" current")
+			}
+		}
+		if selected && knowsCompat {
+			if usable {
+				extras += styleGreen.Render(" ✓")
+			} else {
+				extras += styleRed.Render(" ✗")
 			}
 		}
 		text := rowStyle.Render(prefix+v.Version) + extras
@@ -189,6 +213,12 @@ func (s *ecoVersionPicker) Render() string {
 	if !compact {
 		lines = append(lines, "")
 		legend := styleGreen.Render("■") + " stable  " + styleYellow.Render("■") + " pre"
+		if knowsCompat {
+			legend = styleGreen.Render("■") + " compat  " + styleYellow.Render("■") + " pre  " + styleRed.Render("■") + " incompat"
+		}
+		if knowsCompat || knowsAdvisories {
+			legend += "  " + styleRed.Render("▲") + " vuln"
+		}
 		if slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Deprecated != "" }) {
 			legend += "  " + styleYellow.Render("~") + " depr"
 		}
@@ -311,10 +341,18 @@ func (s *ecoChooser) Render() string {
 	lines := []string{
 		overlayTitleLine(s.title, innerW),
 		styleSubtle.Render(truncate(s.subtitle, innerW)),
-		styleBorder.Render(strings.Repeat("─", innerW)),
+	}
+	// A short terminal drops the divider and the blank line above the
+	// buttons, so the box and its buttons stay inside the overlay.
+	compact := s.app.overlayHeight() < 14
+	trailingLines := 2
+	if compact {
+		trailingLines = 1
+	} else {
+		lines = append(lines, styleBorder.Render(strings.Repeat("─", innerW)))
 	}
 	rowStart := len(lines)
-	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-6))
+	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-trailingLines-4))
 	start := max(0, s.cursor-maxVisible+1)
 	end := min(len(s.items), start+maxVisible)
 	for i := start; i < end; i++ {
@@ -342,11 +380,21 @@ func (s *ecoChooser) Render() string {
 		lines = append(lines, truncateStyled(line, innerW))
 		index := i
 		regions = append(regions, mouseRegion{
-			rect:  mouseRect{x: overlayContentX, y: overlayContentY + rowStart + i - start, w: innerW, h: 1},
-			click: func(ui.MouseEvent) ui.Effect { s.cursor = index; return nil },
+			rect: mouseRect{x: overlayContentX, y: overlayContentY + rowStart + i - start, w: innerW, h: 1},
+			click: func(ui.MouseEvent) ui.Effect {
+				// In a multi-choice list a click toggles the row, as Space
+				// does; otherwise it only moves the cursor.
+				s.cursor = index
+				if s.multi && !s.items[index].disabled {
+					s.items[index].selected = !s.items[index].selected
+				}
+				return nil
+			},
 		})
 	}
-	lines = append(lines, "")
+	if !compact {
+		lines = append(lines, "")
+	}
 	label := "Select"
 	if s.multi {
 		label = "Add"
@@ -363,4 +411,16 @@ func (s *ecoChooser) Render() string {
 		wheel: verticalWheelHandler(s.HandleKey),
 	})
 	return s.centerOverlayInteractive(box, regions)
+}
+
+// advisoryStyle colours a version by its worst advisory: red for high or
+// critical, yellow otherwise.
+func advisoryStyle(advisories []ecosystem.Advisory) style.Style {
+	for _, a := range advisories {
+		switch strings.ToLower(a.Severity) {
+		case "high", "critical":
+			return styleRed
+		}
+	}
+	return styleYellow
 }

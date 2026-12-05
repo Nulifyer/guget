@@ -45,6 +45,21 @@ func Guard(path string, digest [sha256.Size]byte) Change {
 	return Change{Path: path, ReadOnly: true, hash: digest}
 }
 
+// Same reports whether c and o are one edit: the same file, read from the
+// same contents and left with the same contents. Two targets that plan the
+// same edit of a shared file, such as one central version, need it once.
+func (c Change) Same(o Change) bool {
+	return c.Path == o.Path && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete &&
+		c.Mode == o.Mode && c.PruneUnder == o.PruneUnder && c.hash == o.hash &&
+		bytes.Equal(c.Before, o.Before) && bytes.Equal(c.After, o.After)
+}
+
+// SameBefore reports whether c and o were planned from the same contents
+// of the same file, so a guard on it holds while either is written.
+func (c Change) SameBefore(o Change) bool {
+	return c.Path == o.Path && c.hash == o.hash
+}
+
 func NewChange(path string, before, after []byte) (Change, error) {
 	info, err := os.Stat(path)
 	if err != nil {

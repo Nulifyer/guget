@@ -2,12 +2,10 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
-	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -19,22 +17,6 @@ func currentVersionText(row packageRow) string {
 		return text + " " + tag
 	}
 	return text
-}
-
-// availableVersions returns what the Available column shows for a NuGet
-// row: the update-target policy's choice and, when it differs, the stable
-// policy's (the a key's). A version older than the one in use is never shown,
-// so either can be nil: a reference on a preview is not offered the older
-// stable. nugetModelRow carries them into the model's Target and Stable.
-func availableVersions(row packageRow) (target, stable *PackageVersion) {
-	if !row.olderThanInUse(row.latestCompatible) {
-		target = row.latestCompatible
-	}
-	if row.latestStable != nil && !row.olderThanInUse(row.latestStable) &&
-		(target == nil || row.latestStable.SemVer.String() != target.SemVer.String()) {
-		stable = row.latestStable
-	}
-	return target, stable
 }
 
 // availableVersionText returns the plain text for the merged available column.
@@ -127,8 +109,8 @@ type packageColumnMemory struct {
 	showSource bool
 }
 
-// ecoVersionColumnCap is the widest a version column grows for rows
-// outside NuGet.
+// ecoVersionColumnCap is the widest a version column grows, for every
+// ecosystem but NuGet.
 const ecoVersionColumnCap = 22
 
 func (m *App) packageColumns(w int) packageColumnLayout {
@@ -150,9 +132,10 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 		}
 		loading = loading || row.loading
 		current, available := style.Width(currentVersionText(row)), style.Width(availableVersionText(row))
-		if row.eco != nil {
+		if row.eco != nil && row.eco.Ecosystem != ecosystem.NuGet {
 			// One long range or Maven qualifier must not starve every
 			// name; the cell shows an ellipsis and the detail the rest.
+			// NuGet's columns have always grown to the longest version.
 			current, available = min(current, ecoVersionColumnCap), min(available, ecoVersionColumnCap)
 		}
 		currentW = max(currentW, current)
@@ -302,8 +285,6 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 		lines = append(lines, styleSubtle.Render("  No packages found"))
 		if eco := m.selectedEco(); eco != nil {
 			lines = append(lines, styleSubtle.Render("  Press / to search "+m.ecosystemName(eco.project.Ecosystem)))
-		} else if m.nugetProjectRefusal("Search") == "" {
-			lines = append(lines, styleSubtle.Render("  Press / to search NuGet"))
 		}
 	}
 
@@ -361,95 +342,6 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	return renderToPanel(s, w, r.H, content)
 }
 
-// versionCompatible returns true when v is usable by all of the project's
-// target frameworks, directly or through AssetTargetFallback. It uses the same
-// decision as assessPackage, so the picker, its default cursor and the
-// Available column agree.
-func versionCompatible(v PackageVersion, targets set.Set[TargetFramework]) bool {
-	return v.CompatibilityFor(targets) != FrameworkIncompatible
-}
-
-// defaultVersionCursor returns the index, in a newest-first sorted slice, of
-// the version the update-target policy chooses for refs (nil when adding) and
-// targets — the natural default selection. Falls back to 0 if nothing
-// qualifies.
-func defaultVersionCursor(versions []PackageVersion, targets set.Set[TargetFramework], refs []PackageReference, policy UpdateTarget) int {
-	candidate := assessPackage(&PackageInfo{Versions: versions}, refs, targets, policy).Candidate
-	if candidate == nil {
-		return 0
-	}
-	for i := range versions {
-		if &versions[i] == candidate {
-			return i
-		}
-	}
-	return 0
-}
-
-// assessRow fills a row's version, vulnerability, and deprecation fields from
-// the assessment of refs under the app's policy. latestStable is what the
-// stable policy (and the a key) would choose. A vulnerability counts when
-// restore reports it for one of projects, under its NuGetAudit settings.
-func (m *App) assessRow(row *packageRow, refs []PackageReference, targets set.Set[TargetFramework], projects []*ParsedProject) {
-	row.auditProjects = projects
-	if row.info == nil {
-		return
-	}
-	assessment := assessPackage(row.info, refs, targets, m.updateTarget)
-	row.latestCompatible = assessment.Candidate
-	row.latestStable = assessment.Latest
-	row.latestStableCompat = ecosystem.CompatUnknown
-	if row.latestStable != nil && !versionCompatible(*row.latestStable, targets) {
-		row.latestStableCompat = ecosystem.Incompatible
-	}
-	row.updateTarget = assessment.Target
-	row.vulnerable = len(reportedAdvisories(assessment.Advisories, projects)) > 0
-	row.deprecated = assessment.Deprecated()
-	row.deprecation = nil
-	if row.deprecated {
-		row.deprecation = &assessment.Deprecations[0]
-	}
-}
-
-// installedUnusable reports whether the feed lists version without support
-// for one of targets. A version the feed does not list, or lists without
-// frameworks, is never reported: nothing is known against it.
-func installedUnusable(info *PackageInfo, version SemVer, targets set.Set[TargetFramework]) bool {
-	if info == nil || !version.IsValid() || targets.Len() == 0 {
-		return false
-	}
-	for i := range info.Versions {
-		if info.Versions[i].SemVer.Equal(version) {
-			return !versionCompatible(info.Versions[i], targets)
-		}
-	}
-	return false
-}
-
-// rowVersion is the version a row treats as current: the reference's known
-// version or, for floating and open-ended requests such as "1.*" or
-// "(1.0,)", the version restore selects from the package's versions. It stays
-// unknown (invalid) when nothing on the feed satisfies the request.
-func rowVersion(ref PackageReference, pkg *PackageInfo) SemVer {
-	if ref.Version.IsValid() || pkg == nil {
-		return ref.Version
-	}
-	expression := ref.Requested
-	if expression == "" {
-		expression = ref.Version.Raw
-	}
-	if resolved, ok := resolveRequestedVersion(expression, pkg.Versions); ok {
-		return resolved
-	}
-	return ref.Version
-}
-
-// sameCurrentVersion compares row versions: NuGet equality for known
-// versions, identical expressions for unknown ones.
-func sameCurrentVersion(a, b SemVer) bool {
-	return a.Equal(b) || (!a.IsValid() && !b.IsValid() && a.Raw == b.Raw)
-}
-
 // sourceHeader names the last column in every ecosystem: a NuGet source, a
 // registry, or the CDN a LibMan library comes from.
 const sourceHeader = "Source"
@@ -502,22 +394,12 @@ func renderNameCell(r *model.Row, width int, selected bool) string {
 // rebuildPackageRows builds the rows of the selected project, or in All
 // Projects every project's rows in one section per ecosystem.
 func (m *App) rebuildPackageRows() {
-	if m.ctx.Results == nil {
-		return
-	}
 	var rows []packageRow
-	item := m.selectedItem()
-	switch {
-	case item.eco != nil:
-		rows = m.sortedPackageRows(m.ecoRows([]*ecoProject{item.eco}, false))
-	case item.project != nil || len(m.eco.projects) == 0:
-		rows = m.nugetPackageRows()
-	default:
+	if eco := m.selectedEco(); eco != nil {
+		rows = m.sortedPackageRows(m.ecoRows([]*ecoProject{eco}, false))
+	} else {
 		rowsBy := make(map[ecosystem.ID][]packageRow)
-		if m.eco.filter == "" || m.eco.filter == ecosystem.NuGet {
-			rowsBy[ecosystem.NuGet] = m.nugetPackageRows()
-		}
-		for _, id := range ecosystemOrder[1:] {
+		for _, id := range ecosystemOrder {
 			if m.eco.filter != "" && m.eco.filter != id {
 				continue
 			}
@@ -538,117 +420,6 @@ func (m *App) rebuildPackageRows() {
 	}
 	m.packages.cursor = m.selectableRow(m.packages.cursor, 1)
 	m.clampOffset()
-}
-
-// nugetPackageRows builds the NuGet rows of the selected project, or of
-// every NuGet project in All Projects, sorted.
-func (m *App) nugetPackageRows() []packageRow {
-	var rows []packageRow
-	sel := m.selectedProject()
-	frameworks := packageFrameworksForView(m.ctx.ParsedProjects, sel)
-
-	if sel == nil {
-		// All Projects — merge by package name
-		type group struct {
-			refs     []PackageReference
-			projects []*ParsedProject // the project of each ref
-			project  *ParsedProject
-		}
-		grouped := make(map[string]*group)
-
-		for _, p := range m.ctx.ParsedProjects {
-			for ref := range p.Packages {
-				g, ok := grouped[ref.Name]
-				if !ok {
-					g = &group{project: p}
-					grouped[ref.Name] = g
-				}
-				g.refs = append(g.refs, ref)
-				g.projects = append(g.projects, p)
-			}
-		}
-
-		for name, g := range grouped {
-			res := m.ctx.Results[name]
-
-			versions := make([]SemVer, len(g.refs))
-			for i, ref := range g.refs {
-				versions[i] = rowVersion(ref, res.pkg)
-			}
-			newest, oldest := versions[0], versions[0]
-			diverged := false
-			for _, version := range versions[1:] {
-				if version.IsNewerThan(newest) || (!newest.IsValid() && version.IsValid()) {
-					newest = version
-				}
-				if oldest.IsNewerThan(version) || (!oldest.IsValid() && version.IsValid()) {
-					oldest = version
-				}
-				diverged = diverged || !sameCurrentVersion(version, versions[0])
-			}
-
-			installed := set.New[string]()
-			for _, version := range versions {
-				installed.Add(version.VersionKey())
-			}
-			row := packageRow{
-				installedVersions: installed,
-				ref:               PackageReference{Name: name, Version: newest},
-				project:           g.project,
-				info:              res.pkg,
-				source:            res.source,
-				err:               res.err,
-				loading:           m.ctx.PendingPackages.Contains(name),
-				diverged:          diverged,
-				oldest:            oldest,
-			}
-			m.assessRow(&row, g.refs, frameworks[strings.ToLower(name)], g.projects)
-			for i, version := range versions {
-				if installedUnusable(res.pkg, version, g.projects[i].TargetFrameworks) {
-					row.unusable = append(row.unusable, unusableInstall{version: version.String(), project: g.projects[i].FileName})
-				}
-			}
-			slices.SortFunc(row.unusable, func(a, b unusableInstall) int { return strings.Compare(a.project, b.project) })
-			rows = append(rows, row)
-		}
-	} else {
-		for ref := range sel.Packages {
-			res := m.ctx.Results[ref.Name]
-			row := packageRow{
-				ref:     ref,
-				project: sel,
-				info:    res.pkg,
-				source:  res.source,
-				err:     res.err,
-				loading: m.ctx.PendingPackages.Contains(ref.Name),
-			}
-			row.ref.Version = rowVersion(ref, res.pkg)
-			m.assessRow(&row, []PackageReference{ref}, frameworks[strings.ToLower(ref.Name)], []*ParsedProject{sel})
-			// The same frameworks as the Available column: the selected
-			// project's and those of projects sharing the version's owner.
-			if installedUnusable(res.pkg, row.ref.Version, frameworks[strings.ToLower(ref.Name)]) {
-				row.unusable = []unusableInstall{{version: row.ref.Version.String()}}
-			}
-			rows = append(rows, row)
-		}
-	}
-
-	var dependencyReferences updateDependencyReferences
-	for i := range rows {
-		row := &rows[i]
-		if !row.loading && row.err == nil && row.latestCompatible != nil && len(row.latestCompatible.DependencyGroups) > 0 && !row.olderThanInUse(row.latestCompatible) {
-			if dependencyReferences == nil {
-				dependencyReferences = indexUpdateDependencyReferences(m.ctx.ParsedProjects)
-			}
-			row.updateRequirements = m.indexedUpdateDependencyRequirements(row.ref.Name, row.latestCompatible, scopeSelected, dependencyReferences)
-		}
-	}
-	for i := range rows {
-		converted := nugetModelRow(rows[i])
-		rows[i].nuget = &converted
-	}
-
-	return m.sortedPackageRows(rows)
 }
 
 // sortedPackageRows sorts rows by the list's sort mode and direction

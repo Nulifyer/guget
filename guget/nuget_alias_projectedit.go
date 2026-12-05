@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
@@ -118,4 +119,21 @@ func metadataAnswered(metadata packageMetadata) bool { return nuget.MetadataAnsw
 
 func sharedOwnerVersionProblem(owner sharedOwner, packageID, version string, metadataFor func(*ParsedProject) packageMetadata) (problem string, missing bool) {
 	return nuget.SharedOwnerVersionProblem(owner, packageID, version, metadataFor)
+}
+
+// declaredPackageTargets are the projects that declare packageID, as
+// mutation targets: an action on the references shown must not evaluate
+// unrelated projects with MSBuild or let them block the edit. The CLI's
+// update and remove use it.
+func declaredPackageTargets(projects []*ParsedProject, packageID string) []mutationTarget {
+	targets := make([]mutationTarget, 0, len(projects))
+	for _, project := range projects {
+		for ref := range project.Packages {
+			if strings.EqualFold(ref.Name, packageID) {
+				targets = append(targets, mutationTarget{project: project})
+				break
+			}
+		}
+	}
+	return targets
 }

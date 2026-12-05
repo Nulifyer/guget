@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -20,17 +18,6 @@ import (
 // further locking is required.
 func (m *App) SetSender(send func(ui.Event)) {
 	m.send = send
-}
-
-func (m *App) startInitialLoad() {
-	m.workspaceGeneration++
-	names := distinctPackageNames(m.ctx.ParsedProjects, m.ctx.PropsProjects)
-	if m.ctx.Results == nil {
-		m.ctx.Results = make(map[string]nugetResult, len(names))
-	}
-	m.startPackageFetch(names, true)
-	m.rebuildPackageRows()
-	m.refreshDetail()
 }
 
 func (m *App) requestReload(req reloadRequestedMsg) {
@@ -61,19 +48,18 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 
 	m.workspaceGeneration++
 	generation := m.workspaceGeneration
-	if m.metadataCancel != nil {
-		m.metadataCancel()
-	}
-	var previous *workspaceSnapshot
-	reuseServices := req.reason == "package files changed" || req.automatic && len(req.paths) > 0
+	// Saves and other disk changes keep what adapters know of their
+	// sources; a manual reload or a NuGet.Config change asks again, so
+	// credentials and failed sources refresh.
+	reuseSources := req.reason == "package files changed" || req.automatic && len(req.paths) > 0
 	for _, path := range req.paths {
 		if strings.EqualFold(filepath.Base(path), "nuget.config") {
-			reuseServices = false
+			reuseSources = false
 			break
 		}
 	}
-	if reuseServices {
-		previous = &workspaceSnapshot{Sources: m.ctx.Sources, NugetServices: m.ctx.NugetServices}
+	if !reuseSources {
+		m.eco.refreshSources = true
 	}
 
 	go func() {
@@ -82,7 +68,10 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 		} else {
 			logging.Info("Reload requested: %s", reloadStatusText(req))
 		}
-		snapshot, err := loadWorkspaceReusingServices(m.lifecycle, m.projectDir, m.scanOptions, previous)
+		snapshot, err := scanWorkspaceWith(m.projectDir, m.scanOptions)
+		if err == nil {
+			err = validateWorkspaceSnapshot(snapshot)
+		}
 		if err != nil {
 			logging.Warn("Reload failed: %v", err)
 		}
@@ -107,7 +96,7 @@ func (m *App) awaitingWorkspace() bool {
 	if m.firstScan {
 		return true
 	}
-	return m.eco.loading && len(m.eco.projects) == 0 && len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0
+	return m.eco.loading && len(m.eco.projects) == 0
 }
 
 func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
@@ -118,103 +107,40 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.err != nil {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
-		// The prior generation was canceled when the reload began. Resume its
-		// unresolved packages against the workspace that remains on screen.
-		names := make([]string, 0, len(m.ctx.PendingPackages))
-		for name := range m.ctx.PendingPackages {
-			names = append(names, name)
-		}
-		m.startPackageFetch(names, false)
 		m.setStatus("▲ Reload failed; fix files and Ctrl+R: "+msg.err.Error(), true)
 		m.maybeStartQueuedReload()
 		return
 	}
-
-	currentSourceSig := m.sourceSignature
-	nextSourceSig := workspaceSourceSignature(msg.snapshot.Sources, msg.snapshot.SourceMapping)
-	invalidateAll := currentSourceSig != "" && currentSourceSig != nextSourceSig
-	if invalidateAll {
-		go logging.Info("NuGet source configuration changed; refreshing all package metadata")
-	}
-
-	before := m.packageSelection()
-	offset := m.detail.vp.YOffset()
-	previousScopes := packageScopesFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, m.ctx.PropsProjects)
 	m.applyWorkspaceSnapshot(msg.snapshot)
 	m.startEcosystemLoad(msg.snapshot)
 	m.workspaceStale = false
-	m.sourceSignature = nextSourceSig
-
-	nextResults, toFetch := planPackageReload(msg.snapshot, m.ctx.Results, invalidateAll, previousScopes)
-	m.ctx.Results = nextResults
-	m.startPackageFetch(toFetch, false)
-	selectedPackage := m.packageSelection().name
-	m.rebuildPackageRows()
-	m.selectPackageByName(selectedPackage)
-	m.refreshDetail()
-	if samePackageIdentity(m.packageSelection(), before) {
-		m.detail.vp.SetYOffset(offset)
-	}
-
-	// Disk state is authoritative now. Metadata continues independently so a
-	// slow package source cannot prevent actions on packages already resolved.
+	// Disk state is authoritative now. The projects load and their
+	// packages are assessed in the background.
 	m.finishReloadSuccess()
 }
 
 func (m *App) applyWorkspaceSnapshot(snapshot *workspaceSnapshot) {
-	selection := m.activeReload.selection
-	applySelection := selection != nil && selection.origin == m.packageSelection()
-	selectedProjectKey := m.selectedItemKey()
-
-	selectedPackage := ""
-	if m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) {
-		selectedPackage = m.packages.rows[m.packages.cursor].ref.Name
-	}
-
 	if m.watchInputs != nil {
-		// Keep watching the other ecosystems' inputs; their load after this
+		// Keep watching the projects' inputs; their load after this
 		// snapshot replaces the list.
 		m.watchInputs.setPaths(mergeWorkspaceInputPaths(workspaceInputPaths(m.projectDir, snapshot), m.eco.inputs), snapshot.FileRevisions)
 	}
-	m.sourceInputRevisions = snapshot.InputRevisions
-	m.ctx.ParsedProjects = snapshot.ParsedProjects
-	m.ctx.PropsProjects = snapshot.PropsProjects
-	m.ctx.NugetServices = snapshot.NugetServices
-	m.ctx.Sources = snapshot.Sources
-	m.ctx.SourceMapping = snapshot.SourceMapping
-	m.projects.items = m.projectItems()
-	m.selectProjectByKey(selectedProjectKey)
-
-	m.rebuildPackageRows()
-	if applySelection && selection.keepRow {
-		m.packages.cursor = min(selection.origin.cursor, max(0, len(m.packages.rows)-1))
-		m.clampOffset()
-		// The other ecosystems' rows change when their load and assessment
-		// arrive; the cursor keeps its row through those too.
-		m.eco.keepRow, m.eco.keepRowAt = len(m.eco.projects) > 0, m.packages.cursor
-	} else if applySelection {
-		m.packages.atTop = false
-		m.selectPackageByName(selection.name)
-	} else {
-		m.selectPackageByName(selectedPackage)
+	selection := m.activeReload.selection
+	if selection != nil && selection.origin == m.packageSelection() {
+		if selection.keepRow {
+			// The rows change when the load and assessment arrive; the
+			// cursor keeps its row through those.
+			m.eco.keepRow, m.eco.keepRowAt = len(m.eco.projects) > 0, m.packages.cursor
+		} else {
+			// The package may be listed only once the projects load.
+			m.packages.atTop = false
+			m.eco.selectName = selection.name
+			m.selectPackageByName(selection.name)
+		}
 	}
 	// Apply an action's selection once. Later watcher reloads preserve whatever
 	// the user is reading, and metadata replies preserve the resulting package.
 	m.activeReload.selection = nil
-}
-
-func buildProjectItems(parsedProjects []*ParsedProject, propsProjects []*ParsedProject) []projectItem {
-	items := []projectItem{{name: "All Projects", project: nil}}
-	for _, p := range parsedProjects {
-		items = append(items, projectItem{name: p.FileName, project: p})
-	}
-	for _, p := range propsProjects {
-		items = append(items, projectItem{name: p.FileName, project: p})
-	}
-	slices.SortStableFunc(items[1:], func(a, b projectItem) int {
-		return strings.Compare(filepath.Dir(a.project.FilePath), filepath.Dir(b.project.FilePath))
-	})
-	return items
 }
 
 func (m *App) selectPackageByName(name string) {
@@ -226,7 +152,7 @@ func (m *App) selectPackageByName(name string) {
 		return
 	}
 	for i, row := range m.packages.rows {
-		if strings.EqualFold(row.ref.Name, name) {
+		if row.rule == nil && strings.EqualFold(row.name, name) {
 			m.packages.cursor = i
 			m.clampOffset()
 			return
@@ -234,35 +160,6 @@ func (m *App) selectPackageByName(name string) {
 	}
 	m.packages.cursor = min(max(0, m.packages.cursor), max(0, len(m.packages.rows)-1))
 	m.clampOffset()
-}
-
-func (m *App) startPackageFetch(names []string, initial bool) {
-	if m.metadataCancel != nil {
-		m.metadataCancel()
-		m.metadataCancel = nil
-	}
-	m.ctx.LoadingDone = 0
-	m.ctx.LoadingTotal = len(names)
-	m.ctx.PendingPackages = set.New[string]()
-	for _, name := range names {
-		m.ctx.PendingPackages.Add(name)
-	}
-
-	if initial {
-		m.ctx.Loading = len(names) > 0
-	} else {
-		m.ctx.Loading = false
-	}
-
-	if len(names) == 0 {
-		m.ctx.Loading = false
-		return
-	}
-
-	ctx, cancel := context.WithCancel(m.lifecycle)
-	m.metadataCancel = cancel
-	scopes := packageScopesFor(m.ctx.SourceMapping, m.ctx.ParsedProjects, m.ctx.PropsProjects)
-	fetchPackageMetadataAsync(ctx, m.send, m.workspaceGeneration, m.ctx.NugetServices, m.ctx.SourceMapping, scopes, names)
 }
 
 // Keep a completed action visible while its disk changes reconcile in the background.
@@ -309,11 +206,6 @@ func (m *App) closeReloadUnsafeOverlays() {
 		m.search.closeOverlay()
 		m.search.input.Blur()
 	}
-	if m.picker.app != nil {
-		m.picker.closeOverlay()
-	}
-	m.picker.addMode = false
-	m.picker.targetProject = nil
 	if m.ecoPicker.app != nil {
 		m.ecoPicker.closeOverlay()
 	}
@@ -329,18 +221,7 @@ func (m *App) closeReloadUnsafeOverlays() {
 	if m.confirmUpdate.app != nil {
 		m.confirmUpdate.closeOverlay()
 	}
-	m.confirmUpdate.project = nil
-
-	if m.locationPick.app != nil {
-		m.locationPick.closeOverlay()
-	}
-	m.locationPick.targetProject = nil
-	m.locationPick.targets = nil
-
-	if m.projectPick.app != nil {
-		m.projectPick.closeOverlay()
-	}
-	m.projectPick.items = nil
+	m.confirmUpdate.update = nil
 }
 
 func reloadStatusText(req reloadRequestedMsg) string {

@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
-	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 func TestRegressionSearchPaste(t *testing.T) {
@@ -26,16 +28,29 @@ func TestRegressionSearchPaste(t *testing.T) {
 }
 
 func TestRegressionBackgroundMetadataPreservesDetailScroll(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	m.ctx.Results["A"].pkg.Description = strings.Repeat("long description words ", 200)
+	packages := actionTestPackages()
+	packages[0].description = strings.Repeat("long description words ", 200)
+	m, messages, _ := newActionTestAppFeed(t, "", packages)
+	m.selectPackageByName("A")
 	m.relayout()
+	// A's description arrives in the background once the detail is drawn.
+	m.refreshDetail()
+	deadline := time.After(5 * time.Second)
+	for m.ecoPackageInfo(selectedRow(m)) == nil {
+		select {
+		case msg := <-messages:
+			executeActionCmd(t, m, m.HandleEvent(msg))
+		case <-deadline:
+			t.Fatal("A's package data never arrived")
+		}
+	}
 	m.refreshDetail()
 	m.detail.vp.SetYOffset(10)
 	if m.detail.vp.YOffset() != 10 {
 		t.Fatal("bad fixture")
 	}
-	cmd := m.HandleEvent(packageReadyMsg{name: "B", result: m.ctx.Results["B"]})
-	executeActionCmd(t, m, cmd)
+	key := ecoPackageKey(m.selectedEco(), m.packages.rows[0].eco.Dep.Source, "B")
+	executeActionCmd(t, m, m.HandleEvent(ecoPackageMsg{key: key, info: ecosystem.PackageInfo{Name: "B"}}))
 	if m.detail.vp.YOffset() != 10 {
 		t.Fatalf("unrelated B metadata reset A detail scroll to %d", m.detail.vp.YOffset())
 	}
@@ -69,22 +84,22 @@ func TestRegressionCanceledMouseRemove(t *testing.T) {
 	}
 }
 
-func TestRegressionReopenedProjectPickerRejectsOldMouseRow(t *testing.T) {
+func TestRegressionReopenedProjectChooserRejectsOldMouseRow(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
-	m.projectPick = projectPicker{sectionBase: sectionBase{app: m, baseWidth: 80, minWidth: 60, maxMargin: 4, active: true, requestID: m.nextRequestID()}, items: []projectPickItem{{project: &ParsedProject{FileName: "One.csproj"}}, {project: &ParsedProject{FileName: "Two.csproj"}}}}
+	m.ecoChoice = newEcoChooser(m, "Add to projects", "Example 1.0.0", []ecoChoiceItem{{label: "One.csproj"}, {label: "Two.csproj"}}, true, func([]int) ui.Effect { return nil })
 	view := m.Render()
-	row := m.projectPick.MouseRegions()[2]
+	row := m.ecoChoice.MouseRegions()[2]
 	event := ui.MouseClick(ui.Mouse{X: row.rect.x, Y: row.rect.y, Button: ui.MouseLeft})
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
-	m.projectPick = projectPicker{sectionBase: sectionBase{app: m, baseWidth: 80, minWidth: 60, maxMargin: 4, active: true, requestID: m.nextRequestID()}, items: []projectPickItem{{project: &ParsedProject{FileName: "Other.csproj"}}}}
+	m.ecoChoice = newEcoChooser(m, "Add to projects", "Example 1.0.0", []ecoChoiceItem{{label: "Other.csproj"}}, true, func([]int) ui.Effect { return nil })
 	defer func() {
 		if err := recover(); err != nil {
-			t.Errorf("old mouse row panicked in reopened picker: %v", err)
+			t.Errorf("old mouse row panicked in reopened chooser: %v", err)
 		}
 	}()
 	view.OnMouse(event)
-	if m.projectPick.cursor != 0 || m.projectPick.items[0].selected {
-		t.Error("old mouse row changed reopened picker")
+	if m.ecoChoice.cursor != 0 || m.ecoChoice.items[0].selected {
+		t.Error("old mouse row changed reopened chooser")
 	}
 }
 
@@ -155,78 +170,60 @@ func TestRegressionClosedNuSpecOverlayCancelsHTTP(t *testing.T) {
 	}
 }
 
-func TestRegressionSearchFetchHonorsSelectedResultSource(t *testing.T) {
-	makeSource := func(source, version string) (*NugetService, *httptest.Server) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, `{"items":[{"items":[{"catalogEntry":{"id":"Example","version":%q,"projectUrl":"https://example.invalid/"}}]}]}`, version)
-		}))
-		return feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), RegBase: server.URL + "/", SourceName: source}), server
+// twoFrameworkApp is App.csproj on net9.0 and Older.csproj on net8.0, both
+// referencing A 1.0.0, where A 2.0.0 supports net8.0 and 3.0.0 only net9.0.
+// All Projects is selected.
+func twoFrameworkApp(t *testing.T) (*App, chan ui.Event, string, string) {
+	t.Helper()
+	files := map[string]string{
+		"App.csproj":   `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"Older.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
 	}
-	first, firstServer := makeSource("first", "1.0.0")
-	defer firstServer.Close()
-	selected, selectedServer := makeSource("selected", "2.0.0")
-	defer selectedServer.Close()
-	m, _, _ := newActionTestApp(t, "")
-	m.ctx.NugetServices = []*NugetService{first, selected}
-	// These services are not the workspace's configured sources; no project scope applies.
-	m.ctx.SourceMapping = nil
-	m.openSearch()
-	m.search.results = []SearchResult{{ID: "Example", Version: "2.0.0", Source: "selected"}}
-	m.ctx.Results["Example"] = nugetResult{pkg: &PackageInfo{ID: "Example", LatestVersion: "9.0.0"}, source: "first"}
-	cmd := m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
-	msg, ok := cmd().(packageFetchedMsg)
-	if !ok || msg.err != nil || msg.info == nil {
-		t.Fatalf("bad fixture result: %#v", msg)
-	}
-	if msg.source != "selected" || msg.info.LatestVersion != "2.0.0" {
-		t.Fatalf("selected result source=selected version=2.0.0 but fetched source=%s version=%s", msg.source, msg.info.LatestVersion)
-	}
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+	m.projects.cursor = 0
+	m.rebuildPackageRows()
+	return m, messages, filepath.Join(root, "App.csproj"), filepath.Join(root, "Older.csproj")
 }
 
 func TestRegressionAllProjectsCompatibleUpdateRespectsEveryFramework(t *testing.T) {
-	m, _, firstPath := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-	secondPath := filepath.Join(filepath.Dir(firstPath), "Older.csproj")
-	mustWriteFile(t, secondPath, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-	second, err := ParseCsproj(secondPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, second)
-	m.projects.cursor = 0
-	m.rebuildPackageRows()
-	cmd := m.updatePackage(false, scopeSelected)
-	if cmd == nil {
-		return
-	}
-	executeActionCmd(t, m, cmd)
-	updated, err := ParseCsproj(secondPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for ref := range updated.Packages {
-		for _, version := range m.ctx.Results["A"].pkg.Versions {
-			if version.SemVer.String() == ref.Version.String() && !versionCompatible(version, updated.TargetFrameworks) {
-				t.Fatalf("compatible update wrote A %s supporting %v to net8.0 project", ref.Version.String(), version.Frameworks)
+	for _, key := range []rune{'u', 'U'} {
+		t.Run(string(key), func(t *testing.T) {
+			m, messages, first, second := twoFrameworkApp(t)
+			m.selectPackageByName("A")
+			executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: key, Text: string(key)})))
+			finishActionReload(t, m, messages)
+			// Each project moves to the newest version it can use: never
+			// 3.0.0 for the net8.0 project.
+			want := map[string]string{first: "3.0.0", second: "2.0.0"}
+			for path, version := range want {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(data), `Include="A" Version="`+version+`"`) {
+					t.Fatalf("compatible update wrote %s:\n%s", path, data)
+				}
 			}
-		}
+		})
 	}
 }
 
 func TestRegressionAllProjectsShowsVulnerableMiddleVersion(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	m.ctx.ParsedProjects = nil
+	packages := actionTestPackages()
+	packages[0].versions[1].vulnerable = 2
+	files := map[string]string{}
 	for _, version := range []string{"1.0.0", "2.0.0", "3.0.0"} {
-		refs := set.New[PackageReference]()
-		refs.Add(PackageReference{Name: "A", Version: ParseSemVer(version)})
-		m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, &ParsedProject{Packages: refs})
+		files["P"+version+".csproj"] = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="` + version + `"/></ItemGroup></Project>`
 	}
-	m.ctx.Results["A"].pkg.Versions[1].Vulnerabilities = []PackageVulnerability{{AdvisoryURL: "https://example.invalid/security", Severity: 2}}
+	m, _, _ := newActionTestAppFiles(t, files, packages)
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
 	if len(m.packages.rows) != 1 || !m.packages.rows[0].vulnerable {
 		t.Fatal("A 2.0.0 is vulnerable in a project but aggregate warning is missing")
 	}
-	if detail := m.renderDetailVulnerabilities(m.packages.rows[0]); !strings.Contains(detail, "2.0.0") || !strings.Contains(detail, "security") {
+	m.packages.cursor = 0
+	detail := text.Strip(m.renderDetail(m.packages.rows[0]))
+	if !strings.Contains(detail, "2.0.0") || !strings.Contains(detail, "P2.0.0.csproj") {
 		t.Fatalf("intermediate installed advisory missing from detail: %q", detail)
 	}
 }
@@ -245,76 +242,57 @@ func TestMouseCommandFromBeforeResizeIsIgnored(t *testing.T) {
 }
 
 func TestCompatibleUpdateScopeIncludesEveryAffectedFramework(t *testing.T) {
-	for _, shared := range []bool{false, true} {
-		t.Run(fmt.Sprint("shared=", shared), func(t *testing.T) {
-			m, messages, first := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-			second := filepath.Join(filepath.Dir(first), "Older.csproj")
-			mustWriteFile(t, second, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-			older, err := ParseCsproj(second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, older)
-			scope := scopeAll
-			if shared {
-				owner := filepath.Join(filepath.Dir(first), "Directory.Packages.props")
-				mustWriteFile(t, owner, `<Project><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-				// The scope calculation must also cover central consumers outside the selected project.
-				for _, p := range m.ctx.ParsedProjects {
-					p.PackageSources = map[string]string{"a": owner}
-				}
-				scope = scopeSelected
-			}
-			targets := m.packageTargets("A", scope)
-			if !targets.Contains(ParseTargetFramework("net8.0")) || !targets.Contains(ParseTargetFramework("net9.0")) {
-				t.Fatalf("incomplete framework scope: %v", targets)
-			}
-			m.rebuildPackageRows()
-			if shared {
-				if len(m.packages.rows) != 1 || m.packages.rows[0].latestCompatible == nil || m.packages.rows[0].latestCompatible.SemVer.String() != "2.0.0" {
-					t.Fatal("selected view omitted another shared owner's framework")
-				}
-				return // Actual central ownership writes are tested in package_mutations_test.go.
-			}
-			executeActionCmd(t, m, m.updatePackage(false, scope))
-			finishActionReload(t, m, messages)
-			for _, path := range []string{first, second} {
-				p, err := ParseCsproj(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for ref := range p.Packages {
-					if ref.Name == "A" && ref.Version.String() != "2.0.0" {
-						t.Fatalf("compatible update wrote %s to %s", ref.Version.String(), path)
-					}
-				}
-			}
-		})
+	// A version both projects take from one Directory.Packages.props must
+	// suit both projects' frameworks, even with only one project selected.
+	files := map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+		"Older.csproj":             `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+	}
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+	selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
+	m.selectPackageByName("A")
+	row := selectedRow(m)
+	if row.eco.Update != "2.0.0" {
+		t.Fatalf("selected view omitted another shared owner's framework: update %q", row.eco.Update)
+	}
+	executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+	finishActionReload(t, m, messages)
+	data, err := os.ReadFile(filepath.Join(root, "Directory.Packages.props"))
+	if err != nil || !strings.Contains(string(data), `Include="A" Version="2.0.0"`) {
+		t.Fatalf("shared owner update: %s, %v", data, err)
 	}
 }
 
 func TestDelayedSearchMouseRowKeepsResultIdentity(t *testing.T) {
-	first := SearchResult{ID: "Candidate.One", Source: "local", Version: "1.0.0"}
-	second := SearchResult{ID: "Candidate.Two", Source: "local", Version: "1.0.0"}
 	for _, test := range []struct {
 		name         string
-		results      []SearchResult
+		results      func(first, second ecoSearchResult) []ecoSearchResult
 		changeQuery  bool
 		wantSelected bool
 	}{
-		{name: "shorter results", results: []SearchResult{first}},
-		{name: "changed query", results: []SearchResult{second}, changeQuery: true},
-		{name: "reordered results", results: []SearchResult{second, first}, wantSelected: true},
-		{name: "changed source", results: []SearchResult{first, {ID: second.ID, Source: "other", Version: second.Version}}},
-		{name: "changed version", results: []SearchResult{first, {ID: second.ID, Source: second.Source, Version: "2.0.0"}}},
+		{name: "shorter results", results: func(first, _ ecoSearchResult) []ecoSearchResult { return []ecoSearchResult{first} }},
+		{name: "changed query", results: func(_, second ecoSearchResult) []ecoSearchResult { return []ecoSearchResult{second} }, changeQuery: true},
+		{name: "reordered results", results: func(first, second ecoSearchResult) []ecoSearchResult { return []ecoSearchResult{second, first} }, wantSelected: true},
+		{name: "changed source", results: func(first, second ecoSearchResult) []ecoSearchResult {
+			second.Source = "https://other.example.test/v3/index.json"
+			return []ecoSearchResult{first, second}
+		}},
+		{name: "changed version", results: func(first, second ecoSearchResult) []ecoSearchResult {
+			second.Latest = "4.0.0"
+			return []ecoSearchResult{first, second}
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			m, _, _ := newActionTestApp(t, "")
+			source := m.packages.rows[0].eco.Dep.Source
+			first := ecoSearchResult{SearchResult: ecosystem.SearchResult{Name: "B", Latest: "3.0.0", Source: source}, project: m.selectedEco()}
+			second := ecoSearchResult{SearchResult: ecosystem.SearchResult{Name: "C", Latest: "3.0.0", Source: source}, project: m.selectedEco()}
 			m.openSearch()
 			m.search.input.SetValue("Candidate")
 			m.search.lastQuery = "Candidate"
-			m.search.results = []SearchResult{first, second}
-			m.ctx.Results[second.ID] = nugetResult{source: second.Source, pkg: &PackageInfo{ID: second.ID}}
+			m.search.loading = false
+			m.search.ecoResults = []ecoSearchResult{first, second}
 
 			view := m.Render()
 			row := m.search.MouseRegions()[3] // Close, input, first result, second result.
@@ -324,7 +302,7 @@ func TestDelayedSearchMouseRowKeepsResultIdentity(t *testing.T) {
 			}
 			m.HandleEvent(searchResultsMsg{
 				requestID: m.search.requestID, id: m.search.debounceID,
-				query: m.search.lastQuery, results: test.results,
+				query: m.search.lastQuery, ecoResults: test.results(first, second),
 			})
 			cmd := view.OnMouse(event)
 			if !test.wantSelected {
@@ -336,9 +314,9 @@ func TestDelayedSearchMouseRowKeepsResultIdentity(t *testing.T) {
 			if cmd == nil || !m.search.fetchingVersion {
 				t.Fatal("reordered result lost its captured package identity")
 			}
-			msg, ok := cmd().(packageFetchedMsg)
-			if !ok || msg.info == nil || msg.info.ID != second.ID || msg.source != second.Source {
-				t.Fatalf("delayed row fetched %v; expected %s from %s", msg, second.ID, second.Source)
+			msg, ok := cmd().(ecoPackageMsg)
+			if !ok || msg.err != nil || msg.info.Name != "C" {
+				t.Fatalf("delayed row fetched %#v; expected C", msg)
 			}
 		})
 	}

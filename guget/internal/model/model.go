@@ -331,7 +331,7 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 		if all && d.Pinned {
 			continue
 		}
-		if current := versionOf(d, v).current; current != "" && sameVersion(v, current, r.Update) {
+		if current := versionOf(resolvedDependency(ref), v).current; current != "" && sameVersion(v, current, r.Update) {
 			continue
 		}
 		add(ref)
@@ -370,6 +370,19 @@ type refVersion struct {
 	current string
 	behind  bool
 	floor   updates.Floor
+}
+
+// resolvedDependency is ref's declaration with Resolved taken from its
+// assessment when Load could not tell it (Assessment.Resolved): the
+// version restore picks for a NuGet floating version or open range.
+func resolvedDependency(ref Ref) ecosystem.Dependency {
+	d := ref.Dependency()
+	if d.Resolved == "" {
+		if a := ref.Assessment(); a != nil && a.Resolved != "" {
+			d.Resolved = a.Resolved
+		}
+	}
+	return d
 }
 
 func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
@@ -415,7 +428,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 	allSpecless := true
 	for i, ref := range refs {
 		d := ref.Dependency()
-		rv := versionOf(d, v)
+		rv := versionOf(resolvedDependency(ref), v)
 		floors = append(floors, rv.floor)
 		allSpecless = allSpecless && rv.floor.Spec == ""
 		if i == 0 {

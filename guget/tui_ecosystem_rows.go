@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -26,6 +27,14 @@ type ecoRef struct {
 }
 
 func (r *ecoRow) project() *ecoProject { return r.refs[0].project }
+
+// model is the row as the model has it; a rule has an empty one.
+func (r *packageRow) model() *model.Row {
+	if r.eco != nil {
+		return &r.eco.Row
+	}
+	return &model.Row{}
+}
 
 func (r *ecoRow) readOnly() bool { return r.ReadOnly() }
 
@@ -51,25 +60,52 @@ func (p *ecoProject) modelProject() *model.Project {
 }
 
 // ecoRows builds the rows of projects' dependencies. In All Projects (merge)
-// the declarations of a package in several projects are one row.
+// the declarations of a package in several projects are one row; an
+// imported file's declarations are its importers' there, so it has no rows
+// of its own. A project's rows see the workspace's other projects of its
+// ecosystem, which can share a version entry with it. Dependencies the
+// list does not show (a NuGet PackageDownload) have no row.
 func (m *App) ecoRows(projects []*ecoProject, merge bool) []packageRow {
 	ws := &model.Workspace{}
-	owners := make(map[*model.Project]*ecoProject, len(projects))
-	for _, p := range projects {
+	owners := make(map[*model.Project]*ecoProject)
+	views := make([]*model.Project, 0, len(projects))
+	add := func(p *ecoProject) *model.Project {
 		mp := p.modelProject()
 		ws.Projects = append(ws.Projects, mp)
 		owners[mp] = p
+		return mp
+	}
+	if merge {
+		for _, p := range projects {
+			if !p.project.Imported {
+				add(p)
+			}
+		}
+	} else {
+		ids := make(map[ecosystem.ID]bool)
+		for _, p := range projects {
+			views = append(views, add(p))
+			ids[p.project.Ecosystem] = true
+		}
+		for _, p := range m.eco.projects {
+			if ids[p.project.Ecosystem] && !slices.Contains(projects, p) {
+				add(p)
+			}
+		}
 	}
 	var built []model.Row
 	if merge {
 		built = model.Build(ws, model.View{}, "")
 	} else {
-		for _, mp := range ws.Projects {
+		for _, mp := range views {
 			built = append(built, model.Build(ws, model.View{Project: mp}, "")...)
 		}
 	}
 	rows := make([]packageRow, 0, len(built))
 	for _, r := range built {
+		if r.Dep.Role == ecosystem.RoleDownload {
+			continue
+		}
 		rows = append(rows, ecoPackageRow(r, owners))
 	}
 	return rows
@@ -88,7 +124,7 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 		e.refs = append(e.refs, ecoRef{owners[ref.Project], ref.Dep})
 	}
 	row := packageRow{
-		ref:     PackageReference{Name: r.Dep.Name, Requested: r.Dep.Spec},
+		name:    r.Dep.Name,
 		source:  r.Source,
 		eco:     e,
 		loading: r.State == model.Loading,
@@ -109,6 +145,9 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 // use.
 func (r *ecoRow) notOfferedWhy() string {
 	if r.Offer.LatestCompat == ecosystem.Incompatible {
+		if len(r.refs) > 1 {
+			return "that these projects can use"
+		}
 		return "that this project can use"
 	}
 	return "within " + r.Dep.EffectiveSpec
@@ -119,9 +158,6 @@ func (r *ecoRow) versioning() ecosystem.Versioning { return r.project().adapter.
 
 // ecosystemName is how people write the ecosystem's name.
 func (m *App) ecosystemName(id ecosystem.ID) string {
-	if id == ecosystem.NuGet {
-		return "NuGet"
-	}
 	for _, a := range m.eco.adapters {
 		if a.ID() == id {
 			if name := a.Info().DisplayName; name != "" {
@@ -187,7 +223,7 @@ func viaTag(via ecosystem.Via) string {
 
 // requestedText is the Requested column: the spec in effect, which for a
 // version from a catalog, property, or the workspace is the shared entry's.
-// Vendored files show their version. A NuGet exact pin is followed by "pin".
+// Vendored files show their version.
 func requestedText(r *model.Row) (text, tag string) {
 	text = r.Dep.Spec
 	switch {
@@ -204,11 +240,6 @@ func requestedText(r *model.Row) (text, tag string) {
 		text = r.Dep.EffectiveSpec
 	}
 	text = shortVersion(text)
-	if r.Ecosystem == ecosystem.NuGet && r.Dep.Pinned && !r.Diverged {
-		// Only NuGet's list has marked exact pins; the other ecosystems'
-		// pins show in their spec ("=1.2.3", "==1.2.3").
-		text += " pin"
-	}
 	switch {
 	case r.ReadOnly():
 		tag = "ro"
@@ -239,10 +270,6 @@ func availableParts(r *model.Row) (target, stable string) {
 		target = s.Render(shortVersion(r.Target))
 		if len(r.Blockers) > 0 {
 			target += styleYellow.Render(blockersTag)
-		} else if r.Ecosystem == ecosystem.NuGet {
-			// NuGet's rows have always drawn the tag's empty span; the
-			// golden frames hold those bytes.
-			target += styleYellow.Render("")
 		}
 	}
 	if r.Stable != "" {
@@ -386,7 +413,7 @@ func sectionRows(sections []ecosystem.ID, rowsBy map[ecosystem.ID][]packageRow) 
 		}
 		if shown > 1 {
 			rule := &packageRule{ecosystem: id, count: len(section), tallies: sectionTallies(section)}
-			rows = append(rows, packageRow{ref: PackageReference{Name: ""}, rule: rule})
+			rows = append(rows, packageRow{rule: rule})
 		}
 		rows = append(rows, section...)
 	}

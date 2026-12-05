@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
-	input "github.com/nulifyer/guget/internal/ui/input"
 	viewport "github.com/nulifyer/guget/internal/ui/viewport"
 )
 
@@ -16,7 +16,6 @@ func newMouseTestApp() *App {
 		ctx: &AppContext{
 			Width:           120,
 			Height:          30,
-			Results:         make(map[string]nugetResult),
 			PendingPackages: set.New[string](),
 		},
 		projects: projectPanel{
@@ -24,11 +23,11 @@ func newMouseTestApp() *App {
 		},
 		packages: packagePanel{
 			rows: []packageRow{
-				{ref: PackageReference{Name: "A"}},
-				{ref: PackageReference{Name: "B"}},
-				{ref: PackageReference{Name: "C"}},
-				{ref: PackageReference{Name: "D"}},
-				{ref: PackageReference{Name: "E"}},
+				{name: "A"},
+				{name: "B"},
+				{name: "C"},
+				{name: "D"},
+				{name: "E"},
 			},
 		},
 		detail: detailPanel{
@@ -208,20 +207,20 @@ func TestModalMouseInputDoesNotReachMainPanels(t *testing.T) {
 
 func TestModalMouseWheelRoutesToActiveOverlay(t *testing.T) {
 	app := newMouseTestApp()
-	app.picker = versionPicker{
+	app.ecoPicker = ecoVersionPicker{
 		sectionBase: sectionBase{app: app, active: true},
-		versions:    []PackageVersion{{}, {}},
+		info:        ecosystem.PackageInfo{Versions: []ecosystem.PublishedVersion{{Version: "2.0.0"}, {Version: "1.0.0"}}},
 	}
 	app.handleMouse(mouseInputMsg{
 		event: ui.MouseWheel(ui.Mouse{X: 31, Y: 5, Button: ui.MouseWheelDown}),
 		layout: mouseLayout{modal: true, regions: []mouseRegion{{
 			rect:  mouseRect{x: 30, y: 0, w: 40, h: 20},
-			wheel: verticalWheelHandler(app.picker.HandleKey),
+			wheel: verticalWheelHandler(app.ecoPicker.HandleKey),
 		}}},
 	})
 
-	if app.picker.cursor != 1 {
-		t.Fatalf("picker cursor = %d, want 1", app.picker.cursor)
+	if app.ecoPicker.cursor != 1 {
+		t.Fatalf("picker cursor = %d, want 1", app.ecoPicker.cursor)
 	}
 }
 
@@ -353,13 +352,12 @@ func TestOverlayCloseRegionClosesSources(t *testing.T) {
 }
 
 func TestVersionPickerRowClickSelectsWithoutApplying(t *testing.T) {
-	app := newMouseTestApp()
-	app.picker = newVersionPicker(app, "Example", []PackageVersion{
-		{SemVer: ParseSemVer("2.0.0")},
-		{SemVer: ParseSemVer("1.0.0")},
-	}, set.New[TargetFramework](), nil, false)
-	_ = app.picker.Render()
-	regions := app.picker.MouseRegions()
+	app, _, _ := newActionTestApp(t, "")
+	app.mouse = true
+	info := ecosystem.PackageInfo{Name: "Example", Versions: []ecosystem.PublishedVersion{{Version: "2.0.0"}, {Version: "1.0.0"}}}
+	app.ecoPicker = newEcoVersionPicker(app, info, app.selectedEco())
+	_ = app.ecoPicker.Render()
+	regions := app.ecoPicker.MouseRegions()
 	row := regions[2] // close, first row, second row
 	cmd := app.handleMouse(mouseInputMsg{
 		event:  ui.MouseClick(ui.Mouse{X: row.rect.x, Y: row.rect.y, Button: ui.MouseLeft}),
@@ -368,41 +366,36 @@ func TestVersionPickerRowClickSelectsWithoutApplying(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("version row click started an apply command")
 	}
-	if app.picker.cursor != 1 || !app.picker.active {
-		t.Fatalf("picker state = cursor %d active %v, want cursor 1 active", app.picker.cursor, app.picker.active)
+	if app.ecoPicker.cursor != 1 || !app.ecoPicker.active {
+		t.Fatalf("picker state = cursor %d active %v, want cursor 1 active", app.ecoPicker.cursor, app.ecoPicker.active)
 	}
 }
 
-func TestProjectPickerRowClickTogglesSelection(t *testing.T) {
+func TestProjectChooserRowClickTogglesSelection(t *testing.T) {
 	app := newMouseTestApp()
-	app.projectPick = projectPicker{
-		sectionBase: sectionBase{app: app, baseWidth: 80, minWidth: 60, maxMargin: 4, active: true},
-		items: []projectPickItem{
-			{project: &ParsedProject{FileName: "One.csproj"}},
-			{project: &ParsedProject{FileName: "Two.csproj"}},
-		},
-	}
-	_ = app.projectPick.Render()
-	regions := app.projectPick.MouseRegions()
-	row := regions[2]
+	items := []ecoChoiceItem{{label: "One.csproj"}, {label: "Two.csproj"}}
+	app.ecoChoice = newEcoChooser(app, "Add to projects", "Example 1.0.0", items, true, func([]int) ui.Effect { return nil })
+	_ = app.ecoChoice.Render()
+	regions := app.ecoChoice.MouseRegions()
+	row := regions[2] // close, first row, second row
 	app.handleMouse(mouseInputMsg{
 		event:  ui.MouseClick(ui.Mouse{X: row.rect.x, Y: row.rect.y, Button: ui.MouseLeft}),
 		layout: mouseLayout{modal: true, regions: regions},
 	})
-	if app.projectPick.cursor != 1 || !app.projectPick.items[1].selected {
-		t.Fatalf("project click = cursor %d selected %v", app.projectPick.cursor, app.projectPick.items[1].selected)
+	if app.ecoChoice.cursor != 1 || !app.ecoChoice.items[1].selected {
+		t.Fatalf("project click = cursor %d selected %v", app.ecoChoice.cursor, app.ecoChoice.items[1].selected)
 	}
 }
 
 func TestSearchResultClickContinuesToVersionFetch(t *testing.T) {
-	app := newMouseTestApp()
-	app.search = packageSearch{
-		sectionBase: sectionBase{app: app, baseWidth: 90, minWidth: 56, maxMargin: 4, active: true},
-		input:       input.New(),
-		results:     []SearchResult{{ID: "Example", Version: "1.0.0", Source: "test"}},
-		lastQuery:   "Example",
-	}
-	app.ctx.Results["Example"] = nugetResult{pkg: &PackageInfo{ID: "Example"}, source: "test"}
+	app, _, _ := newActionTestApp(t, "")
+	app.mouse = true
+	app.openSearch()
+	app.search.input.SetValue("C")
+	app.search.loading = false
+	app.search.lastQuery = "C"
+	source := app.packages.rows[0].eco.Dep.Source
+	app.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "C", Latest: "3.0.0", Source: source}, project: app.selectedEco()}}
 	_ = app.search.Render()
 	regions := app.search.MouseRegions()
 	row := regions[2] // close, input, first result
@@ -413,53 +406,46 @@ func TestSearchResultClickContinuesToVersionFetch(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("search result click did not continue the add flow")
 	}
-	msg, ok := cmd().(packageFetchedMsg)
-	if !ok || msg.info == nil || msg.info.ID != "Example" {
-		t.Fatalf("search click returned %#v, want cached packageFetchedMsg", msg)
+	msg, ok := cmd().(ecoPackageMsg)
+	if !ok || msg.err != nil || msg.info.Name != "C" {
+		t.Fatalf("search click returned %#v, want the package's versions", msg)
 	}
 }
 
-func TestLocationPickerRequiresAddButton(t *testing.T) {
+func TestLocationChooserRequiresSelectButton(t *testing.T) {
 	app := newMouseTestApp()
-	app.locationPick = locationPicker{
-		sectionBase: sectionBase{app: app, baseWidth: 80, minWidth: 60, maxMargin: 4, active: true},
-		pkgName:     "Example",
-		version:     "1.0.0",
-		targetProject: &ParsedProject{
-			FilePath: "App.csproj",
-		},
-		targets: []AddTarget{
-			{FilePath: "App.csproj", Kind: AddTargetProject},
-			{FilePath: "Directory.Build.props", Kind: AddTargetBuildProps},
-		},
-	}
-	_ = app.locationPick.Render()
-	regions := app.locationPick.MouseRegions()
+	var chosen []int
+	items := []ecoChoiceItem{{label: "PackageReference"}, {label: "Directory.Build.props"}}
+	app.ecoChoice = newEcoChooser(app, "Add as", "Example 1.0.0", items, false, func(c []int) ui.Effect {
+		chosen = c
+		return func() ui.Event { return nil }
+	})
+	_ = app.ecoChoice.Render()
+	regions := app.ecoChoice.MouseRegions()
 	secondRow := regions[2]
 	cmd := app.handleMouse(mouseInputMsg{
 		event:  ui.MouseClick(ui.Mouse{X: secondRow.rect.x, Y: secondRow.rect.y, Button: ui.MouseLeft}),
 		layout: mouseLayout{modal: true, regions: regions},
 	})
-	if cmd != nil || app.locationPick.cursor != 1 || !app.locationPick.active {
-		t.Fatalf("row click = cmd %v cursor %d active %v", cmd != nil, app.locationPick.cursor, app.locationPick.active)
+	if cmd != nil || app.ecoChoice.cursor != 1 || !app.ecoChoice.active {
+		t.Fatalf("row click = cmd %v cursor %d active %v", cmd != nil, app.ecoChoice.cursor, app.ecoChoice.active)
 	}
 
-	addButton := regions[4] // close, two rows, cancel, add
+	selectButton := regions[4] // close, two rows, cancel, select
 	cmd = app.handleMouse(mouseInputMsg{
-		event:  ui.MouseClick(ui.Mouse{X: addButton.rect.x, Y: addButton.rect.y, Button: ui.MouseLeft}),
+		event:  ui.MouseClick(ui.Mouse{X: selectButton.rect.x, Y: selectButton.rect.y, Button: ui.MouseLeft}),
 		layout: mouseLayout{modal: true, regions: regions},
 	})
-	if cmd == nil || app.locationPick.active {
-		t.Fatalf("add click = cmd %v active %v, want command and closed overlay", cmd != nil, app.locationPick.active)
+	if cmd == nil || app.ecoChoice.active || len(chosen) != 1 || chosen[0] != 1 {
+		t.Fatalf("select click = cmd %v active %v chosen %v, want the second item and a closed overlay", cmd != nil, app.ecoChoice.active, chosen)
 	}
 }
 
 func TestConfirmationButtonRequiresExplicitClick(t *testing.T) {
-	app := newMouseTestApp()
-	packages := set.New[PackageReference]()
-	packages.Add(PackageReference{Name: "Example"})
-	app.ctx.ParsedProjects = []*ParsedProject{{FilePath: "App.csproj", Packages: packages}}
-	app.confirmRemove = newConfirmRemove(app, "Example")
+	app, _, _ := newActionTestApp(t, "")
+	app.mouse = true
+	app.selectPackageByName("A")
+	app.confirmRemove = newConfirmRemove(app, "A")
 	_ = app.confirmRemove.Render()
 	regions := app.confirmRemove.MouseRegions()
 	removeButton := regions[2] // close, cancel, remove

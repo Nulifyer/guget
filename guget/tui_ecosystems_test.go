@@ -54,7 +54,8 @@ func newMixedEcosystemApp(t *testing.T) (*App, string) {
 		}
 	}
 	offline(loaded)
-	m.eco.projects = arrangeEcoProjects(loaded)
+	// The NuGet project the app loaded stays, as a reload would keep it.
+	m.eco.projects = arrangeEcoProjects(append(m.nugetProjects(), loaded...))
 	m.projects.cursor = 0
 	m.refreshProjectItems()
 	m.rebuildPackageRows()
@@ -65,7 +66,7 @@ func newMixedEcosystemApp(t *testing.T) (*App, string) {
 func rowNamed(t *testing.T, m *App, name string) int {
 	t.Helper()
 	for i, row := range m.packages.rows {
-		if row.rule == nil && row.ref.Name == name {
+		if row.rule == nil && row.name == name {
 			return i
 		}
 	}
@@ -79,7 +80,7 @@ func rowNames(m *App) []string {
 		if row.rule != nil {
 			names = append(names, "── "+string(row.rule.ecosystem))
 		} else {
-			names = append(names, row.ref.Name)
+			names = append(names, row.name)
 		}
 	}
 	return names
@@ -127,7 +128,7 @@ func TestAllProjectsShowsOneSectionPerEcosystem(t *testing.T) {
 		}
 	}
 	frame = text.Strip(m.Render().Content)
-	for _, want := range []string{"Projects [npm]", "all  NuGet  [npm]  libman"} {
+	for _, want := range []string{"Projects [npm]", "all  NuGet  [npm]  LibMan"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("filtered frame lacks %q:\n%s", want, frame)
 		}
@@ -279,10 +280,10 @@ func TestLockfileRefreshNamesTheChangedDependencies(t *testing.T) {
 	}
 
 	m, _, _ := newActionTestApp(t, "")
-	m.eco.pending = pending
+	m.eco.edited = pending
 	m.handleLockfilesRefreshed(lockfilesRefreshedMsg{runs: 1, only: "gradle.lockfile", updated: []string{p.project.Manifest}})
-	if len(m.eco.pending) != 0 {
-		t.Errorf("a successful refresh must clear its pending changes: %v", m.eco.pending)
+	if len(m.eco.edited) != 0 {
+		t.Errorf("a successful refresh must clear its pending changes: %v", m.eco.edited)
 	}
 }
 
@@ -348,7 +349,7 @@ func TestEcosystemLoadWatchesEveryInput(t *testing.T) {
 		t.Fatalf("watcher paths %v lack %s", m.watchInputs.inputPaths(), lock)
 	}
 	// A NuGet rescan keeps them until the next ecosystem load.
-	m.applyWorkspaceSnapshot(&workspaceSnapshot{ProjectDir: m.projectDir, ParsedProjects: m.ctx.ParsedProjects})
+	m.applyWorkspaceSnapshot(&workspaceSnapshot{ProjectDir: m.projectDir})
 	if !slices.Contains(m.watchInputs.inputPaths(), lock) {
 		t.Errorf("a NuGet snapshot dropped the ecosystem inputs: %v", m.watchInputs.inputPaths())
 	}

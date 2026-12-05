@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+
+	ui "github.com/nulifyer/guget/internal/ui"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,21 +142,33 @@ func TestAddToASharedCentralFileRefusesAVersionATargetCannotGet(t *testing.T) {
 func TestTUIUpdateOfASharedOwnerRefusesAVersionAConsumerCannotGet(t *testing.T) {
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
 		root, secure, _, _ := sharedCentralWorkspace(t, mapping, true, false)
-		m := fetchTUIMetadata(t, root)
-		if got := resultVersions(m.ctx.Results["Contoso.Lib"]); got != "1.1.0 1.0.0" {
-			t.Fatalf("shared versions = %s", got)
+		m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+		messages := make(chan ui.Event, 30)
+		m.SetSender(func(msg ui.Event) { messages <- msg })
+		for i, item := range m.projects.items {
+			if item.eco != nil && samePath(item.eco.project.Manifest, secure) {
+				m.projects.cursor = i
+			}
 		}
-		m.selectProjectByPath(secure)
+		m.focus = focusPackages
+		m.rebuildPackageRows()
+		m.selectPackageByName("Contoso.Lib")
+		row := m.rowByName("Contoso.Lib")
+		if row == nil || row.eco == nil {
+			t.Fatal("Secure's Contoso.Lib row is missing")
+		}
 		before := centralProps(t, root)
-		m.applyVersion("Contoso.Lib", "1.2.0", m.selectedProject())
+		executeActionCmd(t, m, m.applyEcoVersion(*row, "1.2.0", scopeSelected))
 		if !m.ctx.StatusIsErr || !strings.HasPrefix(m.ctx.StatusLine, "▲ Not updated") || !strings.Contains(m.ctx.StatusLine, "Contoso.Lib 1.2.0 is not available") || m.ctx.Saving {
 			t.Fatalf("status=%q saving=%v", m.ctx.StatusLine, m.ctx.Saving)
 		}
 		if centralProps(t, root) != before {
 			t.Fatal("refused update wrote the shared owner")
 		}
-		if problem := m.sharedOwnerProblem("Contoso.Lib", "1.1.0", declaredPackageTargets([]*ParsedProject{m.selectedProject()}, "Contoso.Lib")); problem != "" {
-			t.Fatalf("common version refused: %s", problem)
+		executeActionCmd(t, m, m.applyEcoVersion(*row, "1.1.0", scopeSelected))
+		if m.ctx.StatusIsErr || !strings.Contains(centralProps(t, root), `Version="1.1.0"`) {
+			t.Fatalf("common version refused: status=%q", m.ctx.StatusLine)
 		}
+		finishActionReload(t, m, messages)
 	})
 }

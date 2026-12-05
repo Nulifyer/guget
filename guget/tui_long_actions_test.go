@@ -300,7 +300,7 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 		{"lockfile update without a job", func(m *App) { m.eco.refreshing = 1 }, false},
 		{"save", func(m *App) { m.ctx.Saving, m.savingSince = true, m.timeNow().Add(-time.Minute) }, false},
 		{"reload", func(m *App) { m.ctx.Reloading = true }, false},
-		{"package metadata", func(m *App) { m.ctx.LoadingTotal, m.ctx.LoadingDone = 4, 1 }, false},
+		{"package metadata", func(m *App) { m.ctx.StatusLine, m.ctx.LoadingTotal, m.ctx.LoadingDone = "", 4, 1 }, false},
 		{"dependency tree", func(m *App) { m.depTree = newDepTreeOverlay(m, "Tree", true) }, true},
 		{"search", func(m *App) {
 			m.openSearch()
@@ -341,7 +341,7 @@ func TestEscStopsRunningCommandsBeforeQuitting(t *testing.T) {
 	m.lifecycle = ctx
 	job, jobCtx, _ := m.startToolJob(1, "dotnet restore", "App.csproj")
 	m.restoreJob, m.ctx.Restoring = job, true
-	m.queuedRestore = m.ctx.ParsedProjects
+	m.queuedRestore = m.nugetProjects()
 	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {
 		t.Fatal("esc returned an effect while a restore ran")
 	}
@@ -371,7 +371,7 @@ func TestLogPanelKeepsInfoWhileTheLogFileKeepsTheVerbosity(t *testing.T) {
 	verbosity := logging.LevelWarn
 	logging.SetLevel(max(verbosity, logging.LevelInfo))
 	logging.SetOutput(io.MultiWriter(&panel, logging.LevelFilter(&file, verbosity)))
-	logging.Info("%s", mutationStartText("update", "A", "2.0.0", 2))
+	logging.Info("Updating A to 2.0.0 (2 projects)")
 	logging.Warn("Not updated: something")
 	if got := panel.String(); !strings.Contains(got, "[INFO]") || !strings.Contains(got, "Updating A to 2.0.0 (2 projects)") || !strings.Contains(got, "[WARN]") {
 		t.Fatalf("panel %q", got)

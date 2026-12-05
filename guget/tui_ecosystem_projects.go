@@ -10,13 +10,10 @@ import (
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
-// projectItems lists All Projects, the NuGet projects, and every other
-// ecosystem's projects, limited to the filter's ecosystem.
+// projectItems lists All Projects and every project, limited to the
+// filter's ecosystem.
 func (m *App) projectItems() []projectItem {
-	items := buildProjectItems(m.ctx.ParsedProjects, m.ctx.PropsProjects)
-	for i := 1; i < len(items); i++ {
-		items[i].ecosystem = ecosystem.NuGet
-	}
+	items := []projectItem{{name: "All Projects"}}
 	for _, p := range m.eco.projects {
 		items = append(items, projectItem{name: ecoProjectName(p), eco: p, ecosystem: p.project.Ecosystem})
 	}
@@ -42,16 +39,13 @@ func ecoProjectName(p *ecoProject) string {
 }
 
 // itemKey identifies a project item across reloads. A LibMan project of
-// vendored files can share its manifest path with a NuGet project.
+// vendored files can share its manifest path with a NuGet project, so the
+// key has the ecosystem.
 func itemKey(item projectItem) string {
-	switch {
-	case item.project != nil:
-		return "nuget:" + item.project.FilePath
-	case item.eco != nil:
+	if item.eco != nil {
 		return ecoProjectKey(item.eco)
-	default:
-		return ""
 	}
+	return ""
 }
 
 func (m *App) selectedItem() projectItem {
@@ -63,17 +57,8 @@ func (m *App) selectedItem() projectItem {
 
 func (m *App) selectedItemKey() string { return itemKey(m.selectedItem()) }
 
-// selectedEco returns the selected project when another ecosystem owns it.
+// selectedEco returns the selected project, or nil in All Projects.
 func (m *App) selectedEco() *ecoProject { return m.selectedItem().eco }
-
-// selectProjectByPath selects the NuGet project at path, or All Projects.
-func (m *App) selectProjectByPath(path string) {
-	if path == "" {
-		m.selectProjectByKey("")
-		return
-	}
-	m.selectProjectByKey("nuget:" + path)
-}
 
 func (m *App) selectProjectByKey(key string) {
 	m.projects.cursor = 0
@@ -87,9 +72,16 @@ func (m *App) selectProjectByKey(key string) {
 }
 
 func ecoProjectDescription(p *ecoProject) string {
+	listPlatforms := p.adapter.Info().ListPlatforms
+	if listPlatforms && !p.project.Imported && len(p.project.Platforms) > 0 {
+		return strings.Join(p.project.Platforms, ", ")
+	}
 	deps := 0
 	libs, vendored := 0, 0
 	for _, dep := range p.project.Dependencies {
+		if dep.Role == ecosystem.RoleDownload {
+			continue // not listed
+		}
 		deps++
 		if dep.Role == ecosystem.RoleVendored {
 			vendored++
@@ -119,6 +111,11 @@ func ecoProjectDescription(p *ecoProject) string {
 			return plural(deps, "package")
 		}
 		return p.path + " · " + plural(deps, "package")
+	}
+	if listPlatforms {
+		// A project told apart by its platforms that lists none, or an
+		// imported file whose platforms are its importers'.
+		return plural(deps, "package")
 	}
 	return p.project.Tool + " · " + plural(deps, "package")
 }

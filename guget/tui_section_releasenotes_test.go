@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"testing"
 )
 
@@ -48,8 +49,9 @@ func TestReleaseNotesIgnoreStaleGitHubResponse(t *testing.T) {
 
 func TestReleaseNotesFirstOpenAndDisconnect(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
+	m.selectPackageByName("A")
 	// The previous overlay is zero-valued on the first opening.
-	m.openReleaseNotes()
+	m.openEcoReleaseNotesWith(m.packages.rows[m.packages.cursor], ecosystem.PackageInfo{Name: "A", Versions: []ecosystem.PublishedVersion{{Version: "1.0.0"}}})
 	if !m.releaseNotes.active || m.releaseNotes.ctx.Err() != nil {
 		t.Fatal("first opening did not create a live notes session")
 	}

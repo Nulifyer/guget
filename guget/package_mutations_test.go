@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
-	"github.com/nulifyer/guget/internal/set"
 )
 
 func TestMutationPlanReportsSkippedAndRefusedPins(t *testing.T) {
@@ -74,34 +73,6 @@ func TestMutationPlanReportsOnlyActualChanges(t *testing.T) {
 	after, _ := os.ReadFile(unchanged)
 	if string(after) != string(before) {
 		t.Fatal("rewrote up-to-date project")
-	}
-}
-
-func TestBulkMutationPlanningFailureWritesNothing(t *testing.T) {
-	root := t.TempDir()
-	valid := writeCLIProject(t, root, "Valid", `<Project />`)
-	invalid := filepath.Join(root, "Invalid.csproj")
-	mustWriteFile(t, invalid, `<Project><ItemGroup></Project>`)
-	project, err := ParseCsproj(valid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	missing := &ParsedProject{FilePath: invalid, Packages: set.New[PackageReference]()}
-	m := NewApp(root, &workspaceSnapshot{ParsedProjects: []*ParsedProject{project, missing}}, nil, BuiltFlags{})
-	m.ctx.Width = 120
-	before, _ := os.ReadFile(valid)
-	cmd := m.addPackageToTargets("Example", "1.0.0", []mutationTarget{{project: project}, {project: missing}})
-	result := cmd().(writeResultMsg)
-	if result.err == nil || result.reload || result.written != 0 {
-		t.Fatalf("result=%+v", result)
-	}
-	m.HandleEvent(result)
-	after, _ := os.ReadFile(valid)
-	if string(after) != string(before) {
-		t.Fatal("partially applied bulk add")
-	}
-	if m.ctx.Saving {
-		t.Fatal("failed planning left mutation busy")
 	}
 }
 

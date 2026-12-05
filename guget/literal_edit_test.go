@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,70 +12,77 @@ import (
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
+// selectProjectFile selects the project whose manifest is path and
+// focuses its package list.
+func selectProjectFile(t *testing.T, m *App, path string) {
+	t.Helper()
+	for i, item := range m.projects.items {
+		if item.eco != nil && samePath(item.eco.project.Manifest, path) {
+			m.projects.cursor = i
+			m.focus = focusPackages
+			m.rebuildPackageRows()
+			m.refreshDetail()
+			return
+		}
+	}
+	t.Fatalf("no project %s", path)
+}
+
+// updateWithoutSDK presses key with no dotnet on PATH, so an update that
+// needed MSBuild evaluation would fail, and waits for the write and the
+// reload after it.
+func updateWithoutSDK(t *testing.T, m *App, messages <-chan ui.Event, key rune) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))
+	if cmd == nil {
+		t.Fatalf("update did not start: %s", m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, cmd)
+	if m.ctx.StatusIsErr {
+		t.Fatalf("update failed: %s", m.ctx.StatusLine)
+	}
+	finishActionReload(t, m, messages)
+}
+
 func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 	for _, extension := range []string{".csproj", ".fsproj", ".vbproj"} {
 		for _, state := range []string{"fresh", "restored"} {
 			t.Run(extension+"/"+state, func(t *testing.T) {
-				m, _, path := newActionTestApp(t, "")
-				if extension != ".csproj" {
-					renamed := strings.TrimSuffix(path, ".csproj") + extension
-					if err := os.Rename(path, renamed); err != nil {
-						t.Fatal(err)
-					}
-					path = renamed
+				project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`
+				files := map[string]string{
+					"App" + extension:       project,
+					"Directory.Build.props": `<Project><Import Project="Shared.props"/></Project>`,
+					"Shared.props":          `<Project><ItemGroup><PackageReference Include="Other" Version="1.0.0"/></ItemGroup></Project>`,
 				}
-				root := filepath.Dir(path)
-				mustWriteFile(t, filepath.Join(root, "Directory.Build.props"), `<Project><Import Project="Shared.props"/></Project>`)
-				mustWriteFile(t, filepath.Join(root, "Shared.props"), `<Project><ItemGroup><PackageReference Include="Other" Version="1.0.0"/></ItemGroup></Project>`)
 				if state == "restored" {
-					writeRestoredPackageImports(t, path)
+					maps.Copy(files, restoredPackageImports("App"+extension))
 				}
-				project, err := ParseCsproj(path)
+				m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+				path := filepath.Join(root, "App"+extension)
+				parsed, err := ParseCsproj(path)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !project.RequiresEvaluation {
+				if !parsed.RequiresEvaluation {
 					t.Fatal("fixture must exercise the SDK/import evaluation policy")
 				}
-				snapshot, err := scanWorkspace(root)
+				selectProjectFile(t, m, path)
+				m.selectPackageByName("A")
+				updateWithoutSDK(t, m, messages, 'u')
+				want := strings.Replace(project, `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1)
+				if after := readFile(t, path); after != want {
+					t.Fatalf("unexpected source edit: %s", after)
+				}
+				row := m.rowByName("A")
+				if row == nil || row.eco == nil || row.eco.Current != "2.0.0" || m.ctx.Saving || m.ctx.Reloading {
+					t.Fatal("the written version did not reach the idle row")
+				}
+				parsed, err = ParseCsproj(path)
 				if err != nil {
 					t.Fatal(err)
 				}
-				m.applyWorkspaceSnapshot(snapshot)
-				m.selectProjectByPath(path)
-				m.rebuildPackageRows()
-				before, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				// No dotnet executable is available. A regression to SDK evaluation
-				// must fail this actual key -> plan -> apply -> reconcile action.
-				t.Setenv("PATH", t.TempDir())
-				cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
-				if cmd == nil {
-					t.Fatal("ready update did not start")
-				}
-				msg := cmd()
-				reconciled, ok := msg.(mutationReconciledMsg)
-				if !ok || reconciled.err != nil || reconciled.written != 1 {
-					t.Fatalf("update did not reconcile one file: %+v", msg)
-				}
-				m.HandleEvent(msg)
-				after, err := os.ReadFile(path)
-				want := strings.Replace(string(before), `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1)
-				if err != nil || string(after) != want {
-					t.Fatalf("unexpected source edit: %s, %v", after, err)
-				}
-				found := false
-				for _, row := range m.packages.rows {
-					if row.ref.Name == "A" {
-						found = row.ref.Requested == "2.0.0"
-					}
-				}
-				if !found || m.ctx.Saving || m.ctx.Reloading {
-					t.Fatal("committed requested version did not reach the idle row")
-				}
-				if _, _, err := buildMutationPlan("update", "A", "3.0.0", m.ctx.ParsedProjects); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
+				if _, _, err := buildMutationPlan("update", "A", "3.0.0", []*ParsedProject{parsed}); err == nil || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
 					t.Fatalf("CLI evaluation policy changed: %v", err)
 				}
 			})
@@ -143,84 +151,70 @@ func TestLiteralUpdateRetainsEvaluationForUncertainOwnership(t *testing.T) {
 	}
 }
 
-// Match the generated import that previously forced an unrelated ProjectA
-// update through MSBuild after restore. These are build inputs, not declaration
-// owners for the TUI's literal source edit.
-func writeRestoredPackageImports(t *testing.T, projectPath string) {
-	t.Helper()
-	generated := filepath.Join(filepath.Dir(projectPath), "obj", filepath.Base(projectPath)+".nuget.g")
-	if err := os.MkdirAll(filepath.Dir(generated), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mustWriteFile(t, generated+".props", `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+// restoredPackageImports are the obj/ files restore generates for the
+// project file named project, by path relative to its directory. They
+// match the generated import that previously forced an unrelated ProjectA
+// update through MSBuild after restore. These are build inputs, not
+// declaration owners for the TUI's literal source edit.
+func restoredPackageImports(project string) map[string]string {
+	generated := "obj/" + project + ".nuget.g"
+	return map[string]string{
+		generated + ".props": `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
     <RestoreSuccess>True</RestoreSuccess>
     <NuGetPackageRoot>$(UserProfile)/.nuget/packages/</NuGetPackageRoot>
   </PropertyGroup>
-</Project>`)
-	mustWriteFile(t, generated+".targets", `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+</Project>`,
+		generated + ".targets": `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ImportGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
     <Import Project="$(NuGetPackageRoot)microsoft.extensions.logging.abstractions/9.0.0/buildTransitive/net8.0/Microsoft.Extensions.Logging.Abstractions.targets" Condition="Exists('$(NuGetPackageRoot)microsoft.extensions.logging.abstractions/9.0.0/buildTransitive/net8.0/Microsoft.Extensions.Logging.Abstractions.targets')" />
   </ImportGroup>
-</Project>`)
+</Project>`,
+	}
 }
 
 func TestReadySharedLiteralUpdateNeedsNoSDKProcess(t *testing.T) {
 	for _, kind := range []string{"imported", "central"} {
 		for _, all := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/all=%v", kind, all), func(t *testing.T) {
-				m, _, _ := newActionTestApp(t, "")
-				root := t.TempDir()
-				owner := filepath.Join(root, "Shared.props")
+				owner := "Shared.props"
 				body := `<Import Project="Shared.props"/>`
 				declaration := `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`
 				if kind == "central" {
-					owner = filepath.Join(root, "Directory.Packages.props")
+					owner = "Directory.Packages.props"
 					body = `<ItemGroup><PackageReference Include="A"/></ItemGroup>`
 					declaration = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`
 				}
-				mustWriteFile(t, owner, declaration)
+				files := map[string]string{owner: declaration}
 				for _, name := range []string{"One", "Two"} {
-					path := filepath.Join(root, name+".csproj")
-					mustWriteFile(t, path, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>`+body+`</Project>`)
-					writeRestoredPackageImports(t, path)
+					files[name+".csproj"] = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>` + body + `</Project>`
+					maps.Copy(files, restoredPackageImports(name+".csproj"))
 				}
-				snapshot, err := scanWorkspace(root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				m.applyWorkspaceSnapshot(snapshot)
-				m.selectProjectByPath(filepath.Join(root, "One.csproj"))
-				m.rebuildPackageRows()
-				t.Setenv("PATH", t.TempDir())
+				m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+				selectProjectFile(t, m, filepath.Join(root, "One.csproj"))
+				m.selectPackageByName("A")
 				key := 'u'
 				if all {
 					key = 'U'
 				}
-				cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
-				if cmd == nil {
-					t.Fatal("update did not start")
+				updateWithoutSDK(t, m, messages, key)
+				if data := readFile(t, filepath.Join(root, owner)); data != strings.Replace(declaration, `Version="1.0.0"`, `Version="2.0.0"`, 1) {
+					t.Fatalf("owner: %s", data)
 				}
-				msg := cmd()
-				result, ok := msg.(mutationReconciledMsg)
-				if !ok || result.err != nil || result.written != 1 {
-					t.Fatalf("update failed: %+v", msg)
-				}
-				m.HandleEvent(msg)
-				data, err := os.ReadFile(owner)
-				if err != nil || string(data) != strings.Replace(declaration, `Version="1.0.0"`, `Version="2.0.0"`, 1) {
-					t.Fatalf("owner: %s, %v", data, err)
-				}
-				for _, project := range m.ctx.ParsedProjects {
-					for ref := range project.Packages {
+				for _, name := range []string{"One", "Two"} {
+					parsed, err := ParseCsproj(filepath.Join(root, name+".csproj"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					for ref := range parsed.Packages {
 						if ref.Name == "A" && ref.Requested != "2.0.0" {
-							t.Fatalf("consumer stale: %s %+v", project.FilePath, ref)
+							t.Fatalf("consumer stale: %s %+v", name, ref)
 						}
 					}
 				}
-				cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
-				if cmd != nil || !strings.Contains(m.ctx.StatusLine, "already at 2.0.0") {
-					t.Fatalf("next update: %q", m.ctx.StatusLine)
+				m.selectPackageByName("A")
+				if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)})); cmd != nil || m.ctx.Saving {
+					t.Fatalf("an update with nothing newer started: %q", m.ctx.StatusLine)
 				}
 			})
 		}
@@ -307,38 +301,30 @@ func TestVersionOverrideUsesTheStaticOwner(t *testing.T) {
 			imported: `<Project><ItemGroup><PackageReference Include="A" VersionOverride="1.0.0"/></ItemGroup></Project>`, want: `VersionOverride="2.0.0"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m, _, path := newActionTestApp(t, "")
-			root := filepath.Dir(path)
-			mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), central)
-			mustWriteFile(t, path, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>`+test.project+`</Project>`)
+			files := map[string]string{
+				"Directory.Packages.props": central,
+				"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>` + test.project + `</Project>`,
+			}
+			if test.imported != "" {
+				files["Overrides.props"] = test.imported
+			}
+			maps.Copy(files, restoredPackageImports("App.csproj"))
+			m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+			path := filepath.Join(root, "App.csproj")
 			owner := path
 			if test.imported != "" {
 				owner = filepath.Join(root, "Overrides.props")
-				mustWriteFile(t, owner, test.imported)
 			}
-			writeRestoredPackageImports(t, path)
-			snapshot, err := scanWorkspace(root)
+			project, err := ParseCsproj(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			project := snapshot.ParsedProjects[0]
 			if !project.RequiresEvaluation || !canEditLiteralDeclaration(project, "A") {
 				t.Fatalf("requires=%v; static evaluation should decide the override edit", project.RequiresEvaluation)
 			}
-			m.applyWorkspaceSnapshot(snapshot)
-			m.selectProjectByPath(path)
-			m.rebuildPackageRows()
+			selectProjectFile(t, m, path)
 			m.selectPackageByName("A")
-			t.Setenv("PATH", t.TempDir()) // no SDK: evaluation would fail
-			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
-			if cmd == nil {
-				t.Fatalf("update did not start: %s", m.ctx.StatusLine)
-			}
-			msg := cmd()
-			if reconciled, ok := msg.(mutationReconciledMsg); !ok || reconciled.err != nil || reconciled.written != 1 {
-				t.Fatalf("update did not reconcile one file: %+v", msg)
-			}
-			m.HandleEvent(msg)
+			updateWithoutSDK(t, m, messages, 'u')
 			if data := readFile(t, owner); !strings.Contains(data, test.want) {
 				t.Fatalf("owner not edited:\n%s", data)
 			}

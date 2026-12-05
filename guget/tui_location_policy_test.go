@@ -1,40 +1,47 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestCentralAddOffersOnlyValidLocation(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	project := m.selectedProject()
-	central := filepath.Join(filepath.Dir(project.FilePath), "Directory.Packages.props")
-	project.AddTargets = []AddTarget{{Kind: AddTargetProject, FilePath: project.FilePath}, {Kind: AddTargetBuildProps, FilePath: filepath.Join(filepath.Dir(project.FilePath), "Directory.Build.props")}, {Kind: AddTargetCPM, FilePath: central}}
-	if cmd := m.openLocationPickerOrAdd("C", "2.0.0", project); cmd != nil || !m.locationPick.active {
-		t.Fatal("central destination review did not open")
-	}
-	if len(m.locationPick.targets) != 1 || m.locationPick.targets[0].Kind != AddTargetCPM || m.locationPick.targets[0].FilePath != central {
-		t.Fatalf("invalid central add choices: %+v", m.locationPick.targets)
-	}
-}
+const centralPackagesProps = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`
 
-func TestCentralVersionsViewAsksForReferenceProject(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	central := filepath.Join(filepath.Dir(m.selectedProject().FilePath), "Directory.Packages.props")
-	mustWriteFile(t, central, `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-	m.selectedProject().AddTargets = append(m.selectedProject().AddTargets, AddTarget{Kind: AddTargetCPM, FilePath: central})
-	view, err := ParsePropsAsProject(central)
+// Under central package management a new package's version goes to
+// Directory.Packages.props; no other place is offered.
+func TestCentralAddOffersOnlyValidLocation(t *testing.T) {
+	m, _, root := newActionTestAppFiles(t, map[string]string{
+		"Directory.Packages.props": centralPackagesProps,
+		"Directory.Build.props":    `<Project/>`,
+		"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+	}, actionTestPackages())
+	p := ecoProjectFile(t, m, filepath.Join(root, "App.csproj"))
+	pm, err := packageManagerOf(p.adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(central)
-	if cmd := m.openLocationPickerOrAdd("C", "2.0.0", view); cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "Select a project") {
-		t.Fatalf("central view did not explain destination: %q", m.ctx.StatusLine)
+	places := pm.AddPlaces(p.project)
+	if len(places) != 1 || !samePath(places[0].File, filepath.Join(root, "Directory.Packages.props")) {
+		t.Fatalf("central add places: %+v", places)
 	}
-	after, _ := os.ReadFile(central)
-	if string(after) != string(before) {
+}
+
+// Adding from the central file's own entry is refused: a project must
+// take the reference.
+func TestCentralVersionsViewAsksForReferenceProject(t *testing.T) {
+	m, _, root := newActionTestAppFiles(t, map[string]string{
+		"Directory.Packages.props": centralPackagesProps,
+		"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+	}, actionTestPackages())
+	central := filepath.Join(root, "Directory.Packages.props")
+	selectProjectFile(t, m, central)
+	before := readFile(t, central)
+	executeActionCmd(t, m, m.chooseEcoKind("C", "2.0.0", m.selectedEco(), []*ecoProject{m.selectedEco()}))
+	if m.ctx.Saving || !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Not added") {
+		t.Fatalf("central view did not refuse the add: %q", m.ctx.StatusLine)
+	}
+	if readFile(t, central) != before {
 		t.Fatal("central view wrote a project reference")
 	}
 }

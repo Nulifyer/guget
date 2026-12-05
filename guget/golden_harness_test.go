@@ -150,6 +150,12 @@ func newGoldenApp(t *testing.T, root string, width, height int) *goldenApp {
 // loaded, for frames taken while a load is still running.
 func newGoldenAppWhen(t *testing.T, root string, width, height int, settled func(*App) bool) *goldenApp {
 	t.Helper()
+	return newGoldenAppWith(t, root, width, height, settled, BuiltFlags{NoUpdateCheck: true, NoMouse: true})
+}
+
+// newGoldenAppWith is newGoldenAppWhen with the app started with flags.
+func newGoldenAppWith(t *testing.T, root string, width, height int, settled func(*App) bool, flags BuiltFlags) *goldenApp {
+	t.Helper()
 	isolateGitIgnores(t)
 	initTheme("auto-dark", false)
 	rebuildStyles()
@@ -162,7 +168,7 @@ func newGoldenAppWhen(t *testing.T, root string, width, height int, settled func
 		case <-ctx.Done():
 		}
 	}
-	m := NewApp(root, &workspaceSnapshot{}, nil, BuiltFlags{NoUpdateCheck: true, NoMouse: true})
+	m := NewApp(root, &workspaceSnapshot{}, nil, flags)
 	m.lifecycle = ctx
 	m.SetSender(send)
 	m.watchInputs = &workspaceWatchInputs{}
@@ -319,7 +325,7 @@ func (g *goldenApp) selectProject(name string) {
 func (g *goldenApp) selectPackage(name string) {
 	g.t.Helper()
 	for i, row := range g.m.packages.rows {
-		if row.ref.Name == name {
+		if row.name == name {
 			for g.m.packages.cursor != i {
 				if g.m.packages.cursor < i {
 					g.handle(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
@@ -333,7 +339,7 @@ func (g *goldenApp) selectPackage(name string) {
 	}
 	var names []string
 	for _, row := range g.m.packages.rows {
-		names = append(names, row.ref.Name)
+		names = append(names, row.name)
 	}
 	g.t.Fatalf("no package %q in %v", name, names)
 }

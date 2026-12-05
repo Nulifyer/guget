@@ -2,22 +2,26 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-// The TUI shows other ecosystems' projects beside the NuGet ones. NuGet keeps
-// its own pipeline; every other ecosystem comes from an adapter
-// (internal/ecosystem), loaded after each workspace scan and assessed in the
-// background. A workspace with only NuGet projects renders exactly as before:
-// sections, rules, and the ecosystem filter appear only when the workspace
-// has more than one ecosystem.
+// Every ecosystem's projects come from an adapter (internal/ecosystem),
+// loaded after each workspace scan and assessed in the background. Sections,
+// rules, and the ecosystem filter appear only when the workspace has more
+// than one ecosystem.
 
 // ecosystemOrder is the order of sections in both lists.
 var ecosystemOrder = []ecosystem.ID{ecosystem.NuGet, ecosystem.NPM, ecosystem.LibMan, ecosystem.Go, ecosystem.Cargo, ecosystem.PyPI, ecosystem.Maven}
@@ -107,7 +111,14 @@ const (
 )
 
 type ecoState struct {
-	adapters   []ecosystem.Adapter
+	adapters []ecosystem.Adapter
+	// refreshSources asks the next load to drop what adapters remember of
+	// their sources (ecosystem.Refresher): a manual reload, or a change to
+	// a NuGet.Config.
+	refreshSources bool
+	// pending counts, by package name, the dependencies whose assessment
+	// the running load still waits for; ctx.PendingPackages has the names.
+	pending    map[string]int
 	projects   []*ecoProject
 	files      []string // the walk's manifests, kept for mutation snapshots
 	generation int
@@ -116,8 +127,8 @@ type ecoState struct {
 	filter ecosystem.ID
 	// refreshing counts the lockfile commands r is running.
 	refreshing int
-	// pending are the dependencies edited since each lockfile's last update.
-	pending pendingChanges
+	// edited are the dependencies edited since each lockfile's last update.
+	edited pendingChanges
 	// inputs are the files the loaded projects depend on (Project.Inputs);
 	// the watcher reloads when one changes.
 	inputs []string
@@ -128,6 +139,9 @@ type ecoState struct {
 	// the package moves on and the next one comes under the cursor.
 	keepRow   bool
 	keepRowAt int
+	// selectName is the package an add asked to select, until the rows
+	// list it.
+	selectName string
 	// packages caches what the registries say about a package, by
 	// ecoPackageKey, for the detail panel, v, n, and adding.
 	packages map[string]*ecoPackageEntry
@@ -137,6 +151,11 @@ type ecoState struct {
 	// addFrom is the source the add in progress takes its package from,
 	// chosen in the search with ctrl+s; empty is the default source.
 	addFrom string
+	// addSource is the registry the search result being added came from,
+	// by URL and by the name the configuration gives it; targets whose
+	// configuration may not take the package from it are refused
+	// (ecosystem.SourceGate).
+	addSource, addSourceName string
 	// placesRequest is the request ID of the AddPlaces read an add is
 	// waiting for, or zero.
 	placesRequest int
@@ -158,6 +177,19 @@ type ecosystemsLoadedMsg struct {
 	inputStates map[string]watchedFileState
 }
 
+// ecosystemProgressMsg brings the assessments that arrived since the last
+// one, while an adapter is still assessing.
+type ecosystemProgressMsg struct {
+	generation int
+	assessed   []assessedDep
+}
+
+type assessedDep struct {
+	project *ecoProject
+	dep     int
+	a       ecosystem.Assessment
+}
+
 type ecosystemAssessedMsg struct {
 	generation  int
 	projects    []*ecoProject
@@ -165,6 +197,34 @@ type ecosystemAssessedMsg struct {
 	// installed[i][j] are the installed version's advisories for a
 	// dependency whose lockfile is behind (assessRequested).
 	installed [][][]ecosystem.Advisory
+}
+
+// newTUIAdapters are the adapters the TUI loads projects with, in section
+// order: NuGet's, given a runner for the dotnet commands the TUI runs (an
+// edit static evaluation cannot place, and T's dotnet package list), then
+// every other ecosystem's.
+func newTUIAdapters() []ecosystem.Adapter {
+	var adapters []ecosystem.Adapter
+	if ecosystemEnabled(ecosystem.NuGet) {
+		adapters = append(adapters, nuget.New(nuget.Options{Runner: toolrunRunner{}}))
+	}
+	return append(adapters, newEcosystemAdapters()...)
+}
+
+// toolrunRunner runs the dotnet commands the NuGet adapter asks for through
+// toolrun, under the tool-timeout setting the context carries, logging
+// them as every other tool the TUI starts.
+type toolrunRunner struct{}
+
+func (toolrunRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	run := toolrun.Run(ctx, toolrun.Command{Argv: append([]string{name}, args...)}, toolrun.Options{Label: "Running " + name, Capture: true})
+	if run.Err != nil {
+		if tail := strings.TrimSpace(strings.Join(run.Tail, "\n")); tail != "" {
+			return run.Output, fmt.Errorf("%s: %w", tail, run.Err)
+		}
+		return run.Output, run.Err
+	}
+	return run.Output, nil
 }
 
 // startEcosystemLoad loads every adapter's projects from the files a scan
@@ -192,8 +252,19 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 	if m.eco.adapters == nil {
 		// One set for the app's lifetime: the registry cache makes the
 		// assessment after an edit or install nearly free.
-		m.eco.adapters = newEcosystemAdapters()
+		m.eco.adapters = newTUIAdapters()
 	}
+	for _, adapter := range m.eco.adapters {
+		if n, ok := adapter.(*nuget.Adapter); ok {
+			// The scan parsed the project files and checked them against
+			// one revision of the disk; Load uses those.
+			n.UseParsed(snapshot.ParsedProjects...)
+		}
+		if r, ok := adapter.(ecosystem.Refresher); ok && m.eco.refreshSources {
+			r.Refresh()
+		}
+	}
+	m.eco.refreshSources = false
 	ecosystemFiles := append([]string(nil), snapshot.EcosystemFiles...)
 	lifecycle := m.lifecycle
 	if lifecycle == nil {
@@ -215,7 +286,9 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		for i, adapter := range adapters {
 			for _, project := range load.projects[i] {
 				p := &ecoProject{adapter: adapter, project: project, updateTarget: policy}
-				p.planRefresh()
+				if lockfileRestorer(p) {
+					p.planRefresh()
+				}
 				byAdapter[i] = append(byAdapter[i], p)
 				loaded = append(loaded, p)
 			}
@@ -245,20 +318,91 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 			if len(projects) == 0 {
 				continue
 			}
-			go func() {
-				list := make([]ecosystem.Project, len(projects))
-				for j, p := range projects {
-					list[j] = p.project
-				}
-				assessments, installed := assessRequested(ctx, adapter, list)
-				if ctx.Err() != nil {
-					return
-				}
-				send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: assessments, installed: installed})
-			}()
+			go assessEcoProjects(ctx, generation, adapter, projects, send)
 		}
 	}()
 }
+
+// progressInterval is how long assessments gather before they reach the
+// TUI together, so a large workspace does not rebuild the list once per
+// package.
+const progressInterval = 25 * time.Millisecond
+
+// assessEcoProjects assesses projects with adapter and sends the answers:
+// as they arrive, every progressInterval, then all of them together. A
+// project with a lockfile behind its manifest is assessed at the version
+// the manifest asks for, in one batch (assessRequested).
+func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event)) {
+	list := make([]ecosystem.Project, len(projects))
+	behind := false
+	v := adapter.Versioning()
+	for j, p := range projects {
+		list[j] = p.project
+		for _, dep := range p.project.Dependencies {
+			if _, ok := model.LockBehind(dep, v); ok {
+				behind = true
+			}
+		}
+	}
+	if behind {
+		assessments, installed := assessRequested(ctx, adapter, list)
+		if ctx.Err() == nil {
+			send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: assessments, installed: installed})
+		}
+		return
+	}
+	out := make([][]ecosystem.Assessment, len(list))
+	for i, project := range list {
+		out[i] = make([]ecosystem.Assessment, len(project.Dependencies))
+	}
+	var mu sync.Mutex
+	var batch []assessedDep
+	var timer *time.Timer
+	flush := func() {
+		mu.Lock()
+		sending := batch
+		batch, timer = nil, nil
+		mu.Unlock()
+		if len(sending) > 0 && ctx.Err() == nil {
+			send(ecosystemProgressMsg{generation: generation, assessed: sending})
+		}
+	}
+	adapter.Assess(ctx, list, func(project, dep int, a ecosystem.Assessment) {
+		if project < 0 || project >= len(out) || dep < 0 || dep >= len(out[project]) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out[project][dep] = a
+		batch = append(batch, assessedDep{project: projects[project], dep: dep, a: a})
+		if timer == nil {
+			timer = time.AfterFunc(progressInterval, flush)
+		}
+	})
+	mu.Lock()
+	if timer != nil {
+		timer.Stop()
+	}
+	batch, timer = nil, nil
+	mu.Unlock()
+	if ctx.Err() == nil {
+		send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: out})
+	}
+}
+
+// lockfileRestorer reports whether r updates p's lockfile with the
+// adapter's restore step for p alone. NuGet's restore plans across the
+// workspace's projects instead (restoreNuGet), so its projects are left to
+// that.
+func lockfileRestorer(p *ecoProject) bool {
+	_, ok := p.adapter.(ecosystem.Restorer)
+	return ok && !workspaceRestore(p)
+}
+
+// workspaceRestore reports whether p is restored with every project of its
+// ecosystem planned together: NuGet, whose restore also brings along the
+// projects that read an edited file.
+func workspaceRestore(p *ecoProject) bool { return p.project.Ecosystem == ecosystem.NuGet }
 
 // arrangeEcoProjects orders projects by ecosystem, then puts each workspace's
 // members right after its root, marking their place in the tree.
@@ -326,9 +470,9 @@ func hasManifest(projects []*ecoProject, manifest string) bool {
 	return false
 }
 
-func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
+func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	if msg.generation != m.eco.generation {
-		return
+		return nil
 	}
 	m.eco.loading = false
 	for _, warning := range msg.warnings {
@@ -338,8 +482,10 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
 	if m.watchInputs != nil && len(msg.inputs) > 0 {
 		m.watchInputs.addPaths(msg.inputs, msg.inputStates)
 	}
-	if len(msg.projects) == 0 && len(m.eco.projects) == 0 && m.eco.filter == "" {
-		return // a NuGet-only workspace: nothing to show or clear
+	first := len(m.eco.projects) == 0
+	if len(msg.projects) == 0 && first && m.eco.filter == "" {
+		m.resetPending(nil, false)
+		return nil // nothing to show or clear
 	}
 	// Assessments of the previous load stay until the new ones arrive, so
 	// rows do not flash back to loading after every edit.
@@ -357,45 +503,104 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) {
 		}
 	}
 	m.eco.projects = msg.projects
-	m.reconcileEcoPackages()
+	m.resetPending(msg.projects, first)
 	if m.eco.filter != "" && !slices.Contains(m.presentEcosystems(), m.eco.filter) {
 		m.eco.filter = ""
 	}
-	// The NuGet scan reports a workspace without .NET projects as an error;
-	// once other ecosystems' projects load, that no longer describes it. Any
-	// other status, such as the result of a write, stays.
-	if len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0 && len(msg.projects) > 0 && m.ctx.StatusIsErr &&
-		isNoProjectsError(m.ctx.StatusLine) {
+	// The workspace scan reports a workspace without projects as an
+	// error; once projects load, that no longer describes it. Any other
+	// status, such as the result of a write, stays.
+	if len(msg.projects) > 0 && m.ctx.StatusIsErr && isNoProjectsError(m.ctx.StatusLine) {
 		m.ctx.StatusLine, m.ctx.StatusIsErr = "", false
 	}
 	m.refreshProjectItems()
 	m.refreshRowsKeepingSelection()
+	return m.reconcileEcoPackages()
 }
 
-// reconcileEcoPackages keeps the registry data a reload can trust, as a
-// reload does with NuGet's package metadata: a lookup that failed is made
-// again when next needed, and so is every lookup once the registries the
-// projects use have changed.
-func (m *App) reconcileEcoPackages() {
-	keys := make([]string, 0, len(m.eco.projects))
-	for _, p := range m.eco.projects {
-		if pm, err := packageManagerOf(p.adapter); err == nil {
-			keys = append(keys, registriesKey(p.project.Ecosystem, pm.Registries(p.project)))
+// resetPending starts counting the packages projects wait for: every
+// dependency from a registry without a current assessment. first is set
+// on the first load, which the footer shows as loading the workspace's
+// packages.
+func (m *App) resetPending(projects []*ecoProject, first bool) {
+	m.eco.pending = make(map[string]int)
+	m.ctx.PendingPackages = set.New[string]()
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if !model.FromRegistry(dep) || dep.Role == ecosystem.RoleDownload || (i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i])) {
+				continue // not fetched, not listed, or already known
+			}
+			m.eco.pending[dep.Name]++
+			m.ctx.PendingPackages.Add(dep.Name)
 		}
 	}
-	slices.Sort(keys)
-	keys = slices.Compact(keys)
-	signature := strings.Join(keys, "\x03")
-	if m.eco.registries != "" && signature != m.eco.registries {
-		go logging.Info("Package registries changed; refreshing the registry data of other ecosystems' packages")
-		m.eco.packages = nil
+	m.ctx.LoadingDone, m.ctx.LoadingTotal = 0, m.ctx.PendingPackages.Len()
+	m.ctx.Loading = first && m.ctx.LoadingTotal > 0
+}
+
+// arrived counts dependency i of p as assessed.
+func (m *App) arrived(p *ecoProject, i int) {
+	dep := p.project.Dependencies[i]
+	n, ok := m.eco.pending[dep.Name]
+	if !ok || !model.FromRegistry(dep) {
+		return
 	}
-	m.eco.registries = signature
+	if n > 1 {
+		m.eco.pending[dep.Name] = n - 1
+		return
+	}
+	delete(m.eco.pending, dep.Name)
+	m.ctx.PendingPackages.Remove(dep.Name)
+	m.ctx.LoadingDone++
+	if m.ctx.LoadingDone >= m.ctx.LoadingTotal {
+		m.ctx.Loading = false
+	}
+}
+
+// reconcileEcoPackages keeps the registry data a reload can trust: a
+// lookup that failed is made again when next needed, and so is every
+// lookup once the registries the projects use have changed. Registries may
+// read configuration files, so they are read in an effect.
+func (m *App) reconcileEcoPackages() ui.Effect {
 	for key, entry := range m.eco.packages {
 		if entry.err != nil {
 			delete(m.eco.packages, key)
 		}
 	}
+	projects := make([]*ecoProject, len(m.eco.projects))
+	for i, p := range m.eco.projects {
+		projects[i] = &ecoProject{adapter: p.adapter, project: p.project}
+	}
+	generation := m.eco.generation
+	return func() ui.Event {
+		keys := make([]string, 0, len(projects))
+		for _, p := range projects {
+			if pm, err := packageManagerOf(p.adapter); err == nil {
+				keys = append(keys, registriesKey(p.project.Ecosystem, pm.Registries(p.project)))
+			}
+		}
+		slices.Sort(keys)
+		return ecoRegistriesMsg{generation: generation, signature: strings.Join(slices.Compact(keys), "\x03")}
+	}
+}
+
+// ecoRegistriesMsg carries the registries every project of a load uses, as
+// registriesKey spells them.
+type ecoRegistriesMsg struct {
+	generation int
+	signature  string
+}
+
+func (m *App) handleEcoRegistries(msg ecoRegistriesMsg) {
+	if msg.generation != m.eco.generation {
+		return
+	}
+	if m.eco.registries != "" && msg.signature != m.eco.registries {
+		go logging.Info("Package registries changed; refreshing the registry data of the workspace's packages")
+		m.eco.packages = nil
+		m.refreshDetail()
+	}
+	m.eco.registries = msg.signature
 }
 
 // isNoProjectsError reports whether status is the workspace scan's
@@ -499,11 +704,47 @@ func ecoProjectKey(p *ecoProject) string {
 	return string(p.project.Ecosystem) + ":" + p.project.Manifest
 }
 
+func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
+	if msg.generation != m.eco.generation {
+		return
+	}
+	for _, d := range msg.assessed {
+		p := d.project
+		n := len(p.project.Dependencies)
+		if d.dep >= n {
+			continue
+		}
+		if len(p.assessments) != n {
+			// The first answer: the rest still load.
+			p.assessments = make([]ecosystem.Assessment, n)
+			p.stale = make([]bool, n)
+			for i := range p.stale {
+				p.stale[i] = true
+			}
+		}
+		p.assessments[d.dep] = d.a
+		if p.stale != nil {
+			p.stale[d.dep] = false
+		}
+		if !d.a.AdvisoriesPending {
+			// An answer whose advisories are still coming shows its
+			// versions; the package counts as loaded once they come.
+			m.arrived(p, d.dep)
+		}
+	}
+	m.refreshRowsKeepingSelection()
+}
+
 func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 	if msg.generation != m.eco.generation {
 		return
 	}
 	for i, p := range msg.projects {
+		for j := range p.project.Dependencies {
+			if j >= len(p.assessments) || (j < len(p.stale) && p.stale[j]) || p.assessments[j].AdvisoriesPending {
+				m.arrived(p, j)
+			}
+		}
 		p.assessments = []ecosystem.Assessment{} // assessed, even with no dependencies
 		p.stale = nil
 		p.held = nil
@@ -522,6 +763,7 @@ func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 		}
 	}
 	m.eco.keepRow = false
+	m.eco.selectName = ""
 }
 
 // refreshRowsKeepingSelection rebuilds the package rows after new data,
@@ -538,6 +780,11 @@ func (m *App) refreshRowsKeepingSelection() {
 		m.packages.cursor = m.selectableRow(min(m.eco.keepRowAt, max(0, len(m.packages.rows)-1)), 1)
 		m.eco.keepRowAt = m.packages.cursor
 		m.clampOffset()
+	case m.eco.selectName != "" && slices.ContainsFunc(m.packages.rows, func(row packageRow) bool {
+		return row.rule == nil && strings.EqualFold(row.name, m.eco.selectName)
+	}):
+		m.selectPackageByName(m.eco.selectName)
+		m.eco.selectName = ""
 	case !m.packages.atTop:
 		m.selectPackageByName(selectedPackage)
 	}
@@ -551,12 +798,6 @@ func (m *App) refreshRowsKeepingSelection() {
 func (m *App) presentEcosystems() []ecosystem.ID {
 	var ids []ecosystem.ID
 	for _, id := range ecosystemOrder {
-		if id == ecosystem.NuGet {
-			if len(m.ctx.ParsedProjects) > 0 || len(m.ctx.PropsProjects) > 0 {
-				ids = append(ids, id)
-			}
-			continue
-		}
 		for _, p := range m.eco.projects {
 			if p.project.Ecosystem == id {
 				ids = append(ids, id)

@@ -86,11 +86,16 @@ func (c pendingChanges) indexes(p *ecoProject) []int {
 }
 
 // lockfileRefreshes returns the distinct restore steps of projects.
-// Workspace members that share a lockfile share one entry.
+// Workspace members that share a lockfile share one entry. NuGet projects
+// restore together, planned across the workspace (workspaceRestore), and
+// have none here.
 func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
 	var steps []ecosystem.RestoreStep
 	owner := make(map[string]*ecoProject)
 	for _, p := range projects {
+		if workspaceRestore(p) {
+			continue
+		}
 		step, ok := p.refreshStep(pending.indexes(p))
 		if !ok || len(step.Commands) == 0 || len(step.Commands[0].Argv) == 0 || len(step.Manifests) == 0 {
 			continue

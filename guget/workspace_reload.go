@@ -9,13 +9,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
-	ui "github.com/nulifyer/guget/internal/ui"
 )
 
 type workspaceSnapshot struct {
@@ -446,110 +444,4 @@ func distinctPackageNames(parsedProjects []*ParsedProject, propsProjects []*Pars
 	names := set.ToSlice()
 	sort.Strings(names)
 	return names
-}
-
-func workspaceSourceSignature(sources []NugetSource, mapping *PackageSourceMapping) string {
-	var parts []string
-	for _, source := range sources {
-		parts = append(parts, strings.ToLower(source.Name)+"="+strings.TrimRight(strings.ToLower(source.URL), "/"))
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, "\n") + "\n" + mapping.Signature()
-}
-
-// planPackageReload keeps the current metadata of packages still in the
-// workspace and lists the rest to fetch. previous, when set, gives the source
-// scopes the current metadata was fetched for: a package now referenced from
-// other scopes is fetched again, since its usable versions may differ.
-func planPackageReload(snapshot *workspaceSnapshot, current map[string]nugetResult, invalidateAll bool, previous func(string) packageScopes) (map[string]nugetResult, []string) {
-	names := distinctPackageNames(snapshot.ParsedProjects, snapshot.PropsProjects)
-	next := make(map[string]nugetResult, len(names))
-	toFetch := make([]string, 0, len(names))
-	scopes := packageScopesFor(snapshot.SourceMapping, snapshot.ParsedProjects, snapshot.PropsProjects)
-
-	for _, name := range names {
-		if !invalidateAll {
-			if res, ok := current[name]; ok && res.pkg != nil && res.err == nil && (previous == nil || previous(name).Key == scopes(name).Key) {
-				next[name] = res
-				continue
-			}
-		}
-		toFetch = append(toFetch, name)
-	}
-
-	return next, toFetch
-}
-
-// fetchPackageMetadataAsync fetches each package for the source scopes that
-// reference it (scopes) and sends, per package, only the versions every one
-// of those scopes can use, so no project is offered a version its own NuGet
-// configuration cannot restore.
-func fetchPackageMetadataAsync(ctx context.Context, send func(ui.Event), generation int, nugetServices []*NugetService, sourceMapping *PackageSourceMapping, scopes func(string) packageScopes, packageNames []string) {
-	if send == nil || len(packageNames) == 0 {
-		return
-	}
-
-	go func() {
-		workerCount := 8
-		if len(packageNames) < workerCount {
-			workerCount = len(packageNames)
-		}
-		jobs := make(chan string)
-		var wg sync.WaitGroup
-		for range workerCount {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for name := range jobs {
-					if ctx.Err() != nil {
-						return
-					}
-					packageScopes := scopes(name)
-					byScope := fetchScopedPackageMetadata(ctx, nugetServices, sourceMapping, name, packageScopes.Indexes)
-					metadata := intersectScopedMetadata(packageScopes.Indexes, byScope)
-					if ctx.Err() != nil {
-						return
-					}
-					for _, failure := range metadata.Failures {
-						if metadata.Info != nil {
-							logging.Debug("Source [%s] failed for %s; using the other sources: %v", failure.Source, name, failure.Err)
-						}
-					}
-					send(packageReadyMsg{
-						generation: generation,
-						name:       name,
-						result:     nugetResult{pkg: metadata.Info, source: metadata.Source, err: metadata.Err},
-					})
-					// Vulnerability data is a download per source that a slow
-					// source can hold up, so the package is shown first and
-					// its vulnerabilities follow.
-					if metadata.Info == nil {
-						continue
-					}
-					auditedByScope := auditScopedMetadata(ctx, sourceMapping, byScope)
-					if ctx.Err() != nil {
-						return
-					}
-					changed := false
-					for scope, audited := range auditedByScope {
-						changed = changed || audited.Info != byScope[scope].Info
-					}
-					if audited := intersectScopedMetadata(packageScopes.Indexes, auditedByScope); changed && audited.Info != nil {
-						send(packageAuditedMsg{generation: generation, name: name, base: metadata.Info, info: audited.Info})
-					}
-				}
-			}()
-		}
-		for _, name := range packageNames {
-			select {
-			case jobs <- name:
-			case <-ctx.Done():
-				close(jobs)
-				wg.Wait()
-				return
-			}
-		}
-		close(jobs)
-		wg.Wait()
-	}()
 }

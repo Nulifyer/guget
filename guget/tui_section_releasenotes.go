@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -41,43 +40,6 @@ func (s *releaseNotesOverlay) closeOverlay() {
 	if s.app != nil {
 		s.sectionBase.closeOverlay()
 	}
-}
-
-func (m *App) openReleaseNotes() ui.Effect {
-	if m.packages.cursor >= len(m.packages.rows) {
-		return nil
-	}
-	row := m.packages.rows[m.packages.cursor]
-	if row.info == nil {
-		return nil
-	}
-
-	// The NuSpec tab reads from the one source that answered for the
-	// package, which source mapping allowed to hear its name. Until NuGet
-	// rows load through nuget.Adapter, the TUI's own services stand in for
-	// the adapter's VersionNotes.
-	var answered []*NugetService
-	for _, s := range m.ctx.NugetServices {
-		if strings.EqualFold(s.SourceName(), row.source) {
-			answered = append(answered, s)
-			break
-		}
-	}
-	req := releaseNotesRequest{
-		name:         row.info.ID,
-		repositories: []string{row.info.RepositoryURL},
-		latest:       row.info.LatestVersion,
-	}
-	if req.repositories[0] == "" {
-		req.repositories[0] = row.info.ProjectURL
-	}
-	for _, v := range row.info.Versions {
-		req.versions = append(req.versions, v.SemVer.String())
-	}
-	if len(answered) > 0 {
-		req.notes = nuget.FeedNotes(answered)
-	}
-	return m.showReleaseNotes(req)
 }
 
 // releaseNotesRequest is what the release-notes overlay shows for one

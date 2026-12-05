@@ -63,10 +63,7 @@ func (m *App) selectManifest(path string) bool {
 }
 
 func itemManifest(item projectItem) string {
-	switch {
-	case item.project != nil:
-		return item.project.FilePath
-	case item.eco != nil:
+	if item.eco != nil {
 		return item.eco.project.Manifest
 	}
 	return ""

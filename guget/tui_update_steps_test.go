@@ -27,6 +27,7 @@ func cargoMoveApp(t *testing.T, mode string) (*App, string) {
 	p := &ecoProject{adapter: a, project: projects[0],
 		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
 	m.eco.projects = []*ecoProject{p}
+	m.projectDir = root // the workspace is the crate
 	m.refreshProjectItems()
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()

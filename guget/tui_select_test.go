@@ -50,7 +50,7 @@ func loadedEcosystems(t *testing.T, m *App, root string, snapshot *workspaceSnap
 	for _, p := range snapshot.ParsedProjects {
 		projectFiles = append(projectFiles, p.FilePath)
 	}
-	load := loadEcosystemProjects(root, newEcosystemAdapters(), snapshot.EcosystemFiles, projectFiles, false)
+	load := loadEcosystemProjects(root, newTUIAdapters(), snapshot.EcosystemFiles, projectFiles, false)
 	if len(load.warnings) > 0 {
 		t.Fatalf("load warnings: %v", load.warnings)
 	}

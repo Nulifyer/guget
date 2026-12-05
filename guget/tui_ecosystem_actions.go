@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-// ecoRefusal explains why a package action does not apply to an ecosystem
-// row, or "" when it does and for a NuGet row. Only changes are refused for
-// a read-only row; reading versions, notes, and dependencies is not.
+// ecoRefusal explains why a package action does not apply to a row, or ""
+// when it does. Only changes are refused for a read-only row; reading
+// versions, notes, and dependencies is not.
 func (m *App) ecoRefusal(row packageRow, action string) string {
 	if row.eco == nil {
 		return ""
@@ -27,20 +26,6 @@ func (m *App) ecoRefusal(row packageRow, action string) string {
 	return ""
 }
 
-// nugetProjectRefusal explains why a project-wide NuGet action (restore,
-// search, transitive tree) does not apply to a workspace without .NET
-// projects, or "". The keys handle a selected project of another ecosystem
-// before asking.
-func (m *App) nugetProjectRefusal(action string) string {
-	if len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0 {
-		if !ecosystemEnabled(ecosystem.NuGet) {
-			return action + " needs NuGet, which the ecosystems setting turns off"
-		}
-		return action + " needs a .NET project; this workspace has none"
-	}
-	return ""
-}
-
 // updateEcoPackage writes the row's update (u) or latest (a) version into
 // the declaring manifests: the selected project's, or with scopeAll or in
 // All Projects every project declaring the package in that ecosystem.
@@ -50,6 +35,15 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	if allReadOnly(refs) {
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
+	switch {
+	case row.loading && scope != scopeAll:
+		return m.noticeStatus(row.name + " is still loading")
+	case e.State == model.NoCommonVersion:
+		// A retry cannot help: the projects' configurations disagree.
+		return m.errorStatus("Cannot update " + row.name + ": its projects' sources share no version")
+	case row.err != nil && scope != scopeAll:
+		return m.errorStatus("Cannot update " + row.name + ": " + row.err.Error() + "; Ctrl+R to retry")
+	}
 	version := e.Update
 	if useStable || version == "" {
 		if e.Stable != "" {
@@ -57,13 +51,14 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		}
 	}
 	if version == "" && scope != scopeAll {
-		if row.loading {
-			return m.noticeStatus(row.ref.Name + " is still loading")
-		}
-		return m.noticeStatus(row.ref.Name + " is up to date")
+		return m.noticeStatus(row.name + " is up to date")
 	}
 	if !useStable && e.Update == "" && scope != scopeAll {
-		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.ref.Name, version))
+		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.name, version))
+	}
+	if !useStable && len(e.Blockers) > 0 {
+		// u stops at an update restore would undo; a and v go ahead.
+		return m.errorStatus(blockerConflict(e.Blockers[0]))
 	}
 	if m.eco.refreshing > 0 {
 		// The package manager is reading the manifests guget would write.
@@ -79,7 +74,7 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		return r.UpdateTo(useStable), false
 	})
 	if len(up.edited) == 0 {
-		return m.noticeStatus(up.nothingWritten(row.ref.Name, ""))
+		return m.noticeStatus(up.nothingWritten(row.name, ""))
 	}
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {
@@ -94,7 +89,29 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	} else {
 		written = "the newest in range"
 	}
-	return m.applyEcoUpdate(up, row.ref.Name, written, key)
+	return m.confirmPins(row.name, written, up, func() ui.Effect {
+		return m.applyEcoUpdate(up, row.name, written, key, false)
+	})
+}
+
+// confirmPins runs update, or first asks when it moves an exact pin: the
+// one rule for u, a, and v inside a project, in every ecosystem. Bulk
+// updates leave pins alone and never ask.
+func (m *App) confirmPins(name, version string, up ecoUpdate, update func() ui.Effect) ui.Effect {
+	for _, ref := range up.edited {
+		dep := ref.project.project.Dependencies[ref.index]
+		if !dep.Pinned {
+			continue
+		}
+		pinned := newEcoPackageRow(ref.project, ref.index).eco.Current
+		if pinned == "" {
+			pinned = dep.EffectiveSpec
+		}
+		m.confirmUpdate = newConfirmUpdate(m, name, version, pinned, update)
+		m.ctx.StatusLine = ""
+		return nil
+	}
+	return update()
 }
 
 // allReadOnly reports whether guget can edit none of refs. An All Projects

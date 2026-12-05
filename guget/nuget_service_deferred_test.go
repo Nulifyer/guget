@@ -67,24 +67,39 @@ func TestWorkspacePublishesAndUpdatesReadyPackageWhileOtherFeedIsBlocked(t *test
 	m.SetSender(func(e ui.Event) { messages <- e })
 	m.ctx.Width, m.ctx.Height = 140, 40
 	m.focus = focusPackages
-	m.startInitialLoad()
-	if !strings.Contains(m.Render().Content, "Fast.Package") {
-		t.Fatal("local package list is unavailable before source resolution")
+	m.watchInputs = &workspaceWatchInputs{}
+	m.requestReload(reloadRequestedMsg{reason: initialLoadReason})
+	// The scan and the projects' load read only local files; Fast.Package
+	// is listed before any source answers, then assessed while Slow.Package's
+	// source still holds its answer.
+	fastReady := func() bool {
+		for _, row := range m.packages.rows {
+			if row.name == "Fast.Package" && !row.loading {
+				return true
+			}
+		}
+		return false
+	}
+	listed := false
+	deadline := time.After(2 * time.Second)
+	for !fastReady() {
+		select {
+		case msg := <-messages:
+			executeActionCmd(t, m, m.HandleEvent(msg))
+			if !listed && len(m.eco.projects) > 0 {
+				listed = true
+				if !strings.Contains(m.Render().Content, "Fast.Package") {
+					t.Fatal("local package list is unavailable before source resolution")
+				}
+			}
+		case <-deadline:
+			t.Fatal("useful package waited for unrelated source discovery")
+		}
 	}
 	select {
 	case <-slowEntered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("slow mapped source was not exercised")
-	}
-	select {
-	case msg := <-messages:
-		ready, ok := msg.(packageReadyMsg)
-		if !ok || ready.name != "Fast.Package" || ready.result.err != nil {
-			t.Fatalf("first package result = %#v", msg)
-		}
-		executeActionCmd(t, m, m.HandleEvent(msg))
-	case <-time.After(2 * time.Second):
-		t.Fatal("useful package waited for unrelated source discovery")
 	}
 	m.selectPackageByName("Fast.Package")
 	effect := m.updatePackage(false, scopeSelected)

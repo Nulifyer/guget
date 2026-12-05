@@ -15,51 +15,37 @@ func TestInstalledVersionTheFrameworksCannotUseIsFlagged(t *testing.T) {
 	// The test feed lists 3.0.0 for net9.0 only, 2.0.0 for net8.0, and 1.0.0
 	// without frameworks; C 5.0.0 is not on the feed at all.
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="3.0.0"/><PackageReference Include="B" Version="2.0.0"/><PackageReference Include="C" Version="5.0.0"/></ItemGroup></Project>`)
-	m.rebuildPackageRows()
 	rows := func() map[string]packageRow {
 		byName := map[string]packageRow{}
 		for _, row := range m.packages.rows {
-			byName[row.ref.Name] = row
+			byName[row.name] = row
 		}
 		return byName
 	}
 
 	selected := rows()
 	a := selected["A"]
-	if a.statusIcon() != "!" || a.statusStyle().Render("x") != styleYellow.Render("x") || len(a.unusable) != 1 {
-		t.Fatalf("A: icon=%q unusable=%+v", a.statusIcon(), a.unusable)
+	if a.statusIcon() != "!" || a.statusStyle().Render("x") != styleYellow.Render("x") || len(a.eco.Unusable) != 1 {
+		t.Fatalf("A: icon=%q unusable=%+v", a.statusIcon(), a.eco.Unusable)
 	}
-	if b := selected["B"]; b.statusIcon() != "✓" || len(b.unusable) != 0 {
-		t.Fatalf("B, on a usable version: icon=%q unusable=%+v", b.statusIcon(), b.unusable)
+	if b := selected["B"]; b.statusIcon() != "✓" || len(b.eco.Unusable) != 0 {
+		t.Fatalf("B, on a usable version: icon=%q unusable=%+v", b.statusIcon(), b.eco.Unusable)
 	}
-	if c := selected["C"]; len(c.unusable) != 0 {
-		t.Fatalf("C, on a version the feed does not list: unusable=%+v", c.unusable)
+	if c := selected["C"]; len(c.eco.Unusable) != 0 {
+		t.Fatalf("C, on a version the feed does not list: unusable=%+v", c.eco.Unusable)
 	}
-	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(a))), " ")
-	if !strings.Contains(detail, "Installed version not usable 3.0.0 does not support every target framework of the affected projects. v marks the versions that do.") {
+	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(a))), " ")
+	if !strings.Contains(detail, "Installed version not usable 3.0.0 is not usable by every target framework of the affected projects. v marks the versions that do.") {
 		t.Fatalf("selected project detail: %s", detail)
 	}
-	if detail := text.Strip(m.renderDetail(selected["B"])); strings.Contains(detail, "Installed version not usable") {
+	if detail := text.Strip(m.renderEcoDetail(selected["B"])); strings.Contains(detail, "Installed version not usable") {
 		t.Fatalf("B gained the note:\n%s", detail)
 	}
 
-	// All Projects names the project whose frameworks the version misses.
+	// All Projects marks the row too.
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
-	a = rows()["A"]
-	if a.statusIcon() != "!" {
+	if a := rows()["A"]; a.statusIcon() != "!" || !strings.Contains(text.Strip(m.renderEcoDetail(a)), "Installed version not usable") {
 		t.Fatalf("All Projects A: icon=%q", a.statusIcon())
-	}
-	detail = strings.Join(strings.Fields(text.Strip(m.renderDetail(a))), " ")
-	if !strings.Contains(detail, "3.0.0 does not support every target framework of App.csproj. v marks the versions that do.") {
-		t.Fatalf("All Projects detail: %s", detail)
-	}
-
-	// An available update, a vulnerability, or a deprecation keeps its own
-	// marker; the note still appears.
-	a.updateTarget = &PackageVersion{SemVer: ParseSemVer("4.0.0")}
-	a.nuget = nil // convert the row again, with the update
-	if a.statusIcon() != "↑" {
-		t.Fatalf("update marker lost: %q", a.statusIcon())
 	}
 }

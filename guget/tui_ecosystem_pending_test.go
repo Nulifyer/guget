@@ -44,7 +44,7 @@ func TestSharedCatalogEditIsPendingForEveryModule(t *testing.T) {
 	m.focus = focusPackages
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
 	for _, p := range []*ecoProject{app, lib} {
-		if got := m.eco.pending.indexes(p); len(got) != 1 {
+		if got := m.eco.edited.indexes(p); len(got) != 1 {
 			t.Errorf("%s pending = %v, want the shared entry", p.project.Name, got)
 		}
 	}

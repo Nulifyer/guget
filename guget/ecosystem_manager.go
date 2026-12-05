@@ -47,18 +47,33 @@ type ecoChangePlan struct {
 	refusal        string
 }
 
-// addTo appends one target's changes, unless one of their files is already
-// written by an earlier target.
+// addTo appends one target's changes, unless an earlier target already
+// changes one of their files differently. A change identical to one
+// already planned (two projects adding the same central version) is kept
+// once, as is a guard on a file planned from the same contents.
 func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, name, version string) {
+	var fresh []edit.Change
 	for _, change := range changes {
+		duplicate := false
 		for _, planned := range c.changes {
-			if samePath(planned.Path, change.Path) {
+			if !samePath(planned.Path, change.Path) {
+				continue
+			}
+			switch {
+			case planned.Same(change), change.ReadOnly && planned.SameBefore(change):
+				duplicate = true
+			case planned.ReadOnly && planned.SameBefore(change):
+				// A write of a file an earlier target only read.
+			default:
 				c.again++
 				return
 			}
 		}
+		if !duplicate {
+			fresh = append(fresh, change)
+		}
 	}
-	for _, change := range changes {
+	for _, change := range fresh {
 		c.changes = append(c.changes, change)
 		op := operation
 		if change.Delete {
@@ -248,6 +263,13 @@ func ecoSearch(ctx context.Context, projects []*ecoProject, query string, limit 
 // ecoSearchFrom is ecoSearch in one source of a SourceChooser ecosystem;
 // the empty source searches as ecoSearch does.
 func ecoSearchFrom(ctx context.Context, projects []*ecoProject, source, query string, limit int) (results []ecoSearchResult, failures []error, searched int) {
+	return ecoSearchWith(ctx, projects, source, query, limit, false)
+}
+
+// ecoSearchWith is ecoSearchFrom including prereleases, when prerelease is
+// set, from registries that leave them out unless asked
+// (ecosystem.PrereleaseSearcher).
+func ecoSearchWith(ctx context.Context, projects []*ecoProject, source, query string, limit int, prerelease bool) (results []ecoSearchResult, failures []error, searched int) {
 	type group struct {
 		project *ecoProject
 		results []ecosystem.SearchResult
@@ -278,6 +300,10 @@ func ecoSearchFrom(ctx context.Context, projects []*ecoProject, source, query st
 			defer wg.Done()
 			if chooser, ok := g.project.adapter.(ecosystem.SourceChooser); ok && source != "" {
 				g.results, g.err = chooser.SearchSource(ctx, g.project.project, source, query, limit)
+				return
+			}
+			if searcher, ok := g.project.adapter.(ecosystem.PrereleaseSearcher); ok && prerelease {
+				g.results, g.err = searcher.SearchPrerelease(ctx, g.project.project, query, limit, true)
 				return
 			}
 			pm, _ := packageManagerOf(g.project.adapter)

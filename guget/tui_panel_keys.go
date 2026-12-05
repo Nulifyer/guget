@@ -52,7 +52,6 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if row, ok := m.selectedEcoRow(); ok {
 			return m.openEcoVersions(row)
 		}
-		m.openVersionPicker()
 	case "n":
 		if problem := m.selectedRowRefusal("Release notes"); problem != "" {
 			return m.refusalStatus("No release notes", problem)
@@ -60,7 +59,6 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if row, ok := m.selectedEcoRow(); ok {
 			return m.openEcoReleaseNotes(row)
 		}
-		return m.openReleaseNotes()
 	case "t":
 		if problem := m.selectedRowRefusal("The dependency tree"); problem != "" {
 			return m.refusalStatus("No tree", problem)
@@ -68,7 +66,6 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if row, ok := m.selectedEcoRow(); ok {
 			return m.openEcoDeps(row)
 		}
-		return m.openDepTree()
 	case "o":
 		m.cyclePackageSort()
 	case "O":
@@ -79,13 +76,6 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		}
 		if row, ok := m.selectedEcoRow(); ok {
 			return m.confirmEcoRemove(row)
-		}
-		if m.canMutate() && m.packages.cursor < len(m.packages.rows) {
-			if problem := m.removeProblem(m.packages.rows[m.packages.cursor]); problem != "" {
-				return m.refusalStatus("Not removed", problem)
-			}
-			m.confirmRemove = newConfirmRemove(m, m.packages.rows[m.packages.cursor].ref.Name)
-			m.ctx.StatusLine = ""
 		}
 	}
 	return nil
@@ -99,7 +89,6 @@ func (p *detailPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if row, ok := p.app.selectedEcoRow(); ok {
 			return p.app.openEcoVersions(row)
 		}
-		p.app.openVersionPicker()
 		return nil
 	case "n":
 		if problem := p.app.selectedRowRefusal("Release notes"); problem != "" {
@@ -108,7 +97,7 @@ func (p *detailPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if row, ok := p.app.selectedEcoRow(); ok {
 			return p.app.openEcoReleaseNotes(row)
 		}
-		return p.app.openReleaseNotes()
+		return nil
 	}
 	var effect ui.Effect
 	p.vp, effect = p.vp.Update(k)

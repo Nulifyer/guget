@@ -95,7 +95,7 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 				settled = func(m *App) bool {
 					return !m.ctx.Reloading && len(m.projects.items) > 0 &&
 						m.ctx.PendingPackages.Len() == 1 && m.ctx.PendingPackages.Contains("Pending.Pkg") &&
-						len(m.ctx.Results) == len(distinctPackageNames(m.ctx.ParsedProjects, m.ctx.PropsProjects))-1
+						m.ctx.LoadingDone == m.ctx.LoadingTotal-1
 				}
 			}
 			g := newGoldenAppWhen(t, root, f.width, f.height, settled)
@@ -105,25 +105,21 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 	}
 }
 
-// fakeDotnetListPackage puts a dotnet first on PATH that prints a fixed
-// `dotnet list package --include-transitive` report, for T.
+// fakeDotnetListPackage puts a dotnet first on PATH that reports SDK 8 to
+// --version and otherwise prints a fixed `dotnet list package --format json
+// --include-transitive` report, for T.
 func fakeDotnetListPackage(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	report := `Project 'App' has the following package references
-   [net8.0]:
-   Top-level Package      Requested   Resolved
-   > Alpha.Needs          1.0.0       1.0.0
-   > Zeta.Base            1.0.0       1.0.0
-
-   Transitive Package      Resolved
-   > Golden.Indirect       3.1.0
+	report := `{"version": 1, "parameters": "--include-transitive", "projects": [{"path": "App.csproj", "frameworks": [{"framework": "net8.0",
+  "topLevelPackages": [{"id": "Alpha.Needs", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}, {"id": "Zeta.Base", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}],
+  "transitivePackages": [{"id": "Golden.Indirect", "resolvedVersion": "3.1.0"}]}]}]}
 `
-	mustWriteFile(t, filepath.Join(dir, "report.txt"), report)
+	mustWriteFile(t, filepath.Join(dir, "report.json"), report)
 	if runtime.GOOS == "windows" {
-		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@type \"%~dp0report.txt\"\r\n")
+		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@if \"%1\"==\"--version\" (echo 8.0.100) else (type \"%~dp0report.json\")\r\n")
 	} else {
-		mustWriteFile(t, filepath.Join(dir, "dotnet"), "#!/bin/sh\ncat \"$(dirname \"$0\")/report.txt\"\n")
+		mustWriteFile(t, filepath.Join(dir, "dotnet"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 8.0.100; else cat \"$(dirname \"$0\")/report.json\"; fi\n")
 		if err := os.Chmod(filepath.Join(dir, "dotnet"), 0o755); err != nil {
 			t.Fatal(err)
 		}

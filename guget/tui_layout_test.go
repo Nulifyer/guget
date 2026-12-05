@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -27,30 +28,28 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 					m.confirmRemove = newConfirmRemove(m, name)
 					overlay = &m.confirmRemove
 				case "pinned", "pinned-long":
+					pinned := "[1.0.0]"
 					if kind == "pinned-long" {
-						m.packages.rows[0].ref.Name = name
-						m.packages.rows[0].ref.Version = ParseSemVer("1.0.0-preview." + strings.Repeat("1", 70))
+						pinned = "[1.0.0-preview." + strings.Repeat("1", 70) + "]"
 					}
-					m.confirmUpdate = newConfirmUpdate(m, name, version, m.selectedProject())
+					m.confirmUpdate = newConfirmUpdate(m, name, version, pinned, func() ui.Effect { return nil })
 					overlay = &m.confirmUpdate
 				case "projects":
-					p := m.ctx.ParsedProjects[0]
-					p.FileName = "Company.Application.Integration.Tests.csproj"
-					m.openProjectPicker(name, version)
-					m.projectPick.items[0].currentVersion = "11.0.0-preview.5.12345"
-					overlay = &m.projectPick
+					items := []ecoChoiceItem{{label: "Company.Application.Integration.Tests.csproj", note: "11.0.0-preview.5.12345"}, {label: "App.csproj"}}
+					m.ecoChoice = newEcoChooser(m, "Add to projects", name+" "+version, items, true, func([]int) ui.Effect { return nil })
+					overlay = &m.ecoChoice
 				case "locations":
-					p := m.ctx.ParsedProjects[0]
-					p.AddTargets = []AddTarget{{Kind: AddTargetImportedProps, FilePath: "Company.Shared.Dependency.Configuration.props", Description: "Shared by multiple projects"}}
-					m.locationPick = newLocationPicker(m, name, version, p)
-					overlay = &m.locationPick
+					items := []ecoChoiceItem{{label: "PackageReference", note: "default"}, {label: "Company.Shared.Dependency.Configuration.props", note: "Shared by multiple projects"}}
+					m.ecoChoice = newEcoChooser(m, "Add as", name+" "+version, items, false, func([]int) ui.Effect { return nil })
+					overlay = &m.ecoChoice
 				case "versions":
-					info := m.ctx.Results["A"].pkg
-					info.Deprecated = true
-					info.AlternatePackageID = name
-					m.ctx.Results[name] = nugetResult{pkg: info}
-					m.picker = newVersionPicker(m, name, info.Versions, nil, m.selectedProject(), false)
-					overlay = &m.picker
+					info := ecosystem.PackageInfo{Name: name, Deprecated: "Use " + name + " instead"}
+					for _, v := range []string{version, "11.0.0", "1.0.0"} {
+						info.Versions = append(info.Versions, ecosystem.PublishedVersion{Version: v})
+					}
+					m.ecoPicker = newEcoVersionPicker(m, info, m.selectedEco())
+					m.ecoPicker.row = m.packages.rows[0]
+					overlay = &m.ecoPicker
 				case "notes":
 					m.releaseNotes = newReleaseNotesOverlay(m, name+" Release Notes")
 					m.releaseNotes.activeTab = tabNuSpec
@@ -103,20 +102,27 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 
 func TestResizeKeepsSelectedRowsVisibleAndReflowsDetails(t *testing.T) {
 	initTheme("auto-dark", false)
-	m, _, _ := newActionTestApp(t, "")
+	var refs strings.Builder
+	var packages []goldenFeedPackage
 	for i := range 30 {
-		m.packages.rows = append(m.packages.rows, packageRow{ref: PackageReference{Name: fmt.Sprintf("Package-%d", i)}})
-		m.projects.items = append(m.projects.items, projectItem{name: fmt.Sprintf("P%d", i), project: m.ctx.ParsedProjects[0]})
+		id := fmt.Sprintf("Package-%d", i)
+		fmt.Fprintf(&refs, `<PackageReference Include="%s" Version="1.0.0"/>`, id)
+		packages = append(packages, goldenFeedPackage{id: id, versions: []goldenFeedVersion{{version: "1.0.0"}}})
+	}
+	m, _, _ := newActionTestAppFeed(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`+refs.String()+`</ItemGroup></Project>`, packages)
+	project := m.projects.items[m.projects.cursor]
+	for i := range 30 {
+		m.projects.items = append(m.projects.items, projectItem{name: fmt.Sprintf("P%d", i), eco: project.eco, ecosystem: project.ecosystem})
 	}
 	m.packages.cursor = len(m.packages.rows) - 1
 	m.projects.cursor = len(m.projects.items) - 1
+	last := m.packages.rows[m.packages.cursor].name
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 16})
-	if !strings.Contains(m.Render().Content, "Package-29") || !strings.Contains(m.Render().Content, "P29") {
+	if !strings.Contains(m.Render().Content, last) || !strings.Contains(m.Render().Content, "P29") {
 		t.Fatal("resizing hid a selected row")
 	}
 	m.packages.cursor = 0
-	info := m.packages.rows[0].info
-	info.Description = "This description should reflow after the package detail viewport expands to a wider terminal."
+	m.packages.rows[0].err = errors.New("This error should reflow after the package detail viewport expands to a wider terminal.")
 	m.refreshDetail()
 	before := m.detail.vp.TotalLineCount()
 	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
@@ -158,12 +164,11 @@ func TestTypicalTerminalKeepsAvailableVersionsVisible(t *testing.T) {
 func TestDependencyConstraintsSurviveLongNamesAndResize(t *testing.T) {
 	initTheme("auto-dark", false)
 	m, _, _ := newActionTestApp(t, "")
-	v := &PackageVersion{DependencyGroups: []dependencyGroup{{TargetFramework: "net8.0", Dependencies: []packageDependency{{ID: "Microsoft.Extensions.DependencyInjection.Abstractions", Range: "[8.0.0, )"}}}}}
+	deps := []ecosystem.DeclaredDependency{{Name: "Microsoft.Extensions.DependencyInjection.Abstractions", Spec: ">= 8.0.0", Kind: "net8.0"}}
 	m.ctx.Width, m.ctx.Height = 80, 20
-	m.depTree = newDepTreeOverlay(m, "A", false)
-	m.depTree.packageVersion = v
 	m.relayout()
-	m.depTree.refreshContent()
+	m.depTree = newDepTreeOverlay(m, "A", true)
+	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, render: func(width int) string { return m.renderEcoDeps(deps, width) }})
 	narrow := m.depTree.vp.GetContent()
 	if !strings.Contains(narrow, ">= 8.0.0") || style.Width(narrow) > m.depTree.vp.Width() {
 		t.Fatalf("constraint hidden: %s", text.Strip(narrow))
@@ -187,7 +192,9 @@ func TestDetailWrapsLongErrorsAndUnicodeWithoutLosingText(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.detail.vp.SetWidth(18)
 	message := "Cannot reach https://packages.example.test/very/long/path/index.json"
-	rendered := m.renderDetail(packageRow{err: errors.New(message)})
+	row := m.packages.rows[0]
+	row.err = errors.New(message)
+	rendered := m.renderDetail(row)
 	if style.Width(rendered) > 18 || !strings.Contains(strings.ReplaceAll(text.Strip(rendered), "\n", ""), "index.json") {
 		t.Fatal("detail error loses its tail")
 	}
@@ -248,26 +255,25 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 	initTheme("auto-dark", false)
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Width, m.ctx.Height = 80, 20
-	m.depTree = newDepTreeOverlay(m, "Transitive dependencies", true)
-	raw := `Project 'Company.Application.Integration.Tests' has the following package references
- [net8.0]:
- Top-level Package Requested Resolved
- > Microsoft.Extensions.DependencyInjection.Abstractions 8.0.0 8.0.5
- Transitive Package Resolved
- > Microsoft.Extensions.Configuration.Abstractions 9.0.1`
-	m.HandleEvent(depTreeReadyMsg{requestID: m.depTree.requestID, content: raw})
-	for _, version := range []string{"8.0.0", "8.0.5", "9.0.1"} {
+	m.relayout()
+	m.depTree = newDepTreeOverlay(m, "Company.Application.Integration.Tests (resolved packages)", true)
+	graph := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "Microsoft.Extensions.DependencyInjection.Abstractions", Version: "8.0.5", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
+		{Name: "Microsoft.Extensions.Configuration.Abstractions", Version: "9.0.1"},
+	}}
+	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, render: func(width int) string { return renderEcoGraph(graph, width) }})
+	for _, version := range []string{"8.0.5", "9.0.1"} {
 		if !strings.Contains(m.depTree.vp.GetContent(), version) {
-			t.Fatalf("dependency table hides version %s", version)
+			t.Fatalf("dependency tree hides version %s", version)
 		}
 	}
 	if style.Width(m.depTree.vp.GetContent()) > m.depTree.vp.Width() {
-		t.Fatal("transitive table exceeds viewport width")
+		t.Fatal("dependency tree exceeds viewport width")
 	}
 	m.HandleEvent(ui.ResizeEvent{Width: 160, Height: 40})
 	m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
 	if !strings.Contains(m.depTree.vp.GetContent(), "Microsoft.Extensions.DependencyInjection.Abstractions") {
-		t.Fatal("expanded transitive view retains truncated names")
+		t.Fatal("expanded dependency tree retains truncated names")
 	}
 }
 
@@ -300,7 +306,7 @@ func TestResizeFramesStayWithinTerminalBeforeAndAfterDebounce(t *testing.T) {
 				m.depTree.vp.SetContent(strings.Repeat("Long dependency ", 10))
 			case "sources":
 				m.sources.active = true
-				m.ctx.Sources = []NugetSource{{Name: strings.Repeat("Long source ", 10), URL: "https://example.test/feed"}}
+				m.sources.eco = []ecoRegistry{{Registry: ecosystem.Registry{Name: strings.Repeat("Long source ", 10), URL: "https://example.test/feed"}}}
 			}
 			m.Render()
 			for _, size := range [][2]int{{120, 30}, {100, 20}, {80, 12}, {120, 18}, {80, 20}} {

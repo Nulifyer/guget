@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
 // restoreWorkspace has two projects consuming one central file, a library
@@ -153,7 +156,8 @@ func TestRestoreWorkersRecheckLockFilesCreatedAfterTheScan(t *testing.T) {
 	})
 	t.Run("TUI", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir()) // the restores fail; the arguments are counted first
-		result, ok := runDotnetRestore(context.Background(), steps, changed)().(restoreResultMsg)
+		planned := adapterRestore(t, root, workspace, workspace, changed)
+		result, ok := runRestoreSteps(context.Background(), planned, changed, 0, func(int, string, string) {})().(restoreResultMsg)
 		if !ok || result.projects != 3 || result.regenerated != 3 {
 			t.Fatalf("result = %+v", result)
 		}
@@ -184,20 +188,61 @@ func TestRestorePlanUsesLockFileExistenceFromTheScan(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "Lib", "packages.lock.json")); err != nil {
 		t.Fatal(err)
 	}
-	m := NewApp(t.TempDir(), &workspaceSnapshot{ParsedProjects: []*ParsedProject{projects["App"], lib, projects["Tool"]}}, nil, BuiltFlags{})
+	adapter, loaded := loadNuGetAdapter(t, root, []*ParsedProject{projects["App"], lib, projects["Tool"]})
+	m := NewApp(t.TempDir(), &workspaceSnapshot{}, nil, BuiltFlags{})
+	var selected *ecoProject
+	for _, p := range loaded {
+		m.eco.projects = append(m.eco.projects, &ecoProject{adapter: adapter, project: p})
+		if p.Manifest == lib.FilePath {
+			selected = m.eco.projects[len(m.eco.projects)-1]
+		}
+	}
 	m.pendingRestoreChanges = []string{lib.FilePath}
-	if effect := m.startRestore([]*ParsedProject{lib}); effect == nil || m.restoringProjects != 2 {
+	if effect := m.startRestore([]*ecoProject{selected}); effect == nil || m.restoringProjects != 2 {
 		t.Fatalf("restore planned %d projects", m.restoringProjects)
 	}
-	steps := planRestore(m.ctx.ParsedProjects, []*ParsedProject{lib}, m.pendingRestoreChanges)
-	if len(steps) == 0 || steps[0].Project != lib || !steps[0].ForceEvaluate {
+	steps := adapterRestore(t, root, []*ParsedProject{projects["App"], lib, projects["Tool"]}, []*ParsedProject{lib}, m.pendingRestoreChanges)
+	if len(steps) == 0 || steps[0].Manifests[0] != lib.FilePath || !steps[0].Regenerates {
 		t.Fatalf("planning consulted the disk instead of the scan: %+v", steps)
 	}
 }
 
+// loadNuGetAdapter loads workspace through the NuGet adapter as the TUI
+// does, from the projects as the scan read them.
+func loadNuGetAdapter(t *testing.T, root string, workspace []*ParsedProject) (*nuget.Adapter, []ecosystem.Project) {
+	t.Helper()
+	adapter := nuget.New(nuget.Options{})
+	adapter.UseParsed(workspace...)
+	files := make([]string, len(workspace))
+	for i, p := range workspace {
+		files[i] = p.FilePath
+	}
+	loaded, warnings := adapter.Load(root, files)
+	if len(warnings) > 0 {
+		t.Fatalf("load warnings: %v", warnings)
+	}
+	return adapter, loaded
+}
+
+// adapterRestore is the adapter's restore plan for requested after the
+// edits of changed, as the TUI's r and R ask for it.
+func adapterRestore(t *testing.T, root string, workspace, requested []*ParsedProject, changed []string) []ecosystem.RestoreStep {
+	t.Helper()
+	adapter, loaded := loadNuGetAdapter(t, root, workspace)
+	req := ecosystem.RestoreRequest{Projects: loaded, Changed: changed}
+	for i, p := range loaded {
+		for _, r := range requested {
+			if p.Manifest == r.FilePath {
+				req.Requested = append(req.Requested, i)
+			}
+		}
+	}
+	return adapter.Restore(req)
+}
+
 func TestTUIRestoreKeepsUnrestoredEditsUntilARestoreSucceeds(t *testing.T) {
 	_, projects := restoreWorkspace(t)
-	m := NewApp(t.TempDir(), &workspaceSnapshot{ParsedProjects: []*ParsedProject{projects["App"], projects["Lib"], projects["Tool"]}}, nil, BuiltFlags{})
+	m := NewApp(t.TempDir(), &workspaceSnapshot{}, nil, BuiltFlags{})
 	changed := []string{projects["Lib"].FilePath}
 	m.ctx.Saving = true
 	m.HandleEvent(writeResultMsg{changed: changed, written: 1})

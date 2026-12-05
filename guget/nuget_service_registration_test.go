@@ -73,9 +73,6 @@ func TestUnlistedVersionsAreNeverLatest(t *testing.T) {
 	if v := assessPackage(info, nil, targetsOf("net8.0"), UpdateTargetCompatibleStable).Candidate; v == nil || v.SemVer.String() != "2.0.0" {
 		t.Fatalf("compatible candidate = %v", v)
 	}
-	if cursor := defaultVersionCursor(info.Versions, targetsOf("net8.0"), nil, UpdateTargetCompatibleStable); cursor != 1 {
-		t.Fatalf("default cursor on unlisted version %d", cursor)
-	}
 	only := &PackageInfo{Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0"), Unlisted: true}}}
 	if assessPackage(only, nil, nil, UpdateTargetStable).LatestStable != nil || assessPackage(only, nil, targetsOf("net8.0"), UpdateTargetCompatibleStable).Candidate != nil {
 		t.Fatal("an unlisted-only package has no latest version")

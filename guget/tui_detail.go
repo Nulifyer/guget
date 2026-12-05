@@ -13,29 +13,11 @@ import (
 )
 
 // The detail panel's sections that read model.Row, shared by every
-// ecosystem. renderDetail (tui_section_detail.go) builds the row and lays
-// out NuGet's panel; renderEcoDetail (tui_ecosystem_detail.go) lays out the
-// other ecosystems'. The NuGet-only sections there (feed metadata, the
-// version list, frameworks, update requirements) move here as the adapter
-// supplies their data.
+// ecosystem; renderEcoDetail (tui_ecosystem_detail.go) lays them out.
 
-// detailText styles a section's body text. w > 0 wraps it to w first, as
-// the other ecosystems' panel does; NuGet's panel passes 0 and leaves it to
-// the panel's final wrap. Both break lines at the same words but write
-// different escape sequences, so settling on one re-records golden frames.
+// detailText styles a section's body text, wrapped to w.
 func detailText(body string, w int) string {
-	if w > 0 {
-		body = wordWrap(body, w)
-	}
-	return styleSubtle.Render(body)
-}
-
-// detailRow is the row the detail panel describes, as the model has it.
-func (m *App) detailRow(row packageRow) model.Row {
-	if row.eco != nil {
-		return row.eco.Row
-	}
-	return m.nugetDetailRow(row)
+	return styleSubtle.Render(wordWrap(body, w))
 }
 
 // renderDetailNotes is the adapter's notes on the row's declaration, such

@@ -55,7 +55,7 @@ type App struct {
 
 	focus focusPanel
 
-	// eco holds the projects of ecosystems other than NuGet.
+	// eco holds the workspace's projects, every ecosystem's.
 	eco ecoState
 
 	projects projectPanel
@@ -63,12 +63,9 @@ type App struct {
 	detail   detailPanel
 	log      logPanel
 
-	picker        versionPicker
 	search        packageSearch
 	confirmRemove confirmRemove
 	confirmUpdate confirmUpdate
-	locationPick  locationPicker
-	projectPick   projectPicker
 	ecoPicker     ecoVersionPicker
 	ecoChoice     ecoChooser
 	depTree       depTreeOverlay
@@ -76,23 +73,21 @@ type App struct {
 	sources       sourcesOverlay
 	help          helpOverlay
 
-	workspaceGeneration  int
-	sourceSignature      string
-	activeReload         reloadRequestedMsg
-	pendingReload        reloadRequestedMsg
-	hasPendingReload     bool
-	watchInputs          *workspaceWatchInputs
-	workspaceStale       bool
-	sourceInputRevisions map[string][32]byte
+	workspaceGeneration int
+	activeReload        reloadRequestedMsg
+	pendingReload       reloadRequestedMsg
+	hasPendingReload    bool
+	watchInputs         *workspaceWatchInputs
+	workspaceStale      bool
 
-	resizeDebounceID      int
-	requestID             int
-	logRefreshPending     bool
-	metadataCancel        context.CancelFunc
-	packageRefreshPending bool
-	lastWriteNotice       string
-	lastWriteNoticeUntil  time.Time
-	queuedRestore         []*ParsedProject
+	resizeDebounceID     int
+	requestID            int
+	logRefreshPending    bool
+	lastWriteNotice      string
+	lastWriteNoticeUntil time.Time
+	// queuedRestore is the restore r or R asked for during a save: the
+	// NuGet projects it restores; it starts once the save is done.
+	queuedRestore []*ecoProject
 	// pendingRestoreChanges are files changed by package edits that no
 	// successful restore has covered yet. The restore planner uses them to
 	// restore affected consumers and regenerate locked lock files.
@@ -122,7 +117,7 @@ func (m *App) nextRequestID() int {
 func (m *App) overlays() []Overlay {
 	return []Overlay{
 		&m.depTree, &m.releaseNotes, &m.sources, &m.help,
-		&m.search, &m.picker, &m.ecoPicker, &m.locationPick, &m.projectPick, &m.ecoChoice,
+		&m.search, &m.ecoPicker, &m.ecoChoice,
 		&m.confirmRemove, &m.confirmUpdate,
 	}
 }
@@ -141,11 +136,6 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 	sp.Spinner = spinner.Dot
 	sp.Style = styleAccent
 
-	projItems := buildProjectItems(snapshot.ParsedProjects, snapshot.PropsProjects)
-	for i := 1; i < len(projItems); i++ {
-		projItems[i].ecosystem = ecosystem.NuGet
-	}
-
 	dv := viewport.New(viewport.WithWidth(40), viewport.WithHeight(20))
 	lv := viewport.New(viewport.WithWidth(80), viewport.WithHeight(logPanelLines))
 
@@ -157,14 +147,8 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 	sortMode, sortDir := parseSortFlag(flags.SortBy)
 
 	ctx := &AppContext{
-		ParsedProjects:  snapshot.ParsedProjects,
-		PropsProjects:   snapshot.PropsProjects,
-		NugetServices:   snapshot.NugetServices,
-		Sources:         snapshot.Sources,
-		SourceMapping:   snapshot.SourceMapping,
 		PendingPackages: set.New[string](),
 		Spinner:         sp,
-		Results:         make(map[string]nugetResult),
 		LogLines:        initialLogLines,
 	}
 
@@ -177,11 +161,9 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 		updateTarget:         updateTargetOrDefault(flags.UpdateTarget),
 		toolTimeout:          flags.ToolTimeout,
 		updateChecksDisabled: flags.NoUpdateCheck,
-		sourceSignature:      workspaceSourceSignature(snapshot.Sources, snapshot.SourceMapping),
-		sourceInputRevisions: snapshot.InputRevisions,
 		projects: projectPanel{
 			sectionBase: sectionBase{baseWidth: 30, minWidth: 10},
-			items:       projItems,
+			items:       []projectItem{{name: "All Projects"}},
 		},
 		packages: packagePanel{
 			sortMode: sortMode,
@@ -272,62 +254,20 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.ctx.Spinner, cmd = m.ctx.Spinner.Update(msg)
 		cmds = append(cmds, cmd)
 
-	case packageReadyMsg:
-		if msg.generation != m.workspaceGeneration {
-			break
-		}
-		m.ctx.Results[msg.name] = msg.result
-		if m.ctx.PendingPackages != nil {
-			m.ctx.PendingPackages.Remove(msg.name)
-		}
-		if m.ctx.LoadingTotal > 0 {
-			m.ctx.LoadingDone++
-			if m.ctx.LoadingDone >= m.ctx.LoadingTotal {
-				m.ctx.Loading = false
-			}
-		}
-		if !m.packageRefreshPending {
-			m.packageRefreshPending = true
-			cmds = append(cmds, ui.Tick(25*time.Millisecond, func(time.Time) ui.Event { return packageRowsRefreshMsg{} }))
-		}
-
-	case packageAuditedMsg:
-		// Only metadata still shown gains the vulnerabilities; a newer
-		// fetch of the package already has its own.
-		if result, ok := m.ctx.Results[msg.name]; ok && msg.generation == m.workspaceGeneration && result.pkg == msg.base {
-			result.pkg = msg.info
-			m.ctx.Results[msg.name] = result
-			if !m.packageRefreshPending {
-				m.packageRefreshPending = true
-				cmds = append(cmds, ui.Tick(25*time.Millisecond, func(time.Time) ui.Event { return packageRowsRefreshMsg{} }))
-			}
-		}
-
-	case packageRowsRefreshMsg:
-		m.packageRefreshPending = false
-		selectedPackage := m.packageSelection().name
-		offset := m.detail.vp.YOffset()
-		m.packages.atTop = m.packages.atTop && m.packages.cursor == m.firstSelectableRow()
-		m.rebuildPackageRows()
-		if !m.packages.atTop {
-			m.selectPackageByName(selectedPackage)
-		}
-		m.refreshDetail()
-		if strings.EqualFold(selectedPackage, m.packageSelection().name) {
-			m.detail.vp.SetYOffset(offset)
-		}
-
 	case watchedWorkspaceChangeMsg:
 		m.handleWatchedWorkspaceChange(msg)
 
 	case ecosystemsLoadedMsg:
-		m.handleEcosystemsLoaded(msg)
+		cmds = append(cmds, m.handleEcosystemsLoaded(msg))
+
+	case ecosystemProgressMsg:
+		m.handleEcosystemProgress(msg)
 
 	case ecosystemAssessedMsg:
 		m.handleEcosystemAssessed(msg)
 
-	case mutationReconciledMsg:
-		cmds = append(cmds, m.handleMutationReconciled(msg))
+	case ecoRegistriesMsg:
+		m.handleEcoRegistries(msg)
 
 	case reloadRequestedMsg:
 		m.requestReload(msg)
@@ -405,37 +345,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.search.loading = false
 			m.search.err = msg.err
 			if msg.err == nil {
-				m.search.results = msg.results
 				m.search.ecoResults = msg.ecoResults
 			}
 			m.search.cursor = 0
-		}
-
-	case packageFetchedMsg:
-		if !m.search.active || msg.requestID != m.search.requestID || !m.search.fetchingVersion {
-			break
-		}
-		m.search.fetchingVersion = false
-		if msg.err != nil || msg.info == nil {
-			m.search.err = msg.err
-			break
-		}
-		m.search.fetchedInfo = msg.info
-		m.search.fetchedSource = msg.source
-		m.search.closeOverlay()
-		m.search.input.Blur()
-		proj := m.selectedProject()
-		if proj != nil {
-			m.picker = newVersionPicker(m, msg.info.ID, msg.info.Versions, proj.TargetFrameworks, proj, true)
-		} else {
-			// "All Projects" — collect union of all target frameworks.
-			allTFMs := set.New[TargetFramework]()
-			for _, p := range m.ctx.ParsedProjects {
-				for fw := range p.TargetFrameworks {
-					allTFMs.Add(fw)
-				}
-			}
-			m.picker = newVersionPicker(m, msg.info.ID, msg.info.Versions, allTFMs, nil, true)
 		}
 
 	case logBatchMsg:
@@ -535,18 +447,6 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case ecoTreeReadyMsg:
 		m.handleEcoTreeReady(msg)
-
-	case depTreeReadyMsg:
-		if !m.depTree.active || msg.requestID != m.depTree.requestID {
-			break
-		}
-		m.depTree.loading = false
-		m.depTree.err = msg.err
-		if msg.err == nil {
-			m.depTree.dotnetProjects = parseDotnetListOutput(msg.content)
-			m.depTree.content = m.depTree.renderParsedDotnetList(m.depTree.dotnetProjects)
-		}
-		m.depTree.vp.SetContent(m.depTree.buildContent())
 
 	case mouseInputMsg:
 		cmds = append(cmds, m.handleMouse(msg))
@@ -695,6 +595,13 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		}
 
 	case "r":
+		if eco := m.selectedEco(); eco != nil && workspaceRestore(eco) {
+			if !m.ctx.Restoring {
+				return m.restore(scopeSelected)
+			}
+			logging.Info("r: the restore is already running; esc stops it")
+			return nil
+		}
 		if eco := m.selectedEco(); eco != nil {
 			if problem := ecoRefreshRefusal(eco); problem != "" {
 				if eco.project.Ecosystem == ecosystem.LibMan {
@@ -708,13 +615,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			logging.Info("r: %s is already running; esc stops it", m.refreshWait())
 			return nil
 		}
-		if m.selectedProject() == nil {
-			return m.restoreEverything()
-		}
-		if !m.ctx.Restoring {
-			return m.restore(scopeSelected)
-		}
-		logging.Info("r: the restore is already running; esc stops it")
+		return m.restoreEverything()
 
 	case "R":
 		return m.restoreEverything()
@@ -732,17 +633,15 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		if eco := m.selectedEco(); eco != nil {
 			return m.openEcoGraph(eco)
 		}
-		if problem := m.nugetProjectRefusal("The dependency tree"); problem != "" {
-			return m.refusalStatus("No tree", problem)
+		if len(m.eco.projects) == 0 {
+			return m.refusalStatus("No tree", "this workspace has no projects")
 		}
-		return m.openTransitiveDepTree()
+		return m.errorStatus("▲ Select a project first")
 
 	case "/":
 		choices, first := m.searchEcosystems()
 		if len(choices) == 0 {
-			if problem := m.nugetProjectRefusal("Search"); problem != "" {
-				return m.refusalStatus("No search", problem)
-			}
+			return m.refusalStatus("No search", "this workspace has no projects whose registries Guget can search")
 		}
 		effect := m.openSearch()
 		m.search.ecoChoices, m.search.eco = choices, first
@@ -785,16 +684,9 @@ func (m *App) resizeFocused(delta int) {
 	}
 }
 
-func (m *App) selectedProject() *ParsedProject {
-	if m.projects.cursor >= 0 && m.projects.cursor < len(m.projects.items) {
-		return m.projects.items[m.projects.cursor].project
-	}
-	return nil
-}
-
 func (m *App) rowByName(name string) *packageRow {
 	for i := range m.packages.rows {
-		if strings.EqualFold(m.packages.rows[i].ref.Name, name) {
+		if m.packages.rows[i].rule == nil && strings.EqualFold(m.packages.rows[i].name, name) {
 			return &m.packages.rows[i]
 		}
 	}

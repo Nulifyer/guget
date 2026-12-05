@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -11,18 +12,18 @@ import (
 func TestPickerMarksEachDeprecatedVersion(t *testing.T) {
 	initTheme("auto-dark", false)
 	m, _, _ := newActionTestApp(t, "")
-	info := testPackage("1.0.0", "2.0.0@net8.0", "3.0.0@net8.0")
-	info.ID = "A"
-	m.ctx.Results["A"] = nugetResult{pkg: info, source: "local"}
-	m.rebuildPackageRows()
 	m.selectPackageByName("A")
-	m.openVersionPicker()
-	if frame := text.Strip(m.picker.Render()); strings.Contains(frame, "~") {
+	info := ecosystem.PackageInfo{Name: "A", Versions: []ecosystem.PublishedVersion{{Version: "3.0.0"}, {Version: "2.0.0"}, {Version: "1.0.0"}}}
+	open := func() string {
+		m.ecoPicker = newEcoVersionPicker(m, info, m.selectedEco())
+		m.ecoPicker.row = selectedRow(m)
+		return text.Strip(m.ecoPicker.Render())
+	}
+	if frame := open(); strings.Contains(frame, "~") {
 		t.Fatalf("picker marks a deprecation no version has:\n%s", frame)
 	}
-	info.Versions[2].Deprecation = &PackageDeprecation{Message: "1.0.0 is legacy"}
-	m.openVersionPicker()
-	frame := text.Strip(m.picker.Render())
+	info.Versions[2].Deprecated = "1.0.0 is legacy"
+	frame := open()
 	var marked []string
 	for _, line := range strings.Split(frame, "\n") {
 		if strings.Contains(line, " ~") && !strings.Contains(line, "depr") {

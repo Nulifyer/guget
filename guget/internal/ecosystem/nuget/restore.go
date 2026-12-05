@@ -62,8 +62,8 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 	steps := make([]ecosystem.RestoreStep, len(plan))
 	for i, step := range plan {
 		steps[i] = restoreStep(step)
-		steps[i].Recheck = func() []ecosystem.Command {
-			return restoreStep(step.WithCurrentLockFile()).Commands
+		steps[i].Recheck = func() ecosystem.RestoreStep {
+			return restoreStep(step.WithCurrentLockFile())
 		}
 	}
 	return steps

@@ -9,17 +9,29 @@ import (
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
-// Under compatible, or with a prerelease reference, Available holds values
-// such as "4.4.1-dev-02453 (4.4.0)". The column narrows instead of
+// With a prerelease reference, Available holds values such as
+// "1.2.0-preview.7.26381.103 (2.0.0)": the update target, then a newer
+// stable version the project's frameworks cannot use. The column narrows instead of
 // disappearing for every row, and never shows a clipped version as whole.
 func TestAvailableColumnNarrowsBeforeItHides(t *testing.T) {
 	initTheme("auto-dark", false)
-	m, _, _ := newActionTestApp(t, "")
-	m.updateTarget = UpdateTargetCompatible
-	setTestPackage(m, "B", "1.0.0", "1.1.0", "1.2.0-preview.7.26381.103")
-	setTestPackage(m, "A", "1.0.0", "1.1.0")
+	m, _, _ := newActionTestAppFeed(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.1.0-preview.1"/></ItemGroup></Project>`, []goldenFeedPackage{
+		{id: "A", versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "1.1.0"}}},
+		{id: "B", versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "1.1.0-preview.1"}, {version: "1.2.0-preview.7.26381.103", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net9.0"}}}},
+	})
+	for _, p := range m.eco.projects {
+		p.updateTarget = UpdateTargetCompatible
+	}
+	m.rebuildPackageRows()
+	widest := 0
+	for _, row := range m.packages.rows {
+		widest = max(widest, style.Width(availableVersionText(row)))
+	}
+	if b := m.rowByName("B"); b == nil || availableVersionText(*b) != "1.2.0-preview.7.26381.103 (2.0.0)" {
+		t.Fatalf("fixture: B's Available is not a prerelease and a stable version")
+	}
 	wide := m.packageColumns(140)
-	if !wide.showAvail || wide.availableW != style.Width("1.2.0-preview.7.26381.103 (1.1.0)")+3 {
+	if !wide.showAvail || wide.availableW != widest+3 {
 		t.Fatalf("wide layout: %+v", wide)
 	}
 	for _, w := range []int{64, 60, 56, 52} {
@@ -48,7 +60,9 @@ func TestAvailableColumnNarrowsBeforeItHides(t *testing.T) {
 		}
 	}
 	// The stable choice gives way first; the update target stays whole.
-	row := packageRow{ref: PackageReference{Name: "A", Version: ParseSemVer("11.12.0")}, latestCompatible: &PackageVersion{SemVer: ParseSemVer("11.12.0")}, latestStable: &PackageVersion{SemVer: ParseSemVer("12.2.0")}}
+	e := *m.rowByName("A").eco
+	e.Current, e.Target, e.Update, e.Stable = "11.11.0", "11.12.0", "11.12.0", "12.2.0"
+	row := packageRow{name: "A", eco: &e}
 	if cell := text.Strip(renderAvailableCell(row, 16)); cell != "11.12.0 (...)" {
 		t.Fatalf("collapsed cell = %q", cell)
 	}

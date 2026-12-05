@@ -144,9 +144,9 @@ func TestCLIAliasesDispatchAsTheirVerbs(t *testing.T) {
 
 // The TUI footers name actions with the registry's labels.
 func TestTUIFooterLabelsComeFromTheRegistry(t *testing.T) {
-	m := &App{}
+	m, _, _ := newActionTestApp(t, "")
 	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-		for _, key := range m.mainFooterKeysFor(focus) {
+		for _, key := range m.panelFooterKeys(focus) {
 			for _, action := range tuiActions {
 				if key.k == action.Keys && key.v != action.Label {
 					t.Errorf("footer %s = %q, registry says %q", key.k, key.v, action.Label)

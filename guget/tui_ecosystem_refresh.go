@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,7 +46,7 @@ type lockfilesRefreshedMsg struct {
 // refreshLockfiles runs the refresh commands of projects off the event loop,
 // one after another, continuing past failures. Esc stops them.
 func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
-	steps := lockfileRefreshes(projects, m.eco.pending)
+	steps := lockfileRefreshes(projects, m.eco.edited)
 	if len(steps) == 0 {
 		return nil
 	}
@@ -120,7 +121,7 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.eco.refreshing = 0
 	endToolJob(&m.refreshJob)
 	for _, manifest := range msg.updated {
-		delete(m.eco.pending, manifest)
+		delete(m.eco.edited, manifest)
 	}
 	var effects []ui.Effect
 	if msg.done > 0 || msg.stopped {
@@ -193,10 +194,18 @@ func (m *App) refreshWait() string {
 	return "the lockfile update"
 }
 
-// ecoRefreshKeys is the footer label of r/R for the selected project:
-// LibMan restores library files; the others update lockfiles.
+// ecoRefreshKeys is the footer label of r/R for the selected project, or in
+// All Projects for every project: NuGet and LibMan restore; the others
+// update lockfiles.
 func (m *App) ecoRefreshKeys() kv {
-	if eco := m.selectedEco(); eco != nil && eco.project.Ecosystem == ecosystem.LibMan {
+	restores := func(p *ecoProject) bool { return p.project.Ecosystem == ecosystem.LibMan || workspaceRestore(p) }
+	if eco := m.selectedEco(); eco != nil {
+		if restores(eco) {
+			return kv{"r/R", "restore/all"}
+		}
+		return kv{"r/R", "lockfile/all"}
+	}
+	if len(m.eco.projects) > 0 && !slices.ContainsFunc(m.eco.projects, func(p *ecoProject) bool { return !restores(p) }) {
 		return kv{"r/R", "restore/all"}
 	}
 	return kv{"r/R", "lockfile/all"}
@@ -206,7 +215,7 @@ func (m *App) ecoRefreshKeys() kv {
 // ecosystem's lockfiles, each when there is something to do and it is not
 // already running.
 func (m *App) restoreEverything() ui.Effect {
-	hasDotnet := len(m.ctx.ParsedProjects) > 0
+	hasDotnet := len(m.nugetProjects()) > 0
 	hasLockfiles := len(lockfileRefreshes(m.eco.projects, nil)) > 0
 	if !hasDotnet && !hasLockfiles {
 		return m.refusalStatus("Not restored", "this workspace has no .NET projects and no lockfiles Guget can update")

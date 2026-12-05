@@ -32,7 +32,7 @@ func TestResizeKeepsSelectedProjectAndPackageVisible(t *testing.T) {
 	m.movePackageCursor(7)
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 12})
 	frame := text.Strip(m.Render().Content)
-	if !strings.Contains(frame, "◦ App") || !strings.Contains(frame, m.packages.rows[m.packages.cursor].ref.Name) {
+	if !strings.Contains(frame, "◦ App") || !strings.Contains(frame, m.packages.rows[m.packages.cursor].name) {
 		t.Fatalf("selection not visible: %q", frame)
 	}
 }
@@ -40,7 +40,7 @@ func TestCompactReleaseNotesKeepBodyAndBorderVisible(t *testing.T) {
 	initTheme("auto-dark", false)
 	m := newComponentVisualApp(t)
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 12})
-	setComponentVisualState(m, "notes")
+	setComponentVisualState(t, m, "notes")
 	frame := text.Strip(m.Render().Content)
 	if !strings.Contains(frame, "This release fixes") || !strings.Contains(frame, "╰") || !strings.Contains(frame, "╯") {
 		t.Fatalf("compact notes clipped: %q", frame)
@@ -73,7 +73,7 @@ func TestCompactPinnedConfirmationKeepsButtonsAndBorder(t *testing.T) {
 	initTheme("auto-dark", false)
 	m := newComponentVisualApp(t)
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 12})
-	setComponentVisualState(m, "update")
+	setComponentVisualState(t, m, "update")
 	frame := text.Strip(m.Render().Content)
 	if !strings.Contains(frame, "[ Update ]") || !strings.Contains(frame, "╰") || !strings.Contains(frame, "╯") {
 		t.Fatalf("confirmation clipped: %q", frame)
@@ -85,31 +85,25 @@ func TestCompactPinnedConfirmationKeepsButtonsAndBorder(t *testing.T) {
 	}
 }
 
-func TestRepositoryProjectPickerAcceptsPhysicalSpaceKey(t *testing.T) {
-	snapshot, err := scanWorkspace("../test-dotnet")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := NewApp(snapshot.ProjectDir, snapshot, nil, BuiltFlags{NoUpdateCheck: true})
-	m.openProjectPicker("Newtonsoft.Json", "13.0.4")
-	found := false
-	for i, it := range m.projectPick.items {
-		if it.selectable() {
-			m.projectPick.cursor = i
-			found = true
-			break
+func TestProjectChooserAcceptsPhysicalSpaceKey(t *testing.T) {
+	m := newComponentVisualApp(t)
+	setComponentVisualState(t, m, "projects")
+	selected := func() int {
+		n := 0
+		for _, it := range m.ecoChoice.items {
+			if it.selected {
+				n++
+			}
 		}
+		return n
 	}
-	if !found {
-		t.Fatal("original projects have no selectable target")
+	m.ecoChoice.HandleKey(ui.KeyPress(ui.Key{Code: ' ', Text: " "}))
+	if selected() != 1 {
+		t.Fatal("Space did not select a project")
 	}
-	m.projectPick.HandleKey(ui.KeyPress(ui.Key{Code: ' '}))
-	if m.projectPick.selectedCount() != 1 {
-		t.Fatal("Space did not select original-project target")
-	}
-	m.projectPick.HandleKey(ui.KeyPress(ui.Key{Code: ' '}))
-	if m.projectPick.selectedCount() != 0 {
-		t.Fatal("Space did not deselect original-project target")
+	m.ecoChoice.HandleKey(ui.KeyPress(ui.Key{Code: ' ', Text: " "}))
+	if selected() != 0 {
+		t.Fatal("Space did not deselect the project")
 	}
 }
 func TestGitHubCRLFNotesCannotOverwriteComponentBorders(t *testing.T) {
@@ -136,7 +130,7 @@ func TestCompactOriginalProjectNamesStayDistinct(t *testing.T) {
 	names := []string{"ProjectA.csproj", "ProjectB.csproj", "CPMProject.Lib.csproj", "CPMProject.Worker.csproj"}
 	seen := map[string]bool{}
 	for _, name := range names {
-		label := projectTitle(projectItem{name: name, project: &ParsedProject{}}, 10)
+		label := projectTitle(projectItem{name: name, eco: &ecoProject{}}, 10)
 		if seen[label] {
 			t.Fatalf("compact label hides project identity: %q", label)
 		}
@@ -151,8 +145,8 @@ func TestNarrowDetailsKeepFullPackageAndProjectVersions(t *testing.T) {
 	m := newComponentVisualApp(t)
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
 	name := "Microsoft.Extensions.DependencyInjection"
-	row := packageRow{ref: PackageReference{Name: name, Version: ParseSemVer("1.0.0")}, info: m.ctx.Results[name].pkg}
-	content := m.renderDetail(row)
+	m.selectPackageByName(name)
+	content := m.renderDetail(selectedRow(m))
 	for _, line := range strings.Split(content, "\n") {
 		if text.StringWidth(line) > m.detail.vp.Width() {
 			t.Fatalf("detail field will be clipped: %q", line)
@@ -186,8 +180,20 @@ func TestResizeReflowsLongPackageDetailsWithoutResettingScroll(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 24})
 	name := "Microsoft.Extensions.DependencyInjection"
 	for i, row := range m.packages.rows {
-		if row.ref.Name == name {
+		if row.name == name {
 			m.packages.cursor = i
+			break
+		}
+	}
+	// The description comes from the registry, fetched when the detail
+	// is first drawn.
+	messages := make(chan ui.Event, 8)
+	m.SetSender(func(e ui.Event) { messages <- e })
+	m.refreshDetail()
+	for {
+		msg := <-messages
+		m.HandleEvent(msg)
+		if _, ok := msg.(ecoPackageMsg); ok {
 			break
 		}
 	}

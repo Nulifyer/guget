@@ -54,7 +54,7 @@ func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 			m.rebuildPackageRows()
 			m.refreshDetail()
 			tc.prepare(m)
-			frame := strings.ReplaceAll(m.Render().Content, root, "<root>")
+			frame := normalizeFrame(t, m.Render().Content, root)
 			golden := filepath.Join("testdata", "nuget-only-frames", tc.name+".ans")
 			if record {
 				if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {

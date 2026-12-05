@@ -229,3 +229,19 @@ func compatibilityLabel(c FrameworkCompatibility) string {
 	}
 	return "incompatible"
 }
+
+// rowVersion is the version ref resolves to: its own when it names one,
+// otherwise the newest of pkg's versions its range allows.
+func rowVersion(ref PackageReference, pkg *PackageInfo) SemVer {
+	if ref.Version.IsValid() || pkg == nil {
+		return ref.Version
+	}
+	expression := ref.Requested
+	if expression == "" {
+		expression = ref.Version.Raw
+	}
+	if resolved, ok := resolveRequestedVersion(expression, pkg.Versions); ok {
+		return resolved
+	}
+	return ref.Version
+}

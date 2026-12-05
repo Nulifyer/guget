@@ -73,6 +73,10 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, name)
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
+	if effect == nil && m.confirmUpdate.active {
+		// Inside a project an update asks before it moves an exact pin.
+		effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	}
 	if effect == nil {
 		return false
 	}
@@ -230,11 +234,7 @@ func TestNuGetBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
 			m, messages, path := newActionTestApp(t, "")
 			locked := filepath.Join(filepath.Dir(path), "Locked.csproj")
 			mustWriteFile(t, locked, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
-			snapshot, err := scanWorkspace(filepath.Dir(path))
-			if err != nil {
-				t.Fatal(err)
-			}
-			m.applyWorkspaceSnapshot(snapshot)
+			reloadActionApp(t, m, messages)
 			m.projects.cursor = 0
 			m.rebuildPackageRows()
 			m.selectPackageByName("A")

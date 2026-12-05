@@ -34,8 +34,8 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 			t.Setenv("XDG_DATA_HOME", data)
 			t.Setenv("LOCALAPPDATA", data)
 			m, _, path := newActionTestApp(t, "")
-			project := m.selectedProject()
-			if project == nil || !project.RequiresEvaluation || !canEditLiteralDeclaration(project, "A") {
+			project, err := ParseCsproj(path)
+			if err != nil || !project.RequiresEvaluation || !canEditLiteralDeclaration(project, "A") {
 				t.Fatal("fixture must use the static owner")
 			}
 			before := readFile(t, path)
@@ -43,8 +43,8 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 			if test.setup == nil {
 				// The control: the same save takes the static owner.
 				cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
-				if reconciled, ok := cmd().(mutationReconciledMsg); !ok || reconciled.err != nil || reconciled.written != 1 {
-					t.Fatal("the static owner was not used")
+				if written, ok := cmd().(writeResultMsg); !ok || written.err != nil || written.problem != "" || written.written != 1 {
+					t.Fatalf("the static owner was not used: %+v", written)
 				}
 				return
 			}
@@ -54,7 +54,7 @@ func TestTUIStaticOwnershipYieldsToUnmodeledImports(t *testing.T) {
 				t.Fatalf("update did not start: %s", m.ctx.StatusLine)
 			}
 			msg, ok := cmd().(writeResultMsg)
-			if !ok || msg.err == nil || !strings.Contains(msg.err.Error(), "requires MSBuild evaluation") {
+			if !ok || !strings.Contains(msg.problem, "requires MSBuild evaluation") {
 				t.Fatalf("update did not need MSBuild evaluation: %+v", msg)
 			}
 			if readFile(t, path) != before {

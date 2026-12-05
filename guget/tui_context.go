@@ -12,15 +12,9 @@ type AppContext struct {
 	Width  int
 	Height int
 
-	// Shared data
-	ParsedProjects []*ParsedProject
-	PropsProjects  []*ParsedProject
-	NugetServices  []*NugetService
-	Results        map[string]nugetResult
-	Sources        []NugetSource
-	SourceMapping  *PackageSourceMapping
-
-	// Loading state
+	// Loading state: Loading is set during the first load, until every
+	// package is assessed; PendingPackages are the names still waiting for
+	// their assessment, and LoadingDone of LoadingTotal have arrived.
 	Loading         bool
 	LoadingDone     int
 	LoadingTotal    int

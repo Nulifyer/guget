@@ -246,9 +246,12 @@ func TestTUIBulkUpdateLeavesExactPinsAlone(t *testing.T) {
 	m.selectProjectByKey(ecoProjectKey(p))
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "serde")
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) != nil || !m.confirmUpdate.active {
+		t.Fatalf("u in the project did not ask before moving the pin: %q", m.ctx.StatusLine)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	if effect == nil {
-		t.Fatalf("u in the project did nothing: %q", m.ctx.StatusLine)
+		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}
 	if written, ok := effect().(writeResultMsg); !ok || written.err != nil || written.written != 1 || len(written.moves) != 0 {
 		t.Fatalf("write result = %+v", written)

@@ -6,41 +6,46 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
+// visibilityApp is newActionTestAppFeed with A's versions given as
+// feedPackage specs, under policy, with A selected.
+func visibilityApp(t *testing.T, policy UpdateTarget, specs ...string) *App {
+	t.Helper()
+	m, _, _ := newActionTestAppFeed(t, netProject("A", "1.0.0"), []goldenFeedPackage{testFeedPackage("A", specs...)})
+	setRowPolicy(m, policy)
+	m.selectPackageByName("A")
+	return m
+}
+
 // A newer version that a framework cannot use keeps the ✓ icon, so the detail
 // panel has to say that it exists and how to take it.
 func TestDetailExplainsANewerVersionTheUpdateTargetSkips(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	setTestPackage(m, "A", "1.0.0", "2.0.0@net9.0")
+	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net9.0")
 	row := selectedRow(m)
-	detail := text.Strip(m.renderDetail(row))
+	detail := text.Strip(m.renderEcoDetail(row))
 	if row.statusIcon() != "✓" || !strings.Contains(detail, "Newer version not offered") || !strings.Contains(detail, "2.0.0 is not usable") {
 		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), detail)
 	}
 
 	// An update with a newer stable version beyond it (⇑) gets the same note.
-	setTestPackage(m, "A", "1.0.0", "2.0.0@net8.0", "3.0.0@net9.0")
-	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(text.Strip(m.renderDetail(row)), "3.0.0 is not usable") {
-		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), text.Strip(m.renderDetail(row)))
+	m = visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net8.0", "3.0.0@net9.0")
+	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(text.Strip(m.renderEcoDetail(row)), "3.0.0 is not usable") {
+		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), text.Strip(m.renderEcoDetail(row)))
 	}
 
-	// Nothing is skipped when the newest version is usable, when the project
-	// already uses the skipped version, or under the stable policy.
-	setTestPackage(m, "A", "1.0.0", "2.0.0@net8.0")
-	if row := selectedRow(m); row.skippedStable() != nil {
+	// Nothing is skipped when the newest version is usable, or under the
+	// stable policy.
+	m = visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net8.0")
+	if row := selectedRow(m); row.eco.Offer.Skipped != "" || strings.Contains(text.Strip(m.renderEcoDetail(row)), "not offered") {
 		t.Fatal("a usable newest version is reported as skipped")
 	}
-	setTestPackage(m, "A", "0.5.0@net8.0", "1.0.0@net9.0")
-	if row := selectedRow(m); row.skippedStable() != nil || strings.Contains(m.renderDetail(row), "not offered") {
-		t.Fatal("the installed version is reported as skipped")
-	}
-	m.updateTarget = UpdateTargetStable
-	setTestPackage(m, "A", "1.0.0", "2.0.0@net9.0")
-	if row := selectedRow(m); row.skippedStable() != nil || row.statusIcon() != "↑" {
-		t.Fatalf("stable policy: icon %s skipped %v", row.statusIcon(), row.skippedStable())
+	m = visibilityApp(t, UpdateTargetStable, "1.0.0", "2.0.0@net9.0")
+	if row := selectedRow(m); row.eco.Offer.Skipped != "" || row.statusIcon() != "↑" {
+		t.Fatalf("stable policy: icon %s skipped %q", row.statusIcon(), row.eco.Offer.Skipped)
 	}
 }
 
@@ -75,7 +80,7 @@ func TestHelpNamesTheActiveUpdateTargetAndTheListConventions(t *testing.T) {
 }
 
 // The footer reads the same in All Projects as with a project selected,
-// under every update target; the help overlay names the target.
+// under every update target.
 func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
 		m, _, _ := newActionTestApp(t, "")
@@ -96,39 +101,34 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 	}
 }
 
+// With nothing newer the project can use, u says so and names what a would
+// write.
 func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
-	for policy, want := range map[UpdateTarget]string{
-		UpdateTargetCompatibleStable: "No compatible stable version for A",
-		UpdateTargetCompatible:       "No compatible version for A",
-	} {
-		m, _, _ := newActionTestApp(t, "")
-		m.updateTarget = policy
-		setTestPackage(m, "A", "2.0.0@net9.0", "3.0.0@net9.0")
-		if row := selectedRow(m); availableVersionText(row) != "- (3.0.0)" || row.statusIcon() != "✓" {
+	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible} {
+		m := visibilityApp(t, policy, "1.0.0", "2.0.0@net9.0", "3.0.0@net9.0")
+		if row := selectedRow(m); availableVersionText(row) != "1.0.0 (3.0.0)" || row.statusIcon() != "✓" {
 			t.Fatalf("%s: icon %s available %q", policy, row.statusIcon(), availableVersionText(row))
 		}
 		m.updatePackage(false, scopeSelected)
-		if !strings.HasPrefix(m.ctx.StatusLine, want+";") {
+		if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer that this project can use; a updates A to 3.0.0") {
 			t.Fatalf("%s status %q", policy, m.ctx.StatusLine)
 		}
 	}
 }
 
-// The new notes and markers must not push any frame past the terminal.
+// The notes and markers must not push any frame past the terminal.
 func TestUpdateVisibilityFrames(t *testing.T) {
+	a := testFeedPackage("A", "1.0.0", "2.0.0@net8.0", "2.1.0-dev-02453@net8.0", "3.0.0@net9.0")
+	a.versions[0].deprecation, a.versions[0].alternate = "1.0.0 is legacy", "A2"
+	packages := []goldenFeedPackage{a, testFeedPackage("B", "9.0.0-preview.1.24080.9", "10.0.0", "11.0.0-preview.7.26381.103")}
 	for _, theme := range []string{"auto-dark", "auto-light"} {
 		for _, size := range [][2]int{{160, 42}, {120, 30}, {80, 24}, {80, 12}, {60, 10}} {
 			for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
 				for _, state := range []string{"main", "all", "help", "versions", "logs"} {
 					t.Run(fmt.Sprintf("%s-%s-%s-%dx%d", theme, policy, state, size[0], size[1]), func(t *testing.T) {
 						initTheme(theme, false)
-						m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/><PackageReference Include="B" Version="9.0.0-preview.1.24080.9"/></ItemGroup></Project>`)
-						m.updateTarget = policy
-						setTestPackage(m, "B", "9.0.0-preview.1.24080.9", "10.0.0", "11.0.0-preview.7.26381.103")
-						info := testPackage("1.0.0", "2.0.0@net8.0", "2.1.0-dev-02453@net8.0", "3.0.0@net9.0")
-						info.ID = "A"
-						info.Versions[len(info.Versions)-1].Deprecation = &PackageDeprecation{Message: "1.0.0 is legacy", AlternatePackageID: "A2"}
-						m.ctx.Results["A"] = nugetResult{pkg: info, source: "local"}
+						m, _, _ := newActionTestAppFeed(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/><PackageReference Include="B" Version="9.0.0-preview.1.24080.9"/></ItemGroup></Project>`, packages)
+						setRowPolicy(m, policy)
 						m.ctx.LogLines = []string{"[WARN] Save failed: " + strings.Repeat("a long refusal with a path ", 12)}
 						m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
 						if state == "all" {
@@ -141,7 +141,11 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 						case "help":
 							m.HandleEvent(ui.KeyPress(ui.Key{Code: '?'}))
 						case "versions":
-							m.openVersionPicker()
+							info := ecosystem.PackageInfo{Name: "A"}
+							for _, v := range a.versions {
+								info.Versions = append(info.Versions, ecosystem.PublishedVersion{Version: v.version, Deprecated: v.deprecation})
+							}
+							m.ecoPicker = newEcoVersionPicker(m, info, m.selectedEco())
 						case "logs":
 							m.HandleEvent(ui.KeyPress(ui.Key{Code: 'l'}))
 						}

@@ -236,6 +236,10 @@ type Assessment struct {
 	// not reach a public advisory service, starts with NotChecked; anything
 	// else is a failure worth retrying.
 	AdvisoryErr string `json:"advisoryError,omitempty"`
+	// AdvisoriesPending marks an answer given before the advisories were
+	// fetched, so a slow advisory source does not hold up the versions. A
+	// later emit for the same dependency replaces it.
+	AdvisoriesPending bool `json:"-"`
 }
 
 // NotChecked prefixes an AdvisoryErr that reports a deliberate skip rather
@@ -286,7 +290,9 @@ type Adapter interface {
 	// all came from this adapter's Load. Each package is fetched once however
 	// many projects use it. It calls emit once for each dependency,
 	// with a describing projects[project].Dependencies[dep], as soon as that
-	// answer is ready, and returns after the last call. emit is never called
+	// answer is ready, and returns after the last call. An answer with
+	// AdvisoriesPending comes before the complete one for the same
+	// dependency, which replaces it. emit is never called
 	// from two goroutines at once. An adapter that gathers every answer
 	// before it has any passes them on with EmitAll; AssessAll collects the
 	// calls for a caller that wants them all at once.
@@ -561,10 +567,11 @@ type RestoreStep struct {
 	// (libman restore, dotnet restore) rather than update a lockfile:
 	// messages say "restore", and name the manifest.
 	Files bool
-	// Recheck, when set, gives the commands to run, read again just before
-	// the step runs: NuGet adds --force-evaluate for a locked-mode lock
-	// file that an earlier step created. Nil runs Commands.
-	Recheck func() []Command `json:"-"`
+	// Recheck, when set, plans the step again just before it runs, from
+	// the files as they are then: NuGet adds --force-evaluate for a
+	// locked-mode lock file that an earlier step created. Nil runs the step
+	// as planned.
+	Recheck func() RestoreStep `json:"-"`
 	// Regenerates is set when the step rewrites a lockfile the edits made
 	// invalid (NuGet's --force-evaluate), for the result message.
 	Regenerates bool `json:"-"`
@@ -772,8 +779,18 @@ type SearchResult struct {
 	// Downloads is the registry's download count, or 0 when it gives none.
 	Downloads int64 `json:"downloads,omitempty"`
 	// Source is the registry that answered.
-	Source     string `json:"source,omitempty"`
+	Source string `json:"source,omitempty"`
+	// SourceName is the name the project's configuration gives Source (a
+	// NuGet source key); empty when it gives none.
+	SourceName string `json:"-"`
 	Deprecated string `json:"deprecated,omitempty"`
+}
+
+// PrereleaseSearcher is a PackageManager whose search leaves prereleases
+// out unless asked, as NuGet's search API does. With prerelease set, each
+// result's Latest is the newest version, prerelease or not.
+type PrereleaseSearcher interface {
+	SearchPrerelease(ctx context.Context, project Project, query string, limit int, prerelease bool) ([]SearchResult, error)
 }
 
 // DeclaredDependency is one dependency a package version declares.
@@ -952,6 +969,19 @@ type SourceChooser interface {
 	// source (a LibMan "provider" field when it differs from the default, a
 	// Cargo `registry = "name"`).
 	AddDependencySource(ctx context.Context, project Project, name, version, kind, source string) ([]edit.Change, error)
+}
+
+// SourceGate is an adapter whose configuration decides which of its
+// sources may supply a package to a project, as NuGet's package source
+// mapping does. Search finds a package on one project's sources; adding
+// it to another project is refused when that project may not take it from
+// the source that found it. MaySupply reads configuration only and sends
+// nothing to a registry, so a private package's name stays off sources the
+// target project lists.
+type SourceGate interface {
+	// MaySupply reports whether project may take package name from
+	// source, a registry URL as SearchResult.Source gives it.
+	MaySupply(project Project, source, name string) bool
 }
 
 // NotesSource is an adapter whose registries publish release notes with

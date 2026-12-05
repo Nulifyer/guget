@@ -13,9 +13,6 @@ func (p *releaseNotesOverlay) Draw(ui.Rect) string { return p.Render() }
 func (p *sourcesOverlay) Draw(ui.Rect) string      { return p.Render() }
 func (p *helpOverlay) Draw(ui.Rect) string         { return p.Render() }
 func (p *packageSearch) Draw(ui.Rect) string       { return p.Render() }
-func (p *versionPicker) Draw(ui.Rect) string       { return p.Render() }
-func (p *locationPicker) Draw(ui.Rect) string      { return p.Render() }
-func (p *projectPicker) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmRemove) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmUpdate) Draw(ui.Rect) string       { return p.Render() }
 func (p *ecoVersionPicker) Draw(ui.Rect) string    { return p.Render() }

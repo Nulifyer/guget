@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -21,7 +22,7 @@ import (
 // re-sorts, the next package moves under it and the next repeat updates that.
 func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
 	switch {
-	case m.ctx.Saving || m.ctx.Reloading:
+	case m.ctx.Saving || m.ctx.Reloading || m.eco.loading:
 		// One package change runs at a time. The press does nothing and the
 		// status row keeps its text: the footer shows "saving..." or
 		// "reloading..." in its place, and a message set here would replace
@@ -29,264 +30,97 @@ func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
 		return nil
 	case m.workspaceStale:
 		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
-	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows):
+	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows) || m.packages.rows[m.packages.cursor].eco == nil:
 		return m.noticeStatus("Select a package to update")
 	}
-	if row := m.packages.rows[m.packages.cursor]; row.eco != nil {
-		return m.updateEcoPackage(row, useStable, scope)
-	}
-	plan := m.planQuickUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
-	if plan.version == "" {
-		return m.setStatus(plan.refusal, plan.isErr)
-	}
-	return m.applyOrConfirmUpdateWithSelection(plan.name, plan.version, plan.project, m.rowReloadSelection())
+	return m.updateEcoPackage(m.packages.rows[m.packages.cursor], useStable, scope)
 }
 
-// quickUpdatePlan is what u, U, a, or A would do to one row. It is decided
-// from loaded state alone; the write still runs every mutation check.
-type quickUpdatePlan struct {
-	name    string
-	version string // the version to write; empty when the row is refused
-	project *ParsedProject
-	refusal string // status text for a refused row
-	isErr   bool
+// blockerConflict is u's refusal of an update that must wait for b's
+// package: "Update B first: 1.0.0 -> >=2.0.0 (App.csproj)".
+func blockerConflict(b model.Blocker) string {
+	return fmt.Sprintf("Update %s first: %s -> %s (%s)", b.Name, b.Requested, b.Minimum, filepath.Base(b.Project))
 }
 
-// planQuickUpdate decides the quick update for row without changing any
-// state.
-func (m *App) planQuickUpdate(row packageRow, useStable bool, scope actionScope) quickUpdatePlan {
-	plan := quickUpdatePlan{name: row.ref.Name}
-	refuse := func(text string, isErr bool) quickUpdatePlan {
-		plan.refusal, plan.isErr = text, isErr
-		return plan
-	}
-	if row.loading {
-		return refuse("Loading metadata for "+row.ref.Name+"; press u again when ready", false)
-	}
-	if errors.Is(row.err, errNoCommonVersion) {
-		// A retry cannot help: the projects' configurations disagree.
-		return refuse("Cannot update "+row.ref.Name+": its projects' NuGet sources share no version", true)
-	}
-	if row.err != nil {
-		return refuse("Cannot update "+row.ref.Name+": "+row.err.Error()+"; Ctrl+R to retry", true)
-	}
-	var project *ParsedProject
-	if scope == scopeSelected {
-		project = m.selectedProject()
-	}
-	// u and U aim for the update-target policy; a and A for the stable
-	// policy, which is what dotnet package update chooses. Bulk updates skip
-	// pins, so a pin does not hold the other references back.
-	policy := m.updateTarget
-	if useStable {
-		policy = UpdateTargetStable
-	}
-	var refs, pins []PackageReference
-	for _, ref := range m.scopeReferences(row.ref.Name, scope) {
-		if project == nil && ref.Locked {
-			pins = append(pins, ref)
-			continue
-		}
-		refs = append(refs, ref)
-	}
-	assessment := assessPackage(row.info, refs, m.packageTargets(row.ref.Name, scope), policy)
-	target := assessment.Candidate
-	if target == nil {
-		// Name what the policy in effect looked for, not the default's.
-		kind := "compatible stable"
-		switch policy {
-		case UpdateTargetStable:
-			kind = "stable"
-		case UpdateTargetCompatible:
-			kind = "compatible"
-		}
-		return refuse("No "+kind+" version for "+row.ref.Name+"; v to choose a version", true)
-	}
-	// From All Projects no update key changes a pin. A row that only pins
-	// keep behind the target says what does change a pin.
-	pinsBehind := 0
-	for _, pin := range pins {
-		if target.SemVer.IsNewerThan(pin.Version) {
-			pinsBehind++
+// nugetProjects are the workspace's NuGet projects, without the imported
+// files that only hold versions for them.
+func (m *App) nugetProjects() []*ecoProject {
+	var out []*ecoProject
+	for _, p := range m.eco.projects {
+		if workspaceRestore(p) && !p.project.Imported {
+			out = append(out, p)
 		}
 	}
-	onlyPinsBehind := row.ref.Name + ": " + pinsSkippedNote(pinsBehind)
-	if assessment.Target == nil {
-		for _, installed := range assessment.Installed {
-			if installed.IsNewerThan(target.SemVer) {
-				return refuse(row.ref.Name+" "+installed.String()+" is newer than "+target.SemVer.String()+"; v to choose a version", false)
-			}
-		}
-		if pinsBehind > 0 {
-			return refuse(onlyPinsBehind, false)
-		}
-		return refuse(row.ref.Name+" is already at "+target.SemVer.String(), false)
-	}
-	version := target.SemVer.String()
-	projects := m.ctx.ParsedProjects
-	if project != nil {
-		projects = []*ParsedProject{project}
-	}
-	needsUpdate := false
-	for _, p := range projects {
-		for ref := range p.Packages {
-			requested := ref.Requested
-			if requested == "" {
-				requested = ref.Version.String()
-			}
-			if !strings.EqualFold(ref.Name, row.ref.Name) {
-				continue
-			}
-			if project == nil && ref.Locked {
-				continue
-			}
-			if !requestNamesVersion(requested, target.SemVer) {
-				needsUpdate = true
-			}
-		}
-	}
-	if !needsUpdate {
-		if pinsBehind > 0 {
-			return refuse(onlyPinsBehind, false)
-		}
-		return refuse(row.ref.Name+" is already at "+version, false)
-	}
-	if !useStable {
-		if requirements := m.quickUpdateDependencyRequirements(row.ref.Name, target, scope); len(requirements) > 0 {
-			return refuse(updateDependencyConflict(requirements[0]), true)
-		}
-	}
-	plan.version, plan.project = version, project
-	return plan
+	return out
 }
 
-// scopeReferences returns the references to packageID that an action in
-// scope changes: the selected project's, or every project's.
-func (m *App) scopeReferences(packageID string, scope actionScope) []PackageReference {
-	projects := m.ctx.ParsedProjects
-	if scope == scopeSelected && m.selectedProject() != nil {
-		projects = []*ParsedProject{m.selectedProject()}
-	}
-	var refs []PackageReference
-	for _, project := range projects {
-		for ref := range project.Packages {
-			if strings.EqualFold(ref.Name, packageID) {
-				refs = append(refs, ref)
-			}
-		}
-	}
-	return refs
-}
-
-// packageTargets includes all consumers of each version owner the action can change.
-// A central version selected in one project may also affect other target frameworks.
-func (m *App) packageTargets(packageID string, scope actionScope) set.Set[TargetFramework] {
-	selected := m.ctx.ParsedProjects
-	if scope == scopeSelected && m.selectedProject() != nil {
-		selected = []*ParsedProject{m.selectedProject()}
-	}
-	var references []*ParsedProject
-	for _, project := range selected {
-		for ref := range project.Packages {
-			if strings.EqualFold(ref.Name, packageID) {
-				references = append(references, project)
-				break
-			}
-		}
-	}
-	targets := set.New[TargetFramework]()
-	consumers := append(references, snapshotAffectedProjects(m.ctx.ParsedProjects, references, packageID)...)
-	for _, project := range consumers {
-		for target := range project.TargetFrameworks {
-			targets.Add(target)
-		}
-	}
-	return targets
-}
-
-func (m *App) isPropsProject(p *ParsedProject) bool {
-	for _, pp := range m.ctx.PropsProjects {
-		if pp == p {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *App) applyVersion(pkgName, version string, targetProject *ParsedProject) ui.Effect {
-	return m.applyVersionWithSelection(pkgName, version, targetProject, nil)
-}
-
-func (m *App) applyVersionWithSelection(pkgName, version string, targetProject *ParsedProject, selection *reloadSelection) ui.Effect {
-	projects := m.ctx.ParsedProjects
-	if targetProject != nil {
-		projects = []*ParsedProject{targetProject}
-	}
-	targets := declaredPackageTargets(projects, pkgName)
-	return m.startMutation("update", pkgName, version, targets, mutationOptions{skipLocked: targetProject == nil, staticOwnership: true}, selection)
-}
-
-// TUI actions operate on the package references shown in the loaded view.
-// Unrelated projects must not trigger MSBuild evaluation or prevent an edit.
-// Actual consumers still receive the normal ownership and revision checks.
-func declaredPackageTargets(projects []*ParsedProject, packageID string) []mutationTarget {
-	targets := make([]mutationTarget, 0, len(projects))
-	for _, project := range projects {
-		for ref := range project.Packages {
-			if strings.EqualFold(ref.Name, packageID) {
-				targets = append(targets, mutationTarget{project: project})
-				break
-			}
-		}
-	}
-	return targets
-}
-
+// restore is r on a NuGet project (scopeSelected) and the NuGet part of R
+// (scopeAll). An imported file is not restored itself; r on one restores
+// every project, as R does.
 func (m *App) restore(scope actionScope) ui.Effect {
-	projects := m.ctx.ParsedProjects
+	projects := m.nugetProjects()
 	if scope == scopeSelected {
-		if selected := m.selectedProject(); selected != nil && !m.isPropsProject(selected) {
-			projects = []*ParsedProject{selected}
+		if selected := m.selectedEco(); selected != nil && workspaceRestore(selected) && !selected.project.Imported {
+			projects = []*ecoProject{selected}
 		}
 	}
 	if m.ctx.Saving {
 		// Keep the requested scope while the user continues navigating. Start SDK
 		// restore only after the write and its local reconciliation have completed.
-		m.queuedRestore = append([]*ParsedProject(nil), projects...)
+		m.queuedRestore = append([]*ecoProject(nil), projects...)
 		return m.noticeStatus("Restore queued after saving package changes")
 	}
 	return m.startRestore(projects)
 }
 
-// startRestore restores the requested projects through the shared restore
-// planner, which adds projects affected by unrestored package edits.
-func (m *App) startRestore(projects []*ParsedProject) ui.Effect {
+// startRestore restores projects through the adapter's restore plan, which
+// adds the projects that read a file a package edit changed since the last
+// restore, in the order they reference each other.
+func (m *App) startRestore(projects []*ecoProject) ui.Effect {
+	if len(projects) == 0 {
+		return nil
+	}
+	restorer, ok := projects[0].adapter.(ecosystem.Restorer)
+	if !ok {
+		return nil
+	}
+	var all []ecosystem.Project
+	var requested []int
+	for _, p := range m.eco.projects {
+		if p.adapter != projects[0].adapter {
+			continue
+		}
+		if slices.Contains(projects, p) {
+			requested = append(requested, len(all))
+		}
+		all = append(all, p.project)
+	}
 	covered := append([]string(nil), m.pendingRestoreChanges...)
-	steps := planRestore(m.ctx.ParsedProjects, projects, covered)
+	steps := restorer.Restore(ecosystem.RestoreRequest{Projects: all, Requested: requested, Changed: covered})
 	m.ctx.Restoring = true
 	m.restoringProjects = len(steps)
 	ctx := m.lifecycle
 	report := func(int, string, string) {}
-	var names []string
-	for _, step := range steps {
-		if step.Project.FilePath != "" {
-			names = append(names, step.Project.FileName)
+	if len(steps) > 0 {
+		names := make([]string, len(steps))
+		for i, step := range steps {
+			names[i] = step.Label
 		}
-	}
-	if len(names) > 0 {
-		first := steps[slices.IndexFunc(steps, func(s restoreStep) bool { return s.Project.FilePath != "" })]
-		m.restoreJob, ctx, report = m.startToolJob(len(names), restoreCommandText(first), first.Project.FileName)
+		m.restoreJob, ctx, report = m.startToolJob(len(steps), restoreCommandText(steps[0]), steps[0].Label)
 		logging.Info("Restore started: %s", strings.Join(names, ", "))
 	}
-	return runDotnetRestoreWith(ctx, steps, covered, m.toolTimeout, report)
+	return runRestoreSteps(ctx, steps, covered, m.toolTimeout, report)
 }
 
 // restoreCommandText is a restore step's command line without the project
 // path, which the footer shows as the target.
-func restoreCommandText(step restoreStep) string {
-	parts := []string{"dotnet"}
-	for _, arg := range step.Args {
-		if arg != step.Project.FilePath {
+func restoreCommandText(step ecosystem.RestoreStep) string {
+	if len(step.Commands) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, arg := range step.Commands[0].Argv {
+		if !slices.Contains(step.Manifests, arg) {
 			parts = append(parts, arg)
 		}
 	}
@@ -354,65 +188,53 @@ func restoreProjectSuffix(name string) string {
 	return " for " + name
 }
 
-// runDotnetRestore runs every step off the event loop and continues past
-// failures, reporting the last one.
-func runDotnetRestore(ctx context.Context, steps []restoreStep, covered []string) ui.Effect {
-	return runDotnetRestoreWith(ctx, steps, covered, 0, func(int, string, string) {})
-}
-
-// runDotnetRestoreWith is runDotnetRestore with each command limited to
-// timeout (0 is the default limit) and report told as each restore starts.
-// Ending ctx stops the running restore and skips the rest.
-func runDotnetRestoreWith(ctx context.Context, steps []restoreStep, covered []string, timeout time.Duration, report func(step int, command, target string)) ui.Effect {
+// runRestoreSteps runs every step off the event loop and continues past
+// failures, reporting the last one, each command limited to timeout (0 is
+// the default limit) and report told as each restore starts. Each step is
+// planned again just before it runs (RestoreStep.Recheck). Ending ctx stops
+// the running restore and skips the rest.
+func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered []string, timeout time.Duration, report func(step int, command, target string)) ui.Effect {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return func() ui.Event {
 		var lastErr error
-		result := restoreResultMsg{covered: covered}
+		result := restoreResultMsg{covered: covered, planned: len(steps)}
 		for _, step := range steps {
-			if step.Project.FilePath != "" {
-				result.planned++
-			}
-		}
-		for _, step := range steps {
-			p := step.Project
-			if p.FilePath == "" {
-				continue
-			}
 			if ctx.Err() != nil {
 				result.stopped = true
-				result.stoppedCommand, result.stoppedTarget = restoreCommandText(step), p.FileName
+				result.stoppedCommand, result.stoppedTarget = restoreCommandText(step), step.Label
 				break
 			}
-			step = step.WithCurrentLockFile()
+			if step.Recheck != nil {
+				step = step.Recheck()
+			}
+			if len(step.Commands) == 0 {
+				continue
+			}
 			result.projects++
-			result.only = p.FileName
-			if !step.Requested {
+			result.only = step.Label
+			if step.Reason != "" {
 				result.affected++
+				logging.Info("restoring %s: %s", step.Label, step.Reason)
 			}
-			if step.ForceEvaluate {
+			if step.Regenerates {
 				result.regenerated++
-			}
-			if !step.Requested && step.Reason != "" {
-				logging.Info("restoring %s: %s", p.FileName, step.Reason)
-			}
-			if step.ForceEvaluate {
-				logging.Info("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", p.FileName)
+				logging.Info("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", step.Label)
 			}
 			command := restoreCommandText(step)
-			report(result.projects, command, p.FileName)
-			run := toolrun.Run(ctx, toolrun.Command{Argv: append([]string{"dotnet"}, step.Args...)}, toolrun.Options{Label: "Restoring " + p.FileName, Timeout: timeout})
+			report(result.projects, command, step.Label)
+			run := toolrun.Run(ctx, toolrun.Command{Argv: step.Commands[0].Argv, Dir: step.Commands[0].Dir}, toolrun.Options{Label: "Restoring " + step.Label, Timeout: timeout})
 			switch {
 			case run.Stopped():
 				result.stopped = true
-				result.stoppedCommand, result.stoppedTarget, result.stoppedAfter = command, p.FileName, run.Duration
+				result.stoppedCommand, result.stoppedTarget, result.stoppedAfter = command, step.Label, run.Duration
 			case run.Err != nil:
 				lastErr = fmt.Errorf("%w\n%s", run.Err, strings.Join(run.Tail, "\n"))
 				result.failed++
 				var timeout *toolrun.TimeoutError
 				if errors.As(run.Err, &timeout) {
-					result.timedOut, result.timeout = p.FileName, timeout.Limit
+					result.timedOut, result.timeout = step.Label, timeout.Limit
 				}
 			default:
 				result.done++
@@ -424,45 +246,4 @@ func runDotnetRestoreWith(ctx context.Context, steps []restoreStep, covered []st
 		result.err = lastErr
 		return result
 	}
-}
-
-// removeProblem explains, before the confirmation opens, why d cannot remove
-// the row of a selected shared props file: the file holds the package as a
-// global reference, which is removed from All Projects, or only as a version
-// that no project takes its reference from. Without it the removal would
-// find nothing to write and answer only "unchanged". It reads discovery
-// state alone and returns "" when the removal may proceed.
-func (m *App) removeProblem(row packageRow) string {
-	selected := m.selectedProject()
-	if selected == nil || !m.isPropsProject(selected) {
-		return ""
-	}
-	if row.ref.Global {
-		return row.ref.Name + " is a global reference; remove it from All Projects"
-	}
-	identity := func(project *ParsedProject, path string) string {
-		if resolved := project.PackageOwnerIdentities[path]; resolved != "" {
-			return snapshotOwnerKey(resolved)
-		}
-		return snapshotOwnerKey(filepath.Clean(path))
-	}
-	file := identity(selected, selected.FilePath)
-	for _, project := range m.ctx.ParsedProjects {
-		for ref := range project.Packages {
-			if strings.EqualFold(ref.Name, row.ref.Name) && identity(project, project.ReferenceFileForPackage(ref.Name)) == file {
-				return ""
-			}
-		}
-	}
-	return selected.FileName + " only sets " + row.ref.Name + "'s version; remove its reference from a project"
-}
-
-func (m *App) removePackage(pkgName string) ui.Effect {
-	selected := m.selectedProject()
-	projects := m.ctx.ParsedProjects
-	if selected != nil {
-		projects = []*ParsedProject{selected}
-	}
-	targets := declaredPackageTargets(projects, pkgName)
-	return m.startMutation("remove", pkgName, "", targets, mutationOptions{removeInherited: selected == nil, staticOwnership: true}, m.rowReloadSelection())
 }

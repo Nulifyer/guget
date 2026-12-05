@@ -188,7 +188,7 @@ func conform(t *testing.T, f *fixture) {
 	var emitMu sync.Mutex
 	var inEmit atomic.Int32
 	var concurrent bool
-	var outOfRange []string
+	var outOfRange, late []string
 	a.Assess(context.Background(), projects, func(i, j int, r ecosystem.Assessment) {
 		if inEmit.Add(1) > 1 {
 			emitMu.Lock()
@@ -202,7 +202,12 @@ func conform(t *testing.T, f *fixture) {
 			outOfRange = append(outOfRange, fmt.Sprintf("(%d, %d)", i, j))
 			return
 		}
-		calls[i][j]++
+		if r.AdvisoriesPending && calls[i][j] > 0 {
+			late = append(late, fmt.Sprintf("(%d, %d)", i, j))
+		}
+		if !r.AdvisoriesPending {
+			calls[i][j]++ // a provisional answer comes before the one that counts
+		}
 		results[i][j] = r
 	})
 
@@ -214,10 +219,16 @@ func conform(t *testing.T, f *fixture) {
 		if len(outOfRange) > 0 {
 			t.Errorf("Assess emitted for dependencies that do not exist: %s", strings.Join(outOfRange, ", "))
 		}
+		if len(late) > 0 {
+			t.Errorf("Assess emitted a provisional answer after the complete one: %s", strings.Join(late, ", "))
+		}
 		for i, p := range projects {
 			for j, d := range p.Dependencies {
 				if calls[i][j] != 1 {
-					t.Errorf("%s: %s %s: emitted %d times, want once", p.Manifest, d.Kind, d.Name, calls[i][j])
+					t.Errorf("%s: %s %s: emitted %d complete answers, want one", p.Manifest, d.Kind, d.Name, calls[i][j])
+				}
+				if i < len(results) && j < len(results[i]) && results[i][j].AdvisoriesPending {
+					t.Errorf("%s: %s %s: the last answer is provisional", p.Manifest, d.Kind, d.Name)
 				}
 			}
 		}

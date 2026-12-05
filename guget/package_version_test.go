@@ -69,38 +69,6 @@ func TestCompatibilityForTargets(t *testing.T) {
 			if got := tc.version.CompatibilityFor(tc.targets); got != tc.want {
 				t.Fatalf("compatibilityFor = %v, want %v", got, tc.want)
 			}
-			if got := versionCompatible(tc.version, tc.targets); got != tc.compatible {
-				t.Fatalf("versionCompatible = %v, want %v", got, tc.compatible)
-			}
 		})
-	}
-}
-
-// The picker, its default cursor and the Available column must reach the
-// same answer for every combination, including unknown project targets.
-func TestPickerCursorAndAvailableAgree(t *testing.T) {
-	versions := []PackageVersion{
-		packageVersionFor("4.0.0-beta", "net8.0"),
-		packageVersionFor("3.0.0", "net9.0"),
-		packageVersionFor("2.1.0", ".NETFramework4.7.2"),
-		packageVersionFor("2.0.0", ".NETStandard2.0"),
-		packageVersionFor("1.0.0"),
-	}
-	for _, targets := range []set.Set[TargetFramework]{
-		targetsOf("net8.0"), targetsOf("net8.0", "$(Unknown)"), targetsOf("$(Unknown)"),
-		targetsOf("net48"), targetsOf("net8.0-windows"), targetsOf("netstandard1.6"), targetsOf(),
-	} {
-		info := &PackageInfo{Versions: versions}
-		latest := assessPackage(info, nil, targets, UpdateTargetCompatibleStable).Candidate
-		cursor := defaultVersionCursor(versions, targets, nil, UpdateTargetCompatibleStable)
-		if latest == nil {
-			t.Fatalf("%v: no compatible version", targets.ToSlice())
-		}
-		if !versions[cursor].SemVer.Equal(latest.SemVer) {
-			t.Errorf("%v: cursor on %s, Available shows %s", targets.ToSlice(), versions[cursor].SemVer, latest.SemVer)
-		}
-		if !versionCompatible(versions[cursor], targets) {
-			t.Errorf("%v: picker marks the default %s incompatible", targets.ToSlice(), versions[cursor].SemVer)
-		}
 	}
 }

@@ -17,7 +17,7 @@ func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
 	for _, action := range []string{"escape", "replace", "disconnect"} {
 		t.Run(action, func(t *testing.T) {
 			m, _, _ := newActionTestApp(t, "")
-			m.openTransitiveDepTree()
+			m.openEcoGraph(m.selectedEco())
 			prior := m.depTree.ctx
 			if prior == nil || prior.Err() != nil {
 				t.Fatal("dependency request has no live context")
@@ -26,7 +26,7 @@ func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
 			case "escape":
 				m.depTree.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 			case "replace":
-				m.openTransitiveDepTree()
+				m.openEcoGraph(m.selectedEco())
 			case "disconnect":
 				m.Disconnect()
 			}
@@ -37,7 +37,7 @@ func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
 				t.Fatal("dependency cancellation canceled the application")
 			}
 			if action != "replace" {
-				m.openTransitiveDepTree()
+				m.openEcoGraph(m.selectedEco())
 			}
 			if m.depTree.ctx.Err() != nil || !m.depTree.active {
 				t.Fatal("a new dependency request cannot start after cancellation")
@@ -47,8 +47,9 @@ func TestDependencyViewCancelsOnlyItsOwnWork(t *testing.T) {
 	}
 }
 
-// T's dotnet list ends at the tool-timeout setting, which reaches it
-// through the overlay's context, and the tree says it timed out.
+// T's dotnet commands (the SDK check, then dotnet list) end at the
+// tool-timeout setting, which reaches them through the overlay's context,
+// and the tree says it timed out.
 func TestTransitiveTreeStopsAtTheToolTimeout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the hanging dotnet is a shell script")
@@ -62,7 +63,7 @@ func TestTransitiveTreeStopsAtTheToolTimeout(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.toolTimeout = 200 * time.Millisecond
 	m.selectProjectIndex(1)
-	effect := m.openTransitiveDepTree()
+	effect := m.openEcoGraph(m.selectedEco())
 	if effect == nil || !m.depTree.loading {
 		t.Fatalf("T: effect %v loading %v status %q", effect != nil, m.depTree.loading, m.ctx.StatusLine)
 	}
@@ -72,13 +73,13 @@ func TestTransitiveTreeStopsAtTheToolTimeout(t *testing.T) {
 	start := time.Now()
 	m.HandleEvent(effect())
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("dotnet list ran %v past a 200ms limit", elapsed)
+		t.Fatalf("dotnet ran %v past a 200ms limit", elapsed)
 	}
 	if m.depTree.err == nil || !strings.Contains(m.depTree.err.Error(), "did not finish within 200ms") {
 		t.Fatalf("err = %v", m.depTree.err)
 	}
 	// The message wraps; its end, the limit, must still show.
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Error: dotnet list") || !strings.Contains(frame, "200ms") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Error: ") || !strings.Contains(frame, "200ms") {
 		t.Errorf("the tree does not say it timed out:\n%s", frame)
 	}
 }

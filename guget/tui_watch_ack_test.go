@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -12,38 +12,26 @@ import (
 // like an external edit when the watcher reports both changes together, as it
 // does after a held update key sweeps several projects.
 func TestConsecutiveSavesToDifferentFilesDoNotReload(t *testing.T) {
-	root := t.TempDir()
+	files := map[string]string{
+		"First/First.csproj":   `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"Second/Second.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`,
+	}
+	var packages []goldenFeedPackage
+	for _, id := range []string{"A", "B"} {
+		packages = append(packages, goldenFeedPackage{id: id, versions: []goldenFeedVersion{{version: "1.0.0"}, {version: "2.0.0"}}})
+	}
+	m, messages, root := newActionTestAppFiles(t, files, packages)
 	first := filepath.Join(root, "First", "First.csproj")
 	second := filepath.Join(root, "Second", "Second.csproj")
-	mustWriteFile(t, first, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-	mustWriteFile(t, second, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="./packages"/></packageSources></configuration>`)
-	snapshot, err := scanWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := NewApp(root, snapshot, nil, BuiltFlags{SortBy: "name:asc"})
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	m.lifecycle = ctx
-	m.ctx.Width, m.ctx.Height = 140, 40
-	m.focus = focusPackages
-	for _, id := range []string{"A", "B"} {
-		m.ctx.Results[id] = nugetResult{pkg: &PackageInfo{ID: id, Versions: []PackageVersion{
-			{SemVer: ParseSemVer("2.0.0")},
-			{SemVer: ParseSemVer("1.0.0")},
-		}}}
-	}
+	m.projects.cursor = 0
 	m.rebuildPackageRows()
-	m.refreshDetail()
-	messages := make(chan ui.Event, 30)
-	m.SetSender(func(msg ui.Event) { messages <- msg })
 
 	for _, name := range []string{"A", "B"} {
 		m.selectPackageByName(name)
 		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
-		if m.ctx.Saving || m.ctx.Reloading {
-			t.Fatalf("update of %s did not reconcile locally", name)
+		finishActionReload(t, m, messages)
+		if !strings.Contains(m.ctx.StatusLine, "Updated "+name) {
+			t.Fatalf("update of %s: %q", name, m.ctx.StatusLine)
 		}
 	}
 	states := make(map[string]watchedFileState)

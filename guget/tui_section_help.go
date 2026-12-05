@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -46,7 +48,7 @@ func (s *helpOverlay) refreshView() {
 	w := s.Width()
 	innerW := w - 6
 	sections := mainKeyHelpSections()
-	if len(s.app.eco.projects) > 0 {
+	if slices.ContainsFunc(s.app.eco.projects, func(p *ecoProject) bool { return p.project.Ecosystem != ecosystem.NuGet }) {
 		// Any project outside NuGet, even in a workspace with no .NET.
 		sections = append(sections, otherEcosystemHelp(s.app.updateTarget)...)
 	}

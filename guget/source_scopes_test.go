@@ -12,24 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
-
-	ui "github.com/nulifyer/guget/internal/ui"
+	"github.com/nulifyer/guget/internal/ecosystem"
 )
-
-// isolateNuGetUser keeps user and machine NuGet configuration out of a test.
-func isolateNuGetUser(t *testing.T) {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("APPDATA", filepath.Join(home, "AppData"))
-	t.Setenv("DOTNET_CLI_HOME", home)
-	t.Setenv("NUGET_COMMON_APPLICATION_DATA", t.TempDir())
-	t.Setenv("GUGET_CONFIG", filepath.Join(home, "guget.toml"))
-}
 
 const contosoProject = `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Contoso.Lib" Version="1.0.0" /></ItemGroup></Project>`
 
@@ -218,76 +203,52 @@ func TestScopedMetadataSharesFetchesForTheSameSources(t *testing.T) {
 	}
 }
 
-// fetchTUIMetadata loads root into an App and runs its package metadata
-// fetch to completion.
-func fetchTUIMetadata(t *testing.T, root string) *App {
+// ecoProjectFile is the loaded project whose manifest is path.
+func ecoProjectFile(t *testing.T, m *App, path string) *ecoProject {
 	t.Helper()
-	snapshot, err := loadWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := NewApp(root, snapshot, nil, BuiltFlags{SortBy: "status:asc"})
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	m.lifecycle = ctx
-	m.ctx.Width, m.ctx.Height = 140, 40
-	messages := make(chan ui.Event, 64)
-	m.SetSender(func(msg ui.Event) { messages <- msg })
-	names := distinctPackageNames(snapshot.ParsedProjects, snapshot.PropsProjects)
-	m.startPackageFetch(names, true)
-	deadline := time.After(10 * time.Second)
-	for ready := 0; ready < len(names); {
-		select {
-		case msg := <-messages:
-			if _, ok := msg.(packageReadyMsg); ok {
-				ready++
-			}
-			m.HandleEvent(msg)
-		case <-deadline:
-			t.Fatal("metadata fetch did not finish")
+	for _, p := range m.eco.projects {
+		if samePath(p.project.Manifest, path) {
+			return p
 		}
 	}
-	return m
+	t.Fatalf("no project %s", path)
+	return nil
 }
 
-func resultVersions(result nugetResult) string {
-	if result.pkg == nil {
-		return "error: " + result.err.Error()
+// ecoAssessmentOf is the assessment of name in the project whose manifest
+// is path.
+func ecoAssessmentOf(t *testing.T, m *App, path, name string) ecosystem.Assessment {
+	t.Helper()
+	p := ecoProjectFile(t, m, path)
+	for i, dep := range p.project.Dependencies {
+		if dep.Name == name && i < len(p.assessments) {
+			return p.assessments[i]
+		}
 	}
+	t.Fatalf("%s has no assessment of %s", path, name)
+	return ecosystem.Assessment{}
+}
+
+func publishedVersions(a ecosystem.Assessment) string {
 	var versions []string
-	for _, v := range result.pkg.Versions {
-		versions = append(versions, v.SemVer.String())
+	for _, v := range a.Versions {
+		versions = append(versions, v.Version)
 	}
 	return strings.Join(versions, " ")
 }
 
-func TestTUIResultsHoldOnlyVersionsEveryReferencingScopeCanUse(t *testing.T) {
+// Each project is assessed from its own sources: a version only another
+// project's sources publish is not offered to it.
+func TestTUIAssessesEachProjectFromItsOwnSources(t *testing.T) {
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
-		root, _, _, _ := scopedWorkspace(t, mapping, false, false)
-		m := fetchTUIMetadata(t, root)
-		result := m.ctx.Results["Contoso.Lib"]
-		if got := resultVersions(result); got != "1.1.0 1.0.0" {
-			t.Fatalf("Secure-only package versions = %s; the public 99.0.0 is not Secure's", got)
+		root, secure, other, _ := scopedWorkspace(t, mapping, true, true)
+		m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+		a := ecoAssessmentOf(t, m, secure, "Contoso.Lib")
+		if got := publishedVersions(a); strings.Contains(got, "99.0.0") || !strings.Contains(got, "1.1.0") {
+			t.Fatalf("Secure's versions = %s; the public 99.0.0 is not Secure's", got)
 		}
-		m.rebuildPackageRows()
-		row := m.rowByName("Contoso.Lib")
-		if row == nil || row.info != result.pkg {
-			t.Fatalf("Contoso.Lib row = %+v", row)
-		}
-		if row.updateTarget == nil || row.updateTarget.SemVer.String() != "1.1.0" {
-			t.Fatalf("row update target = %v, want 1.1.0", row.updateTarget)
-		}
-
-		root, _, _, _ = scopedWorkspace(t, mapping, true, true)
-		m = fetchTUIMetadata(t, root)
-		if got := resultVersions(m.ctx.Results["Contoso.Lib"]); got != "1.1.0" {
-			t.Fatalf("versions shared by Secure and Other = %s, want only 1.1.0", got)
-		}
-
-		root, _, _, _ = scopedWorkspace(t, mapping, true, false)
-		m = fetchTUIMetadata(t, root)
-		if result := m.ctx.Results["Contoso.Lib"]; result.pkg != nil || result.err == nil {
-			t.Fatalf("no common version, but Results = %s", resultVersions(result))
+		if got := publishedVersions(ecoAssessmentOf(t, m, other, "Contoso.Lib")); got != "99.0.0 1.1.0" {
+			t.Fatalf("Other's versions = %s, want its own source's 99.0.0 1.1.0", got)
 		}
 	})
 }
@@ -295,49 +256,23 @@ func TestTUIResultsHoldOnlyVersionsEveryReferencingScopeCanUse(t *testing.T) {
 func TestSearchAddRefusesASourceTheTargetProjectCannotUse(t *testing.T) {
 	forEachSourceScoping(t, func(t *testing.T, mapping bool) {
 		root, secure, other, feeds := scopedWorkspace(t, mapping, false, false)
-		snapshot, err := loadWorkspace(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := NewApp(root, snapshot, nil, BuiltFlags{SortBy: "status:asc"})
-		m.lifecycle = context.Background()
-		var secureProject, otherProject *ParsedProject
-		for _, project := range snapshot.ParsedProjects {
-			switch project.FilePath {
-			case secure:
-				secureProject = project
-			case other:
-				otherProject = project
-			}
-		}
+		m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
 		private := feeds.source("private")
-
-		m.selectProjectByPath(other)
-		if m.searchAllows()(private.Name, private.URL, "Contoso.Lib") {
-			t.Fatal("search offers Other a result from a source its configuration does not list")
+		otherProject, secureProject := ecoProjectFile(t, m, other), ecoProjectFile(t, m, secure)
+		if ecoAddSourceProblem([]*ecoProject{secureProject}, private.URL, private.Name, "Contoso.Lib", "1.1.0") != "" {
+			t.Fatal("add to Secure from its own source refused")
 		}
-		m.selectProjectByPath(secure)
-		if !m.searchAllows()(private.Name, private.URL, "Contoso.Lib") {
-			t.Fatal("search hides Secure's own source")
+		if ecoAddSourceProblem([]*ecoProject{secureProject, otherProject}, private.URL, private.Name, "Contoso.Lib", "1.1.0") == "" {
+			t.Fatal("add to Other from a source its configuration does not list allowed")
 		}
-		m.selectProjectByPath("")
-		if !m.searchAllows()(private.Name, private.URL, "Contoso.Lib") {
-			t.Fatal("All Projects search hides a source some project may use")
-		}
-
 		before, _ := os.ReadFile(other)
-		m.search.fetchedInfo = &PackageInfo{ID: "Contoso.Lib", Versions: []PackageVersion{{SemVer: ParseSemVer("1.1.0")}}}
-		m.search.fetchedSource = "private"
-		target := AddTarget{Kind: AddTargetProject, FilePath: other}
-		m.addPackageToTargets("Contoso.Lib", "1.1.0", []mutationTarget{{project: otherProject, addTarget: &target}})
+		m.eco.addSource, m.eco.addSourceName = private.URL, private.Name
+		executeActionCmd(t, m, m.addEcoPackage("Contoso.Lib", "1.1.0", "", []*ecoProject{otherProject}))
 		if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Not added") || !strings.Contains(m.ctx.StatusLine, "private") || m.ctx.Saving {
 			t.Fatalf("add to Other from private: status=%q saving=%v", m.ctx.StatusLine, m.ctx.Saving)
 		}
 		if after, _ := os.ReadFile(other); string(after) != string(before) {
 			t.Fatal("refused add wrote the project")
-		}
-		if m.addSourceProblem("Contoso.Lib", "1.1.0", []mutationTarget{{project: secureProject}}) != "" {
-			t.Fatal("add to Secure from its own source refused")
 		}
 	})
 }
@@ -346,25 +281,39 @@ func TestSearchAddRefusesASourceTheTargetProjectCannotUse(t *testing.T) {
 // query the mapping gives to a private source alone, a private package's
 // ID, never reaches nuget.org.
 func TestSearchKeepsAPrivatelyMappedQueryFromNuGetOrg(t *testing.T) {
-	feeds := newTestFeeds(t)
-	mapping := feeds.mapping(t, map[string][]string{"corp": {"Contoso.*"}, "nuget.org": {"*"}})
+	isolateNuGetUser(t)
 	var mu sync.Mutex
 	heard := map[string][]string{}
-	service := func(name string) *NugetService {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			heard[name] = append(heard[name], r.URL.Query().Get("q"))
-			mu.Unlock()
-			io.WriteString(w, `{"data":[]}`)
+	source := func(name string) string {
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/index.json":
+				_ = json.NewEncoder(w).Encode(map[string]any{"version": "3.0.0", "resources": []map[string]string{
+					{"@id": server.URL + "/query", "@type": "SearchQueryService/3.5.0"},
+					{"@id": server.URL + "/registration/", "@type": "RegistrationsBaseUrl/3.6.0"},
+				}})
+			case "/query":
+				mu.Lock()
+				heard[name] = append(heard[name], r.URL.Query().Get("q"))
+				mu.Unlock()
+				io.WriteString(w, `{"data":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
 		}))
 		t.Cleanup(server.Close)
-		return feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), SearchBase: server.URL + "/query", SourceName: name, SourceURL: feeds.url(name)})
+		return server.URL + "/index.json"
 	}
-	m, _, _ := newActionTestApp(t, "")
-	m.ctx.NugetServices = []*NugetService{service("nuget.org"), service("corp")}
-	m.ctx.SourceMapping = mapping
-	m.selectProjectByPath("")
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/>`+
+		`<add key="nuget.org" value="`+source("nuget.org")+`"/><add key="corp" value="`+source("corp")+`"/></packageSources>`+
+		`<packageSourceMapping><packageSource key="corp"><package pattern="Contoso.*"/></packageSource>`+
+		`<packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping></configuration>`)
+	writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
 	m.openSearch()
+	m.search.ecoProjects, m.search.eco = m.eco.projects, ecosystem.NuGet
 	for _, query := range []string{"Contoso.Secret", "Json"} {
 		m.search.lastQuery = query
 		m.HandleEvent(m.search.doSearchCmd(query)())

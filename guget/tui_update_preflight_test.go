@@ -1,175 +1,144 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/set"
-	ui "github.com/nulifyer/guget/internal/ui"
+	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
-func preflightTestApp(t *testing.T) (*App, string) {
+// preflightTestApp is newActionTestApp where every version of A after
+// 1.0.0 asks for B 2.0.0 or newer, and App references A and B 1.0.0. A is
+// selected.
+func preflightTestApp(t *testing.T) (*App, chan ui.Event, string) {
 	t.Helper()
-	m, _, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
-	for i := range m.ctx.Results["A"].pkg.Versions {
-		m.ctx.Results["A"].pkg.Versions[i].DependencyGroups = []dependencyGroup{{TargetFramework: "net8.0", Dependencies: []packageDependency{{ID: "B", Range: "[2.0.0, )"}}}}
+	packages := actionTestPackages()
+	for i := range packages[0].versions[1:] {
+		packages[0].versions[i+1].deps = map[string]string{"B": "[2.0.0, )"}
 	}
-	m.rebuildPackageRows()
-	// The status sort lists B, which A's update waits for, above A.
+	m, messages, path := newActionTestAppFeed(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`, packages)
 	m.selectPackageByName("A")
-	return m, path
+	return m, messages, path
 }
 
 func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
-	m, path := preflightTestApp(t)
-	before, _ := os.ReadFile(path)
-	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.Saving {
-		t.Fatal("known direct downgrade started a write")
+	m, messages, path := preflightTestApp(t)
+	row := selectedRow(m)
+	if !strings.Contains(availableVersionText(row), "2.0.0 [deps]") {
+		t.Fatalf("candidate has no dependency warning before an update is attempted: %q", availableVersionText(row))
 	}
-	for _, text := range []string{"Update B first:", "1.0.0 -> >=2.0.0", "App.csproj"} {
-		if !m.ctx.StatusIsErr || !strings.Contains(m.renderFooter(), text) {
-			t.Fatalf("missing actionable conflict %q: %q", text, m.renderFooter())
+	detail := text.Strip(m.renderEcoDetail(row))
+	for _, want := range []string{"Update requirements", "For 2.0.0:", "App.csproj", "B >=2.0.0", "requested 1.0.0", "dependencies first"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("missing requirement %q: %s", want, detail)
 		}
 	}
-	after, _ := os.ReadFile(path)
-	if string(before) != string(after) {
+	before := readFile(t, path)
+	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); cmd != nil || m.ctx.Saving {
+		t.Fatal("known direct downgrade started a write")
+	}
+	if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Update B first: 1.0.0 -> >=2.0.0 (App.csproj)") {
+		t.Fatalf("missing actionable conflict: %q", m.ctx.StatusLine)
+	}
+	if readFile(t, path) != before {
 		t.Fatal("preflight refusal changed the project")
 	}
-	// Updating the dependency first must allow the original quick update.
-	executeActionCmd(t, m, m.applyVersion("B", "2.0.0", m.selectedProject()))
+	// Updating the dependency first allows the original quick update.
+	m.selectPackageByName("B")
+	executeActionCmd(t, m, m.applyEcoVersion(selectedRow(m), "2.0.0", scopeSelected))
+	finishActionReload(t, m, messages)
 	m.selectPackageByName("A")
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	row = selectedRow(m)
+	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "Update requirements") {
+		t.Fatal("resolved requirement remained visible")
+	}
+	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
 	if cmd == nil || !m.ctx.Saving {
 		t.Fatalf("compatible update still refused: %q", m.ctx.StatusLine)
 	}
 	executeActionCmd(t, m, cmd)
-	updated, _ := os.ReadFile(path)
+	finishActionReload(t, m, messages)
 	for _, reference := range []string{`Include="A" Version="2.0.0"`, `Include="B" Version="2.0.0"`} {
-		if !strings.Contains(string(updated), reference) {
-			t.Fatalf("missing updated reference %q in %s", reference, updated)
+		if !strings.Contains(readFile(t, path), reference) {
+			t.Fatalf("missing updated reference %q in %s", reference, readFile(t, path))
 		}
 	}
 }
 
+// a and v choose the version themselves; the dependency check does not
+// stop them.
 func TestExplicitUpdatesBypassCompatiblePreflight(t *testing.T) {
-	for _, key := range []rune{'a', 'A', 'v'} {
-		t.Run(string(key), func(t *testing.T) {
-			m, path := preflightTestApp(t)
+	for _, key := range []string{"a", "v"} {
+		t.Run(key, func(t *testing.T) {
+			m, messages, path := preflightTestApp(t)
 			var cmd ui.Effect
 			want := "3.0.0"
-			if key == 'v' {
+			if key == "v" {
 				want = "2.0.0"
-				cmd = m.applyOrConfirmUpdate("A", want, m.selectedProject())
+				cmd = m.applyEcoVersion(selectedRow(m), want, scopeSelected)
 			} else {
-				cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
+				cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"}))
 			}
 			if cmd == nil || !m.ctx.Saving {
-				t.Fatal("explicit update was refused")
+				t.Fatalf("explicit update was refused: %q", m.ctx.StatusLine)
 			}
 			executeActionCmd(t, m, cmd)
-			updated, _ := os.ReadFile(path)
-			if !strings.Contains(string(updated), `Include="A" Version="`+want+`"`) {
-				t.Fatalf("explicit version not written: %s", updated)
+			finishActionReload(t, m, messages)
+			if !strings.Contains(readFile(t, path), `Include="A" Version="`+want+`"`) {
+				t.Fatalf("explicit version not written: %s", readFile(t, path))
 			}
 		})
 	}
 }
 
 func TestAllProjectsQuickUpdatePreflightsDirectDependency(t *testing.T) {
-	m, _ := preflightTestApp(t)
-	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || m.ctx.Saving || !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Update B first:") {
+	m, _, _ := preflightTestApp(t)
+	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'U', Text: "U"})); cmd != nil || m.ctx.Saving || !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Update B first:") {
 		t.Fatalf("all-project update did not refuse known downgrade: %q", m.ctx.StatusLine)
 	}
 }
 
-func TestQuickUpdatePreflightDependencyGroups(t *testing.T) {
-	group := func(framework, expression string) dependencyGroup {
-		g := dependencyGroup{TargetFramework: framework}
-		if expression != "" {
-			g.Dependencies = []packageDependency{{ID: "b", Range: expression}}
+// The [deps] tag and the requirements section fit the terminal at every
+// width, in both themes, in a project and in All Projects.
+func TestUpdateIndicatorFrames(t *testing.T) {
+	for _, theme := range []string{"auto-dark", "auto-light"} {
+		for _, width := range []int{180, 120, 80} {
+			for _, state := range []string{"selected", "all"} {
+				t.Run(fmt.Sprintf("%s-%s-%d", theme, state, width), func(t *testing.T) {
+					initTheme(theme, false)
+					m, _, _ := preflightTestApp(t)
+					if state == "all" {
+						m.projects.cursor = 0
+					}
+					m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
+					m.rebuildPackageRows()
+					m.selectPackageByName("A")
+					m.refreshDetail()
+					frame := m.Render().Content
+					lines := strings.Split(frame, "\n")
+					if len(lines) > 30 {
+						t.Fatal("indicator frame exceeds terminal height")
+					}
+					for _, line := range lines {
+						if text.StringWidth(line) > width {
+							t.Fatal("indicator frame wraps beyond terminal width")
+						}
+					}
+					if dir := os.Getenv("GUGET_VISUAL_DIR"); dir != "" {
+						if err := os.MkdirAll(dir, 0o755); err != nil {
+							t.Fatal(err)
+						}
+						name := fmt.Sprintf("%s-%s-%dx30.ansi", theme, state, width)
+						if err := os.WriteFile(filepath.Join(dir, name), []byte(frame), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+				})
+			}
 		}
-		return g
-	}
-	tests := []struct {
-		name      string
-		groups    []dependencyGroup
-		requested string
-		target    string
-		conflict  bool
-	}{
-		{"exact group wins", []dependencyGroup{group("net8.0", "[2.0.0,)"), group(".NETStandard2.0", "1.0.0")}, "1.0.0", "net8.0", true},
-		{"exact group has no dependency", []dependencyGroup{group("net8.0", ""), group(".NETStandard2.0", "[2.0.0,)")}, "1.0.0", "net8.0", false},
-		{"all compatible groups conflict", []dependencyGroup{group(".NETStandard2.0", "[2.0.0,)"), group(".NETStandard2.1", "[3.0.0,)")}, "1.0.0", "net8.0", true},
-		{"one compatible group permits", []dependencyGroup{group(".NETStandard2.0", "[2.0.0,)"), group(".NETStandard2.1", "1.0.0")}, "1.0.0", "net8.0", false},
-		{"incompatible group ignored", []dependencyGroup{group("net9.0", "[2.0.0,)"), group(".NETStandard2.0", "1.0.0")}, "1.0.0", "net8.0", false},
-		{"unknown group is ambiguous", []dependencyGroup{group("unknownfx1.0", ""), group(".NETStandard2.0", "[2.0.0,)")}, "1.0.0", "net8.0", false},
-		{"platform group does not apply to plain target", []dependencyGroup{group("net8.0-windows", ""), group(".NETStandard2.0", "[2.0.0,)")}, "1.0.0", "net8.0", true},
-		{"exact group matches long framework name", []dependencyGroup{group(".NETFramework4.7.2", "[2.0.0,)"), group(".NETStandard2.0", "1.0.0")}, "1.0.0", "net472", true},
-		{"fallback group applies without a compatible group", []dependencyGroup{group(".NETFramework4.7.2", "[2.0.0,)")}, "1.0.0", "net8.0", true},
-		{"unknown target", []dependencyGroup{group("", "[2.0.0,)")}, "1.0.0", "$(Framework)", false},
-		{"no dependency metadata", nil, "1.0.0", "net8.0", false},
-		{"exact direct request", []dependencyGroup{group("net8.0", "[2.0.0,)")}, "[1.0.0]", "net8.0", true},
-		{"higher direct request", []dependencyGroup{group("net8.0", "[2.0.0,)")}, "3.0.0", "net8.0", false},
-		{"matching inclusive bound", []dependencyGroup{group("net8.0", "[1.0.0,)")}, "1.0.0", "net8.0", false},
-		{"matching exclusive bound", []dependencyGroup{group("net8.0", "(1.0.0,2.0.0]")}, "1.0.0", "net8.0", true},
-		{"floating direct request", []dependencyGroup{group("net8.0", "[2.0.0,)")}, "1.*", "net8.0", false},
-		{"range direct request", []dependencyGroup{group("net8.0", "[2.0.0,)")}, "[1.0.0,)", "net8.0", false},
-		{"property direct request", []dependencyGroup{group("net8.0", "[2.0.0,)")}, "$(Version)", "net8.0", false},
-		{"invalid dependency range", []dependencyGroup{group("net8.0", "[3.0.0,2.0.0)")}, "1.0.0", "net8.0", false},
-		{"empty dependency range", []dependencyGroup{group("net8.0", "(2.0.0,2.0.0)")}, "1.0.0", "net8.0", false},
-		{"unbounded lower range", []dependencyGroup{group("net8.0", "(,2.0.0]")}, "1.0.0", "net8.0", false},
-		{"floating dependency", []dependencyGroup{group("net8.0", "2.*")}, "1.0.0", "net8.0", false},
-		{"duplicate dependency metadata", []dependencyGroup{{TargetFramework: "net8.0", Dependencies: []packageDependency{{ID: "B", Range: "[2.0.0,)"}, {ID: "b", Range: "[3.0.0,)"}}}}, "1.0.0", "net8.0", false},
-		{"prerelease lower bound", []dependencyGroup{group("net8.0", "[2.0.0-rc.2,)")}, "2.0.0-rc.1", "net8.0", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			m, _ := preflightTestApp(t)
-			p := m.selectedProject()
-			p.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}, {Name: "B", Version: ParseSemVer(tt.requested), Requested: tt.requested}: {}}
-			p.TargetFrameworks = set.Set[TargetFramework]{ParseTargetFramework(tt.target): {}}
-			candidate := &PackageVersion{SemVer: ParseSemVer("2.0.0"), DependencyGroups: tt.groups}
-			got := m.quickUpdateDependencyConflict("A", candidate, scopeSelected)
-			if (got != "") != tt.conflict {
-				t.Fatalf("conflict=%q, want conflict=%v", got, tt.conflict)
-			}
-		})
-	}
-}
-
-func TestQuickUpdatePreflightScopesAndSharedConsumers(t *testing.T) {
-	for _, scope := range []string{"selected independent", "all", "selected shared", "locked independent"} {
-		t.Run(scope, func(t *testing.T) {
-			m, path := preflightTestApp(t)
-			first := m.selectedProject()
-			first.Packages = set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0")}: {}}
-			second := &ParsedProject{FilePath: filepath.Join(filepath.Dir(path), "Other.csproj"), TargetFrameworks: set.Set[TargetFramework]{ParseTargetFramework("net8.0"): {}}, Packages: set.Set[PackageReference]{{Name: "A", Version: ParseSemVer("1.0.0"), Locked: scope == "locked independent"}: {}, {Name: "B", Version: ParseSemVer("1.0.0")}: {}}}
-			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, second)
-			if scope == "selected shared" {
-				owner := filepath.Join(filepath.Dir(path), "shared.props")
-				first.PackageSources = map[string]string{"a": owner}
-				second.PackageSources = map[string]string{"a": owner}
-			}
-			action := scopeSelected
-			if scope == "all" || scope == "locked independent" {
-				action = scopeAll
-			}
-			candidate := &m.ctx.Results["A"].pkg.Versions[1]
-			conflict := m.quickUpdateDependencyConflict("A", candidate, action)
-			want := scope == "all" || scope == "selected shared"
-			if (conflict != "") != want {
-				t.Fatalf("conflict=%q want=%v", conflict, want)
-			}
-		})
-	}
-}
-
-func TestQuickUpdatePreflightAmbiguousDirectDeclarations(t *testing.T) {
-	m, _ := preflightTestApp(t)
-	m.selectedProject().Packages.Add(PackageReference{Name: "b", Version: ParseSemVer("3.0.0")})
-	if conflict := m.quickUpdateDependencyConflict("A", &m.ctx.Results["A"].pkg.Versions[1], scopeSelected); conflict != "" {
-		t.Fatalf("ambiguous declarations treated as known: %q", conflict)
 	}
 }

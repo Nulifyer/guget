@@ -159,8 +159,8 @@ func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing
 	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, "\"devDependencies\": {\n    \"left-pad\": \"^1.3.0\",") {
 		t.Errorf("package.json:\n%s", data)
 	}
-	if keys := m.eco.pending[filepath.Join(root, "ClientApp", "package.json")]; !keys[pendingKey(ecosystem.Dependency{Name: "left-pad", Kind: "devDependencies"})] {
-		t.Errorf("pending %v", m.eco.pending)
+	if keys := m.eco.edited[filepath.Join(root, "ClientApp", "package.json")]; !keys[pendingKey(ecosystem.Dependency{Name: "left-pad", Kind: "devDependencies"})] {
+		t.Errorf("pending %v", m.eco.edited)
 	}
 
 	// A package the project declares is refused.
@@ -184,7 +184,7 @@ func TestAddFromAllProjectsPicksTheEcosystem(t *testing.T) {
 	if m.search.eco != ecosystem.NPM || len(m.search.ecoProjects) != 1 {
 		t.Fatalf("after tab: eco %q projects %d", m.search.eco, len(m.search.ecoProjects))
 	}
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "NuGet [npm] libman") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "NuGet [npm] LibMan") {
 		t.Fatalf("title lacks the ecosystem strip:\n%s", frame)
 	}
 	searchFor(t, m, "left")
@@ -203,7 +203,7 @@ func TestAddFromAllProjectsPicksTheEcosystem(t *testing.T) {
 func TestNuGetOnlySearchHasNoEcosystemChoice(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	press(m, '/')
-	if !m.search.active || m.search.ecoChoices != nil || m.search.ecoMode() {
+	if !m.search.active || len(m.search.ecoChoices) > 1 {
 		t.Fatalf("NuGet-only search: active %v choices %v", m.search.active, m.search.ecoChoices)
 	}
 	if keys := m.search.FooterKeys(); len(keys) != 3 {
@@ -329,11 +329,11 @@ func TestSourcesListEveryEcosystemWithoutCredentials(t *testing.T) {
 	if !m.sources.active || !m.sources.loading || effect == nil {
 		t.Fatalf("s: active %v loading %v effect %v", m.sources.active, m.sources.loading, effect != nil)
 	}
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading other ecosystems' sources...") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading sources...") {
 		t.Errorf("no loading state:\n%s", frame)
 	}
 	follow(t, m, effect)
-	if !m.sources.active || m.sources.loading || len(m.sources.eco) != 2 {
+	if !m.sources.active || m.sources.loading || len(m.sources.eco) != 3 {
 		t.Fatalf("sources %v eco %+v", m.sources.active, m.sources.eco)
 	}
 	frame := text.Strip(m.Render().Content)

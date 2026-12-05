@@ -27,39 +27,13 @@ func (m *App) footerKeys() []kv {
 		return []kv{{"?", "help"}, {"esc/q", "quit"}}
 	}
 
-	if m.ecoSelection() {
-		return m.ecoFooterKeys()
-	}
-	return m.mainFooterKeys()
+	return m.panelFooterKeys(m.focus)
 }
 
-// ecoSelection reports whether the keys in effect are those of a project or
-// package outside NuGet: one is selected, or the workspace has no .NET.
-func (m *App) ecoSelection() bool {
-	if len(m.eco.projects) == 0 {
-		return false
-	}
-	if len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0 {
-		return true
-	}
-	switch m.focus {
-	case focusProjects:
-		return m.selectedItem().eco != nil
-	case focusPackages, focusDetail:
-		if m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) {
-			return m.packages.rows[m.packages.cursor].eco != nil
-		}
-		return m.selectedItem().eco != nil
-	}
-	return false
-}
-
-// ecoFooterKeys are the keys that work on a project or package outside
-// NuGet: the same as NuGet's, with r/R updating lockfiles or restoring
-// LibMan libraries.
-func (m *App) ecoFooterKeys() []kv { return m.ecoFooterKeysFor(m.focus) }
-
-func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
+// panelFooterKeys are the keys of the focused panel. r/R restores NuGet
+// and LibMan projects and updates the other ecosystems' lockfiles
+// (ecoRefreshKeys).
+func (m *App) panelFooterKeys(focus focusPanel) []kv {
 	switch focus {
 	case focusProjects:
 		return []kv{
@@ -99,58 +73,6 @@ func (m *App) ecoFooterKeysFor(focus focusPanel) []kv {
 			{"?", "help"},
 			{"esc/q", "quit"},
 		}
-	}
-	return m.mainFooterKeysFor(focus)
-}
-
-// mainFooterKeys are the main screen's keys for the focused panel.
-func (m *App) mainFooterKeys() []kv { return m.mainFooterKeysFor(m.focus) }
-
-func (m *App) mainFooterKeysFor(focus focusPanel) []kv {
-	switch focus {
-	case focusProjects:
-		return []kv{
-			{"tab/↑↓", "nav"},
-			{"enter", "packages"},
-			{"^r", "reload"},
-			tuiActionKey("r/R"),
-			{"T", "deps"},
-			tuiActionKey("/"),
-			{"?", "help"},
-			{"esc/q", "quit"},
-		}
-
-	case focusPackages:
-		// The same in All Projects, where u and U both reach every project:
-		// the hints must not change with the selected project.
-		return []kv{
-			{"tab/↑↓", "nav"},
-			tuiActionKey("u/U"),
-			tuiActionKey("a/A"),
-			{"v", "version"},
-			tuiActionKey("d"),
-			{"o/O", "sort/dir"},
-			{"t/T", "deps"},
-			{"n", "notes"},
-			{"^r", "reload"},
-			tuiActionKey("r/R"),
-			tuiActionKey("/"),
-			{"?", "help"},
-			{"esc/q", "quit"},
-		}
-
-	case focusDetail:
-		return []kv{
-			{"tab", "focus"},
-			{"↑↓", "scroll"},
-			{"v", "version"},
-			{"n", "notes"},
-			{"^r", "reload"},
-			tuiActionKey("r/R"),
-			{"?", "help"},
-			{"esc/q", "quit"},
-		}
-
 	case focusLog:
 		return []kv{
 			{"tab", "focus"},
@@ -201,9 +123,8 @@ func packHints(keys []kv, width int) [][]kv {
 var hintDropOrder = []string{"/", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter", "esc/q"}
 
 // footerHints are the key hint lines. Their height is that of the tallest
-// panel's NuGet hints (or the other ecosystems' when there is no .NET), so
-// neither moving the focus between panels nor moving between a NuGet row
-// and an npm row resizes the panels; hints that do not fit give way.
+// panel's hints, so moving the focus between panels does not resize them;
+// hints that do not fit give way.
 func (m *App) footerHints() [][]kv {
 	keys := m.footerKeys()
 	w := m.layoutWidth() - 4
@@ -211,10 +132,7 @@ func (m *App) footerHints() [][]kv {
 	if m.overlayActive() || m.compactLogs() {
 		return lines
 	}
-	reference := m.mainFooterKeysFor
-	if len(m.eco.projects) > 0 && len(m.ctx.ParsedProjects) == 0 && len(m.ctx.PropsProjects) == 0 {
-		reference = m.ecoFooterKeysFor
-	}
+	reference := m.panelFooterKeys
 	height := len(packHints(reference(m.focus), w))
 	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
 		height = max(height, len(packHints(reference(focus), w)))

@@ -30,6 +30,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		where = append(where, dep.Kind)
 	}
 	s.WriteString(styleSubtle.Render(strings.Join(where, " · ")) + "\n\n")
+	s.WriteString(m.renderUpdateNotes(e, w))
 
 	// What the registry says about the package, fetched once in the
 	// background, as NuGet's detail shows its description.
@@ -182,15 +183,75 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleSubtle.Render(wordWrap(ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
 	}
 	s.WriteString(renderDetailAvailable(e.Row))
-	if dep.Source != "" && dep.Role != ecosystem.RoleVendored {
+	s.WriteString(renderDetailPlatforms(e.Row))
+	if model.FromRegistry(dep) && dep.Role != ecosystem.RoleVendored {
 		source := dep.Source
 		if a := e.Assessment; a != nil && a.Source != "" {
 			source = a.Source
 		}
-		s.WriteString(styleMuted.Render("Source") + "\n")
-		s.WriteString(styleSubtle.Render(logging.RedactURL(source)) + "\n")
+		if source != "" {
+			s.WriteString(styleMuted.Render("Source") + "\n")
+			s.WriteString(styleSubtle.Render(logging.RedactURL(source)) + "\n")
+		}
 	}
 	return s.String()
+}
+
+// renderUpdateNotes says what an update of the row meets first: a pin u
+// asks before moving, an installed version the projects cannot use, and
+// the packages the update waits for (the [deps] tag).
+func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
+	var s strings.Builder
+	if len(e.Unusable) > 0 {
+		// The row can still read as up to date; say what restore will meet.
+		var installs []string
+		for _, u := range e.Unusable {
+			reason := notUsableReason(e.Row, u.Version)
+			if len(e.refs) > 1 && u.Project != "" {
+				reason = strings.TrimSuffix(reason, ".") + " (" + filepath.Base(u.Project) + ")."
+			}
+			installs = append(installs, reason)
+		}
+		s.WriteString(styleYellow.Render("Installed version not usable") + "\n")
+		s.WriteString(detailText(strings.Join(installs, " ")+" v marks the versions that do.", w) + "\n\n")
+	}
+	if len(e.Blockers) > 0 {
+		s.WriteString(styleYellowBold.Render("Update requirements") + "\n")
+		s.WriteString(styleText.Render("For "+e.Update+":") + "\n")
+		last := ""
+		for _, b := range e.Blockers {
+			if b.Project != last {
+				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
+				last = b.Project
+			}
+			s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Minimum) + "\n")
+			s.WriteString(styleMuted.Render("  requested "+b.Requested) + "\n")
+		}
+		s.WriteString(detailText("Update these dependencies first, then press u again.", w) + "\n")
+		s.WriteString(styleMuted.Render("v/a can override this check; restore and test afterward.") + "\n\n")
+	}
+	return s.String()
+}
+
+// renderDetailPlatforms lists the platforms the offered version supports,
+// when the registry says (NuGet's target frameworks).
+func renderDetailPlatforms(mr model.Row) string {
+	if mr.Assessment == nil || mr.Offer.Candidate == "" {
+		return ""
+	}
+	v := mr.Versioning()
+	for _, pv := range mr.Assessment.Versions {
+		if c, ok := v.Compare(pv.Version, mr.Offer.Candidate); !ok || c != 0 || len(pv.Platforms) == 0 {
+			continue
+		}
+		var s strings.Builder
+		s.WriteString(styleMuted.Render("Frameworks") + "\n")
+		for _, platform := range pv.Platforms {
+			s.WriteString(styleSubtle.Render("  "+platform) + "\n")
+		}
+		return s.String() + "\n"
+	}
+	return ""
 }
 
 // renderEcoDeclarations lists the declarations of a row merged from several
@@ -208,7 +269,14 @@ func (m *App) renderEcoDeclarations(e *ecoRow) string {
 			names[i] = m.relativePath(ref.project.project.Manifest)
 		}
 	}
-	return m.renderDeclarations(e.Row, names, nil)
+	return m.renderDeclarations(e.Row, names, func(ref model.Ref) string {
+		for _, b := range e.Blockers {
+			if b.Project == ref.Project.Manifest {
+				return styleYellow.Render(blockersTag)
+			}
+		}
+		return ""
+	})
 }
 
 // renderEcoAdvisory is one advisory in the detail: severity and ID, then

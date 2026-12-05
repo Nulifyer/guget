@@ -75,7 +75,7 @@ func (a *Adapter) scopeOf(project ecosystem.Project) (scope, error) {
 // metadata is name's metadata from the sources the project may get it
 // from, from the adapter's cache when Assess already fetched it.
 func (s scope) metadata(ctx context.Context, name string) feed.PackageMetadata {
-	return feed.IntersectScopedMetadata(s.scopes, s.adapter.scopedMetadata(ctx, s.services, s.sources.Mapping, name, s.scopes))
+	return feed.IntersectScopedMetadata(s.scopes, s.adapter.scopedMetadata(ctx, s.services, s.sources.Mapping, name, s.scopes, nil))
 }
 
 // Search asks every HTTP source the project restores from, in parallel,
@@ -86,6 +86,18 @@ func (s scope) metadata(ctx context.Context, name string) feed.PackageMetadata {
 // private sources alone, which names a private package, is not sent to
 // nuget.org (SearchServices).
 func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query string, limit int) ([]ecosystem.SearchResult, error) {
+	return a.SearchPrerelease(ctx, project, query, limit, false)
+}
+
+var _ ecosystem.PrereleaseSearcher = (*Adapter)(nil)
+
+// SearchPrerelease is Search with prereleases when prerelease is set. Each
+// source the project may use is asked, except nuget.org for a query that
+// names a privately mapped package (SearchServices), and a result is kept
+// only when package source mapping lets the source that found it supply
+// that package to the project. A package found on two sources is listed
+// for each.
+func (a *Adapter) SearchPrerelease(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool) ([]ecosystem.SearchResult, error) {
 	s, err := a.scopeOf(project)
 	if err != nil {
 		return nil, err
@@ -93,9 +105,10 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	if len(s.services) == 0 {
 		return nil, errors.New("no HTTP NuGet source to search")
 	}
-	services := SearchServices(s.services, query, func(service *feed.NugetService, id string) bool {
+	allows := func(service *feed.NugetService, id string) bool {
 		return len(nugetconfig.EligibleServices(s.sources.Mapping, []*feed.NugetService{service}, s.index, id)) > 0
-	})
+	}
+	services := SearchServices(s.services, query, allows)
 	answers := make([][]feed.SearchResult, len(services))
 	errs := make([]error, len(services))
 	var wg sync.WaitGroup
@@ -103,7 +116,7 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			answers[i], errs[i] = service.SearchContext(ctx, query, limit)
+			answers[i], errs[i] = service.SearchOptionsContext(ctx, query, limit, prerelease)
 		}()
 	}
 	wg.Wait()
@@ -111,12 +124,12 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	seen := make(map[string]bool)
 	for i, answer := range answers {
 		for _, r := range answer {
-			key := strings.ToLower(r.ID)
-			if seen[key] {
+			key := strings.ToLower(r.ID) + "\x00" + services[i].SourceURL()
+			if seen[key] || !allows(services[i], r.ID) {
 				continue
 			}
 			seen[key] = true
-			result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: services[i].SourceURL()}
+			result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: services[i].SourceURL(), SourceName: services[i].SourceName()}
 			if r.TotalDownloads != nil {
 				result.Downloads = *r.TotalDownloads
 			}
@@ -132,6 +145,37 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 		results = results[:limit]
 	}
 	return results, nil
+}
+
+var _ ecosystem.SourceGate = (*Adapter)(nil)
+
+// MaySupply reports whether source is one of the project's sources and
+// package source mapping lets it supply name: for an imported file, to
+// every project that uses the file.
+func (a *Adapter) MaySupply(project ecosystem.Project, source, name string) bool {
+	s, err := a.scopeOf(project)
+	if err != nil {
+		return false
+	}
+	for _, index := range s.scopes {
+		found := false
+		for _, service := range nugetconfig.EligibleServices(s.sources.Mapping, s.services, index, name) {
+			if sameSourceURL(service.SourceURL(), source) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// sameSourceURL compares two source URLs as NuGet configuration spells
+// them: without case, and with or without a trailing slash.
+func sameSourceURL(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/"))
 }
 
 // Package is what the sources the project may get name from say about it.
@@ -162,7 +206,9 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		out.Homepage = ""
 	}
 	for author := range info.Authors {
-		out.Authors = append(out.Authors, author)
+		if author = strings.TrimSpace(author); author != "" {
+			out.Authors = append(out.Authors, author)
+		}
 	}
 	sort.Strings(out.Authors)
 	if info.Deprecated {

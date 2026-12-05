@@ -86,7 +86,7 @@ func (m *App) bindMouse(v *ui.Frame, layout mouseLayout) {
 			layout.projectPaths = append(layout.projectPaths, itemKey(item))
 		}
 		for _, row := range m.packages.rows {
-			layout.packageNames = append(layout.packageNames, row.ref.Name)
+			layout.packageNames = append(layout.packageNames, row.name)
 		}
 	}
 	// OSC 8 links are discovered from the final rendered frame, after panel
@@ -317,12 +317,12 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 					m.selectPackageIndex(index)
 				} else {
 					name := input.layout.packageNames[index]
-					if index < len(m.packages.rows) && m.packages.rows[index].ref.Name == name {
+					if index < len(m.packages.rows) && m.packages.rows[index].name == name {
 						m.selectPackageIndex(index)
 						break
 					}
 					for i, row := range m.packages.rows {
-						if strings.EqualFold(row.ref.Name, name) {
+						if strings.EqualFold(row.name, name) {
 							m.selectPackageIndex(i)
 							break
 						}

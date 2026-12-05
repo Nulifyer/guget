@@ -112,14 +112,14 @@ func TestDetailShowsAdapterNotes(t *testing.T) {
 	}
 }
 
-// NuGet rows reach the shared sections through the converter: a version
+// NuGet rows come from the adapter like every other ecosystem's: a version
 // the frameworks cannot use is Offer.Skipped and what a writes, with the
 // change it makes.
 func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/></ItemGroup></Project>`)
 	m.selectPackageByName("A")
 	row := selectedRow(m)
-	mr := m.nugetDetailRow(row)
+	mr := row.model()
 	if mr.Ecosystem != ecosystem.NuGet || mr.Name != "A" || len(mr.Refs) != 1 || mr.Dep.Spec != "1.0.0" {
 		t.Fatalf("converted row = %+v", mr)
 	}

@@ -1,85 +1,65 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-func newActionTestApp(t *testing.T, content string) (*App, chan ui.Event, string) {
+// namedRow is the package row of name in the selected project.
+func namedRow(t *testing.T, m *App, name string) packageRow {
 	t.Helper()
-	root := t.TempDir()
-	path := filepath.Join(root, "App.csproj")
-	if content == "" {
-		content = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`
+	return m.packages.rows[rowNamed(t, m, name)]
+}
+
+// addToSelected adds name at version to the selected project.
+func addToSelected(m *App, name, version string) ui.Effect {
+	return m.addEcoPackage(name, version, "", []*ecoProject{m.selectedEco()})
+}
+
+// removeNamed removes every declaration of name the selected view lists.
+func removeNamed(t *testing.T, m *App, name string) ui.Effect {
+	t.Helper()
+	return m.removeEcoPackage(name, m.ecoRemoveRefs(namedRow(t, m, name).eco))
+}
+
+// applyNamed writes version for name in the selected project.
+func applyNamed(t *testing.T, m *App, name, version string) ui.Effect {
+	t.Helper()
+	return m.applyEcoVersion(namedRow(t, m, name), version, scopeSelected)
+}
+
+// openPicker opens the version picker of the selected package once its
+// versions arrive.
+func openPicker(t *testing.T, m *App) {
+	t.Helper()
+	executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'v'})))
+	if !m.ecoPicker.active {
+		t.Fatalf("version picker did not open: %q", m.ctx.StatusLine)
 	}
-	mustWriteFile(t, path, content)
-	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="./packages"/></packageSources></configuration>`)
-	snapshot, err := scanWorkspace(root)
+}
+
+// declaredVersions reads each PackageReference's Version from path.
+func declaredVersions(t *testing.T, path string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewApp(root, snapshot, nil, BuiltFlags{SortBy: "status:asc"})
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	m.lifecycle = ctx
-	m.ctx.Width, m.ctx.Height = 140, 40
-	m.focus = focusPackages
-	m.projects.cursor = 1
-	for _, id := range []string{"A", "B", "C"} {
-		m.ctx.Results[id] = nugetResult{pkg: &PackageInfo{ID: id, Versions: []PackageVersion{
-			{SemVer: ParseSemVer("3.0.0"), Frameworks: []TargetFramework{ParseTargetFramework("net9.0")}},
-			{SemVer: ParseSemVer("2.0.0"), Frameworks: []TargetFramework{ParseTargetFramework("net8.0")}},
-			{SemVer: ParseSemVer("1.0.0")},
-		}}}
+	versions := map[string]string{}
+	for _, match := range regexp.MustCompile(`PackageReference Include="([^"]+)"(?: Version="([^"]*)")?`).FindAllStringSubmatch(string(data), -1) {
+		versions[match[1]] = match[2]
 	}
-	m.rebuildPackageRows()
-	m.refreshDetail()
-	messages := make(chan ui.Event, 30)
-	m.SetSender(func(msg ui.Event) { messages <- msg })
-	return m, messages, path
+	return versions
 }
-
-func executeActionCmd(t *testing.T, m *App, cmd ui.Effect) {
-	t.Helper()
-	if cmd == nil {
-		return
-	}
-	msg := cmd()
-	if batch, ok := msg.(ui.Effects); ok {
-		for _, cmd := range batch {
-			executeActionCmd(t, m, cmd)
-		}
-		return
-	}
-	next := m.HandleEvent(msg)
-	executeActionCmd(t, m, next)
-}
-
-func finishActionReload(t *testing.T, m *App, messages <-chan ui.Event) {
-	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
-	for m.ctx.Reloading {
-		select {
-		case msg := <-messages:
-			cmd := m.HandleEvent(msg)
-			executeActionCmd(t, m, cmd)
-		case <-deadline.C:
-			t.Fatal("reload did not finish")
-		}
-	}
-}
-
-func selectedActionPackage(m *App) string { return m.packageSelection().name }
 
 func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 	for _, key := range []rune{'u', 'U', 'a', 'A'} {
@@ -101,21 +81,14 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 					t.Fatal("repeat scheduled an overlapping write")
 				}
 				executeActionCmd(t, m, cmd)
-				if m.ctx.Saving || m.ctx.Reloading {
-					t.Fatal("successful write did not reconcile locally")
-				}
 				finishActionReload(t, m, messages)
 				if m.packages.cursor != 0 {
 					t.Fatalf("cursor=%d, want row 0", m.packages.cursor)
 				}
 			}
-			project, err := ParseCsproj(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for ref := range project.Packages {
-				if ref.Version.String() != wantVersion {
-					t.Fatalf("%s=%s, want %s", ref.Name, ref.Version.String(), wantVersion)
+			for name, version := range declaredVersions(t, path) {
+				if version != wantVersion {
+					t.Fatalf("%s=%s, want %s", name, version, wantVersion)
 				}
 			}
 			if m.handleKey(ui.KeyPress(ui.Key{Code: key, IsRepeat: true})) != nil || m.ctx.Saving || m.ctx.Reloading {
@@ -128,7 +101,7 @@ func TestRepeatedQuickUpdatesProcessEveryPackage(t *testing.T) {
 func TestMutationSelectionPolicies(t *testing.T) {
 	t.Run("add selects new package", func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
-		executeActionCmd(t, m, m.addPackageToProject("C", "1.0.0", m.selectedProject()))
+		executeActionCmd(t, m, addToSelected(m, "C", "1.0.0"))
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "C" {
 			t.Fatalf("selected=%s", selectedActionPackage(m))
@@ -136,7 +109,7 @@ func TestMutationSelectionPolicies(t *testing.T) {
 	})
 	t.Run("remove keeps neighboring row", func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`)
-		executeActionCmd(t, m, m.removePackage("A"))
+		executeActionCmd(t, m, removeNamed(t, m, "A"))
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "B" || m.packages.cursor != 0 {
 			t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
@@ -144,7 +117,7 @@ func TestMutationSelectionPolicies(t *testing.T) {
 	})
 	t.Run("remove last package", func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-		executeActionCmd(t, m, m.removePackage("A"))
+		executeActionCmd(t, m, removeNamed(t, m, "A"))
 		finishActionReload(t, m, messages)
 		if len(m.packages.rows) != 0 || m.packages.cursor != 0 {
 			t.Fatalf("rows=%v cursor=%d", m.packages.rows, m.packages.cursor)
@@ -152,9 +125,9 @@ func TestMutationSelectionPolicies(t *testing.T) {
 	})
 	t.Run("version picker preserves identity", func(t *testing.T) {
 		m, messages, _ := newActionTestApp(t, "")
-		m.openVersionPicker()
-		m.picker.cursor = 1
-		executeActionCmd(t, m, m.picker.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+		openPicker(t, m)
+		m.ecoPicker.cursor = 1
+		executeActionCmd(t, m, m.ecoPicker.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "A" || m.packages.cursor != 1 {
 			t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
@@ -172,9 +145,14 @@ func TestMutationSelectionPolicies(t *testing.T) {
 	})
 	t.Run("ordinary reload preserves identity", func(t *testing.T) {
 		m, messages, path := newActionTestApp(t, "")
-		if err := UpdatePackageVersion(path, "A", "2.0.0"); err != nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
 			t.Fatal(err)
 		}
+		mustWriteFile(t, path, strings.Replace(string(data), `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1))
+		// The user has chosen A; the list no longer follows its top row.
+		m.movePackageCursor(1)
+		m.movePackageCursor(-1)
 		m.requestReload(reloadRequestedMsg{reason: "manual reload"})
 		finishActionReload(t, m, messages)
 		if selectedActionPackage(m) != "A" || m.packages.cursor != 1 {
@@ -189,7 +167,7 @@ func TestFailedOrNoOpWritesReleaseSavingState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executeActionCmd(t, m, m.applyVersion("A", "$(Unsupported)", m.selectedProject()))
+	executeActionCmd(t, m, applyNamed(t, m, "A", "$(Unsupported)"))
 	if m.ctx.Saving || m.ctx.Reloading || selectedActionPackage(m) != "A" || !m.ctx.StatusIsErr {
 		t.Fatalf("state=%+v", m.ctx)
 	}
@@ -197,7 +175,7 @@ func TestFailedOrNoOpWritesReleaseSavingState(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatal("failed write changed project")
 	}
-	executeActionCmd(t, m, m.applyVersion("A", "1.0.0", m.selectedProject()))
+	executeActionCmd(t, m, applyNamed(t, m, "A", "1.0.0"))
 	if m.ctx.Saving || m.ctx.Reloading {
 		t.Fatal("no-op write did not release saving state")
 	}
@@ -211,9 +189,10 @@ func TestFailedOrNoOpWritesReleaseSavingState(t *testing.T) {
 
 func TestWatcherReloadWaitsForMutation(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, "")
+	generation := m.workspaceGeneration
 	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'}))
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{"App.csproj"}})
-	if m.ctx.Reloading || !m.hasPendingReload || m.workspaceGeneration != 0 {
+	if m.ctx.Reloading || !m.hasPendingReload || m.workspaceGeneration != generation {
 		t.Fatal("watcher reloaded during a write")
 	}
 	executeActionCmd(t, m, cmd)
@@ -253,10 +232,10 @@ func TestKeyReleasesDoNotNavigateOrMutate(t *testing.T) {
 			t.Fatalf("release caused action: %+v", key)
 		}
 	}
-	m.openVersionPicker()
-	m.picker.cursor = 1
+	openPicker(t, m)
+	m.ecoPicker.cursor = 1
 	cmd := m.HandleEvent(ui.KeyRelease(ui.Key{Code: ui.KeyEnter}))
-	if cmd != nil || !m.picker.active || m.ctx.Saving {
+	if cmd != nil || !m.ecoPicker.active || m.ctx.Saving {
 		t.Fatal("release applied version picker")
 	}
 }
@@ -269,7 +248,7 @@ func TestGlobalInterruptAndModalEscape(t *testing.T) {
 			case "help":
 				m.help.active = true
 			case "picker":
-				m.openVersionPicker()
+				openPicker(t, m)
 			case "search":
 				m.search.active = true
 			case "confirm":
@@ -318,50 +297,51 @@ func TestSortAndNavigationAliases(t *testing.T) {
 func TestMetadataRepliesPreserveSelectedPackage(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.movePackageCursor(1)
-	cmd := m.HandleEvent(packageReadyMsg{generation: m.workspaceGeneration, name: "A", result: nugetResult{pkg: &PackageInfo{ID: "A", Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0")}}}}})
-	executeActionCmd(t, m, cmd)
-	if selectedActionPackage(m) != "B" || m.packages.cursor != 0 {
+	row := namedRow(t, m, "A")
+	key := ecoPackageKey(row.eco.project(), row.eco.Dep.Source, "A")
+	cursor := m.packages.cursor
+	executeActionCmd(t, m, m.HandleEvent(ecoPackageMsg{key: key, info: ecosystem.PackageInfo{Name: "A", Versions: []ecosystem.PublishedVersion{{Version: "1.0.0"}}}}))
+	if selectedActionPackage(m) != "B" || m.packages.cursor != cursor {
 		t.Fatalf("selected=%s cursor=%d", selectedActionPackage(m), m.packages.cursor)
 	}
 }
 
 func TestTUIBulkAddUsesOneCentralTransaction(t *testing.T) {
-	m, messages, first := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
-	root := filepath.Dir(first)
+	files := map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>`,
+		"App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+		"Second.csproj":            `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+	}
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
 	central := filepath.Join(root, "Directory.Packages.props")
-	second := filepath.Join(root, "Second.csproj")
-	mustWriteFile(t, central, `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>`)
-	mustWriteFile(t, second, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
-	snapshot, err := scanWorkspace(root)
-	if err != nil {
-		t.Fatal(err)
+	var targets []*ecoProject
+	for _, item := range m.projects.items {
+		if !item.isAll() && item.eco != nil {
+			targets = append(targets, item.eco)
+		}
 	}
-	m.applyWorkspaceSnapshot(snapshot)
-	m.projects.cursor = 0
-	items := make([]projectPickItem, 0, len(snapshot.ParsedProjects))
-	for _, project := range snapshot.ParsedProjects {
-		items = append(items, projectPickItem{project: project, selected: true})
+	if len(targets) != 2 {
+		t.Fatalf("projects=%d", len(targets))
 	}
-	m.projectPick = projectPicker{sectionBase: sectionBase{app: m, active: true}, pkgName: "C", version: "2.0.0", items: items}
-	cmd := m.projectPick.confirmSelection()
+	selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
+	cmd := m.addEcoPackage("C", "2.0.0", "", targets)
 	if cmd == nil || !m.ctx.Saving {
 		t.Fatal("bulk add did not start")
 	}
 	msg := cmd()
 	result := actionWriteResult(t, msg)
-	if result.err != nil || result.written != 3 {
+	if result.err != nil || result.problem != "" || result.written != 3 {
 		t.Fatalf("bulk result=%+v", result)
 	}
-	m.HandleEvent(msg)
+	executeActionCmd(t, m, m.HandleEvent(msg))
 	finishActionReload(t, m, messages)
 	data, _ := os.ReadFile(central)
 	if strings.Count(string(data), "PackageVersion Include=") != 1 {
 		t.Fatalf("central=%s", data)
 	}
-	for _, path := range []string{first, second} {
-		data, _ := os.ReadFile(path)
-		if !strings.Contains(string(data), `PackageReference Include="C" />`) {
-			t.Fatalf("project=%s", data)
+	for _, name := range []string{"App.csproj", "Second.csproj"} {
+		if version, ok := declaredVersions(t, filepath.Join(root, name))["C"]; !ok || version != "" {
+			t.Fatalf("%s: C declared %v with version %q", name, ok, version)
 		}
 	}
 	if selectedActionPackage(m) != "C" {
@@ -370,60 +350,50 @@ func TestTUIBulkAddUsesOneCentralTransaction(t *testing.T) {
 }
 
 func TestBulkUpdateSkipsLockedProjects(t *testing.T) {
-	m, messages, path := newActionTestApp(t, "")
-	locked := filepath.Join(filepath.Dir(path), "Locked.csproj")
-	mustWriteFile(t, locked, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
-	snapshot, err := scanWorkspace(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		"App.csproj":    `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"Locked.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`,
 	}
-	m.applyWorkspaceSnapshot(snapshot)
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
+	m.selectPackageByName("A")
 	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'}))
 	if cmd == nil {
-		t.Fatal("no workspace update command")
+		t.Fatalf("no workspace update command: %q", m.ctx.StatusLine)
 	}
-	msg := cmd()
-	result := actionWriteResult(t, msg)
-	if result.err != nil || result.skipped != 1 {
-		t.Fatalf("result=%+v", result)
-	}
-	m.HandleEvent(msg)
+	executeActionCmd(t, m, cmd)
 	finishActionReload(t, m, messages)
 	for _, detail := range []string{"Updated A to 2.0.0", "1 file", "1 pinned skipped"} {
 		if !strings.Contains(m.ctx.StatusLine, detail) {
 			t.Fatalf("bulk result omits %q: %q", detail, m.ctx.StatusLine)
 		}
 	}
-	data, _ := os.ReadFile(locked)
-	if !strings.Contains(string(data), `Version="[1.0.0]"`) {
+	if declaredVersions(t, filepath.Join(root, "Locked.csproj"))["A"] != "[1.0.0]" {
 		t.Fatal("changed pinned project")
 	}
-	data, _ = os.ReadFile(path)
-	if !strings.Contains(string(data), `Include="A" Version="2.0.0"`) {
-		t.Fatalf("project=%s", data)
+	if declaredVersions(t, filepath.Join(root, "App.csproj"))["A"] != "2.0.0" {
+		t.Fatal("unpinned project was not updated")
 	}
 }
 
 func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 	t.Run("selected versus all projects", func(t *testing.T) {
-		m, messages, path := newActionTestApp(t, "")
-		other := filepath.Join(filepath.Dir(path), "Other.csproj")
-		mustWriteFile(t, other, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
-		snapshot, err := scanWorkspace(filepath.Dir(path))
-		if err != nil {
-			t.Fatal(err)
+		files := map[string]string{
+			"App.csproj":   `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`,
+			"Other.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
 		}
-		m.applyWorkspaceSnapshot(snapshot)
-		m.selectProjectByPath(path)
-		m.rebuildPackageRows()
+		m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+		other := filepath.Join(root, "Other.csproj")
+		selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
+		m.selectPackageByName("A")
 		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})))
 		finishActionReload(t, m, messages)
 		data, _ := os.ReadFile(other)
 		if !strings.Contains(string(data), `Version="1.0.0"`) {
 			t.Fatal("lowercase u changed another project")
 		}
+		// A is up to date here now; U still reaches the other project.
 		m.selectPackageByName("A")
 		executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})))
 		finishActionReload(t, m, messages)
@@ -453,12 +423,17 @@ func TestSortingDuringSavePreservesLaterSelection(t *testing.T) {
 
 func TestFailedWriteReloadPreservesSelectionAndError(t *testing.T) {
 	m, messages, path := newActionTestApp(t, "")
+	// The user has chosen A; the list no longer follows its top row.
+	m.movePackageCursor(1)
+	m.movePackageCursor(-1)
 	selection := m.rowReloadSelection()
 	// A failed rollback can leave a changed file. Reload disk state without
 	// treating the failed action as a successful quick update.
-	if err := UpdatePackageVersion(path, "A", "2.0.0"); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	mustWriteFile(t, path, strings.Replace(string(data), `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1))
 	m.ctx.Saving = true
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{path}})
 	m.HandleEvent(writeResultMsg{err: errors.New("injected rollback failure"), written: 1, reload: true, selection: selection})
@@ -470,52 +445,45 @@ func TestFailedWriteReloadPreservesSelectionAndError(t *testing.T) {
 
 func actionWriteResult(t *testing.T, msg ui.Event) writeResultMsg {
 	t.Helper()
-	switch result := msg.(type) {
-	case writeResultMsg:
-		return result
-	case mutationReconciledMsg:
-		return result.writeResultMsg
-	default:
+	result, ok := msg.(writeResultMsg)
+	if !ok {
 		t.Fatalf("unexpected write completion %T", msg)
-		return writeResultMsg{}
 	}
+	return result
 }
 
 func TestTUIActionsIgnoreUnrelatedEvaluationTargets(t *testing.T) {
 	for _, verb := range []string{"update", "remove"} {
 		t.Run(verb, func(t *testing.T) {
-			m, _, path := newActionTestApp(t, "")
-			// This project cannot be evaluated. It has no declared reference to A,
-			// so it must not participate in the TUI action or delay its completion.
-			m.ctx.ParsedProjects = append(m.ctx.ParsedProjects, &ParsedProject{
-				FileName: "Unrelated.csproj", FilePath: filepath.Join(filepath.Dir(path), "missing", "Unrelated.csproj"),
-				RequiresEvaluation: true, Packages: set.Set[PackageReference]{{Name: "Other", Version: ParseSemVer("1.0.0")}: {}},
-			})
+			// Unrelated.csproj does not declare A, so it takes no part in
+			// All Projects' action on A.
+			files := map[string]string{
+				"App.csproj":       `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+				"Unrelated.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`,
+			}
+			m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
+			path := filepath.Join(root, "App.csproj")
 			m.projects.cursor = 0
 			m.rebuildPackageRows()
 			var cmd ui.Effect
 			if verb == "update" {
-				cmd = m.applyVersion("A", "2.0.0", nil)
+				cmd = applyNamed(t, m, "A", "2.0.0")
 			} else {
-				cmd = m.removePackage("A")
+				cmd = removeNamed(t, m, "A")
 			}
 			if cmd == nil {
 				t.Fatal("action did not start")
 			}
-			msg := cmd()
-			result := actionWriteResult(t, msg)
-			if result.err != nil || result.written != 1 {
+			result := actionWriteResult(t, cmd())
+			if result.err != nil || result.problem != "" || result.written != 1 {
 				t.Fatalf("result=%+v", result)
 			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			versions := declaredVersions(t, path)
+			if verb == "update" && versions["A"] != "2.0.0" {
+				t.Fatalf("update not written: %v", versions)
 			}
-			if verb == "update" && !strings.Contains(string(data), `Include="A" Version="2.0.0"`) {
-				t.Fatalf("update not written: %s", data)
-			}
-			if verb == "remove" && strings.Contains(string(data), `Include="A"`) {
-				t.Fatalf("reference not removed: %s", data)
+			if _, ok := versions["A"]; verb == "remove" && ok {
+				t.Fatalf("reference not removed: %v", versions)
 			}
 		})
 	}
@@ -530,18 +498,40 @@ func TestQuickUpdateExplainsUnavailableActions(t *testing.T) {
 	}{
 		{"stale", func(m *App) { m.workspaceStale = true }, "Workspace is out of date", true},
 		{"empty", func(m *App) { m.packages.rows = nil }, "Select a package", false},
-		{"loading", func(m *App) { m.packages.rows[0].loading = true }, "Loading metadata for A", false},
+		{"loading", func(m *App) { m.packages.rows[0].loading = true }, "A is still loading", false},
 		{"error", func(m *App) { m.packages.rows[0].err = errors.New("feed unavailable") }, "feed unavailable", true},
-		{"no compatible version", func(m *App) {
-			m.packages.rows[0].info = &PackageInfo{Versions: []PackageVersion{{SemVer: ParseSemVer("9.0.0"), Frameworks: []TargetFramework{ParseTargetFramework("net9.0")}}}}
-		}, "No compatible stable version for A", true},
-		{"already current", func(m *App) {
-			m.packages.rows[0].info = &PackageInfo{Versions: []PackageVersion{{SemVer: ParseSemVer("1.0.0")}}}
-		}, "A is already at 1.0.0", false},
 	}
+	onlyA := func(versions ...goldenFeedVersion) []goldenFeedPackage {
+		packages := actionTestPackages()
+		packages[0].versions = versions
+		return packages
+	}
+	feeds := map[string][]goldenFeedPackage{
+		"no compatible version": onlyA(goldenFeedVersion{version: "1.0.0"}, goldenFeedVersion{version: "9.0.0", frameworks: []string{"net9.0"}}),
+		"already current":       onlyA(goldenFeedVersion{version: "1.0.0"}),
+	}
+	tests = append(tests,
+		struct {
+			name    string
+			prepare func(*App)
+			want    string
+			isErr   bool
+		}{"no compatible version", func(*App) {}, "Nothing newer that this project can use; a updates A to 9.0.0", false},
+		struct {
+			name    string
+			prepare func(*App)
+			want    string
+			isErr   bool
+		}{"already current", func(*App) {}, "A is up to date", false},
+	)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, _, path := newActionTestApp(t, "")
+			packages := feeds[tt.name]
+			if packages == nil {
+				packages = actionTestPackages()
+			}
+			m, _, path := newActionTestAppFeed(t, "", packages)
+			m.selectPackageByName("A")
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -593,34 +583,28 @@ func TestActionResultsRemainVisibleDuringMetadataLoading(t *testing.T) {
 func TestMutationFeedbackIdentifiesWrittenPackageAfterSelectionMoves(t *testing.T) {
 	for _, verb := range []string{"update", "add", "remove", "unchanged"} {
 		t.Run(verb, func(t *testing.T) {
-			m, _, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+			m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
 			var cmd ui.Effect
 			var want, selected string
 			switch verb {
 			case "update":
 				cmd, want, selected = m.updatePackage(false, scopeSelected), "Updated A to 2.0.0", "B"
 			case "add":
-				cmd, want, selected = m.addPackageToProject("C", "1.0.0", m.selectedProject()), "Added C 1.0.0", "C"
+				cmd, want, selected = addToSelected(m, "C", "1.0.0"), "Added C 1.0.0", "C"
 			case "remove":
-				cmd, want, selected = m.removePackage("A"), "Removed A", "B"
+				cmd, want, selected = removeNamed(t, m, "A"), "Removed A", "B"
 			case "unchanged":
-				cmd, want, selected = m.applyVersion("A", "1.0.0", m.selectedProject()), "A unchanged", "A"
+				cmd, want, selected = applyNamed(t, m, "A", "1.0.0"), "A is already at 1.0.0", "A"
 			}
-			if cmd == nil {
+			if cmd == nil && verb != "unchanged" {
 				t.Fatal("mutation did not start")
 			}
 			executeActionCmd(t, m, cmd)
+			finishActionReload(t, m, messages)
 			if !strings.Contains(m.ctx.StatusLine, want) || selectedActionPackage(m) != selected {
 				t.Fatalf("status=%q selected=%q", m.ctx.StatusLine, selectedActionPackage(m))
 			}
-			parsed, err := ParseCsproj(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			actual := map[string]string{}
-			for ref := range parsed.Packages {
-				actual[ref.Name] = ref.Version.String()
-			}
+			actual := declaredVersions(t, path)
 			if actual["B"] != "1.0.0" || (verb == "update" && actual["A"] != "2.0.0") || (verb == "remove" && actual["A"] != "") || (verb == "add" && actual["C"] != "1.0.0") || (verb == "unchanged" && actual["A"] != "1.0.0") {
 				t.Fatalf("feedback disagrees with disk: %v", actual)
 			}
@@ -709,7 +693,10 @@ func TestAutomaticReloadWithoutWriteNoticeShowsCompletion(t *testing.T) {
 }
 
 func TestRestoreWaitsForPendingPackageWrite(t *testing.T) {
-	m, _, path := newActionTestApp(t, "")
+	m, messages, path := newActionTestApp(t, "")
+	// Without an SDK on PATH the restore fails at once instead of running.
+	t.Setenv("PATH", t.TempDir())
+	m.selectPackageByName("A")
 	update := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 	if update == nil || !m.ctx.Saving {
 		t.Fatal("update did not start")
@@ -717,18 +704,21 @@ func TestRestoreWaitsForPendingPackageWrite(t *testing.T) {
 	if restore := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'})); restore != nil || m.ctx.Restoring || len(m.queuedRestore) != 1 {
 		t.Fatal("restore ran before the package write")
 	}
-	if m.queuedRestore[0].FilePath != path {
+	if !samePath(m.queuedRestore[0].project.Manifest, path) {
 		t.Fatal("restore did not retain requested project")
 	}
 	// Navigation must not widen the already requested restore to All Projects.
 	m.projects.cursor = 0
-	next := m.HandleEvent(update())
+	executeActionCmd(t, m, m.HandleEvent(update()))
+	finishActionReload(t, m, messages)
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), `Include="A" Version="2.0.0"`) || m.ctx.Saving || !m.ctx.Restoring || len(m.queuedRestore) != 0 || next == nil {
-		t.Fatal("restore did not follow the reconciled write")
+	if !strings.Contains(string(data), `Include="A" Version="2.0.0"`) || m.ctx.Saving || len(m.queuedRestore) != 0 {
+		t.Fatal("restore did not follow the write")
+	}
+	if !strings.Contains(m.ctx.StatusLine, "Restore failed for App.csproj") {
+		t.Fatalf("the queued restore of App.csproj did not run: %q", m.ctx.StatusLine)
 	}
 }
-
 func TestShortSaveDoesNotShowSavingIndicator(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	now := time.Unix(1_700_000_000, 0)

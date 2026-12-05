@@ -82,8 +82,7 @@ func sameVersion(want *PackageVersion, got string) bool {
 
 // TestChooseMatchesAssessPackage is the proof the NuGet wiring relies on:
 // updates.Choose over NuGet's data gives what assessPackage gives, for
-// every policy, including the a key's stable choice and the TUI's skipped
-// detail.
+// every policy, including the a key's stable choice.
 func TestChooseMatchesAssessPackage(t *testing.T) {
 	policies := []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable, "bogus"}
 	inputs := equivalenceInputs()
@@ -123,9 +122,6 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 			if o.NoCommonVersion {
 				fail("NoCommonVersion", false, true)
 			}
-			if want := nugetSkipped(input, a, stable); !sameVersion(want, o.Skipped) {
-				fail("Skipped", versionText(want), o.Skipped)
-			}
 			checked++
 			for name, hit := range map[string]bool{
 				"update":           o.Update != "",
@@ -152,20 +148,6 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 		}
 	}
 	t.Logf("%d inputs, %d comparisons, outcomes %v", len(inputs), checked, seen)
-}
-
-// nugetSkipped is packageRow.skippedStable for a row built from the
-// assessment: the row's version is the oldest installed one when its
-// references differ, else the reference's own.
-func nugetSkipped(input equivalenceInput, a, stable PackageAssessment) *PackageVersion {
-	row := packageRow{latestCompatible: a.Candidate, latestStable: stable.Candidate}
-	if len(input.refs) > 0 {
-		row.ref = input.refs[0]
-	}
-	if len(a.Installed) > 1 {
-		row.diverged, row.oldest = true, a.Installed[0]
-	}
-	return row.skippedStable()
 }
 
 // An intersection with no version left is NuGet's errNoCommonVersion.

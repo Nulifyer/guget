@@ -604,7 +604,7 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 	for _, owner := range owners {
 		problem, _ := SharedOwnerVersionProblem(owner, packageID, version, func(consumer *msbuild.ParsedProject) feed.PackageMetadata {
 			scopes := sources.Mapping.ScopesForPaths(consumer.FilePath)
-			return feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, packageID, scopes))
+			return feed.IntersectScopedMetadata(scopes, a.scopedMetadata(ctx, services, sources.Mapping, packageID, scopes, nil))
 		})
 		if problem != "" {
 			return problem

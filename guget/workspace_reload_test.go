@@ -26,43 +26,6 @@ func TestLoadWorkspaceAllowsRestoreOnlySources(t *testing.T) {
 	}
 }
 
-func TestPlanPackageReload_ReusesCachedResults(t *testing.T) {
-	snapshot := &workspaceSnapshot{
-		ParsedProjects: []*ParsedProject{
-			testProjectWithPackages("ProjectA.csproj", "Newtonsoft.Json", "Serilog"),
-		},
-		PropsProjects: []*ParsedProject{
-			testProjectWithPackages("Directory.Packages.props", "Polly"),
-		},
-	}
-
-	current := map[string]nugetResult{
-		"Newtonsoft.Json": {pkg: &PackageInfo{ID: "Newtonsoft.Json"}},
-		"Serilog":         {err: os.ErrNotExist},
-		"Polly":           {pkg: &PackageInfo{ID: "Polly"}},
-	}
-
-	reused, toFetch := planPackageReload(snapshot, current, false, nil)
-
-	if len(reused) != 2 {
-		t.Fatalf("expected 2 reused results, got %d", len(reused))
-	}
-	if reused["Newtonsoft.Json"].pkg == nil || reused["Polly"].pkg == nil {
-		t.Fatalf("expected cached package info to be retained, got %#v", reused)
-	}
-	if !slices.Equal(toFetch, []string{"Serilog"}) {
-		t.Fatalf("expected only Serilog to refetch, got %v", toFetch)
-	}
-
-	reused, toFetch = planPackageReload(snapshot, current, true, nil)
-	if len(reused) != 0 {
-		t.Fatalf("expected source invalidation to clear reused results, got %d", len(reused))
-	}
-	if !slices.Equal(toFetch, []string{"Newtonsoft.Json", "Polly", "Serilog"}) {
-		t.Fatalf("expected all packages to refetch after invalidation, got %v", toFetch)
-	}
-}
-
 func TestFindUnsupportedPackageArtifacts(t *testing.T) {
 	root := t.TempDir()
 	toolDir := filepath.Join(root, ".config")
@@ -202,9 +165,6 @@ func TestHandleWorkspaceReloaded_IgnoresStaleGeneration(t *testing.T) {
 
 	if !app.ctx.Reloading {
 		t.Fatal("expected Reloading to stay true when stale reply is ignored")
-	}
-	if app.sourceSignature != "" {
-		t.Fatalf("expected sourceSignature untouched, got %q", app.sourceSignature)
 	}
 }
 

@@ -110,8 +110,12 @@ func TestSearchOffersNoSourceWhereTheConfigurationPicksIt(t *testing.T) {
 // the registries change.
 func TestReloadRefetchesFailedAndChangedRegistryData(t *testing.T) {
 	m, _, fake := newManagedEcosystemApp(t)
+	// The registries are read off the event loop; their answer comes back
+	// as an event.
 	reload := func() {
-		m.handleEcosystemsLoaded(ecosystemsLoadedMsg{generation: m.eco.generation, projects: m.eco.projects})
+		if effect := m.handleEcosystemsLoaded(ecosystemsLoadedMsg{generation: m.eco.generation, projects: m.eco.projects}); effect != nil {
+			m.HandleEvent(effect())
+		}
 	}
 	reload()
 	var npm *ecoProject

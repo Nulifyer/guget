@@ -14,38 +14,61 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
+// newHangingActionApp is newActionTestApp for App.csproj referencing A, B,
+// and C, whose feed holds C's answer until the test ends. It returns once
+// every package but C has been assessed.
+func newHangingActionApp(t *testing.T) (*goldenApp, string) {
+	t.Helper()
+	isolateNuGetUser(t)
+	packages := actionTestPackages()
+	packages[2].fail = "hang"
+	feed := newGoldenFeed(t, packages, true)
+	root := t.TempDir()
+	path := filepath.Join(root, "App.csproj")
+	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	g := newGoldenAppWith(t, root, 140, 40, onlyCPending, BuiltFlags{SortBy: "name:asc", NoUpdateCheck: true})
+	g.m.focus = focusPackages
+	g.m.projects.cursor = 1
+	g.m.rebuildPackageRows()
+	g.m.refreshDetail()
+	return g, path
+}
+
+// onlyCPending reports whether every package but C has been assessed.
+func onlyCPending(m *App) bool {
+	return !m.ctx.Reloading && !m.ctx.Saving && !m.eco.loading && len(m.projects.items) > 0 &&
+		m.ctx.PendingPackages.Len() == 1 && m.ctx.PendingPackages.Contains("C") &&
+		m.ctx.LoadingDone == m.ctx.LoadingTotal-1
+}
+
 func TestHeldUpdatesDoNotWaitForUnrelatedMetadata(t *testing.T) {
-	m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`)
-	delete(m.ctx.Results, "C")
-	m.ctx.Loading = true
-	m.ctx.LoadingTotal = 1
-	m.ctx.PendingPackages.Add("C")
-	m.rebuildPackageRows()
+	g, path := newHangingActionApp(t)
+	m := g.m
 	for _, name := range []string{"A", "B"} {
-		if selectedActionPackage(m) != name {
-			t.Fatalf("selected=%s, want %s", selectedActionPackage(m), name)
-		}
+		g.selectPackage(name)
 		before, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true}))
-		if cmd == nil || !m.ctx.Saving {
-			t.Fatal("ready package was blocked by metadata")
+		effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u", IsRepeat: true}))
+		if effect == nil || !m.ctx.Saving {
+			t.Fatalf("%s: a ready package was blocked by C's pending assessment", name)
 		}
 		after, err := os.ReadFile(path)
 		if err != nil || string(after) != string(before) {
-			t.Fatal("key handler wrote files synchronously")
+			t.Fatal("the key handler wrote files on the event loop")
 		}
-		executeActionCmd(t, m, cmd)
-		finishActionReload(t, m, messages)
-		if !m.canMutate() || m.ctx.LoadingDone >= m.ctx.LoadingTotal {
-			t.Fatal("reload did not release mutations while metadata remained pending")
+		g.run(effect)
+		g.settle()
+		if !m.canMutate() || !m.ctx.PendingPackages.Contains("C") {
+			t.Fatal("the reload did not release mutations while C stayed pending")
 		}
 	}
 	project, err := ParseCsproj(path)
@@ -66,7 +89,8 @@ func TestHeldUpdatesDoNotWaitForUnrelatedMetadata(t *testing.T) {
 func TestLoadingKeepsPanelsAndHelpVisible(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Loading = true
-	m.ctx.LoadingTotal = 2
+	m.ctx.LoadingDone, m.ctx.LoadingTotal = 0, 2
+	m.ctx.StatusLine = ""
 	view := m.Render()
 	for _, label := range []string{"Projects", "Package", "loading packages"} {
 		if !strings.Contains(view.Content, label) {
@@ -80,28 +104,41 @@ func TestLoadingKeepsPanelsAndHelpVisible(t *testing.T) {
 	}
 }
 
+// searchResultC puts C, from the selected project's source, in the open
+// search's results.
+func searchResultC(m *App) {
+	m.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "C"}, project: m.selectedEco()}}
+	m.search.cursor = 0
+}
+
 func TestSearchCancellationAndSessionIsolation(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.openSearch()
-	m.search.results = []SearchResult{{ID: "C"}}
+	searchResultC(m)
 	cmd := m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	if cmd == nil || !m.search.fetchingVersion {
 		t.Fatal("fetch did not start")
 	}
-	msg := cmd()
+	old := cmd()
 	m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
-	m.HandleEvent(msg)
-	if m.picker.active {
+	m.HandleEvent(old)
+	if m.ecoPicker.active {
 		t.Fatal("canceled search opened a version picker")
 	}
+	// Forget C's answer, so the reopened search fetches it again.
+	m.eco.packages = nil
 	m.openSearch()
-	m.search.fetchingVersion = true
-	m.HandleEvent(msg)
-	if m.picker.active || !m.search.active || !m.search.fetchingVersion {
+	searchResultC(m)
+	current := m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	if current == nil || !m.search.fetchingVersion {
+		t.Fatal("reopened search did not fetch")
+	}
+	m.HandleEvent(old)
+	if m.ecoPicker.active || !m.search.active || !m.search.fetchingVersion {
 		t.Fatal("old fetch affected reopened search")
 	}
-	m.HandleEvent(packageFetchedMsg{requestID: m.search.requestID, info: m.ctx.Results["C"].pkg})
-	if !m.picker.active || m.search.active {
+	m.HandleEvent(current())
+	if !m.ecoPicker.active || m.search.active {
 		t.Fatal("current fetch did not open picker")
 	}
 }
@@ -113,16 +150,16 @@ func TestSearchIgnoresStaleResultsAndPendingEnter(t *testing.T) {
 	m.search.lastQuery = "C"
 	m.search.debounceID = 3
 	m.search.loading = true
-	m.search.results = []SearchResult{{ID: "A"}}
+	m.search.ecoResults = []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "A"}, project: m.selectedEco()}}
 	if cmd := m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter})); cmd != nil || m.search.fetchingVersion {
 		t.Fatal("enter selected hidden stale results")
 	}
-	m.HandleEvent(searchResultsMsg{requestID: m.search.requestID, id: 1, query: "C", results: []SearchResult{{ID: "A"}}})
+	m.HandleEvent(searchResultsMsg{requestID: m.search.requestID, id: 1, query: "C", ecoResults: []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "A"}}}})
 	if !m.search.loading {
 		t.Fatal("earlier identical query replaced current request")
 	}
-	m.HandleEvent(searchResultsMsg{requestID: m.search.requestID, id: 3, query: "C", results: []SearchResult{{ID: "C"}}})
-	if m.search.loading || m.search.results[0].ID != "C" {
+	m.HandleEvent(searchResultsMsg{requestID: m.search.requestID, id: 3, query: "C", ecoResults: []ecoSearchResult{{SearchResult: ecosystem.SearchResult{Name: "C"}}}})
+	if m.search.loading || m.search.ecoResults[0].Name != "C" {
 		t.Fatal("current results not applied")
 	}
 	id := m.search.requestID
@@ -138,11 +175,11 @@ func TestSearchIgnoresStaleResultsAndPendingEnter(t *testing.T) {
 func TestReloadCancelsSearchAndRejectsLateFetch(t *testing.T) {
 	m, messages, _ := newActionTestApp(t, "")
 	m.openSearch()
-	m.search.results = []SearchResult{{ID: "C"}}
+	searchResultC(m)
 	cmd := m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	m.requestReload(reloadRequestedMsg{reason: "test"})
 	m.HandleEvent(cmd())
-	if m.search.active || m.picker.active {
+	if m.search.active || m.ecoPicker.active {
 		t.Fatal("reload left stale add flow active")
 	}
 	finishActionReload(t, m, messages)
@@ -169,7 +206,7 @@ func TestOverlayRepliesCannotCrossOpenings(t *testing.T) {
 	m.depTree = newDepTreeOverlay(m, "A", true)
 	oldID = m.depTree.requestID
 	m.depTree = newDepTreeOverlay(m, "B", true)
-	m.HandleEvent(depTreeReadyMsg{requestID: oldID, err: errors.New("old failure")})
+	m.HandleEvent(ecoTreeReadyMsg{requestID: oldID, err: errors.New("old failure")})
 	if !m.depTree.loading || m.depTree.err != nil {
 		t.Fatal("old tree reply changed new overlay")
 	}
@@ -294,21 +331,37 @@ func TestStatusTruncationPreservesUnicode(t *testing.T) {
 
 func TestCanceledSearchStopsNetworkWork(t *testing.T) {
 	started, canceled := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-		close(canceled)
+	var blocking *httptest.Server
+	blocking = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v3/index.json":
+			fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%[1]s/search","@type":"SearchQueryService/3.5.0"},{"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"}]}`, blocking.URL)
+		case "/search":
+			close(started)
+			<-r.Context().Done()
+			close(canceled)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
-	defer server.Close()
-	m, _, _ := newActionTestApp(t, "")
-	m.ctx.NugetServices = []*NugetService{feed.NewServiceWithEndpoints(feed.Endpoints{Client: server.Client(), SearchBase: server.URL, SourceName: "test"})}
+	defer blocking.Close()
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, actionTestPackages(), false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "App.csproj"), `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/><add key="blocking" value="`+blocking.URL+`/v3/index.json"/></packageSources></configuration>`)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "name:asc", NoUpdateCheck: true})
+	m.projects.cursor = 1
+	m.rebuildPackageRows()
 	m.openSearch()
+	m.search.ecoProjects = []*ecoProject{m.selectedEco()}
+	m.search.eco = ecosystem.NuGet
 	cmd := m.search.doSearchCmd("C")
 	done := make(chan ui.Event, 1)
 	go func() { done <- cmd() }()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("search did not start")
 	}
 	m.search.closeOverlay()
@@ -334,104 +387,84 @@ func TestSearchExactContextCancellation(t *testing.T) {
 	}
 }
 
-func TestMetadataRepliesCoalesceRowRebuilds(t *testing.T) {
-	m, _, _ := newActionTestApp(t, "")
-	first := m.HandleEvent(packageReadyMsg{name: "A", result: m.ctx.Results["A"]})
-	second := m.HandleEvent(packageReadyMsg{name: "B", result: m.ctx.Results["B"]})
-	if first == nil || second != nil {
-		t.Fatal("metadata burst did not coalesce rebuilds")
-	}
-	m.movePackageCursor(1)
-	executeActionCmd(t, m, first)
-	if m.packageRefreshPending || selectedActionPackage(m) != "B" {
-		t.Fatal("delayed rebuild moved later user selection")
-	}
-}
-
-func TestFailedReloadResumesPendingMetadata(t *testing.T) {
-	m, messages, _ := newActionTestApp(t, "")
+func TestFailedReloadKeepsPendingAssessment(t *testing.T) {
+	g, _ := newHangingActionApp(t)
+	m := g.m
+	// A reload whose scan fails: the projects loaded before stay, and so
+	// does the assessment still waiting for C.
 	m.ctx.Reloading = true
-	m.ctx.PendingPackages.Add("C")
-	m.HandleEvent(workspaceReloadedMsg{err: errors.New("injected scan failure")})
+	m.workspaceGeneration++
+	g.run(m.HandleEvent(workspaceReloadedMsg{generation: m.workspaceGeneration, err: errors.New("injected scan failure")}))
 	if m.ctx.Reloading || !m.ctx.StatusIsErr {
-		t.Fatal("failed reload retained mutation guard")
+		t.Fatal("failed reload left the reload running")
 	}
-	select {
-	case msg := <-messages:
-		ready, ok := msg.(packageReadyMsg)
-		if !ok || ready.name != "C" {
-			t.Fatalf("unexpected retry: %#v", msg)
-		}
-		cmd := m.HandleEvent(msg)
-		executeActionCmd(t, m, cmd)
-	case <-time.After(time.Second):
-		t.Fatal("failed reload stranded pending metadata")
-	}
-	if m.ctx.PendingPackages.Contains("C") {
-		t.Fatal("retried metadata remained pending")
+	g.settledWhen = func(m *App) bool { return !m.ctx.Reloading }
+	g.settle()
+	if !m.ctx.PendingPackages.Contains("C") || len(m.eco.projects) == 0 || m.eco.cancel == nil {
+		t.Fatal("failed reload dropped the loaded projects or C's assessment")
 	}
 }
 
 func TestPackageSavesReuseFeedDiscovery(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, actionTestPackages(), false)
 	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		fmt.Fprint(w, `{"resources":[{"@id":"https://example.invalid/registration/","@type":"RegistrationsBaseUrl/3.6.0"}]}`)
-	}))
-	defer server.Close()
-	m, messages, path := newActionTestApp(t, "")
-	config := filepath.Join(filepath.Dir(path), "NuGet.Config")
-	mustWriteFile(t, config, fmt.Sprintf(`<configuration><packageSources><clear/><add key="test" value="%s"/></packageSources></configuration>`, server.URL))
-	snapshot, err := loadWorkspace(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.ctx.Sources, m.ctx.NugetServices = snapshot.Sources, snapshot.NugetServices
-	m.sourceSignature = workspaceSourceSignature(snapshot.Sources, snapshot.SourceMapping)
-	resolveFeed := func() {
-		t.Helper()
-		if _, err := m.ctx.NugetServices[0].Resolve(context.Background()); err != nil {
-			t.Fatal(err)
+	counting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v3/index.json" {
+			hits.Add(1)
 		}
+		feed.serve(w, r)
+	}))
+	defer counting.Close()
+	// The index names the feed's own resources, so only discovery goes
+	// through the counting server.
+	root := t.TempDir()
+	path := filepath.Join(root, "App.csproj")
+	config := filepath.Join(root, "NuGet.Config")
+	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+	mustWriteFile(t, config, `<configuration><packageSources><clear/><add key="test" value="`+counting.URL+`/v3/index.json"/></packageSources></configuration>`)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "name:asc", NoUpdateCheck: true})
+	m.focus = focusPackages
+	m.projects.cursor = 1
+	m.rebuildPackageRows()
+	messages := make(chan ui.Event, 30)
+	m.SetSender(func(msg ui.Event) { messages <- msg })
+	initial := hits.Load()
+	if initial == 0 {
+		t.Fatal("the load did not discover the feed")
 	}
-	if hits.Load() != 0 {
-		t.Fatal("workspace discovery waited for feed discovery")
-	}
-	resolveFeed()
-	if hits.Load() != 1 {
-		t.Fatalf("initial discovery requests=%d", hits.Load())
-	}
+	m.selectPackageByName("A")
 	executeActionCmd(t, m, m.updatePackage(false, scopeSelected))
 	finishActionReload(t, m, messages)
-	if hits.Load() != 1 {
-		t.Fatal("package save repeated feed discovery")
+	if hits.Load() != initial {
+		t.Fatalf("package save repeated feed discovery: %d requests, want %d", hits.Load(), initial)
 	}
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{path}})
 	finishActionReload(t, m, messages)
-	if hits.Load() != 1 {
+	if hits.Load() != initial {
 		t.Fatal("project watcher repeated feed discovery")
 	}
 	m.requestReload(reloadRequestedMsg{reason: "manual reload"})
 	finishActionReload(t, m, messages)
-	resolveFeed()
-	if hits.Load() != 2 {
-		t.Fatal("manual reload did not refresh feeds")
+	manual := hits.Load()
+	if manual <= initial {
+		t.Fatal("manual reload did not refresh the feed")
 	}
-	// Source configuration changes must invalidate cached service credentials.
-	mustWriteFile(t, config, fmt.Sprintf(`<configuration><packageSources><clear/><add key="renamed" value="%s"/></packageSources></configuration>`, server.URL))
+	// A source configuration change drops cached services and credentials.
+	mustWriteFile(t, config, `<configuration><packageSources><clear/><add key="renamed" value="`+counting.URL+`/v3/index.json"/></packageSources></configuration>`)
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{config}})
 	finishActionReload(t, m, messages)
-	resolveFeed()
-	if hits.Load() != 3 || m.ctx.NugetServices[0].SourceName() != "renamed" {
-		t.Fatal("NuGet.Config change retained old service")
+	if hits.Load() <= manual {
+		t.Fatal("NuGet.Config change kept the old feed")
 	}
 }
 
 func TestSourcesOverlayScrollsLongLists(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Height = 20
+	m.sources.eco = nil
 	for i := range 20 {
-		m.ctx.Sources = append(m.ctx.Sources, NugetSource{Name: fmt.Sprintf("source-%d", i), URL: "https://example.invalid/feed"})
+		m.sources.eco = append(m.sources.eco, ecoRegistry{Registry: ecosystem.Registry{Name: fmt.Sprintf("source-%d", i), URL: "https://example.invalid/feed"}, ecosystem: ecosystem.NuGet})
 	}
 	m.sources.active = true
 	m.sources.Render()
@@ -446,23 +479,21 @@ func TestSourcesOverlayScrollsLongLists(t *testing.T) {
 	}
 }
 
-func TestShortPickerKeepsSelectedRowAndButtonsVisible(t *testing.T) {
+func TestShortPickerKeepsSelectedRowVisible(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Height = 16
-	versions := make([]PackageVersion, 30)
-	for i := range versions {
-		versions[i].SemVer = ParseSemVer(fmt.Sprintf("1.0.%d", i))
+	info := ecosystem.PackageInfo{Name: "A"}
+	for i := range 30 {
+		info.Versions = append(info.Versions, ecosystem.PublishedVersion{Version: fmt.Sprintf("9.9.%d", 29-i)})
 	}
-	m.picker = newVersionPicker(m, "A", versions, nil, m.selectedProject(), false)
-	m.picker.cursor = 29
-	view := m.Render()
-	if !strings.Contains(view.Content, "1.0.29") || !strings.Contains(view.Content, "Apply") {
-		t.Fatal("short picker hides selection or action")
+	m.ecoPicker = newEcoVersionPicker(m, info, m.selectedEco())
+	m.ecoPicker.cursor = 29
+	picker := m.ecoPicker.Render()
+	if !strings.Contains(picker, "9.9.0") || !strings.Contains(m.Render().Content, "9.9.0") {
+		t.Fatal("short picker hides the selected version")
 	}
-	for _, region := range m.picker.MouseRegions() {
-		if region.click != nil && region.rect.y >= m.overlayHeight() {
-			t.Fatal("picker control is below visible overlay")
-		}
+	if h := style.Height(picker); h > m.overlayHeight() {
+		t.Fatalf("picker height=%d, overlay=%d", h, m.overlayHeight())
 	}
 }
 

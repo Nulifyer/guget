@@ -7,77 +7,80 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
-// Deterministic data for rendered checks. No public feeds or real projects are
-// touched. The same app can be driven through the real runtime in a PTY.
+// Deterministic data for rendered checks, served from a local feed. No
+// public feeds or real projects are touched. The same app can be driven
+// through the real runtime in a PTY.
 func newComponentVisualApp(t *testing.T) *App {
 	t.Helper()
 	names := []string{"Newtonsoft.Json", "Serilog", "Microsoft.Extensions.DependencyInjection", "Dapper", "FluentValidation", "Polly", "System.Text.Json", "Acme.Platform.Observability.OpenTelemetry.Instrumentation"}
 	var xml strings.Builder
 	xml.WriteString(`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`)
-	for _, name := range names {
-		fmt.Fprintf(&xml, `<PackageReference Include="%s" Version="1.0.0"/>`, name)
-	}
-	xml.WriteString(`</ItemGroup></Project>`)
-	m, _, _ := newActionTestApp(t, xml.String())
-	m.updateChecksDisabled = true
-	m.ctx.Results = make(map[string]nugetResult)
+	var packages []goldenFeedPackage
 	for i, name := range names {
-		info := &PackageInfo{ID: name, Description: "Reliable application infrastructure for services, background workers, and command-line tools. Supports structured diagnostics, dependency injection, and production troubleshooting. Unicode metadata: café, 日本語.", Authors: set.New[string](), Tags: set.New[string](), LatestVersion: "3.0.0"}
-		info.Authors.Add("Example maintainers")
-		info.Tags.Add("dotnet")
-		info.Tags.Add("infrastructure")
-		for j := 24; j >= 0; j-- {
-			v := PackageVersion{SemVer: ParseSemVer(fmt.Sprintf("%d.0.0", j+1)), Published: time.Date(2025, 1, 1+j, 0, 0, 0, 0, time.UTC)}
-			info.Versions = append(info.Versions, v)
+		fmt.Fprintf(&xml, `<PackageReference Include="%s" Version="1.0.0"/>`, name)
+		p := goldenFeedPackage{id: name, authors: "Example maintainers", description: "Reliable application infrastructure for services, background workers, and command-line tools. Supports structured diagnostics, dependency injection, and production troubleshooting. Unicode metadata: café, 日本語."}
+		for j := range 25 {
+			p.versions = append(p.versions, goldenFeedVersion{version: fmt.Sprintf("%d.0.0", j+1)})
 		}
 		if i == 0 {
-			info.Versions[len(info.Versions)-1].Vulnerabilities = []PackageVulnerability{{AdvisoryURL: "https://example.test/advisory/GHSA-example", Severity: 2}}
+			p.versions[0].vulnerable = 3
 		}
 		if i == 1 {
-			info.Deprecated = true
-			info.DeprecationMessage = "Use the maintained logging package for new applications."
-			info.AlternatePackageID = "Serilog.Sinks.Console"
+			p.versions[0].deprecation, p.versions[0].alternate = "Use the maintained logging package for new applications.", "Serilog.Sinks.Console"
 		}
-		m.ctx.Results[name] = nugetResult{pkg: info, source: "fixture-feed"}
+		packages = append(packages, p)
 	}
-	m.ctx.Sources = []NugetSource{{Name: "fixture-feed", URL: "https://packages.example.test/nuget/v3/index.json"}, {Name: "local-cache", URL: "/tmp/guget-visual/packages"}}
-	m.ctx.NugetServices = nil
+	xml.WriteString(`</ItemGroup></Project>`)
+	m, _, _ := newActionTestAppFeed(t, xml.String(), packages)
+	m.updateChecksDisabled = true
 	m.ctx.LogLines = []string{"[INFO] Found 3 projects", "[INFO] Reading package metadata", "[WARN] Newtonsoft.Json 1.0.0 has a known advisory", "[ERROR] Example private feed is unavailable", "[INFO] Navigation remains available while loading"}
 	m.rebuildPackageRows()
 	m.refreshDetail()
 	return m
 }
-func setComponentVisualState(m *App, state string) {
+
+func setComponentVisualState(t *testing.T, m *App, state string) {
+	row := m.packages.rows[0]
 	switch state {
 	case "help":
 		m.help.active = true
 		m.help.refreshView()
 	case "sources":
+		executeActionCmd(t, m, m.openSources())
 		m.sources.active = true
 	case "versions":
-		m.openVersionPicker()
+		info := ecosystem.PackageInfo{Name: row.name}
+		for j := 25; j >= 1; j-- {
+			info.Versions = append(info.Versions, ecosystem.PublishedVersion{Version: fmt.Sprintf("%d.0.0", j)})
+		}
+		m.ecoPicker = newEcoVersionPicker(m, info, m.selectedEco())
+		m.ecoPicker.row = row
 	case "search":
 		m.openSearch()
 		m.search.input.SetValue("OpenTelemetry")
 		m.search.loading = false
-		m.search.results = []SearchResult{{ID: "OpenTelemetry", Version: "1.12.0", Description: "Instrumentation and telemetry for distributed applications", TotalDownloads: new(int64(1700000)), Source: "fixture-feed"}, {ID: "OpenTelemetry.Extensions.Hosting", Version: "1.12.0", Description: "Hosting integration with dependency injection", Source: "fixture-feed"}}
+		m.search.ecoResults = []ecoSearchResult{
+			{SearchResult: ecosystem.SearchResult{Name: "OpenTelemetry", Latest: "1.12.0", Description: "Instrumentation and telemetry for distributed applications", Downloads: 1700000, Source: "https://packages.example.test/nuget/v3/index.json", SourceName: "fixture-feed"}, project: m.selectedEco()},
+			{SearchResult: ecosystem.SearchResult{Name: "OpenTelemetry.Extensions.Hosting", Latest: "1.12.0", Description: "Hosting integration with dependency injection", Source: "https://packages.example.test/nuget/v3/index.json", SourceName: "fixture-feed"}, project: m.selectedEco()},
+		}
 	case "remove":
-		m.confirmRemove = newConfirmRemove(m, m.packages.rows[0].ref.Name)
+		m.confirmRemove = newConfirmRemove(m, row.name)
 	case "update":
-		m.confirmUpdate = newConfirmUpdate(m, m.packages.rows[0].ref.Name, "25.0.0", m.selectedProject())
+		m.confirmUpdate = newConfirmUpdate(m, row.name, "25.0.0", "[1.0.0]", func() ui.Effect { return nil })
 	case "projects":
-		m.openProjectPicker(m.packages.rows[0].ref.Name, "25.0.0")
+		items := []ecoChoiceItem{{label: "App"}, {label: "Other.Project.With.A.Long.Name"}}
+		m.ecoChoice = newEcoChooser(m, "Add to projects", row.name+" 25.0.0", items, true, func([]int) ui.Effect { return nil })
 	case "locations":
-		m.locationPick = newLocationPicker(m, m.packages.rows[0].ref.Name, "25.0.0", m.selectedProject())
+		items := []ecoChoiceItem{{label: "PackageReference", note: "default"}, {label: "Directory.Build.props", note: "every project under it"}}
+		m.ecoChoice = newEcoChooser(m, "Add as", row.name+" 25.0.0", items, false, func([]int) ui.Effect { return nil })
 	case "dependencies":
-		m.openDepTree()
+		executeActionCmd(t, m, m.openEcoDeps(row))
 	case "notes":
 		m.releaseNotes = newReleaseNotesOverlay(m, "Newtonsoft.Json • Release notes")
 		m.releaseNotes.activeTab = tabNuSpec
@@ -102,6 +105,7 @@ func setComponentVisualState(m *App, state string) {
 	}
 	m.relayout()
 }
+
 func TestComponentVisualFrames(t *testing.T) {
 	dir := os.Getenv("GUGET_VISUAL_DIR")
 	states := []string{"main", "help", "sources", "versions", "search", "remove", "update", "projects", "locations", "dependencies", "notes", "loading", "error", "empty", "logs"}
@@ -113,7 +117,7 @@ func TestComponentVisualFrames(t *testing.T) {
 					initTheme(theme, false)
 					m := newComponentVisualApp(t)
 					m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
-					setComponentVisualState(m, state)
+					setComponentVisualState(t, m, state)
 					frame := m.Render()
 					if lines := strings.Split(frame.Content, "\n"); len(lines) > size[1] {
 						t.Fatalf("frame has %d rows, terminal %d", len(lines), size[1])
@@ -151,7 +155,7 @@ func TestComponentVisualSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.lifecycle = ctx
-	setComponentVisualState(m, os.Getenv("GUGET_VISUAL_STATE"))
+	setComponentVisualState(t, m, os.Getenv("GUGET_VISUAL_STATE"))
 	runtime := ui.NewRuntime(ctx, m)
 	m.SetSender(runtime.Send)
 	if err := runtime.Run(); err != nil {

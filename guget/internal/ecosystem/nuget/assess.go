@@ -123,16 +123,28 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 		go func() {
 			defer wg.Done()
 			for r := range jobs {
-				byScope := a.scopedMetadata(ctx, services, sources.Mapping, r.id, r.scopes)
+				emitAll := func(byScope map[int]feed.PackageMetadata, pending bool) {
+					shared := make(map[*feed.PackageInfo][]ecosystem.PublishedVersion)
+					for _, u := range r.uses {
+						metadata := feed.IntersectScopedMetadata(u.scopes, byScope)
+						dep := projects[u.project].Dependencies[u.dep]
+						out := assessment(metadata, u.sharers, dep, sources.Sources, shared)
+						out.AdvisoriesPending = pending && out.Err == ""
+						send(u.project, u.dep, out)
+					}
+				}
+				// The versions go out as soon as they arrive: vulnerability
+				// data is a download per audit source, which a slow source
+				// can hold up.
+				byScope := a.scopedMetadata(ctx, services, sources.Mapping, r.id, r.scopes, func(fetched map[int]feed.PackageMetadata) {
+					if ctx.Err() == nil {
+						emitAll(fetched, true)
+					}
+				})
 				if ctx.Err() != nil {
 					continue
 				}
-				shared := make(map[*feed.PackageInfo][]ecosystem.PublishedVersion)
-				for _, u := range r.uses {
-					metadata := feed.IntersectScopedMetadata(u.scopes, byScope)
-					dep := projects[u.project].Dependencies[u.dep]
-					send(u.project, u.dep, assessment(metadata, u.sharers, dep, sources.Sources, shared))
-				}
+				emitAll(byScope, false)
 			}
 		}()
 	}
@@ -237,7 +249,10 @@ func metadataKey(mapping *nugetconfig.PackageSourceMapping, packageID string, sc
 // scopedMetadata is packageID's audited metadata for each scope, from the
 // cache where an earlier answer is kept, fetched for the rest. Complete
 // answers are kept; one with a failed source is asked again next time.
-func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int) map[int]feed.PackageMetadata {
+//
+// unaudited, when not nil, is told the fetched metadata before its audit
+// starts, when the audit has sources to ask.
+func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int, unaudited func(map[int]feed.PackageMetadata)) map[int]feed.PackageMetadata {
 	byScope := make(map[int]feed.PackageMetadata, len(scopes))
 	var missing []int
 	a.mu.Lock()
@@ -253,6 +268,16 @@ func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetServ
 		return byScope
 	}
 	fetched := feed.FetchScopedPackageMetadata(ctx, services, mapping, packageID, missing)
+	if unaudited != nil && audits(mapping, fetched) {
+		partial := make(map[int]feed.PackageMetadata, len(byScope)+len(fetched))
+		for scope, metadata := range byScope {
+			partial[scope] = metadata
+		}
+		for scope, metadata := range fetched {
+			partial[scope] = metadata
+		}
+		unaudited(partial)
+	}
 	fetched = feed.AuditScopedMetadata(ctx, mapping, fetched)
 	if ctx.Err() != nil {
 		return byScope
@@ -269,6 +294,17 @@ func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetServ
 		}
 	}
 	return byScope
+}
+
+// audits reports whether AuditScopedMetadata has a source to ask for any
+// of fetched.
+func audits(mapping *nugetconfig.PackageSourceMapping, fetched map[int]feed.PackageMetadata) bool {
+	for scope, metadata := range fetched {
+		if metadata.Info != nil && len(mapping.VulnerabilitySources(scope)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // cachedMetadata is packageID's metadata for scopes when every scope's is
@@ -370,7 +406,6 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 		}
 		if v.Deprecation != nil {
 			out.Deprecated = deprecationText(v.Deprecation)
-			out.Successor = v.Deprecation.AlternatePackageID
 		}
 		out.Advisories = out.Versions[i].Advisories
 		break
@@ -441,14 +476,21 @@ func requires(groups []feed.DependencyGroup) []ecosystem.DeclaredDependency {
 	return out
 }
 
+// deprecationText is a deprecation's message, or its reasons, followed by
+// the alternate package the feed names when the message does not already
+// name it.
 func deprecationText(d *feed.PackageDeprecation) string {
+	text := "deprecated"
 	switch {
 	case d.Message != "":
-		return d.Message
+		text = d.Message
 	case len(d.Reasons) > 0:
-		return strings.Join(d.Reasons, ", ")
+		text = strings.Join(d.Reasons, ", ")
 	}
-	return "deprecated"
+	if alternate := d.AlternatePackageID; alternate != "" && !strings.Contains(strings.ToLower(text), strings.ToLower(alternate)) {
+		text = strings.TrimSuffix(text, ".") + "; use " + alternate + " instead"
+	}
+	return text
 }
 
 // auditProblem reports vulnerability data that could not be downloaded.
