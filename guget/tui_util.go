@@ -228,6 +228,21 @@ func renderOverlayButtons(innerW, contentLine int, handle func(ui.KeyEvent) ui.E
 	return line.String(), regions
 }
 
+// markFocusedButton marks the focused button of a line from
+// renderOverlayButtons and dims the others, so a dialog whose enter presses
+// the focused button shows which one that is.
+func markFocusedButton(line string, buttons []overlayButton, focus int) string {
+	for i, b := range buttons {
+		label := "[ " + b.label + " ]"
+		if i == focus {
+			line = strings.Replace(line, styleAccentBold.Render(label), styleAccentBold.Render("▸ "+b.label+" ◂"), 1)
+		} else {
+			line = strings.Replace(line, styleAccentBold.Render(label), styleSubtle.Render(label), 1)
+		}
+	}
+	return line
+}
+
 func clampW(w, minW, maxW int) int {
 	if w < minW {
 		w = minW

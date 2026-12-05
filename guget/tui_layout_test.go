@@ -81,7 +81,7 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 					}
 					if kind != "notes" && kind != "dependencies" && kind != "help" && r.h == 1 && r.w != 3 && r.w < 15 {
 						label := text.Strip(text.Cut(lines[r.y], r.x, r.x+r.w))
-						if !strings.HasPrefix(label, "[ ") || !strings.HasSuffix(label, " ]") {
+						if (!strings.HasPrefix(label, "[ ") || !strings.HasSuffix(label, " ]")) && (!strings.HasPrefix(label, "▸ ") || !strings.HasSuffix(label, " ◂")) {
 							t.Fatalf("button target misses rendered label: %+v, text=%q", r, label)
 						}
 					}

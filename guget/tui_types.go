@@ -504,6 +504,9 @@ type confirmUpdate struct {
 	// pins are the pins the update moves, with the project of each.
 	pins   []pinnedDecl
 	update func() ui.Effect
+	// focus is the focused button: 0 Cancel, 1 Update. Cancel starts
+	// focused, so enter alone leaves the pin where it is.
+	focus int
 }
 
 // pinnedDecl is an exact pin an update would move: its spec as the

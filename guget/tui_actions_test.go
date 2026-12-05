@@ -214,6 +214,22 @@ func TestQuickUpdatePinnedVersionRequiresConfirmation(t *testing.T) {
 	if !m.confirmUpdate.active || m.ctx.Saving {
 		t.Fatal("repeat accepted confirmation")
 	}
+	// Cancel has the focus: enter alone closes the question and leaves
+	// the pin.
+	if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})); cmd != nil || m.confirmUpdate.active || m.ctx.Saving {
+		t.Fatal("enter on the pin question did not cancel")
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `Version="[1.0.0]"`) {
+		t.Fatalf("enter moved the pin: %s", data)
+	}
+	// Moving to Update and pressing enter confirms.
+	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || !m.confirmUpdate.active {
+		t.Fatal("the second u did not ask")
+	}
+	if !strings.Contains(text.Strip(m.confirmUpdate.Render()), "▸ Cancel ◂") {
+		t.Fatalf("the question does not mark Cancel as focused:\n%s", text.Strip(m.confirmUpdate.Render()))
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
 	cmd = m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	executeActionCmd(t, m, cmd)
 	finishActionReload(t, m, messages)
@@ -367,7 +383,7 @@ func TestUpdateAcrossProjectsAsksBeforeMovingAPin(t *testing.T) {
 	if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0] != (pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
 		t.Fatalf("the question names %+v", pins)
 	}
-	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	if cmd == nil {
 		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}

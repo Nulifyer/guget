@@ -77,7 +77,7 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key}))
 	if effect == nil && m.confirmUpdate.active {
 		// Inside a project an update asks before it moves an exact pin.
-		effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+		effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	}
 	if effect == nil {
 		return false
@@ -246,7 +246,7 @@ func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 			if pins := m.confirmUpdate.pins; !slices.Contains(pins, pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
 				t.Fatalf("%c: the question names %+v", key, pins)
 			}
-			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 			finishActionReload(t, m, messages)
 			if data := readFile(t, locked); strings.Contains(data, `Version="[1.0.0]"`) || !strings.Contains(data, `Version="[`) {
 				t.Errorf("%c: the pin is now:\n%s", key, data)

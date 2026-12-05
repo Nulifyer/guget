@@ -257,7 +257,7 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})) != nil || !m.confirmUpdate.active {
 		t.Fatalf("u in the project did not ask before moving the pin: %q", m.ctx.StatusLine)
 	}
-	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
 	if effect == nil {
 		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}

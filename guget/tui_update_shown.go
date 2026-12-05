@@ -630,16 +630,7 @@ func (s *confirmShown) Render() string {
 		{label: "Update " + fmt.Sprint(len(plan.rows)), code: 'y'},
 	}
 	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
-	// The focused button is marked; the other is dim.
-	for i, b := range buttons {
-		label := "[ " + b.label + " ]"
-		if i == s.focus {
-			buttonLine = strings.Replace(buttonLine, styleAccentBold.Render(label), styleAccentBold.Render("▸ "+b.label+" ◂"), 1)
-		} else {
-			buttonLine = strings.Replace(buttonLine, styleAccentBold.Render(label), styleSubtle.Render(label), 1)
-		}
-	}
-	lines = append(lines, buttonLine)
+	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
 	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
 	regions = append(regions, buttonRegions...)
 	box := styleOverlay.
