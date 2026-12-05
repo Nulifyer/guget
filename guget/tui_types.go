@@ -120,6 +120,10 @@ type reloadRequestedMsg struct {
 	automatic bool
 	selection *reloadSelection
 	saveError error
+	// acknowledge are revisions guget's own tools wrote, which the file
+	// watcher must take as shown once this reload's snapshot replaces its
+	// baselines.
+	acknowledge map[string]watchedFileState
 }
 
 type workspaceReloadedMsg struct {
@@ -148,6 +152,8 @@ type writeResultMsg struct {
 	// when they all succeed.
 	moves     []lockfileRefresh
 	movesDone string
+	// movesSubject is the package the moves update.
+	movesSubject string
 }
 
 type restoreResultMsg struct {
@@ -171,6 +177,12 @@ type restoreResultMsg struct {
 	// timedOut names the project whose restore passed timeout.
 	timedOut string
 	timeout  time.Duration
+	// failedNames are the projects whose restore failed, a timed-out one
+	// as "Api.csproj (timed out after 10m)"; failedManifests and
+	// doneManifests are the project files of the failed and the
+	// successful restores.
+	failedNames                    []string
+	failedManifests, doneManifests []string
 }
 
 type resizeDebounceMsg struct {
@@ -289,6 +301,10 @@ type depTreeOverlay struct {
 	// ecoRender draws the content of the tree (t or T) at the overlay's
 	// current width.
 	ecoRender func() string
+	// target is the project T reads the tree of; command is the tool
+	// command running for it, from since, for the loading line.
+	target, command string
+	since           time.Time
 }
 
 type releaseNotesTab int

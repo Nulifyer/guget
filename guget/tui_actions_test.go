@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // namedRow is the package row of name in the selected project.
@@ -568,15 +569,25 @@ func TestProjectFocusUpdateExplainsPackageFocus(t *testing.T) {
 
 func TestActionResultsRemainVisibleDuringMetadataLoading(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
+	clock := &fakeClock{}
+	m.clock = clock.now
 	m.ctx.LoadingTotal = 10
 	m.ctx.LoadingDone = 2
+	m.eco.loadStarted = clock.now()
 	for _, result := range []writeResultMsg{{err: errors.New("ownership evaluation failed")}, {written: 1}} {
 		m.ctx.Saving = true
 		m.HandleEvent(result)
-		footer := m.renderFooter()
-		if !strings.Contains(footer, m.ctx.StatusLine) || !strings.Contains(footer, "2/10 packages loaded") {
+		// A short load leaves the result alone; a longer one leads with
+		// its spinner and keeps the result after it.
+		if footer := text.Strip(m.renderFooter()); !strings.Contains(footer, m.ctx.StatusLine) || strings.Contains(footer, "loading package data") {
+			t.Fatalf("a short load hid the result: %q", footer)
+		}
+		clock.advance(time.Second)
+		footer := text.Strip(m.renderFooter())
+		if !strings.Contains(footer, m.ctx.StatusLine) || !strings.Contains(footer, "loading package data 2/10") {
 			t.Fatalf("action result or progress hidden: %q", footer)
 		}
+		m.eco.loadStarted = clock.now()
 	}
 }
 

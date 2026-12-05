@@ -77,7 +77,7 @@ func TestTUIUpdateNoticeYieldsToOperationsAndFitsFooter(t *testing.T) {
 			m.ctx.StatusIsErr = true
 		}
 		footer := m.renderFooter()
-		if strings.Contains(footer, "1.3.0 available") || !strings.Contains(footer, map[string]string{"saving": "saving", "restoring": "restoring", "reloading": "reloading", "loading": "loading packages", "status": "operation failed"}[state]) {
+		if strings.Contains(footer, "1.3.0 available") || !strings.Contains(footer, map[string]string{"saving": "saving", "restoring": "restoring", "reloading": "reloading", "loading": "loading package data", "status": "operation failed"}[state]) {
 			t.Fatalf("state=%s footer=%q", state, footer)
 		}
 	}
@@ -117,7 +117,12 @@ func TestTUIUpdateChecksCanBeDisabled(t *testing.T) {
 
 func TestTUIUpdateNoticeSurvivesStartupSuccessStatus(t *testing.T) {
 	m := noticeTestApp(t)
-	m.activeReload = reloadRequestedMsg{reason: "initial load"}
+	m.activeReload = reloadRequestedMsg{reason: initialLoadReason}
+	m.finishReloadSuccess()
+	if m.ctx.StatusLine != "" {
+		t.Fatalf("the first load set the status %q", m.ctx.StatusLine)
+	}
+	m.activeReload = reloadRequestedMsg{reason: manualReloadReason}
 	m.finishReloadSuccess()
 	m.HandleEvent(selfUpdateNoticeMsg{version: "1.3.0"})
 	for _, width := range []int{80, 120} {

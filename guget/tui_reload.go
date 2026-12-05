@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +32,7 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 		}
 		m.pendingReload = req
 		m.hasPendingReload = true
-		if !m.ctx.Loading && !m.ctx.Saving && !m.keepWriteNotice(req) {
+		if req.reason == manualReloadReason && !m.ctx.Loading && !m.ctx.Saving {
 			m.noticeStatus("Reload queued")
 		}
 		return
@@ -84,8 +85,14 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 	}()
 }
 
-// initialLoadReason is the reload the app starts with.
-const initialLoadReason = "initial load"
+// initialLoadReason is the reload the app starts with; manualReloadReason
+// is Ctrl+R. Only a manual reload says on the status row that it reloaded:
+// a reload guget starts after its own action (a save, a lockfile update, a
+// restore) leaves that action's result in place.
+const (
+	initialLoadReason  = "initial load"
+	manualReloadReason = "manual reload"
+)
 
 // awaitingWorkspace reports whether the first scan, or the load of the
 // other ecosystems' projects it found, is still running with nothing to
@@ -124,6 +131,9 @@ func (m *App) applyWorkspaceSnapshot(snapshot *workspaceSnapshot) {
 		// Keep watching the projects' inputs; their load after this
 		// snapshot replaces the list.
 		m.watchInputs.setPaths(mergeWorkspaceInputPaths(workspaceInputPaths(m.projectDir, snapshot), m.eco.inputs), snapshot.FileRevisions)
+		// A file guget's tool wrote just before this reload may be too new
+		// for the load to take as a baseline; it is still guget's own.
+		m.watchInputs.acknowledge(m.activeReload.acknowledge)
 	}
 	selection := m.activeReload.selection
 	if selection != nil && selection.origin == m.packageSelection() {
@@ -180,7 +190,11 @@ func (m *App) finishReloadSuccess() {
 		if m.hasPendingReload && m.pendingReload.automatic {
 			m.pendingReload.saveError = m.activeReload.saveError
 		}
-	} else if !m.keepWriteNotice(m.activeReload) {
+	} else if m.activeReload.reason == manualReloadReason {
+		m.setStatus("✓ "+reloadStatusText(m.activeReload), false)
+	} else if m.activeReload.automatic && !m.ctx.StatusIsErr && !m.keepWriteNotice(m.activeReload) {
+		// Someone else changed the files. A failure on the status row
+		// stays: it is still what the user needs to read.
 		m.setStatus("✓ "+reloadStatusText(m.activeReload), false)
 	}
 	m.maybeStartQueuedReload()
@@ -202,23 +216,25 @@ func (m *App) maybeStartQueuedReload() {
 // auto-reload triggered by a disk change doesn't yank the user out of what
 // they're reading.
 func (m *App) closeReloadUnsafeOverlays() {
-	if m.search.app != nil {
+	// Only an open overlay is closed: closing one clears the status, and
+	// a reload must not clear the result of what caused it.
+	if m.search.app != nil && m.search.active {
 		m.search.closeOverlay()
 		m.search.input.Blur()
 	}
-	if m.ecoPicker.app != nil {
+	if m.ecoPicker.app != nil && m.ecoPicker.active {
 		m.ecoPicker.closeOverlay()
 	}
-	if m.ecoChoice.app != nil {
+	if m.ecoChoice.app != nil && m.ecoChoice.active {
 		m.ecoChoice.closeOverlay()
 	}
 	m.eco.awaiting = ecoAwait{}
 
-	if m.confirmRemove.app != nil {
+	if m.confirmRemove.app != nil && m.confirmRemove.active {
 		m.confirmRemove.closeOverlay()
-		m.confirmRemove.ecoRefs = nil
 	}
-	if m.confirmUpdate.app != nil {
+	m.confirmRemove.ecoRefs = nil
+	if m.confirmUpdate.app != nil && m.confirmUpdate.active {
 		m.confirmUpdate.closeOverlay()
 	}
 	m.confirmUpdate.update = nil
@@ -278,7 +294,14 @@ func mergeReloadRequests(previous, next reloadRequestedMsg) reloadRequestedMsg {
 	if next.saveError == nil {
 		next.saveError = previous.saveError
 	}
-	if !previous.automatic && previous.reason != "package files changed" && (next.automatic || next.reason == "package files changed") {
+	if len(previous.acknowledge) > 0 {
+		merged := make(map[string]watchedFileState, len(previous.acknowledge)+len(next.acknowledge))
+		maps.Copy(merged, previous.acknowledge)
+		maps.Copy(merged, next.acknowledge)
+		next.acknowledge = merged
+	}
+	if !previous.automatic && previous.reason != "package files changed" && (next.automatic || next.reason == "package files changed") ||
+		previous.reason == manualReloadReason {
 		next.reason = previous.reason
 	}
 	next.automatic = next.automatic && previous.automatic
@@ -289,9 +312,18 @@ func (m *App) handleWatchedWorkspaceChange(msg watchedWorkspaceChangeMsg) {
 	paths := make([]string, 0, len(msg.paths))
 	for _, path := range msg.paths {
 		state, exists := msg.states[path]
-		if !m.watchInputs.isAcknowledged(path, state, exists) {
-			paths = append(paths, path)
+		if m.watchInputs.isAcknowledged(path, state, exists) {
+			continue
 		}
+		if m.refreshJob != nil && slices.Contains(m.refreshWrites, path) {
+			// The running lockfile command writes this file. Its end
+			// reloads, or reloads these files if nothing succeeded.
+			if !slices.Contains(m.heldWatchChanges, path) {
+				m.heldWatchChanges = append(m.heldWatchChanges, path)
+			}
+			continue
+		}
+		paths = append(paths, path)
 	}
 	if len(paths) > 0 {
 		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: paths, automatic: true})

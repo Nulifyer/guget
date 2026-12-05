@@ -94,7 +94,7 @@ func TestLoadingKeepsPanelsAndHelpVisible(t *testing.T) {
 	m.ctx.LoadingDone, m.ctx.LoadingTotal = 0, 2
 	m.ctx.StatusLine = ""
 	view := m.Render()
-	for _, label := range []string{"Projects", "Package", "loading packages"} {
+	for _, label := range []string{"Projects", "Package", "loading package data 0/2"} {
 		if !strings.Contains(view.Content, label) {
 			t.Fatalf("loading view omits %q", label)
 		}

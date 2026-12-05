@@ -1,0 +1,389 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nulifyer/guget/internal/toolrun"
+	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
+)
+
+// R starts a .NET restore and the lockfile updates as two jobs, and a save
+// can start a lockfile update while a restore runs. Jobs that overlap form
+// a batch: a job that ends while another runs adds a note to the running
+// line, and the status row gets one summary, naming every failure and
+// every stop, when the last job of the batch ends.
+
+// jobOutcome is how one tool job ended.
+type jobOutcome struct {
+	// status is the status line when the job ran alone.
+	status string
+	isErr  bool
+	// part is the job's part of a combined summary, without a glyph:
+	// "Restored 2 projects", "2 of 3 lockfiles failed (package-lock.json,
+	// Cargo.lock)". short is the same with fewer names, for a narrow row.
+	part, short string
+	// note is the job's result on the running line while other jobs run:
+	// "✗ dotnet restore failed (1 of 2)".
+	note string
+	// failed is set when a command failed or timed out.
+	failed bool
+	// stops are the commands esc stopped.
+	stops []stoppedCommand
+	// restore is set for a .NET restore, whose part leads the summary as
+	// R starts it first.
+	restore bool
+}
+
+// stoppedCommand is one command esc stopped, for the summary.
+type stoppedCommand struct {
+	text  string // "npm install (src/client/package-lock.json)"
+	short string // "npm install"
+	after time.Duration
+}
+
+// jobBatch collects the outcomes of overlapping jobs.
+type jobBatch struct {
+	since    time.Time
+	outcomes []jobOutcome
+}
+
+// beginJobBatch starts a batch when no job runs yet; a job that starts
+// while another runs joins the running batch.
+func (m *App) beginJobBatch() {
+	if m.jobBatch == nil || len(m.toolJobs()) == 0 {
+		m.jobBatch = &jobBatch{since: m.timeNow()}
+	}
+}
+
+// finishJob records how a job ended. While other jobs still run, the
+// running line shows its note; when it was the last, the status row gets
+// the batch's summary.
+func (m *App) finishJob(o jobOutcome) ui.Effect {
+	logActionEnd(o.status, o.isErr)
+	if m.jobBatch == nil {
+		m.jobBatch = &jobBatch{since: m.timeNow()}
+	}
+	m.jobBatch.outcomes = append(m.jobBatch.outcomes, o)
+	if len(m.toolJobs()) > 0 {
+		return nil
+	}
+	batch := m.jobBatch
+	m.jobBatch = nil
+	status, isErr := batch.summary(m.timeNow(), m.layoutWidth()-6)
+	if len(batch.outcomes) > 1 {
+		logActionEnd(status, isErr)
+	}
+	return m.setStatus(status, isErr)
+}
+
+// summary is the status line once every job of the batch ended, at most
+// width cells when it can be: "✗ Restore failed: Api.Tests.csproj · 2 of
+// 3 lockfiles failed (package-lock.json, Cargo.lock) · l for logs", or
+// "✓ Restored 2 projects · updated 3 lockfiles in 14s".
+func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
+	if len(b.outcomes) == 1 {
+		return b.outcomes[0].status, b.outcomes[0].isErr
+	}
+	var stops []stoppedCommand
+	failed := false
+	for _, o := range b.outcomes {
+		stops = append(stops, o.stops...)
+		failed = failed || o.failed
+	}
+	slices.SortStableFunc(stops, func(a, b stoppedCommand) int { return int(b.after - a.after) })
+	outcomes := slices.Clone(b.outcomes)
+	slices.SortStableFunc(outcomes, func(a, b jobOutcome) int {
+		switch {
+		case a.restore == b.restore:
+			return 0
+		case a.restore:
+			return -1
+		}
+		return 1
+	})
+	compose := func(short bool) string {
+		var parts []string
+		if len(stops) > 0 {
+			texts := make([]string, len(stops))
+			for i, stop := range stops {
+				texts[i] = stop.text
+				if short && stop.short != "" {
+					texts[i] = stop.short
+				}
+				if stop.after > 0 {
+					texts[i] += " after " + toolrun.FormatDuration(stop.after.Truncate(time.Second))
+				}
+			}
+			parts = append(parts, "Stopped "+joinAnd(texts))
+		}
+		for _, o := range outcomes {
+			part := o.part
+			if short && o.short != "" {
+				part = o.short
+			}
+			// R pressed again re-runs a job; its result is said once.
+			if part != "" && !slices.Contains(parts, part) {
+				parts = append(parts, part)
+			}
+		}
+		for i := range parts {
+			if i == 0 {
+				parts[i] = upperFirst(parts[i])
+			} else {
+				parts[i] = lowerFirst(parts[i])
+			}
+		}
+		text := strings.Join(parts, " · ")
+		switch {
+		case len(stops) > 0:
+			text = "■ " + text
+		case failed:
+			text = "✗ " + text
+		default:
+			text = "✓ " + text + " in " + toolrun.FormatDuration(now.Sub(b.since).Truncate(time.Second))
+		}
+		if failed {
+			text += " · l for logs"
+		}
+		return text
+	}
+	text := compose(false)
+	if style.Width(text) > width {
+		text = compose(true)
+	}
+	return text, failed
+}
+
+// jobNotes are the running line's notes of the jobs that ended while
+// others run.
+func (m *App) jobNotes() []string {
+	if m.jobBatch == nil {
+		return nil
+	}
+	var notes []string
+	for _, o := range m.jobBatch.outcomes {
+		if o.note != "" && !slices.Contains(notes, o.note) {
+			notes = append(notes, o.note)
+		}
+	}
+	return notes
+}
+
+// restoreOutcome is how a dotnet restore job ended.
+func restoreOutcome(msg restoreResultMsg) jobOutcome {
+	status, isErr := restoreSummary(msg)
+	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, restore: true}
+	switch {
+	case msg.stopped:
+		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
+		if msg.planned > 1 {
+			o.part = fmt.Sprintf("%d of %d projects restored", msg.done, msg.planned)
+		}
+		if msg.failed > 0 {
+			o.part, o.short = joinParts(o.part, restoreFailurePart(msg, true)), joinParts(o.part, restoreFailurePart(msg, false))
+		}
+		o.note = "■ dotnet restore stopped"
+	case msg.failed > 0 || msg.err != nil:
+		o.failed = true
+		o.part, o.short = restoreFailurePart(msg, true), restoreFailurePart(msg, false)
+		o.note = fmt.Sprintf("✗ dotnet restore failed (%d of %d)", max(1, msg.failed), max(1, msg.projects))
+	default:
+		o.part = strings.TrimPrefix(status, "✓ ")
+		o.note = "✓ " + lowerFirst(o.part)
+	}
+	return o
+}
+
+// restoreFailurePart names the projects whose restore failed, up to three:
+// "Restore failed: Api.Tests.csproj"; or counts them.
+func restoreFailurePart(msg restoreResultMsg, names bool) string {
+	if names && len(msg.failedNames) > 0 && len(msg.failedNames) <= 3 {
+		return "Restore failed: " + strings.Join(msg.failedNames, ", ")
+	}
+	return fmt.Sprintf("Restore failed for %d of %d projects", max(1, msg.failed), max(1, msg.projects))
+}
+
+// lockfileOutcome is how a lockfile update job ended.
+func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOutcome {
+	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0}
+	what := "lockfile update"
+	if msg.restores == msg.runs && msg.runs > 0 {
+		what = "LibMan restore"
+	}
+	if msg.stopped {
+		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
+		if msg.planned > 1 {
+			o.part = fmt.Sprintf("%d of %d lockfiles updated", msg.done, msg.planned)
+		}
+		if msg.failed > 0 {
+			o.part, o.short = joinParts(o.part, lockfileFailurePart(msg, true)), joinParts(o.part, lockfileFailurePart(msg, false))
+		}
+		o.note = "■ " + what + " stopped"
+		return o
+	}
+	if msg.failed > 0 {
+		o.part, o.short = lockfileFailurePart(msg, true), lockfileFailurePart(msg, false)
+		o.note = fmt.Sprintf("✗ %s failed (%d of %d)", what, msg.failed, msg.runs)
+		return o
+	}
+	o.part = strings.TrimPrefix(status, "✓ ")
+	o.note = "✓ " + lowerFirst(o.part)
+	return o
+}
+
+// lockfileFailurePart names the lockfiles whose update failed: "2 of 3
+// lockfiles failed (package-lock.json, Cargo.lock)".
+func lockfileFailurePart(msg lockfilesRefreshedMsg, names bool) string {
+	if msg.runs == 1 && len(msg.failedNames) == 1 {
+		name := msg.failedNames[0]
+		if strings.Contains(name, " timed out ") {
+			return name
+		}
+		return name + " failed"
+	}
+	text := fmt.Sprintf("%d of %d lockfiles failed", msg.failed, msg.runs)
+	if names && len(msg.failedNames) > 0 {
+		text += " (" + strings.Join(msg.failedNames, ", ") + ")"
+	}
+	return text
+}
+
+// stoppedCommandOf is a command esc stopped, for the summary.
+func stoppedCommandOf(command, target string, after time.Duration) stoppedCommand {
+	return stoppedCommand{text: stoppedCommandText(command, target), short: shortCommand(command), after: after}
+}
+
+// stoppedCommandText is "npm install (web/package-lock.json)".
+func stoppedCommandText(command, target string) string {
+	text := shortCommand(command)
+	if target != "" {
+		text += " (" + target + ")"
+	}
+	return text
+}
+
+func joinParts(parts ...string) string {
+	var kept []string
+	for _, part := range parts {
+		if part != "" {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, " · ")
+}
+
+// joinAnd joins items as "a", "a and b", or "a, b and c".
+func joinAnd(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// lowerFirst lowers the first letter of a sentence that continues another:
+// "Restored 2 projects" to "restored 2 projects". A file name is left as
+// it is.
+func lowerFirst(s string) string {
+	word, _, _ := strings.Cut(s, " ")
+	if s == "" || strings.ContainsAny(word, "./\\") || strings.ToUpper(word) == word {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}
+
+// markProjects records which projects a job failed to bring up to date,
+// for the Projects panel, and clears those it brought up to date.
+func (m *App) markProjects(failed, done []string, problem string) {
+	for _, manifest := range done {
+		delete(m.failedProjects, manifest)
+	}
+	if len(failed) == 0 {
+		return
+	}
+	if m.failedProjects == nil {
+		m.failedProjects = make(map[string]string)
+	}
+	for _, manifest := range failed {
+		m.failedProjects[manifest] = problem
+	}
+}
+
+// projectProblem is the Projects panel's note for a project whose last
+// restore or lockfile update failed, or "".
+func (m *App) projectProblem(p *ecoProject) string {
+	if p == nil {
+		return ""
+	}
+	return m.failedProjects[p.project.Manifest]
+}
+
+// toolErrorLine is the line of a failed tool's output that says what went
+// wrong, for the status row: the message of the first "Error: ..." line,
+// else the first line that reports an error, else the first line, else
+// how the tool ended. Prefixes that only name the tool are dropped.
+func toolErrorLine(tail []string, err error) string {
+	for _, line := range tail {
+		if _, message, ok := strings.Cut(line, "Error: "); ok && strings.TrimSpace(message) != "" {
+			return strings.TrimSpace(message)
+		}
+	}
+	for _, line := range tail {
+		lower := strings.ToLower(line)
+		at := strings.Index(lower, "error")
+		if at < 0 {
+			continue
+		}
+		message := strings.TrimLeft(line[at+len("error"):], ": ")
+		// npm's header lines name a field, not the problem.
+		if field, _, _ := strings.Cut(message, " "); slices.Contains([]string{"code", "syscall", "path", "errno"}, field) {
+			continue
+		}
+		if message = strings.TrimSpace(message); message != "" {
+			return message
+		}
+	}
+	for _, line := range tail {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// pendingRestoreNote is the status row's reminder of package edits no
+// restore has covered yet: "2 edited files not restored · r".
+func (m *App) pendingRestoreNote() string {
+	files := slices.Clone(m.pendingRestoreChanges)
+	slices.Sort(files)
+	files = slices.Compact(files)
+	if len(files) == 0 {
+		return ""
+	}
+	what := plural(len(files), "edited file")
+	return styleYellow.Render(what+" not restored") + styleMuted.Render(" · ") + styleAccentBold.Render("r")
+}
+
+// parenList is " (a, b)", or "" for no items.
+func parenList(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(items, ", ") + ")"
+}

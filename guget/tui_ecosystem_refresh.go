@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
 // guget edits manifests itself but cannot resolve a lockfile without the
@@ -25,8 +27,16 @@ type lockfilesRefreshedMsg struct {
 	restores int
 	only     string // the lockfile of a single run
 	err      error
-	// updated are the manifests whose lockfile is now up to date.
-	updated []string
+	// updated are the manifests whose lockfile is now up to date; failed
+	// manifests, those whose update failed.
+	updated, failedManifests []string
+	// failedNames are the lockfiles whose update failed, a timed-out one
+	// as "package-lock.json timed out after 8s". failedCommand is the
+	// last failed command line, and reason the first line of its error
+	// output that says what went wrong.
+	failedNames   []string
+	failedCommand string
+	reason        string
 	// planned counts the runs the update was to make; done, those that
 	// succeeded.
 	planned, done int
@@ -39,8 +49,13 @@ type lockfilesRefreshedMsg struct {
 	timedOut string
 	timeout  time.Duration
 	// success, when set, is the status after every run succeeds, such as
-	// an update's "Updated serde to 1.0.200 in Cargo.lock".
-	success string
+	// an update's "Updated serde to 1.0.200 in Cargo.lock"; subject is
+	// then the package updated, which a failure names.
+	success, subject string
+	// wrote are the revisions, read once the commands ended, of the files
+	// the commands may have written: guget's own changes, which the file
+	// watcher must not reload a second time.
+	wrote map[string]watchedFileState
 }
 
 // refreshLockfiles runs the refresh commands of projects off the event loop,
@@ -54,13 +69,14 @@ func (m *App) refreshLockfiles(projects []*ecoProject) ui.Effect {
 		// The tool would read manifests guget is still writing.
 		return m.errorStatus("Lockfiles not updated: wait for the save to finish, then press r again")
 	}
-	return m.runLockfileSteps(steps, "")
+	return m.runLockfileSteps(steps, "", "")
 }
 
 // runLockfileSteps runs steps' commands off the event loop as one tool job,
 // one step after another, continuing past failures. Esc stops them. With
-// success set, it is the status when every step succeeds.
-func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effect {
+// success set, it is the status when every step succeeds, and subject the
+// package the steps update.
+func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string) ui.Effect {
 	if m.eco.refreshing > 0 {
 		return m.errorStatus("Lockfile not updated: wait for " + m.refreshWait() + " to finish, then try again")
 	}
@@ -70,12 +86,15 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effec
 	for i, step := range steps {
 		targets[i] = m.workspacePath(step.path)
 	}
+	m.beginJobBatch()
 	job, ctx, report := m.startToolJob(len(steps), toolCommandText(steps[0].commands[0].Argv), targets[0])
 	m.refreshJob = job
+	m.refreshWrites = lockfileWritePaths(steps)
 	logging.Info("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout := m.toolTimeout
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{planned: len(steps), success: success}
+		result := lockfilesRefreshedMsg{planned: len(steps), success: success, subject: subject}
+		var ran []lockfileRefresh
 		for i, step := range steps {
 			if ctx.Err() != nil {
 				result.stopped = true
@@ -87,6 +106,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effec
 			if step.restores {
 				result.restores++
 			}
+			ran = append(ran, step)
 			var command string
 			run := runRefreshWith(ctx, step, refreshRun{timeout: timeout, starting: func(c ecosystem.Command) {
 				command = toolCommandText(c.Argv)
@@ -102,9 +122,15 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effec
 				result.failed++
 				result.err = run.Err
 				result.timedOut, result.timeout = step.lockfile, timedOut.Limit
+				result.failedNames = append(result.failedNames, step.lockfile+" timed out after "+toolrun.FormatDuration(timedOut.Limit))
+				result.failedManifests = append(result.failedManifests, step.manifests...)
+				result.failedCommand = command
 			case run.Err != nil:
 				result.failed++
 				result.err = run.Err
+				result.failedNames = append(result.failedNames, step.lockfile)
+				result.failedManifests = append(result.failedManifests, step.manifests...)
+				result.failedCommand, result.reason = command, toolErrorLine(run.Tail, run.Err)
 			default:
 				result.done++
 				result.updated = append(result.updated, step.manifests...)
@@ -113,8 +139,23 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success string) ui.Effec
 				break
 			}
 		}
+		result.wrote, _ = readWatchedFileStates(nil, lockfileWritePaths(ran))
 		return result
 	}
+}
+
+// lockfileWritePaths are the files steps' commands may write: each
+// lockfile and the manifests it covers (go mod tidy rewrites go.mod).
+func lockfileWritePaths(steps []lockfileRefresh) []string {
+	var paths []string
+	for _, step := range steps {
+		if step.path != "" && !step.restores {
+			paths = append(paths, step.path)
+		}
+		paths = append(paths, step.manifests...)
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
@@ -123,16 +164,50 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	for _, manifest := range msg.updated {
 		delete(m.eco.edited, manifest)
 	}
-	var effects []ui.Effect
+	problem := "lockfile update failed"
+	if msg.restores == msg.runs && msg.runs > 0 {
+		problem = "LibMan restore failed"
+	}
+	m.markProjects(msg.failedManifests, msg.updated, problem)
+	held := m.heldWatchChanges
+	m.refreshWrites, m.heldWatchChanges = nil, nil
 	if msg.done > 0 || msg.stopped {
 		// A stopped tool may have written part of its work; the reload
-		// shows the files as they are.
-		m.requestReload(reloadRequestedMsg{reason: "lockfiles updated", selection: m.rowReloadSelection()})
+		// shows the files as they are. The files the tool wrote are
+		// guget's own change: the watcher must not reload them again.
+		m.requestReload(reloadRequestedMsg{reason: "lockfiles updated", selection: m.rowReloadSelection(), acknowledge: msg.wrote})
+	} else if len(held) > 0 {
+		// Nothing succeeded, yet the files changed: show them as they are.
+		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: held, automatic: true})
 	}
+	status, isErr := m.lockfileRefreshStatus(msg)
+	return m.finishJob(lockfileOutcome(msg, status, isErr))
+}
+
+// lockfileRefreshStatus is lockfileRefreshSummary with a failure's reason
+// fitted to the status row: the reason last, or, when the row cannot hold
+// it, the pointer to the log first.
+func (m *App) lockfileRefreshStatus(msg lockfilesRefreshedMsg) (string, bool) {
 	status, isErr := lockfileRefreshSummary(msg)
-	logActionEnd(status, isErr)
-	effects = append(effects, m.setStatus(status, isErr))
-	return ui.Batch(effects...)
+	if !isErr || msg.reason == "" || msg.stopped || msg.timedOut != "" || msg.runs != 1 {
+		return status, isErr
+	}
+	head := strings.TrimSuffix(status, "; l for logs")
+	reason := m.relativeText(msg.reason)
+	if text := head + " (" + reason + "); l for logs"; style.Width(text) <= m.layoutWidth()-6 {
+		return text, true
+	}
+	return head + " (l for logs): " + reason, true
+}
+
+// relativeText shortens the workspace's paths in a tool's message.
+func (m *App) relativeText(text string) string {
+	if m.projectDir == "" || m.projectDir == "." {
+		return text
+	}
+	root := strings.TrimRight(m.projectDir, `/\`)
+	text = strings.ReplaceAll(text, root+string(filepath.Separator), "")
+	return strings.ReplaceAll(text, root+"/", "")
 }
 
 func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
@@ -149,18 +224,29 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		if msg.failed > 0 {
 			text += fmt.Sprintf(", %d failed; l for logs", msg.failed)
 		}
+		if msg.subject != "" && msg.done < msg.planned {
+			text += "; " + msg.subject + " not updated"
+		}
 		return text, msg.failed > 0
+	case msg.subject != "" && msg.timedOut != "" && msg.runs == 1:
+		return "✗ " + msg.subject + " not updated: " + shortCommand(msg.failedCommand) + " timed out after " + toolrun.FormatDuration(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "" && msg.runs == 1:
 		return "✗ " + gerund + " " + msg.only + " timed out after " + toolrun.FormatDuration(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "":
 		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
-	case msg.err != nil && msg.runs == 1:
-		if strings.Contains(msg.err.Error(), "not installed") {
-			return "✗ Could not " + verb + " " + msg.only + ": " + msg.err.Error(), true
+	case msg.err != nil && msg.runs == 1 && strings.Contains(msg.err.Error(), "not installed"):
+		if msg.subject != "" {
+			return "✗ " + msg.subject + " not updated: " + msg.err.Error(), true
 		}
+		return "✗ Could not " + verb + " " + msg.only + ": " + msg.err.Error(), true
+	case msg.err != nil && msg.runs == 1 && msg.subject != "":
+		return "✗ " + msg.subject + " not updated: " + shortCommand(msg.failedCommand) + " failed; l for logs", true
+	case msg.err != nil && msg.runs == 1:
 		return "✗ " + gerund + " " + msg.only + " failed; l for logs", true
+	case msg.err != nil && msg.subject != "":
+		return fmt.Sprintf("✗ %s not updated in %d of %d lockfiles%s; l for logs", msg.subject, msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil && msg.restores == 0:
-		return fmt.Sprintf("✗ %d of %d lockfiles failed to update; l for logs", msg.failed, msg.runs), true
+		return fmt.Sprintf("✗ %d of %d lockfiles failed to update%s; l for logs", msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil:
 		return fmt.Sprintf("✗ %d of %d lockfile updates and LibMan restores failed; l for logs", msg.failed, msg.runs), true
 	case msg.success != "":
@@ -221,15 +307,24 @@ func (m *App) restoreEverything() ui.Effect {
 		return m.refusalStatus("Not restored", "this workspace has no .NET projects and no lockfiles Guget can update")
 	}
 	var effects []ui.Effect
+	var running []string
 	if hasDotnet && !m.ctx.Restoring {
 		effects = append(effects, m.restore(scopeAll))
 	} else if hasDotnet {
-		logging.Info("R: the restore is already running; esc stops it")
+		running = append(running, "the restore")
 	}
 	if hasLockfiles && m.eco.refreshing == 0 {
 		effects = append(effects, m.refreshLockfiles(m.eco.projects))
 	} else if hasLockfiles {
-		logging.Info("R: %s is already running; esc stops it", m.refreshWait())
+		running = append(running, m.refreshWait())
+	}
+	if len(running) > 0 {
+		// Said on the running line, which hides the status row.
+		verb := " is"
+		if len(running) > 1 {
+			verb = " are"
+		}
+		effects = append(effects, m.noticeStatus("R: "+joinAnd(running)+verb+" already running; esc stops it"))
 	}
 	return ui.Batch(effects...)
 }

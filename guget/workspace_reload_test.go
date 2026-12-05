@@ -106,18 +106,25 @@ func TestRequestReload_QueuesWhileReloading(t *testing.T) {
 
 	req := reloadRequestedMsg{reason: "second"}
 	app.requestReload(req)
+	if app.ctx.StatusLine != "" {
+		t.Fatalf("a reload guget asked for set the status %q", app.ctx.StatusLine)
+	}
+	if app.pendingReload.reason != "second" {
+		t.Fatalf("expected queued request to be retained, got %+v", app.pendingReload)
+	}
+	app.requestReload(reloadRequestedMsg{reason: manualReloadReason})
 
 	if !app.hasPendingReload {
 		t.Fatal("expected hasPendingReload=true while already reloading")
 	}
-	if app.pendingReload.reason != "second" {
-		t.Fatalf("expected queued request to be retained, got %+v", app.pendingReload)
+	if app.pendingReload.reason != manualReloadReason {
+		t.Fatalf("expected the manual reload to be queued, got %+v", app.pendingReload)
 	}
 	if app.workspaceGeneration != 0 {
 		t.Fatalf("expected generation unchanged while queuing, got %d", app.workspaceGeneration)
 	}
 	if app.ctx.StatusLine == "" {
-		t.Fatal("expected queue status to be set when reloading")
+		t.Fatal("expected queue status to be set for a manual reload")
 	}
 }
 

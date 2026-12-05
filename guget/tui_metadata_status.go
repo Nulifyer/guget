@@ -1,0 +1,375 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/toolrun"
+	style "github.com/nulifyer/guget/internal/ui/style"
+)
+
+// While the packages' registry data loads, the status row says so, with a
+// spinner, what it waits for, and for how long. A source that sends
+// nothing for metadataStallLimit is given up on, whichever ecosystem it
+// serves, and the packages it owes are reported as not checked.
+
+// metadataStallLimit is how long an ecosystem's lookups may go without an
+// answer before the rest are given up: the CLI's metadata limit, so a
+// silent source costs the same time in every ecosystem and in both. A
+// variable for tests.
+var metadataStallLimit = defaultMetadataTimeout
+
+// loadingNoticeDelay is how long a load that follows an action runs before
+// its loading line replaces the action's result on the status row; a
+// cached answer takes less.
+const loadingNoticeDelay = 500 * time.Millisecond
+
+// errNoAnswer ends an ecosystem's lookups that got no answer for
+// metadataStallLimit.
+var errNoAnswer = errors.New("no answer")
+
+// stallGuard cancels a context when no progress is reported for limit.
+type stallGuard struct {
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	mu     sync.Mutex
+	timer  *time.Timer
+	limit  time.Duration
+}
+
+func newStallGuard(parent context.Context, limit time.Duration) *stallGuard {
+	ctx, cancel := context.WithCancelCause(parent)
+	g := &stallGuard{ctx: ctx, cancel: cancel, limit: limit}
+	if limit > 0 {
+		g.timer = time.AfterFunc(limit, func() { cancel(errNoAnswer) })
+	}
+	return g
+}
+
+// progress restarts the limit.
+func (g *stallGuard) progress() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.timer != nil {
+		g.timer.Reset(g.limit)
+	}
+}
+
+// gaveUp reports whether the limit ended the lookups.
+func (g *stallGuard) gaveUp() bool { return errors.Is(context.Cause(g.ctx), errNoAnswer) }
+
+func (g *stallGuard) stop() {
+	g.mu.Lock()
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+	g.mu.Unlock()
+	g.cancel(nil)
+}
+
+// progressAdapter reports each answer of Assess to progress.
+type progressAdapter struct {
+	ecosystem.Adapter
+	progress func()
+}
+
+func (a progressAdapter) Assess(ctx context.Context, projects []ecosystem.Project, report func(project, dep int, a ecosystem.Assessment)) {
+	a.Adapter.Assess(ctx, projects, func(project, dep int, assessment ecosystem.Assessment) {
+		a.progress()
+		report(project, dep, assessment)
+	})
+}
+
+// markUnanswered sets the error of every registry dependency the given-up
+// lookups left without an answer, or answered only with the cancellation.
+func markUnanswered(projects []ecosystem.Project, out [][]ecosystem.Assessment, limit time.Duration) {
+	for i, project := range projects {
+		for j, dep := range project.Dependencies {
+			if i < len(out) && j < len(out[i]) {
+				markUnansweredOne(dep, &out[i][j], limit)
+			}
+		}
+	}
+}
+
+// markUnansweredOne is markUnanswered for one dependency's assessment.
+func markUnansweredOne(dep ecosystem.Dependency, a *ecosystem.Assessment, limit time.Duration) {
+	if !model.FromRegistry(dep) {
+		return
+	}
+	// The registry clients word the cancellation differently: "context
+	// canceled", "request canceled", or a bare "canceled".
+	lower := strings.ToLower(a.Err)
+	canceled := strings.Contains(lower, "canceled") || strings.Contains(lower, "cancelled") || strings.Contains(lower, "context deadline exceeded")
+	if !canceled && (a.Err != "" || len(a.Versions) > 0) {
+		return
+	}
+	host := registryHostOf(a.Source)
+	if host == "" {
+		host = registryHostOf(dep.Source)
+	}
+	if host == "" {
+		host = "the source"
+	}
+	a.Err = fmt.Sprintf("%s: no answer within %s", host, toolrun.FormatDuration(limit))
+	a.AdvisoriesPending = false
+}
+
+// registryHostOf is the host of a registry URL, or "" when it has none.
+func registryHostOf(source string) string {
+	if u, err := url.Parse(source); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return ""
+}
+
+// waitingSources are the hosts of the sources the running load still waits
+// for, in the order the projects list them.
+func (m *App) waitingSources() []string {
+	var hosts []string
+	add := func(host string) {
+		if host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	for _, p := range m.eco.projects {
+		for i, dep := range p.project.Dependencies {
+			if _, waiting := m.eco.pending[dep.Name]; !waiting || !model.FromRegistry(dep) {
+				continue
+			}
+			if i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i]) && !p.assessments[i].AdvisoriesPending {
+				continue // this declaration has its answer
+			}
+			if host := registryHostOf(dep.Source); host != "" {
+				add(host)
+				continue
+			}
+			for _, host := range m.eco.registryHosts[ecoProjectKey(p)] {
+				add(host)
+			}
+		}
+	}
+	return hosts
+}
+
+// loadingLine is the status row while package data loads, or "" when the
+// row should show the status instead: "⠹ loading package data 7/30 ·
+// waiting for registry.npmjs.org, crates.io · 45s".
+func (m *App) loadingLine(width int) string {
+	if m.ctx.LoadingDone >= m.ctx.LoadingTotal {
+		return ""
+	}
+	elapsed := m.timeNow().Sub(m.eco.loadStarted)
+	if m.ctx.StatusLine != "" && !m.eco.loadStarted.IsZero() && elapsed < loadingNoticeDelay {
+		return ""
+	}
+	sep := styleMuted.Render(" · ")
+	lead := m.ctx.Spinner.View() + " " + styleAccent.Render(fmt.Sprintf("loading package data %d/%d", m.ctx.LoadingDone, m.ctx.LoadingTotal))
+	var tail []string
+	if !m.eco.loadStarted.IsZero() && elapsed >= jobElapsedAfter {
+		tail = append(tail, styleAccent.Render(toolrun.FormatDuration(elapsed.Truncate(time.Second))))
+	}
+	tail = append(tail, m.busyTail()...)
+	if m.ctx.StatusLine != "" {
+		s := styleGreen
+		if m.ctx.StatusIsErr {
+			s = styleRed
+		}
+		tail = append(tail, s.Render(m.ctx.StatusLine))
+	}
+	hosts := m.waitingSources()
+	for n := len(hosts); n >= 0; n-- {
+		parts := []string{lead}
+		if n > 0 {
+			waiting := "waiting for " + strings.Join(hosts[:n], ", ")
+			if n < len(hosts) {
+				waiting += " …"
+			}
+			parts = append(parts, styleAccent.Render(waiting))
+		}
+		line := strings.Join(append(parts, tail...), sep)
+		if style.Width(line) <= width || n == 0 {
+			return line
+		}
+	}
+	return lead
+}
+
+// failedLookup is a source whose lookups failed in a load.
+type failedLookup struct {
+	host     string
+	packages []string
+	problem  string
+}
+
+// checkLoadEnd reports a load that has just ended: one log line per source
+// that failed, and an error on the status row when packages could not be
+// checked, unless every one of them had failed the load before and the
+// user did not ask to reload.
+func (m *App) checkLoadEnd() {
+	if !m.eco.loadEnded {
+		return
+	}
+	m.eco.loadEnded = false
+	failures, failedNames, total := m.failedLookups()
+	report := m.eco.reportLoad
+	m.eco.reportLoad = false
+	known := m.eco.lastFailed
+	m.eco.lastFailed = failedNames
+	if len(failures) == 0 {
+		return
+	}
+	for _, f := range failures {
+		logging.Warn("%s: %s could not be checked: %s", f.host, plural(len(f.packages), "package"), f.problem)
+	}
+	if !report && !slices.ContainsFunc(failedNames, func(name string) bool { return !slices.Contains(known, name) }) {
+		return
+	}
+	hosts := make([]string, len(failures))
+	unreachable := true
+	for i, f := range failures {
+		hosts[i] = f.host
+		unreachable = unreachable && isUnreachable(f.problem)
+	}
+	listed := hosts
+	if len(listed) > 2 {
+		listed = append(slices.Clone(hosts[:2]), "…")
+	}
+	where := strings.Join(listed, ", ")
+	head := fmt.Sprintf("✗ %d of %s could not be checked", len(failedNames), plural(total, "package"))
+	const recovery = "; ctrl+r retries · l for logs"
+	var text string
+	switch {
+	case unreachable && len(hosts) > 1:
+		text = head + ": sources unreachable (" + where + ")"
+	case unreachable:
+		text = head + ": source unreachable (" + where + ")"
+	default:
+		// The source answered, with an error for these packages.
+		text = head + " at " + where
+	}
+	if style.Width(text+recovery) > m.layoutWidth()-6 {
+		// The recovery matters more than the hosts, which the log names.
+		text = head
+		if unreachable {
+			text += ": sources unreachable"
+		}
+	}
+	m.setStatus(text+recovery, true)
+}
+
+// failedLookups groups the registry packages whose lookup failed by source,
+// and counts the workspace's registry packages.
+func (m *App) failedLookups() ([]failedLookup, []string, int) {
+	var failures []failedLookup
+	var names, all []string
+	for _, p := range m.eco.projects {
+		for i, dep := range p.project.Dependencies {
+			if !model.FromRegistry(dep) || dep.Role == ecosystem.RoleDownload {
+				continue
+			}
+			if !slices.Contains(all, dep.Name) {
+				all = append(all, dep.Name)
+			}
+			if i >= len(p.assessments) || p.assessments[i].Err == "" {
+				continue
+			}
+			a := p.assessments[i]
+			host := registryHostOf(a.Source)
+			if host == "" {
+				host = registryHostOf(dep.Source)
+			}
+			if host == "" {
+				if hosts := m.eco.registryHosts[ecoProjectKey(p)]; len(hosts) > 0 {
+					host = hosts[0]
+				} else {
+					host = m.ecosystemName(p.project.Ecosystem)
+				}
+			}
+			at := slices.IndexFunc(failures, func(f failedLookup) bool { return f.host == host })
+			if at < 0 {
+				failures = append(failures, failedLookup{host: host, problem: a.Err})
+				at = len(failures) - 1
+			}
+			if !slices.Contains(failures[at].packages, dep.Name) {
+				failures[at].packages = append(failures[at].packages, dep.Name)
+			}
+			if !slices.Contains(names, dep.Name) {
+				names = append(names, dep.Name)
+			}
+		}
+	}
+	return failures, names, len(all)
+}
+
+// isUnreachable reports whether a lookup error says the source could not
+// be reached at all, rather than answered with an error.
+func isUnreachable(problem string) bool {
+	lower := strings.ToLower(problem)
+	for _, sign := range []string{"no answer", "no response", "connection refused", "no such host", "timeout", "timed out",
+		"deadline exceeded", "proxyconnect", "dial tcp", "connection reset", "network is unreachable", "unreachable", "eof"} {
+		if strings.Contains(lower, sign) {
+			return true
+		}
+	}
+	return false
+}
+
+// sourceProblem words a registry lookup error for the status row, leading
+// with what happened at which source rather than with Go's error chain:
+// "api.nuget.org refused the connection through the proxy". The log keeps
+// the error itself.
+func sourceProblem(host, problem string) string {
+	lower := strings.ToLower(problem)
+	who := host
+	if who == "" {
+		who = "the source"
+	}
+	switch {
+	case strings.Contains(lower, "proxyconnect") && strings.Contains(lower, "refused"):
+		return "the proxy refused the connection to " + who
+	case strings.Contains(lower, "proxyconnect"):
+		return "could not reach " + who + " through the proxy"
+	case strings.Contains(lower, "connection refused"):
+		return who + " refused the connection"
+	case strings.Contains(lower, "no such host"):
+		return who + " could not be found (DNS)"
+	case strings.Contains(lower, "no answer") || strings.Contains(lower, "no response") || strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "timed out") || strings.Contains(lower, "deadline exceeded"):
+		return who + " did not answer"
+	case strings.Contains(lower, "x509") || strings.Contains(lower, "certificate"):
+		return who + "'s certificate is not trusted"
+	case strings.Contains(lower, "401") || strings.Contains(lower, "403") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "forbidden"):
+		return who + " refused the credentials"
+	}
+	return problem
+}
+
+// rowLookupHost is the host of the source a failed row was looked up at.
+func rowLookupHost(row packageRow) string {
+	if row.eco == nil {
+		return ""
+	}
+	for _, ref := range row.eco.refs {
+		p := ref.project
+		if p == nil || ref.index >= len(p.assessments) {
+			continue
+		}
+		if host := registryHostOf(p.assessments[ref.index].Source); host != "" {
+			return host
+		}
+		if host := registryHostOf(p.project.Dependencies[ref.index].Source); host != "" {
+			return host
+		}
+	}
+	return ""
+}

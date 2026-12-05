@@ -21,17 +21,28 @@ import (
 // repeat. After an update the cursor keeps its list position; when the list
 // re-sorts, the next package moves under it and the next repeat updates that.
 func (m *App) updatePackage(useStable bool, scope actionScope) ui.Effect {
+	return m.pressUpdate(useStable, scope, false)
+}
+
+// pressUpdate is updatePackage for a key press; repeat is set for the
+// repeats of a key held down.
+func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Effect {
 	switch {
-	case m.ctx.Saving || m.ctx.Reloading || m.eco.loading:
-		// One package change runs at a time. The press does nothing and the
-		// status row keeps its text: the footer shows "saving..." or
-		// "reloading..." in its place, and a message set here would replace
-		// the result of the update before, on every key repeat.
-		return nil
 	case m.workspaceStale:
 		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
 	case m.packages.cursor < 0 || m.packages.cursor >= len(m.packages.rows) || m.packages.rows[m.packages.cursor].eco == nil:
+		if m.actionBusy() {
+			return nil
+		}
 		return m.noticeStatus("Select a package to update")
+	case m.actionBusy() && repeat:
+		// A held key updates the row under the cursor once the change
+		// before it settles; its repeats meanwhile would only queue the
+		// row being updated again.
+		return nil
+	case m.actionBusy():
+		// One package change runs at a time; this one waits its turn.
+		return m.queueUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
 	}
 	return m.updateEcoPackage(m.packages.rows[m.packages.cursor], useStable, scope)
 }
@@ -106,6 +117,7 @@ func (m *App) startRestore(projects []*ecoProject) ui.Effect {
 		for i, step := range steps {
 			names[i] = step.Label
 		}
+		m.beginJobBatch()
 		m.restoreJob, ctx, report = m.startToolJob(len(steps), restoreCommandText(steps[0]), steps[0].Label)
 		logging.Info("Restore started: %s", strings.Join(names, ", "))
 	}
@@ -143,13 +155,13 @@ func restoreSummary(msg restoreResultMsg) (string, bool) {
 		if msg.projects <= 1 {
 			return "✗ Restore of " + msg.timedOut + " timed out after " + limit + "; l for logs", true
 		}
-		return fmt.Sprintf("✗ Restore failed for %d of %d projects (%s timed out after %s); l for logs", msg.failed, msg.projects, msg.timedOut, limit), true
+		return fmt.Sprintf("✗ Restore failed for %d of %d projects%s (%s timed out after %s); l for logs", msg.failed, msg.projects, restoreFailedNames(msg), msg.timedOut, limit), true
 	}
 	if msg.err != nil {
 		if msg.projects <= 1 {
 			return "✗ Restore failed" + restoreProjectSuffix(msg.only) + "; l for logs", true
 		}
-		return fmt.Sprintf("✗ Restore failed for %d of %d projects; l for logs", msg.failed, msg.projects), true
+		return fmt.Sprintf("✗ Restore failed for %d of %d projects%s; l for logs", msg.failed, msg.projects, restoreFailedNames(msg)), true
 	}
 	if msg.projects == 0 {
 		return "✓ Restore complete", false
@@ -171,6 +183,20 @@ func restoreSummary(msg restoreResultMsg) (string, bool) {
 		summary += " (" + strings.Join(notes, ", ") + ")"
 	}
 	return summary, false
+}
+
+// restoreFailedNames names up to three projects whose restore failed:
+// ": Api.Tests.csproj, Worker.csproj"; more are only counted.
+func restoreFailedNames(msg restoreResultMsg) string {
+	var names []string
+	for _, name := range msg.failedNames {
+		name, _, _ = strings.Cut(name, " (timed out")
+		names = append(names, name)
+	}
+	if len(names) == 0 || len(names) > 3 {
+		return ""
+	}
+	return ": " + strings.Join(names, ", ")
 }
 
 // restoringStatus is the footer text while a restore of count projects runs.
@@ -232,12 +258,17 @@ func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered
 			case run.Err != nil:
 				lastErr = fmt.Errorf("%w\n%s", run.Err, strings.Join(run.Tail, "\n"))
 				result.failed++
+				result.failedManifests = append(result.failedManifests, step.Manifests...)
 				var timeout *toolrun.TimeoutError
 				if errors.As(run.Err, &timeout) {
 					result.timedOut, result.timeout = step.Label, timeout.Limit
+					result.failedNames = append(result.failedNames, step.Label+" (timed out after "+toolrun.FormatDuration(timeout.Limit)+")")
+				} else {
+					result.failedNames = append(result.failedNames, step.Label)
 				}
 			default:
 				result.done++
+				result.doneManifests = append(result.doneManifests, step.Manifests...)
 			}
 			if result.stopped {
 				break

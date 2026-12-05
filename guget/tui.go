@@ -105,6 +105,25 @@ type App struct {
 	// toolTimeout limits each restore or lockfile command: the
 	// tool-timeout setting, 0 for the default, negative for no limit.
 	toolTimeout time.Duration
+	// jobBatch collects the results of jobs that overlap, for one summary
+	// when the last ends.
+	jobBatch *jobBatch
+	// failedProjects are the projects whose last restore or lockfile
+	// update failed, by manifest, with what failed, for the Projects
+	// panel.
+	failedProjects map[string]string
+	// refreshWrites are the files the running lockfile commands may
+	// write; heldWatchChanges, those of them the watcher saw change while
+	// the commands ran.
+	refreshWrites, heldWatchChanges []string
+	// flash is a status set while a busy line covers the status row: the
+	// busy line shows it until flashUntil.
+	flash      string
+	flashIsErr bool
+	flashUntil time.Time
+	// actionQueue are the package actions pressed while another change
+	// ran, oldest first.
+	actionQueue []queuedAction
 }
 
 func (m *App) nextRequestID() int {
@@ -287,10 +306,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
 		} else if len(msg.moves) > 0 && msg.written == 0 {
 			// Only the lockfile moves: its command's footer takes over.
-			cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone))
+			cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone, msg.movesSubject))
 		} else {
 			if len(msg.moves) > 0 {
-				cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone))
+				cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone, msg.movesSubject))
 			}
 			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
 			status := "✓ Saved"
@@ -330,9 +349,8 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.pendingRestoreChanges = slices.DeleteFunc(m.pendingRestoreChanges, func(path string) bool { return slices.Contains(msg.covered, path) })
 		}
 		m.restoringProjects = 0
-		status, isErr := restoreSummary(msg)
-		logActionEnd(status, isErr)
-		cmds = append(cmds, m.setStatus(status, isErr))
+		m.markProjects(msg.failedManifests, msg.doneManifests, "restore failed")
+		cmds = append(cmds, m.finishJob(restoreOutcome(msg)))
 
 	case searchDebounceMsg:
 		if m.search.active && msg.requestID == m.search.requestID && msg.id == m.search.debounceID && msg.query == m.search.lastQuery && msg.query != "" {
@@ -448,6 +466,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case ecoTreeReadyMsg:
 		cmds = append(cmds, m.handleEcoTreeReady(msg))
 
+	case depTreeCommandMsg:
+		if m.depTree.active && m.depTree.loading && msg.requestID == m.depTree.requestID {
+			m.depTree.command, m.depTree.since = msg.command, m.timeNow()
+		}
+
 	case mouseInputMsg:
 		cmds = append(cmds, m.handleMouse(msg))
 
@@ -480,6 +503,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.queuedRestore = nil
 		cmds = append(cmds, m.startRestore(projects))
 	}
+	if len(m.actionQueue) > 0 {
+		cmds = append(cmds, m.runQueuedActions())
+	}
 	return ui.Batch(cmds...)
 }
 
@@ -494,7 +520,28 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	}
 	m.ctx.StatusLine = text
 	m.ctx.StatusIsErr = isErr
+	if text != "" && m.busyLine() {
+		// The busy line covers the status row; it shows this for a while.
+		m.flash, m.flashIsErr, m.flashUntil = text, isErr, m.timeNow().Add(flashFor)
+	}
 	return nil
+}
+
+// flashFor is how long a busy line shows a status set while it runs.
+const flashFor = 3 * time.Second
+
+// busyLine reports whether the status row shows what runs rather than
+// the status: a command, a save, or a reload.
+func (m *App) busyLine() bool {
+	return len(m.toolJobs()) > 0 || m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading
+}
+
+// flashText is the status set while a busy line ran, while it lasts.
+func (m *App) flashText() (string, bool) {
+	if m.flash == "" || !m.timeNow().Before(m.flashUntil) {
+		return "", false
+	}
+	return m.flash, m.flashIsErr
 }
 
 // noticeStatus sets a plain status line and records it in the log: the
@@ -543,6 +590,11 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		// Esc stops running commands instead of quitting; q and ctrl+c
 		// still quit, and stop them too.
 		return m.stopToolJobs()
+	}
+	if msg.String() == "esc" && len(m.actionQueue) > 0 {
+		// Esc clears queued actions before it quits.
+		n := m.clearActionQueue()
+		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)
 	}
 	switch mainKey(msg.String()) {
 	case "ctrl+x":
@@ -599,8 +651,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			if !m.ctx.Restoring {
 				return m.restore(scopeSelected)
 			}
-			logging.Info("r: the restore is already running; esc stops it")
-			return nil
+			return m.noticeStatus("r: the restore is already running; esc stops it")
 		}
 		if eco := m.selectedEco(); eco != nil {
 			if problem := ecoRefreshRefusal(eco); problem != "" {
@@ -612,8 +663,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			if m.eco.refreshing == 0 {
 				return m.refreshLockfiles([]*ecoProject{eco})
 			}
-			logging.Info("r: %s is already running; esc stops it", m.refreshWait())
-			return nil
+			return m.noticeStatus("r: " + m.refreshWait() + " is already running; esc stops it")
 		}
 		return m.restoreEverything()
 
@@ -627,7 +677,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		return m.cycleEcosystemFilter(-1)
 
 	case "ctrl+r":
-		m.requestReload(reloadRequestedMsg{reason: "manual reload"})
+		m.requestReload(reloadRequestedMsg{reason: manualReloadReason})
 
 	case "T":
 		if eco := m.selectedEco(); eco != nil {

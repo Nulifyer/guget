@@ -60,18 +60,37 @@ func TestTransitiveTreeStopsAtTheToolTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	m, _, _ := newActionTestApp(t, "")
+	m, messages, _ := newActionTestApp(t, "")
 	m.toolTimeout = 200 * time.Millisecond
+	clock := &fakeClock{}
+	m.clock = clock.now
 	m.selectProjectIndex(1)
 	effect := m.openEcoGraph(m.selectedEco())
 	if effect == nil || !m.depTree.loading {
 		t.Fatalf("T: effect %v loading %v status %q", effect != nil, m.depTree.loading, m.ctx.StatusLine)
 	}
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading dependency tree...") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Loading dependency tree · App.csproj · esc to stop") {
 		t.Errorf("no loading state:\n%s", frame)
 	}
 	start := time.Now()
-	m.HandleEvent(effect())
+	done := make(chan ui.Event, 1)
+	go func() { done <- effect() }()
+	// The loading line names the command once it starts, as a restore's
+	// running line does, with the elapsed time.
+	deadline := time.After(10 * time.Second)
+	for m.depTree.command == "" {
+		select {
+		case e := <-messages:
+			m.HandleEvent(e)
+		case <-deadline:
+			t.Fatal("the tree did not say which command runs")
+		}
+	}
+	clock.advance(3 * time.Second)
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "dotnet ") || !strings.Contains(frame, "· App.csproj · 3s · esc to stop") {
+		t.Errorf("the loading line lacks the command or the time:\n%s", frame)
+	}
+	m.HandleEvent(<-done)
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Fatalf("dotnet ran %v past a 200ms limit", elapsed)
 	}

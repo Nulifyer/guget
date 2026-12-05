@@ -156,6 +156,18 @@ type ecoState struct {
 	// configuration may not take the package from it are refused
 	// (ecosystem.SourceGate).
 	addSource, addSourceName string
+	// loadStarted is when the running load's lookups began; loadEnded is
+	// set when its last package arrived, until checkLoadEnd reports it.
+	// reportLoad is set for a load whose failures the status row must
+	// report (the first, or one the user asked for); lastFailed are the
+	// packages the previous load could not check.
+	loadStarted time.Time
+	loadEnded   bool
+	reportLoad  bool
+	lastFailed  []string
+	// registryHosts are the hosts of each project's registries, by
+	// ecoProjectKey, for the loading line and failures.
+	registryHosts map[string][]string
 	// placesRequest is the request ID of the AddPlaces read an add is
 	// waiting for, or zero.
 	placesRequest int
@@ -333,6 +345,11 @@ const progressInterval = 25 * time.Millisecond
 // project with a lockfile behind its manifest is assessed at the version
 // the manifest asks for, in one batch (assessRequested).
 func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event)) {
+	// A source that sends nothing for metadataStallLimit is given up on;
+	// ctx, which a newer load ends, still decides whether results are sent.
+	guard := newStallGuard(ctx, metadataStallLimit)
+	defer guard.stop()
+	adapter = progressAdapter{Adapter: adapter, progress: guard.progress}
 	list := make([]ecosystem.Project, len(projects))
 	behind := false
 	v := adapter.Versioning()
@@ -345,7 +362,10 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 		}
 	}
 	if behind {
-		assessments, installed := assessRequested(ctx, adapter, list)
+		assessments, installed := assessRequested(guard.ctx, adapter, list)
+		if guard.gaveUp() {
+			markUnanswered(list, assessments, metadataStallLimit)
+		}
 		if ctx.Err() == nil {
 			send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: assessments, installed: installed})
 		}
@@ -367,9 +387,12 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 			send(ecosystemProgressMsg{generation: generation, assessed: sending})
 		}
 	}
-	adapter.Assess(ctx, list, func(project, dep int, a ecosystem.Assessment) {
+	adapter.Assess(guard.ctx, list, func(project, dep int, a ecosystem.Assessment) {
 		if project < 0 || project >= len(out) || dep < 0 || dep >= len(out[project]) {
 			return
+		}
+		if guard.gaveUp() {
+			markUnansweredOne(list[project].Dependencies[dep], &a, metadataStallLimit)
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -385,6 +408,9 @@ func assessEcoProjects(ctx context.Context, generation int, adapter ecosystem.Ad
 	}
 	batch, timer = nil, nil
 	mu.Unlock()
+	if guard.gaveUp() {
+		markUnanswered(list, out, metadataStallLimit)
+	}
 	if ctx.Err() == nil {
 		send(ecosystemAssessedMsg{generation: generation, projects: projects, assessments: out})
 	}
@@ -536,6 +562,9 @@ func (m *App) resetPending(projects []*ecoProject, first bool) {
 	}
 	m.ctx.LoadingDone, m.ctx.LoadingTotal = 0, m.ctx.PendingPackages.Len()
 	m.ctx.Loading = first && m.ctx.LoadingTotal > 0
+	m.eco.loadStarted = m.timeNow()
+	m.eco.loadEnded = false
+	m.eco.reportLoad = first || m.activeReload.reason == manualReloadReason
 }
 
 // arrived counts dependency i of p as assessed.
@@ -554,6 +583,7 @@ func (m *App) arrived(p *ecoProject, i int) {
 	m.ctx.LoadingDone++
 	if m.ctx.LoadingDone >= m.ctx.LoadingTotal {
 		m.ctx.Loading = false
+		m.eco.loadEnded = true
 	}
 }
 
@@ -574,13 +604,20 @@ func (m *App) reconcileEcoPackages() ui.Effect {
 	generation := m.eco.generation
 	return func() ui.Event {
 		keys := make([]string, 0, len(projects))
+		hosts := make(map[string][]string, len(projects))
 		for _, p := range projects {
 			if pm, err := packageManagerOf(p.adapter); err == nil {
-				keys = append(keys, registriesKey(p.project.Ecosystem, pm.Registries(p.project)))
+				registries := pm.Registries(p.project)
+				keys = append(keys, registriesKey(p.project.Ecosystem, registries))
+				for _, r := range registries {
+					if host := registryHostOf(r.URL); host != "" && !slices.Contains(hosts[ecoProjectKey(p)], host) {
+						hosts[ecoProjectKey(p)] = append(hosts[ecoProjectKey(p)], host)
+					}
+				}
 			}
 		}
 		slices.Sort(keys)
-		return ecoRegistriesMsg{generation: generation, signature: strings.Join(slices.Compact(keys), "\x03")}
+		return ecoRegistriesMsg{generation: generation, signature: strings.Join(slices.Compact(keys), "\x03"), hosts: hosts}
 	}
 }
 
@@ -589,6 +626,8 @@ func (m *App) reconcileEcoPackages() ui.Effect {
 type ecoRegistriesMsg struct {
 	generation int
 	signature  string
+	// hosts are each project's registry hosts, by ecoProjectKey.
+	hosts map[string][]string
 }
 
 func (m *App) handleEcoRegistries(msg ecoRegistriesMsg) {
@@ -601,6 +640,7 @@ func (m *App) handleEcoRegistries(msg ecoRegistriesMsg) {
 		m.refreshDetail()
 	}
 	m.eco.registries = msg.signature
+	m.eco.registryHosts = msg.hosts
 }
 
 // isNoProjectsError reports whether status is the workspace scan's
@@ -733,6 +773,7 @@ func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
 		}
 	}
 	m.refreshRowsKeepingSelection()
+	m.checkLoadEnd()
 }
 
 func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
@@ -757,6 +798,7 @@ func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 		}
 	}
 	m.refreshRowsKeepingSelection()
+	m.checkLoadEnd()
 	for _, p := range m.eco.projects {
 		if p.assessments == nil || p.stale != nil {
 			return // another adapter's answer is still to come

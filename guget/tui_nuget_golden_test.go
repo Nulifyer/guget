@@ -14,10 +14,11 @@ import (
 // release's code with GUGET_GOLDEN_RECORD=1; any byte that differs is a
 // change NuGet-only users would see.
 //
-// Two changes since were made on purpose and recorded again: the footer
+// Three changes since were made on purpose and recorded again: the footer
 // keeps the height of the tallest panel's hints, so the Projects frames
-// end in an empty hint row above panels one row shorter; and the detail
-// panel says "Press a to update to it anyway".
+// end in an empty hint row above panels one row shorter; the detail
+// panel says "Press a to update to it anyway"; and opening the workspace
+// no longer says "✓ reloaded from disk", which only Ctrl+R says.
 func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 	record := os.Getenv("GUGET_GOLDEN_RECORD") != ""
 	// Styles are package state; pin them so the frames do not depend on

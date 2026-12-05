@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/nulifyer/guget/internal/logging"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/model"
@@ -42,7 +43,9 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		// A retry cannot help: the projects' configurations disagree.
 		return m.errorStatus("Cannot update " + row.name + ": its projects' sources share no version")
 	case row.err != nil && scope != scopeAll:
-		return m.errorStatus("Cannot update " + row.name + ": " + row.err.Error() + "; Ctrl+R to retry")
+		// Lead with what failed and how to retry; the log keeps the error.
+		logging.Warn("Cannot update %s: %v", row.name, row.err)
+		return m.setStatus("✗ Cannot update "+row.name+": "+sourceProblem(rowLookupHost(row), row.err.Error())+"; ctrl+r retries · l for logs", true)
 	}
 	version := e.Update
 	if useStable || version == "" {

@@ -303,6 +303,11 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
+		if row.rule == nil && row.model().Status() == model.StatusLoading {
+			// A row still waiting for its data turns with the footer's
+			// spinner.
+			icon = m.ctx.Spinner.View()
+		}
 
 		// name
 		name := renderPackageName(row, nameW, selected)

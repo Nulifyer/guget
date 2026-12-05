@@ -304,32 +304,33 @@ func (m *App) renderFooter() string {
 
 	// Status line — always reserve the row so height is stable.
 	statusStr := ""
+	statusW := w - m.scopeStripRoom(w)
+	busyRow := func(text string) string {
+		parts := append([]string{m.ctx.Spinner.View() + styleAccent.Render(text)}, m.busyTail()...)
+		return truncateStyled(strings.Join(parts, sep), statusW)
+	}
 	if len(m.toolJobs()) > 0 {
-		statusStr = m.toolJobStatus(w - m.scopeStripRoom(w))
+		statusStr = m.toolJobStatus(statusW)
 	} else if m.ctx.Restoring {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(restoringStatus(m.restoringProjects))
+		statusStr = busyRow(restoringStatus(m.restoringProjects))
 	} else if m.eco.refreshing > 0 {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(refreshingStatus(m.eco.refreshing, m.eco.restoring))
-	} else if m.ctx.Saving && m.timeNow().Sub(m.savingSince) >= savingNoticeDelay {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(" saving...")
+		statusStr = busyRow(refreshingStatus(m.eco.refreshing, m.eco.restoring))
+	} else if m.ctx.Saving && (m.timeNow().Sub(m.savingSince) >= savingNoticeDelay || len(m.actionQueue) > 0) {
+		statusStr = busyRow(" saving...")
 	} else if m.ctx.Reloading {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(" reloading...")
+		statusStr = busyRow(" reloading...")
+	} else if line := m.loadingLine(statusW); line != "" {
+		statusStr = line
 	} else if m.ctx.StatusLine != "" {
 		s := styleGreen
 		if m.ctx.StatusIsErr {
 			s = styleRed
 		}
 		statusStr = s.Render(m.ctx.StatusLine)
-		if m.ctx.LoadingDone < m.ctx.LoadingTotal {
-			progress := fmt.Sprintf(" (%d/%d packages loaded)", m.ctx.LoadingDone, m.ctx.LoadingTotal)
-			if style.Width(statusStr)+style.Width(progress) <= w {
-				statusStr += styleSubtle.Render(progress)
-			}
-		}
-	} else if m.ctx.LoadingDone < m.ctx.LoadingTotal {
-		statusStr = m.ctx.Spinner.View() + styleAccent.Render(
-			fmt.Sprintf(" loading packages... (%d/%d)", m.ctx.LoadingDone, m.ctx.LoadingTotal),
-		)
+	}
+	note := ""
+	if !m.busyLine() {
+		note = m.pendingRestoreNote()
 	}
 
 	busy := m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.ctx.LoadingDone < m.ctx.LoadingTotal
@@ -350,7 +351,7 @@ func (m *App) renderFooter() string {
 		statusStr += styleSubtle.Render(notice)
 	}
 
-	statusStr = m.withScopeStrip(statusStr, w)
+	statusStr = m.withScopeStrip(statusStr, note, w)
 	statusStr = truncateStyled(statusStr, w)
 	return styleFooterBar.
 		Width(m.layoutWidth()).
@@ -359,29 +360,39 @@ func (m *App) renderFooter() string {
 
 // withScopeStrip right-aligns the ecosystem filter on the status row when
 // the workspace has several ecosystems: "e/E show  all  [npm]  Go" in full,
-// "e/E ‹npm› 2/4" when the status needs the room. An error keeps all of its
-// room; the strip goes first.
-func (m *App) withScopeStrip(status string, width int) string {
-	if !m.multiEcosystem() || m.overlayActive() {
+// "e/E ‹npm› 2/4" when the status needs the room. note, when set, goes
+// before it, and is dropped before the strip shortens the status. An error
+// keeps all of its room; the strip goes first.
+func (m *App) withScopeStrip(status, note string, width int) string {
+	var rights []string
+	if m.multiEcosystem() && !m.overlayActive() {
+		full, short := m.scopeStrips()
+		if note != "" {
+			rights = append(rights, note+"  "+full, note+"  "+short)
+		}
+		rights = append(rights, full, short)
+	} else if note != "" {
+		rights = []string{note}
+	} else {
 		return status
 	}
-	full, short := m.scopeStrips()
 	statusW := style.Width(status)
 	const gap = 2
-	for _, strip := range []string{full, short} {
-		if stripW := style.Width(strip); statusW+gap+stripW <= width {
-			return status + strings.Repeat(" ", width-statusW-stripW) + strip
+	for _, right := range rights {
+		if rightW := style.Width(right); statusW+gap+rightW <= width {
+			return status + strings.Repeat(" ", width-statusW-rightW) + right
 		}
 	}
 	if m.ctx.StatusIsErr && status != "" && !m.ctx.Restoring && m.eco.refreshing == 0 {
 		return status
 	}
-	stripW := style.Width(short)
-	if stripW+gap > width {
+	last := rights[len(rights)-1]
+	lastW := style.Width(last)
+	if lastW+gap > width {
 		return status
 	}
-	status = truncateStyled(status, width-stripW-gap)
-	return status + strings.Repeat(" ", width-style.Width(status)-stripW) + short
+	status = truncateStyled(status, width-lastW-gap)
+	return status + strings.Repeat(" ", width-style.Width(status)-lastW) + last
 }
 
 // scopeStripRoom is the width withScopeStrip takes from a status row of

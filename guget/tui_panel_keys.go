@@ -44,7 +44,7 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		if key == "U" || key == "A" {
 			scope = scopeAll
 		}
-		return m.updatePackage(key == "a" || key == "A", scope)
+		return m.pressUpdate(key == "a" || key == "A", scope, k.Key().IsRepeat)
 	case "v":
 		if problem := m.selectedRowRefusal("Choosing a version"); problem != "" {
 			return m.refusalStatus("No version picker", problem)

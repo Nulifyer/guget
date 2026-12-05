@@ -57,6 +57,8 @@ func (m *App) startToolJob(total int, command, target string) (*toolJob, context
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
+	// A new command's line shows its own news, not the last action's.
+	m.flash = ""
 	m.lastToolJob++
 	job := &toolJob{id: m.lastToolJob, cancel: cancel, step: 1, total: total, command: command, target: target, since: m.timeNow()}
 	send, id, first := m.send, job.id, true
@@ -124,17 +126,28 @@ func (m *App) stopToolJobs() ui.Effect {
 		m.queuedRestore = nil
 		logging.Info("Dropped the restore queued after the save")
 	}
+	m.clearActionQueue()
 	return nil
 }
 
+// jobAlternate is how long the running line shows each job when several
+// run, before it shows the next.
+const jobAlternate = 2 * time.Second
+
 // toolJobStatus is the footer's status row while jobs run, at most width
 // cells wide: "⠋ 2/3 npm install --package-lock-only · web/package-lock.json
-// · 12s · esc to stop · l for logs". It drops the hint, then shortens the
-// command, then the rest, to fit.
+// · 12s · esc to stop · l for logs". With several jobs it shows each in
+// turn. A job that ended while another runs adds its result, then come a
+// status set meanwhile and the queued actions. It drops the hint, then
+// shortens the command, then the rest, to fit.
 func (m *App) toolJobStatus(width int) string {
 	jobs := m.toolJobs()
 	job := jobs[0]
-	elapsed := m.timeNow().Sub(job.since)
+	now := m.timeNow()
+	if len(jobs) > 1 && m.jobBatch != nil {
+		job = jobs[int(now.Sub(m.jobBatch.since)/jobAlternate)%len(jobs)]
+	}
+	elapsed := now.Sub(job.since)
 	sep := styleMuted.Render(" · ")
 	lead := m.ctx.Spinner.View()
 	if job.total > 1 {
@@ -149,6 +162,7 @@ func (m *App) toolJobStatus(width int) string {
 	if len(jobs) > 1 {
 		tail = append(tail, styleSubtle.Render(fmt.Sprintf("+%d more running", len(jobs)-1)))
 	}
+	tail = append(tail, m.busyTail()...)
 	var hints [][]string
 	if !job.stopping && elapsed >= jobHintAfter {
 		long := []string{styleAccentBold.Render("esc") + styleSubtle.Render(" to stop")}
@@ -184,6 +198,31 @@ func (m *App) toolJobStatus(width int) string {
 		}
 	}
 	return truncateStyled(compose("", nil), width)
+}
+
+// busyTail are the parts a busy line adds after what runs: a status set
+// meanwhile, the results of jobs that ended while others run, and the
+// queued actions.
+func (m *App) busyTail() []string {
+	var tail []string
+	if text, isErr := m.flashText(); text != "" {
+		s := styleGreen
+		if isErr {
+			s = styleRed
+		}
+		tail = append(tail, s.Render(text))
+	}
+	for _, note := range m.jobNotes() {
+		s := styleGreen
+		if !strings.HasPrefix(note, "✓") {
+			s = styleRed
+		}
+		tail = append(tail, s.Render(note))
+	}
+	if queued := m.queuedNames(); len(queued) > 0 {
+		tail = append(tail, styleSubtle.Render("queued: "+strings.Join(queued, ", ")))
+	}
+	return tail
 }
 
 // shortCommand is a command line's program and first word when that word

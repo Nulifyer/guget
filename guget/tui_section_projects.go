@@ -55,6 +55,11 @@ func (p *projectPanel) Draw(r ui.Rect) string {
 		if strings.TrimSpace(descIndent) != "" {
 			descIndent = styleBorder.Render(descIndent)
 		}
+		if problem := m.projectProblem(item.eco); problem != "" {
+			// Until its next restore or lockfile update succeeds.
+			lines = append(lines, " "+descIndent+styleRed.Render(truncate("✗ "+problem, innerW-3-style.Width(descIndent))))
+			continue
+		}
 		lines = append(lines, " "+descIndent+styleSubtle.Render(desc))
 	}
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -25,6 +26,13 @@ func newDepTreeOverlay(m *App, title string, loading bool) depTreeOverlay {
 		sectionBase: sectionBase{app: m, basePct: 80, minWidth: 40, maxMargin: 4, active: true, requestID: m.nextRequestID()},
 		title:       title,
 		loading:     loading,
+		since:       m.timeNow(),
+	}
+	if loading && m.send != nil {
+		send, id := m.send, dt.requestID
+		dt.ctx = toolrun.WithStart(ctx, func(c toolrun.Command) {
+			send(depTreeCommandMsg{requestID: id, command: toolCommandText(c.Argv)})
+		})
 	}
 	m.depTree = dt // assign so depTreeOverlaySize() reads the correct Width()
 	overlayW, overlayH := m.depTreeOverlaySize()
@@ -65,9 +73,41 @@ func (s *depTreeOverlay) buildContent() string {
 		return msg
 	}
 	if s.loading {
-		return "Loading..."
+		return s.app.ctx.Spinner.View() + " " + styleSubtle.Render("Loading dependency tree...")
 	}
 	return s.content
+}
+
+// depTreeCommandMsg says which command T's tree runs.
+type depTreeCommandMsg struct {
+	requestID int
+	command   string
+}
+
+// loadingLine is the overlay's line while the tree loads, as a restore's
+// running line: "⠸ go mod graph · tools/worker · 6s · esc to stop".
+func (s *depTreeOverlay) loadingLine(width int) string {
+	sep := styleMuted.Render(" · ")
+	what := "Loading dependency tree"
+	if s.command != "" {
+		what = s.command
+	}
+	parts := []string{styleAccent.Render(what)}
+	if s.target != "" {
+		parts = append(parts, styleAccent.Render(s.target))
+	}
+	if !s.since.IsZero() {
+		if elapsed := s.app.timeNow().Sub(s.since); elapsed >= jobElapsedAfter {
+			parts = append(parts, styleAccent.Render(toolrun.FormatDuration(elapsed.Truncate(time.Second))))
+		}
+	}
+	parts = append(parts, styleAccentBold.Render("esc")+styleSubtle.Render(" to stop"))
+	line := s.app.ctx.Spinner.View() + " " + strings.Join(parts, sep)
+	if style.Width(line) > width && s.command != "" {
+		parts[0] = styleAccent.Render(shortCommand(s.command))
+		line = s.app.ctx.Spinner.View() + " " + strings.Join(parts, sep)
+	}
+	return truncateStyled(line, width)
 }
 
 func (s *depTreeOverlay) FooterKeys() []kv {
@@ -111,10 +151,7 @@ func (s *depTreeOverlay) Render() string {
 	)
 
 	if s.loading {
-		lines = append(lines,
-			s.app.ctx.Spinner.View()+" "+
-				styleSubtle.Render("Loading dependency tree..."),
-		)
+		lines = append(lines, s.loadingLine(innerW))
 		// pad to fill viewport height
 		vpH := max(1, overlayH-2)
 		for i := 1; i < vpH; i++ {

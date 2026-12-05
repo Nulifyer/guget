@@ -117,7 +117,8 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 	t.Run("failure", func(t *testing.T) {
 		m, _ := cargoMoveApp(t, "fail")
 		m.HandleEvent(awaitLockfileMove(t, startLockfileMove(t, m)))
-		if !m.ctx.StatusIsErr || m.ctx.StatusLine != "✗ Updating Cargo.lock failed; l for logs" {
+		// The failure names the package and the tool's reason.
+		if !m.ctx.StatusIsErr || m.ctx.StatusLine != "✗ serde not updated: cargo update failed (line 21); l for logs" {
 			t.Errorf("status %q", m.ctx.StatusLine)
 		}
 	})

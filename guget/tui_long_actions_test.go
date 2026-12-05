@@ -37,6 +37,13 @@ func init() {
 			fmt.Fprintf(os.Stderr, "npm error line %d\n", i)
 		}
 		os.Exit(1)
+	case "touch-lockfile":
+		// Rewrite package-lock.json in the working directory, as npm
+		// install does: a new revision of the same JSON.
+		data, err := os.ReadFile("package-lock.json")
+		if err != nil || os.WriteFile("package-lock.json", append(data, '\n'), 0o644) != nil {
+			os.Exit(2)
+		}
 	case "record":
 		// One line per run in GUGET_FAKE_TOOL_LOG: the directory, a tab,
 		// and the command line.
@@ -194,7 +201,9 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g, _ := newApp(t, "fail")
 		g.handleKey("R")
 		g.pumpUntil("the failure", 15*time.Second, func() bool { return g.m.refreshJob == nil })
-		if g.m.ctx.StatusLine != "✗ Updating package-lock.json failed; l for logs" {
+		// The status names the first line of the output that reports the
+		// error.
+		if g.m.ctx.StatusLine != "✗ Updating package-lock.json failed (line 21); l for logs" {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
 		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "npm error line 60") })

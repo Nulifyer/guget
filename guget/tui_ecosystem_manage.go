@@ -328,13 +328,14 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		}
 		// A lockfile move brings its own lockfile along; only the manifest
 		// edits leave one behind.
-		hint := ecoLockfileHint(touchedByUpdate(up.changeRefs, projects, nil))
-		w := ecoWrite{changes: up.changes, moves: up.moves}
+		touched := touchedByUpdate(up.changeRefs, projects, nil)
+		hint := ecoLockfileHint(touched)
+		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore)}
 		if follow {
 			w.selects = name
 		}
 		if len(up.moves) > 0 {
-			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
+			w.movesDone, w.movesSubject = lockfileMoveSummary(name, up.movedVersions, up.moves), name
 			if pinned > 0 {
 				w.movesDone += "; " + pinsSkippedNote(pinned)
 			}
@@ -392,12 +393,18 @@ type ecoWrite struct {
 	// when they all succeed.
 	moves     []lockfileRefresh
 	movesDone string
+	// movesSubject is the package the moves update, for a failure:
+	// "axios not updated".
+	movesSubject string
 	// problem refuses the change; nothing is written.
 	problem string
 	// notice is the status when there is nothing to write.
 	notice string
 	// summary words the result from the number of files changed.
 	summary func(changed int) string
+	// restores is set when the edited projects need a restore to take the
+	// edit, as NuGet's do: the files it changes wait for r.
+	restores bool
 	// selects is the package to select after the reload, as an add
 	// selects what it added; empty keeps the cursor's row.
 	selects string
@@ -421,7 +428,7 @@ func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) 
 			return writeResultMsg{refused: refused, problem: w.problem}
 		}
 		if len(w.changes) == 0 && len(w.moves) > 0 {
-			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, selection: selection}
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: w.movesSubject, selection: selection}
 		}
 		if len(w.changes) == 0 {
 			return writeResultMsg{notice: w.notice}
@@ -437,14 +444,20 @@ func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) 
 		if w.selects != "" && err == nil {
 			selection = &reloadSelection{origin: selection.origin, name: w.selects}
 		}
+		var changed []string
+		if w.restores && err == nil {
+			changed = result.Changed
+		}
 		return writeResultMsg{
-			err:       err,
-			summary:   w.summary(len(result.Changed)),
-			written:   len(result.Changed),
-			reload:    len(result.Changed) > 0,
-			selection: selection,
-			moves:     w.moves,
-			movesDone: w.movesDone,
+			err:          err,
+			changed:      changed,
+			summary:      w.summary(len(result.Changed)),
+			written:      len(result.Changed),
+			reload:       len(result.Changed) > 0,
+			selection:    selection,
+			moves:        w.moves,
+			movesDone:    w.movesDone,
+			movesSubject: w.movesSubject,
 		}
 	}
 }
@@ -452,6 +465,10 @@ func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) 
 // ecoLockfileHint says how to bring the lockfiles of touched along, after
 // a status line.
 func ecoLockfileHint(touched []*ecoProject) string {
+	if slices.ContainsFunc(touched, workspaceRestore) {
+		// NuGet's projects need a restore to take an edit.
+		return "; r restores"
+	}
 	steps := lockfileRefreshes(touched, nil)
 	switch {
 	case len(steps) == 1:
@@ -489,6 +506,9 @@ func (m *App) ecoRemoveRefs(e *ecoRow) []ecoRef {
 }
 
 func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
+	if m.actionBusy() && !m.workspaceStale {
+		return m.queueRemoveConfirm(row)
+	}
 	if !m.canMutate() {
 		return nil
 	}
@@ -499,8 +519,8 @@ func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
 }
 
 func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
-	if m.eco.refreshing > 0 {
-		return m.errorStatus("Not removed: wait for " + m.refreshWait() + " to finish")
+	if m.actionBusy() && !m.workspaceStale {
+		return m.queueRemove(name, refs)
 	}
 	if !m.canMutate() {
 		return nil
@@ -519,7 +539,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again := plan.refused, plan.refusal, plan.again
-		return ecoWrite{changes: plan.changes, summary: func(changed int) string {
+		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(plan.touched, workspaceRestore), summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
 				if refused > 0 {
@@ -539,8 +559,8 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 
 // addEcoPackage declares name at version in kind in each target.
 func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) ui.Effect {
-	if m.eco.refreshing > 0 {
-		return m.errorStatus("Not added: wait for " + m.refreshWait() + " to finish")
+	if m.actionBusy() && !m.workspaceStale {
+		return m.queueAdd(name, version, kind, targets)
 	}
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
@@ -581,7 +601,7 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again := plan.refused, plan.refusal, plan.again
-		return ecoWrite{changes: plan.changes, selects: name, summary: func(changed int) string {
+		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(plan.touched, workspaceRestore), summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
 				if refused > 0 {
@@ -807,6 +827,7 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
+	m.depTree.target = m.workspacePath(p.project.Manifest)
 	requestID, ctx := m.depTree.requestID, m.depTree.ctx
 	selected := ""
 	if m.packages.cursor < len(m.packages.rows) {
