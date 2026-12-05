@@ -529,7 +529,10 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if updated > 0 {
 		hint = m.shownHint(s.touched)
 	}
-	candidate := func(lead string, pointer bool, rest ...[]string) string {
+	// The footer's own words for r's two halves, when the hint's are too
+	// long: "; r restores + lockfiles".
+	short := strings.Replace(hint, " and updates the lockfiles", " + lockfiles", 1)
+	candidate := func(lead string, pointer bool, hint string, rest ...[]string) string {
 		parts := []string{lead}
 		for _, r := range rest {
 			parts = append(parts, r...)
@@ -543,13 +546,15 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	// A success needs the pointer to the log less than what was skipped;
 	// a failure names its packages only there.
 	for _, c := range []string{
-		candidate(parts[0], true, problems, skippedLong),
-		candidate(plain+elapsed, true, problems, skippedLong),
-		candidate(plain, true, problems, skippedLong),
-		candidate(plain, isErr, problems, skippedLong),
-		candidate(plain, isErr, problems, skippedShort),
-		candidate(plain, true, problems),
-		candidate(plain, false, problems),
+		candidate(parts[0], true, hint, problems, skippedLong),
+		candidate(plain+elapsed, true, hint, problems, skippedLong),
+		candidate(plain, true, hint, problems, skippedLong),
+		candidate(plain, isErr, hint, problems, skippedLong),
+		candidate(plain, isErr, hint, problems, skippedShort),
+		candidate(plain, isErr, short, problems, skippedShort),
+		candidate(plain, true, hint, problems),
+		candidate(plain, false, hint, problems),
+		candidate(plain, false, short, problems),
 	} {
 		text = c
 		if style.Width(c) <= width {

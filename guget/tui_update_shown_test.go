@@ -229,3 +229,28 @@ func TestShownUpdateRiskText(t *testing.T) {
 		}
 	}
 }
+
+// With .NET projects and lockfiles both to bring along, the 80-column
+// summary keeps what it skipped and says r's two halves as the footer does.
+func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
+	m, _ := newMixedEcosystemApp(t)
+	m.selectProjectByKey("")
+	run := &shownUpdate{
+		since:   m.timeNow().Add(-11 * time.Second),
+		total:   24,
+		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.NPM: 18},
+		pinned:  3,
+		touched: m.eco.projects,
+	}
+	if hint := m.shownHint(run.touched); hint != "; r restores and updates the lockfiles" {
+		t.Fatalf("hint %q", hint)
+	}
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	got, full, _ := m.shownSummary(run)
+	if got != "✓ Updated 24 packages · skipped 3; r restores + lockfiles" {
+		t.Errorf("80 columns: %q", got)
+	}
+	if !strings.Contains(full, "skipped 3 pinned; r restores and updates the lockfiles") {
+		t.Errorf("the log gets %q", full)
+	}
+}

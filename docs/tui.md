@@ -248,6 +248,11 @@ along:
 ✗ Updated 22 of 24 packages (NuGet 6 · npm 9 · Go 4 · Cargo 3) in 9s · 2 failed: axios (npm update failed), serde (...) · l for logs
 ```
 
+A narrow status row keeps what to press next and drops the rest in turn,
+which the log keeps: the names that failed, the counts per ecosystem, the
+time, then what was skipped down to its count. At 80 columns the first line
+reads `✓ Updated 24 packages · skipped 5; r restores + lockfiles`.
+
 `Esc` stops the running command and the packages not started yet, and the
 summary counts them as `stopped: 5 not started`.
 
