@@ -139,13 +139,30 @@ guget list --project ./src --outdated --update-target stable
 ### Other ecosystems
 
 For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, the range
-a project declares plays the part of framework compatibility:
+a project declares plays the part of framework compatibility, together with
+each ecosystem's own check of what the project can run:
 
 | Value | `u`, `U`, and `update` without a selector write |
 | --- | --- |
-| `compatible-stable` | The newest version the declared range allows. |
-| `compatible` | The same as `compatible-stable`. |
+| `compatible-stable` | The newest stable version that the declared range allows and that passes the ecosystem's check. |
+| `compatible` | The same, but prereleases count too. |
 | `stable` | The latest version, outside the range if need be, as `a` does. |
+
+Under `compatible-stable` and `compatible`:
+
+- An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, does not
+  limit the update: moving a pin is a choice. Maven and LibMan specs name
+  one version, so they never limit it either.
+- Inside a range, `compatible` offers what `compatible-stable` does, because
+  a range takes a prerelease only when it names one. For a pin, and for
+  Maven and LibMan, `compatible` can offer a prerelease.
+- The ecosystem's check leaves out versions the project cannot use. Go
+  checks the version's `go` line against the project's `go` line. Cargo
+  checks `rust-version` when the resolver weighs it, and falls back to the
+  newest allowed version when none fits, as Cargo does. Python checks
+  `Requires-Python` against the project's oldest Python, and holds a `==`
+  pin to any constraints file (`-c`). npm, Maven, and LibMan have no such
+  check.
 
 `a`, `A`, and `update --latest` always write the latest version.
 `update --latest-compatible` always stays within the range. Each ecosystem
