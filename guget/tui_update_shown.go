@@ -249,6 +249,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	action.Hold()
 	m.liveActions = append(m.liveActions, action)
 	m.appendLogEntry(logEntry{action: action})
+	m.actionStarted(action)
 	m.shown = &shownUpdate{key: key, stable: plan.stable, action: action, since: m.timeNow(), total: len(plan.rows),
 		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading}
 	if skipped := plan.skippedText(); skipped != "" {

@@ -95,6 +95,42 @@ type Format struct {
 // Clock is t as the log shows it: local wall-clock time to the second.
 func Clock(t time.Time) string { return t.Local().Format("15:04:05") }
 
+// FileClock is t as a log file stamps its lines, as the logger does: local
+// wall-clock time to the millisecond.
+func FileClock(t time.Time) string { return t.Local().Format("15:04:05.000") }
+
+// StartRow is the line a log file gets when the action starts, or, given
+// one of its steps, when that step starts: the header stamped with that
+// time, the step's command after the title, then "started". A log file
+// written as things happen keeps a record of what a killed guget was
+// running.
+//
+//	22:38:24.512  R      restore all                              started
+//	22:38:24.530  R      restore all: npm install   src/client    started
+func (v View) StartRow(f Format, step *Step) Row {
+	row := v.header(f)
+	row.Lead[0].Text = FileClock(v.Start)
+	if step != nil {
+		row.Lead[0].Text = FileClock(step.Start)
+		row.Body += ": " + f.command(*step)
+	}
+	row.Right, row.After = nil, []Span{{"started", Muted}}
+	return row
+}
+
+// EndRows are the action's rows as a log file gets them when it ends:
+// Rows, with the header stamped with when it ended (f.Now while it runs),
+// so the file stays in time order after the action's StartRow.
+func (v View) EndRows(f Format) []Row {
+	rows := v.Rows(f)
+	end := v.End
+	if v.Running() {
+		end = f.Now
+	}
+	rows[0].Lead[0].Text = FileClock(end)
+	return rows
+}
+
 // Rows lays out the action: a header with the clock time, the key, the
 // title, the duration and the outcome glyph, then each step with its
 // glyph, command, folder, duration and exit status and, when it did not

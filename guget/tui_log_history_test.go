@@ -116,7 +116,7 @@ func TestRWithAFailureIsOneHistoryEntry(t *testing.T) {
 		t.Errorf("the run is logged beside its action:\n%s", g.logged())
 	}
 	logFile := file.String()
-	for _, want := range []string{"[ERROR] " + history.Clock(fakeClockBase) + "  R      restore all", "   ✗ npm install --package-lock-only --ignore-scripts", "exit 1", "npm error line 60"} {
+	for _, want := range []string{"[ERROR] " + history.FileClock(fakeClockBase) + "  R      restore all", "   ✗ npm install --package-lock-only --ignore-scripts", "exit 1", "npm error line 60"} {
 		if !strings.Contains(logFile, want) {
 			t.Errorf("the log file lacks %q:\n%s", want, logFile)
 		}
@@ -175,7 +175,7 @@ func TestRunningBlockShowsTheHungCommandUntilEscStopsIt(t *testing.T) {
 	if a := actionEntries(g.m)[0]; a.Outcome != history.Stopped {
 		t.Fatalf("outcome %v", a.Outcome)
 	}
-	if !strings.Contains(file.String(), "[INFO] "+history.Clock(fakeClockBase)+"  R      restore all") {
+	if !strings.Contains(file.String(), "[INFO] "+history.FileClock(fakeClockBase)+"  R      restore all") || !regexp.MustCompile(`(?m)^\[INFO\] [\d:.]+  R +restore all +\d+s  ■$`).MatchString(file.String()) {
 		t.Fatalf("log file:\n%s", file.String())
 	}
 }
@@ -363,6 +363,38 @@ func TestLogFileGetsTheInfoHistoryAtTheDefaultVerbosity(t *testing.T) {
 	}
 	if setTUILogOutput(logging.LevelWarn, &logBuffer{mirror: io.Discard}, nil) != nil {
 		t.Fatal("a writer without a file")
+	}
+}
+
+// The log file gets an action's start line and each command's start line
+// as they start, so a guget killed mid-action leaves a record of what it
+// was running, and the file stays in time order: the ended action follows,
+// stamped with when it ended.
+func TestLogFileRecordsActionsAndCommandsAsTheyStart(t *testing.T) {
+	clock := &fakeClock{}
+	m := &App{ctx: &AppContext{}, clock: clock.now}
+	file := &syncBuffer{}
+	m.logFile = file
+	m.actionKey = "R"
+	a := m.actionFor("restore all")
+	a.Hold()
+	m.endEvent()
+	if got := file.String(); !regexp.MustCompile(`^\[INFO\] \d\d:\d\d:\d\d\.\d{3}  R +restore all +started\n$`).MatchString(got) {
+		t.Fatalf("after the action started, the file is:\n%s", got)
+	}
+	clock.advance(2 * time.Second)
+	step := a.StartStep("npm install --package-lock-only", "web")
+	lines := strings.Split(strings.TrimSuffix(file.String(), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], history.FileClock(fakeClockBase.Add(2*time.Second))+"  R      restore all: npm install --package-lock-only   web") || !strings.HasSuffix(lines[1], "started") {
+		t.Fatalf("after the command started, the file is:\n%s", file.String())
+	}
+	clock.advance(time.Minute)
+	step.End(history.Stopped, "stopped", nil)
+	m.logActionEnd(a, "■ Stopped npm install after 1m", false)
+	got := file.String()
+	end := strings.Index(got, history.FileClock(fakeClockBase.Add(time.Minute+2*time.Second))+"  R      restore all")
+	if end < 0 || end < strings.Index(got, "started") || !strings.Contains(got[end:], "■ npm install") {
+		t.Fatalf("the ended action is not last, stamped when it ended:\n%s", got)
 	}
 }
 

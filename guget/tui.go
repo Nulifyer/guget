@@ -179,7 +179,8 @@ type App struct {
 	saveKey, queuedRestoreKey string
 	// liveActions are the actions still running, for the running block.
 	liveActions []*history.Action
-	// logFile receives each action when it ends; nil without --log-file.
+	// logFile receives each action's start line, each command's start
+	// line, and the action when it ends; nil without --log-file.
 	logFile io.Writer
 }
 

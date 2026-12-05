@@ -596,7 +596,10 @@ The panel keeps these entries whatever the `verbosity`
 [setting](settings.md). Set `verbosity` to `debug` to also see each line of a
 command's output as it arrives and the steps of each workspace scan, or to
 `trace` for more detail. `--log-file` gets the same history as plain text,
-plus the `debug` and `trace` entries the setting asks for. Credentials are
+plus the `debug` and `trace` entries the setting asks for. The file is
+written as things happen: a line when an action starts and when each of its
+commands starts, then the whole action, stamped with the time it ended. A
+guget that is killed mid-action leaves a record of what it was running. Credentials are
 hidden in every entry.
 
 Start with a theme or sort preference:

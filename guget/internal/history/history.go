@@ -97,6 +97,7 @@ type Action struct {
 	outcome    Outcome
 	items      []Item
 	holds      int
+	onStep     func(Step)
 	now        func() time.Time
 	version    atomic.Uint64
 }
@@ -213,6 +214,18 @@ type StepRef struct {
 	step *Step
 }
 
+// OnStepStart has fn called with each step as it starts, on the
+// goroutine that starts it, so a log file can record a command while it
+// runs.
+func (a *Action) OnStepStart(fn func(Step)) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.onStep = fn
+	a.mu.Unlock()
+}
+
 // StartStep records that command started in dir.
 func (a *Action) StartStep(command, dir string) *StepRef {
 	if a == nil {
@@ -221,8 +234,12 @@ func (a *Action) StartStep(command, dir string) *StepRef {
 	step := &Step{Command: logging.RedactMessage(command), Dir: dir, Start: a.now()}
 	a.mu.Lock()
 	a.items = append(a.items, Item{Step: step})
+	onStep, started := a.onStep, *step
 	a.mu.Unlock()
 	a.version.Add(1)
+	if onStep != nil {
+		onStep(started)
+	}
 	return &StepRef{a: a, step: step}
 }
 

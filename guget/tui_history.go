@@ -43,7 +43,26 @@ func (m *App) actionFor(title string) *history.Action {
 	m.keyAction = a
 	m.liveActions = append(m.liveActions, a)
 	m.appendLogEntry(logEntry{action: a})
+	m.actionStarted(a)
 	return a
+}
+
+// actionStarted writes the action's start line to --log-file, and has
+// each of its commands write one as it starts, so the file holds what a
+// guget killed mid-action was running.
+func (m *App) actionStarted(action *history.Action) {
+	file := m.logFile
+	if file == nil {
+		return
+	}
+	format := m.historyFormat()
+	line := func(row history.Row) {
+		io.WriteString(file, "[INFO] "+history.PlainRows([]history.Row{row}, logFileWidth)[0]+"\n")
+	}
+	line(action.View().StartRow(format, nil))
+	action.OnStepStart(func(step history.Step) {
+		line(action.View().StartRow(format, &step))
+	})
 }
 
 // endEvent forgets the key and action of the event just handled, so a
@@ -87,8 +106,9 @@ func (m *App) actionEnded(action *history.Action) {
 	m.writeActionToLogFile(action)
 }
 
-// writeActionToLogFile writes action to --log-file as one entry: its
-// level tag, then its rows in plain text, aligned at logFileWidth.
+// writeActionToLogFile writes the ended action to --log-file as one
+// entry: its level tag, then its rows in plain text, aligned at
+// logFileWidth, the header stamped with the time it ended.
 func (m *App) writeActionToLogFile(action *history.Action) {
 	if m.logFile == nil {
 		return
@@ -98,7 +118,8 @@ func (m *App) writeActionToLogFile(action *history.Action) {
 	if v.Outcome.Level() == logging.LevelError {
 		tag = "[ERROR]"
 	}
-	io.WriteString(m.logFile, tag+" "+v.Text(m.historyFormat(), logFileWidth)+"\n")
+	rows := history.PlainRows(v.EndRows(m.historyFormat()), logFileWidth)
+	io.WriteString(m.logFile, tag+" "+strings.Join(rows, "\n")+"\n")
 }
 
 // FlushHistory writes the actions still running to the log file, so a

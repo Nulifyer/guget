@@ -205,3 +205,33 @@ func TestRelativePathsUseForwardSlashes(t *testing.T) {
 		}
 	}
 }
+
+// A log file written as things happen gets a line when the action starts
+// and one when each step starts, then the ended action stamped with its
+// end, so its lines are in time order.
+func TestStartRowsAndEndRowsAreStampedWhenTheyHappen(t *testing.T) {
+	clock := newClock()
+	f := Format{Root: rootDir()}
+	a := New("R", "restore all", clock.now)
+	var started []Step
+	a.OnStepStart(func(s Step) { started = append(started, s) })
+	clock.advance(1500 * time.Millisecond)
+	a.StartStep("npm install --package-lock-only", inRoot("src", "client"))
+	if len(started) != 1 || started[0].Command != "npm install --package-lock-only" {
+		t.Fatalf("OnStepStart saw %+v", started)
+	}
+	v := a.View()
+	rows := PlainRows([]Row{v.StartRow(f, nil), v.StartRow(f, &started[0])}, 0)
+	if want := "22:38:24.000  R      restore all  started"; rows[0] != want {
+		t.Errorf("start row %q, want %q", rows[0], want)
+	}
+	if want := "22:38:25.500  R      restore all: npm install --package-lock-only   src/client  started"; rows[1] != want {
+		t.Errorf("step start row %q, want %q", rows[1], want)
+	}
+	clock.advance(time.Minute)
+	a.Finish(Stopped)
+	end := PlainRows(a.View().EndRows(f), 0)[0]
+	if want := "22:39:25.500  R      restore all  1m01s  ■"; end != want {
+		t.Errorf("end row %q, want %q", end, want)
+	}
+}
