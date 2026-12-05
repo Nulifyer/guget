@@ -196,6 +196,11 @@ const (
 type EditSupport struct {
 	Supported bool   `json:"supported"`
 	Reason    string `json:"reason,omitempty"`
+	// Removable is true when guget cannot rewrite the version but can
+	// delete the declaration: a git, path, or URL dependency, or a range,
+	// written in the project's own manifest. A Supported declaration is
+	// always removable.
+	Removable bool `json:"removable,omitempty"`
 }
 
 // Assessment is what a registry says about one dependency.

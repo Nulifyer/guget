@@ -466,10 +466,10 @@ func editSupport(spec string) ecosystem.EditSupport {
 	case strings.HasPrefix(spec, "workspace:"):
 		return ecosystem.EditSupport{Reason: "workspace link to another project in this workspace"}
 	case !registryPackage(spec):
-		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q does not name a registry version", spec)}
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q does not name a registry version", spec), Removable: true}
 	}
 	if _, ok := npmsemver.RangeStyle(spec); !ok {
-		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a single version guget can rewrite", spec)}
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a single version guget can rewrite", spec), Removable: true}
 	}
 	return ecosystem.EditSupport{Supported: true}
 }

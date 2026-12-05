@@ -560,6 +560,9 @@ type guessKey struct{ manifest, name, source string }
 func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dependency {
 	dep := ecosystem.Dependency{Name: d.name, Kind: d.kind, Spec: d.spec, EffectiveSpec: d.spec, VersionOwner: owner}
 	reason, local, index := d.reason, d.local, ""
+	// A git, path, or URL requirement cannot be rewritten, but its line can
+	// be deleted.
+	removable := d.local
 	if d.source != "" && ctx.named != nil {
 		index = ctx.named(d.source)
 	}
@@ -571,11 +574,11 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 			dep.Resolved = m.version
 		}
 	case "path":
-		reason, local = "path dependency", true
+		reason, local, removable = "path dependency", true, true
 	case "git":
-		reason, local = "git dependency", true
+		reason, local, removable = "git dependency", true, true
 	case "url":
-		reason, local = "URL dependency", true
+		reason, local, removable = "URL dependency", true, true
 	case "index":
 		if ctx.named != nil {
 			index = ctx.named(src.index)
@@ -636,11 +639,11 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 	}
 	switch {
 	case reason != "":
-		dep.Edit = ecosystem.EditSupport{Reason: reason}
+		dep.Edit = ecosystem.EditSupport{Reason: reason, Removable: removable}
 	case d.spec == "":
-		dep.Edit = ecosystem.EditSupport{Reason: "no version is specified"}
+		dep.Edit = ecosystem.EditSupport{Reason: "no version is specified", Removable: true}
 	case Versioning{}.Floor(d.spec) == "":
-		dep.Edit = ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a version guget can rewrite", d.spec)}
+		dep.Edit = ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a version guget can rewrite", d.spec), Removable: true}
 	case d.at == nil:
 		dep.Edit = ecosystem.EditSupport{Reason: "the requirement is written with escape sequences guget does not rewrite"}
 	default:

@@ -5,6 +5,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -16,15 +17,47 @@ func (m *App) ecoRefusal(row packageRow, action string) string {
 	if row.eco == nil {
 		return ""
 	}
+	e := row.eco
+	if !e.readOnly() {
+		return ""
+	}
 	switch action {
-	case "Choosing a version", "Removing", "update":
-		if row.eco.readOnly() {
-			// The selected row needs no name; a narrow status line keeps the
-			// word and the start of the cause.
-			return "read-only, " + strings.TrimSuffix(row.eco.Dep.Edit.Reason, ".")
+	case "Removing":
+		// Deleting a line needs no version: a git or path dependency, or a
+		// range, can go even though u cannot rewrite it.
+		for _, ref := range e.refs {
+			if ref.project.project.Dependencies[ref.index].Edit.Removable {
+				return ""
+			}
 		}
+		fallthrough
+	case "Choosing a version", "update":
+		// The selected row needs no name; a narrow status line keeps the
+		// word and the start of the cause, then the way forward.
+		return "read-only, " + strings.TrimSuffix(e.Dep.Edit.Reason, ".") + m.readOnlyWayForward(e)
 	}
 	return ""
+}
+
+// readOnlyWayForward is what to do about a read-only row: "; edit
+// src/client/package.json to change it", or "" when guget knows no file
+// that would.
+func (m *App) readOnlyWayForward(e *ecoRow) string {
+	dep := e.Dep
+	switch {
+	case dep.Role == ecosystem.RoleTransitive, dep.Role == ecosystem.RoleVendored, dep.Role == ecosystem.RoleImplicit:
+		return "" // no file of the project's declares it
+	case strings.Contains(dep.Edit.Reason, " to change it"), strings.Contains(dep.Edit.Reason, " to manage it"):
+		return "" // the reason already says what to do
+	}
+	path := dep.VersionOwner
+	if path == "" {
+		path = e.project().project.Manifest
+	}
+	if path == "" {
+		return ""
+	}
+	return "; edit " + m.relativePath(path) + " to change it"
 }
 
 // updateEcoPackage writes the row's update (u) or latest (a) version into

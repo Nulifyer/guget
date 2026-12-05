@@ -402,10 +402,10 @@ func (a *Adapter) dependency(m *manifest, entry *depEntry, ws *workspace, lock *
 	}
 	switch {
 	case decl.path != "":
-		dep.Edit = ecosystem.EditSupport{Reason: "path dependency"}
+		dep.Edit = ecosystem.EditSupport{Reason: "path dependency", Removable: true}
 		dep.Resolved = lock.resolved(owner, dep.Name, fromPath, dep.EffectiveSpec)
 	case decl.git != "":
-		dep.Edit = ecosystem.EditSupport{Reason: "git dependency"}
+		dep.Edit = ecosystem.EditSupport{Reason: "git dependency", Removable: true}
 		dep.Resolved = lock.resolved(owner, dep.Name, fromGit, dep.EffectiveSpec)
 	default:
 		dep.Source = a.sourceFor(filepath.Dir(declPath), decl)

@@ -125,11 +125,11 @@ func editSupport(spec string) ecosystem.EditSupport {
 	r, err := parseReq(spec)
 	switch {
 	case strings.TrimSpace(spec) == "":
-		return ecosystem.EditSupport{Reason: "no version is declared"}
+		return ecosystem.EditSupport{Reason: "no version is declared", Removable: true}
 	case err != nil:
-		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a version requirement Cargo accepts", spec)}
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a version requirement Cargo accepts", spec), Removable: true}
 	case r.star || (len(r.comparators) == 1 && r.comparators[0].v.wildcard):
-		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is a wildcard guget cannot rewrite", spec)}
+		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is a wildcard guget cannot rewrite", spec), Removable: true}
 	}
-	return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is a range guget cannot rewrite", spec)}
+	return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is a range guget cannot rewrite", spec), Removable: true}
 }

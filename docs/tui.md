@@ -779,8 +779,15 @@ Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=1 <3`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
 the build classpath; and a vendored library. `u`, `a`, and `v` on such a row
-report `▲ Not updated:` or `▲ No version picker:` and the reason; `d` reports
-`▲ Not removed:`. `t` and `n` still work, since they only read.
+report `▲ Not updated:` or `▲ No version picker:`, the reason, and the way
+forward, for example `▲ Not updated: read-only, "github:stevemao/left-pad"
+does not name a registry version; edit src/client/package.json to change it`.
+`t` and `n` still work, since they only read.
+
+`d` removes a read-only declaration when deleting its line needs no version:
+an npm, Cargo, or Python git, path, or URL dependency, or a range. For the
+others, such as a workspace link, a replaced Go module, or a vendored library,
+`d` reports `▲ Not removed:` and the reason.
 
 ### Update a package in another ecosystem
 
