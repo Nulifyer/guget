@@ -551,6 +551,24 @@ func (m *App) fitLogViewport() {
 	}
 }
 
+// rememberFocusOutsideLog notes the focused panel, before an input can
+// move the focus to the log.
+func (m *App) rememberFocusOutsideLog() {
+	if m.focus != focusLog {
+		m.log.returnFocus = m.focus
+	}
+}
+
+// focusAfterLog is the panel that gets the focus when the log closes: the
+// one that had it before. A narrow terminal shows the detail again if
+// that was it.
+func (m *App) focusAfterLog() focusPanel {
+	if m.log.returnFocus == focusLog {
+		return focusPackages
+	}
+	return m.log.returnFocus
+}
+
 func (p *logPanel) Draw(r ui.Rect) string {
 	m := p.app
 	s := stylePanel

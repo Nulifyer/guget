@@ -227,6 +227,7 @@ func (l mouseLayout) packageIndexAt(x, y, total int) (int, bool) {
 }
 
 func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
+	m.rememberFocusOutsideLog()
 	if input.layout.captured {
 		if input.layout.width != m.ctx.Width || input.layout.height != m.ctx.Height {
 			return nil

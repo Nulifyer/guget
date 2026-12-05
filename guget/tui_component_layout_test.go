@@ -216,3 +216,37 @@ func TestResizeReflowsLongPackageDetailsWithoutResettingScroll(t *testing.T) {
 		t.Fatal("resize lost full package identity")
 	}
 }
+
+// Closing the log gives the focus back to the panel that had it, through
+// the panel and full-screen steps, at wide and narrow widths.
+func TestClosingTheLogReturnsFocusToItsPanel(t *testing.T) {
+	initTheme("auto-dark", false)
+	for _, width := range []int{138, 75} {
+		for _, start := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+			t.Run(fmt.Sprint(width, start), func(t *testing.T) {
+				m := newComponentVisualApp(t)
+				m.HandleEvent(ui.ResizeEvent{Width: width, Height: 37})
+				m.focus = start
+				m.relayout()
+				for range 3 { // panel, full screen, hidden
+					m.handleKey(ui.KeyPress(ui.Key{Code: 'l'}))
+				}
+				if m.ctx.ShowLogs || m.focus != start {
+					t.Fatalf("after l l l: logs %v, focus %v, want %v", m.ctx.ShowLogs, m.focus, start)
+				}
+				// Esc takes the full-screen log back to its panel; l, l
+				// close it from there.
+				for range 2 {
+					m.handleKey(ui.KeyPress(ui.Key{Code: 'l'}))
+				}
+				m.handleKey(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+				for range 2 {
+					m.handleKey(ui.KeyPress(ui.Key{Code: 'l'}))
+				}
+				if m.ctx.ShowLogs || m.focus != start {
+					t.Fatalf("after esc and l: logs %v, focus %v, want %v", m.ctx.ShowLogs, m.focus, start)
+				}
+			})
+		}
+	}
+}

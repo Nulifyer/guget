@@ -531,7 +531,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | --- | --- |
 | `o` / `O` | Cycle package sort mode or reverse its direction. |
 | `[` / `]` | Resize the focused panel or overlay. With the log panel focused, `]` makes it taller and `[` shorter. |
-| `l` | Show the log panel, then the log full screen, then hide it. `Esc` returns from full screen to the panel. |
+| `l` | Show the log panel, then the log full screen, then hide it. `Esc` returns from full screen to the panel. Hiding it gives the focus back to the panel that had it before. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
 | `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or below 100 columns the package detail, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |

@@ -743,6 +743,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	if _, pressed := msg.(ui.KeyPress); !pressed {
 		return nil
 	}
+	m.rememberFocusOutsideLog()
 	if msg.String() == "esc" {
 		return m.escape()
 	}
@@ -785,7 +786,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			m.ctx.ShowLogs, m.ctx.LogFull = false, false
 		}
 		if !m.ctx.ShowLogs && m.focus == focusLog {
-			m.focus = focusPackages
+			m.focus = m.focusAfterLog()
 		}
 		if m.ctx.ShowLogs {
 			m.updateLogView()
@@ -897,7 +898,7 @@ func (m *App) escape() ui.Effect {
 		m.ctx.LogFull = false
 		if m.compactLogs() {
 			m.ctx.ShowLogs = false
-			m.focus = focusPackages
+			m.focus = m.focusAfterLog()
 		}
 		m.updateLogView()
 		m.relayout()

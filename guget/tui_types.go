@@ -303,6 +303,9 @@ type logPanel struct {
 	// unseenProblem is set when a warning or an error was logged while
 	// the panel was hidden; opening it then shows the newest one.
 	unseenProblem bool
+	// returnFocus is the panel that had the focus before the log took it;
+	// closing the log gives it back.
+	returnFocus focusPanel
 }
 
 // --- Overlay state types ---
