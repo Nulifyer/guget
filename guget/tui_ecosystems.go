@@ -122,7 +122,11 @@ type ecoState struct {
 	refreshSources bool
 	// pending counts, by package name, the dependencies whose assessment
 	// the running load still waits for; ctx.PendingPackages has the names.
-	pending    map[string]int
+	pending map[string]int
+	// answered are the pending names with at least one answer: the
+	// footer counts a package when its first project's answer fills its
+	// row in All Projects, not when its last one arrives.
+	answered   set.Set[string]
 	projects   []*ecoProject
 	files      []string // the walk's manifests, kept for mutation snapshots
 	generation int
@@ -680,7 +684,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 		}
 	}
 	m.eco.projects = msg.projects
-	prior := loadProgress{done: m.ctx.LoadingDone, total: m.ctx.LoadingTotal, started: m.eco.loadStarted, pending: m.ctx.PendingPackages}
+	prior := loadProgress{done: m.ctx.LoadingDone, total: m.ctx.LoadingTotal, started: m.eco.loadStarted, pending: m.ctx.PendingPackages, answered: m.eco.answered}
 	m.resetPending(msg.projects, first, msg.reassess)
 	if m.eco.filter != "" && !slices.Contains(m.presentEcosystems(), m.eco.filter) {
 		m.eco.filter = ""
@@ -704,7 +708,9 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 type loadProgress struct {
 	done, total int
 	started     time.Time
-	pending     set.Set[string]
+	// pending are the names the load waited for; answered, those of them
+	// with a first answer.
+	pending, answered set.Set[string]
 }
 
 // carryOnLoad keeps the count and the time of the load before a reload
@@ -714,7 +720,7 @@ type loadProgress struct {
 // started new lookups for.
 func (m *App) carryOnLoad(prior loadProgress, fresh []ecosystem.Adapter) {
 	waiting := m.ctx.LoadingTotal
-	if waiting == 0 || prior.started.IsZero() || waiting > prior.total-prior.done {
+	if waiting == 0 || prior.started.IsZero() || waiting > prior.pending.Len() || waiting > prior.total {
 		return
 	}
 	for name := range m.ctx.PendingPackages {
@@ -732,7 +738,15 @@ func (m *App) carryOnLoad(prior loadProgress, fresh []ecosystem.Adapter) {
 			}
 		}
 	}
-	m.ctx.LoadingDone, m.ctx.LoadingTotal = prior.total-waiting, prior.total
+	// The names the earlier load had a first answer for stay counted.
+	answered := set.New[string]()
+	for name := range m.ctx.PendingPackages {
+		if prior.answered.Contains(name) {
+			answered.Add(name)
+		}
+	}
+	m.eco.answered = answered
+	m.ctx.LoadingDone, m.ctx.LoadingTotal = min(prior.total-waiting+answered.Len(), prior.total-1), prior.total
 	m.eco.loadStarted = prior.started
 }
 
@@ -743,6 +757,7 @@ func (m *App) carryOnLoad(prior loadProgress, fresh []ecosystem.Adapter) {
 // lookups are made again too.
 func (m *App) resetPending(projects []*ecoProject, first, retry bool) {
 	m.eco.pending = make(map[string]int)
+	m.eco.answered = set.New[string]()
 	m.ctx.PendingPackages = set.New[string]()
 	for _, p := range projects {
 		for i, dep := range p.project.Dependencies {
@@ -769,12 +784,22 @@ func (p *ecoProject) awaitsLookup(i int, retry bool) bool {
 	return i >= len(p.assessments) || (i < len(p.stale) && p.stale[i]) || (retry && p.assessments[i].Err != "")
 }
 
-// arrived counts dependency i of p as assessed.
+// arrived counts dependency i of p as assessed. The footer's count goes
+// up with a package's first answer, as its row does; the load ends with
+// the last answer of every package, and until then the count stays below
+// the total.
 func (m *App) arrived(p *ecoProject, i int) {
 	dep := p.project.Dependencies[i]
 	n, ok := m.eco.pending[dep.Name]
 	if !ok || !model.FromRegistry(dep) {
 		return
+	}
+	if m.eco.answered == nil {
+		m.eco.answered = set.New[string]()
+	}
+	if !m.eco.answered.Contains(dep.Name) {
+		m.eco.answered.Add(dep.Name)
+		m.ctx.LoadingDone = min(m.ctx.LoadingDone+1, m.ctx.LoadingTotal-1)
 	}
 	if n > 1 {
 		m.eco.pending[dep.Name] = n - 1
@@ -782,8 +807,8 @@ func (m *App) arrived(p *ecoProject, i int) {
 	}
 	delete(m.eco.pending, dep.Name)
 	m.ctx.PendingPackages.Remove(dep.Name)
-	m.ctx.LoadingDone++
-	if m.ctx.LoadingDone >= m.ctx.LoadingTotal {
+	if m.ctx.PendingPackages.Len() == 0 {
+		m.ctx.LoadingDone = m.ctx.LoadingTotal
 		m.ctx.Loading = false
 		m.eco.loadEnded = true
 	}

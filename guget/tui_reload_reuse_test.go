@@ -132,3 +132,30 @@ func (m *App) npmProject() *ecoProject {
 	}
 	return nil
 }
+
+// The footer counts a package with its first project's answer, as its row
+// in All Projects fills then, and ends the load with the last answer.
+func TestLoadCountFollowsTheFirstAnswer(t *testing.T) {
+	dep := func(name string) ecosystem.Dependency {
+		return ecosystem.Dependency{Name: name, Source: "https://registry"}
+	}
+	one := &ecoProject{project: ecosystem.Project{Manifest: "one", Dependencies: []ecosystem.Dependency{dep("X"), dep("Y")}}}
+	two := &ecoProject{project: ecosystem.Project{Manifest: "two", Dependencies: []ecosystem.Dependency{dep("X")}}}
+	m := &App{ctx: &AppContext{}}
+	m.resetPending([]*ecoProject{one, two}, true, false)
+	if m.ctx.LoadingDone != 0 || m.ctx.LoadingTotal != 2 {
+		t.Fatalf("start %d/%d", m.ctx.LoadingDone, m.ctx.LoadingTotal)
+	}
+	m.arrived(one, 0)
+	if m.ctx.LoadingDone != 1 || m.eco.loadEnded {
+		t.Fatalf("after X's first answer %d/%d, ended %v", m.ctx.LoadingDone, m.ctx.LoadingTotal, m.eco.loadEnded)
+	}
+	m.arrived(one, 1)
+	if m.ctx.LoadingDone != 1 || m.eco.loadEnded || !m.ctx.Loading {
+		t.Fatalf("every package answered once, one answer still out: %d/%d, ended %v", m.ctx.LoadingDone, m.ctx.LoadingTotal, m.eco.loadEnded)
+	}
+	m.arrived(two, 0)
+	if m.ctx.LoadingDone != 2 || !m.eco.loadEnded || m.ctx.Loading {
+		t.Fatalf("after the last answer %d/%d, ended %v", m.ctx.LoadingDone, m.ctx.LoadingTotal, m.eco.loadEnded)
+	}
+}
