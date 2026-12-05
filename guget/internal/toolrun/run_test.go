@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -136,7 +137,7 @@ func TestRunKeepsTheLastLinesOfAFailureAndRedactsThem(t *testing.T) {
 		t.Fatal("Output did not receive the tool's output")
 	}
 	text := log.String()
-	if !strings.Contains(text, "[WARN]") || !strings.Contains(text, "failed after") || !strings.Contains(text, "(exit status 3)") || !strings.Contains(text, "line 99\nline 100\n") {
+	if !strings.Contains(text, "[ERROR]") || !strings.Contains(text, "failed after") || !strings.Contains(text, "(exit status 3)") || !strings.Contains(text, "line 99\nline 100\n") {
 		t.Fatalf("warning:\n%s", text)
 	}
 	if strings.Contains(text, "hunter22") || strings.Contains(text, "line 61\n") {
@@ -308,5 +309,41 @@ func TestToolName(t *testing.T) {
 		if got := toolName(in); got != want {
 			t.Errorf("toolName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Under a history action, a run is one of its steps: the action records
+// the command, its folder, the exit status and the last output, and the
+// log gets the run only at debug level, so the panel does not show it
+// twice.
+func TestRunUnderAnActionRecordsAStep(t *testing.T) {
+	log := captureLog(t, logging.LevelInfo)
+	action := history.New("R", "restore all", nil)
+	ctx := history.WithAction(context.Background(), action)
+	ok := fake("ok")
+	ok.Dir = t.TempDir()
+	if result := Run(ctx, ok, Options{Label: "Updating x.lock"}); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	failed := Run(ctx, fake("lines"), Options{})
+	if failed.Err == nil {
+		t.Fatal("the failing tool succeeded")
+	}
+	if text := log.String(); text != "" {
+		t.Fatalf("info log under an action:\n%s", text)
+	}
+	view := action.View()
+	if len(view.Items) != 2 {
+		t.Fatalf("items %+v", view.Items)
+	}
+	first, second := view.Items[0].Step, view.Items[1].Step
+	if first.Outcome != history.Succeeded || first.Dir != ok.Dir || !strings.HasPrefix(first.Command, os.Args[0]) || first.LastOutput.IsZero() || len(first.Tail) != 0 {
+		t.Fatalf("first step %+v", first)
+	}
+	if second.Outcome != history.Failed || second.Exit != "exit 3" || len(second.Tail) != TailLines || second.Tail[TailLines-1] != "token=[REDACTED] on stderr" {
+		t.Fatalf("second step %+v", second)
+	}
+	if !action.Running() {
+		t.Fatal("a run ended the action")
 	}
 }

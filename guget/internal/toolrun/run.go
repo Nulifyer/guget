@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -168,9 +169,12 @@ func (e *NotFoundError) Unwrap() error { return exec.ErrNotFound }
 
 // Run runs c to completion, its time limit, or the end of ctx. The tool
 // reads no input unless o.Stdin gives it some. Each output line is logged
-// at debug level as it arrives; the start and the end are logged at info
-// level with the folder, the duration and the exit status; a failure logs
-// the output's last lines. A
+// at debug level as it arrives. Under a history action (history.WithAction)
+// the run is a step of that action, which records its start, end, exit
+// status and, when it did not succeed, the output's last lines; the log
+// then gets those only at debug level. Otherwise the start and the end are
+// logged at info level with the folder, the duration and the exit status,
+// and a failure is logged at error level with the output's last lines. A
 // time limit or the end of ctx stops the tool and every process it
 // started.
 func Run(ctx context.Context, c Command, o Options) Result {
@@ -239,10 +243,19 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
 		starting(c)
 	}
+	step := history.FromContext(ctx).StartStep(name, c.Dir)
+	info, failure := logging.Info, logging.Error
+	if step != nil {
+		// The action shows the run; the log keeps the detail for debugging.
+		info, failure = logging.Debug, logging.Debug
+	}
+	if lines != nil {
+		lines.step = step
+	}
 	if c.Dir != "" {
-		logging.Info("%sstarted %s (in %s)", prefix, name, c.Dir)
+		info("%sstarted %s (in %s)", prefix, name, c.Dir)
 	} else {
-		logging.Info("%sstarted %s", prefix, name)
+		info("%sstarted %s", prefix, name)
 	}
 	start := time.Now()
 	err := cmd.Start()
@@ -280,24 +293,40 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	took := FormatDuration(result.Duration)
 	switch {
 	case err == nil:
-		logging.Info("%sfinished %s in %s (exit status 0)", prefix, name, took)
+		info("%sfinished %s in %s (exit status 0)", prefix, name, took)
+		step.End(history.Succeeded, "", nil)
 		return result
 	case errors.Is(err, exec.ErrNotFound):
 		result.Err = &NotFoundError{Tool: c.Argv[0]}
-		logging.Warn("%scould not run %s: %v", prefix, name, result.Err)
+		failure("%scould not run %s: %v", prefix, name, result.Err)
+		step.End(history.Failed, "not installed or not on PATH", nil)
 		return result
 	case ctx.Err() != nil:
 		result.Err = ctx.Err()
-		logging.Info("%sstopped %s after %s%s", prefix, name, took, tailText(result.Tail, "; its last output:"))
+		info("%sstopped %s after %s%s", prefix, name, took, tailText(result.Tail, "; its last output:"))
+		step.End(history.Stopped, "stopped", result.Tail)
 		return result
 	case runCtx.Err() != nil:
 		result.Err = &TimeoutError{Command: name, Limit: limit}
-		logging.Error("%s%s timed out after %s; stopped it and the processes it started%s", prefix, name, took, tailText(result.Tail, "; its last output:"))
+		failure("%s%s timed out after %s; stopped it and the processes it started%s", prefix, name, took, tailText(result.Tail, "; its last output:"))
+		step.End(history.TimedOut, "timed out after "+FormatDuration(limit), result.Tail)
 		return result
 	}
 	result.Err = err
-	logging.Warn("%s%s failed after %s (%s)%s", prefix, name, took, exitText(err), tailText(result.Tail, "; its last output:"))
+	failure("%s%s failed after %s (%s)%s", prefix, name, took, exitText(err), tailText(result.Tail, "; its last output:"))
+	step.End(history.Failed, shortExitText(err), result.Tail)
 	return result
+}
+
+// shortExitText is how a failed tool ended, for a history step: "exit 1".
+func shortExitText(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if code := exit.ExitCode(); code >= 0 {
+			return fmt.Sprintf("exit %d", code)
+		}
+	}
+	return err.Error()
 }
 
 // exitText describes how a failed tool ended.
@@ -322,21 +351,7 @@ func tailText(lines []string, heading string) string {
 
 // FormatDuration writes d the way the TUI shows elapsed time: 850ms, 12s,
 // 2m05s, 10m, 1h02m.
-func FormatDuration(d time.Duration) string {
-	switch {
-	case d < time.Second:
-		return fmt.Sprintf("%dms", d.Milliseconds())
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour && int(d.Seconds())%60 == 0:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	case int(d.Minutes())%60 == 0:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	}
-	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-}
+func FormatDuration(d time.Duration) string { return history.FormatDuration(d) }
 
 // toolName is the program's name for log lines: npm for
 // C:\Program Files\nodejs\npm.cmd.
@@ -361,6 +376,7 @@ const maxLine = 8 << 10
 type lineLog struct {
 	mu      sync.Mutex
 	tool    string
+	step    *history.StepRef
 	capture bool
 	also    io.Writer
 	all     bytes.Buffer
@@ -400,6 +416,7 @@ func (l *lineLog) end() {
 		return
 	}
 	logging.Debug("%s: %s", l.tool, line)
+	l.step.Output()
 	if len(l.last) < TailLines {
 		l.last = append(l.last, line)
 		return
