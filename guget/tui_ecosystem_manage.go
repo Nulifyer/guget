@@ -63,6 +63,26 @@ func ecoPackageKey(p *ecoProject, source, name string) string {
 	return string(p.project.Ecosystem) + "\x00" + source + "\x00" + strings.ToLower(name)
 }
 
+// ecoPackageWarning is the log line for a failed lookup of key's package:
+// "package data for vite (npm, http://registry/): no response for 20s".
+// The registry's error often starts with the package's name, which the
+// line already says.
+func ecoPackageWarning(key, problem string) string {
+	parts := strings.SplitN(key, "\x00", 3)
+	if len(parts) != 3 {
+		return "package data for " + strings.ReplaceAll(key, "\x00", " ") + ": " + problem
+	}
+	eco, source, name := parts[0], parts[1], parts[2]
+	where := eco
+	if source != "" {
+		where += ", " + source
+	}
+	if head, rest, ok := strings.Cut(problem, ": "); ok && strings.EqualFold(head, name) {
+		name, problem = head, rest // the key keeps the name in lower case
+	}
+	return "package data for " + name + " (" + where + "): " + problem
+}
+
 func (m *App) ecoContext() context.Context {
 	if m.lifecycle != nil {
 		return m.lifecycle
@@ -136,7 +156,7 @@ func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {
 		info := msg.info
 		entry.info = &info
 	} else {
-		logging.Warn("package data for %s: %v", strings.ReplaceAll(msg.key, "\x00", " "), logging.RedactCredentials(msg.err.Error()))
+		logging.Warn("%s", ecoPackageWarning(msg.key, logging.RedactCredentials(msg.err.Error())))
 	}
 	m.eco.packages[msg.key] = entry
 	var effect ui.Effect

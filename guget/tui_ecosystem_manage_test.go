@@ -515,3 +515,16 @@ func TestAddPlacesNameTheirFileAndDescription(t *testing.T) {
 		t.Errorf("second place %+v, want note ending %q", got, want)
 	}
 }
+
+// A failed lookup's log line names the package once, then where it looked.
+func TestEcoPackageWarningNamesThePackageOnce(t *testing.T) {
+	for _, test := range []struct{ key, problem, want string }{
+		{"npm\x00http://10.255.255.1:4873/\x00vite", "vite: 10.255.255.1:4873: no response for 20s", "package data for vite (npm, http://10.255.255.1:4873/): 10.255.255.1:4873: no response for 20s"},
+		{"nuget\x00\x00newtonsoft.json", "Newtonsoft.Json: not found", "package data for Newtonsoft.Json (nuget): not found"},
+		{"cargo\x00\x00serde", "crates.io: timed out", "package data for serde (cargo): crates.io: timed out"},
+	} {
+		if got := ecoPackageWarning(test.key, test.problem); got != test.want {
+			t.Errorf("%q: %q, want %q", test.key, got, test.want)
+		}
+	}
+}
