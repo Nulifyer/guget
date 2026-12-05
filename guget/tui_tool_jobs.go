@@ -218,11 +218,28 @@ func (m *App) toolJobStatus(width int) string {
 			sourceLong, sourceShort = styleYellow.Render(notAnsweredEither(hosts)), styleYellow.Render(hosts[0]+" not answering")
 		}
 	}
-	var rest []string
+	// "+1 more running: dotnet restore" names the other job when it fits;
+	// otherwise, and with more jobs, the count alone.
+	var rest, restNamed []string
 	if len(jobs) > 1 {
-		rest = append(rest, styleSubtle.Render(fmt.Sprintf("+%d more running", len(jobs)-1)))
+		more := fmt.Sprintf("+%d more running", len(jobs)-1)
+		rest = append(rest, styleSubtle.Render(more))
+		if len(jobs) == 2 {
+			other := jobs[0]
+			if other == job {
+				other = jobs[1]
+			}
+			if name := shortCommand(other.command); name != "" {
+				restNamed = append(restNamed, styleSubtle.Render(more+": "+name))
+			}
+		}
 	}
-	rest = append(rest, m.busyTail()...)
+	busy := m.busyTail()
+	rest = append(rest, busy...)
+	restVariants := [][]string{rest}
+	if len(restNamed) > 0 {
+		restVariants = [][]string{append(restNamed, busy...), rest}
+	}
 	tail := func(withLimit, longSource, withTook bool) []string {
 		var out []string
 		if withLimit && limited != "" {
@@ -266,7 +283,7 @@ func (m *App) toolJobStatus(width int) string {
 		}
 		return strings.Join(parts, sep)
 	}
-	compose := func(command, target string, tail, hint []string) string {
+	compose := func(command, target string, tail, hint, rest []string) string {
 		parts := append([]string{what(command, target)}, tail...)
 		if silence != "" {
 			parts = append(append(parts, hint...), rest...)
@@ -295,15 +312,17 @@ func (m *App) toolJobStatus(width int) string {
 	}
 	for _, f := range forms {
 		for _, hint := range hints {
-			if s := compose(f.command, f.target, tail(f.limit, f.longSource, f.took), hint); style.Width(s) <= width {
-				return s
+			for _, rest := range restVariants {
+				if s := compose(f.command, f.target, tail(f.limit, f.longSource, f.took), hint, rest); style.Width(s) <= width {
+					return s
+				}
 			}
 		}
 	}
 	if silence != "" && len(hints) > 1 {
-		return clipStyled(compose(short, "", tail(false, false, false), escOnly), width)
+		return clipStyled(compose(short, "", tail(false, false, false), escOnly, rest), width)
 	}
-	return clipStyled(compose(short, "", tail(false, false, false), nil), width)
+	return clipStyled(compose(short, "", tail(false, false, false), nil, rest), width)
 }
 
 // toolLimit is each command's time limit: the tool-timeout setting, or 0

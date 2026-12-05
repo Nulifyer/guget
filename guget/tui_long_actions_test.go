@@ -602,3 +602,29 @@ func TestDroppedChangesSurviveANarrowStopSummary(t *testing.T) {
 		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 }
+
+// With two jobs, the running line names the other one when it fits, and
+// counts it when it does not.
+func TestRunningLineNamesTheOtherJob(t *testing.T) {
+	initTheme("auto-dark", false)
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 24})
+	clock := &fakeClock{}
+	m.clock = clock.now
+	m.beginJobBatch()
+	m.restoreJob, _, _ = m.startToolJob("restore", 2, "dotnet restore Api.csproj", "Api.csproj")
+	m.ctx.Restoring = true
+	m.refreshJob, _, _ = m.startToolJob("restore", 1, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
+	m.eco.refreshing = 1
+	if got := statusRow(m); !strings.Contains(got, "dotnet restore") || !strings.Contains(got, "+1 more running: npm install") {
+		t.Errorf("140 columns: %q", got)
+	}
+	clock.advance(jobAlternate)
+	if got := statusRow(m); !strings.Contains(got, "npm install") || !strings.Contains(got, "+1 more running: dotnet restore") {
+		t.Errorf("140 columns, the other job's turn: %q", got)
+	}
+	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 24})
+	if got := statusRow(m); !strings.Contains(got, "+1 more running") || strings.Contains(got, "running: ") {
+		t.Errorf("70 columns: %q", got)
+	}
+}

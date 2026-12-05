@@ -418,7 +418,8 @@ and the source note, then shortens the lockfile's path to its name and drops
 it, keeping the command. While the command is silent it always keeps
 `esc stop`, ahead of any other result on the line. When `R` starts
 both a .NET restore and lockfile updates, the footer shows each in turn for
-2 seconds, with `+1 more running`. When one of them ends first, its result
+2 seconds, with `+1 more running: npm install`, which names the other
+command when the row has room. When one of them ends first, its result
 joins the line, for example `✗ dotnet restore failed (1 of 2)` or
 `✓ updated 3 lockfiles`.
 
