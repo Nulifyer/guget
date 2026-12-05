@@ -120,6 +120,9 @@ type packageColumnLayout struct {
 	sourceW    int
 	showAvail  bool
 	showSource bool
+	// hideCurrent drops Requested: the panel has room for the name and
+	// Available only, and Available, what the package can move to, stays.
+	hideCurrent bool
 }
 
 // packageColumnMemory is the last layout of one view of the list: a
@@ -200,6 +203,7 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 	sourceW += sourceColPad
 
 	budget := innerW - colPrefix - currentW
+	hideCurrent := false
 	showSource := budget >= minNameW+availableW+sourceW
 	if loading {
 		// Sources and version widths are still arriving. Keep what the
@@ -233,6 +237,13 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 			availableW = avail
 			budget = innerW - colPrefix - currentW - availableW
 			showAvail = true
+		} else if room := innerW - colPrefix - minNameW; room >= availFloor {
+			// No room for both: Requested goes, and the detail has it.
+			hideCurrent = true
+			currentW = 0
+			availableW = min(availableW, room)
+			budget = innerW - colPrefix - availableW
+			showAvail = true
 		}
 	}
 	nameW := budget
@@ -242,7 +253,7 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 	return packageColumnLayout{
 		innerW: innerW, nameW: nameW, currentW: currentW,
 		availableW: availableW, sourceW: sourceW,
-		showAvail: showAvail, showSource: showSource,
+		showAvail: showAvail, showSource: showSource, hideCurrent: hideCurrent,
 	}
 }
 
@@ -303,8 +314,10 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	// Header
 	hStyle := styleSubtleBold
 	pkgHeader, _ := packageSortHeader(m.packages.sortMode, m.packages.sortDir)
-	header := "  " + padRight(hStyle.Render(pkgHeader), nameW) +
-		padRight(hStyle.Render(truncate("Requested", max(1, colCurrent-1))), colCurrent)
+	header := "  " + padRight(hStyle.Render(pkgHeader), nameW)
+	if !columns.hideCurrent {
+		header += padRight(hStyle.Render(truncate("Requested", max(1, colCurrent-1))), colCurrent)
+	}
 	if showAvail {
 		header += padRight(hStyle.Render("Available"), colAvail)
 	}
@@ -349,7 +362,10 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 		// name
 		name := renderPackageName(row, nameW, selected)
 
-		current := renderCurrentVersion(row, colCurrent)
+		current := ""
+		if !columns.hideCurrent {
+			current = renderCurrentVersion(row, colCurrent)
+		}
 
 		line := ""
 		prefix := "  "

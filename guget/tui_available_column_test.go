@@ -69,8 +69,24 @@ func TestAvailableColumnNarrowsBeforeItHides(t *testing.T) {
 	if cell := text.Strip(renderAvailableCell(row, 19)); cell != "11.12.0 (12.2.0)" {
 		t.Fatalf("full cell = %q", cell)
 	}
-	// Too narrow for the header: the column goes, as before.
-	if m.packageColumns(40).showAvail {
+	// Too narrow for both: Requested goes and Available stays, so the
+	// list still says what each package can move to (docs/tui.md).
+	narrow := m.packageColumns(40)
+	if !narrow.showAvail || !narrow.hideCurrent || narrow.currentW != 0 {
+		t.Fatalf("width 40 keeps Requested over Available: %+v", narrow)
+	}
+	if used := 4 + narrow.nameW + narrow.availableW; used > narrow.innerW {
+		t.Fatalf("width 40 allocates %d cells inside %d", used, narrow.innerW)
+	}
+	frame := text.Strip((&packagePanel{sectionBase: sectionBase{app: m}}).Draw(ui.Rect{W: 40, H: 12}))
+	if !strings.Contains(frame, "Available") || strings.Contains(frame, "Requested") {
+		t.Fatalf("width 40 header:\n%s", frame)
+	}
+	if !strings.Contains(frame, "1.1.0") {
+		t.Fatalf("width 40 drops A's Available 1.1.0:\n%s", frame)
+	}
+	// Too narrow for Available's header too: both go.
+	if m.packageColumns(30).showAvail {
 		t.Fatal("Available shown without room for its header")
 	}
 }

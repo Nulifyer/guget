@@ -49,6 +49,12 @@ func TestNarrowPackageColumnsBudgetDivergentAndPreviewVersions(t *testing.T) {
 		if used > columns.innerW {
 			t.Fatalf("width %d allocates %d cells inside %d", w, used, columns.innerW)
 		}
+		if columns.hideCurrent {
+			if !columns.showAvail {
+				t.Fatalf("width %d drops Requested without keeping Available", w)
+			}
+			continue
+		}
 		for _, row := range m.packages.rows {
 			rendered := ansi.Strip(renderCurrentVersion(row, columns.currentW))
 			if len(currentVersionText(row)) >= columns.currentW && !strings.Contains(rendered, "...") {
