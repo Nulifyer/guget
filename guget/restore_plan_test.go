@@ -212,7 +212,7 @@ func TestRestorePlanUsesLockFileExistenceFromTheScan(t *testing.T) {
 func loadNuGetAdapter(t *testing.T, root string, workspace []*msbuild.ParsedProject) (*nuget.Adapter, []ecosystem.Project) {
 	t.Helper()
 	adapter := nuget.New(nuget.Options{})
-	adapter.UseParsed(workspace...)
+	adapter.UseParsed(nil, workspace...)
 	files := make([]string, len(workspace))
 	for i, p := range workspace {
 		files[i] = p.FilePath

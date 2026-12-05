@@ -87,7 +87,7 @@ func planNuGetRestore(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProj
 		return nil
 	}
 	adapter := nuget.New(nuget.Options{})
-	adapter.UseParsed(snapshot.ParsedProjects...)
+	adapter.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
 	files := make([]string, len(snapshot.ParsedProjects))
 	for i, project := range snapshot.ParsedProjects {
 		files[i] = project.FilePath

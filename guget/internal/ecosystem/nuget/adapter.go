@@ -58,8 +58,12 @@ type Adapter struct {
 	sources    nugetconfig.Workspace
 	sourcesErr error
 	// primed are projects the caller already parsed, by path, for the next
-	// Load to use instead of parsing them again (UseParsed).
-	primed map[string]*msbuild.ParsedProject
+	// Load to use instead of parsing them again (UseParsed). primedSources
+	// is the source configuration the caller resolved for primedOrder, the
+	// same projects in the caller's order.
+	primed        map[string]*msbuild.ParsedProject
+	primedOrder   []*msbuild.ParsedProject
+	primedSources *nugetconfig.Workspace
 	// services are the metadata services, kept while the configured
 	// sources stay the same (sourcesKey), so a service index is read once.
 	services    []*feed.NugetService
@@ -84,10 +88,15 @@ var (
 // UseParsed hands the next Load projects the caller has already parsed with
 // msbuild.ParseCsproj, such as the TUI's workspace scan, so Load reuses them
 // instead of reading the files again. A project Load is not asked for is
-// dropped.
-func (a *Adapter) UseParsed(projects ...*msbuild.ParsedProject) {
+// dropped. sources, when not nil, is the source configuration the caller
+// resolved for exactly these projects; Load uses it instead of reading the
+// NuGet configuration files again when it loads these projects, in this
+// order, and no others.
+func (a *Adapter) UseParsed(sources *nugetconfig.Workspace, projects ...*msbuild.ParsedProject) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.primedSources = sources
+	a.primedOrder = projects
 	a.primed = make(map[string]*msbuild.ParsedProject, len(projects))
 	for _, project := range projects {
 		if project != nil {
@@ -159,8 +168,8 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	var warnings []string
 	parse := msbuild.NewProjectParser()
 	a.mu.Lock()
-	primed := a.primed
-	a.primed = nil
+	primed, primedOrder, primedSources := a.primed, a.primedOrder, a.primedSources
+	a.primed, a.primedOrder, a.primedSources = nil, nil, nil
 	a.mu.Unlock()
 	var parsed []*msbuild.ParsedProject
 	for _, file := range files {
@@ -183,7 +192,13 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	}
 	imported, problems := importedFiles(parsed)
 	warnings = append(warnings, problems...)
-	sources, err := resolveSources(parsed)
+	var sources nugetconfig.Workspace
+	var err error
+	if primedSources != nil && len(parsed) > 0 && slices.Equal(parsed, primedOrder) {
+		sources = *primedSources
+	} else {
+		sources, err = resolveSources(parsed)
+	}
 	if err != nil {
 		warnings = append(warnings, "NuGet configuration: "+err.Error())
 	}

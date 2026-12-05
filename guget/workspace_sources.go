@@ -28,6 +28,12 @@ func resolveWorkspaceSources(projects []*msbuild.ParsedProject) (nugetconfig.Wor
 	return result, err
 }
 
+// nugetSources is the source configuration the scan resolved for its
+// ParsedProjects, for the NuGet adapter to use instead of resolving it again.
+func (s *workspaceSnapshot) nugetSources() *nugetconfig.Workspace {
+	return &nugetconfig.Workspace{Sources: s.Sources, Mapping: s.SourceMapping, InputRevisions: s.InputRevisions}
+}
+
 // consumedFiles lists the files besides the project file whose declarations
 // the project uses: its imports and its package version owners.
 func consumedFiles(project *msbuild.ParsedProject) []string {

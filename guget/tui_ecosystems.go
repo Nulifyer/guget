@@ -256,9 +256,9 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 	}
 	for _, adapter := range m.eco.adapters {
 		if n, ok := adapter.(*nuget.Adapter); ok {
-			// The scan parsed the project files and checked them against
-			// one revision of the disk; Load uses those.
-			n.UseParsed(snapshot.ParsedProjects...)
+			// The scan parsed the project files and resolved their
+			// sources against one revision of the disk; Load uses those.
+			n.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
 		}
 		if r, ok := adapter.(ecosystem.Refresher); ok && m.eco.refreshSources {
 			r.Refresh()
