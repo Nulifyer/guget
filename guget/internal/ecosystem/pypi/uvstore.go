@@ -3,6 +3,7 @@ package pypi
 import (
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -59,7 +60,9 @@ func (a *Adapter) uvStateDir() string {
 			}
 		}
 	}
-	if dir := a.env("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+	// Not Windows here: uv takes a Unix absolute path. The host's own test
+	// also counts, so a platform's rules can run on any host (tests).
+	if dir := a.env("XDG_DATA_HOME"); path.IsAbs(dir) || filepath.IsAbs(dir) {
 		return filepath.Join(dir, "uv")
 	}
 	if a.home == "" {

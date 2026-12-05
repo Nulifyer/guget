@@ -119,7 +119,7 @@ func TestLockMoveByTool(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || len(cmds) != 1 || cmds[0].Dir != "/w" || strings.Join(cmds[0].Argv, " ") != tc.want {
+		if err != nil || len(cmds) != 1 || cmds[0].Dir != filepath.Dir(p.Lockfile) || strings.Join(cmds[0].Argv, " ") != tc.want {
 			t.Errorf("%s: %+v, %v", tc.lockfile, cmds, err)
 		}
 	}

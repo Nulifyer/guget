@@ -495,7 +495,8 @@ func TestAddPlacesNameTheirFileAndDescription(t *testing.T) {
 	if got := m.ecoChoice.items[0]; got.label != "dependencies" || got.note != "default" {
 		t.Errorf("first place %+v", got)
 	}
-	want := filepath.Join("ClientApp", "requirements-dev.txt") + " · development tools"
+	// relativePath shows slashes on every platform.
+	want := "ClientApp/requirements-dev.txt · development tools"
 	if got := m.ecoChoice.items[1]; got.label != "dev" || !strings.HasSuffix(got.note, want) {
 		t.Errorf("second place %+v, want note ending %q", got, want)
 	}
