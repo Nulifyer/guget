@@ -368,6 +368,40 @@ func TestLoadFailuresEndOnAnErrorStatus(t *testing.T) {
 	}
 }
 
+// A result that came in while the load ran stays on the status row, and
+// the load's failure joins it; a status from before the load is replaced.
+func TestLoadFailuresJoinAResultFromDuringTheLoad(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width = 220
+	clock := &fakeClock{}
+	m.clock = clock.now
+	p := m.nugetProjects()[0]
+	fail := func() {
+		for i := range p.assessments {
+			p.assessments[i] = ecosystem.Assessment{Source: "https://api.nuget.org/v3/index.json", Err: "api.nuget.org: no answer within 30s"}
+		}
+		m.eco.loadEnded, m.eco.reportLoad = true, true
+		m.checkLoadEnd()
+	}
+
+	m.setStatus("✓ Updated A to 2.0.0", false)
+	clock.advance(time.Second)
+	m.eco.loadStarted = m.timeNow()
+	fail()
+	if want := "✗ 2 of 2 packages could not be checked: source unreachable (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
+		t.Fatalf("a status from before the load: %q, want %q", m.ctx.StatusLine, want)
+	}
+
+	m.eco.loadStarted = m.timeNow()
+	clock.advance(20 * time.Second)
+	m.setStatus("✗ Updating package-lock.json timed out after 20s (tool-timeout setting); l for logs", true)
+	clock.advance(10 * time.Second)
+	fail()
+	if want := "✗ Updating package-lock.json timed out after 20s (tool-timeout setting) · 2 of 2 packages not checked; ctrl+r retries · l for logs"; m.ctx.StatusLine != want || !m.ctx.StatusIsErr {
+		t.Fatalf("a result from during the load: %q, want %q", m.ctx.StatusLine, want)
+	}
+}
+
 // R pressed again while R runs re-runs the restore: the summary and the
 // running line say its result once.
 func TestRepeatedJobResultsAreSaidOnce(t *testing.T) {

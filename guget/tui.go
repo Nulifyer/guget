@@ -142,6 +142,8 @@ type App struct {
 	flash      string
 	flashIsErr bool
 	flashUntil time.Time
+	// statusAt is when setStatus last set the status row.
+	statusAt time.Time
 	// actionQueue are the package actions pressed while another change
 	// ran, oldest first.
 	actionQueue []queuedAction
@@ -595,6 +597,7 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	}
 	m.ctx.StatusLine = text
 	m.ctx.StatusIsErr = isErr
+	m.statusAt = m.timeNow()
 	if text != "" && m.busyLine() {
 		// The busy line covers the status row; it shows this for a while.
 		m.flash, m.flashIsErr, m.flashUntil = text, isErr, m.timeNow().Add(flashFor)

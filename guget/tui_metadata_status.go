@@ -253,6 +253,16 @@ func (m *App) checkLoadEnd() {
 		// The source answered, with an error for these packages.
 		text = head + " at " + where
 	}
+	if prior := m.ctx.StatusLine; prior != "" && !m.statusAt.Before(m.eco.loadStarted) && !strings.HasPrefix(prior, "✓ reloaded") {
+		// An action's result came in while the load ran, as when a
+		// lockfile command times out before a silent source is given up
+		// on. The result stays, and the load's failure joins it.
+		for _, tail := range []string{" · l for logs", "; l for logs"} {
+			prior = strings.TrimSuffix(prior, tail)
+		}
+		m.setStatus(fmt.Sprintf("%s · %d of %s not checked%s", prior, len(failedNames), plural(total, "package"), recovery), true)
+		return
+	}
 	if style.Width(text+recovery) > m.layoutWidth()-6 {
 		// The recovery matters more than the hosts, which the log names.
 		text = head
