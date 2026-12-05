@@ -93,7 +93,7 @@ func (c *fakeClock) now() time.Time          { return fakeClockBase.Add(time.Dur
 func (c *fakeClock) advance(d time.Duration) { c.offset.Add(int64(d)) }
 func footerText(m *App) string               { return text.Strip(m.renderFooter()) }
 func statusRow(m *App) string                { return strings.TrimRight(strings.Split(footerText(m), "\n")[1], " ") }
-func (g *goldenApp) logged() string          { return strings.Join(g.m.ctx.LogLines, "\n") }
+func (g *goldenApp) logged() string          { return g.m.logPlainText() }
 func (g *goldenApp) statusRow() string       { return statusRow(g.m) }
 func (g *goldenApp) handleKey(key string)    { g.handle(ui.KeyPress(goldenKey(key))) }
 func (g *goldenApp) pumpUntil(what string, within time.Duration, done func() bool) {
@@ -177,9 +177,14 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		if g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped npm install (package-lock.json) after ") {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
-		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "stopped npm install") })
-		if !strings.Contains(g.logged(), "Stopping npm install --package-lock-only --ignore-scripts (package-lock.json) at your request") {
-			t.Fatalf("log:\n%s", g.logged())
+		logged := g.logged()
+		for _, want := range []string{"R      restore all", "■ npm install --package-lock-only --ignore-scripts", "stopped", "esc: stopping npm install --package-lock-only --ignore-scripts (package-lock.json)"} {
+			if !strings.Contains(logged, want) {
+				t.Fatalf("the log lacks %q:\n%s", want, logged)
+			}
+		}
+		if header := strings.Split(logged, "\n")[0]; !strings.HasSuffix(header, "■") {
+			t.Fatalf("the action does not end as stopped: %q", header)
 		}
 	})
 
@@ -191,8 +196,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ Updating package-lock.json timed out after 300ms; l for logs" {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
-		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "[ERROR]") })
-		if logged := g.logged(); !strings.Contains(logged, "npm install --package-lock-only --ignore-scripts timed out after") || !strings.Contains(logged, "resolving the dependency tree...") {
+		if logged := g.logged(); !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, "timed out after 300ms") || !strings.Contains(logged, "resolving the dependency tree...") {
 			t.Fatalf("log:\n%s", logged)
 		}
 	})
@@ -210,7 +214,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g.handleKey("l")
 		g.m.refreshLogView()
 		panel := text.Strip(g.m.log.vp.GetContent())
-		for _, want := range []string{"failed after", "(exit status 1)", "npm error line 21", "npm error line 60"} {
+		for _, want := range []string{"✗ npm install --package-lock-only --ignore-scripts", "exit 1", "npm error line 21", "npm error line 60"} {
 			if !strings.Contains(panel, want) {
 				t.Errorf("the log panel lacks %q:\n%s", want, panel)
 			}
@@ -228,7 +232,7 @@ func TestToolJobFooter(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
 	clock := &fakeClock{}
 	m.clock = clock.now
-	job, _, _ := m.startToolJob(1, "dotnet restore", "App.csproj")
+	job, _, _ := m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
 	m.restoreJob, m.ctx.Restoring = job, true
 	clock.advance(time.Second)
 	if got := statusRow(m); got != "  ⠋ dotnet restore · App.csproj" {
@@ -237,7 +241,7 @@ func TestToolJobFooter(t *testing.T) {
 	endToolJob(&m.restoreJob)
 	m.ctx.Restoring = false
 
-	job, _, _ = m.startToolJob(3, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
+	job, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
 	m.refreshJob, m.eco.refreshing = job, 3
 	m.handleToolStep(toolStepMsg{job: job.id, step: 2, command: "npm install --package-lock-only --ignore-scripts", target: "web/package-lock.json"})
 	clock.advance(12 * time.Second)
@@ -298,11 +302,11 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 		overlay bool
 	}{
 		{"restore", func(m *App) {
-			m.restoreJob, _, _ = m.startToolJob(1, "dotnet restore", "App.csproj")
+			m.restoreJob, _, _ = m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
 			m.ctx.Restoring = true
 		}, false},
 		{"lockfile update", func(m *App) {
-			m.refreshJob, _, _ = m.startToolJob(2, "npm install", "package-lock.json")
+			m.refreshJob, _, _ = m.startToolJob("restore", 2, "npm install", "package-lock.json")
 			m.eco.refreshing = 2
 		}, false},
 		{"restore without a job", func(m *App) { m.ctx.Restoring, m.restoringProjects = true, 2 }, false},
@@ -348,7 +352,7 @@ func TestEscStopsRunningCommandsBeforeQuitting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.lifecycle = ctx
-	job, jobCtx, _ := m.startToolJob(1, "dotnet restore", "App.csproj")
+	job, jobCtx, _ := m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
 	m.restoreJob, m.ctx.Restoring = job, true
 	m.queuedRestore = m.nugetProjects()
 	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil {

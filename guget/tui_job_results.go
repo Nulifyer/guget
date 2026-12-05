@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -36,6 +37,8 @@ type jobOutcome struct {
 	// restore is set for a .NET restore, whose part leads the summary as
 	// R starts it first.
 	restore bool
+	// action is the history entry the job's commands are steps of.
+	action *history.Action
 }
 
 // stoppedCommand is one command esc stopped, for the summary.
@@ -63,7 +66,7 @@ func (m *App) beginJobBatch() {
 // running line shows its note; when it was the last, the status row gets
 // the batch's summary.
 func (m *App) finishJob(o jobOutcome) ui.Effect {
-	logActionEnd(o.status, o.isErr)
+	m.logActionEnd(o.action, o.status, o.isErr)
 	if m.jobBatch == nil {
 		m.jobBatch = &jobBatch{since: m.timeNow()}
 	}
@@ -73,10 +76,9 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 	}
 	batch := m.jobBatch
 	m.jobBatch = nil
+	// Each job's result is a note of its history entry; the combined
+	// summary is for the status row.
 	status, isErr := batch.summary(m.timeNow(), m.layoutWidth()-6)
-	if len(batch.outcomes) > 1 {
-		logActionEnd(status, isErr)
-	}
 	return m.setStatus(status, isErr)
 }
 
@@ -176,7 +178,7 @@ func (m *App) jobNotes() []string {
 // restoreOutcome is how a dotnet restore job ended.
 func restoreOutcome(msg restoreResultMsg) jobOutcome {
 	status, isErr := restoreSummary(msg)
-	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, restore: true}
+	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, restore: true, action: msg.action}
 	switch {
 	case msg.stopped:
 		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
@@ -209,7 +211,7 @@ func restoreFailurePart(msg restoreResultMsg, names bool) string {
 
 // lockfileOutcome is how a lockfile update job ended.
 func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOutcome {
-	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0}
+	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, action: msg.action}
 	what := "lockfile update"
 	if msg.restores == msg.runs && msg.runs > 0 {
 		what = "LibMan restore"

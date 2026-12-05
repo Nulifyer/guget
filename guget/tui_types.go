@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/nulifyer/guget/internal/history"
 	"strings"
 	"time"
 
@@ -157,7 +158,9 @@ type writeResultMsg struct {
 }
 
 type restoreResultMsg struct {
-	err error
+	// action is the history entry the restore's commands are steps of.
+	action *history.Action
+	err    error
 	// covered lists the pending package edits this restore planned for; they
 	// stop affecting later restores once it succeeds.
 	covered []string
@@ -279,12 +282,21 @@ type detailPanel struct {
 type logPanel struct {
 	sectionBase
 	vp viewport.Model
-	// heights[i] is the number of panel rows entry i of ctx.LogLines takes at
+	// extra is the rows [ and ] added to the panel's height.
+	extra int
+	// heights[i] is the number of panel rows entry i of ctx.Log takes at
 	// wrapWidth and rows is their sum. They are kept in step with the log
-	// lines while the panel is shown, and nil when they must be recounted.
+	// entries while the panel is shown, and nil when they must be
+	// recounted.
 	heights   []int
 	rows      int
 	wrapWidth int
+	// live are the actions whose rows were counted while they ran; each
+	// refresh counts them again.
+	live []*history.Action
+	// contentHeight is the rows inside the panel at the last layout: the
+	// running block's and the history's.
+	contentHeight int
 }
 
 // --- Overlay state types ---

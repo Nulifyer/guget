@@ -28,7 +28,9 @@ type AppContext struct {
 	StatusLine  string
 	StatusIsErr bool
 
-	// Log panel
-	LogLines []string
+	// Log panel: its entries, whether it is shown, and whether it fills
+	// the screen.
+	Log      []logEntry
 	ShowLogs bool
+	LogFull  bool
 }

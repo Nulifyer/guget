@@ -78,6 +78,35 @@ func (b *logBuffer) forward() {
 	}
 }
 
+// setTUILogOutput sends the logger's entries to the log panel's buffer
+// and, when file is not nil, to the log file, both at info level or the
+// verbosity when it is more verbose. It returns the writer the TUI writes
+// ended actions to the file with, or nil without a file.
+func setTUILogOutput(verbosity logging.Level, buf *logBuffer, file io.Writer) io.Writer {
+	level := max(verbosity, logging.LevelInfo)
+	logging.SetLevel(level)
+	if file == nil {
+		logging.SetOutput(buf)
+		return nil
+	}
+	locked := &lockedWriter{w: file}
+	logging.SetOutput(io.MultiWriter(buf, logging.LevelFilter(locked, level)))
+	return locked
+}
+
+// lockedWriter serializes writes to w: the logger writes from any
+// goroutine and the TUI writes ended actions from its event loop.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
 func (b *logBuffer) Lines() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -297,12 +326,13 @@ func main() {
 
 	// Capture all startup logs for the TUI log panel. The panel is the
 	// session's history of actions, so it records info entries whatever the
-	// verbosity; a more verbose setting adds debug and trace entries. The
-	// verbosity alone decides what reaches --log-file and, before the TUI
-	// starts, stderr.
+	// verbosity; a more verbose setting adds debug and trace entries.
+	// --log-file gets the same history, so a log someone asks for holds what
+	// the panel showed. The verbosity alone decides what reaches stderr
+	// before the TUI starts.
 	verbosity := logging.ParseLevel(builtFlags.Verbosity)
 	buf := &logBuffer{mirror: logging.LevelFilter(os.Stderr, verbosity)}
-	logging.SetLevel(max(verbosity, logging.LevelInfo))
+	var logFile io.Writer
 	if builtFlags.LogFile != "" {
 		f, err := os.Create(builtFlags.LogFile)
 		if err != nil {
@@ -310,10 +340,9 @@ func main() {
 			os.Exit(1)
 		}
 		defer f.Close()
-		logging.SetOutput(io.MultiWriter(buf, logging.LevelFilter(f, verbosity)))
-	} else {
-		logging.SetOutput(buf)
+		logFile = f
 	}
+	logFile = setTUILogOutput(verbosity, buf, logFile)
 	for _, warning := range settings.Values.Warnings {
 		logging.Warn("settings: %s", warning)
 	}
@@ -325,6 +354,7 @@ func main() {
 	logging.Info("Starting guget with project directory: %s", fullProjectPath)
 
 	m := NewApp(fullProjectPath, &workspaceSnapshot{}, buf.Lines(), builtFlags)
+	m.logFile = logFile
 	var root ui.Component = m
 	if builtFlags.Select != "" {
 		manifest, err := filepath.Abs(builtFlags.Select)
@@ -349,7 +379,9 @@ func main() {
 	stopWatcher := watchWorkspaceFiles(fullProjectPath, m.scanOptions, p.Send, m.watchInputs)
 	defer stopWatcher()
 
-	if err := p.Run(); err != nil {
+	err = p.Run()
+	m.FlushHistory()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
 		os.Exit(1)
 	}

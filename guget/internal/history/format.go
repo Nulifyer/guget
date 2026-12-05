@@ -75,6 +75,10 @@ const (
 	TailIndent = 7
 )
 
+// KeyWidth is the width of a header's key column, so titles line up with
+// the messages of the log's other entries ("22:38:24  ERROR  ...").
+const KeyWidth = 5
+
 // SilentAfter is how long a running command must be silent before the
 // running block says so.
 const SilentAfter = 5 * time.Second
@@ -123,7 +127,7 @@ func (v View) header(f Format) Row {
 		end = f.Now
 	}
 	return Row{
-		Lead:  []Span{{Clock(v.Start), Muted}, {"  ", Plain}, {key, Key}, {"  ", Plain}},
+		Lead:  []Span{{Clock(v.Start), Muted}, {"  ", Plain}, {key, Key}, {strings.Repeat(" ", max(2, KeyWidth+2-utf8.RuneCountInString(key))), Plain}},
 		Body:  f.rel(v.Title),
 		Right: []Span{{FormatDuration(nonNegative(end.Sub(v.Start))), Muted}},
 		After: []Span{{v.Outcome.Glyph(), outcomeStyle(v.Outcome)}},

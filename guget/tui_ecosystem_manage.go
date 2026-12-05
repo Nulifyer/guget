@@ -419,6 +419,7 @@ type ecoWrite struct {
 func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) ecoWrite) ui.Effect {
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
+	m.saveKey = m.actionKey
 	ctx := m.ecoContext()
 	selection := m.rowReloadSelection()
 	logging.Info("%s", start)

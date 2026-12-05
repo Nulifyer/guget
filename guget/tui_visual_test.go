@@ -39,7 +39,7 @@ func newComponentVisualApp(t *testing.T) *App {
 	xml.WriteString(`</ItemGroup></Project>`)
 	m, _, _ := newActionTestAppFeed(t, xml.String(), packages)
 	m.updateChecksDisabled = true
-	m.ctx.LogLines = []string{"[INFO] Found 3 projects", "[INFO] Reading package metadata", "[WARN] Newtonsoft.Json 1.0.0 has a known advisory", "[ERROR] Example private feed is unavailable", "[INFO] Navigation remains available while loading"}
+	m.ctx.Log = logLines("[INFO] Found 3 projects", "[INFO] Reading package metadata", "[WARN] Newtonsoft.Json 1.0.0 has a known advisory", "[ERROR] Example private feed is unavailable", "[INFO] Navigation remains available while loading")
 	m.rebuildPackageRows()
 	m.refreshDetail()
 	return m

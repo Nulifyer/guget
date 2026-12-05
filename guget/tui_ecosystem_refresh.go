@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -21,6 +22,8 @@ import (
 // so each command runs once however many projects need it.
 
 type lockfilesRefreshedMsg struct {
+	// action is the history entry the commands are steps of.
+	action       *history.Action
 	runs, failed int
 	// restores counts the runs that restore LibMan libraries rather than
 	// update a lockfile.
@@ -86,14 +89,18 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string)
 	for i, step := range steps {
 		targets[i] = m.workspacePath(step.path)
 	}
+	verb, many := "update", "lockfiles"
+	if m.eco.restoring {
+		verb, many = "restore", "LibMan projects"
+	}
 	m.beginJobBatch()
-	job, ctx, report := m.startToolJob(len(steps), toolCommandText(steps[0].commands[0].Argv), targets[0])
+	job, ctx, report := m.startToolJob(actionTitleFor(verb, targets, many), len(steps), toolCommandText(steps[0].commands[0].Argv), targets[0])
 	m.refreshJob = job
 	m.refreshWrites = lockfileWritePaths(steps)
-	logging.Info("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
+	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout := m.toolTimeout
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{planned: len(steps), success: success, subject: subject}
+		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), success: success, subject: subject}
 		var ran []lockfileRefresh
 		for i, step := range steps {
 			if ctx.Err() != nil {
@@ -306,6 +313,8 @@ func (m *App) restoreEverything() ui.Effect {
 	if !hasDotnet && !hasLockfiles {
 		return m.refusalStatus("Not restored", "this workspace has no .NET projects and no lockfiles Guget can update")
 	}
+	// The restore and the lockfile updates are one entry of the history.
+	m.actionTitle = "restore all"
 	var effects []ui.Effect
 	var running []string
 	if hasDotnet && !m.ctx.Restoring {

@@ -40,10 +40,10 @@ func TestOnlyCtrlRSaysReloadedFromDisk(t *testing.T) {
 // restore of two projects and three lockfile updates.
 func startRestoreAllJobs(m *App) {
 	m.beginJobBatch()
-	m.restoreJob, _, _ = m.startToolJob(2, "dotnet restore", "Api.csproj")
+	m.restoreJob, _, _ = m.startToolJob("restore", 2, "dotnet restore", "Api.csproj")
 	m.ctx.Restoring = true
 	m.beginJobBatch()
-	m.refreshJob, _, _ = m.startToolJob(3, "npm install --package-lock-only --ignore-scripts", "src/client/package-lock.json")
+	m.refreshJob, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts", "src/client/package-lock.json")
 	m.eco.refreshing = 3
 }
 
@@ -139,7 +139,7 @@ func TestRefusalsShowOnTheRunningLine(t *testing.T) {
 	clock := &fakeClock{}
 	m.clock = clock.now
 	m.beginJobBatch()
-	m.restoreJob, _, _ = m.startToolJob(1, "dotnet restore", "App.csproj")
+	m.restoreJob, _, _ = m.startToolJob("restore", 1, "dotnet restore", "App.csproj")
 	m.ctx.Restoring = true
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'R', Text: "R"}))
 	if row := statusRow(m); !strings.Contains(row, "dotnet restore") || !strings.Contains(row, "R: the restore is already running; esc stops it") {
@@ -394,7 +394,7 @@ func TestANewCommandClearsTheLastResult(t *testing.T) {
 		t.Fatal("the result set during the reload is not shown")
 	}
 	m.ctx.Reloading = false
-	m.refreshJob, _, _ = m.startToolJob(1, "npm update vite", "package-lock.json")
+	m.refreshJob, _, _ = m.startToolJob("restore", 1, "npm update vite", "package-lock.json")
 	if text, _ := m.flashText(); text != "" {
 		t.Errorf("the new command's line shows %q", text)
 	}

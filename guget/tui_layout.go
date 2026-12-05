@@ -77,7 +77,8 @@ func (m *App) panelFooterKeys(focus focusPanel) []kv {
 		return []kv{
 			{"tab", "focus"},
 			{"↑↓", "scroll"},
-			{"l", "close"},
+			{"[ ]", "size"},
+			{"l", "full screen"},
 			{"?", "help"},
 			{"esc/q", "quit"},
 		}
@@ -197,13 +198,32 @@ func (m *App) clampProjectOffset() {
 	clampListScroll(m.projects.cursor, &m.projects.scroll, m.projectListHeight(), len(m.projects.items), 0)
 }
 
-func (m *App) compactLogs() bool { return m.ctx.ShowLogs && m.ctx.Height < 20 }
+// compactLogs reports whether the log fills the screen: l asked for it,
+// or the terminal is too short for the panels and the log together.
+func (m *App) compactLogs() bool {
+	return m.ctx.ShowLogs && (m.ctx.LogFull || m.ctx.Height < 20)
+}
+
+// minBodyOuterHeight is the room the log panel leaves the other panels
+// when [ and ] resize it.
+const minBodyOuterHeight = 8
+
 func (m *App) logOuterHeight() int {
 	if m.compactLogs() {
 		return max(4, m.ctx.Height-m.footerLines()-1)
 	}
-	return logPanelOuterHeight
+	return logPanelOuterHeight + m.logExtraRows()
 }
+
+// logExtraRows is the rows [ and ] added to the panel, as many as the
+// terminal leaves room for.
+func (m *App) logExtraRows() int {
+	room := m.ctx.Height - m.footerLines() - 1 - minBodyOuterHeight - logPanelOuterHeight
+	return max(min(m.log.extra, room), -(logPanelLines - minLogPanelLines))
+}
+
+// minLogPanelLines is the fewest history rows [ leaves the panel.
+const minLogPanelLines = 2
 
 func (m *App) logContentHeight() int { return max(1, m.logOuterHeight()-4) }
 
@@ -234,7 +254,8 @@ func (m *App) relayout() {
 		follow := m.log.vp.AtBottom()
 		oldLogWidth := m.log.vp.Width()
 		m.log.vp.SetWidth(m.layoutWidth() - 4) // stylePanel: hBorder(2) + hPadding(2) = 4
-		m.log.vp.SetHeight(m.logContentHeight())
+		m.log.contentHeight = m.logContentHeight()
+		m.fitLogViewport()
 		if m.log.vp.Width() != oldLogWidth {
 			m.updateLogView() // long entries wrap to the panel width
 		}

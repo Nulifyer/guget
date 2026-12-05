@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/history"
+	"github.com/nulifyer/guget/internal/logging"
 
 	"github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -13,13 +17,10 @@ import (
 // materializedLog is the log view as it was built before the panel drew a
 // window: every entry wrapped, styled, and joined into one viewport content.
 // The tests hold the windowed view to it.
-func materializedLog(lines []string, width int) string {
+func materializedLog(m *App, width int) string {
 	var colored []string
-	for _, line := range lines {
-		lineStyle := logLineStyle(line)
-		for _, piece := range wrapLogLine(line, width) {
-			colored = append(colored, lineStyle.Render(piece))
-		}
+	for _, entry := range m.ctx.Log {
+		colored = append(colored, m.logEntryRows(entry, width, true)...)
 	}
 	return strings.Join(colored, "\n")
 }
@@ -27,7 +28,7 @@ func materializedLog(lines []string, width int) string {
 func testLogLine(i int) string {
 	switch i % 9 {
 	case 0:
-		return fmt.Sprintf("[INFO] entry %d", i)
+		return fmt.Sprintf("[INFO] 22:38:%02d.123 entry %d", i%60, i)
 	case 1:
 		return fmt.Sprintf("[WARN] Save failed: entry %d %s", i, strings.Repeat("a long refusal with /a/deep/path/to/Directory.Packages.props ", 5))
 	case 2:
@@ -40,9 +41,24 @@ func testLogLine(i int) string {
 		return fmt.Sprintf("[INFO] entry %d\nsecond row\r\nthird row", i)
 	case 6:
 		return fmt.Sprintf("restore output %d", i)
+	case 7:
+		return fmt.Sprintf("[WARN] 09:01:02.000 entry %d\nits last output:\n  error NU1605: Detected package downgrade %s", i, strings.Repeat("x", 90))
 	default:
 		return fmt.Sprintf("[INFO] GET https://api.nuget.org/v3/registration5-gz-semver2/package%d/index.json 200", i)
 	}
+}
+
+// testAction is a finished action with a failed step and its output.
+func testAction(i int) *history.Action {
+	at := time.Date(2026, 12, 4, 22, 38, 24, 0, time.Local)
+	clock := func() time.Time { return at }
+	a := history.New("R", fmt.Sprintf("restore all %d", i), clock)
+	step := a.StartStep("npm install --package-lock-only --ignore-scripts", "/work/shop/src/client")
+	at = at.Add(3 * time.Second)
+	step.End(history.Failed, "exit 1", []string{"npm error code EPERM", "npm error " + strings.Repeat("path/", 30)})
+	a.Note(logging.LevelError, "Updating package-lock.json failed")
+	a.Finish(history.Running)
+	return a
 }
 
 func plainRows(content string) []string {
@@ -69,8 +85,8 @@ func TestLogWindowMatchesTheMaterializedView(t *testing.T) {
 		reference := viewport.New(viewport.WithWidth(width), viewport.WithHeight(height))
 		check := func(step string) {
 			t.Helper()
-			reference.SetContent(materializedLog(m.ctx.LogLines, width))
-			if len(m.ctx.LogLines) > 0 && m.log.vp.TotalLineCount() != reference.TotalLineCount() {
+			reference.SetContent(materializedLog(m, width))
+			if len(m.ctx.Log) > 0 && m.log.vp.TotalLineCount() != reference.TotalLineCount() {
 				t.Fatalf("width %d, %s: %d rows, want %d", width, step, m.log.vp.TotalLineCount(), reference.TotalLineCount())
 			}
 			for _, offset := range []int{0, 1, 5, reference.TotalLineCount() / 3, reference.TotalLineCount() / 2, reference.TotalLineCount() - height - 1, reference.TotalLineCount()} {
@@ -95,16 +111,19 @@ func TestLogWindowMatchesTheMaterializedView(t *testing.T) {
 			}
 			next += batch
 			m.HandleEvent(logBatchMsg{lines: lines})
+			// Actions are entries too, between the logger's.
+			m.appendLogEntry(logEntry{action: testAction(next)})
 			m.HandleEvent(logRefreshMsg{})
 			check(fmt.Sprintf("after %d entries", next))
 		}
-		if len(m.ctx.LogLines) != maxLogLines {
-			t.Fatalf("retained %d entries", len(m.ctx.LogLines))
+		if len(m.ctx.Log) != maxLogLines {
+			t.Fatalf("retained %d entries", len(m.ctx.Log))
 		}
-		// A single-row entry keeps its exact styling, not only its text.
-		m.ctx.LogLines = []string{"[WARN] short"}
+		// Only the level tag is coloured; the message is plain text.
+		m.ctx.Log = logLines("[WARN] 10:11:12.000 short")
 		m.updateLogView()
-		if got, want := strings.Split(m.log.vp.View(), "\n")[0], styleYellow.Render("[WARN] short"); !strings.HasPrefix(got, want) {
+		want := styleMuted.Render("10:11:12") + "  " + styleYellow.Render("WARN ") + "  " + styleText.Render("short")
+		if got := strings.Split(m.log.vp.View(), "\n")[0]; width >= logPrefixWidth+12 && !strings.HasPrefix(got, want) {
 			t.Fatalf("styled row %q, want prefix %q", got, want)
 		}
 	}
@@ -136,7 +155,7 @@ func TestLogRefreshFollowsTheTailOnlyWhenTheReaderIsThere(t *testing.T) {
 	m.ctx.ShowLogs = true
 	m.updateLogView()
 	m.log.vp.GotoBottom()
-	if rows := plainRows(m.log.vp.View()); rows[len(rows)-1] != "[INFO] while hidden" {
+	if rows := plainRows(m.log.vp.View()); strings.TrimSpace(rows[len(rows)-1]) != "INFO   while hidden" {
 		t.Fatalf("reopened log ends with %q", rows[len(rows)-1])
 	}
 }
@@ -147,7 +166,7 @@ func logRefreshAllocs(t *testing.T, entries int) float64 {
 	t.Helper()
 	m := newLogTestApp(t, 136, logPanelLines)
 	for i := range entries {
-		m.ctx.LogLines = append(m.ctx.LogLines, testLogLine(i))
+		m.ctx.Log = append(m.ctx.Log, logEntry{line: testLogLine(i)})
 	}
 	m.updateLogView()
 	entry := testLogLine(1)
@@ -180,7 +199,7 @@ func TestLogRefreshCostDoesNotGrowWithTheBuffer(t *testing.T) {
 	// visible ones, never the buffer.
 	m := newLogTestApp(t, 136, logPanelLines)
 	for i := range maxLogLines {
-		m.ctx.LogLines = append(m.ctx.LogLines, testLogLine(i))
+		m.ctx.Log = append(m.ctx.Log, logEntry{line: testLogLine(i)})
 	}
 	m.updateLogView()
 	m.appendLog("[INFO] one more")
@@ -203,7 +222,7 @@ func TestLogRefreshCostDoesNotGrowWithTheBuffer(t *testing.T) {
 func fullLogApp(b *testing.B) *App {
 	m := newLogTestApp(b, 136, logPanelLines)
 	for i := range maxLogLines {
-		m.ctx.LogLines = append(m.ctx.LogLines, testLogLine(i))
+		m.ctx.Log = append(m.ctx.Log, logEntry{line: testLogLine(i)})
 	}
 	m.updateLogView()
 	return m
@@ -230,8 +249,8 @@ func BenchmarkLogRefreshFullBufferMaterialized(b *testing.B) {
 	vp := viewport.New(viewport.WithWidth(136), viewport.WithHeight(logPanelLines))
 	b.ReportAllocs()
 	for b.Loop() {
-		m.ctx.LogLines = appendLogLine(m.ctx.LogLines, entry)
-		vp.SetContent(materializedLog(m.ctx.LogLines, 136))
+		m.ctx.Log = appendCapped(m.ctx.Log, logEntry{line: entry})
+		vp.SetContent(materializedLog(m, 136))
 		vp.GotoBottom()
 		_ = vp.View()
 	}

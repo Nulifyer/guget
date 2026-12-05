@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
 	"github.com/nulifyer/guget/internal/toolrun"
@@ -124,6 +126,21 @@ type App struct {
 	// actionQueue are the package actions pressed while another change
 	// ran, oldest first.
 	actionQueue []queuedAction
+
+	// History (tui_history.go). actionKey is the key of the event being
+	// handled, or of the save or queued restore whose result it is;
+	// actionTitle is what that key does, when it names it ("restore
+	// all"); keyAction is the action the event began, which every job it
+	// starts joins. All three are cleared when the event is handled.
+	actionKey, actionTitle string
+	keyAction              *history.Action
+	// saveKey and queuedRestoreKey are the keys that started the running
+	// save and the queued restore.
+	saveKey, queuedRestoreKey string
+	// liveActions are the actions still running, for the running block.
+	liveActions []*history.Action
+	// logFile receives each action when it ends; nil without --log-file.
+	logFile io.Writer
 }
 
 func (m *App) nextRequestID() int {
@@ -168,7 +185,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 	ctx := &AppContext{
 		PendingPackages: set.New[string](),
 		Spinner:         sp,
-		LogLines:        initialLogLines,
+		Log:             logLines(initialLogLines...),
 	}
 
 	m := &App{
@@ -225,6 +242,7 @@ func (m *App) Connect() ui.Effect {
 func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	previousFooterLines := m.footerLines()
 	defer func() {
+		m.endEvent()
 		if m.footerLines() != previousFooterLines {
 			m.relayout()
 		}
@@ -272,6 +290,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		var cmd ui.Effect
 		m.ctx.Spinner, cmd = m.ctx.Spinner.Update(msg)
 		cmds = append(cmds, cmd)
+		if len(m.liveActions) > 0 {
+			// The running block's times and the running entries move on.
+			m.refreshLiveLog()
+		}
 
 	case watchedWorkspaceChangeMsg:
 		m.handleWatchedWorkspaceChange(msg)
@@ -295,6 +317,8 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.handleWorkspaceReloaded(msg)
 
 	case writeResultMsg:
+		// Lockfile commands the save starts belong to the key that saved.
+		m.actionKey = m.saveKey
 		m.ctx.Saving = false
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
@@ -481,6 +505,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		if msg.String() == "ctrl+c" {
 			return ui.Quit
 		}
+		m.actionKey = mainKey(msg.String())
 		if m.ctx.Width > 0 && (m.ctx.Width < 80 || m.ctx.Height < 12) {
 			switch mainKey(msg.String()) {
 			case "ctrl+c", "esc", "q":
@@ -501,6 +526,8 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	if len(m.queuedRestore) > 0 && !m.ctx.Saving && !m.ctx.Reloading && !m.ctx.Restoring && !m.workspaceStale {
 		projects := m.queuedRestore
 		m.queuedRestore = nil
+		m.endEvent()
+		m.actionKey = m.queuedRestoreKey
 		cmds = append(cmds, m.startRestore(projects))
 	}
 	if len(m.actionQueue) > 0 {
@@ -547,14 +574,15 @@ func (m *App) flashText() (string, bool) {
 // noticeStatus sets a plain status line and records it in the log: the
 // outcome of an action, or why a request did not start yet.
 func (m *App) noticeStatus(text string) ui.Effect {
-	logging.Info("%s", strings.TrimPrefix(text, "✓ "))
+	logging.Info("%s", logStatusText(text))
 	return m.setStatus(text, false)
 }
 
 // errorStatus sets an error status line and records it in the log, so the
-// log keeps every refusal and failure the status row showed.
+// log keeps every refusal the status row showed. Its callers refuse a
+// request, so the log entry is a warning.
 func (m *App) errorStatus(text string) ui.Effect {
-	logging.Warn("%s", strings.TrimPrefix(text, "▲ "))
+	logging.Warn("%s", logStatusText(text))
 	return m.setStatus(text, true)
 }
 
@@ -562,7 +590,7 @@ func (m *App) errorStatus(text string) ui.Effect {
 // status line. A refusal explains what to do instead, and that part must not
 // be lost when the status row cuts the sentence short.
 func (m *App) saveFailureStatus(err error) string {
-	logging.Warn("Save failed: %v", err)
+	logging.Error("Save failed: %v", err)
 	return m.saveFailureText(err)
 }
 
@@ -623,7 +651,17 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		}
 
 	case "l":
-		m.ctx.ShowLogs = !m.ctx.ShowLogs
+		// Hidden, panel, full screen, hidden. A terminal too short for the
+		// panel shows the log full screen at once.
+		switch {
+		case !m.ctx.ShowLogs:
+			m.ctx.ShowLogs = true
+		case !m.compactLogs():
+			m.ctx.LogFull = true
+			m.focus = focusLog
+		default:
+			m.ctx.ShowLogs, m.ctx.LogFull = false, false
+		}
 		if !m.ctx.ShowLogs && m.focus == focusLog {
 			m.focus = focusPackages
 		}
@@ -731,6 +769,13 @@ func (m *App) resizeFocused(delta int) {
 		maxW := lw - (m.projects.baseWidth + m.projects.widthOffset) - borders - minW
 		adjustOffset(&m.detail.widthOffset, delta, m.detail.baseWidth, minW, maxW)
 		m.refreshDetail()
+	case focusLog:
+		// ] makes the log taller, [ shorter, within the room the terminal
+		// leaves; full screen has no size to change.
+		if !m.compactLogs() {
+			m.log.extra = m.logExtraRows() + delta
+			m.log.extra = m.logExtraRows()
+		}
 	}
 }
 

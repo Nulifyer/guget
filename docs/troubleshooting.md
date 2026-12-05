@@ -289,8 +289,11 @@ Start the TUI with a log file:
 guget --project ./src -v debug --log-file guget.log
 ```
 
-Press `l` to view logs in the TUI. The panel keeps the session's actions at
-`info` level whatever `-v` says, and retains recent entries; use the file for
-a longer session. The file receives the level `-v` sets. Review logs for sensitive information before sharing them.
+Press `l` to view logs in the TUI, and `l` again to read them full screen. The
+panel and the file keep the session's history at `info` level whatever `-v`
+says; `-v debug` adds each line of a command's output and the steps of each
+workspace scan. The panel retains recent entries; use the file for a longer
+session. A command still running when you quit is written to the file as
+running. Review logs for sensitive information before sharing them.
 Include your Guget version, operating system, .NET SDK version, command, and the
 error message when reporting a problem.

@@ -56,7 +56,7 @@ func TestActionTextIsAHistoryEntry(t *testing.T) {
 	}
 	got := plain(view, Format{Root: rootDir()}, 80)
 	want := strings.Join([]string{
-		"22:38:24  R  restore all                                            14s  ✗",
+		"22:38:24  R      restore all                                        14s  ✗",
 		"   ✓ dotnet restore src/Shop.Api/Shop.Api.csproj                     5s",
 		"   ✗ dotnet restore tests/Shop.Api.Tests/Shop.Api.Tests.csproj       2s  exit 1",
 		"       tests/Shop.Api.Tests/Shop.Api.Tests.csproj : error NU1605: Detected package downgrade: Newtonsoft.Json 13.0.1 to 12.0.1",
@@ -68,7 +68,7 @@ func TestActionTextIsAHistoryEntry(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	// Without a width the right columns follow the text.
-	if first := strings.Split(plain(view, Format{Root: rootDir()}, 0), "\n")[0]; first != "22:38:24  R  restore all  14s  ✗" {
+	if first := strings.Split(plain(view, Format{Root: rootDir()}, 0), "\n")[0]; first != "22:38:24  R      restore all  14s  ✗" {
 		t.Fatalf("unaligned header %q", first)
 	}
 }
@@ -133,7 +133,7 @@ func TestRunningRowsSayWhatRunsAndHowLongItIsSilent(t *testing.T) {
 		t.Fatalf("a command that just wrote is called silent: %q", rows[0])
 	}
 	// The running entry's header shows the time so far.
-	if header := PlainRows(a.View().Rows(f), 0)[0]; header != "22:38:24  R  restore all  25s  …" {
+	if header := PlainRows(a.View().Rows(f), 0)[0]; header != "22:38:24  R      restore all  25s  …" {
 		t.Fatalf("running header %q", header)
 	}
 	npm.End(Succeeded, "", nil)

@@ -129,7 +129,7 @@ func TestUpdateVisibilityFrames(t *testing.T) {
 						initTheme(theme, false)
 						m, _, _ := newActionTestAppFeed(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/><PackageReference Include="B" Version="9.0.0-preview.1.24080.9"/></ItemGroup></Project>`, packages)
 						setRowPolicy(m, policy)
-						m.ctx.LogLines = []string{"[WARN] Save failed: " + strings.Repeat("a long refusal with a path ", 12)}
+						m.ctx.Log = logLines("[WARN] Save failed: " + strings.Repeat("a long refusal with a path ", 12))
 						m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
 						if state == "all" {
 							m.projects.cursor = 0

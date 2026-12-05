@@ -71,7 +71,7 @@ func TestRefusedSaveStaysReadable(t *testing.T) {
 		t.Fatalf("short status %q", m.ctx.StatusLine)
 	}
 
-	m.ctx.LogLines = []string{"[INFO] short entry", "[WARN] Save failed: " + refusal.Error()}
+	m.ctx.Log = logLines("[INFO] short entry", "[WARN] Save failed: "+refusal.Error())
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'l'}))
 	width := m.log.vp.Width()
 	if width <= 0 {

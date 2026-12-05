@@ -236,7 +236,7 @@ func TestLogUpdatesAreBoundedBatchedAndPreserveScroll(t *testing.T) {
 	if cmd != nil || m.log.vp.GetContent() != "" {
 		t.Fatal("hidden logs rebuilt viewport")
 	}
-	if len(m.ctx.LogLines) != maxLogLines || m.ctx.LogLines[0] != "line 100" {
+	if len(m.ctx.Log) != maxLogLines || m.ctx.Log[0].line != "line 100" {
 		t.Fatal("log retention is unbounded or dropped wrong lines")
 	}
 	m.handleKey(ui.KeyPress(ui.Key{Code: 'l'}))

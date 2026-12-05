@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/toolrun"
@@ -79,6 +80,7 @@ func (m *App) restore(scope actionScope) ui.Effect {
 		// Keep the requested scope while the user continues navigating. Start SDK
 		// restore only after the write and its local reconciliation have completed.
 		m.queuedRestore = append([]*ecoProject(nil), projects...)
+		m.queuedRestoreKey = m.actionKey
 		return m.noticeStatus("Restore queued after saving package changes")
 	}
 	return m.startRestore(projects)
@@ -118,8 +120,8 @@ func (m *App) startRestore(projects []*ecoProject) ui.Effect {
 			names[i] = step.Label
 		}
 		m.beginJobBatch()
-		m.restoreJob, ctx, report = m.startToolJob(len(steps), restoreCommandText(steps[0]), steps[0].Label)
-		logging.Info("Restore started: %s", strings.Join(names, ", "))
+		m.restoreJob, ctx, report = m.startToolJob(actionTitleFor("restore", names, "projects"), len(steps), restoreCommandText(steps[0]), steps[0].Label)
+		logging.Debug("Restore started: %s", strings.Join(names, ", "))
 	}
 	return runRestoreSteps(ctx, steps, covered, m.toolTimeout, report)
 }
@@ -225,7 +227,7 @@ func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered
 	}
 	return func() ui.Event {
 		var lastErr error
-		result := restoreResultMsg{covered: covered, planned: len(steps)}
+		result := restoreResultMsg{action: history.FromContext(ctx), covered: covered, planned: len(steps)}
 		for _, step := range steps {
 			if ctx.Err() != nil {
 				result.stopped = true
@@ -242,11 +244,11 @@ func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered
 			result.only = step.Label
 			if step.Reason != "" {
 				result.affected++
-				logging.Info("restoring %s: %s", step.Label, step.Reason)
+				history.Infof(ctx, "restoring %s: %s", step.Label, step.Reason)
 			}
 			if step.Regenerates {
 				result.regenerated++
-				logging.Info("restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", step.Label)
+				history.Infof(ctx, "restoring %s with --force-evaluate: its locked-mode lock file no longer matches the edited packages", step.Label)
 			}
 			command := restoreCommandText(step)
 			report(result.projects, command, step.Label)

@@ -139,7 +139,7 @@ func TestLogsFollowLatestEntryWithoutClippingLastRow(t *testing.T) {
 	m.ctx.ShowLogs = true
 	m.focus = focusLog
 	m.relayout()
-	m.ctx.LogLines = []string{"[INFO] First entry", "[ERROR] Latest entry"}
+	m.ctx.Log = logLines("[INFO] First entry", "[ERROR] Latest entry")
 	m.updateLogView()
 	view := m.Render().Content
 	if !strings.Contains(view, "Latest entry") || strings.Count(view, "╰") != 1 {
@@ -213,7 +213,7 @@ func TestLogTailSurvivesOpeningAndFocusChanges(t *testing.T) {
 			m.packages.rows = m.packages.rows[:1]
 			m.relayout()
 			for i := range 20 {
-				m.ctx.LogLines = append(m.ctx.LogLines, fmt.Sprintf("[INFO] Entry%d", i))
+				m.ctx.Log = append(m.ctx.Log, logEntry{line: fmt.Sprintf("[INFO] Entry%d", i)})
 			}
 			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'l'}))
 			for range 8 {
@@ -289,7 +289,7 @@ func TestResizeFramesStayWithinTerminalBeforeAndAfterDebounce(t *testing.T) {
 			switch kind {
 			case "logs":
 				m.ctx.ShowLogs = true
-				m.ctx.LogLines = []string{"[INFO] Latest log"}
+				m.ctx.Log = logLines("[INFO] Latest log")
 				m.relayout()
 				m.updateLogView()
 			case "help":

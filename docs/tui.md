@@ -412,29 +412,65 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | Key | Action |
 | --- | --- |
 | `o` / `O` | Cycle package sort mode or reverse its direction. |
-| `[` / `]` | Resize the focused panel or overlay. |
-| `l` | Show or hide logs. |
+| `[` / `]` | Resize the focused panel or overlay. With the log panel focused, `]` makes it taller and `[` shorter. |
+| `l` | Show the log panel, then the log full screen, then hide it. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
 | `Esc` / `q` | Quit the main screen or close most overlays; use `Esc` in search. While a restore or lockfile update runs, `Esc` stops it instead of quitting; while changes are queued, `Esc` clears the queue. |
 
-Below 20 terminal rows, logs fill the area above the footer. Use the arrow keys
-to scroll and press `l` to return to the package panels.
+Below 20 terminal rows, the log panel does not fit beside the package panels,
+so the first `l` shows the log full screen and the second hides it. Use the
+arrow keys to scroll.
 
 ### Logs
 
-The log panel is the session's history. Every change you make or command you
-run adds a line when it starts and one when it ends: updates, adds, removes,
-restores, lockfile updates, reloads, and saves. Each command Guget runs logs
-its command line, folder, duration, and exit status, and a failure logs the
-command's last 40 lines of output. Every refusal and failure the status line
-shows is logged with its full reason.
+The log panel is the session's history: what you did, what Guget ran, what
+did not work, and what is still running. Each entry starts with the time of
+day.
 
-The panel keeps these `info` entries whatever the `verbosity`
+A key that runs commands, such as `R`, `r`, or an update that updates a
+lockfile, is one entry: the time it started, the key, what it does, how long
+it took, and how it ended. The commands it ran are listed under it, each with
+its folder, duration and outcome, and a command that failed shows its last
+lines of output, up to 40, under it. Paths inside the workspace are written
+relative to it.
+
+```text
+22:38:24  R      restore all                                    14s  ✗
+   ✓ dotnet restore src/Shop.Api/Shop.Api.csproj                 5s
+   ✗ dotnet restore tests/Shop.Api.Tests/Shop.Api.Tests.csproj   2s  exit 1
+       tests/Shop.Api.Tests/Shop.Api.Tests.csproj : error NU1605: Detected package downgrade: ...
+   ✗ Restore failed for 1 of 2 projects
+   ✗ npm install --package-lock-only --ignore-scripts   src/client   3s  exit 1
+       npm error code EPERM
+   ✗ Updating package-lock.json failed
+22:38:39  INFO   reloaded (lockfiles updated): 6 projects, 30 packages
+```
+
+`✓` succeeded, `✗` failed, `■` was stopped with `Esc`, `⏱` passed the
+[time limit](#while-a-restore-runs), and `…` is still running. While a command
+runs, the panel pins a line for it above the history with how long it has
+run, its folder, and, after 5 seconds without output, how long it has been
+silent:
+
+```text
+RUNNING  22s  npm install --package-lock-only --ignore-scripts   (src/client)   no output for 22s
+```
+
+Every other entry has a level: `ERROR` for a failure, `WARN` for a request
+Guget refused or a package it could not check, and `INFO` for the rest. Only
+the level and the outcome marks are coloured. A reload is one line that counts
+the projects and packages of every ecosystem and says why it happened. When a
+package source cannot answer, one `WARN` line names the source, how many
+packages it could not check, and why; it is not repeated until the source
+answers again or you press `Ctrl+R`.
+
+The panel keeps these entries whatever the `verbosity`
 [setting](settings.md). Set `verbosity` to `debug` to also see each line of a
-command's output as it arrives, or to `trace` for more detail. `verbosity`
-alone decides what `--log-file` receives. Credentials are hidden in every
-entry.
+command's output as it arrives and the steps of each workspace scan, or to
+`trace` for more detail. `--log-file` gets the same history as plain text,
+plus the `debug` and `trace` entries the setting asks for. Credentials are
+hidden in every entry.
 
 Start with a theme or sort preference:
 

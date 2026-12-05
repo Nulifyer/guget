@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -39,6 +40,8 @@ type toolJob struct {
 	// since is when the running command started.
 	since    time.Time
 	stopping bool
+	// action is the history entry the job's commands are steps of.
+	action *history.Action
 }
 
 // toolStepMsg reports that a job's next command started.
@@ -49,18 +52,22 @@ type toolStepMsg struct {
 }
 
 // startToolJob starts tracking a run of total steps whose first command is
-// command on target. It returns the context that stops the run and the
-// function the run calls, off the event loop, as each command starts.
-func (m *App) startToolJob(total int, command, target string) (*toolJob, context.Context, func(step int, command, target string)) {
+// command on target, as part of the history action title describes (see
+// actionFor). It returns the context that stops the run and records its
+// commands in the action, and the function the run calls, off the event
+// loop, as each command starts.
+func (m *App) startToolJob(title string, total int, command, target string) (*toolJob, context.Context, func(step int, command, target string)) {
 	parent := m.lifecycle
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithCancel(parent)
+	action := m.actionFor(title)
+	action.Hold()
+	ctx, cancel := context.WithCancel(history.WithAction(parent, action))
 	// A new command's line shows its own news, not the last action's.
 	m.flash = ""
 	m.lastToolJob++
-	job := &toolJob{id: m.lastToolJob, cancel: cancel, step: 1, total: total, command: command, target: target, since: m.timeNow()}
+	job := &toolJob{id: m.lastToolJob, cancel: cancel, step: 1, total: total, command: command, target: target, since: m.timeNow(), action: action}
 	send, id, first := m.send, job.id, true
 	report := func(step int, command, target string) {
 		if first {
@@ -110,17 +117,13 @@ func endToolJob(job **toolJob) {
 // every running job and the processes its tools started. Each job reports
 // what it stopped when it ends. A queued restore is dropped too.
 func (m *App) stopToolJobs() ui.Effect {
-	var stopping []string
 	for _, job := range m.toolJobs() {
 		if job.stopping {
 			continue
 		}
 		job.stopping = true
 		job.cancel()
-		stopping = append(stopping, job.command+" ("+job.target+")")
-	}
-	if len(stopping) > 0 {
-		logging.Info("Stopping %s at your request", strings.Join(stopping, " and "))
+		job.action.Note(logging.LevelInfo, "esc: stopping "+job.command+" ("+job.target+")")
 	}
 	if len(m.queuedRestore) > 0 {
 		m.queuedRestore = nil
@@ -272,17 +275,4 @@ func stoppedText(command, target string, after time.Duration) string {
 		text += " after " + toolrun.FormatDuration(after.Truncate(time.Second))
 	}
 	return text
-}
-
-// logActionEnd logs the status line that ends an action: at info level, or
-// warn level for a failure, without the status icon.
-func logActionEnd(status string, failed bool) {
-	for _, icon := range []string{"✓ ", "✗ ", "■ ", "▲ "} {
-		status = strings.TrimPrefix(status, icon)
-	}
-	if failed {
-		logging.Warn("%s", status)
-		return
-	}
-	logging.Info("%s", status)
 }

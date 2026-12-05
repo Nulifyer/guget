@@ -38,7 +38,7 @@ var mainKeyBindings = []mainKeyBinding{
 	{"/", nil, "/", "search NuGet and add a package", "Project actions"},
 	{"[", nil, "[", "shrink focused panel", "View toggles"},
 	{"]", nil, "]", "grow focused panel", "View toggles"},
-	{"l", nil, "l", "toggle log panel", "View toggles"},
+	{"l", nil, "l", "log: panel, full screen, hidden", "View toggles"},
 	{"s", nil, "s", "toggle sources panel", "View toggles"},
 	{"?", nil, "?", "toggle this help", "View toggles"},
 	{"ctrl+x", nil, "ctrl+x", "dismiss Guget update notice for this release", "View toggles"},

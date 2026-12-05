@@ -65,10 +65,11 @@ TUI. The CLI commands such as `list` and `update` ignore them. `update-target`
 and `ecosystems` apply to both; see [update target](#update-target) and
 [ecosystems](#ecosystems).
 
-`verbosity` sets what the TUI writes to `--log-file`, and adds `debug` and
-`trace` entries to the log panel. The log panel always keeps `info` entries,
-whatever the setting, because they are the history of what you did and what
-Guget ran; see [logs](tui.md#logs).
+`verbosity` adds `debug` and `trace` entries to the TUI's log panel and to
+`--log-file`. Both always keep the `info`, `warn` and `error` entries, whatever
+the setting, because they are the history of what you did and what Guget ran;
+see [logs](tui.md#logs). Before the TUI starts, the setting decides what Guget
+prints to the terminal.
 
 `tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
 package managers that update lockfiles, `libman restore`, and the commands
