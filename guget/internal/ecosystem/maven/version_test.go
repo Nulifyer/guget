@@ -151,22 +151,6 @@ func TestPinnedSpec(t *testing.T) {
 	}
 }
 
-func TestPickLatest(t *testing.T) {
-	versions := []string{"1.0", "1.1", "2.0.0-RC1", "1.2", "2.0.0-M1", "1.10", "3.0.0-SNAPSHOT"}
-	if got := pickLatest(versions, "1.0"); got != "1.10" {
-		t.Errorf("stable latest = %q", got)
-	}
-	if got := pickLatest(versions, "2.0.0-M1"); got != "3.0.0-SNAPSHOT" {
-		t.Errorf("prerelease latest = %q", got)
-	}
-	if got := pickLatest([]string{"1.0-alpha", "1.0-beta"}, "1.0-alpha"); got != "1.0-beta" {
-		t.Errorf("all-prerelease latest = %q", got)
-	}
-	if got := pickLatest([]string{"0.1-alpha"}, "0.1-alpha"); got != "0.1-alpha" {
-		t.Errorf("only prerelease = %q", got)
-	}
-}
-
 func TestLoadMarksExactPins(t *testing.T) {
 	a, _ := newTestAdapter(t, &fakeRepos{t: t, hits: map[string]int{}, versions: map[string][]string{}, statuses: map[string][]int{}})
 	root := writeTree(t, map[string]string{

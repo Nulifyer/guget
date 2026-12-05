@@ -174,8 +174,8 @@ func TestMavenUpdateTargetMatchesVersionsPlugin(t *testing.T) {
 		if want == "" {
 			want = dep.Resolved // newest already
 		}
-		if res.Latest != want {
-			t.Errorf("%s: guget offers %s, versions-maven-plugin %s", dep.Name, res.Latest, want)
+		if got := offeredLatest(dep, res); got != want {
+			t.Errorf("%s: guget offers %s, versions-maven-plugin %s", dep.Name, got, want)
 		}
 		checked++
 	}

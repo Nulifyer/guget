@@ -218,7 +218,7 @@ func TestAssessFetchesTheLatestFileList(t *testing.T) {
 	p := project(t, a, map[string]string{"libman.json": `{"defaultProvider":"cdnjs","libraries":[
 		{"library":"jquery@3.7.1","destination":"lib/jquery","files":["jquery.js"]},
 		{"library":"lodash.js@4.17.20","destination":"lib/lodash"}]}`})
-	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]; got[0].Latest != "4.0.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]; latestFor(got[0]) != "4.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}
 	asked := f.requests()

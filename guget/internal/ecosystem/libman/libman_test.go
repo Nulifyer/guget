@@ -163,7 +163,7 @@ func TestUpdateVersionPicksDuplicateByIndex(t *testing.T) {
 
 func TestAuditFailureIsAnAdvisoryError(t *testing.T) {
 	cdnjs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"version":"3.7.1"}`)
+		io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.7.1"]}`)
 	}))
 	defer cdnjs.Close()
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -188,8 +188,8 @@ func TestAuditFailureIsAnAdvisoryError(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "libman.json"), []byte(`{"defaultProvider":"cdnjs","libraries":[{"library":"jquery@3.4.1","destination":"wwwroot/lib/jquery"}]}`), 0o644)
 	p := load(t, a, root)["libman.json"]
 	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
-	if got.Err != "" || got.AdvisoryErr == "" || got.Latest != "3.7.1" {
-		t.Errorf("jquery = %+v; want AdvisoryErr with Latest intact", got)
+	if got.Err != "" || got.AdvisoryErr == "" || latestFor(got) != "3.7.1" {
+		t.Errorf("jquery = %+v; want AdvisoryErr with the versions intact", got)
 	}
 	if osvCalls == 0 {
 		t.Error("the shared OSV client from npm.Options was not used")
@@ -234,10 +234,10 @@ func TestAssessUsesCdnjsAndNpm(t *testing.T) {
 	p := load(t, a, root)["libman.json"]
 	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	jq, bs := results[0], results[1]
-	if jq.Latest != "3.7.1" || len(jq.Advisories) != 1 || jq.Err != "" {
+	if latestFor(jq) != "3.7.1" || len(jq.Advisories) != 1 || jq.Err != "" {
 		t.Errorf("jquery = %+v", jq)
 	}
-	if bs.Latest != "5.3.8" || len(bs.Advisories) != 0 || bs.Err != "" {
+	if latestFor(bs) != "5.3.8" || len(bs.Advisories) != 0 || bs.Err != "" {
 		t.Errorf("bootstrap = %+v", bs)
 	}
 	// Every version the provider lists, newest first; cdnjs's four-part

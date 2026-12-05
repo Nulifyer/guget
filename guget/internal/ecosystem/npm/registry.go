@@ -320,7 +320,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				out[jb.i][jb.j].Err = err.Error()
 				return
 			}
-			assessFromPackument(&out[jb.i][jb.j], dep, doc, gate, now)
+			assessFromPackument(&out[jb.i][jb.j], dep, doc)
 			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate)
 			out[jb.i][jb.j].Recommended = recommended(doc)
 			if movable(project, dep) {
@@ -333,17 +333,8 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	return out
 }
 
-// assessFromPackument fills Wanted, Latest, and Deprecated. Under a release
-// gate, versions published less than the gate's age before now are not
-// offered, because the package manager would refuse to install them: Wanted
-// skips them, and a too-new latest falls back to the newest release that
-// passes. Versions with no recorded publish time pass.
-func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency, doc *packument, gate *releaseGate, now time.Time) {
-	allowed := gateFilter(doc, dep.Name, gate, now)
-	// npm outdated's latest is what "*" installs: the latest tag unless it
-	// is deprecated or held back by the gate.
-	result.Latest = pickVersion(doc, "*", allowed)
-	result.Wanted = pickVersion(doc, dep.EffectiveSpec, allowed)
+// assessFromPackument fills Deprecated, the resolved version's deprecation.
+func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency, doc *packument) {
 	if dep.Resolved != "" {
 		if meta, ok := doc.Versions[dep.Resolved]; ok {
 			result.Deprecated = meta.deprecation()
@@ -415,47 +406,6 @@ func gateFilter(doc *packument, name string, gate *releaseGate, now time.Time) f
 		published := doc.publishTime(version)
 		return published.IsZero() || now.Sub(published) >= gate.min
 	}
-}
-
-// pickVersion is the version npm installs for spec, as npm-pick-manifest
-// chooses it: the latest dist-tag when spec allows it and it is not
-// deprecated, otherwise the highest version spec allows, preferring
-// versions that are not deprecated. Spec is read loosely, as npm reads it,
-// and "*" or "" takes the latest tag even when it is a prerelease. Only
-// versions allowed admits are candidates. It is empty when spec is not a
-// range or allows nothing.
-func pickVersion(doc *packument, spec string, allowed func(string) bool) string {
-	r, err := npmsemver.ParseRangeLoose(spec)
-	if err != nil {
-		return ""
-	}
-	anyTag := strings.TrimSpace(spec) == "*" || strings.TrimSpace(spec) == ""
-	if latest := doc.DistTags["latest"]; latest != "" && allowed(latest) {
-		if v, err := npmsemver.Parse(latest); err == nil && (anyTag || r.Satisfies(v)) {
-			if meta, ok := doc.Versions[latest]; ok && !meta.isDeprecated() {
-				return latest
-			}
-		}
-	}
-	var best npmsemver.Version
-	bestRaw, bestDeprecated := "", true
-	for raw, meta := range doc.Versions {
-		v, err := npmsemver.Parse(raw)
-		if err != nil || !allowed(raw) || !r.Satisfies(v) {
-			continue
-		}
-		deprecated := meta.isDeprecated()
-		switch {
-		case bestRaw == "",
-			bestDeprecated && !deprecated,
-			bestDeprecated == deprecated && npmsemver.Compare(v, best) > 0:
-			best, bestRaw, bestDeprecated = v, raw, deprecated
-		}
-	}
-	if bestRaw == "" {
-		return ""
-	}
-	return best.String()
 }
 
 // assessAdvisories sends one bulk advisory request per registry for every

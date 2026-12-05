@@ -131,66 +131,6 @@ func artifactOf(dep ecosystem.Dependency) (group, artifact string, plugin bool) 
 	return dep.Name, dep.Name + ".gradle.plugin", true
 }
 
-// flavour is a version's trailing variant qualifier, which picks a build of
-// the same release rather than marking a prerelease: "android" in Guava's
-// 33.3.0-android, "jre11" in mssql-jdbc's 12.6.1.jre11. It is empty for
-// plain versions, prereleases, and release markers (Final, GA, SP1).
-func flavour(v string) string {
-	at := strings.LastIndexAny(v, ".-")
-	if at <= 0 || at == len(v)-1 {
-		return ""
-	}
-	tok := strings.ToLower(v[at+1:])
-	if !(tok[0] >= 'a' && tok[0] <= 'z') || isPrerelease("1-"+tok) {
-		return ""
-	}
-	if _, ok := qualifierAliases[tok]; ok || tok == "sp" || (strings.HasPrefix(tok, "sp") && isDigit(tok[2])) {
-		return ""
-	}
-	return tok
-}
-
-// pickLatest is the newest stable version. A prerelease is offered only
-// when current is a prerelease and no stable version is newer than it, or
-// when nothing stable is published. When current has a
-// flavour, only versions of the same flavour count, unless none has it:
-// an Android build of Guava is not updated to the JRE build.
-func pickLatest(versions []string, current string) string {
-	if f := flavour(current); f != "" {
-		var same []string
-		for _, v := range versions {
-			if flavour(v) == f {
-				same = append(same, v)
-			}
-		}
-		if len(same) > 0 {
-			versions = same
-		}
-	}
-	best, bestAny := "", ""
-	for _, v := range versions {
-		if !isPlainVersion(v) {
-			continue
-		}
-		if bestAny == "" || compareVersions(v, bestAny) > 0 {
-			bestAny = v
-		}
-		if isPrerelease(v) {
-			continue
-		}
-		if best == "" || compareVersions(v, best) > 0 {
-			best = v
-		}
-	}
-	// From a prerelease, a newer stable release wins over newer
-	// prereleases; only when there is none is the newest prerelease offered.
-	preCurrent := current != "" && isPrerelease(current)
-	if best == "" || (preCurrent && compareVersions(best, current) <= 0) {
-		return bestAny
-	}
-	return best
-}
-
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
 	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
 }
@@ -313,11 +253,6 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			result.Source = u.job.answered
 		}
 		a.noteAnswered(dep.Name, u.job.answered)
-		current := dep.Resolved
-		if current == "" {
-			current = Versioning{}.Floor(dep.EffectiveSpec)
-		}
-		result.Latest = pickLatest(u.job.versions, current)
 		if u.job.list == nil {
 			u.job.list = publishedVersions(u.job.versions)
 		}

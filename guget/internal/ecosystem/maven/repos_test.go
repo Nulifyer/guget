@@ -11,38 +11,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
-func TestPickLatestKeepsFlavour(t *testing.T) {
-	guava := []string{"33.3.0-android", "33.3.0-jre", "33.4.0-android", "33.4.0-jre", "34.0.0-rc1-jre"}
-	mssql := []string{"12.6.1.jre11", "12.6.1.jre8", "12.8.1.jre11", "12.8.1.jre8", "12.10.0.jre11"}
-	tests := []struct {
-		versions []string
-		current  string
-		want     string
-	}{
-		{guava, "33.3.0-android", "33.4.0-android"},
-		{guava, "33.3.0-jre", "33.4.0-jre"},
-		{mssql, "12.6.1.jre8", "12.8.1.jre8"},
-		{mssql, "12.6.1.jre11", "12.10.0.jre11"},
-		// No candidate has the current flavour: every version counts.
-		{[]string{"1.0-android", "2.0", "2.1"}, "1.0-desktop", "2.1"},
-		// Release markers and prereleases are not flavours.
-		{[]string{"5.6.15.Final", "6.4.4.Final", "6.5.0.CR1"}, "5.6.15.Final", "6.4.4.Final"},
-		{[]string{"1.0", "1.1", "2.0-beta1"}, "1.0", "1.1"},
-		// From a prerelease, a newer stable release beats newer prereleases.
-		{[]string{"1.1.0-rc01", "1.2.0", "1.3.0", "1.4.0-alpha03"}, "1.1.0-rc01", "1.3.0"},
-		// With no newer stable release, the newest prerelease.
-		{[]string{"1.0.0", "1.1.0-rc01", "1.1.0-rc02", "1.2.0-alpha01"}, "1.1.0-rc01", "1.2.0-alpha01"},
-		{[]string{"1.0-alpha1", "1.0-beta2"}, "", "1.0-beta2"},
-		// Flavour still applies to prereleases.
-		{[]string{"33.0.0-rc1-android", "33.0.0-rc2-jre", "33.0.0-rc2-android"}, "33.0.0-rc1-android", "33.0.0-rc2-android"},
-	}
-	for _, tt := range tests {
-		if got := pickLatest(tt.versions, tt.current); got != tt.want {
-			t.Errorf("pickLatest(%v, %q) = %q, want %q", tt.versions, tt.current, got, tt.want)
-		}
-	}
-}
-
 func TestMatchMirror(t *testing.T) {
 	tests := []struct {
 		mirrorOf string
@@ -109,20 +77,20 @@ func TestAssessTriesDeclaredRepositoriesFirst(t *testing.T) {
 	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 
 	billing := out[depIndex(t, shop, "com.acme:billing")]
-	if billing.Latest != "2.1" || billing.Source != srv.URL+"/custom/" || billing.AdvisoryErr != "not checked: found only in "+repoLabel(srv.URL) {
+	if latestFor(billing) != "2.1" || billing.Source != srv.URL+"/custom/" || billing.AdvisoryErr != "not checked: found only in "+repoLabel(srv.URL) {
 		t.Errorf("billing = %+v", billing)
 	}
 	if n := repos.hitCount("central/com/acme/billing"); n != 0 {
 		t.Errorf("private artifact requested from Central %d times", n)
 	}
 	managed := out[depIndex(t, shop, "com.fasterxml.jackson.core:jackson-databind")]
-	if managed.AdvisoryErr != "not checked: version managed by spring-boot-starter-parent" || managed.Latest != "" || managed.Err != "" {
+	if managed.AdvisoryErr != "not checked: version managed by spring-boot-starter-parent" || latestFor(managed) != "" || managed.Err != "" {
 		t.Errorf("managed = %+v", managed)
 	}
 	// A public artifact the private repository does not have is asked of
 	// Central next, and checked against OSV.
 	shared := out[depIndex(t, shop, "com.example:shared")]
-	if shared.Latest != "1.2" || shared.Source != "" || shared.AdvisoryErr != "" {
+	if latestFor(shared) != "1.2" || shared.Source != "" || shared.AdvisoryErr != "" {
 		t.Errorf("shared = %+v", shared)
 	}
 	if repos.hitCount("custom/com/example/shared") != 1 || repos.hitCount("central/com/example/shared") != 1 {
@@ -152,13 +120,13 @@ func TestAssessUsesMavenMirrors(t *testing.T) {
 			continue
 		}
 		billing := out[i][depIndex(t, p, "com.acme:billing")]
-		if billing.Latest != "2.1" || billing.Source != srv.URL+"/custom/" {
+		if latestFor(billing) != "2.1" || billing.Source != srv.URL+"/custom/" {
 			t.Errorf("billing (excluded from the mirror) = %+v", billing)
 		}
 		// The mirror replaces Central; being nobody's public registry, what
 		// it serves is not sent to OSV.
 		shared := out[i][depIndex(t, p, "com.example:shared")]
-		if shared.Latest != "1.2" || shared.Source != srv.URL+"/mirror/" || shared.AdvisoryErr != "not checked: found only in "+repoLabel(srv.URL) {
+		if latestFor(shared) != "1.2" || shared.Source != srv.URL+"/mirror/" || shared.AdvisoryErr != "not checked: found only in "+repoLabel(srv.URL) {
 			t.Errorf("shared = %+v", shared)
 		}
 	}
@@ -242,25 +210,25 @@ func TestAssessGradleAsksOnlyDeclaredRepositories(t *testing.T) {
 		return ecosystem.Assessment{}
 	}
 
-	if r := result("nexus", "com.acme:billing"); r.Latest != "2.1" || r.Err != "" {
+	if r := result("nexus", "com.acme:billing"); latestFor(r) != "2.1" || r.Err != "" {
 		t.Errorf("billing = %+v", r)
 	}
 	// Public artifacts the build's repository lacks are reported missing,
 	// not looked up elsewhere.
 	for _, name := range []string{"com.example:shared", "androidx.core:core"} {
-		if r := result("nexus", name); r.Latest != "" || !strings.Contains(r.Err, "not found in "+repoLabel(srv.URL)) || r.AdvisoryErr == "" || ecosystem.Deliberate(r.AdvisoryErr) {
+		if r := result("nexus", name); latestFor(r) != "" || !strings.Contains(r.Err, "not found in "+repoLabel(srv.URL)) || r.AdvisoryErr == "" || ecosystem.Deliberate(r.AdvisoryErr) {
 			t.Errorf("%s = %+v", name, r)
 		}
 	}
 	// Plugins without pluginManagement repositories come from the Portal.
-	if r := result("nexus", "org.example.tool"); r.Latest != "1.1" {
+	if r := result("nexus", "org.example.tool"); latestFor(r) != "1.1" {
 		t.Errorf("plugin = %+v", r)
 	}
-	if r := result("pm", "org.example.tool"); r.Latest != "1.2" {
+	if r := result("pm", "org.example.tool"); latestFor(r) != "1.2" {
 		t.Errorf("plugin with pluginManagement = %+v", r)
 	}
 	// A module with no repositories in view is not checked, not failed.
-	if r := result("none", "com.acme:ledger"); r.Err != "" || r.Latest != "" || r.AdvisoryErr != ecosystem.NotChecked+"this build declares no repositories" {
+	if r := result("none", "com.acme:ledger"); r.Err != "" || latestFor(r) != "" || r.AdvisoryErr != ecosystem.NotChecked+"this build declares no repositories" {
 		t.Errorf("ledger = %+v", r)
 	}
 	for _, key := range []string{"central/com/acme/billing", "central/com/example/shared", "google/androidx/core/core", "central/com/acme/ledger", "google/com/acme/ledger"} {
@@ -291,7 +259,7 @@ func TestAssessMavenImplicitCentral(t *testing.T) {
   </dependencies></project>`}))
 	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	x := projects[0]
-	if r := out[depIndex(t, x, "com.example:shared")]; r.Latest != "1.2" || r.Err != "" {
+	if r := out[depIndex(t, x, "com.example:shared")]; latestFor(r) != "1.2" || r.Err != "" {
 		t.Errorf("shared = %+v", r)
 	}
 	if r := out[depIndex(t, x, "androidx.core:core")]; !strings.Contains(r.Err, "not found in "+repoLabel(srv.URL)) {

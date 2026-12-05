@@ -205,7 +205,7 @@ func fakeRegistry(t *testing.T, packuments map[string]string, advisories string)
 	return srv, &requests
 }
 
-func TestAssessReportsWantedLatestDeprecatedAndAdvisories(t *testing.T) {
+func TestAssessReportsVersionsDeprecatedAndAdvisories(t *testing.T) {
 	srv, requests := fakeRegistry(t, map[string]string{
 		"request":     `{"dist-tags":{"latest":"2.88.2"},"versions":{"2.88.0":{},"2.88.2":{"deprecated":"request has been deprecated"}}}`,
 		"semver":      `{"dist-tags":{"latest":"7.7.3"},"versions":{"7.5.0":{},"7.5.4":{},"7.6.0":{},"7.7.3":{}}}`,
@@ -235,17 +235,17 @@ func TestAssessReportsWantedLatestDeprecatedAndAdvisories(t *testing.T) {
 		t.Fatalf("no %s", name)
 		return ecosystem.Assessment{}
 	}
-	if got := byName(core, results[0], "semver"); got.Wanted != "7.5.4" || got.Latest != "7.7.3" || got.Err != "" {
+	if got := byName(core, results[0], "semver"); wantedFor("~7.5.0", got) != "7.5.4" || latestFor(got) != "7.7.3" || got.Err != "" {
 		t.Errorf("semver = %+v, want wanted 7.5.4 (within ~7.5.0) and latest 7.7.3", got)
 	}
 	if got := byName(core, results[0], "request"); got.Deprecated != "request has been deprecated" {
 		t.Errorf("request deprecated = %q", got.Deprecated)
 	}
 	minimist := byName(cli, results[1], "minimist")
-	if len(minimist.Advisories) != 1 || minimist.Advisories[0].Severity != "critical" || minimist.Wanted != "1.2.5" || minimist.Latest != "1.2.8" {
+	if len(minimist.Advisories) != 1 || minimist.Advisories[0].Severity != "critical" || wantedFor("1.2.5", minimist) != "1.2.5" || latestFor(minimist) != "1.2.8" {
 		t.Errorf("minimist = %+v", minimist)
 	}
-	if got := byName(cli, results[1], "@nw/core"); got.Err != "" || got.Latest != "" {
+	if got := byName(cli, results[1], "@nw/core"); got.Err != "" || len(got.Versions) != 0 {
 		t.Errorf("workspace link was looked up: %+v", got)
 	}
 	// One request per distinct package plus one bulk advisory request.

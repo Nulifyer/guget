@@ -162,14 +162,16 @@ func TestAssess(t *testing.T) {
 	type row struct{ Wanted, Latest, Deprecated, Err string }
 	got := func(i, j int) row {
 		r := out[i][j]
-		return row{r.Wanted, r.Latest, r.Deprecated, r.Err}
+		return row{wantedFor(projects[i].Dependencies[j].EffectiveSpec, r), latestFor(r), r.Deprecated, r.Err}
 	}
 	cases := []struct {
 		i, j int
 		want row
 	}{
-		{0, 0, row{"2.32.1", "2.32.0", "yanked: broken release", ""}}, // exact pin may select a yanked release
-		{0, 1, row{"1.1", "1.1", "", ""}},                             // no spec: Wanted is Latest
+		// An exact pin may select a yanked release, which then stays listed
+		// for it, so a does not move it either.
+		{0, 0, row{"2.32.1", "2.32.1", "yanked: broken release", ""}},
+		{0, 1, row{"1.1", "1.1", "", ""}}, // no spec: the newest release
 		{0, 2, row{"1.0", "1.0", "project is archived: moved to new-thing", ""}},
 		{0, 3, row{"", "", "", "missing-pkg is not on pypi.org"}},
 		{0, 4, row{"3.0.0", "3.0.0", "", ""}},
@@ -245,7 +247,7 @@ func TestAssessHTMLIndex(t *testing.T) {
 		{Name: "odd", Spec: ">=1", EffectiveSpec: ">=1", Source: srv.URL + "/simple/"},
 	}}
 	out := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})
-	if r := out[0][0]; r.Err != "" || r.Latest != "13.5.0" || r.Wanted != "13.5.0" {
+	if r := out[0][0]; r.Err != "" || latestFor(r) != "13.5.0" || wantedFor(">=13", r) != "13.5.0" {
 		t.Errorf("rich = %+v, want 13.5.0 with 13.7.1 yanked", r)
 	}
 	want := "index " + srv.URL + "/simple/ answered odd with \"text/plain\", not a simple API page"
@@ -272,7 +274,7 @@ func TestAssessCanceledAndLocal(t *testing.T) {
 	if out[0][0].Err != "canceled" {
 		t.Errorf("Err = %q", out[0][0].Err)
 	}
-	if r := out[0][1]; r.Err != "" || r.Latest != "" || r.Advisories == nil {
+	if r := out[0][1]; r.Err != "" || len(r.Versions) != 0 || r.Advisories == nil {
 		t.Errorf("local dependency assessed: %+v", r)
 	}
 }
@@ -328,7 +330,7 @@ func TestAssessAdvisoryFailureKeepsVersions(t *testing.T) {
 	a := New(Options{HTTP: pypiAt(srv), OSV: osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}), Env: noEnv, Home: t.TempDir()})
 	project := ecosystem.Project{Dependencies: []ecosystem.Dependency{{Name: "rich", Spec: ">=13", EffectiveSpec: ">=13", Resolved: "13.0.0", Source: DefaultIndex}}}
 	r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
-	if r.Err != "" || r.Wanted != "13.7.1" || r.Latest != "13.7.1" || !strings.Contains(r.AdvisoryErr, "503") {
+	if r.Err != "" || wantedFor(">=13", r) != "13.7.1" || latestFor(r) != "13.7.1" || !strings.Contains(r.AdvisoryErr, "503") {
 		t.Errorf("assessment = %+v", r)
 	}
 }

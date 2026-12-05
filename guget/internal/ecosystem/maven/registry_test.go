@@ -220,16 +220,16 @@ func TestAssess(t *testing.T) {
 			if got.Advisories == nil {
 				t.Errorf("%s %s: Advisories is nil", p.Name, d.Name)
 			}
-			if got.Wanted != "" || got.Deprecated != "" {
-				t.Errorf("%s %s: Wanted %q Deprecated %q", p.Name, d.Name, got.Wanted, got.Deprecated)
+			if got.Deprecated != "" {
+				t.Errorf("%s %s: Deprecated %q", p.Name, d.Name, got.Deprecated)
 			}
 			w, ok := wants[p.Name][d.Name]
 			if !ok {
 				t.Errorf("%s: unexpected dependency %s", p.Name, d.Name)
 				continue
 			}
-			if got.Latest != w.latest || (w.err == "") != (got.Err == "") || !strings.Contains(got.Err, w.err) {
-				t.Errorf("%s %s: Latest %q Err %q, want %q %q", p.Name, d.Name, got.Latest, got.Err, w.latest, w.err)
+			if offeredLatest(d, got) != w.latest || (w.err == "") != (got.Err == "") || !strings.Contains(got.Err, w.err) {
+				t.Errorf("%s %s: Latest %q Err %q, want %q %q", p.Name, d.Name, offeredLatest(d, got), got.Err, w.latest, w.err)
 			}
 			if strings.Contains(got.Err, srv.URL) {
 				t.Errorf("%s %s: error repeats the URL: %q", p.Name, d.Name, got.Err)
@@ -357,7 +357,7 @@ func TestAssessManyArtifactsStaysBounded(t *testing.T) {
 	start := time.Now()
 	out := ecosystem.AssessAll(context.Background(), a, projects)
 	for j, r := range out[0] {
-		if r.Latest != "2.0" || r.Err != "" {
+		if latestFor(r) != "2.0" || r.Err != "" {
 			t.Errorf("dependency %d: %+v", j, r)
 		}
 	}
@@ -380,7 +380,7 @@ func TestAssessReportsAdvisoryFailure(t *testing.T) {
 	a := New(Options{HTTP: srv.Client(), Central: srv.URL + "/central/", OSV: osv.New(osv.Options{HTTP: down.Client(), API: down.URL})})
 	projects := loadTree(t, a, writeTree(t, map[string]string{"build.gradle": "repositories { mavenCentral() }\ndependencies { implementation 'g:a:1.0' }"}))
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.Latest != "1.1" || got.Err != "" || !strings.Contains(got.AdvisoryErr, "503") {
+	if latestFor(got) != "1.1" || got.Err != "" || !strings.Contains(got.AdvisoryErr, "503") {
 		t.Errorf("assessment = %+v", got)
 	}
 }

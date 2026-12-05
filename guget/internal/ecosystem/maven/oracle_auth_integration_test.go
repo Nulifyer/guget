@@ -55,7 +55,7 @@ func assessed(a *Adapter, project ecosystem.Project) map[string]string {
 		if r.Err != "" {
 			out[name] = "error: " + r.Err
 		} else {
-			out[name] = r.Latest
+			out[name] = latestFor(r)
 		}
 	}
 	return out

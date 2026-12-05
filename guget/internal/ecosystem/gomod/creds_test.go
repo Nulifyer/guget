@@ -46,7 +46,7 @@ func TestProxyCredentialsStayOutOfOutput(t *testing.T) {
 					t.Errorf("%s leaks credentials: %+v", projects[0].Dependencies[j].Name, r)
 				}
 			}
-			if r := res[0][0]; r.Wanted != "v1.0.0" {
+			if r := res[0][0]; wantedFor(projects[0].Dependencies[0].Resolved, r) != "v1.0.0" {
 				t.Errorf("acme/lib: %+v", r)
 			}
 			proxy.mu.Lock()

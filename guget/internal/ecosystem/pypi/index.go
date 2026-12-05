@@ -538,8 +538,8 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			if r.from != dep.Source {
 				out[i][j].Source = r.from
 			}
-			assessFromPage(&out[i][j], dep, r.page, project.Tool, rules[i])
-			out[i][j].Versions = lists.forDep(r.page, dep.Name, rules[i], out[i][j].Wanted)
+			assessFromPage(&out[i][j], dep, r.page)
+			out[i][j].Versions = lists.forDep(r.page, dep.Name, rules[i], yankedPin(dep, r.page, project.Tool, rules[i]))
 			if pickedByTool(project, dep) {
 				a.picks.Set(project, dep, ecosystem.NewestMatching(Versioning{}, dep.EffectiveSpec, out[i][j].Versions))
 			}
@@ -565,10 +565,10 @@ type versionsKey struct {
 // and versions whose Requires-Python excludes the lowest Python the
 // project supports are Incompatible. A version that passes stays
 // CompatUnknown rather than Compatible, so that projects share the list;
-// unknown counts as compatible. wanted is the version Assess chose for
-// dep: when an exact pin chose a yanked one, which PEP 592 allows, it
-// stays listed, still marked yanked in Deprecated, as Package keeps it.
-func (l versionLists) forDep(page *projectPage, name string, rules projectRules, wanted string) []ecosystem.PublishedVersion {
+// unknown counts as compatible. pinned is dep's yankedPin: a yanked
+// release an exact pin selects, which PEP 592 allows, stays listed, still
+// marked yanked in Deprecated, as Package keeps it.
+func (l versionLists) forDep(page *projectPage, name string, rules projectRules, pinned string) []ecosystem.PublishedVersion {
 	base, ok := l[versionsKey{page: page}]
 	if !ok {
 		base = publishedVersions(page)
@@ -578,7 +578,7 @@ func (l versionLists) forDep(page *projectPage, name string, rules projectRules,
 	if rules.python != nil {
 		key.python = rules.python.String()
 	}
-	if v, err := ParseVersion(wanted); err == nil {
+	if v, err := ParseVersion(pinned); err == nil {
 		if _, yanked := page.yanked[v.String()]; yanked {
 			key.pinned = v.String()
 		}
@@ -722,32 +722,8 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// assessFromPage fills result from dep's project page. tool is the
-// project's tool, whose rules choose Wanted. Versions the project's
-// release-age limit leaves out count for neither Latest nor Wanted, as the
-// tool would not install them. Wanted, the safe update, also leaves out
-// versions whose Requires-Python excludes the lowest Python the project
-// supports, as uv, Poetry, and PDM resolve for it; Latest does not.
-func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage, tool string, rules projectRules) {
-	full := page
-	page = limited(page, dep.Name, rules)
-	if latest, ok := latestOf(page); ok {
-		result.Latest = latest.raw
-	}
-	candidates := page
-	if rules.python != nil {
-		candidates = page.within(supportsPython(page, *rules.python))
-	}
-	if dep.EffectiveSpec == "" {
-		if v, ok := latestOf(candidates); ok {
-			result.Wanted = v.raw
-		}
-	} else if c, err := parseConstraint(dep.EffectiveSpec); err == nil {
-		if v, ok := wanted(candidates, c, tool == "pip" || tool == "pip-tools"); ok {
-			result.Wanted = v.raw
-		}
-	}
-	page = full
+// assessFromPage fills result's Deprecated and Err from dep's project page.
+func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page *projectPage) {
 	if dep.Resolved != "" {
 		if v, err := ParseVersion(dep.Resolved); err == nil {
 			if reason, yanked := page.yanked[v.String()]; yanked {
@@ -767,6 +743,34 @@ func assessFromPage(result *ecosystem.Assessment, dep ecosystem.Dependency, page
 	if len(page.versions) == 0 && page.status == "" {
 		result.Err = "the index lists no versions"
 	}
+}
+
+// yankedPin is the yanked release an exact pin (==) in dep's spec still
+// selects (PEP 592), when no release that is not yanked satisfies it, so
+// that the dependency's version list keeps it listed. tool is the
+// project's tool, whose rules decide the pick, and the project's
+// release-age limit and lowest supported Python leave versions out, as in
+// wanted. Empty when the spec is no exact pin or picks no yanked release.
+func yankedPin(dep ecosystem.Dependency, page *projectPage, tool string, rules projectRules) string {
+	if dep.EffectiveSpec == "" {
+		return ""
+	}
+	c, err := parseConstraint(dep.EffectiveSpec)
+	if err != nil || !c.exactPin() {
+		return ""
+	}
+	candidates := limited(page, dep.Name, rules)
+	if rules.python != nil {
+		candidates = candidates.within(supportsPython(candidates, *rules.python))
+	}
+	v, ok := wanted(candidates, c, tool == "pip" || tool == "pip-tools")
+	if !ok {
+		return ""
+	}
+	if _, yanked := page.yanked[v.String()]; !yanked {
+		return ""
+	}
+	return v.raw
 }
 
 // wanted is the version a new install of c picks from page. Yanked

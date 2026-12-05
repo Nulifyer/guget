@@ -56,7 +56,7 @@ func TestAssessReadsPluginPortalMetadata(t *testing.T) {
 		"build.gradle.kts": `plugins { id("org.springframework.boot") version "3.2.2" }`,
 	}))
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.Err != "" || got.Latest != "3.3.0" {
+	if got.Err != "" || latestFor(got) != "3.3.0" {
 		t.Errorf("assessment = %+v", got)
 	}
 }

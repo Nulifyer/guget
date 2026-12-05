@@ -70,7 +70,7 @@ type Adapter struct {
 	clients map[string]*fetch.Client
 	// authRequired lists registries whose config.json answered 401.
 	authRequired map[string]bool
-	// rust holds, by manifest, the rust-versions Wanted prefers.
+	// rust holds, by manifest, the rust-versions Load found (rustVersionsOf).
 	rust map[string][]rustVersion
 	// crates holds each crate's index file by request (index, name,
 	// credential).

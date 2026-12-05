@@ -88,7 +88,7 @@ func TestCancelledAssessDoesNotPoisonCache(t *testing.T) {
 	reg.mu.Unlock()
 
 	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
-	if got.Err != "" || got.Latest != "1.3.0" {
+	if got.Err != "" || latestFor(got) != "1.3.0" {
 		t.Errorf("fresh assess after cancelled ones = %+v", got)
 	}
 }
@@ -103,7 +103,7 @@ func TestPackumentFailureIsNotCachedAndSuccessExpires(t *testing.T) {
 		t.Fatalf("failing registry: %+v", got)
 	}
 	reg.fail.Store(false)
-	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; got.Err != "" || got.Latest != "1.3.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; got.Err != "" || latestFor(got) != "1.3.0" {
 		t.Errorf("after the registry recovered: %+v", got)
 	}
 	before := reg.requests.Load()

@@ -442,13 +442,16 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			wg.Add(1)
 			go func(result *ecosystem.Assessment, npmName *string, dep ecosystem.Dependency, literal bool) {
 				defer wg.Done()
+				// latest is the provider's current version: cdnjs's
+				// version, or npm's latest dist-tag.
+				var latest string
 				if literal && dep.Edit.Supported {
 					// Fetch the latest version's file list now, so that an
 					// update to it checks the files libman.json names
 					// without waiting on the CDN.
 					defer func() {
-						if result.Latest != "" && result.Latest != dep.Resolved {
-							_, _ = a.libraryFiles(ctx, dep.Source, dep.Name, result.Latest)
+						if latest != "" && latest != dep.Resolved {
+							_, _ = a.libraryFiles(ctx, dep.Source, dep.Name, latest)
 						}
 					}()
 				}
@@ -459,7 +462,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 						result.Err = err.Error()
 						return
 					}
-					result.Latest = doc.Version
+					latest = doc.Version
 					result.Versions = sharedList(ProviderCdnjs+"\x00"+dep.Name, doc.Versions, nil)
 					*npmName = doc.npmName()
 				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
@@ -483,7 +486,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 						result.Err = err.Error()
 						return
 					}
-					result.Latest = pkg.Latest
+					latest = pkg.Latest
 					result.Versions = sharedList("npm\x00"+pkg.Registry+"\x00"+dep.Name, pkg.Versions, pkg.Deprecated)
 					result.Deprecated = pkg.Deprecated[dep.Resolved]
 				}

@@ -153,7 +153,7 @@ func TestAssessFilteredOut(t *testing.T) {
 		"build.gradle": "repositories { google { content { includeGroup 'androidx.core' } } }\ndependencies { implementation 'com.example:shared:1.0' }",
 	}))
 	r := ecosystem.AssessAll(t.Context(), a, projects)[0][0]
-	if r.Err != "" || r.Latest != "" || r.AdvisoryErr != ecosystem.NotChecked+"no repository this build declares accepts com.example" {
+	if r.Err != "" || latestFor(r) != "" || r.AdvisoryErr != ecosystem.NotChecked+"no repository this build declares accepts com.example" {
 		t.Errorf("assessment = %+v", r)
 	}
 	if n := repos.hitCount("google/com/example/shared") + repos.hitCount("central/com/example/shared"); n != 0 {

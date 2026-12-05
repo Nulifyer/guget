@@ -548,10 +548,8 @@ func conform(t *testing.T, f *fixture) {
 
 // checkVersions applies the rules for Assessment.Versions to one result:
 // newest first under the adapter's own Versioning, each version's
-// Prerelease flag as the Versioning reads it, and Wanted, Latest, and
-// Recommended listed and never Unlisted, since guget would then offer a
-// version the package manager refuses to pick. Resolved, the version in
-// use, must be listed too, though it may be unlisted.
+// Prerelease flag as the Versioning reads it, and Recommended and Resolved
+// listed, though either may be unlisted.
 func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosystem.Assessment) {
 	t.Helper()
 	list := r.Versions
@@ -565,16 +563,12 @@ func checkVersions(t *testing.T, v ecosystem.Versioning, where string, r ecosyst
 			}
 		}
 	}
-	for _, named := range []struct{ field, version string }{{"Wanted", r.Wanted}, {"Latest", r.Latest}, {"Recommended", r.Recommended}, {"Resolved", r.Resolved}} {
+	for _, named := range []struct{ field, version string }{{"Recommended", r.Recommended}, {"Resolved", r.Resolved}} {
 		if named.version == "" {
 			continue
 		}
-		at := slices.IndexFunc(list, func(pv ecosystem.PublishedVersion) bool { return pv.Version == named.version })
-		switch {
-		case at < 0:
+		if !slices.ContainsFunc(list, func(pv ecosystem.PublishedVersion) bool { return pv.Version == named.version }) {
 			t.Errorf("%s: %s %s is not in Versions", where, named.field, named.version)
-		case list[at].Unlisted && named.field != "Recommended" && named.field != "Resolved":
-			t.Errorf("%s: %s %s is marked Unlisted", where, named.field, named.version)
 		}
 	}
 }

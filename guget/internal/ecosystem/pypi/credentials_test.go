@@ -189,7 +189,7 @@ func TestCredentialSources(t *testing.T) {
 					}
 				}
 				if with {
-					if got.Err != "" || got.Wanted != "1.0" {
+					if got.Err != "" || wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0" {
 						t.Errorf("Assess = %+v", got)
 					}
 					if pkgErr != nil || len(info.Versions) == 0 {

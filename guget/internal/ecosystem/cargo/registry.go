@@ -361,7 +361,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				continue
 			}
-			assessVersions(&out[i][j], dep, got.versions, rust)
+			assessVersions(&out[i][j], dep, got.versions)
 			if _, ok := lists[key]; !ok {
 				lists[key] = publishedVersions(got.versions)
 			}
@@ -395,51 +395,13 @@ func (a *Adapter) registryFor(source string) registryInfo {
 	return registryInfo{err: fmt.Sprintf("alternate registry %s is not supported yet", source), label: "registry " + source}
 }
 
-// assessVersions fills Wanted, Latest, and Deprecated from the index.
-// rust lists the rust-version of each package in the project's workspace
-// that declares one. Wanted then prefers, as Cargo's resolver does with
-// incompatible-rust-versions = "fallback" (the cargo 0.101.0 crate's
-// src/resolver/version_prefs.rs), the version compatible with the most of
-// them, and the newest among those; when no allowed version fits any, it
-// falls back to the newest. Latest ignores rust-version.
-func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, versions []indexVersion, rust []rustVersion) {
-	spec := dep.EffectiveSpec
-	if strings.TrimSpace(spec) == "" {
-		spec = "*" // Cargo reads a missing version as any version
-	}
-	r, rerr := parseReq(spec)
-	var wanted, latest, latestPre *indexVersion
-	wantedFits := 0
+// assessVersions fills Deprecated from the index: whether the resolved
+// version is yanked.
+func assessVersions(result *ecosystem.Assessment, dep ecosystem.Dependency, versions []indexVersion) {
 	for i := range versions {
-		iv := &versions[i]
-		if iv.raw == dep.Resolved && iv.yanked {
+		if iv := &versions[i]; iv.raw == dep.Resolved && iv.yanked {
 			result.Deprecated = "version " + iv.raw + " is yanked"
 		}
-		if iv.yanked {
-			continue
-		}
-		if rerr == nil && r.matches(iv.v) {
-			fits := rustFits(iv.rustVersion, rust)
-			if wanted == nil || fits > wantedFits || (fits == wantedFits && compareVersions(iv.v, wanted.v) > 0) {
-				wanted, wantedFits = iv, fits
-			}
-		}
-		if len(iv.v.pre) == 0 {
-			if latest == nil || compareVersions(iv.v, latest.v) > 0 {
-				latest = iv
-			}
-		} else if latestPre == nil || compareVersions(iv.v, latestPre.v) > 0 {
-			latestPre = iv
-		}
-	}
-	if wanted != nil {
-		result.Wanted = wanted.raw
-	}
-	switch {
-	case latest != nil:
-		result.Latest = latest.raw
-	case latestPre != nil:
-		result.Latest = latestPre.raw // only prereleases are published
 	}
 }
 

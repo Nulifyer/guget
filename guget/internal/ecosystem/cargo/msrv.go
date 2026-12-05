@@ -44,21 +44,6 @@ func (need rustVersion) compatibleWith(rust rustVersion) bool {
 	return need.patch <= rust.patch
 }
 
-// rustFits counts the workspace's rust versions a published version is
-// compatible with. A version that states no rust-version fits them all.
-func rustFits(need *rustVersion, rust []rustVersion) int {
-	if need == nil {
-		return len(rust)
-	}
-	n := 0
-	for _, r := range rust {
-		if need.compatibleWith(r) {
-			n++
-		}
-	}
-	return n
-}
-
 // rustVersionOf is m's rust-version, inherited from the workspace root when
 // it says rust-version.workspace = true.
 func rustVersionOf(m, root *manifest) (rustVersion, bool) {

@@ -27,7 +27,7 @@ func TestCancelledAssessDoesNotPoisonCdnjsCache(t *testing.T) {
 		mu.Lock()
 		userAgents = append(userAgents, r.Header.Get("User-Agent"))
 		mu.Unlock()
-		io.WriteString(w, `{"version":"3.7.1"}`)
+		io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.7.1"]}`)
 	}))
 	defer cdnjs.Close()
 	a := New(Options{CdnjsAPI: cdnjs.URL + "/"})
@@ -45,7 +45,7 @@ func TestCancelledAssessDoesNotPoisonCdnjsCache(t *testing.T) {
 		t.Error("lookup with a cancelled context succeeded")
 	}
 	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
-	if got.Err != "" || got.Latest != "3.7.1" {
+	if got.Err != "" || latestFor(got) != "3.7.1" {
 		t.Errorf("fresh assess after a cancelled one = %+v", got)
 	}
 	mu.Lock()
@@ -65,7 +65,7 @@ func TestCdnjsFailureIsNotCached(t *testing.T) {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		io.WriteString(w, `{"version":"3.7.1"}`)
+		io.WriteString(w, `{"version":"3.7.1","versions":["3.4.1","3.7.1"]}`)
 	}))
 	defer cdnjs.Close()
 	a := New(Options{CdnjsAPI: cdnjs.URL + "/"})
@@ -196,7 +196,7 @@ func TestVendoredNameKnownOnlyToPrivateRegistry(t *testing.T) {
 		if d.Source != ProviderVendored {
 			continue
 		}
-		if r := results[i]; r.Err != "" || r.Latest != "9.9.9" || !strings.HasPrefix(r.AdvisoryErr, "not checked: ") {
+		if r := results[i]; r.Err != "" || latestFor(r) != "9.9.9" || !strings.HasPrefix(r.AdvisoryErr, "not checked: ") {
 			t.Errorf("%s = %+v; want it shown with an advisory error", d.Name, r)
 		}
 	}

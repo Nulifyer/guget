@@ -86,7 +86,7 @@ func TestSettingsProfileReplacesCentral(t *testing.T) {
 		t.Errorf("plugin repositories = %v, want %v", got, want)
 	}
 	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	if r := out[depIndex(t, p, "com.corp:billing")]; r.Latest != "1.1" || r.Err != "" {
+	if r := out[depIndex(t, p, "com.corp:billing")]; latestFor(r) != "1.1" || r.Err != "" {
 		t.Errorf("billing = %+v", r)
 	}
 	assertPrivate(t, repos, "com.corp:billing")
@@ -233,7 +233,7 @@ include ':app'
 				}
 			}
 			out := ecosystem.AssessAll(context.Background(), a, projects)[i]
-			if r := out[depIndex(t, p, "com.corp:billing")]; r.Latest != "1.1" {
+			if r := out[depIndex(t, p, "com.corp:billing")]; latestFor(r) != "1.1" {
 				t.Errorf("billing = %+v, want 1.1 from the corp repository", r)
 			}
 			assertPrivate(t, repos, "com.corp:billing")
@@ -385,7 +385,7 @@ func TestMavenSettingsProxy(t *testing.T) {
 	projects := loadTree(t, a, root)
 	r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 	// The local repository is a non-proxy host and answers directly.
-	if r.Latest != "1.5" || len(direct.urls()) == 0 {
+	if latestFor(r) != "1.5" || len(direct.urls()) == 0 {
 		t.Fatalf("assessment = %+v, direct requests %v", r, direct.urls())
 	}
 	if len(proxy.urls()) != 0 {
@@ -417,7 +417,7 @@ func TestGradleSystemPropProxy(t *testing.T) {
 		"build.gradle":      "repositories { maven { url 'http://repo.invalid/m2' } }\ndependencies { implementation 'org.example:lib:1.0' }\n",
 	})
 	projects := loadTree(t, a, root)
-	if r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; r.Latest != "1.5" {
+	if r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; latestFor(r) != "1.5" {
 		t.Fatalf("assessment = %+v", r)
 	}
 	seen := proxy.urls()
@@ -549,7 +549,7 @@ func TestEncryptedServerPassword(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Errorf("warnings = %v", warnings)
 	}
-	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; r.Latest != "2.0" || r.Err != "" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; latestFor(r) != "2.0" || r.Err != "" {
 		t.Errorf("assessment = %+v, want the repository answering with the decrypted password", r)
 	}
 
@@ -559,7 +559,7 @@ func TestEncryptedServerPassword(t *testing.T) {
 		return writeFile(t, filepath.Join(dir, "settings-security.xml"), `<settingsSecurity><relocation>`+target+`</relocation></settingsSecurity>`)
 	}
 	a, p, warnings, _ = encryptedFixture(t, "{"+pbeEncrypt(t, "s3cret", master)+"}", relocated)
-	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; len(warnings) != 0 || r.Latest != "2.0" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]; len(warnings) != 0 || latestFor(r) != "2.0" {
 		t.Errorf("relocated: warnings %v, assessment %+v", warnings, r)
 	}
 }

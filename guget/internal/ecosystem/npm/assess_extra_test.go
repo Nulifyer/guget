@@ -132,7 +132,7 @@ func TestPublicRegistryFallsBackToOSV(t *testing.T) {
 			t.Errorf("status %d: minimist = %+v", status, minimist)
 		}
 		secret := depResult(t, p, results, "@acme/secret")
-		if secret.Err != "" || !ecosystem.Deliberate(secret.AdvisoryErr) || secret.Latest != "1.2.8" || len(secret.Advisories) != 0 {
+		if secret.Err != "" || !ecosystem.Deliberate(secret.AdvisoryErr) || latestFor(secret) != "1.2.8" || len(secret.Advisories) != 0 {
 			t.Errorf("status %d: @acme/secret = %+v; want AdvisoryErr and versions intact", status, secret)
 		}
 		if got := asked(); len(got) != 1 || got[0] != "npm:minimist@1.2.5" {
@@ -156,8 +156,8 @@ func TestPrivateRegistryIsNeverSentToOSV(t *testing.T) {
 	a := New(Options{Home: t.TempDir(), Env: envMap(nil), OSV: client})
 	p := loadDir(t, a, root)["package.json"]
 	for i, got := range ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0] {
-		if got.Err != "" || !ecosystem.Deliberate(got.AdvisoryErr) || got.Latest != "1.2.8" || got.Wanted == "" {
-			t.Errorf("%s = %+v; want AdvisoryErr with Wanted and Latest intact", p.Dependencies[i].Name, got)
+		if got.Err != "" || !ecosystem.Deliberate(got.AdvisoryErr) || latestFor(got) != "1.2.8" || wantedFor(p.Dependencies[i].EffectiveSpec, got) == "" {
+			t.Errorf("%s = %+v; want AdvisoryErr with the versions intact", p.Dependencies[i].Name, got)
 		}
 	}
 	if got := asked(); len(got) != 0 {
@@ -177,7 +177,7 @@ func TestUncheckedRowsSayWhy(t *testing.T) {
 	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": srv.URL})})
 	p := loadDir(t, a, root)["package.json"]
 	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
-	if got := depResult(t, p, results, "left-pad"); got.AdvisoryErr != ecosystem.NotChecked+"no lockfile pins a version" || got.Latest != "1.3.0" {
+	if got := depResult(t, p, results, "left-pad"); got.AdvisoryErr != ecosystem.NotChecked+"no lockfile pins a version" || latestFor(got) != "1.3.0" {
 		t.Errorf("unlocked left-pad = %+v", got)
 	}
 	if got := depResult(t, p, results, "local"); !ecosystem.Deliberate(got.AdvisoryErr) {
@@ -282,10 +282,10 @@ func TestReleaseAgeGateHidesYoungVersions(t *testing.T) {
 		t.Fatalf("tool = %s", p.Tool)
 	}
 	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
-	if got := depResult(t, p, results, "left-pad"); got.Wanted != "1.1.0" || got.Latest != "1.1.0" {
+	if got := depResult(t, p, results, "left-pad"); wantedFor("^1.0.0", got) != "1.1.0" || latestFor(got) != "1.1.0" {
 		t.Errorf("left-pad = %+v; 1.2.0 is a day old and the gate is two days", got)
 	}
-	if got := depResult(t, p, results, "typescript"); got.Wanted != "5.9.3" || got.Latest != "5.9.3" {
+	if got := depResult(t, p, results, "typescript"); wantedFor("~5.9.0", got) != "5.9.3" || latestFor(got) != "5.9.3" {
 		t.Errorf("typescript is exempt: %+v", got)
 	}
 	if accepts["left-pad"] != "application/json" || !strings.HasPrefix(accepts["typescript"], "application/vnd.npm.install-v1+json") {

@@ -20,7 +20,7 @@ import (
 )
 
 // maxCompatProbes bounds the .mod files guget reads per module looking for
-// a Wanted version whose go line the project allows.
+// a wanted version whose go line the project allows (compatibleWanted).
 const maxCompatProbes = 16
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
@@ -100,19 +100,19 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				ms := settings[projects[r.i].Manifest]
 				excluded := ms.excluded[dep.Name]
-				assessFromInfo(res, dep.Resolved, refInfo, excluded)
+				p := assessFromInfo(res, dep.Resolved, refInfo, excluded)
 				if refProxy == "" {
 					// The go command answered; the proxy-only steps (a newer
 					// pseudo-version, go lines of candidate versions) do not
 					// apply.
 					res.Source = sourceGoList
-					res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, nil, res.Wanted, res.Latest)
+					res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, nil, p.wanted, p.latest)
 					continue
 				}
 				served[r.i][r.j] = refProxy
-				a.pseudoUpgrade(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded)
-				a.compatibleWanted(ctx, res, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
-				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit), res.Wanted, res.Latest)
+				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
+				a.compatibleWanted(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
+				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit), p.wanted, p.latest)
 				if src := redact(refProxy); src != dep.Source {
 					res.Source = src
 				}
@@ -323,24 +323,25 @@ func (a *Adapter) excludes(projects []ecosystem.Project) map[string]map[string]m
 	return out
 }
 
-// compatibleWanted keeps Wanted, the safe update, within the project's go
-// line: Go's counterpart of NuGet's framework compatibility. Since Go 1.21
-// `go get` raises the main module's go line to the highest go line of the
-// modules it selects (https://go.dev/doc/toolchain#get), so a version whose
-// go.mod asks for a newer go than limit is no safe update. Wanted becomes the
-// newest version choose would offer whose go line does not exceed limit, or
-// current when none within maxCompatProbes does. A go.mod with no go line,
-// or one guget cannot read, does not hold a version back. Latest stays as
-// it is.
-func (a *Adapter) compatibleWanted(ctx context.Context, result *ecosystem.Assessment, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) {
-	if limit == "" || !semver.IsValid(current) || result.Wanted == "" || result.Wanted == current {
+// compatibleWanted keeps p.wanted, the safe update, within the project's
+// go line: Go's counterpart of NuGet's framework compatibility. Since Go
+// 1.21 `go get` raises the main module's go line to the highest go line of
+// the modules it selects (https://go.dev/doc/toolchain#get), so a version
+// whose go.mod asks for a newer go than limit is no safe update. p.wanted
+// becomes the newest version choose would offer whose go line does not
+// exceed limit, or current when none within maxCompatProbes does. A go.mod
+// with no go line, or one guget cannot read, does not hold a version back.
+// p.latest stays as it is. The go.mod files it reads are the go lines
+// goLineCompat later finds in the cache.
+func (a *Adapter) compatibleWanted(ctx context.Context, p *picks, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) {
+	if limit == "" || !semver.IsValid(current) || p.wanted == "" || p.wanted == current {
 		return
 	}
 	skip := map[string]bool{}
 	for v := range excluded {
 		skip[v] = true
 	}
-	wanted := result.Wanted
+	wanted := p.wanted
 	for range maxCompatProbes {
 		if wanted == current {
 			break
@@ -350,32 +351,44 @@ func (a *Adapter) compatibleWanted(ctx context.Context, result *ecosystem.Assess
 			return
 		}
 		if err != nil || line == "" || !version.IsValid(line) || version.Compare(line, limit) <= 0 {
-			result.Wanted = wanted
+			p.wanted = wanted
 			return
 		}
 		skip[wanted] = true
 		wanted, _ = choose(current, info, skip)
 	}
-	result.Wanted = current
+	p.wanted = current
 }
 
-func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool) {
-	result.Wanted, result.Latest = choose(current, info, excluded)
+// picks are Assess's own choices for one requirement (choose): wanted, the
+// best version in current's major, and latest, the best of the module
+// path. They are not part of the assessment: compatibleWanted reads the
+// go.mod files of the versions wanted passes through, and projectVersions
+// adds either one to the version list when the list lacks it (a
+// pseudo-version from @latest, or the one in use).
+type picks struct{ wanted, latest string }
+
+// assessFromInfo fills result's Successor and Deprecated from info, and
+// returns choose's picks for current.
+func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool) picks {
+	var p picks
+	p.wanted, p.latest = choose(current, info, excluded)
 	result.Successor = info.successor
 	if r := retraction(current, info); r != "" {
 		result.Deprecated = r
 	} else {
 		result.Deprecated = info.deprecated
 	}
+	return p
 }
 
-// choose picks Wanted, the best version in current's major, and Latest, the
-// best version of the module path. Neither is retracted, excluded, or older
+// choose picks wanted, the best version in current's major, and latest,
+// the best version of the module path. Neither is retracted, excluded, or older
 // than current. The best is the newest stable release; a prerelease is
 // offered only when current is itself a prerelease (a pseudo-version counts
 // as a prerelease of its base) and no stable release at least as new as
 // current exists, and then it is the newest prerelease. +incompatible
-// versions count toward Latest only when current is one or the module has
+// versions count toward latest only when current is one or the module has
 // nothing else. Both fall back to current when nothing qualifies.
 func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted, latest string) {
 	if !semver.IsValid(current) {
@@ -429,8 +442,8 @@ func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted,
 // pseudo-version that no tagged version reaches: `go get -u` and `go list
 // -m -u` then offer what the proxy's @latest names, when it is newer and
 // neither retracted nor excluded. That is usually a newer pseudo-version.
-func (a *Adapter) pseudoUpgrade(ctx context.Context, result *ecosystem.Assessment, proxy, path, current string, info *moduleInfo, excluded map[string]bool) {
-	if !module.IsPseudoVersion(current) || result.Latest != current {
+func (a *Adapter) pseudoUpgrade(ctx context.Context, p *picks, proxy, path, current string, info *moduleInfo, excluded map[string]bool) {
+	if !module.IsPseudoVersion(current) || p.latest != current {
 		return
 	}
 	v, err := a.client.latestOf(ctx, proxy, path)
@@ -438,9 +451,9 @@ func (a *Adapter) pseudoUpgrade(ctx context.Context, result *ecosystem.Assessmen
 		module.CheckPathMajor(v, pathMajor(path)) != nil {
 		return
 	}
-	result.Latest = v
+	p.latest = v
 	if semver.Major(v) == semver.Major(current) && semver.Build(v) == semver.Build(current) {
-		result.Wanted = v
+		p.wanted = v
 	}
 }
 

@@ -243,7 +243,7 @@ func TestCredentialsGoOnlyToTheirRepository(t *testing.T) {
 			latest[dep.Name] = "error: " + out[j].Err
 			continue
 		}
-		latest[dep.Name] = out[j].Latest
+		latest[dep.Name] = latestFor(out[j])
 	}
 	for name, want := range map[string]string{
 		"com.example:lib": "1.1", "com.corp:secret": "4.1", "com.corp:tool": "2.0",

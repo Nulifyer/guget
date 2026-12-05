@@ -3,6 +3,8 @@ package pypi
 import (
 	"sort"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 func TestParseVersionNormalizes(t *testing.T) {
@@ -260,6 +262,28 @@ func TestWantedFollowsTheTool(t *testing.T) {
 			}
 			if got != want {
 				t.Errorf("wanted(%q, pip=%v) = %q, want %q", tc.spec, pip, got, want)
+			}
+		}
+	}
+}
+
+// TestYankedPin checks which yanked release stays listed for a
+// dependency: only one an exact pin selects (PEP 592), and only when no
+// release that is not yanked satisfies the pin.
+func TestYankedPin(t *testing.T) {
+	page := &projectPage{versions: parseAll(t, "2.31.0", "2.32.0", "2.32.1", "3.0.0b1"), yanked: map[string]string{"2.32.1": "broken"}}
+	for spec, want := range map[string]string{
+		"==2.32.1":  "2.32.1",
+		"===2.32.1": "2.32.1",
+		"==2.32.0":  "", // not yanked
+		">=2.32.1":  "", // a range never selects a yanked release
+		"==2.32.*":  "", // not an exact pin
+		"":          "",
+	} {
+		for _, tool := range []string{"pip", "uv"} {
+			dep := ecosystem.Dependency{Name: "requests", EffectiveSpec: spec}
+			if got := yankedPin(dep, page, tool, projectRules{}); got != want {
+				t.Errorf("yankedPin(%q, %s) = %q, want %q", spec, tool, got, want)
 			}
 		}
 	}

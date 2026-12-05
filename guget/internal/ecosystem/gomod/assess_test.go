@@ -247,8 +247,10 @@ func TestAssess(t *testing.T) {
 		t.Fatalf("result shape %d", len(results))
 	}
 	got := map[string]ecosystem.Assessment{}
+	current := map[string]string{}
 	for j, dep := range projects[0].Dependencies {
 		got[dep.Name] = results[0][j]
+		current[dep.Name] = dep.Resolved
 		if results[0][j].Advisories == nil {
 			t.Errorf("%s: nil Advisories", dep.Name)
 		}
@@ -269,7 +271,7 @@ func TestAssess(t *testing.T) {
 	}
 	for name, w := range want {
 		g := got[name]
-		if v := (view{g.Wanted, g.Latest, g.Deprecated, g.Successor, g.Err}); v != w {
+		if v := (view{wantedFor(current[name], g), latestFor(current[name], g), g.Deprecated, g.Successor, g.Err}); v != w {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, v, w)
 		}
 	}
@@ -286,7 +288,7 @@ func TestAssess(t *testing.T) {
 	}
 
 	// The other project does not exclude v1.4.0.
-	if other := results[1][0]; other.Wanted != "v1.4.0" || other.Deprecated != "" {
+	if other := results[1][0]; wantedFor(projects[1].Dependencies[0].Resolved, other) != "v1.4.0" || other.Deprecated != "" {
 		t.Errorf("other project: %+v", other)
 	}
 
@@ -443,7 +445,7 @@ func TestAssessErrors(t *testing.T) {
 		proxy.status = 0
 		proxy.modules = map[string]fakeModule{"github.com/acme/lib": {list: []string{"v1.0.0"}}}
 		res = ecosystem.AssessAll(context.Background(), a, projects)
-		if res[0][0].Err != "" || res[0][0].Wanted != "v1.0.0" {
+		if res[0][0].Err != "" || wantedFor(projects[0].Dependencies[0].Resolved, res[0][0]) != "v1.0.0" {
 			t.Errorf("after recovery: %+v", res[0][0])
 		}
 	})
@@ -467,7 +469,7 @@ func TestAssessErrors(t *testing.T) {
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 		res := ecosystem.AssessAll(context.Background(), a, projects)
 		// The versions still stand.
-		if r := res[0][0]; !strings.HasPrefix(r.AdvisoryErr, "advisories: ") || r.Err != "" || r.Wanted != "v1.0.0" {
+		if r := res[0][0]; !strings.HasPrefix(r.AdvisoryErr, "advisories: ") || r.Err != "" || wantedFor(projects[0].Dependencies[0].Resolved, r) != "v1.0.0" {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -677,7 +679,7 @@ func TestAdvisoriesOnlyForPublicProxy(t *testing.T) {
 			dir := writeTree(t, map[string]string{"go.mod": mod})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 			res := ecosystem.AssessAll(context.Background(), a, projects)
-			if r := res[0][0]; r.Err != "" || r.Wanted != "v1.0.0" || r.Advisories == nil {
+			if r := res[0][0]; r.Err != "" || wantedFor(projects[0].Dependencies[0].Resolved, r) != "v1.0.0" || r.Advisories == nil {
 				t.Errorf("got %+v", r)
 			}
 			if asked := len(seen) > 0; asked != tt.public {

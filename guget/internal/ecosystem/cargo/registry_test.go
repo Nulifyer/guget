@@ -177,6 +177,7 @@ func TestAssess(t *testing.T) {
 		t.Fatalf("got %d rows for %d projects", len(result), len(projects))
 	}
 	got := map[string]ecosystem.Assessment{}
+	deps := map[string]ecosystem.Dependency{}
 	for i, p := range projects {
 		if len(result[i]) != len(p.Dependencies) {
 			t.Fatalf("%s: %d assessments for %d deps", p.Name, len(result[i]), len(p.Dependencies))
@@ -186,6 +187,7 @@ func TestAssess(t *testing.T) {
 				t.Errorf("%s %s: nil advisories", p.Name, d.Name)
 			}
 			got[p.Name+"/"+d.Kind+"/"+d.Name] = result[i][j]
+			deps[p.Name+"/"+d.Kind+"/"+d.Name] = d
 		}
 	}
 	check := func(key, wanted, latest, deprecated, errText string) {
@@ -195,8 +197,9 @@ func TestAssess(t *testing.T) {
 			t.Errorf("%s: missing", key)
 			return
 		}
-		if g.Wanted != wanted || g.Latest != latest || g.Deprecated != deprecated || !strings.Contains(g.Err, errText) || (errText == "" && g.Err != "") {
-			t.Errorf("%s = wanted %q latest %q deprecated %q err %q; want %q %q %q %q", key, g.Wanted, g.Latest, g.Deprecated, g.Err, wanted, latest, deprecated, errText)
+		gw, gl := wantedFor(deps[key].EffectiveSpec, g), offeredLatest(deps[key], g)
+		if gw != wanted || gl != latest || g.Deprecated != deprecated || !strings.Contains(g.Err, errText) || (errText == "" && g.Err != "") {
+			t.Errorf("%s = wanted %q latest %q deprecated %q err %q; want %q %q %q %q", key, gw, gl, g.Deprecated, g.Err, wanted, latest, deprecated, errText)
 		}
 	}
 	// The yanked 1.0.201 and the 2.0.0 prerelease are neither wanted nor latest.
@@ -262,8 +265,8 @@ func TestAssessAdvisoryFailure(t *testing.T) {
 			}
 			// The versions stand; only the advisories are unknown.
 			r := result[i][j]
-			if r.Err != "" || r.Latest == "" || !strings.Contains(r.AdvisoryErr, "couldn't check advisories") {
-				t.Errorf("%s %s: err %q latest %q advisoryErr %q", p.Name, d.Name, r.Err, r.Latest, r.AdvisoryErr)
+			if r.Err != "" || len(r.Versions) == 0 || !strings.Contains(r.AdvisoryErr, "couldn't check advisories") {
+				t.Errorf("%s %s: err %q versions %v advisoryErr %q", p.Name, d.Name, r.Err, r.Versions, r.AdvisoryErr)
 			}
 		}
 	}
@@ -316,7 +319,7 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 			t.Errorf("%s: Source is still crates.io", tt.name)
 		}
 		got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-		if !strings.Contains(got.Err, tt.wantErr) || (tt.wantErr == "" && got.Err != "") || got.Latest != tt.wantLatest || got.AdvisoryErr != tt.wantNote {
+		if !strings.Contains(got.Err, tt.wantErr) || (tt.wantErr == "" && got.Err != "") || latestFor(got) != tt.wantLatest || got.AdvisoryErr != tt.wantNote {
 			t.Errorf("%s: %+v", tt.name, got)
 		}
 	}
@@ -344,7 +347,7 @@ func TestAssessNeverSendsPrivateCratesToOSV(t *testing.T) {
 	root = writeTree(t, map[string]string{"Cargo.toml": manifest})
 	projects, _ = a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.AdvisoryErr != "not checked: no Cargo.lock pins a version" || got.Latest != "9.9.9" {
+	if got.AdvisoryErr != "not checked: no Cargo.lock pins a version" || latestFor(got) != "9.9.9" {
 		t.Errorf("unlocked row = %+v", got)
 	}
 	if len(osvNames) != 0 {
@@ -368,13 +371,21 @@ func TestAssessPrereleaseAndBounds(t *testing.T) {
 	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	want := []struct{ wanted, latest string }{
 		{"1.0.0-alpha.2", "1.0.0-alpha.2"}, // only prereleases exist
-		{"1.0.0-rc.2", "0.9.0"},
+		// A spec written at a prerelease follows prereleases while no newer
+		// stable version is listed.
+		{"1.0.0-rc.2", "1.0.0-rc.2"},
 		{"0.9.0", "0.9.0"},
 		{"0.2.0", "0.2.0"}, // no version reads as *
 	}
 	for i, w := range want {
-		if got[i].Wanted != w.wanted || got[i].Latest != w.latest || got[i].Err != "" {
-			t.Errorf("dep %d = %+v, want %+v", i, got[i], w)
+		dep := project.Dependencies[i]
+		spec := dep.EffectiveSpec
+		if spec == "" {
+			spec = "*"
+		}
+		wanted, latest := wantedFor(spec, got[i]), offeredLatest(dep, got[i])
+		if wanted != w.wanted || latest != w.latest || got[i].Err != "" {
+			t.Errorf("dep %d = wanted %q latest %q err %q, want %+v", i, wanted, latest, got[i].Err, w)
 		}
 	}
 }
@@ -403,7 +414,7 @@ gitreg = { version = "1", registry = "gitreg" }
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: osvSrv.URL})})
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	if got[0].Wanted != "1.2.0" || got[0].Err != "" {
+	if wantedFor(projects[0].Dependencies[0].EffectiveSpec, got[0]) != "1.2.0" || got[0].Err != "" {
 		t.Errorf("corp-lib = %+v", got[0])
 	}
 	if auth := index.auth[indexPath("corp-lib")]; auth != "Bearer s3cret" {
@@ -445,7 +456,7 @@ func TestAssessConcurrencyAndCancel(t *testing.T) {
 	project := ecosystem.Project{Dependencies: deps}
 	got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 	for i, g := range got {
-		if g.Wanted != "1.0.0" {
+		if wantedFor(deps[i].EffectiveSpec, g) != "1.0.0" {
 			t.Errorf("dep %d = %+v", i, g)
 		}
 	}

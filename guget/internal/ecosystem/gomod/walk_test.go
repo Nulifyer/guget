@@ -53,8 +53,8 @@ func TestProxyWalk(t *testing.T) {
 			if r.Err != tt.wantErr || r.Source != tt.wantSource {
 				t.Errorf("Err %q, Source %q; want %q, %q", r.Err, r.Source, tt.wantErr, tt.wantSource)
 			}
-			if tt.wantErr == "" && r.Latest != "v1.1.0" {
-				t.Errorf("Latest = %q", r.Latest)
+			if latest := latestFor("v1.0.0", r); tt.wantErr == "" && latest != "v1.1.0" {
+				t.Errorf("latest = %q", latest)
 			}
 			if asked := good.requests() > 0; asked != tt.goodAsked {
 				t.Errorf("the good proxy was asked: %v", asked)
@@ -90,7 +90,7 @@ func TestPrivateModuleSkipsPublicProxy(t *testing.T) {
 		t.Errorf("Source = %q", src)
 	}
 	r := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if r.Err != "" || r.Wanted != "v1.0.0" || r.AdvisoryErr != "not checked: private module (GOPRIVATE)" {
+	if r.Err != "" || wantedFor("v1.0.0", r) != "v1.0.0" || r.AdvisoryErr != "not checked: private module (GOPRIVATE)" {
 		t.Errorf("got %+v", r)
 	}
 	if corp.requests() == 0 {
@@ -170,9 +170,9 @@ func TestAdvisoryPolicy(t *testing.T) {
 	}
 }
 
-// TestCompatibleWanted keeps Wanted within the project's go line, or its
-// toolchain line when newer, as `go get` would otherwise raise it; Latest
-// is not filtered.
+// TestCompatibleWanted keeps u within the project's go line, or its
+// toolchain line when newer, as `go get` would otherwise raise it; a is
+// not filtered.
 func TestCompatibleWanted(t *testing.T) {
 	modules := map[string]fakeModule{
 		"github.com/acme/lib": {
@@ -196,7 +196,7 @@ func TestCompatibleWanted(t *testing.T) {
 	_, srv := newFakeProxy(t, modules)
 	for _, tt := range []struct {
 		name, header string
-		want         [3]string // Wanted of lib, old, new
+		want         [3]string // u's choice for lib, old, new
 		// compat is lib's Versions with their Compat: only the go.mod
 		// files Assess read anyway are judged.
 		compat string
@@ -215,12 +215,12 @@ func TestCompatibleWanted(t *testing.T) {
 			project := managerProject(t, a, "module m\n\n"+tt.header+reqs)
 			res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
 			for j, w := range tt.want {
-				if res[j].Err != "" || res[j].Wanted != w {
-					t.Errorf("%s: Wanted %q (%s), want %q", project.Dependencies[j].Name, res[j].Wanted, res[j].Err, w)
+				if got := wantedFor("v1.0.0", res[j]); res[j].Err != "" || got != w {
+					t.Errorf("%s: u offers %q (%s), want %q", project.Dependencies[j].Name, got, res[j].Err, w)
 				}
 			}
-			if res[0].Latest != "v1.3.0" || res[2].Latest != "v1.1.0" {
-				t.Errorf("Latest was filtered: %q, %q", res[0].Latest, res[2].Latest)
+			if a, b := latestFor("v1.0.0", res[0]), latestFor("v1.0.0", res[2]); a != "v1.3.0" || b != "v1.1.0" {
+				t.Errorf("a was filtered: %q, %q", a, b)
 			}
 			var compat []string
 			for _, v := range res[0].Versions {
@@ -244,7 +244,7 @@ func TestFileProxy(t *testing.T) {
 	}
 	a := New(Options{Env: envOf(map[string]string{"GOPROXY": u}), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, a, "module m\n\nrequire github.com/acme/lib v1.0.0\n")
-	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]; r.Err != "" || r.Latest != "v1.1.0" {
+	if r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]; r.Err != "" || latestFor("v1.0.0", r) != "v1.1.0" {
 		t.Errorf("got %+v", r)
 	}
 }

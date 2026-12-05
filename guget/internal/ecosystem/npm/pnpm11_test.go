@@ -432,7 +432,7 @@ func TestPnpm11PrivateRoutesStayPrivate(t *testing.T) {
 	}
 	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
 	for _, name := range []string{"@corp/secret", "inner-lib", "left-pad"} {
-		if got := depResult(t, p, results, name); got.Err != "" || got.Latest != "2.1.0" {
+		if got := depResult(t, p, results, name); got.Err != "" || latestFor(got) != "2.1.0" {
 			t.Errorf("%s = %+v", name, got)
 		}
 	}

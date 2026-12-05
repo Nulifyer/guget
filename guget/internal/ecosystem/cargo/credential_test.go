@@ -145,7 +145,7 @@ func TestTokenFromStdout(t *testing.T) {
 		t.Errorf("before any provider ran, registries = %+v", r)
 	}
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	if got[0].Wanted != "1.1.0" || got[1].Wanted != "2.0.0" {
+	if wantedFor(projects[0].Dependencies[0].EffectiveSpec, got[0]) != "1.1.0" || wantedFor(projects[0].Dependencies[1].EffectiveSpec, got[1]) != "2.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}
 	want := "Bearer sparse+" + srv.URL + "/|corp"
@@ -297,7 +297,7 @@ func TestTokenSentOnlyWhenRequired(t *testing.T) {
 	a := newTestAdapter(t, Options{Env: func(k string) string { return env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	root, _, _ := loadCorp(t, a, "[registry]\nglobal-credential-providers = [\"cargo:token\"]\n[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0.0" {
 		t.Fatalf("assessment = %+v", got)
 	}
 	for path, auth := range index.auth {
@@ -347,7 +347,7 @@ func TestConfigJSONUnauthorized(t *testing.T) {
 	root, _, _ := loadCorp(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	if got[0].Wanted != "1.4.0" || got[1].Wanted != "2.0.0" {
+	if wantedFor(projects[0].Dependencies[0].EffectiveSpec, got[0]) != "1.4.0" || wantedFor(projects[0].Dependencies[1].EffectiveSpec, got[1]) != "2.0.0" {
 		t.Fatalf("assessments = %+v", got)
 	}
 	u.mu.Lock()

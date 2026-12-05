@@ -315,8 +315,8 @@ tasks.register('latest') {
 		if res.Err != "" {
 			t.Fatalf("%s: %s", dep.Name, res.Err)
 		}
-		if res.Latest != tool[dep.Name] {
-			t.Errorf("%s: guget offers %s, Gradle's + %s", dep.Name, res.Latest, tool[dep.Name])
+		if got := offeredLatest(dep, res); got != tool[dep.Name] {
+			t.Errorf("%s: guget offers %s, Gradle's + %s", dep.Name, got, tool[dep.Name])
 		}
 	}
 }

@@ -72,7 +72,7 @@ func TestRequiresPython(t *testing.T) {
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-			if got.Wanted != tc.wanted || got.Latest != "2.0" {
+			if wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != tc.wanted || latestFor(got) != "2.0" {
 				t.Errorf("Assess = %+v, want wanted %s latest 2.0", got, tc.wanted)
 			}
 			if g := strings.Join(projects[0].Platforms, " "); g != tc.platforms {
@@ -101,7 +101,7 @@ func TestRequiresPythonFromHTML(t *testing.T) {
 	dir := writeTree(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib\"]\n"})
 	a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
-	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0" || got.Latest != "2.0" {
+	if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0" || latestFor(got) != "2.0" {
 		t.Errorf("Assess = %+v", got)
 	}
 }
@@ -168,7 +168,7 @@ func TestUploadLimits(t *testing.T) {
 				Home: filepath.Join(dir, "home"), SystemConfigDir: filepath.Join(dir, "etc"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, tc.manifest)})
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-			if got.Latest != tc.latest || got.Wanted != tc.latest {
+			if latestFor(got) != tc.latest || wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != tc.latest {
 				t.Errorf("Assess = %+v, want %s", got, tc.latest)
 			}
 			// Versions keeps what the limit leaves out, marked Unlisted:

@@ -208,18 +208,6 @@ type Assessment struct {
 	// range without an inclusive lower bound. It is the version the update
 	// policy starts from in place of Dependency.Resolved. Usually empty.
 	Resolved string `json:"resolved,omitempty"`
-	// Wanted is the highest published version the effective spec allows, as
-	// npm outdated reports it. Empty when the spec is not a version range.
-	//
-	// Deprecated: the update policy computes this from Versions. Wanted is
-	// removed once every caller uses Versions.
-	Wanted string `json:"wanted,omitempty"`
-	// Latest is the version the registry recommends (npm's latest dist-tag,
-	// a CDN's current version).
-	//
-	// Deprecated: the update policy computes this from Versions and
-	// Recommended. Latest is removed once every caller uses them.
-	Latest string `json:"latest,omitempty"`
 	// Deprecated is the deprecation message of the resolved version, or why
 	// it was yanked or retracted.
 	Deprecated string `json:"deprecated,omitempty"`
@@ -235,7 +223,7 @@ type Assessment struct {
 	SourceName string     `json:"-"`
 	Advisories []Advisory `json:"advisories"`
 	// Err is set when the registry could not answer for this dependency.
-	// Wanted, Latest, and Deprecated are then unknown.
+	// Versions and Deprecated are then unknown.
 	Err string `json:"error,omitempty"`
 	// AdvisoryErr is set when advisories could not be checked, though the
 	// registry answered: Advisories is then incomplete, but the versions

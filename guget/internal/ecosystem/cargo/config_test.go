@@ -173,7 +173,7 @@ func TestHTTPCAInfo(t *testing.T) {
 			a := newTestAdapter(t, Options{Index: srv.URL, Env: func(k string) string { return tc.env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-			if got.Wanted != tc.wanted {
+			if wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != tc.wanted {
 				t.Errorf("assessment = %+v", got)
 			}
 			if tc.wanted == "" && !strings.Contains(got.Err, "certificate") {
@@ -229,7 +229,7 @@ func TestHTTPProxy(t *testing.T) {
 			root := writeTree(t, files)
 			a := newTestAdapter(t, Options{Index: "http://index.invalid/", Env: func(k string) string { return tc.env[k] }, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
-			if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; got.Wanted != "1.0.9" {
+			if got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]; wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0.9" {
 				t.Errorf("assessment = %+v", got)
 			}
 		})
@@ -315,49 +315,6 @@ func msrvIndex(name string, versions ...[2]string) string {
 	return b.String()
 }
 
-func TestAssessVersionsRustVersion(t *testing.T) {
-	versions, err := parseIndexFile(strings.NewReader(msrvIndex("clap",
-		[2]string{"4.0.0", "1.60"}, [2]string{"4.0.32", "1.60"}, [2]string{"4.5.20", "1.74"}, [2]string{"5.0.0", "1.80"})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rv := func(s ...string) []rustVersion {
-		var out []rustVersion
-		for _, v := range s {
-			r, _ := parseRustVersion(v)
-			out = append(out, r)
-		}
-		return out
-	}
-	for _, tc := range []struct {
-		name, spec string
-		rust       []rustVersion
-		wanted     string
-	}{
-		{"no rust-version", "4.0", nil, "4.5.20"},
-		{"the resolver book's example", "4.0", rv("1.62"), "4.0.32"},
-		{"no allowed version fits: the newest", "4.2", rv("1.62"), "4.5.20"},
-		{"a version that fits every member wins", "4.0", rv("1.62", "1.80", "1.80"), "4.0.32"},
-		{"a tie goes to the newest", "4.0", rv("1.50", "1.80"), "4.5.20"},
-		{"every member fits", "4.0", rv("1.85", "1.80"), "4.5.20"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var got ecosystem.Assessment
-			assessVersions(&got, ecosystem.Dependency{EffectiveSpec: tc.spec}, versions, tc.rust)
-			if got.Wanted != tc.wanted || got.Latest != "5.0.0" {
-				t.Errorf("wanted %q latest %q, want %q and 5.0.0", got.Wanted, got.Latest, tc.wanted)
-			}
-		})
-	}
-	// A version that states no rust-version fits every toolchain.
-	unstated, _ := parseIndexFile(strings.NewReader(msrvIndex("x", [2]string{"1.0.0", "1.50"}, [2]string{"1.1.0", ""}, [2]string{"1.2.0", "1.99"})))
-	var got ecosystem.Assessment
-	assessVersions(&got, ecosystem.Dependency{EffectiveSpec: "1"}, unstated, rv("1.70"))
-	if got.Wanted != "1.1.0" {
-		t.Errorf("wanted = %q", got.Wanted)
-	}
-}
-
 func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	_, srv := newFakeIndex(t, map[string]string{"clap": msrvIndex("clap", [2]string{"4.0.32", "1.60"}, [2]string{"4.5.20", "1.74"})})
 	files := map[string]string{
@@ -385,7 +342,7 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	for i, p := range projects {
 		if w, ok := want[p.Name]; ok {
 			seen++
-			if got[i][0].Wanted != w || got[i][0].Latest != "4.5.20" {
+			if wantedFor("4.0", got[i][0]) != w || latestFor(got[i][0]) != "4.5.20" {
 				t.Errorf("%s: %+v, want wanted %s", p.Name, got[i][0], w)
 			}
 		}

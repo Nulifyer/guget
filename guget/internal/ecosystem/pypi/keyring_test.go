@@ -177,7 +177,7 @@ func TestKeyringCredentials(t *testing.T) {
 					}
 				}
 				if with {
-					if got.Err != "" || got.Wanted != "1.0" {
+					if got.Err != "" || wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0" {
 						t.Errorf("Assess = %+v", got)
 					}
 					if !corp.Authenticated {
@@ -267,7 +267,7 @@ func TestPipKeyringAfter401(t *testing.T) {
 		t.Errorf("keyring asked before a 401: %q", calls)
 	}
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.Err != "" || got.Wanted != "1.0" {
+	if got.Err != "" || wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.0" {
 		t.Errorf("Assess = %+v", got)
 	}
 	if regs := a.Registries(projects[0]); !regs[0].Authenticated {

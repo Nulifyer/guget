@@ -764,8 +764,8 @@ func TestOracleAssessLatestMatchesLibmanUpdate(t *testing.T) {
 			want := f.libmanLatest(t, provider, "stable", "1.2.0", false)
 			project := loadProject(t, a, workdir(t, `{"defaultProvider":"`+provider+`","libraries":[{"library":"stable@1.2.0","destination":"lib"}]}`))
 			got := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
-			if got.Err != "" || got.Latest != want {
-				t.Errorf("guget's latest = %q (%s), libman update picks %s", got.Latest, got.Err, want)
+			if got.Err != "" || latestFor(got) != want {
+				t.Errorf("guget's latest = %q (%s), libman update picks %s", latestFor(got), got.Err, want)
 			}
 			if pre := f.libmanLatest(t, provider, "stable", "1.2.0", true); pre != "2.0.0-rc.1" {
 				t.Errorf("libman update --pre picks %s", pre)

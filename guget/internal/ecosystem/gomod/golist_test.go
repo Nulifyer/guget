@@ -43,14 +43,17 @@ func TestGoListFallback(t *testing.T) {
 			a := New(Options{Env: envOf(tt.env), GoList: tt.opt, Run: run, HTTP: failingDoer{t}, OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 			project := managerProject(t, a, mod)
 			res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
-			type view struct{ Wanted, Latest, Deprecated, Source, Err string }
+			// Only u's choice: a, from updates.Choose, does not leave out
+			// +incompatible versions as the go command does.
+			type view struct{ Wanted, Deprecated, Source, Err string }
 			got := []view{}
-			for _, r := range res {
-				got = append(got, view{r.Wanted, r.Latest, r.Deprecated, r.Source, r.Err})
+			for j, r := range res {
+				current := project.Dependencies[j].Resolved
+				got = append(got, view{wantedFor(current, r), r.Deprecated, r.Source, r.Err})
 			}
 			want := []view{
-				{"v1.2.0", "v1.2.0", "use corp.example/lib2", "go list", ""},
-				{"v0.0.0-20240102030405-abcdefabcdef", "v0.0.0-20240102030405-abcdefabcdef", "", "go list", ""},
+				{"v1.2.0", "use corp.example/lib2", "go list", ""},
+				{"v0.0.0-20240102030405-abcdefabcdef", "", "go list", ""},
 				{Err: "go list: go list -m: module corp.example/gone: git ls-remote: exit status 128"},
 			}
 			if !reflect.DeepEqual(got, want) {

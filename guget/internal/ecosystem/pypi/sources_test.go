@@ -253,10 +253,10 @@ func TestUVIndexStrategy(t *testing.T) {
 				t.Errorf("warnings %q, confusion %q, want confusion %v", warnings, a.rulesFor(projects[0]).confusion, tc.confuse)
 			}
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0]
-			if got[0].Latest != tc.latest || got[0].Err != "" {
+			if latestFor(got[0]) != tc.latest || got[0].Err != "" {
 				t.Errorf("corp-utils = %+v, want latest %s", got[0], tc.latest)
 			}
-			if got[1].Latest != "2.32.0" {
+			if latestFor(got[1]) != "2.32.0" {
 				t.Errorf("requests = %+v", got[1])
 			}
 			for _, name := range pypi.asked() {
@@ -282,7 +282,7 @@ func TestPipMergesPrivateIndexes(t *testing.T) {
 		t.Errorf("warnings = %q, confusion %q", warnings, c)
 	}
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if got.Latest != "1.5" || got.Wanted != "1.5" {
+	if latestFor(got) != "1.5" || wantedFor(projects[0].Dependencies[0].EffectiveSpec, got) != "1.5" {
 		t.Errorf("Assess = %+v", got)
 	}
 	if len(pypi.asked()) > 0 {
@@ -319,7 +319,7 @@ func TestUVFlatIndex(t *testing.T) {
 	a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "pyproject.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	if got[0].Latest != "1.2" || got[1].Latest != "3.0" || got[2].Latest != "2.32.0" {
+	if latestFor(got[0]) != "1.2" || latestFor(got[1]) != "3.0" || latestFor(got[2]) != "2.32.0" {
 		t.Errorf("Assess = %+v", got)
 	}
 	if !reflect.DeepEqual(asked, []string{"/wheels/index.html"}) {

@@ -178,7 +178,7 @@ func TestGoAuth(t *testing.T) {
 				if !strings.Contains(r.Err, tt.wantErr) {
 					t.Errorf("Err = %q, want %q", r.Err, tt.wantErr)
 				}
-			} else if r.Err != "" || r.Latest != "v1.1.0" {
+			} else if r.Err != "" || latestFor("v1.0.0", r) != "v1.1.0" {
 				t.Errorf("got %+v", r)
 			}
 			if tt.check != nil {

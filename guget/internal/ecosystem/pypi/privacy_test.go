@@ -191,16 +191,16 @@ func TestAssessKeepsPrivateNamesPrivate(t *testing.T) {
 
 	out := ecosystem.AssessAll(context.Background(), a, projects)[0]
 	// requests: the lockfile proves PyPI served it, so OSV may see it.
-	if out[0].AdvisoryErr != "" || out[0].Latest != "2.32.3" {
+	if out[0].AdvisoryErr != "" || latestFor(out[0]) != "2.32.3" {
 		t.Errorf("requests = %+v", out[0])
 	}
 	// corp-utils: locked to the private index, looked up there alone.
-	if out[1].AdvisoryErr != "not checked: corp.test is not PyPI" || out[1].Latest != "1.5.0" || out[1].Source != "" {
+	if out[1].AdvisoryErr != "not checked: corp.test is not PyPI" || latestFor(out[1]) != "1.5.0" || out[1].Source != "" {
 		t.Errorf("corp-utils = %+v", out[1])
 	}
 	// unlocked: not in the lockfile, so it may be private; the private
 	// index is asked first, and PyPI answered.
-	if out[2].AdvisoryErr != "not checked: this project also installs from corp.test" || out[2].Latest != "1.0" || out[2].Source != DefaultIndex {
+	if out[2].AdvisoryErr != "not checked: this project also installs from corp.test" || latestFor(out[2]) != "1.0" || out[2].Source != DefaultIndex {
 		t.Errorf("unlocked = %+v", out[2])
 	}
 	if public.count("corp-utils") != 0 {
