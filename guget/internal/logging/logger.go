@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-var logStartTime = time.Now()
-
 type Level int
 
 const (
@@ -148,12 +146,15 @@ func logUseColor() bool {
 	return c.color && c.out == nil
 }
 
-// logTimestamp returns a relative timestamp like "+0.123s" showing seconds
-// since process start. This keeps log lines compact while making it easy to
-// see how long each step takes.
+// logTimestamp returns the local wall-clock time to the millisecond, like
+// "22:38:24.123", so a log file can be matched against what the user saw
+// and did. Durations are written in the entries that have one.
 func logTimestamp() string {
-	return fmt.Sprintf("+%.3fs", time.Since(logStartTime).Seconds())
+	return time.Now().Format(TimestampLayout)
 }
+
+// TimestampLayout is the time.Format layout of a log entry's timestamp.
+const TimestampLayout = "15:04:05.000"
 
 // render applies a level style, or returns s unchanged when there is none.
 func render(style func(string) string, s string) string {
