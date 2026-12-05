@@ -7,6 +7,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ui"
 	"github.com/nulifyer/guget/internal/ui/style"
+	ansi "github.com/nulifyer/guget/internal/ui/text"
 )
 
 func (p *projectPanel) Draw(r ui.Rect) string {
@@ -119,5 +120,28 @@ func projectTitle(item projectItem, width int) string {
 		return truncate(glyphAllProjects+" All", width)
 	}
 	name := strings.TrimSuffix(item.name, filepath.Ext(item.name))
-	return "◦ " + truncateMiddle(name, max(0, width-2))
+	return "◦ " + fitProjectName(name, max(0, width-2))
+}
+
+// fitProjectName shortens a project name to width cells. The last
+// dot-separated part tells sibling projects apart (Shop.Api, Shop.Api.Tests),
+// so it stays whole when it leaves room for a cell of the start, and the
+// start gives way: "Sho…Api", "S…Tests". A last part too long for that
+// keeps both ends.
+func fitProjectName(name string, width int) string {
+	total := ansi.StringWidth(name)
+	if total <= width {
+		return name
+	}
+	if width < 3 {
+		return truncate(name, width)
+	}
+	tail := width - 1 - (width-1)/2
+	if i := strings.LastIndex(name, "."); i > 0 {
+		if last := ansi.StringWidth(name[i+1:]); last > tail && last+2 <= width {
+			tail = last
+		}
+	}
+	head := width - 1 - tail
+	return ansi.Strip(ansi.Cut(name, 0, head)) + "…" + ansi.Strip(ansi.Cut(name, total-tail, total))
 }

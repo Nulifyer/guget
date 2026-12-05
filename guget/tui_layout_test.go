@@ -339,3 +339,55 @@ func TestNarrowPanelDoesNotWrapItsBorderOrHeading(t *testing.T) {
 		t.Fatalf("panel exceeded its frame: %dx%d", style.Width(panel), style.Height(panel))
 	}
 }
+
+// A short terminal keeps no blank hint rows for another panel's hints, and
+// the Projects panel still tells sibling projects apart.
+func TestShortTerminalKeepsNoBlankHintRows(t *testing.T) {
+	m, _ := shownApp(t)
+	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 20})
+	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+		m.focus = focus
+		m.relayout()
+		hints := m.footerHints()
+		if len(hints) > shortHintRows {
+			t.Errorf("focus %v: %d hint rows", focus, len(hints))
+		}
+		for i, line := range hints {
+			if len(line) == 0 {
+				t.Errorf("focus %v: hint row %d is blank of %d", focus, i, len(hints))
+			}
+		}
+		if lines := strings.Split(m.Render().Content, "\n"); len(lines) != 20 {
+			t.Errorf("focus %v: frame has %d rows", focus, len(lines))
+		}
+	}
+	// A taller terminal keeps the tallest panel's height for every focus.
+	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 30})
+	heights := map[int]bool{}
+	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+		m.focus = focus
+		heights[m.footerLines()] = true
+	}
+	if len(heights) != 1 {
+		t.Errorf("70x30: footer height changes with focus: %v", heights)
+	}
+}
+
+func TestProjectNamesKeepTheirLastPart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		width int
+		want  string
+	}{
+		{"Shop.Api", 7, "Sho…Api"},
+		{"Shop.Api.Tests", 7, "S…Tests"},
+		{"Shop.Api.Tests", 11, "Shop.…Tests"},
+		{"Contoso.Worker", 7, "Con…ker"},
+		{"requirements", 7, "req…nts"},
+		{"Shop.Api", 8, "Shop.Api"},
+	} {
+		if got := fitProjectName(tc.name, tc.width); got != tc.want || text.StringWidth(got) > tc.width {
+			t.Errorf("fitProjectName(%q, %d) = %q, want %q", tc.name, tc.width, got, tc.want)
+		}
+	}
+}

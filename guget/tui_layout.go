@@ -133,9 +133,18 @@ func packHints(keys []kv, width int) [][]kv {
 // fixed; ? help, and esc and q, which stop and quit, never do.
 var hintDropOrder = []string{"/", "^u/^a", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter"}
 
+// shortHintRows is the most key hint rows a short terminal gives up.
+const shortHintRows = 3
+
+// shortTerminal reports whether the terminal is too short to keep hint rows
+// that the focused panel does not use.
+func (m *App) shortTerminal() bool { return m.ctx.Height < 24 }
+
 // footerHints are the key hint lines. Their height is that of the tallest
 // panel's hints, so moving the focus between panels does not resize them;
-// hints that do not fit give way.
+// hints that do not fit give way. A short terminal keeps no blank rows for
+// another panel's hints: the height is the focused panel's, at most
+// shortHintRows.
 func (m *App) footerHints() [][]kv {
 	keys := m.footerKeys()
 	w := m.layoutWidth() - 4
@@ -149,8 +158,12 @@ func (m *App) footerHints() [][]kv {
 		return append(m.panelKeys(focus), kv{"esc", "stop"}, kv{"q", "quit"})
 	}
 	height := len(packHints(reference(m.focus), w))
-	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-		height = max(height, len(packHints(reference(focus), w)))
+	if m.shortTerminal() {
+		height = min(height, shortHintRows)
+	} else {
+		for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
+			height = max(height, len(packHints(reference(focus), w)))
+		}
 	}
 	for _, drop := range hintDropOrder {
 		if len(lines) <= height {
