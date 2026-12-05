@@ -138,32 +138,40 @@ type oracle struct {
 	t    *testing.T
 	tool *goTool
 	a    *Adapter
+	// run runs a command the way o.a does: with the go tool's environment.
+	run func(context.Context, ecosystem.Command) ([]byte, error)
 }
 
 func newOracle(t *testing.T) *oracle {
 	srv := newOracleProxy(t, oracleModules())
 	g := newGoTool(t, srv.URL)
 	o := &oracle{t: t, tool: g}
+	o.run = func(ctx context.Context, c ecosystem.Command) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
+		cmd.Dir = c.Dir
+		cmd.Env = append(append([]string{}, g.env...), c.Env...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("%v: %s", err, stderr.String())
+		}
+		return out, nil
+	}
 	o.a = New(Options{
 		HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(map[string]string{}),
-		OSV: osv.New(osv.Options{HTTP: doerFunc(func(*http.Request) (*http.Response, error) {
-			t.Error("a module on a test proxy was sent to OSV")
-			return nil, errors.New("no OSV in oracle tests")
-		})}),
-		Run: func(ctx context.Context, c ecosystem.Command) ([]byte, error) {
-			cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
-			cmd.Dir = c.Dir
-			cmd.Env = append(append([]string{}, g.env...), c.Env...)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if err != nil {
-				return nil, fmt.Errorf("%v: %s", err, stderr.String())
-			}
-			return out, nil
-		},
+		OSV: oracleOSV(t),
+		Run: o.run,
 	})
 	return o
+}
+
+// oracleOSV is an OSV client that fails the test when asked anything.
+func oracleOSV(t *testing.T) *osv.Client {
+	return osv.New(osv.Options{HTTP: doerFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("a module on a test proxy was sent to OSV")
+		return nil, errors.New("no OSV in oracle tests")
+	})})
 }
 
 // with is o reporting to t, for use in a subtest.
@@ -464,6 +472,49 @@ func TestOracleAssess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOracleGoListIncompatibleLatest checks a for modules guget asks the
+// go command about (GUGET_GO_LIST) against `go list -m -u`: the go
+// command's @latest decides whether +incompatible versions count.
+func TestOracleGoListIncompatibleLatest(t *testing.T) {
+	o := newOracle(t)
+	// guget sees GOPROXY=direct and asks the go command, which reaches the
+	// test proxy through its own environment.
+	o.a = New(Options{Env: envOf(map[string]string{"GOPROXY": "direct", "GOSUMDB": "off"}), GoList: true,
+		HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+			t.Errorf("guget fetched %s itself", r.URL)
+			return nil, errors.New("no HTTP")
+		}),
+		OSV: oracleOSV(t), Run: o.run})
+	dir, project := o.project(map[string]string{
+		"go.mod":  goMod("example.com/app", "1.21", "example.com/old v1.0.0", "example.com/legacy v1.0.0", "example.com/lib v1.1.0"),
+		"main.go": goSource("app"),
+	})
+	if len(project.Dependencies) != 3 {
+		t.Fatalf("dependencies = %+v", project.Dependencies)
+	}
+	got := ecosystem.AssessAll(context.Background(), o.a, []ecosystem.Project{project})[0]
+	byPath := map[string]goListModule{}
+	for _, m := range o.listModules(dir, "-u", "all") {
+		byPath[m.Path] = m
+	}
+	for i, dep := range project.Dependencies {
+		res := got[i]
+		if res.Err != "" || res.Source != sourceGoList {
+			t.Errorf("%s: source %q, error %q", dep.Name, res.Source, res.Err)
+			continue
+		}
+		m := byPath[dep.Name]
+		want := m.Version
+		if m.Update != nil {
+			want = m.Update.Version
+		}
+		if latest := latestFor(dep.Resolved, res); latest != want {
+			t.Errorf("%s %s: a = %s, go list -u says %s", dep.Name, dep.Resolved, latest, want)
+		}
+		t.Logf("%s %s: go list -u says %s", dep.Name, dep.Resolved, want)
 	}
 }
 

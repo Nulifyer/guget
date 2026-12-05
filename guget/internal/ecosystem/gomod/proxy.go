@@ -48,6 +48,10 @@ type moduleInfo struct {
 	retracts   []*modfile.Retract
 	// successor is "path/vN version" of the newest higher major found.
 	successor string
+	// legacy is legacyLatest's answer when the go command answered: it
+	// named a +incompatible version as @latest although the module has
+	// compatible ones.
+	legacy bool
 }
 
 type proxyClient struct {

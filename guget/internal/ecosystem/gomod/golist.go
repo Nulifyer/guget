@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,8 +74,8 @@ func (e *goEnv) goListSafe(path string) bool {
 
 // goListModule asks the go command, in project's directory, for the
 // versions of path: `go list -m -u -versions -json path@latest`, which
-// leaves out retracted versions and pseudo-versions and reports the
-// module's deprecation. It runs with GOTOOLCHAIN=local and GOFLAGS=-mod=mod,
+// leaves out retracted versions and pseudo-versions, reports the module's
+// deprecation, and names the version the go command takes as latest. It runs with GOTOOLCHAIN=local and GOFLAGS=-mod=mod,
 // and GOWORK=off for a go.mod, and writes nothing. The go command fetches
 // the module the way it always would, from version control for a private
 // module, with the user's git credentials.
@@ -119,6 +120,10 @@ func (a *Adapter) goListModule(ctx context.Context, project ecosystem.Project, p
 			info.versions = append(info.versions, doc.Version)
 		}
 		semver.Sort(info.versions)
+		// @latest follows the go command's rule for +incompatible
+		// versions (legacyLatest), so it answers that question too.
+		info.legacy = semver.Build(doc.Version) == "+incompatible" &&
+			slices.ContainsFunc(info.versions, func(v string) bool { return semver.Build(v) != "+incompatible" })
 		if len(info.versions) == 0 {
 			return nil, fmt.Errorf("%w by %s", errNotFound, sourceGoList)
 		}

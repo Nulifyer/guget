@@ -174,9 +174,10 @@ The go command fetches the module as it would for a build, with your own git
 credentials. It runs with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=mod`, and, for a
 `go.mod`, `GOWORK=off`, writes nothing, and is stopped after 60 seconds. The
 row's source is then `go list`. Its versions leave out retracted versions,
-as `go list -versions` does, and have no publication times. The go-version
-filter below does not apply to them. Advisories stay unchecked for private
-modules.
+as `go list -versions` does, and have no publication times. Whether `a`
+counts `+incompatible` versions follows the version the go command names
+as `@latest`. The go-version filter below does not apply to them.
+Advisories stay unchecked for private modules.
 
 Guget does not run the go command for a private module whose path the go
 command would send to a public service: one it checks against

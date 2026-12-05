@@ -117,3 +117,39 @@ func TestGoListKeepsPrivatePathsPrivate(t *testing.T) {
 		})
 	}
 }
+
+// TestGoListIncompatibleLatest: for a module the go command answers, a
+// follows the go command's @latest about +incompatible versions, as it
+// does through a proxy (TestAssessIncompatibleLatestFollowsTheGoCommand).
+func TestGoListIncompatibleLatest(t *testing.T) {
+	versions := `"Versions":["v1.0.0","v1.1.0","v2.0.0+incompatible","v3.0.0+incompatible"]`
+	run := func(_ context.Context, c ecosystem.Command) ([]byte, error) {
+		switch c.Argv[len(c.Argv)-1] {
+		case "corp.example/legacy@latest":
+			return []byte(`{"Path":"corp.example/legacy","Version":"v3.0.0+incompatible",` + versions + `}`), nil
+		case "corp.example/moved@latest":
+			return []byte(`{"Path":"corp.example/moved","Version":"v1.1.0",` + versions + `}`), nil
+		}
+		return nil, errors.New("unexpected " + strings.Join(c.Argv, " "))
+	}
+	a := New(Options{Env: envOf(map[string]string{"GOPRIVATE": "corp.example"}), GoList: true, Run: run, HTTP: failingDoer{t}, OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
+	project := managerProject(t, a, "module m\n\nrequire (\n\tcorp.example/legacy v1.0.0\n\tcorp.example/moved v1.0.0\n)\n")
+	res := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0]
+	want := map[string]struct{ u, a string }{
+		"corp.example/legacy": {"v1.1.0", "v3.0.0+incompatible"},
+		"corp.example/moved":  {"v1.1.0", "v1.1.0"},
+	}
+	for j, dep := range project.Dependencies {
+		r := res[j]
+		if r.Err != "" {
+			t.Fatalf("%s: %s", dep.Name, r.Err)
+		}
+		w := want[dep.Name]
+		if got := wantedFor(dep.Resolved, r); got != w.u {
+			t.Errorf("%s: u = %s, want %s", dep.Name, got, w.u)
+		}
+		if got := latestFor(dep.Resolved, r); got != w.a {
+			t.Errorf("%s: a = %s, want %s", dep.Name, got, w.a)
+		}
+	}
+}

@@ -101,7 +101,11 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				ms := settings[projects[r.i].Manifest]
 				excluded := ms.excluded[dep.Name]
-				p := assessFromInfo(res, dep.Resolved, refInfo, excluded, legacy && refProxy != "")
+				refLegacy := legacy
+				if refProxy == "" {
+					refLegacy = refInfo.legacy
+				}
+				p := assessFromInfo(res, dep.Resolved, refInfo, excluded, refLegacy)
 				if refProxy == "" {
 					// The go command answered; the proxy-only steps (a newer
 					// pseudo-version, go lines of candidate versions) do not
