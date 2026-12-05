@@ -235,6 +235,12 @@ func requestedText(r *model.Row) (text, tag string) {
 		text = r.Dep.EffectiveSpec
 	}
 	text = shortVersion(text)
+	if installedDiffers(r, text) {
+		// A bare requirement such as Cargo's 1.5.4 reads as the version
+		// in use; when the lockfile has moved past it, say so:
+		// "1.5.4 → 1.13.2".
+		text += " → " + shortVersion(r.Dep.Resolved)
+	}
 	switch {
 	case r.ReadOnly():
 		tag = "ro"
@@ -242,6 +248,18 @@ func requestedText(r *model.Row) (text, tag string) {
 		tag = viaTag(r.Dep.Via)
 	}
 	return text, tag
+}
+
+// installedDiffers reports whether r's lockfile installs a newer version
+// than its Requested text, a bare version, seems to say.
+func installedDiffers(r *model.Row, text string) bool {
+	if r.Dep.Role == ecosystem.RoleVendored || r.Diverged || r.LockBehind || r.Dep.Resolved == "" || r.Dep.Resolved != r.Current {
+		return false
+	}
+	if text == r.Dep.Resolved || text == "" || text[0] < '0' || text[0] > '9' {
+		return false
+	}
+	return !strings.ContainsAny(text, " ,<>=^~*|[]()")
 }
 
 // blockersTag follows the Available column's target when the update waits

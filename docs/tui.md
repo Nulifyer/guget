@@ -711,6 +711,8 @@ The Package column shows a tag after the name of a dependency that is not an
 ordinary runtime dependency. The Requested column shows the declared range.
 When the version comes from a shared entry, it shows that entry's value and a
 tag. A vendored library shows the version found in its files, or `?`.
+When a requirement written as a bare version, such as Cargo's `1.5.4`, is
+installed at a newer version, the column shows both: `1.5.4 → 1.13.2`.
 
 | Tag | Column | Meaning |
 | --- | --- | --- |
