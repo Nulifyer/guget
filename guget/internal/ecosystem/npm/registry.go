@@ -386,15 +386,21 @@ func publishedList(doc *packument, name string, gate *releaseGate, now time.Time
 	return out
 }
 
-// recommended is doc's latest dist-tag, the version npm installs for a new
-// dependency, when it names a published version; otherwise empty.
+// recommended is the version npm installs for a new dependency and shows
+// as npm outdated's Latest: doc's latest dist-tag, or, when that version is
+// deprecated, what npm-pick-manifest picks for "*" instead (the highest
+// version not deprecated). Empty when the tag names no published version.
 func recommended(doc *packument) string {
 	latest := doc.DistTags["latest"]
-	if _, ok := doc.Versions[latest]; !ok {
+	meta, ok := doc.Versions[latest]
+	if !ok {
 		return ""
 	}
 	if _, err := npmsemver.Parse(latest); err != nil {
 		return ""
+	}
+	if meta.isDeprecated() {
+		return pickVersion(doc, "*", func(string) bool { return true })
 	}
 	return latest
 }
