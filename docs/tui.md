@@ -752,7 +752,8 @@ When the version comes from a shared entry, it shows that entry's value and a
 tag. A vendored library shows the version found in its files, or `?`.
 When a requirement written as a bare version, such as Cargo's `1.5.4`, or a
 range, such as npm's `^5.3.3`, is installed at a newer version than it names,
-the column shows both: `1.5.4 → 1.13.2`, `^5.3.3 → 5.9.3`.
+the column shows both: `1.5.4 → 1.13.2`, `^5.3.3 → 5.9.3`. A narrow column
+cuts the request and keeps the installed version: `1.0.1… → 1.0.229`.
 
 | Tag | Column | Meaning |
 | --- | --- | --- |

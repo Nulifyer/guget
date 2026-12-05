@@ -81,11 +81,35 @@ func renderRequestedCell(r *model.Row, width int) string {
 		}
 		return padRight(truncate(cell, max(1, width-2-len(tag)))+" "+tagStyle.Render(tag), width)
 	}
-	if tag == "" {
-		return padRight(styleSubtle.Render(truncate(text, max(1, width-1))), width)
+	room := max(1, width-1)
+	if tag != "" {
+		room = max(1, width-2-len(tag))
 	}
-	text = truncate(text, max(1, width-2-len(tag)))
+	text = fitRequested(text, room)
+	if tag == "" {
+		return padRight(styleSubtle.Render(text), width)
+	}
 	return padRight(styleSubtle.Render(text)+" "+tagStyle.Render(tag), width)
+}
+
+// fitRequested cuts a Requested cell to room cells. A cell that shows the
+// installed version after an arrow keeps that version whole and cuts what
+// was requested: "1.0.1… → 1.0.229", then "→ 1.0.229"; the arrow is there
+// to show the installed version, and the detail has the request in full.
+func fitRequested(text string, room int) string {
+	if style.Width(text) <= room {
+		return text
+	}
+	if spec, installed, ok := strings.Cut(text, " → "); ok {
+		arrow := " → " + installed
+		if specRoom := room - style.Width(arrow); specRoom >= 4 {
+			return clipText(spec, specRoom) + arrow
+		}
+		if short := "→ " + installed; style.Width(short) <= room {
+			return short
+		}
+	}
+	return truncate(text, room)
 }
 
 type packageColumnLayout struct {

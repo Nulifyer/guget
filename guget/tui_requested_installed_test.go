@@ -86,3 +86,23 @@ func TestAvailableDropsTheTargetAlreadyInstalled(t *testing.T) {
 		}
 	}
 }
+
+// A narrow Requested column cuts the request, never the installed version
+// the arrow is there to show.
+func TestRequestedCellKeepsTheInstalledVersion(t *testing.T) {
+	cases := []struct {
+		text string
+		room int
+		want string
+	}{
+		{"1.0.150 → 1.0.229", 17, "1.0.150 → 1.0.229"},
+		{"1.0.150 → 1.0.229", 16, "1.0.1… → 1.0.229"},
+		{"^5.3.3 → 5.9.3", 11, "→ 5.9.3"},
+		{">=1.0, <2.0.0", 9, ">=1.0,..."},
+	}
+	for _, tc := range cases {
+		if got := text.Strip(fitRequested(tc.text, tc.room)); got != tc.want {
+			t.Errorf("fitRequested(%q, %d) = %q, want %q", tc.text, tc.room, got, tc.want)
+		}
+	}
+}
