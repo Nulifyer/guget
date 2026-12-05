@@ -190,10 +190,11 @@ func (s *ecoVersionPicker) Render() string {
 			}
 		}
 		if selected && knowsCompat {
-			if usable {
-				extras += styleGreen.Render(" ✓")
-			} else {
+			switch {
+			case !usable:
 				extras += styleRed.Render(" ✗")
+			case v.Compat != ecosystem.Unchecked:
+				extras += styleGreen.Render(" ✓")
 			}
 		}
 		text := rowStyle.Render(prefix+v.Version) + extras

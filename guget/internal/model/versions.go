@@ -120,11 +120,13 @@ func findVersion(v ecosystem.Versioning, list []ecosystem.PublishedVersion, vers
 }
 
 // worseCompat is the less usable of two compatibilities; unknown counts as
-// compatible.
+// compatible, and unchecked as worse than fallback.
 func worseCompat(a, b ecosystem.Compatibility) ecosystem.Compatibility {
 	rank := func(c ecosystem.Compatibility) int {
 		switch c {
 		case ecosystem.Incompatible:
+			return 4
+		case ecosystem.Unchecked:
 			return 3
 		case ecosystem.Fallback:
 			return 2

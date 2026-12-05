@@ -363,9 +363,9 @@ version:
 - Guget reads the `go.mod` of the candidates from the newest down, and
   stops at the first that fits. When none fits, `u` offers nothing, and `a`
   still offers its version.
-  <!-- TODO: go-line probe limit. Guget reads at most 16 go.mod files. When
-  all 16 need a newer Go, u offers the next older candidate, whose go.mod
-  it has not read. Before updates.Choose, u offered nothing then. -->
+- Guget reads at most 16 `go.mod` files for a module. When all 16 need a
+  newer Go, `u` offers nothing, even though an older candidate whose
+  `go.mod` Guget did not read might fit.
 - For a `go.work` replacement, the limit comes from the `go.work`.
 
 `a` ignores the `go` line, so it still offers a version that needs a newer

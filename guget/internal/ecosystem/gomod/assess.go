@@ -20,7 +20,7 @@ import (
 )
 
 // maxCompatProbes bounds the .mod files guget reads per module looking for
-// a wanted version whose go line the project allows (compatibleWanted).
+// a version whose go line the project allows (probeGoLines).
 const maxCompatProbes = 16
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
@@ -113,8 +113,11 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				served[r.i][r.j] = refProxy
 				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
-				a.compatibleWanted(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
-				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit), p.wanted, p.latest)
+				unchecked := ""
+				if a.probeGoLines(ctx, p.wanted, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit) {
+					unchecked = dep.Resolved
+				}
+				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit, unchecked), p.wanted, p.latest)
 				// a stops at what the go command upgrades to, which leaves
 				// +incompatible majors out of a module with a go.mod.
 				res.Recommended = p.latest
@@ -224,15 +227,18 @@ func projectVersions(base []ecosystem.PublishedVersion, info *moduleInfo, exclud
 // goLineCompat judges a version of path by the go line of its go.mod, for
 // the go.mod files proxy already served: a go line newer than limit is
 // Incompatible, since `go get` would raise the project's own to it. A
-// version whose go.mod guget has not read stays CompatUnknown; nothing is
-// fetched for it. nil when limit is empty.
-func (a *Adapter) goLineCompat(proxy, path, limit string) func(string) ecosystem.Compatibility {
+// version whose go.mod guget has not read stays CompatUnknown, or is
+// Unchecked when it is newer than unchecked (probeGoLines stopped short);
+// nothing is fetched for it. nil when limit is empty.
+func (a *Adapter) goLineCompat(proxy, path, limit, unchecked string) func(string) ecosystem.Compatibility {
 	if limit == "" {
 		return nil
 	}
 	return func(v string) ecosystem.Compatibility {
 		line, ok := a.client.cachedGoLine(proxy, path, v)
 		switch {
+		case !ok && unchecked != "" && semver.Compare(v, unchecked) > 0:
+			return ecosystem.Unchecked
 		case !ok:
 			return ecosystem.CompatUnknown
 		case line == "" || (version.IsValid(line) && version.Compare(line, limit) <= 0):
@@ -328,47 +334,49 @@ func (a *Adapter) excludes(projects []ecosystem.Project) map[string]map[string]m
 	return out
 }
 
-// compatibleWanted keeps p.wanted, the safe update, within the project's
-// go line: Go's counterpart of NuGet's framework compatibility. Since Go
-// 1.21 `go get` raises the main module's go line to the highest go line of
-// the modules it selects (https://go.dev/doc/toolchain#get), so a version
-// whose go.mod asks for a newer go than limit is no safe update. p.wanted
-// becomes the newest version choose would offer whose go line does not
-// exceed limit, or current when none within maxCompatProbes does. A go.mod
-// with no go line, or one guget cannot read, does not hold a version back.
-// p.latest stays as it is. The go.mod files it reads are the go lines
-// goLineCompat later finds in the cache.
-func (a *Adapter) compatibleWanted(ctx context.Context, p *picks, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) {
-	if limit == "" || !semver.IsValid(current) || p.wanted == "" || p.wanted == current {
-		return
+// probeGoLines reads the go.mod files goLineCompat judges u's candidates
+// by: Go's counterpart of NuGet's framework compatibility. Since Go 1.21
+// `go get` raises the main module's go line to the highest go line of the
+// modules it selects (https://go.dev/doc/toolchain#get), so a version whose
+// go.mod asks for a newer go than limit is Incompatible. It reads the
+// versions choose would offer for a requirement on current, newest first
+// from start (p.wanted), until one's go line does not exceed limit. A
+// go.mod with no go line, or one guget cannot read, fits.
+//
+// It reads at most maxCompatProbes files, and reports whether it stopped
+// there with versions newer than current still unread. Those are then
+// Unchecked rather than CompatUnknown, so that u does not offer a version
+// it knows nothing about while every newer one it read needs a newer go.
+func (a *Adapter) probeGoLines(ctx context.Context, start, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) (exhausted bool) {
+	if limit == "" || !semver.IsValid(current) || start == "" || start == current {
+		return false
 	}
 	skip := map[string]bool{}
 	for v := range excluded {
 		skip[v] = true
 	}
-	wanted := p.wanted
+	next := start
 	for range maxCompatProbes {
-		if wanted == current {
-			break
+		if next == current {
+			return false
 		}
-		line, err := a.client.goLine(ctx, proxy, path, wanted)
+		line, err := a.client.goLine(ctx, proxy, path, next)
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		if err != nil || line == "" || !version.IsValid(line) || version.Compare(line, limit) <= 0 {
-			p.wanted = wanted
-			return
+			return false
 		}
-		skip[wanted] = true
-		wanted, _ = choose(current, info, skip, false) // legacy changes only latest
+		skip[next] = true
+		next, _ = choose(current, info, skip, false) // legacy changes only latest
 	}
-	p.wanted = current
+	return next != current
 }
 
 // picks are Assess's own choices for one requirement (choose): wanted, the
 // best version in current's major, and latest, the best of the module
-// path. They are not part of the assessment: compatibleWanted reads the
-// go.mod files of the versions wanted passes through, and projectVersions
+// path. They are not part of the assessment: probeGoLines starts at
+// wanted, and projectVersions
 // adds either one to the version list when the list lacks it (a
 // pseudo-version from @latest, or the one in use).
 type picks struct{ wanted, latest string }

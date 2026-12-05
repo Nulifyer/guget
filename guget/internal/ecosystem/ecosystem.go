@@ -719,7 +719,19 @@ const (
 	// matching target framework, a requires-python or rust-version the
 	// project does not meet.
 	Incompatible
+	// Unchecked is a version the adapter stopped short of checking, after
+	// every newer one it checked was Incompatible: Go's go-line probes are
+	// bounded. Nothing is known against it, but unlike CompatUnknown it
+	// does not count as compatible, so the compatible policies pass it
+	// over.
+	Unchecked
 )
+
+// Disqualifies reports whether the compatible policies pass over a version
+// with compatibility c: Incompatible or Unchecked.
+func (c Compatibility) Disqualifies() bool {
+	return c == Incompatible || c == Unchecked
+}
 
 func (c Compatibility) String() string {
 	switch c {
@@ -729,6 +741,8 @@ func (c Compatibility) String() string {
 		return "fallback"
 	case Incompatible:
 		return "incompatible"
+	case Unchecked:
+		return "unchecked"
 	}
 	return "unknown"
 }

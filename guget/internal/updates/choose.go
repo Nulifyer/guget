@@ -108,9 +108,10 @@ type PrereleaseFallback interface {
 //     qualifying stable newer than it is listed, then takes the newest
 //     stable.
 //  3. Under the compatible policies a version qualifies only when Compat is
-//     not Incompatible and, unless PastSpec, every non-pinned floor's spec
-//     matches it. With a PrereleaseFallback Versioning, a spec no listed,
-//     usable final release matches lets prereleases in.
+//     neither Incompatible nor Unchecked and, unless PastSpec, every
+//     non-pinned floor's spec matches it. With a PrereleaseFallback
+//     Versioning, a spec no listed, usable final release matches lets
+//     prereleases in.
 //  4. Under stable, spec and compatibility do not count, and no version past
 //     Recommended does.
 //  5. An update never moves a floor down.
@@ -287,7 +288,7 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 			continue
 		}
 		compat := c.compatOf(i)
-		if checks && compat == ecosystem.Incompatible {
+		if checks && compat.Disqualifies() {
 			continue
 		}
 		if capped && c.newer(v.Version, c.in.Recommended) {
@@ -348,7 +349,7 @@ func (c *chooser) specChecks(p Policy) specChecks {
 // spec: pip's test for whether a spec takes prereleases.
 func (c *chooser) finalMatches(spec string) bool {
 	for i, v := range c.in.Versions {
-		if v.Unlisted || c.in.V.Prerelease(v.Version) || c.compatOf(i) == ecosystem.Incompatible {
+		if v.Unlisted || c.in.V.Prerelease(v.Version) || c.compatOf(i).Disqualifies() {
 			continue
 		}
 		if m, ok := c.in.V.Matches(spec, v.Version); ok && m {

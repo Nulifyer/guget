@@ -14,7 +14,8 @@ import (
 
 // versions builds a version list, newest first, from specs in any order: a
 // "!" suffix marks a version unlisted, "~x" incompatible, "~f" usable
-// through a fallback, "~c" compatible; otherwise Compat is unknown.
+// through a fallback, "~c" compatible, "~u" unchecked; otherwise Compat is
+// unknown.
 func versions(v ecosystem.Versioning, specs ...string) []ecosystem.PublishedVersion {
 	var out []ecosystem.PublishedVersion
 	for _, spec := range specs {
@@ -28,6 +29,8 @@ func versions(v ecosystem.Versioning, specs ...string) []ecosystem.PublishedVers
 			p.Compat = ecosystem.Fallback
 		case "c":
 			p.Compat = ecosystem.Compatible
+		case "u":
+			p.Compat = ecosystem.Unchecked
 		}
 		p.Version, p.Prerelease = version, v.Prerelease(version)
 		out = append(out, p)
@@ -100,6 +103,10 @@ func TestChoose(t *testing.T) {
 			updates.Offer{Candidate: "2.0.0", Compat: ecosystem.Fallback, Update: "2.0.0", Latest: "2.0.0", LatestCompat: ecosystem.Fallback, LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},
 		{"nothing compatible", nuget, []string{"1.0.0~x", "2.0.0~x"}, []updates.Floor{floor("1.0.0", "1.0.0")}, true, "", updates.CompatibleStable,
 			updates.Offer{Latest: "2.0.0", LatestCompat: ecosystem.Incompatible, LatestUpdate: "2.0.0", LatestChange: major, Skipped: "2.0.0"}},
+		{"unchecked versions are not offered", semver, []string{"1.0.0", "1.1.0~u", "1.2.0~x"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.CompatibleStable,
+			updates.Offer{Candidate: "1.0.0", Latest: "1.2.0", LatestCompat: ecosystem.Incompatible, LatestUpdate: "1.2.0", LatestChange: minor, Skipped: "1.2.0"}},
+		{"stable takes an unchecked version", semver, []string{"1.0.0", "1.1.0~u"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, false, "", updates.Stable,
+			updates.Offer{Candidate: "1.1.0", Compat: ecosystem.Unchecked, Update: "1.1.0", Latest: "1.1.0", LatestCompat: ecosystem.Unchecked, LatestUpdate: "1.1.0", UpdateChange: minor, LatestChange: minor}},
 		// Pins and specs.
 		{"a pin's spec does not limit u", semver, []string{"1.0.0", "2.0.0"}, []updates.Floor{pin("1.0.0", "1.0.0")}, false, "", updates.CompatibleStable,
 			updates.Offer{Candidate: "2.0.0", Update: "2.0.0", Latest: "2.0.0", LatestUpdate: "2.0.0", UpdateChange: major, LatestChange: major}},

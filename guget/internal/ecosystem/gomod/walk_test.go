@@ -3,8 +3,10 @@ package gomod
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -230,6 +232,63 @@ func TestCompatibleWanted(t *testing.T) {
 				t.Errorf("lib Versions = %s\nwant %s", got, tt.compat)
 			}
 		})
+	}
+}
+
+// TestGoLineProbeLimit checks that u offers nothing when the newest
+// maxCompatProbes candidates all need a newer go: the versions guget did
+// not read are Unchecked, neither offered nor called Incompatible.
+func TestGoLineProbeLimit(t *testing.T) {
+	const path = "github.com/acme/busy"
+	lib := fakeModule{mods: map[string]string{}}
+	var probed []string
+	for minor := 0; minor <= maxCompatProbes+4; minor++ {
+		v := fmt.Sprintf("v1.%d.0", minor)
+		lib.list = append(lib.list, v)
+		goLine := "1.30"
+		if minor <= 4 {
+			goLine = "1.20" // fits, but more than maxCompatProbes versions down
+		}
+		lib.mods[v] = "module " + path + "\n\ngo " + goLine + "\n"
+		if minor > 4 {
+			probed = append(probed, v)
+		}
+	}
+	if len(probed) != maxCompatProbes {
+		t.Fatalf("%d versions above the fitting ones, want %d", len(probed), maxCompatProbes)
+	}
+	proxy, srv := newFakeProxy(t, map[string]fakeModule{path: lib})
+	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
+	project := managerProject(t, a, "module m\n\ngo 1.21\n\nrequire "+path+" v1.0.0\n")
+	r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
+	if r.Err != "" {
+		t.Fatal(r.Err)
+	}
+	offer := offerAt("v1.0.0", r)
+	if offer.Candidate != "v1.0.0" || offer.Update != "" {
+		t.Errorf("u offers %q (candidate %q), want nothing", offer.Update, offer.Candidate)
+	}
+	if offer.Latest != fmt.Sprintf("v1.%d.0", maxCompatProbes+4) {
+		t.Errorf("a offers %q", offer.Latest)
+	}
+	for _, v := range r.Versions {
+		want := ecosystem.Unchecked
+		switch {
+		case slices.Contains(probed, v.Version):
+			want = ecosystem.Incompatible
+		case v.Version == "v1.0.0":
+			want = ecosystem.CompatUnknown
+		}
+		if v.Compat != want {
+			t.Errorf("%s is %s, want %s", v.Version, v.Compat, want)
+		}
+	}
+	proxy.mu.Lock()
+	defer proxy.mu.Unlock()
+	for _, v := range []string{"v1.4.0", "v1.1.0"} {
+		if n := proxy.hits["/"+path+"/@v/"+v+".mod"]; n != 0 {
+			t.Errorf("read %s's go.mod %d times, past the probe limit", v, n)
+		}
 	}
 }
 
