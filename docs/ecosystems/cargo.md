@@ -308,25 +308,39 @@ such as `">=1, <2"`.
 
 Guget follows Cargo's version rules:
 
-- **Wanted** is the newest version the requirement allows that is not
-  yanked. Cargo's resolver locks the same version for a new lockfile.
-- When the workspace uses resolver 3, Wanted also follows `rust-version`.
-  A workspace uses resolver 3 when it sets `resolver = "3"` or its root
-  package uses edition 2024 or later. Wanted is then the newest allowed
-  version whose index entry needs a Rust no newer than the packages'
-  `rust-version`. When packages in the workspace declare different
-  versions, the version that suits the most packages wins. When no allowed
-  version fits, Wanted is the newest allowed version, as in Cargo. A
-  version whose index entry names no Rust version fits any.
-  `resolver.incompatible-rust-versions = "fallback"` turns this on for
-  older resolvers, and `"allow"` turns it off. Guget does not ask `rustc`
-  for its version when no package declares `rust-version`.
+- `u` offers the newest version the requirement allows that is not yanked.
+  Cargo's resolver locks the same version for a new lockfile.
 - A requirement allows a prerelease only when it names a prerelease of the
   same `major.minor.patch`, as Cargo requires. `^1.3.0-beta.1` allows
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
-- **Latest** is the newest stable version that is not yanked, or the newest
-  prerelease when the crate has no stable version. That is the version
-  `cargo add` picks. It ignores `rust-version`.
+- An exact pin such as `"=1.2.3"` does not hold `u` back: `u` offers the
+  newest stable version, as `a` does, but still follows `rust-version`.
+  Updates from All Projects leave pins where they are.
+- When the workspace uses resolver 3, `u` also follows `rust-version`. A
+  workspace uses resolver 3 when it sets `resolver = "3"` or its root
+  package uses edition 2024 or later.
+  `resolver.incompatible-rust-versions = "fallback"` turns this on for
+  older resolvers, and `"allow"` turns it off. `u` then passes over
+  versions whose index entry needs a Rust newer than the package's own
+  `rust-version`, declared or inherited from `[workspace.package]`. A
+  version whose index entry names no Rust version fits any. A package that
+  declares no `rust-version` is not checked; Guget does not ask `rustc` for
+  its version.
+- When no allowed version fits `rust-version`, `u` offers nothing. Cargo
+  then falls back to the newest allowed version.
+- In All Projects, a crate that several packages use is offered a version
+  that fits the `rust-version` of every one of them.
+  <!-- TODO: rust-version. Before updates.Choose, guget followed Cargo here:
+  it preferred the version that suited the most packages in the workspace,
+  and fell back to the newest allowed version when none fit. Step 14
+  removed that (rustFits). -->
+- `a` offers the newest stable version that is not yanked, and ignores
+  `rust-version`. In a package without `rust-version`, that is the version
+  `cargo add` picks. A requirement written at a prerelease, such as
+  `"1.0.0-rc.1"`, follows newer prereleases until a stable version newer
+  than it is published.
+- With `update-target` set to `stable`, `u` writes what `a` does. See
+  [update target](../settings.md#update-target).
 - An installed version that was yanked is marked deprecated. For a
   crates.io crate, the mark includes the reason given when the version was
   yanked, once Guget has fetched the crate's details.
@@ -411,9 +425,10 @@ delete `config`.
 setting in `.cargo/config.toml`, or the `CARGO_HTTP_CAINFO` or
 `CARGO_HTTP_PROXY` variable. Cargo fails on the same setting.
 
-**Wanted is older than the newest version the requirement allows.** The
-newer versions need a newer Rust than the workspace's `rust-version`. Raise
-`rust-version`, or set `resolver.incompatible-rust-versions = "allow"`.
+**`u` offers an older version than the newest one the requirement allows,
+or nothing.** The newer versions need a newer Rust than the package's
+`rust-version`. Raise `rust-version`, or set
+`resolver.incompatible-rust-versions = "allow"`.
 
 **Search finds only one crate, or nothing.** The registry has no web API, so
 Guget looks up the exact name. Type the crate's full name.

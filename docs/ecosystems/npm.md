@@ -385,13 +385,23 @@ that npm ships:
 
 - Ranges are read in node-semver's loose mode, as npm reads dependency
   ranges, so `01.2.3` and `1.2.3beta` work.
-- **Wanted** is the version npm would install for the range: the `latest`
-  tag when the range allows it and it is not deprecated, otherwise the
-  highest version the range allows, preferring versions that are not
-  deprecated. This is `npm outdated`'s `Wanted`.
-- **Latest** is the version `*` would install: the `latest` tag, or, when
-  that version is deprecated or held back by a release-age gate, the
-  highest release that is not. This is `npm outdated`'s `Latest`.
+- `u` offers the newest stable version the range allows. An exact version
+  such as `"1.2.3"` allows only itself, so `u` offers nothing for it. A
+  range written at a prerelease, such as `^2.0.0-beta.1`, takes newer
+  `2.0.0` prereleases until a stable version the range allows is
+  published.
+- `a` offers the `latest` tag, or, when that version is deprecated, the
+  highest stable version that is not. This is `npm outdated`'s `Latest`.
+  `a` never goes past it. When a release-age gate holds it back, `a` offers
+  the newest older stable version the gate allows. When `u` offers a newer
+  version than this, `a` writes that one.
+- `u` can differ from `npm outdated`'s `Wanted`. npm prefers the `latest`
+  tag when the range allows it, and passes over deprecated versions while
+  another one fits. `u` does neither: it takes the newest version the range
+  allows. A package that publishes 1.3.0 but leaves `latest` on 1.2.0 gets
+  `Wanted` 1.2.0 from `npm outdated` for `^1.0.0`, and 1.3.0 from `u`.
+- With `update-target` set to `stable`, `u` writes what `a` does. See
+  [update target](../settings.md#update-target).
 - An installed version that is deprecated is marked deprecated, with the
   registry's message.
 

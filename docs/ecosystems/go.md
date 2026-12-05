@@ -328,25 +328,29 @@ suggests `go work edit -dropreplace=<path>`.
 or the replacement version of a `go.work` `replace`, and change nothing else.
 `go.mod` names one exact version, so the version replaces the old one.
 
-Guget offers the versions the go command would. **Latest**, which `a`
-writes, is what `go list -m -u` reports as the update:
+Guget offers the versions the go command would. `a` writes what
+`go get -u` and `go list -m -u` upgrade to:
 
 - The newest release that is neither retracted nor excluded and is not older
   than the current version. A prerelease is offered only when the current
   version is itself a prerelease or pseudo-version and no release reaches it.
-- `+incompatible` versions are offered only when the current version is one,
-  or when the module has nothing else.
+- `+incompatible` versions count only when the current version is one, when
+  the module has nothing else, or when the module's newest version without
+  `+incompatible` that is not retracted has no `go.mod` of its own. A
+  `go.mod` there means the author moved to major-version paths such as
+  `/v2`, and the go command then leaves `+incompatible` versions out.
 - For a module at a pseudo-version that no tag reaches, the version the
   proxy's `@latest` names, when it is newer. That is usually a newer
   pseudo-version.
 
-**Wanted**, which `u` writes, is the safe update: the newest of those
-versions with the same major version whose own `go.mod` does not ask for a
-newer Go than your project. It is Go's counterpart of the framework
-compatibility Guget checks for NuGet packages. Since Go 1.21, `go get` and
-`go mod tidy` raise your `go` line to the highest `go` line of the modules
-they select, so a version that needs a newer Go would change your
-project's minimum Go version:
+`u` writes the safe update: the newest of those versions in the current
+major version whose own `go.mod` does not ask for a newer Go than your
+project. It takes a `+incompatible` version only when the current version is
+one. The `go` line check is Go's counterpart of the framework compatibility
+Guget checks for NuGet packages. Since Go 1.21, `go get` and `go mod tidy`
+raise your `go` line to the highest `go` line of the modules they select, so
+a version that needs a newer Go would change your project's minimum Go
+version:
 
 - The limit is your `go.mod`'s `go` line, or its `toolchain` line when that
   names a newer release. With `go 1.21` and `toolchain go1.22.3`, a module
@@ -356,13 +360,17 @@ project's minimum Go version:
   `go 1.21.0`, so with `go 1.21` a module that says `go 1.21.0` is held back.
 - A version whose `go.mod` has no `go` line, or that Guget cannot read, is
   not held back. A project with no `go` line holds nothing back.
-- Guget reads the `go.mod` of the candidates from the newest down, up to 16
-  of them. When none fits, Wanted is the current version: `u` writes
-  nothing, and `a` still offers Latest.
+- Guget reads the `go.mod` of the candidates from the newest down, and
+  stops at the first that fits. When none fits, `u` offers nothing, and `a`
+  still offers its version.
+  <!-- TODO: go-line probe limit. Guget reads at most 16 go.mod files. When
+  all 16 need a newer Go, u offers the next older candidate, whose go.mod
+  it has not read. Before updates.Choose, u offered nothing then. -->
 - For a `go.work` replacement, the limit comes from the `go.work`.
 
-Latest is not filtered, so a version that needs a newer Go still shows as
-Latest, and `a` writes it.
+`a` ignores the `go` line, so it still offers a version that needs a newer
+Go, and writes it. With `update-target` set to `stable`, `u` writes what `a`
+does. See [update target](../settings.md#update-target).
 
 A newer major version lives at another path, such as `example.com/lib/v3`,
 so changing the version cannot reach it. The detail panel names it, such as

@@ -76,7 +76,7 @@ A requirements file can include others, and Guget reads them as pip does:
   for it to appear.
 - Index options apply to the whole project, whichever file sets them: the
   last `-i` wins, and every `--extra-index-url` adds an index.
-- **Wanted** is the newest version that fits both the requirement and its
+- `u` offers the newest version that fits both the requirement and its
   constraints. Guget refuses an update that a constraint rules out, and
   names the constraint. `guget add` refuses a package that an included file
   already lists, and names that file.
@@ -336,26 +336,35 @@ PEP 440 allows.
 Guget follows PEP 440 as pip's `packaging` library 26 reads it, and as uv
 and Poetry choose versions:
 
-- **Wanted** is the newest version the requirement allows. Prereleases count
-  when the requirement names one, or when no final release fits. Yanked
-  versions count only for an exact `==` pin.
-- One case differs between tools, and Guget follows the project's tool. When
-  the only final release that fits is yanked, pip finds nothing, because it
-  rules out prereleases before it drops yanked versions. uv and Poetry drop
-  the yanked version first and pick the prerelease.
-- **Wanted** also leaves out versions that cannot install on the project's
-  oldest Python: the lower bound of `requires-python` in `[project]`, or of
+- `u` offers the newest version the requirement allows. A requirement
+  written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
+  until a final release newer than it is published. Other requirements
+  take prereleases only when no final release fits that Guget could offer.
+  `u` and `a` never offer a yanked version.
+- When the only final release that fits is yanked, `u` offers the
+  prerelease, as uv and Poetry pick. pip finds nothing there, because it
+  rules out prereleases before it drops yanked versions. Guget does not
+  follow pip in this case, whatever the project's tool.
+- An exact pin such as `==2.31.0` does not hold `u` back: `u` offers the
+  newest final release, as `a` does, but still follows the project's
+  Python. Updates from All Projects leave pins where they are.
+- `u` also leaves out versions that cannot install on the project's oldest
+  Python: the lower bound of `requires-python` in `[project]`, or of
   Poetry's `python` dependency. A version qualifies when one of its files
   has no `Requires-Python` or one that admits that Python. Indexes give
   `Requires-Python` in both the JSON and HTML forms.
-- **Latest** is the newest final release that is not yanked, or the newest
-  prerelease when the package has no final release. It ignores the
-  project's Python.
+- `a` offers the newest final release that is not yanked, and ignores the
+  requirement and the project's Python. A requirement written at a
+  prerelease follows prereleases as for `u`. When `u` offers a newer
+  version than that, `a` writes the same version as `u`.
+- With `update-target` set to `stable`, `u` writes what `a` does. See
+  [update target](../settings.md#update-target).
 - An installed version that was yanked is marked deprecated, with the
   reason.
 
 A project can refuse releases newer than a date, and Guget leaves those
-versions out of Wanted, Latest, and the version list, as the tool does:
+versions out of what `u` and `a` offer and out of the version list, as the
+tool does:
 
 - **uv:** `exclude-newer` in `[tool.uv]` or `uv.toml`, or
   `UV_EXCLUDE_NEWER`. It takes a timestamp such as `2026-01-01T00:00:00Z`,
