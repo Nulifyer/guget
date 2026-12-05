@@ -851,20 +851,26 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		}
 		title += ")"
 		why := ecoGraphWhy(g, p.project.Ecosystem, selected)
-		draw := func(width int, report *ecoTransitiveReport) string {
+		body := func(width int, vulnerable map[int]bool) string {
 			var sb strings.Builder
-			var vulnerable map[int]bool
-			if report == nil {
-				sb.WriteString(styleMuted.Render("Checking transitive packages for vulnerabilities...") + "\n\n")
-			} else {
-				sb.WriteString(renderEcoTransitive(*report, p.project.Ecosystem, width) + "\n")
-				vulnerable = report.vulnerable
-			}
 			if why != nil {
 				sb.WriteString(renderEcoWhy(g, selected, why, width) + "\n")
 			}
 			sb.WriteString(renderEcoGraphMarked(g, width, vulnerable))
 			return sb.String()
+		}
+		// While the check runs, the tree is redrawn on every spinner
+		// tick for the spinner's sake; the tree itself is drawn once per
+		// width.
+		pendingWidth, pendingBody := -1, ""
+		draw := func(width int, report *ecoTransitiveReport) string {
+			if report == nil {
+				if width != pendingWidth {
+					pendingWidth, pendingBody = width, body(width, nil)
+				}
+				return m.transitiveCheckingLine() + "\n\n" + pendingBody
+			}
+			return renderEcoTransitive(*report, p.project.Ecosystem, width) + "\n" + body(width, report.vulnerable)
 		}
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
@@ -883,6 +889,8 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 		return nil
 	}
 	s.loading = false
+	// More work for the overlay keeps its spinner turning (spinnerTick).
+	s.pending = msg.err == nil && msg.next != nil
 	s.err = msg.err
 	if msg.err != nil {
 		s.err = fmt.Errorf("%s", logging.RedactCredentials(msg.err.Error()))
@@ -900,6 +908,12 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 		return nil
 	}
 	return msg.next
+}
+
+// transitiveCheckingLine heads T's tree while its transitive packages are
+// checked for vulnerabilities.
+func (m *App) transitiveCheckingLine() string {
+	return m.ctx.Spinner.View() + " " + styleMuted.Render("Checking transitive packages for vulnerabilities...")
 }
 
 // renderEcoDeps lists declared dependencies by section, as t shows a NuGet

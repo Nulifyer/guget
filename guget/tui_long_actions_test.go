@@ -315,6 +315,21 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 		{"reload", func(m *App) { m.ctx.Reloading = true }, false},
 		{"package metadata", func(m *App) { m.ctx.StatusLine, m.ctx.LoadingTotal, m.ctx.LoadingDone = "", 4, 1 }, false},
 		{"dependency tree", func(m *App) { m.depTree = newDepTreeOverlay(m, "Tree", true) }, true},
+		// The detail panel's text is built when the selection changes;
+		// its spinner must still turn while the row's data loads.
+		{"package detail", func(m *App) {
+			m.packages.rows[m.packages.cursor].loading = true
+			m.ctx.StatusLine = "✓ ready"
+			m.refreshDetail()
+		}, true},
+		{"transitive vulnerability check", func(m *App) {
+			m.depTree = newDepTreeOverlay(m, "Tree", true)
+			m.handleEcoTreeReady(ecoTreeReadyMsg{
+				requestID: m.depTree.requestID,
+				render:    func(int) string { return m.transitiveCheckingLine() + "\n\ntree" },
+				next:      func() ui.Event { return nil },
+			})
+		}, true},
 		{"search", func(m *App) {
 			m.openSearch()
 			m.search.loading = true

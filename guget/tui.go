@@ -295,6 +295,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		var cmd ui.Effect
 		m.ctx.Spinner, cmd = m.ctx.Spinner.Update(msg)
 		cmds = append(cmds, cmd)
+		m.spinnerTick()
 		if len(m.liveActions) > 0 {
 			// The running block's times and the running entries move on.
 			m.refreshLiveLog()

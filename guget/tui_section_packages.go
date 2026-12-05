@@ -444,6 +444,23 @@ func (m *App) refreshDetail() {
 	m.detail.vp.GotoTop()
 }
 
+// spinnerTick redraws the viewports whose text has the spinner in it, so
+// it turns with the footer's: the detail panel of a row whose data is
+// loading, and a tree whose vulnerability check runs. Their scroll stays.
+// The other overlays draw their spinner on every frame.
+func (m *App) spinnerTick() {
+	if c := m.packages.cursor; c < len(m.packages.rows) && m.packages.rows[c].loading {
+		offset := m.detail.vp.YOffset()
+		m.refreshDetail()
+		m.detail.vp.SetYOffset(offset)
+	}
+	if t := &m.depTree; t.active && t.pending && !t.loading && t.ecoRender != nil {
+		offset := t.vp.YOffset()
+		t.refreshContent()
+		t.vp.SetYOffset(offset)
+	}
+}
+
 func (m *App) clampOffset() {
 	clampListScroll(m.packages.cursor, &m.packages.scroll, m.packageListHeight(), len(m.packages.rows), 1)
 }

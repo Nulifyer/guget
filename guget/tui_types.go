@@ -306,10 +306,13 @@ type depTreeOverlay struct {
 	cancel      context.CancelFunc
 	sectionBase      // basePct=80, minWidth=40, maxMargin=4
 	loading     bool // true while the adapter reads the tree
-	content     string
-	err         error
-	vp          viewport.Model
-	title       string
+	// pending is true while more work for the shown tree runs, such as
+	// T's vulnerability check; its content has a spinner.
+	pending bool
+	content string
+	err     error
+	vp      viewport.Model
+	title   string
 	// ecoRender draws the content of the tree (t or T) at the overlay's
 	// current width.
 	ecoRender func() string
