@@ -66,6 +66,9 @@ func (m *App) logActionEnd(action *history.Action, status string, failed bool) {
 		return
 	}
 	action.Note(level, text)
+	if failed && !m.ctx.ShowLogs {
+		m.log.unseenProblem = true
+	}
 	if action.Release() {
 		m.actionEnded(action)
 	}
@@ -143,7 +146,7 @@ func (m *App) logPlainText() string {
 		if entry.action != nil {
 			lines[i] = entry.action.View().Text(m.historyFormat(), 0)
 		} else {
-			lines[i] = entry.line
+			lines[i] = entry.text()
 		}
 	}
 	return strings.Join(lines, "\n")

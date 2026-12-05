@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/history"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/ui"
 
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -19,6 +20,48 @@ const maxLogLines = 2000
 type logEntry struct {
 	line   string
 	action *history.Action
+	// repeats is how many times more the logger wrote the same message
+	// right after it; the entry then has the last one's time and says
+	// "(x26)".
+	repeats int
+}
+
+// text is a logger entry's line as the panel and the plain log show it.
+func (e logEntry) text() string {
+	if e.repeats > 0 {
+		return fmt.Sprintf("%s (x%d)", e.line, e.repeats+1)
+	}
+	return e.line
+}
+
+// sameLogMessage reports whether two logger lines have the same level and
+// message, whatever their times.
+func sameLogMessage(a, b string) bool {
+	levelA, _, messageA, okA := parseLogEntry(a)
+	levelB, _, messageB, okB := parseLogEntry(b)
+	if !okA || !okB {
+		return a == b
+	}
+	return levelA == levelB && messageA == messageB
+}
+
+// problem reports whether the entry is a warning or an error: a logger
+// entry at that level, or an action that failed or noted a problem.
+func (e logEntry) problem() bool {
+	if e.action == nil {
+		level, _, _, ok := parseLogEntry(e.line)
+		return ok && (level == "WARN" || level == "ERROR" || level == "FATAL")
+	}
+	v := e.action.View()
+	if v.Outcome == history.Failed || v.Outcome == history.TimedOut {
+		return true
+	}
+	for _, item := range v.Items {
+		if item.Note != nil && item.Note.Level != logging.LevelNone && item.Note.Level <= logging.LevelWarn {
+			return true
+		}
+	}
+	return false
 }
 
 // logLines makes logger entries of lines.
@@ -47,7 +90,23 @@ func (m *App) appendLog(line string) { m.appendLogEntry(logEntry{line: line}) }
 
 // appendLogEntry adds an entry. While the panel is shown, the entry's row
 // count is recorded with it, so a refresh never has to revisit the buffer.
+// A logger entry that repeats the one before it, as a held key's refusal
+// does, adds to that entry's count instead.
 func (m *App) appendLogEntry(entry logEntry) {
+	if !m.ctx.ShowLogs && entry.problem() {
+		m.log.unseenProblem = true
+	}
+	if n := len(m.ctx.Log); n > 0 && entry.action == nil && m.ctx.Log[n-1].action == nil && sameLogMessage(m.ctx.Log[n-1].line, entry.line) {
+		last := &m.ctx.Log[n-1]
+		last.line = entry.line
+		last.repeats++
+		if p := &m.log; m.ctx.ShowLogs && len(p.heights) == n {
+			h := len(m.logEntryRows(*last, p.wrapWidth, false))
+			p.rows += h - p.heights[n-1]
+			p.heights[n-1] = h
+		}
+		return
+	}
 	m.ctx.Log = appendCapped(m.ctx.Log, entry)
 	p := &m.log
 	if !m.ctx.ShowLogs || p.heights == nil {
@@ -190,7 +249,27 @@ func (m *App) logEntryRows(entry logEntry, width int, styled bool) []string {
 	if entry.action != nil {
 		return m.actionRows(entry.action.View().Rows(m.historyFormat()), width, styled)
 	}
-	return loggerEntryRows(entry.line, width, styled)
+	return loggerEntryRows(entry.text(), width, styled)
+}
+
+// scrollLogToNewestProblem shows the newest warning or error at the top
+// of the history, for a panel opened after one was logged unseen.
+func (m *App) scrollLogToNewestProblem() {
+	p := &m.log
+	if len(p.heights) != len(m.ctx.Log) {
+		return
+	}
+	for i := len(m.ctx.Log) - 1; i >= 0; i-- {
+		if !m.ctx.Log[i].problem() {
+			continue
+		}
+		offset := 0
+		for _, h := range p.heights[:i] {
+			offset += h
+		}
+		p.vp.SetYOffset(offset)
+		return
+	}
 }
 
 // logPrefixWidth is the width of a logger entry's clock and level columns:

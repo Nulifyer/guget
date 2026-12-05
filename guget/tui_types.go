@@ -297,6 +297,9 @@ type logPanel struct {
 	// contentHeight is the rows inside the panel at the last layout: the
 	// running block's and the history's.
 	contentHeight int
+	// unseenProblem is set when a warning or an error was logged while
+	// the panel was hidden; opening it then shows the newest one.
+	unseenProblem bool
 }
 
 // --- Overlay state types ---

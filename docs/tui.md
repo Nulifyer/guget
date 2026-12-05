@@ -479,6 +479,12 @@ package source cannot answer, one `WARN` line names the source, how many
 packages it could not check, and why; it is not repeated until the source
 answers again or you press `Ctrl+R`.
 
+A message repeated right after itself, such as the refusal of a held key, is
+one entry that ends with how many times it was logged, for example `(x26)`,
+and has the time of the last one. When a warning or an error was logged while
+the panel was hidden, `l` opens it at the newest one; otherwise it opens at
+the end.
+
 The panel keeps these entries whatever the `verbosity`
 [setting](settings.md). Set `verbosity` to `debug` to also see each line of a
 command's output as it arrives and the steps of each workspace scan, or to

@@ -676,6 +676,10 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			m.updateLogView()
 		}
 		m.relayout()
+		if m.ctx.ShowLogs && m.log.unseenProblem {
+			m.scrollLogToNewestProblem()
+		}
+		m.log.unseenProblem = false
 
 	case "s":
 		m.sources.active = !m.sources.active

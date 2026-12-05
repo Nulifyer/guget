@@ -277,3 +277,66 @@ func BenchmarkLogScrollFullBuffer(b *testing.B) {
 		_ = m.log.vp.View()
 	}
 }
+
+// A message the logger repeats, as a held key's refusal is, is one entry
+// with a count, in the panel and in the plain log.
+func TestLogCollapsesRepeatedLines(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("panel shown %v", shown), func(t *testing.T) {
+			m, _, _ := newActionTestApp(t, "")
+			m.ctx.Log = nil
+			if shown {
+				m.handleKey(ui.KeyPress(goldenKey("l")))
+			}
+			m.appendLog("[INFO] 12:00:00.000 before")
+			for i := range 26 {
+				m.appendLog(fmt.Sprintf("[WARN] 12:00:%02d.000 Humanizer.Core: 1 pinned skipped", i))
+			}
+			m.appendLog("[INFO] 12:00:30.000 after")
+			m.appendLog("[WARN] 12:00:31.000 Humanizer.Core: 1 pinned skipped")
+			plain := m.logPlainText()
+			if !strings.Contains(plain, "[WARN] 12:00:25.000 Humanizer.Core: 1 pinned skipped (x26)\n") || strings.Count(plain, "pinned skipped") != 2 {
+				t.Fatalf("log:\n%s", plain)
+			}
+			if !shown {
+				m.handleKey(ui.KeyPress(goldenKey("l")))
+			}
+			m.refreshLogView()
+			if view := text.Strip(m.log.vp.View()); !strings.Contains(view, "12:00:25  WARN   Humanizer.Core: 1 pinned skipped (x26)") {
+				t.Fatalf("panel:\n%s", view)
+			}
+			if m.log.rows != len(m.ctx.Log) {
+				t.Fatalf("%d rows counted for %d one-row entries", m.log.rows, len(m.ctx.Log))
+			}
+		})
+	}
+}
+
+// Opening the log after a warning or an error was logged unseen shows the
+// newest one, not the entries after it.
+func TestLogOpensAtTheNewestUnseenProblem(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Log = nil
+	for i := range 30 {
+		m.appendLog(fmt.Sprintf("[INFO] 12:00:00.000 scan %d", i))
+	}
+	m.appendLog("[WARN] 12:00:01.000 older problem")
+	m.appendLog("[ERROR] 12:00:02.000 newest problem")
+	for i := range 30 {
+		m.appendLog(fmt.Sprintf("[INFO] 12:00:03.000 reload chatter %d", i))
+	}
+	m.handleKey(ui.KeyPress(goldenKey("l")))
+	view := text.Strip(m.log.vp.View())
+	if first := strings.Split(view, "\n")[0]; !strings.Contains(first, "newest problem") {
+		t.Fatalf("the panel opened at:\n%s", view)
+	}
+
+	// Seen once, it opens at the end again.
+	m.handleKey(ui.KeyPress(goldenKey("l")))
+	m.handleKey(ui.KeyPress(goldenKey("l")))
+	m.appendLog("[INFO] 12:00:04.000 latest")
+	m.handleKey(ui.KeyPress(goldenKey("l")))
+	if view := text.Strip(m.log.vp.View()); !strings.Contains(view, "latest") {
+		t.Fatalf("the panel did not open at the end:\n%s", view)
+	}
+}
