@@ -700,6 +700,12 @@ type PublishedVersion struct {
 	Unlisted bool `json:"unlisted,omitempty"`
 	// Compat is whether the version runs on the asking project's Platforms.
 	Compat Compatibility `json:"compat,omitempty"`
+	// Reason says why the version is Unlisted or Incompatible for the
+	// asking project, as a sentence that names the version, when the
+	// adapter knows: another build flavour of a Maven artifact, an npm
+	// engines.node range the project's own does not meet. The detail
+	// panel shows it for a version u or a passes over. Empty otherwise.
+	Reason string `json:"reason,omitempty"`
 	// Requires are the dependencies the version declares, when the registry
 	// gives them in the same answer (NuGet dependency groups, with the
 	// target framework as Condition). Empty when not fetched.

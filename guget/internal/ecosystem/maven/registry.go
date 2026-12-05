@@ -131,6 +131,43 @@ func artifactOf(dep ecosystem.Dependency) (group, artifact string, plugin bool) 
 	return dep.Name, dep.Name + ".gradle.plugin", true
 }
 
+// flavour is a version's trailing variant qualifier, which picks a build of
+// the same release rather than marking a prerelease: "android" in Guava's
+// 33.3.0-android, "jre11" in mssql-jdbc's 12.6.1.jre11. It is empty for
+// plain versions, prereleases, and release markers (Final, GA, SP1).
+func flavour(v string) string {
+	at := strings.LastIndexAny(v, ".-")
+	if at <= 0 || at == len(v)-1 {
+		return ""
+	}
+	tok := strings.ToLower(v[at+1:])
+	if !(tok[0] >= 'a' && tok[0] <= 'z') || isPrerelease("1-"+tok) {
+		return ""
+	}
+	if _, ok := qualifierAliases[tok]; ok || tok == "sp" || (strings.HasPrefix(tok, "sp") && isDigit(tok[2])) {
+		return ""
+	}
+	return tok
+}
+
+// keepFlavour is list with every version of another flavour than f marked
+// Unlisted, with the reason, so that u and a stay on the build the project
+// uses: an Android build of Guava is not updated to the JRE build. It is
+// list itself when f is empty or no version has f.
+func keepFlavour(list []ecosystem.PublishedVersion, f string) []ecosystem.PublishedVersion {
+	if f == "" || !slices.ContainsFunc(list, func(pv ecosystem.PublishedVersion) bool { return flavour(pv.Version) == f }) {
+		return list
+	}
+	out := slices.Clone(list)
+	for i := range out {
+		if flavour(out[i].Version) != f && !out[i].Unlisted {
+			out[i].Unlisted = true
+			out[i].Reason = fmt.Sprintf("%s is not the %s build this project uses.", out[i].Version, f)
+		}
+	}
+	return out
+}
+
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
 	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
 }
@@ -148,8 +185,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		answered        string
 		err             error
 		// list is versions as Assess reports them, built on first use and
-		// shared by every dependency the job answers.
-		list []ecosystem.PublishedVersion
+		// shared by every dependency the job answers; flavoured holds the
+		// copies keepFlavour makes, by flavour.
+		list      []ecosystem.PublishedVersion
+		flavoured map[string][]ecosystem.PublishedVersion
 	}
 	type use struct {
 		i, j int
@@ -255,8 +294,19 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		a.noteAnswered(dep.Name, u.job.answered)
 		if u.job.list == nil {
 			u.job.list = publishedVersions(u.job.versions)
+			u.job.flavoured = map[string][]ecosystem.PublishedVersion{}
 		}
-		result.Versions = u.job.list
+		current := dep.Resolved
+		if current == "" {
+			current = Versioning{}.Floor(dep.EffectiveSpec)
+		}
+		f := flavour(current)
+		list, ok := u.job.flavoured[f]
+		if !ok {
+			list = keepFlavour(u.job.list, f)
+			u.job.flavoured[f] = list
+		}
+		result.Versions = list
 		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
 		switch {
 		case !a.public(u.job.answered):

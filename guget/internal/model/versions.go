@@ -60,9 +60,9 @@ func registryHost(source string) string {
 
 // commonVersions is the version list Choose works over for a row's
 // assessments, newest first: the one list, or for several the versions
-// every list has, Unlisted when any list says so and with the worst
-// compatibility of any project. Missing and failed assessments are left
-// out.
+// every list has, Unlisted when any list says so, with the worst
+// compatibility of any project and the first Reason any list gives.
+// Missing and failed assessments are left out.
 func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment) []ecosystem.PublishedVersion {
 	var lists [][]ecosystem.PublishedVersion
 	for _, a := range assessments {
@@ -91,6 +91,9 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 			}
 			pv.Unlisted = pv.Unlisted || match.Unlisted
 			pv.Compat = worseCompat(pv.Compat, match.Compat)
+			if pv.Reason == "" {
+				pv.Reason = match.Reason
+			}
 		}
 		if keep {
 			out = append(out, pv)

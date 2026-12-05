@@ -37,28 +37,40 @@ func renderDetailNotes(mr model.Row, w int) string {
 
 // renderDetailNotOffered explains a newer version that a writes but u and
 // the status icon pass over: one outside the requested range, or one the
-// project's platforms cannot use (Offer.Skipped). Empty when a has nothing
-// newer than u, or the spec cannot be rewritten to it.
+// project's platforms cannot use (Offer.Skipped). It also explains a newer
+// version that neither u nor a writes because the adapter withholds it
+// with a reason (Row.Withheld), such as another build flavour. Empty when
+// there is neither, or a's version cannot be written into the spec.
 func renderDetailNotOffered(mr model.Row, w int) string {
-	stable := mr.Stable
-	if stable == "" {
+	var paragraphs []string
+	if stable := mr.Stable; stable != "" {
+		project := mr.Refs[0].Project
+		action := "Press a to update to it anyway."
+		rewritable := true
+		if !project.Adapter.Info().UpdatePastSpec {
+			rewritten, ok := mr.Versioning().Rewrite(mr.Dep.EffectiveSpec, stable)
+			rewritable = ok
+			action = fmt.Sprintf("Press a to rewrite it to %s.", rewritten)
+		}
+		why := fmt.Sprintf("%s is outside %s.", stable, mr.Dep.EffectiveSpec)
+		if mr.Offer.Skipped == stable {
+			why = notUsableReason(mr, stable)
+			if mr.StableReason != "" {
+				why = mr.StableReason
+			}
+		}
+		if rewritable {
+			paragraphs = append(paragraphs, why+" "+action)
+		}
+	}
+	if mr.Withheld != "" {
+		paragraphs = append(paragraphs, mr.WithheldReason+" Press v to pick it anyway.")
+	}
+	if len(paragraphs) == 0 {
 		return ""
 	}
-	project := mr.Refs[0].Project
-	action := "Press a to update to it anyway."
-	if !project.Adapter.Info().UpdatePastSpec {
-		rewritten, ok := mr.Versioning().Rewrite(mr.Dep.EffectiveSpec, stable)
-		if !ok {
-			return ""
-		}
-		action = fmt.Sprintf("Press a to rewrite it to %s.", rewritten)
-	}
-	why := fmt.Sprintf("%s is outside %s.", stable, mr.Dep.EffectiveSpec)
-	if mr.Offer.Skipped == stable {
-		why = notUsableReason(mr, stable)
-	}
 	return stylePurple.Render("Newer version not offered") + "\n" +
-		detailText(why+" "+action, w) + "\n\n"
+		detailText(strings.Join(paragraphs, " "), w) + "\n\n"
 }
 
 // notUsableReason says that the platforms the row's projects declare

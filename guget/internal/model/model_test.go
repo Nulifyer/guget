@@ -490,3 +490,45 @@ func TestFilterMatch(t *testing.T) {
 		}
 	}
 }
+
+// An adapter's reason for a version u and a pass over reaches the row:
+// for a newer version kept from both (another build flavour), for a's
+// version the platforms cannot use, and for an unusable install.
+func TestBuildCarriesAdapterReasons(t *testing.T) {
+	v := pypi.Versioning{}
+	withReason := func(list []ecosystem.PublishedVersion, version, reason string) []ecosystem.PublishedVersion {
+		for i := range list {
+			if list[i].Version == version {
+				list[i].Reason = reason
+			}
+		}
+		return list
+	}
+	p := project(pypiAdapter, "app",
+		dep("flavoured", "==1.0", "1.0", "https://pypi.org/simple/"),
+		dep("engines", ">=1.0", "1.0", "https://pypi.org/simple/"),
+		dep("installed", "==2.0", "2.0", "https://pypi.org/simple/"),
+		dep("quiet", ">=1.0", "1.0", "https://pypi.org/simple/"),
+	)
+	p.Assessments = []ecosystem.Assessment{
+		{Versions: withReason(withReason(versions(v, "1.0", "1.1", "2.0!", "3.0rc1!"), "2.0", "2.0 is another build."), "3.0rc1", "3.0rc1 is another build.")},
+		{Versions: withReason(versions(v, "1.0", "1.1", "2.0~x"), "2.0", "2.0 needs more.")},
+		{Versions: withReason(versions(v, "2.0~x"), "2.0", "2.0 needs more.")},
+		// An unlisted version with no reason is not explained.
+		{Versions: versions(v, "1.0", "2.0!")},
+	}
+	rows := model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, updates.CompatibleStable)
+	// The prerelease is passed over: prereleases are not candidates.
+	if r := rowNamed(t, rows, "flavoured"); r.Withheld != "2.0" || r.WithheldReason != "2.0 is another build." || r.Stable != "1.1" {
+		t.Errorf("flavoured: withheld %q %q stable %q", r.Withheld, r.WithheldReason, r.Stable)
+	}
+	if r := rowNamed(t, rows, "engines"); r.Stable != "2.0" || r.StableReason != "2.0 needs more." || r.Withheld != "" {
+		t.Errorf("engines: stable %q reason %q withheld %q", r.Stable, r.StableReason, r.Withheld)
+	}
+	if r := rowNamed(t, rows, "installed"); len(r.Unusable) != 1 || r.Unusable[0].Reason != "2.0 needs more." {
+		t.Errorf("installed: unusable %+v", r.Unusable)
+	}
+	if r := rowNamed(t, rows, "quiet"); r.Withheld != "" || r.WithheldReason != "" {
+		t.Errorf("quiet: withheld %q %q", r.Withheld, r.WithheldReason)
+	}
+}

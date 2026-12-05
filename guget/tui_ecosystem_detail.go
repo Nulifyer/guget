@@ -216,6 +216,9 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 		var installs []string
 		for _, u := range e.Unusable {
 			reason := notUsableReason(e.Row, u.Version)
+			if u.Reason != "" {
+				reason = u.Reason
+			}
 			if len(e.refs) > 1 && u.Project != "" {
 				reason = strings.TrimSuffix(reason, ".") + " (" + filepath.Base(u.Project) + ")."
 			}

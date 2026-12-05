@@ -93,6 +93,9 @@ const (
 type Unusable struct {
 	Version string
 	Project string // the project's manifest
+	// Reason is the adapter's reason the project cannot use Version
+	// (PublishedVersion.Reason); empty when it gives none.
+	Reason string
 }
 
 // Blocker is a package whose own update must come first: the update this
@@ -141,6 +144,15 @@ type Row struct {
 	// Stable is what a writes when it is newer than both Current and
 	// Target: outside the spec, or past what the platforms can use.
 	Stable string
+	// StableReason is the adapter's reason the project's platforms
+	// cannot use Stable (PublishedVersion.Reason), when it gives one.
+	StableReason string
+	// Withheld is the newest version, newer than everything u and a
+	// write, that the adapter keeps from both with a reason
+	// (PublishedVersion.Reason on an Unlisted version), such as another
+	// build flavour of a Maven artifact; WithheldReason is that reason.
+	// Empty when there is none.
+	Withheld, WithheldReason string
 
 	State State
 	// Problem is the registry's error when State is Failed.
@@ -485,7 +497,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 			}
 			if rv.current != "" {
 				if pv, ok := findVersion(v, a.Versions, rv.current); ok && pv.Compat == ecosystem.Incompatible {
-					r.Unusable = append(r.Unusable, Unusable{Version: rv.current, Project: ref.Project.Manifest})
+					r.Unusable = append(r.Unusable, Unusable{Version: rv.current, Project: ref.Project.Manifest, Reason: pv.Reason})
 				}
 			}
 		}
@@ -549,7 +561,16 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 	// stable policy u already writes it.
 	if l := r.Offer.LatestUpdate; l != "" && best != "" && ecosystem.Newer(v, l, best) {
 		r.Stable = l
+		if pv, ok := findVersion(v, versions, l); ok && pv.Compat == ecosystem.Incompatible {
+			r.StableReason = pv.Reason
+		}
 	}
+	// What is newer than every version u and a write, and kept from both
+	// for a reason the adapter gives.
+	if l := r.Offer.Latest; l != "" && (best == "" || ecosystem.Newer(v, l, best)) {
+		best = l
+	}
+	r.Withheld, r.WithheldReason = withheld(v, versions, best, r.Offer.Prerelease)
 	switch {
 	case r.Stable != "":
 		r.TargetPublished = publishedOf(v, versions, r.Stable)
@@ -559,6 +580,28 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		r.TargetPublished = publishedOf(v, versions, r.Offer.Latest)
 	}
 	return r
+}
+
+// withheld is the newest version newer than best that the adapter keeps
+// from u and a with a reason, and that reason: an Unlisted version with a
+// Reason. A prerelease counts only when prereleases were candidates.
+func withheld(v ecosystem.Versioning, versions []ecosystem.PublishedVersion, best string, prerelease bool) (string, string) {
+	if best == "" {
+		return "", ""
+	}
+	for _, pv := range versions { // newest first
+		c, ok := v.Compare(pv.Version, best)
+		if !ok {
+			continue
+		}
+		if c <= 0 {
+			break
+		}
+		if pv.Unlisted && pv.Reason != "" && (prerelease || !pv.Prerelease) {
+			return pv.Version, pv.Reason
+		}
+	}
+	return "", ""
 }
 
 // unlisted is the newest version r is at when no source lists it and no

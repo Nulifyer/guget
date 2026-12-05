@@ -411,7 +411,12 @@ prerelease is offered the newest prerelease only while no stable version is
 newer than it.
 
 A version with a variant qualifier stays on its variant: Guava's
-`32.1.3-android` updates to the newest `-android` version, not `-jre`.
+`32.1.3-android` updates to the newest `-android` version, not `-jre`, and
+mssql-jdbc's `12.6.1.jre8` to the newest `.jre8` version. This holds for
+`u`, `a`, All Projects, and `guget update --latest`. When a newer version of
+another variant exists, the detail panel names it under "Newer version not
+offered", and `v` still picks it. A version whose variant no published
+version shares updates like any other.
 
 The oracle tests check this target against
 `versions-maven-plugin:display-dependency-updates` told to ignore prerelease
