@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
@@ -34,6 +35,13 @@ func (m *App) refusalStatus(action, problem string) ui.Effect {
 	text := "▲ " + action + ": " + problem
 	if style.Width(text) > m.layoutWidth()-6 {
 		text = "▲ " + action + " (l for logs): " + problem
+		// A narrow row keeps the way forward over the reason, which the
+		// log and the detail panel have in full.
+		if i := strings.LastIndex(problem, "; "); i > 0 && strings.HasPrefix(problem, "read-only") {
+			if short := "▲ " + action + ": read-only; " + problem[i+2:]; style.Width(short) <= m.layoutWidth()-6 {
+				text = short
+			}
+		}
 	}
 	return m.setStatus(text, true)
 }

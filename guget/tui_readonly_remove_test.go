@@ -31,6 +31,15 @@ func TestReadOnlyRowsSayTheWayForwardAndCanBeRemoved(t *testing.T) {
 			if !strings.Contains(m.ctx.StatusLine, "read-only") || !strings.HasSuffix(m.ctx.StatusLine, want) {
 				t.Fatalf("u: status %q lacks %q", m.ctx.StatusLine, want)
 			}
+			// At 80 columns the way forward stays; the reason goes to
+			// the log.
+			m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+			m.packages.cursor = rowNamed(t, m, tc.pkg)
+			m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			if !strings.HasPrefix(m.ctx.StatusLine, "▲ Not updated: read-only") || !strings.HasSuffix(m.ctx.StatusLine, want) {
+				t.Fatalf("u at 80 columns: status %q lacks %q", m.ctx.StatusLine, want)
+			}
+			m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
 
 			// d plans with the adapter's own RemoveDependency, which reads
 			// and edits the manifest only. Effects other than the remove's
