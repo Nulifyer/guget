@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -13,33 +12,21 @@ import (
 	"github.com/nulifyer/guget/internal/model"
 )
 
-// transitiveEditReason explains why a transitive row cannot be edited, in
-// every ecosystem.
-const transitiveEditReason = "transitive packages are resolved, not directly editable"
+// transitiveEditReason explains why a transitive row of another ecosystem
+// cannot be edited, and what moves it instead.
+const transitiveEditReason = "transitive: not declared by the project; guget update PACKAGE plans its fix (a lockfile move, its parent's update, or an override)"
 
-// ecoTransitiveRows are the packages each project's resolved graph has
+// ecoTransitiveSets reads the packages each project's resolved graph has
 // beyond the ones it declares, or only onlyPackage, as list and show
 // --include-transitive add them. A project whose graph cannot be read adds
 // a warning and makes the result partial, as an unrestored .NET project
 // does.
-func ecoTransitiveRows(ctx context.Context, projects []*ecoProject, onlyPackage string) (rows []cliPackageRow, warnings []string, partial bool) {
-	graphs := make([]ecosystem.Graph, len(projects))
-	errs := make([]error, len(projects))
-	var wg sync.WaitGroup
-	for i, p := range projects {
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
-			errs[i] = err
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			graphs[i], errs[i] = pm.Graph(ctx, p.project)
-		}()
+func ecoTransitiveSets(ctx context.Context, projects []*ecoProject, onlyPackage string) (sets []*transitiveSet, warnings []string, partial bool) {
+	var keep func(ecosystem.ID, string) bool
+	if onlyPackage != "" {
+		keep = func(id ecosystem.ID, name string) bool { return samePackage(id, name, onlyPackage) }
 	}
-	wg.Wait()
-	rows = []cliPackageRow{}
+	all, errs := readTransitiveSets(ctx, projects, keep)
 	for i, p := range projects {
 		if errs[i] != nil {
 			if onlyPackage == "" || slices.ContainsFunc(p.project.Dependencies, func(d ecosystem.Dependency) bool { return samePackage(p.project.Ecosystem, d.Name, onlyPackage) }) {
@@ -48,19 +35,40 @@ func ecoTransitiveRows(ctx context.Context, projects []*ecoProject, onlyPackage 
 			}
 			continue
 		}
-		for _, node := range graphTransitive(graphs[i]) {
-			if onlyPackage != "" && !samePackage(p.project.Ecosystem, node.Name, onlyPackage) {
-				continue
-			}
-			row := cliPackageRow{
-				Ecosystem: string(p.project.Ecosystem), Project: ecoProjectName(p), ProjectPath: p.project.Manifest,
-				Package: node.Name, ResolvedVersion: stringPtr(node.Version), TargetFrameworks: []string{},
-				EditReason: stringPtr(transitiveEditReason), Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
-			}
-			rows = append(rows, row)
+		if all[i] != nil {
+			sets = append(sets, all[i])
 		}
 	}
-	return rows, warnings, partial
+	return sets, warnings, partial
+}
+
+// ecoTransitiveRows are the list rows of the sets' packages, each with the
+// paths that bring it in; assessed fills the assessment fields from the
+// sets' assessments.
+func ecoTransitiveRows(sets []*transitiveSet, onlyPackage string, assessed bool) []ecoListed {
+	listed := []ecoListed{}
+	for _, set := range sets {
+		mp := set.project.modelProject()
+		name := ecoProjectName(set.owner)
+		for _, r := range model.Build(&model.Workspace{Projects: []*model.Project{mp}}, model.View{Project: mp}, "") {
+			if onlyPackage != "" && !samePackage(r.Ecosystem, r.Name, onlyPackage) {
+				continue
+			}
+			for _, ref := range r.Refs {
+				l := ecoListRowOf(&r, ref, name, assessed)
+				l.row.Direct, l.row.EditSupported = false, false
+				l.row.EditReason = stringPtr(transitiveEditReason)
+				l.row.RequestedExpression, l.row.Kind, l.row.LockfileBehind = nil, nil, false
+				l.row.setOwners(set.owner.project.Manifest, ref.Dependency().VersionOwner)
+				l.row.Paths, _ = set.paths(ref.Dep, transitivePathLimit)
+				if l.row.Paths == nil {
+					l.row.Paths = []string{}
+				}
+				listed = append(listed, l)
+			}
+		}
+	}
+	return listed
 }
 
 // versionRow is one version a registry publishes for the package show

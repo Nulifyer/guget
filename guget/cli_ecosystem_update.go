@@ -279,6 +279,9 @@ type mutationRoute struct {
 	// explicitFiles is true for --file, false for --all.
 	explicitFiles bool
 	warnings      []string
+	// transitive are the projects update looks for the package in their
+	// resolved graphs, when no project in scope declares it.
+	transitive []*ecoProject
 }
 
 // routeMutation decides which ecosystem add, update, or remove works on.
@@ -337,6 +340,13 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 			return mutationRoute{}, inv.fail(ExitRefused, "%s is not declared in %s", packageID, undeclared[0])
 		}
 		return mutationRoute{refs: refs, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
+	}
+	// update of a package no project in scope declares plans a fix for
+	// it where the projects resolve it transitively.
+	if verb == "update" && len(ids) == 0 && (all || len(rest) == 0) {
+		if candidates := transitiveCandidates(projects, matched, files, all); len(candidates) > 0 {
+			return mutationRoute{transitive: candidates, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
+		}
 	}
 	if len(ids) == 0 && (!scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {
 		if len(undeclared) > 0 {

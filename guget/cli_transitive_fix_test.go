@@ -1,0 +1,214 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// transitiveRegistry serves abbreviated packuments and npm's bulk advisory
+// endpoint, and records every package name it was asked about.
+func transitiveRegistry(t *testing.T, packuments map[string]string, advisories string) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/-/npm/v1/security/advisories/bulk" {
+			body, _ := io.ReadAll(r.Body)
+			var names map[string][]string
+			_ = json.Unmarshal(body, &names)
+			mu.Lock()
+			for name := range names {
+				asked = append(asked, "advisory:"+name)
+			}
+			mu.Unlock()
+			io.WriteString(w, advisories)
+			return
+		}
+		name := strings.Replace(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "%2F", "/", 1)
+		mu.Lock()
+		asked = append(asked, name)
+		mu.Unlock()
+		doc, ok := packuments[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, doc)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), asked...)
+	}
+}
+
+// transitiveWorkspace is an npm project declaring express, whose lockfile
+// resolves qs 6.7.0 under it, with the registry in .npmrc.
+func transitiveWorkspace(t *testing.T, registry, expressSpec, qsSpec string) string {
+	t.Helper()
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "web", ".npmrc"), "registry="+registry+"/\n")
+	mustWriteFile(t, filepath.Join(root, "web", "package.json"), `{
+  "name": "web",
+  "dependencies": {
+    "express": "`+expressSpec+`"
+  }
+}
+`)
+	mustWriteFile(t, filepath.Join(root, "web", "package-lock.json"), `{
+  "name": "web",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {"name": "web", "dependencies": {"express": "`+expressSpec+`"}},
+    "node_modules/express": {"version": "4.17.1", "resolved": "`+registry+`/express/-/express-4.17.1.tgz", "dependencies": {"qs": "`+qsSpec+`"}},
+    "node_modules/qs": {"version": "6.7.0", "resolved": "`+registry+`/qs/-/qs-6.7.0.tgz"}
+  }
+}
+`)
+	return root
+}
+
+const qsAdvisory = `{"qs":[{"title":"qs vulnerable to Prototype Pollution","url":"https://github.com/advisories/GHSA-hrpp-h998-j3pp","severity":"high","vulnerable_versions":"<6.7.3"}]}`
+
+func TestTransitiveVulnerabilityListsPathsAndPlansALockfileMove(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":{"dependencies":{"qs":"^6.7.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.13.0"},"versions":{"6.7.0":{},"6.7.3":{},"6.13.0":{}}}`,
+	}, qsAdvisory)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "^6.7.0")
+
+	code, stdout, stderr := runHermetic(t, "list", "--project", root, "--ecosystem", "npm", "--include-transitive", "--vulnerable", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("list: code %d: %s", code, stderr)
+	}
+	doc := decodeList(t, stdout)
+	if len(doc.Packages) != 1 {
+		t.Fatalf("rows = %s", rowSummary(doc.Packages))
+	}
+	row := doc.Packages[0]
+	if row.Package != "qs" || row.Direct || row.Vulnerable == nil || !*row.Vulnerable || len(row.Paths) != 1 || row.Paths[0] != "express 4.17.1 > qs 6.7.0" {
+		t.Errorf("qs row = %+v", row)
+	}
+
+	code, stdout, stderr = runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("update --dry-run: code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if len(plan.Fixes) == 0 || plan.Fixes[0].Kind != "lock-move" || plan.Fixes[0].To != "6.13.0" || !plan.Fixes[0].Chosen {
+		t.Fatalf("fixes = %+v", plan.Fixes)
+	}
+	if last := plan.Fixes[len(plan.Fixes)-1]; last.Kind != "override" || last.Chosen {
+		t.Errorf("last fix = %+v, want the override, not chosen", last)
+	}
+	if len(plan.Changes) != 1 || plan.Changes[0].Operation != lockMoveOperation || plan.Changes[0].Path != filepath.Join(root, "web", "package-lock.json") {
+		t.Errorf("changes = %+v", plan.Changes)
+	}
+	// The table lists the plan, not only what changes.
+	code, stdout, _ = runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--format", "table")
+	if code != ExitSuccess || !strings.Contains(stdout, "move qs 6.7.0 → 6.13.0 in the lockfile") || !strings.Contains(stdout, "override qs") {
+		t.Errorf("table:\n%s", stdout)
+	}
+}
+
+func TestTransitiveFixBumpsTheParentWhenItsSpecBlocks(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"5.1.0"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}},"4.21.2":{"dependencies":{"qs":"6.13.0"}},"5.1.0":{"dependencies":{"qs":"^6.14.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.14.0"},"versions":{"6.7.0":{},"6.7.3":{},"6.13.0":{},"6.14.0":{}}}`,
+	}, qsAdvisory)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "6.7.0")
+
+	code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("update --dry-run: code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	var kinds []string
+	for _, f := range plan.Fixes {
+		kinds = append(kinds, f.Kind+" "+f.Moves+" "+f.To)
+	}
+	want := "bump-parent express 4.21.2|bump-parent express 5.1.0|override qs 6.14.0"
+	if strings.Join(kinds, "|") != want {
+		t.Fatalf("fixes = %q, want %q", kinds, want)
+	}
+	if !plan.Fixes[0].Chosen || plan.Fixes[0].Major || !plan.Fixes[1].Major {
+		t.Errorf("fixes = %+v; the update inside ^4.17.0 is chosen and the one to 5 is labelled major", plan.Fixes)
+	}
+	// Applying it edits package.json alone: express's update stays inside
+	// its range, so npm moves it in the lockfile; the plan says so.
+	if len(plan.Changes) != 1 || plan.Changes[0].Operation != bumpParentOperation || plan.Changes[0].Package != "express" {
+		t.Errorf("changes = %+v", plan.Changes)
+	}
+}
+
+func TestTransitiveOverrideWritesPackageJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.7.3"},"versions":{"6.7.0":{},"6.7.3":{}}}`,
+	}, qsAdvisory)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "6.7.0")
+	code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--all", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("update: code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if len(plan.Fixes) != 1 || plan.Fixes[0].Kind != "override" || !plan.Fixes[0].Chosen {
+		t.Fatalf("fixes = %+v", plan.Fixes)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "web", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "name": "web",
+  "dependencies": {
+    "express": "^4.17.0"
+  },
+  "overrides": {
+    "qs": "6.7.3"
+  }
+}
+`
+	if string(data) != want {
+		t.Errorf("package.json =\n%s\nwant\n%s", data, want)
+	}
+	if !strings.Contains(stderr, "Guget changes manifests only") {
+		t.Errorf("no lockfile hint: %s", stderr)
+	}
+}
+
+func TestTransitiveUpdateWithoutAVulnerabilityChangesNothing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":{"dependencies":{"qs":"^6.7.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.7.0"},"versions":{"6.7.0":{}}}`,
+	}, `{}`)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "^6.7.0")
+	code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--all", "--format", "json")
+	if code != ExitSuccess || !strings.Contains(stderr, "no known vulnerability; pass --version to move it anyway") {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if plan := decodePlan(t, stdout); len(plan.Changed) != 0 {
+		t.Errorf("changed %v", plan.Changed)
+	}
+	// An undeclared package that no graph has is still refused.
+	if code, _, stderr := runHermetic(t, "update", "nothing-here", "--project", root, "--all"); code != ExitRefused || !strings.Contains(stderr, "nor in their resolved graphs") {
+		t.Errorf("unknown package: code %d: %s", code, stderr)
+	}
+}

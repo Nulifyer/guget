@@ -802,6 +802,10 @@ type cliPackageRow struct {
 	// manifest asks for. The assessment fields then describe the requested
 	// version, as the TUI's row does. Always false for NuGet.
 	LockfileBehind bool `json:"lockfileBehind"`
+	// Paths are, for a transitive row of an ecosystem other than NuGet,
+	// the shortest chains from the project's declarations to it, as
+	// "a 1.0 > b 2.0 > c 3.0", at most three; left out of other rows.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // cliAdvisory is one known advisory of the row's version. ID, title, the
@@ -1102,6 +1106,20 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		warnings = append(warnings, ecoWarnings...)
 		warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
 	}
+	// The other ecosystems' transitive packages come from each project's
+	// resolved graph, and are assessed with the declared ones.
+	var transitive []*ecoProject
+	var sets []*transitiveSet
+	if args.bools["include-transitive"] && !args.bools["direct"] && len(ecoProjects) > 0 {
+		var graphWarnings []string
+		var graphPartial bool
+		sets, graphWarnings, graphPartial = ecoTransitiveSets(ctx, ecoProjects, only)
+		warnings = append(warnings, graphWarnings...)
+		partial = partial || graphPartial
+		for _, set := range sets {
+			transitive = append(transitive, set.project)
+		}
+	}
 	assess := filter.Active() || args.bools["metadata"]
 	if assess {
 		doc.UpdateTarget = stringPtr(string(policy))
@@ -1116,7 +1134,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 				if only != "" {
 					keep = func(id ecosystem.ID, dep ecosystem.Dependency) bool { return samePackage(id, dep.Name, only) }
 				}
-				assessCLIEcoProjects(metaCtx, ecoProjects, keep)
+				assessCLIEcoProjects(metaCtx, append(slices.Clone(ecoProjects), transitive...), keep)
 			}()
 		}
 		var requests []metadataRequest
@@ -1185,14 +1203,18 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			rows = append(rows, l.row)
 		}
 	}
-	if args.bools["include-transitive"] && !args.bools["direct"] && len(ecoProjects) > 0 {
-		transitive, graphWarnings, graphPartial := ecoTransitiveRows(ctx, ecoProjects, only)
-		if !filter.Active() {
-			// Transitive rows carry no assessment, so a filter keeps none.
-			rows = append(rows, transitive...)
+	if len(sets) > 0 {
+		transitiveRows := ecoTransitiveRows(sets, only, assess)
+		if assess {
+			problems, transitivePartial := ecoAssessmentProblems(nil, listedRows(transitiveRows))
+			warnings = append(warnings, problems...)
+			partial = partial || transitivePartial
 		}
-		warnings = append(warnings, graphWarnings...)
-		partial = partial || graphPartial
+		for _, l := range transitiveRows {
+			if l.matches(filter) {
+				rows = append(rows, l.row)
+			}
+		}
 	}
 	sortListRows(rows)
 	if verb == "show" && len(rows) == 0 && !filter.Active() {

@@ -43,6 +43,9 @@ type planDocument struct {
 	Conflicting  []string  `json:"conflicting"`
 	Unrecovered  []string  `json:"unrecovered"`
 	Warnings     []string  `json:"warnings"`
+	// Fixes are, for update of a package the projects resolve but do not
+	// declare, every way to move it, best first; left out otherwise.
+	Fixes []fixRow `json:"fixes,omitempty"`
 }
 
 var planColumns = []cliColumn{{"OPERATION", "operation"}, {"PACKAGE", "package"}, {"VERSION", "version"}, {"PATH", "path"}}
@@ -69,6 +72,10 @@ type mutationPlan struct {
 	show func(string) string
 	// partial turns a success into ExitPartial: some metadata was missing.
 	partial bool
+	// items and columns, when set, are what a dry run lists in place of
+	// the change rows: a transitive package's fix plan.
+	items   any
+	columns []cliColumn
 }
 
 func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvocation) ExitCode {
@@ -109,6 +116,8 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 		plan, code = r.planEcoAddCommand(ctx, inv, doc, route)
 	case verb == "remove":
 		plan, code = r.planEcoRemoveCommand(ctx, inv, doc, route)
+	case len(route.transitive) > 0:
+		plan, code = r.planTransitiveFixCommand(ctx, inv, doc, route)
 	default:
 		plan, code = r.planEcoUpdateCommand(ctx, inv, doc, route)
 	}
@@ -130,7 +139,11 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		if args.bools["restore"] {
 			doc.Restore = "skipped-dry-run"
 		}
-		code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumns})
+		result := cliResult{Document: doc, Items: doc.Changes, Columns: planColumns}
+		if plan.items != nil {
+			result.Items, result.Columns = plan.items, plan.columns
+		}
+		code := inv.emit(result)
 		if code == ExitSuccess && plan.partial {
 			return ExitPartial
 		}
