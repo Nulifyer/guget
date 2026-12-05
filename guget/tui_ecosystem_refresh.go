@@ -34,7 +34,7 @@ type lockfilesRefreshedMsg struct {
 	// manifests, those whose update failed.
 	updated, failedManifests []string
 	// failedNames are the lockfiles whose update failed, a timed-out one
-	// as "package-lock.json timed out after 8s". failedCommand is the
+	// as "package-lock.json timed out after 8s (tool-timeout setting)". failedCommand is the
 	// last failed command line, and reason the first line of its error
 	// output that says what went wrong.
 	failedNames   []string
@@ -133,7 +133,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string)
 				result.failed++
 				result.err = run.Err
 				result.timedOut, result.timeout = step.lockfile, timedOut.Limit
-				result.failedNames = append(result.failedNames, step.lockfile+" timed out after "+toolrun.FormatDuration(timedOut.Limit))
+				result.failedNames = append(result.failedNames, step.lockfile+" "+timedOutText(timedOut.Limit))
 				result.failedManifests = append(result.failedManifests, step.manifests...)
 				result.failedCommand = command
 			case run.Err != nil:

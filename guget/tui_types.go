@@ -184,7 +184,7 @@ type restoreResultMsg struct {
 	timedOut string
 	timeout  time.Duration
 	// failedNames are the projects whose restore failed, a timed-out one
-	// as "Api.csproj (timed out after 10m)"; failedManifests and
+	// as "Api.csproj (timed out after 10m, tool-timeout setting)"; failedManifests and
 	// doneManifests are the project files of the failed and the
 	// successful restores.
 	failedNames                    []string

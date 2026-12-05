@@ -118,9 +118,16 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		failed = failed || o.failed
 	}
 	slices.SortStableFunc(stops, func(a, b stoppedCommand) int { return int(b.after - a.after) })
+	// A failure leads, so the ✗ is in front of what failed; then the
+	// restore, as R starts it first.
 	outcomes := slices.Clone(b.outcomes)
 	slices.SortStableFunc(outcomes, func(a, b jobOutcome) int {
 		switch {
+		case a.failed != b.failed:
+			if a.failed {
+				return -1
+			}
+			return 1
 		case a.restore == b.restore:
 			return 0
 		case a.restore:
@@ -313,8 +320,11 @@ func joinAnd(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
+// upperFirst capitalizes a sentence. A file name is left as it is:
+// "package-lock.json timed out".
 func upperFirst(s string) string {
-	if s == "" {
+	word, _, _ := strings.Cut(s, " ")
+	if s == "" || strings.ContainsAny(word, "./\\") {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]

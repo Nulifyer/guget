@@ -275,7 +275,7 @@ func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered
 				var timeout *toolrun.TimeoutError
 				if errors.As(run.Err, &timeout) {
 					result.timedOut, result.timeout = step.Label, timeout.Limit
-					result.failedNames = append(result.failedNames, step.Label+" (timed out after "+toolrun.FormatDuration(timeout.Limit)+")")
+					result.failedNames = append(result.failedNames, step.Label+" (timed out after "+toolrun.FormatDuration(timeout.Limit)+", tool-timeout setting)")
 				} else {
 					result.failedNames = append(result.failedNames, step.Label)
 				}

@@ -427,9 +427,12 @@ When the last command ends, the status line has one summary of everything
 ```text
 ✓ Restored 2 projects · updated 3 lockfiles in 14s
 ✗ Restore failed: Api.Tests.csproj · 2 of 3 lockfiles failed (package-lock.json, Cargo.lock) · l for logs
+✗ package-lock.json timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
 ```
 
-A failed restore names up to three projects. Each project whose restore or
+A failure leads the summary, before what worked, and a command that ran out
+of time names the setting that limits it. A failed restore names up to three
+projects. Each project whose restore or
 lockfile update failed is marked `✗ restore failed` or `✗ lockfile update
 failed` in the Projects panel until a later one succeeds.
 

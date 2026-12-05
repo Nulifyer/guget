@@ -106,6 +106,19 @@ func TestRestoreAllEndsWithOneSummary(t *testing.T) {
 		}
 	})
 
+	// A failure leads the summary and names the setting that timed it out;
+	// what worked follows.
+	t.Run("timed out", func(t *testing.T) {
+		m, _ := newAppWidth(t, 180)
+		startRestoreAllJobs(m)
+		m.HandleEvent(restoreResultMsg{projects: 2, done: 2})
+		m.HandleEvent(lockfilesRefreshedMsg{planned: 1, runs: 1, failed: 1, err: errors.New("timed out"), timedOut: "package-lock.json", timeout: 20 * time.Second,
+			only: "package-lock.json", failedNames: []string{"package-lock.json " + timedOutText(20*time.Second)}})
+		if want := "✗ package-lock.json timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs"; m.ctx.StatusLine != want {
+			t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
+		}
+	})
+
 	// Every stopped command is named; a narrow row drops their targets
 	// but keeps the failures and the hint.
 	for _, test := range []struct {
