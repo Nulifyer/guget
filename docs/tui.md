@@ -6,8 +6,9 @@ Open the directory containing your projects:
 guget --project ./src
 ```
 
-You can also run `guget` in that directory. Give the terminal at least 80 columns
-and 12 rows. Press `?` for help, and use `Ctrl+C` to quit from any screen.
+You can also run `guget` in that directory. Give the terminal at least 70 columns
+and 12 rows; a window snapped to half of a small screen fits, with narrower
+panels. Press `?` for help, and use `Ctrl+C` to quit from any screen.
 
 The TUI also lists npm, LibMan, Go, Cargo, Python, and Maven/Gradle projects
 in the same directory, and opens a directory that has no .NET projects at all.

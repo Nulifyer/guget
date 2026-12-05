@@ -71,7 +71,7 @@ guget --project ./src
 
 Select a project, press `Tab` to focus its packages, and press `v` to choose a
 version. Press `?` for keyboard help. The TUI needs a terminal of at least
-80 columns by 12 rows and supports both keyboard and mouse navigation.
+70 columns by 12 rows and supports both keyboard and mouse navigation.
 
 For scripts and agents, inspect packages or preview an update without opening
 the TUI:

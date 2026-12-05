@@ -5,7 +5,7 @@ install the [.NET SDK](https://dotnet.microsoft.com/download). Guget reads the
 other ecosystems' manifests and lockfiles itself. It runs their package
 managers to update lockfiles, restore LibMan libraries, and read a dependency
 graph that no file holds, so install the tools your projects use. The TUI needs
-a terminal of at least 80 columns by 12 rows.
+a terminal of at least 70 columns by 12 rows.
 
 ## Install on Linux or macOS
 

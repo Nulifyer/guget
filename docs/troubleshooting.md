@@ -63,7 +63,7 @@ contain additional projects. Select the intended project inside the TUI.
 
 ## The TUI asks for a larger terminal
 
-Resize to at least 80 columns by 12 rows. In VS Code, widen the terminal editor
+Resize to at least 70 columns by 12 rows. In VS Code, widen the terminal editor
 or hide surrounding panels. Smaller dimensions show a resize message and disable
 package actions.
 

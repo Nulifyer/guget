@@ -20,6 +20,7 @@ import (
 	"github.com/nulifyer/guget/internal/releasenotes"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // newHangingActionApp is newActionTestApp for App.csproj referencing A, B,
@@ -296,7 +297,7 @@ func TestLogForwarderDoesNotBlockWriters(t *testing.T) {
 
 func TestTinyTerminalDoesNotPanicOrApplyHiddenActions(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
-	for _, size := range [][2]int{{1, 1}, {20, 2}, {79, 11}, {80, 12}} {
+	for _, size := range [][2]int{{1, 1}, {20, 2}, {69, 24}, {79, 11}, {70, 12}, {77, 24}, {80, 12}} {
 		m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
 		for _, overlay := range []string{"main", "search", "help", "notes", "tree"} {
 			switch overlay {
@@ -314,7 +315,7 @@ func TestTinyTerminalDoesNotPanicOrApplyHiddenActions(t *testing.T) {
 				t.Fatalf("%s height=%d, terminal=%v", overlay, style.Height(view.Content), size)
 			}
 		}
-		if size[0] < 80 {
+		if size[0] < minTerminalWidth || size[1] < minTerminalHeight {
 			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 			if cmd != nil || m.ctx.Saving {
 				t.Fatal("small terminal applied hidden action")
@@ -533,5 +534,28 @@ func TestHelpDescriptionsWrapInsideViewport(t *testing.T) {
 		if style.Width(line) > m.help.vp.Width() {
 			t.Fatalf("help line is clipped: %q", line)
 		}
+	}
+}
+
+// A window snapped to half a 1280-pixel screen is 77 columns: the panels
+// shrink to fit rather than ask for a larger terminal, and every line fits.
+func TestNarrowTerminalShowsThePanels(t *testing.T) {
+	m, _ := newMixedEcosystemApp(t)
+	for _, width := range []int{70, 77} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
+		m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
+		frame := text.Strip(m.Render().Content)
+		if strings.Contains(frame, "Resize terminal") || !strings.Contains(frame, "Package Detail") || !strings.Contains(frame, "react") {
+			t.Fatalf("%d columns:\n%s", width, frame)
+		}
+		for i, line := range strings.Split(frame, "\n") {
+			if w := style.Width(line); w > width {
+				t.Errorf("%d columns: line %d is %d wide: %q", width, i, w, line)
+			}
+		}
+	}
+	m.HandleEvent(ui.ResizeEvent{Width: minTerminalWidth - 1, Height: 24})
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Resize terminal to at least 70 x 12.") {
+		t.Fatalf("69 columns:\n%s", frame)
 	}
 }

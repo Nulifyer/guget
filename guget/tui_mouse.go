@@ -241,7 +241,7 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 		}
 	}
 
-	if m.ctx.Width > 0 && (m.ctx.Width < 80 || m.ctx.Height < 12) {
+	if m.terminalTooSmall() {
 		return nil
 	}
 	if !input.layout.modal && m.anyOverlayActive() {

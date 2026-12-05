@@ -46,7 +46,7 @@ for the files it reads.
 4. Open the command palette and run **Guget: Manage Packages**. If the Guget
    CLI is not installed, the extension offers to install it.
 
-Guget opens in an editor terminal tab. Give the tab at least 80 columns and
+Guget opens in an editor terminal tab. Give the tab at least 70 columns and
 12 rows. Press `?` for help or read the [TUI guide](https://github.com/nulifyer/guget/blob/main/docs/tui.md).
 
 ## Open a project directory

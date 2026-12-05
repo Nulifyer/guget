@@ -26,11 +26,24 @@ const (
 	logPanelOuterHeight = logPanelLines + 4 // borders(2) + title(1) + divider(1)
 )
 
+// The smallest terminal the TUI draws in. 70 columns leaves room for a
+// window snapped to half of a 1280-pixel screen (77 columns in Windows
+// Terminal); the panels shrink to fit (panelWidths).
+const (
+	minTerminalWidth  = 70
+	minTerminalHeight = 12
+)
+
+// terminalTooSmall reports whether the terminal is smaller than the TUI
+// can draw in; it then asks for a larger one.
+func (m *App) terminalTooSmall() bool {
+	return m.ctx.Width > 0 && (m.ctx.Width < minTerminalWidth || m.ctx.Height < minTerminalHeight)
+}
+
 // layoutWidth returns the effective width for the main content area.
 func (m *App) layoutWidth() int {
-	const minLayoutWidth = 80
-	if m.ctx.Width < minLayoutWidth {
-		return minLayoutWidth
+	if m.ctx.Width < minTerminalWidth {
+		return minTerminalWidth
 	}
 	return m.ctx.Width
 }
@@ -256,7 +269,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	switch msg := msg.(type) {
 	case ui.PasteEvent:
-		if m.search.active && m.ctx.Width >= 80 && m.ctx.Height >= 12 {
+		if m.search.active && !m.terminalTooSmall() {
 			cmds = append(cmds, m.search.handleInput(msg))
 		}
 
@@ -513,7 +526,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			return ui.Quit
 		}
 		m.actionKey = mainKey(msg.String())
-		if m.ctx.Width > 0 && (m.ctx.Width < 80 || m.ctx.Height < 12) {
+		if m.terminalTooSmall() {
 			switch mainKey(msg.String()) {
 			case "ctrl+c", "esc", "q":
 				return ui.Quit
@@ -808,8 +821,8 @@ func (m *App) Render() ui.Frame {
 		v.SetContent("Initializing...")
 		return v
 	}
-	if m.ctx.Width < 80 || m.ctx.Height < 12 {
-		lines := []string{"Resize terminal to at least 80 x 12.", "esc / q / ctrl+c quit"}
+	if m.terminalTooSmall() {
+		lines := []string{fmt.Sprintf("Resize terminal to at least %d x %d.", minTerminalWidth, minTerminalHeight), "esc / q / ctrl+c quit"}
 		for i := range lines {
 			lines[i] = truncate(lines[i], max(0, m.ctx.Width))
 		}
