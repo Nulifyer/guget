@@ -27,7 +27,9 @@ containing the selected package. For a single-project change, select that
 project first. Editing a shared version can still affect other projects; see
 [shared package versions](project-support.md#central-package-management).
 
-Use arrow keys to navigate. `j` and `k` also navigate lists. The package detail
+Use arrow keys to navigate. `j` and `k` also navigate lists. `PgUp` and
+`PgDn` move a page, and `Home` and `End`, or `g` and `G`, move to the first or
+last row of the Projects panel, the package list, and the version picker. The package detail
 panel shows metadata, versions, and notices for the selected package.
 
 ## Update a package
@@ -107,8 +109,9 @@ target, the status line says so and how to change one, for example
 `Newtonsoft.Json: 1 pinned skipped; select a project to update a pin`.
 
 To see which setting is active, press `?`: the Settings section of the help
-names it and what it chooses. The footer reads `u/U update/all` under every
-setting, with a project or All Projects selected.
+names it and what it chooses. The footer reads `u/U update/all projects ·
+a/A stable/all projects` under every setting, with a project or All Projects
+selected: `U` and `A` apply the selected package in all projects.
 
 When All Projects is selected, lowercase quick-update keys also operate across
 projects. Bulk updates, including version-picker changes from All Projects,
@@ -264,8 +267,8 @@ with [`guget list`](cli.md), where they have `download: true`.
 
 | Key | Action |
 | --- | --- |
-| `r` | Restore the selected project; All Projects or a shared props selection restores all projects. |
-| `R` | Restore all discovered projects. |
+| `r` | Restore the selected project; All Projects or a shared props selection does what `R` does. |
+| `R` | Restore all discovered projects, and update every lockfile Guget can. |
 | `Ctrl+R` | Reload project declarations from disk. |
 
 In a workspace with other ecosystems, `R` and `r` on All Projects also update
@@ -919,9 +922,18 @@ it shows:
 
 | Focus | Keys |
 | --- | --- |
-| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R` lockfile/all (`restore/all` for LibMan), `T` deps, `/` add, `?` help, `q` quit |
-| Packages | `u/U` update/all, `a/A` stable/all, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R` lockfile/all, `^r` reload, `/` add, `?` help, `q` quit |
-| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R` lockfile/all, `?` help, `q` quit |
+| Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
+| Packages | `u/U` update/all projects, `a/A` stable/all projects, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
+| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
+
+The `r/R` label says what the keys run:
+
+| Selection | Label |
+| --- | --- |
+| All Projects, with .NET or LibMan projects and lockfiles | `restore + lockfiles` |
+| All Projects, lockfiles only | `lockfiles` |
+| A .NET or LibMan project | `restore/all`, or `restore/all + lockfiles` when the workspace has lockfiles |
+| Another ecosystem's project | `lockfile/all`, or `lockfile/all + restore` when the workspace has .NET or LibMan projects |
 
 While a command runs, `q quit` becomes `esc stop · q quit`.
 
@@ -931,9 +943,9 @@ between panels and rows, so the panels do not resize. In a workspace with
 several ecosystems, that is the height of the NuGet footer; hints that do not
 fit are left out, and `?` help always stays.
 
-With more than one ecosystem in the workspace, `?` adds an **Other
-ecosystems** section with these keys and a **Tags** section with the tag
-legend.
+With a project outside NuGet in the workspace, `?` describes each key once,
+in words that cover every ecosystem, adds `e` and `E`, and adds a **Tags**
+section with the tag legend.
 
 ### Vulnerabilities and privacy
 

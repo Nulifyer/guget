@@ -148,16 +148,17 @@ func TestTUIFooterLabelsComeFromTheRegistry(t *testing.T) {
 	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
 		for _, key := range m.panelFooterKeys(focus) {
 			for _, action := range tuiActions {
-				if key.k == action.Keys && key.v != action.Label {
+				// r/R's label says what the selection restores.
+				if key.k == action.Keys && key.k != "r/R" && key.v != action.Label {
 					t.Errorf("footer %s = %q, registry says %q", key.k, key.v, action.Label)
 				}
 			}
 		}
 	}
-	if got := tuiActionKey("u/U"); got.v != "update/all" {
+	if got := tuiActionKey("u/U"); got.v != "update/all projects" {
 		t.Fatalf("u/U label = %q", got.v)
 	}
-	if got := tuiActionKey("a/A"); got.v != "stable/all" {
+	if got := tuiActionKey("a/A"); got.v != "stable/all projects" {
 		t.Fatalf("a/A label = %q", got.v)
 	}
 }

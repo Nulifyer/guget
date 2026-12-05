@@ -237,10 +237,10 @@ type tuiAction struct {
 // tuiActions are the TUI keys with a CLI verb, in the order verb help
 // lists them.
 var tuiActions = []tuiAction{
-	{Keys: "u/U", Label: "update/all", Verb: "update", Means: "update to the update target (selected project / all projects)"},
-	{Keys: "a/A", Label: "stable/all", Verb: "update", Means: "update to the latest stable version (selected project / all projects)"},
+	{Keys: "u/U", Label: "update/all projects", Verb: "update", Means: "update to the update target (selected project / the selected package in all projects)"},
+	{Keys: "a/A", Label: "stable/all projects", Verb: "update", Means: "update to the latest stable version (selected project / the selected package in all projects)"},
 	{Keys: "d", Label: "remove", Verb: "remove", Means: "removes the selected reference"},
-	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project"},
+	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project, and update every lockfile Guget can"},
 	{Keys: "/", Label: "add", Verb: "add", Means: "searches the sources and adds a package"},
 	{Keys: "s", Label: "sources", Verb: "sources", Means: "shows every source"},
 	{Keys: "T", Label: "deps", Verb: "why", Means: "shows the project's transitive packages"},

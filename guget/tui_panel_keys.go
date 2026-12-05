@@ -24,6 +24,14 @@ func (p *projectPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		p.app.moveProjectCursor(-1)
 	case "down":
 		p.app.moveProjectCursor(1)
+	case "pgup":
+		p.app.moveProjectCursor(-p.app.projectListHeight())
+	case "pgdown":
+		p.app.moveProjectCursor(p.app.projectListHeight())
+	case "home":
+		p.app.moveProjectCursor(-len(p.app.projects.items))
+	case "end":
+		p.app.moveProjectCursor(len(p.app.projects.items))
 	case "enter":
 		p.app.focus = focusPackages
 	case "u", "U", "a", "A":
@@ -38,6 +46,14 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		m.movePackageCursor(-1)
 	case "down":
 		m.movePackageCursor(1)
+	case "pgup":
+		m.movePackageCursor(-m.packageListHeight())
+	case "pgdown":
+		m.movePackageCursor(m.packageListHeight())
+	case "home":
+		m.movePackageCursor(-len(m.packages.rows))
+	case "end":
+		m.movePackageCursor(len(m.packages.rows))
 	case "u", "U", "a", "A":
 		key := mainKey(k.String())
 		scope := scopeSelected

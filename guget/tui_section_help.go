@@ -47,10 +47,11 @@ func updateTargetSummary(policy UpdateTarget) string {
 func (s *helpOverlay) refreshView() {
 	w := s.Width()
 	innerW := w - 6
-	sections := mainKeyHelpSections()
-	if slices.ContainsFunc(s.app.eco.projects, func(p *ecoProject) bool { return p.project.Ecosystem != ecosystem.NuGet }) {
-		// Any project outside NuGet, even in a workspace with no .NET.
-		sections = append(sections, otherEcosystemHelp(s.app.updateTarget)...)
+	// Any project outside NuGet, even in a workspace with no .NET.
+	others := slices.ContainsFunc(s.app.eco.projects, func(p *ecoProject) bool { return p.project.Ecosystem != ecosystem.NuGet })
+	sections := mainKeyHelpSections(others, s.app.updateTarget)
+	if others {
+		sections = append(sections, tagHelp())
 	}
 	packageList := [][2]string{
 		{"↑", "update available; u applies it"},
@@ -77,7 +78,9 @@ func (s *helpOverlay) refreshView() {
 			title: "Version picker  (v)",
 			rows: [][2]string{
 				{"↑ / ↓  or  j / k", "move cursor"},
-				{"u", "apply version (selected project, or all from All Projects)"},
+				{"pgup / pgdn", "move a page"},
+				{"home / end", "move to the first or last version; g and G too"},
+				{"u", "apply version (selected project, or every project in the row from All Projects)"},
 				{"U", "apply version (all projects)"},
 				{"enter", "apply version"},
 				{"esc / q", "close picker"},

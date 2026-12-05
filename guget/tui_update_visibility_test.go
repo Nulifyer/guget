@@ -93,7 +93,7 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 		if !slices.Equal(single, all) {
 			t.Fatalf("%s: All Projects footer %v differs from a project's %v", policy, all, single)
 		}
-		for _, want := range []kv{{"u/U", "update/all"}, {"a/A", "stable/all"}, {"r/R", "restore/all"}} {
+		for _, want := range []kv{{"u/U", "update/all projects"}, {"a/A", "stable/all projects"}, {"r/R", "restore/all"}} {
 			if !slices.Contains(all, want) {
 				t.Fatalf("%s footer lacks %v: %v", policy, want, all)
 			}

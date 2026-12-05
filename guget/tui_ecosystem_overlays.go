@@ -73,8 +73,11 @@ func (s *ecoVersionPicker) FooterKeys() []kv {
 	if s.addMode {
 		return []kv{{"↑↓", "nav"}, {"enter", "add"}, {"esc", "close"}}
 	}
-	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all"}, {"esc", "close"}}
+	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all projects"}, {"esc", "close"}}
 }
+
+// versionPickerPage is how far pgup and pgdn move in the version list.
+const versionPickerPage = 10
 
 func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 	switch msg.String() {
@@ -92,6 +95,14 @@ func (s *ecoVersionPicker) HandleKey(msg ui.KeyEvent) ui.Effect {
 		if s.cursor < len(s.info.Versions)-1 {
 			s.cursor++
 		}
+	case "pgup":
+		s.cursor = max(0, s.cursor-versionPickerPage)
+	case "pgdown":
+		s.cursor = max(0, min(len(s.info.Versions)-1, s.cursor+versionPickerPage))
+	case "home", "g":
+		s.cursor = 0
+	case "end", "G":
+		s.cursor = max(0, len(s.info.Versions)-1)
 	case "enter", "u":
 		return s.choose(scopeSelected)
 	case "U":

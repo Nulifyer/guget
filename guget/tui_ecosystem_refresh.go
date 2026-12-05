@@ -301,16 +301,29 @@ func (m *App) refreshWait() string {
 // update lockfiles.
 func (m *App) ecoRefreshKeys() kv {
 	restores := func(p *ecoProject) bool { return p.project.Ecosystem == ecosystem.LibMan || workspaceRestore(p) }
+	anyRestore := slices.ContainsFunc(m.eco.projects, restores)
+	// Every render asks, so this reads no file: a lockfile is enough.
+	anyLockfile := slices.ContainsFunc(m.eco.projects, func(p *ecoProject) bool { return !restores(p) && p.project.Lockfile != "" })
 	if eco := m.selectedEco(); eco != nil {
-		if restores(eco) {
+		// r does the selected project's part; R everything, as on All
+		// Projects.
+		switch {
+		case restores(eco) && anyLockfile:
+			return kv{"r/R", "restore/all + lockfiles"}
+		case restores(eco):
 			return kv{"r/R", "restore/all"}
+		case anyRestore:
+			return kv{"r/R", "lockfile/all + restore"}
 		}
 		return kv{"r/R", "lockfile/all"}
 	}
-	if len(m.eco.projects) > 0 && !slices.ContainsFunc(m.eco.projects, func(p *ecoProject) bool { return !restores(p) }) {
-		return kv{"r/R", "restore/all"}
+	switch {
+	case anyRestore && anyLockfile:
+		return kv{"r/R", "restore + lockfiles"}
+	case anyLockfile:
+		return kv{"r/R", "lockfiles"}
 	}
-	return kv{"r/R", "lockfile/all"}
+	return kv{"r/R", "restore/all"}
 }
 
 // restoreEverything is R: restore every .NET project and update every other
