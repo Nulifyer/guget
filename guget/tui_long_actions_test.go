@@ -31,6 +31,9 @@ func init() {
 		return
 	case "hang":
 		fmt.Println("resolving the dependency tree...")
+		if ready := os.Getenv("GUGET_FAKE_TOOL_READY"); ready != "" {
+			os.WriteFile(ready, nil, 0o644)
+		}
 		time.Sleep(time.Hour)
 	case "fail":
 		for i := 1; i <= 60; i++ {
@@ -190,14 +193,32 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 
 	t.Run("timeout", func(t *testing.T) {
 		g, _ := newApp(t, "hang")
-		g.m.toolTimeout = 300 * time.Millisecond
+		// The tool marks when it has printed. A copy of the test binary
+		// takes longer than 300ms to start on Windows, so the limit there
+		// is longer; the output check is skipped when a slow start still
+		// used up the limit before the tool said anything.
+		ready := filepath.Join(t.TempDir(), "ready")
+		t.Setenv("GUGET_FAKE_TOOL_READY", ready)
+		limit := 300 * time.Millisecond
+		if runtime.GOOS == "windows" {
+			limit = 3 * time.Second
+		}
+		timedOut := "Updating package-lock.json timed out after " + toolrun.FormatDuration(limit) + " (tool-timeout setting)"
+		g.m.toolTimeout = limit
 		g.handleKey("R")
 		g.pumpUntil("the timeout", 15*time.Second, func() bool { return g.m.refreshJob == nil })
-		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ Updating package-lock.json timed out after 300ms (tool-timeout setting); l for logs" {
+		if !g.m.ctx.StatusIsErr || g.m.ctx.StatusLine != "✗ "+timedOut+"; l for logs" {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
-		if logged := g.logged(); !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, "Updating package-lock.json timed out after 300ms (tool-timeout setting)") || strings.Contains(logged, "l for logs") || !strings.Contains(logged, "resolving the dependency tree...") {
+		logged := g.logged()
+		if !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, timedOut) || strings.Contains(logged, "l for logs") {
 			t.Fatalf("log:\n%s", logged)
+		}
+		// What the tool printed before the limit reaches the log.
+		if _, err := os.Stat(ready); err != nil {
+			t.Logf("the tool printed nothing within the limit; not checking its output")
+		} else if !strings.Contains(logged, "resolving the dependency tree...") {
+			t.Fatalf("the log lacks the tool's output:\n%s", logged)
 		}
 	})
 
