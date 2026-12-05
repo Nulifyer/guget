@@ -68,8 +68,9 @@ and `ecosystems` apply to both; see [update target](#update-target) and
 `verbosity` adds `debug` and `trace` entries to the TUI's log panel and to
 `--log-file`. Both always keep the `info`, `warn` and `error` entries, whatever
 the setting, because they are the history of what you did and what Guget ran;
-see [logs](tui.md#logs). Before the TUI starts, the setting decides what Guget
-prints to the terminal.
+see [logs](tui.md#logs). Before the TUI starts, Guget prints only warnings and
+errors to the terminal, or less when the setting asks for less, so nothing else
+is left there after you quit.
 
 `tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
 package managers that update lockfiles, `libman restore`, and the commands

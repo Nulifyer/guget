@@ -392,3 +392,19 @@ func TestLogStatusTextDropsIconsAndPanelHints(t *testing.T) {
 		}
 	}
 }
+
+// Before the TUI starts only warnings and errors reach the terminal: a
+// line printed then stays there after guget quits.
+func TestStartupPrintsOnlyProblemsToTheTerminal(t *testing.T) {
+	for verbosity, want := range map[logging.Level]logging.Level{
+		logging.LevelTrace: logging.LevelWarn,
+		logging.LevelInfo:  logging.LevelWarn,
+		logging.LevelWarn:  logging.LevelWarn,
+		logging.LevelError: logging.LevelError,
+		logging.LevelNone:  logging.LevelNone,
+	} {
+		if got := startupMirrorLevel(verbosity); got != want {
+			t.Errorf("verbosity %v: %v, want %v", verbosity, got, want)
+		}
+	}
+}

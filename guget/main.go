@@ -78,6 +78,14 @@ func (b *logBuffer) forward() {
 	}
 }
 
+// startupMirrorLevel is what reaches the terminal before the TUI starts:
+// warnings and errors, unless the verbosity asks for fewer. Anything
+// printed then stays in the terminal after guget quits, below the TUI's
+// screen; the log panel has the rest.
+func startupMirrorLevel(verbosity logging.Level) logging.Level {
+	return min(verbosity, logging.LevelWarn)
+}
+
 // setTUILogOutput sends the logger's entries to the log panel's buffer
 // and, when file is not nil, to the log file, both at info level or the
 // verbosity when it is more verbose. It returns the writer the TUI writes
@@ -328,10 +336,9 @@ func main() {
 	// session's history of actions, so it records info entries whatever the
 	// verbosity; a more verbose setting adds debug and trace entries.
 	// --log-file gets the same history, so a log someone asks for holds what
-	// the panel showed. The verbosity alone decides what reaches stderr
-	// before the TUI starts.
+	// the panel showed.
 	verbosity := logging.ParseLevel(builtFlags.Verbosity)
-	buf := &logBuffer{mirror: logging.LevelFilter(os.Stderr, verbosity)}
+	buf := &logBuffer{mirror: logging.LevelFilter(os.Stderr, startupMirrorLevel(verbosity))}
 	var logFile io.Writer
 	if builtFlags.LogFile != "" {
 		f, err := os.Create(builtFlags.LogFile)
