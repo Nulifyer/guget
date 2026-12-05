@@ -320,20 +320,17 @@ Guget follows Cargo's version rules:
   workspace uses resolver 3 when it sets `resolver = "3"` or its root
   package uses edition 2024 or later.
   `resolver.incompatible-rust-versions = "fallback"` turns this on for
-  older resolvers, and `"allow"` turns it off. `u` then passes over
-  versions whose index entry needs a Rust newer than the package's own
-  `rust-version`, declared or inherited from `[workspace.package]`. A
-  version whose index entry names no Rust version fits any. A package that
-  declares no `rust-version` is not checked; Guget does not ask `rustc` for
-  its version.
-- When no allowed version fits `rust-version`, `u` offers nothing. Cargo
-  then falls back to the newest allowed version.
-- In All Projects, a crate that several packages use is offered a version
-  that fits the `rust-version` of every one of them.
-  <!-- TODO: rust-version. Before updates.Choose, guget followed Cargo here:
-  it preferred the version that suited the most packages in the workspace,
-  and fell back to the newest allowed version when none fit. Step 14
-  removed that (rustFits). -->
+  older resolvers, and `"allow"` turns it off. `u` then prefers versions
+  that fit the `rust-version` of every package in the workspace, declared
+  or inherited from `[workspace.package]`, as Cargo does. This applies to
+  a package that declares no `rust-version` too. A version whose index
+  entry names no Rust version fits any. When no package in the workspace
+  declares a `rust-version`, nothing is checked: Cargo then uses the
+  installed `rustc`, and Guget does not ask `rustc` for its version.
+- When no version the requirement allows fits, Cargo falls back to the
+  newest allowed version, and `u` offers that version too.
+- In All Projects, a crate that packages in different workspaces use is
+  offered a version that fits the `rust-version` of every one of them.
 - `a` offers the newest stable version that is not yanked, and ignores
   `rust-version`. In a package without `rust-version`, that is the version
   `cargo add` picks. A requirement written at a prerelease, such as
@@ -425,9 +422,9 @@ delete `config`.
 setting in `.cargo/config.toml`, or the `CARGO_HTTP_CAINFO` or
 `CARGO_HTTP_PROXY` variable. Cargo fails on the same setting.
 
-**`u` offers an older version than the newest one the requirement allows,
-or nothing.** The newer versions need a newer Rust than the package's
-`rust-version`. Raise `rust-version`, or set
+**`u` offers an older version than the newest one the requirement allows.**
+The newer versions need a newer Rust than the `rust-version` of some package
+in the workspace. Raise `rust-version`, or set
 `resolver.incompatible-rust-versions = "allow"`.
 
 **Search finds only one crate, or nothing.** The registry has no web API, so

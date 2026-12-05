@@ -346,7 +346,6 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	lists := map[string][]ecosystem.PublishedVersion{}
 	for i, project := range projects {
 		rust := a.rustVersionsOf(project)
-		msrv, judged := projectMSRV(project, rust)
 		for j, dep := range project.Dependencies {
 			if dep.Source == "" || out[i][j].Err != "" {
 				continue
@@ -366,8 +365,8 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				lists[key] = publishedVersions(got.versions)
 			}
 			out[i][j].Versions = lists[key]
-			if judged {
-				out[i][j].Versions = withRustCompat(lists[key], got.versions, msrv)
+			if len(rust) > 0 {
+				out[i][j].Versions = withRustCompat(lists[key], got.versions, rust, requirementAllows(dep))
 			}
 			if out[i][j].Deprecated != "" && info.cratesIO {
 				if msg := a.yankMessage(dep.Name, dep.Resolved); msg != "" {
@@ -424,39 +423,63 @@ func publishedVersions(versions []indexVersion) []ecosystem.PublishedVersion {
 	return out
 }
 
-// projectMSRV is the rust-version project declares, when Cargo's resolver
-// weighs rust-version for it (rust lists what Load found, nil when the
-// resolver does not). judged is false otherwise, leaving Compat unknown.
-func projectMSRV(project ecosystem.Project, rust []rustVersion) (msrv rustVersion, judged bool) {
-	if len(rust) == 0 || len(project.Platforms) == 0 {
-		return rustVersion{}, false
-	}
-	return parseRustVersion(project.Platforms[0])
-}
-
-// withRustCompat is list with each version's Compat judged against msrv:
-// Incompatible when the version's rust-version is newer than msrv, as
-// Cargo's resolver then passes it over; CompatUnknown otherwise, since
-// a version that states none may still need a newer Rust. It returns
-// list itself, shared, when every version is unknown.
-func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, msrv rustVersion) []ecosystem.PublishedVersion {
+// withRustCompat is list with each version's Compat judged against the
+// rust-version of every package in the workspace (rust), as Cargo's
+// resolver 3 weighs them: Incompatible when the version's rust-version
+// does not fit every one of them, CompatUnknown otherwise, since a version
+// that states none may still need a newer Rust. Cargo applies the
+// workspace's rust-versions to every dependency, including those of a
+// member that declares none (see resolve_with_previous in cargo's
+// ops/resolve.rs).
+//
+// The resolver only prefers versions that fit: when none of the versions
+// allows lets in fits, Cargo falls back to the newest of them
+// (incompatible-rust-versions = "fallback"). Those versions then stay
+// CompatUnknown, so that updates.Choose offers what Cargo would lock.
+// allows reports whether the requirement lets a version in.
+//
+// It returns list itself, shared, when no version is marked.
+func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, rust []rustVersion, allows func(version string) bool) []ecosystem.PublishedVersion {
 	tooNew := map[string]bool{}
 	for i := range versions {
-		if n := versions[i].rustVersion; n != nil && !n.compatibleWith(msrv) {
+		if need := versions[i].rustVersion; need != nil && !fitsAll(*need, rust) {
 			tooNew[versions[i].raw] = true
 		}
 	}
 	if len(tooNew) == 0 {
 		return list
 	}
-	out := make([]ecosystem.PublishedVersion, len(list))
-	copy(out, list)
-	for i := range out {
-		if tooNew[out[i].Version] {
-			out[i].Compat = ecosystem.Incompatible
+	fallback := true
+	for _, pv := range list {
+		if !pv.Unlisted && !tooNew[pv.Version] && allows(pv.Version) {
+			fallback = false
+			break
 		}
 	}
+	out := make([]ecosystem.PublishedVersion, len(list))
+	copy(out, list)
+	marked := false
+	for i := range out {
+		if tooNew[out[i].Version] && !(fallback && allows(out[i].Version)) {
+			out[i].Compat = ecosystem.Incompatible
+			marked = true
+		}
+	}
+	if !marked {
+		return list
+	}
 	return out
+}
+
+// fitsAll reports whether a package that needs need builds with every
+// toolchain in rust.
+func fitsAll(need rustVersion, rust []rustVersion) bool {
+	for _, r := range rust {
+		if !need.compatibleWith(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // assessAdvisories asks OSV, in one batch, about the locked version of
@@ -516,4 +539,17 @@ func shortErr(ctx context.Context, err error) string {
 		return ctx.Err().Error()
 	}
 	return err.Error()
+}
+
+// requirementAllows is the test withRustCompat falls back within: the
+// versions dep's requirement matches, or every version for an exact pin,
+// whose requirement updates.Choose does not hold an update to.
+func requirementAllows(dep ecosystem.Dependency) func(string) bool {
+	if dep.Pinned {
+		return func(string) bool { return true }
+	}
+	return func(version string) bool {
+		m, ok := Versioning{}.Matches(dep.EffectiveSpec, version)
+		return ok && m
+	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // withoutLockNotes drops the warning Load gives a project without
@@ -436,5 +437,53 @@ func TestKeyringProviderNotRead(t *testing.T) {
 	}
 	if index.hits[indexPath("corp-lib")] != 0 {
 		t.Error("guget asked the index without the credential it requires")
+	}
+}
+
+// TestAssessRustVersionFallback checks the two ways Cargo's resolver 3
+// weighs rust-version that a per-package filter misses: it judges every
+// dependency in the workspace against every member's rust-version, even a
+// member that declares none, and when no version the requirement allows
+// fits, it falls back to the newest of them instead of failing.
+func TestAssessRustVersionFallback(t *testing.T) {
+	_, srv := newFakeIndex(t, map[string]string{"clap": msrvIndex("clap",
+		[2]string{"4.0.32", "1.60"}, [2]string{"4.5.20", "1.74"}, [2]string{"4.6.0", "1.90"}, [2]string{"5.0.0", "1.80"})})
+	files := map[string]string{
+		"Cargo.toml":      "[workspace]\nmembers = [\"old\", \"new\", \"bare\"]\nresolver = \"3\"\n",
+		"old/Cargo.toml":  "[package]\nname = \"old\"\nrust-version = \"1.62\"\n[dependencies]\nclap = \"4.6\"\n",
+		"new/Cargo.toml":  "[package]\nname = \"new\"\nrust-version = \"1.85\"\n[dependencies]\nclap = \"4.0\"\n",
+		"bare/Cargo.toml": "[package]\nname = \"bare\"\n[dependencies]\nclap = \"4.0\"\n",
+	}
+	a := newTestAdapter(t, Options{Index: srv.URL, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
+	_, projects := loadTree(t, a, files)
+	got := ecosystem.AssessAll(context.Background(), a, projects)
+	// old's 4.6 fits nothing at 1.62, so Cargo locks 4.6.0 anyway; 5.0.0,
+	// outside the requirement, still needs a newer Rust. new and bare
+	// follow old's 1.62 too.
+	want := map[string]struct{ candidate, compat string }{
+		"old":  {"4.6.0", "5.0.0:incompatible 4.6.0:unknown 4.5.20:incompatible 4.0.32:unknown"},
+		"new":  {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:unknown"},
+		"bare": {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:unknown"},
+	}
+	seen := 0
+	for i, p := range projects {
+		w, ok := want[p.Name]
+		if !ok {
+			continue
+		}
+		seen++
+		r := got[i][0]
+		offer := updates.Choose(updates.Input{V: Versioning{}, Versions: r.Versions,
+			Floors: []updates.Floor{{Spec: p.Dependencies[0].EffectiveSpec}}, Recommended: r.Recommended}, updates.CompatibleStable)
+		var compat []string
+		for _, v := range r.Versions {
+			compat = append(compat, v.Version+":"+v.Compat.String())
+		}
+		if offer.Candidate != w.candidate || strings.Join(compat, " ") != w.compat {
+			t.Errorf("%s: candidate %q, compat %s; want %q, %s", p.Name, offer.Candidate, strings.Join(compat, " "), w.candidate, w.compat)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("checked %d projects, want %d", seen, len(want))
 	}
 }

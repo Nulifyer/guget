@@ -69,10 +69,9 @@ func TestOracleConfigFileChoice(t *testing.T) {
 // guget's assessment with the one cargo locks for a new lockfile. Resolver
 // 3 (explicit, or from edition 2024) prefers versions whose rust-version
 // fits the package's, and falls back when none does; resolver 2 ignores
-// rust-version; resolver.incompatible-rust-versions overrides both. guget
-// offers no version the package's rust-version cannot use, so where cargo
-// falls back, Choose offers none and every version the requirement matches
-// is marked Incompatible.
+// rust-version; resolver.incompatible-rust-versions overrides both. Where
+// cargo falls back, guget leaves the versions the requirement matches
+// unmarked, so Choose offers the same newest match.
 func TestOracleRustVersion(t *testing.T) {
 	o := newOracle(t, "")
 	o.addRegistry(t, "msrv", []fakeCrate{
@@ -119,31 +118,58 @@ func TestOracleRustVersion(t *testing.T) {
 			if got.Err != "" {
 				t.Fatalf("assess: %s", got.Err)
 			}
-			pick := chosen(tc.req, got).Candidate
-			if pick == "" {
-				// Nothing the requirement matches fits: cargo falls back to
-				// the newest match, which guget must have marked.
-				for _, pv := range got.Versions {
-					if m, _ := (Versioning{}).Matches(tc.req, pv.Version); m && pv.Compat != ecosystem.Incompatible {
-						t.Errorf("Choose offers nothing, but %s matches %s and is not marked Incompatible", pv.Version, tc.req)
-					}
-				}
-				best := ""
-				for _, pv := range got.Versions { // newest first
-					if m, _ := (Versioning{}).Matches(tc.req, pv.Version); m && !pv.Unlisted {
-						best = pv.Version
-						break
-					}
-				}
-				if best != locked {
-					t.Errorf("cargo fell back to %s; the newest match guget lists is %s", locked, best)
-				}
-			} else if pick != locked {
+			if pick := chosen(tc.req, got).Candidate; pick != locked {
 				t.Errorf("guget chose %q, cargo locked %s", pick, locked)
 			}
-			t.Logf("cargo locked %s %s; guget chose %q", crate, locked, pick)
+			t.Logf("cargo locked %s %s", crate, locked)
 		})
 	}
+}
+
+// TestOracleRustVersionWorkspace compares guget's choice with cargo's lock
+// in a resolver 3 workspace whose members declare different rust-versions,
+// or none: cargo weighs every member's rust-version for every dependency.
+func TestOracleRustVersionWorkspace(t *testing.T) {
+	o := newOracle(t, "")
+	o.addRegistry(t, "msrv", []fakeCrate{
+		{name: "clap", version: "4.0.32", rustVersion: "1.60"},
+		{name: "clap", version: "4.5.20", rustVersion: "1.74"},
+		{name: "clap", version: "4.6.0", rustVersion: "1.90"},
+		{name: "plain", version: "1.0.0", rustVersion: "1.60"},
+		{name: "plain", version: "1.1.0", rustVersion: "1.74"},
+	})
+	dep := func(crate, req string) string {
+		return "\n[dependencies]\n" + crate + " = { version = \"" + req + "\", registry = \"msrv\" }\n"
+	}
+	files := map[string]string{
+		"Cargo.toml":      "[workspace]\nmembers = [\"old\", \"new\", \"bare\"]\nresolver = \"3\"\n",
+		"old/Cargo.toml":  "[package]\nname = \"old\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.62\"\n",
+		"new/Cargo.toml":  "[package]\nname = \"new\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.85\"\n" + dep("clap", "4"),
+		"bare/Cargo.toml": "[package]\nname = \"bare\"\nversion = \"0.1.0\"\nedition = \"2021\"\n" + dep("plain", "1"),
+	}
+	dir := o.tree(files)
+	o.mustCargo(t, dir, "generate-lockfile")
+	locked := map[string]string{"clap": lockedVersion(t, dir, "clap"), "plain": lockedVersion(t, dir, "plain")}
+
+	a := o.adapter()
+	projects := loadAll(t, a, o.tree(files))
+	got := ecosystem.AssessAll(context.Background(), a, projects)
+	seen := 0
+	for i, p := range projects {
+		for j, d := range p.Dependencies {
+			seen++
+			if got[i][j].Err != "" {
+				t.Fatalf("assess %s: %s", d.Name, got[i][j].Err)
+			}
+			if pick := chosen(d.EffectiveSpec, got[i][j]).Candidate; pick != locked[d.Name] {
+				t.Errorf("%s in %s: guget chose %q, cargo locked %s", d.Name, p.Name, pick, locked[d.Name])
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("checked %d dependencies, want 2", seen)
+	}
+	t.Logf("cargo locked %v", locked)
 }
 
 // authRegistry serves reg's files, with config.json saying auth-required,
