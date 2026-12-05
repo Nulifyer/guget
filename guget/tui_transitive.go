@@ -111,7 +111,7 @@ func renderEcoTransitive(r ecoTransitiveReport, id ecosystem.ID, width int) stri
 		return styleMuted.Render(tally+"; none is vulnerable") + "\n"
 	}
 	lines := []string{
-		styleRed.Render(statusGlyphs[model.StatusVulnerable].icon+" ") + styleAccentBold.Render(fmt.Sprintf("%d vulnerable transitive", vulnerable)) + styleMuted.Render(" · "+tally),
+		clipStyled(styleRed.Render(statusGlyphs[model.StatusVulnerable].icon+" ")+styleAccentBold.Render(fmt.Sprintf("%d vulnerable transitive", vulnerable))+styleMuted.Render(" · "+tally), max(1, width)),
 	}
 	for _, f := range r.findings {
 		head := "  " + styleText.Render(f.name) + " " + styleSubtle.Render(f.version)
@@ -121,9 +121,9 @@ func renderEcoTransitive(r ecoTransitiveReport, id ecosystem.ID, width int) stri
 		if f.advisories > 1 {
 			head += styleMuted.Render(fmt.Sprintf(" (%d advisories)", f.advisories))
 		}
-		lines = append(lines, truncateStyled(head, max(1, width)))
+		lines = append(lines, clipStyled(head, max(1, width)))
 		if len(f.paths) > 0 {
-			lines = append(lines, truncateStyled(styleMuted.Render("    via "+f.paths[0]), max(1, width)))
+			lines = append(lines, clipStyled(styleMuted.Render("    via "+f.paths[0]), max(1, width)))
 		}
 		chosen := remediation.Usable(f.steps)
 		for k := range f.steps {
@@ -137,18 +137,19 @@ func renderEcoTransitive(r ecoTransitiveReport, id ecosystem.ID, width int) stri
 				if id == ecosystem.NuGet {
 					marker = "  ← first fix"
 				}
-				lines = append(lines, truncateStyled(styleText.Render(line)+styleGreen.Render(marker), max(1, width)))
+				lines = append(lines, clipStyled(styleText.Render(line)+styleGreen.Render(marker), max(1, width)))
 			case s.Refused != "":
-				lines = append(lines, truncateStyled(styleMuted.Render(line+": "+s.Refused), max(1, width)))
+				// Why a fix cannot be made is wrapped, never cut.
+				lines = append(lines, wrapHanging(styleMuted, 4, 7, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
 			default:
-				lines = append(lines, truncateStyled(styleText.Render(line), max(1, width)))
+				lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
 			}
 			if s.Note != "" {
-				lines = append(lines, truncateStyled(styleMuted.Render("       "+s.Note), max(1, width)))
+				lines = append(lines, wrapHanging(styleMuted, 7, 7, s.Note, max(1, width))...)
 			}
 		}
 		for _, note := range f.notes {
-			lines = append(lines, truncateStyled(styleMuted.Render("    "+note), max(1, width)))
+			lines = append(lines, wrapHanging(styleMuted, 4, 4, note, max(1, width))...)
 		}
 	}
 	if r.unplanned > 0 {

@@ -270,6 +270,27 @@ func truncateStyled(s string, n int) string {
 	return ansi.Truncate(s, n, "")
 }
 
+// clipStyled is truncateStyled with "…" where the line was cut, for text
+// a reader may not otherwise know goes on.
+func clipStyled(s string, n int) string {
+	return ansi.Truncate(s, n, "…")
+}
+
+// wrapHanging wraps text in style to width, the first row after indent
+// and the others after hang spaces; indent is at most hang.
+func wrapHanging(st style.Style, indent, hang int, text string, width int) []string {
+	rows := ansi.Wrap(text, max(1, width-hang))
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		pad := hang
+		if i == 0 {
+			pad = indent
+		}
+		out[i] = strings.Repeat(" ", pad) + st.Render(row)
+	}
+	return out
+}
+
 // hyperlinkEnabled controls whether OSC 8 escape codes are emitted.
 var hyperlinkEnabled = true
 

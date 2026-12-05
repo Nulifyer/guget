@@ -958,7 +958,7 @@ func (m *App) renderEcoDeps(deps []ecosystem.DeclaredDependency, width int) stri
 			if dep.Condition != "" {
 				line += styleMuted.Render("  " + dep.Condition)
 			}
-			sb.WriteString(truncateStyled(line, max(1, width)) + "\n")
+			sb.WriteString(clipStyled(line, max(1, width)) + "\n")
 		}
 		sb.WriteString("\n")
 	}
@@ -1003,7 +1003,7 @@ func renderEcoWhy(g ecosystem.Graph, name string, why *ecoWhyPaths, width int) s
 			}
 			parts = append(parts, part)
 		}
-		lines = append(lines, truncateStyled("  "+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
+		lines = append(lines, clipStyled("  "+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
 	}
 	if why.more {
 		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … more than %d paths; the shortest are shown", ecoGraphWhyLimit)))
@@ -1144,7 +1144,7 @@ func ecoGraphLine(prefix string, node ecosystem.GraphNode, suffix string, width 
 	if suffix != "" {
 		line += styleMuted.Render(suffix)
 	}
-	return truncateStyled(line, max(1, width))
+	return clipStyled(line, max(1, width))
 }
 
 // --- n: release notes ---
