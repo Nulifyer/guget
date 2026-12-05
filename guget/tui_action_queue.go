@@ -31,6 +31,38 @@ type queuedAction struct {
 	// shown marks a package of Ctrl+U or Ctrl+A, which the running line
 	// counts instead of naming.
 	shown bool
+	// waits, when set, holds the action and every one after it at the head
+	// of the queue while it returns true: an update waits for its package's
+	// data to load again after the reload before it.
+	waits func(m *App) bool
+}
+
+// updatingPackage names the package an update is changing.
+type updatingPackage struct {
+	name      string
+	ecosystem ecosystem.ID
+}
+
+// isUpdating reports whether row's package is the one an update is
+// changing.
+func (m *App) isUpdating(row packageRow) bool {
+	u := m.updating
+	return u != nil && row.eco != nil && row.eco.project().project.Ecosystem == u.ecosystem && model.SamePackage(u.ecosystem, row.name, u.name)
+}
+
+// settleUpdating forgets the package being updated once nothing runs and
+// its row has loaded again; until then a press of an update key on it
+// would only update it again or say it is still loading.
+func (m *App) settleUpdating() {
+	if m.updating == nil || m.actionBusy() {
+		return
+	}
+	for _, row := range m.packages.rows {
+		if row.loading && m.isUpdating(row) {
+			return
+		}
+	}
+	m.updating = nil
 }
 
 // actionBusy reports whether a package action must wait: a save, a
@@ -104,6 +136,9 @@ func (m *App) runQueuedActions() ui.Effect {
 			break
 		}
 		next := m.actionQueue[0]
+		if next.waits != nil && next.waits(m) {
+			break // an event to come, such as its package's data, resumes it
+		}
 		m.actionQueue = m.actionQueue[1:]
 		effects = append(effects, next.run(m))
 	}
@@ -176,6 +211,12 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 	if scope == scopeAll {
 		key = map[bool]string{false: "U", true: "A"}[useStable]
 	}
+	if m.isUpdating(row) {
+		// Its update is running; once it ends this would update it again
+		// or say it is still loading. A press on a queued package is
+		// dropped the same way, in queueAction.
+		return nil
+	}
 	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem}
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
@@ -183,6 +224,11 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 			return m.queuedGone(a)
 		}
 		return m.updateEcoPackage(found, useStable, scope)
+	}
+	a.waits = func(m *App) bool {
+		// The reload before it is reading the package's versions again.
+		found, ok := m.queuedRow(a)
+		return ok && found.loading && scope != scopeAll
 	}
 	return m.queueAction(a)
 }

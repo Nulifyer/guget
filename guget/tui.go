@@ -147,6 +147,10 @@ type App struct {
 	// actionQueue are the package actions pressed while another change
 	// ran, oldest first.
 	actionQueue []queuedAction
+	// updating is the package whose update (u, a, U, A, v) runs: from its
+	// save through its lockfile command and the reload, until its row has
+	// loaded again. A press of an update key on it meanwhile is dropped.
+	updating *updatingPackage
 	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
 	shown *shownUpdate
 
@@ -575,6 +579,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		cmds = append(cmds, m.startRestore(projects))
 	}
 	cmds = append(cmds, m.settleShown())
+	m.settleUpdating()
 	if len(m.actionQueue) > 0 {
 		cmds = append(cmds, m.runQueuedActions())
 		cmds = append(cmds, m.settleShown())

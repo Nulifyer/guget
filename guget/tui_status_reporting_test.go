@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -441,5 +442,111 @@ func TestANewCommandClearsTheLastResult(t *testing.T) {
 	m.refreshJob, _, _ = m.startToolJob("restore", 1, "npm update vite", "package-lock.json")
 	if text, _ := m.flashText(); text != "" {
 		t.Errorf("the new command's line shows %q", text)
+	}
+}
+
+// A press on the package being updated is dropped, not queued to update it
+// again; a queued update that meets its package still loading after the
+// reload waits for it, and the last status is the update's success.
+func TestQueuedUpdateWaitsForItsPackageAndDropsARepeat(t *testing.T) {
+	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`)
+	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	press := func(name string) ui.Effect {
+		m.selectPackageByName(name)
+		return m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	}
+	save := press("A")
+	if !m.ctx.Saving {
+		t.Fatalf("u on A did not start: %q", m.ctx.StatusLine)
+	}
+	if press("A") != nil || len(m.actionQueue) != 0 {
+		t.Fatalf("a second u on A, which is being updated, was queued: %v", m.queuedNames())
+	}
+	press("B")
+	if got := m.queuedNames(); strings.Join(got, ",") != "B" {
+		t.Fatalf("queue %v, want B", got)
+	}
+
+	var statuses []string
+	effects := []ui.Effect{save}
+	deadline := time.After(10 * time.Second)
+	for {
+		for len(effects) > 0 {
+			effect := effects[0]
+			effects = effects[1:]
+			if effect == nil {
+				continue
+			}
+			msg := effect()
+			if batch, ok := msg.(ui.Effects); ok {
+				effects = append(effects, batch...)
+				continue
+			}
+			effects = append(effects, m.HandleEvent(msg))
+			statuses = append(statuses, m.ctx.StatusLine)
+		}
+		if !m.actionBusy() && len(m.actionQueue) == 0 && m.ctx.PendingPackages.Len() == 0 && m.updating == nil {
+			break
+		}
+		select {
+		case msg := <-messages:
+			effects = append(effects, m.HandleEvent(msg))
+			statuses = append(statuses, m.ctx.StatusLine)
+		case <-deadline:
+			t.Fatalf("the queue did not drain: %v; status %q", m.queuedNames(), m.ctx.StatusLine)
+		}
+	}
+	for _, status := range statuses {
+		if strings.Contains(status, "still loading") || strings.Contains(status, "up to date") {
+			t.Errorf("status %q during the run; all: %q", status, statuses)
+		}
+	}
+	if !strings.Contains(m.ctx.StatusLine, "Updated B to 2.0.0") {
+		t.Errorf("final status %q, want B's update", m.ctx.StatusLine)
+	}
+	content := readFile(t, path)
+	for _, want := range []string{`Include="A" Version="2.0.0"`, `Include="B" Version="2.0.0"`, `Include="C" Version="1.0.0"`} {
+		if !strings.Contains(content, want) {
+			t.Errorf("App.csproj lacks %s:\n%s", want, content)
+		}
+	}
+}
+
+// A queued update whose package is loading again when the work before it
+// ends waits for the package's data instead of saying it is still loading.
+func TestQueuedUpdateWaitsWhileItsPackageLoads(t *testing.T) {
+	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	m.ctx.StatusLine = "✓ Updated A to 2.0.0 (1 file)"
+	m.ctx.Reloading = true
+	m.selectPackageByName("B")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if got := m.queuedNames(); strings.Join(got, ",") != "B" {
+		t.Fatalf("queue %v, want B", got)
+	}
+	// The reload ends with B's versions being read again.
+	p := m.selectedEco()
+	b := slices.IndexFunc(p.project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "B" })
+	p.stale = make([]bool, len(p.project.Dependencies))
+	p.stale[b] = true
+	m.ctx.Reloading = false
+	m.rebuildPackageRows()
+	if effect := m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40}); m.ctx.Saving || len(m.actionQueue) != 1 {
+		t.Fatalf("the queued update ran while B loads: saving %v queue %v effect %v", m.ctx.Saving, m.queuedNames(), effect != nil)
+	}
+	if m.ctx.StatusLine != "✓ Updated A to 2.0.0 (1 file)" {
+		t.Fatalf("status %q, want the update before", m.ctx.StatusLine)
+	}
+	// B's data arrives: the update runs.
+	p.stale[b] = false
+	m.rebuildPackageRows()
+	effect := m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	if !m.ctx.Saving || len(m.actionQueue) != 0 {
+		t.Fatalf("the queued update did not start once B loaded: queue %v status %q", m.queuedNames(), m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, effect)
+	finishActionReload(t, m, messages)
+	if !strings.Contains(m.ctx.StatusLine, "Updated B to 2.0.0") || !strings.Contains(readFile(t, path), `Include="B" Version="2.0.0"`) {
+		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 }

@@ -253,7 +253,10 @@ The queued changes run in the order you pressed them once the work ends.
 Each acts on the package it was pressed on, even if the cursor moved; a
 change whose package is gone after the reload is skipped, and the status
 line says so. Pressing the same key on the same package again does not
-queue it twice, and a held key does not repeat. `Esc` clears the queue
+queue it twice, and a held key does not repeat. An update key pressed on
+the package being updated is dropped too, until its update has ended and
+its versions have loaded again. A queued update whose package is still
+loading after the reload waits for it, then runs. `Esc` clears the queue
 (`■ Cleared 2 queued actions`), and stops any command that runs. If the
 workspace cannot be reloaded, the queue is dropped and the status line says
 to fix the files and press `Ctrl+R`.

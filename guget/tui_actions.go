@@ -41,9 +41,14 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 		// before it settles; its repeats meanwhile would only queue the
 		// row being updated again.
 		return nil
-	case m.actionBusy():
-		// One package change runs at a time; this one waits its turn.
+	case m.actionBusy(), len(m.actionQueue) > 0:
+		// One package change runs at a time; this one waits its turn,
+		// behind any that wait for their package to load.
 		return m.queueUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
+	case m.isUpdating(m.packages.rows[m.packages.cursor]):
+		// Its update has ended but its data is still loading: updating it
+		// again would only say so over the update's result.
+		return nil
 	}
 	return m.updateEcoPackage(m.packages.rows[m.packages.cursor], useStable, scope)
 }

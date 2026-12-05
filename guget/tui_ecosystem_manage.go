@@ -319,6 +319,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		m.eco.edited = pendingChanges{}
 	}
 	touchedByUpdate(up.edited, m.eco.projects, m.eco.edited.add)
+	if len(up.edited) > 0 {
+		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem}
+	}
 	projects := m.eco.projects
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
