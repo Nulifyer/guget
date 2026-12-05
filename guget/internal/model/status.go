@@ -27,8 +27,9 @@ const (
 	// cannot use.
 	StatusUnusable
 	// StatusUnchecked (?): nothing says whether the row is current:
-	// vendored files guget cannot check, no version listed, or references
-	// whose lists share no version.
+	// vendored files guget cannot check, no version listed, a version in
+	// use that no source lists, or references whose lists share no
+	// version.
 	StatusUnchecked
 	// StatusNothingToCompare (-): a workspace member, a path or git
 	// dependency, or a declaration with no version of its own.
@@ -86,7 +87,7 @@ func (r *Row) Status() Status {
 		return StatusDeprecated
 	case len(r.Unusable) > 0:
 		return StatusUnusable
-	case r.State == Unchecked:
+	case r.State == Unchecked, r.Unlisted != "":
 		return StatusUnchecked
 	case r.Target == "" && (!FromRegistry(r.Dep) || r.Current == ""):
 		// ✓ would claim it was checked.

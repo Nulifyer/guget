@@ -1,10 +1,12 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // A bare requirement whose lockfile installs a newer version shows both,
@@ -27,5 +29,21 @@ func TestRequestedShowsTheInstalledVersionWhenTheLockfileMovedPastIt(t *testing.
 		if got, _ := requestedText(r); got != tc.want {
 			t.Errorf("%s with %q installed: got %q, want %q", tc.spec, tc.resolved, got, tc.want)
 		}
+	}
+}
+
+// A NuGet reference to a version the feed does not list, newer than every
+// version it does, is ? with "Not listed" in the detail, never ✓.
+func TestNuGetVersionNoSourceListsIsUnchecked(t *testing.T) {
+	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="99.0.0" /><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Project>`)
+	m.packages.cursor = rowNamed(t, m, "A")
+	row := m.packages.rows[m.packages.cursor]
+	if got := row.model().Status(); got != model.StatusUnchecked {
+		t.Fatalf("A 99.0.0 status %s, want unchecked", got)
+	}
+	m.refreshDetail()
+	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(row))), " ")
+	if !strings.Contains(detail, "Not listed 99.0.0 is not listed by any source") {
+		t.Fatalf("detail:\n%s", detail)
 	}
 }

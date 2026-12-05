@@ -585,12 +585,13 @@ change a setting.
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**. |
 | `↑` | An update to the update target is available. |
 | `⇑` | An update is available, and a newer stable version exists beyond it that some framework cannot use. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
-`✗`, `↑` or `⇑`, `~`, `!`, `✓`. So a deprecated package with an update shows
+`✗`, `↑` or `⇑`, `~`, `!`, `?`, `✓`. So a deprecated package with an update shows
 `↑`.
 
 The help overlay (`?`) repeats these markers and the Available convention under
@@ -752,7 +753,7 @@ applies, in this order:
 | `⠋` (spinner) | Package data is loading. |
 | `✗` | The registry could not answer for the package. The detail panel shows the error. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
-| `?` | A vendored library Guget cannot check: its files name no version, or no npm package has its folder's name. |
+| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
 | `⇑` | A version newer than the range allows exists. `a` writes it. |
 | `↑` | A newer version within the range exists. `u` writes it. |

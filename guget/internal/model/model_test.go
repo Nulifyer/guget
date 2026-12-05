@@ -242,6 +242,29 @@ func TestBuildUnusableInstall(t *testing.T) {
 	}
 }
 
+// A version in use that no source lists, newer than every listed one (a
+// typo such as 99.0.0), is unchecked, not current. A floor that was never
+// published itself, older than a listed version, is not.
+func TestBuildUnlistedVersionIsNotCurrent(t *testing.T) {
+	v := pypi.Versioning{}
+	cases := []struct {
+		spec, resolved, unlisted string
+		status                   model.Status
+	}{
+		{"==99.0.0", "", "99.0.0", model.StatusUnchecked},
+		{">=2.1", "", "", model.StatusUpdate},
+		{"==8.4.0", "8.4.0", "", model.StatusCurrent},
+	}
+	for _, tc := range cases {
+		p := project(pypiAdapter, "app", dep("polly", tc.spec, tc.resolved, "https://pypi.org/simple/"))
+		p.Assessments = []ecosystem.Assessment{{Versions: versions(v, "8.4.0", "2.1.3", "1.0")}}
+		r := model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, "")[0]
+		if r.Unlisted != tc.unlisted || r.Status() != tc.status {
+			t.Errorf("%s: unlisted %q status %s, want %q %s", tc.spec, r.Unlisted, r.Status(), tc.unlisted, tc.status)
+		}
+	}
+}
+
 func TestBuildVendoredUnchecked(t *testing.T) {
 	vendored := ecosystem.Dependency{Name: "jquery", Role: ecosystem.RoleVendored, Source: "vendored"}
 	p := project(npmAdapter, "site", vendored)

@@ -148,6 +148,10 @@ type Row struct {
 	// Unchecked says why nothing is known about a vendored library. It
 	// can be set while the row still loads.
 	Unchecked string
+	// Unlisted is the version in use when no source lists it and every
+	// listed version is older, such as a typo'd 99.0.0: nothing says the
+	// row is current, so its status is unchecked (?), not current.
+	Unlisted string
 
 	// Advisories are those of the versions the references describe, and
 	// InstalledAdvisories those of the versions still in a lockfile that
@@ -522,6 +526,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		}
 	}
 	r.CurrentPublished = publishedOf(v, versions, r.Current)
+	r.Unlisted = unlisted(v, versions, &r)
 	if r.Current == "" && allSpecless {
 		// Nothing to compare: vendored files that name no version, or a
 		// declaration whose version comes from elsewhere (a BOM).
@@ -554,6 +559,28 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		r.TargetPublished = publishedOf(v, versions, r.Offer.Latest)
 	}
 	return r
+}
+
+// unlisted is the newest version r is at when no source lists it and no
+// listed version is as new, or "". A version older than one listed may be
+// a floor that was never published itself, as ">=2.1" is.
+func unlisted(v ecosystem.Versioning, versions []ecosystem.PublishedVersion, r *Row) string {
+	at := r.Current
+	if r.Diverged && r.Newest != "" {
+		at = r.Newest
+	}
+	if at == "" || len(versions) == 0 || !FromRegistry(r.Dep) {
+		return ""
+	}
+	if _, ok := findVersion(v, versions, at); ok {
+		return ""
+	}
+	for _, pv := range versions {
+		if c, ok := v.Compare(pv.Version, at); !ok || c >= 0 {
+			return ""
+		}
+	}
+	return at
 }
 
 func sameVersion(v ecosystem.Versioning, a, b string) bool {

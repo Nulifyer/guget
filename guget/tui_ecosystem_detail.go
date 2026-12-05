@@ -60,6 +60,10 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleMuted.Render("Not checked") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(e.Unchecked, w)) + "\n\n")
 	}
+	if e.Unlisted != "" {
+		s.WriteString(styleYellow.Render("Not listed") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(e.Unlisted+" is not listed by any source, and every version listed is older, so Guget cannot say whether it is current. Check the version for a typo, or a source it comes from that is not configured.", w)) + "\n\n")
+	}
 	if e.LockBehind && p.project.Lockfile != "" {
 		// The row's status is that of the requested version; say what is
 		// installed until r runs, and what that version is known for.
