@@ -65,3 +65,7 @@ func (t *processTree) release() {
 		syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
+
+// holdConsoleTitle does nothing outside Windows: a tool there sets a
+// terminal's title only through its output, which guget reads.
+func holdConsoleTitle() (release func()) { return func() {} }

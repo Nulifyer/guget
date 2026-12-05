@@ -268,6 +268,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		info("%sstarted %s", prefix, name)
 	}
 	start := time.Now()
+	releaseTitle := holdConsoleTitle()
+	defer releaseTitle()
 	err := cmd.Start()
 	outputs.started()
 	if err == nil {
@@ -275,6 +277,7 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		err = cmd.Wait()
 	}
 	group.release()
+	releaseTitle()
 	if runCtx.Err() != nil {
 		// Stopped: what the tool wrote before it exited is wanted, a
 		// leftover process's output is not worth waiting for.

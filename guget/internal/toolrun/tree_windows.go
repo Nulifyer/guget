@@ -6,14 +6,17 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // processTree stops a tool and every process it started. On Windows the
-// tool is put in a job object as soon as it starts; the processes it starts
-// join the job, and stopping terminates the whole job. When the job cannot
-// be made, taskkill /T stops the tree by parent process instead.
+// tool starts suspended, is put in a job object, and only then runs, so
+// every process it starts is in the job and stopping terminates the whole
+// job. When the job cannot be made, taskkill /T stops the tree by parent
+// process instead.
 type processTree struct {
 	cmd     *exec.Cmd
 	mu      sync.Mutex
@@ -22,16 +25,25 @@ type processTree struct {
 }
 
 func newProcessTree(cmd *exec.Cmd, _ bool) *processTree {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	// The tool must not start a process before it is in the job: it runs
+	// once started resumes it.
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return &processTree{cmd: cmd}
 }
 
-// started puts the running tool in a new job object.
+// started puts the suspended tool in a new job object and lets it run. It
+// runs whether or not the job could be made.
 func (t *processTree) started() {
+	pid := uint32(t.cmd.Process.Pid)
+	defer resumeProcess(pid)
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return
 	}
-	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(t.cmd.Process.Pid))
+	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {
 		windows.CloseHandle(job)
 		return
@@ -48,6 +60,29 @@ func (t *processTree) started() {
 		windows.TerminateJobObject(job, 1)
 	}
 	t.job = job
+}
+
+// resumeProcess resumes every thread of a process started suspended: its
+// main thread, the only one it has. os/exec does not keep the thread's
+// handle, so the thread is found by its process.
+func resumeProcess(pid uint32) {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(snapshot)
+	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
+	for err := windows.Thread32First(snapshot, &entry); err == nil; err = windows.Thread32Next(snapshot, &entry) {
+		if entry.OwnerProcessID != pid {
+			continue
+		}
+		thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+		if err != nil {
+			continue
+		}
+		windows.ResumeThread(thread)
+		windows.CloseHandle(thread)
+	}
 }
 
 // stop is exec.Cmd.Cancel: it runs when the run's context ends. Windows
@@ -80,4 +115,47 @@ func (t *processTree) release() {
 	}
 	windows.CloseHandle(t.job)
 	t.job = 0
+}
+
+// The console's title, as guget's runs found it. A tool can set the title
+// of the console it shares with guget (npm does) and leave it set after it
+// exits; guget puts back the title from before the first of overlapping
+// runs when the last one ends.
+var (
+	kernel32         = windows.NewLazySystemDLL("kernel32.dll")
+	getConsoleTitleW = kernel32.NewProc("GetConsoleTitleW")
+	setConsoleTitleW = kernel32.NewProc("SetConsoleTitleW")
+
+	titleMu      sync.Mutex
+	titleHolders int
+	savedTitle   []uint16
+)
+
+// holdConsoleTitle keeps the console title until the returned function
+// is called; see savedTitle.
+func holdConsoleTitle() (release func()) {
+	titleMu.Lock()
+	defer titleMu.Unlock()
+	if titleHolders == 0 {
+		savedTitle = nil
+		if getConsoleTitleW.Find() == nil {
+			buf := make([]uint16, 1024)
+			n, _, _ := getConsoleTitleW.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+			if n > 0 && int(n) < len(buf) {
+				savedTitle = append(buf[:n:n], 0)
+			}
+		}
+	}
+	titleHolders++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			titleMu.Lock()
+			defer titleMu.Unlock()
+			titleHolders--
+			if titleHolders == 0 && savedTitle != nil && setConsoleTitleW.Find() == nil {
+				setConsoleTitleW.Call(uintptr(unsafe.Pointer(&savedTitle[0])))
+			}
+		})
+	}
 }
