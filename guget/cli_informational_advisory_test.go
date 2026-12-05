@@ -179,8 +179,8 @@ func TestInformationalAdvisoryRowIsNotVulnerableInTheTUI(t *testing.T) {
 		URL: "https://osv.dev/vulnerability/RUSTSEC-2024-0375", Range: "*", Informational: "unmaintained",
 	}}}}
 	row := newEcoPackageRow(p, 0)
-	if row.vulnerable || row.statusIcon() == "▲" {
-		t.Errorf("vulnerable %v, icon %q; an unmaintained notice is not a vulnerability", row.vulnerable, row.statusIcon())
+	if row.eco.Vulnerable() || row.statusIcon() == "▲" {
+		t.Errorf("vulnerable %v, icon %q; an unmaintained notice is not a vulnerability", row.eco.Vulnerable(), row.statusIcon())
 	}
 	m, _ := newMixedEcosystemApp(t)
 	m.ctx.Width, m.ctx.Height = 140, 40

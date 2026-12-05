@@ -129,13 +129,8 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 		eco:     e,
 		loading: r.State == model.Loading,
 	}
-	switch r.State {
-	case model.Loading:
-	case model.Failed:
+	if r.State == model.Failed {
 		row.err = errors.New(r.Problem)
-	default:
-		row.vulnerable = r.Vulnerable()
-		row.deprecated = r.Deprecated != ""
 	}
 	return row
 }

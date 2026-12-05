@@ -76,8 +76,8 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	}
 
 	hono, zod := newEcoPackageRow(p, 0), newEcoPackageRow(p, 1)
-	if hono.vulnerable || hono.statusIcon() != "✓" {
-		t.Errorf("hono: vulnerable %v, icon %q; want the requested version's ✓", hono.vulnerable, hono.statusIcon())
+	if hono.eco.Vulnerable() || hono.statusIcon() != "✓" {
+		t.Errorf("hono: vulnerable %v, icon %q; want the requested version's ✓", hono.eco.Vulnerable(), hono.statusIcon())
 	}
 	if got := text.Strip(renderPackageName(hono, 30, false)); strings.TrimSpace(got) != "hono "+lockBehindTag {
 		t.Errorf("hono's Package cell is %q, want the %s tag", got, lockBehindTag)
@@ -88,7 +88,7 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	if len(hono.eco.InstalledAdvisories) != 1 {
 		t.Errorf("the installed 4.0.5's advisories were dropped: %v", hono.eco.InstalledAdvisories)
 	}
-	if !zod.vulnerable || zod.statusIcon() != "▲" {
+	if !zod.eco.Vulnerable() || zod.statusIcon() != "▲" {
 		t.Errorf("zod, which was not updated, lost its ▲: %q", zod.statusIcon())
 	}
 	if got := text.Strip(renderPackageName(zod, 30, false)); strings.Contains(got, lockBehindTag) {
@@ -133,7 +133,7 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 func TestBehindRowKeepsTheRequestedVersionsAdvisories(t *testing.T) {
 	p, _ := assessedProject(t, behindDependency("hono", "^4.5.0", "4.0.5"))
 	hono := newEcoPackageRow(p, 0)
-	if !hono.vulnerable || hono.statusIcon() != "▲" {
+	if !hono.eco.Vulnerable() || hono.statusIcon() != "▲" {
 		t.Fatalf("4.5.0 is vulnerable; icon %q", hono.statusIcon())
 	}
 	if cell := text.Strip(renderPackageName(hono, 30, false)); !strings.Contains(cell, lockBehindTag) {

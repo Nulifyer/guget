@@ -14,7 +14,7 @@ func TestShortInstalledVersionMatchesRegistrationVersion(t *testing.T) {
 	m, _, _ := newActionTestAppFeed(t, netProject("A", "1.0"), []goldenFeedPackage{registrationPackage("A")})
 	m.selectPackageByName("A")
 	row := selectedRow(m)
-	if !row.vulnerable {
+	if !row.eco.Vulnerable() {
 		t.Fatal("installed 1.0 is the vulnerable registration version 1.0.0")
 	}
 	if got := currentVersionText(row); got != "1.0" {
@@ -34,7 +34,7 @@ func TestAllProjectsViewComparesVersionsByNuGetEquality(t *testing.T) {
 	if row.eco.Diverged {
 		t.Fatal("1.0 and 1.0.0 are the same version, not a divergence")
 	}
-	if !row.vulnerable {
+	if !row.eco.Vulnerable() {
 		t.Fatal("the shared vulnerable version must be flagged")
 	}
 }
@@ -79,7 +79,7 @@ func TestUnlistedInstalledVersionStaysVisible(t *testing.T) {
 	a.versions[0].unlisted = true
 	m, _, _ := newActionTestAppFeed(t, netProject("A", "1.0.0"), []goldenFeedPackage{a})
 	m.selectPackageByName("A")
-	if row := selectedRow(m); !row.vulnerable || currentVersionText(row) != "1.0.0" {
+	if row := selectedRow(m); !row.eco.Vulnerable() || currentVersionText(row) != "1.0.0" {
 		t.Fatal("an unlisted installed version must stay visible and flagged")
 	}
 }

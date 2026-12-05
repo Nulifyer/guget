@@ -218,7 +218,7 @@ func TestRegressionAllProjectsShowsVulnerableMiddleVersion(t *testing.T) {
 	m, _, _ := newActionTestAppFiles(t, files, packages)
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
-	if len(m.packages.rows) != 1 || !m.packages.rows[0].vulnerable {
+	if len(m.packages.rows) != 1 || !m.packages.rows[0].eco.Vulnerable() {
 		t.Fatal("A 2.0.0 is vulnerable in a project but aggregate warning is missing")
 	}
 	m.packages.cursor = 0

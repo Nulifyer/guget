@@ -97,8 +97,8 @@ func TestRepeatedUpdatePressesUpdateADependencyBeforeItsDependent(t *testing.T) 
 			if got := strings.Join(order, " "); got != "B A C" {
 				t.Fatalf("order = %s, want B A C", got)
 			}
-			if a := m.packages.rows[1]; !a.vulnerable || len(a.eco.Blockers) == 0 {
-				t.Fatalf("A: vulnerable=%v blockers=%v", a.vulnerable, a.eco.Blockers)
+			if a := m.packages.rows[1]; !a.eco.Vulnerable() || len(a.eco.Blockers) == 0 {
+				t.Fatalf("A: vulnerable=%v blockers=%v", a.eco.Vulnerable(), a.eco.Blockers)
 			}
 			for _, name := range []string{"B", "A", "C"} {
 				if m.packages.cursor != 0 || selectedActionPackage(m) != name {

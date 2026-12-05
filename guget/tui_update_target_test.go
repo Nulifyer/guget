@@ -112,11 +112,11 @@ func TestTUIDeprecationFollowsTheInstalledVersion(t *testing.T) {
 		m.selectPackageByName("A")
 		row := selectedRow(m)
 		detail := text.Strip(m.renderEcoDetail(row))
-		if !deprecated && (row.deprecated || strings.Contains(detail, "Deprecated")) {
+		if !deprecated && (row.eco.Deprecated != "" || strings.Contains(detail, "Deprecated")) {
 			t.Fatalf("installed 1.0.0 is not deprecated:\n%s", detail)
 		}
-		if deprecated && (!row.deprecated || !strings.Contains(detail, "1.0.0 is legacy") || !strings.Contains(detail, "A2")) {
-			t.Fatalf("deprecated=%v detail=%s", row.deprecated, detail)
+		if deprecated && (row.eco.Deprecated == "" || !strings.Contains(detail, "1.0.0 is legacy") || !strings.Contains(detail, "A2")) {
+			t.Fatalf("deprecated=%q detail=%s", row.eco.Deprecated, detail)
 		}
 	}
 }

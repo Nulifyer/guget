@@ -384,11 +384,8 @@ type packageRow struct {
 	source  string
 	err     error
 	loading bool
-	// vulnerable and deprecated describe the requested version, for the
-	// tallies.
-	vulnerable, deprecated bool
-	eco                    *ecoRow      // the package, as the model has it
-	rule                   *packageRule // a section rule, not a package
+	eco     *ecoRow      // the package, as the model has it
+	rule    *packageRule // a section rule, not a package
 }
 
 // hasUpdate reports whether the row offers a newer version.
