@@ -391,6 +391,11 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 	}
 
 	installed := nugetversion.RequestedVersion(dep.Spec)
+	if dep.Role == ecosystem.RoleTransitive {
+		// A package the project resolves but does not declare has no spec;
+		// restore chose its version.
+		installed = nugetversion.RequestedVersion(dep.Resolved)
+	}
 	if !installed.IsValid() {
 		if resolved, ok := feed.ResolveRequestedVersion(dep.Spec, info.Versions); ok {
 			installed = resolved

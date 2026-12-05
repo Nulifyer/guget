@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // transitiveRegistry serves abbreviated packuments and npm's bulk advisory
@@ -210,5 +212,36 @@ func TestTransitiveUpdateWithoutAVulnerabilityChangesNothing(t *testing.T) {
 	// An undeclared package that no graph has is still refused.
 	if code, _, stderr := runHermetic(t, "update", "nothing-here", "--project", root, "--all"); code != ExitRefused || !strings.Contains(stderr, "nor in their resolved graphs") {
 		t.Errorf("unknown package: code %d: %s", code, stderr)
+	}
+}
+
+// T assesses the transitive packages once the tree shows: a vulnerable one
+// is marked in the tree and listed above it with its fix plan, the first
+// fix marked with the update that makes it.
+func TestTransitiveTreeShowsTheFixPlan(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"5.1.0"},"versions":{"4.17.1":{"dependencies":{"qs":"6.7.0"}},"4.21.2":{"dependencies":{"qs":"6.13.0"}},"5.1.0":{"dependencies":{"qs":"^6.14.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.14.0"},"versions":{"6.7.0":{},"6.7.3":{},"6.13.0":{},"6.14.0":{}}}`,
+	}, qsAdvisory)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "6.7.0")
+	g := newGoldenApp(t, root, 140, 40)
+	g.selectProject("web")
+	g.selectPackage("express")
+	g.press("T")
+	frame := text.Strip(g.frame())
+	for _, want := range []string{
+		"▲ 1 vulnerable transitive · 1 transitive package assessed",
+		"qs 6.7.0 high",
+		"via express 4.17.1 > qs 6.7.0",
+		"1. update express 4.17.1 → 4.21.2  ← guget update qs",
+		"2. update express 4.17.1 → 5.1.0 (major)",
+		"3. override qs 6.7.0 → 6.14.0",
+		"└─ ▲ qs 6.7.0",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("no %q in\n%s", want, frame)
+		}
 	}
 }

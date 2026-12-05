@@ -52,6 +52,9 @@ type ecoTreeReadyMsg struct {
 	title     string
 	render    func(width int) string
 	err       error
+	// next, when set, is more work for the same overlay: T assesses the
+	// transitive packages after it shows the tree.
+	next ui.Effect
 }
 
 // ecoPackageKey names one package of one registry in the cache.
@@ -796,7 +799,10 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 
 // openEcoGraph shows the selected project's resolved graph (T). When the
 // package under the cursor is one of the project's and something else in
-// the graph requires it too, the paths to it come first.
+// the graph requires it too, the paths to it come first. Once the tree is
+// shown, the transitive packages are assessed in the background: the
+// vulnerable ones are marked in the tree and listed above it with their
+// fix plans.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
@@ -820,20 +826,38 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if g.From != "" {
 			title += ", from " + g.From
 		}
+		title += ")"
 		why := ecoGraphWhy(g, p.project.Ecosystem, selected)
-		return ecoTreeReadyMsg{requestID: requestID, title: title + ")", render: func(width int) string {
-			if why == nil {
-				return renderEcoGraph(g, width)
+		draw := func(width int, report *ecoTransitiveReport) string {
+			var sb strings.Builder
+			var vulnerable map[int]bool
+			if report == nil {
+				sb.WriteString(styleMuted.Render("Checking transitive packages for vulnerabilities...") + "\n\n")
+			} else {
+				sb.WriteString(renderEcoTransitive(*report, p.project.Ecosystem, width) + "\n")
+				vulnerable = report.vulnerable
 			}
-			return renderEcoWhy(g, selected, why, width) + "\n" + renderEcoGraph(g, width)
-		}}
+			if why != nil {
+				sb.WriteString(renderEcoWhy(g, selected, why, width) + "\n")
+			}
+			sb.WriteString(renderEcoGraphMarked(g, width, vulnerable))
+			return sb.String()
+		}
+		assess := func() ui.Event {
+			report := assessEcoTransitive(ctx, p, g)
+			if ctx.Err() != nil {
+				return nil
+			}
+			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }}
+		}
+		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess}
 	}
 }
 
-func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) {
+func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s := &m.depTree
 	if !s.active || msg.requestID != s.requestID {
-		return
+		return nil
 	}
 	s.loading = false
 	s.err = msg.err
@@ -849,6 +873,10 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) {
 		s.content = s.ecoRender()
 	}
 	s.vp.SetContent(s.buildContent())
+	if msg.err != nil {
+		return nil
+	}
+	return msg.next
 }
 
 // renderEcoDeps lists declared dependencies by section, as t shows a NuGet
@@ -956,6 +984,12 @@ const (
 // project declares. A package already drawn is marked, not repeated, so
 // cycles and shared subtrees stay finite.
 func renderEcoGraph(g ecosystem.Graph, width int) string {
+	return renderEcoGraphMarked(g, width, nil)
+}
+
+// renderEcoGraphMarked is renderEcoGraph with the nodes in vulnerable
+// marked as vulnerable.
+func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool) string {
 	if len(g.Nodes) == 0 {
 		return styleMuted.Render("(no packages)")
 	}
@@ -994,6 +1028,12 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 		}
 		return out
 	}
+	mark := func(i int) string {
+		if vulnerable[i] {
+			return styleRed.Render(statusGlyphs[model.StatusVulnerable].icon + " ")
+		}
+		return ""
+	}
 	var lines []string
 	lines = append(lines, styleMuted.Render(fmt.Sprintf("%s, %d direct", plural(len(g.Nodes), "package"), direct)), "")
 	drawn := make([]bool, len(g.Nodes))
@@ -1014,11 +1054,11 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 		}
 		children := byName(edgeNodes(node.Requires))
 		if drawn[i] && len(children) > 0 {
-			lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch), node, " (above)", width))
+			lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, " (above)", width))
 			return
 		}
 		drawn[i] = true
-		lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch), node, "", width))
+		lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, "", width))
 		if depth >= ecoGraphMaxDepth {
 			return
 		}
@@ -1046,7 +1086,7 @@ func renderEcoGraph(g ecosystem.Graph, width int) string {
 				truncated = true
 				break
 			}
-			lines = append(lines, ecoGraphLine("", g.Nodes[i], "", width))
+			lines = append(lines, ecoGraphLine(mark(i), g.Nodes[i], "", width))
 		}
 	}
 	if truncated {

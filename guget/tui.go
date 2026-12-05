@@ -446,7 +446,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		}
 
 	case ecoTreeReadyMsg:
-		m.handleEcoTreeReady(msg)
+		cmds = append(cmds, m.handleEcoTreeReady(msg))
 
 	case mouseInputMsg:
 		cmds = append(cmds, m.handleMouse(msg))

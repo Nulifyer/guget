@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -76,8 +77,14 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "sources-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "s")},
 		{name: "dependency-tree-140x40", width: 140, height: 40, steps: inApp("Alpha.Needs", "t")},
 		{name: "transitive-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
-			fakeDotnetListPackage(t)
+			fakeDotnetListPackage(t, "App.csproj", []string{"Alpha.Needs", "Zeta.Base"}, "Golden.Indirect", "3.1.0")
 			inApp("Alpha.Needs", "T")(t, g)
+		}},
+		// A vulnerable transitive package is marked in the tree and listed
+		// above it with its fix plan.
+		{name: "transitive-vulnerable-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
+			fakeDotnetListPackage(t, "Web.csproj", []string{"Long.Version", "Shared.Pkg"}, "Vuln.Pkg", "1.0.0")
+			in("Web.csproj", "Long.Version", "T")(t, g)
 		}},
 		{name: "search-results-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden")},
 		{name: "search-add-version-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter")},
@@ -108,12 +115,16 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 // fakeDotnetListPackage puts a dotnet first on PATH that reports SDK 8 to
 // --version and otherwise prints a fixed `dotnet list package --format json
 // --include-transitive` report, for T.
-func fakeDotnetListPackage(t *testing.T) {
+func fakeDotnetListPackage(t *testing.T, project string, topLevel []string, transitive, version string) {
 	t.Helper()
 	dir := t.TempDir()
-	report := `{"version": 1, "parameters": "--include-transitive", "projects": [{"path": "App.csproj", "frameworks": [{"framework": "net8.0",
-  "topLevelPackages": [{"id": "Alpha.Needs", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}, {"id": "Zeta.Base", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}],
-  "transitivePackages": [{"id": "Golden.Indirect", "resolvedVersion": "3.1.0"}]}]}]}
+	var top []string
+	for _, id := range topLevel {
+		top = append(top, `{"id": "`+id+`", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}`)
+	}
+	report := `{"version": 1, "parameters": "--include-transitive", "projects": [{"path": "` + project + `", "frameworks": [{"framework": "net8.0",
+  "topLevelPackages": [` + strings.Join(top, ", ") + `],
+  "transitivePackages": [{"id": "` + transitive + `", "resolvedVersion": "` + version + `"}]}]}]}
 `
 	mustWriteFile(t, filepath.Join(dir, "report.json"), report)
 	if runtime.GOOS == "windows" {

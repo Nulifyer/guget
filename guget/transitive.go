@@ -121,5 +121,8 @@ func (s *transitiveSet) fixPlan(ctx context.Context, dep int, version string) (s
 	}
 	id := s.owner.project.Ecosystem
 	opts := remediation.Options{Same: func(a, b string) bool { return samePackage(id, a, b) }, Fixed: version}
+	if dep < len(s.project.assessments) {
+		opts.Versions = s.project.assessments[dep].Versions
+	}
 	return remediation.FixPlan(ctx, pm, s.owner.project, s.graph, s.nodes[dep], s.vulnerabilities(dep), opts)
 }

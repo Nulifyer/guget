@@ -137,7 +137,15 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 	var blockers []parent
 	lockTo := ""
 	if len(parents) == 0 {
-		notes = append(notes, "nothing in the resolved graph requires "+target.Name)
+		edges := false
+		for _, n := range g.Nodes {
+			edges = edges || len(n.Requires) > 0
+		}
+		if edges {
+			notes = append(notes, "nothing in the resolved graph requires "+target.Name)
+		} else {
+			notes = append(notes, "the resolved graph does not say what requires "+target.Name+", so no parent update can be planned")
+		}
 	} else {
 		unknown := false
 		pick := ""
@@ -401,6 +409,9 @@ func FixedVersion(v ecosystem.Versioning, advisories []ecosystem.Advisory) (fixe
 			if id == "" {
 				id = a.Title
 			}
+			if id == "" {
+				id = a.URL
+			}
 			unfixed = append(unfixed, id)
 			continue
 		}
@@ -412,6 +423,46 @@ func FixedVersion(v ecosystem.Versioning, advisories []ecosystem.Advisory) (fixe
 		return "", unfixed
 	}
 	return fixed, nil
+}
+
+// FixedInVersions is the lowest version above current that carries none of
+// advisories, by the advisories versions list for each version: listed,
+// and not a prerelease unless current is one. It is for a registry that
+// reports advisories per version rather than a fixed version (NuGet). It
+// is "" when versions list none of advisories for current itself, since
+// the registry then says nothing about the others either, or when no
+// such version is published.
+func FixedInVersions(v ecosystem.Versioning, current string, advisories []ecosystem.Advisory, versions []ecosystem.PublishedVersion) string {
+	same := func(a, b ecosystem.Advisory) bool {
+		return a.ID != "" && a.ID == b.ID || a.URL != "" && a.URL == b.URL || a.ID == "" && a.URL == "" && a.Title != "" && a.Title == b.Title
+	}
+	carries := func(pv ecosystem.PublishedVersion) bool {
+		for _, a := range advisories {
+			if a.Vulnerability() && slices.ContainsFunc(pv.Advisories, func(b ecosystem.Advisory) bool { return same(a, b) }) {
+				return true
+			}
+		}
+		return false
+	}
+	listed := false
+	for _, pv := range versions {
+		if c, ok := v.Compare(pv.Version, current); ok && c == 0 && carries(pv) {
+			listed = true
+		}
+	}
+	if !listed {
+		return ""
+	}
+	best := ""
+	for _, pv := range versions {
+		if pv.Unlisted || pv.Prerelease && !v.Prerelease(current) || !ecosystem.Newer(v, pv.Version, current) || carries(pv) {
+			continue
+		}
+		if best == "" || ecosystem.Newer(v, best, pv.Version) {
+			best = pv.Version
+		}
+	}
+	return best
 }
 
 // Step is a Fix made concrete by the project's package manager: the file
@@ -475,6 +526,9 @@ type Options struct {
 	// Fixed, when set, is the version to move to instead of the one the
 	// advisories name.
 	Fixed string
+	// Versions are the package's versions as Assess listed them. When an
+	// advisory names no fixed version, FixedInVersions finds one in them.
+	Versions []ecosystem.PublishedVersion
 }
 
 // FixPlan plans and prepares the fixes of g.Nodes[node] for project: the
@@ -487,6 +541,11 @@ func FixPlan(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 	if fixed == "" {
 		var unfixed []string
 		fixed, unfixed = FixedVersion(v, advisories)
+		if len(unfixed) > 0 {
+			if f := FixedInVersions(v, g.Nodes[node].Version, advisories, opts.Versions); f != "" {
+				fixed, unfixed = f, nil
+			}
+		}
 		if len(unfixed) > 0 {
 			return nil, []string{"no fixed version is published for " + strings.Join(unfixed, ", ")}
 		}
