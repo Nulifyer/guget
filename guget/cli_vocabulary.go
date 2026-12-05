@@ -121,7 +121,7 @@ const ecosystemHelpWidth = 12
 // in step.
 var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	"list": {
-		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props and Directory.Build.props; MSBuild evaluation through dotnet when a value needs it. Transitive packages come from dotnet package list --include-transitive (needs a restore). Like dotnet package list."},
+		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props and Directory.Build.props; MSBuild evaluation through dotnet when a value needs it. Transitive packages come from dotnet package list --include-transitive, and T and why read the project.assets.json restore writes (both need a restore). Like dotnet package list."},
 		{"npm", "package.json and its lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock). Like npm ls --depth=0."},
 		{"LibMan", "libman.json libraries. LibMan has no lockfile and no transitive packages."},
 		{"Go", "go.mod require lines; transitive packages from go mod graph. Like go list -m all."},
@@ -139,7 +139,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Maven/Gradle", "every declaration of group:artifact; --versions asks the build's repositories."},
 	},
 	"why": {
-		{"NuGet", "which projects and frameworks reference PACKAGE directly or get it transitively, from dotnet package list --include-transitive (needs a restore). That listing has no edges, so Guget cannot show the path; dotnet nuget why PROJECT PACKAGE can."},
+		{"NuGet", "the paths to PACKAGE in each project, from the project.assets.json restore writes (needs a restore), naming the target frameworks when their paths differ. Like dotnet nuget why."},
 		{"npm", "paths from the lockfile. Like npm explain, pnpm why, or yarn why."},
 		{"LibMan", "libraries have no dependencies: a library is always direct."},
 		{"Go", "paths from go mod graph. Like go mod why -m."},

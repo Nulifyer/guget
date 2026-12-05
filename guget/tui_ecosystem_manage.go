@@ -885,7 +885,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		body := func(width int, vulnerable map[int]bool) string {
 			var sb strings.Builder
 			if why != nil {
-				sb.WriteString(renderEcoWhy(g, selected, why, width) + "\n")
+				sb.WriteString(renderEcoWhy(selected, why, width) + "\n")
 			}
 			sb.WriteString(renderEcoGraphMarked(g, width, vulnerable))
 			return sb.String()
@@ -933,7 +933,12 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 			if s.target != "" {
 				name = filepath.Base(s.target)
 			}
-			problem = name + " is not restored, or its restore is out of date: press r to restore it, then T again. dotnet said: " + problem
+			if notRestored.FromAssets {
+				// Guget's own words name the project and the cause.
+				problem += ". Press r to restore it, then T again."
+			} else {
+				problem = name + " is not restored, or its restore is out of date: press r to restore it, then T again. dotnet said: " + problem
+			}
 		}
 		s.err = fmt.Errorf("%s", problem)
 	}
@@ -1011,11 +1016,21 @@ func (m *App) renderEcoDeps(deps []ecosystem.DeclaredDependency, width int) stri
 // the tree.
 const ecoGraphWhyLimit = 8
 
-// ecoWhyPaths are the paths remediation.Why found to one package, and
-// whether the limit left some out.
+// ecoWhyPaths are the paths remediation.Why found to one package: one
+// group for most graphs, or for a NuGet project with several target
+// frameworks, one per set of frameworks with the same paths.
 type ecoWhyPaths struct {
-	paths []remediation.Path
-	more  bool
+	groups []ecoWhyGroup
+}
+
+// ecoWhyGroup are the paths in graph, and whether the limit left some
+// out; frameworks names the target frameworks they are in when the
+// frameworks' paths differ.
+type ecoWhyGroup struct {
+	graph      ecosystem.Graph
+	frameworks []string
+	paths      []remediation.Path
+	more       bool
 }
 
 // ecoGraphWhy is the paths in g from the packages the project declares to
@@ -1025,30 +1040,52 @@ func ecoGraphWhy(g ecosystem.Graph, id ecosystem.ID, name string) *ecoWhyPaths {
 	if name == "" {
 		return nil
 	}
-	paths, more := remediation.Why(g, func(node ecosystem.GraphNode) bool { return samePackage(id, node.Name, name) }, ecoGraphWhyLimit)
-	if len(paths) == 0 || len(paths) == 1 && len(paths[0]) == 1 {
+	match := func(node ecosystem.GraphNode) bool { return samePackage(id, node.Name, name) }
+	views := []whyView{{graph: g}}
+	if frameworks := g.Frameworks(); len(frameworks) > 0 {
+		views = whyViews(g, frameworks, match)
+	}
+	why := &ecoWhyPaths{}
+	useful := false
+	for _, view := range views {
+		paths, more := remediation.Why(view.graph, match, ecoGraphWhyLimit)
+		if len(paths) == 0 {
+			continue
+		}
+		useful = useful || len(paths) > 1 || len(paths[0]) > 1
+		why.groups = append(why.groups, ecoWhyGroup{graph: view.graph, frameworks: view.frameworks, paths: paths, more: more})
+	}
+	if !useful {
 		return nil
 	}
-	return &ecoWhyPaths{paths: paths, more: more}
+	return why
 }
 
-// renderEcoWhy lists the paths to name, root first, one per line.
-func renderEcoWhy(g ecosystem.Graph, name string, why *ecoWhyPaths, width int) string {
+// renderEcoWhy lists the paths to name, root first, one per line, under
+// the target frameworks they are in when the frameworks' paths differ.
+func renderEcoWhy(name string, why *ecoWhyPaths, width int) string {
 	lines := []string{styleAccentBold.Render("Why " + name + " is installed")}
-	for _, path := range why.paths {
-		var parts []string
-		for k, node := range path {
-			n := g.Nodes[node]
-			part := styleText.Render(n.Name) + " " + styleSubtle.Render(n.Version)
-			if k == len(path)-1 {
-				part = styleAccent.Render(n.Name) + " " + styleSubtle.Render(n.Version)
-			}
-			parts = append(parts, part)
+	for _, group := range why.groups {
+		indent := "  "
+		if len(group.frameworks) > 0 {
+			lines = append(lines, clipStyled("  "+styleMuted.Render("["+strings.Join(group.frameworks, ", ")+"]"), max(1, width)))
+			indent = "    "
 		}
-		lines = append(lines, clipStyled("  "+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
-	}
-	if why.more {
-		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … more than %d paths; the shortest are shown", ecoGraphWhyLimit)))
+		for _, path := range group.paths {
+			var parts []string
+			for k, node := range path {
+				n := group.graph.Nodes[node]
+				part := styleText.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+				if k == len(path)-1 {
+					part = styleAccent.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+				}
+				parts = append(parts, part)
+			}
+			lines = append(lines, clipStyled(indent+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
+		}
+		if group.more {
+			lines = append(lines, styleMuted.Render(fmt.Sprintf("%s… more than %d paths; the shortest are shown", indent, ecoGraphWhyLimit)))
+		}
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -1113,6 +1150,15 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 		}
 		return ""
 	}
+	// A node only some of a multi-targeting project's frameworks resolve
+	// names them.
+	frameworks := len(g.Frameworks())
+	in := func(i int) string {
+		if f := g.Nodes[i].Frameworks; len(f) > 0 && len(f) < frameworks {
+			return " [" + strings.Join(f, ", ") + "]"
+		}
+		return ""
+	}
 	var lines []string
 	lines = append(lines, styleMuted.Render(fmt.Sprintf("%s, %d direct", plural(len(g.Nodes), "package"), direct)), "")
 	drawn := make([]bool, len(g.Nodes))
@@ -1133,11 +1179,11 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 		}
 		children := byName(edgeNodes(node.Requires))
 		if drawn[i] && len(children) > 0 {
-			lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, " (above)", width))
+			lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, in(i)+" (above)", width))
 			return
 		}
 		drawn[i] = true
-		lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, "", width))
+		lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, in(i), width))
 		if depth >= ecoGraphMaxDepth {
 			return
 		}
@@ -1150,8 +1196,9 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 	for _, root := range byName(roots) {
 		walk(root, "", true, 0)
 	}
-	// A graph without edges (NuGet's package list names the transitive
-	// packages but not who requires them) leaves them out of the tree.
+	// A graph without edges (NuGet's dotnet package list, read when a
+	// project has no project.assets.json, names the transitive packages but
+	// not who requires them) leaves them out of the tree.
 	var rest []int
 	for i := range g.Nodes {
 		if !drawn[i] {
@@ -1165,7 +1212,7 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 				truncated = true
 				break
 			}
-			lines = append(lines, ecoGraphLine(mark(i), g.Nodes[i], "", width))
+			lines = append(lines, ecoGraphLine(mark(i), g.Nodes[i], in(i), width))
 		}
 	}
 	if truncated {

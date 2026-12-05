@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
@@ -138,6 +140,37 @@ func loadCLIEcoProjects(snapshot *workspaceSnapshot, scope cliEcosystemScope, po
 		}
 	}
 	return projects, load.warnings
+}
+
+// loadCLINuGetProjects loads the workspace's NuGet projects through the
+// NuGet adapter, as the scan read them, for the commands that read their
+// restored graphs (why, and update of a package they get transitively).
+// Files that projects import are left out: they have no graph of their
+// own. The adapter runs dotnet through r.runner only for what static
+// evaluation cannot decide, and for dotnet package list when a project has
+// no project.assets.json.
+func (r *cliRuntime) loadCLINuGetProjects(snapshot *workspaceSnapshot, policy UpdateTarget) []*ecoProject {
+	if len(snapshot.ParsedProjects) == 0 || !ecosystemEnabled(ecosystem.NuGet) {
+		return nil
+	}
+	runner := r.runner
+	if runner == nil {
+		runner = msbuild.ExecRunner{}
+	}
+	adapter := nuget.New(nuget.Options{Runner: runner})
+	adapter.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
+	files := make([]string, len(snapshot.ParsedProjects))
+	for i, project := range snapshot.ParsedProjects {
+		files[i] = project.FilePath
+	}
+	loaded, _ := adapter.Load(snapshot.ProjectDir, files)
+	var projects []*ecoProject
+	for _, project := range loaded {
+		if !project.Imported {
+			projects = append(projects, &ecoProject{adapter: adapter, project: project, updateTarget: policy})
+		}
+	}
+	return projects
 }
 
 // assessCLIEcoProjects asks the registries about the dependencies keep

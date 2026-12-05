@@ -17,9 +17,7 @@ package main
 // publish dates, because the age text reads the wall clock.
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -76,14 +74,29 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "release-notes-nuspec-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "n", "2")},
 		{name: "sources-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "s")},
 		{name: "dependency-tree-140x40", width: 140, height: 40, steps: inApp("Alpha.Needs", "t")},
+		// T reads the restored graph from obj/project.assets.json: the
+		// tree follows what each package requires.
 		{name: "transitive-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
-			fakeDotnetListPackage(t, "App.csproj", []string{"Alpha.Needs", "Zeta.Base"}, "Golden.Indirect", "3.1.0")
+			noDotnet(t)
+			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
 			inApp("Alpha.Needs", "T")(t, g)
 		}},
 		// A vulnerable transitive package is marked in the tree and listed
-		// above it with its fix plan.
+		// above it with its fix plan, which guget update makes.
 		{name: "transitive-vulnerable-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
-			fakeDotnetListPackage(t, "Web.csproj", []string{"Long.Version", "Shared.Pkg"}, "Vuln.Pkg", "1.0.0")
+			// The override adds a reference, which MSBuild evaluation of
+			// Web.csproj must place.
+			fakeDotnetMSBuild(t, `{"Properties":{"TargetFramework":"net8.0","TargetFrameworks":""},"Items":{}}`)
+			writeAssetsFile(t, filepath.Join(g.root, "src", "Web", "Web.csproj"), assetsTarget{
+				framework: "net8.0",
+				refs:      map[string]string{"Contoso.Extensions.DependencyInjection.Abstractions": "8.0.0", "Long.Version": "10.0.0-preview.7.25380.108", "Shared.Pkg": "1.1.0"},
+				libraries: map[string]map[string]string{
+					"Contoso.Extensions.DependencyInjection.Abstractions/8.0.0": nil,
+					"Long.Version/10.0.0-preview.7.25380.108":                   nil,
+					"Shared.Pkg/1.1.0": {"Vuln.Pkg": "1.0.0"},
+					"Vuln.Pkg/1.0.0":   nil,
+				},
+			})
 			in("Web.csproj", "Long.Version", "T")(t, g)
 		}},
 		{name: "search-results-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden")},
@@ -112,28 +125,17 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 	}
 }
 
-// fakeDotnetListPackage puts a dotnet first on PATH that reports SDK 8 to
-// --version and otherwise prints a fixed `dotnet list package --format json
-// --include-transitive` report, for T.
-func fakeDotnetListPackage(t *testing.T, project string, topLevel []string, transitive, version string) {
-	t.Helper()
-	dir := t.TempDir()
-	var top []string
-	for _, id := range topLevel {
-		top = append(top, `{"id": "`+id+`", "requestedVersion": "1.0.0", "resolvedVersion": "1.0.0"}`)
+// goldenAppAssets is App.csproj's restore: every reference it declares,
+// with Alpha.Needs bringing in Zeta.Base and Golden.Indirect.
+func goldenAppAssets() assetsTarget {
+	refs := map[string]string{
+		"Alpha.Needs": "1.0.0", "Broken.Pkg": "1.0.0", "Fw.Pkg": "2.0.0", "Missing.Pkg": "1.0.0", "Old.Pkg": "1.0.0",
+		"Pending.Pkg": "1.0.0", "Pinned.Pkg": "[1.0.0]", "Shared.Pkg": "1.0.0", "Vuln.Pkg": "1.0.0", "Zeta.Base": "1.0.0",
 	}
-	report := `{"version": 1, "parameters": "--include-transitive", "projects": [{"path": "` + project + `", "frameworks": [{"framework": "net8.0",
-  "topLevelPackages": [` + strings.Join(top, ", ") + `],
-  "transitivePackages": [{"id": "` + transitive + `", "resolvedVersion": "` + version + `"}]}]}]}
-`
-	mustWriteFile(t, filepath.Join(dir, "report.json"), report)
-	if runtime.GOOS == "windows" {
-		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@if \"%1\"==\"--version\" (echo 8.0.100) else (type \"%~dp0report.json\")\r\n")
-	} else {
-		mustWriteFile(t, filepath.Join(dir, "dotnet"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 8.0.100; else cat \"$(dirname \"$0\")/report.json\"; fi\n")
-		if err := os.Chmod(filepath.Join(dir, "dotnet"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	libraries := map[string]map[string]string{"Golden.Indirect/3.1.0": nil}
+	for name, version := range refs {
+		libraries[name+"/"+strings.Trim(version, "[]")] = nil
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	libraries["Alpha.Needs/1.0.0"] = map[string]string{"Zeta.Base": "1.0.0", "Golden.Indirect": "3.1.0"}
+	return assetsTarget{framework: "net8.0", refs: refs, libraries: libraries}
 }

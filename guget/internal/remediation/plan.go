@@ -101,7 +101,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 				continue
 			}
 			spec, known := e.Spec, e.Spec != ""
-			if !known && requires != nil {
+			if !known && requires != nil && !n.Local {
 				if deps, err := requires(n.Name, n.Version); err == nil {
 					spec, known = specFor(deps, target.Name, same)
 				}
@@ -237,6 +237,11 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 func bumpParent(req Request, requires func(string, string) ([]ecosystem.DeclaredDependency, error), same func(a, b string) bool, candidates []string, p ecosystem.GraphNode, grand []edgeTo) (inRange, major *Fix, why string) {
 	v := req.V
 	target := req.Graph.Nodes[req.Node]
+	if p.Local {
+		// A project of the workspace is not published anywhere: its own
+		// requirement moves with a fix planned for that project.
+		return nil, nil, fmt.Sprintf("%s is a project of the workspace; its requirement of %s changes in that project", p.Name, target.Name)
+	}
 	if req.Versions == nil || requires == nil {
 		return nil, nil, "cannot look up newer versions of " + p.Name
 	}

@@ -549,3 +549,32 @@ func TestTreeOfAnUnrestoredProjectNamesR(t *testing.T) {
 		t.Fatalf("err = %v", m.depTree.err)
 	}
 }
+
+// A NuGet graph whose target frameworks reach a package along different
+// paths lists the paths under each framework; one whose frameworks agree
+// names none.
+func TestEcoGraphWhyGroupsPathsByFramework(t *testing.T) {
+	both := []string{"net8.0", "net9.0"}
+	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "Top", Version: "1.0.0", Direct: true, Frameworks: both, Requires: []ecosystem.Edge{{Node: 1, Frameworks: []string{"net8.0"}}, {Node: 2, Frameworks: []string{"net9.0"}}}},
+		{Name: "Leaf", Version: "1.0.0", Frameworks: []string{"net8.0"}},
+		{Name: "Leaf", Version: "2.0.0", Frameworks: []string{"net9.0"}},
+		{Name: "Other", Version: "1.0.0", Direct: true, Frameworks: both, Requires: []ecosystem.Edge{{Node: 4}}},
+		{Name: "Same", Version: "1.0.0", Frameworks: both},
+	}}
+	why := ecoGraphWhy(g, ecosystem.NuGet, "Leaf")
+	if why == nil {
+		t.Fatal("no paths")
+	}
+	want := "Why Leaf is installed\n  [net8.0]\n    Top 1.0.0 → Leaf 1.0.0\n  [net9.0]\n    Top 1.0.0 → Leaf 2.0.0\n"
+	if got := text.Strip(renderEcoWhy("Leaf", why, 80)); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	why = ecoGraphWhy(g, ecosystem.NuGet, "Same")
+	if why == nil || len(why.groups) != 1 || why.groups[0].frameworks != nil {
+		t.Fatalf("Same: %+v", why)
+	}
+	if got := text.Strip(renderEcoWhy("Same", why, 80)); got != "Why Same is installed\n  Other 1.0.0 → Same 1.0.0\n" {
+		t.Fatalf("Same:\n%s", got)
+	}
+}

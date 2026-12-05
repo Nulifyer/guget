@@ -272,6 +272,9 @@ type ParsedProject struct {
 	Downloads               []PackageDownload
 	ProjectReferences       []string // absolute paths of ProjectReference items
 	LockFile                LockFileSettings
+	// AssetsFile is where restore writes the project's project.assets.json
+	// (AssetsFilePath).
+	AssetsFile string
 
 	// MSBuild source overrides, statically evaluated from Directory.Build.props,
 	// imports, and the project file. RestoreSources is nil when unset.
@@ -410,6 +413,7 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		result.CentralFloatingVersions = true
 	}
 	result.LockFile = lockFileSettings(evaluation)
+	result.AssetsFile = AssetsFilePath(evaluation)
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
 	result.Audit = AuditSettings(filePath, evaluation)
 	result.AddTargets = addTargets(evaluation, result.FileName)
@@ -490,6 +494,62 @@ func lockFileSettings(evaluation *Evaluation) LockFileSettings {
 	}
 	settings.Exists = isRegularFile(settings.Path)
 	return settings
+}
+
+// AssetsFilePath is where restore writes project.assets.json, as the SDK
+// derives it (Microsoft.Common.props, UseArtifactsOutputPath.props,
+// Microsoft.PackageDependencyResolution.targets): ProjectAssetsFile, else
+// MSBuildProjectExtensionsPath, else BaseIntermediateOutputPath, else
+// obj/ under the artifacts path when UseArtifactsOutput or ArtifactsPath
+// is set, else obj/. Each relative path is from the project's directory. A
+// property static evaluation cannot decide is passed over, so the result
+// is the default rather than a guess.
+func AssetsFilePath(evaluation *Evaluation) string {
+	projectDir := filepath.Dir(evaluation.ProjectPath)
+	property := func(name string) string {
+		text, known, set := evaluation.Property(name)
+		if !known || !set {
+			return ""
+		}
+		return strings.TrimSpace(text)
+	}
+	dir := func(path string) string {
+		return absoluteFrom(projectDir, path)
+	}
+	if path := property("ProjectAssetsFile"); path != "" {
+		return dir(path)
+	}
+	for _, name := range []string{"MSBuildProjectExtensionsPath", "BaseIntermediateOutputPath"} {
+		if path := property(name); path != "" {
+			return filepath.Join(dir(path), "project.assets.json")
+		}
+	}
+	artifacts := property("ArtifactsPath")
+	if artifacts != "" || strings.EqualFold(property("UseArtifactsOutput"), "true") {
+		if !strings.EqualFold(property("UseArtifactsIntermediateOutput"), "false") {
+			include := property("IncludeProjectNameInArtifactsPaths")
+			if artifacts == "" && evaluation.DirectoryBuildProps != "" {
+				artifacts = filepath.Join(filepath.Dir(evaluation.DirectoryBuildProps), "artifacts")
+				if include == "" {
+					include = "true"
+				}
+			} else if artifacts == "" {
+				artifacts = filepath.Join(projectDir, "artifacts")
+			} else if include == "" {
+				include = "true"
+			}
+			obj := filepath.Join(dir(artifacts), "obj")
+			if strings.EqualFold(include, "true") {
+				name := property("ArtifactsProjectName")
+				if name == "" {
+					name = strings.TrimSuffix(filepath.Base(evaluation.ProjectPath), filepath.Ext(evaluation.ProjectPath))
+				}
+				obj = filepath.Join(obj, name)
+			}
+			return filepath.Join(obj, "project.assets.json")
+		}
+	}
+	return filepath.Join(projectDir, "obj", "project.assets.json")
 }
 
 func isRegularFile(path string) bool {

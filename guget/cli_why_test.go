@@ -71,30 +71,79 @@ func TestWhyShowsPathsFromTheLockfile(t *testing.T) {
 	}
 }
 
-// NuGet's restored listing says direct or transitive but not what requires
-// a package: a transitive row has no path and says where to find one.
-func TestWhyNuGetNamesDirectAndTransitiveReferences(t *testing.T) {
+// NuGet's paths come from the project.assets.json restore wrote: a direct
+// package is a path of one, a ProjectReference is a step on the way, and a
+// package whose paths differ between target frameworks names them.
+func TestWhyNuGetShowsPathsFromTheAssetsFile(t *testing.T) {
 	root := t.TempDir()
-	project := writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Top" Version="1.0.0" /></ItemGroup></Project>`)
-	runner := &fakeDotnet{
-		msbuild: map[string]string{project: `{"Properties":{"TargetFramework":"net8.0","TargetFrameworks":""},"Items":{"PackageReference":[{"Identity":"Top","Version":"1.0.0","DefiningProjectFullPath":` + jsonString(project) + `}]}}`},
-		graph: map[string]string{project: `{"version":1,"projects":[{"path":"x","frameworks":[{"framework":"net8.0",
-			"topLevelPackages":[{"id":"Top","requestedVersion":"1.0.0","resolvedVersion":"1.0.0"}],
-			"transitivePackages":[{"id":"Leaf","resolvedVersion":"2.0.0"}]}]}]}`},
+	project := writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="Top" Version="1.0.0" /><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>`)
+	lib := writeCLIProject(t, root, "Lib", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	writeAssetsFile(t, lib, assetsTarget{framework: "net8.0"})
+	libraries := func(leaf string) map[string]map[string]string {
+		return map[string]map[string]string{
+			"Top/1.0.0":         {"Leaf": "1.0.0"},
+			"project:Lib/1.0.0": {"Mid": "1.0.0"},
+			"Mid/1.0.0":         {"Leaf": leaf},
+			"Leaf/" + leaf:      nil,
+		}
 	}
+	refs := map[string]string{"Top": "1.0.0"}
+	writeAssetsFile(t, project,
+		assetsTarget{framework: "net8.0", refs: refs, libraries: libraries("1.0.0")},
+		assetsTarget{framework: "net9.0", refs: refs, libraries: libraries("2.0.0")})
+	runner := &fakeDotnet{}
 	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "why", "leaf", "--project", root, "--format", "json")
 	document := decodeWhy(t, stdout)
-	if code != ExitSuccess || len(document.Paths) != 1 {
+	if code != ExitSuccess {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
-	row := document.Paths[0]
-	if row.Direct || row.Path != nil || row.Chain == nil || !strings.Contains(*row.Chain, "dotnet nuget why") || *row.Version != "2.0.0" || *row.TargetFramework != "net8.0" {
-		t.Fatalf("row = %+v", row)
+	var got []string
+	for _, row := range document.Paths {
+		framework := "-"
+		if row.TargetFramework != nil {
+			framework = *row.TargetFramework
+		}
+		if row.From == nil || *row.From != "project.assets.json" {
+			t.Errorf("row from %v", row.From)
+		}
+		got = append(got, framework+": "+*row.Chain)
 	}
+	want := []string{
+		"net8.0: Top 1.0.0 > Leaf 1.0.0",
+		"net8.0: Lib 1.0.0 > Mid 1.0.0 > Leaf 1.0.0",
+		"net9.0: Top 1.0.0 > Leaf 2.0.0",
+		"net9.0: Lib 1.0.0 > Mid 1.0.0 > Leaf 2.0.0",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("paths:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(runner.calls) != 0 {
+		t.Errorf("why ran dotnet: %q", runner.calls)
+	}
+	// Paths the same in every framework name none.
 	code, stdout, _ = runCLIWith(t, &cliRuntime{runner: runner}, "why", "Top", "--project", root, "--format", "json")
 	document = decodeWhy(t, stdout)
-	if code != ExitSuccess || len(document.Paths) != 1 || !document.Paths[0].Direct || whyChains(document) != "App.csproj: Top 1.0.0" {
-		t.Fatalf("code=%d paths=%q", code, whyChains(document))
+	if code != ExitSuccess || len(document.Paths) != 1 || !document.Paths[0].Direct || document.Paths[0].TargetFramework != nil || whyChains(document) != "App.csproj: Top 1.0.0" {
+		t.Fatalf("code=%d paths=%+v", code, document.Paths)
+	}
+	// The table names the frameworks only where they differ.
+	code, stdout, _ = runCLIWith(t, &cliRuntime{runner: runner}, "why", "leaf", "--project", root)
+	if code != ExitSuccess || !strings.Contains(stdout, "FRAMEWORK") || !strings.Contains(stdout, "net9.0") {
+		t.Fatalf("code=%d table:\n%s", code, stdout)
+	}
+}
+
+// A NuGet project without a restore has no graph: why says so and how to
+// restore it, and still names a direct package.
+func TestWhyNuGetSaysRestoreFirst(t *testing.T) {
+	root := t.TempDir()
+	writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Top" Version="1.0.0" /></ItemGroup></Project>`)
+	code, stdout, _ := runHermetic(t, "why", "Top", "--project", root, "--format", "json")
+	document := decodeWhy(t, stdout)
+	warnings := strings.Join(document.Warnings, "\n")
+	if code != ExitPartial || whyChains(document) != "App.csproj: Top 1.0.0" ||
+		!strings.Contains(warnings, "App.csproj is not restored: obj/project.assets.json does not exist") || !strings.Contains(warnings, "Restore it with: guget restore") {
+		t.Fatalf("code=%d paths=%q warnings=%q", code, whyChains(document), document.Warnings)
 	}
 }
 

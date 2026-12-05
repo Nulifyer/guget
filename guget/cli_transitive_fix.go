@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -70,7 +73,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	for i, set := range sets {
 		switch {
 		case errs[i] != nil:
-			warnings = append(warnings, fmt.Sprintf("%s: resolved packages unavailable: %v", ecoProjectName(route.transitive[i]), errs[i]))
+			warnings = append(warnings, notRestoredHint(fmt.Sprintf("%s: resolved packages unavailable: %v", ecoProjectName(route.transitive[i]), errs[i]), errs[i], route.transitive[i].project.Manifest))
 		case set != nil && len(set.project.project.Dependencies) > 0:
 			found = append(found, set)
 		}
@@ -231,4 +234,14 @@ func transitiveCandidates(projects []*ecoProject, matched map[string][]*ecoProje
 		}
 	}
 	return out
+}
+
+// notRestoredHint ends warning with the command that restores manifest
+// when err says its project is not restored.
+func notRestoredHint(warning string, err error, manifest string) string {
+	var notRestored *nuget.NotRestoredError
+	if !errors.As(err, &notRestored) {
+		return warning
+	}
+	return strings.TrimSuffix(warning, ".") + ". Restore it with: " + restoreCommand(filepath.Dir(manifest), manifest)
 }

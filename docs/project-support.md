@@ -261,7 +261,7 @@ edit. A restore without edits never adds `--force-evaluate`.
 | SDK-style C#, F#, or VB project | Inspect references and edit supported literal versions. |
 | CPM reference or `VersionOverride` | Inspect reference/version locations and review shared effects. |
 | Imported props, conditions, properties, or duplicate declarations | Editing is limited and may be refused. Use explicit scope and review the preview. |
-| Transitive package | Inspect a restored graph with `--include-transitive`; change the relevant direct dependency. |
+| Transitive package | Inspect a restored graph with `--include-transitive`, `why`, or `T`; change the relevant direct dependency. |
 | SDK-controlled implicit package | Treat it as SDK-controlled; avoid applying direct package edits to it. |
 | `GlobalPackageReference` | Version edits go to its file; removal is a shared-file edit. |
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |

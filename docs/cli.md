@@ -121,10 +121,15 @@ lockfile Guget reads. A project whose graph cannot be read, such as a Python
 project without a lockfile, is named in a warning, its declarations still
 appear as paths of one, and the command exits 7.
 
-NuGet is different. `dotnet package list --include-transitive` says whether a
-package is direct or transitive in each project and framework, but not what
-requires it. A transitive NuGet row has `path` set to `null` and says so;
-`dotnet nuget why PROJECT PACKAGE` shows the paths.
+NuGet's paths come from the `project.assets.json` restore writes, where
+`dotnet nuget why` reads them: in `obj/`, or wherever the project's
+`BaseIntermediateOutputPath`, `MSBuildProjectExtensionsPath`,
+`ProjectAssetsFile`, or artifacts output puts it. A project reference is a
+step on a path. When a project's target frameworks resolve a package along
+different paths, each row names its frameworks in `targetFramework` and the
+table adds a `FRAMEWORK` column; when every framework has the same paths,
+`targetFramework` is `null`. An unrestored project, or one whose project file
+changed since its restore, is named in a warning that says how to restore it.
 
 Each JSON row has `ecosystem`, `project`, `projectPath`, `package`, `version`,
 `targetFramework` (NuGet only), `direct`, `path` (a list of `name` and

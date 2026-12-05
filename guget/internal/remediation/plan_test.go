@@ -242,3 +242,37 @@ func TestPrepareAsksThePackageManagerForEachFix(t *testing.T) {
 		t.Errorf("usable = %+v", remediation.Usable(steps))
 	}
 }
+
+// A project of the workspace that requires the package (a NuGet
+// ProjectReference) is a parent no registry is asked about: its name is
+// not a package, and its requirement changes in that project.
+func TestPlanNeverLooksUpAWorkspaceProject(t *testing.T) {
+	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "Lib", Version: "1.0.0", Direct: true, Local: true, Requires: []ecosystem.Edge{{Node: 1, Spec: "6.7.0"}}},
+		{Name: "qs", Version: "6.7.0"},
+	}}
+	var asked []string
+	reg := registry{"qs": qsReleases}
+	lookup := reg.lookup()
+	versions, requires := lookup.Versions, lookup.Requires
+	lookup.Versions = func(name string) ([]ecosystem.PublishedVersion, error) {
+		asked = append(asked, name)
+		return versions(name)
+	}
+	lookup.Requires = func(name, version string) ([]ecosystem.DeclaredDependency, error) {
+		asked = append(asked, name)
+		return requires(name, version)
+	}
+	fixes, notes := remediation.Plan(remediation.Request{Graph: g, V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: lookup})
+	for _, name := range asked {
+		if name == "Lib" {
+			t.Fatalf("the workspace project was looked up: %q", asked)
+		}
+	}
+	if got, want := summary(fixes), "override qs 6.7.0 → 6.14.0"; got != want {
+		t.Errorf("fixes = %q, want %q", got, want)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "Lib is a project of the workspace") {
+		t.Errorf("notes = %q", notes)
+	}
+}

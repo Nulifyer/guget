@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // scope is one project's source configuration: its scope indexes in the
@@ -266,13 +269,86 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 	return nil, fmt.Errorf("%s %s is not published by the project's NuGet sources", name, version)
 }
 
-// Graph reads the restored graph with dotnet package list, which needs
-// Options.Runner. The graph lists each framework's packages without edges,
-// as dotnet reports them.
+// Graph reads the restored graph from the project's project.assets.json
+// (AssetsFile), a file read with no process, so it works offline: every
+// package and ProjectReference restore resolved, what requires what, and
+// for a project with several target frameworks, which frameworks each is
+// in. A ProjectReference is a Local node. Each package's Source is the one
+// source package source mapping lets the project get it from, as Load
+// gives a declaration's, so a privately mapped package is never labelled
+// with a public source. When the assets file is missing and Options.Runner
+// allows it, dotnet package list (which has no edges) is read instead; a
+// project neither can read is not restored (NotRestoredError).
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	if a.opts.Runner == nil {
-		return ecosystem.Graph{}, errors.New("reading the restored NuGet graph runs dotnet package list, which this NuGet adapter does not run")
+	if err := ctx.Err(); err != nil {
+		return ecosystem.Graph{}, err
 	}
+	if project.Imported {
+		return ecosystem.Graph{}, fmt.Errorf("%s is imported by projects and has no restored graph of its own; select a project", filepath.Base(project.Manifest))
+	}
+	parsed, err := a.parsedProject(project)
+	if err != nil {
+		return ecosystem.Graph{}, err
+	}
+	path := AssetsFile(parsed)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return ecosystem.Graph{}, err
+		}
+		if a.opts.Runner != nil {
+			g, listErr := a.listedGraph(ctx, project)
+			if listErr == nil {
+				return g, nil
+			}
+			// dotnet that hung or was stopped says so; any other failure
+			// (no SDK, no restore) is the missing assets file's.
+			var timeout *toolrun.TimeoutError
+			if ctx.Err() != nil || errors.As(listErr, &timeout) {
+				return ecosystem.Graph{}, listErr
+			}
+		}
+		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s is not restored: %s does not exist", parsed.FileName, a.shownPath(project, path)), FromAssets: true}
+	}
+	if stale := staleAssets(parsed, data); stale != "" {
+		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale), FromAssets: true}
+	}
+	graph, err := assetsGraph(path, data)
+	if err != nil {
+		return ecosystem.Graph{}, err
+	}
+	a.fillGraphSources(project, &graph)
+	return graph, nil
+}
+
+// shownPath is path relative to the project's directory when it is under
+// it.
+func (a *Adapter) shownPath(project ecosystem.Project, path string) string {
+	if rel, err := filepath.Rel(filepath.Dir(project.Manifest), path); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return path
+}
+
+// fillGraphSources gives each package node the source Load would give its
+// declaration: the only one package source mapping lets the project use
+// for it, or none when several may supply it.
+func (a *Adapter) fillGraphSources(project ecosystem.Project, graph *ecosystem.Graph) {
+	s, err := a.scopeOf(project)
+	if err != nil {
+		return
+	}
+	for i, node := range graph.Nodes {
+		if node.Local {
+			continue
+		}
+		graph.Nodes[i].Source, _ = onlySourceFor(s.sources.Mapping, s.sources.Sources, []string{s.project.FilePath}, node.Name)
+	}
+}
+
+// listedGraph reads the restored graph with dotnet package list, which
+// lists each framework's packages without edges.
+func (a *Adapter) listedGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	uses, err := (NuGetGraphInspector{Runner: a.opts.Runner}).ResolveProject(ctx, project.Manifest, true)
 	if err != nil {
 		return ecosystem.Graph{}, err
@@ -288,6 +364,7 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 		seen[key] = len(graph.Nodes)
 		graph.Nodes = append(graph.Nodes, ecosystem.GraphNode{Name: use.PackageID, Version: use.ResolvedVersion, Direct: use.Direct})
 	}
+	a.fillGraphSources(project, &graph)
 	return graph, nil
 }
 

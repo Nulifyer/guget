@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -838,6 +839,15 @@ type GraphNode struct {
 	Source string `json:"source,omitempty"`
 	// Direct is true for a package the project declares itself.
 	Direct bool `json:"direct,omitempty"`
+	// Local is true for a project of the workspace rather than a package
+	// from a registry (a NuGet ProjectReference). It is shown on paths but
+	// never assessed, looked up, or fixed, so its name reaches no service.
+	Local bool `json:"local,omitempty"`
+	// Frameworks are the target frameworks whose resolution has this node,
+	// for a graph with more than one (a multi-targeting NuGet project);
+	// empty when the graph has one resolution. A node is Direct in each of
+	// them.
+	Frameworks []string `json:"frameworks,omitempty"`
 	// Requires are the nodes this one depends on, in the same Graph, each
 	// once.
 	Requires []Edge `json:"requires,omitempty"`
@@ -851,6 +861,10 @@ type Edge struct {
 	// it, as the graph's origin records it ("^4.17.0"); empty when the
 	// origin records only the resolved version.
 	Spec string `json:"spec,omitempty"`
+	// Frameworks are the target frameworks in which the dependency holds,
+	// when it does not hold in every framework both nodes are in; empty
+	// otherwise.
+	Frameworks []string `json:"frameworks,omitempty"`
 }
 
 // SortEdges orders edges by node index, as GraphNode.Requires keeps them.
@@ -865,6 +879,51 @@ type Graph struct {
 	// From names where the graph came from: the lockfile, or the tool
 	// command guget ran ("go mod graph").
 	From string `json:"from"`
+}
+
+// Frameworks are the target frameworks g's nodes name, sorted; nil for a
+// graph with one resolution.
+func (g Graph) Frameworks() []string {
+	var out []string
+	for _, node := range g.Nodes {
+		for _, f := range node.Frameworks {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ForFramework is the resolution of one target framework in g: the nodes
+// in it and the edges that hold in it, renumbered, with no Frameworks. A
+// graph with one resolution is returned as it is.
+func (g Graph) ForFramework(framework string) Graph {
+	in := func(frameworks []string) bool { return len(frameworks) == 0 || slices.Contains(frameworks, framework) }
+	index := make([]int, len(g.Nodes))
+	out := Graph{From: g.From}
+	for i, node := range g.Nodes {
+		index[i] = -1
+		if in(node.Frameworks) {
+			index[i] = len(out.Nodes)
+			node.Frameworks, node.Requires = nil, nil
+			out.Nodes = append(out.Nodes, node)
+		}
+	}
+	for i, node := range g.Nodes {
+		if index[i] < 0 {
+			continue
+		}
+		for _, e := range node.Requires {
+			if e.Node < 0 || e.Node >= len(index) || index[e.Node] < 0 || !in(e.Frameworks) {
+				continue
+			}
+			out.Nodes[index[i]].Requires = append(out.Nodes[index[i]].Requires, Edge{Node: index[e.Node], Spec: e.Spec})
+		}
+		SortEdges(out.Nodes[index[i]].Requires)
+	}
+	return out
 }
 
 // Registry is one package source a project uses.
@@ -985,7 +1044,8 @@ func UnsupportedFix(format string, args ...any) error {
 // each node that is not Direct, at the node's version and from the node's
 // Source, so that Assess judges them under the same rules as declared
 // ones, the privacy rule included. nodes[i] is the node that dependency i
-// came from. A node with no Name or Version is left out. The adapter's
+// came from. A node with no Name or Version, and a Local node (a project
+// of the workspace), is left out. The adapter's
 // Graph fills each node's Source the way its Load fills a declaration's;
 // a node with no Source is judged as a declaration with none is (npm
 // skips it).
@@ -997,7 +1057,7 @@ func TransitiveProject(project Project, g Graph) (out Project, nodes []int) {
 		owner = project.Manifest
 	}
 	for i, node := range g.Nodes {
-		if node.Direct || node.Name == "" || node.Version == "" {
+		if node.Direct || node.Local || node.Name == "" || node.Version == "" {
 			continue
 		}
 		out.Dependencies = append(out.Dependencies, Dependency{

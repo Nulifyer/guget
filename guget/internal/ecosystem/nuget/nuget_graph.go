@@ -9,10 +9,14 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
-// NotRestoredError reports a project whose restored package graph dotnet
-// could not read, usually because the project was never restored or its
-// restore is out of date. Its text is dotnet's explanation.
-type NotRestoredError struct{ Problems string }
+// NotRestoredError reports a project whose restored package graph could
+// not be read because the project was never restored or its restore is out
+// of date. Its text is dotnet's explanation, or guget's when FromAssets
+// says guget read (or looked for) the project.assets.json itself.
+type NotRestoredError struct {
+	Problems   string
+	FromAssets bool
+}
 
 func (e *NotRestoredError) Error() string { return e.Problems }
 

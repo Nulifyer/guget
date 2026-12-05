@@ -477,9 +477,12 @@ instead of waiting for an answer you cannot give.
 Select a package and press `t` for its declared dependency tree. To see a full
 transitive graph, first select an individual project, then press `T`. This shows
 the project's graph, rather than only the selected package's dependencies.
-The transitive view uses the .NET SDK and may need a successful restore. Other
+A .NET project's graph comes from the `project.assets.json` its last restore
+wrote, so it needs a restore first; `r` restores it. In a project with several
+target frameworks, a package only some of them resolve is marked with their
+names, and paths that differ between frameworks are listed under each. Other
 ecosystems read the graph from the lockfile or their tool (`go mod graph`, the
-Maven dependency plugin); when the selected package is also required by
+Maven dependency plugin). When the selected package is also required by
 another package, the paths to it are listed above the tree. While the tool
 runs, the tree's loading line names it, the project, and how long it has run,
 for example `⠋ go mod graph · api/go.mod · 3s · esc to stop`; a long
