@@ -22,7 +22,7 @@ func TestTransitiveReportWrapsReasonsAndMarksCuts(t *testing.T) {
 		notes: []string{note},
 	}}}
 	const width = 50
-	out := text.Strip(renderEcoTransitive(r, ecosystem.NPM, width))
+	out := text.Strip(renderEcoTransitive(r, width))
 	for i, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if w := text.StringWidth(line); w > width {
 			t.Errorf("line %d is %d wide: %q", i, w, line)

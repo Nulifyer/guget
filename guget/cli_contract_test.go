@@ -359,7 +359,9 @@ func TestRefusedEditReportsJSONStatus(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
 		t.Fatalf("stdout=%s err=%v", stdout, err)
 	}
-	if code != ExitRefused || document.Status != "refused" || document.Error == nil || !strings.Contains(*document.Error, "not installed") {
+	// App.csproj does not declare Example, so update looks for it in the
+	// project's restored graph, which it does not have either.
+	if code != ExitRefused || document.Status != "refused" || document.Error == nil || !strings.Contains(*document.Error, "not declared by any project") {
 		t.Fatalf("code=%d document=%+v", code, document)
 	}
 }

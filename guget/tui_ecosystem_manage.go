@@ -901,7 +901,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 				}
 				return m.transitiveCheckingLine() + "\n\n" + pendingBody
 			}
-			return renderEcoTransitive(*report, p.project.Ecosystem, width) + "\n" + body(width, report.vulnerable)
+			return renderEcoTransitive(*report, width) + "\n" + body(width, report.vulnerable)
 		}
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)

@@ -10,6 +10,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/remediation"
@@ -197,7 +199,16 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		return mutationPlan{}, inv.fail(ExitRefused, "no fix for %s can be made here; the fixes field lists each way and why it is refused", packageID)
 	}
 	warnings = append(warnings, refusals...)
-	steps := planEcoRestore(route.projects, touched, nil)
+	// The projects whose files a fix wrote restore, and with them every
+	// project that reads a written file: a central version pinned for
+	// every project using Directory.Packages.props.
+	var changed []string
+	for _, c := range changes {
+		if !c.ReadOnly {
+			changed = append(changed, c.Path)
+		}
+	}
+	steps := planEcoRestore(route.projects, touched, changed)
 	if len(steps) > 0 && !args.bools["restore"] && len(changes) > 0 {
 		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), touched[0].project.Ecosystem))
 	}
@@ -229,6 +240,23 @@ func transitiveCandidates(projects []*ecoProject, matched map[string][]*ecoProje
 	for _, raw := range files {
 		for _, p := range matched[raw] {
 			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// nugetTransitiveCandidates are the NuGet projects update looks for an
+// undeclared package in: every one with --all, or those --file named.
+func nugetTransitiveCandidates(projects []*ecoProject, files []*msbuild.ParsedProject, all bool) []*ecoProject {
+	if all {
+		return projects
+	}
+	var out []*ecoProject
+	for _, p := range projects {
+		for _, file := range files {
+			if projectedit.InputKey(file.FilePath) == projectedit.InputKey(p.project.Manifest) && !slices.Contains(out, p) {
 				out = append(out, p)
 			}
 		}

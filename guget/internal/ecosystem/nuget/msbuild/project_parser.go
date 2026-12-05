@@ -269,9 +269,13 @@ type ParsedProject struct {
 	// CentralFloatingVersions is CentralPackageFloatingVersionsEnabled; without
 	// it NuGet rejects floating central versions (NU1011).
 	CentralFloatingVersions bool
-	Downloads               []PackageDownload
-	ProjectReferences       []string // absolute paths of ProjectReference items
-	LockFile                LockFileSettings
+	// CentralTransitivePinning is CentralPackageTransitivePinningEnabled: a
+	// central PackageVersion also pins the version of a package the project
+	// only gets transitively.
+	CentralTransitivePinning bool
+	Downloads                []PackageDownload
+	ProjectReferences        []string // absolute paths of ProjectReference items
+	LockFile                 LockFileSettings
 	// AssetsFile is where restore writes the project's project.assets.json
 	// (AssetsFilePath).
 	AssetsFile string
@@ -411,6 +415,9 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 	}
 	if text, known, _ := evaluation.Property("CentralPackageFloatingVersionsEnabled"); known && strings.EqualFold(text, "true") {
 		result.CentralFloatingVersions = true
+	}
+	if text, known, _ := evaluation.Property("CentralPackageTransitivePinningEnabled"); known && strings.EqualFold(strings.TrimSpace(text), "true") {
+		result.CentralTransitivePinning = true
 	}
 	result.LockFile = lockFileSettings(evaluation)
 	result.AssetsFile = AssetsFilePath(evaluation)

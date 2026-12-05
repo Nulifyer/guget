@@ -1035,14 +1035,15 @@ What each ecosystem can do:
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
 | Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
 | Maven/Gradle | None. Maven keeps no lockfile, and Gradle's lock records its own resolution. | Declared parents only | A `<dependencyManagement>` entry (Maven), a `constraints` block in `dependencies` (Gradle). |
-| NuGet | None. Restore takes the lowest version every requirement allows. | Not planned: the restored listing does not say what requires a package. | A direct `PackageReference`, as `add` writes it, with its `PackageVersion` under central package management. |
+| NuGet | None. Restore takes the lowest version every requirement allows. | Declared parents only | A direct `PackageReference`, as `add` writes it, with its `PackageVersion` under central package management. With `CentralPackageTransitivePinningEnabled`, the `PackageVersion` alone, which pins the package for every project that uses that `Directory.Packages.props` with pinning on; the version must then be available from each one's sources. |
 | LibMan | None | None | None. LibMan has no transitive packages. |
 
 `npm update`, `yarn up`, and `poetry update` take no version: each moves the
 package to the newest version every requirement allows, which is the version
-the plan names unless the registry publishes a newer one meanwhile. NuGet's
-`update` takes declared packages only; for a vulnerable transitive NuGet
-package, the TUI's `T` shows the plan, and `guget add` writes its override.
+the plan names unless the registry publishes a newer one meanwhile. NuGet
+plans from the graph in each project's `project.assets.json`, so a project
+must be restored first; `--restore` restores every project the fix changes,
+including each project that reads a changed `Directory.Packages.props`.
 
 A package with no known vulnerability is left alone with a warning, and the
 command exits 0; pass `--version` to move it anyway. A package that no

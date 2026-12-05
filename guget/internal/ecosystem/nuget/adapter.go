@@ -634,13 +634,21 @@ func (a *Adapter) sharedOwnerProblem(ctx context.Context, project ecosystem.Proj
 func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Change {
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	workspace := a.workspace
 	a.mu.Unlock()
 	if p == nil {
 		return nil
 	}
 	consumers := []*msbuild.ParsedProject{p}
-	consumers = append(consumers, AffectedProjects(workspace, consumers, packageID)...)
+	return a.inputGuards(append(consumers, AffectedProjects(workspace, consumers, packageID)...))
+}
+
+// inputGuards are edit guards for every input the last Load read for
+// projects, and for the NuGet configuration.
+func (a *Adapter) inputGuards(projects []*msbuild.ParsedProject) []edit.Change {
+	a.mu.Lock()
+	sources, err := a.sources, a.sourcesErr
+	a.mu.Unlock()
 	seen := make(map[string]bool)
 	var out []edit.Change
 	add := func(revisions map[string][sha256.Size]byte) {
@@ -656,8 +664,8 @@ func (a *Adapter) guards(project ecosystem.Project, packageID string) []edit.Cha
 			}
 		}
 	}
-	for _, consumer := range consumers {
-		add(consumer.InputRevisions)
+	for _, project := range projects {
+		add(project.InputRevisions)
 	}
 	if err == nil {
 		add(sources.InputRevisions)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -320,7 +321,21 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 			nugetDeclares = nugetDeclares || referencesPackage(project, packageID)
 		}
 	}
-	nuget := scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0)
+	// update with --file goes to NuGet's pipeline when a NuGet file
+	// declares the package; NuGet files that only get it transitively
+	// take the transitive fix below.
+	var nugetFileTargets []*msbuild.ParsedProject
+	nugetFilesDeclare := true
+	if verb == "update" && !all && len(rest) > 0 && scope.wants(ecosystem.NuGet) {
+		if targets, err := mutationTargets(snapshot, workspace, rest, false, packageID); err == nil {
+			nugetFileTargets = targets
+			nugetFilesDeclare = slices.ContainsFunc(targets, func(p *msbuild.ParsedProject) bool { return referencesPackage(p, packageID) })
+			if !nugetFilesDeclare {
+				undeclared = append(undeclared, rest...)
+			}
+		}
+	}
+	nuget := scope.wants(ecosystem.NuGet) && (all && nugetDeclares || !all && len(rest) > 0 && nugetFilesDeclare)
 	ids := ecosystemsOf(refs)
 	if nuget {
 		ids = append([]string{string(ecosystem.NuGet)}, ids...)
@@ -344,9 +359,16 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 	}
 	// update of a package no project in scope declares plans a fix for
 	// it where the projects resolve it transitively.
-	if verb == "update" && len(ids) == 0 && (all || len(rest) == 0) {
-		if candidates := transitiveCandidates(projects, matched, files, all); len(candidates) > 0 {
-			return mutationRoute{transitive: candidates, projects: projects, explicitFiles: !all, warnings: warnings}, ExitSuccess
+	if verb == "update" && len(ids) == 0 && (all || len(rest) == 0 || !nugetFilesDeclare) {
+		candidates := transitiveCandidates(projects, matched, files, all)
+		loaded := projects
+		if scope.wants(ecosystem.NuGet) && (all || !nugetFilesDeclare) {
+			nugetProjects := r.loadCLINuGetProjects(snapshot, cliUpdateTarget(args))
+			candidates = append(candidates, nugetTransitiveCandidates(nugetProjects, nugetFileTargets, all)...)
+			loaded = append(slices.Clip(projects), nugetProjects...)
+		}
+		if len(candidates) > 0 {
+			return mutationRoute{transitive: candidates, projects: loaded, explicitFiles: !all, warnings: warnings}, ExitSuccess
 		}
 	}
 	if len(ids) == 0 && (!scope.wants(ecosystem.NuGet) || len(snapshot.ParsedProjects) == 0) {

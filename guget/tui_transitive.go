@@ -101,7 +101,7 @@ func severityRank(severity string) int {
 // a tally, then each package with the path that brings it in and its fix
 // plan, best first. The fix guget update PACKAGE applies is marked; a fix
 // the package manager cannot make says why.
-func renderEcoTransitive(r ecoTransitiveReport, id ecosystem.ID, width int) string {
+func renderEcoTransitive(r ecoTransitiveReport, width int) string {
 	vulnerable := len(r.findings) + r.unplanned
 	tally := fmt.Sprintf("%s assessed", plural(r.assessed, "transitive package"))
 	if r.failed > 0 {
@@ -131,13 +131,8 @@ func renderEcoTransitive(r ecoTransitiveReport, id ecosystem.ID, width int) stri
 			line := fmt.Sprintf("    %d. %s", k+1, remediation.Describe(s.Fix))
 			switch {
 			case s == chosen:
-				// The CLI's update makes it; NuGet's update takes declared
-				// packages only, so for NuGet the first fix is just marked.
-				marker := "  ← guget update " + f.name
-				if id == ecosystem.NuGet {
-					marker = "  ← first fix"
-				}
-				lines = append(lines, clipStyled(styleText.Render(line)+styleGreen.Render(marker), max(1, width)))
+				// The fix the CLI's update makes.
+				lines = append(lines, clipStyled(styleText.Render(line)+styleGreen.Render("  ← guget update "+f.name), max(1, width)))
 			case s.Refused != "":
 				// Why a fix cannot be made is wrapped, never cut.
 				lines = append(lines, wrapHanging(styleMuted, 4, 7, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
