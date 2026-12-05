@@ -457,14 +457,6 @@ func splice(data []byte, start, end int, s string) []byte {
 	return append(out, data[end:]...)
 }
 
-// withNL turns the \n line endings of s into the document's.
-func (d *tomlDoc) withNL(s string) string {
-	if d.nl == "\n" {
-		return s
-	}
-	return strings.ReplaceAll(s, "\n", d.nl)
-}
-
 // endsWithNL reports whether the document ends with a line terminator, or
 // is empty.
 func (d *tomlDoc) endsWithNL() bool {

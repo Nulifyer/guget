@@ -554,13 +554,3 @@ func (a *tkArray) tkDelete(n int) {
 		}
 	}
 }
-
-// tkStrings lists the string values of the array, with their value index.
-func (a *tkArray) strings() []string {
-	var out []string
-	for _, i := range a.values() {
-		s, _ := decodeTOMLString(*a.groups[i].value)
-		out = append(out, s)
-	}
-	return out
-}

@@ -67,10 +67,6 @@ func BuildPlan(operations ...Operation) (edit.Plan, error) {
 	return edit.NewPlan(changes...)
 }
 
-func HasReference(path, packageID string) (bool, error) {
-	return hasPackageElement(path, packageID, "PackageReference")
-}
-
 // IncludesReference reports whether path has a PackageReference Include for
 // packageID. An Update changes an earlier item and declares nothing.
 func IncludesReference(path, packageID string) (bool, error) {

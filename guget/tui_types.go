@@ -388,11 +388,6 @@ type packageRow struct {
 	rule    *packageRule // a section rule, not a package
 }
 
-// hasUpdate reports whether the row offers a newer version.
-func (r packageRow) hasUpdate() bool {
-	return r.eco != nil && r.eco.OffersUpdate()
-}
-
 // statusGlyphs are the list's glyph and style for each model.Status, the
 // one precedence every ecosystem shares.
 var statusGlyphs = map[model.Status]struct {

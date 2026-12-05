@@ -34,15 +34,3 @@ func reportedAdvisories(advisories []InstalledAdvisory, projects []*msbuild.Pars
 	}
 	return kept
 }
-
-// reportedVulnerabilities keeps the vulnerabilities restore reports for any
-// of the projects.
-func reportedVulnerabilities(vulnerabilities []feed.PackageVulnerability, projects []*msbuild.ParsedProject) []feed.PackageVulnerability {
-	var kept []feed.PackageVulnerability
-	for _, vulnerability := range vulnerabilities {
-		if auditReports(projects, vulnerability) {
-			kept = append(kept, vulnerability)
-		}
-	}
-	return kept
-}

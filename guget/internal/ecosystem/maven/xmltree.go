@@ -184,18 +184,6 @@ func parseUTF8XML(data []byte) (*xmlNode, error) {
 	return root, nil
 }
 
-// replaceText replaces the text of n, which must currently read old, keeping
-// the whitespace around it and every other byte of data.
-func replaceText(data []byte, n *xmlNode, old, replacement string) ([]byte, error) {
-	raw := data[n.start:n.end]
-	trimmed := bytes.TrimSpace(raw)
-	if string(trimmed) != old || n.text != old {
-		return nil, fmt.Errorf("<%s> changed since it was read (found %q, expected %q)", n.name, trimmed, old)
-	}
-	at := n.start + bytes.Index(raw, trimmed)
-	return splice(data, at, at+len(trimmed), replacement), nil
-}
-
 func splice(data []byte, start, end int, replacement string) []byte {
 	out := make([]byte, 0, len(data)-(end-start)+len(replacement))
 	out = append(out, data[:start]...)

@@ -5,7 +5,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
 	xterm "golang.org/x/term"
@@ -121,67 +120,6 @@ type ParsedFlag[T any] struct {
 func (pf ParsedFlag[T]) GetValue() any  { return pf.Value }
 func (pf ParsedFlag[T]) GetFlag() IFlag { return pf.flag }
 func (pf ParsedFlag[T]) As() T          { return pf.Value }
-
-func StringFlag(name string) Flag[string] {
-	return Flag[string]{
-		Name:   name,
-		Parser: func(s string) (string, error) { return s, nil },
-	}
-}
-
-func IntFlag(name string) Flag[int] {
-	return Flag[int]{
-		Name: name,
-		Parser: func(s string) (int, error) {
-			var v int
-			_, err := fmt.Sscanf(s, "%d", &v)
-			return v, err
-		},
-	}
-}
-
-func FloatFlag(name string) Flag[float64] {
-	return Flag[float64]{
-		Name: name,
-		Parser: func(s string) (float64, error) {
-			var v float64
-			_, err := fmt.Sscanf(s, "%f", &v)
-			return v, err
-		},
-	}
-}
-
-func BoolFlag(name string) Flag[bool] {
-	return Flag[bool]{
-		Name: name,
-		Parser: func(s string) (bool, error) {
-			switch strings.ToLower(s) {
-			case "true", "1", "yes":
-				return true, nil
-			case "false", "0", "no":
-				return false, nil
-			default:
-				return false, fmt.Errorf("invalid bool value: %s", s)
-			}
-		},
-	}
-}
-
-func SwitchFlag(name string) Flag[bool] {
-	return Flag[bool]{
-		Name:   name,
-		Parser: nil, // switches don't need a parser, value is set directly
-	}
-}
-
-func DurationFlag(name string) Flag[time.Duration] {
-	return Flag[time.Duration]{
-		Name: name,
-		Parser: func(s string) (time.Duration, error) {
-			return time.ParseDuration(s)
-		},
-	}
-}
 
 func RegisterFlag(f IFlag) {
 	validateFlag(f)

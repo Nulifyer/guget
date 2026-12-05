@@ -154,13 +154,6 @@ type refreshRun struct {
 	starting func(ecosystem.Command)
 }
 
-// runRefreshTo runs step's commands in order with the default time limit,
-// stopping at the first failure. With output set, the tools write to it as
-// they run.
-func runRefreshTo(ctx context.Context, step lockfileRefresh, output io.Writer) error {
-	return runRefreshWith(ctx, step, refreshRun{output: output}).Err
-}
-
 // runRefreshWith runs step's commands in order through toolrun, which logs
 // them and stops one past its time limit, and stops at the first failure.
 // The result is the last command's. A missing tool's error says it is not

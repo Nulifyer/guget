@@ -94,23 +94,10 @@ func (c *ecoChangePlan) refuse(err error) {
 	}
 }
 
-// planEcoAdd plans declaring name at version in kind in each target. A
-// target the adapter refuses is counted, not fatal; the caller decides.
-func planEcoAdd(ctx context.Context, targets []*ecoProject, name, version, kind string) (ecoChangePlan, error) {
-	kinds := make([]string, len(targets))
-	for i := range kinds {
-		kinds[i] = kind
-	}
-	return planEcoAddKinds(ctx, targets, kinds, name, version)
-}
-
-// planEcoAddKinds is planEcoAdd with a kind for each target.
-func planEcoAddKinds(ctx context.Context, targets []*ecoProject, kinds []string, name, version string) (ecoChangePlan, error) {
-	return planEcoAddFrom(ctx, targets, kinds, name, version, "")
-}
-
-// planEcoAddFrom is planEcoAddKinds taking the package from source, a name
-// AddSources lists; the empty source is the default.
+// planEcoAddFrom plans declaring name at version in each target, in
+// kinds[i] for targets[i], taking the package from source, a name
+// AddSources lists; the empty source is the default. A target the adapter
+// refuses is counted, not fatal; the caller decides.
 func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string) (ecoChangePlan, error) {
 	var plan ecoChangePlan
 	for i, p := range targets {
@@ -252,17 +239,12 @@ type ecoSearchResult struct {
 	project *ecoProject
 }
 
-// ecoSearch searches the registries projects use for query: once for each
-// distinct set of registries, all at once. Results are merged in each
-// search's order, exact name matches first, each package once per source.
-// failures are the searches that failed, by project, so a caller can tell a
-// partial result from a failed one; searched is how many ran.
-func ecoSearch(ctx context.Context, projects []*ecoProject, query string, limit int) (results []ecoSearchResult, failures []error, searched int) {
-	return ecoSearchFrom(ctx, projects, "", query, limit)
-}
-
-// ecoSearchFrom is ecoSearch in one source of a SourceChooser ecosystem;
-// the empty source searches as ecoSearch does.
+// ecoSearchFrom searches the registries projects use for query: once for
+// each distinct set of registries, all at once, or only source, one of a
+// SourceChooser ecosystem's sources, when it is set. Results are merged in
+// each search's order, exact name matches first, each package once per
+// source. failures are the searches that failed, by project, so a caller
+// can tell a partial result from a failed one; searched is how many ran.
 func ecoSearchFrom(ctx context.Context, projects []*ecoProject, source, query string, limit int) (results []ecoSearchResult, failures []error, searched int) {
 	return ecoSearchWith(ctx, projects, source, query, limit, false)
 }
@@ -392,26 +374,4 @@ func registryName(r ecosystem.Registry) string {
 		return r.Name
 	}
 	return shortURLHost(registryURL(r.URL))
-}
-
-// graphTransitive are the graph's packages that no project declares
-// itself, in name order, each version once.
-func graphTransitive(g ecosystem.Graph) []ecosystem.GraphNode {
-	var out []ecosystem.GraphNode
-	seen := map[string]bool{}
-	for _, node := range g.Nodes {
-		key := node.Name + "\x00" + node.Version
-		if node.Direct || seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, node)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !strings.EqualFold(out[i].Name, out[j].Name) {
-			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-		}
-		return out[i].Version < out[j].Version
-	})
-	return out
 }

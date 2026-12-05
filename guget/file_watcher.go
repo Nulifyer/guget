@@ -128,21 +128,6 @@ func (w *workspaceWatchInputs) isAcknowledged(path string, state watchedFileStat
 	return ok && baseline.Hash == state.Hash && baseline.Owner == state.Owner
 }
 
-// displayedRevisions returns a copy of the revisions the displayed snapshot
-// consumed, so a local reconciliation can carry them into the next snapshot.
-func (w *workspaceWatchInputs) displayedRevisions() map[string]watchedFileState {
-	if w == nil {
-		return nil
-	}
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	revisions := make(map[string]watchedFileState, len(w.baselines))
-	for path, state := range w.baselines {
-		revisions[path] = state
-	}
-	return revisions
-}
-
 type watchedWorkspaceChangeMsg struct {
 	paths  []string
 	states map[string]watchedFileState

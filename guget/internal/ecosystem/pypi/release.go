@@ -30,18 +30,6 @@ func (l uploadLimit) cutoffFor(name string) time.Time {
 	return l.cutoff
 }
 
-func (l uploadLimit) active() bool {
-	if !l.cutoff.IsZero() {
-		return true
-	}
-	for _, t := range l.packages {
-		if !t.IsZero() {
-			return true
-		}
-	}
-	return false
-}
-
 // uploadedBefore reports which versions of page had a file uploaded before
 // cutoff. A version the page lists without files does not count.
 func uploadedBefore(page *projectPage, cutoff time.Time) func(Version) bool {

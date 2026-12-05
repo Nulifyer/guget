@@ -139,12 +139,6 @@ func (s *sectionBase) closeOverlay() {
 	s.app.ctx.StatusLine = ""
 }
 
-// centerOverlay wraps a rendered box in style.Place centered in the overlay area.
-func (s *sectionBase) centerOverlay(box string) string {
-	s.mouseRegions = nil
-	return style.Place(s.app.ctx.Width, s.app.overlayHeight(), style.Center, style.Center, box)
-}
-
 const (
 	overlayContentX = 3 // border (1) + horizontal padding (2)
 	overlayContentY = 2 // border (1) + vertical padding (1)
@@ -171,12 +165,6 @@ func (s *sectionBase) MouseRegions() []mouseRegion {
 	regions := make([]mouseRegion, len(s.mouseRegions))
 	copy(regions, s.mouseRegions)
 	return regions
-}
-
-func overlayPackageLine(name, version string, width int) string {
-	version = truncate(version, max(1, width-2))
-	name = truncate(name, max(1, width-style.Width(version)-1))
-	return styleSubtle.Render(name + " " + version)
 }
 
 func overlayTitleLine(title string, innerW int) string {

@@ -8,10 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
-	"github.com/nulifyer/guget/internal/set"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -169,21 +165,6 @@ func TestHandleWorkspaceReloaded_IgnoresStaleGeneration(t *testing.T) {
 	if !app.ctx.Reloading {
 		t.Fatal("expected Reloading to stay true when stale reply is ignored")
 	}
-}
-
-func testProjectWithPackages(path string, packages ...string) *msbuild.ParsedProject {
-	project := &msbuild.ParsedProject{
-		FileName:         filepath.Base(path),
-		FilePath:         path,
-		TargetFrameworks: set.New[framework.TargetFramework](),
-		Packages:         set.New[msbuild.PackageReference](),
-		PackageSources:   make(map[string]string),
-	}
-	for _, pkg := range packages {
-		project.Packages.Add(msbuild.PackageReference{Name: pkg, Version: nugetversion.ParseSemVer("1.0.0")})
-		project.PackageSources[pkg] = path
-	}
-	return project
 }
 
 func mustWriteFile(t *testing.T, path, content string) {

@@ -651,15 +651,11 @@ func workspaceRoot(args cliArgs) (string, error) {
 	return filepath.Abs(root)
 }
 
-// loadCLIWorkspace resolves --project, scans it, and guards --output. A failed
-// step has already been reported when the returned code is not success.
-func (r *cliRuntime) loadCLIWorkspace(ctx context.Context, inv *cliInvocation, setWorkspace func(string)) (*workspaceSnapshot, ExitCode) {
-	return r.loadCLIWorkspaceWith(ctx, inv, false, setWorkspace)
-}
-
-// loadCLIWorkspaceWith is loadCLIWorkspace for a command that also covers
-// other ecosystems (others): a workspace without .NET projects, or with
-// NuGet turned off, is then not an error.
+// loadCLIWorkspaceWith resolves --project, scans it, and guards --output.
+// A failed step has already been reported when the returned code is not
+// success. With others, for a command that also covers other ecosystems,
+// a workspace without .NET projects, or with NuGet turned off, is not an
+// error.
 func (r *cliRuntime) loadCLIWorkspaceWith(ctx context.Context, inv *cliInvocation, others bool, setWorkspace func(string)) (*workspaceSnapshot, ExitCode) {
 	root, err := workspaceRoot(inv.args)
 	if err != nil {
@@ -730,14 +726,6 @@ func (d pathDisplay) show(path string) string {
 		return display
 	}
 	return abs
-}
-
-func (d pathDisplay) showAll(paths []string) []string {
-	result := make([]string, 0, len(paths))
-	for _, path := range paths {
-		result = append(result, d.show(path))
-	}
-	return result
 }
 
 // cliPackageRow is one (project, package, target framework) reference. Every

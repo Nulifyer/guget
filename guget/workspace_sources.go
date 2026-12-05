@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
@@ -41,29 +40,4 @@ func consumedFiles(project *msbuild.ParsedProject) []string {
 	}
 	slices.Sort(files)
 	return slices.Compact(files)
-}
-
-// sameRestoreProperties reports whether two parses of a project carry the
-// same MSBuild source overrides, so its resolved sources cannot differ.
-func sameRestoreProperties(a, b *msbuild.ParsedProject) bool {
-	if (a.RestoreSources == nil) != (b.RestoreSources == nil) || a.RestoreAdditionalProjectSources != b.RestoreAdditionalProjectSources {
-		return false
-	}
-	return a.RestoreSources == nil || *a.RestoreSources == *b.RestoreSources
-}
-
-// packageScopesFor returns a lookup of the scopes that reference each
-// package (see PackageSourceMapping.PackageScopesFor).
-func packageScopesFor(m *nugetconfig.PackageSourceMapping, projects, props []*msbuild.ParsedProject) func(packageID string) nugetconfig.PackageScopes {
-	collect := func(sources []*msbuild.ParsedProject) map[string][]string {
-		paths := make(map[string][]string)
-		for _, project := range sources {
-			for ref := range project.Packages {
-				name := strings.ToLower(ref.Name)
-				paths[name] = append(paths[name], project.FilePath)
-			}
-		}
-		return paths
-	}
-	return m.PackageScopesFor(collect(projects), collect(props))
 }

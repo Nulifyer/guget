@@ -632,12 +632,6 @@ type ghPackageResponse struct {
 	} `json:"repository"`
 }
 
-// fetchGitHubPackage calls the GitHub API to get package metadata including
-// the linked repository. Returns nil on any error (best-effort).
-func (s *NugetService) fetchGitHubPackage(owner, packageName string) *ghPackageResponse {
-	return s.fetchGitHubPackageContext(context.Background(), owner, packageName)
-}
-
 func (s *NugetService) fetchGitHubPackageContext(ctx context.Context, owner, packageName string) *ghPackageResponse {
 	// Extract the PAT from the auth transport for Bearer auth to the GitHub REST API.
 	at, _ := s.client.Transport.(*authTransport)
@@ -710,10 +704,6 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 		return nil, err
 	}
 	return svc, nil
-}
-
-func (s *NugetService) resolveEndpoints() error {
-	return s.resolveEndpointsContext(context.Background())
 }
 
 func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
@@ -831,15 +821,6 @@ func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, t
 	return resp.Data, nil
 }
 
-// searchADO uses the Azure DevOps REST API for package search, which is
-// dramatically faster than the NuGet SearchQueryService on ADO feeds.
-// When the feed has public NuGet upstream sources (e.g. nuget.org), those
-// are searched directly in parallel so the user sees the full package
-// catalogue without the 25-30 s penalty of the query2 fan-out.
-func (s *NugetService) searchADO(query string, take int) ([]SearchResult, error) {
-	return s.searchADOContext(context.Background(), query, take, false)
-}
-
 func (s *NugetService) searchADOContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
 	logging.Debug("[%s] ADO REST API search query=%q take=%d upstreams=%d", s.sourceName, query, take, len(s.adoUpstreams))
 
@@ -899,11 +880,6 @@ func (s *NugetService) searchADOContext(ctx context.Context, query string, take 
 	return merged, nil
 }
 
-// searchADOLocal searches the ADO REST API for packages cached in the feed.
-func (s *NugetService) searchADOLocal(query string, take int) ([]SearchResult, error) {
-	return s.searchADOLocalContext(context.Background(), query, take)
-}
-
 func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, take int) ([]SearchResult, error) {
 	// Build URL manually — url.Values.Encode() would percent-encode the "$"
 	// in OData parameters like $top, which the ADO API does not accept.
@@ -939,13 +915,6 @@ func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, 
 	return results, nil
 }
 
-// searchUpstream searches a public upstream NuGet source directly.
-// The SearchQueryService URL for each upstream is resolved once and cached
-// on the NugetService so subsequent searches skip the service index fetch.
-func (s *NugetService) searchUpstream(serviceIndexURL, query string, take int) ([]SearchResult, error) {
-	return s.searchUpstreamContext(context.Background(), serviceIndexURL, query, take, false)
-}
-
 func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexURL, query string, take int, prerelease bool) ([]SearchResult, error) {
 	logging.Debug("[upstream] searching %s for %q", serviceIndexURL, query)
 
@@ -979,12 +948,6 @@ func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexUR
 	}
 	logging.Debug("[upstream] %s returned %d results", serviceIndexURL, len(searchResp.Data))
 	return searchResp.Data, nil
-}
-
-// resolveUpstreamSearchBase returns the cached SearchQueryService URL for the
-// given upstream service index, fetching and caching it on first call.
-func (s *NugetService) resolveUpstreamSearchBase(serviceIndexURL string) (string, error) {
-	return s.resolveUpstreamSearchBaseContext(context.Background(), serviceIndexURL)
 }
 
 func (s *NugetService) resolveUpstreamSearchBaseContext(ctx context.Context, serviceIndexURL string) (string, error) {
@@ -1232,7 +1195,7 @@ var errXMLResponse = errors.New("the response is XML, not JSON")
 // errNuGetV2Feed explains a source that answers like a NuGet V2 feed.
 var errNuGetV2Feed = errors.New("this looks like a NuGet V2 feed, which Guget does not support; use the source's NuGet V3 service index (a URL ending in index.json)")
 
-// httpStatusError is returned by getJSON for non-200 responses so callers can
+// httpStatusError is returned by getJSONContext for non-200 responses so callers can
 // inspect the status code and decide whether to treat it as a hard failure.
 type httpStatusError struct {
 	Code int
@@ -1254,10 +1217,6 @@ func isTransientHTTP(code int) bool {
 		return true
 	}
 	return false
-}
-
-func (s *NugetService) getJSON(u string, dst any) error {
-	return s.getJSONContext(context.Background(), u, dst)
 }
 
 func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) error {
@@ -1347,19 +1306,9 @@ func SortVersionsDesc(vs []PackageVersion) {
 	slices.SortStableFunc(vs, func(a, b PackageVersion) int { return b.SemVer.Compare(a.SemVer) })
 }
 
-// fetchNuspec fetches the .nuspec from the given flat container base URL
-// using the service's authenticated HTTP client.
-func (s *NugetService) fetchNuspec(flatBase, packageID, version string) string {
-	return s.fetchNuspecContext(context.Background(), flatBase, packageID, version)
-}
-
-func (s *NugetService) fetchNuspecContext(ctx context.Context, flatBase, packageID, version string) string {
-	body, _ := s.fetchNuspecErrContext(ctx, flatBase, packageID, version)
-	return body
-}
-
-// fetchNuspecErrContext is fetchNuspecContext saying why it read nothing.
-// A source that does not have the version (HTTP 404) is not an error.
+// fetchNuspecErrContext reads a version's .nuspec from the flat container
+// at flatBase, saying why it read nothing. A source that does not have the
+// version (HTTP 404) is not an error.
 func (s *NugetService) fetchNuspecErrContext(ctx context.Context, flatBase, packageID, version string) (string, error) {
 	lower := strings.ToLower(packageID)
 	u := fmt.Sprintf("%s/%s/%s/%s.nuspec", flatBase, lower, version, lower)

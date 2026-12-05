@@ -15,7 +15,6 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/set"
 )
 
 type workspaceSnapshot struct {
@@ -39,10 +38,6 @@ type workspaceSnapshot struct {
 type unsupportedPackageArtifact struct {
 	Path   string
 	Reason string
-}
-
-func loadWorkspace(projectDir string) (*workspaceSnapshot, error) {
-	return loadWorkspaceContext(context.Background(), projectDir)
 }
 
 func loadWorkspaceContext(ctx context.Context, projectDir string) (*workspaceSnapshot, error) {
@@ -373,30 +368,6 @@ func validateConsumedInputRevisions(project *msbuild.ParsedProject, baseline map
 	return consumed.recordAll(project.InputRevisions)
 }
 
-// Compare the exact bytes consumed and current bytes with the baseline. A later
-// restore of the original contents cannot disguise a different parsed revision.
-func validateProjectInputRevisions(project *msbuild.ParsedProject, baseline map[string]watchedFileState) error {
-	for path, actual := range project.InputRevisions {
-		if expected, known := baseline[path]; known && expected.Hash != actual {
-			return fmt.Errorf("%w: %s consumed a different revision", errWorkspaceInputsChanged, path)
-		}
-	}
-	for _, path := range msbuild.ProjectInputPaths(project) {
-		expected, known := baseline[path]
-		if !known {
-			continue
-		} // Newly discovered external inputs require another attempt.
-		current, exists, err := readWatchedFileState(path)
-		if err != nil {
-			return fmt.Errorf("validate project input %s: %w", path, err)
-		}
-		if !exists || current.Hash != expected.Hash || current.Owner != expected.Owner {
-			return fmt.Errorf("%w: %s", errWorkspaceInputsChanged, path)
-		}
-	}
-	return nil
-}
-
 func collectPropsProjects(parsedProjects []*msbuild.ParsedProject) []*msbuild.ParsedProject {
 	propsSet := make(map[string]bool)
 	for _, p := range parsedProjects {
@@ -428,22 +399,4 @@ func collectPropsProjects(parsedProjects []*msbuild.ParsedProject) []*msbuild.Pa
 		}
 	}
 	return propsProjects
-}
-
-func distinctPackageNames(parsedProjects []*msbuild.ParsedProject, propsProjects []*msbuild.ParsedProject) []string {
-	set := set.New[string]()
-	for _, project := range parsedProjects {
-		for pkg := range project.Packages {
-			set.Add(pkg.Name)
-		}
-	}
-	for _, project := range propsProjects {
-		for pkg := range project.Packages {
-			set.Add(pkg.Name)
-		}
-	}
-
-	names := set.ToSlice()
-	sort.Strings(names)
-	return names
 }

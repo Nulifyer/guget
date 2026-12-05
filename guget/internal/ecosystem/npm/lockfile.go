@@ -317,13 +317,3 @@ func (l *denoLock) resolved(_, _, name, spec string) string {
 	}
 	return version
 }
-
-// LockfileNames returns the base names of the lockfiles the adapter reads, so
-// a caller can watch them beside each package.json.
-func LockfileNames() []string {
-	names := make([]string, len(lockfileNames))
-	for i, candidate := range lockfileNames {
-		names[i] = candidate.name
-	}
-	return names
-}

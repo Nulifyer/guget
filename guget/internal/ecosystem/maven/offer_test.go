@@ -5,12 +5,6 @@ import (
 	"github.com/nulifyer/guget/internal/updates"
 )
 
-// wantedFor is the newest version r lists that spec matches and the
-// package manager would pick: what u offers inside the spec.
-func wantedFor(spec string, r ecosystem.Assessment) string {
-	return ecosystem.NewestMatching(Versioning{}, spec, r.Versions)
-}
-
 // latestFor is what a writes from r: the newest listed stable version,
 // never past r.Recommended.
 func latestFor(r ecosystem.Assessment) string {

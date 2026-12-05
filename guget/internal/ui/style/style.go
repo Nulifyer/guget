@@ -206,25 +206,6 @@ const (
 	Center Position = .5
 )
 
-func JoinHorizontal(_ Position, parts ...string) string {
-	height := 0
-	for _, p := range parts {
-		height = max(height, Height(p))
-	}
-	out := make([]string, height)
-	for _, p := range parts {
-		lines := strings.Split(p, "\n")
-		w := Width(p)
-		for i := range out {
-			l := ""
-			if i < len(lines) {
-				l = lines[i]
-			}
-			out[i] += l + strings.Repeat(" ", max(0, w-Width(l)))
-		}
-	}
-	return strings.Join(out, "\n")
-}
 func JoinVertical(_ Position, parts ...string) string { return strings.Join(parts, "\n") }
 func Place(w, h int, x, y Position, content string) string {
 	lines := strings.Split(content, "\n")

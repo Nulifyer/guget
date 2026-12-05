@@ -40,11 +40,6 @@ func ParseGitHubRepo(rawURL string) (owner, repo string) {
 // githubClient is a shared HTTP client for GitHub API calls with a timeout.
 var githubClient = &http.Client{Timeout: 15 * time.Second}
 
-// FetchGitHubReleases returns up to `limit` releases for the given GitHub repo.
-func FetchGitHubReleases(owner, repo string, limit int) ([]GitHubRelease, error) {
-	return FetchGitHubReleasesContext(context.Background(), owner, repo, limit)
-}
-
 func FetchGitHubReleasesContext(ctx context.Context, owner, repo string, limit int) ([]GitHubRelease, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d", owner, repo, limit)
 	logging.Trace("FetchGitHubReleases: GET %s", apiURL)
@@ -71,38 +66,4 @@ func FetchGitHubReleasesContext(ctx context.Context, owner, repo string, limit i
 	}
 	logging.Trace("FetchGitHubReleases: %s/%s returned %d release(s)", owner, repo, len(releases))
 	return releases, nil
-}
-
-// FetchGitHubReleaseByTag returns the release for a specific tag.
-// Tries the exact version string first, then with a "v" prefix.
-func FetchGitHubReleaseByTag(owner, repo, version string) (*GitHubRelease, error) {
-	logging.Trace("FetchGitHubReleaseByTag: %s/%s tag=%s", owner, repo, version)
-	for _, tag := range []string{version, "v" + version} {
-		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, tag)
-		logging.Trace("FetchGitHubReleaseByTag: trying GET %s", apiURL)
-		req, err := http.NewRequest("GET", apiURL, nil)
-		if err != nil {
-			continue
-		}
-		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		resp, err := githubClient.Do(req)
-		if err != nil {
-			logging.Trace("FetchGitHubReleaseByTag: fetch error for tag %s: %v", tag, err)
-			continue
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			logging.Trace("FetchGitHubReleaseByTag: tag %s returned HTTP %d", tag, resp.StatusCode)
-			continue
-		}
-		var rel GitHubRelease
-		if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-			logging.Trace("FetchGitHubReleaseByTag: decode error for tag %s: %v", tag, err)
-			continue
-		}
-		logging.Trace("FetchGitHubReleaseByTag: found release %q for tag %s", rel.Name, tag)
-		return &rel, nil
-	}
-	logging.Trace("FetchGitHubReleaseByTag: no release found for %s/%s tag %s", owner, repo, version)
-	return nil, fmt.Errorf("no release found for %s/%s tag %s", owner, repo, version)
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/nulifyer/guget/internal/logging"
@@ -93,8 +92,4 @@ func mutationSummary(verb, packageID, version string, written, skipped int) stri
 		summary += fmt.Sprintf(", %d pinned skipped", skipped)
 	}
 	return summary + ")"
-}
-
-func samePackageIdentity(a, b packageSelection) bool {
-	return a.projectPath == b.projectPath && strings.EqualFold(a.name, b.name)
 }
