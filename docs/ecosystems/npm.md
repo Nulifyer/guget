@@ -363,7 +363,11 @@ in `peerDependencies`; Guget removes it.
 ## Update a package
 
 `u`, `a`, and `guget update` change the version and keep its operator:
-`"^1.2.3"` becomes `"^1.3.0"`, and `"1.2.3"` stays exact. Guget can rewrite
+`"^1.2.3"` becomes `"^1.3.0"`, and `"1.2.3"` stays exact. An exact version
+is not a pin: npm has no pin syntax, and writes exact versions for every
+package under `save-exact`. So `u` has nothing newer within `"1.2.3"`, and
+`a`, `A`, and `Ctrl+A` move it without asking, as they move any other
+range. Guget can rewrite
 a spec that names one version, bare or with `=`, `^`, `~`, `~>`, or `>=`. It
 cannot rewrite an x-range such as `1.x`, a compound range such as
 `">=1 <2"` or `"^1 || ^2"`, an upper bound such as `"<2"`, a dist-tag such

@@ -350,7 +350,9 @@ func TestTUIBulkAddUsesOneCentralTransaction(t *testing.T) {
 	}
 }
 
-func TestBulkUpdateSkipsLockedProjects(t *testing.T) {
+// U moves a pinned project's version too, after asking, and names that
+// project; the pin keeps its brackets.
+func TestUpdateAcrossProjectsAsksBeforeMovingAPin(t *testing.T) {
 	files := map[string]string{
 		"App.csproj":    `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
 		"Locked.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`,
@@ -359,19 +361,25 @@ func TestBulkUpdateSkipsLockedProjects(t *testing.T) {
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
 	m.selectPackageByName("A")
-	cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'}))
+	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || !m.confirmUpdate.active {
+		t.Fatalf("U did not ask before moving the pin: %q", m.ctx.StatusLine)
+	}
+	if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0] != (pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
+		t.Fatalf("the question names %+v", pins)
+	}
+	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	if cmd == nil {
-		t.Fatalf("no workspace update command: %q", m.ctx.StatusLine)
+		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}
 	executeActionCmd(t, m, cmd)
 	finishActionReload(t, m, messages)
-	for _, detail := range []string{"Updated A to 2.0.0", "1 file", "1 pinned skipped"} {
+	for _, detail := range []string{"Updated A to 2.0.0", "2 files"} {
 		if !strings.Contains(m.ctx.StatusLine, detail) {
-			t.Fatalf("bulk result omits %q: %q", detail, m.ctx.StatusLine)
+			t.Fatalf("result omits %q: %q", detail, m.ctx.StatusLine)
 		}
 	}
-	if declaredVersions(t, filepath.Join(root, "Locked.csproj"))["A"] != "[1.0.0]" {
-		t.Fatal("changed pinned project")
+	if declaredVersions(t, filepath.Join(root, "Locked.csproj"))["A"] != "[2.0.0]" {
+		t.Fatal("the confirmed pin did not move to [2.0.0]")
 	}
 	if declaredVersions(t, filepath.Join(root, "App.csproj"))["A"] != "2.0.0" {
 		t.Fatal("unpinned project was not updated")
@@ -405,8 +413,8 @@ func TestQuickUpdateScopesAndAllLockedWarning(t *testing.T) {
 	})
 	t.Run("all locked", func(t *testing.T) {
 		m, _, _ := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
-		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "A: 1 pinned skipped; select a project to update a pin") {
-			t.Fatalf("status=%q saving=%v", m.ctx.StatusLine, m.ctx.Saving)
+		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
+			t.Fatalf("status=%q saving=%v asking=%v", m.ctx.StatusLine, m.ctx.Saving, m.confirmUpdate.active)
 		}
 	})
 }

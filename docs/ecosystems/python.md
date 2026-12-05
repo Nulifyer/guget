@@ -347,8 +347,9 @@ and Poetry choose versions:
   follow pip in this case, whatever the project's tool.
 - An exact pin such as `==2.31.0` does not hold `u` back: `u` offers the
   newest final release, as `a` does, but still follows the project's
-  Python and any constraints file. Updates from All Projects leave pins
-  where they are.
+  Python and any constraints file. `u`, `U`, `a`, and `A` ask before they
+  move a pin, from All Projects too, and the moved pin keeps its `==`.
+  `Ctrl+U` and `Ctrl+A` leave pins where they are.
 - `u` also leaves out versions that cannot install on the project's oldest
   Python: the lower bound of `requires-python` in `[project]`, or of
   Poetry's `python` dependency. A version qualifies when one of its files

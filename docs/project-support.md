@@ -228,8 +228,9 @@ version. For a floating or open-ended expression such as `1.*` or `(1.0,)`, the
 TUI compares the version restore would pick from the package source.
 
 Guget treats `[1.0.0]` as an exact pin. The TUI requires confirmation to update
-a pin in a selected project. Bulk updates, including version-picker changes
-from All Projects, skip pinned references. In the CLI, `update --all` skips
+a pin, from a selected project and from All Projects, and the question names
+every project whose pin would move. `Ctrl+U` and `Ctrl+A`, which update every
+package shown, skip pinned references. In the CLI, `update --all` skips
 pins, and `update --file` refuses them with exit 4. Pass `--include-pinned` to
 update them. The edit keeps the brackets. See [exact pins](cli.md#exact-pins).
 

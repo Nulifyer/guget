@@ -197,19 +197,23 @@ func TestRepeatedUpdatePressesNeverConfirmAPin(t *testing.T) {
 }
 
 // The other projects are at the target and one project pins an older
-// version: the status must name the pin, not call the package up to date.
-func TestQuickUpdateAcrossProjectsNamesAPinLeftBehind(t *testing.T) {
+// version: u and U ask to move that pin, naming its project, rather than
+// call the package up to date.
+func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 	m, messages, path := newActionTestApp(t, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
 	other := filepath.Join(filepath.Dir(path), "Other.csproj")
 	mustWriteFile(t, other, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="2.0.0"/></ItemGroup></Project>`)
 	reloadActionApp(t, m, messages)
 	selectAllProjectsForTest(t, m)
 	m.selectPackageByName("A")
-	const want = "A: 1 pinned skipped; select a project to update a pin"
 	for _, key := range []rune{'u', 'U'} {
-		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || m.ctx.Saving || m.ctx.StatusIsErr || m.ctx.StatusLine != want {
+		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
 			t.Fatalf("%c: status=%q saving=%v", key, m.ctx.StatusLine, m.ctx.Saving)
 		}
+		if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0] != (pinnedDecl{project: "App.csproj", spec: "[1.0.0]"}) {
+			t.Fatalf("%c: the question names %+v", key, pins)
+		}
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	}
 	// A pin already at the target is not reported as skipped: u has
 	// nothing to write, and says what a would.

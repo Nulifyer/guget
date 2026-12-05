@@ -72,7 +72,7 @@ func setComponentVisualState(t *testing.T, m *App, state string) {
 	case "remove":
 		m.confirmRemove = newConfirmRemove(m, row.name)
 	case "update":
-		m.confirmUpdate = newConfirmUpdate(m, row.name, "25.0.0", "[1.0.0]", func() ui.Effect { return nil })
+		m.confirmUpdate = newConfirmUpdate(m, row.name, "25.0.0", []pinnedDecl{{spec: "[1.0.0]"}}, func() ui.Effect { return nil })
 	case "projects":
 		items := []ecoChoiceItem{{label: "App"}, {label: "Other.Project.With.A.Long.Name"}}
 		m.ecoChoice = newEcoChooser(m, "Add to projects", row.name+" 25.0.0", items, true, func([]int) ui.Effect { return nil })

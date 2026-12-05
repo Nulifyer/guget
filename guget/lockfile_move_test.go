@@ -215,9 +215,9 @@ func firstEvent[T ui.Event](t *testing.T, effect ui.Effect) (T, bool) {
 	}
 }
 
-// An exact pin moves only from its own project, keeping its form; a bulk
-// update from All Projects leaves it alone, as NuGet's does.
-func TestTUIBulkUpdateLeavesExactPinsAlone(t *testing.T) {
+// An exact pin moves only after a confirmation, from All Projects as from
+// its own project, and keeps its form.
+func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	root, calls := cargoMoveWorkspace(t, "record")
 	pinned := strings.Replace(moveManifest, `serde = "1.0.190"`, `serde = "=1.0.193"`, 1)
 	mustWriteFile(t, filepath.Join(root, "Cargo.toml"), pinned)
@@ -237,11 +237,17 @@ func TestTUIBulkUpdateLeavesExactPinsAlone(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.packages.cursor = rowNamed(t, m, "serde")
-	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil {
-		t.Errorf("u from All Projects wrote: %+v", effect())
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("u from All Projects did not ask: %q", m.ctx.StatusLine)
 	}
-	if m.ctx.StatusLine != "serde: 1 pinned skipped; select a project to update a pin" {
-		t.Errorf("status = %q", m.ctx.StatusLine)
+	if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0].spec != "=1.0.193" || pins[0].project == "" {
+		t.Fatalf("the question names %+v", pins)
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape})); effect != nil || m.confirmUpdate.active {
+		t.Fatal("esc did not cancel")
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); !strings.Contains(string(data), `serde = "=1.0.193"`) {
+		t.Fatal("cancel moved the pin")
 	}
 
 	m.selectProjectByKey(ecoProjectKey(p))

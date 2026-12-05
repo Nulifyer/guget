@@ -492,13 +492,20 @@ type confirmRemove struct {
 	ecoRefs []ecoRef
 }
 
-// confirmUpdate asks before u, a, or v moves an exact pin inside a
-// project; update runs the change once confirmed.
+// confirmUpdate asks before u, U, a, A, or v moves an exact pin, from a
+// project or from All Projects; update runs the change once confirmed.
 type confirmUpdate struct {
 	sectionBase // baseWidth=52, minWidth=40, maxMargin=4
 	pkgName     string
 	newVersion  string
-	// pinned is the version the pin holds.
-	pinned string
+	// pins are the pins the update moves, with the project of each.
+	pins   []pinnedDecl
 	update func() ui.Effect
+}
+
+// pinnedDecl is an exact pin an update would move: its spec as the
+// project writes it, such as [2.0.123], ==3.1.2, or =1.2.3, and the
+// project's name.
+type pinnedDecl struct {
+	project, spec string
 }

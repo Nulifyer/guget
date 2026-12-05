@@ -315,7 +315,9 @@ Guget follows Cargo's version rules:
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
 - An exact pin such as `"=1.2.3"` does not hold `u` back: `u` offers the
   newest stable version, as `a` does, but still follows `rust-version`.
-  Updates from All Projects leave pins where they are.
+  `u`, `U`, `a`, and `A` ask before they move a pin, from All Projects too,
+  and the moved pin keeps its `=`. `Ctrl+U` and `Ctrl+A` leave pins where
+  they are.
 - When the workspace uses resolver 3, `u` also follows `rust-version`. A
   workspace uses resolver 3 when it sets `resolver = "3"` or its root
   package uses edition 2024 or later.

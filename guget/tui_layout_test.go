@@ -32,7 +32,7 @@ func TestCompactOverlaysKeepBordersAndMouseTargetsVisible(t *testing.T) {
 					if kind == "pinned-long" {
 						pinned = "[1.0.0-preview." + strings.Repeat("1", 70) + "]"
 					}
-					m.confirmUpdate = newConfirmUpdate(m, name, version, pinned, func() ui.Effect { return nil })
+					m.confirmUpdate = newConfirmUpdate(m, name, version, []pinnedDecl{{spec: pinned}}, func() ui.Effect { return nil })
 					overlay = &m.confirmUpdate
 				case "projects":
 					items := []ecoChoiceItem{{label: "Company.Application.Integration.Tests.csproj", note: "11.0.0-preview.5.12345"}, {label: "App.csproj"}}

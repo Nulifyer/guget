@@ -104,9 +104,11 @@ these:
 - An installed version is newer than the target.
 - No version qualifies, with `v to choose a version`.
 
-Across projects, pinned references are skipped. When only pins are behind the
-target, the status line says so and how to change one, for example
-`Newtonsoft.Json: 1 pinned skipped; select a project to update a pin`.
+A pinned reference, such as `[13.0.1]`, moves only after you confirm, from a
+selected project and from All Projects alike, with `u`, `U`, `a`, `A`, or
+`v`. The question names every project whose pin would move and shows each
+pin as its project writes it, and `Cancel` comes first. The moved reference
+stays a pin. `Ctrl+U` and `Ctrl+A` leave pins alone.
 
 To see which setting is active, press `?`: the Settings section of the help
 names it and what it chooses. The footer reads `u/U update/all projects ·
@@ -114,9 +116,7 @@ a/A stable/all projects` under every setting, with a project or All Projects
 selected: `U` and `A` apply the selected package in all projects.
 
 When All Projects is selected, lowercase quick-update keys also operate across
-projects. Bulk updates, including version-picker changes from All Projects,
-skip pinned references. A selected project's pinned reference can be changed
-after confirmation.
+projects.
 
 Update targets consider every affected project's frameworks, including
 projects that consume the same shared version. Latest stable and explicit picker
@@ -739,9 +739,9 @@ report `▲ Not updated:` or `▲ No version picker:` and the reason; `d` report
 What a range allows follows the ecosystem's rules. For a Go module, it is
 the newest version with the same major version. LibMan libraries and Maven and
 Gradle dependencies declare one exact version, so `u` also moves them to the
-latest stable version. An npm or Python dependency pinned to one exact version, such
-as `1.2.3` or `==1.2.3`, has nothing newer within its range, so only `a`
-updates it.
+latest stable version. An npm dependency on one exact version, such as
+`1.2.3`, has nothing newer within its range, so only `a` updates it, and
+keeps it exact.
 
 When nothing newer is within the range but a later version exists, `u` writes
 nothing and says so, for example `Nothing newer within ^18.2.0; a updates
@@ -803,9 +803,17 @@ the status line names the package and the tool's error, for example
 `✗ serde not updated: cargo update failed (failed to get regex as a
 dependency); l for logs`.
 
-An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, moves only from
-its own project, and stays a pin. From All Projects, and with `U` and `A`,
-pinned declarations are left alone and the status line counts them.
+An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, moves only
+after you confirm, as a NuGet pin does: `u`, `U`, `a`, `A`, and `v` ask
+first, from the pin's project and from All Projects, naming every project
+whose pin would move. The moved declaration stays a pin. A pin does not
+limit `u`: it moves to the newest version, as `a` does. `Ctrl+U` and
+`Ctrl+A` leave pins alone.
+
+An npm exact version, such as `1.2.3`, is not a pin. npm has no pin syntax of
+its own, and writes an exact version for every package under `save-exact`, so
+Guget treats it as a range that allows one version: `u` has nothing newer,
+and `a`, `A`, and `Ctrl+A` move it without asking.
 
 ### Add, remove, and inspect packages in another ecosystem
 

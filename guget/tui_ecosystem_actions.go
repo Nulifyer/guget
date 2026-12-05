@@ -98,23 +98,32 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 }
 
 // confirmPins runs update, or first asks when it moves an exact pin: the
-// one rule for u, a, and v inside a project, in every ecosystem. Bulk
-// updates leave pins alone and never ask.
+// one rule for u, U, a, A, and v, from a project or from All Projects, in
+// every ecosystem. The question names every project whose pin moves.
+// Ctrl+U and Ctrl+A leave pins alone and never ask.
 func (m *App) confirmPins(name, version string, up ecoUpdate, update func() ui.Effect) ui.Effect {
+	var pins []pinnedDecl
 	for _, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]
 		if !dep.Pinned {
 			continue
 		}
-		pinned := newEcoPackageRow(ref.project, ref.index).eco.Current
-		if pinned == "" {
-			pinned = dep.EffectiveSpec
+		spec := dep.EffectiveSpec
+		if spec == "" {
+			spec = newEcoPackageRow(ref.project, ref.index).eco.Current
 		}
-		m.confirmUpdate = newConfirmUpdate(m, name, version, pinned, update)
-		m.ctx.StatusLine = ""
-		return nil
+		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec})
 	}
-	return update()
+	if len(pins) == 0 {
+		return update()
+	}
+	if len(pins) == 1 && m.selectedEco() != nil {
+		// The selected project needs no name.
+		pins[0].project = ""
+	}
+	m.confirmUpdate = newConfirmUpdate(m, name, version, pins, update)
+	m.ctx.StatusLine = ""
+	return nil
 }
 
 // allReadOnly reports whether guget can edit none of refs. An All Projects
@@ -130,11 +139,11 @@ func allReadOnly(refs []ecoRef) bool {
 }
 
 // updateSkipsPins reports whether an update in scope leaves exact pins
-// where they are, as NuGet's update does: from All Projects, or with U or
-// A across every project. Inside one project u, a, and v move a pin, and
-// the edit keeps it a pin.
-func (m *App) updateSkipsPins(scope actionScope) bool {
-	return scope == scopeAll || m.selectedEco() == nil
+// where they are. No key does: u, U, a, A, and v ask before they move a
+// pin (confirmPins), from a project and from All Projects alike, and the
+// edit keeps it a pin. Only Ctrl+U and Ctrl+A skip pins.
+func (m *App) updateSkipsPins(actionScope) bool {
+	return false
 }
 
 // pinsSkippedNote says how many exact pins a bulk update left behind its

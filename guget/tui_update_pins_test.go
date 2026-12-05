@@ -2,11 +2,13 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // newEcoFilesApp is the action test app (one NuGet project) plus the
@@ -88,18 +90,19 @@ func pressUpdate(t *testing.T, m *App, projectKey, name string, key rune) bool {
 	return true
 }
 
-// From All Projects u, U, a, and A leave each ecosystem's exact pins where
-// they are, move the declarations that are not pinned, and say how many
-// pins they skipped and what moves them. Inside the pin's own project u
-// moves the pin and keeps it a pin.
-func TestBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
+// From All Projects, as inside the pin's own project, u, U, a, and A ask
+// before they move an exact pin, naming its project and the pin as its
+// ecosystem writes it; Cancel writes nothing, and the moved pin stays a
+// pin. A pin Guget cannot edit is skipped and counted, as before.
+func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	cases := []struct {
 		name         string
 		pkg          string
 		pinned, free string // manifests, relative to the root
 		files        map[string]string
 		versions     []string
-		pin          string // the pin as written, kept by every bulk key
+		pin          string // the pin as written in the file
+		pinSpec      string // the pin's spec, as the question shows it
 		freeMoved    string // the free declaration after u
 		pinMovedByU  string // the pin after u in its own project
 		// readOnly: guget cannot edit the pin at all (Maven's ranges and
@@ -113,8 +116,8 @@ func TestBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
 				"a-pinned/Cargo.toml": "[package]\nname = \"pinned\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"=1.0.0\"\n",
 				"b-free/Cargo.toml":   "[package]\nname = \"free\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1.0.0\"\n",
 			},
-			versions:  []string{"2.0.0", "1.5.0", "1.0.0"},
-			pin:       `serde = "=1.0.0"`,
+			versions: []string{"2.0.0", "1.5.0", "1.0.0"},
+			pin:      `serde = "=1.0.0"`, pinSpec: "=1.0.0",
 			freeMoved: `serde = "1.5.0"`, pinMovedByU: `serde = "=2.0.0"`,
 		},
 		{
@@ -123,8 +126,8 @@ func TestBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
 				"a-pinned/requirements.txt": "requests==1.0.0\n",
 				"b-free/requirements.txt":   "requests~=1.0\n",
 			},
-			versions:  []string{"2.0.0", "1.5.0", "1.0.0"},
-			pin:       "requests==1.0.0",
+			versions: []string{"2.0.0", "1.5.0", "1.0.0"},
+			pin:      "requests==1.0.0", pinSpec: "==1.0.0",
 			freeMoved: "requests~=1.5", pinMovedByU: "requests==2.0.0",
 		},
 		{
@@ -144,58 +147,57 @@ func TestBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
 				t.Run(string(key), func(t *testing.T) {
 					m, root := newEcoFilesApp(t, tc.files, map[string][]string{tc.pkg: tc.versions})
 					pinnedPath, freePath := filepath.Join(root, tc.pinned), filepath.Join(root, tc.free)
-					if !ecoProjectAt(t, m, root, tc.pinned).project.Dependencies[0].Pinned {
+					pinnedProject := ecoProjectAt(t, m, root, tc.pinned)
+					if !pinnedProject.project.Dependencies[0].Pinned {
 						t.Fatalf("%s is not loaded as a pin", tc.pin)
 					}
 					freeBefore := readFile(t, freePath)
-					if !pressUpdate(t, m, "", tc.pkg, key) {
-						t.Fatalf("%c from All Projects wrote nothing: %q", key, m.ctx.StatusLine)
-					}
-					if got := readFile(t, pinnedPath); !strings.Contains(got, tc.pin) {
-						t.Errorf("%c moved the pin:\n%s", key, got)
-					}
-					if got := readFile(t, freePath); got == freeBefore {
-						t.Errorf("%c left the free declaration alone:\n%s", key, got)
-					} else if key == 'u' && !strings.Contains(got, tc.freeMoved) {
-						t.Errorf("u wrote:\n%s\nwant %s", got, tc.freeMoved)
-					}
-					want := []string{"1 pinned skipped", "select a project to update a pin"}
 					if tc.readOnly {
-						want = []string{"1 read-only skipped"}
-					}
-					for _, part := range want {
-						if !strings.Contains(m.ctx.StatusLine, part) {
-							t.Errorf("status = %q, want %q in it", m.ctx.StatusLine, part)
+						// Guget cannot edit it at all: no question, the free
+						// declaration moves, and the status counts it.
+						if !pressUpdate(t, m, "", tc.pkg, key) {
+							t.Fatalf("%c from All Projects wrote nothing: %q", key, m.ctx.StatusLine)
 						}
+						if got := readFile(t, pinnedPath); !strings.Contains(got, tc.pin) {
+							t.Errorf("%c moved the read-only pin:\n%s", key, got)
+						}
+						if !strings.Contains(m.ctx.StatusLine, "1 read-only skipped") {
+							t.Errorf("status = %q", m.ctx.StatusLine)
+						}
+						return
+					}
+					m.selectProjectByKey("")
+					m.rebuildPackageRows()
+					m.packages.cursor = rowNamed(t, m, tc.pkg)
+					if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key})); effect != nil || !m.confirmUpdate.active {
+						t.Fatalf("%c from All Projects did not ask: %q", key, m.ctx.StatusLine)
+					}
+					// The question names the project and the pin as its
+					// ecosystem writes it.
+					want := pinnedDecl{project: ecoProjectName(pinnedProject), spec: tc.pinSpec}
+					if pins := m.confirmUpdate.pins; !slices.Contains(pins, want) {
+						t.Fatalf("%c: the question names %+v, want %+v", key, pins, want)
+					}
+					m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+					if readFile(t, pinnedPath) != tc.files[tc.pinned] || readFile(t, freePath) != freeBefore {
+						t.Fatalf("%c: cancel wrote", key)
+					}
+					if !pressUpdate(t, m, "", tc.pkg, key) {
+						t.Fatalf("%c from All Projects wrote nothing once confirmed: %q", key, m.ctx.StatusLine)
+					}
+					if got := readFile(t, pinnedPath); !strings.Contains(got, tc.pinMovedByU) {
+						t.Errorf("%c moved the pin to:\n%s\nwant %s", key, got, tc.pinMovedByU)
 					}
 				})
 			}
 
-			t.Run("only the pin is behind", func(t *testing.T) {
-				m, root := newEcoFilesApp(t, map[string]string{tc.pinned: tc.files[tc.pinned]}, map[string][]string{tc.pkg: tc.versions})
-				for _, key := range []rune{'u', 'A'} {
-					if pressUpdate(t, m, "", tc.pkg, key) {
-						t.Fatalf("%c from All Projects wrote the pin", key)
-					}
-					want := tc.pkg + ": 1 pinned skipped; select a project to update a pin"
-					if tc.readOnly {
-						want = "▲ Not updated: read-only, version range [1.0.0]"
-					}
-					if m.ctx.StatusLine != want {
-						t.Errorf("%c: status = %q, want %q", key, m.ctx.StatusLine, want)
-					}
-				}
+			t.Run("in its own project", func(t *testing.T) {
 				if tc.readOnly {
 					return
 				}
-				// U from the pin's own project still covers every project.
+				m, root := newEcoFilesApp(t, map[string]string{tc.pinned: tc.files[tc.pinned]}, map[string][]string{tc.pkg: tc.versions})
 				p := ecoProjectAt(t, m, root, tc.pinned)
-				if pressUpdate(t, m, ecoProjectKey(p), tc.pkg, 'U') {
-					t.Fatal("U wrote the pin")
-				}
-				if !strings.Contains(m.ctx.StatusLine, "1 pinned skipped") {
-					t.Errorf("U: status = %q", m.ctx.StatusLine)
-				}
+				// pressUpdate confirms the question.
 				if !pressUpdate(t, m, ecoProjectKey(p), tc.pkg, 'u') {
 					t.Fatalf("u in the pin's project wrote nothing: %q", m.ctx.StatusLine)
 				}
@@ -226,9 +228,9 @@ func pomWith(artifact, version string) string {
 }
 
 // NuGet's exact pins ([x]) follow the same rule from All Projects with
-// every update key: the pin stays, and the status says how many were
-// skipped and what moves them.
-func TestNuGetBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
+// every update key: the key asks, naming the project and its [1.0.0], and
+// once confirmed the pin moves and keeps its brackets.
+func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 	for _, key := range []rune{'u', 'U', 'a', 'A'} {
 		t.Run(string(key), func(t *testing.T) {
 			m, messages, path := newActionTestApp(t, "")
@@ -238,27 +240,61 @@ func TestNuGetBulkUpdatesFromAllProjectsSkipExactPins(t *testing.T) {
 			m.projects.cursor = 0
 			m.rebuildPackageRows()
 			m.selectPackageByName("A")
-			executeActionCmd(t, m, m.handleKey(ui.KeyPress(ui.Key{Code: key})))
-			finishActionReload(t, m, messages)
-			if !strings.Contains(m.ctx.StatusLine, "1 pinned skipped") {
-				t.Errorf("status = %q", m.ctx.StatusLine)
+			if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || !m.confirmUpdate.active {
+				t.Fatalf("%c did not ask: %q", key, m.ctx.StatusLine)
 			}
-			if data := readFile(t, locked); !strings.Contains(data, `Version="[1.0.0]"`) {
-				t.Errorf("%c moved the pin:\n%s", key, data)
+			if pins := m.confirmUpdate.pins; !slices.Contains(pins, pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
+				t.Fatalf("%c: the question names %+v", key, pins)
+			}
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+			finishActionReload(t, m, messages)
+			if data := readFile(t, locked); strings.Contains(data, `Version="[1.0.0]"`) || !strings.Contains(data, `Version="[`) {
+				t.Errorf("%c: the pin is now:\n%s", key, data)
 			}
 			if data := readFile(t, path); strings.Contains(data, `Include="A" Version="1.0.0"`) {
 				t.Errorf("%c left the free reference alone:\n%s", key, data)
 			}
 		})
 	}
-	t.Run("only the pin", func(t *testing.T) {
-		for _, key := range []rune{'u', 'a'} {
-			m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
-			m.projects.cursor = 0
-			m.rebuildPackageRows()
-			if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || m.ctx.StatusLine != "A: 1 pinned skipped; select a project to update a pin" {
-				t.Errorf("%c: status = %q", key, m.ctx.StatusLine)
-			}
-		}
-	})
+}
+
+// An npm exact version is not a pin: a from All Projects moves it without
+// asking and keeps it exact, as the docs say.
+func TestNpmExactVersionIsNotAPin(t *testing.T) {
+	m, root := newEcoFilesApp(t, map[string]string{"web/package.json": `{"name":"web","dependencies":{"lodash":"4.17.20"}}`}, map[string][]string{"lodash": {"4.18.1", "4.17.21", "4.17.20"}})
+	if ecoProjectAt(t, m, root, "web/package.json").project.Dependencies[0].Pinned {
+		t.Fatal("an npm exact version loaded as a pin")
+	}
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.packages.cursor = rowNamed(t, m, "lodash")
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+	if m.confirmUpdate.active || effect == nil {
+		t.Fatalf("a asked or did nothing: %q", m.ctx.StatusLine)
+	}
+	m.HandleEvent(effect())
+	if got := readFile(t, filepath.Join(root, "web/package.json")); !strings.Contains(got, `"lodash":"4.18.1"`) && !strings.Contains(got, `"lodash": "4.18.1"`) {
+		t.Fatalf("a wrote:\n%s", got)
+	}
+}
+
+// The pin question shows each pin as its ecosystem writes it, not NuGet's
+// brackets.
+func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, root := newEcoFilesApp(t, map[string]string{"py/requirements.txt": "jinja2==3.1.2\n"}, map[string][]string{"jinja2": {"3.1.6", "3.1.2"}})
+	m.ctx.Width, m.ctx.Height = 100, 30
+	m.relayout()
+	p := ecoProjectAt(t, m, root, "py/requirements.txt")
+	m.selectProjectByKey(ecoProjectKey(p))
+	m.rebuildPackageRows()
+	m.packages.cursor = rowNamed(t, m, "jinja2")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+	if !m.confirmUpdate.active {
+		t.Fatalf("a did not ask: %q", m.ctx.StatusLine)
+	}
+	frame := text.Strip(m.confirmUpdate.Render())
+	if !strings.Contains(frame, "jinja2  ==3.1.2") || strings.Contains(frame, "[3.1.2]") {
+		t.Fatalf("question:\n%s", frame)
+	}
 }

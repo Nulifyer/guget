@@ -140,7 +140,10 @@ type Dependency struct {
 	ReferenceOwner string `json:"referenceOwner,omitempty"`
 	// Pinned is true when the declaration names one exact version that the
 	// ecosystem's own bulk update never moves: Cargo "=1.2.3", Python
-	// "==1.2.3", NuGet "[1.2.3]". Bulk updates from All Projects skip it.
+	// "==1.2.3", NuGet "[1.2.3]". An npm exact version is not one: npm
+	// writes one for every package under save-exact. The TUI's keys ask
+	// before they move a pin; its update of every row shown, and the CLI's
+	// update --all, skip it.
 	Pinned bool `json:"pinned,omitempty"`
 	// Notes are detail lines the adapter writes about the declaration, such
 	// as a global reference or the central version an override replaces.
