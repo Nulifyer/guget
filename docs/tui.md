@@ -308,6 +308,17 @@ Maven dependency plugin); when the selected package is also required by
 another package, the paths to it are listed above the tree. A tool that runs
 past the [tool timeout](settings.md) is stopped, and the tree says so.
 
+Once the tree shows, `T` checks the project's transitive packages for
+vulnerabilities in the background, through the project's own registries, so a
+private package is never named to a public service. Each vulnerable one is
+marked `▲` in the tree and listed above it with its severity, the path that
+brings it in, and its fix plan, best first: a lockfile move, an update of the
+package that requires it, the same past its range (labelled `major`), then an
+override. The first fix the package manager can make is marked with the
+`guget update` that applies it; a fix it cannot make says why. See [fix a
+vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
+for what each ecosystem supports.
+
 Press `n` for release notes. Use `1` for GitHub releases and `2` for NuSpec notes,
 when available. Other ecosystems show GitHub releases of the repository their
 registry names. `Tab` switches between the version list and note content. Use

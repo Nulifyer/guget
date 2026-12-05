@@ -51,7 +51,15 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
 
    A partial result (exit 7) can support inspecting declarations, but unresolved evaluation or ownership must block dependent edits.
 
-   `--framework TFM` and `--direct` narrow NuGet rows; `--framework` leaves out other ecosystems' rows. `--include-transitive` adds installed but undeclared packages (`direct: false`) in every ecosystem: from restore output for NuGet, otherwise from the lockfile or the package manager's read-only graph command. A project whose graph cannot be read adds a warning and exits 7.
+   `--framework TFM` and `--direct` narrow NuGet rows; `--framework` leaves out other ecosystems' rows. `--include-transitive` adds installed but undeclared packages (`direct: false`) in every ecosystem: from restore output for NuGet, otherwise from the lockfile or the package manager's read-only graph command. A project whose graph cannot be read adds a warning and exits 7. Outside NuGet, transitive rows are assessed through the project's own registries (private names stay private), the filters such as `--vulnerable` apply to them, and each has `paths`: up to three chains such as `express 4.17.1 > qs 6.7.0`.
+
+   To fix a vulnerable transitive package, preview `update` on it; it plans the fix instead of refusing:
+
+   ```bash
+   guget update <package> --project <workspace> --all --dry-run --format json
+   ```
+
+   The plan's `fixes` lists each way, best first: `lock-move` (in the lockfile alone), `bump-parent` (update the package requiring it; `major: true` past its declared range), and `override`. `chosen` marks the one `update` applies; `refused` says why the package manager cannot make one. Report the plan, especially a `major` or `override` fix, before applying it. Cargo and LibMan have no override, Go, Maven, Gradle, and NuGet no lockfile move, and pnpm, bun, yarn 1, PDM, and pip no lockfile move of one package. NuGet's `update` takes declared packages only: suggest `guget add` at the fixed version, which overrides it. A package with no known vulnerability is left alone (exit 0, a warning); every fix refused exits 4.
 
    To learn why a package is installed, ask for the paths from each project's declared packages to it:
 

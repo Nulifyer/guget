@@ -88,6 +88,15 @@ the ecosystem keeps none in a file, such as `go mod graph`. A project whose
 graph cannot be read adds a warning and the command exits 7, as an
 unrestored .NET project does.
 
+In ecosystems other than NuGet, transitive rows are assessed like declared
+ones, through the project's own registries: a package from a private registry
+or scope is asked about only there and never reaches a public service or
+OSV. `--outdated`, `--vulnerable`, and the other filters apply to them, and
+each transitive row has `paths`: up to three shortest chains from a package
+the project declares, such as `express 4.17.1 > qs 6.7.0`. To fix a
+vulnerable one, see [fix a vulnerable transitive
+package](#fix-a-vulnerable-transitive-package).
+
 ### Find why a package is installed
 
 `why` shows how a package reaches each project: one row per path, from a
@@ -241,6 +250,7 @@ Package rows have these fields:
 | `targetFramework` | Target framework of this row, or `null` when the project declares none. |
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
+| `paths` | For a transitive row in an ecosystem other than NuGet, up to three chains from a declared package, as text. Left out otherwise. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |
@@ -973,6 +983,65 @@ exits 7.
 `add` and `remove` edit other ecosystems' manifests too; see
 [add to other ecosystems](#add-to-other-ecosystems) and
 [remove a package](#remove-a-package).
+
+### Fix a vulnerable transitive package
+
+`update PACKAGE` on a package that no project declares, but one resolves,
+plans its fix instead of refusing. It takes the projects of `--all` or
+`--file`, finds the package in each one's resolved graph, and moves each
+installed version past its known vulnerabilities, or to `--version`:
+
+```bash
+guget list --project ./src --include-transitive --vulnerable --format json
+guget update qs --project ./src --all --dry-run --format json
+guget update qs --project ./src --all
+```
+
+The plan lists every way to move the package, best first:
+
+1. Move it in the lockfile alone, to the newest fixed version every package
+   requiring it allows.
+2. Update a package that requires it to a version inside the range the
+   project declares for that package, whose requirement allows a fixed
+   version.
+3. Update that package past its declared range. These fixes are labelled
+   `major` and may break code that uses the package.
+4. Override the version for the whole project. The override's note names the
+   packages whose requirements it overrides.
+
+`update` applies the first fix the project's package manager can make, and a
+dry run shows the plan and changes nothing. The JSON plan has a `fixes` array
+with one row per fix: `package` and `version` (the transitive package and its
+installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
+`moves`, `from`, and `to` (what the fix changes), `major`, `description`,
+`chosen` (the fix applied), `refused` (why the package manager cannot make
+it, or `null`), and `note`. The table lists the same rows. An applied
+lockfile move is a change with the operation `fix: move in lockfile`, a parent
+update `fix: update parent`, and an override `fix: override`. A manifest edit
+suggests `--restore`, as other updates do.
+
+What each ecosystem can do:
+
+| Ecosystem | Lockfile move | Parent update | Override |
+| --- | --- | --- | --- |
+| npm | `npm update NAME --package-lock-only` (npm), `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
+| Cargo | `cargo update -p NAME@LOCKED --precise VERSION` | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
+| Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
+| Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
+| Maven/Gradle | None. Maven keeps no lockfile, and Gradle's lock records its own resolution. | Declared parents only | A `<dependencyManagement>` entry (Maven), a `constraints` block in `dependencies` (Gradle). |
+| NuGet | None. Restore takes the lowest version every requirement allows. | Not planned: the restored listing does not say what requires a package. | A direct `PackageReference`, as `add` writes it, with its `PackageVersion` under central package management. |
+| LibMan | None | None | None. LibMan has no transitive packages. |
+
+`npm update`, `yarn up`, and `poetry update` take no version: each moves the
+package to the newest version every requirement allows, which is the version
+the plan names unless the registry publishes a newer one meanwhile. NuGet's
+`update` takes declared packages only; for a vulnerable transitive NuGet
+package, the TUI's `T` shows the plan, and `guget add` writes its override.
+
+A package with no known vulnerability is left alone with a warning, and the
+command exits 0; pass `--version` to move it anyway. A package that no
+project in scope resolves exits 4, as does one whose every fix is refused.
+A failed lockfile move exits 6.
 
 ### Restore other ecosystems
 
