@@ -404,7 +404,8 @@ command most likely waits for it too:
 The log records the same, and after 60 seconds of silence it adds that the
 command is still running and when the time limit stops it. On a narrow
 terminal the line drops the keys, then the limit, then shortens the command
-and the source note. While the command is silent it always keeps
+and the source note, then shortens the lockfile's path to its name and drops
+it, keeping the command. While the command is silent it always keeps
 `esc stop`, ahead of any other result on the line. When `R` starts
 both a .NET restore and lockfile updates, the footer shows each in turn for
 2 seconds, with `+1 more running`. When one of them ends first, its result

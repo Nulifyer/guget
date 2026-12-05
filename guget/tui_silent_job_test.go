@@ -67,7 +67,8 @@ func TestSilentCommandSaysWhyItMayHang(t *testing.T) {
 	}
 }
 
-// Narrow rows drop the limit before the command and the silence.
+// Narrow rows drop the limit, then the lockfile's folder and path, before
+// the command and the silence.
 func TestSilentCommandLineFitsNarrowRows(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	clock := &fakeClock{}
@@ -82,6 +83,11 @@ func TestSilentCommandLineFitsNarrowRows(t *testing.T) {
 		}
 		if !strings.Contains(text.Strip(line), "no output for 2m") {
 			t.Errorf("%d columns: no silence in %q", width, text.Strip(line))
+		}
+		// The command says more than the lockfile's path; the path goes
+		// first.
+		if !strings.Contains(text.Strip(line), "npm install") {
+			t.Errorf("%d columns: no command in %q", width, text.Strip(line))
 		}
 	}
 	if line := text.Strip(m.toolJobStatus(136)); !strings.Contains(line, "2m of 10m") || !strings.Contains(line, "npm install") {

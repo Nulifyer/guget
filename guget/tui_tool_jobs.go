@@ -256,18 +256,18 @@ func (m *App) toolJobStatus(width int) string {
 	} else {
 		hints = append(hints, nil)
 	}
-	what := func(command string) string {
+	what := func(command, target string) string {
 		var parts []string
 		if command != "" {
 			parts = append(parts, styleAccent.Render(command))
 		}
-		if job.target != "" {
-			parts = append(parts, styleAccent.Render(job.target))
+		if target != "" {
+			parts = append(parts, styleAccent.Render(target))
 		}
 		return strings.Join(parts, sep)
 	}
-	compose := func(command string, tail, hint []string) string {
-		parts := append([]string{what(command)}, tail...)
+	compose := func(command, target string, tail, hint []string) string {
+		parts := append([]string{what(command, target)}, tail...)
 		if silence != "" {
 			parts = append(append(parts, hint...), rest...)
 		} else {
@@ -276,28 +276,34 @@ func (m *App) toolJobStatus(width int) string {
 		return lead + " " + strings.Join(parts, sep)
 	}
 	// What gives way, in order: the keys, the limit, the command's
-	// options, the long form of the source note, the command, and the
-	// elapsed time when the silence says as much.
+	// options, the long form of the source note, the target's folder,
+	// the target, the elapsed time when the silence says as much, and
+	// last the command: "npm install" says more than the lockfile's path.
 	full, short := job.command, shortCommand(job.command)
+	target, base := job.target, filepath.Base(job.target)
+	if job.target == "" {
+		base = ""
+	}
 	forms := []struct {
-		command                 string
+		command, target         string
 		limit, longSource, took bool
 	}{
-		{full, true, true, true}, {full, false, true, true},
-		{short, true, true, true}, {short, false, true, true}, {short, false, false, true},
-		{"", false, true, true}, {"", false, false, true}, {"", false, false, false},
+		{full, target, true, true, true}, {full, target, false, true, true},
+		{short, target, true, true, true}, {short, target, false, true, true}, {short, target, false, false, true},
+		{short, base, false, false, true}, {short, "", false, false, true}, {short, "", false, false, false},
+		{"", base, false, false, false},
 	}
 	for _, f := range forms {
 		for _, hint := range hints {
-			if s := compose(f.command, tail(f.limit, f.longSource, f.took), hint); style.Width(s) <= width {
+			if s := compose(f.command, f.target, tail(f.limit, f.longSource, f.took), hint); style.Width(s) <= width {
 				return s
 			}
 		}
 	}
 	if silence != "" && len(hints) > 1 {
-		return truncateStyled(compose("", tail(false, false, false), escOnly), width)
+		return clipStyled(compose(short, "", tail(false, false, false), escOnly), width)
 	}
-	return truncateStyled(compose("", tail(false, false, false), nil), width)
+	return clipStyled(compose(short, "", tail(false, false, false), nil), width)
 }
 
 // toolLimit is each command's time limit: the tool-timeout setting, or 0
