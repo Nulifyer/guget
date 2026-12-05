@@ -516,11 +516,26 @@ func TestShortPickerKeepsSelectedRowVisible(t *testing.T) {
 
 func TestNarrowLayoutKeepsPackageNamesReadable(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
-	for _, width := range []int{80, 100, 120, 140} {
+	for _, width := range []int{100, 120, 140} {
 		m.ctx.Width = width
 		left, mid, right := m.panelWidths()
 		if mid < 40 || left < 10 || right < 10 || left+mid+right != width {
 			t.Fatalf("terminal=%d, panels=%d/%d/%d", width, left, mid, right)
+		}
+	}
+	// Below 100 columns two panels show: Projects and the list, or with
+	// the detail focused, the list and the detail.
+	for _, width := range []int{80, 90, 99} {
+		m.ctx.Width = width
+		m.focus = focusPackages
+		left, mid, right := m.panelWidths()
+		if mid < 56 || left < 14 || right != 0 || left+mid != width {
+			t.Fatalf("terminal=%d, panels=%d/%d/%d", width, left, mid, right)
+		}
+		m.focus = focusDetail
+		left, mid, right = m.panelWidths()
+		if mid < 40 || left != 0 || right < 30 || mid+right != width {
+			t.Fatalf("terminal=%d with the detail focused, panels=%d/%d/%d", width, left, mid, right)
 		}
 	}
 }
@@ -539,13 +554,14 @@ func TestHelpDescriptionsWrapInsideViewport(t *testing.T) {
 
 // A window snapped to half a 1280-pixel screen is 77 columns: the panels
 // shrink to fit rather than ask for a larger terminal, and every line fits.
+// Below 100 columns the detail shows on demand.
 func TestNarrowTerminalShowsThePanels(t *testing.T) {
 	m, _ := newMixedEcosystemApp(t)
 	for _, width := range []int{70, 77} {
 		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
 		m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
 		frame := text.Strip(m.Render().Content)
-		if strings.Contains(frame, "Resize terminal") || !strings.Contains(frame, "Package Detail") || !strings.Contains(frame, "react") {
+		if strings.Contains(frame, "Resize terminal") || !strings.Contains(frame, "Available") || !strings.Contains(frame, "react") {
 			t.Fatalf("%d columns:\n%s", width, frame)
 		}
 		for i, line := range strings.Split(frame, "\n") {
@@ -557,5 +573,29 @@ func TestNarrowTerminalShowsThePanels(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: minTerminalWidth - 1, Height: 24})
 	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Resize terminal to at least 70 x 12.") {
 		t.Fatalf("69 columns:\n%s", frame)
+	}
+}
+
+// At 80 columns the list keeps its Available column; enter on a package
+// shows its detail in place of the Projects panel, and tab moves on.
+func TestNarrowTerminalShowsAvailableAndDetailOnDemand(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _, _ := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	m.focus = focusPackages
+	m.relayout()
+	frame := text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "Available") || strings.Contains(frame, "Package Detail") || !strings.Contains(frame, "Projects") {
+		t.Fatalf("packages focused:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	frame = text.Strip(m.Render().Content)
+	if m.focus != focusDetail || !strings.Contains(frame, "Package Detail") || strings.Contains(frame, "Projects") || !strings.Contains(frame, "Available") {
+		t.Fatalf("enter did not show the detail:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyTab}))
+	frame = text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "Projects") || strings.Contains(frame, "Package Detail") {
+		t.Fatalf("tab from the detail:\n%s", frame)
 	}
 }

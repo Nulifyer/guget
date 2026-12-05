@@ -44,11 +44,14 @@ func (m *App) componentNodes(footer string, footerH int) []ui.Node {
 	} else {
 		left, mid, right := m.panelWidths()
 		panelH := min(bodyH, m.bodyOuterHeight())
-		nodes = append(nodes,
-			ui.Node{Key: "guget-projects", Element: &m.projects, Focused: m.focus == focusProjects, Bounds: ui.Rect{W: left, H: panelH}},
-			ui.Node{Key: "guget-packages", Element: &m.packages, Focused: m.focus == focusPackages, Bounds: ui.Rect{X: left, W: mid, H: panelH}},
-			ui.Node{Key: "guget-detail", Element: &m.detail, Focused: m.focus == focusDetail, Bounds: ui.Rect{X: left + mid, W: right, H: panelH}},
-		)
+		// A narrow terminal hides the Projects panel or the detail.
+		if left > 0 {
+			nodes = append(nodes, ui.Node{Key: "guget-projects", Element: &m.projects, Focused: m.focus == focusProjects, Bounds: ui.Rect{W: left, H: panelH}})
+		}
+		nodes = append(nodes, ui.Node{Key: "guget-packages", Element: &m.packages, Focused: m.focus == focusPackages, Bounds: ui.Rect{X: left, W: mid, H: panelH}})
+		if right > 0 {
+			nodes = append(nodes, ui.Node{Key: "guget-detail", Element: &m.detail, Focused: m.focus == focusDetail, Bounds: ui.Rect{X: left + mid, W: right, H: panelH}})
+		}
 		if m.ctx.ShowLogs {
 			nodes = append(nodes, ui.Node{Key: "guget-log", Element: &m.log, Focused: m.focus == focusLog, Bounds: ui.Rect{Y: panelH, W: w, H: max(0, bodyH-panelH)}})
 		}

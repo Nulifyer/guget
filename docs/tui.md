@@ -21,6 +21,12 @@ their existing order within each directory. Select an individual
 project, then press `Tab` or `Enter` to focus its packages. Use `Tab` and
 `Shift+Tab` to move between panels.
 
+**Below 100 columns the package list has priority.** Two panels show at a
+time: the projects and the packages, or the packages and the package detail.
+`Enter` on a package, or `Tab` from the packages, shows the detail; `Tab`
+again returns to the projects. Requested gives way before Available, so the
+list always says what each package can move to.
+
 **All Projects includes every discovered project.** With that row selected,
 quick updates, version-picker Apply, and removal operate across projects
 containing the selected package. For a single-project change, select that

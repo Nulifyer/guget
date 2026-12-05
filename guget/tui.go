@@ -261,10 +261,12 @@ func (m *App) Connect() ui.Effect {
 }
 
 func (m *App) HandleEvent(msg ui.Event) ui.Effect {
-	previousFooterLines := m.footerLines()
+	previousFooterLines, previousFocus := m.footerLines(), m.focus
 	defer func() {
 		m.endEvent()
-		if m.footerLines() != previousFooterLines {
+		// A narrow terminal shows the detail in place of the Projects
+		// panel while it has the focus.
+		if m.footerLines() != previousFooterLines || (m.narrowLayout() && m.focus != previousFocus) {
 			m.relayout()
 		}
 	}()

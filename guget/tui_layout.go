@@ -245,7 +245,7 @@ func (m *App) relayout() {
 	if m.compactLogs() {
 		m.focus = focusLog
 	}
-	_, _, rightW := m.panelWidths()
+	rightW := m.detailWidth()
 	// viewport height = panel content height - title(1) - divider(1)
 	innerH := m.panelContentHeight() - 2
 	oldDetailWidth := m.detail.vp.Width()
@@ -281,7 +281,50 @@ func (m *App) relayout() {
 	m.clampProjectOffset()
 }
 
+// narrowLayoutBelow is the width under which the package list gets the
+// room the detail panel would take: three panels leave the list too narrow
+// for its Available column.
+const narrowLayoutBelow = 100
+
+// narrowLayout reports whether the terminal shows two panels at a time:
+// Projects and the package list, or, with the detail focused, the list
+// and the detail.
+func (m *App) narrowLayout() bool { return m.layoutWidth() < narrowLayoutBelow }
+
+// narrowPanelWidths are the panels of a narrow terminal. The list keeps
+// the room for Available; the detail shows when it has the focus (tab,
+// or enter on a package), in the place of the Projects panel.
+func (m *App) narrowPanelWidths(focus focusPanel) (left, mid, right int) {
+	lw := m.layoutWidth()
+	if focus == focusDetail {
+		// The list beside the detail keeps room for a package name and
+		// both version columns (48 cells) while the detail can have 30.
+		hi := lw - 48
+		if hi < 30 {
+			hi = min(30, lw-40)
+		}
+		right = clampW(lw*45/100+m.detail.widthOffset, 30, hi)
+		return 0, lw - right, right
+	}
+	left = clampW(22+m.projects.widthOffset, 14, lw-56)
+	return left, lw - left, 0
+}
+
+// detailWidth is the detail panel's width, also while a narrow terminal
+// hides it, so its text is wrapped for when it shows.
+func (m *App) detailWidth() int {
+	if m.narrowLayout() {
+		_, _, right := m.narrowPanelWidths(focusDetail)
+		return right
+	}
+	_, _, right := m.panelWidths()
+	return right
+}
+
 func (m *App) panelWidths() (left, mid, right int) {
+	if m.narrowLayout() {
+		return m.narrowPanelWidths(m.focus)
+	}
 	lw := m.layoutWidth()
 	// Widths include borders.
 	// So the three panel widths must sum to exactly lw.

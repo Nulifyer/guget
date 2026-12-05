@@ -197,6 +197,19 @@ func (m *App) packageColumns(w int) packageColumnLayout {
 	showAvail := budget >= minNameW+availableW
 	if showAvail {
 		budget -= availableW
+	} else if !showSource {
+		// Available is the last version column to go: Requested gives
+		// way first, down to a few cells with an ellipsis, so a narrow
+		// list still says what each package can move to.
+		const requestedMin = 8
+		availFloor := len("Available") + versionColPad
+		avail := min(availableW, max(availFloor, innerW-colPrefix-minNameW-requestedMin))
+		if cur := innerW - colPrefix - minNameW - avail; cur >= requestedMin {
+			currentW = min(currentW, cur)
+			availableW = avail
+			budget = innerW - colPrefix - currentW - availableW
+			showAvail = true
+		}
 	}
 	nameW := budget
 	if nameW < minNameW {
@@ -267,7 +280,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 	hStyle := styleSubtleBold
 	pkgHeader, _ := packageSortHeader(m.packages.sortMode, m.packages.sortDir)
 	header := "  " + padRight(hStyle.Render(pkgHeader), nameW) +
-		padRight(hStyle.Render("Requested"), colCurrent)
+		padRight(hStyle.Render(truncate("Requested", max(1, colCurrent-1))), colCurrent)
 	if showAvail {
 		header += padRight(hStyle.Render("Available"), colAvail)
 	}

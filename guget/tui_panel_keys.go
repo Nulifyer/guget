@@ -48,6 +48,11 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		m.movePackageCursor(-1)
 	case "down":
 		m.movePackageCursor(1)
+	case "enter":
+		// The package's detail; on a narrow terminal this shows it.
+		if m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) && m.packages.rows[m.packages.cursor].eco != nil {
+			m.focus = focusDetail
+		}
 	case "pgup":
 		m.movePackageCursor(-m.packageListHeight())
 	case "pgdown":

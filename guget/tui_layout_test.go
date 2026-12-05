@@ -219,7 +219,8 @@ func TestLogTailSurvivesOpeningAndFocusChanges(t *testing.T) {
 			for range 8 {
 				view := m.Render().Content
 				// Compact logs occupy the full body; taller layouts retain all panels.
-				borders := 4
+				// Below 100 columns two panels show beside the log.
+				borders := 3
 				if m.compactLogs() {
 					borders = 1
 				} else if !strings.Contains(view, "1.0.0") {

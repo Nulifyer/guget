@@ -31,7 +31,7 @@ var mainKeyBindings = []mainKeyBinding{
 	{key: "pgdown", section: "Navigation"},
 	{key: "home", aliases: []string{"g"}, label: "home / end", description: "move to the first or last row; g and G too", section: "Navigation"},
 	{key: "end", aliases: []string{"G"}, section: "Navigation"},
-	{key: "enter", label: "enter", description: "switch focus to packages panel", section: "Navigation"},
+	{key: "enter", label: "enter", description: "focus the packages panel; on a package, its detail (a terminal under 100 columns shows the detail only then)", section: "Navigation"},
 	{key: "u", label: "u", description: "update to the update target; keep row (selected project, or every project in the row from All Projects)", section: packageActions,
 		others: "update to the update target: for NuGet the update-target setting's choice, elsewhere the newest version the range allows; keep row (selected project, or every project in the row from All Projects)"},
 	{key: "U", label: "U", description: "update the selected package to the update target in all projects", section: packageActions,
