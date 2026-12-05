@@ -380,3 +380,32 @@ func TestDeferredSourceDiscoveryCannotMakeChangedWorkspaceCurrent(t *testing.T) 
 		t.Fatal("completed source discovery made changed workspace declarations current")
 	}
 }
+
+// A workspace with another ecosystem's manifest is scanned once. The
+// manifest is an input of the snapshot, and a scan that first read it only
+// after parsing found it new and scanned again.
+func TestWorkspaceScanWithOtherEcosystemManifestScansOnce(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "App", "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Serilog" Version="3.0.0" /></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "web", "package.json"), `{"name":"web","dependencies":{"left-pad":"^1.3.0"}}`)
+	mustWriteFile(t, filepath.Join(root, "tool", "go.mod"), "module example.com/tool\n\ngo 1.22\n")
+	parses := 0
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{AllowEcosystemOnly: true}, func(file string) (*msbuild.ParsedProject, error) {
+		parses++
+		return msbuild.ParseCsproj(file)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 1 {
+		t.Fatalf("the workspace was scanned %d times, want once", parses)
+	}
+	if len(snapshot.EcosystemFiles) != 2 {
+		t.Fatalf("ecosystem files %v", snapshot.EcosystemFiles)
+	}
+	for _, path := range snapshot.EcosystemFiles {
+		if _, tracked := snapshot.FileRevisions[path]; !tracked {
+			t.Fatalf("%s is not tracked: %v", path, snapshot.FileRevisions)
+		}
+	}
+}

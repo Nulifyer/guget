@@ -109,7 +109,10 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 		if err != nil {
 			return nil, fmt.Errorf("finding projects: %w", err)
 		}
-		before, err := readWatchedFileStates(tree.WatchedFiles, inputs)
+		// The other ecosystems' manifests are inputs of the snapshot
+		// too. Read them now, or the check below finds them new and
+		// unconsumed and scans the workspace a second time.
+		before, err := readWatchedFileStates(tree.WatchedFiles, mergeWorkspaceInputPaths(inputs, tree.EcosystemFiles))
 		if err != nil {
 			return nil, fmt.Errorf("reading workspace input revisions: %w", err)
 		}
