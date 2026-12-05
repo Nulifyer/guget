@@ -406,7 +406,7 @@ func (m *App) renderFooter() string {
 		statusStr = busyRow(restoringStatus(m.restoringProjects))
 	} else if m.eco.refreshing > 0 {
 		statusStr = busyRow(refreshingStatus(m.eco.refreshing, m.eco.restoring))
-	} else if m.ctx.Saving && (m.timeNow().Sub(m.savingSince) >= savingNoticeDelay || len(m.actionQueue) > 0) {
+	} else if m.ctx.Saving && (m.timeNow().Sub(m.savingSince) >= savingNoticeDelay || len(m.actionQueue) > 0 || m.shown != nil) {
 		statusStr = busyRow(" saving...")
 	} else if m.ctx.Reloading {
 		statusStr = busyRow(" reloading...")

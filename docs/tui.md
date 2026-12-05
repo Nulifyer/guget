@@ -236,17 +236,32 @@ Press `y`, or move to `Update` with the arrow keys or `Tab` and press
 `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
 too.
 
-The packages then update one after another, through the
-[queue](#queued-changes), each as `u` or `a` updates it, lockfile moves
-included. The running line counts them, such as `ctrl+u 5/24 · vite`. The
-run is one entry of the log, with every command it ran under it. When the
-last package is done, the status line has one summary, the packages that
-failed or were not updated and why, and the one key that brings the edits
-along:
+The run then plans every package at once and writes each project's edits
+in one transaction; projects that share a file, such as a pnpm catalog or a
+`Directory.Packages.props`, write together. A failed write leaves that
+project's files as they were and the other projects' edits in place. A
+package whose edit overlaps another package's in the same file is left for
+the next press.
+
+An update inside the declared range is the package manager's own lockfile
+move, as with `u`. The run makes each lockfile's moves in one tool run
+where the tool takes several packages (`npm update a b`, `uv lock
+--upgrade-package` for each, `poetry update a b`, `pdm update a b`), and
+one after another where it takes one (`cargo update --precise`). The
+running line shows the command, its folder, and its step among the runs,
+then the packages of that run, such as `ctrl+u 2/3 · vite, react`. A run
+that fails does not stop the others. The workspace reloads once, at the
+end. Nothing restores: a manifest edit's lockfile, or a .NET project's
+restore, waits for `r`.
+
+The run is one entry of the log, with every file it saved and every command
+it ran under it. When it ends, the status line has one summary, the
+packages that failed or were not updated and why, and the one key that
+brings the edits along:
 
 ```text
 ✓ Updated 24 packages (NuGet 6 · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned, 2 read-only; r restores and updates the lockfiles
-✗ Updated 22 of 24 packages (NuGet 6 · npm 9 · Go 4 · Cargo 3) in 9s · 2 failed: axios (npm update failed), serde (...) · l for logs
+✗ Updated 22 of 24 packages (NuGet 6 · npm 9 · Go 4 · Cargo 3) in 9s · 2 failed: axios, vite (npm update failed in web/package-lock.json) · l for logs
 ```
 
 A narrow status row keeps what to press next and drops the rest in turn,
@@ -254,8 +269,10 @@ which the log keeps: the names that failed, the counts per ecosystem, the
 time, then what was skipped down to its count. At 80 columns the first line
 reads `✓ Updated 24 packages · skipped 5; r restores + lockfiles`.
 
-`Esc` stops the running command and the packages not started yet, and the
-summary counts them as `stopped: 5 not started`.
+`Esc` stops the running command, and the runs not started yet do not
+start; the summary names their packages, as `stopped: 4 not updated (vite,
+react, axios, serde)`. `Esc` while the edits are written lets the writes
+finish and keeps the tool runs from starting.
 
 ### Queued changes
 
@@ -588,8 +605,8 @@ Every other entry has a level: `ERROR` for a failure, `WARN` for a request
 Guget refused or a package it could not check, and `INFO` for the rest. Only
 the level and the outcome marks are coloured. A reload is one line that counts
 the projects and packages of every ecosystem and says why it happened. The
-reloads a `Ctrl+U` or `Ctrl+A` run causes, including those up to 5 seconds
-after it, are one line, `reloaded (ctrl+u changes)`, with a count. When a
+reload a `Ctrl+U` or `Ctrl+A` run causes, and those up to 5 seconds after
+it, are one line, `reloaded (ctrl+u changes)`, with a count. When a
 package source cannot answer, one `WARN` line names the source, how many
 packages it could not check, and why; it is not repeated until the source
 answers again or you press `Ctrl+R`.

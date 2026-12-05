@@ -49,7 +49,8 @@ func init() {
 		}
 	case "record":
 		// One line per run in GUGET_FAKE_TOOL_LOG: the directory, a tab,
-		// and the command line.
+		// and the command line. A run in the folder GUGET_FAKE_TOOL_FAIL
+		// names then fails; one in GUGET_FAKE_TOOL_HANG hangs.
 		dir, _ := os.Getwd()
 		line := dir + "\t" + strings.Join(append([]string{strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")}, os.Args[1:]...), " ") + "\n"
 		f, err := os.OpenFile(os.Getenv("GUGET_FAKE_TOOL_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -58,6 +59,13 @@ func init() {
 		}
 		f.WriteString(line)
 		f.Close()
+		switch filepath.Base(dir) {
+		case os.Getenv("GUGET_FAKE_TOOL_FAIL"):
+			fmt.Fprintln(os.Stderr, "npm error code E500")
+			os.Exit(1)
+		case os.Getenv("GUGET_FAKE_TOOL_HANG"):
+			time.Sleep(time.Hour)
+		}
 	}
 	os.Exit(0)
 }

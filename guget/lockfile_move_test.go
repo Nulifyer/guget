@@ -292,8 +292,8 @@ func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
 	m.clock = func() time.Time { return now }
 
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
-	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(writeResultMsg)
-	if !ok || len(written.moves) != 1 {
+	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(shownWrittenMsg)
+	if !ok || len(written.runs) != 1 || len(written.changed) != 0 {
 		t.Fatalf("write result = %+v", written)
 	}
 	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(written))

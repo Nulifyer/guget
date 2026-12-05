@@ -365,9 +365,9 @@ func (m *App) noteReloaded(req reloadRequestedMsg) {
 		what = "reloaded (workspace files changed)"
 	}
 	if key := m.shownReloadKey(); key != "" && req.reason != initialLoadReason && req.reason != "manual reload" {
-		// A Ctrl+U run writes one package after another, each a reload:
-		// one line, with its count, rather than one per write, lockfile,
-		// and file the watcher saw.
+		// The reload of a Ctrl+U run, and the watcher's of the files it
+		// wrote just after it: one line, with its count, rather than one
+		// per reason.
 		what = "reloaded (" + key + " changes)"
 	}
 	m.pendingReloadLog = what

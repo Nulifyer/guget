@@ -361,23 +361,13 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case workspaceReloadedMsg:
 		m.handleWorkspaceReloaded(msg)
 
+	case shownWrittenMsg:
+		cmds = append(cmds, m.handleShownWritten(msg))
+
 	case writeResultMsg:
 		// Lockfile commands the save starts belong to the key that saved.
 		m.actionKey = m.saveKey
 		m.ctx.Saving = false
-		if m.shown != nil && m.saveKey == m.shown.key {
-			// A package of Ctrl+U or Ctrl+A: its result is the run's, and
-			// the lockfiles it leaves behind are the run's hint.
-			if msg.err == nil && msg.written > 0 {
-				m.shown.touched = append(m.shown.touched, msg.touched...)
-			}
-			m.shown.capturing = true
-			defer func() {
-				if m.shown != nil {
-					m.shown.capturing = false
-				}
-			}()
-		}
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
 		} else if msg.notice != "" {
@@ -890,6 +880,8 @@ func (m *App) escape() ui.Effect {
 	case len(m.toolJobs()) > 0:
 		// Stopping clears the queue too; q and ctrl+c also stop them.
 		return m.stopToolJobs()
+	case m.shown != nil && m.shown.writing:
+		return m.shownStopWrite()
 	case len(m.actionQueue) > 0:
 		n := m.clearActionQueue()
 		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)

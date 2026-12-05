@@ -59,6 +59,18 @@ type lockfilesRefreshedMsg struct {
 	// the commands may have written: guget's own changes, which the file
 	// watcher must not reload a second time.
 	wrote map[string]watchedFileState
+	// ends say how each planned step ended, in order.
+	ends []stepEnd
+}
+
+// stepEnd is how one step of a lockfile job ended. A step that neither
+// succeeded nor failed was stopped, or not started after a stop.
+type stepEnd struct {
+	ok bool
+	// problem says why it failed: "npm update failed", "cargo update
+	// timed out after 8s (tool-timeout setting)", or that the tool is not
+	// installed.
+	problem string
 }
 
 // refreshLockfiles runs the refresh commands of projects off the event loop,
@@ -105,6 +117,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string)
 	timeout := m.toolTimeout
 	return func() ui.Event {
 		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), success: success, subject: subject}
+		result.ends = make([]stepEnd, len(steps))
 		var ran []lockfileRefresh
 		for i, step := range steps {
 			if ctx.Err() != nil {
@@ -136,13 +149,20 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, success, subject string)
 				result.failedNames = append(result.failedNames, step.lockfile+" "+timedOutText(timedOut.Limit))
 				result.failedManifests = append(result.failedManifests, step.manifests...)
 				result.failedCommand = command
+				result.ends[i].problem = shortCommand(command) + " " + timedOutText(timedOut.Limit)
 			case run.Err != nil:
 				result.failed++
 				result.err = run.Err
 				result.failedNames = append(result.failedNames, step.lockfile)
 				result.failedManifests = append(result.failedManifests, step.manifests...)
 				result.failedCommand, result.reason = command, toolErrorLine(run.Tail, run.Err)
+				result.ends[i].problem = shortCommand(command) + " failed"
+				var missing *toolrun.NotFoundError
+				if errors.As(run.Err, &missing) {
+					result.ends[i].problem = run.Err.Error()
+				}
 			default:
+				result.ends[i].ok = true
 				result.done++
 				result.updated = append(result.updated, step.manifests...)
 			}
@@ -182,7 +202,13 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.markProjects(msg.failedManifests, msg.updated, problem)
 	held := m.heldWatchChanges
 	m.refreshWrites, m.heldWatchChanges = nil, nil
-	if msg.done > 0 || msg.stopped {
+	// The runs of Ctrl+U or Ctrl+A end with the run's one reload, also for
+	// the manifests it wrote before them.
+	shown := m.shown != nil && msg.action == m.shown.action
+	if shown {
+		m.shownRunsEnded(msg)
+	}
+	if msg.done > 0 || msg.stopped || (shown && m.shown.wrote) {
 		// The files the commands wrote are guget's own from now on, also
 		// to a watcher change that arrives before the reload below ends.
 		m.watchInputs.acknowledge(msg.wrote)
@@ -191,8 +217,12 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		// update that did not happen. The files the tool wrote are guget's
 		// own change: the watcher must not reload them again.
 		reason := "lockfiles updated"
-		if msg.done == 0 {
+		switch {
+		case msg.done > 0:
+		case msg.stopped:
 			reason = "lockfile command stopped"
+		default:
+			reason = "package files changed"
 		}
 		m.requestReload(reloadRequestedMsg{reason: reason, selection: m.asyncReloadSelection(), acknowledge: msg.wrote})
 	} else if len(held) > 0 {

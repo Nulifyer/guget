@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -150,23 +151,51 @@ func TestCtrlUFollowsTheEcosystemFilter(t *testing.T) {
 	}
 }
 
-// Esc while the run waits clears what has not started, and the summary
-// says so.
+// Esc while the run writes lets the edits finish: they are one
+// transaction per project, written in a moment. The lockfile moves that
+// would follow do not start, and the summary names their packages.
 func TestEscStopsCtrlU(t *testing.T) {
-	m, _ := shownApp(t)
+	m, root := shownApp(t)
 	m.HandleEvent(ctrl('u'))
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
-	// The first update is saving; the other two wait.
-	if !m.ctx.Saving || len(m.actionQueue) != 2 {
-		t.Fatalf("saving %v queue %d", m.ctx.Saving, len(m.actionQueue))
+	if !m.ctx.Saving || m.shown == nil || !m.shown.writing {
+		t.Fatalf("saving %v shown %v", m.ctx.Saving, m.shown)
 	}
-	if !strings.Contains(text.Strip(m.renderFooter()), "ctrl+u 1/3") {
+	if !strings.Contains(text.Strip(m.renderFooter()), "ctrl+u · 3 packages") {
 		t.Fatalf("footer:\n%s", text.Strip(m.renderFooter()))
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	executeActionCmd(t, m, effect)
-	if !strings.HasPrefix(m.ctx.StatusLine, "■ Updated 1 of 3 packages") || !strings.Contains(m.ctx.StatusLine, "stopped: 2 not started") {
+	if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated 3 packages") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+	if web := readFile(t, filepath.Join(root, "web/package.json")); !strings.Contains(web, `"left-pad":"^1.3.0"`) {
+		t.Fatalf("package.json:\n%s", web)
+	}
+
+	// With a lockfile move to follow, esc during the write keeps it from
+	// starting.
+	cargoRoot, calls := cargoMoveWorkspace(t, "record")
+	m, _, _ = newActionTestApp(t, "")
+	m.send = nil
+	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
+	projects, _ := a.Load(cargoRoot, []string{filepath.Join(cargoRoot, "Cargo.toml")})
+	p := &ecoProject{adapter: a, project: projects[0],
+		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+	m.eco.projects = []*ecoProject{p}
+	m.refreshProjectItems()
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(ctrl('u'))
+	effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	executeActionCmd(t, m, effect)
+	if got := recordedCalls(t, calls); got != nil {
+		t.Errorf("cargo ran %q after esc", got)
+	}
+	if status := m.ctx.StatusLine; !strings.HasPrefix(status, "■ Updated 0 of 1 package") || !strings.Contains(status, "stopped: 1 not updated (serde)") {
+		t.Fatalf("status %q", status)
 	}
 }
 

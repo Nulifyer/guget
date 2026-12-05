@@ -28,9 +28,6 @@ type queuedAction struct {
 	label string
 	// run starts the action once nothing else runs.
 	run func(m *App) ui.Effect
-	// shown marks a package of Ctrl+U or Ctrl+A, which the running line
-	// counts instead of naming.
-	shown bool
 	// waits, when set, holds the action and every one after it at the head
 	// of the queue while it returns true: an update waits for its package's
 	// data to load again after the reload before it.
@@ -105,9 +102,7 @@ func (m *App) busyWhat() string {
 func (m *App) queuedNames() []string {
 	var names []string
 	for _, a := range m.actionQueue {
-		if !a.shown {
-			names = append(names, a.label)
-		}
+		names = append(names, a.label)
 	}
 	return names
 }
@@ -116,7 +111,6 @@ func (m *App) queuedNames() []string {
 func (m *App) clearActionQueue() int {
 	n := len(m.actionQueue)
 	if n > 0 {
-		m.dropShown(m.countShownQueued())
 		m.actionQueue = nil
 		logging.Info("Dropped %s at your request", plural(n, "queued action"))
 	}
@@ -130,7 +124,6 @@ func (m *App) runQueuedActions() ui.Effect {
 	for len(m.actionQueue) > 0 && !m.actionBusy() && !m.anyOverlayActive() {
 		if m.workspaceStale {
 			n := len(m.actionQueue)
-			m.dropShown(m.countShownQueued())
 			m.actionQueue = nil
 			effects = append(effects, m.errorStatus(fmt.Sprintf("%s dropped: the workspace is out of date; fix files and Ctrl+R", plural(n, "queued action"))))
 			break
@@ -143,17 +136,6 @@ func (m *App) runQueuedActions() ui.Effect {
 		effects = append(effects, next.run(m))
 	}
 	return ui.Batch(effects...)
-}
-
-// countShownQueued counts the packages of Ctrl+U or Ctrl+A that wait.
-func (m *App) countShownQueued() int {
-	n := 0
-	for _, a := range m.actionQueue {
-		if a.shown {
-			n++
-		}
-	}
-	return n
 }
 
 // queuedRow finds a's package among the rows of the project it was
