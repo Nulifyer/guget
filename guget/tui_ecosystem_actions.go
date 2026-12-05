@@ -8,6 +8,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
 // ecoRefusal explains why a package action does not apply to a row, or ""
@@ -87,7 +88,8 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		}
 	}
 	if version == "" && scope != scopeAll {
-		return m.noticeStatus(row.name + " is up to date" + m.moreUpdatesNote(row.name, useStable))
+		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
+		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
 	if !useStable && e.Update == "" && scope != scopeAll {
 		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.name, version) + m.moreUpdatesNote(row.name, useStable))
@@ -128,6 +130,18 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	return m.confirmPins(row.name, written, up, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)
 	})
+}
+
+// statusName is name as a status message ending in rest shows it: whole
+// when the message fits beside the short ecosystem filter, or with its
+// middle or path cut, so a held key's count is never the part cut off.
+func (m *App) statusName(name, rest string) string {
+	const stripRoom = 20 // "e/E ‹npm› 2/4" and its gap, with the row's margins
+	room := m.layoutWidth() - stripRoom - style.Width(rest)
+	if style.Width(name) <= room || room < 12 {
+		return name
+	}
+	return truncateName(name, room)
 }
 
 // moreUpdatesNote is what a held u or a, stopped on name's row, leaves:

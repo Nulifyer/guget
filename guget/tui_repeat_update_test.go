@@ -9,6 +9,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 const repeatTestProject = `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0"/><PackageReference Include="B" Version="1.0.0"/><PackageReference Include="C" Version="1.0.0"/></ItemGroup></Project>`
@@ -254,5 +256,27 @@ func TestUpdateOnAnUpToDateRowCountsTheUpdatesLeft(t *testing.T) {
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
 	if !strings.HasPrefix(m.ctx.StatusLine, "left-pad is up to date · ") || !strings.HasSuffix(m.ctx.StatusLine, "above") {
 		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}
+
+// At 80 columns a long name gives way, never the count of updates left.
+func TestUpToDateNoteKeepsTheCountAt80Columns(t *testing.T) {
+	const long = "@acme/an-unusually-long-package-name-for-the-status-row"
+	m, _ := newEcoFilesApp(t, map[string]string{
+		"web/package.json": `{"name":"web","dependencies":{"` + long + `":"^1.3.0","react":"^18.0.0"}}`,
+	}, map[string][]string{long: {"1.3.0"}, "react": {"18.3.1", "18.0.0"}})
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	m.focus = focusPackages
+	m.packages.cursor = rowNamed(t, m, long)
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if !strings.HasSuffix(m.ctx.StatusLine, " is up to date · 1 more update below") && !strings.HasSuffix(m.ctx.StatusLine, " is up to date · 1 more update above") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+	if style.Width(m.ctx.StatusLine) > 80-20 {
+		t.Fatalf("status %q is %d cells wide", m.ctx.StatusLine, style.Width(m.ctx.StatusLine))
+	}
+	frame := text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "1 more update") {
+		t.Fatalf("the count is not on screen:\n%s", frame)
 	}
 }
