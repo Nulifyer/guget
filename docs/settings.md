@@ -164,8 +164,9 @@ Under `compatible-stable` and `compatible`:
   checks `rust-version` when the resolver weighs it, and falls back to the
   newest allowed version when none fits, as Cargo does. Python checks
   `Requires-Python` against the project's oldest Python, and holds a `==`
-  pin to any constraints file (`-c`). npm, Maven, and LibMan have no such
-  check.
+  pin to any constraints file (`-c`). npm checks a version's
+  `engines.node` against the oldest Node.js the project's `engines.node`
+  allows. Maven and LibMan have no such check.
 
 `a`, `A`, and `update --latest` always write the latest version.
 `update --latest-compatible` always stays within the range. Each ecosystem

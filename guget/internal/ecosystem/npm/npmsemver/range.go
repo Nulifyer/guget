@@ -502,3 +502,50 @@ func RangeStyle(s string) (prefix string, ok bool) {
 	}
 	return m[1], true
 }
+
+// MinVersion is the lowest version the range allows, as node-semver's
+// minVersion computes it: 0.0.0 or 0.0.0-0 when the range allows them,
+// else the highest lower bound of each comparator set, the lowest of
+// those over the sets. ok is false when no version satisfies the range.
+func (r Range) MinVersion() (Version, bool) {
+	for _, v := range []Version{{}, {Prerelease: []string{"0"}}} {
+		if r.Satisfies(v) {
+			return v, true
+		}
+	}
+	var min Version
+	found := false
+	for _, set := range r.set {
+		var setMin Version
+		setFound := false
+		for _, c := range set {
+			if c.any {
+				continue
+			}
+			v := c.version
+			v.Prerelease = append([]string(nil), v.Prerelease...)
+			v.Build = nil
+			switch c.operator {
+			case ">":
+				if len(v.Prerelease) == 0 {
+					v.Patch++
+				} else {
+					v.Prerelease = append(v.Prerelease, "0")
+				}
+			case "", ">=":
+			default:
+				continue
+			}
+			if !setFound || Compare(v, setMin) > 0 {
+				setMin, setFound = v, true
+			}
+		}
+		if setFound && (!found || Compare(min, setMin) > 0) {
+			min, found = setMin, true
+		}
+	}
+	if found && r.Satisfies(min) {
+		return min, true
+	}
+	return Version{}, false
+}

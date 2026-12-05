@@ -35,7 +35,7 @@ later.
 
 | File | What Guget reads |
 | --- | --- |
-| `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides` and `pnpm.patchedDependencies`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
+| `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides` and `pnpm.patchedDependencies`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
 | `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
 | `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. |
@@ -404,6 +404,15 @@ that npm ships:
   another one fits. `u` does neither: it takes the newest version the range
   allows. A package that publishes 1.3.0 but leaves `latest` on 1.2.0 gets
   `Wanted` 1.2.0 from `npm outdated` for `^1.0.0`, and 1.3.0 from `u`.
+- When `package.json` declares `engines.node`, a version whose own
+  `engines.node` does not allow the oldest Node.js that range allows is not
+  compatible: for `"engines": { "node": ">=18" }`, a version that needs
+  `>=20` or `^18.18.0`. npm passes over such versions for the Node.js in
+  use when another one fits. `u` passes over them, and `a` still offers
+  them, labelled, with the reason in the detail panel. `v` marks them, and
+  an installed one is marked not usable. A version with no `engines.node`
+  counts as compatible. Guget reads `engines` from the package document it
+  already fetches, and never runs Node.js.
 - With `update-target` set to `stable`, `u` writes what `a` does. See
   [update target](../settings.md#update-target).
 - An installed version that is deprecated is marked deprecated, with the

@@ -180,6 +180,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		dir := filepath.Dir(path)
 		ws := memberOf[path]
 		project := ecosystem.Project{Ecosystem: ecosystem.NPM, Manifest: path, Name: m.Name}
+		// The Node.js versions the project declares it runs on, against
+		// which each version's own engines.node is judged.
+		if node := nodeEngine(m.Engines); node != "" {
+			project.Platforms = []string{nodePlatform + node}
+		}
 		if project.Name == "" {
 			project.Name = filepath.Base(dir)
 		}

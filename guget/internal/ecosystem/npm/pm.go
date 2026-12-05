@@ -209,7 +209,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 			allDeprecated = allDeprecated && meta.isDeprecated()
 		}
 	}
-	for _, pv := range publishedList(doc, name, gate, now) {
+	for _, pv := range publishedList(doc, name, gate, now, projectNode(project)) {
 		if !pv.Unlisted {
 			info.Versions = append(info.Versions, pv)
 		}

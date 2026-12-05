@@ -23,6 +23,7 @@ type manifest struct {
 	Workspaces     json.RawMessage              `json:"workspaces"`
 	Catalog        map[string]string            `json:"catalog"`
 	Catalogs       map[string]map[string]string `json:"catalogs"`
+	Engines        json.RawMessage              `json:"engines"`
 	sections       map[string]map[string]string
 	order          map[string][]string // section -> names in file order
 }

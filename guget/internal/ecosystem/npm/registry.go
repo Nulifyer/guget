@@ -78,11 +78,78 @@ type packumentVersion struct {
 	PeerDependenciesMeta map[string]struct {
 		Optional bool `json:"optional"`
 	} `json:"peerDependenciesMeta"`
+	// Engines is the version's engines field; both document forms carry
+	// it.
+	Engines     json.RawMessage `json:"engines"`
 	Description string          `json:"description"`
 	License     json.RawMessage `json:"license"`
 	Homepage    json.RawMessage `json:"homepage"`
 	Repository  json.RawMessage `json:"repository"`
 	Author      json.RawMessage `json:"author"`
+}
+
+// nodeEngine is the engines.node range of an engines field, or empty when
+// it has none or the field is not an object of strings.
+func nodeEngine(engines json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(engines, &fields) != nil {
+		return ""
+	}
+	var node string
+	if json.Unmarshal(fields["node"], &node) != nil {
+		return ""
+	}
+	return strings.TrimSpace(node)
+}
+
+// nodePlatform prefixes engines.node in Project.Platforms.
+const nodePlatform = "node "
+
+// nodeFloor is what a project declares about Node.js: its engines.node as
+// written, and the oldest Node.js version that range allows.
+type nodeFloor struct {
+	declared string
+	oldest   npmsemver.Version
+}
+
+// projectNode reads the project's engines.node from its Platforms ("node
+// >=18"). It is nil when the project declares none, the range does not
+// parse, or it allows every version from 0.0.0 (no floor to check).
+func projectNode(project ecosystem.Project) *nodeFloor {
+	for _, p := range project.Platforms {
+		declared, ok := strings.CutPrefix(p, nodePlatform)
+		if !ok {
+			continue
+		}
+		r, err := npmsemver.ParseRange(declared)
+		if err != nil {
+			return nil
+		}
+		oldest, ok := r.MinVersion()
+		if !ok || (oldest.Major == 0 && oldest.Minor == 0 && oldest.Patch == 0) {
+			return nil
+		}
+		return &nodeFloor{declared: declared, oldest: oldest}
+	}
+	return nil
+}
+
+// compat is whether a version whose engines.node is engine runs on every
+// Node.js the project declares: it must allow the oldest one, as
+// npm-pick-manifest requires of the Node.js in use. A version with no
+// engines.node, or one that does not parse, is unknown.
+func (f *nodeFloor) compat(version, engine string) (ecosystem.Compatibility, string) {
+	if f == nil || engine == "" {
+		return ecosystem.CompatUnknown, ""
+	}
+	r, err := npmsemver.ParseRange(engine)
+	if err != nil {
+		return ecosystem.CompatUnknown, ""
+	}
+	if r.Satisfies(f.oldest) {
+		return ecosystem.Compatible, ""
+	}
+	return ecosystem.Incompatible, fmt.Sprintf("%s needs Node.js %s, but this project's engines.node (%s) includes %s.", version, engine, f.declared, f.oldest)
 }
 
 // deprecation is the version's deprecation message, or empty.
@@ -274,20 +341,25 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	// Every dependency on the same document under the same gate shares one
 	// version list: a package can have thousands of versions, and nothing
 	// in the list depends on the project beyond the gate.
+	// Projects that declare engines.node share one list per range.
 	type listKey struct {
 		doc  *packument
 		gate *releaseGate
 		name string
+		node string
 	}
 	var listMu sync.Mutex
 	lists := map[listKey][]ecosystem.PublishedVersion{}
-	sharedList := func(doc *packument, name string, gate *releaseGate) []ecosystem.PublishedVersion {
-		key := listKey{doc, gate, name}
+	sharedList := func(doc *packument, name string, gate *releaseGate, node *nodeFloor) []ecosystem.PublishedVersion {
+		key := listKey{doc: doc, gate: gate, name: name}
+		if node != nil {
+			key.node = node.declared
+		}
 		listMu.Lock()
 		defer listMu.Unlock()
 		list, ok := lists[key]
 		if !ok {
-			list = publishedList(doc, name, gate, now)
+			list = publishedList(doc, name, gate, now, node)
 			lists[key] = list
 		}
 		return list
@@ -321,7 +393,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				return
 			}
 			assessFromPackument(&out[jb.i][jb.j], dep, doc)
-			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate)
+			out[jb.i][jb.j].Versions = sharedList(doc, dep.Name, gate, projectNode(project))
 			out[jb.i][jb.j].Recommended = recommended(doc)
 			if movable(project, dep) {
 				a.picks.Set(project, dep, updatePick(out[jb.i][jb.j].Versions, out[jb.i][jb.j].Recommended, dep.EffectiveSpec))
@@ -347,9 +419,10 @@ func assessFromPackument(result *ecosystem.Assessment, dep ecosystem.Dependency,
 // are kept and marked Unlisted, since the package manager would refuse to
 // install them now. Deprecated versions stay listed: npm still installs
 // them when nothing else matches. Publish times are known only from the
-// full document. npm keeps no per-version platform data guget reads, so
-// Compat is left unknown.
-func publishedList(doc *packument, name string, gate *releaseGate, now time.Time) []ecosystem.PublishedVersion {
+// full document. With node, the project's engines.node, Compat says
+// whether each version's own engines.node allows the oldest Node.js the
+// project declares; without it, Compat is left unknown.
+func publishedList(doc *packument, name string, gate *releaseGate, now time.Time, node *nodeFloor) []ecosystem.PublishedVersion {
 	allowed := gateFilter(doc, name, gate, now)
 	type entry struct {
 		v   npmsemver.Version
@@ -369,10 +442,12 @@ func publishedList(doc *packument, name string, gate *releaseGate, now time.Time
 	})
 	out := make([]ecosystem.PublishedVersion, len(entries))
 	for i, e := range entries {
+		meta := doc.Versions[e.raw]
 		out[i] = ecosystem.PublishedVersion{
-			Version: e.raw, Published: doc.publishTime(e.raw), Deprecated: doc.Versions[e.raw].deprecation(),
+			Version: e.raw, Published: doc.publishTime(e.raw), Deprecated: meta.deprecation(),
 			Prerelease: e.v.IsPrerelease(), Unlisted: !allowed(e.raw),
 		}
+		out[i].Compat, out[i].Reason = node.compat(e.raw, nodeEngine(meta.Engines))
 	}
 	return out
 }
