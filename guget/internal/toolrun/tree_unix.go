@@ -12,6 +12,8 @@ import (
 // processTree stops a tool and every process it started. On Unix the tool
 // runs in a process group of its own, so one signal reaches all of them:
 // SIGTERM first, so the tool can clean up, then SIGKILL after killGrace.
+// A process that left the group (setsid, as a daemon does) is not reached
+// and keeps running.
 // A tool given guget's terminal directly stays in the terminal's group, so
 // it can still use the terminal and the user's Ctrl+C reaches it; stopping
 // it kills the tool alone.

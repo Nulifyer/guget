@@ -76,7 +76,8 @@ is left there after you quit.
 package managers that update lockfiles, `libman restore`, and the commands
 that read a dependency tree (`dotnet list`, `go mod graph`, Maven and Gradle),
 in the TUI and the CLI. A command that passes the limit is
-stopped together with every process it started, and the restore or update
+stopped together with the processes it started (on Linux and macOS, those
+still in its process group), and the restore or update
 reports that it timed out. Raise it when restores on a slow machine, such as
 one with real-time virus scanning, need longer.
 

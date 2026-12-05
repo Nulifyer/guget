@@ -433,8 +433,10 @@ show on that line for 3 seconds after the command's own text: a refusal, or
 again. While either half of `R` runs, a second `R` starts nothing, not even
 the half that has ended.
 
-Press `Esc` to stop every command that runs, and every process those
-commands started, and to clear queued changes. The status line then names
+Press `Esc` to stop every command that runs, and the processes it started,
+and to clear queued changes. On Linux and macOS a process that left the
+command's process group, as a daemon does, keeps running; on Windows the
+command's job object ends every process it started. The status line then names
 every command that was stopped, for example
 `■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`, then
 the queued changes it dropped, `· 1 queued change dropped (Newtonsoft.Json)`,

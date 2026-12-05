@@ -1071,7 +1071,9 @@ the command exits 6.
 Each `dotnet restore`, lockfile, or LibMan command has a time limit, 10
 minutes unless the `tool-timeout` setting gives another; see
 [settings](settings.md#keys). A command that passes it is stopped, together
-with every process it started, and counts as failed. The tools get no input,
+with the processes it started, and counts as failed. On Linux and macOS a
+process that left the command's process group, as a daemon does, keeps
+running. The tools get no input,
 so a tool that waits for an answer fails instead of hanging; only `dotnet
 restore --interactive`, which `--interactive` asks for, reads the terminal to
 sign in.
