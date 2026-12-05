@@ -188,3 +188,20 @@ func TestInfofNotesOnTheContextAction(t *testing.T) {
 		t.Fatal("an empty note changed the action")
 	}
 }
+
+// Paths below a Windows workspace are written with "/", as the steps'
+// folders are, so one log never mixes the two separators.
+func TestRelativePathsUseForwardSlashes(t *testing.T) {
+	f := Format{Root: `C:\work\shop`}
+	for in, want := range map[string]string{
+		`dotnet restore C:\work\shop\src\Api\Api.csproj`:                "dotnet restore src/Api/Api.csproj",
+		`C:\work\shop\web\package-lock.json changed`:                    "web/package-lock.json changed",
+		`error at "C:\work\shop\web\package.json", line 2`:              `error at "web/package.json", line 2`,
+		`npm error path C:\work\shop\web\node_modules\x (C:\other\y\z)`: `npm error path web/node_modules/x (C:\other\y\z)`,
+		`/home/u/shop/web/package.json stays when the root is another`:  `/home/u/shop/web/package.json stays when the root is another`,
+	} {
+		if got := f.rel(in); got != want {
+			t.Errorf("rel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

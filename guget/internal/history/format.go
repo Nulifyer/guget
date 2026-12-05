@@ -278,16 +278,32 @@ func outcomeStyle(o Outcome) Style {
 
 func nonNegative(d time.Duration) time.Duration { return max(d, 0) }
 
-// rel writes paths below the root relative to it.
+// rel writes paths below the root relative to it, with "/" between their
+// parts on every system, as the step's folder is written.
 func (f Format) rel(s string) string {
 	root := strings.TrimRight(f.Root, `/\`)
 	if root == "" {
 		return s
 	}
-	for _, sep := range []string{"/", `\`} {
-		s = strings.ReplaceAll(s, root+sep, "")
+	s = strings.ReplaceAll(s, root+"/", "")
+	prefix := root + `\`
+	var b strings.Builder
+	for {
+		i := strings.Index(s, prefix)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		s = s[i+len(prefix):]
+		// The path runs to the next space, quote, or bracket.
+		end := strings.IndexAny(s, " \t\"'()[],;")
+		if end < 0 {
+			end = len(s)
+		}
+		b.WriteString(strings.ReplaceAll(s[:end], `\`, "/"))
+		s = s[end:]
 	}
-	return s
 }
 
 // dir is a step's folder relative to the root, "" for the root itself.

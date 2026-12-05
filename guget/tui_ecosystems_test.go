@@ -593,3 +593,13 @@ func TestEmptyEcosystemProjectDoesNotOfferNuGetSearch(t *testing.T) {
 		t.Errorf("empty npm project:\n%s", frame)
 	}
 }
+
+// The watcher's log line writes workspace paths as relativePath does.
+func TestReloadPathsAreWorkspaceRelativeWithSlashes(t *testing.T) {
+	root := t.TempDir()
+	got := formatReloadPaths(root, []string{filepath.Join(root, "web", "package-lock.json"), filepath.Join(filepath.Dir(root), "outside.props")})
+	want := "web/package-lock.json, " + filepath.Join(filepath.Dir(root), "outside.props")
+	if got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+}

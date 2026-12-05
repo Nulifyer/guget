@@ -258,8 +258,9 @@ func formatReloadPaths(rootDir string, paths []string) string {
 
 	parts := make([]string, 0, len(paths))
 	for _, path := range paths {
-		if rel, err := filepath.Rel(rootDir, path); err == nil {
-			parts = append(parts, rel)
+		// Written as relativePath writes paths, with "/" on every system.
+		if rel, err := filepath.Rel(rootDir, path); err == nil && !strings.HasPrefix(rel, "..") {
+			parts = append(parts, filepath.ToSlash(rel))
 		} else {
 			parts = append(parts, path)
 		}
