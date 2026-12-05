@@ -382,7 +382,7 @@ func TestChoose(t *testing.T) {
 		for _, v := range tt.excluded {
 			excluded[v] = true
 		}
-		w, l := choose(tt.current, info, excluded)
+		w, l := choose(tt.current, info, excluded, false)
 		if w != tt.wanted || l != tt.latest {
 			t.Errorf("choose(%s) = %s, %s; want %s, %s", tt.current, w, l, tt.wanted, tt.latest)
 		}
@@ -419,7 +419,7 @@ func TestChoosePrereleases(t *testing.T) {
 			if tt.retracted != "" {
 				info.retracts = []*modfile.Retract{{VersionInterval: modfile.VersionInterval{Low: tt.retracted, High: tt.retracted}}}
 			}
-			w, l := choose(tt.current, info, map[string]bool{tt.exclu: tt.exclu != ""})
+			w, l := choose(tt.current, info, map[string]bool{tt.exclu: tt.exclu != ""}, false)
 			if w != tt.wanted || l != tt.latest {
 				t.Errorf("choose(%s) = %s, %s; want %s, %s", tt.current, w, l, tt.wanted, tt.latest)
 			}

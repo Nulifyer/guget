@@ -82,6 +82,13 @@ func oracleModules() map[string]map[string]oracleVersion {
 			"v2.0.0": simple(lib+"/v2", 7),
 			"v2.1.0": simple(lib+"/v2", 8),
 		},
+		// No version has a go.mod: the go command takes the +incompatible
+		// tags as latest even from v1.
+		"example.com/legacy": {
+			"v1.0.0":              ov(1, map[string]string{"p.go": goSource("p")}),
+			"v1.1.0":              ov(2, map[string]string{"p.go": goSource("p")}),
+			"v2.0.0+incompatible": ov(3, map[string]string{"p.go": goSource("p")}),
+		},
 		"example.com/old": {
 			"v1.0.0":              simple("example.com/old", 1),
 			"v2.0.0+incompatible": ov(2, map[string]string{"p.go": goSource("p")}),
@@ -387,7 +394,7 @@ func TestOracleAssess(t *testing.T) {
 		// A newer pseudo-version in @v/list is no update: the go command
 		// ignores pseudo-versions there.
 		{"older pseudo current", []string{"example.com/lib " + libOlderPseudo}, ""},
-		{"incompatible available", []string{"example.com/old v1.0.0"}, ""},
+		{"incompatible available", []string{"example.com/old v1.0.0", "example.com/legacy v1.0.0"}, ""},
 		{"excluded update", []string{"example.com/fresh v1.0.0"}, "\nexclude example.com/fresh v1.1.0\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -416,14 +423,7 @@ func TestOracleAssess(t *testing.T) {
 				if m.Update != nil {
 					want = m.Update.Version
 				}
-				switch latest := latestFor(dep.Resolved, res); {
-				case latest == want:
-				case semver.Build(latest) == "+incompatible" && semver.Build(dep.Resolved) != "+incompatible":
-					// Known gap: the go command leaves +incompatible
-					// versions out of the update of a module that has
-					// compatible ones, but updates.Choose offers them for a.
-					t.Logf("%s %s: a = %s, go list -u says %s (known gap)", dep.Name, dep.Resolved, latest, want)
-				default:
+				if latest := latestFor(dep.Resolved, res); latest != want {
 					t.Errorf("%s %s: a = %s, go list -u says %s", dep.Name, dep.Resolved, latest, want)
 				}
 				// Matches is go get -u within the current major: the newest

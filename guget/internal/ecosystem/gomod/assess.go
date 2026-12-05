@@ -86,6 +86,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			if len(jb.r.proxies) > 0 {
 				proxy, info, err = a.client.lookupModule(ctx, jb.r, jb.path)
 			}
+			legacy := err == nil && a.legacyLatest(ctx, proxy, jb.path, info)
 			for _, r := range jb.refs {
 				dep := projects[r.i].Dependencies[r.j]
 				res := &out[r.i][r.j]
@@ -100,19 +101,23 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				ms := settings[projects[r.i].Manifest]
 				excluded := ms.excluded[dep.Name]
-				p := assessFromInfo(res, dep.Resolved, refInfo, excluded)
+				p := assessFromInfo(res, dep.Resolved, refInfo, excluded, legacy && refProxy != "")
 				if refProxy == "" {
 					// The go command answered; the proxy-only steps (a newer
 					// pseudo-version, go lines of candidate versions) do not
 					// apply.
 					res.Source = sourceGoList
 					res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, nil, p.wanted, p.latest)
+					res.Recommended = p.latest
 					continue
 				}
 				served[r.i][r.j] = refProxy
 				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
 				a.compatibleWanted(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit)
 				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit), p.wanted, p.latest)
+				// a stops at what the go command upgrades to, which leaves
+				// +incompatible majors out of a module with a go.mod.
+				res.Recommended = p.latest
 				if src := redact(refProxy); src != dep.Source {
 					res.Source = src
 				}
@@ -355,7 +360,7 @@ func (a *Adapter) compatibleWanted(ctx context.Context, p *picks, proxy, path, c
 			return
 		}
 		skip[wanted] = true
-		wanted, _ = choose(current, info, skip)
+		wanted, _ = choose(current, info, skip, false) // legacy changes only latest
 	}
 	p.wanted = current
 }
@@ -370,9 +375,9 @@ type picks struct{ wanted, latest string }
 
 // assessFromInfo fills result's Successor and Deprecated from info, and
 // returns choose's picks for current.
-func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool) picks {
+func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool, legacy bool) picks {
 	var p picks
-	p.wanted, p.latest = choose(current, info, excluded)
+	p.wanted, p.latest = choose(current, info, excluded, legacy)
 	result.Successor = info.successor
 	if r := retraction(current, info); r != "" {
 		result.Deprecated = r
@@ -388,9 +393,10 @@ func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleIn
 // offered only when current is itself a prerelease (a pseudo-version counts
 // as a prerelease of its base) and no stable release at least as new as
 // current exists, and then it is the newest prerelease. +incompatible
-// versions count toward latest only when current is one or the module has
-// nothing else. Both fall back to current when nothing qualifies.
-func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted, latest string) {
+// versions count toward latest only when current is one, the module has
+// nothing else, or legacy (legacyLatest). Both fall back to current when
+// nothing qualifies.
+func choose(current string, info *moduleInfo, excluded map[string]bool, legacy bool) (wanted, latest string) {
 	if !semver.IsValid(current) {
 		return "", latestVersion(info.versions)
 	}
@@ -426,7 +432,7 @@ func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted,
 		if semver.Major(v) == semver.Major(current) && (semver.Build(v) == "+incompatible") == currentIncompatible {
 			newest(wantedBest, v)
 		}
-		if semver.Build(v) == "+incompatible" && !currentIncompatible && hasCompatible {
+		if semver.Build(v) == "+incompatible" && !currentIncompatible && hasCompatible && !legacy {
 			continue
 		}
 		newest(latestBest, v)
@@ -436,6 +442,31 @@ func choose(current string, info *moduleInfo, excluded map[string]bool) (wanted,
 		latest = wanted
 	}
 	return wanted, latest
+}
+
+// legacyLatest reports whether the go command takes path's +incompatible
+// versions as its latest even for a requirement on a compatible version:
+// the module has some, and its newest compatible version that is not
+// retracted has no go.mod of its own (the proxy serves the go command's
+// stand-in, "module path"). A go.mod there means the author moved to
+// semantic import paths, and @latest and -u leave +incompatible versions
+// out (golang.org/issue/34165). A go.mod that cannot be fetched counts as
+// one.
+func (a *Adapter) legacyLatest(ctx context.Context, proxy, path string, info *moduleInfo) bool {
+	compatible, incompatible := "", false
+	for _, v := range info.versions {
+		switch {
+		case semver.Build(v) == "+incompatible":
+			incompatible = true
+		case retracted(v, info) == nil && (compatible == "" || semver.Compare(v, compatible) > 0):
+			compatible = v
+		}
+	}
+	if !incompatible || compatible == "" {
+		return false
+	}
+	body, err := a.client.versionFile(ctx, proxy, path, compatible, "mod")
+	return err == nil && string(body) == "module "+modfile.AutoQuote(path)+"\n"
 }
 
 // pseudoUpgrade applies the go command's last resort for a module at a
