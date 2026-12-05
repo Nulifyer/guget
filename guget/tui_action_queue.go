@@ -214,7 +214,10 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 	if m.isUpdating(row) {
 		// Its update is running; once it ends this would update it again
 		// or say it is still loading. A press on a queued package is
-		// dropped the same way, in queueAction.
+		// dropped the same way, in queueAction. Pressing the key again on
+		// the package being updated is how a key held down arrives in a
+		// terminal that does not mark repeats: the cursor walks on.
+		m.heldUpdate = true
 		return nil
 	}
 	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem}

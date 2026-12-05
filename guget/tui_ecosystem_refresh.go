@@ -191,7 +191,7 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		if msg.done == 0 {
 			reason = "lockfile command stopped"
 		}
-		m.requestReload(reloadRequestedMsg{reason: reason, selection: m.rowReloadSelection(), acknowledge: msg.wrote})
+		m.requestReload(reloadRequestedMsg{reason: reason, selection: m.asyncReloadSelection(), acknowledge: msg.wrote})
 	} else if len(held) > 0 {
 		// Nothing succeeded, yet the files changed: show them as they are.
 		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: held, automatic: true})

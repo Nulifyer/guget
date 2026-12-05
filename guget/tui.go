@@ -151,6 +151,11 @@ type App struct {
 	// save through its lockfile command and the reload, until its row has
 	// loaded again. A press of an update key on it meanwhile is dropped.
 	updating *updatingPackage
+	// heldUpdate is set while the repeats of a held u or a, or presses of
+	// it again, arrive during the update of the package under the cursor;
+	// any other key clears it. A lockfile command that ends then leaves
+	// the cursor's row to walk on (asyncReloadSelection).
+	heldUpdate bool
 	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
 	shown *shownUpdate
 
@@ -552,6 +557,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			return ui.Quit
 		}
 		m.actionKey = mainKey(msg.String())
+		if !msg.IsRepeat {
+			m.heldUpdate = false
+		}
 		if m.terminalTooSmall() {
 			switch {
 			case mainKey(msg.String()) == "ctrl+c", mainKey(msg.String()) == "q":

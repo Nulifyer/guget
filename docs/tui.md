@@ -82,6 +82,14 @@ for while the list has other updates, the status line counts them, past the
 end of a section too: `xunit is up to date · 20 more updates below`. To
 update them all at once, use [`Ctrl+U`](#update-every-package-shown).
 
+An update that runs the package manager to move a lockfile ends a second or
+more after the key. When it ends, the cursor stays on the package it is on,
+even if that package moves, so the next key acts on the package you are
+looking at. Holding `u`, or pressing it again on the package being updated,
+keeps the list position instead and walks on to the next package. An update
+that waited in the [queue](#queued-changes) leaves the cursor on the package
+it is on too.
+
 A `[deps]` row needs another package updated first. The status sort lists that
 package just above the first row that needs it, in either direction. Holding
 `u` therefore updates it before them. The other sorts do not do this. A
@@ -826,7 +834,9 @@ newest version in range, as `u` does. When one is, the detail panel shows
 
 After an update the cursor keeps its row, as it does for a NuGet package. When
 the updated package moves down a list sorted by status, the next package comes
-under the cursor.
+under the cursor. An update that moves a lockfile alone ends later, so the
+cursor stays on its package unless you hold `u` (see
+[Update a package](#update-a-package)).
 
 Each declaration moves to its own target. `U` and `A` never write one
 project's target into another project, and they skip a declaration already at

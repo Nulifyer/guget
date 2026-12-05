@@ -59,6 +59,33 @@ func (m *App) rowReloadSelection() *reloadSelection {
 	return &reloadSelection{origin: m.packageSelection(), keepRow: true}
 }
 
+// changeReloadSelection is where the cursor goes after a change of name
+// saves and reloads. A change pressed on the row under the cursor keeps
+// that row, so the next package comes under it and a held u walks the
+// list. A change that runs later, from the queue or Ctrl+U, while the
+// cursor is on another package keeps the cursor on that package however
+// the list re-sorts.
+func (m *App) changeReloadSelection(name string) *reloadSelection {
+	selection := m.packageSelection()
+	if selection.name == "" || strings.EqualFold(selection.name, name) {
+		return &reloadSelection{origin: selection, keepRow: true}
+	}
+	return &reloadSelection{origin: selection, name: selection.name}
+}
+
+// asyncReloadSelection is where the cursor goes when a lockfile command
+// ends and its reload re-sorts the list, a second or more after the key
+// that started it: on the package it is on, so the next key acts on the
+// package the user is looking at. Only a held u or a, still on the
+// package being updated, keeps its row and walks on to the next package.
+func (m *App) asyncReloadSelection() *reloadSelection {
+	selection := m.packageSelection()
+	if m.heldUpdate && m.packages.cursor >= 0 && m.packages.cursor < len(m.packages.rows) && m.isUpdating(m.packages.rows[m.packages.cursor]) {
+		return &reloadSelection{origin: selection, keepRow: true}
+	}
+	return &reloadSelection{origin: selection, name: selection.name}
+}
+
 // savingNoticeDelay is how long a save runs before the footer says so. A
 // shorter save shows only its result, so the status row does not alternate
 // between "saving..." and the result when updates follow one another.

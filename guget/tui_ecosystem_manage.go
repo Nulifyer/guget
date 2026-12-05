@@ -325,7 +325,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	projects := m.eco.projects
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
-	return m.writeEcoChanges("Not updated", start, func(ctx context.Context) ecoWrite {
+	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -420,13 +420,14 @@ type ecoWrite struct {
 // provider for a version's file list, and a slow disk or network must not
 // freeze the TUI. The workspace counts as saving until the result arrives,
 // so other changes wait. refused is the status of a refusal, such as "Not
-// updated"; start is logged as the action begins.
-func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) ecoWrite) ui.Effect {
+// updated"; start is logged as the action begins; name is the package the
+// change is for.
+func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Context) ecoWrite) ui.Effect {
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
 	m.saveKey = m.actionKey
 	ctx := m.ecoContext()
-	selection := m.rowReloadSelection()
+	selection := m.changeReloadSelection(name)
 	if !m.shownLog(logging.LevelInfo, start) {
 		logging.Info("%s", start)
 	}
@@ -535,7 +536,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		return nil
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
-	return m.writeEcoChanges("Not removed", start, func(ctx context.Context) ecoWrite {
+	return m.writeEcoChanges("Not removed", start, name, func(ctx context.Context) ecoWrite {
 		plan, err := planEcoRemove(ctx, refs)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
@@ -594,7 +595,7 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
 	source, sourceName := m.eco.addSource, m.eco.addSourceName
-	return m.writeEcoChanges("Not added", start, func(ctx context.Context) ecoWrite {
+	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
 		if problem := ecoAddSourceProblem(targets, source, sourceName, name, version); problem != "" {
 			return ecoWrite{problem: problem}
 		}

@@ -39,7 +39,9 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 	case m.actionBusy() && repeat:
 		// A held key updates the row under the cursor once the change
 		// before it settles; its repeats meanwhile would only queue the
-		// row being updated again.
+		// row being updated again. They mark the key as held, so the
+		// cursor walks on once a lockfile command ends.
+		m.heldUpdate = true
 		return nil
 	case m.actionBusy(), len(m.actionQueue) > 0:
 		// One package change runs at a time; this one waits its turn,
