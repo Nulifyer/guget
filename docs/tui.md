@@ -63,6 +63,8 @@ For quick updates from the package panel:
 | `U` | Apply the selected package's update target across projects. |
 | `a` | The `stable` target for the selected project: the newest stable version, whatever its frameworks. |
 | `A` | Apply the selected package's `stable` target across projects. |
+| `Ctrl+U` | Update every outdated package the list shows to its update target. See [update every package shown](#update-every-package-shown). |
+| `Ctrl+A` | The same, to the latest stable version. |
 
 Each press updates the selected row, and the selection stays at the same
 list position. With the default sort, an updated row moves down and the next
@@ -176,6 +178,45 @@ The saved package state refreshes before the next change becomes available.
 The footer shows `saving...` only for a save that takes longer than 80 ms. A
 shorter save shows just its result.
 You can continue navigating while saving, reloading, or fetching package information.
+
+### Update every package shown
+
+`Ctrl+U` updates every package the list shows that has an update, to the
+update target, as `u` would. `Ctrl+A` updates each to the latest stable
+version, as `a` would. They follow what the list shows: All Projects or the
+selected project, and the ecosystem [`e` shows](#show-one-ecosystem). Both
+work in every ecosystem, and from the Projects panel too.
+
+One question comes first, with `Cancel` focused, so `Enter` alone changes
+nothing. It counts the packages per ecosystem and says what it skips:
+
+```text
+Update 24 packages?
+NuGet 6 · npm 11 · Go 4 · Cargo 3
+to the update target, in All Projects
+Skipped: 3 pinned, 2 read-only
+```
+
+Press `y`, or move to `Update` with the arrow keys or `Tab` and press
+`Enter`. Exact pins and read-only rows are skipped: a pin moves only with
+`u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
+too.
+
+The packages then update one after another, through the
+[queue](#queued-changes), each as `u` or `a` updates it, lockfile moves
+included. The running line counts them, such as `ctrl+u 5/24 · vite`. The
+run is one entry of the log, with every command it ran under it. When the
+last package is done, the status line has one summary, the packages that
+failed or were not updated and why, and the one key that brings the edits
+along:
+
+```text
+✓ Updated 24 packages (NuGet 6 · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned, 2 read-only; r restores and updates the lockfiles
+✗ Updated 22 of 24 packages (NuGet 6 · npm 9 · Go 4 · Cargo 3) in 9s · 2 failed: axios (npm update failed), serde (...) · l for logs
+```
+
+`Esc` stops the running command and the packages not started yet, and the
+summary counts them as `stopped: 5 not started`.
 
 ### Queued changes
 
@@ -735,6 +776,7 @@ report `▲ Not updated:` or `▲ No version picker:` and the reason; `d` report
 | `U` | The same, for every declaration of the package in that ecosystem with the same kind, such as `devDependencies`, across projects. |
 | `a` | The latest stable version, for the selected project or every project in the row. The range is rewritten in its own style: `^1.2.3` becomes `^2.0.0`. |
 | `A` | The latest stable version for every declaration, as `U` chooses them. |
+| `Ctrl+U` / `Ctrl+A` | Every outdated package shown, as `u` / `a`, after one question. See [update every package shown](#update-every-package-shown). |
 
 What a range allows follows the ecosystem's rules. For a Go module, it is
 the newest version with the same major version. LibMan libraries and Maven and
@@ -931,7 +973,7 @@ it shows:
 | Focus | Keys |
 | --- | --- |
 | Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
-| Packages | `u/U` update/all projects, `a/A` stable/all projects, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
+| Packages | `u/U` update/all projects, `a/A` stable/all projects, `^u/^a` update shown, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
 | Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
 The `r/R` label says what the keys run:

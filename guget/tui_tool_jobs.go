@@ -360,6 +360,9 @@ func (m *App) noteSilentJobs() {
 // queued actions.
 func (m *App) busyTail() []string {
 	var tail []string
+	if progress := m.shownProgress(); progress != "" {
+		tail = append(tail, styleAccent.Render(progress))
+	}
 	if text, isErr := m.flashText(); text != "" {
 		s := styleGreen
 		if isErr {

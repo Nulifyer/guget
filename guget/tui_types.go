@@ -155,6 +155,9 @@ type writeResultMsg struct {
 	movesDone string
 	// movesSubject is the package the moves update.
 	movesSubject string
+	// touched are the projects whose manifests the write edited, whose
+	// lockfiles it leaves behind.
+	touched []*ecoProject
 }
 
 type restoreResultMsg struct {

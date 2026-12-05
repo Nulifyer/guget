@@ -40,6 +40,8 @@ var mainKeyBindings = []mainKeyBinding{
 		others: "update to latest stable, whatever the frameworks; another ecosystem's range keeps its style, ^1.2.3 becomes ^2.0.0 (selected project, or every project in the row from All Projects)"},
 	{key: "A", label: "A", description: "update the selected package to latest stable, whatever the frameworks, in all projects", section: packageActions,
 		others: "update the selected package to latest stable in every project of its ecosystem that declares it"},
+	{key: "ctrl+u", label: "ctrl+u / ctrl+a", description: "update every outdated package shown to the update target / latest stable, after one confirmation; follows the ecosystem filter and the selected project, and skips pins and read-only rows", section: packageActions},
+	{key: "ctrl+a", section: packageActions},
 	{key: "v", label: "v", description: "pick a specific version from the list", section: packageActions,
 		others: "pick a version the registry publishes; the range keeps its style"},
 	{key: "d", label: "d", description: "remove selected reference (every project from All Projects; a props row must hold it)", section: packageActions,

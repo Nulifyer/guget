@@ -36,6 +36,8 @@ func (p *projectPanel) HandleKey(k ui.KeyEvent) ui.Effect {
 		p.app.focus = focusPackages
 	case "u", "U", "a", "A":
 		return p.app.noticeStatus("Press Enter to focus packages, then select a package to update")
+	case "ctrl+u", "ctrl+a":
+		return p.app.pressUpdateShown(k.String() == "ctrl+a")
 	}
 	return nil
 }
@@ -61,6 +63,11 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 			scope = scopeAll
 		}
 		return m.pressUpdate(key == "a" || key == "A", scope, k.Key().IsRepeat)
+	case "ctrl+u", "ctrl+a":
+		if k.Key().IsRepeat {
+			return nil
+		}
+		return m.pressUpdateShown(k.String() == "ctrl+a")
 	case "v":
 		if problem := m.selectedRowRefusal("Choosing a version"); problem != "" {
 			return m.refusalStatus("No version picker", problem)

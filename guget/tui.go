@@ -81,6 +81,7 @@ type App struct {
 	search        packageSearch
 	confirmRemove confirmRemove
 	confirmUpdate confirmUpdate
+	confirmShown  confirmShown
 	ecoPicker     ecoVersionPicker
 	ecoChoice     ecoChooser
 	depTree       depTreeOverlay
@@ -144,6 +145,8 @@ type App struct {
 	// actionQueue are the package actions pressed while another change
 	// ran, oldest first.
 	actionQueue []queuedAction
+	// shown is the running Ctrl+U or Ctrl+A (tui_update_shown.go).
+	shown *shownUpdate
 
 	// History (tui_history.go). actionKey is the key of the event being
 	// handled, or of the save or queued restore whose result it is;
@@ -172,7 +175,7 @@ func (m *App) overlays() []Overlay {
 	return []Overlay{
 		&m.depTree, &m.releaseNotes, &m.sources, &m.help,
 		&m.search, &m.ecoPicker, &m.ecoChoice,
-		&m.confirmRemove, &m.confirmUpdate,
+		&m.confirmRemove, &m.confirmUpdate, &m.confirmShown,
 	}
 }
 
@@ -340,6 +343,19 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		// Lockfile commands the save starts belong to the key that saved.
 		m.actionKey = m.saveKey
 		m.ctx.Saving = false
+		if m.shown != nil && m.saveKey == m.shown.key {
+			// A package of Ctrl+U or Ctrl+A: its result is the run's, and
+			// the lockfiles it leaves behind are the run's hint.
+			if msg.err == nil && msg.written > 0 {
+				m.shown.touched = append(m.shown.touched, msg.touched...)
+			}
+			m.shown.capturing = true
+			defer func() {
+				if m.shown != nil {
+					m.shown.capturing = false
+				}
+			}()
+		}
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
 		} else if msg.notice != "" {
@@ -366,8 +382,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 				status = msg.summary
 			}
 			if msg.written > 0 {
-				logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
-			} else {
+				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")) {
+					logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
+				}
+			} else if !m.shownLog(logging.LevelInfo, status) {
 				logging.Info("%s", status)
 			}
 			cmds = append(cmds, m.setStatus(status, false))
@@ -552,8 +570,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.actionKey = m.queuedRestoreKey
 		cmds = append(cmds, m.startRestore(projects))
 	}
+	cmds = append(cmds, m.settleShown())
 	if len(m.actionQueue) > 0 {
 		cmds = append(cmds, m.runQueuedActions())
+		cmds = append(cmds, m.settleShown())
 	}
 	return ui.Batch(cmds...)
 }
@@ -562,6 +582,10 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	// Strip newlines and truncate to keep the status on a single line.
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
 		text = text[:i]
+	}
+	if m.captureShown(text, isErr) {
+		// A package of Ctrl+U or Ctrl+A reports to the run's summary.
+		return nil
 	}
 	maxW := m.layoutWidth() - 6 // padding + border
 	if style.Width(text) > maxW && maxW > 3 {
@@ -596,7 +620,9 @@ func (m *App) flashText() (string, bool) {
 // noticeStatus sets a plain status line and records it in the log: the
 // outcome of an action, or why a request did not start yet.
 func (m *App) noticeStatus(text string) ui.Effect {
-	logging.Info("%s", logStatusText(text))
+	if !m.shownLog(logging.LevelInfo, text) {
+		logging.Info("%s", logStatusText(text))
+	}
 	return m.setStatus(text, false)
 }
 
@@ -604,7 +630,9 @@ func (m *App) noticeStatus(text string) ui.Effect {
 // log keeps every refusal the status row showed. Its callers refuse a
 // request, so the log entry is a warning.
 func (m *App) errorStatus(text string) ui.Effect {
-	logging.Warn("%s", logStatusText(text))
+	if !m.shownLog(logging.LevelWarn, text) {
+		logging.Warn("%s", logStatusText(text))
+	}
 	return m.setStatus(text, true)
 }
 
@@ -612,7 +640,9 @@ func (m *App) errorStatus(text string) ui.Effect {
 // status line. A refusal explains what to do instead, and that part must not
 // be lost when the status row cuts the sentence short.
 func (m *App) saveFailureStatus(err error) string {
-	logging.Error("Save failed: %v", err)
+	if !m.shownLog(logging.LevelError, "Save failed: "+err.Error()) {
+		logging.Error("Save failed: %v", err)
+	}
 	return m.saveFailureText(err)
 }
 

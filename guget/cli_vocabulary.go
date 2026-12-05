@@ -239,6 +239,7 @@ type tuiAction struct {
 var tuiActions = []tuiAction{
 	{Keys: "u/U", Label: "update/all projects", Verb: "update", Means: "update to the update target (selected project / the selected package in all projects)"},
 	{Keys: "a/A", Label: "stable/all projects", Verb: "update", Means: "update to the latest stable version (selected project / the selected package in all projects)"},
+	{Keys: "^u/^a", Label: "update shown", Verb: "update", Means: "update every outdated package shown, after one confirmation, to the update target / the latest stable version"},
 	{Keys: "d", Label: "remove", Verb: "remove", Means: "removes the selected reference"},
 	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project, and update every lockfile Guget can"},
 	{Keys: "/", Label: "add", Verb: "add", Means: "searches the sources and adds a package"},

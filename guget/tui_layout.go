@@ -63,6 +63,7 @@ func (m *App) panelKeys(focus focusPanel) []kv {
 			{"tab/↑↓", "nav"},
 			tuiActionKey("u/U"),
 			tuiActionKey("a/A"),
+			tuiActionKey("^u/^a"),
 			{"v", "version"},
 			tuiActionKey("d"),
 			{"o/O", "sort/dir"},
@@ -130,7 +131,7 @@ func packHints(keys []kv, width int) [][]kv {
 
 // hintDropOrder is the order hints give way in when the footer's height is
 // fixed; ? help, and esc and q, which stop and quit, never do.
-var hintDropOrder = []string{"/", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter"}
+var hintDropOrder = []string{"/", "^u/^a", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter"}
 
 // footerHints are the key hint lines. Their height is that of the tallest
 // panel's hints, so moving the focus between panels does not resize them;

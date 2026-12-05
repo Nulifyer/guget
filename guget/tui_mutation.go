@@ -28,7 +28,9 @@ type reloadSelection struct {
 // refusalStatus logs a refused action in full and shows it on the status
 // row, pointing at the log panel when the row cannot hold the reason.
 func (m *App) refusalStatus(action, problem string) ui.Effect {
-	logging.Warn("%s: %s", action, problem)
+	if !m.shownLog(logging.LevelWarn, action+": "+problem) {
+		logging.Warn("%s: %s", action, problem)
+	}
 	text := "▲ " + action + ": " + problem
 	if style.Width(text) > m.layoutWidth()-6 {
 		text = "▲ " + action + " (l for logs): " + problem

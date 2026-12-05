@@ -15,6 +15,7 @@ func (p *helpOverlay) Draw(ui.Rect) string         { return p.Render() }
 func (p *packageSearch) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmRemove) Draw(ui.Rect) string       { return p.Render() }
 func (p *confirmUpdate) Draw(ui.Rect) string       { return p.Render() }
+func (p *confirmShown) Draw(ui.Rect) string        { return p.Render() }
 func (p *ecoVersionPicker) Draw(ui.Rect) string    { return p.Render() }
 func (p *ecoChooser) Draw(ui.Rect) string          { return p.Render() }
 func (p *packageSearch) Mounted()                  { p.input.Focus() }

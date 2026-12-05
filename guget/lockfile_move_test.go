@@ -12,6 +12,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // An update inside the declared requirement is the package manager's own
@@ -268,5 +269,52 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	}
 	if got := recordedCalls(t, calls); got != nil {
 		t.Errorf("cargo ran %q", got)
+	}
+}
+
+// Ctrl+U moves a lockfile as u does; the command is a step of the run's
+// one history entry, and the run's summary replaces the move's own.
+func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
+	root, calls := cargoMoveWorkspace(t, "record")
+	m, _, _ := newActionTestApp(t, "")
+	m.send = nil
+	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
+	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+	p := &ecoProject{adapter: a, project: projects[0],
+		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+	m.eco.projects = []*ecoProject{p}
+	m.refreshProjectItems()
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
+	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(writeResultMsg)
+	if !ok || len(written.moves) != 1 {
+		t.Fatalf("write result = %+v", written)
+	}
+	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(written))
+	if !ok {
+		t.Fatal("no lockfile job started")
+	}
+	if !strings.Contains(text.Strip(m.renderFooter()), "ctrl+u 1/1 · serde") {
+		t.Errorf("running line:\n%s", text.Strip(m.renderFooter()))
+	}
+	m.HandleEvent(refreshed)
+	if got := recordedCalls(t, calls); len(got) != 1 || !strings.Contains(got[0], "cargo update -p serde@1.0.193 --precise 1.0.200") {
+		t.Errorf("cargo ran %q", got)
+	}
+	// The move brought Cargo.lock along: no hint to update it.
+	if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated 1 package (Cargo 1) in ") || strings.Contains(m.ctx.StatusLine, ";") || m.shown != nil {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+	var entries []string
+	for _, entry := range m.ctx.Log {
+		if entry.action != nil {
+			entries = append(entries, entry.action.View().Text(m.historyFormat(), 0))
+		}
+	}
+	if len(entries) != 1 || !strings.Contains(entries[0], "cargo update -p serde@1.0.193 --precise 1.0.200") {
+		t.Fatalf("history entries:\n%s", strings.Join(entries, "\n---\n"))
 	}
 }

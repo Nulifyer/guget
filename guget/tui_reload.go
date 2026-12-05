@@ -236,6 +236,9 @@ func (m *App) closeReloadUnsafeOverlays() {
 		m.confirmUpdate.closeOverlay()
 	}
 	m.confirmUpdate.update = nil
+	if m.confirmShown.app != nil && m.confirmShown.active {
+		m.confirmShown.closeOverlay()
+	}
 }
 
 func reloadStatusText(req reloadRequestedMsg) string {

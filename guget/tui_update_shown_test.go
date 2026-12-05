@@ -1,0 +1,154 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// shownApp is a workspace of npm, Cargo, and Python projects: on All
+// Projects, Ctrl+U finds left-pad and react (npm) and regex (Cargo) behind
+// their update target, a Cargo pin behind it too, and an npm exact version
+// that only Ctrl+A moves. Reloads are off (no sender), so each update's
+// write is the whole of it.
+func shownApp(t *testing.T) (*App, string) {
+	t.Helper()
+	m, root := newEcoFilesApp(t, map[string]string{
+		"web/package.json":    `{"name":"web","dependencies":{"left-pad":"^1.0.0","react":"^18.0.0","lodash":"4.17.20"}}`,
+		"rust/Cargo.toml":     "[package]\nname = \"rust\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"=1.0.0\"\nregex = \"1.0.0\"\n",
+		"py/requirements.txt": "requests==2.31.0\n",
+	}, map[string][]string{
+		"left-pad": {"1.3.0", "1.0.0"},
+		"react":    {"19.0.0", "18.3.1", "18.0.0"},
+		"lodash":   {"4.18.1", "4.17.20"},
+		"serde":    {"2.0.0", "1.5.0", "1.0.0"},
+		"regex":    {"1.5.0", "1.0.0"},
+		"requests": {"2.31.0"},
+	})
+	m.send = nil
+	m.ctx.Width, m.ctx.Height = 140, 40
+	m.relayout()
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	return m, root
+}
+
+func ctrl(r rune) ui.KeyEvent { return ui.KeyPress(ui.Key{Code: r, Mod: ui.ModCtrl}) }
+
+// Ctrl+U asks once, Cancel focused, with the count per ecosystem and what
+// it skips; then updates every outdated row shown as u would, as one entry
+// of the history, and ends with one summary.
+func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, root := shownApp(t)
+	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
+	}
+	frame := text.Strip(m.confirmShown.Render())
+	for _, want := range []string{"Update 3 packages?", "npm 2 · Cargo 1", "Skipped: 1 pinned", "▸ Cancel ◂", "[ Update 3 ]"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("question lacks %q:\n%s", want, frame)
+		}
+	}
+	// Enter on the focused Cancel changes nothing.
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})); effect != nil || m.confirmShown.active || m.shown != nil {
+		t.Fatal("enter on Cancel did not cancel")
+	}
+	before := readFile(t, filepath.Join(root, "web/package.json"))
+	if !strings.Contains(before, `"left-pad":"^1.0.0"`) {
+		t.Fatalf("cancel wrote:\n%s", before)
+	}
+
+	m.HandleEvent(ctrl('u'))
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	if m.shown != nil || len(m.actionQueue) != 0 || m.ctx.Saving {
+		t.Fatalf("the run did not end: queue %d saving %v", len(m.actionQueue), m.ctx.Saving)
+	}
+	web := readFile(t, filepath.Join(root, "web/package.json"))
+	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^18.3.1"`, `"lodash":"4.17.20"`} {
+		if !strings.Contains(web, want) {
+			t.Errorf("package.json lacks %s:\n%s", want, web)
+		}
+	}
+	cargo := readFile(t, filepath.Join(root, "rust/Cargo.toml"))
+	if !strings.Contains(cargo, `regex = "1.5.0"`) || !strings.Contains(cargo, `serde = "=1.0.0"`) {
+		t.Errorf("Cargo.toml:\n%s", cargo)
+	}
+	status := m.ctx.StatusLine
+	if !strings.HasPrefix(status, "✓ Updated 3 packages (npm 2 · Cargo 1) in ") || !strings.Contains(status, "skipped 1 pinned") || m.ctx.StatusIsErr {
+		t.Fatalf("status %q", status)
+	}
+	// One history entry holds the run.
+	var entries []string
+	for _, entry := range m.ctx.Log {
+		if entry.action != nil {
+			entries = append(entries, entry.action.View().Text(m.historyFormat(), 0))
+		}
+	}
+	if len(entries) != 1 || !strings.Contains(entries[0], "ctrl+u") || !strings.Contains(entries[0], "update 3 packages") || len(m.liveActions) != 0 {
+		t.Fatalf("history entries %q, live %d", entries, len(m.liveActions))
+	}
+}
+
+// Ctrl+A also moves what only a moves: the npm exact version and react's
+// next major; y confirms from either button.
+func TestCtrlAUpdatesToLatestStable(t *testing.T) {
+	m, root := shownApp(t)
+	m.HandleEvent(ctrl('a'))
+	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 4 {
+		t.Fatalf("ctrl+a plan %+v", m.confirmShown.plan)
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+	web := readFile(t, filepath.Join(root, "web/package.json"))
+	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^19.0.0"`, `"lodash":"4.18.1"`} {
+		if !strings.Contains(web, want) {
+			t.Errorf("package.json lacks %s:\n%s", want, web)
+		}
+	}
+	if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated 4 packages (npm 3 · Cargo 1)") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}
+
+// The e filter chooses the packages: with npm shown, Cargo is left alone.
+func TestCtrlUFollowsTheEcosystemFilter(t *testing.T) {
+	m, _ := shownApp(t)
+	for m.eco.filter != "npm" {
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'e'}))
+		if m.eco.filter == "" {
+			t.Fatal("no npm filter")
+		}
+	}
+	m.HandleEvent(ctrl('u'))
+	if plan := m.confirmShown.plan; len(plan.rows) != 2 || plan.pinned != 0 || m.countsText(plan.counts) != "npm 2" {
+		t.Fatalf("plan with npm shown: %d rows, %d pinned, %q", len(plan.rows), plan.pinned, m.countsText(plan.counts))
+	}
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "in All Projects, npm shown") {
+		t.Fatalf("question:\n%s", frame)
+	}
+}
+
+// Esc while the run waits clears what has not started, and the summary
+// says so.
+func TestEscStopsCtrlU(t *testing.T) {
+	m, _ := shownApp(t)
+	m.HandleEvent(ctrl('u'))
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+	// The first update is saving; the other two wait.
+	if !m.ctx.Saving || len(m.actionQueue) != 2 {
+		t.Fatalf("saving %v queue %d", m.ctx.Saving, len(m.actionQueue))
+	}
+	if !strings.Contains(text.Strip(m.renderFooter()), "ctrl+u 1/3") {
+		t.Fatalf("footer:\n%s", text.Strip(m.renderFooter()))
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	executeActionCmd(t, m, effect)
+	if !strings.HasPrefix(m.ctx.StatusLine, "■ Updated 1 of 3 packages") || !strings.Contains(m.ctx.StatusLine, "stopped: 2 not started") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}

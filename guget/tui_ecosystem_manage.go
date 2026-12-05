@@ -330,7 +330,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// edits leave one behind.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore)}
+		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched}
 		if follow {
 			w.selects = name
 		}
@@ -408,6 +408,8 @@ type ecoWrite struct {
 	// selects is the package to select after the reload, as an add
 	// selects what it added; empty keeps the cursor's row.
 	selects string
+	// touched are the projects whose manifests the change edits.
+	touched []*ecoProject
 }
 
 // writeEcoChanges plans a change with plan and writes it, both off the
@@ -422,7 +424,9 @@ func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) 
 	m.saveKey = m.actionKey
 	ctx := m.ecoContext()
 	selection := m.rowReloadSelection()
-	logging.Info("%s", start)
+	if !m.shownLog(logging.LevelInfo, start) {
+		logging.Info("%s", start)
+	}
 	return func() ui.Event {
 		w := plan(ctx)
 		if w.problem != "" {
@@ -459,6 +463,7 @@ func (m *App) writeEcoChanges(refused, start string, plan func(context.Context) 
 			moves:        w.moves,
 			movesDone:    w.movesDone,
 			movesSubject: w.movesSubject,
+			touched:      w.touched,
 		}
 	}
 }

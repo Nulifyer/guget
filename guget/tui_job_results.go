@@ -66,6 +66,15 @@ func (m *App) beginJobBatch() {
 // running line shows its note; when it was the last, the status row gets
 // the batch's summary.
 func (m *App) finishJob(o jobOutcome) ui.Effect {
+	if m.shown != nil && o.action == m.shown.action {
+		// A lockfile move of Ctrl+U or Ctrl+A: its result is the run's.
+		m.shown.capturing = true
+		defer func() {
+			if m.shown != nil {
+				m.shown.capturing = false
+			}
+		}()
+	}
 	m.logActionEnd(o.action, o.status, o.isErr)
 	if m.jobBatch == nil {
 		m.jobBatch = &jobBatch{since: m.timeNow()}
