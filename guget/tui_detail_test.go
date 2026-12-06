@@ -163,3 +163,66 @@ func TestMergedRowHeaderNamesEveryProject(t *testing.T) {
 		t.Errorf("narrow header = %q, want %q", got, want)
 	}
 }
+
+// On a merged row, the Updating text names every request u rewrites and
+// every lockfile that comes along, and Lockfile behind names the
+// declarations whose lockfile is behind, not the first project's.
+func TestMergedRowUpdatingAndLockfileBehindDescribeEveryDeclaration(t *testing.T) {
+	m := detailTestApp(t)
+	declared := func(dir, spec string) ecosystem.Dependency {
+		dep := behindDependency("hono", spec, "4.0.5")
+		dep.VersionOwner = dir + "/package.json"
+		return dep
+	}
+	web := detailTestProject("web", "/w/web", declared("/w/web", "^4.0.0"))
+	api := detailTestProject("api", "/w/api", declared("/w/api", "^4.2.0"))
+	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	if len(row.eco.refs) != 2 || !row.eco.LockBehind {
+		t.Fatalf("row merges %d declarations, lockfile behind %v", len(row.eco.refs), row.eco.LockBehind)
+	}
+	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	for _, want := range []string{
+		"Press u to rewrite ^4.0.0 and ^4.2.0 to ^4.13.23 in 2 files:",
+		"lockfiles.",
+		"api's package-lock.json still has 4.0.5, older than the requested ^4.2.0.",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+	for _, firstOnly := range []string{"rewrite ^4.0.0 to", "^4.0.0. Press r", "to update package-lock.json"} {
+		if strings.Contains(detail, firstOnly) {
+			t.Errorf("detail describes the first declaration only (%q):\n%s", firstOnly, detail)
+		}
+	}
+
+	// Both lockfiles behind: each is named, with one way to update them.
+	web = detailTestProject("web", "/w/web", declared("/w/web", "^4.1.0"))
+	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	detail = strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	for _, want := range []string{
+		"web's package-lock.json still has 4.0.5, older than the requested ^4.1.0.",
+		"api's package-lock.json still has 4.0.5, older than the requested ^4.2.0.",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+}
+
+func TestRewriteWords(t *testing.T) {
+	for _, test := range []struct {
+		rewrites []specRewrite
+		want     string
+	}{
+		{[]specRewrite{{"^1.0.0", "^2.0.0"}}, "^1.0.0 to ^2.0.0"},
+		{[]specRewrite{{"^1.0.0", "^2.0.0"}, {"~1.1.0", "^2.0.0"}}, "^1.0.0 and ~1.1.0 to ^2.0.0"},
+		{[]specRewrite{{"1.0.0", "2.0.0"}, {"^1.0.0", "^2.0.0"}}, "1.0.0 to 2.0.0 and ^1.0.0 to ^2.0.0"},
+		{[]specRewrite{{"1", "4"}, {"2", "4"}, {"3", "4"}, {"5", "4"}}, "4 requests to 4"},
+		{[]specRewrite{{"1", "4"}, {"2", "5"}, {"3", "4"}}, "3 requests"},
+	} {
+		if got := rewriteWords(test.rewrites); got != test.want {
+			t.Errorf("rewriteWords(%v) = %q, want %q", test.rewrites, got, test.want)
+		}
+	}
+}

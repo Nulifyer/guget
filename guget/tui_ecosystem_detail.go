@@ -60,14 +60,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleYellow.Render("Not listed") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(e.Unlisted+" is not listed by any source, and every version listed is older, so Guget cannot say whether it is current. Check the version for a typo, or a source it comes from that is not configured.", w)) + "\n\n")
 	}
-	if e.LockBehind && p.project.Lockfile != "" {
-		// The row's status is that of the requested version; say what is
-		// installed until r runs, and what that version is known for.
-		lockfile := filepath.Base(p.project.Lockfile)
-		notice := fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, dep.Resolved, dep.EffectiveSpec, lockfileUpdateHint(p))
-		if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
-			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", dep.Resolved, plural(n, "known vulnerability"))
-		}
+	if notice := m.lockBehindNotice(e); notice != "" {
 		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
 	}
@@ -195,6 +188,70 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		}
 	}
 	return s.String()
+}
+
+// lockBehindNotice says which lockfiles of the row's declarations still
+// have an older version than the manifest requests, what is installed until
+// they are updated, and how to update them. The row's status is that of
+// the requested version. Empty when no lockfile is behind.
+func (m *App) lockBehindNotice(e *ecoRow) string {
+	if !e.LockBehind {
+		return ""
+	}
+	type behind struct {
+		project             *ecoProject
+		resolved, requested string
+	}
+	var all []behind
+	for i, ref := range e.refs {
+		p := ref.project
+		dep := p.project.Dependencies[ref.index]
+		if a := e.Refs[i].Assessment(); dep.Resolved == "" && a != nil {
+			dep.Resolved = a.Resolved
+		}
+		if p.project.Lockfile == "" {
+			continue
+		}
+		if _, ok := model.LockBehind(dep, p.adapter.Versioning()); ok {
+			all = append(all, behind{p, dep.Resolved, dep.EffectiveSpec})
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	var notice string
+	if len(all) == 1 {
+		b := all[0]
+		lockfile := filepath.Base(b.project.project.Lockfile)
+		if len(e.refs) > 1 {
+			lockfile = ecoProjectName(b.project) + "'s " + lockfile // which of the row's projects
+		}
+		notice = fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, b.resolved, b.requested, lockfileUpdateHint(b.project))
+		if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
+			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", b.resolved, plural(n, "known vulnerability"))
+		}
+		return notice
+	}
+	var projects []*ecoProject
+	var lockfiles []string
+	var lines []string
+	for _, b := range all {
+		projects = append(projects, b.project)
+		if !slices.Contains(lockfiles, b.project.project.Lockfile) {
+			lockfiles = append(lockfiles, b.project.project.Lockfile)
+		}
+		lines = append(lines, fmt.Sprintf("%s's %s still has %s, older than the requested %s.", ecoProjectName(b.project), filepath.Base(b.project.project.Lockfile), b.resolved, b.requested))
+	}
+	if len(lines) <= 3 {
+		notice = strings.Join(lines, " ")
+	} else {
+		notice = fmt.Sprintf("%s still have older versions than their manifests request.", plural(len(lockfiles), "lockfile"))
+	}
+	notice += " " + sentence(lockfilesHint(projects, len(lockfiles)))
+	if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
+		notice += fmt.Sprintf(" The installed versions have %s until the lockfiles are updated.", plural(n, "known vulnerability"))
+	}
+	return notice
 }
 
 // ecoDetailWhere is the line under the package name: the ecosystem, the
@@ -429,8 +486,10 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 			moves = append(moves, k.keys+" to update "+lockfileNames(moved)+" to "+k.version)
 			continue
 		}
-		if spec, ok := e.versioning().Rewrite(dep.EffectiveSpec, k.version); ok && spec != dep.EffectiveSpec {
-			writes = append(writes, k.keys+" to rewrite "+dep.EffectiveSpec+" to "+spec)
+		// Each declaration the key moves, at its own version: the
+		// projects of a merged row can ask for different versions.
+		if len(plan.rewrites) > 0 {
+			writes = append(writes, k.keys+" to rewrite "+rewriteWords(plan.rewrites))
 			if !rewriting {
 				rewriting, rewriteStable = true, k.stable
 			}
@@ -457,10 +516,26 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 	}
 	// After the edit Guget updates the lockfile itself, lockfile only
 	// (editRefreshes); otherwise r does.
-	edits := editRefreshes([]*ecoProject{p}, nil)
+	// On a merged row every declaration's project counts, so the text
+	// names each lockfile that comes along.
+	var rowProjects []*ecoProject
+	lockfiles := 0
+	for _, ref := range e.refs {
+		if !slices.Contains(rowProjects, ref.project) {
+			rowProjects = append(rowProjects, ref.project)
+			if ref.project.project.Lockfile != "" {
+				lockfiles++
+			}
+		}
+	}
+	edits := editRefreshes(rowProjects, nil)
 	then := ""
-	if len(edits) == 1 {
-		then = " Guget then updates " + edits[0].lockfile + "."
+	if len(edits) > 0 && len(edits) >= lockfiles {
+		names := make([]string, len(edits))
+		for i, step := range edits {
+			names[i] = step.lockfile
+		}
+		then = " Guget then updates " + joinAnd(names) + "."
 	}
 	// "Press" before a key, so a lone letter does not read as a word.
 	switch {
@@ -485,10 +560,52 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		}
 		text += " The key asks first, with Cancel focused, because it moves " + what + "."
 	}
-	if p.project.Lockfile != "" && then == "" {
-		text += " Then " + refreshHint(p) + " to update " + filepath.Base(p.project.Lockfile) + "."
+	if then == "" {
+		text += lockfileFollowUp(e)
 	}
 	return text
+}
+
+// lockfileFollowUp says how the lockfiles of a row's projects come along
+// after u or a rewrites their manifests: " Then r runs npm install to
+// update package-lock.json." for one, how the lockfiles are updated for
+// several, and nothing when no project has one.
+func lockfileFollowUp(e *ecoRow) string {
+	var locked []*ecoProject
+	var lockfiles []string
+	for _, ref := range e.refs {
+		p := ref.project
+		if p.project.Lockfile == "" || slices.Contains(locked, p) {
+			continue
+		}
+		locked = append(locked, p)
+		if !slices.Contains(lockfiles, p.project.Lockfile) {
+			lockfiles = append(lockfiles, p.project.Lockfile)
+		}
+	}
+	switch {
+	case len(lockfiles) == 0:
+		return ""
+	case len(lockfiles) == 1:
+		return " Then " + refreshHint(locked[0]) + " to update " + filepath.Base(lockfiles[0]) + "."
+	}
+	return " Then " + lockfilesHint(locked, len(lockfiles)) + "."
+}
+
+// lockfilesHint says how the lockfiles of projects (n of them) are brought
+// up to date: R when guget runs a command for each, the tools' own install
+// otherwise.
+func lockfilesHint(projects []*ecoProject, n int) string {
+	if steps := lockfileRefreshes(projects, nil); len(steps) > 0 && len(steps) >= n {
+		return "R updates the " + plural(n, "lockfile")
+	}
+	var tools []string
+	for _, p := range projects {
+		if !slices.Contains(tools, p.project.Tool) {
+			tools = append(tools, p.project.Tool)
+		}
+	}
+	return "run " + joinAnd(tools) + " install to update the " + plural(n, "lockfile")
 }
 
 // lockfileNames is one lockfile's name, or how many there are.
@@ -510,6 +627,36 @@ type ecoKeyPlan struct {
 	// its lockfile alone; lockfiles name those lockfiles.
 	lockfileOnly bool
 	lockfiles    []string
+	// rewrites are the requests the key rewrites, each distinct one once.
+	rewrites []specRewrite
+}
+
+// specRewrite is one request a key rewrites: from, the spec as written,
+// to the spec it becomes.
+type specRewrite struct{ from, to string }
+
+// rewriteWords says which requests a key rewrites: "^4.0.0 to ^4.13.23"
+// for one, the requests and their common new spec for a few, and how many
+// when there are more.
+func rewriteWords(rewrites []specRewrite) string {
+	if len(rewrites) == 1 {
+		return rewrites[0].from + " to " + rewrites[0].to
+	}
+	sameTo := true
+	froms := make([]string, len(rewrites))
+	for i, r := range rewrites {
+		froms[i] = r.from
+		sameTo = sameTo && r.to == rewrites[0].to
+	}
+	switch {
+	case sameTo && len(rewrites) <= 3:
+		return joinAnd(froms) + " to " + rewrites[0].to
+	case sameTo:
+		return fmt.Sprintf("%d requests to %s", len(rewrites), rewrites[0].to)
+	case len(rewrites) == 2:
+		return rewrites[0].from + " to " + rewrites[0].to + " and " + rewrites[1].from + " to " + rewrites[1].to
+	}
+	return fmt.Sprintf("%d requests", len(rewrites))
 }
 
 // ecoUpdateFiles is what u (useStable false) or a on e would change. It
@@ -538,6 +685,11 @@ func (m *App) ecoUpdateFiles(e *ecoRow, useStable bool) ecoKeyPlan {
 		}
 		if dep.Pinned {
 			plan.pins = append(plan.pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec})
+		}
+		if spec, ok := ref.project.adapter.Versioning().Rewrite(dep.EffectiveSpec, up.versions[i]); ok && spec != dep.EffectiveSpec {
+			if r := (specRewrite{dep.EffectiveSpec, spec}); !slices.Contains(plan.rewrites, r) {
+				plan.rewrites = append(plan.rewrites, r)
+			}
 		}
 		mover, ok := ref.project.adapter.(ecosystem.LockfileMover)
 		if ok && mover.MovesLockfileOnly(ref.project.project, ref.index, up.versions[i]) {
