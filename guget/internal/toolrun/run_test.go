@@ -216,6 +216,26 @@ func TestRunStopsAToolPastItsTimeLimit(t *testing.T) {
 	}
 }
 
+// A timed-out step lasts at least its limit: the time limit starts with
+// the step, so the log panel never reads "19s  timed out after 20s"
+// (Windows review).
+func TestTimedOutStepLastsItsLimit(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	action := history.New("R", "restore all", nil)
+	ctx := history.WithAction(context.Background(), action)
+	// Work before the command starts, such as the caller's own report of
+	// it, does not count against the command's limit.
+	ctx = WithStart(ctx, func(Command) { time.Sleep(150 * time.Millisecond) })
+	const limit = 300 * time.Millisecond
+	if result := Run(ctx, fake("hang"), Options{Timeout: limit}); !result.TimedOut() {
+		t.Fatalf("err %v", result.Err)
+	}
+	step := action.View().Items[0].Step
+	if took := step.End.Sub(step.Start); step.Outcome != history.TimedOut || took < limit {
+		t.Fatalf("step %v after %s, limit %s", step.Outcome, took, limit)
+	}
+}
+
 func TestRunStopsWhenTheCallerCancels(t *testing.T) {
 	log := captureLog(t, logging.LevelInfo)
 	ctx, cancel := context.WithCancel(context.Background())

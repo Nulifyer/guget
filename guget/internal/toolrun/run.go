@@ -203,6 +203,14 @@ func Run(ctx context.Context, c Command, o Options) Result {
 			limit = d
 		}
 	}
+	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
+		starting(c)
+	}
+	// The step exists before the output pipes' readers start, which read it.
+	step := history.FromContext(ctx).StartStep(name, c.Dir)
+
+	// The limit starts after the step does, so a timed-out step lasts at
+	// least its limit.
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if limit > 0 {
 		runCtx, cancel = context.WithTimeout(ctx, limit)
@@ -217,11 +225,6 @@ func Run(ctx context.Context, c Command, o Options) Result {
 	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay
 
-	if starting, ok := ctx.Value(startKey{}).(func(Command)); ok && starting != nil {
-		starting(c)
-	}
-	// The step exists before the output pipes' readers start, which read it.
-	step := history.FromContext(ctx).StartStep(name, c.Dir)
 	info, failure := logging.Info, logging.Error
 	if step != nil {
 		// The action shows the run; the log keeps the detail for debugging.
