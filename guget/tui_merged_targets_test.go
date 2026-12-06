@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -275,6 +276,16 @@ func TestRestoreAllNamesWhatHasNoRestore(t *testing.T) {
 	m.noRestore = []string{"py/requirements.txt"}
 	m.finishJob(jobOutcome{status: "✓ Restored 5 projects in 2s", part: "Restored 5 projects"})
 	if got := m.ctx.StatusLine; got != "✓ Restored 5 projects in 2s · py/requirements.txt has no restore" || m.noRestore != nil {
+		t.Errorf("status %q", got)
+	}
+}
+
+// A missing tool is named once (report P3).
+func TestMissingToolIsNamedOnce(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	err := errors.New("npm is not installed or not on PATH")
+	msg := lockfilesRefreshedMsg{runs: 1, restores: 1, allRestore: true, failed: 1, only: "shop-client", err: err, reason: err.Error()}
+	if got, _ := m.lockfileRefreshStatus(msg); got != "✗ Could not restore shop-client: npm is not installed or not on PATH" {
 		t.Errorf("status %q", got)
 	}
 }

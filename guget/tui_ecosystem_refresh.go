@@ -283,6 +283,11 @@ func (m *App) lockfileRefreshStatus(msg lockfilesRefreshedMsg) (string, bool) {
 	}
 	head := strings.TrimSuffix(status, "; l for logs")
 	reason := m.relativeText(msg.reason)
+	if strings.Contains(head, reason) {
+		// "Could not restore web: npm is not installed or not on PATH"
+		// says it already.
+		return status, true
+	}
 	if text := head + " (" + reason + "); l for logs"; style.Width(text) <= m.layoutWidth()-6 {
 		return text, true
 	}
