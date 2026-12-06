@@ -575,3 +575,12 @@ func TestMissingToolIsNamedOnce(t *testing.T) {
 		t.Errorf("status %q", got)
 	}
 }
+
+// One failed restore in R's summary leads with what failed, so the
+// summary's capital never lands on the project's name.
+func TestOneFailedRestoreKeepsTheProjectNameAsWritten(t *testing.T) {
+	msg := lockfilesRefreshedMsg{runs: 1, restores: 1, failed: 1, failedNames: []string{"bookshelf-client"}}
+	if got := lockfileOutcome(msg, "", true).part; got != "Restore failed: bookshelf-client" {
+		t.Fatalf("part %q", got)
+	}
+}

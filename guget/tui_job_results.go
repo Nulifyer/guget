@@ -406,12 +406,18 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 
 // lockfileFailurePart names the lockfiles whose update failed: "2 of 3
 // lockfiles failed (package-lock.json, Cargo.lock)", or the projects whose
-// restore did: "1 of 2 restores failed (web)".
+// restore did: "1 of 2 restores failed (web)". A single failed restore
+// leads with what failed, as dotnet restore's does, so a summary that
+// capitalizes its first part never changes the project's name:
+// "Restore failed: bookshelf-client", not "Bookshelf-client failed".
 func lockfileFailurePart(msg lockfilesRefreshedMsg, names bool) string {
 	if msg.runs == 1 && len(msg.failedNames) == 1 {
 		name := msg.failedNames[0]
 		if strings.Contains(name, " timed out ") {
 			return name
+		}
+		if msg.restoring() {
+			return "Restore failed: " + name
 		}
 		return name + " failed"
 	}
