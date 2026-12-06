@@ -167,7 +167,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.ecoMutationPlan(up.changes, up.moves, steps, projects, partial), ExitSuccess
+	return r.ecoMutationPlan(up.changes, up.moves, steps, touched, projects, partial), ExitSuccess
 }
 
 // assessToolPicks asks the registries about the declarations an explicit
@@ -216,14 +216,17 @@ func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, 
 // manifest as it is.
 const lockfileMoveOperation = "update lockfile"
 
-// ecoMutationPlan is a plan of an ecosystem other than NuGet: the file
-// changes, the lockfile-only moves, and the restore steps --restore runs
-// once the write changed files.
-func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves []lockfileRefresh, steps []cliRestoreStep, projects []*ecoProject, partial bool) mutationPlan {
+// ecoMutationPlan is a plan made through the ecosystem adapters: the file
+// changes, the lockfile-only moves, and the restore --restore runs once the
+// write changed files. steps are that restore as planned before the write;
+// when there are any, the restore of the touched projects is planned again
+// with the files the write changed, so NuGet also restores the projects
+// reading them and regenerates their locked-mode lock files.
+func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves []lockfileRefresh, steps []cliRestoreStep, touched, projects []*ecoProject, partial bool) mutationPlan {
 	plan := mutationPlan{changes: changes, moves: moves, projects: projects, partial: partial}
 	if len(steps) > 0 {
-		plan.restore = func(ctx context.Context, _ []string) ([]restoreRow, ExitCode) {
-			return r.runRestorePlan(ctx, steps, false)
+		plan.restore = func(ctx context.Context, changed []string) ([]restoreRow, ExitCode) {
+			return r.runRestorePlan(ctx, planEcoRestore(projects, touched, changed), false)
 		}
 	}
 	return plan

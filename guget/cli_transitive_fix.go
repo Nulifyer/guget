@@ -214,7 +214,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	plan := r.ecoMutationPlan(changes, moves, steps, route.projects, partial)
+	plan := r.ecoMutationPlan(changes, moves, steps, touched, route.projects, partial)
 	plan.items, plan.columns = doc.Fixes, fixColumns
 	return plan, ExitSuccess
 }

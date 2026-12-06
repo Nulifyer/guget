@@ -368,6 +368,30 @@ func TestNuGetEditsShowUntilRestored(t *testing.T) {
 	}
 }
 
+// An add and a remove in a NuGet project leave the same reminder as an
+// update: the files they wrote wait for a restore.
+func TestNuGetAddAndRemoveShowUntilRestored(t *testing.T) {
+	m, messages, project := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 40})
+	for _, step := range []struct {
+		name string
+		run  func() ui.Effect
+	}{
+		{"add", func() ui.Effect { return addToSelected(m, "C", "1.0.0") }},
+		{"remove", func() ui.Effect { return removeNamed(t, m, "B") }},
+	} {
+		executeActionCmd(t, m, step.run())
+		finishActionReload(t, m, messages)
+		if !slices.Contains(m.pendingRestoreChanges, project) {
+			t.Fatalf("%s: pending restore changes = %q, want %s", step.name, m.pendingRestoreChanges, project)
+		}
+		if row := statusRow(m); !strings.Contains(row, "1 edited file not restored · r") {
+			t.Fatalf("%s: no reminder of the unrestored edit: %q", step.name, row)
+		}
+		m.HandleEvent(restoreResultMsg{covered: m.pendingRestoreChanges, projects: 1, done: 1, only: "App.csproj"})
+	}
+}
+
 // While package data loads, the status row leads with the spinner and
 // says what it waits for; a source that stays silent is given up on after
 // the shared limit, the status says the packages could not be checked,
