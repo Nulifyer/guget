@@ -258,7 +258,7 @@ func (m *App) queueRemove(name string, refs []ecoRef) ui.Effect {
 }
 
 // queueAdd queues an add of name at version in kind to targets.
-func (m *App) queueAdd(name, version, kind string, targets []*ecoProject) ui.Effect {
+func (m *App) queueAdd(name, version string, kinds []string, targets []*ecoProject) ui.Effect {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -271,10 +271,12 @@ func (m *App) queueAdd(name, version, kind string, targets []*ecoProject) ui.Eff
 	a.run = func(m *App) ui.Effect {
 		// The reloads since replaced the projects; add to the same ones.
 		var current []*ecoProject
+		var currentKinds []string
 		for _, p := range m.eco.projects {
-			for _, key := range keys {
+			for i, key := range keys {
 				if ecoProjectKey(p) == key {
 					current = append(current, p)
+					currentKinds = append(currentKinds, kinds[i])
 				}
 			}
 		}
@@ -282,7 +284,7 @@ func (m *App) queueAdd(name, version, kind string, targets []*ecoProject) ui.Eff
 			return m.noticeStatus("Queued add of " + name + " skipped: its projects are no longer listed")
 		}
 		m.eco.addFrom, m.eco.addSource, m.eco.addSourceName = from, source, sourceName
-		return m.addEcoPackage(name, version, kind, current)
+		return m.addEcoPackageKinds(name, version, currentKinds, current)
 	}
 	return m.queueAction(a)
 }

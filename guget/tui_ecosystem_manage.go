@@ -597,15 +597,20 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 
 // addEcoPackage declares name at version in kind in each target.
 func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) ui.Effect {
-	if m.actionBusy() && !m.workspaceStale {
-		return m.queueAdd(name, version, kind, targets)
-	}
-	if !m.canMutate() {
-		return m.noticeStatus("Wait for the save or workspace reload to finish")
-	}
 	kinds := make([]string, len(targets))
 	for i := range kinds {
 		kinds[i] = kind
+	}
+	return m.addEcoPackageKinds(name, version, kinds, targets)
+}
+
+// addEcoPackageKinds is addEcoPackage with each target's own kind.
+func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets []*ecoProject) ui.Effect {
+	if m.actionBusy() && !m.workspaceStale {
+		return m.queueAdd(name, version, kinds, targets)
+	}
+	if !m.canMutate() {
+		return m.noticeStatus("Wait for the save or workspace reload to finish")
 	}
 	from := m.eco.addFrom
 	written := version
@@ -618,8 +623,8 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 	if m.eco.edited == nil {
 		m.eco.edited = pendingChanges{}
 	}
-	for _, p := range targets {
-		m.eco.edited.addName(p.project.Manifest, name, kind)
+	for i, p := range targets {
+		m.eco.edited.addName(p.project.Manifest, name, kinds[i])
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
 	source, sourceName := m.eco.addSource, m.eco.addSourceName
@@ -692,7 +697,7 @@ func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []
 	if len(targets) == 0 && m.selectedEco() == nil {
 		// In All Projects the projects come first, so the kinds offered are
 		// those of a project that gets the package.
-		return m.chooseEcoTargets(name, version, "", source, nil)
+		return m.chooseEcoTargets(name, version, nil, source, nil)
 	}
 	kindProject := source
 	if len(targets) > 0 {
@@ -713,7 +718,8 @@ func (m *App) chooseEcoKind(name, version string, source *ecoProject, targets []
 }
 
 // ecoPlacesMsg carries the places an add can write to, and the add they
-// continue.
+// continue. With chosen set, the place is chosen and targetPlaces are each
+// target's places, to find each one's own place (addKinds).
 type ecoPlacesMsg struct {
 	requestID     int
 	name, version string
@@ -721,6 +727,67 @@ type ecoPlacesMsg struct {
 	targets       []*ecoProject
 	kindProject   *ecoProject
 	places        []ecosystem.AddPlace
+	chosen        *addPlace
+	targetPlaces  [][]ecosystem.AddPlace
+}
+
+// addPlace is the place chosen for an add, among the places the first
+// target offers: kind, which is that project's default place when
+// isDefault.
+type addPlace struct {
+	kind      string
+	isDefault bool
+}
+
+// addKinds are the kinds each target takes the add in, from the places it
+// offers: its own default when the chosen place was the default one, as
+// the CLI's add takes each project's default; otherwise the chosen kind,
+// which the adapter refuses, saying why, for a target without it. So a
+// project under central package management gets its version in its own
+// Directory.Packages.props, and one without it a PackageReference.
+func addKinds(chosen addPlace, targetPlaces [][]ecosystem.AddPlace) []string {
+	kinds := make([]string, len(targetPlaces))
+	for i, places := range targetPlaces {
+		kinds[i] = chosen.kind
+		if chosen.isDefault && len(places) > 0 {
+			kinds[i] = places[0].Kind
+			continue
+		}
+		for _, place := range places {
+			if strings.EqualFold(place.Kind, chosen.kind) {
+				kinds[i] = place.Kind
+				break
+			}
+		}
+	}
+	return kinds
+}
+
+// addInPlaces continues an add whose place is chosen: each target's places
+// are read in an effect, as chooseEcoKind reads the first one's, and each
+// target gets its own place for the choice (addKinds).
+func (m *App) addInPlaces(name, version string, chosen addPlace, targets []*ecoProject) ui.Effect {
+	managers := make([]ecosystem.PackageManager, len(targets))
+	projects := make([]ecosystem.Project, len(targets))
+	for i, p := range targets {
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			return m.refusalStatus("Not added", err.Error())
+		}
+		managers[i], projects[i] = pm, p.project
+	}
+	m.eco.placesRequest = m.nextRequestID()
+	msg := ecoPlacesMsg{requestID: m.eco.placesRequest, name: name, version: version, targets: targets, chosen: &chosen}
+	if len(targets) > 1 {
+		m.setStatus("Finding where "+name+" can be added...", false)
+	}
+	return func() ui.Event {
+		msg.targetPlaces = make([][]ecosystem.AddPlace, len(targets))
+		for i, pm := range managers {
+			msg.targetPlaces[i] = pm.AddPlaces(projects[i])
+		}
+		return msg
+	}
 }
 
 // handleEcoPlaces asks for the place to add to, when there is a choice,
@@ -733,11 +800,14 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 	m.eco.placesRequest = 0
 	m.ctx.StatusLine, m.ctx.StatusIsErr = "", false
 	name, version, source, targets, places := msg.name, msg.version, msg.source, msg.targets, msg.places
+	if msg.chosen != nil {
+		return m.addEcoPackageKinds(name, version, addKinds(*msg.chosen, msg.targetPlaces), targets)
+	}
 	if len(places) == 0 {
 		return m.refusalStatus("Not added", ecoProjectName(msg.kindProject)+" offers no section to add a package to")
 	}
 	if len(places) == 1 {
-		return m.chooseEcoTargets(name, version, places[0].Kind, source, targets)
+		return m.chooseEcoTargets(name, version, &addPlace{kind: places[0].Kind, isDefault: true}, source, targets)
 	}
 	items := make([]ecoChoiceItem, len(places))
 	for i, place := range places {
@@ -754,7 +824,7 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 		items[i] = ecoChoiceItem{label: place.Kind, note: strings.Join(notes, " · ")}
 	}
 	m.ecoChoice = newEcoChooser(m, "Add as", name+" "+version, items, false, func(chosen []int) ui.Effect {
-		return m.chooseEcoTargets(name, version, places[chosen[0]].Kind, source, targets)
+		return m.chooseEcoTargets(name, version, &addPlace{kind: places[chosen[0]].Kind, isDefault: chosen[0] == 0}, source, targets)
 	})
 	return nil
 }
@@ -762,14 +832,14 @@ func (m *App) handleEcoPlaces(msg ecoPlacesMsg) ui.Effect {
 // chooseEcoTargets asks which projects of the ecosystem get the package,
 // unless the targets are known.
 //
-// An empty kind is not chosen yet: the kind is asked for next, among the
+// A nil place is not chosen yet: the kind is asked for next, among the
 // places the first chosen project offers.
-func (m *App) chooseEcoTargets(name, version, kind string, source *ecoProject, targets []*ecoProject) ui.Effect {
+func (m *App) chooseEcoTargets(name, version string, place *addPlace, source *ecoProject, targets []*ecoProject) ui.Effect {
 	add := func(targets []*ecoProject) ui.Effect {
-		if kind == "" {
+		if place == nil {
 			return m.chooseEcoKind(name, version, source, targets)
 		}
-		return m.addEcoPackage(name, version, kind, targets)
+		return m.addInPlaces(name, version, *place, targets)
 	}
 	if len(targets) > 0 {
 		return add(targets)
@@ -809,8 +879,8 @@ func (m *App) chooseEcoTargets(name, version, kind string, source *ecoProject, t
 		return add([]*ecoProject{candidates[last]})
 	}
 	subtitle := name + " " + version
-	if kind != "" {
-		subtitle += " · " + kind
+	if place != nil {
+		subtitle += " · " + place.kind
 	}
 	m.ecoChoice = newEcoChooser(m, "Add to projects", subtitle, items, true, func(chosen []int) ui.Effect {
 		var picked []*ecoProject

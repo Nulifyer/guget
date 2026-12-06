@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -768,5 +769,73 @@ func TestShortSaveDoesNotShowSavingIndicator(t *testing.T) {
 	now = now.Add(savingNoticeDelay)
 	if footer := m.renderFooter(); !strings.Contains(footer, "saving...") {
 		t.Fatalf("footer does not announce a long save:\n%s", footer)
+	}
+}
+
+// Adding to several projects puts the package in each one's own place: the
+// default place chosen for a project under central package management
+// (its Directory.Packages.props) gives a project without it a
+// PackageReference with a version, not a refusal.
+func TestAddToSeveralProjectsUsesEachProjectsPlace(t *testing.T) {
+	files := map[string]string{
+		"Central/Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"Central/App.csproj":               `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+		"Plain/Lib.csproj":                 `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+	}
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+	var central, plain *ecoProject
+	for _, p := range m.eco.projects {
+		switch filepath.Base(p.project.Manifest) {
+		case "App.csproj":
+			central = p
+		case "Lib.csproj":
+			plain = p
+		}
+	}
+	if central == nil || plain == nil {
+		t.Fatal("projects not loaded")
+	}
+	// The first target's places, as the kind chooser offers them.
+	pm, _ := packageManagerOf(central.adapter)
+	places := pm.AddPlaces(central.project)
+	if len(places) != 1 || places[0].Kind != "Directory.Packages.props" {
+		t.Fatalf("App.csproj places = %+v", places)
+	}
+	executeActionCmd(t, m, m.chooseEcoTargets("C", "2.0.0", &addPlace{kind: places[0].Kind, isDefault: true}, central, []*ecoProject{central, plain}))
+	finishActionReload(t, m, messages)
+	if strings.Contains(m.ctx.StatusLine, "not added") || m.ctx.StatusIsErr {
+		t.Fatalf("status = %q", m.ctx.StatusLine)
+	}
+	props, _ := os.ReadFile(filepath.Join(root, "Central", "Directory.Packages.props"))
+	if !strings.Contains(string(props), `<PackageVersion Include="C" Version="2.0.0"`) {
+		t.Fatalf("Directory.Packages.props:\n%s", props)
+	}
+	if version, ok := declaredVersions(t, filepath.Join(root, "Central", "App.csproj"))["C"]; !ok || version != "" {
+		t.Fatalf("App.csproj: C declared %v with version %q", ok, version)
+	}
+	if version := declaredVersions(t, filepath.Join(root, "Plain", "Lib.csproj"))["C"]; version != "2.0.0" {
+		t.Fatalf("Lib.csproj: C at %q, want 2.0.0", version)
+	}
+}
+
+// A place that is not the default goes to the targets that offer it; the
+// others refuse it, each with the adapter's reason.
+func TestAddKindsKeepAChosenPlace(t *testing.T) {
+	npmPlaces := ecosystem.PlacesIn("/w/package.json", "dependencies", "devDependencies")
+	cpm := []ecosystem.AddPlace{{Kind: "Directory.Packages.props"}}
+	plain := []ecosystem.AddPlace{{Kind: "PackageReference"}, {Kind: "Directory.Build.props"}}
+	for _, test := range []struct {
+		chosen addPlace
+		places [][]ecosystem.AddPlace
+		want   []string
+	}{
+		{addPlace{kind: "devDependencies"}, [][]ecosystem.AddPlace{npmPlaces, npmPlaces}, []string{"devDependencies", "devDependencies"}},
+		{addPlace{kind: "Directory.Packages.props", isDefault: true}, [][]ecosystem.AddPlace{cpm, plain}, []string{"Directory.Packages.props", "PackageReference"}},
+		{addPlace{kind: "PackageReference", isDefault: true}, [][]ecosystem.AddPlace{plain, cpm}, []string{"PackageReference", "Directory.Packages.props"}},
+		{addPlace{kind: "directory.build.props"}, [][]ecosystem.AddPlace{plain, cpm}, []string{"Directory.Build.props", "directory.build.props"}},
+	} {
+		if got := addKinds(test.chosen, test.places); !slices.Equal(got, test.want) {
+			t.Errorf("addKinds(%+v) = %q, want %q", test.chosen, got, test.want)
+		}
 	}
 }
