@@ -40,6 +40,11 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 		}
 		g.packages[strings.ToLower(pkg)] = struct{}{}
 		reason = firstLine(logging.RedactCredentials(reason))
+		// The line names the source already: "10.255.255.1:4873: no answer
+		// within 30s" says it once.
+		if rest, ok := strings.CutPrefix(reason, label+": "); ok && rest != "" {
+			reason = rest
+		}
 		if !slices.Contains(g.reasons, reason) {
 			g.reasons = append(g.reasons, reason)
 		}

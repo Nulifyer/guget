@@ -310,6 +310,24 @@ func TestSourceFailuresAreOneLinePerSource(t *testing.T) {
 	}
 }
 
+// A reason that starts with the source's own name does not say it twice
+// (Windows review: "npm 10.255.255.1:4873: 16 packages not checked:
+// 10.255.255.1:4873: no answer within 30s").
+func TestSourceFailureNamesTheSourceOnce(t *testing.T) {
+	p := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NPM, Dependencies: []ecosystem.Dependency{
+		{Name: "react", Source: "http://10.255.255.1:4873/"},
+		{Name: "vite", Source: "http://10.255.255.1:4873/"},
+	}}}
+	p.assessments = []ecosystem.Assessment{
+		{Err: "10.255.255.1:4873: no answer within 30s"},
+		{Err: "10.255.255.1:4873: no answer within 30s"},
+	}
+	got := sourceFailures([]*ecoProject{p}, func(ecosystem.ID) string { return "npm" })
+	if want := "npm 10.255.255.1:4873: 2 packages not checked: no answer within 30s"; len(got) != 1 || got[0].line != want {
+		t.Fatalf("got %+v, want %q", got, want)
+	}
+}
+
 // Every ecosystem logs the sources that could not answer, at warn level,
 // once until the source answers again.
 func TestUnreachableRegistryIsLoggedOncePerSource(t *testing.T) {
