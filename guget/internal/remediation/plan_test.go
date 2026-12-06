@@ -276,3 +276,17 @@ func TestPlanNeverLooksUpAWorkspaceProject(t *testing.T) {
 		t.Errorf("notes = %q", notes)
 	}
 }
+
+// The override's note names a workspace project that blocks it without a
+// version, as every path display does.
+func TestPlanNamesAWorkspaceProjectWithoutAVersion(t *testing.T) {
+	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "Lib", Version: "1.0.0", Direct: true, Local: true, Requires: []ecosystem.Edge{{Node: 1, Spec: "6.7.0"}}},
+		{Name: "qs", Version: "6.7.0"},
+	}}
+	reg := registry{"qs": qsReleases}
+	fixes, _ := remediation.Plan(remediation.Request{Graph: g, V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: reg.lookup()})
+	if len(fixes) != 1 || !strings.Contains(fixes[0].Note, "Lib (6.7.0)") || strings.Contains(fixes[0].Note, "1.0.0") {
+		t.Errorf("fixes = %+v", fixes)
+	}
+}

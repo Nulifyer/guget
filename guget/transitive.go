@@ -86,7 +86,8 @@ func (s *transitiveSet) paths(dep, limit int) (chains []string, more bool) {
 }
 
 // graphPaths are the shortest chains in g from the project's declarations
-// to node, as "a 1.0 > b 2.0 > c 3.0", at most limit.
+// to node, as "a 1.0 > b 2.0 > c 3.0", at most limit. A workspace project
+// on a chain is named without a version (GraphNode.ShownVersion).
 func graphPaths(g ecosystem.Graph, node, limit int) (chains []string, more bool) {
 	found, more := remediation.Why(g, func(n ecosystem.GraphNode) bool {
 		return n.Name == g.Nodes[node].Name && n.Version == g.Nodes[node].Version
@@ -94,7 +95,7 @@ func graphPaths(g ecosystem.Graph, node, limit int) (chains []string, more bool)
 	for _, path := range found {
 		parts := make([]string, len(path))
 		for k, i := range path {
-			parts[k] = strings.TrimSpace(g.Nodes[i].Name + " " + g.Nodes[i].Version)
+			parts[k] = strings.TrimSpace(g.Nodes[i].Name + " " + g.Nodes[i].ShownVersion())
 		}
 		chains = append(chains, strings.Join(parts, " > "))
 	}

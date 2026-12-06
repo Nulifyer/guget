@@ -167,7 +167,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		}
 		for _, p := range parents {
 			if !p.known {
-				notes = append(notes, fmt.Sprintf("what %s %s requires of %s is unknown", g.Nodes[p.node].Name, g.Nodes[p.node].Version, target.Name))
+				notes = append(notes, fmt.Sprintf("what %s requires of %s is unknown", label(g.Nodes[p.node]), target.Name))
 				continue
 			}
 			if c, ok := allows(p.spec); ok && c == "" {
@@ -219,7 +219,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		if len(blockers) > 0 {
 			var names []string
 			for _, p := range blockers {
-				names = append(names, fmt.Sprintf("%s %s (%s)", g.Nodes[p.node].Name, g.Nodes[p.node].Version, p.spec))
+				names = append(names, fmt.Sprintf("%s (%s)", label(g.Nodes[p.node]), p.spec))
 			}
 			fix.Note = "forces a version " + strings.Join(names, ", ") + " does not ask for"
 		}
@@ -618,4 +618,10 @@ func Describe(f Fix) string {
 		text += " (major)"
 	}
 	return text
+}
+
+// label names n in a note: "express 4.17.1", or a workspace project by
+// name alone, since its version is not a package version.
+func label(n ecosystem.GraphNode) string {
+	return strings.TrimSpace(n.Name + " " + n.ShownVersion())
 }
