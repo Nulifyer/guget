@@ -145,8 +145,11 @@ func (m *App) waitingSources() []string {
 			if _, waiting := m.eco.pending[dep.Name]; !waiting || !model.FromRegistry(dep) {
 				continue
 			}
-			if i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i]) && !p.assessments[i].AdvisoriesPending {
-				continue // this declaration has its answer
+			if i < len(p.assessments) && (i >= len(p.stale) || !p.stale[i]) && !p.assessments[i].AdvisoriesPending &&
+				(p.assessments[i].Err == "" || m.eco.answered.Contains(dep.Name)) {
+				// This declaration has its answer. A failed one an earlier
+				// load left is asked again by Ctrl+R, which waits for it.
+				continue
 			}
 			if host := registryHostOf(dep.Source); host != "" {
 				add(host)

@@ -441,11 +441,20 @@ func TestSilentSourceIsGivenUpAndReported(t *testing.T) {
 	// The retry the status offers fails the same way: its result is the
 	// same error, not a tick.
 	g.handleKey("ctrl+r")
+	var retrying []string
 	g.pumpUntil("the retry", 15*time.Second, func() bool {
+		if g.m.ctx.PendingPackages.Len() > 0 && retrying == nil {
+			retrying = g.m.waitingSources()
+		}
 		return !g.m.ctx.Reloading && g.m.ctx.PendingPackages.Len() == 0 && strings.HasPrefix(g.m.ctx.StatusLine, "✗ 1 of 3")
 	})
 	if !g.m.ctx.StatusIsErr || !strings.HasSuffix(g.m.ctx.StatusLine, "; ctrl+r retries · l for logs") {
 		t.Fatalf("after ctrl+r: %q", g.m.ctx.StatusLine)
+	}
+	// The retry's loading line names the source it asks again, as the
+	// first load's did (Windows review).
+	if len(retrying) != 1 || !strings.HasPrefix(retrying[0], "127.0.0.1:") {
+		t.Errorf("the retry's loading line waits for %q", retrying)
 	}
 
 	// A reload that keeps the package data, such as one after a disk
