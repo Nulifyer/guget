@@ -123,10 +123,14 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 }
 
 // planEcoRemove plans deleting each declaration in refs. A declaration the
-// adapter refuses (inherited, vendored) is counted, not fatal.
+// adapter refuses (inherited, vendored) is counted, not fatal. One that the
+// same removal takes care of is left out (removedWith).
 func planEcoRemove(ctx context.Context, refs []ecoRef) (ecoChangePlan, error) {
 	var plan ecoChangePlan
-	for _, ref := range refs {
+	for i, ref := range refs {
+		if removedWith(refs, i) {
+			continue
+		}
 		pm, err := packageManagerOf(ref.project.adapter)
 		if err != nil {
 			return plan, err
@@ -140,6 +144,54 @@ func planEcoRemove(ctx context.Context, refs []ecoRef) (ecoChangePlan, error) {
 		plan.addTo(ref.project, changes, "remove reference", dep.Name, "")
 	}
 	return plan, nil
+}
+
+// removedWith reports whether removing the other declarations in refs takes
+// care of refs[i], so it is not removed (or refused) on its own. Removing a
+// package from every project (All Projects) lists both a shared file's
+// declaration and the projects that use it:
+//   - a project's reference that comes from a shared file
+//     (Directory.Build.props) whose own declaration is in refs: removing
+//     that one removes the reference for every project that imports it,
+//     and the project's inherited reference cannot be removed by itself;
+//   - a shared file that only sets the package's version
+//     (Directory.Packages.props) for projects whose references are in refs:
+//     removing the references is the removal, and the version stays, as
+//     dotnet remove package leaves it.
+func removedWith(refs []ecoRef, i int) bool {
+	ref := refs[i]
+	dep := ref.project.project.Dependencies[ref.index]
+	shared := func(j int) (ecoRef, ecosystem.Dependency, bool) {
+		other := refs[j]
+		otherDep := other.project.project.Dependencies[other.index]
+		return other, otherDep, j != i && other.project.adapter == ref.project.adapter && otherDep.Name == dep.Name
+	}
+	if !ref.project.project.Imported {
+		if dep.ReferenceOwner == "" || samePath(dep.ReferenceOwner, ref.project.project.Manifest) {
+			return false
+		}
+		for j := range refs {
+			if other, _, same := shared(j); same && other.project.project.Imported && samePath(other.project.project.Manifest, dep.ReferenceOwner) {
+				return true
+			}
+		}
+		return false
+	}
+	manifest := ref.project.project.Manifest
+	consumers := false
+	for j := range refs {
+		other, otherDep, same := shared(j)
+		if !same || other.project.project.Imported {
+			continue
+		}
+		if otherDep.ReferenceOwner != "" && samePath(otherDep.ReferenceOwner, manifest) {
+			return false // the file declares the reference: remove it there
+		}
+		if otherDep.VersionOwner != "" && samePath(otherDep.VersionOwner, manifest) {
+			consumers = true
+		}
+	}
+	return consumers
 }
 
 // addKind is the section an add writes to: the requested one when the

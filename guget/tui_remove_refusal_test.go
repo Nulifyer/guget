@@ -57,3 +57,63 @@ func TestRemoveOnSharedPropsRowWithAReferenceStillConfirms(t *testing.T) {
 		t.Fatalf("a reference the props file holds was refused: %q", m.ctx.StatusLine)
 	}
 }
+
+// From All Projects, d removes a package from every project without
+// reporting as refused the declarations the same removal takes care of:
+// the projects' references inherited from the Directory.Build.props whose
+// declaration is removed, and the Directory.Packages.props row that only
+// sets the version of the references removed (it stays, as dotnet remove
+// package leaves it).
+func TestRemoveFromAllProjectsSkipsWhatTheSharedFileCovers(t *testing.T) {
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  string
+		check func(t *testing.T, root string)
+	}{
+		"Directory.Build.props reference": {
+			files: map[string]string{
+				"Directory.Build.props": `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+				"App/App.csproj":        `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`,
+				"Lib/Lib.csproj":        `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+			},
+			want: "✓ Removed A (1 file)",
+			check: func(t *testing.T, root string) {
+				if strings.Contains(readFile(t, filepath.Join(root, "Directory.Build.props")), `"A"`) {
+					t.Error("Directory.Build.props still references A")
+				}
+			},
+		},
+		"Directory.Packages.props version": {
+			files: map[string]string{
+				"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/><PackageVersion Include="B" Version="1.0.0"/></ItemGroup></Project>`,
+				"App/App.csproj":           `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/><PackageReference Include="B"/></ItemGroup></Project>`,
+				"Lib/Lib.csproj":           `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+			},
+			want: "✓ Removed A (2 files)",
+			check: func(t *testing.T, root string) {
+				for _, project := range []string{"App/App.csproj", "Lib/Lib.csproj"} {
+					if strings.Contains(readFile(t, filepath.Join(root, project)), `"A"`) {
+						t.Errorf("%s still references A", project)
+					}
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, test.files, actionTestPackages())
+			m.projects.cursor = 0 // All Projects
+			m.rebuildPackageRows()
+			m.selectPackageByName("A")
+			m.packages.HandleKey(ui.KeyPress(ui.Key{Code: 'd', Text: "d"}))
+			if !m.confirmRemove.active {
+				t.Fatalf("remove confirmation did not open: %q", m.ctx.StatusLine)
+			}
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+			if !strings.HasPrefix(m.ctx.StatusLine, test.want) || strings.Contains(m.ctx.StatusLine, "not removed") {
+				t.Fatalf("status = %q, want %q without refusals", m.ctx.StatusLine, test.want)
+			}
+			finishActionReload(t, m, messages)
+			test.check(t, root)
+		})
+	}
+}
