@@ -493,6 +493,21 @@ func TestRepeatedJobResultsAreSaidOnce(t *testing.T) {
 	}
 }
 
+// R over .NET and other ecosystems that all restored says one count.
+func TestRestoredPartsAreSummed(t *testing.T) {
+	b := &jobBatch{outcomes: []jobOutcome{
+		restoreOutcome(restoreResultMsg{projects: 2, done: 2}),
+		lockfileOutcome(lockfilesRefreshedMsg{runs: 3, restores: 3, planned: 3, done: 3}, "✓ Restored 3 projects", false),
+	}}
+	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored 5 projects" {
+		t.Errorf("summary %q", status)
+	}
+	got := sumRestored([]string{"restored 1 project", "updated 2 lockfiles", "restored 2 projects"})
+	if strings.Join(got, "|") != "restored 3 projects|updated 2 lockfiles" {
+		t.Errorf("sumRestored %q", got)
+	}
+}
+
 // A lookup the shared limit cancelled reads as unanswered, however the
 // registry's client words the cancellation.
 func TestCancelledLookupReadsAsNoAnswer(t *testing.T) {

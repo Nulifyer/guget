@@ -450,7 +450,7 @@ When the last command ends, the status line has one summary of everything
 `R` ran:
 
 ```text
-✓ Restored 2 projects · restored 3 projects in 14s
+✓ Restored 5 projects in 14s
 ✗ Restore failed: Api.Tests.csproj · 2 of 3 restores failed (web, app) · l for logs
 ✗ web timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
 ```

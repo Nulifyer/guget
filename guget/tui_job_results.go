@@ -160,6 +160,7 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 				parts = append(parts, part)
 			}
 		}
+		parts = sumRestored(parts)
 		for i := range parts {
 			if i == 0 {
 				parts[i] = upperFirst(parts[i])
@@ -488,4 +489,29 @@ func parenList(items []string) string {
 		return ""
 	}
 	return " (" + strings.Join(items, ", ") + ")"
+}
+
+// sumRestored folds the parts that each say "restored N projects" into one,
+// so R over .NET and other ecosystems reads "Restored 5 projects", not
+// "Restored 2 projects · restored 3 projects".
+func sumRestored(parts []string) []string {
+	total, first := 0, -1
+	var out []string
+	for _, part := range parts {
+		var n int
+		var noun string
+		if c, err := fmt.Sscanf(strings.ToLower(part), "restored %d %s", &n, &noun); err == nil && c == 2 && (noun == "projects" || noun == "project") && strings.Count(part, " ") == 2 {
+			total += n
+			if first < 0 {
+				first = len(out)
+				out = append(out, part)
+			}
+			continue
+		}
+		out = append(out, part)
+	}
+	if first >= 0 {
+		out[first] = "restored " + plural(total, "project")
+	}
+	return out
 }
