@@ -50,7 +50,6 @@ const (
 
 // FrameworkConstants.CommonFrameworks used by the tables.
 var (
-	fwNet11      = fw(fwNet, 1, 1)
 	fwNet2       = fw(fwNet, 2)
 	fwNet35      = fw(fwNet, 3, 5)
 	fwNet4       = fw(fwNet, 4)

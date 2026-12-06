@@ -146,8 +146,3 @@ func TestWhyNuGetSaysRestoreFirst(t *testing.T) {
 		t.Fatalf("code=%d paths=%q warnings=%q", code, whyChains(document), document.Warnings)
 	}
 }
-
-func jsonString(s string) string {
-	data, _ := json.Marshal(s)
-	return string(data)
-}

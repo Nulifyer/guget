@@ -15,18 +15,6 @@ import (
 
 const uvHead = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\n"
 
-// depAt is the index of the dependency named name with kind.
-func depAt(t *testing.T, p ecosystem.Project, name, kind string) int {
-	t.Helper()
-	for i, d := range p.Dependencies {
-		if normalize(d.Name) == normalize(name) && d.Kind == kind {
-			return i
-		}
-	}
-	t.Fatalf("%s has no %s dependency %s: %+v", p.Manifest, kind, name, p.Dependencies)
-	return -1
-}
-
 type manifestCase struct {
 	name     string
 	manifest string

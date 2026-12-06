@@ -42,8 +42,6 @@ var (
 	styleBorder     style.Style
 
 	// Layout styles
-	styleHeaderTitle   style.Style
-	styleHeaderBar     style.Style
 	styleFooterBar     style.Style
 	styleOverlay       style.Style
 	styleOverlayDanger style.Style
@@ -279,8 +277,6 @@ func rebuildStyles() {
 	styleBorder = style.NewStyle().Foreground(colorBorder)
 
 	// layout styles
-	styleHeaderTitle = styleAccentBold.Padding(0, 2)
-	styleHeaderBar = style.NewStyle().BorderBottom(true).BorderStyle(style.NormalBorder()).BorderBottomForeground(colorBorder)
 	styleFooterBar = style.NewStyle().BorderTop(true).BorderStyle(style.NormalBorder()).BorderTopForeground(colorBorder).Padding(0, 2)
 	styleOverlay = style.NewStyle().Border(style.RoundedBorder()).BorderForeground(colorAccent).Padding(1, 2)
 	styleOverlayDanger = style.NewStyle().Border(style.RoundedBorder()).BorderForeground(colorRed).Padding(1, 2)

@@ -315,26 +315,3 @@ func TestParseCsproj_EnablesCPMFromDirectoryBuildProps(t *testing.T) {
 	}
 	t.Fatal("central version was not resolved")
 }
-
-func pkgNameSet(proj *msbuild.ParsedProject) map[string]bool {
-	names := make(map[string]bool)
-	for ref := range proj.Packages {
-		names[ref.Name] = true
-	}
-	return names
-}
-
-func assertContains(t *testing.T, set map[string]bool, name string) {
-	t.Helper()
-	if !set[name] {
-		t.Fatalf("expected package %q in set, got: %v", name, keys(set))
-	}
-}
-
-func keys(m map[string]bool) []string {
-	var result []string
-	for k := range m {
-		result = append(result, k)
-	}
-	return result
-}

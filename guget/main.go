@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -290,12 +289,6 @@ func initCLI(settings Settings) BuiltFlags {
 	logging.SetColor(!builtFlags.NoColor)
 
 	return builtFlags
-}
-
-type nugetResult struct {
-	pkg    *feed.PackageInfo
-	source string
-	err    error
 }
 
 func main() {

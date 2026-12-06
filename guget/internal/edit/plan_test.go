@@ -325,6 +325,11 @@ func TestPlanRollsBackEarlierFiles(t *testing.T) {
 	if got := string(data); got != "old" {
 		t.Fatalf("first contents = %q, want rollback", got)
 	}
+	// The failed write left the second file as it was.
+	data, _ = os.ReadFile(second)
+	if got := string(data); got != "old" {
+		t.Fatalf("second contents = %q, want it unchanged", got)
+	}
 }
 
 func TestNewPlanRejectsDuplicateTargets(t *testing.T) {
