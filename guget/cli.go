@@ -793,9 +793,11 @@ type cliPackageRow struct {
 	// manifest asks for. The assessment fields then describe the requested
 	// version, as the TUI's row does. Always false for NuGet.
 	LockfileBehind bool `json:"lockfileBehind"`
-	// Paths are, for a transitive row of an ecosystem other than NuGet,
-	// the shortest chains from the project's declarations to it, as
-	// "a 1.0 > b 2.0 > c 3.0", at most three; left out of other rows.
+	// Paths are, for a transitive row, the shortest chains from the
+	// project's declarations to it, as "a 1.0 > b 2.0 > c 3.0", at most
+	// three; left out of other rows, and of a NuGet transitive row whose
+	// project has no current project.assets.json (dotnet package list
+	// gives no paths).
 	Paths []string `json:"paths,omitempty"`
 }
 
@@ -872,6 +874,76 @@ func restoreCommand(root, project string) string {
 	return "guget restore --project " + nuget.QuoteShellArg(root) + " --file " + nuget.QuoteShellArg(file)
 }
 
+// nugetTransitiveEditReason says why a NuGet transitive row cannot be
+// edited.
+const nugetTransitiveEditReason = "transitive packages are resolved, not directly editable"
+
+// nugetAssetsGraphs are the restored graphs of the snapshot's projects, by
+// project file, read from the project.assets.json files the last restore
+// wrote, as T and why read them. A project whose assets file is missing or
+// out of date has none; its transitive rows come from dotnet package list,
+// without paths, as before.
+func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) map[string]ecosystem.Graph {
+	if len(snapshot.ParsedProjects) == 0 {
+		return nil
+	}
+	// Without a Runner the adapter reads the assets file only; dotnet
+	// package list stays the caller's fallback.
+	adapter := nuget.New(nuget.Options{})
+	adapter.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
+	files := make([]string, len(snapshot.ParsedProjects))
+	for i, project := range snapshot.ParsedProjects {
+		files[i] = project.FilePath
+	}
+	loaded, _ := adapter.Load(snapshot.ProjectDir, files)
+	graphs := make(map[string]ecosystem.Graph)
+	for _, project := range loaded {
+		if project.Imported || ctx.Err() != nil {
+			continue
+		}
+		if g, err := adapter.Graph(ctx, project); err == nil {
+			graphs[project.Manifest] = g
+		}
+	}
+	return graphs
+}
+
+// nugetTransitiveRows are the rows of the packages project gets only
+// transitively in its restored graph g, one for each target framework that
+// resolves the package, each with the paths that bring it in, as other
+// ecosystems' transitive rows have.
+func nugetTransitiveRows(project *msbuild.ParsedProject, g ecosystem.Graph, matches func(string) bool) []cliPackageRow {
+	var rows []cliPackageRow
+	frameworks := g.Frameworks()
+	views := make([]ecosystem.Graph, len(frameworks))
+	for i, framework := range frameworks {
+		views[i] = g.ForFramework(framework)
+	}
+	if len(frameworks) == 0 {
+		// One resolution: the project's one framework names it.
+		frameworks, views = []string{""}, []ecosystem.Graph{g}
+		for framework := range project.TargetFrameworks {
+			frameworks[0] = framework.String()
+		}
+	}
+	for i, view := range views {
+		for n, node := range view.Nodes {
+			if node.Direct || node.Local || node.Name == "" || node.Version == "" || !matches(node.Name) {
+				continue
+			}
+			row := newPackageRow(project, node.Name, frameworks[i])
+			row.ResolvedVersion = stringPtr(node.Version)
+			row.EditReason = stringPtr(nugetTransitiveEditReason)
+			row.Paths, _ = graphPaths(view, n, transitivePathLimit)
+			if row.Paths == nil {
+				row.Paths = []string{}
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
 // packageRows inspects each project with MSBuild and the restored package
 // graph, falling back to declared references when evaluation is unavailable.
 // partial reports that some requested data could not be produced.
@@ -882,6 +954,10 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 	inspector := msbuild.MSBuildInspector{Runner: r.runner}
 	graph := nuget.NuGetGraphInspector{Runner: r.runner}
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
+	var assets map[string]ecosystem.Graph
+	if includeTransitive {
+		assets = nugetAssetsGraphs(ctx, snapshot)
+	}
 	for _, project := range snapshot.ParsedProjects {
 		if ctx.Err() != nil {
 			return rows, warnings, true
@@ -992,14 +1068,16 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			}
 			warnings = append(warnings, warning)
 		}
-		if includeTransitive && graphErr == nil {
+		if g, ok := assets[project.FilePath]; ok {
+			rows = append(rows, nugetTransitiveRows(project, g, matches)...)
+		} else if includeTransitive && graphErr == nil {
 			for _, use := range resolved {
 				if use.Direct || !matches(use.PackageID) {
 					continue
 				}
 				row := newPackageRow(project, use.PackageID, use.TargetFramework)
 				row.ResolvedVersion = stringPtr(use.ResolvedVersion)
-				row.EditReason = stringPtr("transitive packages are resolved, not directly editable")
+				row.EditReason = stringPtr(nugetTransitiveEditReason)
 				rows = append(rows, row)
 			}
 		}

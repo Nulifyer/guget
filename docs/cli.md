@@ -82,7 +82,9 @@ guget list --project ./src --include-transitive --format json
 
 `--include-transitive` adds a row for each package a project installs but
 does not declare, with `direct` set to `false` and `resolvedVersion` set.
-.NET projects take these from restore output. Other ecosystems take them
+.NET projects take these from the `project.assets.json` the last restore
+wrote, as `T` and `why` do, or from `dotnet package list --include-transitive`
+when that file is missing or out of date. Other ecosystems take them
 from the lockfile, or from the package manager's read-only graph command when
 the ecosystem keeps none in a file, such as `go mod graph`. A project whose
 graph cannot be read adds a warning and the command exits 7, as an
@@ -91,9 +93,11 @@ unrestored .NET project does.
 In ecosystems other than NuGet, transitive rows are assessed like declared
 ones, through the project's own registries: a package from a private registry
 or scope is asked about only there and never reaches a public service or
-OSV. `--outdated`, `--vulnerable`, and the other filters apply to them, and
-each transitive row has `paths`: up to three shortest chains from a package
-the project declares, such as `express 4.17.1 > qs 6.7.0`. To fix a
+OSV. `--outdated`, `--vulnerable`, and the other filters apply to them.
+Each transitive row has `paths`: up to three shortest chains from a package
+the project declares, such as `express 4.17.1 > qs 6.7.0`. A .NET row has
+one row per target framework, with that framework's paths, and has no
+`paths` when it comes from `dotnet package list`. To fix a
 vulnerable one, see [fix a vulnerable transitive
 package](#fix-a-vulnerable-transitive-package).
 
@@ -255,7 +259,7 @@ Package rows have these fields:
 | `targetFramework` | Target framework of this row, or `null` when the project declares none. |
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
-| `paths` | For a transitive row in an ecosystem other than NuGet, up to three chains from a declared package, as text. Left out otherwise. |
+| `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise, and for a NuGet row read from `dotnet package list`. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |

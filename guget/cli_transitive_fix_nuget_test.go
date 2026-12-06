@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -234,5 +236,36 @@ func TestUpdateNuGetTransitiveUpdatesTheDeclaredParent(t *testing.T) {
 	}
 	if text := readText(t, app); !strings.Contains(text, `<PackageReference Include="Top" Version="1.1.0" />`) || strings.Contains(text, `Include="Leaf"`) {
 		t.Fatalf("App.csproj:\n%s", text)
+	}
+}
+
+// list --include-transitive gives a NuGet project's transitive packages
+// from the project.assets.json restore wrote, with the paths that bring
+// each one in, as other ecosystems' rows have.
+func TestListNuGetTransitiveRowsHavePaths(t *testing.T) {
+	feed := nugetFixFeed(t)
+	root, _ := nugetFixWorkspace(t, feed.indexURL(), false, false)
+	code, stdout, stderr := runHermetic(t, "list", "--project", root, "--include-transitive", "--format", "json")
+	if code != ExitSuccess && code != ExitPartial {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	var doc listDocument
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+	var leaf *cliPackageRow
+	for i, row := range doc.Packages {
+		if row.Package == "Leaf" {
+			leaf = &doc.Packages[i]
+		}
+	}
+	if leaf == nil {
+		t.Fatalf("no Leaf row: %s\nstderr=%s", stdout, stderr)
+	}
+	if leaf.Direct || leaf.ResolvedVersion == nil || *leaf.ResolvedVersion != "1.0.0" || leaf.TargetFramework == nil || *leaf.TargetFramework != "net8.0" {
+		t.Errorf("Leaf row = %+v", *leaf)
+	}
+	if want := []string{"Top 1.0.0 > Leaf 1.0.0"}; !slices.Equal(leaf.Paths, want) {
+		t.Errorf("Leaf paths = %q, want %q", leaf.Paths, want)
 	}
 }

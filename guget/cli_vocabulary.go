@@ -121,7 +121,7 @@ const ecosystemHelpWidth = 12
 // in step.
 var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	"list": {
-		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props and Directory.Build.props; MSBuild evaluation through dotnet when a value needs it. Transitive packages come from dotnet package list --include-transitive, and T and why read the project.assets.json restore writes (both need a restore). Like dotnet package list."},
+		{"NuGet", "PackageReference items of .csproj, .fsproj, and .vbproj projects, with Directory.Packages.props and Directory.Build.props; MSBuild evaluation through dotnet when a value needs it. Transitive packages, T and why read the project.assets.json restore writes, and list falls back to dotnet package list --include-transitive without it (both need a restore). Like dotnet package list."},
 		{"npm", "package.json and its lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock). Like npm ls --depth=0."},
 		{"LibMan", "libman.json libraries. LibMan has no lockfile and no transitive packages."},
 		{"Go", "go.mod require lines; transitive packages from go mod graph. Like go list -m all."},
