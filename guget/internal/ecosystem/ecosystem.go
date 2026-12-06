@@ -542,6 +542,17 @@ type UpdateBlockers interface {
 	Blockers(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// RemoveRefusals is an adapter that can tell from what Load read, without
+// reading files again, that RemoveDependency refuses a declaration, so the
+// TUI says why before it asks to confirm the removal: NuGet refuses a
+// Directory.Packages.props row that only sets a version, and a
+// PackageDownload.
+type RemoveRefusals interface {
+	// RemoveRefusal is why project.Dependencies[dep] cannot be removed,
+	// in RemoveDependency's words, or "" when it may be.
+	RemoveRefusal(project Project, dep int) string
+}
+
 // Blocker is one declaration that must update first.
 type Blocker struct {
 	// Dep is the declaration's index in the project's Dependencies.

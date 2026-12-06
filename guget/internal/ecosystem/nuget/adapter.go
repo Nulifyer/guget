@@ -82,6 +82,7 @@ func New(opts Options) *Adapter {
 var (
 	_ ecosystem.PackageManager = (*Adapter)(nil)
 	_ ecosystem.UpdateBlockers = (*Adapter)(nil)
+	_ ecosystem.RemoveRefusals = (*Adapter)(nil)
 	_ ecosystem.Refresher      = (*Adapter)(nil)
 )
 

@@ -9,8 +9,8 @@ import (
 )
 
 // d on a row of a shared props file that holds no reference says why it
-// cannot remove it, and writes nothing; a reference the file does hold is
-// removed.
+// cannot remove it before asking, and writes nothing; a reference the file
+// does hold is removed.
 func TestRemoveOnSharedPropsRowExplainsWhatItCannotRemove(t *testing.T) {
 	const props = `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><GlobalPackageReference Include="G" Version="1.0.0"/><PackageVersion Include="Polly" Version="8.4.0"/></ItemGroup></Project>`
 	m, messages, root := newActionTestAppFiles(t, map[string]string{
@@ -28,7 +28,11 @@ func TestRemoveOnSharedPropsRowExplainsWhatItCannotRemove(t *testing.T) {
 		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
 	}
 	selectProjectFile(t, m, central)
-	remove("Polly")
+	m.selectPackageByName("Polly")
+	m.packages.HandleKey(ui.KeyPress(ui.Key{Code: 'd', Text: "d"}))
+	if m.confirmRemove.active {
+		t.Fatal("the version-only row asked to confirm a removal it refuses")
+	}
 	if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Not removed") || !strings.Contains(m.ctx.StatusLine, "Directory.Packages.props only sets Polly's version; remove its reference from a project") {
 		t.Fatalf("version-only row: status=%q", m.ctx.StatusLine)
 	}

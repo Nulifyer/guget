@@ -512,8 +512,8 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
 	d := project.Dependencies[dep]
-	if d.Role == ecosystem.RoleDownload {
-		return nil, fmt.Errorf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
+	if reason := a.RemoveRefusal(project, dep); reason != "" {
+		return nil, errors.New(reason)
 	}
 	parsed, err := a.readAgain(project)
 	if err != nil {
@@ -522,9 +522,6 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 	if project.Imported {
 		// The file's own declaration: remove it there, for every project
 		// that imports it.
-		if !a.declaredForProjects(project, d.Name) {
-			return nil, fmt.Errorf("%s only sets %s's version; remove its reference from a project", parsed.FileName, d.Name)
-		}
 		plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
 			Context:         ctx,
 			StaticOwnership: true,
@@ -549,6 +546,24 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 		return nil, err
 	}
 	return append(changes, a.guards(project, d.Name)...), nil
+}
+
+// RemoveRefusal is why RemoveDependency refuses the declaration before
+// reading any file: a PackageDownload, or a row of an imported file (such
+// as Directory.Packages.props) that only sets the package's version for
+// projects that reference it themselves.
+func (a *Adapter) RemoveRefusal(project ecosystem.Project, dep int) string {
+	if dep < 0 || dep >= len(project.Dependencies) {
+		return ""
+	}
+	d := project.Dependencies[dep]
+	if d.Role == ecosystem.RoleDownload {
+		return fmt.Sprintf("%s is a PackageDownload in %s; guget does not edit it", d.Name, filepath.Base(d.VersionOwner))
+	}
+	if project.Imported && !a.declaredForProjects(project, d.Name) {
+		return fmt.Sprintf("%s only sets %s's version; remove its reference from a project", filepath.Base(project.Manifest), d.Name)
+	}
+	return ""
 }
 
 // declaredForProjects reports whether an imported file declares the

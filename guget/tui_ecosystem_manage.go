@@ -544,6 +544,9 @@ func (m *App) ecoRemoveRefs(e *ecoRow) []ecoRef {
 }
 
 func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
+	if problem := ecoRemoveRefusal(m.ecoRemoveRefs(row.eco)); problem != "" {
+		return m.refusalStatus("Not removed", problem)
+	}
 	if m.actionBusy() && !m.workspaceStale {
 		return m.queueRemoveConfirm(row)
 	}
@@ -554,6 +557,30 @@ func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
 	m.confirmRemove.ecoRefs = m.ecoRemoveRefs(row.eco)
 	m.ctx.StatusLine = ""
 	return nil
+}
+
+// ecoRemoveRefusal is why d removes nothing of refs, known before asking
+// (ecosystem.RemoveRefusals): every declaration the removal would remove
+// itself is refused. The first one's reason is given.
+func ecoRemoveRefusal(refs []ecoRef) string {
+	first := ""
+	for i, ref := range refs {
+		if removedWith(refs, i) {
+			continue
+		}
+		refusals, ok := ref.project.adapter.(ecosystem.RemoveRefusals)
+		if !ok {
+			return ""
+		}
+		reason := refusals.RemoveRefusal(ref.project.project, ref.index)
+		if reason == "" {
+			return ""
+		}
+		if first == "" {
+			first = reason
+		}
+	}
+	return first
 }
 
 func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
