@@ -504,6 +504,26 @@ func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
 	}
 }
 
+// A save that lockfile steps follow logs no "Saved" line of its own: the
+// action's history entry ends with the whole result, lockfile included,
+// and a line counting the files before the lockfile would contradict it.
+func TestSaveFollowedByALockfileStepLogsNoSavedLine(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	saved := logging.Current()
+	t.Cleanup(func() { logging.Restore(saved) })
+	var out syncBuffer
+	logging.SetOutput(&out)
+	logging.SetLevel(logging.LevelInfo)
+	m.HandleEvent(writeResultMsg{written: 1, summary: "✓ Updated react to 19.3.1 (1 file)", moves: []lockfileRefresh{{lockfile: "bun.lock", commands: []ecosystem.Command{{Argv: []string{"bun", "install", "--lockfile-only"}}}}}})
+	if strings.Contains(out.String(), "Saved:") {
+		t.Fatalf("log:\n%s", out.String())
+	}
+	m.HandleEvent(writeResultMsg{written: 1, summary: "✓ Updated requests to 2.34.2 (1 file)"})
+	if !strings.Contains(out.String(), "Saved: Updated requests to 2.34.2 (1 file)") {
+		t.Fatalf("a save with no lockfile step:\n%s", out.String())
+	}
+}
+
 // A removal confirmed with y is in the history as d and what it did, not
 // as the key that confirmed it (report P4).
 func TestHistoryNamesTheRemovalNotTheConfirmingKey(t *testing.T) {

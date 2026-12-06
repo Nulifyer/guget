@@ -404,7 +404,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			if msg.summary != "" {
 				status = msg.summary
 			}
-			if msg.written > 0 {
+			if msg.written > 0 && len(msg.moves) > 0 {
+				// The lockfile steps that follow end the action's history
+				// entry with the whole result, lockfile included; a "Saved"
+				// line now would count the files before the lockfile.
+			} else if msg.written > 0 {
 				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")) {
 					logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
 				}
