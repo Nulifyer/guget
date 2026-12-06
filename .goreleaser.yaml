@@ -19,8 +19,18 @@ builds:
     goarch:
       - amd64
       - arm64
+    # No build machine's paths in the binary: stack traces name module
+    # paths, and the same source builds the same binary anywhere.
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X main.version={{.Version}}
+    hooks:
+      post:
+        # Authenticode-sign guget.exe before it is archived and checksummed,
+        # when the release workflow configured signing; otherwise nothing.
+        - cmd: bash .scripts/sign-windows.sh "{{ .Path }}" "{{ .Os }}"
+          output: true
 
 archives:
   - formats: [tar.gz]
