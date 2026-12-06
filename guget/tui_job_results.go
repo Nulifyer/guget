@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -433,6 +434,9 @@ func (m *App) projectProblem(p *ecoProject) string {
 // else the first line that reports an error, else the first line, else
 // how the tool ended. Prefixes that only name the tool are dropped.
 func toolErrorLine(tail []string, err error) string {
+	if conflict := npmConflict(tail); conflict != "" {
+		return conflict
+	}
 	for _, line := range tail {
 		if _, message, ok := strings.Cut(line, "Error: "); ok && strings.TrimSpace(message) != "" {
 			return strings.TrimSpace(message)
@@ -460,6 +464,39 @@ func toolErrorLine(tail []string, err error) string {
 	}
 	if err != nil {
 		return err.Error()
+	}
+	return ""
+}
+
+// npmPeer is npm's line under "Could not resolve dependency:":
+// peer react@"^18.0.0" from @tanstack/react-query@5.24.1.
+var npmPeer = regexp.MustCompile(`^(peer\s+)?(\S+?)@"([^"]*)" from (\S+)$`)
+
+// npmConflict names the package behind npm's ERESOLVE, which its first
+// line does not: "@tanstack/react-query@5.24.1 needs peer react@^18.0.0".
+// Empty when the output is not an ERESOLVE or does not say.
+func npmConflict(tail []string) string {
+	if !slices.ContainsFunc(tail, func(line string) bool { return strings.Contains(line, "ERESOLVE") }) {
+		return ""
+	}
+	for i, line := range tail {
+		if !strings.Contains(line, "Could not resolve dependency:") || i+1 == len(tail) {
+			continue
+		}
+		next := tail[i+1]
+		for _, prefix := range []string{"npm error ", "npm ERR! "} {
+			if _, rest, ok := strings.Cut(next, prefix); ok {
+				next = rest
+				break
+			}
+		}
+		next = strings.TrimSpace(next)
+		if match := npmPeer.FindStringSubmatch(next); match != nil {
+			return fmt.Sprintf("%s needs %s%s@%s", match[4], match[1], match[2], match[3])
+		}
+		if next != "" {
+			return "could not resolve " + next
+		}
 	}
 	return ""
 }

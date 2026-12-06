@@ -341,6 +341,10 @@ func TestFailureTextLeadsWithWhatHappened(t *testing.T) {
 		{[]string{"    Updating crates.io index", "error: failed to get `regex` as a dependency of package `indexer v0.1.0`"}, "failed to get `regex` as a dependency of package `indexer v0.1.0`"},
 		{[]string{"go: github.com/spf13/cobra@v1.10.2: no such host"}, "go: github.com/spf13/cobra@v1.10.2: no such host"},
 		{nil, "exit status 1"},
+		// An ERESOLVE names the package npm's next lines blame (report P6).
+		{[]string{"npm error code ERESOLVE", "npm error ERESOLVE could not resolve", "npm error", "npm error While resolving: @tanstack/react-query@5.24.1", "npm error Found: react@19.3.1", "npm error", "npm error Could not resolve dependency:", `npm error peer react@"^18.0.0" from @tanstack/react-query@5.24.1`, "npm error node_modules/@tanstack/react-query"}, "@tanstack/react-query@5.24.1 needs peer react@^18.0.0"},
+		{[]string{"npm ERR! code ERESOLVE", "npm ERR! ERESOLVE unable to resolve dependency tree", "npm ERR! Could not resolve dependency:", `npm ERR! dev eslint@"^8.0.0" from the root project`}, `could not resolve dev eslint@"^8.0.0" from the root project`},
+		{[]string{"npm error code ERESOLVE", "npm error ERESOLVE could not resolve"}, "ERESOLVE could not resolve"},
 	} {
 		if got := toolErrorLine(test.tail, errors.New("exit status 1")); got != test.want {
 			t.Errorf("toolErrorLine(%q) = %q, want %q", test.tail, got, test.want)
