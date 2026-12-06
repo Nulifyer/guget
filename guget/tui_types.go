@@ -334,6 +334,9 @@ type depTreeOverlay struct {
 	// command running for it, from since, for the loading line.
 	target, command string
 	since           time.Time
+	// action is T's history entry, its commands' steps, while T's work
+	// runs; closing the overlay first ends it as stopped.
+	action *history.Action
 }
 
 type releaseNotesTab int

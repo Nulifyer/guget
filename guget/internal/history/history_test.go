@@ -147,6 +147,37 @@ func TestRunningRowsSayWhatRunsAndHowLongItIsSilent(t *testing.T) {
 	}
 }
 
+// A settled action is an expected state its note explains: the failed
+// probe keeps its exit status, not its output, and the entry is not an
+// error.
+func TestSettledActionDropsTheFailedOutputAndSucceeds(t *testing.T) {
+	clock := newClock()
+	a := New("T", "dependency tree Shop.Api.csproj", clock.now)
+	a.Hold()
+	a.StartStep("dotnet --version", "").End(Succeeded, "", nil)
+	clock.advance(time.Second)
+	a.StartStep("dotnet package list", "").End(Failed, "exit 1", []string{"{", `  "version": 1,`, "}"})
+	a.Note(logging.LevelInfo, "Shop.Api.csproj is not restored: obj/project.assets.json does not exist")
+	a.Settle()
+	if !a.Release() {
+		t.Fatal("the settled action did not end with its last job")
+	}
+	view := a.View()
+	if view.Outcome != Succeeded || view.Outcome.Level() != logging.LevelInfo {
+		t.Fatalf("outcome %v", view.Outcome)
+	}
+	got := plain(view, Format{}, 80)
+	want := strings.Join([]string{
+		"22:38:24  T      dependency tree Shop.Api.csproj                     1s  ✓",
+		"   ✓ dotnet --version                                               0ms",
+		"   ✗ dotnet package list                                            0ms  exit 1",
+		"   · Shop.Api.csproj is not restored: obj/project.assets.json does not exist",
+	}, "\n")
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestNilActionAndStepDoNothing(t *testing.T) {
 	var a *Action
 	step := a.StartStep("x", "")

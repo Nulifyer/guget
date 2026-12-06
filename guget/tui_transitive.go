@@ -40,8 +40,12 @@ type ecoTransitiveReport struct {
 // assessEcoTransitive assesses the packages of g that p does not declare,
 // through p's adapter and under its privacy rule, and plans a fix for each
 // vulnerable one. It asks registries and reads files; it runs no program
-// and changes nothing, and it never runs on the event loop.
+// and changes nothing, and it never runs on the event loop. The plans
+// share one plan cache, so what an adapter must evaluate about p (NuGet's
+// MSBuild evaluation of the project file) it evaluates once per T, not
+// once per vulnerable package.
 func assessEcoTransitive(ctx context.Context, p *ecoProject, g ecosystem.Graph) ecoTransitiveReport {
+	ctx = ecosystem.WithPlanCache(ctx)
 	set := newTransitiveSet(p, g, nil)
 	report := ecoTransitiveReport{assessed: len(set.project.project.Dependencies), vulnerable: map[int]bool{}}
 	if report.assessed == 0 {
@@ -98,6 +102,26 @@ func severityRank(severity string) int {
 	return 0
 }
 
+// transitiveSummary is what T found, for its history entry: "2 vulnerable
+// transitive · 14 transitive packages assessed".
+func transitiveSummary(r ecoTransitiveReport) string {
+	tally := transitiveTally(r)
+	if vulnerable := len(r.findings) + r.unplanned; vulnerable > 0 {
+		return fmt.Sprintf("%d vulnerable transitive · %s", vulnerable, tally)
+	}
+	return tally + "; none is vulnerable"
+}
+
+// transitiveTally is how many transitive packages T assessed, and how many
+// of them it could not check.
+func transitiveTally(r ecoTransitiveReport) string {
+	tally := fmt.Sprintf("%s assessed", plural(r.assessed, "transitive package"))
+	if r.failed > 0 {
+		tally += fmt.Sprintf(", %d not checked", r.failed)
+	}
+	return tally
+}
+
 // renderEcoTransitive is the vulnerable transitive packages above T's tree:
 // a tally, then each package with the path that brings it in and its fix
 // plan, best first. The fix guget update PACKAGE applies is marked; a fix
@@ -107,10 +131,7 @@ func severityRank(severity string) int {
 // the workspace: the command runs as printed from the workspace's folder.
 func renderEcoTransitive(r ecoTransitiveReport, file string, width int) string {
 	vulnerable := len(r.findings) + r.unplanned
-	tally := fmt.Sprintf("%s assessed", plural(r.assessed, "transitive package"))
-	if r.failed > 0 {
-		tally += fmt.Sprintf(", %d not checked", r.failed)
-	}
+	tally := transitiveTally(r)
 	if vulnerable == 0 {
 		return styleMuted.Render(tally+"; none is vulnerable") + "\n"
 	}

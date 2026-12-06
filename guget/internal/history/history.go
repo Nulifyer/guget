@@ -160,6 +160,26 @@ func (a *Action) Finish(outcome Outcome) {
 	a.version.Add(1)
 }
 
+// Settle ends the action as an expected state that its notes explain, not
+// as a failure: a step that failed keeps its exit status but not its
+// output, and the action ends succeeded. T reads the graph of a project
+// that is not restored with a command that fails; the note saying to
+// restore is the whole story, and the command's output only repeats it.
+func (a *Action) Settle() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	for _, item := range a.items {
+		if item.Step != nil && item.Step.Outcome == Failed {
+			item.Step.Tail = nil
+		}
+	}
+	a.mu.Unlock()
+	a.version.Add(1)
+	a.Finish(Succeeded)
+}
+
 func (a *Action) stepsOutcome() Outcome {
 	seen := map[Outcome]bool{}
 	for _, item := range a.items {

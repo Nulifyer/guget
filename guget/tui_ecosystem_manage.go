@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/releasenotes"
@@ -59,6 +60,9 @@ type ecoTreeReadyMsg struct {
 	// next, when set, is more work for the same overlay: T assesses the
 	// transitive packages after it shows the tree.
 	next ui.Effect
+	// summary ends T's history entry when its work is done: what the
+	// assessment found.
+	summary string
 }
 
 // ecoPackageKey names one package of one registry in the cache.
@@ -1005,10 +1009,18 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 // shown, the transitive packages are assessed in the background: the
 // vulnerable ones are marked in the tree and listed above it with their
 // fix plans.
+//
+// T is one entry of the history, "T  dependency tree App.csproj", with
+// the commands its work runs (dotnet package list, an MSBuild evaluation
+// for a fix plan) as its steps, and what it found as its note.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
 	m.depTree.target = m.workspacePath(p.project.Manifest)
+	action := m.actionFor("dependency tree " + ecoProjectName(p))
+	action.Hold()
+	m.depTree.action = action
+	m.depTree.ctx = history.WithAction(m.depTree.ctx, action)
 	requestID, ctx := m.depTree.requestID, m.depTree.ctx
 	selected := ""
 	if m.packages.cursor < len(m.packages.rows) {
@@ -1058,7 +1070,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }}
+			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }, summary: transitiveSummary(report)}
 		}
 		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess}
 	}
@@ -1093,6 +1105,15 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 			s.notice = true
 		}
 		s.err = fmt.Errorf("%s", problem)
+		if s.notice {
+			// The history keeps guget's sentence, not the output of
+			// the command that found the project unrestored.
+			m.endTreeAction(s, history.Succeeded, problem)
+		} else {
+			m.endTreeAction(s, history.Failed, problem)
+		}
+	} else if msg.next == nil {
+		m.endTreeAction(s, history.Running, msg.summary)
 	}
 	if msg.title != "" {
 		s.title = msg.title
@@ -1107,6 +1128,25 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 		return nil
 	}
 	return msg.next
+}
+
+// endTreeAction ends T's history entry, once, with text as its last note:
+// as its steps add up (Running), as an expected state that text explains
+// (Succeeded, which drops a failed command's output: history.Settle),
+// failed, or stopped.
+func (m *App) endTreeAction(s *depTreeOverlay, outcome history.Outcome, text string) {
+	action := s.action
+	if action == nil {
+		return
+	}
+	s.action = nil
+	switch outcome {
+	case history.Succeeded:
+		action.Settle()
+	case history.Stopped:
+		action.Finish(history.Stopped)
+	}
+	m.logActionEnd(action, text, outcome == history.Failed)
 }
 
 // transitiveCheckingLine heads T's tree while its transitive packages are

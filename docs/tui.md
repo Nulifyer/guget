@@ -545,7 +545,8 @@ override. The first fix the package manager can make is marked with the
 command that applies it, such as `guget update System.Text.Json --file
 src/Shop.Api/Shop.Api.csproj`, which runs as printed from the workspace's
 folder; a long command goes on lines of its own instead of being cut. A fix
-it cannot make says why. See [fix a
+it cannot make says why. Planning the fixes runs at most one MSBuild
+evaluation per project, however many packages are vulnerable. See [fix a
 vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
 for what each ecosystem supports.
 
@@ -608,7 +609,10 @@ lockfile, is one entry: the time it started, the key, what it does, how long
 it took, and how it ended. The commands it ran are listed under it, each with
 its folder, duration and outcome, and a command that failed shows its last
 lines of output, up to 40, under it. Paths inside the workspace are written
-relative to it.
+relative to it. `T` is one entry too, `T  dependency tree Shop.Api.csproj`,
+with the commands it ran under it and what it found; on a project that is
+not restored it ends with the one line that says to press `r`, not with
+dotnet's output.
 
 ```text
 22:38:24  R      restore all                                    14s  ✗

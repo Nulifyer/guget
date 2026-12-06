@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
@@ -377,8 +378,15 @@ func declarationProblem(project *msbuild.ParsedProject, packageID string) error 
 
 // evaluatedMutationProject resolves conditional imports for every framework.
 // Source edits still require a unique unconditional literal declaration.
+//
+// Under a plan cache (ecosystem.WithPlanCache) the project is evaluated
+// once for all the plans made under it: T plans a fix for each vulnerable
+// package of a project, and each would otherwise run MSBuild again on the
+// same unchanged files.
 func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*msbuild.ParsedProject, error) {
-	snapshot, err := (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
+	snapshot, err := ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+project.FilePath, func() (msbuild.ProjectSnapshot, error) {
+		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, EvaluationError{err})
 	}

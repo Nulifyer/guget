@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -43,6 +44,9 @@ func newDepTreeOverlay(m *App, title string, loading bool) depTreeOverlay {
 func (s *depTreeOverlay) closeOverlay() {
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.action != nil && s.app != nil {
+		s.app.endTreeAction(s, history.Stopped, "stopped")
 	}
 	if s.app != nil {
 		s.sectionBase.closeOverlay()

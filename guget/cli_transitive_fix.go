@@ -94,6 +94,8 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	doc.Fixes = []fixRow{}
 	metaCtx, cancel := metadataContext(ctx, inv)
 	defer cancel()
+	// Each project is evaluated once for all of its fix plans.
+	metaCtx = ecosystem.WithPlanCache(metaCtx)
 	if version == "" {
 		var projects []*ecoProject
 		for _, set := range found {
