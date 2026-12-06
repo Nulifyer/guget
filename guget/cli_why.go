@@ -201,7 +201,7 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 				steps := make([]whyStep, len(path))
 				text := make([]string, len(path))
 				for j, node := range path {
-					steps[j] = whyStep{Name: view.graph.Nodes[node].Name, Version: view.graph.Nodes[node].Version}
+					steps[j] = whyStep{Name: view.graph.Nodes[node].Name, Version: view.graph.Nodes[node].ShownVersion()}
 					text[j] = strings.TrimSpace(steps[j].Name + " " + steps[j].Version)
 				}
 				last := steps[len(steps)-1]

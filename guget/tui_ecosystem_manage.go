@@ -1269,9 +1269,13 @@ func renderEcoWhy(name string, why *ecoWhyPaths, width int) string {
 			var parts []string
 			for k, node := range path {
 				n := group.graph.Nodes[node]
-				part := styleText.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+				version := ""
+				if v := n.ShownVersion(); v != "" {
+					version = " " + styleSubtle.Render(v)
+				}
+				part := styleText.Render(n.Name) + version
 				if k == len(path)-1 {
-					part = styleAccent.Render(n.Name) + " " + styleSubtle.Render(n.Version)
+					part = styleAccent.Render(n.Name) + version
 				}
 				parts = append(parts, part)
 			}
@@ -1419,11 +1423,18 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 // A long name is cut before the version is, so a narrow overlay still
 // shows which version was resolved.
 func ecoGraphLine(prefix string, node ecosystem.GraphNode, suffix string, width int) string {
-	name := node.Name
-	if room := width - text.StringWidth(prefix) - 1 - text.StringWidth(node.Version) - text.StringWidth(suffix); room < text.StringWidth(name) {
+	name, version := node.Name, node.ShownVersion()
+	gap := 0
+	if version != "" {
+		gap = 1
+	}
+	if room := width - text.StringWidth(prefix) - gap - text.StringWidth(version) - text.StringWidth(suffix); room < text.StringWidth(name) {
 		name = truncate(name, max(1, room))
 	}
-	line := prefix + styleText.Render(name) + " " + styleSubtle.Render(node.Version)
+	line := prefix + styleText.Render(name)
+	if version != "" {
+		line += " " + styleSubtle.Render(version)
+	}
 	if suffix != "" {
 		line += styleMuted.Render(suffix)
 	}

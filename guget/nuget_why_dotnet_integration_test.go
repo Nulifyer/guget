@@ -77,7 +77,7 @@ func TestWhyPathsMatchDotnetNuGetWhy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("dotnet nuget why %s %s: %v\n%s", name, pkg, err, output)
 			}
-			want := dotnetWhyPaths(output, pkg)
+			want := dotnetWhyPaths(output, pkg, "Lib")
 			got := gugetWhyPaths(document, name, project.frameworks)
 			t.Logf("%s %s: %q", name, pkg, want)
 			if !slices.Equal(got, want) {
@@ -129,7 +129,9 @@ func writeDependencyPackage(t *testing.T, feed, id, version string, deps map[str
 // dotnetWhyPaths reads dotnet nuget why's trees as sorted
 // "framework: A 1.0.0 > B 2.0.0" lines, one per framework and path to pkg.
 // Frameworks whose trees are the same are listed together above one tree.
-func dotnetWhyPaths(output, pkg string) []string {
+// A project reference among projects is named alone: SDK 10.0.1xx prints
+// it with the project's version, 10.0.4xx without, and guget shows none.
+func dotnetWhyPaths(output, pkg string, projects ...string) []string {
 	var paths []string
 	var frameworks []string
 	collecting := false // the next [framework] line starts a new group
@@ -158,7 +160,10 @@ func dotnetWhyPaths(output, pkg string) []string {
 		depth := (indent - top) / 4
 		collecting = false
 		name, version, _ := strings.Cut(strings.TrimSpace(line[branch+len("── "):]), " (v")
-		step := name + " " + strings.TrimSuffix(version, ")")
+		step := name
+		if version != "" && !slices.Contains(projects, name) {
+			step += " " + strings.TrimSuffix(version, ")")
+		}
 		stack = append(stack[:depth], step)
 		if strings.EqualFold(name, pkg) {
 			for _, framework := range frameworks {

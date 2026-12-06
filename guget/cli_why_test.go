@@ -110,9 +110,9 @@ func TestWhyNuGetShowsPathsFromTheAssetsFile(t *testing.T) {
 	}
 	want := []string{
 		"net8.0: Top 1.0.0 > Leaf 1.0.0",
-		"net8.0: Lib 1.0.0 > Mid 1.0.0 > Leaf 1.0.0",
+		"net8.0: Lib > Mid 1.0.0 > Leaf 1.0.0",
 		"net9.0: Top 1.0.0 > Leaf 2.0.0",
-		"net9.0: Lib 1.0.0 > Mid 1.0.0 > Leaf 2.0.0",
+		"net9.0: Lib > Mid 1.0.0 > Leaf 2.0.0",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("paths:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

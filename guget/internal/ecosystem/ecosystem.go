@@ -1037,6 +1037,16 @@ type GraphNode struct {
 	Requires []Edge `json:"requires,omitempty"`
 }
 
+// ShownVersion is the version a path shows for n: none for a Local
+// project, whose version is not a package version (dotnet nuget why shows
+// a project reference by name alone).
+func (n GraphNode) ShownVersion() string {
+	if n.Local {
+		return ""
+	}
+	return n.Version
+}
+
 // Edge is one dependency from a GraphNode to another.
 type Edge struct {
 	// Node is the index of the required node in the same Graph.
