@@ -492,11 +492,19 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 		if w.restores && err == nil {
 			changed = result.Changed
 		}
-		moves := w.moves
+		moves, movesDone := w.moves, w.movesDone
 		if err == nil && len(result.Changed) > 0 && w.refresh != nil {
 			// Planned from the files as written: the edits' lockfiles
 			// follow them in the same action.
-			moves = append(slices.Clone(moves), w.refresh()...)
+			refresh := w.refresh()
+			moves = append(slices.Clone(moves), refresh...)
+			if movesDone == "" {
+				// Once they succeed, the count takes them in: package.json
+				// and package-lock.json are 2 files.
+				if lockfiles := lockfilesWritten(refresh, result.Changed); lockfiles > 0 {
+					movesDone = strings.TrimPrefix(w.summary(len(result.Changed)+lockfiles), "✓ ")
+				}
+			}
 		}
 		subject := w.movesSubject
 		if len(moves) > 0 {
@@ -510,12 +518,24 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			reload:       len(result.Changed) > 0,
 			selection:    selection,
 			moves:        moves,
-			movesDone:    w.movesDone,
+			movesDone:    movesDone,
 			movesSubject: subject,
 			savedAs:      w.savedAs,
 			touched:      w.touched,
 		}
 	}
+}
+
+// lockfilesWritten counts the lockfiles that steps update and the edits
+// did not write themselves; restores are not counted.
+func lockfilesWritten(steps []lockfileRefresh, changed []string) int {
+	var paths []string
+	for _, step := range steps {
+		if !step.restores && step.path != "" && !slices.Contains(changed, step.path) && !slices.Contains(paths, step.path) {
+			paths = append(paths, step.path)
+		}
+	}
+	return len(paths)
 }
 
 // ecoLockfileHint says how to make touched ready to build after an edit,

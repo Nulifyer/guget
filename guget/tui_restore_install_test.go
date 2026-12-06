@@ -122,7 +122,9 @@ func TestUpdateOfAnNPMRangeUpdatesTheLockfileOnce(t *testing.T) {
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated alpha to 2.0.0") || !strings.HasSuffix(status, "; r restores") {
+	// The lockfile came along: package.json and package-lock.json (report
+	// P5).
+	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (2 files); r restores" {
 		t.Errorf("status %q", status)
 	}
 }
