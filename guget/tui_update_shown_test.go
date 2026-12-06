@@ -15,19 +15,20 @@ import (
 
 // shownApp is a workspace of npm, Cargo, and Python projects: on All
 // Projects, Ctrl+U finds left-pad and react (npm) and regex (Cargo) behind
-// their update target, a Cargo pin behind it too, and an npm exact version
-// that only Ctrl+A moves. Reloads are off (no sender), so each update's
-// write is the whole of it.
+// their update target, a Cargo pin behind it too, and lodash, whose only
+// newer version needs a newer Node.js, which only Ctrl+A moves; so does
+// react's next major. Reloads are off (no sender), so each update's write
+// is the whole of it.
 func shownApp(t *testing.T) (*App, string) {
 	t.Helper()
 	m, root := newEcoFilesApp(t, map[string]string{
-		"web/package.json":    `{"name":"web","dependencies":{"left-pad":"^1.0.0","react":"^18.0.0","lodash":"4.17.20"}}`,
+		"web/package.json":    `{"name":"web","dependencies":{"left-pad":"^1.0.0","react":"^18.0.0","lodash":"^4.17.20"}}`,
 		"rust/Cargo.toml":     "[package]\nname = \"rust\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"=1.0.0\"\nregex = \"1.0.0\"\n",
 		"py/requirements.txt": "requests==2.31.0\n",
 	}, map[string][]string{
 		"left-pad": {"1.3.0", "1.0.0"},
-		"react":    {"19.0.0", "18.3.1", "18.0.0"},
-		"lodash":   {"4.18.1", "4.17.20"},
+		"react":    {"19.0.0~x", "18.3.1", "18.0.0"},
+		"lodash":   {"5.0.0~x", "4.17.20"},
 		"serde":    {"2.0.0", "1.5.0", "1.0.0"},
 		"regex":    {"1.5.0", "1.0.0"},
 		"requests": {"2.31.0"},
@@ -80,7 +81,7 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 		t.Fatalf("the run did not end: queue %d saving %v", len(m.actionQueue), m.ctx.Saving)
 	}
 	web := readFile(t, filepath.Join(root, "web/package.json"))
-	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^18.3.1"`, `"lodash":"4.17.20"`} {
+	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^18.3.1"`, `"lodash":"^4.17.20"`} {
 		if !strings.Contains(web, want) {
 			t.Errorf("package.json lacks %s:\n%s", want, web)
 		}
@@ -109,21 +110,23 @@ func TestCtrlUUpdatesEveryOutdatedPackageShown(t *testing.T) {
 	}
 }
 
-// Ctrl+A also moves what only a moves: the npm exact version and react's
-// next major; y confirms from either button.
+// Ctrl+A also moves what only a moves: the versions the projects' Node.js
+// cannot run, lodash's and react's next majors; y confirms from either
+// button.
 func TestCtrlAUpdatesToLatestStable(t *testing.T) {
 	m, root := shownApp(t)
 	m.HandleEvent(ctrl('a'))
 	if !m.confirmShown.active || len(m.confirmShown.plan.rows) != 4 {
 		t.Fatalf("ctrl+a plan %+v", m.confirmShown.plan)
 	}
-	// The question says what it knows: react moves to its next major.
-	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 major version") {
+	// The question says what it knows: react and lodash move to their next
+	// majors.
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "2 major versions") {
 		t.Fatalf("question lacks the major move:\n%s", frame)
 	}
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 	web := readFile(t, filepath.Join(root, "web/package.json"))
-	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^19.0.0"`, `"lodash":"4.18.1"`} {
+	for _, want := range []string{`"left-pad":"^1.3.0"`, `"react":"^19.0.0"`, `"lodash":"^5.0.0"`} {
 		if !strings.Contains(web, want) {
 			t.Errorf("package.json lacks %s:\n%s", want, web)
 		}
@@ -181,7 +184,7 @@ func TestEscStopsCtrlU(t *testing.T) {
 	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
 	projects, _ := a.Load(cargoRoot, []string{filepath.Join(cargoRoot, "Cargo.toml")})
 	p := &ecoProject{adapter: a, project: projects[0],
-		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+		assessments: []ecosystem.Assessment{{Versions: serdeMoveVersions(a.Versioning())}}}
 	m.eco.projects = []*ecoProject{p}
 	m.refreshProjectItems()
 	m.selectProjectByKey("")

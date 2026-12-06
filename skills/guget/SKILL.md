@@ -89,9 +89,9 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
 
    | Value | NuGet target | Other ecosystems |
    |---|---|---|
-   | `compatible-stable` (default) | Newest stable version every target framework of the affected projects can use. | Newest version the declared range allows. |
-   | `compatible` | Same, prereleases included. | Same as `compatible-stable`. |
-   | `stable` | Newest stable version whatever its frameworks; what `dotnet package update` writes and `dotnet list package --outdated` reports. | The latest version, outside the range if need be. |
+   | `compatible-stable` (default) | Newest stable version every target framework of the affected projects can use. | Newest stable version the project's platform can use (`engines.node`, `rust-version`, `requires-python`), past the declared range and across majors; the range keeps its style (`^4.18.0` becomes `^5.3.0`). A pip constraints file still limits it; Go stays on the module's major. |
+   | `compatible` | Same, prereleases included. | Same, prereleases included. |
+   | `stable` | Newest stable version whatever its frameworks; what `dotnet package update` writes and `dotnet list package --outdated` reports. | The latest version, whatever the project's platform can use. |
 
    - **NuGet prereleases:** a reference on a prerelease (its requested version or range lower bound is a prerelease) is offered newer prereleases until a stable version newer than it is listed, then the newest stable. Under `compatible` it keeps getting the newest version, prereleases included.
    - **Other ecosystems:** each ecosystem's own rules decide which versions are prereleases.

@@ -1114,13 +1114,20 @@ func TestGraphMatchesTheTool(t *testing.T) {
 
 // TestAssessMatchesNpmOutdated installs old exact versions, widens the
 // ranges, and compares what updates.Choose offers from guget's assessment
-// with npm outdated. npm picks the wanted version the way npm install
-// does: the latest tag when the range allows it, a version that is not
-// deprecated over one that is. guget's u takes the newest version the
-// range allows instead (the update-target policy), so wanted must be a
-// listed version the range matches, and u may pass it only for one of
-// those two preferences. a is capped by the latest tag, so it equals npm's
-// latest.
+// with npm outdated.
+//
+// u leaves the range (Info.UpdatePastSpec), so its native notion is npm
+// outdated's latest: the latest tag, or a newer version the range itself
+// allows, which npm update could install. a is capped by the latest tag,
+// so it equals npm's latest.
+//
+// Inside the range, the choice that decides npm update's lockfile move is
+// compared with wanted. npm picks wanted the way npm install does: the
+// latest tag when the range allows it, a version that is not deprecated
+// over one that is. guget's in-range choice takes the newest version the
+// range allows instead, so wanted must be a listed version the range
+// matches, and the choice may pass it only for one of those two
+// preferences.
 func TestAssessMatchesNpmOutdated(t *testing.T) {
 	e := newToolEnv(t, "npm", startOracleRegistry(t))
 	pins := map[string][2]string{
@@ -1167,14 +1174,21 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 			t.Errorf("%s: %s", dep.Name, got.Err)
 			continue
 		}
-		o := updates.Choose(updates.Input{
+		in := updates.Input{
 			V:           Versioning{},
 			Versions:    got.Versions,
 			Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
 			Recommended: got.Recommended,
-		}, updates.CompatibleStable)
+		}
+		o := updates.Choose(in, updates.CompatibleStable) // inside the range
+		in.PastSpec = a.Info().UpdatePastSpec
+		u := updates.Choose(in, updates.CompatibleStable)
 		if o.Latest != want.Latest {
 			t.Errorf("%s %s: guget's latest %q, npm outdated latest %q", dep.Name, dep.Spec, o.Latest, want.Latest)
+		}
+		if inRange, _ := (Versioning{}).Matches(dep.EffectiveSpec, u.Candidate); u.Candidate != want.Latest &&
+			(!inRange || !ecosystem.Newer(Versioning{}, u.Candidate, want.Latest)) {
+			t.Errorf("%s %s: u's target %q, npm outdated latest %q", dep.Name, dep.Spec, u.Candidate, want.Latest)
 		}
 		wanted := listed(got.Versions, want.Wanted)
 		if m, _ := (Versioning{}).Matches(dep.EffectiveSpec, want.Wanted); wanted == nil || wanted.Unlisted || !m {

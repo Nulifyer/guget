@@ -39,14 +39,15 @@ func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
 }
 
 // An update the package manager makes in the lockfile alone says so: the
-// lockfile moves and the manifest keeps its requirement. The a key, which
-// leaves the requirement, still rewrites the manifest, and Guget brings the
-// lockfile along after it.
+// lockfile moves and the manifest keeps its requirement. u's target stays
+// inside the requirement here because serde 2.0.0 needs a newer Rust. The a
+// key, which leaves the requirement, still rewrites the manifest, and Guget
+// brings the lockfile along after it.
 func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"Cargo.toml": moveManifest,
 		"Cargo.lock": moveLock,
-	}, map[string][]string{"serde": {"2.0.0", "1.0.200", "1.0.193", "1.0.190"}})
+	}, map[string][]string{"serde": {"2.0.0~x", "1.0.200", "1.0.193", "1.0.190"}})
 	row := m.packages.rows[rowNamed(t, m, "serde")]
 	p := row.eco.project()
 	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")

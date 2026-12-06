@@ -522,9 +522,12 @@ type Info struct {
 	// Registries shortens public registry hosts for a narrow Source column,
 	// such as "registry.npmjs.org" to "npmjs".
 	Registries map[string]string
-	// UpdatePastSpec is true for an ecosystem whose specs name one exact
-	// version and whose own tools update across majors (LibMan, Maven): an
-	// update may then leave the spec, where elsewhere it stays inside it.
+	// UpdatePastSpec is true for an ecosystem where u is the newest version
+	// the project's platforms can use, whatever the spec allows: an update
+	// past the spec rewrites it in its own style (^4.18.0 becomes ^5.3.0,
+	// ==2.28.0 becomes ==2.34.2). Every ecosystem but Go sets it. Go's
+	// require line is already a minimum, and a new major is another module
+	// path, so u there stays on the module's major.
 	UpdatePastSpec bool
 	// Help is the ecosystem's rows of the help table: what each guget verb
 	// does here, and the native command it stands for.

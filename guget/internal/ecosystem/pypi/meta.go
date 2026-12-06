@@ -11,6 +11,9 @@ func (a *Adapter) Info() ecosystem.Info {
 			"requirements*.in", "*requirements.in",
 		},
 		Registries: map[string]string{"pypi.org": "pypi"},
+		// u is the newest version requires-python allows; pip constraints
+		// files still limit it (updates.Floor.Constraints).
+		UpdatePastSpec: true,
 	}
 }
 

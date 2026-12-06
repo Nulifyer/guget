@@ -221,20 +221,19 @@ func TestVersionPickerRewritesTheRangeInItsStyle(t *testing.T) {
 	if !m.ecoPicker.active || m.ecoPicker.addMode {
 		t.Fatalf("picker active %v add %v status %q", m.ecoPicker.active, m.ecoPicker.addMode, m.ctx.StatusLine)
 	}
-	if got := m.ecoPicker.info.Versions[m.ecoPicker.cursor].Version; got != "18.3.1" {
-		t.Errorf("cursor on %s, want u's target 18.3.1", got)
+	if got := m.ecoPicker.info.Versions[m.ecoPicker.cursor].Version; got != "19.0.0" {
+		t.Errorf("cursor on %s, want u's target 19.0.0", got)
 	}
 	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "18.2.0 current") {
 		t.Errorf("picker lacks the current version:\n%s", frame)
 	}
-	press(m, ui.KeyUp)
-	press(m, ui.KeyUp)
-	press(m, ui.KeyUp) // 19.0.0
+	press(m, ui.KeyDown)
+	press(m, ui.KeyDown) // 18.3.1
 	write, ok := follow(t, m, press(m, ui.KeyEnter))
-	if !ok || write.err != nil || !strings.Contains(write.summary, "Updated react to 19.0.0") {
+	if !ok || write.err != nil || !strings.Contains(write.summary, "Updated react to 18.3.1") {
 		t.Fatalf("write %+v status %q", write, m.ctx.StatusLine)
 	}
-	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, `"react": "^19.0.0"`) {
+	if data := readFile(t, filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(data, `"react": "^18.3.1"`) {
 		t.Errorf("package.json:\n%s", data)
 	}
 }

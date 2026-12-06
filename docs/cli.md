@@ -848,7 +848,8 @@ rows too:
 
 - `updateTarget` is the version `update` writes without a selector, under the
   [update target](settings.md#other-ecosystems): the newest version the
-  declared range allows, or under `stable` the latest version. It is `null`
+  project's platform can use, past the declared range if need be, or under
+  `stable` the latest version. It is `null`
   when nothing newer qualifies. `--outdated` keeps rows that have one, as for
   NuGet.
 - `latestStable` and `latestVersion` are both the version the registry
@@ -949,12 +950,13 @@ guget update left-pad --version 1.3.0 --project ./src --file web/package.json --
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
-| none | The newest version the declared range allows, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
-| `--latest-compatible` | The newest version the declared range allows. | `u` |
-| `--latest`, `--latest-stable` | The latest version, outside the range if need be. | `a` |
+| none | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
+| `--latest-compatible` | The newest version the project's platform can use, under the `compatible-stable` update target. | `u` |
+| `--latest`, `--latest-stable` | The latest version, whatever the project's platform can use. | `a` |
 | `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
 
-The range keeps its style: `^1.2.3` becomes `^1.3.0`. A version from a shared
+The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm
+version stays exact. A version from a shared
 entry, such as a catalog, a property, or `[workspace.dependencies]`, is
 changed in that entry, and the plan lists that file once. Each declaration
 moves to its own target, and a declaration already at or past its target is

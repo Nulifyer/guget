@@ -142,37 +142,41 @@ guget list --project ./src --outdated --update-target stable
 
 ### Other ecosystems
 
-For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, the range
-a project declares plays the part of framework compatibility, together with
-each ecosystem's own check of what the project can run:
+For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, each
+ecosystem's own check of what the project can run plays the part of
+framework compatibility. The declared range does not limit the update: an
+update past it rewrites the range in its own style, so `^4.18.0` becomes
+`^5.3.0`.
 
 | Value | `u`, `U`, and `update` without a selector write |
 | --- | --- |
-| `compatible-stable` | The newest stable version that the declared range allows and that passes the ecosystem's check. |
+| `compatible-stable` | The newest stable version that passes the ecosystem's check, inside the declared range or past it. |
 | `compatible` | The same, but prereleases count too. |
-| `stable` | The latest version, outside the range if need be, as `a` does. |
+| `stable` | The latest version, whatever the ecosystem's check says, as `a` does. |
 
 Under `compatible-stable` and `compatible`:
 
-- An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, does not
-  limit the update: moving a pin is a choice. Maven and LibMan specs name
-  one version, so they never limit it either.
-- Inside a range, `compatible` offers what `compatible-stable` does, because
-  a range takes a prerelease only when it names one. For a pin, and for
-  Maven and LibMan, `compatible` can offer a prerelease.
 - The ecosystem's check leaves out versions the project cannot use. Go
   checks the version's `go` line against the project's `go` line. Cargo
   checks `rust-version` when the resolver weighs it, and falls back to the
   newest allowed version when none fits, as Cargo does. Python checks
-  `Requires-Python` against the project's oldest Python, and holds a `==`
-  pin to any constraints file (`-c`). npm checks a version's
-  `engines.node` against the oldest Node.js the project's `engines.node`
-  allows. Maven and LibMan have no such check.
+  `Requires-Python` against the project's oldest Python. npm checks a
+  version's `engines.node` against the oldest Node.js the project's
+  `engines.node` allows. Maven and LibMan have no such check.
+- A Go module stays on its major version: a newer major is another module
+  path, and moving to it changes imports.
+- A pip constraints file (`-c`) still limits the update, because pip
+  refuses any version it rules out.
+- Past the range, npm stops at the `latest` dist-tag, as `a` does. A newer
+  version the range itself allows still counts, as `npm update` could
+  install it.
+- The range still decides the prerelease rule under `compatible-stable`: a
+  range written at a prerelease follows newer prereleases until a newer
+  stable version is published.
 
-`a`, `A`, and `update --latest` always write the latest version.
-`update --latest-compatible` always stays within the range. Each ecosystem
-decides which versions count as prereleases and when it offers one; see
-[Other ecosystems](tui.md#update-a-package-in-another-ecosystem).
+`a`, `A`, and `update --latest` always write the latest version. Each
+ecosystem decides which versions count as prereleases and when it offers
+one; see [Other ecosystems](tui.md#update-a-package-in-another-ecosystem).
 
 ## Ecosystems
 

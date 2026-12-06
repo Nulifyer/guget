@@ -164,8 +164,8 @@ func TestEcosystemUpdateKeepsTheRangeStyle(t *testing.T) {
 		key  rune
 		want string
 	}{
-		{'u', `"react": "^18.3.1"`}, // newest within ^18.2.0
-		{'a', `"react": "^19.0.0"`}, // latest, outside the range
+		{'u', `"react": "^19.0.0"`}, // newest usable, past ^18.2.0
+		{'a', `"react": "^19.0.0"`}, // latest stable
 	} {
 		m, root := newMixedEcosystemApp(t)
 		m.packages.cursor = rowNamed(t, m, "react")

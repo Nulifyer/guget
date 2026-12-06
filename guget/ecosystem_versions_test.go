@@ -68,6 +68,30 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 		{name: "npm u passes the latest tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"),
 			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "2.0.0", "1.5.0", "1.4.0", "1.0.0"), Recommended: "1.4.0"},
 			update: "1.5.0", icon: "↑", change: ecosystem.ChangeMinor},
+		// npm: u leaves the range for the newest version the project's
+		// engines.node allows, crossing a major. Old: 4.22.3, the newest
+		// in ^4.18.0.
+		{name: "npm u crosses a major the project can run", adapter: npmAdapter, dep: dep("^4.18.0", "4.18.0"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(npm.Versioning{}, "6.0.0", "5.3.0", "4.22.3", "4.18.0"), "6.0.0")},
+			update: "5.3.0", stable: "6.0.0", icon: "⇑", change: ecosystem.ChangeMajor},
+		// npm: an exact version npm writes by default moves with u. Old:
+		// nothing, the spec allowed only 18.2.0.
+		{name: "npm u moves an exact version", adapter: npmAdapter, dep: dep("18.2.0", "18.2.0"),
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "19.3.1", "18.3.1", "18.2.0")},
+			update: "19.3.1", icon: "↑", change: ecosystem.ChangeMajor},
+		// npm: past the range, u stops at the latest tag as a does.
+		{name: "npm u past the range stops at the tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.5.0"),
+			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "3.0.0", "2.0.0", "1.5.0", "1.0.0"), Recommended: "2.0.0"},
+			update: "2.0.0", icon: "↑", change: ecosystem.ChangeMajor},
+		// Cargo: u crosses a major within the rust-version. Old: 3.2.25.
+		{name: "Cargo crosses a major within rust-version", adapter: cargoAdapter, dep: dep("3.2.0", "3.2.0"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(cargo.Versioning{}, "5.0.0", "4.5.0", "3.2.25", "3.2.0"), "5.0.0")},
+			update: "4.5.0", stable: "5.0.0", icon: "⇑", change: ecosystem.ChangeMajor},
+		// Python: u leaves >=2.0 for the newest requires-python allows.
+		// Old: the same, as >=2.0 has no upper bound; ~=2.0 kept 2.x.
+		{name: "Python ~= crosses a major", adapter: pypiAdapter, dep: dep("~=2.0", "2.0"),
+			a:      ecosystem.Assessment{Versions: incompatible(published(pypi.Versioning{}, "4.0", "3.0", "2.5", "2.0"), "4.0")},
+			update: "3.0", stable: "4.0", icon: "⇑", change: ecosystem.ChangeMajor},
 		// npm under stable: u is the latest, which the tag still caps.
 		// Old: Latest, the tag, which is the same here.
 		{name: "npm stable stops at the tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"), policy: UpdateTargetStable,

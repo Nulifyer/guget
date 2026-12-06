@@ -364,11 +364,11 @@ in `peerDependencies`; Guget removes it.
 ## Update a package
 
 `u`, `a`, and `guget update` change the version and keep its operator:
-`"^1.2.3"` becomes `"^1.3.0"`, and `"1.2.3"` stays exact. An exact version
-is not a pin: npm has no pin syntax, and writes exact versions for every
-package under `save-exact`. So `u` has nothing newer within `"1.2.3"`, and
-`a`, `A`, and `Ctrl+A` move it without asking, as they move any other
-range. Guget can rewrite
+`"^4.18.0"` becomes `"^5.3.0"`, `"~4.1.0"` becomes `"~6.0.1"`, and
+`"18.2.0"` becomes `"19.3.1"`, still exact. An exact version is not a pin:
+npm has no pin syntax, and writes exact versions for every package under
+`save-exact`. So `u`, `a`, `Ctrl+U`, `Ctrl+A`, and `guget update --all` move
+it without asking, as they move any other range. Guget can rewrite
 a spec that names one version, bare or with `=`, `^`, `~`, `~>`, or `>=`. It
 cannot rewrite an x-range such as `1.x`, a compound range such as
 `">=1 <2"` or `"^1 || ^2"`, an upper bound such as `"<2"`, a dist-tag such
@@ -390,20 +390,24 @@ that npm ships:
 
 - Ranges are read in node-semver's loose mode, as npm reads dependency
   ranges, so `01.2.3` and `1.2.3beta` work.
-- `u` offers the newest stable version the range allows. An exact version
-  such as `"1.2.3"` allows only itself, so `u` offers nothing for it. A
-  range written at a prerelease, such as `^2.0.0-beta.1`, takes newer
-  `2.0.0` prereleases until a stable version the range allows is
+- `u` offers the newest stable version the project's `engines.node` allows,
+  past the range and across major versions, as `npm-check-updates` does,
+  and never past the `latest` tag unless the range itself allows the
+  version. When that version is inside the range and `package-lock.json`
+  records the package, `u` is `npm update`'s own move and `package.json`
+  keeps its range. A range written at a prerelease, such as
+  `^2.0.0-beta.1`, takes newer prereleases until a newer stable version is
   published.
 - `a` offers the `latest` tag, or, when that version is deprecated, the
   highest stable version that is not. This is `npm outdated`'s `Latest`.
   `a` never goes past it. When a release-age gate holds it back, `a` offers
   the newest older stable version the gate allows. When `u` offers a newer
   version than this, `a` writes that one.
-- `u` can differ from `npm outdated`'s `Wanted`. npm prefers the `latest`
-  tag when the range allows it, and passes over deprecated versions while
-  another one fits. `u` does neither: it takes the newest version the range
-  allows. A package that publishes 1.3.0 but leaves `latest` on 1.2.0 gets
+- `u` is not `npm outdated`'s `Wanted`, which stays inside the range: for
+  `^4.18.0`, `Wanted` is the newest 4.x and `u` the newest version the
+  project can run. Inside the range, npm also prefers the `latest` tag and
+  passes over deprecated versions while another one fits; `u` does
+  neither. A package that publishes 1.3.0 but leaves `latest` on 1.2.0 gets
   `Wanted` 1.2.0 from `npm outdated` for `^1.0.0`, and 1.3.0 from `u`.
 - When `package.json` declares `engines.node`, a version whose own
   `engines.node` does not allow the oldest Node.js that range allows is not

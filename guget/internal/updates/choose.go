@@ -20,8 +20,9 @@ type Floor struct {
 	Pinned bool
 	// Constraints limit the reference from outside its declaration (pip's
 	// constraints files), so that the package manager refuses any version
-	// they rule out, pinned or not. Under the compatible policies, unless
-	// PastSpec, a version must match them too. Empty when nothing does.
+	// they rule out, pinned or not. Under the compatible policies a version
+	// must match them too, PastSpec or not: an update rewrites the spec,
+	// never the constraints. Empty when nothing does.
 	Constraints string
 }
 
@@ -39,8 +40,10 @@ type Input struct {
 	// choice is for a new reference: any candidate is an update.
 	Floors []Floor
 	// PastSpec lets the compatible policies leave the spec
-	// (ecosystem.Info.UpdatePastSpec): the spec names one exact version and
-	// the ecosystem's own tools update across majors (NuGet, LibMan, Maven).
+	// (ecosystem.Info.UpdatePastSpec): u is the newest version the
+	// project's platforms can use, and an update past the spec rewrites it.
+	// The spec still decides the prerelease rule, and lets a version past
+	// Recommended count, as the package manager's own update would take it.
 	PastSpec bool
 	// CompatOf, when set, gives Versions[i]'s compatibility in place of its
 	// Compat field, for an ecosystem whose check is costly (NuGet's
@@ -49,7 +52,9 @@ type Input struct {
 	CompatOf func(i int) ecosystem.Compatibility
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
-	// past it. Empty when the registry keeps none.
+	// past it, nor does a compatible choice that leaves the spec
+	// (PastSpec) unless every spec allows the version. Empty when the
+	// registry keeps none.
 	Recommended string
 }
 
@@ -113,10 +118,11 @@ type PrereleaseFallback interface {
 //     qualifying stable newer than it is listed, then takes the newest
 //     stable.
 //  3. Under the compatible policies a version qualifies only when Compat is
-//     neither Incompatible nor Unchecked and, unless PastSpec, every
-//     non-pinned floor's spec and every floor's Constraints match it. With a PrereleaseFallback
-//     Versioning, a spec no listed, usable final release matches lets
-//     prereleases in.
+//     neither Incompatible nor Unchecked, every floor's Constraints match
+//     it, and, unless PastSpec, every non-pinned floor's spec does too.
+//     With PastSpec, a version past Recommended qualifies only when those
+//     specs match it. With a PrereleaseFallback Versioning, a spec no
+//     listed, usable final release matches lets prereleases in.
 //  4. Under stable, spec and compatibility do not count, and no version past
 //     Recommended does.
 //  5. An update never moves a floor down.
@@ -273,7 +279,7 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 	// A prerelease floor follows prereleases only until a qualifying
 	// stable version newer than it is listed.
 	untilStable := prerelease && !p.AlwaysPrerelease() && c.haveFloor
-	capped := p == Stable && c.valid(c.in.Recommended)
+	capped := (p == Stable || c.in.PastSpec) && c.valid(c.in.Recommended)
 
 	var candidate, newerStable string
 	var candidateCompat, newerStableCompat ecosystem.Compatibility
@@ -296,7 +302,7 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		if checks && compat.Disqualifies() {
 			continue
 		}
-		if capped && c.newer(v.Version, c.in.Recommended) {
+		if capped && c.newer(v.Version, c.in.Recommended) && (p == Stable || !specs.inSpec(v.Version)) {
 			continue
 		}
 		if !specs.allow(v.Version) {
@@ -315,12 +321,15 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 	return candidate, candidateCompat, prerelease
 }
 
-// specChecks is the spec test of one policy: every non-pinned floor's spec
-// and every floor's Constraints must match, under the compatible policies
-// of an ecosystem whose updates stay inside the spec.
+// specChecks is the spec test of one policy, under the compatible
+// policies: every floor's Constraints must match, and every non-pinned
+// floor's spec too unless the update may leave it (PastSpec). A spec an
+// update may leave is kept apart (loose): it still decides pip's
+// prerelease fallback and whether a version past Recommended counts.
 type specChecks struct {
 	v     ecosystem.Versioning
 	specs []specCheck
+	loose []specCheck
 	// fallback reports that some spec takes prereleases because no final
 	// release matches it.
 	fallback bool
@@ -333,24 +342,28 @@ type specCheck struct {
 
 func (c *chooser) specChecks(p Policy) specChecks {
 	s := specChecks{v: c.in.V}
-	if !p.ChecksCompatibility() || c.in.PastSpec {
+	if !p.ChecksCompatibility() {
 		return s
 	}
 	fb, hasFallback := c.in.V.(PrereleaseFallback)
-	for _, f := range c.floors {
-		specs := []string{f.Constraints}
-		if !f.Pinned {
-			specs = append(specs, f.Spec)
+	check := func(spec string) specCheck {
+		check := specCheck{spec: spec}
+		if hasFallback && !c.finalMatches(spec) {
+			check.fallback, s.fallback = fb, true
 		}
-		for _, spec := range specs {
-			if spec == "" {
-				continue
-			}
-			check := specCheck{spec: spec}
-			if hasFallback && !c.finalMatches(spec) {
-				check.fallback, s.fallback = fb, true
-			}
-			s.specs = append(s.specs, check)
+		return check
+	}
+	for _, f := range c.floors {
+		if f.Constraints != "" {
+			s.specs = append(s.specs, check(f.Constraints))
+		}
+		if f.Pinned || f.Spec == "" {
+			continue
+		}
+		if c.in.PastSpec {
+			s.loose = append(s.loose, check(f.Spec))
+		} else {
+			s.specs = append(s.specs, check(f.Spec))
 		}
 	}
 	return s
@@ -370,10 +383,17 @@ func (c *chooser) finalMatches(spec string) bool {
 	return false
 }
 
-// allow reports whether every spec accepts version. A spec the resolver
-// cannot judge (a git, path, or workspace spec) accepts nothing.
-func (s specChecks) allow(version string) bool {
-	for _, check := range s.specs {
+// allow reports whether every spec that limits the update accepts
+// version. A spec the resolver cannot judge (a git, path, or workspace
+// spec) accepts nothing.
+func (s specChecks) allow(version string) bool { return s.accept(s.specs, version) }
+
+// inSpec reports whether every spec the update may leave accepts version:
+// the package manager's own update inside them could take it.
+func (s specChecks) inSpec(version string) bool { return s.accept(s.loose, version) }
+
+func (s specChecks) accept(checks []specCheck, version string) bool {
+	for _, check := range checks {
 		match, ok := s.v.Matches(check.spec, version)
 		if !match && check.fallback != nil && s.v.Prerelease(version) {
 			match, ok = check.fallback.MatchesPrerelease(check.spec, version)

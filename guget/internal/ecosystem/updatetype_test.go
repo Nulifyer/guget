@@ -54,17 +54,18 @@ func TestUpdateType(t *testing.T) {
 }
 
 // TestUpdatePastSpec checks which ecosystems may update past the spec:
-// those whose specs are exact versions and whose own tools cross majors.
+// every one but Go, whose require line is a minimum and whose next major
+// is another module path.
 func TestUpdatePastSpec(t *testing.T) {
 	for _, tc := range []struct {
 		a    ecosystem.Adapter
 		want bool
 	}{
-		{&npm.Adapter{}, false},
+		{&npm.Adapter{}, true},
 		{&libman.Adapter{}, true},
 		{&gomod.Adapter{}, false},
-		{&cargo.Adapter{}, false},
-		{&pypi.Adapter{}, false},
+		{&cargo.Adapter{}, true},
+		{&pypi.Adapter{}, true},
 		{&maven.Adapter{}, true},
 	} {
 		if got := tc.a.Info().UpdatePastSpec; got != tc.want {

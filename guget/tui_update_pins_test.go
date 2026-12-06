@@ -39,7 +39,7 @@ func newEcoFilesApp(t *testing.T, files map[string]string, versions map[string][
 		for _, project := range load.projects[i] {
 			p := &ecoProject{adapter: adapter, project: project}
 			for _, dep := range project.Dependencies {
-				p.assessments = append(p.assessments, ecosystem.Assessment{Versions: published(adapter.Versioning(), versions[dep.Name]...)})
+				p.assessments = append(p.assessments, ecosystem.Assessment{Versions: markedVersions(adapter.Versioning(), versions[dep.Name]...)})
 			}
 			loaded = append(loaded, p)
 		}
@@ -54,6 +54,22 @@ func newEcoFilesApp(t *testing.T, files map[string]string, versions map[string][
 	m.rebuildPackageRows()
 	m.focus = focusPackages
 	return m, root
+}
+
+// markedVersions is published, where a "~x" suffix marks a version the
+// project's platform cannot use (a newer Rust, Node.js, or Python).
+func markedVersions(v ecosystem.Versioning, specs ...string) []ecosystem.PublishedVersion {
+	versions := make([]string, len(specs))
+	for i, spec := range specs {
+		versions[i], _, _ = strings.Cut(spec, "~")
+	}
+	out := published(v, versions...)
+	for i, spec := range specs {
+		if strings.HasSuffix(spec, "~x") {
+			out[i].Compat, out[i].Reason = ecosystem.Incompatible, versions[i]+" needs a newer runtime"
+		}
+	}
+	return out
 }
 
 // ecoProjectAt is the loaded project whose manifest is root/name.

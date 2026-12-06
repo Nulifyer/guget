@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // These tests compare how guget and cargo read Cargo's configuration, pick
@@ -72,6 +73,11 @@ func TestOracleConfigFileChoice(t *testing.T) {
 // rust-version; resolver.incompatible-rust-versions overrides both. Where
 // cargo falls back, guget leaves the versions the requirement matches
 // unmarked, so Choose offers the same newest match.
+//
+// u leaves the requirement (Info.UpdatePastSpec): its target is what cargo
+// locks when the requirement does not limit it ("*"), the newest version
+// whose rust-version fits, and never below what the requirement itself
+// locks.
 func TestOracleRustVersion(t *testing.T) {
 	o := newOracle(t, "")
 	o.addRegistry(t, "msrv", []fakeCrate{
@@ -110,6 +116,13 @@ func TestOracleRustVersion(t *testing.T) {
 			dir := o.tree(files)
 			o.mustCargo(t, dir, "generate-lockfile")
 			locked := lockedVersion(t, dir, crate)
+			anyFiles := map[string]string{"Cargo.toml": strings.Replace(manifest, "version = \""+tc.req+"\"", "version = \"*\"", 1)}
+			if tc.config != "" {
+				anyFiles[".cargo/config.toml"] = files[".cargo/config.toml"]
+			}
+			anyDir := o.tree(anyFiles)
+			o.mustCargo(t, anyDir, "generate-lockfile")
+			unlimited := lockedVersion(t, anyDir, crate)
 
 			fresh := o.tree(files)
 			a := o.adapter()
@@ -121,7 +134,15 @@ func TestOracleRustVersion(t *testing.T) {
 			if pick := chosen(tc.req, got).Candidate; pick != locked {
 				t.Errorf("guget chose %q, cargo locked %s", pick, locked)
 			}
-			t.Logf("cargo locked %s %s", crate, locked)
+			want := unlimited
+			if ecosystem.Newer(Versioning{}, locked, unlimited) {
+				want = locked
+			}
+			u := updates.Choose(updates.Input{V: Versioning{}, Versions: got.Versions, Floors: []updates.Floor{{Spec: tc.req}}, PastSpec: a.Info().UpdatePastSpec}, updates.CompatibleStable)
+			if u.Candidate != want {
+				t.Errorf("u's target %q; cargo locks %s for \"*\" and %s for %q", u.Candidate, unlimited, locked, tc.req)
+			}
+			t.Logf("cargo locked %s %s, and %s for \"*\"", crate, locked, unlimited)
 		})
 	}
 }

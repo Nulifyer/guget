@@ -273,9 +273,11 @@ func TestOracleSearch(t *testing.T) {
 	}
 }
 
-// TestOracleUpdateTarget moves requirements to the latest version
-// updates.Choose offers (what a writes), refreshes Cargo.lock with refreshCommands, and checks cargo then
-// accepts the lockfile in --locked mode with that version locked.
+// TestOracleUpdateTarget moves requirements to u's target, which with no
+// rust-version in the way is the latest version updates.Choose offers (what
+// a writes), past the requirement if need be; refreshes Cargo.lock with
+// refreshCommands; and checks cargo then accepts the lockfile in --locked
+// mode with that version locked.
 func TestOracleUpdateTarget(t *testing.T) {
 	o := newOracle(t, "")
 	a := o.adapter()
@@ -286,6 +288,12 @@ func TestOracleUpdateTarget(t *testing.T) {
 			projects := loadAll(t, a, dir)
 			result := ecosystem.AssessAll(context.Background(), a, projects)
 			latest := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0]).Latest
+			dep := projects[0].Dependencies[0]
+			u := updates.Choose(updates.Input{V: Versioning{}, Versions: result[0][0].Versions, Floors: []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
+				PastSpec: a.Info().UpdatePastSpec}, updates.CompatibleStable)
+			if u.Candidate != latest {
+				t.Fatalf("u's target %q, a's %q", u.Candidate, latest)
+			}
 			update, err := a.UpdateVersion(context.Background(), projects[0], 0, latest)
 			if err != nil {
 				t.Fatal(err)

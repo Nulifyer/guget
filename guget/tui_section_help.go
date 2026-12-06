@@ -57,7 +57,7 @@ func (s *helpOverlay) refreshView() {
 	// target (u); what puts it beyond differs by ecosystem.
 	latest := "update available, and a newer stable version exists that a target framework cannot use"
 	if others {
-		latest = "a newer stable version (a) is beyond the update target (u): for npm or Cargo a newer major outside the range, for NuGet one a target framework cannot use"
+		latest = "a newer stable version (a) is beyond the update target (u): one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python), or for Go a newer major"
 	}
 	packageList := [][2]string{
 		{"↑", "update available; u applies it"},

@@ -337,8 +337,14 @@ PEP 440 allows.
 Guget follows PEP 440 as pip's `packaging` library 26 reads it, and as uv
 and Poetry choose versions:
 
-- `u` offers the newest version the requirement allows. A requirement
-  written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
+- `u` offers the newest final release the project's Python can install,
+  past the requirement and across major versions, keeping its style:
+  `>=2.0` becomes `>=3.1.0`. A constraints file (`-c`) still limits it,
+  because pip refuses any version it rules out. When the new version breaks
+  another clause of the requirement, such as `<3` in `>=2.0,<3`, `u`
+  refuses as `a` does. Inside the requirement, with a uv, Poetry, or PDM
+  lockfile, `u` is the tool's own update and the manifest stays as it is.
+  A requirement written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
   until a final release newer than it is published. Other requirements
   take prereleases only when no final release fits that Guget could offer.
   `u` and `a` never offer a yanked version.

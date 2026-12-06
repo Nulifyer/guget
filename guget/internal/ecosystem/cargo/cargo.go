@@ -474,6 +474,9 @@ func (a *Adapter) Info() ecosystem.Info {
 		DisplayName: "Cargo",
 		Manifests:   []string{"Cargo.toml"},
 		Registries:  map[string]string{"index.crates.io": "crates.io"},
+		// u is the newest version the rust-version allows, as cargo
+		// update --breaking would take it.
+		UpdatePastSpec: true,
 	}
 }
 

@@ -25,7 +25,7 @@ func cargoMoveApp(t *testing.T, mode string) (*App, string) {
 		t.Fatalf("projects %+v", projects)
 	}
 	p := &ecoProject{adapter: a, project: projects[0],
-		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+		assessments: []ecosystem.Assessment{{Versions: serdeMoveVersions(a.Versioning())}}}
 	m.eco.projects = []*ecoProject{p}
 	m.projectDir = root // the workspace is the crate
 	m.refreshProjectItems()
@@ -127,7 +127,8 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 // U moves every declaration of the package in the row's ecosystem, in each
 // ecosystem alike, matching names as All Projects merges rows (Python's
 // requests_oauthlib is requests-oauthlib); a package of the same name in
-// another ecosystem is left alone.
+// another ecosystem is left alone. Each moves to the newest version, 2.0.0,
+// past its range, keeping the range's style.
 func TestUUpdatesEveryProjectOfTheRowsEcosystem(t *testing.T) {
 	files := map[string]string{
 		"rust-a/Cargo.toml":         "[package]\nname = \"rust-a\"\nversion = \"0.1.0\"\n\n[dependencies]\nshared = \"1.0.0\"\n",
@@ -149,13 +150,13 @@ func TestUUpdatesEveryProjectOfTheRowsEcosystem(t *testing.T) {
 		moved   map[string]string // file: what it reads after U
 	}{
 		{"rust-a/Cargo.toml", "shared", map[string]string{
-			"rust-a/Cargo.toml": `shared = "1.5.0"`, "rust-b/Cargo.toml": `shared = "1.5.0"`,
+			"rust-a/Cargo.toml": `shared = "2.0.0"`, "rust-b/Cargo.toml": `shared = "2.0.0"`,
 		}},
 		{"web-b/package.json", "shared", map[string]string{
-			"web-a/package.json": `"shared": "^1.5.0"`, "web-b/package.json": `"shared": "^1.5.0"`,
+			"web-a/package.json": `"shared": "^2.0.0"`, "web-b/package.json": `"shared": "^2.0.0"`,
 		}},
 		{"py-b/requirements.txt", "requests-oauthlib", map[string]string{
-			"py-a/requirements.txt": "requests_oauthlib~=1.5", "py-b/requirements.txt": "requests-oauthlib~=1.5",
+			"py-a/requirements.txt": "requests_oauthlib~=2.0.0\n", "py-b/requirements.txt": "requests-oauthlib~=2.0.0\n",
 		}},
 	}
 	for _, tc := range cases {

@@ -45,7 +45,7 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 	}
 	// ⇑ is explained for npm too, not in NuGet terms only (Windows review
 	// polish 2).
-	if !strings.Contains(content, "for npm or Cargo a newer major outside the range, for NuGet one a target framework cannot use") {
+	if !strings.Contains(content, "one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python)") {
 		t.Fatalf("help explains ⇑ in NuGet terms only:\n%s", content)
 	}
 }

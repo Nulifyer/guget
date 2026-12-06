@@ -881,12 +881,13 @@ cuts the request and keeps the installed version: `1.0.1… → 1.0.229`.
 | `ro` | Requested | Read-only: Guget cannot edit this version. |
 | `lock` | Package | The lockfile is behind the requested version. The row describes the requested version; `r` restores, which updates the lockfile. Shown in yellow, after any other Package tag. |
 
-The Available column shows the newest version the declared range allows,
-yellow when it is newer than the installed version. When the latest stable
-version is newer still, it follows in parentheses: `18.3.1 (19.3.1)` means `u` goes
-to 18.3.1 and `a` goes to 19.3.1. Once 18.3.1 is installed, Requested shows
-`^18.2.0 → 18.3.1` and Available only `(19.3.1)`. `-` means no version
-qualifies.
+The Available column shows the newest version the project can use, which
+`u` writes, yellow when it is newer than the installed version. When the
+latest stable version is newer still, because the project's platform cannot
+use it, it follows in parentheses: `18.3.1 (19.3.1)` means `u` goes to 18.3.1
+and `a` goes to 19.3.1, which needs a newer Node.js than the project's
+`engines.node`. Once 18.3.1 is installed, Requested shows `^18.2.0 → 18.3.1`
+and Available only `(19.3.1)`. `-` means no version qualifies.
 
 The Source column shows a short name for a public registry, such as `npmjs`,
 `goproxy`, `crates.io`, `pypi`, `central`, `google`, or `gradle`, and the host
@@ -905,8 +906,8 @@ applies, in this order:
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
-| `⇑` | A version newer than the range allows exists. `a` writes it. |
-| `↑` | A newer version within the range exists. `u` writes it. |
+| `⇑` | A newer version exists that the project's platform cannot use, or, for Go, a newer major version. `a` writes it. |
+| `↑` | A newer version the project can use exists. `u` writes it. |
 | `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
 | `✓` | Up to date. |
 
@@ -947,24 +948,28 @@ others, such as a workspace link, a replaced Go module, or a vendored library,
 
 | Key | Scope and version |
 | --- | --- |
-| `u` | The newest version the range allows, for the selected project. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version, as `a` writes. |
+| `u` | The newest version the project can use, for the selected project, past the range and across major versions if need be. From All Projects, for every project in the row. Under the `stable` [update target](settings.md#other-ecosystems), the latest stable version, as `a` writes. |
 | `U` | The same, for every declaration of the package in that ecosystem with the same kind, such as `devDependencies`, across projects. |
-| `a` | The latest stable version, for the selected project or every project in the row. The range is rewritten in its own style: `^1.2.3` becomes `^2.0.0`. |
+| `a` | The latest stable version, whatever the project's platform can use, for the selected project or every project in the row. |
 | `A` | The latest stable version for every declaration, as `U` chooses them. |
 | `Ctrl+U` / `Ctrl+A` | Every outdated package shown, as `u` / `a`, after one question. See [update every package shown](#update-every-package-shown). |
 
-What a range allows follows the ecosystem's rules. For a Go module, it is
-the newest version with the same major version. LibMan libraries and Maven and
-Gradle dependencies declare one exact version, so `u` also moves them to the
-latest stable version. An npm dependency on one exact version, such as
-`1.2.3`, has nothing newer within its range, so only `a` updates it, and
-keeps it exact.
+What the project can use follows the ecosystem's own check: npm compares a
+version's `engines.node` with the project's, Cargo its `rust-version`, and
+Python its `Requires-Python` with the project's oldest Python. `u` and `a`
+rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `~4.1.0`
+becomes `~6.0.1`, `>=2.0` becomes `>=3.1.0`, and an exact version stays
+exact. Past the range, npm's `u` stops at the `latest` dist-tag, as `a` does.
+A pip constraints file (`-c`) still limits `u`, since pip refuses any version
+it rules out. When Guget cannot rewrite a range for the new version, such as
+Python's `>=2.0,<3` for 3.1, `u` refuses as `a` does and says why; `v` picks
+a version that fits. A Go module stays on its major version, since a newer
+major is another module path.
 
-When nothing newer is within the range but a later version exists, `u` writes
-nothing and says so, for example `Nothing newer within ^18.2.0; a updates
-react to 19.3.1`. When no version outside the range is newer, `a` writes the
-newest version in range, as `u` does. When one is, the detail panel shows
-**Newer version not offered** and the range `a` would write.
+When the only newer version is one the project cannot use, `u` writes nothing
+and says so, for example `Nothing newer that this project can use; a updates
+react to 19.3.1`. The detail panel then shows **Newer version not offered**
+and why.
 
 After an update the cursor keeps its row, as it does for a NuGet package. When
 the updated package moves down a list sorted by status, the next package comes
@@ -1032,8 +1037,8 @@ limit `u`: it moves to the newest version, as `a` does. `Ctrl+U` and
 
 An npm exact version, such as `1.2.3`, is not a pin. npm has no pin syntax of
 its own, and writes an exact version for every package under `save-exact`, so
-Guget treats it as a range that allows one version: `u` has nothing newer,
-and `a`, `A`, and `Ctrl+A` move it without asking.
+`u`, `a`, `Ctrl+U`, and `Ctrl+A` move it without asking, and it stays exact:
+`"react": "18.2.0"` becomes `"react": "19.3.1"`.
 
 ### Add, remove, and inspect packages in another ecosystem
 

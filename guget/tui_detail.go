@@ -36,8 +36,9 @@ func renderDetailNotes(mr model.Row, w int) string {
 }
 
 // renderDetailNotOffered explains a newer version that a writes but u and
-// the status icon pass over: one outside the requested range, or one the
-// project's platforms cannot use (Offer.Skipped). It also explains a newer
+// the status icon pass over: one the project's platforms cannot use
+// (Offer.Skipped), or, for Go, whose updates stay on the module's major,
+// one outside the requested version's major. It also explains a newer
 // version that neither u nor a writes because the adapter withholds it
 // with a reason (Row.Withheld), such as another build flavour. Empty when
 // there is neither, or a's version cannot be written into the spec.
@@ -101,11 +102,12 @@ func renderDetailAvailable(mr model.Row) string {
 	dep := mr.Dep
 	var s strings.Builder
 	s.WriteString(styleMuted.Render("Available") + "\n")
-	// The policy's choice is "in range" only when the spec limits it.
+	// The policy's choice is limited by the spec only for Go, whose
+	// updates stay on the module's major.
 	inRange := project.Policy != UpdateTargetStable && !project.Adapter.Info().UpdatePastSpec &&
 		!dep.Pinned && dep.Role != ecosystem.RoleVendored
 	candidate, update, change := o.Candidate, o.Update, o.UpdateChange
-	what := "newest in range"
+	what := "newest in major"
 	if !inRange {
 		what = "newest usable"
 	}

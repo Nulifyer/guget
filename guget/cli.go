@@ -61,7 +61,7 @@ func init() {
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Notes: []string{
-			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. --outdated lists rows with an update target: for NuGet the newest version the update-target policy allows for the project's frameworks; for other ecosystems the version u writes in the TUI, the newest the declared range allows, or the latest under the stable policy. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
+			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. --outdated lists rows with an update target: for NuGet the newest version the update-target policy allows for the project's frameworks; for other ecosystems the version u writes in the TUI: the newest the project's platform can use (engines.node, rust-version, requires-python), past the declared range if need be (Go stays on the module's major), or the latest under the stable policy. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
 			"Vulnerabilities follow NuGet audit: each NuGet project's NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply, and the vulnerability data of the <auditSources> in NuGet.Config (or of the package sources when there are none) adds to what the sources' package metadata reports.",
 			"Exit status 7 means some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata or vulnerability data is missing; warnings say what. 3 means every source failed.",
 		},
@@ -242,7 +242,7 @@ func versionSelectorFlags(verb string) []cliFlagSpec {
 		what = "the new reference"
 	}
 	return []cliFlagSpec{
-		{Name: "latest", Description: "give " + what + " the latest stable version, whatever the frameworks or the declared range allow (a in the TUI); the version dotnet package update chooses"},
+		{Name: "latest", Description: "give " + what + " the latest stable version, whatever the project's frameworks or other platform can use (a in the TUI); the version dotnet package update chooses"},
 		{Name: "latest-stable", Description: "the same as --latest"},
 		{Name: "latest-compatible", Description: "give " + what + " the update target under the compatible-stable policy, the same as --update-target compatible-stable"},
 		{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets,

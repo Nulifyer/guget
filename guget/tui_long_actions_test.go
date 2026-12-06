@@ -557,10 +557,10 @@ func TestEcosystemUpdatePlansOffTheEventLoop(t *testing.T) {
 		t.Fatalf("result %+v, %d edits planned", result, counting.updates.Load())
 	}
 	m.HandleEvent(result)
-	if m.ctx.Saving || !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated react to 18.3.1") {
+	if m.ctx.Saving || !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated react to 19.0.0") {
 		t.Fatalf("saving %v status %q", m.ctx.Saving, m.ctx.StatusLine)
 	}
-	if data, _ := os.ReadFile(filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(string(data), `"react": "^18.3.1"`) {
+	if data, _ := os.ReadFile(filepath.Join(root, "ClientApp", "package.json")); !strings.Contains(string(data), `"react": "^19.0.0"`) {
 		t.Fatalf("package.json:\n%s", data)
 	}
 

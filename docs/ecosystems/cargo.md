@@ -308,14 +308,18 @@ such as `">=1, <2"`.
 
 Guget follows Cargo's version rules:
 
-- `u` offers the newest version the requirement allows that is not yanked.
-  Cargo's resolver locks the same version for a new lockfile.
+- `u` offers the newest version that is not yanked and fits the
+  workspace's `rust-version` (see below), past the requirement and across
+  major versions, as `cargo update --breaking` does. The requirement keeps
+  its style: `"3.2"` becomes `"4.5.0"`. Inside the requirement, with a
+  `Cargo.lock`, `u` is `cargo update --precise` and `Cargo.toml` stays as
+  it is.
 - A requirement allows a prerelease only when it names a prerelease of the
   same `major.minor.patch`, as Cargo requires. `^1.3.0-beta.1` allows
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
-- An exact pin such as `"=1.2.3"` does not hold `u` back: `u` offers the
-  newest stable version, as `a` does, but still follows `rust-version`.
-  `u`, `U`, `a`, and `A` ask before they move a pin, from All Projects too,
+- An exact pin such as `"=1.2.3"` moves like any other requirement, still
+  following `rust-version`, but `u`, `U`, `a`, and `A` ask before they move
+  a pin, from All Projects too,
   and the moved pin keeps its `=`. `Ctrl+U` and `Ctrl+A` leave pins where
   they are.
 - When the workspace uses resolver 3, `u` also follows `rust-version`. A

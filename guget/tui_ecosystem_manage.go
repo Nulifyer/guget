@@ -407,7 +407,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 // lockfileMoveSummary is the status after an update's lockfile moves of
 // name succeed: "Updated serde to 1.0.200 in Cargo.lock".
 func lockfileMoveSummary(name string, versions []string, moves []lockfileRefresh) string {
-	written := "the newest in range"
+	written := "each project's newest version"
 	if len(slices.Compact(slices.Sorted(slices.Values(versions)))) == 1 {
 		written = versions[0]
 	}

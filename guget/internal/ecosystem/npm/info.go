@@ -64,6 +64,9 @@ func (a *Adapter) Info() ecosystem.Info {
 		DisplayName: "npm",
 		Manifests:   []string{"package.json", "pnpm-workspace.yaml"},
 		Registries:  map[string]string{"registry.npmjs.org": "npmjs", "registry.yarnpkg.com": "yarnpkg"},
+		// u is the newest version engines.node allows, as npm-check-updates
+		// would pick it; an update inside the range is npm update's move.
+		UpdatePastSpec: true,
 	}
 }
 

@@ -136,10 +136,10 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 }
 
 // notOfferedWhy completes "Nothing newer ..." for a row whose only newer
-// version is a's: outside the spec, or one the project's platforms cannot
-// use.
+// version is a's: one the project's platforms cannot use or Guget could
+// not check, or, for Go, one outside the module's major.
 func (r *ecoRow) notOfferedWhy() string {
-	if r.Offer.LatestCompat == ecosystem.Incompatible {
+	if r.Offer.LatestCompat == ecosystem.Incompatible || r.project().adapter.Info().UpdatePastSpec {
 		if len(r.refs) > 1 {
 			return "that these projects can use"
 		}

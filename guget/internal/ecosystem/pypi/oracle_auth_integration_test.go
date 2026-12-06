@@ -12,6 +12,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // pipReport runs pip install --dry-run --report on args and returns the
@@ -197,7 +198,10 @@ func TestCredentialsMatchTheTools(t *testing.T) {
 
 // TestIncludesMatchPip compares the requirements guget reads through -r
 // and -c, and the versions updates.Choose picks for them, with what pip
-// install --dry-run and uv pip compile select for the same files.
+// install --dry-run and uv pip compile select for the same files. u leaves
+// the requirements (Info.UpdatePastSpec) but not the constraints, so its
+// target is what the tools select when the requirements name no version
+// and the constraints stay.
 func TestIncludesMatchPip(t *testing.T) {
 	python := tool(t, "python3")
 	uv := tool(t, "uv")
@@ -245,6 +249,33 @@ func TestIncludesMatchPip(t *testing.T) {
 		for n, v := range picks {
 			if got[n] != v {
 				t.Errorf("%s: %s picks %s, guget wants %q", n, name, v, got[n])
+			}
+		}
+	}
+	// The same files with bare names: what u may reach.
+	bare := filepath.Join(home, "bare")
+	for name, body := range files {
+		body = strings.NewReplacer("requests>=2.30", "requests", "Flask>=2", "Flask").Replace(body)
+		writeFile(t, filepath.Join(bare, filepath.FromSlash(name)), body)
+	}
+	bareTop := filepath.Join(bare, "requirements.txt")
+	pipBare, out, err := pipReport(env, bare, python, "-r", bareTop)
+	if err != nil {
+		t.Fatalf("pip, bare names: %v\n%s", err, out)
+	}
+	uvBare, out, err := uvCompile(env, bare, uv, bareTop)
+	if err != nil {
+		t.Fatalf("uv, bare names: %v\n%s", err, out)
+	}
+	u := map[string]string{}
+	for i, d := range p.Dependencies {
+		u[normalize(d.Name)] = updates.Choose(updates.Input{V: Versioning{}, Versions: results[i].Versions,
+			Floors: []updates.Floor{{Spec: d.EffectiveSpec, Constraints: d.Constraints}}, PastSpec: a.Info().UpdatePastSpec}, updates.CompatibleStable).Candidate
+	}
+	for name, picks := range map[string]map[string]string{"pip": pipBare, "uv": uvBare} {
+		for n, v := range picks {
+			if u[n] != v {
+				t.Errorf("%s: %s picks %s with bare names, u's target %q", n, name, v, u[n])
 			}
 		}
 	}

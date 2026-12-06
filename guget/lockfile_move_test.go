@@ -53,6 +53,15 @@ func cargoMoveWorkspace(t *testing.T, mode string) (string, string) {
 	return root, calls
 }
 
+// serdeMoveVersions are serde's versions for the move tests: 2.0.0 needs a
+// newer Rust than the project's, so u's target is 1.0.200, inside the
+// requirement, which Cargo moves in Cargo.lock alone.
+func serdeMoveVersions(v ecosystem.Versioning) []ecosystem.PublishedVersion {
+	versions := published(v, "2.0.0", "1.0.200", "1.0.193", "1.0.190")
+	versions[0].Compat, versions[0].Reason = ecosystem.Incompatible, "serde 2.0.0 needs Rust 1.85"
+	return versions
+}
+
 func recordedCalls(t *testing.T, calls string) []string {
 	t.Helper()
 	data, err := os.ReadFile(calls)
@@ -151,7 +160,7 @@ func TestTUIUpdateMovesTheLockfileInRange(t *testing.T) {
 		t.Fatalf("projects %+v, warnings %v", projects, warnings)
 	}
 	p := &ecoProject{adapter: a, project: projects[0],
-		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+		assessments: []ecosystem.Assessment{{Versions: serdeMoveVersions(a.Versioning())}}}
 	m.eco.projects = []*ecoProject{p}
 	m.refreshProjectItems()
 	m.selectProjectByKey(ecoProjectKey(p))
@@ -283,7 +292,7 @@ func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
 	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	p := &ecoProject{adapter: a, project: projects[0],
-		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+		assessments: []ecosystem.Assessment{{Versions: serdeMoveVersions(a.Versioning())}}}
 	m.eco.projects = []*ecoProject{p}
 	m.refreshProjectItems()
 	m.selectProjectByKey("")

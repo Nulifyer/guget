@@ -51,7 +51,8 @@ type ecoProject struct {
 	// path is the manifest's directory relative to its workspace root.
 	path string
 	// updateTarget is the update-target setting when the project loaded:
-	// under stable, u goes to the latest rather than the newest in range.
+	// under stable, u goes to the latest stable version, whatever the
+	// project's platforms can use.
 	updateTarget UpdateTarget
 	// refresh is the adapter's lockfile step with no pending change, and
 	// install its restore step (ecosystem.RestoreRequest.Install), both
