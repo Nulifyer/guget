@@ -312,6 +312,9 @@ func TestToolJobFooter(t *testing.T) {
 		{"restore stopped", func() (string, bool) {
 			return restoreSummary(restoreResultMsg{planned: 3, projects: 2, done: 1, stopped: true, stoppedCommand: "dotnet restore", stoppedTarget: "Api.csproj", stoppedAfter: 3 * time.Second})
 		}, "■ Stopped dotnet restore (Api.csproj) after 3s; 1 of 3 projects restored", false},
+		{"restore stopped within a second", func() (string, bool) {
+			return restoreSummary(restoreResultMsg{planned: 1, projects: 1, stopped: true, stoppedCommand: "dotnet restore", stoppedTarget: "Api.csproj", stoppedAfter: 850 * time.Millisecond})
+		}, "■ Stopped dotnet restore (Api.csproj) after 850ms", false},
 		{"restore timed out", func() (string, bool) {
 			return restoreSummary(restoreResultMsg{projects: 1, failed: 1, err: errors.New("x"), timedOut: "Api.csproj", timeout: 10 * time.Minute})
 		}, "✗ Restore of Api.csproj timed out after 10m (tool-timeout setting); l for logs", true},

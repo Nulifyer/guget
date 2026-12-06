@@ -476,7 +476,7 @@ func stoppedText(command, target string, after time.Duration) string {
 		text += " (" + target + ")"
 	}
 	if after > 0 {
-		text += " after " + toolrun.FormatDuration(after.Truncate(time.Second))
+		text += " after " + toolrun.FormatDuration(after)
 	}
 	return text
 }
