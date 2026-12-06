@@ -43,6 +43,11 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 	if !strings.Contains(content, "libman restore") || !strings.Contains(content, "Tags") {
 		t.Fatalf("help lacks the ecosystem wording or the tags:\n%s", content)
 	}
+	// ⇑ is explained for npm too, not in NuGet terms only (Windows review
+	// polish 2).
+	if !strings.Contains(content, "for npm or Cargo a newer major outside the range, for NuGet one a target framework cannot use") {
+		t.Fatalf("help explains ⇑ in NuGet terms only:\n%s", content)
+	}
 }
 
 // r and R restore in every ecosystem (dotnet restore, npm install), so

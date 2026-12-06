@@ -698,7 +698,7 @@ change a setting.
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
 | `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. |
 | `↑` | An update to the update target is available. |
-| `⇑` | An update is available, and a newer stable version exists beyond it that some framework cannot use. |
+| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
@@ -712,7 +712,9 @@ The legacy Windows console (conhost, outside Windows Terminal and terminals
 that set `TERM_PROGRAM`) uses Consolas or Lucida Console, which lack some of
 these glyphs. There guget draws `»` for `⇑`, `•` for the project bullet `◦`,
 `◊` for the All Projects marker `◈`, `→` after a link instead of `↗`, `>` for
-the selected row of a picker, and `> Cancel <` for the focused button. The
+the selected row of a picker, `> Cancel <` for the focused button, and `°`
+for a command that ran out of time (`⏱`) in the log, since `!` marks an
+installed version that is not usable. The
 help overlay shows the glyphs the terminal draws.
 
 `▲` and the vulnerabilities in the detail panel follow NuGet audit, as

@@ -53,9 +53,15 @@ func (s *helpOverlay) refreshView() {
 	if others {
 		sections = append(sections, tagHelp())
 	}
+	// ⇑ is one status, a newer stable version (a) beyond the update
+	// target (u); what puts it beyond differs by ecosystem.
+	latest := "update available, and a newer stable version exists that a target framework cannot use"
+	if others {
+		latest = "a newer stable version (a) is beyond the update target (u): for npm or Cargo a newer major outside the range, for NuGet one a target framework cannot use"
+	}
 	packageList := [][2]string{
 		{"↑", "update available; u applies it"},
-		{glyph("⇑"), "update available, and a newer stable version exists that a target framework cannot use"},
+		{glyph("⇑"), latest},
 		{"✓", "up to date under the update target"},
 		{"▲  ~", "an installed version is vulnerable / deprecated"},
 		{"!", "an installed version does not support a target framework of its project"},

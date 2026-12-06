@@ -332,7 +332,8 @@ func isLegacyConsole(goos string, getenv func(string) string) bool {
 // draws that Consolas or Lucida Console lacks. The replacements are glyphs
 // both fonts draw: ASCII, Latin-1 and Windows-1252, or glyphs a review saw
 // drawn in both (box drawing, braille, ▲ ↑ ✓ ✗ ◊ →). Each keeps its
-// meaning apart: » marks a newer major and is no other package marker.
+// meaning apart: » marks a newer major and is no other package marker,
+// and no replacement is a package marker of its own (statusGlyphs).
 // TestEveryDrawnGlyphHasALegacyConsoleFallback keeps the table complete.
 var legacyConsoleGlyphs = map[string]string{
 	"◈": "◊", // All Projects
@@ -342,7 +343,7 @@ var legacyConsoleGlyphs = map[string]string{
 	"▶": ">", // the selected row of a picker
 	"▸": ">", // the focused button, left
 	"◂": "<", // the focused button, right
-	"⏱": "!", // a command that ran out of time, in the log
+	"⏱": "°", // a command that ran out of time, in the log; "!" marks an unusable installed version
 }
 
 // glyph is g, or its legacy console replacement there.

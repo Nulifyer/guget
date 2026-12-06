@@ -37,7 +37,7 @@ func TestLegacyConsoleIsWindowsOutsideNamedTerminals(t *testing.T) {
 // The legacy console swaps the glyphs its fonts lack, and only there.
 func TestGlyphSwapsOnlyInTheLegacyConsole(t *testing.T) {
 	defer func() { legacyConsole = false }()
-	want := map[string]string{"◈": "◊", "↗": "→", "⇑": "»", "◦": "•", "▶": ">", "▸": ">", "◂": "<", "⏱": "!", "▲": "▲", "✓": "✓"}
+	want := map[string]string{"◈": "◊", "↗": "→", "⇑": "»", "◦": "•", "▶": ">", "▸": ">", "◂": "<", "⏱": "°", "▲": "▲", "✓": "✓"}
 	for g, legacy := range want {
 		legacyConsole = false
 		if got := glyph(g); got != g {
@@ -46,6 +46,19 @@ func TestGlyphSwapsOnlyInTheLegacyConsole(t *testing.T) {
 		legacyConsole = true
 		if got := glyph(g); got != legacy {
 			t.Errorf("glyph(%q) = %q in the legacy console, want %q", g, got, legacy)
+		}
+	}
+}
+
+// A replacement glyph means one thing: none is also a package marker, as
+// "!" was both a timed-out command and an unusable installed version
+// (Windows review polish 9).
+func TestLegacyConsoleGlyphsAreNoPackageMarker(t *testing.T) {
+	for g, legacy := range legacyConsoleGlyphs {
+		for status, marker := range statusGlyphs {
+			if marker.icon == legacy && marker.icon != g {
+				t.Errorf("the legacy console draws %q as %q, the marker of status %v", g, legacy, status)
+			}
 		}
 	}
 }
