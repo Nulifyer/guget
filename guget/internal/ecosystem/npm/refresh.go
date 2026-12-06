@@ -26,7 +26,15 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 			return step, ok
 		})
 	}
-	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
+	steps := ecosystem.RestoreLockfiles(req, a.refreshCommands)
+	for i := range steps {
+		if len(steps[i].Commands) > 0 && steps[i].Commands[0].Argv[0] == "npm" {
+			// npm updates the lockfile over peer dependencies that no
+			// longer agree, and says so only in a warning.
+			steps[i].Notice = peerWarnings
+		}
+	}
+	return steps
 }
 
 // installCommands is the package manager's own install, as a user runs it

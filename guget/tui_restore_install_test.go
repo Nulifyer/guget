@@ -354,6 +354,44 @@ func TestNuGetAddRunsNothing(t *testing.T) {
 	}
 }
 
+// a moving an npm package across a major updates the lockfile even when
+// npm has to override a peer dependency to do it, which npm says only in a
+// warning: the result says it too. The output is npm 11's, as captured.
+func TestAUpdateSaysNPMOverrodeAPeerDependency(t *testing.T) {
+	captured, err := filepath.Abs(filepath.Join("internal", "ecosystem", "npm", "testdata", "peers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, calls := installWorkspace(t, "web")
+	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-11.21.3-overriding.txt"))
+	g.selectProject("web")
+	g.selectPackage("alpha")
+	g.handleKey("a")
+	g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
+	g.settle()
+	if runs := runsIn(t, calls); len(runs) != 1 || !strings.Contains(runs[0], "npm install --package-lock-only") {
+		t.Fatalf("npm ran %q", runs)
+	}
+	status := g.m.ctx.StatusLine
+	if !strings.HasPrefix(status, "✓ Updated alpha to 2.0.0") || !strings.HasSuffix(status, " · npm warns: @tanstack/react-query needs peer react@^18.0.0 (+1 more); l for logs") {
+		t.Errorf("status %q", status)
+	}
+	if log := g.logged(); !strings.Contains(log, "a later npm install may refuse it") {
+		t.Errorf("the log does not say what it means:\n%s", log)
+	}
+	// Without a peer warning, a plain success.
+	g2, _ := installWorkspace(t, "web")
+	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-11.21.3-clean.txt"))
+	g2.selectProject("web")
+	g2.selectPackage("alpha")
+	g2.handleKey("a")
+	g2.pumpUntil("the update", 15*time.Second, func() bool { return !g2.m.ctx.Saving && g2.m.refreshJob == nil && !g2.m.ctx.Reloading })
+	g2.settle()
+	if status := g2.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated alpha to 2.0.0") || strings.Contains(status, "warns") {
+		t.Errorf("clean status %q", status)
+	}
+}
+
 // An install that skipped install scripts did not make the project ready
 // to build: r says which, after the success, and the log says how to
 // allow them. The output is npm 12's, as captured.

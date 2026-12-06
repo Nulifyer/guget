@@ -63,8 +63,8 @@ func TestSkippedScriptsNamesFewPackages(t *testing.T) {
 	}
 }
 
-// An install's restore step reads its output; a lockfile update's does
-// not, as it runs no scripts.
+// An install's restore step reads its output for skipped scripts; a
+// lockfile update's runs no scripts and reads only npm's peer warnings.
 func TestInstallStepReadsSkippedScripts(t *testing.T) {
 	dir := t.TempDir()
 	manifest := filepath.Join(dir, "package.json")
@@ -79,7 +79,14 @@ func TestInstallStepReadsSkippedScripts(t *testing.T) {
 	if got := steps[0].Notice([]string{"npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:", "npm warn install-scripts   esbuild@0.18.20 (postinstall: node install.js)"}); got != "npm skipped esbuild's install script (allowScripts); npm install-scripts ls reviews them and npm install-scripts approve <package> allows one, then restore again" {
 		t.Fatalf("notice %q", got)
 	}
-	if steps := (&Adapter{}).Restore(request(false)); len(steps) != 1 || steps[0].Notice != nil {
+	steps = (&Adapter{}).Restore(request(false))
+	if len(steps) != 1 || steps[0].Notice == nil {
 		t.Fatalf("lockfile steps %+v", steps)
+	}
+	if got := steps[0].Notice([]string{"npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:", "npm warn install-scripts   esbuild@0.18.20 (postinstall: node install.js)"}); got != "" {
+		t.Fatalf("lockfile notice %q", got)
+	}
+	if got, _, _ := strings.Cut(steps[0].Notice([]string{"npm warn ERESOLVE overriding peer dependency", "npm warn Could not resolve dependency:", `npm warn peer react@"^18.0.0" from @tanstack/react-query@5.24.1`}), "; "); got != "npm warns: @tanstack/react-query needs peer react@^18.0.0" {
+		t.Fatalf("lockfile notice %q", got)
 	}
 }

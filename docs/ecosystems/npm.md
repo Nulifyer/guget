@@ -463,6 +463,15 @@ updated lockfile passes the tool's frozen install (`npm ci`,
 is not updated; deno updates it on its next run. After an edit, a project
 without a lockfile runs nothing until you restore it.
 
+When an update moves a package that other packages ask for as a peer
+dependency, such as `react` across a major version, npm may override their
+peer requirement to update the lockfile and say so only in a warning
+(`ERESOLVE overriding peer dependency`). The TUI then says it after the
+success, `✓ Updated react to 19.3.1 (2 files); r restores · npm warns:
+@tanstack/react-query needs peer react@^18.0.0 (+1 more); l for logs`, and
+the log adds that a later `npm install` may refuse the tree until the
+packages agree. The CLI shows npm's own warning among its output.
+
 npm runs with `--no-audit --no-fund` and `npm_config_update_notifier=false`,
 in a lockfile update and in a restore alike: Guget checks vulnerabilities
 itself, so npm's audit request, its funding message and its check for a
