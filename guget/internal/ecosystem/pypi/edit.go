@@ -347,8 +347,20 @@ func ownerDecls(path string, data []byte) ([]decl, error) {
 }
 
 // Restore plans each requested project's refreshCommands; workspace
-// members that share a lockfile share one step.
+// members that share a lockfile share one step. With Install, a project
+// that uv, Poetry, or PDM manages gets installCommands instead; one with
+// only requirements files keeps its refresh, since there is no
+// environment guget knows to install into.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if req.Install {
+		return ecosystem.PerProject(req, func(project ecosystem.Project, edited []int) (ecosystem.RestoreStep, bool) {
+			if commands, ok := installCommands(project); ok {
+				return ecosystem.InstallStep(project, commands, true), true
+			}
+			commands, ok := a.refreshCommands(project, edited)
+			return ecosystem.LockfileStep(project, commands), ok
+		})
+	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 

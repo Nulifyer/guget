@@ -390,8 +390,28 @@ func fileExists(path string) bool {
 const localToolchain = "GOTOOLCHAIN=local"
 
 // Restore plans each requested project's refreshCommands; workspace
-// members that share a lockfile share one step.
+// members that share a lockfile share one step. With Install, a module
+// that does not vendor then runs go mod download, which fills the module
+// cache with every module its build needs, as a build would; no code runs.
+// A vendored module builds from its vendor folder, which the refresh
+// already writes.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if req.Install {
+		return ecosystem.PerProject(req, func(project ecosystem.Project, edited []int) (ecosystem.RestoreStep, bool) {
+			commands, ok := a.refreshCommands(project, edited)
+			dir := filepath.Dir(project.Manifest)
+			if !ok || filepath.Base(project.Manifest) != "go.mod" || vendored(dir) {
+				return ecosystem.LockfileStep(project, commands), ok
+			}
+			var env []string
+			if project.WorkspaceRoot != "" {
+				// As tidy does: the module's own requirements.
+				env = []string{"GOWORK=off"}
+			}
+			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"go", "mod", "download"}, Env: append([]string{localToolchain}, env...)})
+			return ecosystem.InstallStep(project, commands, false), true
+		})
+	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 

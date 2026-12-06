@@ -651,9 +651,11 @@ func UpdateType(v Versioning, from, to string) Change {
 }
 
 // Restorer is an Adapter that can bring projects' lockfiles, or the files a
-// manifest names, up to date after guget edits manifests. guget only edits
-// manifests; regenerating a lockfile needs the package manager's resolver,
-// so the steps run the tool. Every adapter implements it.
+// manifest names, up to date after guget edits manifests, and make the
+// projects ready to build when the user restores (RestoreRequest.Install).
+// guget only edits manifests; regenerating a lockfile needs the package
+// manager's resolver, so the steps run the tool. Every adapter implements
+// it.
 type Restorer interface {
 	// Restore plans the steps, run in order, that restore the requested
 	// projects and any other project in req.Projects that the edits affect
@@ -678,10 +680,14 @@ type RestoreRequest struct {
 	// for tools that can limit an update to them (Gradle's
 	// --update-locks). Empty when nothing is pending.
 	Edited map[int][]int
-	// Install asks for the packages to be installed as well as locked,
-	// where the tool keeps the two apart (npm install against
-	// --package-lock-only). No adapter reads it yet: every step only
-	// updates the lockfile, or restores, as before.
+	// Install asks for the projects to be made ready to build, as the
+	// package manager's own install does: npm install, uv sync, cargo
+	// fetch. Those steps set Installs, and Scripts where the tool runs the
+	// packages' install scripts or builds. Without it, each step only
+	// brings the lockfile in line with the manifests (npm install
+	// --package-lock-only --ignore-scripts, uv lock), as guget runs after
+	// an edit. Adapters whose restore is the same either way (NuGet,
+	// LibMan, Maven/Gradle) ignore it.
 	Install bool
 }
 
@@ -702,6 +708,15 @@ type RestoreStep struct {
 	// (libman restore, dotnet restore) rather than update a lockfile:
 	// messages say "restore", and name the manifest.
 	Files bool
+	// Installs is set when the commands install the project's packages
+	// (npm install, uv sync, cargo fetch) as well as bring its lockfile up
+	// to date: messages say "restore", and Label names the project.
+	Installs bool
+	// Scripts is set when the commands run code the project or its
+	// packages provide: npm's install scripts, a Python build, a Gradle
+	// build script. guget runs such a step only when the user asks for a
+	// restore, never on its own after an edit.
+	Scripts bool
 	// Recheck, when set, plans the step again just before it runs, from
 	// the files as they are then: NuGet adds --force-evaluate for a
 	// locked-mode lock file that an earlier step created. Nil runs the step
@@ -762,6 +777,21 @@ func LockfileStep(project Project, commands []Command) RestoreStep {
 		label = filepath.Base(project.Lockfile)
 	}
 	return RestoreStep{Commands: commands, Label: label, Manifests: []string{project.Manifest}}
+}
+
+// InstallStep is commands that install project's packages (Install),
+// labelled with the project's name, or for a workspace member, which
+// installs with its workspace, the workspace folder's name. scripts says
+// whether the commands run install scripts or builds (RestoreStep.Scripts).
+func InstallStep(project Project, commands []Command, scripts bool) RestoreStep {
+	label := project.Name
+	if project.WorkspaceRoot != "" {
+		label = filepath.Base(filepath.Dir(project.WorkspaceRoot))
+	}
+	if label == "" {
+		label = filepath.Base(filepath.Dir(project.Manifest))
+	}
+	return RestoreStep{Commands: commands, Label: label, Manifests: []string{project.Manifest}, Installs: true, Scripts: scripts}
 }
 
 // MergeSteps merges steps that run the same commands, in order of first

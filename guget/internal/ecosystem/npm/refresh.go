@@ -11,10 +11,47 @@ var (
 	_ ecosystem.Restorer = (*Adapter)(nil)
 )
 
-// Restore plans each requested project's refreshCommands; workspace
-// members that share a lockfile share one step.
+// Restore plans each requested project's refreshCommands, or with Install
+// its installCommands; workspace members that share a lockfile share one
+// step.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if req.Install {
+		return ecosystem.PerProject(req, func(project ecosystem.Project, _ []int) (ecosystem.RestoreStep, bool) {
+			commands, ok := installCommands(project)
+			return ecosystem.InstallStep(project, commands, true), ok
+		})
+	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
+}
+
+// installCommands is the package manager's own install, as a user runs it
+// to get a project ready to build: npm install, pnpm install, yarn install
+// (Yarn 1 and 2+ alike), or bun install. It fills node_modules (or Yarn's
+// cache and Plug'n'Play files), updates the lockfile when the manifests
+// changed, and runs the packages' install scripts, as the tool does on its
+// own. It runs once for a workspace, in its root, and creates the lockfile
+// of a project that has none. A Deno project, or a packageManager guget
+// does not know, has no command.
+func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
+	tool := project.Tool
+	dir := filepath.Dir(project.Manifest)
+	switch {
+	case project.Lockfile != "":
+		dir = filepath.Dir(project.Lockfile)
+		for _, candidate := range lockfileNames {
+			if candidate.name == filepath.Base(project.Lockfile) {
+				tool = candidate.tool
+			}
+		}
+	case project.WorkspaceRoot != "":
+		dir = filepath.Dir(project.WorkspaceRoot)
+	}
+	switch tool {
+	case "", "npm", "pnpm", "yarn", "bun":
+	default:
+		return nil, false
+	}
+	return []ecosystem.Command{{Dir: dir, Argv: []string{toolName(tool), "install"}}}, true
 }
 
 // refreshCommands is the package manager command that brings project's

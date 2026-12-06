@@ -488,8 +488,26 @@ func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
 }
 
 // Restore plans each requested project's refreshCommands; workspace
-// members that share a lockfile share one step.
+// members that share a lockfile share one step. With Install, cargo fetch
+// follows, which downloads every crate the lockfile names into Cargo's
+// cache, as a build would, without building anything: no build script
+// runs. A project with no Cargo.lock yet gets cargo fetch alone, which
+// creates it.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	if req.Install {
+		return ecosystem.PerProject(req, func(project ecosystem.Project, edited []int) (ecosystem.RestoreStep, bool) {
+			commands, _ := a.refreshCommands(project, edited)
+			dir := filepath.Dir(project.Manifest)
+			switch {
+			case project.Lockfile != "":
+				dir = filepath.Dir(project.Lockfile)
+			case project.WorkspaceRoot != "":
+				dir = filepath.Dir(project.WorkspaceRoot)
+			}
+			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"cargo", "fetch"}})
+			return ecosystem.InstallStep(project, commands, false), true
+		})
+	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
 }
 
