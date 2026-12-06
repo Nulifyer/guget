@@ -139,3 +139,27 @@ func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 		t.Errorf("detail does not explain the skipped version: %s", detail)
 	}
 }
+
+// The line under a merged row's name names every project that declares the
+// package, and every kind of declaration, not only the first project's; it
+// counts the projects when their names do not fit on one line.
+func TestMergedRowHeaderNamesEveryProject(t *testing.T) {
+	m := detailTestApp(t)
+	prod := behindDependency("hono", "^4.0.0", "4.0.5")
+	prod.Kind = "dependencies"
+	web := detailTestProject("web", "/w/web", prod)
+	dev := behindDependency("hono", "^4.0.0", "4.0.5")
+	dev.Kind = "devDependencies"
+	api := detailTestProject("api", "/w/api", dev)
+
+	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	if len(row.eco.refs) != 2 {
+		t.Fatalf("row merges %d declarations, want 2", len(row.eco.refs))
+	}
+	if got, want := m.ecoDetailWhere(row.eco, 60), "npm · web, api · dependencies, devDependencies"; got != want {
+		t.Errorf("header = %q, want %q", got, want)
+	}
+	if got, want := m.ecoDetailWhere(row.eco, 7), "npm · 2 projects · dependencies, devDependencies"; got != want {
+		t.Errorf("narrow header = %q, want %q", got, want)
+	}
+}

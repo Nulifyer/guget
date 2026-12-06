@@ -10,6 +10,7 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	style "github.com/nulifyer/guget/internal/ui/style"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 func (m *App) renderEcoDetail(row packageRow) string {
@@ -20,17 +21,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	var s strings.Builder
 
 	s.WriteString(hyperlink(p.adapter.PackageURL(dep), styleAccentBold.Render(dep.Name)) + "\n")
-	where := []string{m.ecosystemName(p.project.Ecosystem), ecoProjectName(p)}
-	if len(e.refs) > 1 {
-		where[1] = fmt.Sprintf("%d projects", len(e.refs))
-	}
-	if tool := p.project.Tool; tool != "" && tool != "none" && !strings.EqualFold(tool, string(p.project.Ecosystem)) && !strings.EqualFold(tool, where[0]) {
-		where = append(where, p.project.Tool)
-	}
-	if dep.Kind != "" {
-		where = append(where, dep.Kind)
-	}
-	s.WriteString(styleSubtle.Render(strings.Join(where, " · ")) + "\n\n")
+	s.WriteString(styleSubtle.Render(m.ecoDetailWhere(e, w)) + "\n\n")
 	s.WriteString(m.renderUpdateNotes(e, w))
 
 	// What the registry says about the package, fetched once in the
@@ -204,6 +195,42 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		}
 	}
 	return s.String()
+}
+
+// ecoDetailWhere is the line under the package name: the ecosystem, the
+// projects that declare the package, their tool, and the kind of
+// declaration. A merged row names every project when the names fit on one
+// line of width w, and counts them otherwise; tools and kinds that differ
+// between its declarations are all listed.
+func (m *App) ecoDetailWhere(e *ecoRow, w int) string {
+	p := e.project()
+	ecosystemName := m.ecosystemName(p.project.Ecosystem)
+	var projects, tools, kinds []string
+	add := func(list *[]string, value string) {
+		if value != "" && !slices.Contains(*list, value) {
+			*list = append(*list, value)
+		}
+	}
+	for i, ref := range e.refs {
+		add(&projects, ecoProjectName(ref.project))
+		if tool := ref.project.project.Tool; tool != "none" && !strings.EqualFold(tool, string(ref.project.project.Ecosystem)) && !strings.EqualFold(tool, ecosystemName) {
+			add(&tools, tool)
+		}
+		add(&kinds, e.Refs[i].Dependency().Kind)
+	}
+	where := []string{ecosystemName}
+	if named := strings.Join(projects, ", "); len(projects) == 1 || text.StringWidth(named) <= w {
+		where = append(where, named)
+	} else {
+		where = append(where, fmt.Sprintf("%d projects", len(projects)))
+	}
+	if len(tools) > 0 {
+		where = append(where, strings.Join(tools, ", "))
+	}
+	if len(kinds) > 0 {
+		where = append(where, strings.Join(kinds, ", "))
+	}
+	return strings.Join(where, " · ")
 }
 
 // renderUpdateNotes says what an update of the row meets first: a pin u
