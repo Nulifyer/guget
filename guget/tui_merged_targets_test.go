@@ -210,6 +210,45 @@ func TestQueuedPinQuestionSurvivesTheReload(t *testing.T) {
 	}
 }
 
+// A confirmed pin question names the version it moves the pin to. When the
+// workspace changes before the queued update runs, the pin moves only to
+// the version the user agreed to, or the update asks again: never to a
+// version nobody agreed to.
+func TestQueuedPinUpdateMovesOnlyToTheAgreedVersion(t *testing.T) {
+	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
+	m.packages.cursor = rowNamed(t, m, "A")
+	m.ctx.Saving = true // a restore or a save runs
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if !m.confirmUpdate.active || !strings.Contains(text.Strip(m.confirmUpdate.Render()), "2.0.0") {
+		t.Fatalf("u while busy: question %v", m.confirmUpdate.active)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
+	if m.confirmUpdate.active || len(m.actionQueue) != 1 {
+		t.Fatalf("y: question %v, queue %d", m.confirmUpdate.active, len(m.actionQueue))
+	}
+	// Before the update's turn the project moves to net9.0, where the
+	// update target is 3.0.0, not the 2.0.0 the user agreed to.
+	mustWriteFile(t, path, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
+	m.ctx.Saving = false
+	reloadActionApp(t, m, messages)
+	executeActionCmd(t, m, m.runQueuedActions())
+	got := readFile(t, path)
+	switch {
+	case strings.Contains(got, `Version="[2.0.0]"`):
+		// The agreed version, written once the reload was in.
+		if !strings.Contains(got, "net9.0") {
+			t.Fatalf("the update wrote over the change on disk:\n%s", got)
+		}
+	case strings.Contains(got, `Version="[1.0.0]"`):
+		// Not written yet: the update must be asking again, for 3.0.0.
+		if !m.confirmUpdate.active || !strings.Contains(text.Strip(m.confirmUpdate.Render()), "3.0.0") {
+			t.Fatalf("the pin stayed but nothing asks: question %v, status %q", m.confirmUpdate.active, m.ctx.StatusLine)
+		}
+	default:
+		t.Fatalf("the pin moved to a version nobody agreed to:\n%s", got)
+	}
+}
+
 // A pin question asked while nothing runs was planned against the
 // projects a reload replaces: the reload closes it and says so, and how
 // to ask again, rather than leave y doing nothing.
