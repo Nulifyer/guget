@@ -18,7 +18,12 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 	if req.Install {
 		return ecosystem.PerProject(req, func(project ecosystem.Project, _ []int) (ecosystem.RestoreStep, bool) {
 			commands, ok := installCommands(project)
-			return ecosystem.InstallStep(project, commands, true), ok
+			step := ecosystem.InstallStep(project, commands, true)
+			if ok {
+				tool := commands[0].Argv[0]
+				step.Notice = func(output []string) string { return skippedScripts(tool, output) }
+			}
+			return step, ok
 		})
 	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)

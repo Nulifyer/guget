@@ -1092,7 +1092,7 @@ install, so the command runs once in the root's directory.
 
 | Project | Command |
 | --- | --- |
-| npm, pnpm, Yarn, Bun | `npm install`, `pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile (npm without one). It fills `node_modules`, updates the lockfile, or creates it, and runs the packages' install scripts. A Deno project has no restore. |
+| npm, pnpm, Yarn, Bun | `npm install`, `pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile (npm without one). It fills `node_modules`, updates the lockfile, or creates it, and runs the packages' install scripts that the project allows. A script the tool skipped is named after the success: `✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs`, and the log says how to allow it ([npm](ecosystems/npm.md#restore-and-update-the-lockfile)). A Deno project has no restore. |
 | uv | `uv sync`, or `uv sync --all-packages` in a uv workspace, so the sync keeps every member's packages. |
 | Poetry | `poetry install`, with `--no-root` when Poetry would find no package for the project. |
 | PDM | `pdm install` |

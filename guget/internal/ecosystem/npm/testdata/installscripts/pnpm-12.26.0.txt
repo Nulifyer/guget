@@ -1,0 +1,13 @@
+Progress: resolved 0, reused 1, downloaded 0, added 0
+Packages are hard linked from the content-addressable store to the virtual store.
+Progress: resolved 2, reused 2, downloaded 0, added 2, done
+Packages: +2 (100% reused)
+++
+
+· 1 dependency has a newer version: esbuild (see "pnpm outdated")
+
+Packages awaiting approval:
+  esbuild  build
+
+Run "pnpm approve" to review the packages awaiting approval.
+Done in 37ms using pnpm v12.26.0

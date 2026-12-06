@@ -432,6 +432,17 @@ lockfile to match the manifests, or creates it, and runs the packages'
 install scripts, so restore only a project you trust. Opening a project
 runs nothing. A Deno project has no restore.
 
+Each tool runs only the install scripts the project allows: npm 12 those
+its `allowScripts` approves, pnpm those approved with `pnpm approve-builds`
+(`pnpm approve` in pnpm 12), and Bun its trusted dependencies. A package
+whose script did not run, such as esbuild fetching its binary, may leave the
+project unable to build, so the TUI's restore says so after its success:
+`✓ Restored web · npm skipped esbuild's install script (allowScripts); l for
+logs`. The log says how to allow the script; restore again after allowing
+it. npm 11 only warns that a script is "not yet covered by allowScripts"
+and still runs it, so that warning is no notice. `guget restore` shows the
+tool's own warning among its output.
+
 Guget edits manifests, catalogs, and overrides itself. After an add, a
 removal, or an update changes one, in the TUI or with `guget add`,
 `update`, or `remove` without `--restore`, Guget updates the lockfile

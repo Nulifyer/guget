@@ -1,0 +1,11 @@
+bun install v1.4.5 (a7733435c)
+Resolving dependencies
+Resolved, downloaded and extracted [53]
+Saved lockfile
+
++ core-js-pure@3.37.0 (v3.51.0 available)
++ core-js@3.37.0 (v3.51.0 available)
+
+2 packages installed [267.00ms]
+
+Blocked 2 postinstalls. Run `bun pm untrusted` for details.

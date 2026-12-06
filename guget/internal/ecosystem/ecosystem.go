@@ -748,6 +748,13 @@ type RestoreStep struct {
 	// commands the terminal as input, only when the user asks for an
 	// interactive restore; otherwise a prompt fails at once.
 	Interactive bool `json:"-"`
+	// Notice reads the output of commands that succeeded and says what the
+	// success hides that the user must know: install scripts the package
+	// manager skipped, which may leave the project unable to build. The
+	// text before the first "; " is short enough for a status row; after
+	// it comes how to fix it. Empty when there is nothing; nil reads
+	// nothing. Only the last command's output is read.
+	Notice func(output []string) string `json:"-"`
 }
 
 // PerProject plans req one requested project at a time with step, for

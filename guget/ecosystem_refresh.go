@@ -46,6 +46,22 @@ type lockfileRefresh struct {
 	// writes are the files an install may write besides the manifests:
 	// the project's inputs, among them a lockfile it creates.
 	writes []string
+	// notice reads a successful run's output (ecosystem.RestoreStep.
+	// Notice); nil reads nothing.
+	notice func(output []string) string
+}
+
+// noticeOf is what step's successful run hides from a plain success, such
+// as install scripts the tool skipped: the short text for a status row,
+// and the whole text with how to fix it. Both are empty when there is
+// nothing.
+func (r lockfileRefresh) noticeOf(result toolrun.Result) (short, full string) {
+	if r.notice == nil || result.Err != nil {
+		return "", ""
+	}
+	full = r.notice(result.Tail)
+	short, _, _ = strings.Cut(full, "; ")
+	return short, full
 }
 
 // verb is what the commands do to step.lockfile, in the present tense:
@@ -243,7 +259,7 @@ func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
 		path = p.project.Manifest
 	}
 	r := lockfileRefresh{commands: step.Commands, lockfile: step.Label, restores: step.Files || step.Installs,
-		installs: step.Installs, scripts: step.Scripts, manifests: step.Manifests, path: path}
+		installs: step.Installs, scripts: step.Scripts, manifests: step.Manifests, path: path, notice: step.Notice}
 	if step.Installs {
 		r.writes = append(slices.Clone(p.project.Inputs), p.project.Lockfile)
 		r.writes = slices.DeleteFunc(r.writes, func(path string) bool { return path == "" })
@@ -254,7 +270,7 @@ func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
 // restoreStep is r as the CLI's restore plan describes it.
 func (r lockfileRefresh) restoreStep() ecosystem.RestoreStep {
 	return ecosystem.RestoreStep{Commands: r.commands, Label: r.lockfile, Manifests: r.manifests,
-		Files: r.restores && !r.installs, Installs: r.installs, Scripts: r.scripts}
+		Files: r.restores && !r.installs, Installs: r.installs, Scripts: r.scripts, Notice: r.notice}
 }
 
 // ecoRefreshRefusal explains why r cannot restore p, or is empty.

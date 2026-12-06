@@ -69,6 +69,10 @@ type lockfilesRefreshedMsg struct {
 	wrote map[string]watchedFileState
 	// ends say how each planned step ended, in order.
 	ends []stepEnd
+	// notices are what successful runs hide that the user must know, such
+	// as install scripts an install skipped (lockfileRefresh.noticeOf),
+	// each "web: npm skipped esbuild's install script (allowScripts)".
+	notices []string
 }
 
 // stepEnd is how one step of a lockfile job ended. A step that neither
@@ -193,6 +197,10 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 				result.ends[i].ok = true
 				result.done++
 				result.updated = append(result.updated, step.manifests...)
+				if short, full := step.noticeOf(run); short != "" {
+					result.notices = append(result.notices, step.lockfile+": "+short)
+					history.FromContext(ctx).Note(logging.LevelWarn, step.lockfile+": "+full)
+				}
 			}
 			if result.stopped {
 				break
@@ -270,7 +278,19 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		m.requestReload(reloadRequestedMsg{reason: "disk changes detected", paths: held, automatic: true})
 	}
 	status, isErr := m.lockfileRefreshStatus(msg)
-	return m.finishJob(lockfileOutcome(msg, status, isErr))
+	o := lockfileOutcome(msg, status, isErr)
+	if !isErr && !msg.stopped && len(msg.notices) > 0 {
+		// Alone, one run's notice needs no name: "✓ Restored web · npm
+		// skipped esbuild's install script (allowScripts); l for logs". In
+		// a combined summary each names its project.
+		o.notice = strings.Join(msg.notices, " · ")
+		alone := o.notice
+		if msg.runs == 1 {
+			_, alone, _ = strings.Cut(alone, ": ")
+		}
+		o.status += " · " + alone + "; l for logs"
+	}
+	return m.finishJob(o)
 }
 
 // lockfileRefreshStatus is lockfileRefreshSummary with a failure's reason

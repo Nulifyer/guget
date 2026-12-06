@@ -45,6 +45,11 @@ type jobOutcome struct {
 	restored int
 	// action is the history entry the job's commands are steps of.
 	action *history.Action
+	// notice is what a success hides that the user must know, such as
+	// install scripts a restore skipped: "npm skipped esbuild's install
+	// script (allowScripts)". It follows the parts of a combined summary,
+	// with the pointer to the log.
+	notice string
 }
 
 // stoppedCommand is one command esc stopped, for the summary.
@@ -160,6 +165,17 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 	if d := now.Sub(b.since); d >= time.Second {
 		took = " in " + toolrun.FormatDuration(d.Truncate(time.Second))
 	}
+	// A notice follows the time, which belongs to the parts before it.
+	var notices []string
+	for _, o := range outcomes {
+		if o.notice != "" && !slices.Contains(notices, o.notice) {
+			notices = append(notices, o.notice)
+		}
+	}
+	end := took
+	if len(notices) > 0 && !failed && len(stops) == 0 {
+		end = took + " · " + strings.Join(notices, " · ") + "; l for logs"
+	}
 	compose := func(short bool) string {
 		var parts []string
 		if len(stops) > 0 {
@@ -202,7 +218,7 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		case failed:
 			text = "✗ " + text
 		default:
-			text = "✓ " + text + took
+			text = "✓ " + text + end
 		}
 		if failed {
 			text += " · l for logs"
@@ -227,11 +243,15 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		}
 		text = compose(true)
 	}
-	// Still too wide for a success: the time stays and the parts before
-	// it are cut, "✓ Restored 2 projects · updated 3 lockf… in 12s".
-	if style.Width(text) > width && !failed && len(stops) == 0 && took != "" {
-		if room := width - style.Width(took); room >= 12 {
-			text = clipText(strings.TrimSuffix(text, took), room) + took
+	// Still too wide for a success: the time and the notice stay and the
+	// parts before them are cut, "✓ Restored 2 projects · updated 3 lockf…
+	// in 12s"; a notice too long for that is said in fewer words.
+	if style.Width(text) > width && !failed && len(stops) == 0 && end != "" {
+		if width-style.Width(end) < 24 && len(notices) > 0 {
+			end = took + " · install scripts skipped; l for logs"
+		}
+		if room := width - style.Width(end); room >= 12 {
+			text = clipText(strings.TrimSuffix(compose(true), end), room) + end
 		}
 	}
 	return text, failed

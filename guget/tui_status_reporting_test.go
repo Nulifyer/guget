@@ -766,3 +766,23 @@ func TestStoppedStatusIsNotGreen(t *testing.T) {
 		t.Errorf("a failure is not red: %q", got)
 	}
 }
+
+// R's summary keeps an install's notice after the time, with the project
+// it is about, and on a narrow row says it in fewer words rather than
+// lose it.
+func TestRestoreSummaryKeepsTheSkippedScriptsNotice(t *testing.T) {
+	now := time.Now()
+	npm := lockfileOutcome(lockfilesRefreshedMsg{runs: 1, planned: 1, done: 1, allRestore: true, only: "web"}, "✓ Restored web", false)
+	npm.notice = "web: npm skipped esbuild's install script (allowScripts)"
+	b := &jobBatch{since: now.Add(-12 * time.Second), outcomes: []jobOutcome{restoreOutcome(restoreResultMsg{projects: 2, done: 2}), npm}}
+	want := "✓ Restored 3 projects in 12s · web: npm skipped esbuild's install script (allowScripts); l for logs"
+	if got, isErr := b.summary(now, 200); got != want || isErr {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	if got, _ := b.summary(now, 70); got != "✓ Restored 3 projects in 12s · install scripts skipped; l for logs" {
+		t.Errorf("narrow summary %q", got)
+	}
+	if got, _ := b.summary(now, 60); !strings.HasSuffix(got, "… in 12s · install scripts skipped; l for logs") || style.Width(got) > 60 {
+		t.Errorf("narrower summary %q", got)
+	}
+}

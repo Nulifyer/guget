@@ -1,0 +1,8 @@
+Progress: resolved 23, reused 0, downloaded 2, added 2, done
+
+dependencies:
++ esbuild 0.18.20 (0.28.2 is available)
+
+Ignored build scripts: esbuild@0.18.20.
+Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.
+Done in 695ms using pnpm v11.29.0

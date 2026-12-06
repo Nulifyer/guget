@@ -353,3 +353,35 @@ func TestNuGetAddRunsNothing(t *testing.T) {
 		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 }
+
+// An install that skipped install scripts did not make the project ready
+// to build: r says which, after the success, and the log says how to
+// allow them. The output is npm 12's, as captured.
+func TestRSaysWhichInstallScriptsNPMSkipped(t *testing.T) {
+	captured, err := filepath.Abs(filepath.Join("internal", "ecosystem", "npm", "testdata", "installscripts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := installWorkspace(t, "web")
+	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-12.2.3.txt"))
+	g.selectProject("web")
+	g.handleKey("r")
+	g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil })
+	g.settle()
+	if status, want := g.m.ctx.StatusLine, "✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs"; status != want {
+		t.Errorf("status %q, want %q", status, want)
+	}
+	if log := g.logged(); !strings.Contains(log, "web: npm skipped esbuild's install script (allowScripts); npm install-scripts ls reviews them") {
+		t.Errorf("the log does not say how to allow it:\n%s", log)
+	}
+	// npm 11 warns about the same script but runs it: a plain success.
+	g2, _ := installWorkspace(t, "web")
+	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-11.21.3-windows.txt"))
+	g2.selectProject("web")
+	g2.handleKey("r")
+	g2.pumpUntil("the restore", 15*time.Second, func() bool { return g2.m.refreshJob == nil })
+	g2.settle()
+	if status := g2.m.ctx.StatusLine; status != "✓ Restored web" {
+		t.Errorf("npm 11: status %q", status)
+	}
+}
