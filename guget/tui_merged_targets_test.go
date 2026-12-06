@@ -22,12 +22,19 @@ import (
 // All Projects is selected.
 func mixedFrameworkApp(t *testing.T) (*App, string) {
 	t.Helper()
+	return mixedFrameworkAppAt(t, "3.0.0", "1.0.0")
+}
+
+// mixedFrameworkAppAt is mixedFrameworkApp with Api and Tests at the
+// versions given.
+func mixedFrameworkAppAt(t *testing.T, api, tests string) (*App, string) {
+	t.Helper()
 	project := func(tfm, version string) string {
 		return `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>` + tfm + `</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="` + version + `"/></ItemGroup></Project>`
 	}
 	m, _, root := newActionTestAppFiles(t, map[string]string{
-		"Api/Api.csproj":     project("net9.0", "3.0.0"),
-		"Tests/Tests.csproj": project("net8.0", "1.0.0"),
+		"Api/Api.csproj":     project("net9.0", api),
+		"Tests/Tests.csproj": project("net8.0", tests),
 	}, []goldenFeedPackage{{id: "A", versions: []goldenFeedVersion{
 		{version: "1.0.0"},
 		{version: "2.0.0", frameworks: []string{"net8.0"}},
@@ -71,6 +78,24 @@ func TestAllProjectsUGivesEachProjectItsOwnTarget(t *testing.T) {
 	}
 	if status := m.ctx.StatusLine; !strings.Contains(status, "each project's newest usable version") {
 		t.Errorf("status %q does not say each project got its own version", status)
+	}
+}
+
+// Once each project is at its own newest usable version, the merged row
+// is up to date and its Available column shows the newest of them, as it
+// did before the update, not the lowest (Linux review N4).
+func TestMergedRowAvailableShowsTheNewestTargetWhenCurrent(t *testing.T) {
+	m, _ := mixedFrameworkAppAt(t, "4.0.0", "2.0.0")
+	row := selectedRow(m)
+	if s := row.eco.Status(); s != model.StatusCurrent {
+		t.Fatalf("row status %s, want up to date", s)
+	}
+	if got := availableText(&row.eco.Row); got != "4.0.0" {
+		t.Errorf("Available %q, want 4.0.0", got)
+	}
+	// a still moves the project behind to the latest.
+	if got := row.eco.Stable; got != "4.0.0" {
+		t.Errorf("a's version %q, want 4.0.0", got)
 	}
 }
 

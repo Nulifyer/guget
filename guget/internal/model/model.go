@@ -585,13 +585,14 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 	if c := r.Offer.Candidate; c != "" && (r.Current == "" || !ecosystem.Newer(v, r.Current, c)) {
 		r.Target = c
 	}
+	shownTarget := ""
 	if r.Current != "" {
 		// A spec with no version of its own ("*") has nothing to be newer
 		// than.
 		r.Update = r.Offer.Update
 		r.UpdateChange, r.UpdateCompat = r.Offer.UpdateChange, r.Offer.Compat
 		if len(refs) > 1 && !r.Offer.NoCommonVersion {
-			r.splitUpdate(policy)
+			shownTarget = r.splitUpdate(policy)
 		}
 	}
 	best := r.Current
@@ -613,6 +614,10 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		best = l
 	}
 	r.Withheld, r.WithheldReason = withheld(v, versions, best, r.Offer.Prerelease)
+	if shownTarget != "" {
+		// After a's version, which still moves the projects behind it.
+		r.Target = shownTarget
+	}
 	switch {
 	case r.Stable != "":
 		r.TargetPublished = publishedOf(v, versions, r.Stable)
@@ -628,15 +633,21 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 // one version for all of them is not what u writes: each declaration moves
 // to the newest version its own project can use, as model.ChooseUpdate
 // picks it. Update and Target become the newest of those targets, so the
-// row shows an update while any reference has one.
-func (r *Row) splitUpdate(policy updates.Policy) {
+// row shows an update while any reference has one. When none has one,
+// shown is the newest of the references' own targets, for Target once a
+// writes is worked out: the Available column then shows the version the
+// newest project uses, as before the update, not the one all of them can.
+func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	v := r.Versioning()
 	targets := make([]string, len(r.Refs))
 	split := false
 	change, compat := ecosystem.ChangeUnknown, ecosystem.CompatUnknown
-	newest := ""
+	newest, newestTarget := "", ""
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
+		if own.Target != "" && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {
+			newestTarget = own.Target
+		}
 		t := own.UpdateTo(false)
 		targets[i] = t
 		if t == "" {
@@ -654,11 +665,15 @@ func (r *Row) splitUpdate(policy updates.Policy) {
 		compat = worseCompat(compat, own.Offer.Compat)
 	}
 	if !split {
-		return
+		if r.Update == "" && newestTarget != "" && (r.Target == "" || ecosystem.Newer(v, newestTarget, r.Target)) {
+			shown = newestTarget
+		}
+		return shown
 	}
 	r.RefUpdates = targets
 	r.Update, r.Target = newest, newest
 	r.UpdateChange, r.UpdateCompat = change, compat
+	return ""
 }
 
 // RefUpdate is what u writes into Refs[i]: its own target in a row whose

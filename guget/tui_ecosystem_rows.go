@@ -307,10 +307,18 @@ func availableParts(r *model.Row) (target, stable string) {
 			target += styleYellow.Render(blockersTag)
 		}
 	}
-	if r.Stable != "" {
+	if r.Stable != "" && !sameShownVersion(r, r.Stable, r.Target) {
 		stable = styleMuted.Render("(") + availableStyle(r, r.Stable, stylePurple).Render(shortVersion(r.Stable)) + styleMuted.Render(")")
 	}
 	return target, stable
+}
+
+// sameShownVersion reports whether a and b are one version: in a merged
+// row whose newest project is at the latest, the target and the latest a
+// writes into the others are, and the column says it once.
+func sameShownVersion(r *model.Row, a, b string) bool {
+	c, ok := r.Versioning().Compare(a, b)
+	return ok && c == 0
 }
 
 // availableStyle is update for a version newer than the row's (the newest
@@ -356,7 +364,7 @@ func availableText(r *model.Row) string {
 			text += blockersTag
 		}
 	}
-	if r.Stable != "" {
+	if r.Stable != "" && !sameShownVersion(r, r.Stable, r.Target) {
 		text += " (" + shortVersion(r.Stable) + ")"
 	}
 	return text
