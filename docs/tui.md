@@ -354,7 +354,9 @@ included. They are included from the start when the
 Select the project and package, then press `d`. Review the package name and
 press `y`, or move to `Remove` with the arrow keys or `Tab` and press `Enter`.
 `Cancel` starts focused, so `Enter` alone removes nothing; `Esc` cancels too.
-Restore the project afterward.
+On All Projects the question names the projects that lose the package, as
+`from Shop.Api.csproj, Shop.Api.Tests.csproj`, or counts them when the names
+do not fit. Restore the project afterward.
 
 Removing a reference does not automatically remove its shared central version.
 With a project selected, Guget refuses to remove a reference that the project

@@ -223,3 +223,24 @@ func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
 		}
 	}
 }
+
+// The remove question on All Projects names the projects that lose the
+// package; in a project it needs no name.
+func TestRemoveQuestionNamesTheProjects(t *testing.T) {
+	m, _ := mixedFrameworkApp(t)
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'd', Text: "d"}))
+	if !m.confirmRemove.active {
+		t.Fatalf("d did not ask: %q", m.ctx.StatusLine)
+	}
+	if frame := text.Strip(m.confirmRemove.Render()); !strings.Contains(frame, "from Api.csproj, Tests.csproj") {
+		t.Errorf("All Projects question:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	m.projects.cursor = 1
+	m.rebuildPackageRows()
+	m.packages.cursor = rowNamed(t, m, "A")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'd', Text: "d"}))
+	if frame := text.Strip(m.confirmRemove.Render()); !m.confirmRemove.active || strings.Contains(frame, "from ") {
+		t.Errorf("project question:\n%s", frame)
+	}
+}

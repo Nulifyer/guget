@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -105,8 +107,11 @@ func (s *confirmRemove) Render() string {
 	lines := []string{
 		overlayTitleLine("Remove package?", innerW),
 		styleSubtle.Render(truncate(s.pkgName, innerW)),
-		"",
 	}
+	if from := s.fromText(innerW); from != "" {
+		lines = append(lines, styleSubtle.Render(from))
+	}
+	lines = append(lines, "")
 	buttons := []overlayButton{
 		{label: "Cancel", code: ui.KeyEscape},
 		{label: "Remove", code: 'y'},
@@ -172,4 +177,31 @@ func (s *confirmUpdate) Render() string {
 		Width(w).
 		Render(strings.Join(lines, "\n"))
 	return s.centerOverlayInteractive(box, regions)
+}
+
+// fromText names the projects that lose the package, within width: "from
+// Shop.Api.csproj, Shop.Api.Tests.csproj", or "from 5 projects" when the
+// names do not fit. Empty for the selected project's own declaration,
+// which needs no name.
+func (s *confirmRemove) fromText(width int) string {
+	var names []string
+	for _, ref := range s.ecoRefs {
+		name := filepath.Base(ref.project.project.Manifest)
+		if ref.project.project.Manifest == "" {
+			name = ecoProjectName(ref.project)
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 || (len(names) == 1 && s.app.selectedEco() != nil) {
+		return ""
+	}
+	if text := "from " + strings.Join(names, ", "); style.Width(text) <= width {
+		return text
+	}
+	if len(names) == 1 {
+		return truncate("from "+names[0], width)
+	}
+	return truncate(fmt.Sprintf("from %d projects", len(names)), width)
 }
