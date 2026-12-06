@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -149,5 +152,74 @@ func TestPinQuestionIsAskedAtThePressWhileWorkRuns(t *testing.T) {
 	}
 	if got := readFile(t, path); !strings.Contains(got, `Version="[2.0.0]"`) {
 		t.Fatalf("status %q, queue %d\n%s", m.ctx.StatusLine, len(m.actionQueue), got)
+	}
+}
+
+// During Ctrl+U the answer to a key outranks the names of the packages
+// the run moves: at 80 and 140 columns the running line keeps the answer
+// whole and drops the names first.
+func TestCtrlURunningLineKeepsTheAnswerToAKey(t *testing.T) {
+	initTheme("auto-dark", true)
+	for _, width := range []int{80, 140} {
+		m, _ := shownApp(t)
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		job, _, _ := m.startToolJob("ctrl+u", 5, "npm update axios vite @tanstack/react-query", "src/client/package.json")
+		m.refreshJob = job
+		m.eco.refreshing = 1
+		names := []string{"axios", "vite", "@tanstack/react-query", "lodash", "react", "zod", "eslint", "typescript", "prettier", "vitest", "jsdom"}
+		run := &shownUpdate{key: "ctrl+u", action: job.action, since: now}
+		var items []int
+		for i, name := range names {
+			run.items = append(run.items, shownItem{name: name})
+			items = append(items, i)
+		}
+		run.runs = []shownRun{{items: items}, {}, {}, {}, {}}
+		m.shown = run
+		now = now.Add(4 * time.Second)
+		if line := text.Strip(m.toolJobStatus(m.layoutWidth() - 6)); !strings.Contains(line, "ctrl+u 1/5 · axios") {
+			t.Errorf("%d columns: with no answer the run names its packages: %q", width, line)
+		}
+		m.HandleEvent(ctrl('u'))
+		line := text.Strip(m.toolJobStatus(m.layoutWidth() - 6))
+		if !strings.Contains(line, "ctrl+u is already running; esc stops it") || !strings.Contains(line, "1/5 npm update") {
+			t.Errorf("%d columns: the answer is cut or missing: %q", width, line)
+		}
+	}
+}
+
+// A failed Ctrl+U says why when the row has room, and a stop is said once.
+func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
+	m, _ := shownApp(t)
+	run := &shownUpdate{
+		since:   m.timeNow().Add(-2 * time.Second),
+		total:   23,
+		updated: map[ecosystem.ID]int{ecosystem.NuGet: 6, ecosystem.Go: 4, ecosystem.Cargo: 3},
+		pinned:  3,
+		touched: m.eco.projects,
+	}
+	var failed []string
+	for i := range 10 {
+		failed = append(failed, fmt.Sprintf("package-%d", i))
+	}
+	run.failed = addProblem(nil, "npm is not installed or not on PATH", failed...)
+	for _, width := range []int{140, 120} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
+		got, _, isErr := m.shownSummary(run)
+		if !isErr || !strings.HasPrefix(got, "✗ ") || !strings.Contains(got, "10 failed: npm is not installed or not on PATH") {
+			t.Errorf("%d columns: %q", width, got)
+		}
+	}
+	run.failed = nil
+	run.stopped = []string{"axios", "vite"}
+	run.lockfilesStopped = []string{"src/client/package-lock.json"}
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 30})
+	for _, width := range []int{140, 80} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
+		got, full, _ := m.shownSummary(run)
+		if strings.Count(got, "stopped:") != 1 || strings.Count(full, "stopped:") != 1 {
+			t.Errorf("%d columns: %q / %q says stopped more than once", width, got, full)
+		}
 	}
 }

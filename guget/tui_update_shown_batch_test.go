@@ -182,11 +182,11 @@ func TestEscStopsTheCtrlABatch(t *testing.T) {
 		t.Errorf("%d reloads, want 1", got)
 	}
 	status := g.m.ctx.StatusLine
-	if !strings.HasPrefix(status, "■ Updated 2 of 6 packages (npm 2)") || !strings.Contains(status, "stopped: 4 not updated") || !strings.Contains(status, "stopped: 2 lockfiles not updated") {
+	if !strings.HasPrefix(status, "■ Updated 2 of 6 packages (npm 2)") || !strings.Contains(status, "stopped: 4 not updated, 2 lockfiles not updated") {
 		t.Errorf("status %q", status)
 	}
 	if logged := g.logged(); !strings.Contains(logged, "stopped: 4 not updated (alpha, beta, delta, gamma)") ||
-		!strings.Contains(logged, "stopped: 2 lockfiles not updated (web/package-lock.json, api/package-lock.json)") {
+		!strings.Contains(logged, ", 2 lockfiles not updated (web/package-lock.json, api/package-lock.json)") {
 		t.Errorf("the log lacks the stopped lockfiles:\n%s", logged)
 	}
 	// The exact versions were written before the runs.

@@ -235,10 +235,23 @@ func (m *App) toolJobStatus(width int) string {
 		}
 	}
 	busy := m.busyTail()
+	more := slices.Clone(rest)
 	rest = append(rest, busy...)
 	restVariants := [][]string{rest}
 	if len(restNamed) > 0 {
 		restVariants = [][]string{append(restNamed, busy...), rest}
+	}
+	// An answer to a key outranks the names of the packages a run moves:
+	// when the line cannot hold both, the names go first.
+	answer := rest
+	if text, _ := m.flashText(); text != "" {
+		answer = append(slices.Clone(more), m.busyTailWith(true)...)
+		restVariants = append(restVariants, answer)
+		if m.shown != nil && job == m.refreshJob {
+			// The job's own "1/5" already counts the run's steps.
+			answer = append(slices.Clone(more), m.busyTailFor(true, false)...)
+			restVariants = append(restVariants, answer)
+		}
 	}
 	tail := func(withLimit, longSource, withTook bool) []string {
 		var out []string
@@ -320,9 +333,9 @@ func (m *App) toolJobStatus(width int) string {
 		}
 	}
 	if silence != "" && len(hints) > 1 {
-		return clipStyled(compose(short, "", tail(false, false, false), escOnly, rest), width)
+		return clipStyled(compose(short, "", tail(false, false, false), escOnly, answer), width)
 	}
-	return clipStyled(compose(short, "", tail(false, false, false), nil, rest), width)
+	return clipStyled(compose(short, "", tail(false, false, false), nil, answer), width)
 }
 
 // toolLimit is each command's time limit: the tool-timeout setting, or 0
@@ -401,17 +414,38 @@ func (m *App) noteSilentJobs() {
 // busyTail are the parts a busy line adds after what runs: a status set
 // meanwhile, the results of jobs that ended while others run, and the
 // queued actions.
-func (m *App) busyTail() []string {
+func (m *App) busyTail() []string { return m.busyTailFor(false, true) }
+
+// busyTailWith is busyTail; with answerFirst, a status set meanwhile (the
+// answer to a key) comes first and the update of every package shown
+// gives only its step, not its packages' names, so a narrow line keeps
+// the answer.
+func (m *App) busyTailWith(answerFirst bool) []string { return m.busyTailFor(answerFirst, true) }
+
+// busyTailFor is busyTailWith, leaving out the update of every package
+// shown unless progress.
+func (m *App) busyTailFor(answerFirst, progressShown bool) []string {
 	var tail []string
-	if progress := m.shownProgress(); progress != "" {
-		tail = append(tail, styleAccent.Render(progress))
+	progress := m.shownProgressWith(!answerFirst)
+	if !progressShown {
+		progress = ""
 	}
+	flash := ""
 	if text, isErr := m.flashText(); text != "" {
 		s := styleGreen
 		if isErr {
 			s = styleRed
 		}
-		tail = append(tail, s.Render(text))
+		flash = s.Render(text)
+	}
+	if answerFirst && flash != "" {
+		tail = append(tail, flash)
+	}
+	if progress != "" {
+		tail = append(tail, styleAccent.Render(progress))
+	}
+	if !answerFirst && flash != "" {
+		tail = append(tail, flash)
 	}
 	for _, note := range m.jobNotes() {
 		s := styleGreen

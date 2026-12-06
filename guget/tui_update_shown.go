@@ -192,7 +192,11 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 	case m.workspaceStale:
 		return m.errorStatus("Workspace is out of date; fix files and Ctrl+R before updating")
 	case m.shown != nil:
-		return m.noticeStatus(key + ": the update of every package shown is running; esc stops it")
+		// Short, so the running line has room for it beside the run.
+		if m.shown.key == key {
+			return m.noticeStatus(key + " is already running; esc stops it")
+		}
+		return m.noticeStatus(key + ": " + m.shown.key + " is running; esc stops it")
 	case m.actionBusy() || m.eco.loading:
 		return m.noticeStatus(key + ": wait for the running change to finish, then press it again")
 	}
@@ -896,8 +900,19 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		head += " (" + m.countsText(counts) + ")"
 	}
 	parts := []string{head + elapsed}
+	// What a stop left, said once: "stopped: 14 not updated (…), 1
+	// lockfile not updated (…)".
+	var stoppedLong, stoppedShort []string
 	if len(s.stopped) > 0 {
-		parts = append(parts, fmt.Sprintf("stopped: %d not updated (%s)", len(s.stopped), strings.Join(s.stopped, ", ")))
+		stoppedLong = append(stoppedLong, fmt.Sprintf("%d not updated (%s)", len(s.stopped), strings.Join(s.stopped, ", ")))
+		stoppedShort = append(stoppedShort, fmt.Sprintf("%d not updated", len(s.stopped)))
+	}
+	if len(s.lockfilesStopped) > 0 {
+		stoppedLong = append(stoppedLong, fmt.Sprintf("%s not updated (%s)", plural(len(s.lockfilesStopped), "lockfile"), strings.Join(s.lockfilesStopped, ", ")))
+		stoppedShort = append(stoppedShort, plural(len(s.lockfilesStopped), "lockfile")+" not updated")
+	}
+	if len(stoppedLong) > 0 {
+		parts = append(parts, "stopped: "+strings.Join(stoppedLong, ", "))
 	}
 	if len(s.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed: %s", problemCount(s.failed), problemsText(s.failed)))
@@ -909,9 +924,6 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	// not finish; the lockfile is behind until r.
 	if len(s.lockfilesFailed) > 0 {
 		parts = append(parts, fmt.Sprintf("%s failed: %s", plural(len(s.lockfilesFailed), "lockfile update"), strings.Join(s.lockfilesFailed, ", ")))
-	}
-	if len(s.lockfilesStopped) > 0 {
-		parts = append(parts, fmt.Sprintf("stopped: %s not updated (%s)", plural(len(s.lockfilesStopped), "lockfile"), strings.Join(s.lockfilesStopped, ", ")))
 	}
 	var skipped []string
 	if s.pinned > 0 {
@@ -958,21 +970,28 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if updated < s.total {
 		plain = fmt.Sprintf("Updated %d of %s", updated, plural(s.total, "package"))
 	}
-	var problems []string
-	if len(s.stopped) > 0 {
-		problems = append(problems, fmt.Sprintf("stopped: %d not updated", len(s.stopped)))
+	// The counts, and with them the first failure's reason while it fits:
+	// "10 failed: npm is not installed or not on PATH".
+	var problems, problemsWhy []string
+	if len(stoppedShort) > 0 {
+		problems = append(problems, "stopped: "+strings.Join(stoppedShort, ", "))
 	}
+	problemsWhy = slices.Clone(problems)
 	if len(s.failed) > 0 {
 		problems = append(problems, fmt.Sprintf("%d failed", problemCount(s.failed)))
+		why := fmt.Sprintf("%d failed: %s", problemCount(s.failed), s.failed[0].reason)
+		if len(s.failed) > 1 {
+			why += fmt.Sprintf(" (+%d more)", len(s.failed)-1)
+		}
+		problemsWhy = append(problemsWhy, why)
 	}
 	if len(s.refused) > 0 {
 		problems = append(problems, fmt.Sprintf("%d not updated", problemCount(s.refused)))
+		problemsWhy = append(problemsWhy, fmt.Sprintf("%d not updated", problemCount(s.refused)))
 	}
 	if len(s.lockfilesFailed) > 0 {
 		problems = append(problems, fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
-	}
-	if len(s.lockfilesStopped) > 0 {
-		problems = append(problems, fmt.Sprintf("stopped: %s not updated", plural(len(s.lockfilesStopped), "lockfile")))
+		problemsWhy = append(problemsWhy, fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
 	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
@@ -1003,7 +1022,19 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	// A success needs the pointer to the log less than what was skipped;
 	// a failure names its packages only there.
-	for _, c := range []string{
+	var withWhy []string
+	if len(s.failed) > 0 {
+		withWhy = []string{
+			candidate(parts[0], true, hint, problemsWhy, skippedLong),
+			candidate(plain+elapsed, true, hint, problemsWhy, skippedLong),
+			candidate(plain, true, hint, problemsWhy, skippedLong),
+			candidate(plain, true, hint, problemsWhy, skippedShort),
+			candidate(terse, true, hint, problemsWhy, skippedShort),
+			candidate(terse, false, hint, problemsWhy, skippedShort),
+			candidate(terse, false, hint, problemsWhy),
+		}
+	}
+	for _, c := range append(withWhy,
 		candidate(parts[0], true, hint, problems, skippedLong),
 		candidate(plain+elapsed, true, hint, problems, skippedLong),
 		candidate(plain, true, hint, problems, skippedLong),
@@ -1012,7 +1043,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		candidate(terse, isErr, hint, problems, skippedShort),
 		candidate(plain, true, hint, problems),
 		candidate(plain, false, hint, problems),
-	} {
+	) {
 		text = c
 		if style.Width(c) <= width {
 			break
@@ -1064,7 +1095,11 @@ func (m *App) shownHint(touched []*ecoProject) string {
 // shownProgress is the run's part of a busy line: "ctrl+u · 24
 // packages" while it writes, then "ctrl+u 1/3 · left-pad, react" with the
 // packages of the running tool run, of every run.
-func (m *App) shownProgress() string {
+func (m *App) shownProgress() string { return m.shownProgressWith(true) }
+
+// shownProgressWith is shownProgress, without the packages' names unless
+// names: "ctrl+u 1/3", for a line that has an answer to a key to show.
+func (m *App) shownProgressWith(names bool) string {
 	s := m.shown
 	if s == nil {
 		return ""
@@ -1073,12 +1108,15 @@ func (m *App) shownProgress() string {
 		return s.key + " · " + plural(len(s.items), "package")
 	}
 	step := min(max(m.refreshJob.step, 1), len(s.runs))
-	names := make([]string, 0, 3)
+	if !names {
+		return fmt.Sprintf("%s %d/%d", s.key, step, len(s.runs))
+	}
+	shown := make([]string, 0, 3)
 	items := s.runs[step-1].items
 	for _, item := range items[:min(len(items), 3)] {
-		names = append(names, s.items[item].name)
+		shown = append(shown, s.items[item].name)
 	}
-	text := fmt.Sprintf("%s %d/%d · %s", s.key, step, len(s.runs), strings.Join(names, ", "))
+	text := fmt.Sprintf("%s %d/%d · %s", s.key, step, len(s.runs), strings.Join(shown, ", "))
 	if len(items) > 3 {
 		text += fmt.Sprintf(" +%d", len(items)-3)
 	}

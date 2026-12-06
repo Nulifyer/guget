@@ -259,8 +259,10 @@ where the tool takes several packages (`npm update a b`, `uv lock
 --upgrade-package` for each, `poetry update a b`, `pdm update a b`), and
 one after another where it takes one (`cargo update --precise`). The
 running line shows the command, its folder, and its step among the runs,
-then the packages of that run, such as `ctrl+u 2/3 · vite, react`. A run
-that fails does not stop the others. The workspace reloads once, at the
+then the packages of that run, such as `ctrl+u 2/3 · vite, react`. A key
+pressed meanwhile is answered on that line, such as `ctrl+u is already
+running; esc stops it`; when the line cannot hold both, the packages' names
+give way to the answer. A run that fails does not stop the others. The workspace reloads once, at the
 end. A manifest edit in another ecosystem brings its lockfile along at the
 end of the run, before that reload: one lockfile-only command per lockfile,
 as after `u` (see [lockfiles after an edit](#lockfiles-after-an-edit)).
@@ -279,12 +281,14 @@ brings the edits along:
 
 A narrow status row keeps what to press next and drops the rest in turn,
 which the log keeps: the names that failed, the counts per ecosystem, the
-time, then what was skipped down to its count. At 80 columns the first line
-reads `✓ Updated 24 packages · skipped 5; R restores`.
+time, then what was skipped down to its count. A failure keeps its first
+reason while it fits, as `10 failed: npm is not installed or not on PATH`.
+At 80 columns the first line reads `✓ Updated 24 packages · skipped 5; R
+restores`.
 
 `Esc` stops the running command, and the runs not started yet do not
-start; the summary names their packages, as `stopped: 4 not updated (vite,
-react, axios, serde)`, and the lockfiles not brought along, as `stopped: 1
+start; the summary names their packages and the lockfiles not brought
+along, once, as `stopped: 4 not updated (vite, react, axios, serde), 1
 lockfile not updated (web/package-lock.json)`. The edits stay saved. A
 lockfile update that fails is named the same way, with the tool's error,
 and its packages still count as updated. `Esc` while the edits are written lets the writes
