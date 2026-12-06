@@ -1216,6 +1216,19 @@ func UnsupportedFix(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrUnsupportedFix}, args...)...)
 }
 
+// SharedVersionError refuses a fix because the version it would set is
+// declared once for several projects: File declares Package at From, and
+// raising it to To for one project means updating that declaration for
+// all of them, which is an update of the package where File declares it
+// rather than a fix of one project. Reason is the refusal as the CLI says
+// it, with the command that makes the update.
+type SharedVersionError struct {
+	Package, From, To, File string
+	Reason                  string
+}
+
+func (e *SharedVersionError) Error() string { return e.Reason }
+
 // TransitiveProject is project with its declarations replaced by the
 // packages of g it does not declare: one RoleTransitive dependency for
 // each node that is not Direct, at the node's version and from the node's

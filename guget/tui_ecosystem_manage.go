@@ -1029,6 +1029,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		}
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
+	root := m.projectDir
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1070,6 +1071,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			if ctx.Err() != nil {
 				return nil
 			}
+			report.root = root
 			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }, summary: transitiveSummary(report)}
 		}
 		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess}

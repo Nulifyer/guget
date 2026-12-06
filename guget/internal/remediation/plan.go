@@ -481,6 +481,9 @@ type Step struct {
 	// ecosystem or tool cannot make the kind of fix at all.
 	Refused     string `json:"refused,omitempty"`
 	Unsupported bool   `json:"unsupported,omitempty"`
+	// Shared, with Refused, is a fix refused because the version it would
+	// set is shared by several projects: the update to make instead.
+	Shared *ecosystem.SharedVersionError `json:"-"`
 }
 
 // Prepare asks pm for the changes and commands of each fix, in order. It
@@ -517,6 +520,7 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 		if err != nil {
 			s.Refused = err.Error()
 			s.Unsupported = errors.Is(err, ecosystem.ErrUnsupportedFix)
+			errors.As(err, &s.Shared)
 			s.Changes, s.Commands = nil, nil
 		}
 		steps = append(steps, s)

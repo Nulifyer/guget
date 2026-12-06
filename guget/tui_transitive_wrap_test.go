@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -72,5 +73,34 @@ func TestTransitiveFixCommandRunsAsPrinted(t *testing.T) {
 	code, stdout, stderr := runHermetic(t, append(args, "--dry-run", "--format", "json")...)
 	if doc := decodePlan(t, stdout); code != ExitSuccess || len(doc.Fixes) != 1 || doc.Fixes[0].To != "1.2.0" {
 		t.Fatalf("%v: code=%d stderr=%s", args, code, stderr)
+	}
+}
+
+// A fix that would change a central version every project using it shares
+// is the update to make in the central file, in TUI terms, not the CLI's
+// add refusal; the CLI's own refusal no longer asks to repeat an add
+// nobody made.
+func TestTransitiveFixOfASharedCentralVersionNamesTheUpdate(t *testing.T) {
+	initTheme("auto-dark", false)
+	noDotnet(t)
+	feed := nugetFixFeed(t)
+	root, app := nugetFixWorkspace(t, feed.indexURL(), true, false)
+	// Another project references Leaf, so the central file versions it.
+	mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`+
+		`<ItemGroup><PackageVersion Include="Top" Version="1.0.0" /><PackageVersion Include="Leaf" Version="1.0.0" /></ItemGroup></Project>`)
+	writeCLIProject(t, root, "Other", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Leaf" /></ItemGroup></Project>`)
+	g := newGoldenApp(t, root, 140, 40)
+	g.selectProject("App.csproj")
+	g.press("T")
+	out := text.Strip(g.m.depTree.content)
+	if want := "1. update Leaf to 1.2.0 in Directory.Packages.props (u or v on its row)"; !strings.Contains(out, want) {
+		t.Fatalf("T lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "repeat the add") || strings.Contains(out, "--all --project") {
+		t.Fatalf("T shows the CLI's refusal:\n%s", out)
+	}
+	_, _, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--dry-run")
+	if !strings.Contains(stderr, "guget update Leaf --version 1.2.0 --all --project") || strings.Contains(stderr, "repeat the add") {
+		t.Fatalf("CLI refusal:\n%s", stderr)
 	}
 }

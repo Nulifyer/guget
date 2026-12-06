@@ -545,7 +545,10 @@ override. The first fix the package manager can make is marked with the
 command that applies it, such as `guget update System.Text.Json --file
 src/Shop.Api/Shop.Api.csproj`, which runs as printed from the workspace's
 folder; a long command goes on lines of its own instead of being cut. A fix
-it cannot make says why. Planning the fixes runs at most one MSBuild
+it cannot make says why. A fix that would change a version several
+projects share, such as a central version in `Directory.Packages.props`,
+names the update to make there instead: `update AutoMapper to 17.0.0 (major)
+in Directory.Packages.props (u or v on its row)`. Planning the fixes runs at most one MSBuild
 evaluation per project, however many packages are vulnerable. See [fix a
 vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
 for what each ecosystem supports.

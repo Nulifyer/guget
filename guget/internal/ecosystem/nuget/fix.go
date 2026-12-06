@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
@@ -57,6 +58,11 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		return nil, fmt.Errorf("%s already references %s; update its reference instead", parsed.FileName, name)
 	}
 	central := ProjectCPMTarget(parsed)
+	if central != "" {
+		if err := sharedCentralVersion(parsed, name, version); err != nil {
+			return nil, err
+		}
+	}
 	if central == "" || !parsed.CentralTransitivePinning {
 		kind := ""
 		if places := a.AddPlaces(project); len(places) > 0 {
@@ -72,6 +78,22 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		return changes, nil
 	}
 	return a.pinCentral(ctx, parsed, central, name, version)
+}
+
+// sharedCentralVersion refuses a fix that would change the central
+// version every project using it shares: the project's central file has
+// an unconditional PackageVersion of name at another version, which a
+// reference in this project would use, and which only an update of name
+// where it is declared can raise (ecosystem.SharedVersionError).
+func sharedCentralVersion(parsed *msbuild.ParsedProject, name, version string) error {
+	entry, ok := parsed.CentralVersions[strings.ToLower(name)]
+	if !ok || entry.Conditional || !entry.VersionKnown || entry.Global || entry.Version == version {
+		return nil
+	}
+	return &ecosystem.SharedVersionError{
+		Package: name, From: entry.Version, To: version, File: entry.Owner,
+		Reason: centralVersionRefusal(name, entry.Version, version, entry.Owner),
+	}
 }
 
 // pinCentral plans the central PackageVersion that pins name at version

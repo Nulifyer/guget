@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -35,6 +36,9 @@ type ecoTransitiveReport struct {
 	findings         []ecoTransitiveFinding
 	unplanned        int
 	vulnerable       map[int]bool
+	// root is the workspace folder; a file a fix names is shown relative
+	// to it.
+	root string
 }
 
 // assessEcoTransitive assesses the packages of g that p does not declare,
@@ -166,6 +170,15 @@ func renderEcoTransitive(r ecoTransitiveReport, file string, width int) string {
 					lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
 					lines = append(lines, wrapHanging(styleGreen, 7, 9, "← "+command, max(1, width))...)
 				}
+			case s.Shared != nil:
+				// The version is shared, so the fix is an update where
+				// it is declared, which u or v on that row makes.
+				text := fmt.Sprintf("%d. update %s to %s", k+1, s.Shared.Package, s.Shared.To)
+				if s.Major {
+					text += " (major)"
+				}
+				text += " in " + workspaceRelative(r.root, s.Shared.File) + " (u or v on its row)"
+				lines = append(lines, wrapHanging(styleText, 4, 7, text, max(1, width))...)
 			case s.Refused != "":
 				// Why a fix cannot be made is wrapped, never cut.
 				lines = append(lines, wrapHanging(styleMuted, 4, 7, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
@@ -184,6 +197,17 @@ func renderEcoTransitive(r ecoTransitiveReport, file string, width int) string {
 		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … %d more; guget list --include-transitive --vulnerable lists them", r.unplanned)))
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// workspaceRelative is path relative to root, with forward slashes, when
+// it is inside root; otherwise path itself.
+func workspaceRelative(root, path string) string {
+	if root != "" {
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return path
 }
 
 // fixCommand is the guget update that applies a transitive fix to the
