@@ -1,0 +1,89 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/model"
+	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// mixedFrameworkApp is a NuGet workspace whose two projects target
+// different frameworks: Api (net9.0) has A 3.0.0 and Tests (net8.0) has A
+// 1.0.0. The feed has 4.0.0 for net9.0, which Api can use, and 2.0.0 for
+// net8.0, the newest Tests can use. No one version is an update for both.
+// All Projects is selected.
+func mixedFrameworkApp(t *testing.T) (*App, string) {
+	t.Helper()
+	project := func(tfm, version string) string {
+		return `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>` + tfm + `</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="` + version + `"/></ItemGroup></Project>`
+	}
+	m, _, root := newActionTestAppFiles(t, map[string]string{
+		"Api/Api.csproj":     project("net9.0", "3.0.0"),
+		"Tests/Tests.csproj": project("net8.0", "1.0.0"),
+	}, []goldenFeedPackage{{id: "A", versions: []goldenFeedVersion{
+		{version: "1.0.0"},
+		{version: "2.0.0", frameworks: []string{"net8.0"}},
+		{version: "3.0.0", frameworks: []string{"net9.0"}},
+		{version: "4.0.0", frameworks: []string{"net9.0"}},
+	}}})
+	m.send = nil
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	for i, row := range m.packages.rows {
+		if row.eco != nil && row.name == "A" {
+			m.packages.cursor = i
+			return m, root
+		}
+	}
+	t.Fatal("no row for A on All Projects")
+	return nil, ""
+}
+
+// On All Projects, u gives each project its own newest usable version, as
+// U does: the row shows an update, and u writes 4.0.0 into Api and 2.0.0
+// into Tests.
+func TestAllProjectsUGivesEachProjectItsOwnTarget(t *testing.T) {
+	m, root := mixedFrameworkApp(t)
+	row := selectedRow(m)
+	if s := row.eco.Status(); s == model.StatusCurrent || row.eco.UpdateTo(false) != "4.0.0" {
+		t.Fatalf("row status %s, u %q; want an update to 4.0.0", s, row.eco.UpdateTo(false))
+	}
+	detail := text.Strip(m.renderEcoDetail(row))
+	for _, want := range []string{"→ 4.0.0", "→ 2.0.0", "per project"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+	api := readFile(t, filepath.Join(root, "Api/Api.csproj"))
+	tests := readFile(t, filepath.Join(root, "Tests/Tests.csproj"))
+	if !strings.Contains(api, `Version="4.0.0"`) || !strings.Contains(tests, `Version="2.0.0"`) {
+		t.Fatalf("status %q\nApi:\n%s\nTests:\n%s", m.ctx.StatusLine, api, tests)
+	}
+	if status := m.ctx.StatusLine; !strings.Contains(status, "each project's newest usable version") {
+		t.Errorf("status %q does not say each project got its own version", status)
+	}
+}
+
+// Ctrl+U on All Projects counts the package and updates it the same way.
+func TestCtrlUCountsAPackageWhoseProjectsDiffer(t *testing.T) {
+	m, root := mixedFrameworkApp(t)
+	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
+	}
+	frame := text.Strip(m.confirmShown.Render())
+	if !strings.Contains(frame, "Update 1 package?") || !strings.Contains(frame, "major") {
+		t.Fatalf("question:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	api := readFile(t, filepath.Join(root, "Api/Api.csproj"))
+	tests := readFile(t, filepath.Join(root, "Tests/Tests.csproj"))
+	if !strings.Contains(api, `Version="4.0.0"`) || !strings.Contains(tests, `Version="2.0.0"`) {
+		t.Fatalf("status %q\nApi:\n%s\nTests:\n%s", m.ctx.StatusLine, api, tests)
+	}
+}

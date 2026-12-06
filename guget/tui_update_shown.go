@@ -126,14 +126,16 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 // assessment already knows; unknown when it does not say.
 func targetRisk(r model.Row, stable bool) (ecosystem.Change, ecosystem.Compatibility) {
 	o := r.Offer
+	// u's own change and compatibility: for a row whose projects each
+	// get their own target, the largest move and the worst of theirs.
 	switch target := r.UpdateTo(stable); {
 	case target == "":
-	case !stable && target == o.Update:
-		return o.UpdateChange, o.Compat
+	case !stable && target == r.Update:
+		return r.UpdateChange, r.UpdateCompat
 	case target == o.LatestUpdate:
 		return o.LatestChange, o.LatestCompat
-	case target == o.Update:
-		return o.UpdateChange, o.Compat
+	case target == r.Update:
+		return r.UpdateChange, r.UpdateCompat
 	}
 	return ecosystem.ChangeUnknown, ecosystem.CompatUnknown
 }

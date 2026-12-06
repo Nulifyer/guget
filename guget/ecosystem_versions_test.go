@@ -146,8 +146,9 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 }
 
 // TestMergedEcoRowChoosesForEveryProject checks an All Projects row that
-// stands for one declaration in two Python projects: u takes only a
-// version both indexes list and both projects' requires-python allows.
+// stands for one declaration in two Python projects: the version both
+// indexes list and both projects' requires-python allows is the row's
+// offer, and u gives each project its own newest version.
 func TestMergedEcoRowChoosesForEveryProject(t *testing.T) {
 	adapter := pypi.New(pypi.Options{})
 	d := ecosystem.Dependency{Name: "pkg", Spec: ">=2.0", EffectiveSpec: ">=2.0", Resolved: "2.0", Source: "https://pypi.org/simple/",
@@ -167,8 +168,13 @@ func TestMergedEcoRowChoosesForEveryProject(t *testing.T) {
 	e := rows[0].eco
 	// 3.1 is not in legacy's index and 2.6 is not usable there; 3.0 and
 	// 2.5 are. The spec allows 3.0.
-	if e.Update != "3.0" || e.Offer.Latest != "3.0" || e.Offer.UpdateChange != ecosystem.ChangeMajor {
-		t.Errorf("update %q latest %q change %s; want 3.0, 3.0, major", e.Update, e.Offer.Latest, e.Offer.UpdateChange)
+	if e.Offer.Update != "3.0" || e.Offer.Latest != "3.0" || e.Offer.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("offer update %q latest %q change %s; want 3.0, 3.0, major", e.Offer.Update, e.Offer.Latest, e.Offer.UpdateChange)
+	}
+	// u writes 3.1 into modern and 3.0 into legacy, and the row shows the
+	// newest of them.
+	if e.Update != "3.1" || !slices.Equal(e.RefUpdates, []string{"3.1", "3.0"}) {
+		t.Errorf("update %q per project %q; want 3.1, [3.1 3.0]", e.Update, e.RefUpdates)
 	}
 	// Each project alone is offered its own newest.
 	if e := newEcoPackageRow(modern, 0).eco; e.Update != "3.1" {

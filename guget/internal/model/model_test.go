@@ -10,6 +10,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
@@ -41,6 +42,7 @@ var (
 	npmAdapter   = fakeAdapter{id: ecosystem.NPM, v: npm.Versioning{}, info: ecosystem.Info{Registries: map[string]string{"registry.npmjs.org": "npmjs"}}}
 	cargoAdapter = fakeAdapter{id: ecosystem.Cargo, v: cargo.Versioning{}}
 	pypiAdapter  = fakeAdapter{id: ecosystem.PyPI, v: pypi.Versioning{}}
+	nugetAdapter = fakeAdapter{id: ecosystem.NuGet, v: nugetversion.Versioning{}, info: ecosystem.Info{UpdatePastSpec: true}}
 )
 
 const npmjs = "https://registry.npmjs.org/"
@@ -345,8 +347,12 @@ func TestMergedRowIntersectsVersions(t *testing.T) {
 	if len(rows) != 1 || rows[0].Diverged {
 		t.Fatalf("rows = %d (diverged %v), want one row at one version", len(rows), len(rows) == 1 && rows[0].Diverged)
 	}
-	if r := rows[0]; r.Update != "3.0" || r.Offer.Latest != "3.0" || r.Offer.UpdateChange != ecosystem.ChangeMajor {
-		t.Errorf("update %q latest %q change %s; want 3.0, 3.0, major", r.Update, r.Offer.Latest, r.Offer.UpdateChange)
+	if r := rows[0]; r.Offer.Update != "3.0" || r.Offer.Latest != "3.0" || r.Offer.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("offer update %q latest %q change %s; want 3.0, 3.0, major", r.Offer.Update, r.Offer.Latest, r.Offer.UpdateChange)
+	}
+	// u gives each project its own newest version: modern's list has 3.1.
+	if r := rows[0]; r.Update != "3.1" || !slices.Equal(r.RefUpdates, []string{"3.1", "3.0"}) || r.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("update %q per project %q change %s; want 3.1, [3.1 3.0], major", r.Update, r.RefUpdates, r.UpdateChange)
 	}
 	// Python names compare as PEP 503 does.
 	other := project(pypiAdapter, "other", dep("Pkg_Name", ">=1", "1.0", "https://pypi.org/simple/"))
@@ -360,6 +366,48 @@ func TestMergedRowIntersectsVersions(t *testing.T) {
 	r := model.Build(&model.Workspace{Projects: []*model.Project{modern, apart}}, model.View{}, "")[0]
 	if r.State != model.NoCommonVersion || r.Status() != model.StatusUnchecked {
 		t.Errorf("no common version: state %d status %s", r.State, r.Status())
+	}
+}
+
+// TestMergedRowGivesEachProjectItsOwnTarget: in All Projects, a NuGet
+// package whose projects target different frameworks has no one version
+// u can write into all of them. u gives each project its own newest
+// usable version, so the row offers an update while any project has one.
+func TestMergedRowGivesEachProjectItsOwnTarget(t *testing.T) {
+	v := nugetversion.Versioning{}
+	const nugetOrg = "https://api.nuget.org/v3/index.json"
+	api := project(nugetAdapter, "Shop.Api", dep("Microsoft.EntityFrameworkCore.Sqlite", "8.0.2", "8.0.2", nugetOrg))
+	api.Assessments = []ecosystem.Assessment{{Versions: versions(v, "6.0.0", "7.0.20", "8.0.2", "9.0.23", "11.0.0~x")}}
+	tests := project(nugetAdapter, "Shop.Api.Tests", dep("Microsoft.EntityFrameworkCore.Sqlite", "6.0.0", "6.0.0", nugetOrg))
+	tests.Assessments = []ecosystem.Assessment{{Versions: versions(v, "6.0.0", "7.0.20", "8.0.2~x", "9.0.23~x", "11.0.0~x")}}
+	rows := model.Build(&model.Workspace{Projects: []*model.Project{api, tests}}, model.View{}, "")
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	r := rows[0]
+	if !slices.Equal(r.RefUpdates, []string{"9.0.23", "7.0.20"}) {
+		t.Errorf("per project = %q, want [9.0.23 7.0.20]", r.RefUpdates)
+	}
+	if r.Update != "9.0.23" || r.Target != "9.0.23" || r.UpdateTo(false) != "9.0.23" {
+		t.Errorf("update %q target %q u %q, want 9.0.23", r.Update, r.Target, r.UpdateTo(false))
+	}
+	if r.UpdateChange != ecosystem.ChangeMajor {
+		t.Errorf("change = %s, want major", r.UpdateChange)
+	}
+	if s := r.Status(); s == model.StatusCurrent {
+		t.Errorf("status = %s, want an update", s)
+	}
+	if r.RefUpdate(0) != "9.0.23" || r.RefUpdate(1) != "7.0.20" {
+		t.Errorf("RefUpdate = %q, %q", r.RefUpdate(0), r.RefUpdate(1))
+	}
+
+	// Projects that agree keep one target, and a project already at it
+	// gets nothing.
+	tests.Assessments = []ecosystem.Assessment{{Versions: versions(v, "6.0.0", "7.0.20", "8.0.2", "9.0.23", "11.0.0~x")}}
+	tests.Dependencies[0] = dep("Microsoft.EntityFrameworkCore.Sqlite", "9.0.23", "9.0.23", nugetOrg)
+	r = model.Build(&model.Workspace{Projects: []*model.Project{api, tests}}, model.View{}, "")[0]
+	if r.RefUpdates != nil || r.Update != "9.0.23" || r.RefUpdate(0) != "9.0.23" || r.RefUpdate(1) != "" {
+		t.Errorf("agreeing: per project %q update %q, RefUpdate %q %q", r.RefUpdates, r.Update, r.RefUpdate(0), r.RefUpdate(1))
 	}
 }
 

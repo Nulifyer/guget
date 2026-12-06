@@ -139,9 +139,16 @@ selected: `U` and `A` apply the selected package in all projects.
 When All Projects is selected, lowercase quick-update keys also operate across
 projects.
 
-Update targets consider every affected project's frameworks, including
-projects that consume the same shared version. Latest stable and explicit picker
-choices can require newer frameworks; restore and test each affected project.
+On All Projects, `u`, `U`, and `Ctrl+U` give each project its own newest
+version that its frameworks can use. When a test project targets `net6.0` and
+the app targets `net8.0`, one package can move to 7.0.20 in the test project
+and to 9.0.23 in the app. The row then shows an update while any project has
+one, the Available column shows the newest of those versions, and the detail's
+**Project versions** lists each project's target after `→`. A version that
+several projects share, such as one in `Directory.Packages.props`, gets the
+newest version every one of those projects can use. Latest stable and explicit
+picker choices can require newer frameworks; restore and test each affected
+project.
 When a project uses a version its frameworks cannot use, the detail panel adds
 **Installed version not usable**. The row is marked `!` when no update is
 available.

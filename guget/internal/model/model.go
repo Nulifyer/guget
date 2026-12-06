@@ -139,8 +139,19 @@ type Row struct {
 	// candidate when it is not older than Current.
 	Target string
 	// Update is what u writes: Offer.Update, when the row has a version
-	// to compare.
+	// to compare. For a row whose references each have their own target
+	// (RefUpdates), it is the newest of those.
 	Update string
+	// RefUpdates is set when u moves the references to different
+	// versions: their projects' platforms or specs differ, so no one
+	// version is the newest every one of them can use (a test project on
+	// an older target framework). RefUpdates[i] is Refs[i]'s own target,
+	// what u writes into it, or "" when it has none. UpdateChange is then
+	// the largest of their moves and UpdateCompat the worst of their
+	// compatibilities. Nil when every reference gets Update.
+	RefUpdates   []string
+	UpdateChange ecosystem.Change
+	UpdateCompat ecosystem.Compatibility
 	// Stable is what a writes when it is newer than both Current and
 	// Target: outside the spec, or past what the platforms can use.
 	Stable string
@@ -333,35 +344,52 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 		return nil
 	}
 	v := first.Adapter.Versioning()
-	to, ok := findVersion(v, r.Assessment.Versions, r.Update)
-	if !ok {
-		return nil
+	type consumer struct {
+		ref Ref
+		to  ecosystem.PublishedVersion
 	}
-	var consumers []Ref
+	var consumers []consumer
 	seen := make(map[string]bool)
-	add := func(ref Ref) {
+	add := func(ref Ref, to ecosystem.PublishedVersion) {
 		key := ref.Project.Manifest + "\x00" + nameKey(ref.Project.Ecosystem, ref.Dependency().Name)
 		if !seen[key] {
 			seen[key] = true
-			consumers = append(consumers, ref)
+			consumers = append(consumers, consumer{ref, to})
 		}
 	}
-	for _, ref := range r.Refs {
+	for i, ref := range r.Refs {
 		d := ref.Dependency()
 		if all && d.Pinned {
 			continue
 		}
-		if current := versionOf(resolvedDependency(ref), v).current; current != "" && sameVersion(v, current, r.Update) {
+		// Each reference moves to its own target in a row that has them.
+		target := r.Update
+		if r.RefUpdates != nil {
+			target = r.RefUpdates[i]
+		}
+		if target == "" {
 			continue
 		}
-		add(ref)
+		if current := versionOf(resolvedDependency(ref), v).current; current != "" && sameVersion(v, current, target) {
+			continue
+		}
+		list := r.Assessment.Versions
+		if a := ref.Assessment(); a != nil && a.Err == "" {
+			list = a.Versions
+		}
+		to, ok := findVersion(v, list, target)
+		if !ok {
+			continue
+		}
+		add(ref, to)
 		for _, other := range sharers.of(ref.Project.Ecosystem, d) {
-			add(other)
+			add(other, to)
 		}
 	}
-	slices.SortStableFunc(consumers, func(a, b Ref) int { return strings.Compare(a.Project.Manifest, b.Project.Manifest) })
+	slices.SortStableFunc(consumers, func(a, b consumer) int { return strings.Compare(a.ref.Project.Manifest, b.ref.Project.Manifest) })
 	var out []Blocker
-	for _, c := range consumers {
+	for _, cr := range consumers {
+		c, to := cr.ref, cr.to
 		for _, b := range ub.Blockers(c.Project.Project, c.Dep, to) {
 			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
 				continue
@@ -561,6 +589,10 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		// A spec with no version of its own ("*") has nothing to be newer
 		// than.
 		r.Update = r.Offer.Update
+		r.UpdateChange, r.UpdateCompat = r.Offer.UpdateChange, r.Offer.Compat
+		if len(refs) > 1 && !r.Offer.NoCommonVersion {
+			r.splitUpdate(policy)
+		}
 	}
 	best := r.Current
 	if r.Target != "" && (best == "" || ecosystem.Newer(v, r.Target, best)) {
@@ -590,6 +622,59 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		r.TargetPublished = publishedOf(v, versions, r.Offer.Latest)
 	}
 	return r
+}
+
+// splitUpdate gives each reference of a merged row its own u target when
+// one version for all of them is not what u writes: each declaration moves
+// to the newest version its own project can use, as model.ChooseUpdate
+// picks it. Update and Target become the newest of those targets, so the
+// row shows an update while any reference has one.
+func (r *Row) splitUpdate(policy updates.Policy) {
+	v := r.Versioning()
+	targets := make([]string, len(r.Refs))
+	split := false
+	change, compat := ecosystem.ChangeUnknown, ecosystem.CompatUnknown
+	newest := ""
+	for i, ref := range r.Refs {
+		own := NewRow([]Ref{ref}, policy)
+		t := own.UpdateTo(false)
+		targets[i] = t
+		if t == "" {
+			continue
+		}
+		if r.Update == "" || !sameVersion(v, t, r.Update) {
+			split = true
+		}
+		if newest == "" || ecosystem.Newer(v, t, newest) {
+			newest = t
+		}
+		if own.Offer.UpdateChange > change {
+			change = own.Offer.UpdateChange
+		}
+		compat = worseCompat(compat, own.Offer.Compat)
+	}
+	if !split {
+		return
+	}
+	r.RefUpdates = targets
+	r.Update, r.Target = newest, newest
+	r.UpdateChange, r.UpdateCompat = change, compat
+}
+
+// RefUpdate is what u writes into Refs[i]: its own target in a row whose
+// references have their own (RefUpdates), else Update unless the
+// reference is already at it.
+func (r *Row) RefUpdate(i int) string {
+	if r.RefUpdates != nil {
+		return r.RefUpdates[i]
+	}
+	if r.Update == "" {
+		return ""
+	}
+	if current := versionOf(resolvedDependency(r.Refs[i]), r.Versioning()).current; current != "" && !ecosystem.Newer(r.Versioning(), r.Update, current) {
+		return ""
+	}
+	return r.Update
 }
 
 // withheld is the newest version newer than best that the adapter keeps

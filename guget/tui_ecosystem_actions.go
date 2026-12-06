@@ -98,7 +98,11 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
 	if !useStable && e.Update == "" && scope != scopeAll {
-		return m.noticeStatus(fmt.Sprintf("Nothing newer %s; a updates %s to %s", e.notOfferedWhy(), row.name, version) + m.moreUpdatesNote(row.name, useStable))
+		// The reason comes first and the name gives way, so a narrow row
+		// still says why.
+		rest := " to " + version + m.moreUpdatesNote(row.name, useStable)
+		head := fmt.Sprintf("Nothing newer %s; a updates ", e.notOfferedWhy())
+		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
 	if !useStable && len(e.Blockers) > 0 {
 		// u stops at an update restore would undo; a and v go ahead.
@@ -131,7 +135,7 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	} else if useStable {
 		written = "the latest stable version"
 	} else {
-		written = "the newest in range"
+		written = "each project's newest usable version"
 	}
 	return m.confirmPins(row.name, written, up, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)

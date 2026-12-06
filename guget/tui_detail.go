@@ -104,15 +104,21 @@ func renderDetailAvailable(mr model.Row) string {
 	// The policy's choice is "in range" only when the spec limits it.
 	inRange := project.Policy != UpdateTargetStable && !project.Adapter.Info().UpdatePastSpec &&
 		!dep.Pinned && dep.Role != ecosystem.RoleVendored
-	showCandidate := o.Candidate != "" && (o.Candidate != o.Latest || inRange)
-	if showCandidate {
-		what := "newest in range"
-		if !inRange {
-			what = "newest usable"
-		}
-		s.WriteString(styleText.Render(o.Candidate) + styleSubtle.Render("  "+what+changeLabel(o.Update, o.UpdateChange)) + "\n")
+	candidate, update, change := o.Candidate, o.Update, o.UpdateChange
+	what := "newest in range"
+	if !inRange {
+		what = "newest usable"
 	}
-	if o.Latest != "" && (!showCandidate || o.Latest != o.Candidate) {
+	if mr.RefUpdates != nil {
+		// Each project gets its own target; Project versions lists them.
+		candidate, update, change = mr.Update, mr.Update, mr.UpdateChange
+		what, inRange = "newest usable, per project", true
+	}
+	showCandidate := candidate != "" && (candidate != o.Latest || inRange)
+	if showCandidate {
+		s.WriteString(styleText.Render(candidate) + styleSubtle.Render("  "+what+changeLabel(update, change)) + "\n")
+	}
+	if o.Latest != "" && (!showCandidate || o.Latest != candidate) {
 		s.WriteString(styleText.Render(o.Latest) + styleSubtle.Render("  latest stable"+changeLabel(o.LatestUpdate, o.LatestChange)) + "\n")
 	}
 	s.WriteString("\n")
@@ -146,6 +152,10 @@ func (m *App) renderDeclarations(mr model.Row, names []string, tags func(model.R
 		}
 		if dep.Pinned {
 			versions += styleYellow.Render(" pinned")
+		}
+		if mr.RefUpdates != nil && mr.RefUpdates[i] != "" {
+			// u gives each project its own newest usable version.
+			versions += styleMuted.Render(" → ") + styleYellow.Render(mr.RefUpdates[i])
 		}
 		if dep.Kind == "GlobalPackageReference" {
 			versions += styleMuted.Render(" global")

@@ -129,3 +129,36 @@ func TestUpdateWithoutPackageRestoreRegeneratesInvalidatedLockFiles(t *testing.T
 		t.Errorf("stderr = %s", stderr)
 	}
 }
+
+// update --all, with or without PACKAGE, gives each NuGet project its own
+// newest usable version when the projects target different frameworks, as
+// u does on All Projects; --latest writes the latest stable into both.
+func TestUpdateAllGivesEachFrameworkItsOwnTarget(t *testing.T) {
+	workspace := func(t *testing.T) (string, string, string) {
+		feeds := newTestFeeds(t)
+		feeds.add("feed", "Example", testLeaf{Version: "1.0.0"}, testLeaf{Version: "2.0.0", Frameworks: []string{"net8.0"}},
+			testLeaf{Version: "3.0.0", Frameworks: []string{"net9.0"}}, testLeaf{Version: "4.0.0", Frameworks: []string{"net9.0"}})
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "NuGet.Config"), feeds.config([]string{"feed"}, nil))
+		project := func(name, tfm, version string) string {
+			return writeCLIProject(t, root, name, `<Project><PropertyGroup><TargetFramework>`+tfm+`</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Example" Version="`+version+`" /></ItemGroup></Project>`)
+		}
+		return root, project("Api", "net9.0", "3.0.0"), project("Tests", "net8.0", "1.0.0")
+	}
+	for _, args := range [][]string{{"update", "--all"}, {"update", "Example", "--all"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root, api, tests := workspace(t)
+			code, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
+			if code != ExitSuccess || projectVersion(t, api) != "4.0.0" || projectVersion(t, tests) != "2.0.0" {
+				t.Fatalf("code=%d Api %s Tests %s\nstdout=%s\nstderr=%s", code, projectVersion(t, api), projectVersion(t, tests), stdout, stderr)
+			}
+		})
+	}
+	t.Run("--latest", func(t *testing.T) {
+		root, api, tests := workspace(t)
+		code, stdout, stderr := runHermetic(t, "update", "--all", "--latest", "--project", root, "--format", "json")
+		if code != ExitSuccess || projectVersion(t, api) != "4.0.0" || projectVersion(t, tests) != "4.0.0" {
+			t.Fatalf("code=%d Api %s Tests %s\nstdout=%s\nstderr=%s", code, projectVersion(t, api), projectVersion(t, tests), stdout, stderr)
+		}
+	})
+}
