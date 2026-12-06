@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/nulifyer/guget/internal/logging"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -65,6 +66,13 @@ func (m *App) readOnlyWayForward(e *ecoRow) string {
 // the declaring manifests: the selected project's, or with scopeAll or in
 // All Projects every project declaring the package in that ecosystem.
 func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope) ui.Effect {
+	return m.updateEcoPackageAsked(row, useStable, scope, nil)
+}
+
+// updateEcoPackageAsked is updateEcoPackage for an update whose pin
+// question was asked when the key was pressed (queueUpdate): it asks again
+// only when it would move a pin that question did not name.
+func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope actionScope, asked []pinnedDecl) ui.Effect {
 	e := row.eco
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
@@ -128,18 +136,51 @@ func (m *App) updateEcoPackage(row packageRow, useStable bool, scope actionScope
 	if scope == scopeAll {
 		key = strings.ToUpper(key)
 	}
-	// Each declaration got its own target; name it only when they agree.
-	written := version
-	if len(up.targets) == 1 {
-		written = up.targets[0]
-	} else if useStable {
-		written = "the latest stable version"
-	} else {
-		written = "each project's newest usable version"
-	}
-	return m.confirmPins(row.name, written, up, func() ui.Effect {
+	written := up.written(version, useStable)
+	return m.confirmPinsAsked(row.name, written, up, asked, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)
 	})
+}
+
+// written names what an update writes: its one target, or for
+// declarations that each got their own, what they have in common.
+func (up *ecoUpdate) written(version string, useStable bool) string {
+	switch {
+	case len(up.targets) == 1:
+		return up.targets[0]
+	case len(up.targets) == 0:
+		return version
+	case useStable:
+		return "the latest stable version"
+	}
+	return "each project's newest usable version"
+}
+
+// updatePinsQuestion is what an update of row would ask before it moves
+// exact pins, worked out from the rows alone: the version it writes and
+// the pins it moves, or no pins when it moves none or its data is not
+// there yet.
+func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionScope) (string, []pinnedDecl) {
+	e := row.eco
+	if e == nil || row.loading || row.err != nil || e.State == model.NoCommonVersion {
+		return "", nil
+	}
+	version := e.Update
+	if useStable || version == "" {
+		if e.Stable != "" {
+			version = e.Stable
+		}
+	}
+	if version == "" || (!useStable && e.Update == "" && scope != scopeAll) || (!useStable && len(e.Blockers) > 0) {
+		return "", nil
+	}
+	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), m.updateSkipsPins(scope), func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		return r.UpdateTo(useStable), false
+	})
+	return up.written(version, useStable), up.movedPins()
 }
 
 // statusName is name as a status message ending in rest shows it: whole
@@ -184,6 +225,29 @@ func (m *App) moreUpdatesNote(name string, useStable bool) string {
 // every ecosystem. The question names every project whose pin moves.
 // Ctrl+U and Ctrl+A leave pins alone and never ask.
 func (m *App) confirmPins(name, version string, up ecoUpdate, update func() ui.Effect) ui.Effect {
+	return m.confirmPinsAsked(name, version, up, nil, update)
+}
+
+// confirmPinsAsked is confirmPins for an update whose question was already
+// answered for the pins in asked: it runs update without asking when it
+// moves no other pin.
+func (m *App) confirmPinsAsked(name, version string, up ecoUpdate, asked []pinnedDecl, update func() ui.Effect) ui.Effect {
+	pins := up.movedPins()
+	if len(pins) == 0 || pinsCovered(pins, asked) {
+		return update()
+	}
+	if len(pins) == 1 && m.selectedEco() != nil {
+		// The selected project needs no name.
+		pins[0].project = ""
+	}
+	m.confirmUpdate = newConfirmUpdate(m, name, version, pins, update)
+	m.ctx.StatusLine = ""
+	return nil
+}
+
+// movedPins are the exact pins the update moves, each as its project
+// writes it.
+func (up *ecoUpdate) movedPins() []pinnedDecl {
 	var pins []pinnedDecl
 	for _, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]
@@ -196,16 +260,20 @@ func (m *App) confirmPins(name, version string, up ecoUpdate, update func() ui.E
 		}
 		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec})
 	}
-	if len(pins) == 0 {
-		return update()
+	return pins
+}
+
+// pinsCovered reports whether every pin in pins is one asked names.
+func pinsCovered(pins, asked []pinnedDecl) bool {
+	if len(asked) == 0 {
+		return false
 	}
-	if len(pins) == 1 && m.selectedEco() != nil {
-		// The selected project needs no name.
-		pins[0].project = ""
+	for _, pin := range pins {
+		if !slices.Contains(asked, pin) {
+			return false
+		}
 	}
-	m.confirmUpdate = newConfirmUpdate(m, name, version, pins, update)
-	m.ctx.StatusLine = ""
-	return nil
+	return true
 }
 
 // allReadOnly reports whether guget can edit none of refs. An All Projects

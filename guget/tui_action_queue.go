@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
@@ -203,17 +204,33 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		return nil
 	}
 	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem}
+	var asked []pinnedDecl
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
 		if !ok {
 			return m.queuedGone(a)
 		}
-		return m.updateEcoPackage(found, useStable, scope)
+		return m.updateEcoPackageAsked(found, useStable, scope, asked)
 	}
 	a.waits = func(m *App) bool {
 		// The reload before it is reading the package's versions again.
 		found, ok := m.queuedRow(a)
 		return ok && found.loading && scope != scopeAll
+	}
+	if version, pins := m.updatePinsQuestion(row, useStable, scope); len(pins) > 0 && !m.anyOverlayActive() {
+		// A pin moves only after a question. Ask it now, while the press
+		// is fresh, not later over the result of what runs; the confirmed
+		// update then waits its turn.
+		asked = pins
+		question := slices.Clone(pins)
+		if len(question) == 1 && m.selectedEco() != nil {
+			question[0].project = "" // the selected project needs no name
+		}
+		m.confirmUpdate = newConfirmUpdate(m, row.name, version, question, func() ui.Effect {
+			return m.queueAction(a)
+		})
+		m.confirmUpdate.queues = true
+		return nil
 	}
 	return m.queueAction(a)
 }

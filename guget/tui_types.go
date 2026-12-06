@@ -513,6 +513,9 @@ type confirmUpdate struct {
 	// pins are the pins the update moves, with the project of each.
 	pins   []pinnedDecl
 	update func() ui.Effect
+	// queues reports that update only queues the change behind the
+	// running work, which it can do while that work runs.
+	queues bool
 	// focus is the focused button: 0 Cancel, 1 Update. Cancel starts
 	// focused, so enter alone leaves the pin where it is.
 	focus int

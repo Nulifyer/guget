@@ -117,3 +117,37 @@ func TestDetailFocusEscGoesBackAndKeysAct(t *testing.T) {
 		t.Error("u in the detail left the status row empty")
 	}
 }
+
+// u on a pinned package while other work runs asks its question at the
+// press, not later over that work's result; the confirmed update waits its
+// turn and then runs without asking again.
+func TestPinQuestionIsAskedAtThePressWhileWorkRuns(t *testing.T) {
+	m, _, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/></ItemGroup></Project>`)
+	m.send = nil
+	m.packages.cursor = rowNamed(t, m, "A")
+	m.ctx.Saving = true // a change is being written
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if !m.confirmUpdate.active || len(m.actionQueue) != 0 {
+		t.Fatalf("u while busy: question %v, queue %d", m.confirmUpdate.active, len(m.actionQueue))
+	}
+	if frame := text.Strip(m.confirmUpdate.Render()); !strings.Contains(frame, "[1.0.0]") {
+		t.Fatalf("question:\n%s", frame)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))
+	if m.confirmUpdate.active || len(m.actionQueue) != 1 {
+		t.Fatalf("y: question %v, queue %d", m.confirmUpdate.active, len(m.actionQueue))
+	}
+	if got := readFile(t, path); !strings.Contains(got, `Version="[1.0.0]"`) {
+		t.Fatalf("written before its turn:\n%s", got)
+	}
+	// The work ends: the update runs without a second question.
+	m.ctx.Saving = false
+	m.ctx.StatusLine = "✓ Saved"
+	executeActionCmd(t, m, m.runQueuedActions())
+	if m.confirmUpdate.active {
+		t.Fatal("the question opened again over the result")
+	}
+	if got := readFile(t, path); !strings.Contains(got, `Version="[2.0.0]"`) {
+		t.Fatalf("status %q, queue %d\n%s", m.ctx.StatusLine, len(m.actionQueue), got)
+	}
+}

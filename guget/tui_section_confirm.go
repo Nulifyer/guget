@@ -93,7 +93,7 @@ func (s *confirmUpdate) confirm() ui.Effect {
 	s.closeOverlay()
 	update := s.update
 	s.update = nil
-	if update == nil || !s.app.canMutate() {
+	if update == nil || (!s.queues && !s.app.canMutate()) {
 		return nil
 	}
 	return update()
