@@ -209,8 +209,10 @@ func TestUCrossesACargoMajorWithinRustVersion(t *testing.T) {
 	}
 }
 
-// The CLI's update --all writes what u writes from All Projects.
-func TestCLIUpdateAllMatchesU(t *testing.T) {
+// npmCLIWorkspace writes npmWorkspace's projects with a registry that
+// serves the same versions, express 6 needing a newer Node.js.
+func npmCLIWorkspace(t *testing.T) string {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
 	srv, _ := npmRegistry(t, map[string]string{
@@ -225,6 +227,12 @@ func TestCLIUpdateAllMatchesU(t *testing.T) {
 		mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), content)
 		mustWriteFile(t, filepath.Join(root, filepath.Dir(filepath.FromSlash(name)), ".npmrc"), "registry="+srv.URL+"/\n")
 	}
+	return root
+}
+
+// The CLI's update --all writes what u writes from All Projects.
+func TestCLIUpdateAllMatchesU(t *testing.T) {
+	root := npmCLIWorkspace(t)
 	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--dry-run", "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("code %d: %s", code, stderr)
@@ -259,5 +267,29 @@ func TestCtrlUQuestionCountsMajors(t *testing.T) {
 	// express, chalk, and react cross a major; lodash does not.
 	if !strings.Contains(frame, "Update 4 packages?") || !strings.Contains(frame, "3 of 4 are major updates") {
 		t.Fatalf("question:\n%s", frame)
+	}
+}
+
+// update --all prints each restore hint once for the run, not once for
+// each package it updates in the same projects.
+func TestCLIUpdateAllPrintsEachRestoreHintOnce(t *testing.T) {
+	root := npmCLIWorkspace(t)
+	code, _, stderr := runHermetic(t, "update", "--all", "--project", root, "--dry-run")
+	if code != ExitSuccess {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	hints := 0
+	for _, line := range strings.Split(stderr, "\n") {
+		if !strings.Contains(line, "Guget changes manifests only") {
+			continue
+		}
+		hints++
+		if n := strings.Count(stderr, line+"\n"); n > 1 {
+			t.Errorf("printed %d times: %s\nstderr:\n%s", n, line, stderr)
+			break
+		}
+	}
+	if hints == 0 {
+		t.Errorf("no restore hint:\n%s", stderr)
 	}
 }

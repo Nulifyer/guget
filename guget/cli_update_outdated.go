@@ -119,6 +119,11 @@ type outdatedPackage struct {
 // reported and the rest go on, except a failed write, a timeout, or an
 // interrupt, which stop the run.
 func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
+	if r.warned == nil {
+		// The nested runs copy r and share this set.
+		r.warned = map[string]bool{}
+		defer func() { r.warned = nil }()
+	}
 	args := inv.args
 	dryRun := args.bools["dry-run"]
 	all := args.bools["all"]

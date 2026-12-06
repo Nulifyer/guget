@@ -318,6 +318,10 @@ type cliRuntime struct {
 	// its nested restore, so NuGet also restores the projects they affect
 	// and regenerates their locked-mode lock files.
 	restoreChanged []string
+	// warned, when set, holds the warnings already printed, so an update
+	// without PACKAGE prints each one once for the run and not again for
+	// every package its nested updates write.
+	warned map[string]bool
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -616,6 +620,12 @@ func (inv *cliInvocation) guardOutputAgainst(inputs []string) ExitCode {
 
 func (r *cliRuntime) emitWarnings(warnings []string) {
 	for _, warning := range warnings {
+		if r.warned != nil {
+			if r.warned[warning] {
+				continue
+			}
+			r.warned[warning] = true
+		}
 		fmt.Fprintf(r.stderr, "guget: warning: %s\n", logging.RedactCredentials(warning))
 	}
 }

@@ -499,7 +499,9 @@ the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;
 the command then exits 7. A failed write, a timeout, or an interrupt stops
 the run. With `--restore`, one restore of each edited ecosystem runs at the
-end, as `guget restore --all --ecosystem ID` would.
+end, as `guget restore --all --ecosystem ID` would. Each warning prints once
+for the run, so the one that names the `guget restore` command for the edited
+projects does not repeat for every package.
 
 ### Exact pins
 
