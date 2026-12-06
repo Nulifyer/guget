@@ -1042,7 +1042,7 @@ What each ecosystem can do:
 
 | Ecosystem | Lockfile move | Parent update | Override |
 | --- | --- | --- | --- |
-| npm | `npm update NAME --package-lock-only` (npm), `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
+| npm | `npm update NAME --package-lock-only --no-audit --no-fund` (npm), `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
 | Cargo | `cargo update -p NAME@LOCKED --precise VERSION` | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
 | Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
@@ -1076,7 +1076,7 @@ the tool does.
 
 | Lockfile | Command |
 | --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
 | `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
 | `yarn.lock` (yarn 1) | `yarn install --ignore-scripts` |
@@ -1092,7 +1092,9 @@ Gradle's lock update runs the build script and LibMan's restore writes the
 library files, so neither runs after an edit; `--restore` or `guget restore`
 runs them. A project without a lockfile gets none until it is restored. A
 .NET project keeps its own flow: the edit waits for `--restore` or
-`guget restore`.
+`guget restore`. npm, pnpm and Yarn run without
+their audit, update-check and telemetry requests; see
+[npm](ecosystems/npm.md#restore-and-update-the-lockfile).
 
 The plan lists each lockfile with the operation `refresh lockfile`, the
 package, the version the manifest now asks for, and the lockfile as its path.
@@ -1105,7 +1107,7 @@ When the command fails, the edit stays, the command exits 6, `status` is
 `failed`, and `error` says which lockfile is behind and how to bring it along:
 
 ```text
-the edit is saved, but web/package-lock.json is behind it: npm install --package-lock-only --ignore-scripts failed; run it again in web, or restore with guget restore --file web/package.json
+the edit is saved, but web/package-lock.json is behind it: npm install --package-lock-only --ignore-scripts --no-audit --no-fund failed; run it again in web, or restore with guget restore --file web/package.json
 ```
 
 ### Restore other ecosystems
@@ -1121,7 +1123,7 @@ guget install --project ./src --all --ecosystem npm,cargo --format json
 
 | Ecosystem | Command |
 | --- | --- |
-| npm | `npm install`, `pnpm install`, `yarn install` (Yarn 1 and 2+), or `bun install`, once at a workspace root. It fills `node_modules`, updates the lockfile when the manifests changed, creates one when there is none, and runs the packages' install scripts. A Deno project has no restore. |
+| npm | `npm install --no-audit --no-fund`, `pnpm install`, `yarn install` (Yarn 1 and 2+), or `bun install`, once at a workspace root. It fills `node_modules`, updates the lockfile when the manifests changed, creates one when there is none, and runs the packages' install scripts. A Deno project has no restore. |
 | Python | `uv sync` (`uv sync --all-packages` in a uv workspace), `poetry install`, or `pdm install`. Each locks when the lockfile is missing or behind, then syncs the project's environment, building packages that need it. `poetry install` gets `--no-root` when Poetry would find no package for the project, where it would fail after installing the dependencies. A project with requirements files only gets its lockfile update: `pip-compile` or `uv pip compile` for a `requirements.in`. |
 | Cargo | `cargo update --workspace`, then `cargo fetch`, which downloads every crate into Cargo's cache without building: no build script runs. Without a `Cargo.lock`, `cargo fetch` alone, which creates it. |
 | Go | `go mod tidy` (with `go get` for a new module no code imports yet), then `go mod download`, which fills the module cache; no code runs. A vendored module runs `go mod vendor` or `go work vendor` instead. |

@@ -425,9 +425,9 @@ that npm ships:
 
 `r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
 `remove` restore the project the way its users do, once in the folder that
-holds the lockfile (a workspace's root): `npm install`, `pnpm install`,
-`yarn install`, or `bun install`, chosen by the lockfile, and `npm install`
-for a project without one. The install fills `node_modules`, updates the
+holds the lockfile (a workspace's root): `npm install --no-audit --no-fund`,
+`pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile, and
+the same `npm install` for a project without one. The install fills `node_modules`, updates the
 lockfile to match the manifests, or creates it, and runs the packages'
 install scripts, so restore only a project you trust. Opening a project
 runs nothing. A Deno project has no restore.
@@ -439,7 +439,7 @@ alone, with no install scripts, in the same folder:
 
 | Lockfile | Command |
 | --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
 | `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile` |
 | `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
@@ -451,6 +451,14 @@ updated lockfile passes the tool's frozen install (`npm ci`,
 `yarn install --immutable`, `bun install --frozen-lockfile`). A `deno.lock`
 is not updated; deno updates it on its next run. After an edit, a project
 without a lockfile runs nothing until you restore it.
+
+npm runs with `--no-audit --no-fund` and `npm_config_update_notifier=false`,
+in a lockfile update and in a restore alike: Guget checks vulnerabilities
+itself, so npm's audit request, its funding message and its check for a
+newer npm only cost time, up to a minute on a slow network. pnpm runs
+without its check for a newer pnpm (`updateNotifier`), and Yarn 2 and later
+without telemetry (`YARN_ENABLE_TELEMETRY=0`). None of these changes what
+the tool resolves or writes.
 
 ## Dependency trees
 

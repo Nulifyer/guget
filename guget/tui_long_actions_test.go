@@ -160,7 +160,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g, clock := newApp(t, "hang")
 		g.handleKey("R")
 		status := g.statusRow()
-		if !strings.Contains(status, "npm install · package.json") {
+		if !strings.Contains(status, "npm install --no-audit --no-fund · package.json") {
 			t.Fatalf("the footer does not say what runs: %q", status)
 		}
 		clock.advance(12 * time.Second)
@@ -190,7 +190,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
 		logged := g.logged()
-		for _, want := range []string{"R      restore all", "■ npm install", "stopped", "esc: stopping npm install (package.json)"} {
+		for _, want := range []string{"R      restore all", "■ npm install", "stopped", "esc: stopping npm install --no-audit --no-fund (package.json)"} {
 			if !strings.Contains(logged, want) {
 				t.Fatalf("the log lacks %q:\n%s", want, logged)
 			}
@@ -271,9 +271,9 @@ func TestToolJobFooter(t *testing.T) {
 	endToolJob(&m.restoreJob)
 	m.ctx.Restoring = false
 
-	job, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
+	job, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "web/package-lock.json")
 	m.refreshJob, m.eco.refreshing = job, 3
-	m.handleToolStep(toolStepMsg{job: job.id, step: 2, command: "npm install --package-lock-only --ignore-scripts", target: "web/package-lock.json"})
+	m.handleToolStep(toolStepMsg{job: job.id, step: 2, command: "npm install --package-lock-only --ignore-scripts --no-audit --no-fund", target: "web/package-lock.json"})
 	clock.advance(12 * time.Second)
 	got := statusRow(m)
 	if got != "  ⠋ 2/3 npm install · web/package-lock.json · 12s · esc to stop · l for logs" {
@@ -285,7 +285,7 @@ func TestToolJobFooter(t *testing.T) {
 		}
 	}
 	m.ctx.Width = 140
-	if got := statusRow(m); !strings.Contains(got, "2/3 npm install --package-lock-only --ignore-scripts · web/package-lock.json · 12s · esc to stop · l for logs") {
+	if got := statusRow(m); !strings.Contains(got, "2/3 npm install --package-lock-only --ignore-scripts --no-audit --no-fund · web/package-lock.json · 12s · esc to stop · l for logs") {
 		t.Errorf("wide footer: %q", got)
 	}
 	m.ctx.Width = 80
@@ -626,7 +626,7 @@ func TestRunningLineNamesTheOtherJob(t *testing.T) {
 	m.beginJobBatch()
 	m.restoreJob, _, _ = m.startToolJob("restore", 2, "dotnet restore Api.csproj", "Api.csproj")
 	m.ctx.Restoring = true
-	m.refreshJob, _, _ = m.startToolJob("restore", 1, "npm install --package-lock-only --ignore-scripts", "web/package-lock.json")
+	m.refreshJob, _, _ = m.startToolJob("restore", 1, "npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "web/package-lock.json")
 	m.eco.refreshing = 1
 	if got := statusRow(m); !strings.Contains(got, "dotnet restore") || !strings.Contains(got, "+1 more running: npm install") {
 		t.Errorf("140 columns: %q", got)

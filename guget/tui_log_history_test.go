@@ -90,7 +90,7 @@ func TestRWithAFailureIsOneHistoryEntry(t *testing.T) {
 			step = item.Step
 		}
 	}
-	if step == nil || step.Command != "npm install" || step.Outcome != history.Failed || step.Exit != "exit 1" || len(step.Tail) == 0 || step.Tail[len(step.Tail)-1] != "npm error line 60" {
+	if step == nil || step.Command != "npm install --no-audit --no-fund" || step.Outcome != history.Failed || step.Exit != "exit 1" || len(step.Tail) == 0 || step.Tail[len(step.Tail)-1] != "npm error line 60" {
 		t.Fatalf("step %+v", step)
 	}
 	g.handleKey("l")

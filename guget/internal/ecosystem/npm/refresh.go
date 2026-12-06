@@ -47,11 +47,42 @@ func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
 		dir = filepath.Dir(project.WorkspaceRoot)
 	}
 	switch tool {
-	case "", "npm", "pnpm", "yarn", "bun":
+	case "", "npm":
+		return []ecosystem.Command{npmCommand(dir, "install")}, true
+	case "pnpm", "yarn", "bun":
 	default:
 		return nil, false
 	}
-	return []ecosystem.Command{{Dir: dir, Argv: []string{toolName(tool), "install"}}}, true
+	return []ecosystem.Command{{Dir: dir, Argv: []string{toolName(tool), "install"}, Env: quietEnv(tool)}}, true
+}
+
+// quietEnv turns off what pnpm and Yarn ask the network for that guget
+// has no use for: pnpm's check for a newer pnpm (its updateNotifier
+// setting, read from pnpm_config_* since pnpm 11 and npm_config_* before),
+// and Yarn 2+'s telemetry (enableTelemetry, which Yarn reads from
+// YARN_ENABLE_TELEMETRY; Yarn 1 ignores it). Neither runs an audit on
+// install, and Bun does neither. npm's are in npmCommand.
+func quietEnv(tool string) []string {
+	switch tool {
+	case "pnpm":
+		return []string{"npm_config_update_notifier=false", "pnpm_config_update_notifier=false"}
+	case "yarn":
+		return []string{"YARN_ENABLE_TELEMETRY=0"}
+	}
+	return nil
+}
+
+// npmCommand is npm run with args in dir, without the network requests
+// guget has no use for: --no-audit skips the audit report npm asks the
+// registry for after an install (guget checks vulnerabilities itself, from
+// the registry's advisories, and npm's own audit can take a minute on a
+// slow network), --no-fund the funding message, and
+// npm_config_update_notifier=false the check for a newer npm. Renovate's
+// lockfile updates pass --no-audit too. None of them changes what npm
+// resolves or writes.
+func npmCommand(dir string, args ...string) ecosystem.Command {
+	argv := append(append([]string{"npm"}, args...), "--no-audit", "--no-fund")
+	return ecosystem.Command{Dir: dir, Argv: argv, Env: []string{"npm_config_update_notifier=false"}}
 }
 
 // refreshCommands is the package manager command that brings project's
@@ -59,8 +90,9 @@ func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
 // workspace root for a workspace member). Each command resolves only what
 // changed and keeps every other locked version; none runs install scripts.
 //
-//   - npm: npm install --package-lock-only --ignore-scripts (writes only
-//     package-lock.json, leaving node_modules alone).
+//   - npm: npm install --package-lock-only --ignore-scripts --no-audit
+//     --no-fund (writes only package-lock.json, leaving node_modules
+//     alone; npmCommand).
 //   - pnpm: pnpm install --lockfile-only.
 //   - yarn 2+: yarn install --mode=update-lockfile (yarn 3+; skips the link
 //     step and the build scripts).
@@ -78,7 +110,7 @@ func (a *Adapter) refreshCommands(project ecosystem.Project, changed []int) ([]e
 	var argv []string
 	switch filepath.Base(project.Lockfile) {
 	case "package-lock.json", "npm-shrinkwrap.json":
-		argv = []string{"npm", "install", "--package-lock-only", "--ignore-scripts"}
+		return []ecosystem.Command{npmCommand(filepath.Dir(project.Lockfile), "install", "--package-lock-only", "--ignore-scripts")}, true
 	case "pnpm-lock.yaml":
 		argv = []string{"pnpm", "install", "--lockfile-only"}
 	case "yarn.lock":
@@ -92,5 +124,5 @@ func (a *Adapter) refreshCommands(project ecosystem.Project, changed []int) ([]e
 	default:
 		return nil, false
 	}
-	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: argv}}, true
+	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: argv, Env: quietEnv(argv[0])}}, true
 }

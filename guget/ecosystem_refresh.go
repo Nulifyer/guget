@@ -18,7 +18,8 @@ import (
 // package manager's resolver, so the TUI's r and R and the CLI's restore run
 // the tool: its own install (npm install, uv sync), which makes the project
 // ready to build. After an edit the TUI runs the lockfile-only command
-// (npm install --package-lock-only --ignore-scripts, uv lock) by itself.
+// (npm install --package-lock-only --ignore-scripts --no-audit --no-fund,
+// uv lock) by itself.
 // Workspace members share their root's lockfile, so each command runs once
 // however many projects need it.
 

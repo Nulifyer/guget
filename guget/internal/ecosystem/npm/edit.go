@@ -31,7 +31,8 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 }
 
 // lockfileMove is "npm update name --package-lock-only --ignore-scripts
-// --no-save", run in the lockfile's directory. npm update moves a package to
+// --no-save --no-audit --no-fund", run in the lockfile's directory
+// (npmCommand). npm update moves a package to
 // the version npm would install for its declared range and, since npm 7,
 // never writes package.json; --no-save keeps it so when the user's .npmrc
 // sets save=true, --package-lock-only leaves node_modules alone, and
@@ -49,17 +50,14 @@ func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version str
 	if c, ok := (Versioning{}).Compare(a.picks.Get(project, d), version); !ok || c != 0 {
 		return nil, false
 	}
-	return []ecosystem.Command{{
-		Dir:  filepath.Dir(project.Lockfile),
-		Argv: []string{"npm", "update", d.Name, "--package-lock-only", "--ignore-scripts", "--no-save"},
-	}}, true
+	return []ecosystem.Command{npmCommand(filepath.Dir(project.Lockfile), "update", d.Name, "--package-lock-only", "--ignore-scripts", "--no-save")}, true
 }
 
 var _ ecosystem.MoveBatcher = (*Adapter)(nil)
 
 // BatchMoves joins the npm update moves of one package-lock.json into one
 // npm update that names every package: npm update a b --package-lock-only
-// --ignore-scripts --no-save.
+// --ignore-scripts --no-save --no-audit --no-fund.
 func (a *Adapter) BatchMoves(moves [][]ecosystem.Command) []ecosystem.MoveRun {
 	return ecosystem.JoinMoves(moves, func(argv []string) ([]string, []string, bool) {
 		if len(argv) < 3 || argv[0] != "npm" || argv[1] != "update" || strings.HasPrefix(argv[2], "-") {

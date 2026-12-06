@@ -70,7 +70,7 @@ func TestLockMoveByTool(t *testing.T) {
 	root := t.TempDir()
 	lock := filepath.Join(root, "package-lock.json")
 	cmds, err := a.LockMove(ecosystem.Project{Name: "web", Manifest: filepath.Join(root, "package.json"), Lockfile: lock, Tool: "npm"}, "qs", "6.13.0")
-	if err != nil || len(cmds) != 1 || cmds[0].Dir != root || strings.Join(cmds[0].Argv, " ") != "npm update qs --package-lock-only --ignore-scripts --no-save" {
+	if err != nil || len(cmds) != 1 || cmds[0].Dir != root || strings.Join(cmds[0].Argv, " ") != "npm update qs --package-lock-only --ignore-scripts --no-save --no-audit --no-fund" {
 		t.Errorf("npm: %+v, %v", cmds, err)
 	}
 	for _, tool := range []string{"pnpm", "bun"} {

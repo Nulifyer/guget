@@ -113,17 +113,17 @@ func TestRunningRowsSayWhatRunsAndHowLongItIsSilent(t *testing.T) {
 	done := a.StartStep("dotnet restore Shop.Api.csproj", "")
 	clock.advance(time.Second)
 	done.End(Succeeded, "", nil)
-	npm := a.StartStep("npm install --package-lock-only --ignore-scripts", inRoot("src", "client"))
+	npm := a.StartStep("npm install --package-lock-only --ignore-scripts --no-audit --no-fund", inRoot("src", "client"))
 	clock.advance(3 * time.Second)
 	f := Format{Root: rootDir(), Now: clock.t}
 	rows := PlainRows(a.View().RunningRows(f), 0)
-	if len(rows) != 1 || rows[0] != "RUNNING  3s  npm install --package-lock-only --ignore-scripts   (src/client)" {
+	if len(rows) != 1 || rows[0] != "RUNNING  3s  npm install --package-lock-only --ignore-scripts --no-audit --no-fund   (src/client)" {
 		t.Fatalf("rows %q", rows)
 	}
 	clock.advance(19 * time.Second)
 	f.Now = clock.t
 	rows = PlainRows(a.View().RunningRows(f), 0)
-	if rows[0] != "RUNNING  22s  npm install --package-lock-only --ignore-scripts   (src/client)  no output for 22s" {
+	if rows[0] != "RUNNING  22s  npm install --package-lock-only --ignore-scripts --no-audit --no-fund   (src/client)  no output for 22s" {
 		t.Fatalf("silent row %q", rows[0])
 	}
 	npm.Output()

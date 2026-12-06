@@ -200,7 +200,7 @@ func TestRestoreUpdatesLockfilesBesideDotnetRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(doc.Projects) != 2 || doc.Projects[0].Ecosystem != "nuget" || doc.Projects[1].Ecosystem != "npm" ||
-		doc.Projects[1].Command != "npm install" || doc.Projects[1].Project != "web" ||
+		doc.Projects[1].Command != "npm install --no-audit --no-fund" || doc.Projects[1].Project != "web" ||
 		doc.Projects[1].Lockfile == nil || filepath.Base(*doc.Projects[1].Lockfile) != "package-lock.json" {
 		t.Fatalf("rows = %+v", doc.Projects)
 	}
@@ -229,7 +229,7 @@ func TestRestoreUpdatesLockfilesBesideDotnetRestore(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if code != ExitSuccess || len(ran) != 1 || ran[0] != "npm install" || len(doc.Projects) != 1 || doc.Projects[0].Lockfile != nil {
+	if code != ExitSuccess || len(ran) != 1 || ran[0] != "npm install --no-audit --no-fund" || len(doc.Projects) != 1 || doc.Projects[0].Lockfile != nil {
 		t.Errorf("no lockfile: code %d, ran %q, rows %+v: %s", code, ran, doc.Projects, stderr)
 	}
 }
@@ -347,7 +347,7 @@ func TestRestoreRunsEachEcosystemsInstall(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"npm":   "npm install",
+		"npm":   "npm install --no-audit --no-fund",
 		"cargo": "cargo update --workspace && cargo fetch",
 		"pypi":  "uv sync",
 	}
@@ -376,7 +376,7 @@ func TestRestoreRunsEachEcosystemsInstall(t *testing.T) {
 	// A version past the range is a manifest edit, which asks no registry.
 	ran = nil
 	code, stdout, stderr := runCLIWith(t, runtime(), "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "2.0.0", "--restore", "--format", "json")
-	if code != ExitSuccess || decodePlan(t, stdout).Restore != "succeeded" || strings.Join(ran, "\n") != "npm install" {
+	if code != ExitSuccess || decodePlan(t, stdout).Restore != "succeeded" || strings.Join(ran, "\n") != "npm install --no-audit --no-fund" {
 		t.Errorf("update --restore: code %d, ran %q: %s", code, ran, stderr)
 	}
 }

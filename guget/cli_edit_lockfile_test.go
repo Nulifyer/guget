@@ -100,7 +100,7 @@ func TestCLIEditWithRestoreInstallsInsteadOfTheLockfileUpdate(t *testing.T) {
 			if code != ExitSuccess {
 				t.Fatalf("code %d: %s", code, stderr)
 			}
-			if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install" {
+			if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --no-audit --no-fund" {
 				t.Fatalf("npm ran %q", runs)
 			}
 			doc := decodePlan(t, stdout)

@@ -69,7 +69,7 @@ func TestRInstallsAnNPMProject(t *testing.T) {
 	g.handleKey("r")
 	g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil })
 	g.settle()
-	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install" {
+	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --no-audit --no-fund" {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if status := g.m.ctx.StatusLine; status != "✓ Restored web" {
@@ -113,7 +113,7 @@ func TestUpdateOfAnNPMRangeUpdatesTheLockfileOnce(t *testing.T) {
 	g.handleKey("u")
 	g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
 	g.settle()
-	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --package-lock-only --ignore-scripts" {
+	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund" {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"alpha": "^2.0.0"`) {
@@ -169,7 +169,7 @@ func TestCtrlUUpdatesEachLockfileOnceAtTheEnd(t *testing.T) {
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
 	runs := runsIn(t, calls)
-	want := []string{"api: npm install --package-lock-only --ignore-scripts", "web: npm install --package-lock-only --ignore-scripts"}
+	want := []string{"api: npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund"}
 	if strings.Join(runs, "\n") != strings.Join(want, "\n") && strings.Join(runs, "\n") != want[1]+"\n"+want[0] {
 		t.Fatalf("npm ran:\n%s", strings.Join(runs, "\n"))
 	}

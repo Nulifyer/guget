@@ -158,7 +158,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 	"add": {
 		{"NuGet", "a PackageReference in the project; under central package management, a PackageVersion in Directory.Packages.props too. Like dotnet package add."},
-		{"npm", "a package.json entry with npm's ^ save prefix, then the lockfile-only update: npm install --package-lock-only --ignore-scripts, pnpm install --lockfile-only, yarn install --mode=update-lockfile, or bun install --lockfile-only. Like npm install PACKAGE, without installing it."},
+		{"npm", "a package.json entry with npm's ^ save prefix, then the lockfile-only update: npm install --package-lock-only --ignore-scripts --no-audit --no-fund, pnpm install --lockfile-only, yarn install --mode=update-lockfile, or bun install --lockfile-only. Like npm install PACKAGE, without installing it."},
 		{"LibMan", "a libman.json library. Like libman install."},
 		{"Go", "a go.mod require line, then go mod tidy and go get MODULE@VERSION for go.sum. Like go get MODULE@VERSION."},
 		{"Cargo", "a Cargo.toml dependency, then cargo update --workspace for Cargo.lock. Like cargo add."},
@@ -185,7 +185,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 	"restore": {
 		{"NuGet", "dotnet restore for each project, with --force-evaluate when a locked packages.lock.json must be regenerated."},
-		{"npm", "npm install, pnpm install, yarn install, or bun install, once at a workspace root: it fills node_modules, updates the lockfile when the manifests changed, and runs the packages' install scripts. A Deno project has no restore."},
+		{"npm", "npm install --no-audit --no-fund, pnpm install, yarn install, or bun install, once at a workspace root: it fills node_modules, updates the lockfile when the manifests changed, and runs the packages' install scripts. A Deno project has no restore."},
 		{"LibMan", "libman restore, which downloads the library files; LibMan keeps no lockfile."},
 		{"Go", "go mod tidy, go get for a newly added module the code does not import yet, then go mod download, which fills the module cache; go mod vendor or go work vendor instead when the module vendors. No code runs."},
 		{"Cargo", "cargo update --workspace, then cargo fetch, which downloads the crates without building them: no build script runs."},

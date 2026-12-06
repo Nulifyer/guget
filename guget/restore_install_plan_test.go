@@ -39,7 +39,7 @@ func TestRestorePlansTheToolsInstall(t *testing.T) {
 		want    want
 	}{
 		{"npm", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "npm", Manifest: file("npm/package.json", "{}"), Lockfile: file("npm/package-lock.json", "{}")},
-			want{"npm: npm install", "npm: npm install --package-lock-only --ignore-scripts", true}},
+			want{"npm: npm install --no-audit --no-fund", "npm: npm install --package-lock-only --ignore-scripts --no-audit --no-fund", true}},
 		{"pnpm", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "pnpm", Manifest: file("pnpm/package.json", "{}"), Lockfile: file("pnpm/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")},
 			want{"pnpm: pnpm install", "pnpm: pnpm install --lockfile-only", true}},
 		{"yarn classic", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "yarn", Manifest: file("yarn1/package.json", "{}"), Lockfile: file("yarn1/yarn.lock", "# yarn lockfile v1\n")},
@@ -51,7 +51,7 @@ func TestRestorePlansTheToolsInstall(t *testing.T) {
 		// A workspace member with no lockfile yet installs at the root,
 		// which creates the lockfile.
 		{"npm member without a lockfile", npm.New(npm.Options{}), ecosystem.Project{Name: "app", Tool: "npm", Manifest: file("ws/packages/app/package.json", "{}"), WorkspaceRoot: file("ws/package.json", "{}")},
-			want{"ws: npm install", "", true}},
+			want{"ws: npm install --no-audit --no-fund", "", true}},
 		{"deno", npm.New(npm.Options{}), ecosystem.Project{Name: "web", Tool: "deno", Manifest: file("deno/package.json", "{}"), Lockfile: file("deno/deno.lock", "{}")},
 			want{"", "", false}},
 		{"uv", pypi.New(pypi.Options{}), ecosystem.Project{Name: "svc", Tool: "uv", Manifest: file("uv/pyproject.toml", pyproject("svc", "[tool.uv]\n")), Lockfile: file("uv/uv.lock", "version = 1\n")},

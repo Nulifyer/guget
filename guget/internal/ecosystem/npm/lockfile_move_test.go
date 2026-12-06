@@ -101,7 +101,7 @@ func TestUpdateVersionMovesNpmLockfileOnlyToNpmsOwnPick(t *testing.T) {
 		{"worn", "2.0.5"},
 	} {
 		u := update(tt.name, tt.version)
-		want := []string{"npm", "update", tt.name, "--package-lock-only", "--ignore-scripts", "--no-save"}
+		want := []string{"npm", "update", tt.name, "--package-lock-only", "--ignore-scripts", "--no-save", "--no-audit", "--no-fund"}
 		if len(u.Changes) != 0 || len(u.Commands) != 1 || !slices.Equal(u.Commands[0].Argv, want) || u.Commands[0].Dir != filepath.Dir(p.Lockfile) {
 			t.Errorf("%s %s = %d edits, %+v; want %v in %s", tt.name, tt.version, len(u.Changes), u.Commands, want, filepath.Dir(p.Lockfile))
 		}

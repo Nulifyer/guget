@@ -992,7 +992,7 @@ package manager's own one-package update, and leave the manifest as it is:
 | `uv.lock` | `uv lock --upgrade-package NAME==VERSION` |
 | `poetry.lock` | `poetry update NAME --lock` |
 | `pdm.lock` | `pdm update NAME --no-sync`, for a package in the default group |
-| `package-lock.json` | `npm update NAME --package-lock-only --ignore-scripts --no-save` |
+| `package-lock.json` | `npm update NAME --package-lock-only --ignore-scripts --no-save --no-audit --no-fund` |
 
 npm, Poetry, and PDM take no version: they move the package to the newest
 version the range allows (npm stops at the `latest` dist-tag and passes over
@@ -1150,7 +1150,7 @@ before the one reload. A .NET project keeps its own flow: the edit waits for
 
 | Lockfile | Command |
 | --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
 | `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
 | `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
@@ -1164,7 +1164,9 @@ before the one reload. A .NET project keeps its own flow: the edit waits for
 
 Gradle's lock update runs the build script and LibMan's restore writes the
 library files, so neither runs after an edit; `r` runs them. A project
-without a lockfile gets none until `r` restores it.
+without a lockfile gets none until `r` restores it. npm, pnpm and Yarn run without
+their audit, update-check and telemetry requests; see
+[npm](ecosystems/npm.md#restore-and-update-the-lockfile).
 
 The footer shows the command, `Esc` stops it, and the edit stays saved
 either way. When the command fails, the status line says so after the

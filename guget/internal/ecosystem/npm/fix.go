@@ -48,9 +48,9 @@ func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]e
 		default:
 			return nil, fmt.Errorf("npm cannot move a package in %s", filepath.Base(project.Lockfile))
 		}
-		return []ecosystem.Command{{Dir: dir, Argv: []string{"npm", "update", name, "--package-lock-only", "--ignore-scripts", "--no-save"}}}, nil
+		return []ecosystem.Command{npmCommand(dir, "update", name, "--package-lock-only", "--ignore-scripts", "--no-save")}, nil
 	case flavorYarnBerry:
-		return []ecosystem.Command{{Dir: dir, Argv: []string{"yarn", "up", "-R", name, "--mode=update-lockfile"}}}, nil
+		return []ecosystem.Command{{Dir: dir, Argv: []string{"yarn", "up", "-R", name, "--mode=update-lockfile"}, Env: quietEnv("yarn")}}, nil
 	case flavorYarn:
 		return nil, ecosystem.UnsupportedFix("yarn 1 upgrades only the packages a project declares; use a resolution")
 	default:

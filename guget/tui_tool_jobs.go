@@ -306,10 +306,11 @@ func (m *App) toolJobStatus(width int) string {
 		return lead + " " + strings.Join(parts, sep)
 	}
 	// What gives way, in order: the keys, the limit, the command's
-	// options, the long form of the source note, the target's folder,
-	// the target, the elapsed time when the silence says as much, and
-	// last the command: "npm install" says more than the lockfile's path.
-	full, short := job.command, shortCommand(job.command)
+	// options, its arguments, the long form of the source note, the
+	// target's folder, the target, the elapsed time when the silence says
+	// as much, and last the command: "npm install" says more than the
+	// lockfile's path.
+	full, bare, short := job.command, commandWords(job.command), shortCommand(job.command)
 	target, base := job.target, filepath.Base(job.target)
 	if job.target == "" {
 		base = ""
@@ -319,6 +320,9 @@ func (m *App) toolJobStatus(width int) string {
 		limit, longSource, took bool
 	}{
 		{full, target, true, true, true}, {full, target, false, true, true},
+		// Without its options the command keeps the packages it names:
+		// "npm update alpha beta".
+		{bare, target, true, true, true}, {bare, target, false, true, true},
 		{short, target, true, true, true}, {short, target, false, true, true}, {short, target, false, false, true},
 		{short, base, false, false, true}, {short, "", false, false, true}, {short, "", false, false, false},
 		{"", base, false, false, false},
@@ -486,6 +490,18 @@ func shortCommand(command string) string {
 		return fields[0] + " " + fields[1]
 	}
 	return fields[0]
+}
+
+// commandWords is command without its options: "npm update alpha beta"
+// for "npm update alpha beta --package-lock-only --no-audit".
+func commandWords(command string) string {
+	var words []string
+	for _, field := range strings.Fields(command) {
+		if !strings.HasPrefix(field, "-") {
+			words = append(words, field)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // toolCommandText is a command line for the footer and status: the

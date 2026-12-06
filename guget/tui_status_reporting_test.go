@@ -45,7 +45,7 @@ func startRestoreAllJobs(m *App) {
 	m.restoreJob, _, _ = m.startToolJob("restore", 2, "dotnet restore", "Api.csproj")
 	m.ctx.Restoring = true
 	m.beginJobBatch()
-	m.refreshJob, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts", "src/client/package-lock.json")
+	m.refreshJob, _, _ = m.startToolJob("restore", 3, "npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "src/client/package-lock.json")
 	m.eco.refreshing = 3
 }
 

@@ -53,7 +53,7 @@ func testAction(i int) *history.Action {
 	at := time.Date(2026, 12, 4, 22, 38, 24, 0, time.Local)
 	clock := func() time.Time { return at }
 	a := history.New("R", fmt.Sprintf("restore all %d", i), clock)
-	step := a.StartStep("npm install --package-lock-only --ignore-scripts", "/work/shop/src/client")
+	step := a.StartStep("npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "/work/shop/src/client")
 	at = at.Add(3 * time.Second)
 	step.End(history.Failed, "exit 1", []string{"npm error code EPERM", "npm error " + strings.Repeat("path/", 30)})
 	a.Note(logging.LevelError, "Updating package-lock.json failed")

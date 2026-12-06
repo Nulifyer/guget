@@ -87,10 +87,10 @@ func runsIn(t *testing.T, calls string) []string {
 	return out
 }
 
-const batchTail = " --package-lock-only --ignore-scripts --no-save"
+const batchTail = " --package-lock-only --ignore-scripts --no-save --no-audit --no-fund"
 
 // refreshTail is the lockfile-only update after the manifest edits.
-const refreshTail = "npm install --package-lock-only --ignore-scripts"
+const refreshTail = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund"
 
 // Ctrl+A over two npm projects runs npm once per project, naming every
 // package it moves there, writes each project's exact versions in one
