@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -530,7 +531,28 @@ func TestRestoredPartsAreSummed(t *testing.T) {
 	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored 5 projects" {
 		t.Errorf("summary %q", status)
 	}
-	got := sumRestored([]string{"restored 1 project", "updated 2 lockfiles", "restored 2 projects"})
+	// A half that names its one project counts as one (Windows review
+	// polish 1): "Restored 2 projects · restored acme.portal.client".
+	b = &jobBatch{outcomes: []jobOutcome{
+		restoreOutcome(restoreResultMsg{projects: 2, done: 2}),
+		lockfileOutcome(lockfilesRefreshedMsg{runs: 1, restores: 1, planned: 1, done: 1, only: "acme.portal.client"}, "✓ Restored acme.portal.client", false),
+	}}
+	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored 3 projects" {
+		t.Errorf("summary %q", status)
+	}
+	b = &jobBatch{outcomes: []jobOutcome{
+		restoreOutcome(restoreResultMsg{projects: 1, done: 1, only: "Api.csproj", affected: 1}),
+		lockfileOutcome(lockfilesRefreshedMsg{runs: 2, restores: 2, planned: 2, done: 2}, "✓ Restored 2 projects", false),
+	}}
+	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored 3 projects" {
+		t.Errorf("summary %q", status)
+	}
+	// Alone, a named project stays named.
+	b = &jobBatch{outcomes: []jobOutcome{restoreOutcome(restoreResultMsg{projects: 1, done: 1, only: "Api.csproj"})}}
+	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored Api.csproj" {
+		t.Errorf("summary %q", status)
+	}
+	got := sumRestored([]string{"restored 1 project", "updated 2 lockfiles", "restored 2 projects"}, nil)
 	if strings.Join(got, "|") != "restored 3 projects|updated 2 lockfiles" {
 		t.Errorf("sumRestored %q", got)
 	}
@@ -698,5 +720,49 @@ func TestFitStatusKeepsTheWayForward(t *testing.T) {
 		if w := text.StringWidth(got); w > tc.width {
 			t.Errorf("fitStatus(%q, %d) is %d cells", tc.text, tc.width, w)
 		}
+	}
+}
+
+// A load failure joined to an action's result fits by dropping detail
+// whole, never by cutting a word of the failure (Windows review polish 5).
+func TestJoinedLoadFailureIsNotCutMidWord(t *testing.T) {
+	prior := "✓ Updated 9 packages (NuGet 4 · Go 5) · skipped 1 pinned, 6 still loading; r restores"
+	const recovery = "; ctrl+r retries · l for logs"
+	whole := []string{
+		prior + " · 6 of 17 packages not checked" + recovery,
+		"✓ Updated 9 packages · skipped 1 pinned, 6 still loading; r restores · 6 of 17 packages not checked" + recovery,
+		"✓ Updated 9 packages · skipped 1 pinned, 6 still loading; r restores · 6 not checked" + recovery,
+	}
+	type want struct {
+		width int
+		want  string
+	}
+	var cases []want
+	for _, w := range whole {
+		cases = append(cases, want{text.StringWidth(w), w})
+	}
+	cases = append(cases, want{text.StringWidth(whole[2]) - 4, "✓ Updated 9 packages · skipped 1 pinned, 6 still…; r restores · 6 not checked" + recovery})
+	for _, tc := range cases {
+		got := joinLoadFailure(prior, 6, 17, recovery, tc.width)
+		if got != tc.want || text.StringWidth(got) > tc.width {
+			t.Errorf("%d: got\n%q\nwant\n%q", tc.width, got, tc.want)
+		}
+	}
+}
+
+// A stop is drawn in yellow, neither a success's green nor a failure's red
+// (Windows review polish 8).
+func TestStoppedStatusIsNotGreen(t *testing.T) {
+	initTheme("auto-dark", true)
+	for text, want := range map[string]style.Style{
+		"■ Stopped npm install (web/package.json) after 5s": styleYellow,
+		"✓ Restored 2 projects":                             styleGreen,
+	} {
+		if got := statusStyle(text, false).Render("x"); got != want.Render("x") {
+			t.Errorf("%q drawn as %q", text, got)
+		}
+	}
+	if got := statusStyle("■ Stopped · 1 failed", true).Render("x"); got != styleRed.Render("x") {
+		t.Errorf("a failure is not red: %q", got)
 	}
 }

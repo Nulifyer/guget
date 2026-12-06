@@ -416,10 +416,9 @@ func (m *App) renderFooter() string {
 	} else if line := m.loadingLine(statusW); line != "" {
 		statusStr = line
 	} else if m.ctx.StatusLine != "" {
-		s := styleGreen
+		s := statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr)
 		room := statusW
 		if m.ctx.StatusIsErr {
-			s = styleRed
 			room = w // an error keeps all of its room; the filter goes first
 		}
 		statusStr = s.Render(fitStatus(m.ctx.StatusLine, room))

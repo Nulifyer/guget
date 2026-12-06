@@ -179,11 +179,7 @@ func (m *App) loadingLine(width int) string {
 	}
 	tail = append(tail, m.busyTail()...)
 	if m.ctx.StatusLine != "" {
-		s := styleGreen
-		if m.ctx.StatusIsErr {
-			s = styleRed
-		}
-		tail = append(tail, s.Render(m.ctx.StatusLine))
+		tail = append(tail, statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr).Render(m.ctx.StatusLine))
 	}
 	hosts := m.waitingSources()
 	for n := len(hosts); n >= 0; n-- {
@@ -201,6 +197,44 @@ func (m *App) loadingLine(width int) string {
 		}
 	}
 	return lead
+}
+
+// joinLoadFailure is an action's result, prior, with the load's failure
+// joined to it, in width cells when it can be: "✓ Updated 9 packages ·
+// skipped 1 pinned; r restores · 6 of 17 packages not checked; ctrl+r
+// retries · l for logs". When that does not fit, prior loses its asides,
+// then the failure its total ("6 not checked"), then prior is cut after a
+// whole word before its own "; r restores"; the failure and both ways
+// forward are never cut.
+func joinLoadFailure(prior string, failed, total int, recovery string, width int) string {
+	long := fmt.Sprintf(" · %d of %s not checked", failed, plural(total, "package"))
+	short := fmt.Sprintf(" · %d not checked", failed)
+	bare := dropAsides(prior)
+	for _, s := range []string{prior + long, bare + long, bare + short} {
+		if style.Width(s+recovery) <= width {
+			return s + recovery
+		}
+	}
+	room := width - style.Width(short+recovery)
+	head, hint := bare, ""
+	if i := strings.LastIndex(bare, "; "); i > 0 {
+		// prior's own way forward, "; r restores", stays too.
+		head, hint = bare[:i], bare[i:]
+	}
+	if room-style.Width(hint) >= 12 {
+		return clipWords(head, room-style.Width(hint)) + hint + short + recovery
+	}
+	return bare + short + recovery
+}
+
+// statusRoom is the width of the status row's text: the layout less its
+// padding and border, and less the ecosystem filter when it shows.
+func (m *App) statusRoom() int {
+	width := m.layoutWidth() - 6
+	if m.multiEcosystem() {
+		width -= 16 // the short ecosystem filter, "e/E ‹all› 1/6"
+	}
+	return width
 }
 
 // failedLookup is a source whose lookups failed in a load.
@@ -260,7 +294,7 @@ func (m *App) checkLoadEnd() {
 		for _, tail := range []string{" · l for logs", "; l for logs"} {
 			prior = strings.TrimSuffix(prior, tail)
 		}
-		m.setStatus(fmt.Sprintf("%s · %d of %s not checked%s", prior, len(failedNames), plural(total, "package"), recovery), true)
+		m.setStatus(joinLoadFailure(prior, len(failedNames), total, recovery, m.statusRoom()), true)
 		return
 	}
 	if style.Width(text+recovery) > m.layoutWidth()-6 {

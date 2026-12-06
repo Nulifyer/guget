@@ -673,6 +673,24 @@ func fitStatus(text string, width int) string {
 	return clipText(body, room) + pointer
 }
 
+// clipWords is clipText cut after a whole word when one ends in the last
+// half of n: "skipped 1…" rather than "skipped 1 pinn…".
+func clipWords(s string, n int) string {
+	clipped := clipText(s, n)
+	if clipped == s || strings.ContainsRune(s, '\x1b') {
+		return clipped
+	}
+	head := strings.TrimSuffix(clipped, "…")
+	if strings.HasPrefix(s[len(head):], " ") {
+		// The cut fell between words already.
+		return clipped
+	}
+	if i := strings.LastIndex(head, " "); i > 0 && style.Width(head[:i]) >= n/2 {
+		return strings.TrimRight(head[:i], " ·;,") + "…"
+	}
+	return clipped
+}
+
 // clipText is clipStyled for text that may have no style: plain text stays
 // plain, with "…" where it was cut and no space or separator before that.
 func clipText(s string, n int) string {
@@ -691,6 +709,19 @@ func clipText(s string, n int) string {
 		w += rw
 	}
 	return s
+}
+
+// statusStyle is the colour of a status line: red for an error, yellow
+// for a stop ("■ Stopped npm install …"), which is neither a success nor
+// a failure, and green for the rest.
+func statusStyle(text string, isErr bool) style.Style {
+	switch {
+	case isErr:
+		return styleRed
+	case strings.HasPrefix(text, "■ "):
+		return styleYellow
+	}
+	return styleGreen
 }
 
 // flashFor is how long a busy line shows a status set while it runs.

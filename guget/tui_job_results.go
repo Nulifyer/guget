@@ -39,6 +39,10 @@ type jobOutcome struct {
 	// restore is set for a .NET restore, whose part leads the summary as
 	// R starts it first.
 	restore bool
+	// restored is how many projects a successful part says it restored,
+	// "Restored Api.csproj" as much as "Restored 2 projects", so R's
+	// summary adds the halves up (sumRestored); 0 for any other part.
+	restored int
 	// action is the history entry the job's commands are steps of.
 	action *history.Action
 }
@@ -89,7 +93,8 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 	m.jobBatch = nil
 	// Each job's result is a note of its history entry; the combined
 	// summary is for the status row.
-	status, isErr := batch.summary(m.timeNow(), m.layoutWidth()-6)
+	width := m.statusRoom()
+	status, isErr := batch.summary(m.timeNow(), width)
 	if len(m.droppedOnStop) > 0 {
 		dropped := droppedNote(m.droppedOnStop, m.layoutWidth()-6-style.Width(status))
 		// Right after what was stopped: a narrow row cuts the middle of
@@ -111,7 +116,7 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 			note = fmt.Sprintf(" · %d projects have no restore", len(none))
 		}
 		logging.Info("No restore for %s", strings.Join(none, ", "))
-		if style.Width(status+note) <= m.layoutWidth()-6 {
+		if style.Width(status+note) <= width {
 			status += note
 		}
 	}
@@ -151,6 +156,10 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		}
 		return 1
 	})
+	took := ""
+	if d := now.Sub(b.since); d >= time.Second {
+		took = " in " + toolrun.FormatDuration(d.Truncate(time.Second))
+	}
 	compose := func(short bool) string {
 		var parts []string
 		if len(stops) > 0 {
@@ -166,6 +175,7 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 			}
 			parts = append(parts, "Stopped "+joinAnd(texts))
 		}
+		counts := make([]int, len(parts))
 		for _, o := range outcomes {
 			part := o.part
 			if short && o.short != "" {
@@ -174,9 +184,10 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 			// R pressed again re-runs a job; its result is said once.
 			if part != "" && !slices.Contains(parts, part) {
 				parts = append(parts, part)
+				counts = append(counts, o.restored)
 			}
 		}
-		parts = sumRestored(parts)
+		parts = sumRestored(parts, counts)
 		for i := range parts {
 			if i == 0 {
 				parts[i] = upperFirst(parts[i])
@@ -191,10 +202,7 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		case failed:
 			text = "✗ " + text
 		default:
-			text = "✓ " + text
-			if took := now.Sub(b.since); took >= time.Second {
-				text += " in " + toolrun.FormatDuration(took.Truncate(time.Second))
-			}
+			text = "✓ " + text + took
 		}
 		if failed {
 			text += " · l for logs"
@@ -218,6 +226,13 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 			}
 		}
 		text = compose(true)
+	}
+	// Still too wide for a success: the time stays and the parts before
+	// it are cut, "✓ Restored 2 projects · updated 3 lockf… in 12s".
+	if style.Width(text) > width && !failed && len(stops) == 0 && took != "" {
+		if room := width - style.Width(took); room >= 12 {
+			text = clipText(strings.TrimSuffix(text, took), room) + took
+		}
 	}
 	return text, failed
 }
@@ -285,6 +300,7 @@ func restoreOutcome(msg restoreResultMsg) jobOutcome {
 	default:
 		o.part = strings.TrimPrefix(status, "✓ ")
 		o.note = "✓ " + lowerFirst(o.part)
+		o.restored = msg.projects
 	}
 	return o
 }
@@ -323,6 +339,9 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 	}
 	o.part = strings.TrimPrefix(status, "✓ ")
 	o.note = "✓ " + lowerFirst(o.part)
+	if msg.success == "" && msg.restoring() && strings.HasPrefix(status, "✓ Restored ") {
+		o.restored = msg.runs
+	}
 	return o
 }
 
@@ -543,19 +562,27 @@ func parenList(items []string) string {
 	return " (" + strings.Join(items, ", ") + ")"
 }
 
-// sumRestored folds the parts that each say "restored N projects" into one,
-// so R over .NET and other ecosystems reads "Restored 5 projects", not
-// "Restored 2 projects · restored 3 projects".
-func sumRestored(parts []string) []string {
+// sumRestored folds the parts that each say they restored projects into
+// one, so R over .NET and other ecosystems reads "Restored 5 projects", not
+// "Restored 2 projects · restored 3 projects" or "Restored 2 projects ·
+// restored web". restored[i], when above 0, is how many projects parts[i]
+// restored, a part that names its one project included; otherwise a part
+// counts when it reads "restored N projects".
+func sumRestored(parts []string, restored []int) []string {
 	total, first, counts := 0, -1, 0
 	var out []string
-	for _, part := range parts {
+	for i, part := range parts {
 		var n int
 		var noun string
 		// "Restored 2 projects (2 affected by package edits)" counts too;
 		// summed with another count, its aside goes, and the log keeps it.
 		base := dropAsides(part)
-		if c, err := fmt.Sscanf(strings.ToLower(base), "restored %d %s", &n, &noun); err == nil && c == 2 && (noun == "projects" || noun == "project") && strings.Count(base, " ") == 2 {
+		if i < len(restored) && restored[i] > 0 {
+			n = restored[i]
+		} else if c, err := fmt.Sscanf(strings.ToLower(base), "restored %d %s", &n, &noun); err != nil || c != 2 || noun != "projects" && noun != "project" || strings.Count(base, " ") != 2 {
+			n = 0
+		}
+		if n > 0 {
 			total += n
 			counts++
 			if first < 0 {

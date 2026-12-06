@@ -11,6 +11,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -225,6 +226,57 @@ func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
 	}
 }
 
+// At 71 columns, with two restore jobs running, r's answer outranks the
+// other job's count and the command (Windows review polish 3), and R's
+// summary keeps its time when its parts must be cut.
+func TestNarrowRowKeepsTheAnswerAndTheTime(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _ := shownApp(t)
+	m.HandleEvent(ui.ResizeEvent{Width: 71, Height: 36})
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	first, _, _ := m.startToolJob("R", 1, "dotnet restore", "Api/Api.csproj")
+	m.restoreJob = first
+	second, _, _ := m.startToolJob("R", 1, "npm install", "web/package.json")
+	m.refreshJob = second
+	now = now.Add(3 * time.Second)
+	m.setStatus("r: the restore is already running; esc stops it", false)
+	if line := text.Strip(m.toolJobStatus(m.layoutWidth() - 6 - 16)); !strings.Contains(line, "r: the restore is already running; esc stops it") {
+		t.Errorf("the answer is cut: %q", line)
+	}
+	b := &jobBatch{since: now.Add(-12 * time.Second), outcomes: []jobOutcome{
+		restoreOutcome(restoreResultMsg{projects: 2, done: 2}),
+		lockfileOutcome(lockfilesRefreshedMsg{runs: 3, planned: 3, done: 3}, "✓ Updated 3 lockfiles (package-lock.json, Cargo.lock, uv.lock)", false),
+	}}
+	if got, _ := b.summary(now, 44); !strings.HasSuffix(got, "… in 12s") || style.Width(got) > 44 {
+		t.Errorf("summary %q", got)
+	}
+}
+
+// When a failed Ctrl+U's summary does not fit, the counts per ecosystem
+// go before the names that failed (Windows review polish 4).
+func TestCtrlUSummaryKeepsFailedNamesOverEcosystemCounts(t *testing.T) {
+	m, _ := shownApp(t)
+	run := &shownUpdate{
+		since:   m.timeNow().Add(-2 * time.Second),
+		total:   11,
+		updated: map[ecosystem.ID]int{ecosystem.NuGet: 4, ecosystem.Go: 5},
+		pinned:  1,
+		touched: m.eco.projects,
+	}
+	run.failed = addProblem(nil, "EPERM: operation not permitted, rename 'C:\\work\\fx1\\client\\node_modules\\.package-lock.json'", "express", "typescript")
+	for _, width := range []int{140, 120} {
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 30})
+		got, full, _ := m.shownSummary(run)
+		if !strings.Contains(full, "(NuGet 4 · Go 5)") {
+			t.Fatalf("full %q", full)
+		}
+		if !strings.Contains(got, "2 failed: express, typescript") || strings.Contains(got, "NuGet 4") {
+			t.Errorf("%d columns: %q drops the names before the counts", width, got)
+		}
+	}
+}
+
 // The remove question on All Projects names the projects that lose the
 // package; in a project it needs no name.
 func TestRemoveQuestionNamesTheProjects(t *testing.T) {
@@ -259,11 +311,11 @@ func TestStoppedRestoreIsCalledARestore(t *testing.T) {
 // R adds up the projects its two halves restored, and names a project it
 // has no restore for (report P1).
 func TestRestoreAllSaysOneCount(t *testing.T) {
-	parts := sumRestored([]string{"Restored 2 projects (2 affected by package edits)", "restored 3 projects"})
+	parts := sumRestored([]string{"Restored 2 projects (2 affected by package edits)", "restored 3 projects"}, nil)
 	if len(parts) != 1 || parts[0] != "restored 5 projects" {
 		t.Errorf("parts = %q", parts)
 	}
-	if one := sumRestored([]string{"Restored 2 projects (1 lock file regenerated)", "updated 2 lockfiles"}); one[0] != "Restored 2 projects (1 lock file regenerated)" {
+	if one := sumRestored([]string{"Restored 2 projects (1 lock file regenerated)", "updated 2 lockfiles"}, nil); one[0] != "Restored 2 projects (1 lock file regenerated)" {
 		t.Errorf("a single count keeps its aside: %q", one)
 	}
 }

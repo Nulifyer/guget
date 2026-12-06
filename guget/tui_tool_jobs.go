@@ -332,6 +332,27 @@ func (m *App) toolJobStatus(width int) string {
 			}
 		}
 	}
+	// An answer to a key outranks the other jobs' count and then the
+	// command: "⠋ r: the restore is already running; esc stops it" at 71
+	// columns, rather than the answer cut after "r: the res".
+	// While the command is silent, "esc stop" and the silence come first,
+	// as above.
+	if text, _ := m.flashText(); text != "" && silence == "" {
+		alone := m.busyTailWith(true)
+		if m.shown != nil && job == m.refreshJob {
+			alone = m.busyTailFor(true, false)
+		}
+		for _, s := range []string{
+			compose(short, "", tail(false, false, true), nil, alone),
+			compose(short, "", tail(false, false, false), nil, alone),
+			lead + " " + strings.Join(alone, sep),
+		} {
+			if style.Width(s) <= width {
+				return s
+			}
+		}
+		return clipStyled(lead+" "+strings.Join(alone, sep), width)
+	}
 	if silence != "" && len(hints) > 1 {
 		return clipStyled(compose(short, "", tail(false, false, false), escOnly, answer), width)
 	}
@@ -432,11 +453,7 @@ func (m *App) busyTailFor(answerFirst, progressShown bool) []string {
 	}
 	flash := ""
 	if text, isErr := m.flashText(); text != "" {
-		s := styleGreen
-		if isErr {
-			s = styleRed
-		}
-		flash = s.Render(text)
+		flash = statusStyle(text, isErr).Render(text)
 	}
 	if answerFirst && flash != "" {
 		tail = append(tail, flash)
@@ -448,11 +465,8 @@ func (m *App) busyTailFor(answerFirst, progressShown bool) []string {
 		tail = append(tail, flash)
 	}
 	for _, note := range m.jobNotes() {
-		s := styleGreen
-		if !strings.HasPrefix(note, "✓") {
-			s = styleRed
-		}
-		tail = append(tail, s.Render(note))
+		failed := !strings.HasPrefix(note, "✓") && !strings.HasPrefix(note, "■")
+		tail = append(tail, statusStyle(note, failed).Render(note))
 	}
 	if queued := m.queuedNames(); len(queued) > 0 {
 		tail = append(tail, styleSubtle.Render("queued: "+strings.Join(queued, ", ")))

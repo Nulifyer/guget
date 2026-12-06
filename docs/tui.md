@@ -280,9 +280,11 @@ brings the edits along:
 ```
 
 A narrow status row keeps what to press next and drops the rest in turn,
-which the log keeps: the names that failed, the counts per ecosystem, the
-time, then what was skipped down to its count. A failure keeps its first
-reason while it fits, as `10 failed: npm is not installed or not on PATH`.
+which the log keeps: why each package failed, the counts per ecosystem, the
+time, the names that failed, then what was skipped down to its count, so
+`2 failed: express, typescript` outlasts `(NuGet 4 · Go 5)`. A failure of
+more than three packages keeps its first reason while it fits instead, as
+`10 failed: npm is not installed or not on PATH`.
 At 80 columns the first line reads `✓ Updated 24 packages · skipped 5; R
 restores`.
 
@@ -461,7 +463,10 @@ command is still running and when the time limit stops it. On a narrow
 terminal the line drops the keys, then the limit, then shortens the command
 and the source note, then shortens the file's path to its name and drops
 it, keeping the command. While the command is silent it always keeps
-`esc stop`, ahead of any other result on the line. When `R` starts
+`esc stop`, ahead of any other result on the line. Otherwise the answer to
+a key you press meanwhile outranks the rest: at 71 columns the line reads
+`⠋ r: the restore is already running; esc stops it`, without the command
+or `+1 more running`. When `R` starts
 both a .NET restore and other ecosystems' restores, the footer shows each in
 turn for 2 seconds, with `+1 more running: npm install`, which names the other
 command when the row has room. When one of them ends first, its result
@@ -478,7 +483,9 @@ When the last command ends, the status line has one summary of everything
 ```
 
 A failure leads the summary, before what worked, and a command that ran out
-of time names the setting that limits it. A failed restore names up to three
+of time names the setting that limits it. The projects each half restored
+add up to one count, a half that names its one project included, and a
+summary too long for the row is cut before its time, which stays. A failed restore names up to three
 projects. Each project whose restore or
 lockfile update failed is marked `✗ restore failed` or `✗ lockfile update
 failed` in the Projects panel until a later one succeeds.
@@ -494,7 +501,8 @@ and to clear queued changes. On Linux and macOS a process that left the
 command's process group, as a daemon does, keeps running; on Windows the
 command's job object ends every process it started. The status line then names
 every command that was stopped, for example
-`■ Stopped npm install (web/package.json) after 12s; 1 of 3 done`, then
+`■ Stopped npm install (web/package.json) after 12s; 1 of 3 done`, in
+yellow, neither a success nor a failure, then
 the queued changes it dropped, `· 1 queued change dropped (Newtonsoft.Json)`,
 and any failure or timeout from the same run. A narrow status row shortens the
 failures first, so the dropped changes stay in view. A process the command left
@@ -746,6 +754,12 @@ check, the status line says why and what to do:
 ```text
 ✗ 30 of 30 packages could not be checked: sources unreachable (registry.npmjs.org, crates.io); ctrl+r retries · l for logs
 ```
+
+When an action's result came in while the load ran, the load's failure
+joins it, `✓ Updated 9 packages; r restores · 6 of 17 packages not
+checked; ctrl+r retries · l for logs`. To fit, the result loses its
+asides first, then the count says `6 not checked`, and only then is the
+result cut, after a whole word; both ways forward stay.
 
 A reload keeps the package data of each ecosystem whose projects did not
 change: the same files, dependencies, and sources. Lookups still running for

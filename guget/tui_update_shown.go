@@ -954,14 +954,11 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if isErr {
 		text += " · l for logs"
 	}
-	// A narrow row drops detail the log keeps, in this order: the names
-	// that failed, the counts per ecosystem, then the time and what was
-	// skipped, and last the pointer to the log. The hint for what to run
-	// next stays.
-	width := m.layoutWidth() - 6
-	if m.multiEcosystem() {
-		width -= 16 // the short ecosystem filter, "e/E ‹all› 1/6"
-	}
+	// A narrow row drops detail the log keeps, in this order: why each
+	// package failed, the counts per ecosystem, the names that failed,
+	// then the time and what was skipped, and last the pointer to the
+	// log. The hint for what to run next stays.
+	width := m.statusRoom()
 	full = text
 	if style.Width(text) <= width {
 		return text, full, isErr
@@ -972,12 +969,21 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	// The counts, and with them the first failure's reason while it fits:
 	// "10 failed: npm is not installed or not on PATH".
-	var problems, problemsWhy []string
+	var problems, problemsWhy, problemsNamed []string
 	if len(stoppedShort) > 0 {
 		problems = append(problems, "stopped: "+strings.Join(stoppedShort, ", "))
 	}
 	problemsWhy = slices.Clone(problems)
 	if len(s.failed) > 0 {
+		// The names alone, without their reasons, outlast the counts
+		// per ecosystem: "2 failed: express, typescript".
+		var names []string
+		for _, p := range s.failed {
+			names = append(names, p.names...)
+		}
+		if len(names) <= 3 {
+			problemsNamed = append(slices.Clone(problems), fmt.Sprintf("%d failed: %s", len(names), strings.Join(names, ", ")))
+		}
 		problems = append(problems, fmt.Sprintf("%d failed", problemCount(s.failed)))
 		why := fmt.Sprintf("%d failed: %s", problemCount(s.failed), s.failed[0].reason)
 		if len(s.failed) > 1 {
@@ -985,13 +991,18 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		}
 		problemsWhy = append(problemsWhy, why)
 	}
+	more := func(text string) {
+		problems = append(problems, text)
+		problemsWhy = append(problemsWhy, text)
+		if problemsNamed != nil {
+			problemsNamed = append(problemsNamed, text)
+		}
+	}
 	if len(s.refused) > 0 {
-		problems = append(problems, fmt.Sprintf("%d not updated", problemCount(s.refused)))
-		problemsWhy = append(problemsWhy, fmt.Sprintf("%d not updated", problemCount(s.refused)))
+		more(fmt.Sprintf("%d not updated", problemCount(s.refused)))
 	}
 	if len(s.lockfilesFailed) > 0 {
-		problems = append(problems, fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
-		problemsWhy = append(problemsWhy, fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
+		more(fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
 	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
@@ -1024,7 +1035,13 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	// a failure names its packages only there.
 	var withWhy []string
 	if len(s.failed) > 0 {
-		withWhy = []string{
+		if problemsNamed != nil {
+			withWhy = append(withWhy,
+				candidate(plain+elapsed, true, hint, problemsNamed, skippedLong),
+				candidate(plain, true, hint, problemsNamed, skippedLong),
+				candidate(plain, true, hint, problemsNamed, skippedShort))
+		}
+		withWhy = append(withWhy,
 			candidate(parts[0], true, hint, problemsWhy, skippedLong),
 			candidate(plain+elapsed, true, hint, problemsWhy, skippedLong),
 			candidate(plain, true, hint, problemsWhy, skippedLong),
@@ -1032,7 +1049,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 			candidate(terse, true, hint, problemsWhy, skippedShort),
 			candidate(terse, false, hint, problemsWhy, skippedShort),
 			candidate(terse, false, hint, problemsWhy),
-		}
+		)
 	}
 	for _, c := range append(withWhy,
 		candidate(parts[0], true, hint, problems, skippedLong),
