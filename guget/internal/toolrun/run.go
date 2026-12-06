@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -336,7 +337,7 @@ func shortExitText(err error) string {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if code := exit.ExitCode(); code >= 0 {
-			return fmt.Sprintf("exit %d", code)
+			return fmt.Sprintf("exit %d", signedExitCode(code))
 		}
 	}
 	return err.Error()
@@ -347,10 +348,21 @@ func exitText(err error) string {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if code := exit.ExitCode(); code >= 0 {
-			return fmt.Sprintf("exit status %d", code)
+			return fmt.Sprintf("exit status %d", signedExitCode(code))
 		}
 	}
 	return err.Error()
+}
+
+// signedExitCode is an exit status as the tool set it. Windows keeps a
+// process's exit code as 32 unsigned bits and Go reports them unsigned, so
+// npm's -4048 (a libuv error) reads 4294963248; the code is read back as
+// the signed number the tool returned. Other codes are unchanged.
+func signedExitCode(code int) int {
+	if c := int64(code); c > math.MaxInt32 && c <= math.MaxUint32 {
+		return int(int32(uint32(c)))
+	}
+	return code
 }
 
 // tailText is the output lines after a heading, one per line, or "" when

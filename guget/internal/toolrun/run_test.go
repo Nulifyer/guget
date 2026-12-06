@@ -355,3 +355,13 @@ func TestRunUnderAnActionRecordsAStep(t *testing.T) {
 		t.Fatal("a run ended the action")
 	}
 }
+
+// A negative Windows exit code reads as the tool set it (Windows review
+// polish 6): npm's -4048, not 4294963248.
+func TestSignedExitCode(t *testing.T) {
+	for in, want := range map[int64]int{0: 0, 1: 1, 255: 255, 4294963248: -4048, 3221225477: -1073741819} {
+		if got := signedExitCode(int(in)); got != want {
+			t.Errorf("signedExitCode(%d) = %d, want %d", in, got, want)
+		}
+	}
+}
