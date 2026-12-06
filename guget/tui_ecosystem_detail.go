@@ -428,12 +428,21 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 	if len(files) == 0 {
 		files = []string{owner}
 	}
+	// After the edit Guget updates the lockfile itself, lockfile only
+	// (editRefreshes); otherwise r does.
+	edits := editRefreshes([]*ecoProject{p}, nil)
+	then := ""
+	if len(edits) == 1 {
+		then = " Guget then updates " + edits[0].lockfile + "."
+	}
 	// "Press" before a key, so a lone letter does not read as a word.
 	switch {
+	case len(writes) > 0 && len(files) == 1 && then != "":
+		text += "Press " + strings.Join(writes, ", or ") + " in " + files[0] + "." + then
 	case len(writes) > 0 && len(files) == 1:
 		text += "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
 	case len(writes) > 0:
-		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "." + then
 	case len(files) > 1:
 		text += "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	default:
@@ -449,7 +458,7 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		}
 		text += " The key asks first, with Cancel focused, because it moves " + what + "."
 	}
-	if p.project.Lockfile != "" {
+	if p.project.Lockfile != "" && then == "" {
 		text += " Then " + refreshHint(p) + " to update " + filepath.Base(p.project.Lockfile) + "."
 	}
 	return text
@@ -562,9 +571,9 @@ func severityStyle(severity string) style.Style {
 }
 
 // refreshHint tells how to bring p's lockfile up to date: r when guget can
-// run the package manager, or the tool's own install.
+// run the package manager's restore, or the tool's own install.
 func refreshHint(p *ecoProject) string {
-	if steps := lockfileRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+	if steps := restoreRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
 		return "r runs " + steps[0].String()
 	}
 	return "run " + p.project.Tool + " install"
@@ -573,7 +582,7 @@ func refreshHint(p *ecoProject) string {
 // lockfileUpdateHint is a sentence saying how to bring p's lockfile up to
 // date.
 func lockfileUpdateHint(p *ecoProject) string {
-	if steps := lockfileRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+	if steps := restoreRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
 		return "Press r to run " + steps[0].String() + "."
 	}
 	return "Run " + p.project.Tool + " install to update it."

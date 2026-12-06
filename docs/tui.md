@@ -251,8 +251,11 @@ one after another where it takes one (`cargo update --precise`). The
 running line shows the command, its folder, and its step among the runs,
 then the packages of that run, such as `ctrl+u 2/3 · vite, react`. A run
 that fails does not stop the others. The workspace reloads once, at the
-end. Nothing restores: a manifest edit's lockfile, or a .NET project's
-restore, waits for `r`.
+end. A manifest edit in another ecosystem brings its lockfile along at the
+end of the run, before that reload: one lockfile-only command per lockfile,
+as after `u` (see [lockfiles after an edit](#lockfiles-after-an-edit)).
+Nothing restores: `node_modules`, an environment, or a .NET project's
+restore waits for `r`.
 
 The run is one entry of the log, with every file it saved and every command
 it ran under it. When it ends, the status line has one summary, the
@@ -260,18 +263,21 @@ packages that failed or were not updated and why, and the one key that
 brings the edits along:
 
 ```text
-✓ Updated 24 packages (NuGet 6 · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned, 2 read-only; r restores and updates the lockfiles
+✓ Updated 24 packages (NuGet 6 · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned, 2 read-only; R restores
 ✗ Updated 22 of 24 packages (NuGet 6 · npm 9 · Go 4 · Cargo 3) in 9s · 2 failed: axios, vite (npm update failed in web/package-lock.json) · l for logs
 ```
 
 A narrow status row keeps what to press next and drops the rest in turn,
 which the log keeps: the names that failed, the counts per ecosystem, the
 time, then what was skipped down to its count. At 80 columns the first line
-reads `✓ Updated 24 packages · skipped 5; r restores + lockfiles`.
+reads `✓ Updated 24 packages · skipped 5; R restores`.
 
 `Esc` stops the running command, and the runs not started yet do not
 start; the summary names their packages, as `stopped: 4 not updated (vite,
-react, axios, serde)`. `Esc` while the edits are written lets the writes
+react, axios, serde)`, and the lockfiles not brought along, as `stopped: 1
+lockfile not updated (web/package-lock.json)`. The edits stay saved. A
+lockfile update that fails is named the same way, with the tool's error,
+and its packages still count as updated. `Esc` while the edits are written lets the writes
 finish and keeps the tool runs from starting.
 
 ### Queued changes
@@ -374,12 +380,12 @@ with [`guget list`](cli.md), where they have `download: true`.
 | Key | Action |
 | --- | --- |
 | `r` | Restore the selected project; All Projects or a shared props selection does what `R` does. |
-| `R` | Restore all discovered projects, and update every lockfile Guget can. |
+| `R` | Restore all discovered projects. |
 | `Ctrl+R` | Reload project declarations from disk. |
 
-In a workspace with other ecosystems, `R` and `r` on All Projects also update
-their lockfiles and restore LibMan libraries. See
-[update lockfiles](#update-lockfiles).
+In a workspace with other ecosystems, `r` and `R` restore their projects too,
+with each package manager's own install, such as `npm install` or `uv sync`.
+See [restore other ecosystems](#restore-other-ecosystems).
 
 A restore also covers every project that your unrestored package edits affect:
 projects that read an edited shared file such as `Directory.Packages.props`,
@@ -415,7 +421,7 @@ browsing. The footer says which command runs on what, the step when there are
 several, and, after 2 seconds, how long the command has run:
 
 ```text
-⠋ 2/3 npm install · web/package-lock.json · 12s · esc to stop · l for logs
+⠋ 2/3 npm install · web/package.json · 12s · esc to stop · l for logs
 ```
 
 After 10 seconds it adds the keys to stop the command and to read the log.
@@ -425,28 +431,28 @@ packages got no answer from a source, the line names that source, because the
 command most likely waits for it too:
 
 ```text
-⠋ npm install · web/package-lock.json · 2m14s of 10m · no output for 2m14s · registry.npmjs.org has not answered guget either
+⠋ npm install · web/package.json · 2m14s of 10m · no output for 2m14s · registry.npmjs.org has not answered guget either
 ```
 
 The log records the same, and after 60 seconds of silence it adds that the
 command is still running and when the time limit stops it. On a narrow
 terminal the line drops the keys, then the limit, then shortens the command
-and the source note, then shortens the lockfile's path to its name and drops
+and the source note, then shortens the file's path to its name and drops
 it, keeping the command. While the command is silent it always keeps
 `esc stop`, ahead of any other result on the line. When `R` starts
-both a .NET restore and lockfile updates, the footer shows each in turn for
-2 seconds, with `+1 more running: npm install`, which names the other
+both a .NET restore and other ecosystems' restores, the footer shows each in
+turn for 2 seconds, with `+1 more running: npm install`, which names the other
 command when the row has room. When one of them ends first, its result
 joins the line, for example `✗ dotnet restore failed (1 of 2)` or
-`✓ updated 3 lockfiles`.
+`✓ restored 3 projects`.
 
 When the last command ends, the status line has one summary of everything
 `R` ran:
 
 ```text
-✓ Restored 2 projects · updated 3 lockfiles in 14s
-✗ Restore failed: Api.Tests.csproj · 2 of 3 lockfiles failed (package-lock.json, Cargo.lock) · l for logs
-✗ package-lock.json timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
+✓ Restored 2 projects · restored 3 projects in 14s
+✗ Restore failed: Api.Tests.csproj · 2 of 3 restores failed (web, app) · l for logs
+✗ web timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
 ```
 
 A failure leads the summary, before what worked, and a command that ran out
@@ -466,7 +472,7 @@ and to clear queued changes. On Linux and macOS a process that left the
 command's process group, as a daemon does, keeps running; on Windows the
 command's job object ends every process it started. The status line then names
 every command that was stopped, for example
-`■ Stopped npm install (web/package-lock.json) after 12s; 1 of 3 done`, then
+`■ Stopped npm install (web/package.json) after 12s; 1 of 3 done`, then
 the queued changes it dropped, `· 1 queued change dropped (Newtonsoft.Json)`,
 and any failure or timeout from the same run. A narrow status row shortens the
 failures first, so the dropped changes stay in view. A process the command left
@@ -585,9 +591,9 @@ relative to it.
    ✗ dotnet restore tests/Shop.Api.Tests/Shop.Api.Tests.csproj   2s  exit 1
        tests/Shop.Api.Tests/Shop.Api.Tests.csproj : error NU1605: Detected package downgrade: ...
    ✗ Restore failed for 1 of 2 projects
-   ✗ npm install --package-lock-only --ignore-scripts   src/client   3s  exit 1
+   ✗ npm install   src/client   3s  exit 1
        npm error code EPERM
-   ✗ Updating package-lock.json failed
+   ✗ Restoring client failed
 22:38:39  INFO   reloaded (lockfiles updated): 6 projects, 30 packages
 ```
 
@@ -598,7 +604,7 @@ run, its folder, and, after 5 seconds without output, how long it has been
 silent:
 
 ```text
-RUNNING  22s  npm install --package-lock-only --ignore-scripts   (src/client)   no output for 22s
+RUNNING  22s  npm install   (src/client)   no output for 22s
 ```
 
 Every other entry has a level: `ERROR` for a failure, `WARN` for a request
@@ -738,8 +744,9 @@ some of them:
 
 Guget parses these files and asks the registries over HTTP. It does not run a
 package manager to read a workspace; it runs one only when you
-[update a lockfile](#update-lockfiles). It watches the files it read, so an
-edit made elsewhere reloads the view.
+[restore](#restore-other-ecosystems), or to bring a lockfile along after an
+edit. It watches the files it read, so an edit made elsewhere reloads the
+view; an install's own `node_modules` or virtual environment does not.
 
 From `pyproject.toml`, Guget reads `[project]` dependencies and
 optional dependencies, `[dependency-groups]`, `[build-system]` requirements,
@@ -814,7 +821,7 @@ cuts the request and keeps the installed version: `1.0.1… → 1.0.229`.
 | `ws` | Requested | Inherited from the workspace, such as Cargo's `workspace = true`. |
 | `ovr` | Requested | Set by an npm override or a yarn resolution. |
 | `ro` | Requested | Read-only: Guget cannot edit this version. |
-| `lock` | Package | The lockfile is behind the requested version. The row describes the requested version; `r` updates the lockfile. Shown in yellow, after any other Package tag. |
+| `lock` | Package | The lockfile is behind the requested version. The row describes the requested version; `r` restores, which updates the lockfile. Shown in yellow, after any other Package tag. |
 
 The Available column shows the newest version the declared range allows,
 yellow when it is newer than the installed version. When the latest stable
@@ -850,7 +857,8 @@ newer version than the lockfile has, as after `u` or an edit made outside
 Guget, the row follows the manifest, as a NuGet row does before a restore.
 Its marker, its place in the list, and its vulnerabilities are those of the
 requested version, which the next lockfile update installs. The package name
-is followed by the yellow `lock` tag until `r` updates the lockfile.
+is followed by the yellow `lock` tag until the lockfile is updated: after an
+edit outside Guget, `r` does it.
 
 The detail panel then starts with **Lockfile behind**: the version the
 lockfile still has, the command `r` runs, and, when that installed version
@@ -947,11 +955,12 @@ it, and the status line then says, for example,
 `✓ Updated serde to 1.0.200 in Cargo.lock`.
 
 Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and
-pip-tools, Guget edits only the manifest, or the file holding the shared
-entry. The status line says how to bring the lockfile along, for example
-`✓ Updated react to 18.3.1 (1 file); r updates pnpm-lock.yaml`. A `u` or `a`
-pressed while a lockfile update or `libman restore` runs waits in the
-[queue](#queued-changes). When the command that moves the lockfile fails,
+pip-tools, Guget edits the manifest, or the file holding the shared entry,
+then brings the lockfile along, as described in
+[lockfiles after an edit](#lockfiles-after-an-edit). The status line then
+says how to restore, for example `✓ Updated react to 18.3.1 (1 file);
+r restores`. A `u` or `a` pressed while a lockfile update or `libman
+restore` runs waits in the [queue](#queued-changes). When the command that moves the lockfile fails,
 the status line names the package and the tool's error, for example
 `✗ serde not updated: cargo update failed (failed to get regex as a
 dependency); l for logs`.
@@ -980,7 +989,7 @@ type.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |
-| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (1 file); r updates package-lock.json`. |
+| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (1 file); r restores`. |
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
@@ -1014,23 +1023,72 @@ jsdelivr (1 file)`. From All Projects, a project that cannot use the chosen
 source cannot be chosen as a target. Other ecosystems pick their registries
 from their configuration, so their search has no source choice.
 
-Adding, choosing a version, and removing change manifests only. As after `u`,
-the status line says which key brings the lockfile along, or, for LibMan, which
-restores the library files: `r restores Web's LibMan libraries`. The pages for
+Adding and removing change manifests only: the lockfile follows at the next
+`r`. The status line says which key restores, or, for LibMan, which
+restores the library files: `r restores Web's LibMan libraries`. Choosing a
+version with `v` brings the lockfile along, as `u` does. The pages for
 [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
 [Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md)
 describe what each writes.
 
-### Update lockfiles
+### Restore other ecosystems
 
-`r` with another ecosystem's project selected runs the command that updates its
-lockfile to match the manifest. LibMan keeps no lockfile; for a `libman.json`,
-`r` runs `libman restore`, which puts the library files the manifest names on
-disk, as `dotnet restore` follows a NuGet edit. `R`, or `r` with All Projects
-selected, restores every .NET and LibMan project and runs the command for every
-lockfile Guget can update, whatever `e` shows. Members of a workspace share
-their root's lockfile, so the command runs once in the root's directory.
+`r` with another ecosystem's project selected makes it ready to build with
+the package manager's own install, as `dotnet restore` does for a .NET
+project. `R`, or `r` with All Projects selected, restores every project
+Guget can, whatever `e` shows. Members of a workspace share their root's
+install, so the command runs once in the root's directory.
+
+| Project | Command |
+| --- | --- |
+| npm, pnpm, Yarn, Bun | `npm install`, `pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile (npm without one). It fills `node_modules`, updates the lockfile, or creates it, and runs the packages' install scripts. A Deno project has no restore. |
+| uv | `uv sync`, or `uv sync --all-packages` in a uv workspace, so the sync keeps every member's packages. |
+| Poetry | `poetry install`, with `--no-root` when Poetry would find no package for the project. |
+| PDM | `pdm install` |
+| Requirements files | Only the lockfile update: the `pip-compile` or `uv pip compile` command recorded in the compiled file's header, rerun with the options Guget recognizes. Options that upgrade every pin are left out. |
+| Cargo | `cargo update --workspace`, then `cargo fetch`, which downloads the crates without building them: no build script runs. Without a `Cargo.lock`, `cargo fetch` alone, which creates it. |
+| Go | `go mod tidy`, then `go get` for a module guget added that no code imports yet, then `go mod download`, which fills the module cache. A module with `vendor/modules.txt` runs `go mod vendor` instead of the download, and `go work vendor` when its workspace is vendored. |
+| Maven/Gradle | `./gradlew dependencies --update-locks group:artifact,...` for the dependencies Guget edited since the last update, or `--write-locks` when there are none, when the build keeps `gradle.lockfile`. A subproject runs its own `:path:dependencies` task. Maven keeps no lockfile, so nothing runs. |
+| LibMan | `libman restore`, which puts the library files the manifest names on disk and skips those already up to date. |
+
+The npm-family and Python installs run code from the packages and the
+project, as they do when you run them yourself: restore a project you trust.
+Opening a workspace runs none of them.
+
+Go commands run with `GOTOOLCHAIN=local`, so `go` never downloads the
+toolchain a `go.mod` asks for. A module in a workspace runs with
+`GOWORK=off`. Gradle runs `gradlew` from the build's directory, `sh gradlew`
+when the file is not executable, `gradlew.bat` on Windows, or `gradle` from
+`PATH` when the build has no wrapper.
+
+There is no restore for Maven, a Deno project, requirements files Guget
+found no compile command for, or libraries copied into `wwwroot/lib`
+without a `libman.json`. `r` on such a project reports `Not restored:` and
+the reason, such as `web has no lockfile, and Guget knows no command that
+restores it`, or, for copied libraries, `Not restored: Web has no
+libman.json libraries to restore`.
+
+While commands run, the footer names the running command and the manifest,
+or the lockfile for a lockfile update, and `Esc` stops them; see
+[while a restore runs](#while-a-restore-runs). Then the status line shows
+`✓ Restored web`, `✓ Restored 3 projects`, `✓ Restored Web's LibMan
+libraries`, or a failure such as `✗ Restoring web failed; l for logs`.
+When the tool is missing, it says `✗ Could not restore` with the project,
+followed by `npm is not installed or not on PATH`, for example. The log
+panel has the command's output. A successful restore reloads the workspace.
+During a save, `r` refuses with `Not restored: wait for the save to finish,
+then press r again`.
+
+### Lockfiles after an edit
+
+When `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a version in
+another ecosystem's manifest, Guget brings that project's lockfile along in
+the same action, with the package manager's lockfile-only command. It runs
+no install scripts and fills no `node_modules` or environment; `r` does
+that. `Ctrl+U` and `Ctrl+A` run it once per lockfile, at the end of the run,
+before the one reload. A .NET project keeps its own flow: the edit waits for
+`r`, and nothing runs on its own.
 
 | Lockfile | Command |
 | --- | --- |
@@ -1039,41 +1097,21 @@ their root's lockfile, so the command runs once in the root's directory.
 | `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
 | `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
 | `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
-| `go.sum` | `go mod tidy`, then `go get` for a module guget added that no code imports yet, then `go mod vendor` when the module has `vendor/modules.txt`, then `go work vendor` when its workspace is vendored. |
-| `go.work` | `go work vendor`, only when the workspace is vendored. |
+| `go.sum` | `go mod tidy`, then `go get` for a module guget added that no code imports yet, then `go mod vendor` or `go work vendor` when the module vendors. |
 | `Cargo.lock` | `cargo update --workspace` |
 | `uv.lock` | `uv lock` |
 | `poetry.lock` | `poetry lock`, or `poetry lock --no-update` for a Poetry 1 lockfile. |
 | `pdm.lock` | `pdm lock --update-reuse` |
-| A requirements file compiled from a `.in` file | The `pip-compile` or `uv pip compile` command recorded in the file's header, rerun with the options Guget recognizes. Options that upgrade every pin are left out. |
-| `gradle.lockfile` | `./gradlew dependencies --update-locks group:artifact,...` for the dependencies Guget edited since the last update, or `--write-locks` when there are none. A subproject runs its own `:path:dependencies` task. |
-| `libman.json` (no lockfile) | `libman restore`, which restores every library and skips those already up to date. |
+| A requirements file compiled from a `.in` file | The recorded `pip-compile` or `uv pip compile` command, as `r` runs it. |
 
-Go commands run with `GOTOOLCHAIN=local`, so `go` never downloads the
-toolchain a `go.mod` asks for. A module in a workspace is vendored with
-`GOWORK=off`. Gradle runs `gradlew` from the build's directory, `sh gradlew`
-when the file is not executable, `gradlew.bat` on Windows, or `gradle` from
-`PATH` when the build has no wrapper.
+Gradle's lock update runs the build script and LibMan's restore writes the
+library files, so neither runs after an edit; `r` runs them. A project
+without a lockfile gets none until `r` restores it.
 
-There is no command for Maven, `deno.lock`, which deno updates on its next
-run, a requirements file Guget did not find a compile command for, or
-libraries copied into `wwwroot/lib` without a `libman.json`. `r` on such a
-project reports `Not updated:` and the reason, such as `web has no lockfile
-to update`, or, for copied libraries, `Not restored: Web has no libman.json
-libraries to restore`.
-
-While commands run, the footer names the running command and the lockfile,
-or the `libman.json` for `libman restore`, and `Esc` stops them; see
-[while a restore runs](#while-a-restore-runs). Then the status line
-shows `✓ Updated pnpm-lock.yaml`, `✓ Updated 3 lockfiles`,
-`✓ Restored Web's LibMan libraries`, or a failure such as
-`✗ Updating Cargo.lock failed (the tool's error); l for logs`. When the tool is missing, it says
-`✗ Could not update` with the lockfile name, or `✗ Could not restore` with
-the LibMan project, followed by `npm is not installed or not on PATH`, for
-example. The log panel has the
-command's output. A successful update reloads the workspace. During a save, `r`
-refuses with `Lockfiles not updated: wait for the save to finish, then press r
-again`.
+The footer shows the command, `Esc` stops it, and the edit stays saved
+either way. When the command fails, the status line says so after the
+edit, for example `✗ react saved, lockfile not updated: pnpm install
+failed; l for logs`.
 
 ### Footer keys
 
@@ -1087,14 +1125,8 @@ it shows:
 | Packages | `u/U` update/all projects, `a/A` stable/all projects, `^u/^a` update shown, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
 | Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
-The `r/R` label says what the keys run:
-
-| Selection | Label |
-| --- | --- |
-| All Projects, with .NET or LibMan projects and lockfiles | `restore + lockfiles` |
-| All Projects, lockfiles only | `lockfiles` |
-| A .NET or LibMan project | `restore/all`, or `restore/all + lockfiles` when the workspace has lockfiles |
-| Another ecosystem's project | `lockfile/all`, or `lockfile/all + restore` when the workspace has .NET or LibMan projects |
+The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
+`r` restores the selection and `R` every project.
 
 While a command runs, `q quit` becomes `esc stop · q quit`.
 

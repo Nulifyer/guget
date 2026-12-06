@@ -37,7 +37,7 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 	m.ctx.Width, m.ctx.Height = 140, 40
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: '?'}))
 	content := strings.Join(strings.Fields(text.Strip(m.help.vp.GetContent())), " ")
-	if strings.Contains(content, "Other ecosystems") || strings.Count(content, " R run ") != 1 {
+	if strings.Contains(content, "Other ecosystems") || strings.Count(content, " R restore every project ") != 1 {
 		t.Fatalf("help repeats keys:\n%s", content)
 	}
 	if !strings.Contains(content, "libman restore") || !strings.Contains(content, "Tags") {
@@ -45,25 +45,22 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 	}
 }
 
-// The footer's r/R label says what the keys run for the selection.
+// r and R restore in every ecosystem (dotnet restore, npm install), so
+// their label is the same whatever is selected.
 func TestRestoreKeysLabelSaysWhatRuns(t *testing.T) {
 	m, root := newEcoFilesApp(t, map[string]string{"web/package.json": `{"name":"web","dependencies":{"left-pad":"^1.0.0"}}`}, nil)
 	npm := ecoProjectAt(t, m, root, "web/package.json")
-	// The label reads no file; a lockfile on the project is enough.
 	npm.project.Lockfile = root + "/web/package-lock.json"
 	dotnet := &ecoProject{project: ecosystem.Project{Ecosystem: ecosystem.NuGet, Manifest: root + "/api/Api.csproj"}}
 	m.eco.projects = append(m.eco.projects, dotnet)
 	m.projects.items = append(m.projects.items, projectItem{name: "Api.csproj", eco: dotnet})
-	for _, tc := range []struct {
-		item *ecoProject
-		want string
-	}{{nil, "restore + lockfiles"}, {npm, "lockfile/all + restore"}, {dotnet, "restore/all + lockfiles"}} {
+	for _, item := range []*ecoProject{nil, npm, dotnet} {
 		m.selectProjectByKey("")
-		if tc.item != nil {
-			m.selectProjectByKey(ecoProjectKey(tc.item))
+		if item != nil {
+			m.selectProjectByKey(ecoProjectKey(item))
 		}
-		if got := m.ecoRefreshKeys(); got.v != tc.want {
-			t.Errorf("selected %v: r/R = %q, want %q", tc.item != nil, got.v, tc.want)
+		if got := m.ecoRefreshKeys(); got.v != "restore/all" {
+			t.Errorf("selected %v: r/R = %q, want restore/all", item != nil, got.v)
 		}
 	}
 }

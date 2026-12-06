@@ -345,6 +345,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem}
 	}
 	projects := m.eco.projects
+	pending := m.eco.edited.clone()
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
@@ -355,12 +356,19 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// edits leave one behind.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched}
+		// The lockfiles the manifest edits leave behind are updated
+		// right after, lockfile only and with no install scripts; NuGet's
+		// projects wait for r.
+		moves := append(slices.Clone(up.moves), editRefreshes(touched, pending)...)
+		w := ecoWrite{changes: up.changes, moves: moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched}
 		if follow {
 			w.selects = name
 		}
+		if len(moves) > 0 {
+			w.movesSubject = name
+		}
 		if len(up.moves) > 0 {
-			w.movesDone, w.movesSubject = lockfileMoveSummary(name, up.movedVersions, up.moves), name
+			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
 			if pinned > 0 {
 				w.movesDone += "; " + pinsSkippedNote(pinned)
 			}
@@ -494,21 +502,19 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 	}
 }
 
-// ecoLockfileHint says how to bring the lockfiles of touched along, after
-// a status line.
+// ecoLockfileHint says how to make touched ready to build after an edit,
+// after a status line: r restores (dotnet restore, npm install, uv sync),
+// or R when more than one restore runs.
 func ecoLockfileHint(touched []*ecoProject) string {
 	if slices.ContainsFunc(touched, workspaceRestore) {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
 	}
-	steps := lockfileRefreshes(touched, nil)
-	switch {
+	switch steps := restoreRefreshes(touched, nil); {
 	case len(steps) == 1:
-		return "; r " + steps[0].verb() + "s " + steps[0].lockfile
-	case len(steps) > 1 && allRestore(steps):
-		return "; R restores their LibMan libraries"
+		return "; r restores"
 	case len(steps) > 1:
-		return "; R updates the lockfiles"
+		return "; R restores"
 	}
 	return ""
 }

@@ -90,7 +90,7 @@ func TestRWithAFailureIsOneHistoryEntry(t *testing.T) {
 			step = item.Step
 		}
 	}
-	if step == nil || step.Command != "npm install --package-lock-only --ignore-scripts" || step.Outcome != history.Failed || step.Exit != "exit 1" || len(step.Tail) == 0 || step.Tail[len(step.Tail)-1] != "npm error line 60" {
+	if step == nil || step.Command != "npm install" || step.Outcome != history.Failed || step.Exit != "exit 1" || len(step.Tail) == 0 || step.Tail[len(step.Tail)-1] != "npm error line 60" {
 		t.Fatalf("step %+v", step)
 	}
 	g.handleKey("l")
@@ -98,9 +98,9 @@ func TestRWithAFailureIsOneHistoryEntry(t *testing.T) {
 	panel := text.Strip(g.m.log.vp.GetContent())
 	for _, want := range []string{
 		history.Clock(fakeClockBase) + "  R      restore all",
-		"   ✗ npm install --package-lock-only --ignore-scripts",
+		"   ✗ npm install",
 		"       npm error line 60",
-		"   ✗ Updating package-lock.json failed",
+		"   ✗ Restoring golden-npm failed",
 	} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("the panel lacks %q:\n%s", want, panel)
@@ -116,7 +116,7 @@ func TestRWithAFailureIsOneHistoryEntry(t *testing.T) {
 		t.Errorf("the run is logged beside its action:\n%s", g.logged())
 	}
 	logFile := file.String()
-	for _, want := range []string{"[ERROR] " + history.FileClock(fakeClockBase) + "  R      restore all", "   ✗ npm install --package-lock-only --ignore-scripts", "exit 1", "npm error line 60"} {
+	for _, want := range []string{"[ERROR] " + history.FileClock(fakeClockBase) + "  R      restore all", "   ✗ npm install", "exit 1", "npm error line 60"} {
 		if !strings.Contains(logFile, want) {
 			t.Errorf("the log file lacks %q:\n%s", want, logFile)
 		}
@@ -157,7 +157,7 @@ func TestRunningBlockShowsTheHungCommandUntilEscStopsIt(t *testing.T) {
 		t.Fatalf("running rows %q", rows)
 	}
 	row := text.Strip(rows[0])
-	if !strings.HasPrefix(row, "RUNNING  22s  npm install --package-lock-only --ignore-scripts") || !strings.HasSuffix(strings.TrimRight(row, " "), "no output for 22s") {
+	if !strings.HasPrefix(row, "RUNNING  22s  npm install ") || !strings.HasSuffix(strings.TrimRight(row, " "), "no output for 22s") {
 		t.Fatalf("running row %q", row)
 	}
 	if panel := text.Strip(g.m.log.Draw(ui.Rect{W: 120, H: g.m.logOuterHeight()})); !strings.Contains(panel, "RUNNING  22s") {

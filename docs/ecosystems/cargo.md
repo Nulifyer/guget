@@ -2,8 +2,8 @@
 
 Guget manages the crates a Rust project declares in `Cargo.toml`. It reads
 manifests, workspaces, `Cargo.lock`, and Cargo's configuration itself, and
-asks registries over HTTP. It runs `cargo` only to update `Cargo.lock` after
-a change.
+asks registries over HTTP. It runs `cargo` only to restore a project and to
+update `Cargo.lock` after a change.
 
 ## Files Guget reads
 
@@ -346,18 +346,25 @@ Guget follows Cargo's version rules:
 
 Advisories come from OSV, for crates.io crates that `Cargo.lock` pins.
 
-## Update Cargo.lock
+## Restore and update Cargo.lock
 
-Guget edits manifests only. After a change, `r` in the TUI, `guget restore`,
-or `--restore` runs this in the folder that holds `Cargo.lock`:
+Guget edits manifests only. `r` in the TUI, `guget restore`, and
+`--restore` on `add`, `update`, and `remove` run this in the folder that
+holds `Cargo.lock`:
 
 ```bash
 cargo update --workspace
+cargo fetch
 ```
 
-It updates the workspace's own entries and resolves added and removed
-crates. Other locked crates keep their versions. A project without
-`Cargo.lock` runs nothing; run `cargo generate-lockfile` to create one.
+`cargo update --workspace` updates the workspace's own entries and
+resolves added and removed crates. Other locked crates keep their versions.
+`cargo fetch` then downloads every crate the lockfile names into Cargo's
+cache, without building: no build script runs. A project without
+`Cargo.lock` runs `cargo fetch` alone, which creates the lockfile.
+
+When the TUI's `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a
+version, Guget runs `cargo update --workspace` alone right after the edit.
 
 When a project with dependencies has no `Cargo.lock`, Guget warns when it
 loads the project. Without a lockfile, installed versions are unknown and

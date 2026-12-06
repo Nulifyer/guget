@@ -31,7 +31,7 @@ var cliAliases = []cliAlias{
 	{Name: "uninstall", Verb: "remove"},
 	{Name: "rm", Verb: "remove"},
 	{Name: "install", Verb: "restore",
-		Hint: "guget install is guget restore: it brings lockfiles and restores up to date. To add a package, run guget add PACKAGE --file MANIFEST."},
+		Hint: "guget install is guget restore: it makes projects ready to build, as dotnet restore, npm install, or uv sync do. To add a package, run guget add PACKAGE --file MANIFEST."},
 }
 
 func lookupCLIAlias(name string) *cliAlias {
@@ -185,11 +185,11 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 	"restore": {
 		{"NuGet", "dotnet restore for each project, with --force-evaluate when a locked packages.lock.json must be regenerated."},
-		{"npm", "npm install --package-lock-only --ignore-scripts; pnpm install --lockfile-only; yarn install --mode=update-lockfile (Yarn 2+) or yarn install --ignore-scripts (Yarn 1); bun install --lockfile-only."},
+		{"npm", "npm install, pnpm install, yarn install, or bun install, once at a workspace root: it fills node_modules, updates the lockfile when the manifests changed, and runs the packages' install scripts. A Deno project has no restore."},
 		{"LibMan", "libman restore, which downloads the library files; LibMan keeps no lockfile."},
-		{"Go", "go mod tidy, go get for a newly added module the code does not import yet, and go mod vendor or go work vendor when the module vendors."},
-		{"Cargo", "cargo update --workspace."},
-		{"Python", "uv lock; poetry lock (--no-update for Poetry 1); pdm lock --update-reuse; for requirements.in, pip-compile or uv pip compile with the options in the compiled file's header."},
+		{"Go", "go mod tidy, go get for a newly added module the code does not import yet, then go mod download, which fills the module cache; go mod vendor or go work vendor instead when the module vendors. No code runs."},
+		{"Cargo", "cargo update --workspace, then cargo fetch, which downloads the crates without building them: no build script runs."},
+		{"Python", "uv sync (--all-packages in a workspace), poetry install (--no-root when Poetry finds no package for the project), or pdm install: each locks if needed and syncs the project's environment, building packages and running their build scripts. A project with requirements files only gets its lockfile update: pip-compile or uv pip compile for requirements.in, with the options in the compiled file's header."},
 		{"Maven/Gradle", "gradle dependencies --write-locks, or --update-locks for the changed packages, when the build keeps lockfiles. Maven keeps no lockfile, so nothing runs."},
 	},
 	"sources": {
@@ -241,7 +241,7 @@ var tuiActions = []tuiAction{
 	{Keys: "a/A", Label: "stable/all projects", Verb: "update", Means: "update to the latest stable version (selected project / the selected package in all projects)"},
 	{Keys: "^u/^a", Label: "update shown", Verb: "update", Means: "update every outdated package shown, after one confirmation, to the update target / the latest stable version"},
 	{Keys: "d", Label: "remove", Verb: "remove", Means: "removes the selected reference"},
-	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project, and update every lockfile Guget can"},
+	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project with its package manager, as the restore help table says"},
 	{Keys: "/", Label: "add", Verb: "add", Means: "searches the sources and adds a package"},
 	{Keys: "s", Label: "sources", Verb: "sources", Means: "shows every source"},
 	{Keys: "T", Label: "deps", Verb: "why", Means: "shows the project's transitive packages"},

@@ -53,11 +53,13 @@ type ecoProject struct {
 	// updateTarget is the update-target setting when the project loaded:
 	// under stable, u goes to the latest rather than the newest in range.
 	updateTarget UpdateTarget
-	// refresh is the adapter's restore step with no pending change,
-	// planned when the project loads. Some adapters read the lockfile to
-	// choose it (Poetry 1 or 2, Yarn classic or Berry), and the detail
-	// panel and the footer ask for it on every frame. Nil until planned.
-	refresh *plannedRefresh
+	// refresh is the adapter's lockfile step with no pending change, and
+	// install its restore step (ecosystem.RestoreRequest.Install), both
+	// planned when the project loads. Some adapters read the lockfile or
+	// the manifest to choose them (Poetry 1 or 2, Yarn classic or Berry),
+	// and the detail panel and the footer ask for them on every frame. Nil
+	// until planned.
+	refresh, install *plannedRefresh
 }
 
 type plannedRefresh struct {
@@ -65,32 +67,38 @@ type plannedRefresh struct {
 	ok   bool
 }
 
-// planRefresh fills p.refresh. Call it off the event loop, before the
-// project reaches the TUI.
+// planRefresh fills p.refresh and p.install. Call it off the event loop,
+// before the project reaches the TUI.
 func (p *ecoProject) planRefresh() {
-	step, ok := p.restoreStep(nil)
+	step, ok := p.restoreStep(nil, false)
 	p.refresh = &plannedRefresh{step: step, ok: ok}
+	step, ok = p.restoreStep(nil, true)
+	p.install = &plannedRefresh{step: step, ok: ok}
 }
 
-// refreshStep is the adapter's restore step for p after the changes to the
-// dependencies at changed: the planned one when nothing is pending.
-func (p *ecoProject) refreshStep(changed []int) (ecosystem.RestoreStep, bool) {
+// refreshStep is the adapter's step for p after the changes to the
+// dependencies at changed: its restore with install set, otherwise its
+// lockfile update. It is the planned one when nothing is pending.
+func (p *ecoProject) refreshStep(changed []int, install bool) (ecosystem.RestoreStep, bool) {
 	if len(changed) == 0 {
-		if p.refresh == nil {
+		if p.refresh == nil || p.install == nil {
 			p.planRefresh()
+		}
+		if install {
+			return p.install.step, p.install.ok
 		}
 		return p.refresh.step, p.refresh.ok
 	}
-	return p.restoreStep(changed)
+	return p.restoreStep(changed, install)
 }
 
 // restoreStep asks the adapter to restore p alone, with changed pending.
-func (p *ecoProject) restoreStep(changed []int) (ecosystem.RestoreStep, bool) {
+func (p *ecoProject) restoreStep(changed []int, install bool) (ecosystem.RestoreStep, bool) {
 	restorer, ok := p.adapter.(ecosystem.Restorer)
 	if !ok {
 		return ecosystem.RestoreStep{}, false
 	}
-	req := ecosystem.RestoreRequest{Projects: []ecosystem.Project{p.project}, Requested: []int{0}}
+	req := ecosystem.RestoreRequest{Projects: []ecosystem.Project{p.project}, Requested: []int{0}, Install: install}
 	if len(changed) > 0 {
 		req.Edited = map[int][]int{0: changed}
 	}
@@ -570,8 +578,8 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	}
 }
 
-// lockfileRestorer reports whether r updates p's lockfile with the
-// adapter's restore step for p alone. NuGet's restore plans across the
+// lockfileRestorer reports whether r restores p with the adapter's
+// restore step for p alone. NuGet's restore plans across the
 // workspace's projects instead (restoreNuGet), so its projects are left to
 // that.
 func lockfileRestorer(p *ecoProject) bool {

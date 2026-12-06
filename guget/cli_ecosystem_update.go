@@ -247,7 +247,7 @@ func (r *cliRuntime) refreshLockfiles(ctx context.Context, steps []lockfileRefre
 			project = p.project
 		}
 		plan = append(plan, cliRestoreStep{
-			RestoreStep: ecosystem.RestoreStep{Commands: step.commands, Label: step.lockfile, Manifests: step.manifests, Files: step.restores},
+			RestoreStep: step.restoreStep(),
 			project:     project,
 		})
 	}
@@ -405,6 +405,7 @@ func lockfileHint(workspace string, steps []lockfileRefresh, id ecosystem.ID) st
 		what = fmt.Sprintf("%d lockfiles (%s)", len(steps), what)
 	}
 	if steps[0].restores {
+		// An install brings the lockfile along and installs the packages;
 		// LibMan has no lockfile: restoring puts the library files the
 		// manifest now names on disk.
 		return fmt.Sprintf("Guget changes manifests only; restore %s with --restore, or later with %s", what, restore)

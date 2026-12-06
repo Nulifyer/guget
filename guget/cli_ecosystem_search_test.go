@@ -142,8 +142,9 @@ func TestAddAndRemoveRestoreUpdateTheLockfile(t *testing.T) {
 			return nil
 		}}
 	}
+	// --restore is a full restore: npm install, as guget restore runs it.
 	code, stdout, stderr := runCLIWith(t, runtime(), "add", "is-odd", "--project", root, "--file", "web/package.json", "--version", "1.0.0", "--restore", "--format", "json")
-	if code != ExitSuccess || len(ran) != 1 || decodePlan(t, stdout).Restore != "succeeded" {
+	if code != ExitSuccess || len(ran) != 1 || ran[0] != "npm install" || decodePlan(t, stdout).Restore != "succeeded" {
 		t.Fatalf("add --restore: code %d, ran %v: %s", code, ran, stderr)
 	}
 	code, stdout, stderr = runCLIWith(t, runtime(), "remove", "is-odd", "--project", root, "--all", "--ecosystem", "npm", "--restore", "--dry-run", "--format", "json")

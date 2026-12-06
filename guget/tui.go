@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/history"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/set"
@@ -137,6 +136,9 @@ type App struct {
 	// write; heldWatchChanges, those of them the watcher saw change while
 	// the commands ran.
 	refreshWrites, heldWatchChanges []string
+	// refreshSelection is the row the running lockfile job's reload
+	// selects (lockfileJob.selection); nil keeps the cursor's.
+	refreshSelection *reloadSelection
 	// flash is a status set while a busy line covers the status row: the
 	// busy line shows it until flashUntil.
 	flash      string
@@ -378,11 +380,8 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
 		} else if len(msg.moves) > 0 && msg.written == 0 {
 			// Only the lockfile moves: its command's footer takes over.
-			cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone, msg.movesSubject))
+			cmds = append(cmds, m.runLockfileSteps(msg.moves, lockfileJob{success: msg.movesDone, subject: msg.movesSubject}))
 		} else {
-			if len(msg.moves) > 0 {
-				cmds = append(cmds, m.runLockfileSteps(msg.moves, msg.movesDone, msg.movesSubject))
-			}
 			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
 			status := "✓ Saved"
 			if msg.written > 0 && msg.skipped > 0 {
@@ -403,6 +402,23 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.setStatus(status, false))
 			m.lastWriteNotice = m.ctx.StatusLine
 			m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
+			if len(msg.moves) > 0 && msg.written > 0 {
+				// The lockfile commands that follow the edits (moves, and
+				// the lockfile update the edits need) end the update with
+				// its one reload, also for the manifests written here.
+				job := lockfileJob{success: msg.movesDone, subject: msg.movesSubject, saved: true, selection: msg.selection}
+				if job.success == "" {
+					job.success = strings.TrimPrefix(status, "✓ ")
+				}
+				before := m.eco.refreshing
+				cmds = append(cmds, m.runLockfileSteps(msg.moves, job))
+				if before == 0 && m.eco.refreshing > 0 {
+					msg.reload = false
+					m.refreshWrites = append(m.refreshWrites, msg.changed...)
+					slices.Sort(m.refreshWrites)
+					m.refreshWrites = slices.Compact(m.refreshWrites)
+				}
+			}
 		}
 		if msg.reload {
 			m.requestReload(reloadRequestedMsg{reason: "package files changed", selection: msg.selection, saveError: msg.err})
@@ -811,13 +827,10 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		}
 		if eco := m.selectedEco(); eco != nil {
 			if problem := ecoRefreshRefusal(eco); problem != "" {
-				if eco.project.Ecosystem == ecosystem.LibMan {
-					return m.refusalStatus("Not restored", problem)
-				}
-				return m.refusalStatus("Not updated", problem)
+				return m.refusalStatus("Not restored", problem)
 			}
 			if m.eco.refreshing == 0 {
-				return m.refreshLockfiles([]*ecoProject{eco})
+				return m.restoreEcoProjects([]*ecoProject{eco})
 			}
 			return m.noticeStatus("r: " + m.refreshWait() + " is already running; esc stops it")
 		}

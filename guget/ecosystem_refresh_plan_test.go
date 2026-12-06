@@ -19,9 +19,9 @@ func (a countingRefresher) Restore(req ecosystem.RestoreRequest) []ecosystem.Res
 	})
 }
 
-// The lockfile command is planned once when the project loads; the hints
-// the detail panel and footer draw every frame reuse it, and only a pending
-// change asks the adapter again.
+// The lockfile command and the restore are planned once when the project
+// loads; the hints the detail panel and footer draw every frame reuse them,
+// and only a pending change asks the adapter again.
 func TestLockfileCommandIsPlannedOnceAtLoad(t *testing.T) {
 	calls := 0
 	p := &ecoProject{adapter: countingRefresher{calls: &calls}, project: ecosystem.Project{Manifest: "/w/pyproject.toml", Lockfile: "/w/poetry.lock", Tool: "poetry"}}
@@ -33,14 +33,14 @@ func TestLockfileCommandIsPlannedOnceAtLoad(t *testing.T) {
 		refreshHint(p)
 		ecoRefreshRefusal(p)
 	}
-	if calls != 1 {
-		t.Fatalf("Restore ran %d times, want 1", calls)
+	if calls != 2 {
+		t.Fatalf("Restore ran %d times, want 2 (the lockfile step and the restore)", calls)
 	}
 	p.project.Dependencies = []ecosystem.Dependency{{Name: "requests"}}
 	pending := pendingChanges{}
 	pending.add(p, 0)
 	lockfileRefreshes([]*ecoProject{p}, pending)
-	if calls != 2 {
+	if calls != 3 {
 		t.Fatalf("a pending change did not ask the adapter: %d calls", calls)
 	}
 }

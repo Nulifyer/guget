@@ -138,7 +138,7 @@ func captureAppLog(t *testing.T, g *goldenApp) {
 	logging.SetLevel(logging.LevelInfo)
 }
 
-// A lockfile update that hangs must leave the TUI usable: the footer says
+// A restore (npm install) that hangs must leave the TUI usable: the footer says
 // what runs, for how long, and how to stop it; the keys still move the
 // selection; esc stops the tool and says so; a run past the time limit ends
 // with a timeout and a log entry. A failure's output tail reaches the log
@@ -160,12 +160,13 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g, clock := newApp(t, "hang")
 		g.handleKey("R")
 		status := g.statusRow()
-		if !strings.Contains(status, "npm install --package-lock-only --ignore-scripts · package-lock.json") {
+		if !strings.Contains(status, "npm install · package.json") {
 			t.Fatalf("the footer does not say what runs: %q", status)
 		}
 		clock.advance(12 * time.Second)
 		status = g.statusRow()
-		if !strings.Contains(status, "npm install") || !strings.Contains(status, "12s") || !strings.Contains(status, "esc stop · l logs") {
+		hint := strings.Contains(status, "esc to stop · l for logs") || strings.Contains(status, "esc stop · l logs")
+		if !strings.Contains(status, "npm install") || !strings.Contains(status, "12s") || !hint {
 			t.Fatalf("the footer lacks the elapsed time or the hint: %q", status)
 		}
 
@@ -185,11 +186,11 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 			t.Fatalf("the footer does not show the stop: %q", g.statusRow())
 		}
 		g.pumpUntil("the stop", 15*time.Second, func() bool { return g.m.refreshJob == nil })
-		if g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped npm install (package-lock.json) after ") {
+		if g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped npm install (package.json) after ") {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
 		logged := g.logged()
-		for _, want := range []string{"R      restore all", "■ npm install --package-lock-only --ignore-scripts", "stopped", "esc: stopping npm install --package-lock-only --ignore-scripts (package-lock.json)"} {
+		for _, want := range []string{"R      restore all", "■ npm install", "stopped", "esc: stopping npm install (package.json)"} {
 			if !strings.Contains(logged, want) {
 				t.Fatalf("the log lacks %q:\n%s", want, logged)
 			}
@@ -211,7 +212,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			limit = 3 * time.Second
 		}
-		timedOut := "Updating package-lock.json timed out after " + toolrun.FormatDuration(limit) + " (tool-timeout setting)"
+		timedOut := "Restoring golden-npm timed out after " + toolrun.FormatDuration(limit) + " (tool-timeout setting)"
 		g.m.toolTimeout = limit
 		g.handleKey("R")
 		g.pumpUntil("the timeout", 15*time.Second, func() bool { return g.m.refreshJob == nil })
@@ -219,7 +220,7 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
 		logged := g.logged()
-		if !strings.Contains(logged, "⏱ npm install --package-lock-only --ignore-scripts") || !strings.Contains(logged, timedOut) || strings.Contains(logged, "l for logs") {
+		if !strings.Contains(logged, "⏱ npm install") || !strings.Contains(logged, timedOut) || strings.Contains(logged, "l for logs") {
 			t.Fatalf("log:\n%s", logged)
 		}
 		// What the tool printed before the limit reaches the log.
@@ -236,14 +237,14 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 		g.pumpUntil("the failure", 15*time.Second, func() bool { return g.m.refreshJob == nil })
 		// The status names the first line of the output that reports the
 		// error.
-		if g.m.ctx.StatusLine != "✗ Updating package-lock.json failed (line 21); l for logs" {
+		if g.m.ctx.StatusLine != "✗ Restoring golden-npm failed (line 21); l for logs" {
 			t.Fatalf("status %q", g.m.ctx.StatusLine)
 		}
 		g.pumpUntil("the log entry", 5*time.Second, func() bool { return strings.Contains(g.logged(), "npm error line 60") })
 		g.handleKey("l")
 		g.m.refreshLogView()
 		panel := text.Strip(g.m.log.vp.GetContent())
-		for _, want := range []string{"✗ npm install --package-lock-only --ignore-scripts", "exit 1", "npm error line 21", "npm error line 60"} {
+		for _, want := range []string{"✗ npm install", "exit 1", "npm error line 21", "npm error line 60"} {
 			if !strings.Contains(panel, want) {
 				t.Errorf("the log panel lacks %q:\n%s", want, panel)
 			}

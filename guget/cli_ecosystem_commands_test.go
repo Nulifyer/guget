@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -197,7 +198,7 @@ func TestRestoreUpdatesLockfilesBesideDotnetRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(doc.Projects) != 2 || doc.Projects[0].Ecosystem != "nuget" || doc.Projects[1].Ecosystem != "npm" ||
-		doc.Projects[1].Command != "npm install --package-lock-only --ignore-scripts" || doc.Projects[1].Project != "web" ||
+		doc.Projects[1].Command != "npm install" || doc.Projects[1].Project != "web" ||
 		doc.Projects[1].Lockfile == nil || filepath.Base(*doc.Projects[1].Lockfile) != "package-lock.json" {
 		t.Fatalf("rows = %+v", doc.Projects)
 	}
@@ -217,11 +218,17 @@ func TestRestoreUpdatesLockfilesBesideDotnetRestore(t *testing.T) {
 	if code != ExitSuccess || len(ran) != 1 || strings.HasPrefix(ran[0], "dotnet") {
 		t.Errorf("--ecosystem npm: code %d, ran %q: %s", code, ran, stderr)
 	}
-	// A manifest with no lockfile is refused with the TUI's reason.
+	// A manifest with no lockfile yet restores too: npm install creates
+	// the lockfile, which the row does not name.
 	os.Remove(filepath.Join(root, "web", "package-lock.json"))
-	code, _, stderr = runCLIWith(t, runtime(), "restore", "--project", root, "--file", "web/package.json")
-	if code != ExitRefused || !strings.Contains(stderr, "web has no lockfile to update") {
-		t.Errorf("no lockfile: code %d: %s", code, stderr)
+	ran = nil
+	code, stdout, stderr = runCLIWith(t, runtime(), "restore", "--project", root, "--file", "web/package.json", "--format", "json")
+	doc = restoreDocument{}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if code != ExitSuccess || len(ran) != 1 || ran[0] != "npm install" || len(doc.Projects) != 1 || doc.Projects[0].Lockfile != nil {
+		t.Errorf("no lockfile: code %d, ran %q, rows %+v: %s", code, ran, doc.Projects, stderr)
 	}
 }
 
@@ -314,4 +321,60 @@ func TestTablesShowWorkspaceRelativePaths(t *testing.T) {
 func ecoListRow(p *ecoProject, i int, assessed bool) cliPackageRow {
 	r := model.NewRow([]model.Ref{{Project: p.modelProject(), Dep: i}}, "")
 	return ecoListRowOf(&r, r.Refs[0], ecoProjectName(p), assessed).row
+}
+
+// guget restore, and guget install, which is the same command, run each
+// ecosystem's own install: the JSON command field says which. update
+// --restore runs the same restore after its edit.
+func TestRestoreRunsEachEcosystemsInstall(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	root := mixedWorkspace(t)
+	mustWriteFile(t, filepath.Join(root, "crate", "Cargo.toml"), "[package]\nname = \"crate\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = \"1.0\"\n")
+	mustWriteFile(t, filepath.Join(root, "crate", "Cargo.lock"), "version = 4\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.190\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n")
+	mustWriteFile(t, filepath.Join(root, "svc", "pyproject.toml"), "[project]\nname = \"svc\"\nversion = \"0.1.0\"\ndependencies = []\n\n[tool.uv]\npackage = false\n")
+	mustWriteFile(t, filepath.Join(root, "svc", "uv.lock"), "version = 1\n")
+	var ran []string
+	runtime := func() *cliRuntime {
+		return &cliRuntime{
+			runCommand: func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error { return nil },
+			refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
+				ran = append(ran, step.String())
+				return nil
+			},
+		}
+	}
+	want := map[string]string{
+		"npm":   "npm install",
+		"cargo": "cargo update --workspace && cargo fetch",
+		"pypi":  "uv sync",
+	}
+	for _, verb := range []string{"restore", "install"} {
+		ran = nil
+		code, stdout, stderr := runCLIWith(t, runtime(), verb, "--project", root, "--all", "--ecosystem", "npm,cargo,pypi", "--format", "json")
+		if code != ExitSuccess {
+			t.Fatalf("%s: code %d: %s", verb, code, stderr)
+		}
+		var doc restoreDocument
+		if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, row := range doc.Projects {
+			got[row.Ecosystem] = row.Command
+			if row.Lockfile == nil {
+				t.Errorf("%s: %s names no lockfile", verb, row.Project)
+			}
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) || len(ran) != 3 {
+			t.Errorf("%s ran %q; rows %v, want %v", verb, ran, got, want)
+		}
+	}
+
+	// A version past the range is a manifest edit, which asks no registry.
+	ran = nil
+	code, stdout, stderr := runCLIWith(t, runtime(), "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "2.0.0", "--restore", "--format", "json")
+	if code != ExitSuccess || decodePlan(t, stdout).Restore != "succeeded" || strings.Join(ran, "\n") != "npm install" {
+		t.Errorf("update --restore: code %d, ran %q: %s", code, ran, stderr)
+	}
 }

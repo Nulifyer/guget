@@ -42,7 +42,7 @@ Guget uses one word for each action, in every ecosystem and in the TUI:
 | `add PACKAGE` | Add a package to projects or manifests. | |
 | `update [PACKAGE]` | Update one package, or every outdated package. | `upgrade` |
 | `remove PACKAGE` | Remove a package. | `uninstall`, `rm` |
-| `restore` | Restore .NET projects and update lockfiles. | `install` |
+| `restore` | Make projects ready to build, as `dotnet restore` and `npm install` do. | `install` |
 | `sources` | Show the sources each ecosystem uses. | |
 | `config` | Show or change settings. | |
 | `detect` | Report the ecosystems in the workspace. | |
@@ -599,9 +599,10 @@ message names the newest one. When no registry answers, the command exits 3. A
 deprecated, yanked, or retracted version is added with a warning. A package
 already declared in that section exits 4.
 
-Guget edits the manifest only. `--restore` then updates the lockfile with
-the package manager, as `update --restore` does. Without it, a warning names
-the `guget restore` command that brings the lockfile along. LibMan has no
+Guget edits the manifest only. `--restore` then restores the project with its
+package manager, as `update --restore` and `guget restore` do: `npm install`,
+for example, which updates the lockfile and installs. Without it, a warning
+names the `guget restore` command that brings the project along. LibMan has no
 lockfile: `--restore` runs `libman restore`, which puts the library files the
 manifest names on disk.
 
@@ -633,8 +634,8 @@ declare the package is left alone, as NuGet's `remove` leaves such a project.
 `remove` exits 4 when a declaration cannot be removed by editing the target's
 own files, such as a Go module that code still imports, a Maven parent POM or
 BOM import, or a vendored client library. When two declarations share one file,
-a warning says to run the command again for the second. `--restore` updates the
-lockfiles afterward.
+a warning says to run the command again for the second. `--restore` restores
+the projects afterward.
 
 Plan rows, in `changes`, have these fields:
 
@@ -652,12 +653,12 @@ guget restore --project ./src --file App/App.csproj
 guget restore --project ./src --all --format json
 ```
 
-`guget install` is the same command. Restore runs `dotnet restore` for each
-project in turn. A failing project does
-not stop the others; the command exits 6 when any project failed. `dotnet`
-output goes to stderr, and the result rows go to stdout. In a workspace with
-other ecosystems, `restore` also updates lockfiles; see
-[restore other ecosystems](#restore-other-ecosystems).
+`guget install` is the same command. Restore makes each project ready to
+build: it runs `dotnet restore` for each .NET project in turn, and each other
+project's own install, such as `npm install` or `uv sync`; see
+[restore other ecosystems](#restore-other-ecosystems). A failing project does
+not stop the others; the command exits 6 when any project failed. The tools'
+output goes to stderr, and the result rows go to stdout.
 
 For source authentication that needs a prompt, run in an interactive terminal:
 
@@ -685,11 +686,11 @@ Restore rows, in `projects`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `ecosystem` | `nuget`, or the ecosystem whose lockfile was updated or whose libraries were restored. |
+| `ecosystem` | `nuget`, or the ecosystem of the project restored. |
 | `project` | Project file name, or the other ecosystem's project name. |
 | `projectPath` | Absolute project or manifest path. |
-| `command` | Command Guget ran, such as `dotnet restore App.csproj` or `npm install --package-lock-only --ignore-scripts`. |
-| `lockfile` | Lockfile the command updates, or `null` for a .NET or LibMan project. |
+| `command` | Command Guget ran, such as `dotnet restore App.csproj`, `npm install`, or `cargo update --workspace && cargo fetch`. |
+| `lockfile` | Lockfile the command updates, or `null` for a .NET or LibMan project, and for a project whose install creates its first lockfile. |
 | `status` | `succeeded` or `failed`. |
 | `error` | Why the restore failed, or `null`. |
 
@@ -783,10 +784,10 @@ Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md) say
 what Guget reads and writes for each. For ecosystems other than NuGet, Guget
 reads manifests and lockfiles itself and asks registries over HTTP. It runs a
-package manager to update a lockfile, to run `libman restore`, and to read a
+package manager to restore a project, to move a lockfile, and to read a
 dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`
 for `--include-transitive`. The commands offer the same versions as the TUI's
-`u` and `a`, and update the same lockfiles as `r` and `R`.
+`u` and `a`, and restore as `r` and `R` do.
 
 `--ecosystem` keeps one ecosystem, by its ID: `nuget`, `npm`, `libman`, `go`,
 `cargo`, `pypi`, or `maven`. Repeat it, or give a comma list:
@@ -979,9 +980,11 @@ plan lists such a move with the operation `update lockfile` and the lockfile
 as its path; a dry run runs nothing. The command runs without `--restore`,
 because it is the update, and a failed one exits 6.
 
-Every other `update` edits only the manifest. A warning names the lockfile
-and suggests `--restore`, which then runs the lockfile command, as `r` does.
-A failed lockfile update exits 6 after the edit. When no registry supplies the
+Every other `update` edits only the manifest. A warning names the project and
+suggests `--restore`, which then restores it, as `r` does: `npm install`, for
+example. A failed restore exits 6 after the edit. The TUI's `u` and `a`
+update the lockfile themselves right after the edit; the CLI leaves that to
+`--restore` or `guget restore`. When no registry supplies the
 package, `update` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
 exits 7.
@@ -1052,30 +1055,41 @@ A failed lockfile move exits 6.
 
 ### Restore other ecosystems
 
-`restore` updates other ecosystems' lockfiles with their package managers,
-and runs `libman restore` for LibMan, which has no lockfile. It runs the
-commands listed in [update lockfiles](tui.md#update-lockfiles):
+`restore` makes other ecosystems' projects ready to build with their own
+package managers, as each tool's users would:
 
 ```bash
 guget restore --project ./src --all
 guget restore --project ./src --file web/package.json
-guget restore --project ./src --all --ecosystem npm,cargo --format json
+guget install --project ./src --all --ecosystem npm,cargo --format json
 ```
 
-`--all` restores every .NET and LibMan project and updates every lockfile Guget
-can, as `R` does in the TUI. `--file` with a manifest updates that project's
-lockfile, or restores a `libman.json`'s libraries, as `r` does. Members of a
-workspace share their root's lockfile, so the command runs once, in the root's
-directory. `--ecosystem` keeps only the named ecosystems. .NET projects are
-restored first, then the lockfiles, and the package managers' output goes to
-stderr.
+| Ecosystem | Command |
+| --- | --- |
+| npm | `npm install`, `pnpm install`, `yarn install` (Yarn 1 and 2+), or `bun install`, once at a workspace root. It fills `node_modules`, updates the lockfile when the manifests changed, creates one when there is none, and runs the packages' install scripts. A Deno project has no restore. |
+| Python | `uv sync` (`uv sync --all-packages` in a uv workspace), `poetry install`, or `pdm install`. Each locks when the lockfile is missing or behind, then syncs the project's environment, building packages that need it. `poetry install` gets `--no-root` when Poetry would find no package for the project, where it would fail after installing the dependencies. A project with requirements files only gets its lockfile update: `pip-compile` or `uv pip compile` for a `requirements.in`. |
+| Cargo | `cargo update --workspace`, then `cargo fetch`, which downloads every crate into Cargo's cache without building: no build script runs. Without a `Cargo.lock`, `cargo fetch` alone, which creates it. |
+| Go | `go mod tidy` (with `go get` for a new module no code imports yet), then `go mod download`, which fills the module cache; no code runs. A vendored module runs `go mod vendor` or `go work vendor` instead. |
+| Maven/Gradle | `gradle dependencies --write-locks`, or `--update-locks` for the changed packages, when the build keeps lockfiles. Maven keeps none, so nothing runs. |
+| LibMan | `libman restore`, which puts the library files on disk. |
 
-A manifest without a lockfile, and a LibMan project of copied libraries without
-a `libman.json`, exit 4 with the reason. When there is nothing to restore at
-all, the command exits 4. A failed lockfile update does not stop the others;
-the command exits 6.
+The npm-family and Python installs run code from the packages and the
+project, as `npm install` and `uv sync` do on their own; run `restore` on a
+project you trust. Opening a workspace runs none of them.
 
-Each `dotnet restore`, lockfile, or LibMan command has a time limit, 10
+`--all` restores every project Guget can, as `R` does in the TUI. `--file` with
+a manifest restores that project, as `r` does. Members of a workspace share
+one run, in the root's directory. `--ecosystem` keeps only the named
+ecosystems. .NET projects are restored first, then the others, and the package
+managers' output goes to stderr.
+
+A project Guget has no restore for, such as a Deno project or requirements
+files without a lockfile, and a LibMan project of copied libraries without a
+`libman.json`, exit 4 with the reason. When there is nothing to restore at
+all, the command exits 4. A failed restore does not stop the others; the
+command exits 6.
+
+Each restore or lockfile command has a time limit, 10
 minutes unless the `tool-timeout` setting gives another; see
 [settings](settings.md#keys). A command that passes it is stopped, together
 with the processes it started, and counts as failed. On Linux and macOS a

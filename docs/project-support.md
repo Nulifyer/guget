@@ -254,6 +254,13 @@ does so when locked mode depends on a condition it cannot evaluate, such as
 `$(ContinuousIntegrationBuild)`. Commit the regenerated lockfiles with the
 edit. A restore without edits never adds `--force-evaluate`.
 
+In the other ecosystems, `--restore` runs the same restore as `guget restore`:
+the package manager's own install, such as `npm install` or `uv sync`, which
+also runs the packages' install scripts. In the TUI, `u`, `a`, `Ctrl+U`, and
+`Ctrl+A` update an npm, Python, Cargo, or Go lockfile right after they edit
+the manifest, lockfile only and without install scripts; `r` then installs.
+.NET projects keep their own order: the edit, then `r` restores.
+
 ## Editing limits
 
 | Package or project form | What to expect |

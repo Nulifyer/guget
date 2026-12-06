@@ -3,7 +3,8 @@
 Guget manages the packages a Python project declares in `pyproject.toml` or
 in pip requirements files. It reads manifests, lockfiles, and the tools'
 configuration itself, and asks package indexes over HTTP. It runs uv,
-Poetry, PDM, or pip-compile only to update a lockfile after a change.
+Poetry, PDM, or pip-compile only to restore a project and to update a
+lockfile after a change.
 
 ## Which tool Guget follows
 
@@ -382,11 +383,27 @@ offers no versions while a cutoff applies.
 Advisories come from OSV, for PyPI packages the lockfile pins. See [Keep
 private packages private](#keep-private-packages-private).
 
-## Update the lockfile
+## Restore and update the lockfile
 
-Guget edits manifests only. After a change, `r` in the TUI, `guget restore`,
-or `--restore` runs the tool's lock command in the folder that holds the
-lockfile:
+`r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
+`remove` sync a `pyproject.toml` project the way its tool's users do, in the
+folder that holds the lockfile:
+
+| Tool | Command |
+| --- | --- |
+| uv | `uv sync`, or `uv sync --all-packages` in a uv workspace, so the sync keeps every member's packages |
+| Poetry | `poetry install`, with `--no-root` when the project has no package Poetry would install: no `packages` setting and no module named after the project in its folder or `src/`. Plain `poetry install` fails there after installing the dependencies. `package-mode = false` needs no option. |
+| PDM | `pdm install` |
+
+Each locks first when the lockfile is missing or behind the manifest, then
+installs into the project's environment, building packages that need it,
+so restore only a project you trust. Opening a project runs nothing. A
+project with requirements files only gets its lockfile update below, and a
+requirements file Guget found no compile command for has no restore.
+
+Guget edits manifests only. When the TUI's `u`, `a`, `U`, `A`, `v`,
+`Ctrl+U`, or `Ctrl+A` change a version, Guget then updates the lockfile
+alone, with the tool's lock command, in the same folder:
 
 | Lockfile | Command |
 | --- | --- |
@@ -399,8 +416,8 @@ lockfile:
 Each keeps the other locked versions. For a compiled file, Guget reruns the
 header's command with upgrade options such as `--upgrade` left out. It
 refuses a header that names other files or options it does not know,
-because anyone can edit that text. A project without a lockfile runs
-nothing.
+because anyone can edit that text. After an edit, a project without a
+lockfile runs nothing until you restore it.
 
 ## Dependency trees
 

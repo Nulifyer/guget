@@ -208,17 +208,17 @@ func TestReadOnlyEcosystemRowsRefuseChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// r on an npm project updates its lockfile, never restoring every NuGet
-	// project, which a nil selected project would mean; without a lockfile
-	// it says so.
+	// r on an npm project restores that project alone, never every NuGet
+	// project, which a nil selected project would mean; with no lockfile
+	// yet, npm install creates one. The effect is not run: no npm starts.
 	for i, item := range m.projects.items {
 		if item.ecosystem == ecosystem.NPM {
 			m.selectProjectIndex(i)
 		}
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'}))
-	if m.ctx.Restoring || m.eco.refreshing > 0 || !strings.Contains(m.ctx.StatusLine, "has no lockfile") {
-		t.Errorf("r on an npm project: restoring %v, refreshing %d, status %q", m.ctx.Restoring, m.eco.refreshing, m.ctx.StatusLine)
+	if m.ctx.Restoring || m.eco.refreshing != 1 || m.refreshJob == nil || !strings.Contains(m.refreshJob.command, "npm install") {
+		t.Errorf("r on an npm project: restoring %v, refreshing %d, job %+v", m.ctx.Restoring, m.eco.refreshing, m.refreshJob)
 	}
 }
 

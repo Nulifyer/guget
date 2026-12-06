@@ -22,7 +22,7 @@ Help lists every flag a command accepts, the fields its templates can use, what 
 
 The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
-NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager to update a lockfile, to run `libman restore`, and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
+NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager to restore a project (`npm install`, `uv sync`, `libman restore`), and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
 
 ## Inspect, change, verify
 
@@ -178,7 +178,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
      - A project whose `packages.lock.json` is in locked mode is restored with `--force-evaluate`, which regenerates the lockfile. Report regenerated lockfiles as changed.
      - On a change, `--interactive` requires `--restore`. Use interactive authentication only when authorized and attached to a terminal.
    - **Other ecosystems:**
-     - `add`, `update`, and `remove` edit only the manifest. A warning names the lockfile, and `--restore` runs that ecosystem's lockfile command. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
+     - `add`, `update`, and `remove` edit only the manifest. A warning names the project, and `--restore` runs that ecosystem's restore, as `guget restore` does. For npm-family and Python projects that install runs the packages' install scripts and builds; ask before adding `--restore` there unless the user asked to install. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
      - Exception: an `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package runs the package manager's one-package update (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`) and leaves the manifest unchanged. The plan row's operation is `update lockfile`; a failure exits 6. For Poetry, PDM, and npm, which take no version, `update --version` asks the registry first whether the tool would choose that version.
      - Without `--restore`, report that the lockfile is behind.
 
@@ -190,8 +190,8 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    # Use --all instead of --file only when the request covers the workspace.
    ```
 
-   - **What `restore` does:** for a .NET project, it restores the named project. For a manifest, it updates that project's lockfile with its package manager; workspace members share their root's lockfile. For a `libman.json`, it runs `libman restore`. `--all` restores every .NET and LibMan project, then updates every lockfile guget can. `--ecosystem` keeps only the named ecosystems.
-   - **Exit 4:** a manifest without a lockfile, LibMan libraries copied without a `libman.json`, or nothing to restore at all.
+   - **What `restore` does:** it makes each project ready to build with its own package manager. For a .NET project, `dotnet restore`. For npm, pnpm, Yarn, and Bun, the tool's `install`, once at a workspace root, which fills `node_modules`, updates the lockfile when needed, and runs install scripts. For uv, Poetry, and PDM, `uv sync`, `poetry install`, or `pdm install`, which build packages as needed. For Cargo and Go, the lockfile update then `cargo fetch` or `go mod download`, which run no code. A requirements-only Python project and a Gradle build get their lockfile update; Maven runs nothing. For a `libman.json`, `libman restore`. `guget restore --help` lists the commands. `--all` restores every project; `--ecosystem` keeps only the named ecosystems. Because npm-family and Python restores run project code, run them only when the user asked to install or restore.
+   - **Exit 4:** LibMan libraries copied without a `libman.json`, a project whose package manager guget has no restore for (Deno, requirements files with no lockfile), or nothing to restore at all.
    - **NuGet lockfiles:** `restore` alone never adds `--force-evaluate`, so a locked lockfile made stale by an outside edit fails with NU1004.
    - **Exit 6:** a failed project or lockfile does not stop the others; the command exits 6.
 

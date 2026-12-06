@@ -119,12 +119,12 @@ func init() {
 	registerCLIVerb(mutationVerbSpec("update", 60))
 	registerCLIVerb(mutationVerbSpec("remove", 70))
 	registerCLIVerb(cliVerbSpec{
-		Name: "restore", Order: 80, Summary: "restore .NET projects and update lockfiles",
-		Description: "Run dotnet restore for each target .NET project, and bring each other project's lockfile up to date with its package manager (npm install --package-lock-only, cargo update --workspace, uv lock, and so on), and run libman restore for each LibMan project, which has no lockfile, as r and R do in the TUI. Workspace members share their root's lockfile, which is updated once. A failure does not stop the others; the command exits 6 if any failed.",
+		Name: "restore", Order: 80, Summary: "make projects ready to build, as dotnet restore and npm install do",
+		Description: "Make each target project ready to build with its own package manager, as r and R do in the TUI: dotnet restore for .NET projects; npm, pnpm, Yarn, or Bun install, and uv sync, poetry install, or pdm install, which also run the packages' install scripts and builds; cargo fetch and go mod download after the lockfile update; libman restore for LibMan projects. The table below lists each ecosystem's commands. Workspace members share one run at their root. A failure does not stop the others; the command exits 6 if any failed.",
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
-			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project, or update this manifest's lockfile (restore a libman.json's libraries), relative to --project"},
-			{Name: "all", Description: "restore every .NET project and LibMan project, and update every lockfile guget can"},
+			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project or manifest, relative to --project"},
+			{Name: "all", Description: "restore every project guget can"},
 			{Name: "interactive", Description: "let dotnet prompt for package-source authentication"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Validate: func(inv *cliInvocation) error {
@@ -1730,7 +1730,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	steps := planNuGetRestore(snapshot, targets, r.restoreChanged)
 	steps = append(steps, planEcoRestore(projects, ecoTargets, r.restoreChanged)...)
 	if len(steps) == 0 {
-		return inv.fail(ExitRefused, "nothing to restore: this workspace has no .NET projects and no lockfiles guget can update")
+		return inv.fail(ExitRefused, "nothing to restore: this workspace has no project guget can restore")
 	}
 	doc.Warnings = redactAll(warnings)
 	r.emitWarnings(warnings)

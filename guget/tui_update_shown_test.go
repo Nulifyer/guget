@@ -259,8 +259,8 @@ func TestShownUpdateRiskText(t *testing.T) {
 	}
 }
 
-// With .NET projects and lockfiles both to bring along, the 80-column
-// summary keeps what it skipped and says r's two halves as the footer does.
+// With .NET and npm projects both to restore, the 80-column summary keeps
+// what it skipped beside the one key that restores them.
 func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 	m, _ := newMixedEcosystemApp(t)
 	m.selectProjectByKey("")
@@ -271,22 +271,20 @@ func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 		pinned:  3,
 		touched: m.eco.projects,
 	}
-	if hint := m.shownHint(run.touched); hint != "; r restores and updates the lockfiles" {
+	if hint := m.shownHint(run.touched); hint != "; r restores" {
 		t.Fatalf("hint %q", hint)
 	}
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
 	got, full, _ := m.shownSummary(run)
-	if got != "✓ Updated 24 packages · skipped 3; r restores + lockfiles" {
+	if got != "✓ Updated 24 packages · skipped 3 pinned; r restores" {
 		t.Errorf("80 columns: %q", got)
 	}
-	if !strings.Contains(full, "skipped 3 pinned; r restores and updates the lockfiles") {
+	if !strings.Contains(full, "skipped 3 pinned; r restores") {
 		t.Errorf("the log gets %q", full)
 	}
-	// Narrower, the count loses its words before the skips go.
-	for _, width := range []int{75, 70} {
-		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
-		if got, _, _ := m.shownSummary(run); got != "✓ Updated 24 · skipped 3; r restores + lockfiles" {
-			t.Errorf("%d columns: %q", width, got)
-		}
+	// Narrower, what was skipped is only counted.
+	m.HandleEvent(ui.ResizeEvent{Width: 50, Height: 24})
+	if got, _, _ := m.shownSummary(run); got != "✓ Updated 24 packages · skipped 3; r restores" {
+		t.Errorf("50 columns: %q", got)
 	}
 }

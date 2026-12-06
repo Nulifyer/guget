@@ -73,7 +73,8 @@ errors to the terminal, or less when the setting asks for less, so nothing else
 is left there after you quit.
 
 `tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
-package managers that update lockfiles, `libman restore`, and the commands
+package managers that restore projects or update lockfiles, such as
+`npm install` or `uv sync`, `libman restore`, and the commands
 that read a dependency tree (`dotnet list`, `go mod graph`, Maven and Gradle),
 in the TUI and the CLI. A command that passes the limit is
 stopped together with the processes it started (on Linux and macOS, those

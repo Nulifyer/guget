@@ -266,8 +266,8 @@ func TestPackageActionsQueueWhileWorkRuns(t *testing.T) {
 	}
 }
 
-// After a lockfile command guget ran, the status keeps its result through
-// the reload, and the file watcher takes the lockfile the tool wrote as
+// After a restore guget ran, the status keeps its result through the
+// reload, and the file watcher takes the lockfile the tool wrote as
 // guget's own, so it does not reload a second time.
 func TestLockfileResultSurvivesTheReloadAndTheWatcher(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "golden-npm")
@@ -278,7 +278,7 @@ func TestLockfileResultSurvivesTheReloadAndTheWatcher(t *testing.T) {
 	g.handleKey("R")
 	g.pumpUntil("the lockfile update", 15*time.Second, func() bool { return g.m.refreshJob == nil })
 	g.settle()
-	if g.m.ctx.StatusLine != "✓ Updated package-lock.json" {
+	if g.m.ctx.StatusLine != "✓ Restored golden-npm" {
 		t.Fatalf("status %q after the reload", g.m.ctx.StatusLine)
 	}
 	lockfile := filepath.Join(root, "package-lock.json")

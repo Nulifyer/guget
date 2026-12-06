@@ -261,7 +261,8 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	if effect == nil {
 		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}
-	if written, ok := effect().(writeResultMsg); !ok || written.err != nil || written.written != 1 || len(written.moves) != 0 {
+	// The edit brings Cargo.lock along right after, lockfile only.
+	if written, ok := effect().(writeResultMsg); !ok || written.err != nil || written.written != 1 || len(written.moves) != 1 || written.moves[0].String() != "cargo update --workspace" {
 		t.Fatalf("write result = %+v", written)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); !strings.Contains(string(data), `serde = "=2.0.0"`) {

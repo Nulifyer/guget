@@ -284,14 +284,14 @@ func restoreFailurePart(msg restoreResultMsg, names bool) string {
 // lockfileOutcome is how a lockfile update job ended.
 func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOutcome {
 	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, action: msg.action}
-	what := "lockfile update"
+	what, done := "lockfile update", "lockfiles updated"
 	if msg.restores == msg.runs && msg.runs > 0 {
-		what = "LibMan restore"
+		what, done = "restore", "projects restored"
 	}
 	if msg.stopped {
 		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
 		if msg.planned > 1 {
-			o.part = fmt.Sprintf("%d of %d lockfiles updated", msg.done, msg.planned)
+			o.part = fmt.Sprintf("%d of %d %s", msg.done, msg.planned, done)
 		}
 		if msg.failed > 0 {
 			o.part, o.short = joinParts(o.part, lockfileFailurePart(msg, true)), joinParts(o.part, lockfileFailurePart(msg, false))
@@ -310,7 +310,8 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 }
 
 // lockfileFailurePart names the lockfiles whose update failed: "2 of 3
-// lockfiles failed (package-lock.json, Cargo.lock)".
+// lockfiles failed (package-lock.json, Cargo.lock)", or the projects whose
+// restore did: "1 of 2 restores failed (web)".
 func lockfileFailurePart(msg lockfilesRefreshedMsg, names bool) string {
 	if msg.runs == 1 && len(msg.failedNames) == 1 {
 		name := msg.failedNames[0]
@@ -320,6 +321,9 @@ func lockfileFailurePart(msg lockfilesRefreshedMsg, names bool) string {
 		return name + " failed"
 	}
 	text := fmt.Sprintf("%d of %d lockfiles failed", msg.failed, msg.runs)
+	if msg.restores == msg.runs {
+		text = fmt.Sprintf("%d of %d restores failed", msg.failed, msg.runs)
+	}
 	if names && len(msg.failedNames) > 0 {
 		text += " (" + strings.Join(msg.failedNames, ", ") + ")"
 	}

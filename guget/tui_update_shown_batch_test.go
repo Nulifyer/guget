@@ -89,9 +89,13 @@ func runsIn(t *testing.T, calls string) []string {
 
 const batchTail = " --package-lock-only --ignore-scripts --no-save"
 
+// refreshTail is the lockfile-only update after the manifest edits.
+const refreshTail = "npm install --package-lock-only --ignore-scripts"
+
 // Ctrl+A over two npm projects runs npm once per project, naming every
 // package it moves there, writes each project's exact versions in one
-// transaction, and reloads once at the end.
+// transaction, then updates each lockfile once for those edits, lockfile
+// only, and reloads once at the end.
 func TestCtrlABatchRunsOneToolRunPerProject(t *testing.T) {
 	g, calls := batchWorkspace(t)
 	reloads := g.m.workspaceGeneration
@@ -100,7 +104,7 @@ func TestCtrlABatchRunsOneToolRunPerProject(t *testing.T) {
 	g.settle()
 
 	runs := runsIn(t, calls)
-	want := []string{"web: npm update alpha beta" + batchTail, "api: npm update delta gamma" + batchTail}
+	want := []string{"web: npm update alpha beta" + batchTail, "api: npm update delta gamma" + batchTail, "web: " + refreshTail, "api: " + refreshTail}
 	if strings.Join(runs, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("npm ran:\n%s\nwant:\n%s", strings.Join(runs, "\n"), strings.Join(want, "\n"))
 	}
@@ -125,7 +129,9 @@ func TestCtrlABatchRunsOneToolRunPerProject(t *testing.T) {
 }
 
 // A failed run in the first project leaves the second to run; the summary
-// names the packages that failed, the command, and the project.
+// names the packages that failed, the command, and the project. The
+// lockfile update after web's edit fails too: carrot's edit stands, and
+// the summary names the lockfile.
 func TestCtrlABatchGoesOnPastAFailedProject(t *testing.T) {
 	g, calls := batchWorkspace(t)
 	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
@@ -134,14 +140,15 @@ func TestCtrlABatchGoesOnPastAFailedProject(t *testing.T) {
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
 
-	if runs := runsIn(t, calls); len(runs) != 2 || !strings.HasPrefix(runs[1], "api: npm update delta gamma") {
+	if runs := runsIn(t, calls); len(runs) != 4 || !strings.HasPrefix(runs[1], "api: npm update delta gamma") || runs[3] != "api: "+refreshTail {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
 	// The log keeps the whole summary.
-	if logged := g.logged(); !strings.Contains(logged, "Updated 4 of 6 packages (npm 4)") || !strings.Contains(logged, "2 failed: alpha, beta (npm update failed in web/package-lock.json)") {
+	if logged := g.logged(); !strings.Contains(logged, "Updated 4 of 6 packages (npm 4)") || !strings.Contains(logged, "2 failed: alpha, beta (npm update failed in web/package-lock.json)") ||
+		!strings.Contains(logged, "1 lockfile update failed: web/package-lock.json (npm install failed)") {
 		t.Errorf("the log lacks the summary:\n%s", logged)
 	}
 	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✗ Updated 4 of 6 packages") || !g.m.ctx.StatusIsErr {
@@ -150,7 +157,8 @@ func TestCtrlABatchGoesOnPastAFailedProject(t *testing.T) {
 }
 
 // Esc during the first run stops it and keeps the second from starting;
-// the run reloads once and names the packages it did not update.
+// the run reloads once and names the packages it did not update, and the
+// lockfiles whose update after the edits never started.
 func TestEscStopsTheCtrlABatch(t *testing.T) {
 	g, calls := batchWorkspace(t)
 	t.Setenv("GUGET_FAKE_TOOL_HANG", "web")
@@ -158,7 +166,7 @@ func TestEscStopsTheCtrlABatch(t *testing.T) {
 	g.pressShown()
 	g.pumpUntil("the first run", 15*time.Second, func() bool { return len(recordedCalls(t, calls)) == 1 })
 	footer := footerText(g.m)
-	for _, want := range []string{"1/2", "npm update alpha beta", "ctrl+a 1/2 · alpha, beta"} {
+	for _, want := range []string{"1/4", "npm update alpha beta", "ctrl+a 1/4 · alpha, beta"} {
 		if !strings.Contains(footer, want) {
 			t.Fatalf("the running line lacks %q:\n%s", want, footer)
 		}
@@ -174,8 +182,12 @@ func TestEscStopsTheCtrlABatch(t *testing.T) {
 		t.Errorf("%d reloads, want 1", got)
 	}
 	status := g.m.ctx.StatusLine
-	if !strings.HasPrefix(status, "■ Updated 2 of 6 packages (npm 2)") || !strings.Contains(status, "stopped: 4 not updated (alpha, beta, delta, gamma)") {
+	if !strings.HasPrefix(status, "■ Updated 2 of 6 packages (npm 2)") || !strings.Contains(status, "stopped: 4 not updated") || !strings.Contains(status, "stopped: 2 lockfiles not updated") {
 		t.Errorf("status %q", status)
+	}
+	if logged := g.logged(); !strings.Contains(logged, "stopped: 4 not updated (alpha, beta, delta, gamma)") ||
+		!strings.Contains(logged, "stopped: 2 lockfiles not updated (web/package-lock.json, api/package-lock.json)") {
+		t.Errorf("the log lacks the stopped lockfiles:\n%s", logged)
 	}
 	// The exact versions were written before the runs.
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"carrot": "1.3.0"`) {

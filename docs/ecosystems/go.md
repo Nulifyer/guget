@@ -3,8 +3,8 @@
 Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does. It runs the go command
-only to update `go.sum` and to read the module graph, and, when you opt in,
-to ask about modules no proxy serves.
+only to restore a module, to update `go.sum`, and to read the module graph,
+and, when you opt in, to ask about modules no proxy serves.
 
 ## Files Guget reads
 
@@ -381,7 +381,7 @@ new path and change your imports to move to it.
 A current version that is retracted shows the retraction's reason. A
 deprecated module shows its deprecation message.
 
-## Update go.sum
+## Restore and update go.sum
 
 `r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
 `remove` run, in the module's folder:
@@ -397,6 +397,12 @@ deprecated module shows its deprecation message.
    it runs with `GOWORK=off`.
 4. `go work vendor` in the workspace's folder, when the workspace is
    vendored.
+5. `go mod download`, when the module does not vendor, which fills the
+   module cache so the build needs no network. No code runs.
+
+When the TUI's `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a
+version, Guget runs steps 1 to 4 right after the edit, without the
+download.
 
 Every command runs with `GOTOOLCHAIN=local`, so the go command never
 downloads the toolchain a `go.mod` asks for. A module with requirements but
@@ -406,6 +412,7 @@ updates `go.work.sum`.
 
 `go mod download` alone is not enough after a change: it records only the
 `go.mod` checksums, and the build then fails with `missing go.sum entry`.
+That is why it runs after `go mod tidy`.
 
 ## Dependency trees
 

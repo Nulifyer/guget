@@ -18,10 +18,11 @@ import (
 
 // The CLI's restore, and --restore after add, update, and remove, plan
 // through each adapter's Restorer with every loaded project of that
-// adapter in the request: NuGet then restores the projects an edit
-// affects through ProjectReference and adds --force-evaluate for their
-// locked-mode lock files. runRestorePlan runs the steps, each through
-// internal/toolrun.
+// adapter in the request, asking for the install that makes each project
+// ready to build (ecosystem.RestoreRequest.Install): npm install, uv sync.
+// NuGet then restores the projects an edit affects through
+// ProjectReference and adds --force-evaluate for their locked-mode lock
+// files. runRestorePlan runs the steps, each through internal/toolrun.
 
 // cliRestoreStep is a planned restore step as the CLI runs and reports it.
 type cliRestoreStep struct {
@@ -59,7 +60,7 @@ func planAdapterRestore(adapter ecosystem.Adapter, projects []ecosystem.Project,
 		asked[projects[i].Manifest] = true
 	}
 	var out []cliRestoreStep
-	for _, step := range restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed}) {
+	for _, step := range restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed, Install: true}) {
 		if len(step.Commands) == 0 || len(step.Manifests) == 0 {
 			continue
 		}
@@ -208,12 +209,13 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 			row.Project = filepath.Base(filepath.Dir(manifest))
 		}
 		// A Files step (libman restore, dotnet restore) updates no
-		// lockfile.
-		if !s.Files {
+		// lockfile; an install updates the project's, or creates it.
+		switch {
+		case s.Files:
+		case s.project.Lockfile != "":
+			row.Lockfile = stringPtr(s.project.Lockfile)
+		case !s.Installs:
 			row.Lockfile = stringPtr(s.Label)
-			if s.project.Lockfile != "" {
-				row.Lockfile = stringPtr(s.project.Lockfile)
-			}
 		}
 		step := s.refresh()
 		var err error

@@ -40,7 +40,8 @@ func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
 
 // An update the package manager makes in the lockfile alone says so: the
 // lockfile moves and the manifest keeps its requirement. The a key, which
-// leaves the requirement, still rewrites the manifest.
+// leaves the requirement, still rewrites the manifest, and Guget brings the
+// lockfile along after it.
 func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"Cargo.toml": moveManifest,
@@ -51,8 +52,7 @@ func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
 	for _, want := range []string{
 		"Press u to update Cargo.lock to 1.0.200; Cargo.toml stays 1.0.190.",
-		"Press a to rewrite 1.0.190 to 2.0.0. Only Cargo.toml changes.",
-		"to update Cargo.lock.",
+		"Press a to rewrite 1.0.190 to 2.0.0 in Cargo.toml. Guget then updates Cargo.lock.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("text lacks %q:\n%s", want, got)

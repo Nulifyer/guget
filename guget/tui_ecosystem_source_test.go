@@ -166,11 +166,11 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "restore/all") || strings.Contains(frame, "lockfile/all") {
 		t.Errorf("LibMan footer:\n%s", frame)
 	}
-	if got := ecoLockfileHint([]*ecoProject{web}); got != "; r restores Web's LibMan libraries" {
+	if got := ecoLockfileHint([]*ecoProject{web}); got != "; r restores" {
 		t.Errorf("hint = %q", got)
 	}
 	selectEcoProject(t, m, ecosystem.NPM)
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "lockfile/all") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "restore/all") {
 		t.Errorf("npm footer:\n%s", frame)
 	}
 
@@ -184,10 +184,10 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 	}
 
 	m.eco.refreshing, m.eco.restoring = 1, true
-	if got := m.refreshWait(); got != "the LibMan restore" {
+	if got := m.refreshWait(); got != "the restore" {
 		t.Errorf("wait = %q", got)
 	}
-	if got := refreshingStatus(1, true); got != " restoring LibMan libraries..." {
+	if got := refreshingStatus(1, true); got != " restoring..." {
 		t.Errorf("status = %q", got)
 	}
 	if got := refreshingStatus(1, false); got != " updating lockfile..." {
@@ -198,11 +198,12 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 		{runs: 1, restores: 1, only: "Web's LibMan libraries"}:                                                                       "✓ Restored Web's LibMan libraries",
 		{runs: 1, restores: 1, failed: 1, only: "Web's LibMan libraries", err: errors.New("x")}:                                      "✗ Restoring Web's LibMan libraries failed; l for logs",
 		{runs: 1, restores: 1, failed: 1, only: "Web's LibMan libraries", err: errors.New("libman is not installed or not on PATH")}: "✗ Could not restore Web's LibMan libraries: libman is not installed or not on PATH",
-		{runs: 2, restores: 2}: "✓ Restored the LibMan libraries of 2 projects",
-		{runs: 3, restores: 1}: "✓ Updated 2 lockfiles and restored the LibMan libraries of 1 project",
-		{runs: 3, restores: 1, failed: 1, err: errors.New("x")}: "✗ 1 of 3 lockfile updates and LibMan restores failed; l for logs",
-		{runs: 2, failed: 1, err: errors.New("x")}:              "✗ 1 of 2 lockfiles failed to update; l for logs",
-		{runs: 1, only: "package-lock.json"}:                    "✓ Updated package-lock.json",
+		{runs: 2, restores: 2}: "✓ Restored 2 projects",
+		{runs: 3, restores: 1}: "✓ Updated 2 lockfiles and restored 1 project",
+		{runs: 3, restores: 1, failed: 1, err: errors.New("x")}: "✗ 1 of 3 lockfile updates and restores failed; l for logs",
+		{runs: 1, failed: 1, subject: "axios", saved: true, failedCommand: "npm install --package-lock-only --ignore-scripts", err: errors.New("x")}: "✗ axios saved, lockfile not updated: npm install failed; l for logs",
+		{runs: 2, failed: 1, err: errors.New("x")}: "✗ 1 of 2 lockfiles failed to update; l for logs",
+		{runs: 1, only: "package-lock.json"}:       "✓ Updated package-lock.json",
 	} {
 		if got, _ := lockfileRefreshSummary(*msg); got != want {
 			t.Errorf("summary(%+v) = %q, want %q", *msg, got, want)

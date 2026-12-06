@@ -240,6 +240,10 @@ type shownUpdate struct {
 	// touched are the projects whose manifests the run edited, for the
 	// hint that brings their lockfiles along.
 	touched []*ecoProject
+	// lockfilesFailed say which lockfile updates after the edits failed
+	// and why: "web/package-lock.json (npm install failed)";
+	// lockfilesStopped name those esc stopped or kept from starting.
+	lockfilesFailed, lockfilesStopped []string
 	// capturing is set while a part of the run reports: its status lines
 	// are the run's, not the status row's.
 	capturing bool
@@ -258,11 +262,17 @@ type shownItem struct {
 }
 
 // shownRun is one lockfile tool run of the run: the moves of every package
-// of one lockfile that its tool can make at once.
+// of one lockfile that its tool can make at once, or the lockfile update
+// the manifest edits of one lockfile need.
 type shownRun struct {
 	step lockfileRefresh
-	// items are the packages it moves, as indexes into the run's items.
+	// items are the packages it moves, or whose edits it brings into the
+	// lockfile, as indexes into the run's items.
 	items []int
+	// edits is set for the lockfile update after the manifest edits. Its
+	// packages are updated once their edits are saved; its failure or
+	// stop is the lockfile's, which the summary names.
+	edits bool
 }
 
 // shownProblem is packages that were not updated for one reason.
@@ -379,8 +389,9 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	action.Note(logging.LevelInfo, fmt.Sprintf("Writing the edits of %s", plural(len(s.items), "package")))
 	items := slices.Clone(s.items)
 	projects := m.eco.projects
+	pending := m.eco.edited.clone()
 	ctx := m.ecoContext()
-	return func() ui.Event { return writeShownBatch(ctx, key, items, projects) }
+	return func() ui.Event { return writeShownBatch(ctx, key, items, projects, pending) }
 }
 
 // shownRow is the row of the plan named name in ecosystem id.
@@ -445,8 +456,11 @@ type shownSave struct {
 // Directory.Packages.props) are one transaction; each other project is
 // its own, so one project's failure leaves the others written. Packages
 // whose edits of one file overlap are left for another press of key. It
-// runs no command: it returns the lockfile moves, joined per lockfile.
-func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject) shownWrittenMsg {
+// runs no command: it returns the lockfile moves, joined per lockfile,
+// then one lockfile-only update for each lockfile whose manifests it
+// edited (editRefreshes, planned with pending), so each lockfile is
+// brought along once at the end of the batch.
+func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject, pending pendingChanges) shownWrittenMsg {
 	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}}
 	type planned struct {
 		item    int
@@ -564,12 +578,16 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 			msg.saves = append(msg.saves, shownSave{files: result.Changed, items: groupItems})
 		}
 	}
+	// touchedBy are the packages whose edits each touched project's
+	// manifest holds.
+	touchedBy := map[*ecoProject][]int{}
 	for i := range items {
 		if notDone(i) {
 			for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
 				if !slices.Contains(msg.touched, p) {
 					msg.touched = append(msg.touched, p)
 				}
+				touchedBy[p] = append(touchedBy[p], i)
 			}
 		}
 	}
@@ -620,6 +638,19 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 			msg.runs = append(msg.runs, shownRun{step: step, items: runItems})
 		}
 	}
+	for _, step := range editRefreshes(msg.touched, pending) {
+		var runItems []int
+		for _, p := range msg.touched {
+			if slices.Contains(step.manifests, p.project.Manifest) {
+				for _, i := range touchedBy[p] {
+					if !slices.Contains(runItems, i) {
+						runItems = append(runItems, i)
+					}
+				}
+			}
+		}
+		msg.runs = append(msg.runs, shownRun{step: step, items: runItems, edits: true})
+	}
 	return msg
 }
 
@@ -665,6 +696,9 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.restoreChanged...)
 	s.runs = msg.runs
 	for _, run := range s.runs {
+		if run.edits {
+			continue
+		}
 		for _, item := range run.items {
 			s.items[item].runs++
 		}
@@ -675,7 +709,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	}
 	if len(s.runs) > 0 && s.stopAsked {
 		for _, run := range s.runs {
-			s.stopRun(run)
+			s.stopRun(m, run)
 		}
 		s.runs = nil
 	}
@@ -692,7 +726,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 		steps[i] = run.step
 	}
 	m.actionKey = s.key
-	effect := m.runLockfileSteps(steps, "", "")
+	effect := m.runLockfileSteps(steps, lockfileJob{})
 	// The runs' end reloads once, also for the manifests written before
 	// them: the watcher holds what it sees of them meanwhile.
 	m.refreshWrites = append(append(m.refreshWrites, msg.changed...), msg.paths...)
@@ -712,8 +746,13 @@ func (s *shownUpdate) endItem(i int) {
 }
 
 // stopRun counts the packages of run, which esc stopped or kept from
-// starting, as stopped.
-func (s *shownUpdate) stopRun(run shownRun) {
+// starting, as stopped; for the lockfile update after the edits, the
+// lockfile.
+func (s *shownUpdate) stopRun(m *App, run shownRun) {
+	if run.edits {
+		s.lockfilesStopped = append(s.lockfilesStopped, m.workspacePath(run.step.path))
+		return
+	}
 	for _, item := range run.items {
 		it := &s.items[item]
 		if !it.ended {
@@ -733,6 +772,9 @@ func (m *App) shownRunsEnded(msg lockfilesRefreshedMsg) {
 			end = msg.ends[i]
 		}
 		switch {
+		case run.edits && end.problem != "":
+			s.lockfilesFailed = append(s.lockfilesFailed, m.workspacePath(run.step.path)+" ("+end.problem+")")
+		case run.edits && end.ok:
 		case end.ok:
 			for _, item := range run.items {
 				s.items[item].runs--
@@ -751,7 +793,7 @@ func (m *App) shownRunsEnded(msg lockfilesRefreshedMsg) {
 			}
 		default:
 			// Stopped, or not started after a stop.
-			s.stopRun(run)
+			s.stopRun(m, run)
 		}
 	}
 }
@@ -859,6 +901,14 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.refused) > 0 {
 		parts = append(parts, fmt.Sprintf("%d not updated: %s", problemCount(s.refused), problemsText(s.refused)))
 	}
+	// The packages' edits stand when the lockfile update after them does
+	// not finish; the lockfile is behind until r.
+	if len(s.lockfilesFailed) > 0 {
+		parts = append(parts, fmt.Sprintf("%s failed: %s", plural(len(s.lockfilesFailed), "lockfile update"), strings.Join(s.lockfilesFailed, ", ")))
+	}
+	if len(s.lockfilesStopped) > 0 {
+		parts = append(parts, fmt.Sprintf("stopped: %s not updated (%s)", plural(len(s.lockfilesStopped), "lockfile"), strings.Join(s.lockfilesStopped, ", ")))
+	}
 	var skipped []string
 	if s.pinned > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d pinned", s.pinned))
@@ -874,9 +924,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	glyph := "✓ "
 	switch {
-	case len(s.failed) > 0:
+	case len(s.failed) > 0 || len(s.lockfilesFailed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.stopped) > 0:
+	case len(s.stopped) > 0 || len(s.lockfilesStopped) > 0:
 		glyph = "■ "
 	case len(s.refused) > 0:
 		glyph = "▲ "
@@ -914,6 +964,12 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.refused) > 0 {
 		problems = append(problems, fmt.Sprintf("%d not updated", problemCount(s.refused)))
 	}
+	if len(s.lockfilesFailed) > 0 {
+		problems = append(problems, fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
+	}
+	if len(s.lockfilesStopped) > 0 {
+		problems = append(problems, fmt.Sprintf("stopped: %s not updated", plural(len(s.lockfilesStopped), "lockfile")))
+	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
 	if len(skipped) > 0 {
@@ -925,14 +981,11 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		hint = m.shownHint(s.touched)
 	}
 	// The fewest words for the count, before what was skipped goes:
-	// "Updated 24 · skipped 3; r restores + lockfiles".
+	// "Updated 24 · skipped 3; R restores".
 	terse := fmt.Sprintf("Updated %d", updated)
 	if updated < s.total {
 		terse = fmt.Sprintf("Updated %d of %d", updated, s.total)
 	}
-	// The footer's own words for r's two halves, when the hint's are too
-	// long: "; r restores + lockfiles".
-	short := strings.Replace(hint, " and updates the lockfiles", " + lockfiles", 1)
 	candidate := func(lead string, pointer bool, hint string, rest ...[]string) string {
 		parts := []string{lead}
 		for _, r := range rest {
@@ -952,11 +1005,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		candidate(plain, true, hint, problems, skippedLong),
 		candidate(plain, isErr, hint, problems, skippedLong),
 		candidate(plain, isErr, hint, problems, skippedShort),
-		candidate(plain, isErr, short, problems, skippedShort),
-		candidate(terse, isErr, short, problems, skippedShort),
+		candidate(terse, isErr, hint, problems, skippedShort),
 		candidate(plain, true, hint, problems),
 		candidate(plain, false, hint, problems),
-		candidate(plain, false, short, problems),
 	} {
 		text = c
 		if style.Width(c) <= width {
@@ -966,10 +1017,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	return text, full, isErr
 }
 
-// shownHint is the one key that brings the run's edits along: "; r
-// restores", "; r updates package-lock.json", "; r restores and updates
-// the lockfiles". On All Projects r does what R does; in a project it
-// covers that project.
+// shownHint is the one key that makes the run's projects ready to build:
+// "; r restores" (dotnet restore, npm install, uv sync). On All Projects r
+// does what R does; in a project it covers that project.
 func (m *App) shownHint(touched []*ecoProject) string {
 	// Each update's reload loads the projects anew, so the run can hold
 	// several copies of one project: count each once, as loaded now.
@@ -996,24 +1046,15 @@ func (m *App) shownHint(touched []*ecoProject) string {
 			others = append(others, p)
 		}
 	}
-	steps := lockfileRefreshes(others, nil)
+	steps := restoreRefreshes(others, nil)
+	if !restores && len(steps) == 0 {
+		return ""
+	}
 	key := "r"
 	if m.selectedEco() != nil && (len(unique) > 1 || (restores && len(steps) > 0)) {
 		key = "R"
 	}
-	switch {
-	case restores && len(steps) > 0:
-		return "; " + key + " restores and updates the lockfiles"
-	case restores:
-		return "; " + key + " restores"
-	case len(steps) == 1:
-		return "; " + key + " " + steps[0].verb() + "s " + steps[0].lockfile
-	case len(steps) > 1 && allRestore(steps):
-		return "; " + key + " restores their LibMan libraries"
-	case len(steps) > 1:
-		return "; " + key + " updates the lockfiles"
-	}
-	return ""
+	return "; " + key + " restores"
 }
 
 // shownProgress is the run's part of a busy line: "ctrl+u · 24

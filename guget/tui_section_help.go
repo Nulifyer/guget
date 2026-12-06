@@ -65,7 +65,7 @@ func (s *helpOverlay) refreshView() {
 		{"[deps]  pin", "update needs a dependency changed first / exact-version pin"},
 	}
 	if len(s.app.eco.projects) > 0 {
-		packageList = append(packageList, [2]string{lockBehindTag, "the lockfile is behind the requested version, which the row describes; r updates the lockfile"})
+		packageList = append(packageList, [2]string{lockBehindTag, "the lockfile is behind the requested version, which the row describes; r restores, which updates the lockfile"})
 	}
 	sections = append(sections, keyHelpSection{
 		title: "Mouse", rows: [][2]string{

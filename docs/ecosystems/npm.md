@@ -4,7 +4,8 @@ Guget manages the packages a JavaScript or TypeScript project declares in
 `package.json`, whichever of npm, pnpm, yarn, or bun installs it. It reads
 manifests, workspaces, catalogs, lockfiles, and each tool's configuration
 itself, and asks registries over HTTP. It runs the package manager only to
-update the lockfile after a change, and to print a binary `bun.lockb`.
+restore a project, to update the lockfile after a change, and to print a
+binary `bun.lockb`.
 
 ## Which package manager Guget follows
 
@@ -418,11 +419,20 @@ that npm ships:
 - An installed version that is deprecated is marked deprecated, with the
   registry's message.
 
-## Update the lockfile
+## Restore and update the lockfile
 
-Guget edits manifests, catalogs, and overrides only. After a change, `r` in
-the TUI, `guget restore`, or `--restore` runs the tool in the folder that
-holds the lockfile:
+`r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
+`remove` restore the project the way its users do, once in the folder that
+holds the lockfile (a workspace's root): `npm install`, `pnpm install`,
+`yarn install`, or `bun install`, chosen by the lockfile, and `npm install`
+for a project without one. The install fills `node_modules`, updates the
+lockfile to match the manifests, or creates it, and runs the packages'
+install scripts, so restore only a project you trust. Opening a project
+runs nothing. A Deno project has no restore.
+
+Guget edits manifests, catalogs, and overrides only. When the TUI's `u`,
+`a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a version, Guget then
+updates the lockfile alone, with no install scripts, in the same folder:
 
 | Lockfile | Command |
 | --- | --- |
@@ -436,8 +446,8 @@ Each command resolves what changed and keeps every other locked version. The
 updated lockfile passes the tool's frozen install (`npm ci`,
 `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`,
 `yarn install --immutable`, `bun install --frozen-lockfile`). A `deno.lock`
-is not updated; deno updates it on its next run. A project without a
-lockfile runs nothing.
+is not updated; deno updates it on its next run. After an edit, a project
+without a lockfile runs nothing until you restore it.
 
 ## Dependency trees
 
@@ -499,4 +509,4 @@ section first, then add it.
 
 **A frozen install fails after a change.** The lockfile was not updated.
 Run `guget restore --file <manifest>`, or the command in
-[update the lockfile](#update-the-lockfile).
+[restore and update the lockfile](#restore-and-update-the-lockfile).

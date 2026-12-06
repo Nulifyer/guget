@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,21 +15,35 @@ import (
 
 // guget edits manifests itself but cannot resolve a lockfile without the
 // package manager's resolver, so the TUI's r and R and the CLI's restore run
-// the tool. Workspace members share their root's lockfile, so each command
-// runs once however many projects need it.
+// the tool: its own install (npm install, uv sync), which makes the project
+// ready to build. After an edit the TUI runs the lockfile-only command
+// (npm install --package-lock-only --ignore-scripts, uv lock) by itself.
+// Workspace members share their root's lockfile, so each command runs once
+// however many projects need it.
 
-// lockfileRefresh is the commands that bring one lockfile up to date, or,
-// for LibMan, which keeps no lockfile, restore a project's library files.
+// lockfileRefresh is the commands that bring one lockfile up to date, or
+// restore one project: install its packages (npm install), or for LibMan,
+// which keeps no lockfile, its library files.
 type lockfileRefresh struct {
 	commands []ecosystem.Command
 	// lockfile is what the commands bring up to date, for messages: the
-	// lockfile's base name, or "<project>'s LibMan libraries".
-	lockfile  string
-	restores  bool     // the commands restore library files (LibMan)
-	manifests []string // the projects it brings up to date
-	// path is the lockfile, or for LibMan the libman.json, the footer
-	// names while the commands run.
+	// lockfile's base name, the project's name for an install, or
+	// "<project>'s LibMan libraries".
+	lockfile string
+	// restores is set when the commands restore the project rather than
+	// only update its lockfile: an install, or LibMan's library files.
+	restores bool
+	// installs is set for an install (ecosystem.RestoreStep.Installs),
+	// which may write the lockfile too; scripts when the commands run code
+	// the project or its packages provide (ecosystem.RestoreStep.Scripts).
+	installs, scripts bool
+	manifests         []string // the projects it brings up to date
+	// path is the lockfile the footer names while the commands run, or
+	// the manifest for a restore or a project with no lockfile.
 	path string
+	// writes are the files an install may write besides the manifests:
+	// the project's inputs, among them a lockfile it creates.
+	writes []string
 }
 
 // verb is what the commands do to step.lockfile, in the present tense:
@@ -70,6 +86,16 @@ func (c pendingChanges) add(p *ecoProject, index int) {
 	c[manifest][pendingKey(p.project.Dependencies[index])] = true
 }
 
+// clone is a copy of c that the event loop's later edits leave alone, for
+// planning off the loop.
+func (c pendingChanges) clone() pendingChanges {
+	out := make(pendingChanges, len(c))
+	for manifest, keys := range c {
+		out[manifest] = maps.Clone(keys)
+	}
+	return out
+}
+
 // indexes maps p's pending changes to its current dependencies.
 func (c pendingChanges) indexes(p *ecoProject) []int {
 	keys := c[p.project.Manifest]
@@ -85,18 +111,39 @@ func (c pendingChanges) indexes(p *ecoProject) []int {
 	return out
 }
 
-// lockfileRefreshes returns the distinct restore steps of projects.
-// Workspace members that share a lockfile share one entry. NuGet projects
-// restore together, planned across the workspace (workspaceRestore), and
-// have none here.
+// lockfileRefreshes returns the distinct lockfile steps of projects, which
+// update each lockfile and install nothing. Workspace members that share a
+// lockfile share one entry. NuGet projects restore together, planned
+// across the workspace (workspaceRestore), and have none here.
 func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
+	return plannedRefreshes(projects, pending, false)
+}
+
+// restoreRefreshes returns the distinct restore steps of projects, which
+// make each ready to build: npm install, uv sync, cargo fetch, libman
+// restore, as r and R run them.
+func restoreRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
+	return plannedRefreshes(projects, pending, true)
+}
+
+// editRefreshes are the lockfile steps guget runs by itself after an edit
+// of projects' manifests: those that only update a lockfile and run no
+// code of the project or its packages. LibMan's restore and Gradle's lock
+// update, which runs the build script, wait for r.
+func editRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
+	return slices.DeleteFunc(lockfileRefreshes(projects, pending), func(step lockfileRefresh) bool {
+		return step.restores || step.scripts
+	})
+}
+
+func plannedRefreshes(projects []*ecoProject, pending pendingChanges, install bool) []lockfileRefresh {
 	var steps []ecosystem.RestoreStep
 	owner := make(map[string]*ecoProject)
 	for _, p := range projects {
 		if workspaceRestore(p) {
 			continue
 		}
-		step, ok := p.refreshStep(pending.indexes(p))
+		step, ok := p.refreshStep(pending.indexes(p), install)
 		if !ok || len(step.Commands) == 0 || len(step.Commands[0].Argv) == 0 || len(step.Manifests) == 0 {
 			continue
 		}
@@ -122,24 +169,36 @@ func lockfileStep(p *ecoProject, commands []ecosystem.Command) lockfileRefresh {
 // lockfile, or its manifest for a Files step or before a lockfile exists.
 func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
 	path := p.project.Lockfile
-	if step.Files || path == "" {
+	if step.Files || step.Installs || path == "" {
 		path = p.project.Manifest
 	}
-	return lockfileRefresh{commands: step.Commands, lockfile: step.Label, restores: step.Files, manifests: step.Manifests, path: path}
+	r := lockfileRefresh{commands: step.Commands, lockfile: step.Label, restores: step.Files || step.Installs,
+		installs: step.Installs, scripts: step.Scripts, manifests: step.Manifests, path: path}
+	if step.Installs {
+		r.writes = append(slices.Clone(p.project.Inputs), p.project.Lockfile)
+		r.writes = slices.DeleteFunc(r.writes, func(path string) bool { return path == "" })
+	}
+	return r
 }
 
-// ecoRefreshRefusal explains why r cannot refresh p's lockfile, or is empty.
+// restoreStep is r as the CLI's restore plan describes it.
+func (r lockfileRefresh) restoreStep() ecosystem.RestoreStep {
+	return ecosystem.RestoreStep{Commands: r.commands, Label: r.lockfile, Manifests: r.manifests,
+		Files: r.restores && !r.installs, Installs: r.installs, Scripts: r.scripts}
+}
+
+// ecoRefreshRefusal explains why r cannot restore p, or is empty.
 func ecoRefreshRefusal(p *ecoProject) string {
-	if len(lockfileRefreshes([]*ecoProject{p}, nil)) > 0 {
+	if len(restoreRefreshes([]*ecoProject{p}, nil)) > 0 {
 		return ""
 	}
 	if p.project.Ecosystem == ecosystem.LibMan {
 		return ecoProjectName(p) + " has no libman.json libraries to restore"
 	}
 	if p.project.Lockfile == "" {
-		return ecoProjectName(p) + " has no lockfile to update"
+		return ecoProjectName(p) + " has no lockfile, and Guget knows no command that restores it"
 	}
-	return "Guget does not know how to update " + filepath.Base(p.project.Lockfile)
+	return "Guget does not know how to restore with " + filepath.Base(p.project.Lockfile)
 }
 
 // refreshRun is how runRefreshWith runs one lockfile update.
