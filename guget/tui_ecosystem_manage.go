@@ -991,6 +991,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 			selected = row.eco.Dep.Name
 		}
 	}
+	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1025,7 +1026,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 				}
 				return m.transitiveCheckingLine() + "\n\n" + pendingBody
 			}
-			return renderEcoTransitive(*report, width) + "\n" + body(width, report.vulnerable)
+			return renderEcoTransitive(*report, file, width) + "\n" + body(width, report.vulnerable)
 		}
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
@@ -1046,7 +1047,7 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s.loading = false
 	// More work for the overlay keeps its spinner turning (spinnerTick).
 	s.pending = msg.err == nil && msg.next != nil
-	s.err = msg.err
+	s.err, s.notice = msg.err, false
 	if msg.err != nil {
 		problem := logging.RedactCredentials(msg.err.Error())
 		var notRestored *nuget.NotRestoredError
@@ -1063,6 +1064,8 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 			} else {
 				problem = name + " is not restored, or its restore is out of date: press r to restore it, then T again. dotnet said: " + problem
 			}
+			// An expected state with a way forward, not an error.
+			s.notice = true
 		}
 		s.err = fmt.Errorf("%s", problem)
 	}

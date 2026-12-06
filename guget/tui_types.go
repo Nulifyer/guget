@@ -322,8 +322,11 @@ type depTreeOverlay struct {
 	pending bool
 	content string
 	err     error
-	vp      viewport.Model
-	title   string
+	// notice marks err as an expected state with a way forward, such as
+	// a project not restored yet: shown without "Error:".
+	notice bool
+	vp     viewport.Model
+	title  string
 	// ecoRender draws the content of the tree (t or T) at the overlay's
 	// current width.
 	ecoRender func() string

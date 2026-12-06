@@ -542,11 +542,18 @@ func TestTreeOfAnUnrestoredProjectNamesR(t *testing.T) {
 		!strings.HasSuffix(m.depTree.err.Error(), problem) {
 		t.Fatalf("err = %v", m.depTree.err)
 	}
+	// An expected state is not shown as an error.
+	if content := text.Strip(m.depTree.buildContent()); strings.Contains(content, "Error:") {
+		t.Errorf("not restored reads as an error:\n%s", content)
+	}
 	// Any other failure is shown as the tool said it.
 	m.depTree = newDepTreeOverlay(m, "Api (resolved packages)", true)
 	m.handleEcoTreeReady(ecoTreeReadyMsg{requestID: m.depTree.requestID, err: errors.New("dotnet: not installed")})
 	if m.depTree.err == nil || m.depTree.err.Error() != "dotnet: not installed" {
 		t.Fatalf("err = %v", m.depTree.err)
+	}
+	if content := text.Strip(m.depTree.buildContent()); !strings.Contains(content, "Error: dotnet: not installed") {
+		t.Errorf("a failure:\n%s", content)
 	}
 }
 

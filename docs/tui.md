@@ -539,7 +539,10 @@ marked `▲` in the tree and listed above it with its severity, the path that
 brings it in, and its fix plan, best first: a lockfile move, an update of the
 package that requires it, the same past its range (labelled `major`), then an
 override. The first fix the package manager can make is marked with the
-`guget update` that applies it; a fix it cannot make says why. See [fix a
+command that applies it, such as `guget update System.Text.Json --file
+src/Shop.Api/Shop.Api.csproj`, which runs as printed from the workspace's
+folder; a long command goes on lines of its own instead of being cut. A fix
+it cannot make says why. See [fix a
 vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
 for what each ecosystem supports.
 

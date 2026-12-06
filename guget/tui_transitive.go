@@ -9,6 +9,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/remediation"
+	style "github.com/nulifyer/guget/internal/ui/style"
 )
 
 // ecoTransitivePlanLimit is how many vulnerable transitive packages T plans
@@ -101,7 +102,10 @@ func severityRank(severity string) int {
 // a tally, then each package with the path that brings it in and its fix
 // plan, best first. The fix guget update PACKAGE applies is marked; a fix
 // the package manager cannot make says why.
-func renderEcoTransitive(r ecoTransitiveReport, width int) string {
+//
+// file is the project's manifest as the fix command names it, relative to
+// the workspace: the command runs as printed from the workspace's folder.
+func renderEcoTransitive(r ecoTransitiveReport, file string, width int) string {
 	vulnerable := len(r.findings) + r.unplanned
 	tally := fmt.Sprintf("%s assessed", plural(r.assessed, "transitive package"))
 	if r.failed > 0 {
@@ -131,8 +135,16 @@ func renderEcoTransitive(r ecoTransitiveReport, width int) string {
 			line := fmt.Sprintf("    %d. %s", k+1, remediation.Describe(s.Fix))
 			switch {
 			case s == chosen:
-				// The fix the CLI's update makes.
-				lines = append(lines, clipStyled(styleText.Render(line)+styleGreen.Render("  ← guget update "+f.name), max(1, width)))
+				// The fix the CLI's update makes, as a command that runs
+				// as printed; on its own lines, wrapped, when it does not
+				// fit beside the step.
+				command := fixCommand(f.name, file)
+				if one := styleText.Render(line) + styleGreen.Render("  ← "+command); style.Width(one) <= width {
+					lines = append(lines, one)
+				} else {
+					lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
+					lines = append(lines, wrapHanging(styleGreen, 7, 9, "← "+command, max(1, width))...)
+				}
 			case s.Refused != "":
 				// Why a fix cannot be made is wrapped, never cut.
 				lines = append(lines, wrapHanging(styleMuted, 4, 7, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
@@ -151,4 +163,25 @@ func renderEcoTransitive(r ecoTransitiveReport, width int) string {
 		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … %d more; guget list --include-transitive --vulnerable lists them", r.unplanned)))
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// fixCommand is the guget update that applies a transitive fix to the
+// project whose manifest is file: "guget update System.Text.Json --file
+// src/Shop.Api/Shop.Api.csproj". update needs its scope named, so a
+// command without --file would be refused.
+func fixCommand(name, file string) string {
+	command := "guget update " + shellWord(name)
+	if file != "" {
+		command += " --file " + shellWord(file)
+	}
+	return command
+}
+
+// shellWord quotes s for a POSIX shell or PowerShell when it holds a
+// character either would split or expand.
+func shellWord(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t'\"$`&|;<>()*?[]{}!#~%") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }

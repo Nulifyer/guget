@@ -67,6 +67,9 @@ func (s *depTreeOverlay) buildContent() string {
 		// Wrapped, not cut at the edge: a tool's error ends with why it
 		// stopped (a timeout, a missing SDK).
 		msg := styleRed.Render("Error: " + s.err.Error())
+		if s.notice {
+			msg = styleYellow.Render(s.err.Error())
+		}
 		if s.vp.Width() > 0 {
 			msg = style.NewStyle().Width(s.vp.Width()).Render(msg)
 		}
