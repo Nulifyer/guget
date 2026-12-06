@@ -169,7 +169,8 @@ func TestRunningBlockShowsTheHungCommandUntilEscStopsIt(t *testing.T) {
 		t.Fatalf("the running block stayed after the stop: %q", rows)
 	}
 	g.pumpUntil("the reload line", 10*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (") })
-	if logged := g.logged(); strings.Contains(logged, "lockfiles updated") || !strings.Contains(logged, "reloaded (lockfile command stopped)") {
+	// R restores: its stop is a restore's, not a lockfile command's.
+	if logged := g.logged(); strings.Contains(logged, "lockfiles updated") || !strings.Contains(logged, "reloaded (restore stopped)") {
 		t.Fatalf("the reload after a stop:\n%s", logged)
 	}
 	if a := actionEntries(g.m)[0]; a.Outcome != history.Stopped {
@@ -199,7 +200,7 @@ func TestReloadIsOneLogLine(t *testing.T) {
 		t.Fatalf("the reload is logged %d times:\n%s", n, logged)
 	}
 	g.handleKey("R")
-	g.pumpUntil("the lockfile reload", 15*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (lockfiles updated): 3 projects") })
+	g.pumpUntil("the lockfile reload", 15*time.Second, func() bool { return strings.Contains(g.logged(), "reloaded (projects restored): 3 projects") })
 }
 
 // l shows the panel, then the full screen, then hides the log; on a

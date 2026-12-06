@@ -409,7 +409,10 @@ See [restore other ecosystems](#restore-other-ecosystems).
 A restore also covers every project that your unrestored package edits affect:
 projects that read an edited shared file such as `Directory.Packages.props`,
 and projects that reference those. The status line shows how many ran, for
-example `✓ Restored 3 projects (2 affected by package edits)`. A lockfile in
+example `✓ Restored 3 projects (2 affected by package edits)`. With other
+ecosystems, `R` adds up what both halves restored and names a project it has
+no restore for, as `✓ Restored 5 projects in 2s · requirements.txt has no
+restore`. A lockfile in
 locked mode that an edit invalidated is regenerated, and the status line counts
 it. An edit stays pending until a restore that covers it succeeds, so pressing
 `r` again after a failure retries the same projects.
@@ -616,7 +619,7 @@ relative to it.
    ✗ npm install   src/client   3s  exit 1
        npm error code EPERM
    ✗ Restoring client failed
-22:38:39  INFO   reloaded (lockfiles updated): 6 projects, 30 packages
+22:38:39  INFO   reloaded (projects restored): 6 projects, 30 packages
 ```
 
 `✓` succeeded, `✗` failed, `■` was stopped with `Esc`, `⏱` passed the

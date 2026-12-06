@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/history"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -100,6 +101,20 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 		}
 		m.droppedOnStop = nil
 	}
+	if none := m.noRestore; len(none) > 0 && !isErr && !strings.HasPrefix(status, "■") {
+		// What R could not restore, when the row has room; the log names
+		// each.
+		m.noRestore = nil
+		note := " · " + none[0] + " has no restore"
+		if len(none) > 1 {
+			note = fmt.Sprintf(" · %d projects have no restore", len(none))
+		}
+		logging.Info("No restore for %s", strings.Join(none, ", "))
+		if style.Width(status+note) <= m.layoutWidth()-6 {
+			status += note
+		}
+	}
+	m.noRestore = nil
 	return m.setStatus(status, isErr)
 }
 
@@ -286,7 +301,7 @@ func restoreFailurePart(msg restoreResultMsg, names bool) string {
 func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOutcome {
 	o := jobOutcome{status: status, isErr: isErr, failed: msg.failed > 0, action: msg.action}
 	what, done := "lockfile update", "lockfiles updated"
-	if msg.restores == msg.runs && msg.runs > 0 {
+	if msg.restoring() {
 		what, done = "restore", "projects restored"
 	}
 	if msg.stopped {
@@ -495,13 +510,17 @@ func parenList(items []string) string {
 // so R over .NET and other ecosystems reads "Restored 5 projects", not
 // "Restored 2 projects · restored 3 projects".
 func sumRestored(parts []string) []string {
-	total, first := 0, -1
+	total, first, counts := 0, -1, 0
 	var out []string
 	for _, part := range parts {
 		var n int
 		var noun string
-		if c, err := fmt.Sscanf(strings.ToLower(part), "restored %d %s", &n, &noun); err == nil && c == 2 && (noun == "projects" || noun == "project") && strings.Count(part, " ") == 2 {
+		// "Restored 2 projects (2 affected by package edits)" counts too;
+		// summed with another count, its aside goes, and the log keeps it.
+		base := dropAsides(part)
+		if c, err := fmt.Sscanf(strings.ToLower(base), "restored %d %s", &n, &noun); err == nil && c == 2 && (noun == "projects" || noun == "project") && strings.Count(base, " ") == 2 {
 			total += n
+			counts++
 			if first < 0 {
 				first = len(out)
 				out = append(out, part)
@@ -510,7 +529,7 @@ func sumRestored(parts []string) []string {
 		}
 		out = append(out, part)
 	}
-	if first >= 0 {
+	if counts > 1 {
 		out[first] = "restored " + plural(total, "project")
 	}
 	return out

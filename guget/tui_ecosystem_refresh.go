@@ -28,10 +28,12 @@ type lockfilesRefreshedMsg struct {
 	action       *history.Action
 	runs, failed int
 	// restores counts the runs that restore a project (an install, or
-	// LibMan's libraries) rather than only update a lockfile.
-	restores int
-	only     string // the lockfile of a single run
-	err      error
+	// LibMan's libraries) rather than only update a lockfile; allRestore
+	// is set when every planned run does, whether or not it ran.
+	restores   int
+	allRestore bool
+	only       string // the lockfile of a single run
+	err        error
 	// updated are the manifests whose lockfile is now up to date; failed
 	// manifests, those whose update failed.
 	updated, failedManifests []string
@@ -137,9 +139,9 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 	}
 	m.refreshWrites = lockfileWritePaths(steps)
 	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
-	timeout := m.toolTimeout
+	timeout, restoring := m.toolTimeout, m.eco.restoring
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), success: job.success, subject: job.subject, saved: job.saved, savedAs: job.savedAs}
+		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), allRestore: restoring, success: job.success, subject: job.subject, saved: job.saved, savedAs: job.savedAs}
 		result.ends = make([]stepEnd, len(steps))
 		var ran []lockfileRefresh
 		for i, step := range steps {
@@ -163,6 +165,9 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 			switch {
 			case run.Stopped():
 				result.runs--
+				if step.restores {
+					result.restores--
+				}
 				result.stopped = true
 				result.stoppedCommand, result.stoppedTarget, result.stoppedAfter = command, targets[i], run.Duration
 			case errors.As(run.Err, &timedOut):
@@ -223,7 +228,7 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		delete(m.eco.edited, manifest)
 	}
 	problem := "lockfile update failed"
-	if msg.restores == msg.runs && msg.runs > 0 {
+	if msg.restoring() {
 		problem = "restore failed"
 	}
 	m.markProjects(msg.failedManifests, msg.updated, problem)
@@ -249,7 +254,11 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		// own change: the watcher must not reload them again.
 		reason := "lockfiles updated"
 		switch {
+		case msg.done > 0 && msg.restoring():
+			reason = "projects restored"
 		case msg.done > 0:
+		case msg.stopped && msg.restoring():
+			reason = "restore stopped"
 		case msg.stopped:
 			reason = "lockfile command stopped"
 		default:
@@ -290,9 +299,15 @@ func (m *App) relativeText(text string) string {
 	return strings.ReplaceAll(text, root+"/", "")
 }
 
+// restoring reports whether the commands restore projects rather than
+// update lockfiles: every planned run does, or every run that ran.
+func (msg lockfilesRefreshedMsg) restoring() bool {
+	return msg.allRestore || (msg.restores == msg.runs && msg.runs > 0)
+}
+
 func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 	verb, gerund := "update", "Updating"
-	if msg.restores == msg.runs {
+	if msg.restoring() || msg.restores == msg.runs {
 		verb, gerund = "restore", "Restoring"
 	}
 	// After a save the package's edits stand; only its lockfile is behind.
@@ -399,8 +414,16 @@ func (m *App) restoreEverything(key string) ui.Effect {
 		}
 		return m.noticeStatus(key + ": " + joinAnd(running) + verb + " already running; esc stops it")
 	}
-	// The .NET restore and the others are one entry of the history.
+	// The .NET restore and the others are one entry of the history. The
+	// summary names what R leaves, such as a requirements file with no
+	// compile command.
 	m.actionTitle = "restore all"
+	m.noRestore = nil
+	for _, p := range m.eco.projects {
+		if !workspaceRestore(p) && !p.project.Imported && ecoRefreshRefusal(p) != "" {
+			m.noRestore = append(m.noRestore, m.relativePath(p.project.Manifest))
+		}
+	}
 	var effects []ui.Effect
 	if hasDotnet {
 		effects = append(effects, m.restore(scopeAll))

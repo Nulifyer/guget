@@ -161,6 +161,9 @@ type App struct {
 	// droppedOnStop are the queued changes esc dropped while it stopped
 	// running commands, for the stop's summary.
 	droppedOnStop []string
+	// noRestore names the projects R found no restore for, for its
+	// summary: "requirements.txt has no restore".
+	noRestore []string
 	// lastShownKey is the key of the Ctrl+U or Ctrl+A run that ended last,
 	// and lastShownUntil when the reloads its writes cause stop counting
 	// as its own in the log.

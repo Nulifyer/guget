@@ -244,3 +244,37 @@ func TestRemoveQuestionNamesTheProjects(t *testing.T) {
 		t.Errorf("project question:\n%s", frame)
 	}
 }
+
+// R's installs stopped before the first ends are a restore's, not
+// lockfile updates (report P2).
+func TestStoppedRestoreIsCalledARestore(t *testing.T) {
+	msg := lockfilesRefreshedMsg{planned: 3, allRestore: true, stopped: true, stoppedCommand: "npm install", stoppedTarget: "web/package.json"}
+	o := lockfileOutcome(msg, "", false)
+	if o.part != "0 of 3 projects restored" || o.note != "■ restore stopped" {
+		t.Errorf("part %q note %q", o.part, o.note)
+	}
+}
+
+// R adds up the projects its two halves restored, and names a project it
+// has no restore for (report P1).
+func TestRestoreAllSaysOneCount(t *testing.T) {
+	parts := sumRestored([]string{"Restored 2 projects (2 affected by package edits)", "restored 3 projects"})
+	if len(parts) != 1 || parts[0] != "restored 5 projects" {
+		t.Errorf("parts = %q", parts)
+	}
+	if one := sumRestored([]string{"Restored 2 projects (1 lock file regenerated)", "updated 2 lockfiles"}); one[0] != "Restored 2 projects (1 lock file regenerated)" {
+		t.Errorf("a single count keeps its aside: %q", one)
+	}
+}
+
+// R's summary names a project it has no restore for, when the row has
+// room.
+func TestRestoreAllNamesWhatHasNoRestore(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.send = nil
+	m.noRestore = []string{"py/requirements.txt"}
+	m.finishJob(jobOutcome{status: "✓ Restored 5 projects in 2s", part: "Restored 5 projects"})
+	if got := m.ctx.StatusLine; got != "✓ Restored 5 projects in 2s · py/requirements.txt has no restore" || m.noRestore != nil {
+		t.Errorf("status %q", got)
+	}
+}
