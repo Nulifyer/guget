@@ -386,7 +386,7 @@ func TestLogFileRecordsActionsAndCommandsAsTheyStart(t *testing.T) {
 	clock.advance(2 * time.Second)
 	step := a.StartStep("npm install --package-lock-only", "web")
 	lines := strings.Split(strings.TrimSuffix(file.String(), "\n"), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[1], history.FileClock(fakeClockBase.Add(2*time.Second))+"  R      restore all: npm install --package-lock-only   web") || !strings.HasSuffix(lines[1], "started") {
+	if len(lines) != 2 || !strings.Contains(lines[1], history.FileClock(fakeClockBase.Add(2*time.Second))+"  R        npm install --package-lock-only   web") || !strings.HasSuffix(lines[1], "started") {
 		t.Fatalf("after the command started, the file is:\n%s", file.String())
 	}
 	clock.advance(time.Minute)

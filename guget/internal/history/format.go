@@ -101,18 +101,19 @@ func FileClock(t time.Time) string { return t.Local().Format("15:04:05.000") }
 
 // StartRow is the line a log file gets when the action starts, or, given
 // one of its steps, when that step starts: the header stamped with that
-// time, the step's command after the title, then "started". A log file
-// written as things happen keeps a record of what a killed guget was
-// running.
+// time, then "started". A step's row puts its command, indented, in place
+// of the title, which the action's own row gave: a long title such as
+// Ctrl+U's would push every command far to the right. A log file written
+// as things happen keeps a record of what a killed guget was running.
 //
 //	22:38:24.512  R      restore all                              started
-//	22:38:24.530  R      restore all: npm install   src/client    started
+//	22:38:24.530  R        npm install   src/client               started
 func (v View) StartRow(f Format, step *Step) Row {
 	row := v.header(f)
 	row.Lead[0].Text = FileClock(v.Start)
 	if step != nil {
 		row.Lead[0].Text = FileClock(step.Start)
-		row.Body += ": " + f.command(*step)
+		row.Body = "  " + f.command(*step)
 	}
 	row.Right, row.After = nil, []Span{{"started", Muted}}
 	return row

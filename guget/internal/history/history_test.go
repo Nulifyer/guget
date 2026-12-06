@@ -225,7 +225,7 @@ func TestStartRowsAndEndRowsAreStampedWhenTheyHappen(t *testing.T) {
 	if want := "22:38:24.000  R      restore all  started"; rows[0] != want {
 		t.Errorf("start row %q, want %q", rows[0], want)
 	}
-	if want := "22:38:25.500  R      restore all: npm install --package-lock-only   src/client  started"; rows[1] != want {
+	if want := "22:38:25.500  R        npm install --package-lock-only   src/client  started"; rows[1] != want {
 		t.Errorf("step start row %q, want %q", rows[1], want)
 	}
 	clock.advance(time.Minute)
