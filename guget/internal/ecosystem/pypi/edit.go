@@ -106,8 +106,9 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 	if floor.op == "~=" && len(v.release) < 2 {
 		return "", 0, 0, false
 	}
-	// PEP 440 allows a local version only after == (and !=).
-	if len(v.local) > 0 && floor.op != "==" && floor.op != "" && floor.op != "=" {
+	// PEP 440 allows a local version only after == (and !=), and ===
+	// compares the text as written.
+	if len(v.local) > 0 && floor.op != "==" && floor.op != "===" && floor.op != "" && floor.op != "=" {
 		return "", 0, 0, false
 	}
 	for _, cl := range c.alts[0] {
@@ -149,8 +150,9 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 // version the requirement allows. The move applies only upwards and when
 // that newest version, as the last Assess saw it (pickedByTool), is
 // version; otherwise, as for a dependency Assess has not seen, the
-// manifest is edited. An exact "==1.2.3" pin matches 1.2.3 alone, so
-// moving a pin edits the manifest and keeps "==".
+// manifest is edited. An exact "==1.2.3" matches 1.2.3 alone, so moving it
+// edits the manifest and keeps "==", as moving a "===1.2.3" pin keeps
+// "===".
 func (a *Adapter) lockfileMove(project ecosystem.Project, index int, version string) ([]ecosystem.Command, bool) {
 	moves, ok := lockedMove(project, index, version)
 	if !ok {

@@ -128,8 +128,8 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 		{name: "Python leaves an unsupported requires-python", adapter: pypiAdapter, dep: dep(">=2.0", "2.5"),
 			a:      ecosystem.Assessment{Versions: incompatible(published(pypi.Versioning{}, "3.0", "2.5", "2.0"), "3.0")},
 			stable: "3.0", icon: "✓"},
-		// Python: an == pin moves with u. Old: Wanted was the pin.
-		{name: "Python moves a pin", adapter: pypiAdapter, dep: pinned(dep("==2.0", "2.0")),
+		// Python: an === pin moves with u. Old: Wanted was the pin.
+		{name: "Python moves a pin", adapter: pypiAdapter, dep: pinned(dep("===2.0", "2.0")),
 			a:      ecosystem.Assessment{Versions: incompatible(published(pypi.Versioning{}, "3.0", "2.5", "2.0"), "3.0")},
 			update: "2.5", stable: "3.0", icon: "⇑", change: ecosystem.ChangeMinor},
 		// Maven: a reference at a release candidate gets the next one.

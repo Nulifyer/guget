@@ -210,7 +210,10 @@ func TestFloorAndRewrite(t *testing.T) {
 		{"<2", "", "1.4", "", false},
 		{"*", "", "1.4", "", false},
 		{"^1 || ^2", "", "3", "", false},
-		{"===1.0", "", "1.1", "", false},
+		{"===1.0", "1.0", "1.1", "===1.1", true},
+		{"===1.0", "1.0", "1.1+cpu", "===1.1+cpu", true},
+		{"===foobar", "", "1.1", "", false},
+		{"===1.0,<2", "", "1.1", "", false},
 		{">=1,>=2", "", "3", "", false},
 		{">=1.0", "1.0", "not-a-version", "", false},
 		// PEP 440 allows a local version only after ==.

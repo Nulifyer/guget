@@ -137,17 +137,17 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 			},
 			versions: []string{"2.0.0", "1.5.0", "1.0.0"},
 			pin:      `serde = "=1.0.0"`, pinSpec: "=1.0.0",
-			freeMoved: `serde = "1.5.0"`, pinMovedByU: `serde = "=2.0.0"`,
+			freeMoved: `serde = "2.0.0"`, pinMovedByU: `serde = "=2.0.0"`,
 		},
 		{
 			name: "python", pkg: "requests", pinned: "a-pinned/requirements.txt", free: "b-free/requirements.txt",
 			files: map[string]string{
-				"a-pinned/requirements.txt": "requests==1.0.0\n",
+				"a-pinned/requirements.txt": "requests===1.0.0\n",
 				"b-free/requirements.txt":   "requests~=1.0\n",
 			},
 			versions: []string{"2.0.0", "1.5.0", "1.0.0"},
-			pin:      "requests==1.0.0", pinSpec: "==1.0.0",
-			freeMoved: "requests~=1.5", pinMovedByU: "requests==2.0.0",
+			pin:      "requests===1.0.0", pinSpec: "===1.0.0",
+			freeMoved: "requests~=2.0.0", pinMovedByU: "requests===2.0.0",
 		},
 		{
 			name: "maven", pkg: "org.example:lib", pinned: "a-pinned/pom.xml", free: "b-free/pom.xml",
@@ -311,7 +311,7 @@ func TestNpmExactVersionIsNotAPin(t *testing.T) {
 // brackets.
 func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
 	initTheme("auto-dark", true)
-	m, root := newEcoFilesApp(t, map[string]string{"py/requirements.txt": "jinja2==3.1.2\n"}, map[string][]string{"jinja2": {"3.1.6", "3.1.2"}})
+	m, root := newEcoFilesApp(t, map[string]string{"py/requirements.txt": "jinja2===3.1.2\n"}, map[string][]string{"jinja2": {"3.1.6", "3.1.2"}})
 	m.ctx.Width, m.ctx.Height = 100, 30
 	m.relayout()
 	p := ecoProjectAt(t, m, root, "py/requirements.txt")
@@ -323,7 +323,7 @@ func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
 		t.Fatalf("a did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmUpdate.Render())
-	if !strings.Contains(frame, "jinja2  ==3.1.2") || strings.Contains(frame, "[3.1.2]") {
+	if !strings.Contains(frame, "jinja2  ===3.1.2") || strings.Contains(frame, "[3.1.2]") {
 		t.Fatalf("question:\n%s", frame)
 	}
 }

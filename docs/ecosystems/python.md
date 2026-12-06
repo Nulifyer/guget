@@ -330,8 +330,9 @@ style: `>=2.31` becomes `>=2.32.3`, `==2.31.0` becomes `==2.32.3`, `~=2.31`
 becomes `~=2.32.3`, and Poetry's `^2.31` becomes `^2.32.3`. Guget can rewrite
 a requirement with one lower bound or pin (`==`, `>=`, `~=`, `^`, `~`, or a
 bare Poetry version) and any upper bounds and exclusions beside it, when the
-new version still fits them. It cannot rewrite `>`, `<` alone, `==2.*`, or
-`===`. A local version such as `2.0+cpu` is written only after `==`, as
+new version still fits them, and a lone `===` pin that names a version. It
+cannot rewrite `>`, `<` alone, `==2.*`, or `===` beside other clauses. A
+local version such as `2.0+cpu` is written only after `==` or `===`, as
 PEP 440 allows.
 
 Guget follows PEP 440 as pip's `packaging` library 26 reads it, and as uv
@@ -352,11 +353,14 @@ and Poetry choose versions:
   prerelease, as uv and Poetry pick. pip finds nothing there, because it
   rules out prereleases before it drops yanked versions. Guget does not
   follow pip in this case, whatever the project's tool.
-- An exact pin such as `==2.31.0` does not hold `u` back: `u` offers the
-  newest final release, as `a` does, but still follows the project's
-  Python and any constraints file. `u`, `U`, `a`, and `A` ask before they
-  move a pin, from All Projects too, and the moved pin keeps its `==`.
-  `Ctrl+U` and `Ctrl+A` leave pins where they are.
+- `==2.31.0` is not a pin: `pip freeze`, `uv export`, and `poetry export`
+  write it for every package. `u`, `Ctrl+U`, and `guget update --all` move
+  it without asking, and it keeps its `==`.
+- `===2.31.0`, PEP 440's arbitrary equality, is a pin written on purpose.
+  It does not hold `u` back either, but `u`, `U`, `a`, and `A` ask before
+  they move it, from All Projects too, and the moved pin keeps its `===`.
+  `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave it where it is unless
+  you pass `--include-pinned`.
 - `u` also leaves out versions that cannot install on the project's oldest
   Python: the lower bound of `requires-python` in `[project]`, or of
   Poetry's `python` dependency. A version qualifies when one of its files

@@ -632,10 +632,11 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 		a.mu.Unlock()
 	}
 	dep.Role = roleOf(d.kind)
-	// ==X (and Poetry's bare X) is one version that pip install --upgrade,
-	// uv lock --upgrade, and poetry update all leave where it is.
+	// ===X is a pin someone wrote on purpose. ==X (and Poetry's bare X) is
+	// what pip freeze and the lockfile tools' exports write for every
+	// package, so it moves with u like any other requirement.
 	if c, err := parseConstraint(d.spec); err == nil && reason == "" {
-		dep.Pinned = c.exactPin()
+		dep.Pinned = c.deliberatePin()
 	}
 	switch {
 	case reason != "":

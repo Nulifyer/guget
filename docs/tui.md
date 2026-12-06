@@ -1028,7 +1028,7 @@ the status line names the package and the tool's error, for example
 `✗ serde not updated: cargo update failed (failed to get regex as a
 dependency); l for logs`.
 
-An exact pin, such as Cargo's `=1.2.3` or Python's `==1.2.3`, moves only
+An exact pin, such as Cargo's `=1.2.3` or Python's `===1.2.3`, moves only
 after you confirm, as a NuGet pin does: `u`, `U`, `a`, `A`, and `v` ask
 first, from the pin's project and from All Projects, naming every project
 whose pin would move. The moved declaration stays a pin. A pin does not
@@ -1038,7 +1038,10 @@ limit `u`: it moves to the newest version, as `a` does. `Ctrl+U` and
 An npm exact version, such as `1.2.3`, is not a pin. npm has no pin syntax of
 its own, and writes an exact version for every package under `save-exact`, so
 `u`, `a`, `Ctrl+U`, and `Ctrl+A` move it without asking, and it stays exact:
-`"react": "18.2.0"` becomes `"react": "19.3.1"`.
+`"react": "18.2.0"` becomes `"react": "19.3.1"`. Python's `==1.2.3` is not a
+pin either: `pip freeze` and the lockfile tools' exports write it for every
+package. It moves the same way, `requests==2.28.0` becoming
+`requests==2.34.2`.
 
 ### Add, remove, and inspect packages in another ecosystem
 
@@ -1257,7 +1260,7 @@ private registry is never sent.
 | LibMan | cdnjs, jsDelivr, and unpkg libraries, under their npm names. Vendored libraries only after the npm registry confirms a package by that name. | Filesystem libraries, and jsDelivr `gh/` libraries. |
 | Go | Public modules: not private, and checked against `sum.golang.org` or served by `proxy.golang.org`, whichever proxy Guget fetched them through. | Modules matching `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY`; modules from another proxy when `GOSUMDB` is off or names your own checksum database; workspace and replaced modules. |
 | Cargo | crates.io crates with a version in `Cargo.lock`. | Crates from another registry or from a replaced crates.io source; path and git dependencies. |
-| Python | PyPI packages with a version that a lockfile or an exact `==` pin gives, when PyPI is the only index the project installs that package from. | Every package that could come from another index, unless the lockfile records PyPI as its source. |
+| Python | PyPI packages with a version that a lockfile or an exact `==` requirement gives, when PyPI is the only index the project installs that package from. | Every package that could come from another index, unless the lockfile records PyPI as its source. |
 | Maven/Gradle | Artifacts that Maven Central, Google's Maven repository, or the Gradle Plugin Portal answered for, with a plain resolved version. | Artifacts found only in another repository, and Gradle plugins. |
 
 NuGet packages are never sent to OSV; their vulnerability data comes from

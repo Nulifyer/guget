@@ -145,12 +145,13 @@ type Dependency struct {
 	// not Manifest: the project file of a central package version, the props
 	// file of a global reference, an inherited POM. Empty means Manifest.
 	ReferenceOwner string `json:"referenceOwner,omitempty"`
-	// Pinned is true when the declaration names one exact version that the
-	// ecosystem's own bulk update never moves: Cargo "=1.2.3", Python
-	// "==1.2.3", NuGet "[1.2.3]". An npm exact version is not one: npm
-	// writes one for every package under save-exact. The TUI's keys ask
-	// before they move a pin; its update of every row shown, and the CLI's
-	// update --all, skip it.
+	// Pinned is true when the declaration names one exact version someone
+	// pinned on purpose: Cargo "=1.2.3", Python "===1.2.3", NuGet and Maven
+	// "[1.2.3]", Gradle strictly or "1.2.3!!". An exact version a tool
+	// writes by default is not one: npm's "1.2.3" under save-exact, or
+	// Python's "==1.2.3" from pip freeze. The TUI's keys ask before they
+	// move a pin; its update of every row shown, and the CLI's update
+	// --all, skip it.
 	Pinned bool `json:"pinned,omitempty"`
 	// Notes are detail lines the adapter writes about the declaration, such
 	// as a global reference or the central version an override replaces.

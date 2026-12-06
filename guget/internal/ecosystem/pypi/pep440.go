@@ -366,6 +366,16 @@ func (c constraint) exactPin() bool {
 		(c.alts[0][0].op == "==" || c.alts[0][0].op == "===" || (c.alts[0][0].op == "" && !c.alts[0][0].any))
 }
 
+// deliberatePin reports whether the spec is ===V alone, PEP 440's
+// arbitrary equality: a pin someone wrote on purpose, which no tool writes
+// by default. guget treats it as Dependency.Pinned, so u, U, a, and A ask
+// before they move it, and Ctrl+U and update --all leave it. ==V, which
+// pip freeze, uv export, and poetry export write for every package, moves
+// with u like any other requirement.
+func (c constraint) deliberatePin() bool {
+	return len(c.alts) == 1 && len(c.alts[0]) == 1 && c.alts[0][0].op == "==="
+}
+
 func (cl clause) matches(v Version) bool {
 	if cl.any {
 		return true
@@ -517,6 +527,13 @@ func floorClause(c constraint) (clause, bool) {
 			return clause{}, false
 		case cl.op == "==" || cl.op == ">=" || cl.op == "~=" || cl.op == "^" || cl.op == "~" || cl.op == "":
 			if found {
+				return clause{}, false
+			}
+			floor, found = cl, true
+		case cl.op == "===" && len(c.alts[0]) == 1:
+			// A deliberate pin moves to another version written the same
+			// way, when it names a version at all.
+			if _, err := ParseVersion(cl.text); err != nil {
 				return clause{}, false
 			}
 			floor, found = cl, true

@@ -148,13 +148,13 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - Each declaration gets its own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
    - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
 
-   **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `==1.2.3`, Maven `[1.2.3]`)
+   **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`). An exact version a tool writes by default, npm `1.2.3` or Python `==1.2.3`, is not a pin: it moves with every update and stays exact.
    - `update --all` skips them in every ecosystem (operation `skip (pinned)`, counted in `skipped`).
    - `update --file` refuses a NuGet pin with exit 4; other ecosystems move a pin in a `--file` manifest and keep its form.
    - Pass `--include-pinned` only when the user asked to move pins; the pin's form stays.
 
    **Updates in other ecosystems**
-   - A range keeps its style: `^1.2.3` becomes `^1.3.0`.
+   - A range keeps its style: `^1.2.3` becomes `^2.0.0`.
    - A version from a shared entry is changed in that entry.
    - A declaration guget cannot edit is left out with a warning; when none can be edited, the command exits 4.
 

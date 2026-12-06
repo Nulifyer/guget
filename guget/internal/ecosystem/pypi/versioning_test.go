@@ -74,8 +74,10 @@ func TestVersioningPrereleaseAndRelease(t *testing.T) {
 	}
 }
 
-// TestLoadMarksExactPins checks Pinned: ==X, ===X, and Poetry's bare X name
-// one version that pip, uv, and Poetry never move on a bulk upgrade.
+// TestLoadMarksExactPins checks Pinned: only ===X, PEP 440's arbitrary
+// equality, is a pin someone wrote on purpose. ==X and Poetry's bare X are
+// what pip freeze and the tools' exports write for every package, and move
+// with u like any other requirement.
 func TestLoadMarksExactPins(t *testing.T) {
 	dir := writeTree(t, map[string]string{
 		"requirements.txt": "requests==2.31.0\nurllib3===2.0.7\nidna>=3.4\nflask==3.*\ncertifi\n",
@@ -97,7 +99,7 @@ rich = "^13.7"
 			got[d.Name] = d.Pinned
 		}
 	}
-	want := map[string]bool{"requests": true, "urllib3": true, "idna": false, "flask": false, "certifi": false, "httpx": true, "rich": false}
+	want := map[string]bool{"requests": false, "urllib3": true, "idna": false, "flask": false, "certifi": false, "httpx": false, "rich": false}
 	for name, pinned := range want {
 		if p, ok := got[name]; !ok || p != pinned {
 			t.Errorf("%s: Pinned = %v (declared %v), want %v", name, p, ok, pinned)
