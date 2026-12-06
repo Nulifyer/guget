@@ -311,6 +311,27 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 		s.WriteString(styleYellow.Render("Installed version not usable") + "\n")
 		s.WriteString(detailText(strings.Join(installs, " ")+" v marks the versions that do.", w) + "\n\n")
 	}
+	if len(e.InstalledWarnings) > 0 {
+		// The package manager installs it with a warning; the row keeps
+		// its status, and u passes such versions over.
+		var warnings []string
+		for _, u := range e.InstalledWarnings {
+			reason := u.Reason
+			if reason == "" {
+				reason = notUsableReason(e.Row, u.Version)
+			}
+			if len(e.refs) > 1 && u.Project != "" {
+				reason = strings.TrimSuffix(reason, ".") + " (" + filepath.Base(u.Project) + ")."
+			}
+			warnings = append(warnings, reason)
+		}
+		installs := "The package manager installs it anyway, with a warning."
+		if tool := e.project().project.Tool; tool != "" {
+			installs = tool + " installs it anyway, with a warning."
+		}
+		s.WriteString(styleYellow.Render("Installed with a warning") + "\n")
+		s.WriteString(detailText(strings.Join(warnings, " ")+" "+installs, w) + "\n\n")
+	}
 	if len(e.Blockers) > 0 {
 		s.WriteString(styleYellowBold.Render("Update requirements") + "\n")
 		s.WriteString(styleText.Render("For "+e.Update+":") + "\n")

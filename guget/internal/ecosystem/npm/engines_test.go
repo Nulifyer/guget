@@ -79,6 +79,13 @@ func TestEnginesNodeJudgesVersions(t *testing.T) {
 	if got.Versions[0].Reason != "2.0.0 needs Node.js >=20, but this project's engines.node (>=18) includes 18.0.0." {
 		t.Errorf("reason = %q", got.Versions[0].Reason)
 	}
+	// npm installs them with an EBADENGINE warning, so an installed one
+	// stays usable.
+	for _, v := range got.Versions {
+		if v.WarnOnly != (v.Compat == ecosystem.Incompatible) {
+			t.Errorf("%s: compat %s, WarnOnly %v", v.Version, v.Compat, v.WarnOnly)
+		}
+	}
 	in := updates.Input{
 		V: Versioning{}, Versions: got.Versions, Recommended: got.Recommended,
 		Floors: []updates.Floor{{Version: "1.0.0", Spec: "^1.0.0"}},

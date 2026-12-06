@@ -410,8 +410,10 @@ that npm ships:
   compatible: for `"engines": { "node": ">=18" }`, a version that needs
   `>=20` or `^18.18.0`. npm passes over such versions for the Node.js in
   use when another one fits. `u` passes over them, and `a` still offers
-  them, labelled, with the reason in the detail panel. `v` marks them, and
-  an installed one is marked not usable. A version with no `engines.node`
+  them, labelled, with the reason in the detail panel. `v` marks them. An
+  installed one keeps its status, because npm only warns about it
+  (`EBADENGINE`); the detail panel says so under "Installed with a
+  warning". A version with no `engines.node`
   counts as compatible. Guget reads `engines` from the package document it
   already fetches, and never runs Node.js.
 - With `update-target` set to `stable`, `u` writes what `a` does. See

@@ -872,6 +872,12 @@ type PublishedVersion struct {
 	// engines.node range the project's own does not meet. The detail
 	// panel shows it for a version u or a passes over. Empty otherwise.
 	Reason string `json:"reason,omitempty"`
+	// WarnOnly is set on an Incompatible version that the package manager
+	// installs anyway, with a warning: npm only warns (EBADENGINE) about an
+	// engines.node range the Node.js in use does not meet. u still passes
+	// such a version over, but an installed one is not marked not usable;
+	// the detail panel shows Reason as a warning instead.
+	WarnOnly bool `json:"warnOnly,omitempty"`
 	// Requires are the dependencies the version declares, when the registry
 	// gives them in the same answer (NuGet dependency groups, with the
 	// target framework as Condition). Empty when not fetched.

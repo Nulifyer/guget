@@ -171,6 +171,10 @@ type Row struct {
 	Advisories, InstalledAdvisories []ecosystem.Advisory
 	Deprecated                      string
 	Unusable                        []Unusable
+	// InstalledWarnings are installed versions the projects' platforms do
+	// not meet but the package manager only warns about
+	// (PublishedVersion.WarnOnly): they keep the row's status.
+	InstalledWarnings []Unusable
 	// Blockers are the packages Update waits for (the [deps] tag), from
 	// an adapter that implements ecosystem.UpdateBlockers, for every
 	// project whose version of the package the update changes.
@@ -497,12 +501,18 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 			}
 			if rv.current != "" {
 				if pv, ok := findVersion(v, a.Versions, rv.current); ok && pv.Compat == ecosystem.Incompatible {
-					r.Unusable = append(r.Unusable, Unusable{Version: rv.current, Project: ref.Project.Manifest, Reason: pv.Reason})
+					installed := Unusable{Version: rv.current, Project: ref.Project.Manifest, Reason: pv.Reason}
+					if pv.WarnOnly {
+						r.InstalledWarnings = append(r.InstalledWarnings, installed)
+					} else {
+						r.Unusable = append(r.Unusable, installed)
+					}
 				}
 			}
 		}
 	}
 	slices.SortStableFunc(r.Unusable, func(a, b Unusable) int { return strings.Compare(a.Project, b.Project) })
+	slices.SortStableFunc(r.InstalledWarnings, func(a, b Unusable) int { return strings.Compare(a.Project, b.Project) })
 	switch {
 	case r.State == Loading:
 	case r.Problem != "":

@@ -242,6 +242,21 @@ func TestBuildUnusableInstall(t *testing.T) {
 	}
 }
 
+// An installed version the package manager installs with only a warning
+// (npm's engines.node) is listed apart and keeps the row's status.
+func TestBuildWarnOnlyInstall(t *testing.T) {
+	v := pypi.Versioning{}
+	p := project(pypiAdapter, "app", dep("pkg", "==2.0", "2.0", "https://pypi.org/simple/"))
+	vs := versions(v, "2.0~x")
+	vs[0].WarnOnly, vs[0].Reason = true, "2.0 needs more."
+	p.Assessments = []ecosystem.Assessment{{Versions: vs}}
+	r := model.Build(&model.Workspace{Projects: []*model.Project{p}}, model.View{Project: p}, "")[0]
+	want := []model.Unusable{{Version: "2.0", Project: "/w/app/manifest", Reason: "2.0 needs more."}}
+	if len(r.Unusable) != 0 || !slices.Equal(r.InstalledWarnings, want) || r.Status() != model.StatusCurrent {
+		t.Errorf("unusable %v warnings %v status %s", r.Unusable, r.InstalledWarnings, r.Status())
+	}
+}
+
 // A version in use that no source lists, newer than every listed one (a
 // typo such as 99.0.0), is unchecked, not current. A floor that was never
 // published itself, older than a listed version, is not.

@@ -448,6 +448,10 @@ func publishedList(doc *packument, name string, gate *releaseGate, now time.Time
 			Prerelease: e.v.IsPrerelease(), Unlisted: !allowed(e.raw),
 		}
 		out[i].Compat, out[i].Reason = node.compat(e.raw, nodeEngine(meta.Engines))
+		// npm installs such a version with an EBADENGINE warning (unless
+		// engine-strict is set): u passes it over, but an installed one
+		// stays usable.
+		out[i].WarnOnly = out[i].Compat == ecosystem.Incompatible
 	}
 	return out
 }

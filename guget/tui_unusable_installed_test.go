@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -47,5 +48,28 @@ func TestInstalledVersionTheFrameworksCannotUseIsFlagged(t *testing.T) {
 	m.rebuildPackageRows()
 	if a := rows()["A"]; a.statusIcon() != "!" || !strings.Contains(text.Strip(m.renderEcoDetail(a)), "Installed version not usable") {
 		t.Fatalf("All Projects A: icon=%q", a.statusIcon())
+	}
+}
+
+// An installed npm version whose engines.node the project's own does not
+// meet keeps its status, because npm only warns about it (EBADENGINE); the
+// detail says so instead.
+func TestInstalledVersionNpmOnlyWarnsAboutKeepsItsStatus(t *testing.T) {
+	m := detailTestApp(t)
+	dep := behindDependency("lib", "^2.0.0", "2.0.0")
+	dep.VersionOwner = "/w/web/package.json"
+	p := detailTestProject("web", "/w/web", dep)
+	reason := "2.0.0 needs Node.js >=20, but this project's engines.node (>=18) includes 18.0.0."
+	p.assessments[0].Versions = []ecosystem.PublishedVersion{{Version: "2.0.0", Compat: ecosystem.Incompatible, Reason: reason, WarnOnly: true}}
+	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{p}, false), "lib")
+	if icon := row.statusIcon(); icon == "!" {
+		t.Errorf("status icon %q: npm installs the version with a warning", icon)
+	}
+	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	if want := "Installed with a warning " + reason + " npm installs it anyway, with a warning."; !strings.Contains(detail, want) {
+		t.Errorf("detail lacks %q:\n%s", want, detail)
+	}
+	if strings.Contains(detail, "not usable") {
+		t.Errorf("detail calls the installed version not usable:\n%s", detail)
 	}
 }
