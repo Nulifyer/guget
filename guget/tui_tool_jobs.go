@@ -350,6 +350,8 @@ func (m *App) toolJobStatus(width int) string {
 			compose(short, "", tail(false, false, true), nil, alone),
 			compose(short, "", tail(false, false, false), nil, alone),
 			lead + " " + strings.Join(alone, sep),
+			// The step count goes before a word of the answer does.
+			m.ctx.Spinner.View() + " " + strings.Join(alone, sep),
 		} {
 			if style.Width(s) <= width {
 				return s

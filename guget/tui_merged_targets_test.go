@@ -339,6 +339,45 @@ func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
 // At 71 columns, with two restore jobs running, r's answer outranks the
 // other job's count and the command (Windows review polish 3), and R's
 // summary keeps its time when its parts must be cut.
+// At 70 columns a step count gives way to the answer rather than the
+// answer losing its last word ("2/2 r: … esc stops…", Windows review).
+func TestNarrowRowDropsTheStepCountBeforeTheAnswer(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _ := shownApp(t)
+	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 36})
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	job, _, _ := m.startToolJob("R", 2, "npm install", "web/package.json")
+	job.step = 2
+	m.refreshJob = job
+	now = now.Add(3 * time.Second)
+	m.setStatus("r: the restore is already running; esc stops it", false)
+	w := m.layoutWidth() - 4
+	room := w - m.scopeStripRoom(w) // as the footer gives it
+	line := text.Strip(m.toolJobStatus(room))
+	if !strings.Contains(line, "r: the restore is already running; esc stops it") || strings.Contains(line, "…") || text.StringWidth(line) > room {
+		t.Errorf("%d cells: %q", room, line)
+	}
+}
+
+// While package data loads after Ctrl+U, the loading line drops the
+// summary's per-ecosystem counts before it cuts the summary's way forward
+// ("…; r restor", Windows review).
+func TestLoadingLineDropsTheCountsBeforeCuttingTheSummary(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _ := shownApp(t)
+	m.HandleEvent(ui.ResizeEvent{Width: 138, Height: 36})
+	m.ctx.LoadingDone, m.ctx.LoadingTotal = 9, 15
+	m.eco.loadStarted = m.timeNow().Add(-time.Second)
+	m.ctx.StatusLine = "✓ Updated 9 packages (NuGet 4 · Go 5) in 1s · skipped 1 pinned, 6 still loading; r restores"
+	w := m.layoutWidth() - 4
+	room := w - m.scopeStripRoom(w)
+	line := text.Strip(m.loadingLine(room))
+	if !strings.HasSuffix(line, "6 still loading; r restores") || strings.Contains(line, "…") || text.StringWidth(line) > room {
+		t.Errorf("%d cells: %q", room, line)
+	}
+}
+
 func TestNarrowRowKeepsTheAnswerAndTheTime(t *testing.T) {
 	initTheme("auto-dark", true)
 	m, _ := shownApp(t)

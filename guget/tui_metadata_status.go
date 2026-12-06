@@ -181,11 +181,25 @@ func (m *App) loadingLine(width int) string {
 		tail = append(tail, styleAccent.Render(toolrun.FormatDuration(elapsed.Truncate(time.Second))))
 	}
 	tail = append(tail, m.busyTail()...)
-	if m.ctx.StatusLine != "" {
-		tail = append(tail, statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr).Render(m.ctx.StatusLine))
+	// The status that the load follows, such as Ctrl+U's summary, in
+	// shorter forms: its asides go first ("(NuGet 4 · Go 5)"), then it
+	// is fitted to the room left, keeping its way forward ("; r
+	// restores"), rather than the row cutting its end.
+	statuses := []string{""}
+	if status := m.ctx.StatusLine; status != "" {
+		statuses = []string{status}
+		if bare := dropAsides(status); bare != status {
+			statuses = append(statuses, bare)
+		}
+	}
+	render := func(status string) []string {
+		if status == "" {
+			return tail
+		}
+		return append(slices.Clone(tail), statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr).Render(status))
 	}
 	hosts := m.waitingSources()
-	for n := len(hosts); n >= 0; n-- {
+	parts := func(n int) []string {
 		parts := []string{lead}
 		if n > 0 {
 			waiting := "waiting for " + strings.Join(hosts[:n], ", ")
@@ -194,12 +208,23 @@ func (m *App) loadingLine(width int) string {
 			}
 			parts = append(parts, styleAccent.Render(waiting))
 		}
-		line := strings.Join(append(parts, tail...), sep)
-		if style.Width(line) <= width || n == 0 {
-			return line
+		return parts
+	}
+	for n := len(hosts); n >= 0; n-- {
+		for _, status := range statuses {
+			if line := strings.Join(append(parts(n), render(status)...), sep); style.Width(line) <= width {
+				return line
+			}
 		}
 	}
-	return lead
+	shortest := statuses[len(statuses)-1]
+	if shortest != "" {
+		before := strings.Join(append(parts(0), tail...), sep) + sep
+		if room := width - style.Width(before); room >= 24 {
+			return before + statusStyle(m.ctx.StatusLine, m.ctx.StatusIsErr).Render(fitStatus(shortest, room))
+		}
+	}
+	return strings.Join(append(parts(0), render(shortest)...), sep)
 }
 
 // joinLoadFailure is an action's result, prior, with the load's failure
