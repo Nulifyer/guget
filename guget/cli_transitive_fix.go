@@ -209,13 +209,16 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		}
 	}
 	steps := planEcoRestore(route.projects, touched, changed)
+	plan := r.ecoMutationPlan(changes, moves, steps, touched, route.projects, partial)
+	plan.items, plan.columns = doc.Fixes, fixColumns
+	// A parent update or an override edits a manifest, whose lockfile
+	// follows as after any edit.
+	refreshes := plan.bringLockfilesAlong(doc, args, touched, nil, packageID, "")
 	if len(steps) > 0 && !args.bools["restore"] && len(changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), touched[0].project.Ecosystem))
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), refreshes, touched[0].project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	plan := r.ecoMutationPlan(changes, moves, steps, touched, route.projects, partial)
-	plan.items, plan.columns = doc.Fixes, fixColumns
 	return plan, ExitSuccess
 }
 

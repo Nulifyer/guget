@@ -64,6 +64,11 @@ type mutationPlan struct {
 	// moves are the lockfile-only updates (ecosystem.Update.Commands), run
 	// in order after the edits are written.
 	moves []lockfileRefresh
+	// refresh plans, once the edits are written, the lockfile-only
+	// updates they need, run after moves (bringLockfilesAlong); nil runs
+	// none. refreshRow is the plan row of one.
+	refresh    func() []lockfileRefresh
+	refreshRow func(lockfileRefresh) nuget.PlanRow
 	// projects are every loaded project of the other ecosystems, to name
 	// the moves' restore rows.
 	projects []*ecoProject
@@ -218,6 +223,34 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 			doc.Error = &message
 		}
 	}
+	if plan.refresh != nil && len(result.Changed) > 0 {
+		// The edits bring their lockfiles along, planned from the files
+		// as written.
+		steps := plan.refresh()
+		for _, step := range steps {
+			if row := plan.refreshRow(step); !slices.Contains(doc.Changes, row) {
+				doc.Changes = append(doc.Changes, row)
+			}
+		}
+		rows, refreshCode := r.refreshLockfiles(ctx, steps, plan.projects)
+		for i, row := range rows {
+			if row.Status == "succeeded" && !slices.Contains(doc.Changed, steps[i].path) {
+				doc.Changed = append(doc.Changed, steps[i].path)
+				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, steps[i].path)
+			}
+		}
+		if refreshCode == ExitInterrupted {
+			return refreshCode
+		}
+		if refreshCode != ExitSuccess {
+			code = refreshCode
+			doc.Status = "failed"
+			inv.failure = lockfileBehindFailure(doc.Workspace, steps, rows)
+			fmt.Fprintf(r.stderr, "guget: %s\n", inv.failure)
+			message := inv.failure
+			doc.Error = &message
+		}
+	}
 	if len(doc.Changed) == 0 {
 		fmt.Fprintln(r.stderr, "no changes needed")
 	} else if code == ExitSuccess {
@@ -245,6 +278,34 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		return ExitPartial
 	}
 	return code
+}
+
+// lockfileBehindFailure says which lockfiles an edit left behind when
+// their lockfile-only update failed, rows being how steps ran, and how to
+// bring them along: the edit stays.
+func lockfileBehindFailure(workspace string, steps []lockfileRefresh, rows []restoreRow) string {
+	var failed []lockfileRefresh
+	for i, row := range rows {
+		if row.Status == "failed" {
+			failed = append(failed, steps[i])
+		}
+	}
+	if len(failed) == 0 {
+		return restoreFailure(rows)
+	}
+	var names []string
+	restore := "guget restore"
+	for _, step := range failed {
+		names = append(names, relOrAbs(workspace, step.path))
+		if len(step.manifests) > 0 {
+			restore += " --file " + relOrAbs(workspace, step.manifests[0])
+		}
+	}
+	if len(failed) == 1 {
+		dir := relOrAbs(workspace, failed[0].commands[0].Dir)
+		return fmt.Sprintf("the edit is saved, but %s is behind it: %s failed; run it again in %s, or restore with %s", names[0], failed[0].String(), dir, restore)
+	}
+	return fmt.Sprintf("the edit is saved, but %d lockfiles are behind it (%s): their updates failed; restore with %s", len(failed), strings.Join(names, ", "), restore)
 }
 
 // planNuGetMutation plans add, update, or remove for .NET projects.

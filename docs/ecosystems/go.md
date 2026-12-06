@@ -400,9 +400,11 @@ deprecated module shows its deprecation message.
 5. `go mod download`, when the module does not vendor, which fills the
    module cache so the build needs no network. No code runs.
 
-When the TUI's `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a
-version, Guget runs steps 1 to 4 right after the edit, without the
-download.
+After an add, a removal, or an update edits a `go.mod`, in the TUI or with
+`guget add`, `update`, or `remove` without `--restore`, Guget runs steps 1
+to 4 right after the edit, without the download. Guget plans them from `go.mod`
+as written, so `go get` fetches the version an update wrote and the module
+an add declared.
 
 Every command runs with `GOTOOLCHAIN=local`, so the go command never
 downloads the toolchain a `go.mod` asks for. A module with requirements but

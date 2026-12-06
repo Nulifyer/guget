@@ -167,6 +167,10 @@ func init() {
 	})
 }
 
+// mutationLockfileNote is what add, update, and remove do to lockfiles,
+// as the TUI's edits do.
+const mutationLockfileNote = "After an edit of another ecosystem's manifest, guget brings its lockfile along with the package manager's lockfile-only command, as the TUI does: npm install --package-lock-only --ignore-scripts, pnpm install --lockfile-only, cargo update --workspace, uv lock, poetry lock, go mod tidy, and so on. It runs no install scripts and installs nothing, except that Yarn 1, which has no lockfile-only mode, fills node_modules; the plan lists it as refresh lockfile, and a dry run runs nothing. Gradle's lock update, which runs the build script, and LibMan's restore wait for guget restore, and a .NET project's edit for dotnet restore. --restore runs the full restore in its place. A failed lockfile update keeps the edit and exits 6."
+
 func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec := cliVerbSpec{Name: verb, Order: order, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
 	scope := []cliFlagSpec{{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "edit this discovered project, relative to --project"}}
@@ -186,7 +190,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
 		spec.Notes = append(spec.Notes,
 			"Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the latest stable version instead. In a central package management workspace the version must be available from the NuGet sources of every project that takes its version from Directory.Packages.props.",
-			"For other ecosystems the version is checked against the registries the manifest uses: exit status 3 means no registry answered, and 4 means the version is not published or PACKAGE is already declared in that section. guget edits manifests only; --restore then updates their lockfiles with the package manager, or runs libman restore.",
+			"For other ecosystems the version is checked against the registries the manifest uses: exit status 3 means no registry answered, and 4 means the version is not published or PACKAGE is already declared in that section.",
 			"--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source. A name the manifest cannot use exits 1 and lists the ones it can; other ecosystems pick the source from their configuration and exit 1 for any --source.")
 	case "update":
 		spec.Summary = "update one package, or every outdated package, in --file targets or --all"
@@ -194,7 +198,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI; one with nothing newer is left unchanged. --latest moves it to the latest stable version, as a does. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. Exact pins (NuGet [1.2.3], Cargo =1.2.3, Python ==1.2.3) are skipped by --all unless --include-pinned is given; NuGet also refuses one named with --file, while other ecosystems move it keeping its form.\n\nWithout PACKAGE, update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest to the latest stable version: the packages guget list --outdated --direct reports. Exact pins are skipped unless --include-pinned is given. Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Notes = append(spec.Notes,
-			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0. guget edits their manifests only; --restore then updates their lockfiles with the package manager, as guget restore does.",
+			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0.",
 			"A PACKAGE that no project in scope declares but one resolves (npm, Cargo, Go, Python, Maven/Gradle) gets a fix plan instead: every way to move it past its known vulnerabilities, or to --version, best first: a lockfile move, an update of the package requiring it (inside its range, then past it, labelled major), then an override. update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. A package with no known vulnerability is left alone; one whose every fix is refused exits 4.",
 			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and the version was chosen from the rest, or, without PACKAGE, that some packages were updated and others failed. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
@@ -203,7 +207,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		spec.Summary = "remove a package from --file targets or --all"
 		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
 		spec.Notes = append(spec.Notes,
-			"Exit status 4 means the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files. For other ecosystems --restore then updates the lockfiles with the package manager.")
+			"Exit status 4 means the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files.")
 		extra = append(extra, flagEcosystem)
 		scope[0].Description = "remove from this discovered project or manifest, relative to --project"
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
@@ -211,10 +215,11 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	}
 	spec.Flags = joinFlags(workspaceFlags(), scope, selectors, extra, []cliFlagSpec{
 		{Name: "dry-run", Description: "print the planned changes without writing files"},
-		{Name: "restore", Description: "after a successful edit, run dotnet restore for the targets and every project the edit affects, or update the lockfiles of other ecosystems' projects (libman restore for LibMan)"},
+		{Name: "restore", Description: "after a successful edit, restore the targets as guget restore does, in place of the lockfile update: dotnet restore for the targets and every project the edit affects, or another ecosystem's install (npm install, uv sync, cargo fetch, libman restore)"},
 		interactiveMutationFlag(verb),
 	}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags())
 	spec.Notes = append([]string{"A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}, spec.Notes...)
+	spec.Notes = append(spec.Notes, mutationLockfileNote)
 	spec.Validate = func(inv *cliInvocation) error { return validateMutation(verb, inv) }
 	spec.Row = func(inv *cliInvocation) any {
 		if inv.args.bools["dry-run"] {

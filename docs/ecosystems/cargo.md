@@ -348,9 +348,8 @@ Advisories come from OSV, for crates.io crates that `Cargo.lock` pins.
 
 ## Restore and update Cargo.lock
 
-Guget edits manifests only. `r` in the TUI, `guget restore`, and
-`--restore` on `add`, `update`, and `remove` run this in the folder that
-holds `Cargo.lock`:
+`r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
+`remove` run this in the folder that holds `Cargo.lock`:
 
 ```bash
 cargo update --workspace
@@ -363,8 +362,9 @@ resolves added and removed crates. Other locked crates keep their versions.
 cache, without building: no build script runs. A project without
 `Cargo.lock` runs `cargo fetch` alone, which creates the lockfile.
 
-When the TUI's `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a
-version, Guget runs `cargo update --workspace` alone right after the edit.
+After an add, a removal, or an update edits a `Cargo.toml`, in the TUI or
+with `guget add`, `update`, or `remove` without `--restore`, Guget runs
+`cargo update --workspace` alone right after the edit.
 
 When a project with dependencies has no `Cargo.lock`, Guget warns when it
 loads the project. Without a lockfile, installed versions are unknown and

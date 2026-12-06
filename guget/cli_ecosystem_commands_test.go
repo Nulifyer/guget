@@ -92,7 +92,9 @@ func TestUpdateChoosesTheEcosystemThatDeclaresThePackage(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Changes) != 1 || plan.Changes[0].Path != manifest || plan.Changes[0].Version != "1.2.0" || plan.Changes[0].Package != "shared" {
+	// The edit brings package-lock.json along.
+	if len(plan.Changes) != 2 || plan.Changes[0].Path != manifest || plan.Changes[0].Version != "1.2.0" || plan.Changes[0].Package != "shared" ||
+		plan.Changes[1] != (nuget.PlanRow{Operation: lockfileRefreshOperation, Package: "shared", Version: "1.2.0", Path: filepath.Join(root, "web", "package-lock.json")}) {
 		t.Fatalf("changes = %+v", plan.Changes)
 	}
 

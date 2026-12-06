@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -149,9 +150,10 @@ func TestTransitiveFixBumpsTheParentWhenItsSpecBlocks(t *testing.T) {
 	if !plan.Fixes[0].Chosen || plan.Fixes[0].Major || !plan.Fixes[1].Major {
 		t.Errorf("fixes = %+v; the update inside ^4.17.0 is chosen and the one to 5 is labelled major", plan.Fixes)
 	}
-	// Applying it edits package.json alone: express's update stays inside
-	// its range, so npm moves it in the lockfile; the plan says so.
-	if len(plan.Changes) != 1 || plan.Changes[0].Operation != bumpParentOperation || plan.Changes[0].Package != "express" {
+	// Applying it edits package.json, and package-lock.json follows the
+	// edit, as after any manifest edit; the plan says so.
+	if len(plan.Changes) != 2 || plan.Changes[0].Operation != bumpParentOperation || plan.Changes[0].Package != "express" ||
+		plan.Changes[1].Operation != lockfileRefreshOperation || filepath.Base(plan.Changes[1].Path) != "package-lock.json" {
 		t.Errorf("changes = %+v", plan.Changes)
 	}
 }
@@ -189,8 +191,11 @@ func TestTransitiveOverrideWritesPackageJSON(t *testing.T) {
 	if string(data) != want {
 		t.Errorf("package.json =\n%s\nwant\n%s", data, want)
 	}
-	if !strings.Contains(stderr, "Guget changes manifests only") {
-		t.Errorf("no lockfile hint: %s", stderr)
+	if !strings.Contains(stderr, "Guget brings package-lock.json along; to install, restore web with --restore") {
+		t.Errorf("no restore hint: %s", stderr)
+	}
+	if !slices.Contains(plan.Changed, filepath.Join(root, "web", "package-lock.json")) {
+		t.Errorf("changed = %q; package-lock.json follows the override", plan.Changed)
 	}
 }
 

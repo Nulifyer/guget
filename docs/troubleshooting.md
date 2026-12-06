@@ -172,8 +172,11 @@ selected project's ecosystem.
 - The package is declared in more than one ecosystem, such as a NuGet
   package and an npm package with the same name. Pass `--ecosystem`.
 
-Guget edits manifests only. After an add or remove, run `guget restore` or
-press `r` in the TUI to bring the lockfile along, or pass `--restore`.
+After an add, update, or remove, Guget brings the lockfile along with the
+package manager's lockfile-only command, and installs nothing. To install,
+run `guget restore`, press `r` in the TUI, or pass `--restore`. When that
+lockfile command fails, the edit stays and the lockfile is behind it: the
+error names the command, which you can run again, or restore the project.
 
 ## JSON listing is partial or has no restored version
 

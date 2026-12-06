@@ -174,7 +174,7 @@ func TestLibManRestoresLibrariesRatherThanALockfile(t *testing.T) {
 	if got := ecoRefreshRefusal(vendored); got != "Site has no libman.json libraries to restore" {
 		t.Errorf("refusal = %q", got)
 	}
-	hint := lockfileHint(ws, steps, ecosystem.LibMan)
+	hint := lockfileHint(ws, steps, nil, ecosystem.LibMan)
 	if want := "Guget changes manifests only; restore Web's LibMan libraries with --restore, or later with guget restore --file Web/libman.json"; hint != filepath.FromSlash(want) && hint != want {
 		t.Errorf("hint = %q", hint)
 	}

@@ -401,9 +401,10 @@ so restore only a project you trust. Opening a project runs nothing. A
 project with requirements files only gets its lockfile update below, and a
 requirements file Guget found no compile command for has no restore.
 
-Guget edits manifests only. When the TUI's `u`, `a`, `U`, `A`, `v`,
-`Ctrl+U`, or `Ctrl+A` change a version, Guget then updates the lockfile
-alone, with the tool's lock command, in the same folder:
+Guget edits manifests itself. After an add, a removal, or an update changes
+one, in the TUI or with `guget add`, `update`, or `remove` without
+`--restore`, Guget updates the lockfile alone, with the tool's lock
+command, in the same folder:
 
 | Lockfile | Command |
 | --- | --- |

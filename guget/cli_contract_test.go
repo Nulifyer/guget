@@ -57,7 +57,17 @@ func runCLIWith(t *testing.T, runtime *cliRuntime, args ...string) (ExitCode, st
 
 func runHermetic(t *testing.T, args ...string) (ExitCode, string, string) {
 	t.Helper()
-	return runCLIWith(t, &cliRuntime{}, args...)
+	return runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, args...)
+}
+
+// hermeticRefresh runs no package manager: a lockfile update or restore
+// succeeds without running anything. A test that put a fake tool on PATH
+// (installFakeTool) gets nil, which runs it.
+func hermeticRefresh() func(context.Context, lockfileRefresh, io.Writer) error {
+	if os.Getenv("GUGET_FAKE_TOOL") != "" {
+		return nil
+	}
+	return func(context.Context, lockfileRefresh, io.Writer) error { return nil }
 }
 
 func TestVerbSpecFlagsAreDocumentedAndCompleted(t *testing.T) {

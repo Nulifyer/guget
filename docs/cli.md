@@ -603,12 +603,13 @@ message names the newest one. When no registry answers, the command exits 3. A
 deprecated, yanked, or retracted version is added with a warning. A package
 already declared in that section exits 4.
 
-Guget edits the manifest only. `--restore` then restores the project with its
-package manager, as `update --restore` and `guget restore` do: `npm install`,
-for example, which updates the lockfile and installs. Without it, a warning
-names the `guget restore` command that brings the project along. LibMan has no
-lockfile: `--restore` runs `libman restore`, which puts the library files the
-manifest names on disk.
+After the edit, `add` brings the lockfile along, as `update` and `remove` do;
+see [lockfiles after an edit](#lockfiles-after-an-edit). `--restore` restores
+the project with its package manager instead, as `guget restore` does:
+`npm install`, for example, which updates the lockfile and installs. Without
+it, a warning names the `guget restore` command that installs later. LibMan
+has no lockfile: `--restore` runs `libman restore`, which puts the library
+files the manifest names on disk.
 
 ## Remove a package
 
@@ -638,17 +639,17 @@ declare the package is left alone, as NuGet's `remove` leaves such a project.
 `remove` exits 4 when a declaration cannot be removed by editing the target's
 own files, such as a Go module that code still imports, a Maven parent POM or
 BOM import, or a vendored client library. When two declarations share one file,
-a warning says to run the command again for the second. `--restore` restores
-the projects afterward.
+a warning says to run the command again for the second. The lockfile then
+follows the edit, as after `add`; `--restore` restores the projects instead.
 
 Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, `refresh lockfile` for the lockfile-only update that follows a manifest edit (see [lockfiles after an edit](#lockfiles-after-an-edit)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
-| `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
-| `path` | File the operation edits. |
+| `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. For `refresh lockfile`, the version the manifest now asks for, or an empty string when the update wrote several. |
+| `path` | File the operation edits: for `update lockfile` and `refresh lockfile`, the lockfile. |
 
 ## Restore projects
 
@@ -984,11 +985,12 @@ plan lists such a move with the operation `update lockfile` and the lockfile
 as its path; a dry run runs nothing. The command runs without `--restore`,
 because it is the update, and a failed one exits 6.
 
-Every other `update` edits only the manifest. A warning names the project and
-suggests `--restore`, which then restores it, as `r` does: `npm install`, for
-example. A failed restore exits 6 after the edit. The TUI's `u` and `a`
-update the lockfile themselves right after the edit; the CLI leaves that to
-`--restore` or `guget restore`. When no registry supplies the
+Every other `update` edits the manifest, then brings the lockfile along, as
+the TUI's `u` and `a` do; see
+[lockfiles after an edit](#lockfiles-after-an-edit). A warning names the
+project and suggests `--restore`, which restores it instead, as `r` does:
+`npm install`, for example. A failed restore exits 6 after the edit. When no
+registry supplies the
 package, `update` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
 exits 7.
@@ -1031,7 +1033,7 @@ installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
 it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
 update `fix: update parent`, and an override `fix: override`. A manifest edit
-suggests `--restore`, as other updates do.
+brings the lockfile along and suggests `--restore`, as other updates do.
 
 What each ecosystem can do:
 
@@ -1056,6 +1058,49 @@ A package with no known vulnerability is left alone with a warning, and the
 command exits 0; pass `--version` to move it anyway. A package that no
 project in scope resolves exits 4, as does one whose every fix is refused.
 A failed lockfile move exits 6.
+
+### Lockfiles after an edit
+
+When `add`, `update`, or `remove` edits another ecosystem's manifest, Guget
+brings that project's lockfile along right after the edit, with the package
+manager's lockfile-only command, as the TUI does after an edit. It runs no
+install scripts and installs nothing; only Yarn 1, which has no lockfile-only
+mode, fills `node_modules`. Workspace members that share a lockfile share one
+run.
+
+| Lockfile | Command |
+| --- | --- |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts` |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
+| `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
+| `yarn.lock` (yarn 1) | `yarn install --ignore-scripts` |
+| `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
+| `go.sum` | `go mod tidy`, then `go get` for a module the edit names that no code imports yet, then `go mod vendor` or `go work vendor` when the module vendors. Planned from `go.mod` as written. |
+| `Cargo.lock` | `cargo update --workspace` |
+| `uv.lock` | `uv lock` |
+| `poetry.lock` | `poetry lock`, or `poetry lock --no-update` for a Poetry 1 lockfile. |
+| `pdm.lock` | `pdm lock --update-reuse` |
+| A requirements file compiled from a `.in` file | The recorded `pip-compile` or `uv pip compile` command. |
+
+Gradle's lock update runs the build script and LibMan's restore writes the
+library files, so neither runs after an edit; `--restore` or `guget restore`
+runs them. A project without a lockfile gets none until it is restored. A
+.NET project keeps its own flow: the edit waits for `--restore` or
+`guget restore`.
+
+The plan lists each lockfile with the operation `refresh lockfile`, the
+package, the version the manifest now asks for, and the lockfile as its path.
+A dry run lists it and runs nothing. With `--restore`, the restore runs in
+its place and the plan has no such row. A lockfile the command updated is in
+`changed`, and the tool's output goes to stderr. The command has the
+`tool-timeout` limit, as a restore does.
+
+When the command fails, the edit stays, the command exits 6, `status` is
+`failed`, and `error` says which lockfile is behind and how to bring it along:
+
+```text
+the edit is saved, but web/package-lock.json is behind it: npm install --package-lock-only --ignore-scripts failed; run it again in web, or restore with guget restore --file web/package.json
+```
 
 ### Restore other ecosystems
 

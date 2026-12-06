@@ -160,14 +160,21 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: nuget.PinnedSkipOperation, Package: dep.Name, Version: dep.Spec, Path: dep.VersionOwner})
 	}
 	doc.Skipped = up.skipped + len(up.pins)
-	touched := touchedByUpdate(up.changeRefs, projects, nil)
+	pending := pendingChanges{}
+	touched := touchedByUpdate(up.changeRefs, projects, pending.add)
 	steps := planEcoRestore(projects, touched, nil)
+	plan := r.ecoMutationPlan(up.changes, up.moves, steps, touched, projects, partial)
+	written := ""
+	if versions := slices.Compact(slices.Sorted(slices.Values(up.changeVersions))); len(versions) == 1 {
+		written = versions[0]
+	}
+	refreshes := plan.bringLockfilesAlong(doc, args, touched, pending, packageID, written)
 	if len(steps) > 0 && !args.bools["restore"] && len(up.changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), up.edited[0].project.project.Ecosystem))
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), refreshes, up.edited[0].project.project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.ecoMutationPlan(up.changes, up.moves, steps, touched, projects, partial), ExitSuccess
+	return plan, ExitSuccess
 }
 
 // assessToolPicks asks the registries about the declarations an explicit
@@ -215,6 +222,41 @@ func assessToolPicks(ctx context.Context, inv *cliInvocation, packageID string, 
 // spec that the package manager makes in the lockfile alone, leaving the
 // manifest as it is.
 const lockfileMoveOperation = "update lockfile"
+
+// lockfileRefreshOperation marks a plan row for the lockfile-only update
+// that follows a manifest edit in another ecosystem, as the TUI runs it
+// after an edit (editRefreshes): npm install --package-lock-only
+// --ignore-scripts, cargo update --workspace, uv lock. It brings the
+// lockfile in line with the edited manifests and installs nothing.
+const lockfileRefreshOperation = "refresh lockfile"
+
+// bringLockfilesAlong makes plan update the lockfiles of touched once its
+// manifest edits are written, lockfile only and with no install scripts,
+// as the TUI's edits do. It lists each lockfile in doc as a plan row for
+// name, at version, the version the manifests now ask for (empty for a
+// removal), and returns the lockfile updates as planned now, from the
+// projects as loaded. They are planned again after the write, from the
+// files as written (editRefreshesAsWritten), and a lockfile only that
+// plan names gets its row then. --restore runs the full restore instead,
+// and a plan that edits no manifest runs nothing: both return nil.
+// pending names the dependencies the edits change, for the adapters.
+func (plan *mutationPlan) bringLockfilesAlong(doc *planDocument, args cliArgs, touched []*ecoProject, pending pendingChanges, name, version string) []lockfileRefresh {
+	if args.bools["restore"] || len(plan.changes) == 0 {
+		return nil
+	}
+	plan.refreshRow = func(step lockfileRefresh) nuget.PlanRow {
+		return nuget.PlanRow{Operation: lockfileRefreshOperation, Package: name, Version: version, Path: step.path}
+	}
+	refreshes := editRefreshes(touched, pending)
+	for _, step := range refreshes {
+		if row := plan.refreshRow(step); !slices.Contains(doc.Changes, row) {
+			doc.Changes = append(doc.Changes, row)
+		}
+	}
+	root, projects := doc.Workspace, plan.projects
+	plan.refresh = func() []lockfileRefresh { return editRefreshesAsWritten(root, projects, touched, pending) }
+	return refreshes
+}
 
 // ecoMutationPlan is a plan made through the ecosystem adapters: the file
 // changes, the lockfile-only moves, and the restore --restore runs once the
@@ -386,9 +428,12 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 	return mutationRoute{nugetFiles: &rest}, ExitSuccess
 }
 
-// lockfileHint says which lockfiles an update leaves behind and how to bring
-// them along: --restore now, or a restore command for later.
-func lockfileHint(workspace string, steps []lockfileRefresh, id ecosystem.ID) string {
+// lockfileHint says how to restore the projects an edit touched, whose
+// restore steps are steps: --restore now, or a restore command for later.
+// refreshes are the lockfile-only updates the edit runs itself
+// (bringLockfilesAlong); without them, the edit leaves the lockfiles
+// behind, and the hint names them.
+func lockfileHint(workspace string, steps, refreshes []lockfileRefresh, id ecosystem.ID) string {
 	var lockfiles []string
 	restore := "guget restore --all --ecosystem " + string(id)
 	if len(steps) <= 3 {
@@ -403,6 +448,16 @@ func lockfileHint(workspace string, steps []lockfileRefresh, id ecosystem.ID) st
 		}
 	}
 	what := strings.Join(lockfiles, ", ")
+	if len(refreshes) > 0 {
+		// The edit brings its lockfiles along; restoring installs.
+		var updated []string
+		for _, step := range refreshes {
+			if !slices.Contains(updated, step.lockfile) {
+				updated = append(updated, step.lockfile)
+			}
+		}
+		return fmt.Sprintf("Guget brings %s along; to install, restore %s with --restore, or later with %s", strings.Join(updated, ", "), what, restore)
+	}
 	verb := steps[0].verb()
 	if len(steps) > 1 && !steps[0].restores {
 		what = fmt.Sprintf("%d lockfiles (%s)", len(steps), what)

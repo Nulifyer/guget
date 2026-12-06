@@ -110,7 +110,8 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 		t.Errorf("a lockfile move needs no lockfile hint: %s", stderr)
 	}
 
-	// Past the requirement the manifest moves, and cargo does not run.
+	// Past the requirement the manifest moves, and Cargo.lock follows the
+	// edit with cargo's lockfile-only update.
 	code, _, stderr = runHermetic(t, append(args, "--version", "2.0.0")...)
 	if code != ExitSuccess {
 		t.Fatalf("update past the requirement: code %d: %s", code, stderr)
@@ -118,8 +119,8 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 	if data, _ := os.ReadFile(manifest); !strings.Contains(string(data), `serde = "2.0.0"`) {
 		t.Errorf("Cargo.toml:\n%s", data)
 	}
-	if got := recordedCalls(t, calls); len(got) != 1 {
-		t.Errorf("cargo ran again: %q", got)
+	if got := recordedCalls(t, calls); len(got) != 2 || got[1] != root+"\tcargo update --workspace" {
+		t.Errorf("cargo ran %q; want the move, then cargo update --workspace", got)
 	}
 }
 

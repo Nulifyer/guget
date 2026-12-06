@@ -152,7 +152,11 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		warnings = append(warnings, fmt.Sprintf("%d more target(s) share a file this add writes; run the command again to add %s to them", plan.again, name))
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
-	return r.finishEcoEdit(inv, doc, plan, projects, warnings), ExitSuccess
+	pending := pendingChanges{}
+	for i, p := range targets {
+		pending.addName(p.project.Manifest, name, kinds[i])
+	}
+	return r.finishEcoEdit(inv, doc, plan, projects, warnings, pending, name, version), ExitSuccess
 }
 
 // planEcoRemoveCommand plans deleting each declaration of PACKAGE in
@@ -175,17 +179,20 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this removal writes; run the command again to remove them", plan.again, packageID))
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
-	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings), ExitSuccess
+	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings, nil, packageID, ""), ExitSuccess
 }
 
-// finishEcoEdit adds the lockfile hint to an add or remove plan and makes
-// it a mutationPlan.
-func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, plan ecoChangePlan, projects []*ecoProject, warnings []string) mutationPlan {
-	steps := planEcoRestore(projects, plan.touched, nil)
-	if len(steps) > 0 && !inv.args.bools["restore"] && len(plan.changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), plan.touched[0].project.Ecosystem))
+// finishEcoEdit makes an add or remove plan a mutationPlan that brings
+// the lockfiles along (bringLockfilesAlong) for name at version, and adds
+// the restore hint. pending names the dependencies the edits change.
+func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, change ecoChangePlan, projects []*ecoProject, warnings []string, pending pendingChanges, name, version string) mutationPlan {
+	steps := planEcoRestore(projects, change.touched, nil)
+	plan := r.ecoMutationPlan(change.changes, nil, steps, change.touched, projects, false)
+	refreshes := plan.bringLockfilesAlong(doc, inv.args, change.touched, pending, name, version)
+	if len(steps) > 0 && !inv.args.bools["restore"] && len(change.changes) > 0 {
+		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), refreshes, change.touched[0].project.Ecosystem))
 	}
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
-	return r.ecoMutationPlan(plan.changes, nil, steps, plan.touched, projects, false)
+	return plan
 }
