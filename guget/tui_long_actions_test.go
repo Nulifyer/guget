@@ -621,6 +621,26 @@ func TestDroppedChangesSurviveANarrowStopSummary(t *testing.T) {
 	}
 }
 
+// At 140 columns the stop summary with a dropped change fits whole: the
+// summary makes room for the dropped note rather than the row cutting a
+// word (Linux review N3: "0 of 3 projects resto…").
+func TestStopSummaryMakesRoomForTheDroppedChange(t *testing.T) {
+	m, _ := shownApp(t) // several ecosystems: the row shares its width with the filter
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
+	failed := restoreOutcome(restoreResultMsg{projects: 2, done: 1, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"Shop.Api.Tests.csproj"}})
+	m.jobBatch = &jobBatch{since: m.timeNow(), outcomes: []jobOutcome{failed}}
+	m.droppedOnStop = []string{"Newtonsoft.Json"}
+	stopped := lockfileOutcome(lockfilesRefreshedMsg{runs: 3, planned: 3, allRestore: true, stopped: true, stoppedCommand: "npm install --no-audit --no-fund", stoppedTarget: "src/client/package-lock.json", stoppedAfter: 63 * time.Second}, "■ Stopped npm install", false)
+	m.finishJob(stopped)
+	status := m.ctx.StatusLine
+	if strings.Contains(status, "…") || !strings.Contains(status, "1 queued change dropped") || !strings.HasSuffix(status, "l for logs") {
+		t.Errorf("status %q", status)
+	}
+	if w := text.StringWidth(status); w > m.statusRoom() {
+		t.Errorf("status is %d wide, room %d: %q", w, m.statusRoom(), status)
+	}
+}
+
 // With two jobs, the running line names the other one when it fits, and
 // counts it when it does not.
 func TestRunningLineNamesTheOtherJob(t *testing.T) {

@@ -47,6 +47,10 @@ type jobOutcome struct {
 	restored int
 	// action is the history entry the job's commands are steps of.
 	action *history.Action
+	// progress is how far a stopped job got, the start of its part: "0 of
+	// 3 projects restored". A stop summary too long for the row drops it
+	// first; the log keeps it.
+	progress string
 	// notice is what a success hides that the user must know, such as
 	// install scripts a restore skipped: "npm skipped esbuild's install
 	// script (allowScripts)". It follows the parts of a combined summary,
@@ -101,9 +105,11 @@ func (m *App) finishJob(o jobOutcome) ui.Effect {
 	// Each job's result is a note of its history entry; the combined
 	// summary is for the status row.
 	width := m.statusRoom()
-	status, isErr := batch.summary(m.timeNow(), width)
+	// The summary leaves room for the changes the stop dropped, which it
+	// must not lose to the row's cut.
+	status, isErr := batch.summary(m.timeNow(), width-style.Width(droppedNote(m.droppedOnStop, 0)))
 	if len(m.droppedOnStop) > 0 {
-		dropped := droppedNote(m.droppedOnStop, m.layoutWidth()-6-style.Width(status))
+		dropped := droppedNote(m.droppedOnStop, width-style.Width(status))
 		// Right after what was stopped: a narrow row cuts the middle of
 		// the summary, and the dropped changes are what the log alone
 		// would otherwise tell.
@@ -214,6 +220,11 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 				}
 			}
 		}
+		if len(stops) > 0 {
+			// A stopped job counts what it restored in its own part ("0 of
+			// 3 projects restored"); a second count would contradict it.
+			extra = 0
+		}
 		parts = sumRestored(parts, counts, extra, afterFailed)
 		for i := range parts {
 			if i == 0 {
@@ -250,6 +261,17 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 		for i := range outcomes {
 			if failedToo || !outcomes[i].failed {
 				outcomes[i].part, outcomes[i].short = dropAsides(outcomes[i].part), dropAsides(outcomes[i].short)
+			}
+		}
+		text = compose(true)
+	}
+	// Still too wide with a stop: the stopped jobs' progress goes, so the
+	// row keeps what was stopped and what failed whole.
+	if style.Width(text) > width && len(stops) > 0 {
+		for i := range outcomes {
+			if p := outcomes[i].progress; p != "" {
+				outcomes[i].part = strings.TrimPrefix(strings.TrimPrefix(outcomes[i].part, p), " · ")
+				outcomes[i].short = strings.TrimPrefix(strings.TrimPrefix(outcomes[i].short, p), " · ")
 			}
 		}
 		text = compose(true)
@@ -319,6 +341,7 @@ func restoreOutcome(msg restoreResultMsg) jobOutcome {
 		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
 		if msg.planned > 1 {
 			o.part = fmt.Sprintf("%d of %d projects restored", msg.done, msg.planned)
+			o.progress = o.part
 		}
 		if msg.failed > 0 {
 			o.part, o.short = joinParts(o.part, restoreFailurePart(msg, true)), joinParts(o.part, restoreFailurePart(msg, false))
@@ -357,6 +380,7 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 		o.stops = []stoppedCommand{stoppedCommandOf(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)}
 		if msg.planned > 1 {
 			o.part = fmt.Sprintf("%d of %d %s", msg.done, msg.planned, done)
+			o.progress = o.part
 		}
 		if msg.failed > 0 {
 			o.part, o.short = joinParts(o.part, lockfileFailurePart(msg, true)), joinParts(o.part, lockfileFailurePart(msg, false))
