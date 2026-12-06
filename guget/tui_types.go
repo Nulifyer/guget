@@ -520,8 +520,15 @@ type confirmUpdate struct {
 	pins   []pinnedDecl
 	update func() ui.Effect
 	// queues reports that update only queues the change behind the
-	// running work, which it can do while that work runs.
+	// running work, which it can do while that work runs. Such a question
+	// stays open across the reload that work ends with: the queued change
+	// plans again against the reloaded workspace when it runs.
 	queues bool
+	// key is the key that asks the question again (u, a, U, A, v). A
+	// reload closes a question that does not queue, since its update was
+	// planned against the projects the reload replaces, and the status
+	// says to press key again.
+	key string
 	// focus is the focused button: 0 Cancel, 1 Update. Cancel starts
 	// focused, so enter alone leaves the pin where it is.
 	focus int

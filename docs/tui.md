@@ -317,7 +317,12 @@ its versions have loaded again. A queued update whose package is still
 loading after the reload waits for it, then runs. An update that moves an
 exact pin asks its question when you press the key, not when its turn comes,
 so the question never covers the result of the work before it; the
-confirmed update then waits its turn. `Esc` clears the queue
+confirmed update then waits its turn. The question stays open across the
+reload that work ends with, and the update it confirms is planned again
+against the reloaded workspace; if that would move the pin to another
+version, it asks again. A pin question asked while nothing runs closes if
+the workspace reloads under it (a change on disk), and the status line says
+so: `Dapper: question closed by a reload; press u again`. `Esc` clears the queue
 (`■ Cleared 2 queued actions`), and stops any command that runs. If the
 workspace cannot be reloaded, the queue is dropped and the status line says
 to fix the files and press `Ctrl+R`.

@@ -42,9 +42,14 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 	m.firstScan = m.firstScan || req.reason == initialLoadReason
 	m.activeReload = req
 	keepNotice := m.keepWriteNotice(req)
-	m.closeReloadUnsafeOverlays()
+	closed := m.closeReloadUnsafeOverlays()
 	if keepNotice {
 		m.ctx.StatusLine = m.lastWriteNotice
+	}
+	if closed != "" {
+		// A question the user was reading went away: say so, and how to
+		// get it back.
+		m.noticeStatus(closed)
 	}
 
 	m.workspaceGeneration++
@@ -228,8 +233,10 @@ func (m *App) maybeStartQueuedReload() {
 // or hold references to specific projects/packages that may disappear on reload.
 // Read-only overlays (depTree, releaseNotes, help, sources) stay open so an
 // auto-reload triggered by a disk change doesn't yank the user out of what
-// they're reading.
-func (m *App) closeReloadUnsafeOverlays() {
+// they're reading. A pin question whose update queues stays open too: it
+// plans again when it runs. closed is the status for a pin question it
+// closed, or "".
+func (m *App) closeReloadUnsafeOverlays() (closed string) {
 	// Only an open overlay is closed: closing one clears the status, and
 	// a reload must not clear the result of what caused it.
 	if m.search.app != nil && m.search.active {
@@ -248,13 +255,23 @@ func (m *App) closeReloadUnsafeOverlays() {
 		m.confirmRemove.closeOverlay()
 	}
 	m.confirmRemove.ecoRefs = nil
-	if m.confirmUpdate.app != nil && m.confirmUpdate.active {
+	switch {
+	case m.confirmUpdate.app != nil && m.confirmUpdate.active && m.confirmUpdate.queues:
+		// Left open: y queues the change, which finds its package again.
+	case m.confirmUpdate.app != nil && m.confirmUpdate.active:
 		m.confirmUpdate.closeOverlay()
+		m.confirmUpdate.update = nil
+		closed = m.confirmUpdate.pkgName + ": question closed by a reload"
+		if m.confirmUpdate.key != "" {
+			closed += "; press " + m.confirmUpdate.key + " again"
+		}
+	default:
+		m.confirmUpdate.update = nil
 	}
-	m.confirmUpdate.update = nil
 	if m.confirmShown.app != nil && m.confirmShown.active {
 		m.confirmShown.closeOverlay()
 	}
+	return closed
 }
 
 func reloadStatusText(req reloadRequestedMsg) string {

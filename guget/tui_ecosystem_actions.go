@@ -137,7 +137,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		key = strings.ToUpper(key)
 	}
 	written := up.written(version, useStable)
-	return m.confirmPinsAsked(row.name, written, up, asked, func() ui.Effect {
+	return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)
 	})
 }
@@ -224,14 +224,15 @@ func (m *App) moreUpdatesNote(name string, useStable bool) string {
 // one rule for u, U, a, A, and v, from a project or from All Projects, in
 // every ecosystem. The question names every project whose pin moves.
 // Ctrl+U and Ctrl+A leave pins alone and never ask.
-func (m *App) confirmPins(name, version string, up ecoUpdate, update func() ui.Effect) ui.Effect {
-	return m.confirmPinsAsked(name, version, up, nil, update)
+// key is the key that asks again, should a reload close the question.
+func (m *App) confirmPins(name, version, key string, up ecoUpdate, update func() ui.Effect) ui.Effect {
+	return m.confirmPinsAsked(name, version, key, up, nil, update)
 }
 
 // confirmPinsAsked is confirmPins for an update whose question was already
 // answered for the pins in asked: it runs update without asking when it
 // moves no other pin.
-func (m *App) confirmPinsAsked(name, version string, up ecoUpdate, asked []pinnedDecl, update func() ui.Effect) ui.Effect {
+func (m *App) confirmPinsAsked(name, version, key string, up ecoUpdate, asked []pinnedDecl, update func() ui.Effect) ui.Effect {
 	pins := up.movedPins()
 	if len(pins) == 0 || pinsCovered(pins, asked) {
 		return update()
@@ -241,6 +242,7 @@ func (m *App) confirmPinsAsked(name, version string, up ecoUpdate, asked []pinne
 		pins[0].project = ""
 	}
 	m.confirmUpdate = newConfirmUpdate(m, name, version, pins, update)
+	m.confirmUpdate.key = key
 	m.ctx.StatusLine = ""
 	return nil
 }

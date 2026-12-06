@@ -330,7 +330,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if scope == scopeAll {
 		key = "U"
 	}
-	return m.confirmPins(row.name, version, up, func() ui.Effect {
+	return m.confirmPins(row.name, version, "v", up, func() ui.Effect {
 		// The history names the pick, not the key that applied it.
 		m.editKey, m.editTitle = "v", row.name+" "+version
 		return m.applyEcoUpdate(up, row.name, version, key, true)

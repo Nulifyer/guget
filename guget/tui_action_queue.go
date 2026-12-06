@@ -205,12 +205,19 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 	}
 	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem}
 	var asked []pinnedDecl
+	askedVersion := ""
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
 		if !ok {
 			return m.queuedGone(a)
 		}
-		return m.updateEcoPackageAsked(found, useStable, scope, asked)
+		answered := asked
+		if v, _ := m.updatePinsQuestion(found, useStable, scope); askedVersion != "" && v != "" && v != askedVersion {
+			// The workspace changed under the question: it named another
+			// version, so the update asks again.
+			answered = nil
+		}
+		return m.updateEcoPackageAsked(found, useStable, scope, answered)
 	}
 	a.waits = func(m *App) bool {
 		// The reload before it is reading the package's versions again.
@@ -221,7 +228,7 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		// A pin moves only after a question. Ask it now, while the press
 		// is fresh, not later over the result of what runs; the confirmed
 		// update then waits its turn.
-		asked = pins
+		asked, askedVersion = pins, version
 		question := slices.Clone(pins)
 		if len(question) == 1 && m.selectedEco() != nil {
 			question[0].project = "" // the selected project needs no name

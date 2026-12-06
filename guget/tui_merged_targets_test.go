@@ -157,6 +157,56 @@ func TestPinQuestionIsAskedAtThePressWhileWorkRuns(t *testing.T) {
 	}
 }
 
+// A pin question asked while work runs stays open across the reload that
+// work ends with (Linux review N1): y then updates the pin, planned again
+// against the reloaded workspace.
+func TestQueuedPinQuestionSurvivesTheReload(t *testing.T) {
+	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+	m.packages.cursor = rowNamed(t, m, "A")
+	m.ctx.Saving = true // a restore or a save runs
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if !m.confirmUpdate.active {
+		t.Fatal("u while busy asked nothing")
+	}
+	// The work ends, and the workspace reloads under the question.
+	m.ctx.Saving = false
+	m.ctx.StatusLine = "✓ Restored 1 project in 2s"
+	reloadActionApp(t, m, messages)
+	if !m.confirmUpdate.active {
+		t.Fatalf("the reload closed the question; status %q", m.ctx.StatusLine)
+	}
+	m.packages.cursor = rowNamed(t, m, "B") // the update finds A by name
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"})))
+	if m.confirmUpdate.active {
+		t.Fatal("y asked again")
+	}
+	if got := readFile(t, path); !strings.Contains(got, `Include="A" Version="[2.0.0]"`) {
+		t.Fatalf("y after the reload did not update A: status %q, queue %d\n%s", m.ctx.StatusLine, len(m.actionQueue), got)
+	}
+}
+
+// A pin question asked while nothing runs was planned against the
+// projects a reload replaces: the reload closes it and says so, and how
+// to ask again, rather than leave y doing nothing.
+func TestReloadSaysItClosedAPinQuestion(t *testing.T) {
+	m, messages, path := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0]"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
+	m.packages.cursor = rowNamed(t, m, "A")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if !m.confirmUpdate.active {
+		t.Fatal("u on a pin asked nothing")
+	}
+	reloadActionApp(t, m, messages) // a change on disk
+	if m.confirmUpdate.active {
+		t.Fatal("the question outlived the projects it was planned for")
+	}
+	if got, want := m.ctx.StatusLine, "A: question closed by a reload; press u again"; got != want {
+		t.Errorf("status %q, want %q", got, want)
+	}
+	if got := readFile(t, path); !strings.Contains(got, `Version="[1.0.0]"`) {
+		t.Fatalf("the pin moved:\n%s", got)
+	}
+}
+
 // During Ctrl+U the answer to a key outranks the names of the packages
 // the run moves: at 80 and 140 columns the running line keeps the answer
 // whole and drops the names first.
