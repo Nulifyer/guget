@@ -381,6 +381,8 @@ type goldenFeed struct {
 	packages map[string]goldenFeedPackage
 	release  chan struct{}
 	hang     bool
+	// indexReads counts the requests for the service index.
+	indexReads atomic.Int64
 }
 
 // newGoldenFeed starts the feed. Packages whose fail is "hang" block only
@@ -405,6 +407,7 @@ func (f *goldenFeed) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/v3/index.json":
+		f.indexReads.Add(1)
 		fmt.Fprintf(w, `{"version":"3.0.0","resources":[
 {"@id":"%[1]s/search","@type":"SearchQueryService/3.5.0"},
 {"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"},

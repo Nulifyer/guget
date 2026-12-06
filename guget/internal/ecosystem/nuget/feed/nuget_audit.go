@@ -3,7 +3,6 @@ package feed
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,17 +68,11 @@ const (
 
 var vulnerabilityFeeds sync.Map // feed key → *vulnerabilityFeed
 
-func vulnerabilityFeedKey(source nugetconfig.Source) string {
-	// Hash credentials so the key never holds secrets.
-	return fmt.Sprintf("%s\x00%s\x00%x\x00%+v", source.Name, source.URL,
-		sha256.Sum256([]byte(source.Username+"\x00"+source.Password+"\x00"+source.Proxy.Password)), source.Proxy.URL+"\x00"+source.Proxy.Bypass)
-}
-
 // knownVulnerabilities returns the source's vulnerability data, downloading
 // it once for every caller while it is fresh. A canceled download is not
 // kept.
 func knownVulnerabilities(ctx context.Context, source nugetconfig.VulnerabilitySource) (*vulnerabilityData, error) {
-	value, _ := vulnerabilityFeeds.LoadOrStore(vulnerabilityFeedKey(source.Source), &vulnerabilityFeed{})
+	value, _ := vulnerabilityFeeds.LoadOrStore(sourceKey(source.Source), &vulnerabilityFeed{})
 	feed := value.(*vulnerabilityFeed)
 	for {
 		feed.mu.Lock()
@@ -140,8 +133,8 @@ func fetchVulnerabilityData(ctx context.Context, vs nugetconfig.VulnerabilitySou
 		return &vulnerabilityData{none: true}, nil
 	}
 	client := &NugetService{sourceURL: source.URL, sourceName: source.Name, client: newSourceHTTPClient(source, 30*time.Second)}
-	var index serviceIndex
-	if err := client.getJSONContext(ctx, source.URL, &index); err != nil {
+	index, err := readServiceIndex(ctx, client, sourceKey(source))
+	if err != nil {
 		if ctx.Err() == nil {
 			logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 		}

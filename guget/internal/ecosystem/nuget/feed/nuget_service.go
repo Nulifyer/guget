@@ -700,15 +700,15 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 		sourceName: source.Name,
 		client:     newSourceHTTPClient(source, 15*time.Second),
 	}
-	if err := svc.resolveEndpointsContext(ctx); err != nil {
+	if err := svc.resolveEndpointsContext(ctx, sourceKey(source)); err != nil {
 		return nil, err
 	}
 	return svc, nil
 }
 
-func (s *NugetService) resolveEndpointsContext(ctx context.Context) error {
-	var idx serviceIndex
-	if err := s.getJSONContext(ctx, s.sourceURL, &idx); err != nil {
+func (s *NugetService) resolveEndpointsContext(ctx context.Context, key string) error {
+	idx, err := readServiceIndex(ctx, s, key)
+	if err != nil {
 		if errors.Is(err, errXMLResponse) {
 			return errNuGetV2Feed
 		}

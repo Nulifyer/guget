@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
@@ -52,7 +53,8 @@ func TestNuGetProxyFollowsWebProxyRules(t *testing.T) {
 }
 
 // Requests for a source go through the NuGet.Config proxy with its
-// credentials, the vulnerability download too.
+// credentials, the vulnerability download too. The service index is read
+// once for both.
 func TestSourceRequestsUseNuGetConfigProxy(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
@@ -82,12 +84,56 @@ func TestSourceRequestsUseNuGetConfigProxy(t *testing.T) {
 	credentials := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))
 	want := []string{
 		"http://feed.invalid/index.json " + credentials,
-		"http://feed.invalid/index.json " + credentials,
 		"http://feed.invalid/vulnerabilities/index.json " + credentials,
 		"http://feed.invalid/vulnerabilities/base.json " + credentials,
 	}
 	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("proxy saw:\n%s\nwant:\n%s", strings.Join(seen, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestServiceIndexIsSharedUntilForgotten checks that a source's service
+// index is downloaded once for the metadata service and the audit, a failed
+// read is not kept, and ForgetServiceIndexes (an explicit reload) makes the
+// next read download it again.
+func TestServiceIndexIsSharedUntilForgotten(t *testing.T) {
+	var reads atomic.Int64
+	fail := atomic.Bool{}
+	fail.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/index.json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		reads.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"version":"3.0.0","resources":[{"@id":"http://feed.invalid/registration/","@type":"RegistrationsBaseUrl/3.6.0"}]}`)
+	}))
+	defer server.Close()
+	source := nugetconfig.Source{Name: "feed", URL: server.URL + "/index.json"}
+	ctx := context.Background()
+	if _, err := NewNugetServiceContext(ctx, source); err == nil {
+		t.Fatal("the first read fails")
+	}
+	fail.Store(false)
+	if _, err := NewNugetServiceContext(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := fetchVulnerabilityData(ctx, nugetconfig.VulnerabilitySource{Source: source}); err != nil || !data.none {
+		t.Fatalf("vulnerability data = %+v, %v; want none", data, err)
+	}
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("index read %d times, want 2 (the failure, then one shared read)", got)
+	}
+	ForgetServiceIndexes()
+	if _, err := NewNugetServiceContext(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	if got := reads.Load(); got != 3 {
+		t.Fatalf("index read %d times after ForgetServiceIndexes, want 3", got)
 	}
 }
 

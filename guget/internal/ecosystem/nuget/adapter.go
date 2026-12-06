@@ -112,6 +112,7 @@ func (a *Adapter) Refresh() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.services, a.servicesKey, a.metadata = nil, "", nil
+	feed.ForgetServiceIndexes()
 }
 
 // nugetOrgIndex is nuget.org's V3 service index, the public registry.
