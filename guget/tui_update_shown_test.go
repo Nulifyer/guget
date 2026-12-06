@@ -121,7 +121,7 @@ func TestCtrlAUpdatesToLatestStable(t *testing.T) {
 	}
 	// The question says what it knows: react and lodash move to their next
 	// majors.
-	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "2 major versions") {
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "2 of 4 are major updates") {
 		t.Fatalf("question lacks the major move:\n%s", frame)
 	}
 	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
@@ -251,7 +251,8 @@ func TestShownUpdateRiskText(t *testing.T) {
 		want string
 	}{
 		{shownUpdatePlan{}, ""},
-		{shownUpdatePlan{majors: 12, unusable: 2, platforms: []string{"net8.0"}}, "12 major versions · 2 do not support net8.0"},
+		{shownUpdatePlan{rows: make([]packageRow, 25), majors: 12, unusable: 2, platforms: []string{"net8.0"}}, "12 of 25 are major updates · 2 do not support net8.0"},
+		{shownUpdatePlan{rows: make([]packageRow, 3), majors: 1}, "1 of 3 is a major update"},
 		{shownUpdatePlan{unusable: 1, platforms: []string{"net8.0", "net9.0"}}, "1 does not support net8.0, net9.0"},
 		{shownUpdatePlan{unusable: 3, platforms: []string{"a", "b", "c"}}, "3 do not support what their projects declare"},
 	}

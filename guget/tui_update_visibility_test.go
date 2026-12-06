@@ -176,7 +176,7 @@ func TestCtrlAQuestionSaysWhatWillNotRestore(t *testing.T) {
 	if !m.confirmShown.active {
 		t.Fatalf("ctrl+a did not ask: %q", m.ctx.StatusLine)
 	}
-	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 major version · 1 does not support net8.0") {
+	if frame := text.Strip(m.confirmShown.Render()); !strings.Contains(frame, "1 of 1 is a major update · 1 does not support net8.0") {
 		t.Fatalf("question:\n%s", frame)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))

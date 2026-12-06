@@ -10,6 +10,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
 	"github.com/nulifyer/guget/internal/ecosystem/pypi"
 	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // u is the newest version the project can use, in every ecosystem: it
@@ -243,5 +244,20 @@ func TestCLIUpdateAllMatchesU(t *testing.T) {
 	if strings.Count(got, "update version express 5.3.0") != 2 || strings.Count(got, "update version lodash 4.17.21") != 2 ||
 		strings.Contains(got, "express 6.0.0") || strings.Contains(got, "skip (pinned)") || strings.Contains(got, "unchanged") {
 		t.Errorf("plan:\n%s", got)
+	}
+}
+
+// Ctrl+U's question says how many of its updates cross a major version,
+// now that u does.
+func TestCtrlUQuestionCountsMajors(t *testing.T) {
+	files, assessments := npmWorkspace()
+	m, _ := newEcoTestApp(t, files, assessments)
+	if effect := m.HandleEvent(ctrl('u')); effect != nil || !m.confirmShown.active {
+		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
+	}
+	frame := text.Strip(m.confirmShown.Render())
+	// express, chalk, and react cross a major; lodash does not.
+	if !strings.Contains(frame, "Update 4 packages?") || !strings.Contains(frame, "3 of 4 are major updates") {
+		t.Fatalf("question:\n%s", frame)
 	}
 }

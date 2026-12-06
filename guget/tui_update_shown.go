@@ -140,12 +140,18 @@ func targetRisk(r model.Row, stable bool) (ecosystem.Change, ecosystem.Compatibi
 	return ecosystem.ChangeUnknown, ecosystem.CompatUnknown
 }
 
-// riskText is "12 major versions · 2 do not support net8.0", or "" when
-// no move is known to cross a major version or miss a platform.
+// riskText is "12 of 25 are major updates · 2 do not support net8.0", or
+// "" when no move is known to cross a major version or miss a platform.
+// The major count comes first, so a narrow question keeps it: u crosses
+// majors, and the user should see how many before confirming.
 func (p shownUpdatePlan) riskText() string {
 	var parts []string
 	if p.majors > 0 {
-		parts = append(parts, plural(p.majors, "major version"))
+		what := "are major updates"
+		if p.majors == 1 {
+			what = "is a major update"
+		}
+		parts = append(parts, fmt.Sprintf("%d of %d %s", p.majors, len(p.rows), what))
 	}
 	if p.unusable > 0 {
 		verb := "do not support"
