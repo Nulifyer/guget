@@ -10,14 +10,22 @@ version="${1:?usage: winres.sh VERSION}"
 # Windows file versions are four numbers; drop any prerelease or build suffix.
 numeric="${version%%[-+]*}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Explorer shows it under Properties > Details. go-winres's simple mode
+# sets no company name; a signed build names its publisher in the
+# signature.
+copyright="Copyright (c) nulifyer. Licensed under GPL-3.0."
 
 cd "$root/guget"
-go run github.com/tc-hib/go-winres@v0.3.3 simply \
+# go-winres runs on this machine, also when GOOS names the release's target
+# (GOOS=windows goreleaser build --single-target).
+GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" \
+  go run github.com/tc-hib/go-winres@v0.3.3 simply \
   --arch amd64,arm64 \
   --manifest cli \
   --icon "$root/vscode-guget/icon.png" \
   --product-name guget \
-  --file-description "guget NuGet package manager" \
+  --file-description "guget package manager" \
+  --copyright "$copyright" \
   --product-version "$version" \
   --file-version "$numeric.0" \
   --original-filename guget.exe \
