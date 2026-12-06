@@ -549,7 +549,9 @@ private package is never named to a public service. Each vulnerable one is
 marked `▲` in the tree and listed above it with its severity, the path that
 brings it in, and its fix plan, best first: a lockfile move, an update of the
 package that requires it, the same past its range (labelled `major`), then an
-override. The first fix the package manager can make is marked with the
+override. Each fix moves the package as little as fixes it: the lowest fixed
+version in its minor, then major, version (`override System.Text.Json 8.0.0 →
+8.0.5`), and a later major only when no other is fixed. The first fix the package manager can make is marked with the
 command that applies it, such as `guget update System.Text.Json --file
 src/Shop.Api/Shop.Api.csproj`, which runs as printed from the workspace's
 folder; a long command goes on lines of its own instead of being cut. A fix

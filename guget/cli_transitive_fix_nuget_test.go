@@ -269,3 +269,45 @@ func TestListNuGetTransitiveRowsHavePaths(t *testing.T) {
 		t.Errorf("Leaf paths = %q, want %q", leaf.Paths, want)
 	}
 }
+
+// A NuGet dependency range is a minimum, so every later major version
+// satisfies it. The fix still moves the package as little as fixes it:
+// the lowest fixed version in its minor version, not the newest one the
+// range allows (System.Text.Json 8.0.0 → 11.0.0 was the report).
+func TestUpdateNuGetTransitivePrefersTheLowestFixedVersion(t *testing.T) {
+	feed := nugetFixFeed(t, "1.0.0", "1.0.1", "1.2.0", "2.0.0", "3.0.0")
+	root, app := nugetFixWorkspace(t, feed.indexURL(), false, false)
+	writeAssetsFile(t, app, assetsTarget{
+		framework: "net8.0",
+		refs:      map[string]string{"Top": "1.0.0"},
+		libraries: map[string]map[string]string{"Top/1.0.0": {"Leaf": "1.0.0"}, "Leaf/1.0.0": nil},
+	})
+	code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--dry-run", "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.Fixes) != 1 {
+		t.Fatalf("code=%d fixes=%+v stderr=%s", code, doc.Fixes, stderr)
+	}
+	if fix := doc.Fixes[0]; fix.Kind != "override" || fix.To != "1.0.1" || fix.Major || fix.Description != "override Leaf 1.0.0 → 1.0.1" {
+		t.Fatalf("fix = %+v", fix)
+	}
+}
+
+// When only a later major version is fixed, the fix takes the lowest one
+// and is labelled major.
+func TestUpdateNuGetTransitiveLabelsAMajorFix(t *testing.T) {
+	feed := nugetFixFeed(t, "1.0.0", "2.0.0", "2.1.0", "3.0.0")
+	root, app := nugetFixWorkspace(t, feed.indexURL(), false, false)
+	writeAssetsFile(t, app, assetsTarget{
+		framework: "net8.0",
+		refs:      map[string]string{"Top": "1.0.0"},
+		libraries: map[string]map[string]string{"Top/1.0.0": {"Leaf": "1.0.0"}, "Leaf/1.0.0": nil},
+	})
+	code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--dry-run", "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.Fixes) != 1 {
+		t.Fatalf("code=%d fixes=%+v stderr=%s", code, doc.Fixes, stderr)
+	}
+	if fix := doc.Fixes[0]; fix.To != "2.0.0" || !fix.Major || fix.Description != "override Leaf 1.0.0 → 2.0.0 (major)" {
+		t.Fatalf("fix = %+v", fix)
+	}
+}

@@ -76,9 +76,19 @@ func TestPlanMovesInTheLockfileWhenTheParentsAllowIt(t *testing.T) {
 	fixes, notes := remediation.Plan(remediation.Request{
 		Graph: expressGraph("^6.7.0"), V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: reg.lookup(),
 	})
-	want := "move qs 6.7.0 → 6.14.0 in the lockfile; override qs 6.7.0 → 6.14.0"
+	want := "move qs 6.7.0 → 6.7.3 in the lockfile; override qs 6.7.0 → 6.7.3"
 	if got := summary(fixes); got != want || len(notes) != 0 {
 		t.Errorf("fixes = %q, notes %q; want %q", got, notes, want)
+	}
+	// npm update takes no version: it moves qs to the newest version
+	// express allows, and the plan says so. The override still sets the
+	// lowest fixed version.
+	fixes, _ = remediation.Plan(remediation.Request{
+		Graph: expressGraph("^6.7.0"), V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: reg.lookup(), NewestLockMove: true,
+	})
+	want = "move qs 6.7.0 → 6.14.0 in the lockfile; override qs 6.7.0 → 6.7.3"
+	if got := summary(fixes); got != want {
+		t.Errorf("newest lock move: fixes = %q, want %q", got, want)
 	}
 }
 
@@ -95,7 +105,7 @@ func TestPlanBumpsTheParentInsideThenAcrossItsSpec(t *testing.T) {
 		Graph: expressGraph("6.7.0"), V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: reg.lookup(),
 		Declared: func(name string) string { return map[string]string{"express": "^4.17.0"}[name] },
 	})
-	want := "update express 4.17.1 → 4.21.2; update express 4.17.1 → 5.1.0 (major); override qs 6.7.0 → 6.14.0"
+	want := "update express 4.17.1 → 4.21.2; update express 4.17.1 → 5.1.0 (major); override qs 6.7.0 → 6.7.3"
 	if got := summary(fixes); got != want {
 		t.Fatalf("fixes = %q, want %q", got, want)
 	}
@@ -115,7 +125,7 @@ func TestPlanLeavesOutWhatThePackageManagerCannotDo(t *testing.T) {
 		Graph: expressGraph("^6.7.0"), V: npm.Versioning{}, Node: 1, Fixed: "6.7.3",
 		Supports: []ecosystem.FixKind{ecosystem.FixBumpParent, ecosystem.FixOverride}, Lookup: reg.lookup(),
 	})
-	if got, want := summary(fixes), "override qs 6.7.0 → 6.14.0"; got != want {
+	if got, want := summary(fixes), "override qs 6.7.0 → 6.7.3"; got != want {
 		t.Errorf("fixes = %q, want %q", got, want)
 	}
 	fixes, _ = remediation.Plan(remediation.Request{
@@ -269,7 +279,7 @@ func TestPlanNeverLooksUpAWorkspaceProject(t *testing.T) {
 			t.Fatalf("the workspace project was looked up: %q", asked)
 		}
 	}
-	if got, want := summary(fixes), "override qs 6.7.0 → 6.14.0"; got != want {
+	if got, want := summary(fixes), "override qs 6.7.0 → 6.7.3"; got != want {
 		t.Errorf("fixes = %q, want %q", got, want)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "Lib is a project of the workspace") {

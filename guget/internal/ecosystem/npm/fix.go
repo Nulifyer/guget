@@ -58,6 +58,16 @@ func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]e
 	}
 }
 
+// LockMovesToNewest is true where LockMove runs npm update or yarn up -R,
+// which take no version.
+func (a *Adapter) LockMovesToNewest(project ecosystem.Project) bool {
+	switch a.client.projectFlavor(project) {
+	case flavorNPM, flavorYarnBerry:
+		return true
+	}
+	return false
+}
+
 // Override sets name to version in the top-level overrides the project's
 // tool reads, in the workspace root beside the lockfile: package.json's
 // overrides (npm, bun), resolutions (yarn), pnpm-workspace.yaml's

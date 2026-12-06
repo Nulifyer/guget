@@ -143,7 +143,7 @@ func TestTransitiveFixBumpsTheParentWhenItsSpecBlocks(t *testing.T) {
 	for _, f := range plan.Fixes {
 		kinds = append(kinds, f.Kind+" "+f.Moves+" "+f.To)
 	}
-	want := "bump-parent express 4.21.2|bump-parent express 5.1.0|override qs 6.14.0"
+	want := "bump-parent express 4.21.2|bump-parent express 5.1.0|override qs 6.7.3"
 	if strings.Join(kinds, "|") != want {
 		t.Fatalf("fixes = %q, want %q", kinds, want)
 	}
@@ -242,7 +242,7 @@ func TestTransitiveTreeShowsTheFixPlan(t *testing.T) {
 		"via express 4.17.1 > qs 6.7.0",
 		"1. update express 4.17.1 → 4.21.2  ← guget update qs",
 		"2. update express 4.17.1 → 5.1.0 (major)",
-		"3. override qs 6.7.0 → 6.14.0",
+		"3. override qs 6.7.0 → 6.7.3",
 		"└─ ▲ qs 6.7.0",
 	} {
 		if !strings.Contains(frame, want) {

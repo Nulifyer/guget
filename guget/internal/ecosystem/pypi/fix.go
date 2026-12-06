@@ -44,6 +44,11 @@ func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]e
 	return nil, ecosystem.UnsupportedFix("%s is compiled from its .in file; pin %s there or in a constraints file", filepath.Base(project.Lockfile), name)
 }
 
+// LockMovesToNewest is true for poetry, whose update takes no version.
+func (a *Adapter) LockMovesToNewest(project ecosystem.Project) bool {
+	return filepath.Base(project.Lockfile) == "poetry.lock"
+}
+
 // Override forces name to version for the whole resolution, in the
 // workspace root's pyproject.toml: uv's [tool.uv] override-dependencies
 // ("name==version"), or PDM's [tool.pdm.resolution.overrides]. An existing

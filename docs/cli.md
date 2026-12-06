@@ -1017,15 +1017,23 @@ guget update qs --project ./src --all
 
 The plan lists every way to move the package, best first:
 
-1. Move it in the lockfile alone, to the newest fixed version every package
-   requiring it allows.
-2. Update a package that requires it to a version inside the range the
-   project declares for that package, whose requirement allows a fixed
+1. Move it in the lockfile alone, to a fixed version every package requiring
+   it allows.
+2. Update a package that requires it to its lowest version inside the range
+   the project declares for that package whose requirement allows a fixed
    version.
-3. Update that package past its declared range. These fixes are labelled
-   `major` and may break code that uses the package.
+3. Update that package past its declared range, to its lowest such version.
+   These fixes are labelled `major` and may break code that uses the package.
 4. Override the version for the whole project. The override's note names the
    packages whose requirements it overrides.
+
+Each fix moves the package as little as fixes it, as `npm audit fix` without
+`--force` and Dependabot do: to the lowest version that fixes every known
+vulnerability in the installed minor version, else in the installed major
+version, else the lowest fixed version of all. A fix that crosses a major
+version is labelled `major`. A NuGet requirement such as `8.0.0` allows every
+later version, so `System.Text.Json 8.0.0` with a fix in `8.0.5` gets
+`override System.Text.Json 8.0.0 → 8.0.5`, not the newest major.
 
 `update` applies the first fix the project's package manager can make, and a
 dry run shows the plan and changes nothing. The JSON plan has a `fixes` array
@@ -1051,8 +1059,9 @@ What each ecosystem can do:
 | LibMan | None | None | None. LibMan has no transitive packages. |
 
 `npm update`, `yarn up`, and `poetry update` take no version: each moves the
-package to the newest version every requirement allows, which is the version
-the plan names unless the registry publishes a newer one meanwhile. NuGet
+package to the newest version every requirement allows, so their lockfile
+moves (and a transitive parent's update) name that version instead, unless
+the registry publishes a newer one meanwhile. NuGet
 plans from the graph in each project's `project.assets.json`, so a project
 must be restored first; `--restore` restores every project the fix changes,
 including each project that reads a changed `Directory.Packages.props`.

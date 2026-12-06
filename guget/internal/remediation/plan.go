@@ -41,6 +41,10 @@ type Request struct {
 	// Supports are the fix kinds the project's package manager can make
 	// (PackageManager.Fixes).
 	Supports []ecosystem.FixKind
+	// NewestLockMove is set when the project's lock move takes no version
+	// and moves to the newest one allowed (ecosystem.NewestLockMover): a
+	// lock move, and a transitive parent's update, then name that one.
+	NewestLockMove bool
 	Lookup
 }
 
@@ -70,6 +74,14 @@ type Fix struct {
 // (labelled Major), then an override. Only the kinds in Supports are
 // planned. notes say why a kind was left out when that is not plain from
 // Supports (no fixed version, a parent whose requirement is unknown).
+//
+// Each fix moves as little as fixes the package, as npm audit fix
+// (without --force) and Dependabot do: the lowest fixed version, kept in
+// the installed minor, then major, version when one is published there
+// (Prefer), and a parent's lowest version that takes one. A lock move the
+// tool makes without a version (NewestLockMove) names the newest version
+// every parent allows instead, since that is where the tool moves it. A
+// fix that crosses a major version is labelled Major.
 func Plan(req Request) (fixes []Fix, notes []string) {
 	g, v := req.Graph, req.V
 	if req.Node < 0 || req.Node >= len(g.Nodes) {
@@ -86,7 +98,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 	supports := func(k ecosystem.FixKind) bool { return slices.Contains(req.Supports, k) }
 	requires := cachedRequires(req.Requires)
 
-	// candidates are the fixed versions, newest first.
+	// candidates are the fixed versions, lowest first.
 	candidates := fixedVersions(v, req.Versions, target.Name, req.Fixed)
 
 	type parent struct {
@@ -119,7 +131,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		match, ok := v.Matches(spec, version)
 		return match, ok
 	}
-	// allows is the newest candidate spec admits, "" when none does; ok is
+	// allows is the lowest candidate spec admits, "" when none does; ok is
 	// false when spec cannot be judged.
 	allows := func(spec string) (string, bool) {
 		for _, c := range candidates {
@@ -148,7 +160,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		}
 	} else {
 		unknown := false
-		pick := ""
+		var admitted []string
 		for _, c := range candidates {
 			all := true
 			for _, p := range parents {
@@ -161,9 +173,13 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 				}
 			}
 			if all {
-				pick = c
-				break
+				admitted = append(admitted, c)
 			}
+		}
+		pick := Prefer(v, target.Version, admitted)
+		lockPick := pick
+		if req.NewestLockMove && len(admitted) > 0 {
+			lockPick = admitted[len(admitted)-1]
 		}
 		for _, p := range parents {
 			if !p.known {
@@ -177,7 +193,7 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 		switch {
 		case pick != "" && supports(ecosystem.FixLockMove):
 			lockTo = pick
-			fixes = append(fixes, Fix{Kind: ecosystem.FixLockMove, Package: target.Name, From: target.Version, To: pick})
+			fixes = append(fixes, Fix{Kind: ecosystem.FixLockMove, Package: target.Name, From: target.Version, To: lockPick, Major: ecosystem.UpdateType(v, target.Version, lockPick) == ecosystem.ChangeMajor})
 		case pick != "":
 			lockTo = pick // the parents allow it; only an override can make the move here
 		case !unknown && len(blockers) == 0:
@@ -205,15 +221,11 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 	}
 
 	if supports(ecosystem.FixOverride) {
-		to := req.Fixed
-		for _, c := range candidates {
-			if ecosystem.UpdateType(v, target.Version, c) != ecosystem.ChangeMajor {
-				to = c
-				break
-			}
-		}
-		if lockTo != "" {
-			to = lockTo
+		// The lowest fixed version every parent allows, else the lowest
+		// fixed one.
+		to := lockTo
+		if to == "" {
+			to = Prefer(v, target.Version, candidates)
 		}
 		fix := Fix{Kind: ecosystem.FixOverride, Package: target.Name, From: target.Version, To: to, Major: ecosystem.UpdateType(v, target.Version, to) == ecosystem.ChangeMajor}
 		if len(blockers) > 0 {
@@ -229,10 +241,10 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 }
 
 // bumpParent finds a version of parent p whose requirement of the
-// vulnerable package allows a fixed version: the newest one inside its
+// vulnerable package allows a fixed version: the lowest one inside its
 // declared spec (or its major version when the project declares none, or
 // the specs of the packages requiring it, for a transitive parent), and
-// the newest one past that, labelled Major. A transitive parent has no
+// the lowest one past that, labelled Major. A transitive parent has no
 // Major move: its own parents would have to change first.
 func bumpParent(req Request, requires func(string, string) ([]ecosystem.DeclaredDependency, error), same func(a, b string) bool, candidates []string, p ecosystem.GraphNode, grand []edgeTo) (inRange, major *Fix, why string) {
 	v := req.V
@@ -288,30 +300,42 @@ func bumpParent(req Request, requires func(string, string) ([]ecosystem.Declared
 		}
 		return false
 	}
-	var newestInside, newestPast string
+	// The versions newer than the parent's, lowest first.
+	var newer []string
 	for _, pv := range versions {
 		if pv.Unlisted || pv.Prerelease && !v.Prerelease(p.Version) || !ecosystem.Newer(v, pv.Version, p.Version) {
 			continue
 		}
-		if inside(pv.Version) {
-			if newestInside == "" {
-				newestInside = pv.Version
-			}
-		} else if newestPast == "" {
-			newestPast = pv.Version
-		}
-		if newestInside != "" && newestPast != "" {
-			break
+		newer = append(newer, pv.Version)
+	}
+	sortAscending(v, newer)
+	var in, past []string
+	for _, version := range newer {
+		if inside(version) {
+			in = append(in, version)
+		} else {
+			past = append(past, version)
 		}
 	}
-	if newestInside != "" && fixes(newestInside) {
-		inRange = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: newestInside, Direct: p.Direct}
+	// A transitive parent moves by a lock move; one that takes no version
+	// moves it to the newest version allowed.
+	toInside := lowestFixing(in, fixes)
+	if !p.Direct && req.NewestLockMove {
+		toInside = ""
+		if len(in) > 0 && fixes(in[len(in)-1]) {
+			toInside = in[len(in)-1]
+		}
+	}
+	if toInside != "" {
+		inRange = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: toInside, Direct: p.Direct}
 		if !p.Direct {
 			inRange.Note = "then move " + target.Name + " in the lockfile"
 		}
 	}
-	if p.Direct && newestPast != "" && fixes(newestPast) {
-		major = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: newestPast, Direct: true, Major: true}
+	if p.Direct {
+		if toPast := lowestFixing(past, fixes); toPast != "" {
+			major = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: toPast, Direct: true, Major: true}
+		}
 	}
 	if inRange == nil && major == nil {
 		why = fmt.Sprintf("no newer version of %s allows a fixed %s", p.Name, target.Name)
@@ -320,6 +344,26 @@ func bumpParent(req Request, requires func(string, string) ([]ecosystem.Declared
 		}
 	}
 	return inRange, major, why
+}
+
+// lowestFixing is the lowest of versions, sorted lowest first, for which
+// fixes holds, or "". It takes a version that fixes to keep fixing in
+// every later one, as a package's releases do, and so asks about
+// log2(len(versions))+1 of them: each may be a registry request.
+func lowestFixing(versions []string, fixes func(string) bool) string {
+	if len(versions) == 0 || !fixes(versions[len(versions)-1]) {
+		return ""
+	}
+	lo, hi := 0, len(versions)-1 // versions[hi] fixes
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if fixes(versions[mid]) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return versions[hi]
 }
 
 type edgeTo struct {
@@ -352,7 +396,7 @@ func specFor(deps []ecosystem.DeclaredDependency, name string, same func(a, b st
 }
 
 // fixedVersions are the published versions of name at or above fixed,
-// newest first, leaving out unlisted ones and prereleases unless fixed is
+// lowest first, leaving out unlisted ones and prereleases unless fixed is
 // one. Without a version list, fixed alone.
 func fixedVersions(v ecosystem.Versioning, list func(string) ([]ecosystem.PublishedVersion, error), name, fixed string) []string {
 	var out []string
@@ -371,7 +415,48 @@ func fixedVersions(v ecosystem.Versioning, list func(string) ([]ecosystem.Publis
 	if len(out) == 0 {
 		out = []string{fixed}
 	}
+	sortAscending(v, out)
 	return out
+}
+
+// sortAscending sorts versions lowest first, keeping versions v cannot
+// compare in their order.
+func sortAscending(v ecosystem.Versioning, versions []string) {
+	slices.SortStableFunc(versions, func(a, b string) int {
+		if c, ok := v.Compare(a, b); ok {
+			return c
+		}
+		return 0
+	})
+}
+
+// Prefer is the version to move current to among fixed, the versions
+// that fix it: the lowest one in current's minor version, else the lowest
+// in its major version, else the lowest of all (a major change). It is ""
+// when fixed is empty.
+func Prefer(v ecosystem.Versioning, current string, fixed []string) string {
+	rank := func(version string) int {
+		switch ecosystem.UpdateType(v, current, version) {
+		case ecosystem.ChangePatch:
+			return 0
+		case ecosystem.ChangeMinor:
+			return 1
+		}
+		return 2
+	}
+	best := ""
+	for _, version := range fixed {
+		if best == "" || rank(version) < rank(best) {
+			best = version
+			continue
+		}
+		if rank(version) == rank(best) {
+			if c, ok := v.Compare(version, best); ok && c < 0 {
+				best = version
+			}
+		}
+	}
+	return best
 }
 
 // cachedRequires asks each name and version once.
@@ -581,6 +666,9 @@ func FixPlan(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 				return pm.Dependencies(ctx, project, name, version)
 			},
 		},
+	}
+	if m, ok := pm.(ecosystem.NewestLockMover); ok {
+		req.NewestLockMove = m.LockMovesToNewest(project)
 	}
 	fixes, notes := Plan(req)
 	return Prepare(ctx, pm, project, fixes, opts.Same), notes

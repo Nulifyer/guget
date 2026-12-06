@@ -1207,6 +1207,15 @@ type PackageManager interface {
 	RemoveDependency(ctx context.Context, project Project, dep int) ([]edit.Change, error)
 }
 
+// A NewestLockMover is a PackageManager whose LockMove takes no version
+// for some projects: the tool moves the package to the newest version every
+// package requiring it allows (npm update, yarn up -R, poetry update). A
+// fix plan's lock move then names that version rather than the lowest
+// fixed one, since it is the one the tool picks.
+type NewestLockMover interface {
+	LockMovesToNewest(project Project) bool
+}
+
 // FixKind is one way to move a transitive package to another version.
 type FixKind string
 
