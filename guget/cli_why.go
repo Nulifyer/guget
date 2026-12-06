@@ -84,25 +84,27 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 		return code
 	}
 	warnings := scope.turnedOff()
-	partial := false
+	var unread []unreadGraph
 	if scope.wants(ecosystem.NuGet) {
-		rows, nugetWarnings, nugetPartial := ecoWhyRows(ctx, r.loadCLINuGetProjects(snapshot, UpdateTargetCompatibleStable), packageID)
+		rows, nugetWarnings, nugetUnread := ecoWhyRows(ctx, r.loadCLINuGetProjects(snapshot, UpdateTargetCompatibleStable), packageID)
 		doc.Paths = append(doc.Paths, rows...)
 		warnings = append(warnings, nugetWarnings...)
-		partial = partial || nugetPartial
+		unread = append(unread, nugetUnread...)
 		if ctx.Err() != nil {
 			return ExitInterrupted
 		}
 	}
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, UpdateTargetCompatibleStable)
 	warnings = append(warnings, loadWarnings...)
-	ecoRows, ecoWarnings, ecoPartial := ecoWhyRows(ctx, projects, packageID)
+	ecoRows, ecoWarnings, ecoUnread := ecoWhyRows(ctx, projects, packageID)
 	if ctx.Err() != nil {
 		return ExitInterrupted
 	}
 	doc.Paths = append(doc.Paths, ecoRows...)
 	warnings = append(warnings, ecoWarnings...)
-	partial = partial || ecoPartial
+	unread = append(unread, ecoUnread...)
+	unreadWarnings, partial := unreadThatMatter(unread, doc.Paths)
+	warnings = append(warnings, unreadWarnings...)
 	if len(doc.Paths) == 0 {
 		warnings = append(warnings, fmt.Sprintf("%s is not installed in any project the workspace's graphs cover", packageID))
 	}
@@ -134,10 +136,39 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 	return ExitSuccess
 }
 
-// ecoWhyRows are the paths to packageID in each project's resolved graph.
+// unreadGraph is a project whose resolved graph why could not read, and
+// the warning that says so.
+type unreadGraph struct {
+	ecosystem string
+	warning   string
+}
+
+// unreadThatMatter are the warnings of graphs why could not read that might
+// hold the package, and whether they make the result partial. Once paths
+// were found in some ecosystems, the name is a package of those, and a
+// project of another ecosystem is not mentioned: "why System.Text.Json"
+// says nothing about a requirements.txt.
+func unreadThatMatter(unread []unreadGraph, rows []whyRow) ([]string, bool) {
+	found := map[string]bool{}
+	for _, row := range rows {
+		found[row.Ecosystem] = true
+	}
+	var warnings []string
+	for _, u := range unread {
+		if len(found) > 0 && !found[u.ecosystem] {
+			continue
+		}
+		warnings = append(warnings, u.warning)
+	}
+	return warnings, len(warnings) > 0
+}
+
+// ecoWhyRows are the paths to packageID in each project's resolved graph,
+// and the projects whose graph could not be read. Such a project that
+// declares the package still gets its direct row.
 // A project whose graph cannot be read, or whose ecosystem has none, adds
 // a warning and makes the result partial.
-func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (rows []whyRow, warnings []string, partial bool) {
+func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (rows []whyRow, warnings []string, unread []unreadGraph) {
 	graphs := make([]ecosystem.Graph, len(projects))
 	errs := make([]error, len(projects))
 	var wg sync.WaitGroup
@@ -176,8 +207,7 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 				})
 				break
 			}
-			partial = true
-			warnings = append(warnings, notRestoredHint(fmt.Sprintf("%s: cannot show transitive paths to %s: %v", ecoProjectName(p), packageID, errs[i]), errs[i], p.project.Manifest))
+			unread = append(unread, unreadGraph{ecosystem: string(id), warning: notRestoredHint(fmt.Sprintf("%s: cannot show transitive paths to %s: %v", ecoProjectName(p), packageID, errs[i]), errs[i], p.project.Manifest)})
 			continue
 		}
 		g := graphs[i]
@@ -217,7 +247,7 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 			}
 		}
 	}
-	return rows, warnings, partial
+	return rows, warnings, unread
 }
 
 // whyView is the part of a graph why reads paths from: the whole graph, or

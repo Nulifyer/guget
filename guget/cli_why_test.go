@@ -65,6 +65,14 @@ func TestWhyShowsPathsFromTheLockfile(t *testing.T) {
 		t.Fatalf("code=%d paths=%q stderr=%s", code, whyChains(document), stderr)
 	}
 
+	// Once the package is found in npm, the Python project that does not
+	// declare it is not mentioned, and the result is whole.
+	code, stdout, stderr = runHermetic(t, "why", "middle", "--project", root, "--format", "json")
+	document = decodeWhy(t, stdout)
+	if code != ExitSuccess || strings.Contains(stderr, "cannot show transitive paths") || whyChains(document) != "web: app-kit 1.0.0 > middle 3.0.0" {
+		t.Fatalf("code=%d paths=%q stderr=%s", code, whyChains(document), stderr)
+	}
+
 	code, stdout, stderr = runHermetic(t, "why", "absent", "--project", root, "--ecosystem", "npm", "--format", "json")
 	if document := decodeWhy(t, stdout); code != ExitSuccess || len(document.Paths) != 0 || !strings.Contains(stderr, "absent is not installed") {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
