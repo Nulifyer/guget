@@ -180,8 +180,14 @@ type App struct {
 	actionKey, actionTitle string
 	keyAction              *history.Action
 	// saveKey and queuedRestoreKey are the keys that started the running
-	// save and the queued restore.
-	saveKey, queuedRestoreKey string
+	// save and the queued restore; saveTitle, when set, is the save's
+	// history title ("remove eslint").
+	saveKey, queuedRestoreKey, saveTitle string
+	// editKey and editTitle, when set, name the next save in the history
+	// by what was asked for, not the key that confirmed it: "v" and
+	// "typescript 5.9.1-rc" rather than "enter". writeEcoChanges takes
+	// them.
+	editKey, editTitle string
 	// liveActions are the actions still running, for the running block.
 	liveActions []*history.Action
 	// logFile receives each action's start line, each command's start
@@ -371,7 +377,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case writeResultMsg:
 		// Lockfile commands the save starts belong to the key that saved.
-		m.actionKey = m.saveKey
+		m.actionKey, m.actionTitle = m.saveKey, m.saveTitle
 		m.ctx.Saving = false
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))

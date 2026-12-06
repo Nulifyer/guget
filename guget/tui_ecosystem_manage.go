@@ -327,6 +327,8 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 		key = "U"
 	}
 	return m.confirmPins(row.name, version, up, func() ui.Effect {
+		// The history names the pick, not the key that applied it.
+		m.editKey, m.editTitle = "v", row.name+" "+version
 		return m.applyEcoUpdate(up, row.name, version, key, true)
 	})
 }
@@ -457,7 +459,8 @@ type ecoWrite struct {
 func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Context) ecoWrite) ui.Effect {
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
-	m.saveKey = m.actionKey
+	m.saveKey, m.saveTitle = cmp.Or(m.editKey, m.actionKey), m.editTitle
+	m.editKey, m.editTitle = "", ""
 	ctx := m.ecoContext()
 	selection := m.changeReloadSelection(name)
 	if !m.shownLog(logging.LevelInfo, start) {
@@ -604,6 +607,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		return nil
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
+	m.editKey, m.editTitle = "d", "remove "+name
 	projects, root := m.eco.projects, m.projectDir
 	pending := m.eco.edited.clone()
 	return m.writeEcoChanges("Not removed", start, name, func(ctx context.Context) ecoWrite {
@@ -671,6 +675,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		m.eco.edited.addName(p.project.Manifest, name, kinds[i])
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
+	m.editKey, m.editTitle = "/", "add "+name
 	source, sourceName := m.eco.addSource, m.eco.addSourceName
 	projects, root := m.eco.projects, m.projectDir
 	pending := m.eco.edited.clone()

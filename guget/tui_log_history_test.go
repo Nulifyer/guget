@@ -485,3 +485,25 @@ func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
 		t.Fatalf("a later reload:\n%s", out.String())
 	}
 }
+
+// A removal confirmed with y is in the history as d and what it did, not
+// as the key that confirmed it (report P4).
+func TestHistoryNamesTheRemovalNotTheConfirmingKey(t *testing.T) {
+	g, _, _ := newHistoryApp(t, "record")
+	g.selectPackage("lodash")
+	g.handleKey("d")
+	if !g.m.confirmRemove.active {
+		t.Fatalf("d did not ask: %q", g.statusRow())
+	}
+	g.handleKey("y")
+	g.pumpUntil("the lockfile update", 15*time.Second, func() bool {
+		return len(actionEntries(g.m)) > 0 && g.m.refreshJob == nil && !g.m.ctx.Saving
+	})
+	actions := actionEntries(g.m)
+	if len(actions) == 0 {
+		t.Fatalf("no history entry:\n%s", g.logged())
+	}
+	if a := actions[len(actions)-1]; a.Key != "d" || a.Title != "remove lodash" {
+		t.Fatalf("entry %q %q, want d remove lodash:\n%s", a.Key, a.Title, g.logged())
+	}
+}
