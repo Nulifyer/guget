@@ -77,7 +77,10 @@ func (m *App) panelKeys(focus focusPanel) []kv {
 	case focusDetail:
 		return []kv{
 			{"tab", "focus"},
+			{"esc", "back"},
 			{"↑↓", "scroll"},
+			tuiActionKey("u/U"),
+			tuiActionKey("a/A"),
 			{"v", "version"},
 			{"n", "notes"},
 			{"^r", "reload"},

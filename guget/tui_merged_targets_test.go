@@ -87,3 +87,33 @@ func TestCtrlUCountsAPackageWhoseProjectsDiffer(t *testing.T) {
 		t.Fatalf("status %q\nApi:\n%s\nTests:\n%s", m.ctx.StatusLine, api, tests)
 	}
 }
+
+// At any width, esc leaves a focused detail for the package list, and the
+// change keys pressed in the detail act on the package it shows.
+func TestDetailFocusEscGoesBackAndKeysAct(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _, path := newActionTestApp(t, "")
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 40})
+	m.send = nil
+	m.focus = focusPackages
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	if m.focus != focusDetail {
+		t.Fatalf("enter: focus %v", m.focus)
+	}
+	if footer := text.Strip(m.renderFooter()); !strings.Contains(footer, "esc back") {
+		t.Errorf("detail footer lacks esc back:\n%s", footer)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
+	if m.focus != focusPackages {
+		t.Fatalf("esc from the detail at 140 columns: focus %v", m.focus)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
+	name := selectedActionPackage(m)
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+	if got := readFile(t, path); !strings.Contains(got, `Include="`+name+`" Version="2.0.0"`) {
+		t.Fatalf("u in the detail did not update %s: status %q\n%s", name, m.ctx.StatusLine, got)
+	}
+	if m.ctx.StatusLine == "" {
+		t.Error("u in the detail left the status row empty")
+	}
+}

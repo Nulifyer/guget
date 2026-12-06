@@ -19,7 +19,10 @@ See [other ecosystems](#other-ecosystems).
 The left panel groups projects and shared props files by parent directory, keeping
 their existing order within each directory. Select an individual
 project, then press `Tab` or `Enter` to focus its packages. Use `Tab` and
-`Shift+Tab` to move between panels.
+`Shift+Tab` to move between panels. `Enter` on a package focuses its detail,
+and `Esc` goes back to the package list. With the detail focused, `u`, `U`,
+`a`, `A`, `Ctrl+U`, `Ctrl+A`, `d`, `t`, `v`, and `n` act on the package it
+shows, as they do in the list.
 
 **Below 100 columns the package list has priority.** Two panels show at a
 time: the projects and the packages, or the packages and the package detail.
@@ -572,7 +575,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `l` | Show the log panel, then the log full screen, then hide it. `Esc` returns from full screen to the panel. Hiding it gives the focus back to the panel that had it before. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
-| `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or below 100 columns the package detail, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
+| `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or go back from a focused package detail to the package list, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
 | `q` / `Ctrl+C` | Quit, stopping any running command. `q` also closes most overlays; `Ctrl+C` quits from any screen. |
 
 Below 20 terminal rows, the log panel does not fit beside the package panels,

@@ -909,9 +909,9 @@ func (m *App) escape() ui.Effect {
 		m.updateLogView()
 		m.relayout()
 		return nil
-	case m.narrowLayout() && m.focus == focusDetail:
-		// A narrow terminal shows the detail on demand, as enter opened
-		// it; esc goes back to the package list.
+	case m.focus == focusDetail:
+		// Enter opened the detail (on a narrow terminal, in place of the
+		// Projects panel); esc goes back to the package list at any width.
 		m.focus = focusPackages
 		return nil
 	}

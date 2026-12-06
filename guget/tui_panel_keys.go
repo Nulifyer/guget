@@ -109,6 +109,14 @@ func (p *packagePanel) HandleKey(k ui.KeyEvent) ui.Effect {
 	return nil
 }
 func (p *detailPanel) HandleKey(k ui.KeyEvent) ui.Effect {
+	switch mainKey(k.String()) {
+	case "u", "U", "a", "A", "ctrl+u", "ctrl+a", "d", "t":
+		// The detail shows the selected package: its change keys act on
+		// it as they do in the list, never silently. Ctrl+U is Update
+		// shown here too, not a page up.
+		p.app.packages.app = p.app
+		return p.app.packages.HandleKey(k)
+	}
 	switch k.String() {
 	case "v":
 		if problem := p.app.selectedRowRefusal("Choosing a version"); problem != "" {
