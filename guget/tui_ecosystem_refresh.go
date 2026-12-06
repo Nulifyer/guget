@@ -372,6 +372,8 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		return fmt.Sprintf("✗ %s in %d of %d lockfiles%s; l for logs", notUpdated, msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil && msg.restores == 0:
 		return fmt.Sprintf("✗ %d of %d lockfiles failed to update%s; l for logs", msg.failed, msg.runs, parenList(msg.failedNames)), true
+	case msg.err != nil && msg.restoring():
+		return fmt.Sprintf("✗ %d of %d restores failed%s; l for logs", msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil:
 		return fmt.Sprintf("✗ %d of %d lockfile updates and restores failed; l for logs", msg.failed, msg.runs), true
 	case msg.success != "":

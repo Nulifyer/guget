@@ -78,7 +78,7 @@ func TestRestoreAllEndsWithOneSummary(t *testing.T) {
 		}
 		m.HandleEvent(lockfilesRefreshedMsg{runs: 3, planned: 3, done: 1, failed: 2, err: errors.New("exit status 1"),
 			failedNames: []string{"package-lock.json", "Cargo.lock"}})
-		want := "✗ Restore failed: Api.Tests.csproj · 2 of 3 lockfiles failed (package-lock.json, Cargo.lock) · l for logs"
+		want := "✗ Restore failed: Api.Tests.csproj · 2 of 3 lockfiles failed (package-lock.json, Cargo.lock) · restored 1 project · l for logs"
 		if m.ctx.StatusLine != want || !m.ctx.StatusIsErr {
 			t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
 		}
@@ -513,7 +513,7 @@ func TestLoadFailuresJoinAResultFromDuringTheLoad(t *testing.T) {
 func TestRepeatedJobResultsAreSaidOnce(t *testing.T) {
 	failed := restoreOutcome(restoreResultMsg{projects: 2, done: 1, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"Api.Tests.csproj"}})
 	b := &jobBatch{outcomes: []jobOutcome{failed, failed, lockfileOutcome(lockfilesRefreshedMsg{runs: 3, planned: 3, done: 3}, "✓ Updated 3 lockfiles", false)}}
-	if status, _ := b.summary(time.Time{}, 200); status != "✗ Restore failed: Api.Tests.csproj · updated 3 lockfiles · l for logs" {
+	if status, _ := b.summary(time.Time{}, 200); status != "✗ Restore failed: Api.Tests.csproj · restored 1 project · updated 3 lockfiles · l for logs" {
 		t.Errorf("summary %q", status)
 	}
 	m := &App{jobBatch: b}
@@ -552,7 +552,7 @@ func TestRestoredPartsAreSummed(t *testing.T) {
 	if status, _ := b.summary(time.Time{}, 200); status != "✓ Restored Api.csproj" {
 		t.Errorf("summary %q", status)
 	}
-	got := sumRestored([]string{"restored 1 project", "updated 2 lockfiles", "restored 2 projects"}, nil)
+	got := sumRestored([]string{"restored 1 project", "updated 2 lockfiles", "restored 2 projects"}, nil, 0, 0)
 	if strings.Join(got, "|") != "restored 3 projects|updated 2 lockfiles" {
 		t.Errorf("sumRestored %q", got)
 	}

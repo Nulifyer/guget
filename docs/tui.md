@@ -483,13 +483,14 @@ When the last command ends, the status line has one summary of everything
 
 ```text
 ✓ Restored 5 projects in 14s
-✗ Restore failed: Api.Tests.csproj · 2 of 3 restores failed (web, app) · l for logs
+✗ Restore failed: Api.Tests.csproj · 2 of 3 restores failed (web, app) · restored 2 projects · l for logs
 ✗ web timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
 ```
 
 A failure leads the summary, before what worked, and a command that ran out
 of time names the setting that limits it. The projects each half restored
-add up to one count, a half that names its one project included, and a
+add up to one count after the failures, the projects a failed half did
+restore and a half that names its one project included, and a
 summary too long for the row is cut before its time, which stays. A failed restore names up to three
 projects. Each project whose restore or
 lockfile update failed is marked `✗ restore failed` or `✗ lockfile update

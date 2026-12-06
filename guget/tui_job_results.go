@@ -41,7 +41,9 @@ type jobOutcome struct {
 	restore bool
 	// restored is how many projects a successful part says it restored,
 	// "Restored Api.csproj" as much as "Restored 2 projects", so R's
-	// summary adds the halves up (sumRestored); 0 for any other part.
+	// summary adds the halves up (sumRestored). For a failed restore it is
+	// how many projects it did restore, which the summary's one count
+	// includes. 0 for any other part.
 	restored int
 	// action is the history entry the job's commands are steps of.
 	action *history.Action
@@ -192,6 +194,9 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 			parts = append(parts, "Stopped "+joinAnd(texts))
 		}
 		counts := make([]int, len(parts))
+		// A failed restore's part is its failure; what it did restore
+		// joins the one count after the failures.
+		extra, afterFailed := 0, len(parts)
 		for _, o := range outcomes {
 			part := o.part
 			if short && o.short != "" {
@@ -200,10 +205,16 @@ func (b *jobBatch) summary(now time.Time, width int) (string, bool) {
 			// R pressed again re-runs a job; its result is said once.
 			if part != "" && !slices.Contains(parts, part) {
 				parts = append(parts, part)
-				counts = append(counts, o.restored)
+				if o.failed {
+					counts = append(counts, 0)
+					extra += o.restored
+					afterFailed = len(parts)
+				} else {
+					counts = append(counts, o.restored)
+				}
 			}
 		}
-		parts = sumRestored(parts, counts)
+		parts = sumRestored(parts, counts, extra, afterFailed)
 		for i := range parts {
 			if i == 0 {
 				parts[i] = upperFirst(parts[i])
@@ -317,6 +328,7 @@ func restoreOutcome(msg restoreResultMsg) jobOutcome {
 		o.failed = true
 		o.part, o.short = restoreFailurePart(msg, true), restoreFailurePart(msg, false)
 		o.note = fmt.Sprintf("✗ dotnet restore failed (%d of %d)", max(1, msg.failed), max(1, msg.projects))
+		o.restored = msg.done
 	default:
 		o.part = strings.TrimPrefix(status, "✓ ")
 		o.note = "✓ " + lowerFirst(o.part)
@@ -355,6 +367,9 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 	if msg.failed > 0 {
 		o.part, o.short = lockfileFailurePart(msg, true), lockfileFailurePart(msg, false)
 		o.note = fmt.Sprintf("✗ %s failed (%d of %d)", what, msg.failed, msg.runs)
+		if msg.restoring() {
+			o.restored = msg.done
+		}
 		return o
 	}
 	o.part = strings.TrimPrefix(status, "✓ ")
@@ -587,8 +602,10 @@ func parenList(items []string) string {
 // "Restored 2 projects · restored 3 projects" or "Restored 2 projects ·
 // restored web". restored[i], when above 0, is how many projects parts[i]
 // restored, a part that names its one project included; otherwise a part
-// counts when it reads "restored N projects".
-func sumRestored(parts []string, restored []int) []string {
+// counts when it reads "restored N projects". extra is what failed parts
+// restored besides: it joins the count, which goes at index at of parts
+// (after the failures) when no part counts.
+func sumRestored(parts []string, restored []int, extra, at int) []string {
 	total, first, counts := 0, -1, 0
 	var out []string
 	for i, part := range parts {
@@ -613,8 +630,13 @@ func sumRestored(parts []string, restored []int) []string {
 		}
 		out = append(out, part)
 	}
-	if counts > 1 {
+	total += extra
+	switch {
+	case counts > 1 || counts == 1 && extra > 0:
 		out[first] = "restored " + plural(total, "project")
+	case counts == 0 && extra > 0:
+		at = min(max(at, 0), len(out))
+		out = slices.Insert(out, at, "restored "+plural(total, "project"))
 	}
 	return out
 }

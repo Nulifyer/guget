@@ -361,12 +361,58 @@ func TestStoppedRestoreIsCalledARestore(t *testing.T) {
 // R adds up the projects its two halves restored, and names a project it
 // has no restore for (report P1).
 func TestRestoreAllSaysOneCount(t *testing.T) {
-	parts := sumRestored([]string{"Restored 2 projects (2 affected by package edits)", "restored 3 projects"}, nil)
+	parts := sumRestored([]string{"Restored 2 projects (2 affected by package edits)", "restored 3 projects"}, nil, 0, 0)
 	if len(parts) != 1 || parts[0] != "restored 5 projects" {
 		t.Errorf("parts = %q", parts)
 	}
-	if one := sumRestored([]string{"Restored 2 projects (1 lock file regenerated)", "updated 2 lockfiles"}, nil); one[0] != "Restored 2 projects (1 lock file regenerated)" {
+	if one := sumRestored([]string{"Restored 2 projects (1 lock file regenerated)", "updated 2 lockfiles"}, nil, 0, 0); one[0] != "Restored 2 projects (1 lock file regenerated)" {
 		t.Errorf("a single count keeps its aside: %q", one)
+	}
+}
+
+// A failed R says the failure, then one count of every project it did
+// restore: the failed half's restored projects count too (Linux review
+// P1/N5, where four were restored and the row said three, or two).
+func TestFailedRestoreAllSaysOneCount(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		outcomes []jobOutcome
+		want     string
+	}{
+		{
+			name: "the .NET half failed",
+			outcomes: []jobOutcome{
+				restoreOutcome(restoreResultMsg{projects: 2, done: 1, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"Shop.Api.Tests.csproj"}}),
+				lockfileOutcome(lockfilesRefreshedMsg{runs: 3, restores: 3, planned: 3, done: 3}, "✓ Restored 3 projects", false),
+			},
+			want: "✗ Restore failed: Shop.Api.Tests.csproj · restored 4 projects · l for logs",
+		},
+		{
+			name: "the other half failed",
+			outcomes: []jobOutcome{
+				restoreOutcome(restoreResultMsg{projects: 2, done: 2, affected: 2}),
+				lockfileOutcome(lockfilesRefreshedMsg{runs: 3, restores: 3, planned: 3, done: 2, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"shop-client"}}, "", true),
+			},
+			want: "✗ 1 of 3 restores failed (shop-client) · restored 4 projects · l for logs",
+		},
+		{
+			name: "no half restored all",
+			outcomes: []jobOutcome{
+				restoreOutcome(restoreResultMsg{projects: 2, done: 1, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"Api.Tests.csproj"}}),
+				lockfileOutcome(lockfilesRefreshedMsg{runs: 3, planned: 3, done: 3}, "✓ Updated 3 lockfiles", false),
+			},
+			want: "✗ Restore failed: Api.Tests.csproj · restored 1 project · updated 3 lockfiles · l for logs",
+		},
+	} {
+		b := &jobBatch{outcomes: c.outcomes}
+		if got, _ := b.summary(time.Time{}, 200); got != c.want {
+			t.Errorf("%s: summary %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Alone, a failed restore of other ecosystems' projects is called one.
+	msg := lockfilesRefreshedMsg{runs: 3, restores: 3, planned: 3, done: 2, failed: 1, err: errors.New("exit status 1"), failedNames: []string{"shop-client"}}
+	if got, _ := lockfileRefreshSummary(msg); got != "✗ 1 of 3 restores failed (shop-client); l for logs" {
+		t.Errorf("alone: %q", got)
 	}
 }
 
