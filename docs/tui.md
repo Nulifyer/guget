@@ -1010,7 +1010,8 @@ configuration names, such as `.npmrc`, `GOPROXY`, or Cargo's configuration,
 with the same [privacy rule](#vulnerabilities-and-privacy) as the status
 checks. When an ecosystem cannot do something, the status line says why.
 For example, PyPI has no search service, so `/` looks up the exact name you
-type.
+type. In npm, the package whose name is exactly what you typed comes first in
+the results.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |

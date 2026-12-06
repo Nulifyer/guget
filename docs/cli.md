@@ -314,7 +314,10 @@ ecosystem's sources:
 Another ecosystem's search uses the registries and credentials its projects
 use, once for each distinct set of registries. Go modules and PyPI have no
 search service, so for them the query is looked up as an exact package name.
-A private package's name is sent only to the registry it comes from.
+In npm, a query that is a package's exact name lists that package first, even
+when the registry's search ranks it lower or leaves it out; guget looks the
+name up on the registry the search went to. A private package's name is sent
+only to the registry it comes from.
 
 NuGet's search sends the query to every configured source, as `dotnet package
 search` does, with one exception: a query that package source mapping gives

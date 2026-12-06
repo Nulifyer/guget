@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,7 +134,34 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 			Downloads: max(obj.Downloads.Monthly, obj.Downloads.Weekly), Source: registry, Deprecated: deprecated,
 		})
 	}
-	return out, nil
+	return a.exactFirst(ctx, cfg, registry, query, out, limit), nil
+}
+
+// exactFirst puts the package named query first in out. The registry's
+// search can rank it low or leave it out ("left-pad" returns "pad-left"
+// and others first), and the exact name is most likely what was meant.
+// When out lacks it, query is looked up as a name on the registry the
+// search went to, which is the one that would install it: no name reaches
+// a registry the search did not already ask. A failed lookup keeps out
+// as it is.
+func (a *Adapter) exactFirst(ctx context.Context, cfg *registryConfig, registry, query string, out []ecosystem.SearchResult, limit int) []ecosystem.SearchResult {
+	if validatePackageName(query) != nil {
+		return out
+	}
+	for i, result := range out {
+		if result.Name == query {
+			return slices.Concat([]ecosystem.SearchResult{result}, out[:i], out[i+1:])
+		}
+	}
+	if registry != cfg.registryFor(query) {
+		return out
+	}
+	found, err := a.exactSearch(ctx, cfg, registry, query, nil)
+	if err != nil || len(found) == 0 {
+		return out
+	}
+	out = slices.Concat(found, out)
+	return out[:min(len(out), limit)]
 }
 
 // declaredRegistry is the registry name comes from in project: the source

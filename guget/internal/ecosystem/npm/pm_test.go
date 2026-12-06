@@ -75,6 +75,73 @@ func TestSearchAsksTheDefaultRegistry(t *testing.T) {
 	}
 }
 
+// A search for a package's exact name shows that package first, even when
+// the registry's search ranks it low or leaves it out (the third review's
+// hunch: "left-pad" offered "pad-left" first).
+func TestSearchPutsTheExactNameFirst(t *testing.T) {
+	reg := newPMRegistry(t, map[string]string{"left-pad": leftPadFull}, `{"objects":[
+		{"package":{"name":"pad-left","version":"2.1.0"}},
+		{"package":{"name":"left-pad-x","version":"0.1.0"}}
+	],"total":2}`)
+	a, p := toolProject(t, "npm", map[string]string{"package.json": `{"name":"p"}`, ".npmrc": "registry=" + reg.URL + "/\n"})
+	got, err := a.Search(context.Background(), p, "left-pad", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != "left-pad" || got[0].Latest != "1.3.0" || got[0].Source != reg.URL+"/" || got[1].Name != "pad-left" {
+		t.Errorf("results = %+v", got)
+	}
+	// One extra request, for the name, on the registry the search asked.
+	if saw := reg.saw(); len(saw) != 2 || saw[0] != "/-/v1/search?text=left-pad&size=2" || saw[1] != "/left-pad" {
+		t.Errorf("requests = %v", saw)
+	}
+
+	// A name the search did return moves to the top without a lookup.
+	reg = newPMRegistry(t, nil, `{"objects":[
+		{"package":{"name":"pad-left","version":"2.1.0"}},
+		{"package":{"name":"left-pad","version":"1.3.0"}}
+	],"total":2}`)
+	a, p = toolProject(t, "npm", map[string]string{"package.json": `{"name":"p"}`, ".npmrc": "registry=" + reg.URL + "/\n"})
+	got, err = a.Search(context.Background(), p, "left-pad", 10)
+	if err != nil || len(got) != 2 || got[0].Name != "left-pad" || got[1].Name != "pad-left" {
+		t.Errorf("results = %+v, %v", got, err)
+	}
+	if saw := reg.saw(); len(saw) != 1 {
+		t.Errorf("requests = %v", saw)
+	}
+
+	// No such package: the search's own results stay.
+	got, err = a.Search(context.Background(), p, "no-such-pad", 10)
+	if err != nil || len(got) != 2 || got[0].Name != "pad-left" {
+		t.Errorf("results = %+v, %v", got, err)
+	}
+}
+
+// The exact-name lookup of a scoped query goes to the scope's registry
+// only, the one its search went to, with its credential.
+func TestSearchLooksUpAnExactScopedNameOnlyOnItsRegistry(t *testing.T) {
+	public := newPMRegistry(t, nil, `{"objects":[]}`)
+	private := newPMRegistry(t, map[string]string{"@corp/ui": `{"name":"@corp/ui","dist-tags":{"latest":"2.0.0"},"versions":{"2.0.0":{}}}`}, `{"objects":[{"package":{"name":"@corp/ui-kit","version":"1.0.0"}}]}`)
+	a, p := toolProject(t, "npm", map[string]string{
+		"package.json": `{"name":"p"}`,
+		".npmrc":       "registry=" + public.URL + "/\n@corp:registry=" + private.URL + "/\n//" + strings.TrimPrefix(private.URL, "http://") + "/:_authToken=secret\n",
+	})
+	got, err := a.Search(context.Background(), p, "@corp/ui", 10)
+	if err != nil || len(got) != 2 || got[0].Name != "@corp/ui" || got[1].Name != "@corp/ui-kit" {
+		t.Errorf("results = %+v, %v", got, err)
+	}
+	if saw := public.saw(); len(saw) != 0 {
+		t.Errorf("the public registry saw %v", saw)
+	}
+	private.mu.Lock()
+	defer private.mu.Unlock()
+	for i, auth := range private.auth {
+		if auth != "Bearer secret" {
+			t.Errorf("%s sent %q", private.requests[i], auth)
+		}
+	}
+}
+
 func TestSearchSendsAScopedQueryOnlyToItsRegistry(t *testing.T) {
 	public := newPMRegistry(t, nil, `{"objects":[]}`)
 	private := newPMRegistry(t, map[string]string{"@corp/ui": `{"name":"@corp/ui","dist-tags":{"latest":"2.0.0"},"versions":{"2.0.0":{"description":"Corp UI"}}}`}, "")
