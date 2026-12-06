@@ -1066,7 +1066,10 @@ brings that project's lockfile along right after the edit, with the package
 manager's lockfile-only command, as the TUI does after an edit. It runs no
 install scripts and installs nothing; only Yarn 1, which has no lockfile-only
 mode, fills `node_modules`. Workspace members that share a lockfile share one
-run.
+run. pnpm still loads the project's `.pnpmfile.cjs` to resolve, and `yarn`
+hands the command to the Yarn release a `yarnPath` (or Yarn 1's `yarn-path`)
+names; the tools need them to write the right lockfile, so Guget runs them as
+the tool does.
 
 | Lockfile | Command |
 | --- | --- |

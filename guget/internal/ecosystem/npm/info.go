@@ -46,6 +46,10 @@ func (a *Adapter) projectInputs(project ecosystem.Project, dir, lockDir string) 
 		add(filepath.Join(lockDir, candidate.name))
 	}
 	add(filepath.Join(lockDir, "package.json"), filepath.Join(lockDir, "pnpm-workspace.yaml"))
+	if project.Tool == "pnpm" {
+		// The hooks pnpm loads to resolve, which the detail names.
+		add(filepath.Join(lockDir, ".pnpmfile.cjs"), filepath.Join(lockDir, ".pnpmfile.mjs"))
+	}
 	add(a.client.configInputs(dir, a.client.configFlavor(project))...)
 	out := make([]string, 0, len(seen))
 	for p := range seen {

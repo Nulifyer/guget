@@ -522,7 +522,7 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		if len(e.refs) > 1 {
 			stays = "the manifests stay as they are"
 		}
-		text = "Press " + strings.Join(moves, ", or ") + "; " + stays + "."
+		text = "Press " + strings.Join(moves, ", or ") + "; " + stays + "." + m.projectCodeNote(e)
 		if len(writes) == 0 {
 			return text
 		}
@@ -556,7 +556,7 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		for i, step := range edits {
 			names[i] = step.lockfile
 		}
-		then = " Guget then updates " + joinAnd(names) + "."
+		then = " Guget then updates " + joinAnd(names) + "." + m.projectCodeNote(e)
 	}
 	// "Press" before a key, so a lone letter does not read as a word.
 	switch {
@@ -585,6 +585,30 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		text += lockfileFollowUp(e)
 	}
 	return text
+}
+
+// projectCodeNote says which files of the row's projects their package
+// manager loads and runs to update a lockfile, though the update runs no
+// install scripts: " pnpm runs the project's .pnpmfile.cjs to do it.", or
+// "" when there are none. The tool needs them to resolve, so guget cannot
+// leave them out.
+func (m *App) projectCodeNote(e *ecoRow) string {
+	var files []string
+	tool := ""
+	for _, ref := range e.refs {
+		for _, path := range ref.project.project.Loads {
+			if name := m.relativePath(path); !slices.Contains(files, name) {
+				files = append(files, name)
+			}
+		}
+		if len(ref.project.project.Loads) > 0 && tool == "" {
+			tool = ref.project.project.Tool
+		}
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return " " + tool + " runs the project's " + joinAnd(files) + " to do it."
 }
 
 // lockfileFollowUp says how the lockfiles of a row's projects come along

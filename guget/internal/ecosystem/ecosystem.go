@@ -72,6 +72,12 @@ type Project struct {
 	// property files, and registry settings, including ones that do not
 	// exist yet but would be read if created. guget watches them.
 	Inputs []string `json:"-"`
+	// Loads are the files of the project that its package manager loads
+	// and runs even for a lockfile-only update, which runs no install
+	// scripts: pnpm's .pnpmfile.cjs, the Yarn release a yarnPath names.
+	// The tool needs them to resolve, so guget cannot leave them out; the
+	// TUI says they run. Absolute paths; empty when there are none.
+	Loads []string `json:"-"`
 	// Imported is set for a file other projects import, which the adapter
 	// lists so its own declarations can be seen and edited on their own
 	// (NuGet's Directory.Packages.props). Its declarations are those of

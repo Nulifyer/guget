@@ -23,8 +23,8 @@ func newEcoFilesApp(t *testing.T, files map[string]string, versions map[string][
 	for name, content := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		mustWriteFile(t, path, content)
-		if strings.HasSuffix(name, ".lock") || strings.HasSuffix(name, "-lock.json") {
-			continue // a lockfile beside a manifest
+		if strings.HasSuffix(name, ".lock") || strings.HasSuffix(name, "-lock.json") || strings.HasSuffix(name, "-lock.yaml") || strings.HasPrefix(filepath.Base(name), ".") {
+			continue // a lockfile or a tool's own file beside a manifest
 		}
 		manifests = append(manifests, path)
 	}

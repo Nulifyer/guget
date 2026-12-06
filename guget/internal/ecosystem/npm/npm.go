@@ -294,6 +294,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		if project.Dependencies == nil {
 			project.Dependencies = []ecosystem.Dependency{}
 		}
+		project.Loads = projectCode(project.Tool, lockDir)
 		project.Inputs = a.projectInputs(project, dir, lockDir)
 		projects = append(projects, project)
 	}

@@ -1110,7 +1110,14 @@ When an add (`/`), a removal (`d`), or `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or
 lockfile along in the same action, with the package manager's lockfile-only
 command, as `guget add`, `update`, and `remove` do. It runs
 no install scripts and fills no `node_modules` or environment; `r` does
-that. `Ctrl+U` and `Ctrl+A` run it once per lockfile, at the end of the run,
+that. Some package managers still load code the project provides to
+resolve: pnpm loads the project's `.pnpmfile.cjs`, and the `yarn` on
+`PATH` hands the command to the Yarn release that `yarnPath` in
+`.yarnrc.yml` (or `yarn-path` in a Yarn 1 `.yarnrc`) names. Guget cannot
+leave them out without writing a lockfile the tool would not write, so the
+detail panel's **Updating** text names them, for example `pnpm runs the
+project's .pnpmfile.cjs to do it`. Opening the workspace still runs none
+of them. `Ctrl+U` and `Ctrl+A` run it once per lockfile, at the end of the run,
 before the one reload. A .NET project keeps its own flow: the edit waits for
 `r`, and nothing runs on its own.
 

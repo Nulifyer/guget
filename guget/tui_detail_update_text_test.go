@@ -62,3 +62,21 @@ func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 		t.Errorf("text says u rewrites the manifest:\n%s", got)
 	}
 }
+
+// pnpm's lockfile refresh loads the project's .pnpmfile.cjs, and the
+// Updating text says so: guget cannot skip it without a wrong lockfile.
+func TestDetailUpdateTextNamesThePnpmfile(t *testing.T) {
+	m, _ := newEcoFilesApp(t, map[string]string{
+		"web/package.json":   `{"name":"web","packageManager":"pnpm@9.0.0","dependencies":{"lodash":"^4.17.20"}}`,
+		"web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+		"web/.pnpmfile.cjs":  "module.exports = { hooks: {} }\n",
+	}, map[string][]string{"lodash": {"5.0.0", "4.17.21", "4.17.20"}})
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	row := m.packages.rows[rowNamed(t, m, "lodash")]
+	p := row.eco.project()
+	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
+	if !strings.Contains(got, "pnpm runs the project's web/.pnpmfile.cjs to do it.") {
+		t.Errorf("text does not name the pnpmfile:\n%s", got)
+	}
+}
