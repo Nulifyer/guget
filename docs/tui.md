@@ -499,7 +499,8 @@ failed` in the Projects panel until a later one succeeds.
 While a command runs, the status row is its running line, so other messages
 show on that line for 3 seconds after the command's own text: a refusal, or
 `R: the restore is already running; esc stops it` when you press `R` again,
-or `r: …` for `r`. While either half of `R` runs, a second `R` starts nothing, not even
+or `r: …` for `r`. The newest answer comes first: a change queued after a
+refusal shows `queued: Newtonsoft.Json` there, so a narrow row keeps it. While either half of `R` runs, a second `R` starts nothing, not even
 the half that has ended.
 
 Press `Esc` to stop every command that runs, and the processes it started,

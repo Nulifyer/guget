@@ -144,6 +144,9 @@ type App struct {
 	flash      string
 	flashIsErr bool
 	flashUntil time.Time
+	// flashQueued marks the flash as the reply to a press that was queued:
+	// it reads the queue as it is now, "queued: vite, react".
+	flashQueued bool
 	// statusAt is when setStatus last set the status row.
 	statusAt time.Time
 	// actionQueue are the package actions pressed while another change
@@ -637,7 +640,7 @@ func (m *App) setStatus(text string, isErr bool) ui.Effect {
 	m.statusAt = m.timeNow()
 	if text != "" && m.busyLine() {
 		// The busy line covers the status row; it shows this for a while.
-		m.flash, m.flashIsErr, m.flashUntil = text, isErr, m.timeNow().Add(flashFor)
+		m.flash, m.flashIsErr, m.flashUntil, m.flashQueued = text, isErr, m.timeNow().Add(flashFor), false
 	}
 	return nil
 }
@@ -738,7 +741,26 @@ func (m *App) flashText() (string, bool) {
 	if m.flash == "" || !m.timeNow().Before(m.flashUntil) {
 		return "", false
 	}
+	if m.flashQueued {
+		return m.queuedNote(), false
+	}
 	return m.flash, m.flashIsErr
+}
+
+// queuedNote is the running line's note of the queue, "queued: vite,
+// react", or "" when nothing waits.
+func (m *App) queuedNote() string {
+	if queued := m.queuedNames(); len(queued) > 0 {
+		return "queued: " + strings.Join(queued, ", ")
+	}
+	return ""
+}
+
+// flashingQueue reports whether the flash is the queue's reply, which the
+// running line then shows in the answer's place rather than at its end.
+func (m *App) flashingQueue() bool {
+	text, _ := m.flashText()
+	return m.flashQueued && text != ""
 }
 
 // noticeStatus sets a plain status line and records it in the log: the

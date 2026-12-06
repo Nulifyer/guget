@@ -472,8 +472,8 @@ func (m *App) busyTailFor(answerFirst, progressShown bool) []string {
 		failed := !strings.HasPrefix(note, "✓") && !strings.HasPrefix(note, "■")
 		tail = append(tail, statusStyle(note, failed).Render(note))
 	}
-	if queued := m.queuedNames(); len(queued) > 0 {
-		tail = append(tail, styleSubtle.Render("queued: "+strings.Join(queued, ", ")))
+	if note := m.queuedNote(); note != "" && !m.flashingQueue() {
+		tail = append(tail, styleSubtle.Render(note))
 	}
 	return tail
 }

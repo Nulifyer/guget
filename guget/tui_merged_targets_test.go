@@ -241,6 +241,41 @@ func TestCtrlURunningLineKeepsTheAnswerToAKey(t *testing.T) {
 	}
 }
 
+// The newest answer to a key wins the running line: u queued after R's
+// refusal shows "queued: …" at 80 columns rather than the refusal cut
+// (Linux review N2).
+func TestQueuedReplyOutranksAnEarlierRefusal(t *testing.T) {
+	initTheme("auto-dark", true)
+	for _, width := range []int{80, 140} {
+		m, _ := shownApp(t)
+		m.HandleEvent(ui.ResizeEvent{Width: width, Height: 24})
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		job, _, _ := m.startToolJob("ctrl+u", 5, "npm update axios vite @tanstack/react-query", "src/client/package.json")
+		m.refreshJob = job
+		m.eco.refreshing = 1
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'R', Text: "R"}))
+		if text, _ := m.flashText(); !strings.Contains(text, "already running") {
+			t.Fatalf("%d columns: R was not refused: %q", width, text)
+		}
+		now = now.Add(time.Second)
+		row := selectedRow(m)
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+		if len(m.actionQueue) != 1 {
+			t.Fatalf("%d columns: u was not queued: %q", width, m.ctx.StatusLine)
+		}
+		line := text.Strip(m.toolJobStatus(m.layoutWidth() - 6))
+		if !strings.Contains(line, "queued: "+row.name) || strings.Count(line, "queued:") != 1 {
+			t.Errorf("%d columns: the queued reply is hidden or doubled: %q", width, line)
+		}
+		// Once the reply has had its time, the queue keeps its place.
+		now = now.Add(4 * time.Second)
+		if line := text.Strip(m.toolJobStatus(m.layoutWidth() - 6)); width == 140 && !strings.Contains(line, "queued: "+row.name) {
+			t.Errorf("%d columns: later the queue is gone: %q", width, line)
+		}
+	}
+}
+
 // A failed Ctrl+U says why when the row has room, and a stop is said once.
 func TestCtrlUSummarySaysWhyItFailed(t *testing.T) {
 	m, _ := shownApp(t)

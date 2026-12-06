@@ -85,6 +85,11 @@ func (m *App) queueAction(a queuedAction) ui.Effect {
 	}
 	m.actionQueue = append(m.actionQueue, a)
 	logging.Info("Queued %s %s until %s finishes", a.key, a.name, m.busyWhat())
+	if m.busyLine() {
+		// The queue is the answer to this press: it takes the answer's
+		// place on the running line, ahead of an older one.
+		m.flash, m.flashIsErr, m.flashUntil, m.flashQueued = "queued", false, m.timeNow().Add(flashFor), true
+	}
 	return nil
 }
 
