@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -57,8 +58,9 @@ type lockfilesRefreshedMsg struct {
 	// then the package updated, which a failure names.
 	success, subject string
 	// saved is set when the commands followed manifest edits guget saved
-	// (lockfileJob.saved).
-	saved bool
+	// (lockfileJob.saved), and savedAs says what the edits did.
+	saved   bool
+	savedAs string
 	// wrote are the revisions, read once the commands ended, of the files
 	// the commands may have written: guget's own changes, which the file
 	// watcher must not reload a second time.
@@ -100,8 +102,10 @@ type lockfileJob struct {
 	success, subject string
 	// saved is set when the steps follow manifest edits guget wrote: the
 	// job's end reloads for them whatever the steps did, and a failure
-	// says the edits were saved.
-	saved bool
+	// says the edits were saved: savedAs, such as "removed", or "saved"
+	// when empty.
+	saved   bool
+	savedAs string
 	// selection is the row to select after that reload; nil keeps the
 	// cursor's.
 	selection *reloadSelection
@@ -135,7 +139,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout := m.toolTimeout
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), success: job.success, subject: job.subject, saved: job.saved}
+		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), success: job.success, subject: job.subject, saved: job.saved, savedAs: job.savedAs}
 		result.ends = make([]stepEnd, len(steps))
 		var ran []lockfileRefresh
 		for i, step := range steps {
@@ -294,7 +298,7 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 	// After a save the package's edits stand; only its lockfile is behind.
 	notUpdated := msg.subject + " not updated"
 	if msg.saved {
-		notUpdated = msg.subject + " saved, lockfile not updated"
+		notUpdated = msg.subject + " " + cmp.Or(msg.savedAs, "saved") + ", lockfile not updated"
 	}
 	switch {
 	case msg.stopped:

@@ -21,7 +21,7 @@ import (
 
 // installWorkspace is npm projects named dirs, each with a package-lock.json
 // and alpha declared at ^1.0.0 and locked at 1.0.0, on a registry whose
-// latest alpha is 2.0.0. Under the stable update target, which the app is
+// latest alpha is 2.0.0 and which publishes beta 1.0.0 to add. Under the stable update target, which the app is
 // given, u moves the range to ^2.0.0, a manifest edit. It returns the app on All Projects and the
 // recording.
 func installWorkspace(t *testing.T, dirs ...string) (*goldenApp, string) {
@@ -34,8 +34,12 @@ func installWorkspace(t *testing.T, dirs ...string) (*goldenApp, string) {
 			io.WriteString(w, `{}`)
 			return
 		}
-		if strings.TrimPrefix(r.URL.Path, "/") == "alpha" {
+		switch strings.TrimPrefix(r.URL.Path, "/") {
+		case "alpha":
 			io.WriteString(w, `{"name":"alpha","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{}}}`)
+			return
+		case "beta": // what an add adds
+			io.WriteString(w, `{"name":"beta","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}`)
 			return
 		}
 		http.NotFound(w, r)
@@ -248,5 +252,102 @@ func TestTheWatcherIgnoresWhatAnInstallWrites(t *testing.T) {
 	}
 	if !slices.ContainsFunc(tree.EcosystemFiles, func(path string) bool { return filepath.Base(filepath.Dir(path)) == "py" }) {
 		t.Errorf("the walk lost py/pyproject.toml: %q", tree.EcosystemFiles)
+	}
+}
+
+// An add to an npm project brings package-lock.json along in the same
+// action, lockfile only and without install scripts, as u does, and the
+// add reloads once.
+func TestAddToAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
+	g, calls := installWorkspace(t, "web")
+	g.selectProject("web")
+	reloads := g.m.workspaceGeneration
+	g.run(g.m.addEcoPackage("beta", "1.0.0", "dependencies", []*ecoProject{g.m.selectedEco()}))
+	g.pumpUntil("the add", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
+	g.settle()
+	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: "+refreshTail {
+		t.Fatalf("npm ran %q", runs)
+	}
+	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"beta"`) {
+		t.Errorf("web/package.json:\n%s", web)
+	}
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("%d reloads, want 1", got)
+	}
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "; r restores") {
+		t.Errorf("status %q", status)
+	}
+}
+
+// d on an npm package removes it and brings package-lock.json along in the
+// same action, once.
+func TestRemoveFromAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
+	g, calls := installWorkspace(t, "web")
+	g.selectProject("web")
+	g.m.focus = focusPackages
+	g.m.packages.cursor = rowNamed(t, g.m, "alpha")
+	reloads := g.m.workspaceGeneration
+	g.handleKey("d")
+	if !g.m.confirmRemove.active {
+		t.Fatalf("d did not ask: %q", g.m.ctx.StatusLine)
+	}
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the removal", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
+	g.settle()
+	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: "+refreshTail {
+		t.Fatalf("npm ran %q", runs)
+	}
+	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); strings.Contains(web, `"alpha"`) {
+		t.Errorf("web/package.json:\n%s", web)
+	}
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("%d reloads, want 1", got)
+	}
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "; r restores") {
+		t.Errorf("status %q", status)
+	}
+}
+
+// A failed lockfile update after d keeps the removal and says so.
+func TestRemoveSaysTheEditStandsWhenTheLockfileUpdateFails(t *testing.T) {
+	g, calls := installWorkspace(t, "web")
+	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
+	g.selectProject("web")
+	g.m.focus = focusPackages
+	g.m.packages.cursor = rowNamed(t, g.m, "alpha")
+	g.handleKey("d")
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the removal", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
+	g.settle()
+	if runs := runsIn(t, calls); len(runs) != 1 {
+		t.Fatalf("npm ran %q", runs)
+	}
+	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); strings.Contains(web, `"alpha"`) {
+		t.Errorf("the removal did not stay:\n%s", web)
+	}
+	if status := g.m.ctx.StatusLine; !g.m.ctx.StatusIsErr || !strings.HasPrefix(status, "✗ alpha removed, lockfile not updated: npm install failed") {
+		t.Errorf("status %q", status)
+	}
+}
+
+// NuGet keeps its flow for an add too: the project is edited, and nothing
+// runs until r.
+func TestNuGetAddRunsNothing(t *testing.T) {
+	m, messages, _ := newActionTestApp(t, "")
+	save := addToSelected(m, "C", "2.0.0")
+	if save == nil {
+		t.Fatalf("the add did nothing: %q", m.ctx.StatusLine)
+	}
+	written, ok := save().(writeResultMsg)
+	if !ok || written.err != nil || written.written == 0 || len(written.moves) != 0 {
+		t.Fatalf("write result %+v", written)
+	}
+	executeActionCmd(t, m, m.HandleEvent(written))
+	finishActionReload(t, m, messages)
+	if m.ctx.Restoring || m.restoreJob != nil || m.refreshJob != nil || m.eco.refreshing != 0 {
+		t.Fatal("an add to a NuGet project ran a command")
+	}
+	if !strings.HasSuffix(m.ctx.StatusLine, "; r restores") {
+		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 }

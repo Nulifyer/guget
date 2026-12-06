@@ -406,7 +406,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 				// The lockfile commands that follow the edits (moves, and
 				// the lockfile update the edits need) end the update with
 				// its one reload, also for the manifests written here.
-				job := lockfileJob{success: msg.movesDone, subject: msg.movesSubject, saved: true, selection: msg.selection}
+				job := lockfileJob{success: msg.movesDone, subject: msg.movesSubject, saved: true, savedAs: msg.savedAs, selection: msg.selection}
 				if job.success == "" {
 					job.success = strings.TrimPrefix(status, "✓ ")
 				}

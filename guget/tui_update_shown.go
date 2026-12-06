@@ -391,7 +391,8 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	projects := m.eco.projects
 	pending := m.eco.edited.clone()
 	ctx := m.ecoContext()
-	return func() ui.Event { return writeShownBatch(ctx, key, items, projects, pending) }
+	root := m.projectDir
+	return func() ui.Event { return writeShownBatch(ctx, key, items, root, projects, pending) }
 }
 
 // shownRow is the row of the plan named name in ecosystem id.
@@ -458,9 +459,10 @@ type shownSave struct {
 // whose edits of one file overlap are left for another press of key. It
 // runs no command: it returns the lockfile moves, joined per lockfile,
 // then one lockfile-only update for each lockfile whose manifests it
-// edited (editRefreshes, planned with pending), so each lockfile is
-// brought along once at the end of the batch.
-func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject, pending pendingChanges) shownWrittenMsg {
+// edited (editRefreshesAsWritten, planned with pending from the files as
+// written), so each lockfile is brought along once at the end of the
+// batch. root is the workspace root.
+func writeShownBatch(ctx context.Context, key string, items []shownItem, root string, projects []*ecoProject, pending pendingChanges) shownWrittenMsg {
 	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}}
 	type planned struct {
 		item    int
@@ -638,7 +640,7 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 			msg.runs = append(msg.runs, shownRun{step: step, items: runItems})
 		}
 	}
-	for _, step := range editRefreshes(msg.touched, pending) {
+	for _, step := range editRefreshesAsWritten(root, projects, msg.touched, pending) {
 		var runItems []int
 		for _, p := range msg.touched {
 			if slices.Contains(step.manifests, p.project.Manifest) {

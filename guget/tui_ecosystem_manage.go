@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -344,7 +345,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	if len(up.edited) > 0 {
 		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem}
 	}
-	projects := m.eco.projects
+	projects, root := m.eco.projects, m.projectDir
 	pending := m.eco.edited.clone()
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
@@ -356,16 +357,10 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// edits leave one behind.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		// The lockfiles the manifest edits leave behind are updated
-		// right after, lockfile only and with no install scripts; NuGet's
-		// projects wait for r.
-		moves := append(slices.Clone(up.moves), editRefreshes(touched, pending)...)
-		w := ecoWrite{changes: up.changes, moves: moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched}
+		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched,
+			refresh: func() []lockfileRefresh { return editRefreshesAsWritten(root, projects, touched, pending) }}
 		if follow {
 			w.selects = name
-		}
-		if len(moves) > 0 {
-			w.movesSubject = name
 		}
 		if len(up.moves) > 0 {
 			w.movesDone = lockfileMoveSummary(name, up.movedVersions, up.moves)
@@ -429,6 +424,13 @@ type ecoWrite struct {
 	// movesSubject is the package the moves update, for a failure:
 	// "axios not updated".
 	movesSubject string
+	// refresh plans, once changes are written, the lockfile-only updates
+	// the edits need (editRefreshesAsWritten), which run after moves:
+	// lockfile only and with no install scripts; NuGet's projects, LibMan's
+	// libraries, and Gradle's locks wait for r. Nil plans none. savedAs is
+	// what the edits did, for a failure: "removed"; empty says "saved".
+	refresh func() []lockfileRefresh
+	savedAs string
 	// problem refuses the change; nothing is written.
 	problem string
 	// notice is the status when there is nothing to write.
@@ -467,7 +469,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			return writeResultMsg{refused: refused, problem: w.problem}
 		}
 		if len(w.changes) == 0 && len(w.moves) > 0 {
-			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: w.movesSubject, selection: selection}
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: cmp.Or(w.movesSubject, name), selection: selection}
 		}
 		if len(w.changes) == 0 {
 			return writeResultMsg{notice: w.notice}
@@ -487,6 +489,16 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 		if w.restores && err == nil {
 			changed = result.Changed
 		}
+		moves := w.moves
+		if err == nil && len(result.Changed) > 0 && w.refresh != nil {
+			// Planned from the files as written: the edits' lockfiles
+			// follow them in the same action.
+			moves = append(slices.Clone(moves), w.refresh()...)
+		}
+		subject := w.movesSubject
+		if len(moves) > 0 {
+			subject = cmp.Or(subject, name)
+		}
 		return writeResultMsg{
 			err:          err,
 			changed:      changed,
@@ -494,9 +506,10 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			written:      len(result.Changed),
 			reload:       len(result.Changed) > 0,
 			selection:    selection,
-			moves:        w.moves,
+			moves:        moves,
 			movesDone:    w.movesDone,
-			movesSubject: w.movesSubject,
+			movesSubject: subject,
+			savedAs:      w.savedAs,
 			touched:      w.touched,
 		}
 	}
@@ -591,6 +604,8 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		return nil
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
+	projects, root := m.eco.projects, m.projectDir
+	pending := m.eco.edited.clone()
 	return m.writeEcoChanges("Not removed", start, name, func(ctx context.Context) ecoWrite {
 		plan, err := planEcoRemove(ctx, refs)
 		if err != nil {
@@ -603,8 +618,10 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched)
-		refused, refusal, again := plan.refused, plan.refusal, plan.again
-		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(plan.touched, workspaceRestore), summary: func(changed int) string {
+		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
+		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "removed", refresh: func() []lockfileRefresh {
+			return editRefreshesAsWritten(root, projects, touched, pending)
+		}, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
 				if refused > 0 {
@@ -655,6 +672,8 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
 	source, sourceName := m.eco.addSource, m.eco.addSourceName
+	projects, root := m.eco.projects, m.projectDir
+	pending := m.eco.edited.clone()
 	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
 		if problem := ecoAddSourceProblem(targets, source, sourceName, name, version); problem != "" {
 			return ecoWrite{problem: problem}
@@ -670,8 +689,10 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched)
-		refused, refusal, again := plan.refused, plan.refusal, plan.again
-		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(plan.touched, workspaceRestore), summary: func(changed int) string {
+		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
+		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "added", refresh: func() []lockfileRefresh {
+			return editRefreshesAsWritten(root, projects, touched, pending)
+		}, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
 				if refused > 0 {

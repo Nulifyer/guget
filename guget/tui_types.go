@@ -153,8 +153,10 @@ type writeResultMsg struct {
 	// when they all succeed.
 	moves     []lockfileRefresh
 	movesDone string
-	// movesSubject is the package the moves update.
-	movesSubject string
+	// movesSubject is the package the moves update, and savedAs what the
+	// write did to it, for a failure: "left-pad removed, lockfile not
+	// updated"; empty says "saved".
+	movesSubject, savedAs string
 	// touched are the projects whose manifests the write edited, whose
 	// lockfiles it leaves behind.
 	touched []*ecoProject

@@ -1023,10 +1023,11 @@ jsdelivr (1 file)`. From All Projects, a project that cannot use the chosen
 source cannot be chosen as a target. Other ecosystems pick their registries
 from their configuration, so their search has no source choice.
 
-Adding and removing change manifests only: the lockfile follows at the next
-`r`. The status line says which key restores, or, for LibMan, which
-restores the library files: `r restores Web's LibMan libraries`. Choosing a
-version with `v` brings the lockfile along, as `u` does. The pages for
+Adding and removing bring the lockfile along in the same action, as `u`
+does: see [lockfiles after an edit](#lockfiles-after-an-edit). The status
+line then says which key restores, which installs the packages, or, for
+LibMan, which restores the library files: `r restores Web's LibMan
+libraries`. Choosing a version with `v` brings the lockfile along too. The pages for
 [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
 [Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md)
@@ -1082,9 +1083,10 @@ then press r again`.
 
 ### Lockfiles after an edit
 
-When `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or `Ctrl+A` change a version in
-another ecosystem's manifest, Guget brings that project's lockfile along in
-the same action, with the package manager's lockfile-only command. It runs
+When an add (`/`), a removal (`d`), or `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or
+`Ctrl+A` change another ecosystem's manifest, Guget brings that project's
+lockfile along in the same action, with the package manager's lockfile-only
+command, as `guget add`, `update`, and `remove` do. It runs
 no install scripts and fills no `node_modules` or environment; `r` does
 that. `Ctrl+U` and `Ctrl+A` run it once per lockfile, at the end of the run,
 before the one reload. A .NET project keeps its own flow: the edit waits for
@@ -1111,7 +1113,8 @@ without a lockfile gets none until `r` restores it.
 The footer shows the command, `Esc` stops it, and the edit stays saved
 either way. When the command fails, the status line says so after the
 edit, for example `✗ react saved, lockfile not updated: pnpm install
-failed; l for logs`.
+failed; l for logs`, or after a removal `✗ left-pad removed, lockfile not
+updated: npm install failed; l for logs`.
 
 ### Footer keys
 

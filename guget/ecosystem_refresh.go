@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -134,6 +135,74 @@ func editRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRef
 	return slices.DeleteFunc(lockfileRefreshes(projects, pending), func(step lockfileRefresh) bool {
 		return step.restores || step.scripts
 	})
+}
+
+// editRefreshesAsWritten is editRefreshes for touched, planned once the
+// edit is written, from the manifests as they now read (asWritten): Go's
+// go get must name the version an update wrote and the module an add
+// declared, which the projects as loaded before the edit do not hold.
+// all are every project loaded with touched, so a workspace member loads
+// again with its workspace; root is the workspace root.
+func editRefreshesAsWritten(root string, all, touched []*ecoProject, pending pendingChanges) []lockfileRefresh {
+	return editRefreshes(asWritten(root, all, touched), pending)
+}
+
+// asWritten is touched as their manifests now read on disk. Each adapter
+// loads again over the files it loaded before: every project's manifest
+// and the inputs it wants that exist. A project the load does not find
+// again, a NuGet project, which restores across the workspace, and one
+// whose adapter plans no lockfile update stay as they were. Loading reads
+// files only.
+func asWritten(root string, all, touched []*ecoProject) []*ecoProject {
+	out := slices.Clone(touched)
+	// One adapter loads each ecosystem; an adapter's dynamic type need
+	// not be comparable, so the ecosystem stands for it.
+	var ids []ecosystem.ID
+	adapters := map[ecosystem.ID]ecosystem.Adapter{}
+	for _, p := range touched {
+		if _, restores := p.adapter.(ecosystem.Restorer); restores && !workspaceRestore(p) && adapters[p.project.Ecosystem] == nil {
+			ids = append(ids, p.project.Ecosystem)
+			adapters[p.project.Ecosystem] = p.adapter
+		}
+	}
+	for _, id := range ids {
+		adapter := adapters[id]
+		var files []string
+		for _, p := range append(slices.Clone(all), touched...) {
+			if p.project.Ecosystem != id {
+				continue
+			}
+			files = append(files, p.project.Manifest)
+			for _, input := range p.project.Inputs {
+				// Inputs name files that may appear; the walk found
+				// only those that exist.
+				if adapter.Wants(filepath.Base(input)) && regularFile(input) {
+					files = append(files, input)
+				}
+			}
+		}
+		slices.Sort(files)
+		loaded, _ := adapter.Load(root, slices.Compact(files))
+		for i, p := range touched {
+			if p.project.Ecosystem != id {
+				continue
+			}
+			for _, project := range loaded {
+				if samePath(project.Manifest, p.project.Manifest) {
+					project.Manifest = p.project.Manifest
+					out[i] = &ecoProject{adapter: p.adapter, project: project, updateTarget: p.updateTarget, path: p.path, tree: p.tree}
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// regularFile reports whether path names a regular file.
+func regularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func plannedRefreshes(projects []*ecoProject, pending pendingChanges, install bool) []lockfileRefresh {
