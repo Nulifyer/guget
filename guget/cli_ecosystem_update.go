@@ -241,7 +241,13 @@ const lockfileRefreshOperation = "refresh lockfile"
 // and a plan that edits no manifest runs nothing: both return nil.
 // pending names the dependencies the edits change, for the adapters.
 func (plan *mutationPlan) bringLockfilesAlong(doc *planDocument, args cliArgs, touched []*ecoProject, pending pendingChanges, name, version string) []lockfileRefresh {
-	if args.bools["restore"] || len(plan.changes) == 0 {
+	if len(plan.changes) == 0 {
+		return nil
+	}
+	if args.bools["restore"] {
+		if plan.restoreAs != nil {
+			plan.restoreAs.root, plan.restoreAs.pending = doc.Workspace, pending
+		}
 		return nil
 	}
 	plan.refreshRow = func(step lockfileRefresh) nuget.PlanRow {
@@ -267,11 +273,39 @@ func (plan *mutationPlan) bringLockfilesAlong(doc *planDocument, args cliArgs, t
 func (r *cliRuntime) ecoMutationPlan(changes []edit.Change, moves []lockfileRefresh, steps []cliRestoreStep, touched, projects []*ecoProject, partial bool) mutationPlan {
 	plan := mutationPlan{changes: changes, moves: moves, projects: projects, partial: partial}
 	if len(steps) > 0 {
+		in := &restoreInputs{}
+		plan.restoreAs = in
 		plan.restore = func(ctx context.Context, changed []string) ([]restoreRow, ExitCode) {
-			return r.runRestorePlan(ctx, planEcoRestore(projects, touched, changed), false)
+			if in.root == "" {
+				return r.runRestorePlan(ctx, planEcoRestore(projects, touched, changed), false)
+			}
+			all, targets := restoreAsWritten(in.root, projects, touched)
+			return r.runRestorePlan(ctx, planEcoRestoreEdited(all, targets, changed, in.pending), false)
 		}
 	}
 	return plan
+}
+
+// restoreInputs are what --restore needs to plan from the files as
+// written: the workspace root and the dependencies the edits changed.
+type restoreInputs struct {
+	root    string
+	pending pendingChanges
+}
+
+// restoreAsWritten is projects with touched loaded again as written
+// (asWritten), and those reloaded touched projects.
+func restoreAsWritten(root string, projects, touched []*ecoProject) (all, targets []*ecoProject) {
+	targets = asWritten(root, projects, touched)
+	all = slices.Clone(projects)
+	for i, p := range touched {
+		if at := slices.Index(all, p); at >= 0 {
+			all[at] = targets[i]
+		} else {
+			all = append(all, targets[i])
+		}
+	}
+	return all, targets
 }
 
 // refreshLockfiles runs lockfile-only moves (or other lockfile steps) as

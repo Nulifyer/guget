@@ -51,6 +51,12 @@ func refreshesOf(steps []cliRestoreStep) []lockfileRefresh {
 // projects[requested], and whatever changed affects among projects (every
 // project the adapter loaded). Each step is named by its first project.
 func planAdapterRestore(adapter ecosystem.Adapter, projects []ecosystem.Project, requested []int, changed []string) []cliRestoreStep {
+	return planAdapterRestoreEdited(adapter, projects, requested, changed, nil)
+}
+
+// planAdapterRestoreEdited is planAdapterRestore with the dependencies
+// guget edited in each project (ecosystem.RestoreRequest.Edited).
+func planAdapterRestoreEdited(adapter ecosystem.Adapter, projects []ecosystem.Project, requested []int, changed []string, edited map[int][]int) []cliRestoreStep {
 	restorer, ok := adapter.(ecosystem.Restorer)
 	if !ok || len(requested) == 0 {
 		return nil
@@ -60,7 +66,7 @@ func planAdapterRestore(adapter ecosystem.Adapter, projects []ecosystem.Project,
 		asked[projects[i].Manifest] = true
 	}
 	var out []cliRestoreStep
-	for _, step := range restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed, Install: true}) {
+	for _, step := range restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed, Edited: edited, Install: true}) {
 		if len(step.Commands) == 0 || len(step.Manifests) == 0 {
 			continue
 		}
@@ -115,11 +121,18 @@ func planNuGetRestore(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProj
 // step, and the steps keep the order of targets: each comes where its
 // first project does.
 func planEcoRestore(projects, targets []*ecoProject, changed []string) []cliRestoreStep {
+	return planEcoRestoreEdited(projects, targets, changed, nil)
+}
+
+// planEcoRestoreEdited is planEcoRestore telling each adapter which
+// dependencies of each project pending says guget edited.
+func planEcoRestoreEdited(projects, targets []*ecoProject, changed []string, pending pendingChanges) []cliRestoreStep {
 	type group struct {
 		adapter   ecosystem.Adapter
 		projects  []ecosystem.Project
 		index     map[*ecoProject]int
 		requested []int
+		edited    map[int][]int
 	}
 	var groups []*group
 	byAdapter := map[ecosystem.Adapter]*group{}
@@ -132,6 +145,12 @@ func planEcoRestore(projects, targets []*ecoProject, changed []string) []cliRest
 		}
 		if _, known := g.index[p]; !known {
 			g.index[p] = len(g.projects)
+			if indexes := pending.indexes(p); len(indexes) > 0 {
+				if g.edited == nil {
+					g.edited = map[int][]int{}
+				}
+				g.edited[len(g.projects)] = indexes
+			}
 			g.projects = append(g.projects, p.project)
 		}
 		return g
@@ -149,7 +168,7 @@ func planEcoRestore(projects, targets []*ecoProject, changed []string) []cliRest
 	}
 	var steps []cliRestoreStep
 	for _, g := range groups {
-		steps = append(steps, planAdapterRestore(g.adapter, g.projects, g.requested, changed)...)
+		steps = append(steps, planAdapterRestoreEdited(g.adapter, g.projects, g.requested, changed, g.edited)...)
 	}
 	slices.SortStableFunc(steps, func(a, b cliRestoreStep) int {
 		return cmp.Compare(position[a.Manifests[0]], position[b.Manifests[0]])

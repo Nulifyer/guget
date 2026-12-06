@@ -75,6 +75,11 @@ type mutationPlan struct {
 	// restore runs --restore once the write changed files; changed are the
 	// paths written. Nil means there is nothing to restore.
 	restore func(ctx context.Context, changed []string) ([]restoreRow, ExitCode)
+	// restoreAs, when set, makes restore plan from the manifests as
+	// written, with the edited dependencies, as the TUI's r does after an
+	// edit: Go's restore must go get a module an add declared and no code
+	// imports yet, or go mod tidy drops it.
+	restoreAs *restoreInputs
 	// show is how the document names a written path; nil keeps it.
 	show func(string) string
 	// partial turns a success into ExitPartial: some metadata was missing.

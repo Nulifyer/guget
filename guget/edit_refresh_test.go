@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,5 +85,77 @@ func TestGoLockfileUpdateAfterAnAddGetsTheNewModule(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(p.project.Manifest); !strings.Contains(string(data), "example.com/new v1.2.0") {
 		t.Errorf("go.mod:\n%s", data)
+	}
+}
+
+// add --restore plans the install from go.mod as written, with the added
+// module marked edited, so the restore's go mod tidy is followed by the go
+// get that keeps it.
+func TestGoRestoreAfterAnAddGetsTheNewModule(t *testing.T) {
+	root, p := goEditModule(t)
+	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), p.project, "example.com/new", "v1.2.0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := edit.NewPlan(changes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.ApplyContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pending := pendingChanges{}
+	pending.addName(p.project.Manifest, "example.com/new", gomod.KindRequire)
+	all, targets := restoreAsWritten(root, []*ecoProject{p}, []*ecoProject{p})
+	steps := planEcoRestoreEdited(all, targets, nil, pending)
+	if got := goGets(refreshesOf(steps)); got != "go get example.com/new@v1.2.0" {
+		t.Errorf("go get = %q; steps %+v", got, steps)
+	}
+	// The plan from the project as loaded has no go get.
+	if got := goGets(refreshesOf(planEcoRestore([]*ecoProject{p}, []*ecoProject{p}, nil))); got != "" {
+		t.Errorf("as loaded: go get = %q", got)
+	}
+}
+
+// guget add on a Go module with --restore keeps the module it added: the
+// restore it runs includes the go get the module needs.
+func TestGoAddWithRestoreKeepsTheModule(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	// A module proxy that knows example.com/new v1.2.0 and nothing else.
+	var asked []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/example.com/new/@v/list":
+			fmt.Fprint(w, "v1.2.0\n")
+		case "/example.com/new/@v/v1.2.0.info", "/example.com/new/@latest":
+			fmt.Fprint(w, `{"Version":"v1.2.0","Time":"2026-01-01T00:00:00Z"}`)
+		case "/example.com/new/@v/v1.2.0.mod":
+			fmt.Fprint(w, "module example.com/new\n\ngo 1.22\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer proxy.Close()
+	t.Setenv("GOPROXY", proxy.URL)
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOENV", "off")
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.0.0 // indirect\n")
+	mustWriteFile(t, filepath.Join(root, "go.sum"), "")
+	mustWriteFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	var ran []string
+	runtime := &cliRuntime{refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
+		for _, c := range step.commands {
+			ran = append(ran, strings.Join(c.Argv, " "))
+		}
+		return nil
+	}}
+	code, stdout, stderr := runCLIWith(t, runtime, "add", "example.com/new", "--version", "v1.2.0", "--file", "go.mod", "--restore", "--project", root, "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("exit %d\nstdout %s\nstderr %s\nproxy asked %q", code, stdout, stderr, asked)
+	}
+	if !slices.Contains(ran, "go get example.com/new@v1.2.0") {
+		t.Errorf("commands %q, want the go get of the added module", ran)
 	}
 }
