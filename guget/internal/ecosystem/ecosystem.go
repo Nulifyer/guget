@@ -1142,7 +1142,7 @@ func SortEdges(edges []Edge) {
 type Graph struct {
 	Nodes []GraphNode `json:"nodes"`
 	// From names where the graph came from: the lockfile, or the tool
-	// command guget ran ("go mod graph").
+	// command guget ran, or what guget built it from ("go.mod files").
 	From string `json:"from"`
 }
 

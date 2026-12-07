@@ -2,9 +2,10 @@
 
 Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
-versions over HTTP, the same way the go command does. It runs the go command
-only to restore a module, which also updates `go.sum`, to read the module
-graph, and, when you opt in, to ask about modules no proxy serves.
+versions over HTTP, the same way the go command does, and builds the module
+graph from `go.mod` files. It runs the go command only to restore a module,
+which also updates `go.sum`, and, when you opt in, to ask about modules no
+proxy serves.
 
 ## Files Guget reads
 
@@ -421,25 +422,36 @@ That is why it runs after `go mod tidy`.
 `t` in the TUI shows what a version of a module requires: the `require` lines
 of that version's `go.mod`, as the proxy serves it (`@v/<version>.mod`).
 
-`T` and `guget list --include-transitive` show the resolved module graph. Go
-keeps no graph in a file, so Guget runs `go mod graph`, which only reads, and
-reports where the graph came from as `go mod graph`:
+`T` and `guget list --include-transitive` show the resolved module graph.
+Go keeps no graph in a file, so Guget builds it the way `go mod graph` does,
+from the `go.mod` of every module version the graph reaches, and reports
+where the graph came from as `go.mod files`. It runs no go command and
+writes nothing.
 
-- For a `go.mod`, the module's own graph, with `GOWORK=off`,
-  `GOFLAGS=-mod=mod`, and `GOTOOLCHAIN=local`. `-mod=mod` lets the go command
-  read a `go.mod` Guget changed before `go.sum` was updated; `go mod graph`
-  still writes nothing.
-- For a `go.work`, the workspace's graph, in workspace mode.
+- For a `go.mod`, the module's own graph, as with `GOWORK=off`. For a
+  `go.work`, the workspace's graph.
+- A module whose `go.mod` says `go 1.17` or later is pruned: the graph has
+  its requirements but not theirs. Below a module with an older `go` line,
+  or none, every requirement is followed. In a workspace, a module whose
+  selected version is higher than a workspace module asks for is followed
+  again at that version, as the go command does.
+- `replace` directives of the main module say where a module's `go.mod`
+  comes from: another version, or a folder. In a workspace, `go.work`'s
+  `replace` wins over those of the modules it uses. An `exclude` directive
+  drops a requirement on that version.
+- A `go.mod` the module cache holds (`GOMODCACHE`, or `pkg/mod` under
+  `GOPATH`) is read from there, as the go command reads it. Any other comes
+  from the module's `GOPROXY` (`@v/<version>.mod`), with the same
+  credentials and privacy rules as version lookups. A module that only
+  version control serves, through `GOPRIVATE`, `GONOPROXY`, or `direct`,
+  must already be in the module cache; otherwise the tree names it and
+  says to run `go mod download`.
 
 Each module appears once, at the version minimal version selection picks: the
 highest version of it anywhere in the graph, as `go list -m all` reports.
 Each module's children are the modules its own `go.mod` requires, at their
 selected versions. A module is direct when the project's `go.mod` requires it
 without `// indirect`.
-
-`go mod graph` fetches the `go.mod` files it needs through your own
-`GOPROXY`, so it needs network access the first time, and it fails when the
-go command is not installed.
 
 ## Limits
 

@@ -86,7 +86,8 @@ does not declare, with `direct` set to `false` and `resolvedVersion` set.
 wrote, as `T` and `why` do, or from `dotnet package list --include-transitive`
 when that file is missing or out of date. Other ecosystems take them
 from the lockfile, or from the package manager's read-only graph command when
-the ecosystem keeps none in a file, such as `go mod graph`. A project whose
+the ecosystem keeps none in a file, such as `mvn dependency:tree`. Guget builds
+Go's module graph itself from `go.mod` files. A project whose
 graph cannot be read adds a warning and the command exits 7, as an
 unrestored .NET project does.
 
@@ -119,8 +120,8 @@ npm        web      0.0.10   optimist 0.6.1 > minimist 0.0.10
 
 A declared package is a path of one. Each project shows at most 10 paths;
 a warning says when there are more. The paths come from the same resolved
-graph `T` shows in the TUI: the lockfile, or `go mod graph`,
-`mvn dependency:tree`, or `gradle dependencies` where the ecosystem keeps no
+graph `T` shows in the TUI: the lockfile, Go's module graph, or
+`mvn dependency:tree` or `gradle dependencies` where the ecosystem keeps no
 lockfile Guget reads. A project whose graph cannot be read, such as a Python
 project without a lockfile, is named in a warning, its declarations still
 appear as paths of one, and the command exits 7.
@@ -838,7 +839,7 @@ Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
 what Guget reads and writes for each. For ecosystems other than NuGet, Guget
 reads manifests and lockfiles itself and asks registries over HTTP. It runs a
 package manager only to restore a project, which also updates its lockfile,
-and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`
+and to read a dependency graph no file holds, such as `mvn dependency:tree`
 for `--include-transitive`. The commands offer the same versions as the TUI's
 `u` and `a`, and restore as `r` and `R` do.
 

@@ -15,12 +15,12 @@ import (
 // the vulnerability database.
 func TestGraphNodesCarryTheirProxy(t *testing.T) {
 	dir := writeTree(t, map[string]string{"go.mod": "module example.com/svc\n\ngo 1.24\n\nrequire (\n\tcorp.example/other v1.0.0\n\tgithub.com/pub/a v1.0.0\n)\n"})
-	graph := "example.com/svc github.com/pub/a@v1.0.0\n" +
-		"github.com/pub/a@v1.0.0 corp.example/secret@v0.3.0\n" +
-		"github.com/pub/a@v1.0.0 github.com/pub/b@v1.1.0\n"
-	a := New(Options{Env: envOf(map[string]string{"GOPRIVATE": "corp.example"}), Run: func(context.Context, ecosystem.Command) ([]byte, error) {
-		return []byte(graph), nil
-	}})
+	cache := writeModCache(t, map[string]string{
+		"corp.example/other@v1.0.0": "module corp.example/other\n\ngo 1.24\n",
+		"github.com/pub/a@v1.0.0":   "module github.com/pub/a\n\ngo 1.24\n\nrequire (\n\tcorp.example/secret v0.3.0\n\tgithub.com/pub/b v1.1.0\n)\n",
+	})
+	_, srv := newFakeProxy(t, nil)
+	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(map[string]string{"GOPRIVATE": "corp.example", "GOMODCACHE": cache})})
 	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 	g, err := a.Graph(context.Background(), projects[0])
 	if err != nil {

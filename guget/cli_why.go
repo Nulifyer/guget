@@ -57,7 +57,8 @@ type whyRow struct {
 	// Chain is Path as text, "a 1.0 > b 2.0"; null with Path.
 	Chain *string `json:"chain"`
 	// From is where the path came from: a lockfile (project.assets.json
-	// for NuGet), or the command Guget ran (go mod graph).
+	// for NuGet), "go.mod files" for Go's module graph, or the command
+	// Guget ran.
 	From *string `json:"from"`
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -217,4 +218,23 @@ var oracleEpoch = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func ov(day int, files map[string]string) oracleVersion {
 	return oracleVersion{time: oracleEpoch.AddDate(0, 0, day), files: files}
+}
+
+// modGraphLines are `go mod graph`'s lines, sorted, without the go and
+// toolchain lines, which name no module.
+func modGraphLines(out string) []string {
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		from, to, _ := strings.Cut(line, " ")
+		skip := false
+		for _, s := range []string{from, to} {
+			path, _, _ := strings.Cut(s, "@")
+			skip = skip || path == "go" || path == "toolchain"
+		}
+		if line != "" && !skip {
+			lines = append(lines, line)
+		}
+	}
+	sort.Strings(lines)
+	return slices.Compact(lines)
 }

@@ -120,6 +120,22 @@ func oracleModules() map[string]map[string]oracleVersion {
 			"v1.0.0": simple("example.com/fresh", 1),
 			"v1.1.0": simple("example.com/fresh", 2),
 		},
+		// Graph modules: unpruned has no go line; repl v1.0.1 replaces
+		// v1.0.0; excl requires a version the main module excludes.
+		"example.com/unpruned": {
+			"v1.0.0": ov(1, map[string]string{"go.mod": "module example.com/unpruned\n\nrequire example.com/chain v1.0.0\n", "p.go": goSource("p")}),
+		},
+		"example.com/repl": {
+			"v1.0.0": simple("example.com/repl", 1, lib+" v1.0.0"),
+			"v1.0.1": simple("example.com/repl", 2, lib+" v1.1.0", "example.com/extra v1.0.0"),
+		},
+		"example.com/excl": {
+			"v1.0.0": simple("example.com/excl", 1, lib+" v1.2.0", "example.com/fresh v1.0.0", "example.com/fresh v1.1.0"),
+		},
+		"example.com/wsdep": {
+			"v1.0.0": simple("example.com/wsdep", 1, lib+" v1.0.0"),
+			"v1.1.0": simple("example.com/wsdep", 2, "example.com/needs v1.1.0"),
+		},
 		// pin's versions each require one version of another module, so
 		// that minimal version selection orders two versions.
 		"example.com/pin": {
@@ -764,7 +780,7 @@ func TestOracleGraph(t *testing.T) {
 				t.Errorf("Graph changed %s", name)
 			}
 		}
-		if graph.From != "go mod graph" {
+		if graph.From != "go.mod files" {
 			t.Errorf("From = %q", graph.From)
 		}
 		var nodes []string
@@ -814,6 +830,17 @@ func TestOracleGraph(t *testing.T) {
 		if !reflect.DeepEqual(gotDirect, direct) {
 			t.Errorf("direct = %v, want %v", gotDirect, direct)
 		}
+		l, workspace, err := o.a.graphLoader(project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mg, err := l.moduleGraph(context.Background(), workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := mg.lines(), modGraphLines(o.tool.must(dir, "mod", "graph")); !reflect.DeepEqual(got, want) {
+			t.Errorf("go mod graph lines:\nguget\n%s\ngo\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
 		t.Logf("%d nodes agree with go list -m all and go mod graph", len(graph.Nodes))
 	}
 
@@ -825,6 +852,24 @@ func TestOracleGraph(t *testing.T) {
 		})
 		o.tool.must(dir, "mod", "tidy")
 		check(t, o, dir, o.load(dir), []string{"example.com/chain", "example.com/needs"})
+	})
+
+	// unpruned has no go line, so the go command loads everything below
+	// it; the main module replaces repl with another version and local
+	// with a directory, and excludes fresh v1.0.0, which excl requires.
+	t.Run("pruning, replace, exclude", func(t *testing.T) {
+		o := o.with(t)
+		dir := writeTree(t, map[string]string{
+			"go.mod": goMod("example.com/app", "1.21",
+				"example.com/unpruned v1.0.0", "example.com/repl v1.0.0", "example.com/excl v1.0.0",
+				"example.com/local v1.0.0", "example.com/pin v1.2.0 // indirect") +
+				"\nreplace example.com/repl v1.0.0 => example.com/repl v1.0.1\n" +
+				"\nreplace example.com/local => ./local\n" +
+				"\nexclude example.com/fresh v1.0.0\n",
+			"local/go.mod": goMod("example.com/local", "1.21", "example.com/deprecated v1.0.0"),
+			"main.go":      goSource("app"),
+		})
+		check(t, o, dir, o.load(dir), []string{"example.com/excl", "example.com/local", "example.com/repl", "example.com/unpruned"})
 	})
 
 	t.Run("workspace", func(t *testing.T) {
@@ -850,6 +895,31 @@ func TestOracleGraph(t *testing.T) {
 		for _, p := range projects {
 			if filepath.Base(p.Manifest) == "go.work" {
 				check(t, o, dir, p, []string{"example.com/lib", "example.com/needs"})
+				return
+			}
+		}
+		t.Fatal("no go.work project")
+	})
+
+	// a asks for wsdep v1.0.0 and b for v1.1.0: in a workspace the go
+	// command loads v1.1.0 again with its requirements followed, so needs
+	// v1.1.0's requirements are in the graph.
+	t.Run("workspace moves a version", func(t *testing.T) {
+		o := o.with(t)
+		dir := writeTree(t, map[string]string{
+			"go.work":     "go 1.21\n\nuse (\n\t./a\n\t./b\n)\n\nreplace example.com/extra v1.0.0 => ./fork\n",
+			"a/go.mod":    goMod("example.com/a", "1.21", "example.com/wsdep v1.0.0"),
+			"b/go.mod":    goMod("example.com/b", "1.21", "example.com/wsdep v1.1.0", "example.com/extra v1.0.0"),
+			"fork/go.mod": goMod("example.com/extra", "1.21", "example.com/fresh v1.1.0"),
+		})
+		o.tool.env = append(slices.Clip(o.tool.env), "GOFLAGS=-modcacherw")
+		projects, warnings := o.a.Load(dir, []string{filepath.Join(dir, "go.work")})
+		if len(warnings) > 0 {
+			t.Fatal(warnings)
+		}
+		for _, p := range projects {
+			if filepath.Base(p.Manifest) == "go.work" {
+				check(t, o, dir, p, []string{"example.com/extra", "example.com/wsdep"})
 				return
 			}
 		}

@@ -2,7 +2,6 @@ package gomod
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -242,95 +241,6 @@ func TestAddPlaces(t *testing.T) {
 	}
 	if got := ecosystem.PlaceKinds(a.AddPlaces(ecosystem.Project{Manifest: "/x/go.work"})); got != nil {
 		t.Errorf("go.work: %v", got)
-	}
-}
-
-func TestGraph(t *testing.T) {
-	dir := writeTree(t, map[string]string{
-		"go.mod": "module example.com/m\n\ngo 1.21\n\nrequire (\n\texample.com/a v1.1.0\n\texample.com/b v1.0.0 // indirect\n)\n",
-	})
-	output := `example.com/m example.com/a@v1.1.0
-example.com/m example.com/b@v1.0.0
-example.com/m go@1.21
-go@1.21 toolchain@go1.21
-example.com/a@v1.1.0 example.com/b@v1.0.0
-example.com/a@v1.1.0 example.com/c@v1.0.0
-example.com/a@v1.1.0 go@1.21
-example.com/b@v1.0.0 example.com/c@v1.2.0
-example.com/c@v1.0.0 example.com/d@v0.1.0
-example.com/c@v1.2.0 example.com/a@v1.0.0
-`
-	var ran ecosystem.Command
-	a := New(Options{Env: envOf(nil), Run: func(_ context.Context, c ecosystem.Command) ([]byte, error) {
-		ran = c
-		return []byte(output), nil
-	}})
-	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-	graph, err := a.Graph(context.Background(), projects[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ran.Dir != dir || strings.Join(ran.Argv, " ") != "go mod graph" ||
-		!reflect.DeepEqual(ran.Env, []string{"GOTOOLCHAIN=local", "GOWORK=off", "GOFLAGS=-mod=mod"}) {
-		t.Errorf("ran %+v", ran)
-	}
-	type node struct {
-		id       string
-		direct   bool
-		requires []string
-	}
-	var got []node
-	for _, n := range graph.Nodes {
-		g := node{id: n.Name + "@" + n.Version, direct: n.Direct}
-		for _, j := range n.Requires {
-			g.requires = append(g.requires, graph.Nodes[j.Node].Name+" "+j.Spec)
-		}
-		got = append(got, g)
-	}
-	// c@v1.0.0 is not selected, so d, which only it needs, is still in the
-	// build list but nothing selected requires it. Each edge keeps the
-	// version the requiring go.mod names: a asks for c v1.0.0, and b's
-	// v1.2.0 is selected.
-	want := []node{
-		{"example.com/a@v1.1.0", true, []string{"example.com/b v1.0.0", "example.com/c v1.0.0"}},
-		{"example.com/b@v1.0.0", false, []string{"example.com/c v1.2.0"}},
-		{"example.com/c@v1.2.0", false, []string{"example.com/a v1.0.0"}},
-		{"example.com/d@v0.1.0", false, nil},
-	}
-	if !reflect.DeepEqual(got, want) || graph.From != "go mod graph" {
-		t.Errorf("graph %q:\ngot  %+v\nwant %+v", graph.From, got, want)
-	}
-
-	failing := New(Options{Env: envOf(nil), Run: func(context.Context, ecosystem.Command) ([]byte, error) {
-		return nil, errors.New("go is not installed or not on PATH")
-	}})
-	if _, err := failing.Graph(context.Background(), projects[0]); err == nil || !strings.Contains(err.Error(), "go is not installed") {
-		t.Errorf("failing go: %v", err)
-	}
-	if _, err := parseGraph([]byte("one two three\n"), nil); err == nil {
-		t.Error("a malformed line was accepted")
-	}
-}
-
-func TestGraphWorkspace(t *testing.T) {
-	dir := writeTree(t, map[string]string{
-		"go.work":  "go 1.21\n\nuse ./a\n",
-		"a/go.mod": "module example.com/a\n\nrequire example.com/x v1.0.0\n",
-	})
-	var ran ecosystem.Command
-	a := New(Options{Env: envOf(nil), Run: func(_ context.Context, c ecosystem.Command) ([]byte, error) {
-		ran = c
-		return []byte("example.com/a example.com/x@v1.0.0\n"), nil
-	}})
-	graph, err := a.Graph(context.Background(), ecosystem.Project{Manifest: filepath.Join(dir, "go.work")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ran.Dir != dir || !reflect.DeepEqual(ran.Env, []string{"GOTOOLCHAIN=local"}) {
-		t.Errorf("ran %+v: the workspace graph runs in workspace mode, without -mod=mod", ran)
-	}
-	if len(graph.Nodes) != 1 || !graph.Nodes[0].Direct {
-		t.Errorf("nodes %+v", graph.Nodes)
 	}
 }
 

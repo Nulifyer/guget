@@ -358,7 +358,7 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	setEnabledEcosystems(settings.Ecosystems)
 	r.settingWarnings = settingWarnings(settings.Values)
 	r.toolTimeout = settings.ToolTimeout
-	// Tools an adapter starts (go mod graph, mvn) take the same limit.
+	// Tools an adapter starts (mvn, gradle) take the same limit.
 	ctx = toolrun.WithLimit(ctx, r.toolTimeout)
 	if r.newService == nil {
 		r.newService = feed.NewNugetServiceContext

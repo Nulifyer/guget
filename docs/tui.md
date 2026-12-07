@@ -554,11 +554,11 @@ A .NET project's graph comes from the `project.assets.json` its last restore
 wrote, so it needs a restore first; `r` restores it. In a project with several
 target frameworks, a package only some of them resolve is marked with their
 names, and paths that differ between frameworks are listed under each. Other
-ecosystems read the graph from the lockfile or their tool (`go mod graph`, the
-Maven dependency plugin). When the selected package is also required by
+ecosystems read the graph from the lockfile or their tool (the Maven
+dependency plugin); Guget builds Go's module graph from `go.mod` files. When the selected package is also required by
 another package, the paths to it are listed above the tree. While the tool
 runs, the tree's loading line names it, the project, and how long it has run,
-for example `⠋ go mod graph · api/go.mod · 3s · esc to stop`; a long
+for example `⠋ mvn -B -q -f pom.xml … · api/pom.xml · 3s · esc to stop`; a long
 command is shortened to its first words. A tool
 that runs past the [tool timeout](settings.md) is stopped, and the tree says
 so.
