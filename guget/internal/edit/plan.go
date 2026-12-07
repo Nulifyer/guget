@@ -110,7 +110,7 @@ func NewDeletion(path, pruneUnder string) (Change, error) {
 	if !info.Mode().IsRegular() {
 		return Change{}, fmt.Errorf("%s is not a regular file", path)
 	}
-	before, err := os.ReadFile(path)
+	before, err := atomicfile.ReadFile(path)
 	if err != nil {
 		return Change{}, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -122,8 +122,11 @@ func NewDeletion(path, pruneUnder string) (Change, error) {
 	return change, nil
 }
 
+// ReadChange plans replacing the file at path with after. It reads the file
+// as atomicfile.ReadFile does, so another save replacing it at that moment
+// does not fail the read.
 func ReadChange(path string, after []byte) (Change, error) {
-	before, err := os.ReadFile(path)
+	before, err := atomicfile.ReadFile(path)
 	if err != nil {
 		return Change{}, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -458,7 +461,7 @@ func checkRevision(path string, expected [sha256.Size]byte) error {
 	if err != nil || ownerKey(resolved) != ownerKey(path) {
 		return fmt.Errorf("%w: owner path changed for %s", ErrStale, path)
 	}
-	current, err := os.ReadFile(path)
+	current, err := atomicfile.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: %s was removed", ErrStale, path)
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -182,7 +183,10 @@ func readWatchedFileState(path string) (watchedFileState, bool, error) {
 	if err != nil {
 		return watchedFileState{}, false, err
 	}
-	data, err := os.ReadFile(path)
+	// guget may be saving the file meanwhile: the watcher and the end of a
+	// lockfile job read while a held u saves. A plain read fails on Windows
+	// while the save's rename runs.
+	data, err := atomicfile.ReadFile(path)
 	if os.IsNotExist(err) {
 		return watchedFileState{}, false, nil
 	}

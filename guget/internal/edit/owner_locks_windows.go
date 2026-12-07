@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/nulifyer/guget/internal/atomicfile"
 	"golang.org/x/sys/windows"
 )
 
+// ownerFileIdentity opens path sharing it with a replacement: another save
+// renaming over it at that moment neither fails this open nor is held up.
 func ownerFileIdentity(path string) (string, error) {
-	file, err := os.Open(path)
+	file, err := atomicfile.OpenShared(path)
 	if err != nil {
 		return "", err
 	}

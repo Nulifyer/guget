@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
@@ -21,9 +22,11 @@ func requireDotnet(t *testing.T) {
 	}
 }
 
+// readFile reads path as guget's own readers do: a test that polls a file
+// while guget saves it must not fail on the save's rename (Windows).
 func readFile(t *testing.T, path string) string {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := atomicfile.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
