@@ -162,29 +162,52 @@ fail with the reason, as it does for the go command.
 
 ### Modules no proxy serves
 
-Set `GUGET_GO_LIST=1` to have Guget ask the go command about modules it
-cannot fetch through a proxy: private modules that `GONOPROXY` or
+Set `GUGET_GO_LIST=1` to have Guget look up modules it cannot fetch through
+a proxy in their own repositories: private modules that `GONOPROXY` or
 `GOPRIVATE` sends to version control, and modules `GOPROXY` leaves to
-`direct`. For each one, Guget runs this in the project's folder:
+`direct`. Guget does this itself, the way the go command does, without
+running the go command or git:
 
-```bash
-go list -m -u -versions -json <path>@latest
-```
+1. It finds the repository. Hosts the go command knows, such as
+   `github.com` and `bitbucket.org`, and paths that name their repository,
+   such as `git.example.com/team/lib.git`, need no request. Any other host
+   is asked for `https://<path>?go-get=1`, and its `go-import` meta tag
+   names the repository; when the tag's prefix is shorter than the path,
+   the prefix's own page must give the same tag. A tag that names a module
+   proxy (`mod`) is read as one.
+2. It lists the repository's tags over git's smart HTTP protocol, and turns
+   them into versions as the go command does: tags under the module's
+   subdirectory for a module that is not at the repository's root, the
+   major version the path asks for (`/v2`, or `.v2` on `gopkg.in`), and
+   `+incompatible` versions only when the newest compatible version has no
+   `go.mod`. A module with no version tags gets the pseudo-version of its
+   default branch.
+3. It reads `go.mod` at the latest version for the module's deprecation and
+   retractions, from `vN/go.mod` when a major version lives in a
+   subdirectory.
 
-The go command fetches the module as it would for a build, with your own git
-credentials. It runs with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=mod`, and, for a
-`go.mod`, `GOWORK=off`, writes nothing, and is stopped after 60 seconds. The
-row's source is then `go list`. Its versions leave out retracted versions,
-as `go list -versions` does, and have no publication times. Whether `a`
-counts `+incompatible` versions follows the version the go command names
-as `@latest`. The go-version filter below does not apply to them.
-Advisories stay unchecked for private modules.
+Guget never clones a repository. Where the server supports partial clones
+(`filter`), as GitHub, GitLab, and current git servers do, it fetches each
+commit alone and then only the folders on the way to `go.mod`. A server
+without filters sends the whole commit, up to 64 MB.
 
-Guget does not run the go command for a private module whose path the go
-command would send to a public service: one it checks against
-`sum.golang.org` (`GOSUMDB` is on and `GONOSUMDB`, or `GOPRIVATE`, does not
-cover it), or one whose `GOPROXY` list includes `proxy.golang.org`. Such a
-module keeps its error.
+Requests go over `https://` only, with the credentials of
+[Proxy credentials](#proxy-credentials): `GOAUTH`, `.netrc` by default.
+When a repository answers `401` or `403` and those give nothing new, Guget
+asks `git credential fill` once, in your home folder, as git would when the
+go command runs it. A project's own git settings never choose the helper.
+`GOAUTH=off` turns this off too. `GOVCS` applies as it does for the go
+command: by default, git for any module.
+
+The row's source is the repository's URL. Retracted versions stay in the
+list and are marked, as they are through a proxy; the versions have no
+publication times, and the go-version filter below does not apply to them.
+Advisories stay unchecked for private modules. A private module's path goes
+only to its own host, never to `proxy.golang.org` or `sum.golang.org`.
+
+Guget reads git repositories only. A module in a Mercurial, Subversion,
+Bazaar, or Fossil repository shows an error that says so; serve it through a
+module proxy instead.
 
 ## Search for a module
 
@@ -455,10 +478,12 @@ without `// indirect`.
 
 ## Limits
 
-- Guget never fetches from version control itself. Modules that match
-  `GOPRIVATE` or `GONOPROXY`, and modules only `direct` would find, show
-  their versions from `go.mod` but no updates or versions, unless you set
-  `GUGET_GO_LIST=1`. Private modules get no advisories.
+- Modules that match `GOPRIVATE` or `GONOPROXY`, and modules only `direct`
+  would find, show their versions from `go.mod` but no updates or versions,
+  unless you set `GUGET_GO_LIST=1`. Private modules get no advisories.
+- Guget reads git repositories over `https://` only: not over SSH, not
+  `GOINSECURE` hosts over plain HTTP, and not Mercurial, Subversion,
+  Bazaar, or Fossil repositories.
 - Search needs pkg.go.dev. With your module settings private or `GOPROXY`
   off, it finds a module by its full path only.
 - A `go.work` `replace` can have its version changed but cannot be removed.
@@ -475,9 +500,19 @@ neither `GOSUMDB` nor `GOPROXY` points at the public Go services. Search for
 the full module path, such as `github.com/spf13/cobra`.
 
 **A module shows `private module (GOPRIVATE); guget does not fetch it`.** Its
-path matches `GOPRIVATE` or `GONOPROXY`. The go command fetches it from
-version control; Guget does not. Set `GUGET_GO_LIST=1` to have Guget ask the
-go command, or update it with `go get path@version`.
+path matches `GOPRIVATE` or `GONOPROXY`, so only its repository serves it.
+Set `GUGET_GO_LIST=1` to have Guget look it up there (see
+[Modules no proxy serves](#modules-no-proxy-serves)).
+
+**A private module shows `401 Unauthorized` with `GUGET_GO_LIST=1`.** Guget
+found no credentials for the repository. Add its host to `.netrc`, set
+`GOAUTH`, or set up a git credential helper for the host; check the helper
+with `git credential fill` from your home folder.
+
+**A module shows `no go-import meta tag at https://<path>?go-get=1`.** The
+host did not name a repository for the path. Check the path, or that the
+host's go-get page answers without signing in; `GOAUTH` credentials are sent
+with that request too.
 
 **A module shows `not found on <host>`.** No proxy in `GOPROXY` has it, and
 the list does not fall back to `direct`. Check the path, or add a proxy that

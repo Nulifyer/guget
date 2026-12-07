@@ -9,9 +9,7 @@ package gomod
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"go/version"
 	"net/http"
 	"net/http/httptest"
@@ -142,68 +140,6 @@ func TestOracleCompatibleUpdate(t *testing.T) {
 				t.Errorf("chosen %s, latest %s (%s); go get keeps the go line within %s up to %s", o.Candidate, o.Latest, got.Err, limit, want)
 			}
 		})
-	}
-}
-
-// TestOracleGoList runs the GUGET_GO_LIST fallback against the real go
-// command: guget's own GOPROXY says direct, while the go command it runs
-// reaches the oracle proxy, as it would reach a private repository with the
-// user's credentials.
-func TestOracleGoList(t *testing.T) {
-	srv := newOracleProxy(t, oracleModules())
-	g := newGoTool(t, srv.URL)
-	a := New(Options{HTTP: failingDoer{t}, Env: envOf(map[string]string{"GOPROXY": "direct", GoListEnv: "1"}),
-		OSV: osv.New(osv.Options{HTTP: failingDoer{t}}),
-		Run: func(ctx context.Context, c ecosystem.Command) ([]byte, error) {
-			out, err := g.run(c.Dir, c.Env, c.Argv[1:]...)
-			if err != nil {
-				return nil, fmt.Errorf("%v: %s", err, out)
-			}
-			return []byte(out), nil
-		}})
-	dir := writeTree(t, map[string]string{"go.mod": goMod("example.com/app", "1.21", "example.com/lib v1.1.0", "example.com/deprecated v1.0.0"), "main.go": goSource("app")})
-	projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
-	if len(projects) != 1 || len(projects[0].Dependencies) != 2 {
-		t.Fatalf("Load: %+v", projects)
-	}
-	res := ecosystem.AssessAll(context.Background(), a, projects)[0]
-	for i, dep := range projects[0].Dependencies {
-		t.Logf("%s: %+v", dep.Name, res[i])
-		var m struct {
-			Version    string
-			Versions   []string
-			Update     *struct{ Version string }
-			Deprecated string
-		}
-		out, err := g.run(dir, nil, "list", "-m", "-u", "-versions", "-json", dep.Name)
-		if err != nil {
-			t.Fatalf("go list: %v\n%s", err, out)
-		}
-		if err := json.Unmarshal([]byte(out), &m); err != nil {
-			t.Fatal(err)
-		}
-		want := m.Version
-		if m.Update != nil {
-			want = m.Update.Version
-		}
-		latest := offer(dep, res[i]).LatestUpdate
-		if latest == "" {
-			latest = dep.Resolved
-		}
-		if r := res[i]; r.Err != "" || latest != want || r.Deprecated != m.Deprecated || r.Source != "go list" {
-			t.Errorf("%s: latest %s, %+v; go list -u says %s, deprecated %q", dep.Name, latest, r, want, m.Deprecated)
-		}
-		info, err := a.Package(context.Background(), projects[0], dep.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for i := len(info.Versions) - 1; i >= 0; i-- {
-			got = append(got, info.Versions[i].Version)
-		}
-		if !reflect.DeepEqual(got, m.Versions) {
-			t.Errorf("%s versions: guget %v, go list %v", dep.Name, got, m.Versions)
-		}
 	}
 }
 

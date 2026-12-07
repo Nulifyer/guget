@@ -268,11 +268,10 @@ type route struct {
 	// source is Dependency.Source: the first proxy without credentials, or
 	// "direct" or "off".
 	source string
-	// goList is true when the go command may be asked about the module once
-	// the proxies have not found it (GUGET_GO_LIST): it would fetch the
-	// module from version control, and never send a private module's path
-	// to the public proxy on the way.
-	goList bool
+	// direct is true when the go command would fetch the module from its
+	// repository once the proxies have not found it, and guget may then
+	// look it up there (GUGET_GO_LIST).
+	direct bool
 }
 
 // first is the first proxy URL r asks, or "".
@@ -285,17 +284,16 @@ func (r route) first() string {
 
 func (e *goEnv) route(path string) route {
 	if pattern, setting := e.noProxyPatterns(); pattern != "" && module.MatchPrefixPatterns(pattern, path) {
-		return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not fetch it", goList: e.goListSafe(path)}
+		return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not fetch it", direct: true}
 	}
 	specs, err := parseProxyList(e.proxyList())
 	if err != nil {
 		return route{source: SourceDirect, reason: err.Error()}
 	}
-	goList := e.goListSafe(path)
 	if setting := e.privateSetting(path); setting != "" {
 		// A module GOPRIVATE or GONOSUMDB names never goes to the public
 		// proxy, though the go command would fall back to it when GONOPROXY
-		// lets the module through. Nor may guget then ask the go command.
+		// lets the module through.
 		kept := specs[:0:0]
 		for _, s := range specs {
 			if !isPublicProxy(s.url) {
@@ -303,18 +301,18 @@ func (e *goEnv) route(path string) route {
 			}
 		}
 		if len(kept) < len(specs) && (len(kept) == 0 || !kept[0].isProxy()) {
-			return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not send it to the public proxy"}
+			return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not send it to the public proxy",
+				direct: len(kept) > 0 && kept[0].url == "direct"}
 		}
-		goList = goList && len(kept) == len(specs)
 		specs = kept
 	}
 	switch specs[0].url {
 	case "off":
 		return route{source: SourceOff, reason: "GOPROXY=off; guget asks module proxies only"}
 	case "direct":
-		return route{source: SourceDirect, reason: "GOPROXY names no module proxy; guget asks module proxies only", goList: goList}
+		return route{source: SourceDirect, reason: "GOPROXY names no module proxy; guget asks module proxies only", direct: true}
 	}
-	return route{proxies: specs, source: redact(specs[0].url), goList: goList}
+	return route{proxies: specs, source: redact(specs[0].url), direct: true}
 }
 
 // redact drops the user name, password, and any secret query parameter from

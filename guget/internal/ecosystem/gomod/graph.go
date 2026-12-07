@@ -2,41 +2,14 @@ package gomod
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"golang.org/x/mod/module"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/toolrun"
 )
-
-// Runner runs a command and returns its standard output. An error carries
-// what the command wrote to standard error.
-type Runner func(ctx context.Context, c ecosystem.Command) ([]byte, error)
-
-// runCommand runs c with guget's environment plus c.Env, through toolrun:
-// logged, and stopped with every process it started at the tool-timeout
-// limit or when ctx ends.
-func runCommand(ctx context.Context, c ecosystem.Command) ([]byte, error) {
-	result := toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env}, toolrun.Options{Stdout: true})
-	var exit *exec.ExitError
-	switch err := result.Err; {
-	case err == nil:
-		return result.Stdout, nil
-	case errors.As(err, &exit):
-		if msg := strings.TrimSpace(strings.Join(result.Tail, "\n")); msg != "" {
-			return nil, fmt.Errorf("%s: %s", strings.Join(c.Argv, " "), msg)
-		}
-		return nil, fmt.Errorf("%s: %w", strings.Join(c.Argv, " "), err)
-	default:
-		return nil, err
-	}
-}
 
 // Graph builds the project's module graph from go.mod files, as `go mod
 // graph` would print it (see modgraph.go): a go.mod's own graph, as with

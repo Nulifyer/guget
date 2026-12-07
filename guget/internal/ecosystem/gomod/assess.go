@@ -50,7 +50,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				continue // replaced or a workspace module
 			}
 			r := a.env.route(dep.Name)
-			if len(r.proxies) == 0 && !a.needsGoList(r, nil) {
+			if len(r.proxies) == 0 && !a.needsDirect(r, nil) {
 				out[i][j].Err = r.reason
 				continue
 			}
@@ -91,9 +91,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				dep := projects[r.i].Dependencies[r.j]
 				res := &out[r.i][r.j]
 				refProxy, refInfo, refErr := proxy, info, err
-				if refErr != nil && a.needsGoList(jb.r, refErr) {
+				if refErr != nil && a.needsDirect(jb.r, refErr) {
 					refProxy = ""
-					refInfo, refErr = a.goListModule(ctx, projects[r.i], jb.path)
+					refInfo, refErr = a.directModule(ctx, jb.path)
 				}
 				if refErr != nil {
 					res.Err = refErr.Error()
@@ -107,10 +107,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				}
 				p := assessFromInfo(res, dep.Resolved, refInfo, excluded, refLegacy)
 				if refProxy == "" {
-					// The go command answered; the proxy-only steps (a newer
-					// pseudo-version, go lines of candidate versions) do not
-					// apply.
-					res.Source = sourceGoList
+					// The module's repository answered; the proxy-only steps
+					// (a newer pseudo-version, go lines of candidate
+					// versions) do not apply.
+					res.Source = refInfo.from
 					res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, nil, p.wanted, p.latest)
 					res.Recommended = p.latest
 					continue

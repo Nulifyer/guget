@@ -34,8 +34,7 @@ type Adapter struct {
 	env    *goEnv
 	client *proxyClient
 	osv    *osv.Client
-	run    Runner
-	goList bool
+	direct bool
 }
 
 // Options configures an Adapter. The zero value uses the real environment,
@@ -54,13 +53,11 @@ type Options struct {
 	Env func(string) string
 	// OSV answers advisory queries; nil uses the public API.
 	OSV *osv.Client
-	// Run runs the go command for Graph; nil runs it for real.
-	Run Runner
 	// PkgSite is the pkg.go.dev API's base URL, for tests; "" is PkgSite.
 	PkgSite string
-	// GoList asks the go command (through Run) about modules no module
-	// proxy serves, as GUGET_GO_LIST=1 in Env does.
-	GoList bool
+	// Direct looks modules no module proxy serves up in their own
+	// repositories, as GUGET_GO_LIST=1 in Env does.
+	Direct bool
 
 	// authExec runs GOAUTH commands, for tests; nil runs them for real.
 	authExec authExec
@@ -68,7 +65,7 @@ type Options struct {
 
 func New(opts Options) *Adapter {
 	env := newGoEnv(opts)
-	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env, opts.authExec, opts.PkgSite), osv: opts.OSV, run: opts.Run, goList: opts.GoList}
+	a := &Adapter{env: env, client: newProxyClient(opts.HTTP, env, opts.authExec, opts.PkgSite), osv: opts.OSV, direct: opts.Direct}
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})
 	}

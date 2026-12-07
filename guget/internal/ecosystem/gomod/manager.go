@@ -103,22 +103,21 @@ func (a *Adapter) exactSearch(ctx context.Context, project ecosystem.Project, pa
 	if latest == "" {
 		return nil, nil
 	}
-	return []ecosystem.SearchResult{{Name: path, Latest: latest, Source: sourceOf(proxy), Deprecated: info.deprecated}}, nil
+	return []ecosystem.SearchResult{{Name: path, Latest: latest, Source: sourceOf(proxy, info), Deprecated: info.deprecated}}, nil
 }
 
 // lookup fetches what the first proxy that has path says about it, walking
 // GOPROXY as Assess does, or says why guget does not ask. It returns the
 // proxy that answered.
 //
-// With GUGET_GO_LIST=1, a module the go command would fetch directly is
-// asked of the go command in project's directory instead; the proxy is then
-// "".
+// With GUGET_GO_LIST=1, a module the go command would fetch from its
+// repository is looked up there instead; the proxy is then "".
 func (a *Adapter) lookup(ctx context.Context, project ecosystem.Project, path string) (string, *moduleInfo, error) {
 	r := a.env.route(path)
 	proxy, info, err := a.client.lookupModule(ctx, r, path)
-	if err != nil && project.Manifest != "" && a.needsGoList(r, err) {
+	if err != nil && a.needsDirect(r, err) {
 		proxy = ""
-		info, err = a.goListModule(ctx, project, path)
+		info, err = a.directModule(ctx, path)
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", path, err)
@@ -167,7 +166,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		return ecosystem.PackageInfo{}, err
 	}
 	excluded := a.excludes([]ecosystem.Project{project})[project.Manifest][name]
-	out := ecosystem.PackageInfo{Name: name, Source: sourceOf(proxy), Deprecated: info.deprecated, Versions: []ecosystem.PublishedVersion{}}
+	out := ecosystem.PackageInfo{Name: name, Source: sourceOf(proxy, info), Deprecated: info.deprecated, Versions: []ecosystem.PublishedVersion{}}
 	public := a.env.public(name, proxy)
 	var details pkgsiteModule
 	var detailsDone sync.WaitGroup
