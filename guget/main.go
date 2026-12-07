@@ -292,6 +292,7 @@ func initCLI(settings Settings) BuiltFlags {
 }
 
 func main() {
+	stopProfiling := startProfiling()
 	if len(os.Args) > 1 {
 		first := os.Args[1]
 		if first == "--version" || first == "-V" {
@@ -302,6 +303,7 @@ func main() {
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 			code := dispatchCLI(ctx, routed, os.Stdin, os.Stdout, os.Stderr)
 			cancel()
+			stopProfiling()
 			os.Exit(int(code))
 		}
 		if !strings.HasPrefix(first, "-") {
@@ -380,6 +382,7 @@ func main() {
 	defer stopWatcher()
 
 	err = p.Run()
+	stopProfiling()
 	m.FlushHistory()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)

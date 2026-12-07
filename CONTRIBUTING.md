@@ -59,6 +59,25 @@ those areas:
 go test -tags=integration -run 'MatchesDotnet|MatchDotnet' -timeout=20m .
 ```
 
+## Profile the TUI
+
+A profiling build records where guget spends its time. It is never part of a
+release:
+
+```bash
+go build -tags profile -o guget-profile .
+GUGET_PROFILE_DIR=/tmp/guget-profile ./guget-profile --project ../test-dotnet
+```
+
+When you quit, the directory holds a CPU profile (`cpu.pprof`, for
+`go tool pprof`), a runtime trace (`trace.out`, for `go tool trace`) and
+`latency.tsv`. Each line of `latency.tsv` is either an event the TUI handled
+(`event`, time since start in ms, event type, ms it waited in the queue, ms
+its handler took) or a frame it drew (`frame`, time, ms to render, then for
+each key read since the frame before, ms from reading the key to the frame).
+A key press should reach a frame within a few milliseconds; a long handler or
+render on the event loop is a bug.
+
 ## Check extension changes
 
 Run from `vscode-guget/`:

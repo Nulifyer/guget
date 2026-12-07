@@ -119,7 +119,11 @@ func (r *Runtime) Run() (err error) {
 				return
 			}
 			if e := decodeInput(e); e != nil {
-				r.Send(e)
+				if probe != nil {
+					r.Send(stampedEvent{e, time.Now()})
+				} else {
+					r.Send(e)
+				}
 			}
 			select {
 			case <-r.ctx.Done():
@@ -133,8 +137,24 @@ func (r *Runtime) Run() (err error) {
 	var frame Frame
 	// draw reports whether the frame differs from the one before it.
 	shown, drawn := "", false
+	// keysAt are when the keys handled since the last frame were read,
+	// while a probe measures latency.
+	var keysAt []time.Time
 	draw := func() bool {
+		var started time.Time
+		if probe != nil {
+			started = time.Now()
+		}
 		next := r.root.Render()
+		if probe != nil {
+			now := time.Now()
+			keys := make([]time.Duration, len(keysAt))
+			for i, at := range keysAt {
+				keys[i] = now.Sub(at)
+			}
+			keysAt = keysAt[:0]
+			probe.Drawn(now.Sub(started), keys)
+		}
 		changed := !drawn || next.Content != shown
 		shown, drawn = next.Content, true
 		output.Submit(next, terminal.Width, terminal.Height)
@@ -177,6 +197,15 @@ func (r *Runtime) Run() (err error) {
 				})
 			}
 		case e := <-r.events:
+			var handled time.Time
+			var waited time.Duration
+			if probe != nil {
+				handled = time.Now()
+				if stamped, ok := e.(stampedEvent); ok {
+					e, waited = stamped.event, handled.Sub(stamped.at)
+					keysAt = append(keysAt, stamped.at)
+				}
+			}
 			switch e := e.(type) {
 			case terminalSizeResult:
 				resizePending = false
@@ -203,6 +232,9 @@ func (r *Runtime) Run() (err error) {
 				r.schedule(effect)
 			default:
 				r.schedule(r.root.HandleEvent(e))
+			}
+			if probe != nil {
+				probe.Handled(e, waited, time.Since(handled))
 			}
 			pacer.dirty = true
 			scheduleDraw()
