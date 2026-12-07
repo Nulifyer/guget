@@ -17,9 +17,8 @@ import (
 // package-lock.json. web declares alpha and beta at ^1.0.0 and carrot at
 // exactly 1.0.0; api declares delta and gamma at ^1.0.0 and echo at 1.0.0.
 // Each is locked at 1.0.0 and the registry's latest is 1.3.0, so Ctrl+A
-// moves the ranges in the lockfile (npm update) and edits the exact
-// versions in package.json. Ctrl+U runs the same batch; Ctrl+A is the key
-// that moves an npm exact version. A recording npm is on PATH; it returns the
+// edits the exact versions in package.json and leaves the ranges' moves
+// (npm update) for r. Ctrl+A is the key that moves an npm exact version. A recording npm is on PATH; it returns the
 // app, on All Projects, and the recording.
 func batchWorkspace(t *testing.T) (*goldenApp, string) {
 	t.Helper()
@@ -87,26 +86,20 @@ func runsIn(t *testing.T, calls string) []string {
 	return out
 }
 
-const batchTail = " --package-lock-only --ignore-scripts --no-save --no-audit --no-fund"
-
-// refreshTail is the lockfile-only update after the manifest edits.
-const refreshTail = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund"
-
-// Ctrl+A over two npm projects runs npm once per project, naming every
-// package it moves there, writes each project's exact versions in one
-// transaction, then updates each lockfile once for those edits, lockfile
-// only, and reloads once at the end.
-func TestCtrlABatchRunsOneToolRunPerProject(t *testing.T) {
+// Ctrl+A over two npm projects writes each project's exact versions in
+// one transaction and runs no tool: the moves inside the ranges wait, and
+// the summary counts them and the lockfiles behind. R then runs npm once
+// per project, one npm update naming every package that moves there,
+// which also installs. Each reloads once.
+func TestCtrlARunsNoToolAndRMovesEachProjectInOneRun(t *testing.T) {
 	g, calls := batchWorkspace(t)
 	reloads := g.m.workspaceGeneration
 	g.pressShown()
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
 
-	runs := runsIn(t, calls)
-	want := []string{"web: npm update alpha beta" + batchTail, "api: npm update delta gamma" + batchTail, "web: " + refreshTail, "api: " + refreshTail}
-	if strings.Join(runs, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("npm ran:\n%s\nwant:\n%s", strings.Join(runs, "\n"), strings.Join(want, "\n"))
+	if runs := runsIn(t, calls); len(runs) > 0 {
+		t.Fatalf("ctrl+a ran:\n%s", strings.Join(runs, "\n"))
 	}
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
@@ -117,81 +110,59 @@ func TestCtrlABatchRunsOneToolRunPerProject(t *testing.T) {
 	if api := readFile(t, filepath.Join(g.root, "api", "package.json")); !strings.Contains(api, `"echo": "1.3.0"`) {
 		t.Errorf("api/package.json:\n%s", api)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 6 packages (npm 6)") || g.m.ctx.StatusIsErr {
+	if status := g.m.ctx.StatusLine; status != "✓ Updated 6 packages (npm 6) · 4 wait for r · 2 lockfiles behind; r restores" {
 		t.Errorf("status %q", status)
 	}
+	if len(g.m.eco.moves) != 4 {
+		t.Errorf("moves = %+v", g.m.eco.moves)
+	}
 	logged := g.logged()
-	for _, want := range []string{"ctrl+a", "update 6 packages", "npm update alpha beta", "npm update delta gamma", "Saved web/package.json: carrot", "Saved api/package.json: echo"} {
+	for _, want := range []string{"ctrl+a", "update 6 packages", "Saved web/package.json: carrot", "Saved api/package.json: echo", "Nothing ran yet"} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("the log lacks %q:\n%s", want, logged)
 		}
 	}
+
+	reloads = g.m.workspaceGeneration
+	g.handleKey("R")
+	g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil && !g.m.ctx.Reloading })
+	g.settle()
+	want := []string{"api: npm update delta gamma --no-save --no-audit --no-fund", "web: npm update alpha beta --no-save --no-audit --no-fund"}
+	if runs := runsIn(t, calls); strings.Join(runs, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("R ran:\n%s\nwant:\n%s", strings.Join(runs, "\n"), strings.Join(want, "\n"))
+	}
+	if len(g.m.eco.moves) != 0 {
+		t.Errorf("moves left after R: %+v", g.m.eco.moves)
+	}
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("R: %d reloads, want 1", got)
+	}
 }
 
-// A failed run in the first project leaves the second to run; the summary
-// names the packages that failed, the command, and the project. The
-// lockfile update after web's edit fails too: carrot's edit stands, and
-// the summary names the lockfile.
-func TestCtrlABatchGoesOnPastAFailedProject(t *testing.T) {
+// A restore that fails in one project still restores the other; the
+// failed project's moves still wait, and the other's are made.
+func TestRGoesOnPastAFailedProjectAndKeepsItsMoves(t *testing.T) {
 	g, calls := batchWorkspace(t)
-	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
-	reloads := g.m.workspaceGeneration
 	g.pressShown()
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
-
-	if runs := runsIn(t, calls); len(runs) != 4 || !strings.HasPrefix(runs[1], "api: npm update delta gamma") || runs[3] != "api: "+refreshTail {
-		t.Fatalf("npm ran %q", runs)
-	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
-	}
-	// The log keeps the whole summary.
-	if logged := g.logged(); !strings.Contains(logged, "Updated 4 of 6 packages (npm 4)") || !strings.Contains(logged, "2 failed: alpha, beta (npm update failed in web/package-lock.json)") ||
-		!strings.Contains(logged, "1 lockfile update failed: web/package-lock.json (npm install failed)") {
-		t.Errorf("the log lacks the summary:\n%s", logged)
-	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✗ Updated 4 of 6 packages") || !g.m.ctx.StatusIsErr {
-		t.Errorf("status %q", status)
-	}
-}
-
-// Esc during the first run stops it and keeps the second from starting;
-// the run reloads once and names the packages it did not update, and the
-// lockfiles whose update after the edits never started.
-func TestEscStopsTheCtrlABatch(t *testing.T) {
-	g, calls := batchWorkspace(t)
-	t.Setenv("GUGET_FAKE_TOOL_HANG", "web")
-	reloads := g.m.workspaceGeneration
-	g.pressShown()
-	g.pumpUntil("the first run", 15*time.Second, func() bool { return len(recordedCalls(t, calls)) == 1 })
-	footer := footerText(g.m)
-	for _, want := range []string{"1/4", "npm update alpha beta", "ctrl+a 1/4 · alpha, beta"} {
-		if !strings.Contains(footer, want) {
-			t.Fatalf("the running line lacks %q:\n%s", want, footer)
-		}
-	}
-	g.handleKey("esc")
-	g.pumpUntil("the stop", 15*time.Second, func() bool { return g.m.shown == nil })
+	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
+	g.handleKey("R")
+	g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil && !g.m.ctx.Reloading })
 	g.settle()
 
-	if runs := runsIn(t, calls); len(runs) != 1 {
-		t.Fatalf("npm ran %q after the stop", runs)
+	if runs := runsIn(t, calls); len(runs) != 2 || !strings.HasPrefix(runs[0], "api: npm update delta gamma") || !strings.HasPrefix(runs[1], "web: npm update alpha beta") {
+		t.Fatalf("npm ran %q", runs)
 	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
+	var left []string
+	for _, move := range g.m.eco.moves {
+		left = append(left, move.name)
 	}
-	status := g.m.ctx.StatusLine
-	if !strings.HasPrefix(status, "■ Updated 2 of 6 packages (npm 2)") || !strings.Contains(status, "stopped: 4 not updated, 2 lockfiles not updated") {
-		t.Errorf("status %q", status)
+	if strings.Join(left, " ") != "alpha beta" {
+		t.Errorf("moves left %q, want web's", left)
 	}
-	if logged := g.logged(); !strings.Contains(logged, "stopped: 4 not updated (alpha, beta, delta, gamma)") ||
-		!strings.Contains(logged, ", 2 lockfiles not updated (web/package-lock.json, api/package-lock.json)") {
-		t.Errorf("the log lacks the stopped lockfiles:\n%s", logged)
-	}
-	// The exact versions were written before the runs.
-	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"carrot": "1.3.0"`) {
-		t.Errorf("web/package.json:\n%s", web)
+	if !g.m.ctx.StatusIsErr {
+		t.Errorf("status %q", g.m.ctx.StatusLine)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -504,28 +505,34 @@ func TestCtrlUReloadsAreOneLogLine(t *testing.T) {
 	}
 }
 
-// A save that lockfile steps follow logs no "Saved" line of its own: the
-// action's history entry ends with the whole result, lockfile included,
-// and a line counting the files before the lockfile would contradict it.
-func TestSaveFollowedByALockfileStepLogsNoSavedLine(t *testing.T) {
+// A save logs a "Saved" line; a move inside the declared range, which
+// writes nothing, logs that nothing ran yet and which key makes it, and no
+// "Saved" line.
+func TestAMoveThatWaitsLogsThatNothingRan(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	saved := logging.Current()
 	t.Cleanup(func() { logging.Restore(saved) })
 	var out syncBuffer
 	logging.SetOutput(&out)
 	logging.SetLevel(logging.LevelInfo)
-	m.HandleEvent(writeResultMsg{written: 1, summary: "✓ Updated react to 19.3.1 (1 file)", moves: []lockfileRefresh{{lockfile: "bun.lock", commands: []ecosystem.Command{{Argv: []string{"bun", "install", "--lockfile-only"}}}}}})
-	if strings.Contains(out.String(), "Saved:") {
-		t.Fatalf("log:\n%s", out.String())
+	move := pendingMove{eco: ecosystem.NPM, name: "react", version: "19.3.1", lockfile: "/w/bun.lock", manifests: []string{"/w/package.json"},
+		commands: []ecosystem.Command{{Argv: []string{"bun", "update", "react"}}}}
+	m.HandleEvent(writeResultMsg{moves: []pendingMove{move}, movesDone: "react 19.3.1 waits for r: only bun.lock moves, the manifest stays; nothing ran yet"})
+	if logged := out.String(); strings.Contains(logged, "Saved:") || !strings.Contains(logged, "react 19.3.1 waits for r") || !strings.Contains(logged, "nothing ran yet") {
+		t.Fatalf("log:\n%s", logged)
+	}
+	if len(m.eco.moves) != 1 {
+		t.Fatalf("moves = %+v", m.eco.moves)
 	}
 	m.HandleEvent(writeResultMsg{written: 1, summary: "✓ Updated requests to 2.34.2 (1 file)"})
 	if !strings.Contains(out.String(), "Saved: Updated requests to 2.34.2 (1 file)") {
-		t.Fatalf("a save with no lockfile step:\n%s", out.String())
+		t.Fatalf("a save:\n%s", out.String())
 	}
 }
 
-// A removal confirmed with y is in the history as d and what it did, not
-// as the key that confirmed it (report P4).
+// A removal confirmed with y is logged as what d did, not as the key that
+// confirmed it (report P4), and runs no tool, so it has no history entry
+// of its own.
 func TestHistoryNamesTheRemovalNotTheConfirmingKey(t *testing.T) {
 	g, _, _ := newHistoryApp(t, "record")
 	g.selectPackage("lodash")
@@ -534,14 +541,15 @@ func TestHistoryNamesTheRemovalNotTheConfirmingKey(t *testing.T) {
 		t.Fatalf("d did not ask: %q", g.statusRow())
 	}
 	g.handleKey("y")
-	g.pumpUntil("the lockfile update", 15*time.Second, func() bool {
-		return len(actionEntries(g.m)) > 0 && g.m.refreshJob == nil && !g.m.ctx.Saving
+	g.pumpUntil("the removal", 15*time.Second, func() bool {
+		return !g.m.ctx.Saving && !g.m.ctx.Reloading && strings.Contains(g.logged(), "Saved: Removed lodash")
 	})
-	actions := actionEntries(g.m)
-	if len(actions) == 0 {
-		t.Fatalf("no history entry:\n%s", g.logged())
+	for _, a := range actionEntries(g.m) {
+		if a.Key == "y" {
+			t.Fatalf("entry %q %q names the confirming key:\n%s", a.Key, a.Title, g.logged())
+		}
 	}
-	if a := actions[len(actions)-1]; a.Key != "d" || a.Title != "remove lodash" {
-		t.Fatalf("entry %q %q, want d remove lodash:\n%s", a.Key, a.Title, g.logged())
+	if runs := recordedCalls(t, os.Getenv("GUGET_FAKE_TOOL_LOG")); len(runs) > 0 {
+		t.Errorf("the removal ran %q", runs)
 	}
 }

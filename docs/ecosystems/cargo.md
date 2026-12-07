@@ -2,8 +2,8 @@
 
 Guget manages the crates a Rust project declares in `Cargo.toml`. It reads
 manifests, workspaces, `Cargo.lock`, and Cargo's configuration itself, and
-asks registries over HTTP. It runs `cargo` only to restore a project and to
-update `Cargo.lock` after a change.
+asks registries over HTTP. It runs `cargo` only to restore a project, which
+also updates `Cargo.lock`.
 
 ## Files Guget reads
 
@@ -308,8 +308,8 @@ such as `">=1, <2"` past its upper bound.
 
 A requirement narrowed on purpose is pinned by its range: `"~1.2.3"`,
 `"1.2.*"`, `"1.*"`, and an explicit upper bound such as `">=1.2, <1.5"`.
-`u` stays inside it, in `Cargo.lock` when the requirement already allows
-the new version. Going past it asks first, as for an exact pin, and keeps
+`u` stays inside it, in `Cargo.lock` with the next restore when the
+requirement already allows the new version. Going past it asks first, as for an exact pin, and keeps
 its form: `"~1.2"` becomes `"~1.3.0"` and `"1.2.*"` becomes `"2.1.*"`. An
 upper bound cannot move past itself; edit it by hand. `Ctrl+U`, `Ctrl+A`,
 and `guget update --all` move a pinned requirement only inside it. See
@@ -321,8 +321,8 @@ Guget follows Cargo's version rules:
   workspace's `rust-version` (see below), past the requirement and across
   major versions, as `cargo update --breaking` does. The requirement keeps
   its style: `"3.2"` becomes `"4.5.0"`. Inside the requirement, with a
-  `Cargo.lock`, `u` is `cargo update --precise` and `Cargo.toml` stays as
-  it is.
+  `Cargo.lock`, `u` is `cargo update --precise`, which waits for the next
+  restore, and `Cargo.toml` stays as it is.
 - A requirement allows a prerelease only when it names a prerelease of the
   same `major.minor.patch`, as Cargo requires. `^1.3.0-beta.1` allows
   `1.3.0-beta.2` but not `1.4.0-beta.1`.
@@ -375,9 +375,23 @@ resolves added and removed crates. Other locked crates keep their versions.
 cache, without building: no build script runs. A project without
 `Cargo.lock` runs `cargo fetch` alone, which creates the lockfile.
 
-After an add, a removal, or an update edits a `Cargo.toml`, in the TUI or
-with `guget add`, `update`, or `remove` without `--restore`, Guget runs
-`cargo update --workspace` alone right after the edit.
+An add, a removal, or an update, in the TUI or with `guget add`, `update`,
+or `remove` without `--restore`, edits `Cargo.toml` only and runs nothing.
+`Cargo.lock` stays behind until the restore above updates it.
+
+An update inside the requirement changes only `Cargo.lock`, so Guget writes
+nothing and the move waits for the next restore: `r` in the TUI, or
+`--restore` on the same `guget update`. That restore runs the move first,
+one per crate, then the restore:
+
+```bash
+cargo update -p serde@1.0.193 --precise 1.0.200
+cargo update --workspace
+cargo fetch
+```
+
+Until then the TUI shows `1.0.200 on r` in the Available column. See
+[lockfiles follow a restore](../tui.md#lockfiles-follow-a-restore).
 
 When a project with dependencies has no `Cargo.lock`, Guget warns when it
 loads the project. Without a lockfile, installed versions are unknown and
@@ -457,4 +471,5 @@ project.** Run `cargo generate-lockfile`, or `cargo update`, in the
 workspace root.
 
 **`cargo build --locked` fails after a change.** The lockfile was not
-updated. Run `guget restore --file <manifest>` or `cargo update --workspace`.
+updated: Guget's edits leave it behind until a restore. Run
+`guget restore --file <manifest>` or `cargo update --workspace`.

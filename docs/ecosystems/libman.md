@@ -215,9 +215,11 @@ so `beta.10` is newer.
 
 ## Restore library files
 
-LibMan has no lockfile. What follows an edit is restoring the library files,
-the way `dotnet restore` follows a NuGet edit. Where Guget's commands and
-the TUI speak of updating a lockfile, for LibMan they run:
+LibMan has no lockfile. An edit changes `libman.json` only and runs
+nothing; the library files follow when you restore, the way `dotnet restore`
+follows a NuGet edit. The TUI's status line ends with `; r restores`, and the
+CLI's `lockfilesBehind` lists the project with an empty `lockfile`. The
+restore runs:
 
 ```bash
 libman restore

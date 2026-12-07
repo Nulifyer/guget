@@ -64,8 +64,8 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleAccent.Render("Queued") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(reason, w)) + "\n\n")
 	}
-	if notice := m.lockfileRowNotice(row); notice != "" {
-		s.WriteString(styleAccent.Render("Updating the lockfile") + "\n")
+	if notice := m.pendingMoveNotice(row); notice != "" {
+		s.WriteString(styleYellow.Render("Lockfile behind: waits for r") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
 	} else if notice := m.lockBehindNotice(e); notice != "" {
 		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
@@ -478,7 +478,7 @@ func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
 }
 
 // ecoUpdateExplanation says what u and a write, into which file, and what
-// brings the lockfile along. An update the package manager makes in the
+// r then runs to update the lockfile. An update the package manager makes in the
 // lockfile alone (npm update or cargo update inside the declared range)
 // names the lockfile and says the manifest keeps its range.
 func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
@@ -516,7 +516,7 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 			if moved == nil {
 				moved = plan.lockfiles
 			}
-			moves = append(moves, k.keys+" to update "+lockfileNames(moved)+" to "+k.version)
+			moves = append(moves, k.keys+" to move "+lockfileNames(moved)+" to "+k.version+" with the next r")
 			continue
 		}
 		// Each declaration the key moves, at its own version: the
@@ -547,37 +547,14 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 	if len(files) == 0 {
 		files = []string{owner}
 	}
-	// After the edit Guget updates the lockfile itself, lockfile only
-	// (editRefreshes); otherwise r does.
-	// On a merged row every declaration's project counts, so the text
-	// names each lockfile that comes along.
-	var rowProjects []*ecoProject
-	lockfiles := 0
-	for _, ref := range e.refs {
-		if !slices.Contains(rowProjects, ref.project) {
-			rowProjects = append(rowProjects, ref.project)
-			if ref.project.project.Lockfile != "" {
-				lockfiles++
-			}
-		}
-	}
-	edits := editRefreshes(rowProjects, nil)
-	then := ""
-	if len(edits) > 0 && len(edits) >= lockfiles {
-		names := make([]string, len(edits))
-		for i, step := range edits {
-			names[i] = step.lockfile
-		}
-		then = " Guget then updates " + joinAnd(names) + "." + m.projectCodeNote(e)
-	}
+	// The edit changes manifests only; the lockfile follows when r
+	// restores (lockfileFollowUp).
 	// "Press" before a key, so a lone letter does not read as a word.
 	switch {
-	case len(writes) > 0 && len(files) == 1 && then != "":
-		text += "Press " + strings.Join(writes, ", or ") + " in " + files[0] + "." + then
 	case len(writes) > 0 && len(files) == 1:
 		text += "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
 	case len(writes) > 0:
-		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "." + then
+		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	case len(files) > 1:
 		text += "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	default:
@@ -598,17 +575,16 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		}
 		text += " The key asks first, with Cancel focused, because " + what + "."
 	}
-	if then == "" {
-		text += lockfileFollowUp(e)
+	if follow := lockfileFollowUp(e); follow != "" {
+		text += follow + m.projectCodeNote(e)
 	}
 	return text
 }
 
 // projectCodeNote says which files of the row's projects their package
-// manager loads and runs to update a lockfile, though the update runs no
-// install scripts: " pnpm runs the project's .pnpmfile.cjs to do it.", or
-// "" when there are none. The tool needs them to resolve, so guget cannot
-// leave them out.
+// manager loads and runs to update a lockfile: " pnpm runs the project's
+// .pnpmfile.cjs to do it.", or "" when there are none. The tool needs them
+// to resolve, so guget cannot leave them out.
 func (m *App) projectCodeNote(e *ecoRow) string {
 	var files []string
 	tool := ""
@@ -658,7 +634,7 @@ func lockfileFollowUp(e *ecoRow) string {
 // up to date: R when guget runs a command for each, the tools' own install
 // otherwise.
 func lockfilesHint(projects []*ecoProject, n int) string {
-	if steps := lockfileRefreshes(projects, nil); len(steps) > 0 && len(steps) >= n {
+	if steps := restoreRefreshes(projects, nil, nil); len(steps) > 0 && len(steps) >= n {
 		return "R updates the " + plural(n, "lockfile")
 	}
 	var tools []string
@@ -809,7 +785,7 @@ func severityStyle(severity string) style.Style {
 // refreshHint tells how to bring p's lockfile up to date: r when guget can
 // run the package manager's restore, or the tool's own install.
 func refreshHint(p *ecoProject) string {
-	if steps := restoreRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+	if steps := restoreRefreshes([]*ecoProject{p}, nil, nil); len(steps) == 1 {
 		return "r runs " + steps[0].String()
 	}
 	return "run " + p.project.Tool + " install"
@@ -818,7 +794,7 @@ func refreshHint(p *ecoProject) string {
 // lockfileUpdateHint is a sentence saying how to bring p's lockfile up to
 // date.
 func lockfileUpdateHint(p *ecoProject) string {
-	if steps := restoreRefreshes([]*ecoProject{p}, nil); len(steps) == 1 {
+	if steps := restoreRefreshes([]*ecoProject{p}, nil, nil); len(steps) == 1 {
 		return "Press r to run " + steps[0].String() + "."
 	}
 	return "Run " + p.project.Tool + " install to update it."

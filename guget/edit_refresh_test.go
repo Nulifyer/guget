@@ -32,6 +32,15 @@ func goEditModule(t *testing.T) (string, *ecoProject) {
 	return root, &ecoProject{adapter: adapter, project: projects[0]}
 }
 
+// refreshesOf is steps as the CLI runs them.
+func refreshesOf(steps []cliRestoreStep) []lockfileRefresh {
+	out := make([]lockfileRefresh, len(steps))
+	for i, s := range steps {
+		out[i] = s.refresh()
+	}
+	return out
+}
+
 // goGets is the go get command line of steps, or "".
 func goGets(steps []lockfileRefresh) string {
 	for _, step := range steps {
@@ -44,10 +53,10 @@ func goGets(steps []lockfileRefresh) string {
 	return ""
 }
 
-// The lockfile update after an edit is planned from go.mod as written: go
-// mod tidy drops a requirement no code imports, so go get must fetch the
-// version the update wrote, not the one the project loaded with.
-func TestGoLockfileUpdateAfterAnUpdateGetsTheWrittenVersion(t *testing.T) {
+// The restore after an edit is planned from go.mod as written: go mod tidy
+// drops a requirement no code imports, so go get must fetch the version
+// the update wrote, not the one the project loaded with.
+func TestGoRestoreAfterAnUpdateGetsTheWrittenVersion(t *testing.T) {
 	root, p := goEditModule(t)
 	pending := pendingChanges{}
 	for i, dep := range p.project.Dependencies {
@@ -56,15 +65,15 @@ func TestGoLockfileUpdateAfterAnUpdateGetsTheWrittenVersion(t *testing.T) {
 		}
 	}
 	mustWriteFile(t, p.project.Manifest, "module example.com/app\n\ngo 1.22\n\nrequire example.com/lib v1.1.0 // indirect\n")
-	steps := editRefreshesAsWritten(root, []*ecoProject{p}, []*ecoProject{p}, pending)
+	steps := restoreRefreshes(asWritten(root, []*ecoProject{p}, []*ecoProject{p}), pending, nil)
 	if got := goGets(steps); got != "go get example.com/lib@v1.1.0" {
 		t.Errorf("go get = %q, want the written version; steps %v", got, steps)
 	}
 }
 
-// After an add, the module guget declared is fetched with go get, so go
-// mod tidy does not take it out again.
-func TestGoLockfileUpdateAfterAnAddGetsTheNewModule(t *testing.T) {
+// r after an add fetches the module guget declared with go get, so go mod
+// tidy does not take it out again.
+func TestGoRestoreKeyGetsTheNewModule(t *testing.T) {
 	root, p := goEditModule(t)
 	changes, err := p.adapter.(*gomod.Adapter).AddDependency(context.Background(), p.project, "example.com/new", "v1.2.0", "")
 	if err != nil {
@@ -79,7 +88,7 @@ func TestGoLockfileUpdateAfterAnAddGetsTheNewModule(t *testing.T) {
 	}
 	pending := pendingChanges{}
 	pending.addName(p.project.Manifest, "example.com/new", gomod.KindRequire)
-	steps := editRefreshesAsWritten(root, []*ecoProject{p}, []*ecoProject{p}, pending)
+	steps := restoreRefreshes(asWritten(root, []*ecoProject{p}, []*ecoProject{p}), pending, nil)
 	if got := goGets(steps); got != "go get example.com/new@v1.2.0" {
 		t.Errorf("go get = %q; steps %v", got, steps)
 	}
@@ -107,12 +116,12 @@ func TestGoRestoreAfterAnAddGetsTheNewModule(t *testing.T) {
 	pending := pendingChanges{}
 	pending.addName(p.project.Manifest, "example.com/new", gomod.KindRequire)
 	all, targets := restoreAsWritten(root, []*ecoProject{p}, []*ecoProject{p})
-	steps := planEcoRestoreEdited(all, targets, nil, pending)
+	steps := planEcoRestoreEdited(all, targets, nil, pending, nil)
 	if got := goGets(refreshesOf(steps)); got != "go get example.com/new@v1.2.0" {
 		t.Errorf("go get = %q; steps %+v", got, steps)
 	}
 	// The plan from the project as loaded has no go get.
-	if got := goGets(refreshesOf(planEcoRestore([]*ecoProject{p}, []*ecoProject{p}, nil))); got != "" {
+	if got := goGets(refreshesOf(planEcoRestoreEdited([]*ecoProject{p}, []*ecoProject{p}, nil, nil, nil))); got != "" {
 		t.Errorf("as loaded: go get = %q", got)
 	}
 }

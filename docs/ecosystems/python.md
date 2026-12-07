@@ -3,8 +3,8 @@
 Guget manages the packages a Python project declares in `pyproject.toml` or
 in pip requirements files. It reads manifests, lockfiles, and the tools'
 configuration itself, and asks package indexes over HTTP. It runs uv,
-Poetry, PDM, or pip-compile only to restore a project and to update a
-lockfile after a change.
+Poetry, PDM, or pip-compile only to restore a project, which also updates
+its lockfile.
 
 ## Which tool Guget follows
 
@@ -343,7 +343,8 @@ and Poetry choose versions:
   past the requirement and across major versions, keeping its style:
   `>=2.0` becomes `>=3.1.0`. A constraints file (`-c`) still limits it,
   because pip refuses any version it rules out. Inside the requirement, with a uv, Poetry, or PDM
-  lockfile, `u` is the tool's own update and the manifest stays as it is.
+  lockfile, `u` is the tool's own update, which waits for the next restore,
+  and the manifest stays as it is.
   A requirement written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
   until a final release newer than it is published. Other requirements
   take prereleases only when no final release fits that Guget could offer.
@@ -410,33 +411,41 @@ folder that holds the lockfile:
 | Tool | Command |
 | --- | --- |
 | uv | `uv sync`, or `uv sync --all-packages` in a uv workspace, so the sync keeps every member's packages |
-| Poetry | `poetry install`, with `--no-root` when the project has no package Poetry would install: no `packages` setting and no module named after the project in its folder or `src/`. Plain `poetry install` fails there after installing the dependencies. `package-mode = false` needs no option. |
+| Poetry | `poetry lock`, then `poetry install`, with `--no-root` when the project has no package Poetry would install: no `packages` setting and no module named after the project in its folder or `src/`. Plain `poetry install` fails there after installing the dependencies. `package-mode = false` needs no option. A Poetry 1 lockfile gets `poetry lock --no-update`. |
 | PDM | `pdm install` |
 
 Each locks first when the lockfile is missing or behind the manifest, then
 installs into the project's environment, building packages that need it,
-so restore only a project you trust. Opening a project runs nothing. A
-project with requirements files only gets its lockfile update below, and a
+so restore only a project you trust. Poetry runs its own `poetry lock`
+first, which keeps every other locked version, because `poetry install`
+refuses a `poetry.lock` the manifest has moved past ("pyproject.toml changed
+significantly since poetry.lock was last generated"). Opening a project
+runs nothing.
+
+A project with requirements files only gets its lockfile update: the
+`pip-compile` or `uv pip compile` command in the compiled file's header.
+Guget reruns it with upgrade options such as `--upgrade` left out, so it
+keeps the other pinned versions. It refuses a header that names other files
+or options it does not know, because anyone can edit that text. A
 requirements file Guget found no compile command for has no restore.
 
-Guget edits manifests itself. After an add, a removal, or an update changes
-one, in the TUI or with `guget add`, `update`, or `remove` without
-`--restore`, Guget updates the lockfile alone, with the tool's lock
-command, in the same folder:
+Guget edits manifests itself and runs nothing after an edit. An add, a
+removal, or an update, in the TUI or with `guget add`, `update`, or `remove`
+without `--restore`, changes the manifest only, and the lockfile stays
+behind until the restore above updates it.
 
-| Lockfile | Command |
+An update inside the requirement that the lockfile records is the tool's own
+move, which changes only the lockfile. Guget writes nothing, and the move
+waits for the next restore: `r` in the TUI, or `--restore` on the same
+`guget update`. That restore makes it:
+
+| Tool | What the restore runs |
 | --- | --- |
-| `uv.lock` | `uv lock` |
-| `poetry.lock` from Poetry 2 | `poetry lock` |
-| `poetry.lock` from Poetry 1 | `poetry lock --no-update` |
-| `pdm.lock` | `pdm lock --update-reuse` |
-| compiled `requirements.txt` | the `pip-compile` or `uv pip compile` command in the file's header |
+| uv | One command, with one `--upgrade-package` per move: `uv sync --upgrade-package NAME==VERSION`. |
+| Poetry | `poetry update NAME... --lock`, then `poetry lock` and `poetry install`. |
+| PDM | `pdm update NAME... --no-sync`, for packages in the default group, then `pdm install`. |
 
-Each keeps the other locked versions. For a compiled file, Guget reruns the
-header's command with upgrade options such as `--upgrade` left out. It
-refuses a header that names other files or options it does not know,
-because anyone can edit that text. After an edit, a project without a
-lockfile runs nothing until you restore it.
+See [lockfiles follow a restore](../tui.md#lockfiles-follow-a-restore).
 
 ## Dependency trees
 
@@ -531,5 +540,5 @@ package's dependencies on its own page.
 compile`.
 
 **`uv lock --locked` or `poetry check --lock` fails after a change.** The
-lockfile was not updated. Run `guget restore --file <manifest>`, or the
-tool's lock command.
+lockfile was not updated: Guget's edits leave it behind until a restore.
+Run `guget restore --file <manifest>`, or the tool's lock command.

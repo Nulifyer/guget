@@ -360,24 +360,25 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	if len(up.edited) > 0 {
 		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited)}
 	}
-	projects, root := m.eco.projects, m.projectDir
-	pending := m.eco.edited.clone()
+	projects := m.eco.projects
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
+		// The update replaces a move of the package waiting for r: its
+		// own move, or a manifest edit that goes past it.
+		m.eco.moves = m.eco.moves.without(id, name, refManifests(up.edited))
 	}
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
-		// A lockfile move brings its own lockfile along; only the manifest
-		// edits leave one behind.
+		// The manifest edits leave their lockfiles behind, and a move
+		// inside the declared spec waits for r: nothing runs a tool.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id,
-			refresh: func() []lockfileRefresh { return editRefreshesAsWritten(root, projects, touched, pending) }}
+		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
 			w.selects = name
 		}
@@ -417,39 +418,29 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	})
 }
 
-// lockfileMoveSummary is the status after an update's lockfile moves of
-// name succeed: "Updated serde to 1.0.200 in Cargo.lock".
-func lockfileMoveSummary(name string, versions []string, moves []lockfileRefresh) string {
+// lockfileMoveSummary is the status of an update of name whose moves
+// inside the declared spec wait for r: "serde 1.0.200 waits for r:
+// Cargo.lock moves, Cargo.toml stays; nothing ran yet".
+func lockfileMoveSummary(name string, versions []string, moves []pendingMove) string {
 	written := "each project's newest version"
 	if len(slices.Compact(slices.Sorted(slices.Values(versions)))) == 1 {
 		written = versions[0]
 	}
-	where := moves[0].lockfile
-	if len(moves) > 1 {
-		where = plural(len(moves), "lockfile")
+	where := filepath.Base(moves[0].lockfile) + " moves"
+	if n := pendingMoves(moves).lockfiles(); n > 1 {
+		where = plural(n, "lockfile") + " move"
 	}
-	return fmt.Sprintf("Updated %s to %s in %s", name, written, where)
+	return fmt.Sprintf("%s %s waits for r: only %s, the manifest stays; nothing ran yet", name, written, where)
 }
 
 // ecoWrite is a change to other ecosystems' manifests, planned off the
 // event loop by writeEcoChanges.
 type ecoWrite struct {
 	changes []edit.Change
-	// moves are lockfile commands to run once changes are written: an
-	// update's moves inside the declared spec. movesDone is the status
-	// when they all succeed.
-	moves     []lockfileRefresh
+	// moves are an update's moves inside the declared spec, which wait
+	// for the project's restore; movesDone is the status that says so.
+	moves     []pendingMove
 	movesDone string
-	// movesSubject is the package the moves update, for a failure:
-	// "axios not updated".
-	movesSubject string
-	// refresh plans, once changes are written, the lockfile-only updates
-	// the edits need (editRefreshesAsWritten), which run after moves:
-	// lockfile only and with no install scripts; NuGet's projects, LibMan's
-	// libraries, and Gradle's locks wait for r. Nil plans none. savedAs is
-	// what the edits did, for a failure: "removed"; empty says "saved".
-	refresh func() []lockfileRefresh
-	savedAs string
 	// problem refuses the change; nothing is written.
 	problem string
 	// notice is the status when there is nothing to write.
@@ -494,7 +485,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			return writeResultMsg{refused: refused, problem: w.problem}
 		}
 		if len(w.changes) == 0 && len(w.moves) > 0 {
-			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: cmp.Or(w.movesSubject, name), selection: selection, eco: w.eco}
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, selection: selection, eco: w.eco}
 		}
 		if len(w.changes) == 0 {
 			return writeResultMsg{notice: w.notice}
@@ -514,68 +505,50 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 		if w.restores && err == nil {
 			changed = result.Changed
 		}
-		moves, movesDone := w.moves, w.movesDone
-		var refresh []lockfileRefresh
-		if err == nil && len(result.Changed) > 0 && w.refresh != nil {
-			// Planned from the files as written: the edits' lockfiles
-			// follow them.
-			refresh = w.refresh()
-			if movesDone == "" {
-				// Once they succeed, the count takes them in: package.json
-				// and package-lock.json are 2 files.
-				if lockfiles := lockfilesWritten(refresh, result.Changed); lockfiles > 0 {
-					movesDone = strings.TrimPrefix(w.summary(len(result.Changed)+lockfiles), "✓ ")
-				}
+		summary := w.summary(len(result.Changed))
+		if len(w.moves) > 0 && err == nil {
+			// Some declarations moved in their manifests, the others wait
+			// for r inside their specs.
+			verb := " waits"
+			if len(w.moves) > 1 {
+				verb = " wait"
 			}
-		}
-		subject := w.movesSubject
-		if len(moves)+len(refresh) > 0 {
-			subject = cmp.Or(subject, name)
+			summary += "; " + plural(len(w.moves), "lockfile move") + verb + " for r"
 		}
 		return writeResultMsg{
-			err:          err,
-			changed:      changed,
-			summary:      w.summary(len(result.Changed)),
-			written:      len(result.Changed),
-			reload:       len(result.Changed) > 0,
-			selection:    selection,
-			moves:        moves,
-			refreshes:    refresh,
-			eco:          w.eco,
-			files:        result.Changed,
-			movesDone:    movesDone,
-			movesSubject: subject,
-			savedAs:      w.savedAs,
-			touched:      w.touched,
+			err:       err,
+			changed:   changed,
+			summary:   summary,
+			written:   len(result.Changed),
+			reload:    len(result.Changed) > 0,
+			selection: selection,
+			moves:     w.moves,
+			movesDone: w.movesDone,
+			eco:       w.eco,
+			files:     result.Changed,
+			touched:   w.touched,
 		}
 	}
-}
-
-// lockfilesWritten counts the lockfiles that steps update and the edits
-// did not write themselves; restores are not counted.
-func lockfilesWritten(steps []lockfileRefresh, changed []string) int {
-	var paths []string
-	for _, step := range steps {
-		if !step.restores && step.path != "" && !slices.Contains(changed, step.path) && !slices.Contains(paths, step.path) {
-			paths = append(paths, step.path)
-		}
-	}
-	return len(paths)
 }
 
 // ecoLockfileHint says how to make touched ready to build after an edit,
 // after a status line: r restores (dotnet restore, npm install, uv sync),
-// or R when more than one restore runs.
+// or R when more than one restore runs. An edit leaves a lockfile behind
+// until then, and the hint says so: "; lockfile behind, r restores".
 func ecoLockfileHint(touched []*ecoProject) string {
 	if slices.ContainsFunc(touched, workspaceRestore) {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
 	}
-	switch steps := restoreRefreshes(touched, nil); {
+	behind := ""
+	if slices.ContainsFunc(touched, func(p *ecoProject) bool { return p.project.Lockfile != "" }) {
+		behind = " lockfile behind,"
+	}
+	switch steps := restoreRefreshes(touched, nil, nil); {
 	case len(steps) == 1:
-		return "; r restores"
+		return ";" + behind + " r restores"
 	case len(steps) > 1:
-		return "; R restores"
+		return ";" + behind + " R restores"
 	}
 	return ""
 }
@@ -653,8 +626,6 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
 	m.editKey, m.editTitle = "d", "remove "+name
-	projects, root := m.eco.projects, m.projectDir
-	pending := m.eco.edited.clone()
 	return m.writeEcoChanges("Not removed", start, name, func(ctx context.Context) ecoWrite {
 		plan, err := planEcoRemove(ctx, refs)
 		if err != nil {
@@ -668,9 +639,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
-		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "removed", eco: refs[0].project.project.Ecosystem, refresh: func() []lockfileRefresh {
-			return editRefreshesAsWritten(root, projects, touched, pending)
-		}, summary: func(changed int) string {
+		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
 				if refused > 0 {
@@ -726,8 +695,6 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
 	m.editKey, m.editTitle = "/", "add "+name
 	source, sourceName := m.eco.addSource, m.eco.addSourceName
-	projects, root := m.eco.projects, m.projectDir
-	pending := m.eco.edited.clone()
 	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
 		if problem := ecoAddSourceProblem(targets, source, sourceName, name, version); problem != "" {
 			return ecoWrite{problem: problem}
@@ -744,9 +711,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
-		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "added", eco: targets[0].project.Ecosystem, refresh: func() []lockfileRefresh {
-			return editRefreshesAsWritten(root, projects, touched, pending)
-		}, summary: func(changed int) string {
+		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
 				if refused > 0 {

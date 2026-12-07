@@ -81,15 +81,15 @@ func TestUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	if got, _ := plan("left-pad", "1.3.0"); got != "package-lock.json update lockfile left-pad 1.3.0" {
 		t.Errorf("npm's pick: plan %q", got)
 	}
-	// A manifest edit brings package-lock.json along.
-	if got, _ := plan("left-pad", "1.2.0"); got != "package.json update version left-pad 1.2.0 | package-lock.json refresh lockfile left-pad 1.2.0" {
+	// A manifest edit changes package.json alone.
+	if got, _ := plan("left-pad", "1.2.0"); got != "package.json update version left-pad 1.2.0" {
 		t.Errorf("below npm's pick: plan %q", got)
 	}
 	before := atomic.LoadInt32(asked)
-	if got, _ := plan("left-pad", "2.0.0"); got != "package.json update version left-pad 2.0.0 | package-lock.json refresh lockfile left-pad 2.0.0" || atomic.LoadInt32(asked) != before {
+	if got, _ := plan("left-pad", "2.0.0"); got != "package.json update version left-pad 2.0.0" || atomic.LoadInt32(asked) != before {
 		t.Errorf("past the range: plan %q, %d more registry requests", got, atomic.LoadInt32(asked)-before)
 	}
-	if got, stderr := plan("broken", "1.3.0"); got != "package.json update version broken 1.3.0 | package-lock.json refresh lockfile broken 1.3.0" || !strings.Contains(stderr, "the manifest is edited instead") {
+	if got, stderr := plan("broken", "1.3.0"); got != "package.json update version broken 1.3.0" || !strings.Contains(stderr, "the manifest is edited instead") {
 		t.Errorf("failing registry: plan %q, stderr %s", got, stderr)
 	}
 }

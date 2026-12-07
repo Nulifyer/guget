@@ -501,9 +501,12 @@ the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;
 the command then exits 7. A failed write, a timeout, or an interrupt stops
 the run. With `--restore`, one restore of each edited ecosystem runs at the
-end, as `guget restore --all --ecosystem ID` would. Each warning prints once
-for the run, so the one that names the `guget restore` command for the edited
-projects does not repeat for every package.
+end, as `guget restore --all --ecosystem ID` would, and makes the moves inside
+declared ranges. Without `--restore` the run changes manifests only and runs
+no package manager; it prints one summary of the lockfiles left behind and
+the moves that did not run, described in
+[lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
+prints once for the run.
 
 ### Exact pins
 
@@ -531,8 +534,9 @@ Go and LibMan have no pinned ranges.
 Without a version selector, `update` moves a pinned range only inside
 itself, to the newest version there the project can use, and keeps its form:
 `~5.4.2` becomes `~5.4.5`. A form that already allows that version, such as
-`5.4.x`, moves only the lockfile, and has nothing to do when the project has
-no lockfile. A NuGet range takes its lowest version at restore, so its lower
+`5.4.x`, moves only the lockfile, which waits for `--restore` (see
+[lockfiles follow a restore](#lockfiles-follow-a-restore)), and has nothing
+to do when the project has no lockfile. A NuGet range takes its lowest version at restore, so its lower
 bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
 A version past the range, from `--latest`, `--version`, or because nothing
@@ -642,13 +646,14 @@ message names the newest one. When no registry answers, the command exits 3. A
 deprecated, yanked, or retracted version is added with a warning. A package
 already declared in that section exits 4.
 
-After the edit, `add` brings the lockfile along, as `update` and `remove` do;
-see [lockfiles after an edit](#lockfiles-after-an-edit). `--restore` restores
-the project with its package manager instead, as `guget restore` does:
-`npm install`, for example, which updates the lockfile and installs. Without
-it, a warning names the `guget restore` command that installs later. LibMan
-has no lockfile: `--restore` runs `libman restore`, which puts the library
-files the manifest names on disk.
+`add` edits the manifest only and runs no package manager, as `update` and
+`remove` do; see [lockfiles follow a restore](#lockfiles-follow-a-restore).
+`--restore` then restores the project with its package manager, as
+`guget restore` does: `npm install`, for example, which updates the lockfile
+and installs. Without it, a warning names the `guget restore` command that
+brings the lockfile up to date later. LibMan has no lockfile: `--restore`
+runs `libman restore`, which puts the library files the manifest names on
+disk.
 
 ## Remove a package
 
@@ -678,17 +683,21 @@ declare the package is left alone, as NuGet's `remove` leaves such a project.
 `remove` exits 4 when a declaration cannot be removed by editing the target's
 own files, such as a Go module that code still imports, a Maven parent POM or
 BOM import, or a vendored client library. When two declarations share one file,
-a warning says to run the command again for the second. The lockfile then
-follows the edit, as after `add`; `--restore` restores the projects instead.
+a warning says to run the command again for the second. The lockfile stays
+behind until a restore, as after `add`; `--restore` restores the projects.
 
 Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone, `refresh lockfile` for the lockfile-only update that follows a manifest edit (see [lockfiles after an edit](#lockfiles-after-an-edit)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
-| `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. For `refresh lockfile`, the version the manifest now asks for, or an empty string when the update wrote several. |
-| `path` | File the operation edits: for `update lockfile` and `refresh lockfile`, the lockfile. |
+| `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
+| `path` | File the operation edits: for `update lockfile`, the lockfile. |
+
+The document also has `lockfilesBehind`, the projects whose lockfiles the
+command leaves behind; see
+[lockfiles follow a restore](#lockfiles-follow-a-restore).
 
 ## Restore projects
 
@@ -828,8 +837,8 @@ Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md) say
 what Guget reads and writes for each. For ecosystems other than NuGet, Guget
 reads manifests and lockfiles itself and asks registries over HTTP. It runs a
-package manager to restore a project, to move a lockfile, and to read a
-dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`
+package manager only to restore a project, which also updates its lockfile,
+and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`
 for `--include-transitive`. The commands offer the same versions as the TUI's
 `u` and `a`, and restore as `r` and `R` do.
 
@@ -1016,8 +1025,8 @@ reason, as in the TUI's [read-only rows](tui.md#read-only-rows). When no
 selected declaration can be edited, the command exits 4.
 
 Inside the declared range, when the project's lockfile records the package,
-`update` moves the lockfile alone with the package manager's own one-package
-update and leaves the manifest as it is: `cargo update --precise`,
+the update is the package manager's own one-package move in the lockfile,
+and the manifest stays as it is: `cargo update --precise`,
 `uv lock --upgrade-package`, and, when the version is the one the tool would
 choose itself, `poetry update`, `pdm update`, and `npm update`. Those three
 take no version, so `update --version` asks the registry what the tool would
@@ -1026,14 +1035,16 @@ locked one; if the registry does not answer, the manifest is edited instead,
 with a warning. The
 [TUI](tui.md#update-a-package-in-another-ecosystem) lists the commands. The
 plan lists such a move with the operation `update lockfile` and the lockfile
-as its path; a dry run runs nothing. The command runs without `--restore`,
-because it is the update, and a failed one exits 6.
+as its path. Guget makes the move only with `--restore`, as part of the
+project's restore; without it the move changes nothing and the command
+exits 0. See [lockfiles follow a restore](#lockfiles-follow-a-restore).
 
-Every other `update` edits the manifest, then brings the lockfile along, as
+Every other `update` edits the manifest only and runs no package manager, as
 the TUI's `u` and `a` do; see
-[lockfiles after an edit](#lockfiles-after-an-edit). A warning names the
-project and suggests `--restore`, which restores it instead, as `r` does:
-`npm install`, for example. A failed restore exits 6 after the edit. When no
+[lockfiles follow a restore](#lockfiles-follow-a-restore). A warning names the
+lockfile left behind and suggests `--restore`, which restores the project
+after the edit, as `r` does: `npm install`, for example. A failed restore
+exits 6 after the edit. When no
 registry supplies the
 package, `update` exits 3; when some declarations get no metadata,
 the others are still updated, a warning names the problem, and the command
@@ -1084,14 +1095,17 @@ installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
 `chosen` (the fix applied), `refused` (why the package manager cannot make
 it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
-update `fix: update parent`, and an override `fix: override`. A manifest edit
-brings the lockfile along and suggests `--restore`, as other updates do.
+update `fix: update parent`, and an override `fix: override`. A lockfile move
+is made only with `--restore`, as part of the project's restore, as an
+update inside the declared range is; without it, it changes nothing and
+`lockfilesBehind` names the command that makes it. A manifest edit leaves
+the lockfile behind and suggests `--restore`, as other updates do.
 
 What each ecosystem can do:
 
 | Ecosystem | Lockfile move | Parent update | Override |
 | --- | --- | --- | --- |
-| npm | `npm update NAME --package-lock-only --no-audit --no-fund` (npm), `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
+| npm | `npm update NAME` (npm), made inside the restore's own `npm update NAME... --no-save --no-audit --no-fund`; `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
 | Cargo | `cargo update -p NAME@LOCKED --precise VERSION` | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
 | Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
@@ -1110,55 +1124,100 @@ including each project that reads a changed `Directory.Packages.props`.
 A package with no known vulnerability is left alone with a warning, and the
 command exits 0; pass `--version` to move it anyway. A package that no
 project in scope resolves exits 4, as does one whose every fix is refused.
-A failed lockfile move exits 6.
+With `--restore`, a failed restore, and with it a failed lockfile move,
+exits 6.
 
-### Lockfiles after an edit
+### Lockfiles follow a restore
 
-When `add`, `update`, or `remove` edits another ecosystem's manifest, Guget
-brings that project's lockfile along right after the edit, with the package
-manager's lockfile-only command, as the TUI does after an edit. It runs no
-install scripts and installs nothing; only Yarn 1, which has no lockfile-only
-mode, fills `node_modules`. Workspace members that share a lockfile share one
-run. pnpm still loads the project's `.pnpmfile.cjs` to resolve, and `yarn`
-hands the command to the Yarn release a `yarnPath` (or Yarn 1's `yarn-path`)
-names; the tools need them to write the right lockfile, so Guget runs them as
-the tool does.
+`add`, `update`, and `remove` change manifests only. Without `--restore`
+they run no package manager, as the TUI's edits run none. The plan rows list
+the manifest edits; an update inside the declared range keeps its
+`update lockfile` row, the move it would make. A dry run runs nothing either
+way.
 
-| Lockfile | Command |
-| --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
-| `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
-| `yarn.lock` (yarn 2 and later) | `yarn install --mode=update-lockfile` |
-| `yarn.lock` (yarn 1) | `yarn install --ignore-scripts` |
-| `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
-| `go.sum` | `go mod tidy`, then `go get` for a module the edit names that no code imports yet, then `go mod vendor` or `go work vendor` when the module vendors. Planned from `go.mod` as written. |
-| `Cargo.lock` | `cargo update --workspace` |
-| `uv.lock` | `uv lock` |
-| `poetry.lock` | `poetry lock`, or `poetry lock --no-update` for a Poetry 1 lockfile. |
-| `pdm.lock` | `pdm lock --update-reuse` |
-| A requirements file compiled from a `.in` file | The recorded `pip-compile` or `uv pip compile` command. |
-
-Gradle's lock update runs the build script and LibMan's restore writes the
-library files, so neither runs after an edit; `--restore` or `guget restore`
-runs them. A project without a lockfile gets none until it is restored. A
-.NET project keeps its own flow: the edit waits for `--restore` or
-`guget restore`. npm, pnpm and Yarn run without
-their audit, update-check and telemetry requests; see
-[npm](ecosystems/npm.md#restore-and-update-the-lockfile).
-
-The plan lists each lockfile with the operation `refresh lockfile`, the
-package, the version the manifest now asks for, and the lockfile as its path.
-A dry run lists it and runs nothing. With `--restore`, the restore runs in
-its place and the plan has no such row. A lockfile the command updated is in
-`changed`, and the tool's output goes to stderr. The command has the
-`tool-timeout` limit, as a restore does.
-
-When the command fails, the edit stays, the command exits 6, `status` is
-`failed`, and `error` says which lockfile is behind and how to bring it along:
+Without `--restore`, the lockfile of each edited project stays behind, and
+a warning on stderr names it and how to bring it up to date:
 
 ```text
-the edit is saved, but web/package-lock.json is behind it: npm install --package-lock-only --ignore-scripts --no-audit --no-fund failed; run it again in web, or restore with guget restore --file web/package.json
+Guget changes manifests only and runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later
 ```
+
+A .NET edit says `Guget changes project files only; restore App, Other with
+--restore, or later with guget restore --file …`.
+
+An update inside the declared range is a move in the lockfile alone, which
+only the package manager makes, so without `--restore` it writes nothing. A
+warning names the command that makes it:
+
+```text
+serde 1.0.200 is inside the declared range, so only Cargo.lock moves; Guget runs the package manager only with --restore, so nothing changed for it. Make the move with: guget update serde --version 1.0.200 --file Cargo.toml --restore
+```
+
+When an update is only such moves, it prints `no files changed: the update
+moves only lockfiles, which takes --restore`, its `status` is `unchanged`,
+and it exits 0. A later `guget restore` does not know the move, because the
+CLI keeps no state between commands: run the update again with `--restore`,
+as the `command` field of the move says.
+
+With `--restore`, Guget makes the edit, then restores each project it
+touched once, as `guget restore` does, and makes the moves as part of that
+restore, as the TUI's `r` does. npm runs one
+`npm update NAME... --no-save --no-audit --no-fund` in place of
+`npm install --no-audit --no-fund`, and uv one
+`uv sync --upgrade-package NAME==VERSION`, with one `--upgrade-package` per
+move. Cargo, Poetry, and PDM run the moves first (`cargo update -p
+NAME@INSTALLED --precise VERSION` per crate, `poetry update NAME... --lock`,
+`pdm update NAME... --no-sync`), then the restore. The lockfiles the restore
+changed are listed in `changed`, and `lockfilesBehind` is `[]`. A failed
+restore exits 6, and `restore` is `failed`, as for any restore.
+
+`guget update` without a package runs no tool without `--restore` either. It
+prints one summary for the run, dry run or not:
+
+```text
+Guget changes manifests only and runs no package manager: 2 lockfiles are behind until you restore; pass --restore, or run guget restore --all later
+3 updates inside the declared range move only the lockfile and did not change: a 1.2, b 3.4, c 5.6; run the command again with --restore to make them
+```
+
+The second line appears only when moves wait. With `--restore`, it restores
+once at the end and makes the moves.
+
+The JSON document's `lockfilesBehind` lists the lockfiles the command leaves
+behind, one entry per project. It is always present, and `[]` when nothing
+is behind or with `--restore`. .NET projects, which keep their own restore
+flow, and projects with nothing to restore, such as a Maven project, are left
+out. `guget update` without a package merges every project's entries.
+
+```json
+{
+  "ecosystem": "npm",
+  "project": "web",
+  "projectPath": "/abs/web/package.json",
+  "lockfile": "/abs/web/package-lock.json",
+  "edited": true,
+  "pendingMoves": [
+    {"package": "left-pad", "version": "1.3.0",
+     "command": "guget update left-pad --version 1.3.0 --file web/package.json --restore"}
+  ],
+  "restore": "guget restore --file web/package.json"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ecosystem` | The project's ecosystem. |
+| `project` | The project's name. |
+| `projectPath` | Absolute manifest path. |
+| `lockfile` | Absolute lockfile path, or an empty string for a project without one: LibMan libraries, or an npm project before its first install. |
+| `edited` | `true` when the command edited the project's manifests. |
+| `pendingMoves` | The moves inside the declared range that did not run, each with `package`, `version`, and `command`, the `guget update … --restore` that makes the move. `[]` when none wait. |
+| `restore` | The `guget restore` command that brings the lockfile up to date. |
+
+Some tools load code the project provides while they resolve, also in a
+restore: pnpm loads the project's `.pnpmfile.cjs`, and `yarn` hands the
+command to the Yarn release a `yarnPath` (or Yarn 1's `yarn-path`) names.
+npm, pnpm and Yarn run without their audit, update-check and telemetry
+requests; see [npm](ecosystems/npm.md#restore-and-update-the-lockfile).
 
 ### Restore other ecosystems
 
@@ -1173,8 +1232,8 @@ guget install --project ./src --all --ecosystem npm,cargo --format json
 
 | Ecosystem | Command |
 | --- | --- |
-| npm | `npm install --no-audit --no-fund`, `pnpm install`, `yarn install` (Yarn 1 and 2+), or `bun install`, once at a workspace root. It fills `node_modules`, updates the lockfile when the manifests changed, creates one when there is none, and runs the packages' install scripts. A Deno project has no restore. |
-| Python | `uv sync` (`uv sync --all-packages` in a uv workspace), `poetry install`, or `pdm install`. Each locks when the lockfile is missing or behind, then syncs the project's environment, building packages that need it. `poetry install` gets `--no-root` when Poetry would find no package for the project, where it would fail after installing the dependencies. A project with requirements files only gets its lockfile update: `pip-compile` or `uv pip compile` for a `requirements.in`. |
+| npm | `npm install --no-audit --no-fund`, `pnpm install`, `yarn install` (Yarn 1 and 2+), or `bun install`, once at a workspace root. It fills `node_modules`, updates the lockfile when the manifests changed, creates one when there is none, and runs the packages' install scripts. With `--restore` on an update whose moves wait, npm runs `npm update NAME... --no-save --no-audit --no-fund` instead, which installs the same way and makes the moves. A Deno project has no restore. |
+| Python | `uv sync` (`uv sync --all-packages` in a uv workspace), `poetry lock` then `poetry install`, or `pdm install`. Each locks when the lockfile is missing or behind, then syncs the project's environment, building packages that need it. Poetry locks with its own `poetry lock` first (`poetry lock --no-update` for a Poetry 1 lockfile), because `poetry install` refuses a `poetry.lock` the manifest has moved past. `poetry install` gets `--no-root` when Poetry would find no package for the project, where it would fail after installing the dependencies. A project with requirements files only gets its lockfile update: `pip-compile` or `uv pip compile` for a `requirements.in`. |
 | Cargo | `cargo update --workspace`, then `cargo fetch`, which downloads every crate into Cargo's cache without building: no build script runs. Without a `Cargo.lock`, `cargo fetch` alone, which creates it. |
 | Go | `go mod tidy` (with `go get` for a new module no code imports yet), then `go mod download`, which fills the module cache; no code runs. A vendored module runs `go mod vendor` or `go work vendor` instead. |
 | Maven/Gradle | `gradle dependencies --write-locks`, or `--update-locks` for the changed packages, when the build keeps lockfiles. Maven keeps none, so nothing runs. |
@@ -1332,7 +1391,7 @@ The rows sit under a key named for the command:
 | `list`, `show` | `packages` | `workspace`, `updateTarget`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings` |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind` |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -1393,7 +1452,8 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": []
+  "warnings": [],
+  "lockfilesBehind": []
 }
 ```
 
@@ -1401,7 +1461,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success, including no change needed, an empty search, or an unreferenced `show` package. |
+| `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, or a `--file` that is not a discovered project. |
 | `2` | Workspace or evaluation failure: bad `--project`, no projects, or `dotnet` and MSBuild unavailable or failing where an edit needs evaluation. |
 | `3` | Source, authentication, or metadata failure. |

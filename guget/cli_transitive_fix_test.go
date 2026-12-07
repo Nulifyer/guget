@@ -118,6 +118,11 @@ func TestTransitiveVulnerabilityListsPathsAndPlansALockfileMove(t *testing.T) {
 	if len(plan.Changes) != 1 || plan.Changes[0].Operation != lockMoveOperation || plan.Changes[0].Path != filepath.Join(root, "web", "package-lock.json") {
 		t.Errorf("changes = %+v", plan.Changes)
 	}
+	// Without --restore the move waits, and the plan says how to make it.
+	if behind := plan.LockfilesBehind; len(behind) != 1 || len(behind[0].PendingMoves) != 1 ||
+		behind[0].PendingMoves[0] != (pendingMoveRow{Package: "qs", Version: "6.13.0", Command: "guget update qs --version 6.13.0 --file web/package.json --restore"}) {
+		t.Errorf("lockfilesBehind = %+v", behind)
+	}
 	// The table lists the plan, not only what changes.
 	code, stdout, _ = runHermetic(t, "update", "qs", "--project", root, "--all", "--dry-run", "--format", "table")
 	if code != ExitSuccess || !strings.Contains(stdout, "move qs 6.7.0 → 6.13.0 in the lockfile") || !strings.Contains(stdout, "override qs") {
@@ -150,11 +155,13 @@ func TestTransitiveFixBumpsTheParentWhenItsSpecBlocks(t *testing.T) {
 	if !plan.Fixes[0].Chosen || plan.Fixes[0].Major || !plan.Fixes[1].Major {
 		t.Errorf("fixes = %+v; the update inside ^4.17.0 is chosen and the one to 5 is labelled major", plan.Fixes)
 	}
-	// Applying it edits package.json, and package-lock.json follows the
-	// edit, as after any manifest edit; the plan says so.
-	if len(plan.Changes) != 2 || plan.Changes[0].Operation != bumpParentOperation || plan.Changes[0].Package != "express" ||
-		plan.Changes[1].Operation != lockfileRefreshOperation || filepath.Base(plan.Changes[1].Path) != "package-lock.json" {
+	// Applying it edits package.json only; package-lock.json is behind
+	// until a restore, as after any manifest edit, and the plan says so.
+	if len(plan.Changes) != 1 || plan.Changes[0].Operation != bumpParentOperation || plan.Changes[0].Package != "express" {
 		t.Errorf("changes = %+v", plan.Changes)
+	}
+	if len(plan.LockfilesBehind) != 1 || !plan.LockfilesBehind[0].Edited || filepath.Base(plan.LockfilesBehind[0].Lockfile) != "package-lock.json" {
+		t.Errorf("lockfilesBehind = %+v", plan.LockfilesBehind)
 	}
 }
 
@@ -191,11 +198,11 @@ func TestTransitiveOverrideWritesPackageJSON(t *testing.T) {
 	if string(data) != want {
 		t.Errorf("package.json =\n%s\nwant\n%s", data, want)
 	}
-	if !strings.Contains(stderr, "Guget brings package-lock.json along; to install, restore web with --restore") {
+	if !strings.Contains(stderr, "to bring web/package-lock.json up to date, pass --restore") {
 		t.Errorf("no restore hint: %s", stderr)
 	}
-	if !slices.Contains(plan.Changed, filepath.Join(root, "web", "package-lock.json")) {
-		t.Errorf("changed = %q; package-lock.json follows the override", plan.Changed)
+	if slices.Contains(plan.Changed, filepath.Join(root, "web", "package-lock.json")) {
+		t.Errorf("changed = %q; package-lock.json waits for a restore", plan.Changed)
 	}
 }
 

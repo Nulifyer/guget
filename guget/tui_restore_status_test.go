@@ -144,7 +144,7 @@ func TestShownHintCountsAReloadedProjectOnce(t *testing.T) {
 	selectProjectFile(t, m, filepath.Join(root, "App.csproj"))
 	p := m.selectedEco()
 	reloaded := *p
-	if got := m.shownHint([]*ecoProject{p, &reloaded}); got != "; r restores" {
+	if got := m.shownHint(&shownUpdate{touched: []*ecoProject{p, &reloaded}}); got != "; r restores" {
 		t.Errorf("one project twice: %q", got)
 	}
 	var other *ecoProject
@@ -153,7 +153,7 @@ func TestShownHintCountsAReloadedProjectOnce(t *testing.T) {
 			other = q
 		}
 	}
-	if got := m.shownHint([]*ecoProject{p, other}); got != "; R restores" {
+	if got := m.shownHint(&shownUpdate{touched: []*ecoProject{p, other}}); got != "; R restores" {
 		t.Errorf("two projects: %q", got)
 	}
 }

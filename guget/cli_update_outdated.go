@@ -131,6 +131,11 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// never cross one.
 	r.keepHolds = true
 	defer func() { r.keepHolds = false }()
+	// The nested updates leave their moves inside declared specs here,
+	// for the restore at the end, and the lockfile warnings to the run.
+	var moves pendingMoves
+	r.collectMoves = &moves
+	defer func() { r.collectMoves = nil }()
 	stable := args.bools["latest"] || args.bools["latest-stable"]
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
@@ -312,9 +317,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				doc.Warnings = append(doc.Warnings, warning)
 			}
 		}
-		if len(sub.Changed) > 0 {
+		if len(sub.Changed) > 0 || slices.ContainsFunc(sub.LockfilesBehind, func(row lockfileBehindRow) bool { return len(row.PendingMoves) > 0 }) {
 			edited[p.ecosystem] = true
 		}
+		doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, sub.LockfilesBehind)
 		switch code {
 		case ExitSuccess:
 			updated++
@@ -349,6 +355,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	case failed > 0 || partial:
 		result = ExitPartial
 	}
+	if !args.bools["restore"] {
+		// One summary of what the run leaves behind, dry run or not.
+		notes := outdatedLockfileWarnings(doc.LockfilesBehind)
+		for _, note := range notes {
+			doc.Warnings = append(doc.Warnings, logging.RedactCredentials(note))
+		}
+		r.emitWarnings(notes)
+	}
 	if dryRun {
 		if args.bools["restore"] {
 			doc.Restore = "skipped-dry-run"
@@ -381,6 +395,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			restore := &restoreDocument{}
 			restorer := *r
 			restorer.restoreChanged = doc.Changed
+			restorer.restoreMoves = moves
 			code, failure := restorer.nestedRun(ctx, "restore", restoreArgs, restore)
 			doc.Restore = "succeeded"
 			if code != ExitSuccess {
@@ -389,6 +404,18 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				message := logging.RedactCredentials(failure)
 				doc.Error = &message
 				result = code
+			} else {
+				// The restore brought the lockfiles along and made the
+				// moves.
+				for _, move := range moves {
+					if !slices.Contains(doc.Changed, move.lockfile) {
+						doc.Changed = append(doc.Changed, move.lockfile)
+					}
+				}
+				doc.LockfilesBehind = []lockfileBehindRow{}
+				if len(doc.Changed) > 0 && doc.Status == "unchanged" {
+					doc.Status = "changed"
+				}
 			}
 		}
 	}
@@ -397,4 +424,51 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return code
 	}
 	return result
+}
+
+// mergeLockfilesBehind adds rows, a nested update's lockfiles behind, to
+// all: one row per project, its moves joined.
+func mergeLockfilesBehind(all, rows []lockfileBehindRow) []lockfileBehindRow {
+	for _, row := range rows {
+		i := slices.IndexFunc(all, func(r lockfileBehindRow) bool { return r.ProjectPath == row.ProjectPath })
+		if i < 0 {
+			all = append(all, row)
+			continue
+		}
+		all[i].Edited = all[i].Edited || row.Edited
+		all[i].PendingMoves = append(all[i].PendingMoves, row.PendingMoves...)
+	}
+	return all
+}
+
+// outdatedLockfileWarnings sum up what an update without PACKAGE left
+// behind: how many lockfiles, and the moves inside declared specs, which
+// only the same command with --restore makes.
+func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	var moves []string
+	for _, row := range rows {
+		for _, move := range row.PendingMoves {
+			moves = append(moves, move.Package+" "+move.Version)
+		}
+	}
+	// Workspace members share their workspace's lockfile.
+	var lockfiles []string
+	for _, row := range rows {
+		path := cmp.Or(row.Lockfile, row.ProjectPath)
+		if !slices.Contains(lockfiles, path) {
+			lockfiles = append(lockfiles, path)
+		}
+	}
+	verb := "is"
+	if len(lockfiles) > 1 {
+		verb = "are"
+	}
+	notes := []string{fmt.Sprintf("Guget changes manifests only and runs no package manager: %s %s behind until you restore; pass --restore, or run guget restore --all later", plural(len(lockfiles), "lockfile"), verb)}
+	if len(moves) > 0 {
+		notes = append(notes, fmt.Sprintf("%s inside the declared range move only the lockfile and did not change: %s; run the command again with --restore to make them", plural(len(moves), "update"), strings.Join(moves, ", ")))
+	}
+	return notes
 }

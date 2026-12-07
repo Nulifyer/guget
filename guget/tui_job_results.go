@@ -398,7 +398,7 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 	}
 	o.part = strings.TrimPrefix(status, "✓ ")
 	o.note = "✓ " + lowerFirst(o.part)
-	if msg.success == "" && msg.restoring() && strings.HasPrefix(status, "✓ Restored ") {
+	if msg.restoring() && strings.HasPrefix(status, "✓ Restored ") {
 		o.restored = msg.runs
 	}
 	return o

@@ -2,17 +2,16 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
-// add, update, and remove bring the lockfile of each manifest they edit
-// along, lockfile only and with no install scripts, as the TUI's edits do;
-// --restore runs the full restore instead, and a dry run runs nothing. npm
-// is the recording fake on PATH: nothing real runs.
+// add, update, and remove change manifests only and run no package
+// manager; the JSON says which lockfile each edit leaves behind. --restore
+// runs the full restore, and a dry run runs nothing. npm is the recording
+// fake on PATH: nothing real runs.
 
 // lockfileEdits are an add, an update past the declared range, and a
 // removal in mixedWorkspace's web project, each one manifest edit.
@@ -41,34 +40,39 @@ func lockfileEditWorkspace(t *testing.T) (root, calls string) {
 	return root, calls
 }
 
-func TestCLIEditsUpdateTheLockfileOnce(t *testing.T) {
+func TestCLIEditsRunNoToolAndLeaveTheLockfileBehind(t *testing.T) {
 	for _, c := range lockfileEdits {
 		t.Run(c.verb, func(t *testing.T) {
 			root, calls := lockfileEditWorkspace(t)
+			manifest := filepath.Join(root, "web", "package.json")
 			lockfile := filepath.Join(root, "web", "package-lock.json")
+			before := readFile(t, lockfile)
 			code, stdout, stderr := runHermetic(t, append(c.args, "--project", root, "--format", "json")...)
 			if code != ExitSuccess {
 				t.Fatalf("code %d: %s", code, stderr)
 			}
-			if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: "+refreshTail {
+			if runs := runsIn(t, calls); len(runs) > 0 {
 				t.Fatalf("npm ran %q", runs)
 			}
 			doc := decodePlan(t, stdout)
-			want := nuget.PlanRow{Operation: lockfileRefreshOperation, Package: c.pkg, Version: c.version, Path: lockfile}
-			if !slices.Contains(doc.Changes, want) {
-				t.Errorf("changes %+v lack %+v", doc.Changes, want)
+			if len(doc.Changes) != 1 || doc.Status != "changed" || !slices.Equal(doc.Changed, []string{manifest}) || doc.Restore != "not-requested" {
+				t.Errorf("changes %+v, status %q, changed %q, restore %q", doc.Changes, doc.Status, doc.Changed, doc.Restore)
 			}
-			if doc.Status != "changed" || !slices.Contains(doc.Changed, lockfile) || doc.Restore != "not-requested" {
-				t.Errorf("status %q, changed %q, restore %q", doc.Status, doc.Changed, doc.Restore)
+			want := lockfileBehindRow{Ecosystem: "npm", Project: "web", ProjectPath: manifest, Lockfile: lockfile, Edited: true, PendingMoves: []pendingMoveRow{}, Restore: "guget restore --file web/package.json"}
+			if len(doc.LockfilesBehind) != 1 || !reflect.DeepEqual(doc.LockfilesBehind[0], want) {
+				t.Errorf("lockfilesBehind = %+v, want %+v", doc.LockfilesBehind, want)
 			}
-			if !strings.Contains(stderr, "guget: updating package-lock.json: "+refreshTail) {
-				t.Errorf("stderr does not name the command:\n%s", stderr)
+			if readFile(t, lockfile) != before {
+				t.Error("package-lock.json changed")
+			}
+			if !strings.Contains(stderr, "runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later") {
+				t.Errorf("stderr does not say the lockfile is behind:\n%s", stderr)
 			}
 		})
 	}
 }
 
-func TestCLIEditDryRunListsTheLockfileUpdateAndRunsNothing(t *testing.T) {
+func TestCLIEditDryRunListsTheLockfileBehindAndRunsNothing(t *testing.T) {
 	for _, c := range lockfileEdits {
 		t.Run(c.verb, func(t *testing.T) {
 			root, calls := lockfileEditWorkspace(t)
@@ -82,9 +86,8 @@ func TestCLIEditDryRunListsTheLockfileUpdateAndRunsNothing(t *testing.T) {
 				t.Fatalf("a dry run ran %q", runs)
 			}
 			doc := decodePlan(t, stdout)
-			want := nuget.PlanRow{Operation: lockfileRefreshOperation, Package: c.pkg, Version: c.version, Path: filepath.Join(root, "web", "package-lock.json")}
-			if len(doc.Changes) != 2 || doc.Changes[1] != want {
-				t.Errorf("changes %+v, want the edit, then %+v", doc.Changes, want)
+			if len(doc.Changes) != 1 || len(doc.LockfilesBehind) != 1 || !doc.LockfilesBehind[0].Edited {
+				t.Errorf("changes %+v, lockfilesBehind %+v", doc.Changes, doc.LockfilesBehind)
 			}
 			if len(doc.Changed) != 0 || readFile(t, manifest) != before {
 				t.Errorf("a dry run changed %q", doc.Changed)
@@ -93,7 +96,7 @@ func TestCLIEditDryRunListsTheLockfileUpdateAndRunsNothing(t *testing.T) {
 	}
 }
 
-func TestCLIEditWithRestoreInstallsInsteadOfTheLockfileUpdate(t *testing.T) {
+func TestCLIEditWithRestoreInstallsOnce(t *testing.T) {
 	for _, c := range lockfileEdits {
 		t.Run(c.verb, func(t *testing.T) {
 			root, calls := lockfileEditWorkspace(t)
@@ -105,46 +108,11 @@ func TestCLIEditWithRestoreInstallsInsteadOfTheLockfileUpdate(t *testing.T) {
 				t.Fatalf("npm ran %q", runs)
 			}
 			doc := decodePlan(t, stdout)
-			if doc.Restore != "succeeded" || slices.ContainsFunc(doc.Changes, func(row nuget.PlanRow) bool { return row.Operation == lockfileRefreshOperation }) {
-				t.Errorf("restore %q, changes %+v", doc.Restore, doc.Changes)
+			if doc.Restore != "succeeded" || len(doc.Changes) != 1 || len(doc.LockfilesBehind) != 0 {
+				t.Errorf("restore %q, changes %+v, lockfilesBehind %+v", doc.Restore, doc.Changes, doc.LockfilesBehind)
 			}
-			if strings.Contains(stderr, "brings package-lock.json along") {
-				t.Errorf("--restore still gets the hint:\n%s", stderr)
-			}
-		})
-	}
-}
-
-// A lockfile update that fails after the edit keeps the edit, exits 6 as a
-// failed lockfile move does, and says the lockfile is behind and how to
-// bring it along.
-func TestCLIEditKeepsTheEditWhenTheLockfileUpdateFails(t *testing.T) {
-	for _, c := range lockfileEdits {
-		t.Run(c.verb, func(t *testing.T) {
-			root, calls := lockfileEditWorkspace(t)
-			t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
-			manifest := filepath.Join(root, "web", "package.json")
-			before := readFile(t, manifest)
-			code, stdout, stderr := runHermetic(t, append(c.args, "--project", root, "--format", "json")...)
-			if code != ExitRestore {
-				t.Fatalf("code %d, want %d: %s", code, ExitRestore, stderr)
-			}
-			if runs := runsIn(t, calls); len(runs) != 1 {
-				t.Fatalf("npm ran %q", runs)
-			}
-			if readFile(t, manifest) == before {
-				t.Error("the edit was not kept")
-			}
-			doc := decodePlan(t, stdout)
-			want := "the edit is saved, but web/package-lock.json is behind it: " + refreshTail + " failed; run it again in web, or restore with guget restore --file web/package.json"
-			if doc.Status != "failed" || doc.Error == nil || filepath.ToSlash(*doc.Error) != want {
-				t.Errorf("status %q, error %v; want %q", doc.Status, doc.Error, want)
-			}
-			if !slices.Contains(doc.Changed, manifest) || slices.Contains(doc.Changed, filepath.Join(root, "web", "package-lock.json")) {
-				t.Errorf("changed %q", doc.Changed)
-			}
-			if !strings.Contains(stderr, "guget: the edit is saved, but") {
-				t.Errorf("stderr:\n%s", stderr)
+			if strings.Contains(stderr, "runs no package manager") {
+				t.Errorf("--restore still gets the warning:\n%s", stderr)
 			}
 		})
 	}

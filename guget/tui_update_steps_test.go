@@ -36,9 +36,10 @@ func cargoMoveApp(t *testing.T, mode string) (*App, string) {
 	return m, root
 }
 
-// startLockfileMove presses u and hands the write's result to the app,
-// returning the lockfile job it starts and a channel that receives the
-// job's end. The job runs in the background, as the event loop runs it.
+// startLockfileMove presses u, which leaves the move waiting and runs
+// nothing, then r, which makes it with the restore; it returns a channel
+// that receives the restore job's end. The job runs in the background, as
+// the event loop runs it.
 func startLockfileMove(t *testing.T, m *App) <-chan lockfilesRefreshedMsg {
 	t.Helper()
 	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
@@ -49,9 +50,13 @@ func startLockfileMove(t *testing.T, m *App) <-chan lockfilesRefreshedMsg {
 	if !ok || written.err != nil || written.written != 0 || len(written.moves) != 1 {
 		t.Fatalf("write result = %+v", written)
 	}
-	job := m.HandleEvent(written)
+	m.HandleEvent(written)
+	if m.refreshJob != nil {
+		t.Fatal("u started a tool job")
+	}
+	job := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'}))
 	if m.refreshJob == nil {
-		t.Fatalf("no lockfile job started; status %q", m.ctx.StatusLine)
+		t.Fatalf("r started no restore; status %q", m.ctx.StatusLine)
 	}
 	done := make(chan lockfilesRefreshedMsg, 1)
 	go func() {
@@ -73,16 +78,17 @@ func awaitLockfileMove(t *testing.T, done <-chan lockfilesRefreshedMsg) lockfile
 	return lockfilesRefreshedMsg{}
 }
 
-// u's lockfile-only move runs through toolrun as a tool job: the footer
-// names the command and the lockfile and offers esc and l, the keys still
-// work while it runs, esc stops it, and a failure points at the log.
+// r with a lockfile move waiting runs through toolrun as a tool job: the
+// footer names the command and offers esc and l, the keys still work
+// while it runs, an edit of the project waits for it, esc stops it, and a
+// stopped or failed restore leaves the move waiting.
 func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 	t.Run("stop", func(t *testing.T) {
 		m, root := cargoMoveApp(t, "hang")
 		clock := &fakeClock{}
 		m.clock = clock.now
 		done := startLockfileMove(t, m)
-		if status := footerText(m); !strings.Contains(status, "cargo update -p serde@1.0.193 --precise 1.0.200 · ") || !strings.Contains(status, "Cargo.lock") {
+		if status := footerText(m); !strings.Contains(status, "cargo update -p serde@1.0.193 --precise 1.0.200") {
 			t.Errorf("the footer does not say what runs: %q", status)
 		}
 		clock.advance(12 * time.Second)
@@ -94,11 +100,10 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 				t.Errorf("footer %q lacks %q", status, want)
 			}
 		}
-		// Another update does not wait for the move: cargo update never
-		// writes Cargo.toml, so the edit is saved at once and its lockfile
-		// update follows the move.
-		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect == nil || !m.ctx.Saving {
-			t.Errorf("a waited for the lockfile move: %q", m.ctx.StatusLine)
+		// An edit of the project waits for its restore.
+		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'}))
+		if len(m.actionQueue) != 1 || m.ctx.Saving {
+			t.Errorf("a did not wait for the restore: %q", m.ctx.StatusLine)
 		}
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 		if !strings.Contains(footerText(m), "stopping…") {
@@ -108,8 +113,11 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 		if m.refreshJob != nil || m.eco.refreshing != 0 {
 			t.Error("the job did not end")
 		}
-		if !strings.HasPrefix(m.ctx.StatusLine, "■ Stopped cargo update (") {
+		if !strings.HasPrefix(m.ctx.StatusLine, "■ Stopped") {
 			t.Errorf("status %q", m.ctx.StatusLine)
+		}
+		if len(m.eco.moves) != 1 {
+			t.Errorf("the stop dropped the move: %+v", m.eco.moves)
 		}
 		if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); string(data) != moveManifest {
 			t.Errorf("Cargo.toml changed:\n%s", data)
@@ -119,9 +127,11 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 	t.Run("failure", func(t *testing.T) {
 		m, _ := cargoMoveApp(t, "fail")
 		m.HandleEvent(awaitLockfileMove(t, startLockfileMove(t, m)))
-		// The failure names the package and the tool's reason.
-		if !m.ctx.StatusIsErr || m.ctx.StatusLine != "✗ serde not updated: cargo update failed (line 21); l for logs" {
+		if !m.ctx.StatusIsErr || !strings.HasSuffix(m.ctx.StatusLine, "l for logs") {
 			t.Errorf("status %q", m.ctx.StatusLine)
+		}
+		if len(m.eco.moves) != 1 {
+			t.Errorf("the failure dropped the move: %+v", m.eco.moves)
 		}
 	})
 }

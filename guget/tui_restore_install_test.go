@@ -102,9 +102,10 @@ func TestRSyncsAUvProject(t *testing.T) {
 	}
 }
 
-// u that rewrites an npm range updates the lockfile once, lockfile only and
-// without install scripts, and the update reloads once.
-func TestUpdateOfAnNPMRangeUpdatesTheLockfileOnce(t *testing.T) {
+// u that rewrites an npm range edits package.json alone and runs no tool;
+// the status says the lockfile is behind and that r restores. The update
+// reloads once.
+func TestUpdateOfAnNPMRangeRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
 	g.m.focus = focusPackages
@@ -113,52 +114,27 @@ func TestUpdateOfAnNPMRangeUpdatesTheLockfileOnce(t *testing.T) {
 	g.handleKey("u")
 	g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
 	g.settle()
-	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund" {
+	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"alpha": "^2.0.0"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	// One reload shows the edit at once, and one the lockfile after it.
-	if got := g.m.workspaceGeneration - reloads; got != 2 {
-		t.Errorf("%d reloads, want 2", got)
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("%d reloads, want 1", got)
 	}
-	// The lockfile came along: package.json and package-lock.json (report
-	// P5).
-	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (2 files); r restores" {
+	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores" {
 		t.Errorf("status %q", status)
 	}
-}
-
-// A failed lockfile update after u keeps the saved edit and says so.
-func TestUpdateSaysTheEditStandsWhenTheLockfileUpdateFails(t *testing.T) {
-	g, calls := installWorkspace(t, "web")
-	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
-	g.selectProject("web")
-	g.m.focus = focusPackages
-	g.m.packages.cursor = rowNamed(t, g.m, "alpha")
-	reloads := g.m.workspaceGeneration
-	g.handleKey("u")
-	g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
-	g.settle()
-	if runs := runsIn(t, calls); len(runs) != 1 {
-		t.Fatalf("npm ran %q", runs)
-	}
-	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"alpha": "^2.0.0"`) {
-		t.Errorf("the edit did not stay:\n%s", web)
-	}
-	// One reload shows the edit at once, and one the lockfile after it.
-	if got := g.m.workspaceGeneration - reloads; got != 2 {
-		t.Errorf("%d reloads, want 2", got)
-	}
-	if status := g.m.ctx.StatusLine; !g.m.ctx.StatusIsErr || !strings.HasPrefix(status, "✗ alpha saved, lockfile not updated: npm install failed") {
-		t.Errorf("status %q", status)
+	// The row says its lockfile is behind.
+	if frame := g.frame(); !strings.Contains(frame, "lock") {
+		t.Errorf("the row has no lock tag:\n%s", frame)
 	}
 }
 
 // Ctrl+U over two projects that declare one package writes both edits,
-// updates each lockfile once at the end, and reloads once.
-func TestCtrlUUpdatesEachLockfileOnceAtTheEnd(t *testing.T) {
+// runs no tool, says how many lockfiles it left behind, and reloads once.
+func TestCtrlURunsNoToolAndCountsTheLockfilesBehind(t *testing.T) {
 	g, calls := installWorkspace(t, "web", "api")
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
@@ -170,9 +146,7 @@ func TestCtrlUUpdatesEachLockfileOnceAtTheEnd(t *testing.T) {
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
 	g.settle()
-	runs := runsIn(t, calls)
-	want := []string{"api: npm install --package-lock-only --ignore-scripts --no-audit --no-fund", "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund"}
-	if strings.Join(runs, "\n") != strings.Join(want, "\n") && strings.Join(runs, "\n") != want[1]+"\n"+want[0] {
+	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("npm ran:\n%s", strings.Join(runs, "\n"))
 	}
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
@@ -183,7 +157,7 @@ func TestCtrlUUpdatesEachLockfileOnceAtTheEnd(t *testing.T) {
 			t.Errorf("%s/package.json:\n%s", dir, manifest)
 		}
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 1 package (npm 1)") || !strings.HasSuffix(status, "; r restores") {
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 1 package (npm 1) · 2 lockfiles behind") || !strings.HasSuffix(status, "; r restores") {
 		t.Errorf("status %q", status)
 	}
 }
@@ -259,34 +233,31 @@ func TestTheWatcherIgnoresWhatAnInstallWrites(t *testing.T) {
 	}
 }
 
-// An add to an npm project brings package-lock.json along in the same
-// action, lockfile only and without install scripts, as u does, and the
-// add reloads once.
-func TestAddToAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
+// An add to an npm project edits package.json alone and runs no tool, and
+// the add reloads once.
+func TestAddToAnNPMProjectRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
 	reloads := g.m.workspaceGeneration
 	g.run(g.m.addEcoPackage("beta", "1.0.0", "dependencies", []*ecoProject{g.m.selectedEco()}))
 	g.pumpUntil("the add", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
 	g.settle()
-	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: "+refreshTail {
+	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"beta"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	// One reload shows the edit at once, and one the lockfile after it.
-	if got := g.m.workspaceGeneration - reloads; got != 2 {
-		t.Errorf("%d reloads, want 2", got)
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "; r restores") {
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "; lockfile behind, r restores") {
 		t.Errorf("status %q", status)
 	}
 }
 
-// d on an npm package removes it and brings package-lock.json along in the
-// same action, once.
-func TestRemoveFromAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
+// d on an npm package removes it from package.json alone and runs no tool.
+func TestRemoveFromAnNPMProjectRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
 	g.m.focus = focusPackages
@@ -299,39 +270,16 @@ func TestRemoveFromAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
 	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
 	g.pumpUntil("the removal", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
 	g.settle()
-	if runs := runsIn(t, calls); strings.Join(runs, "\n") != "web: "+refreshTail {
+	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("npm ran %q", runs)
 	}
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); strings.Contains(web, `"alpha"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	// One reload shows the edit at once, and one the lockfile after it.
-	if got := g.m.workspaceGeneration - reloads; got != 2 {
-		t.Errorf("%d reloads, want 2", got)
+	if got := g.m.workspaceGeneration - reloads; got != 1 {
+		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "; r restores") {
-		t.Errorf("status %q", status)
-	}
-}
-
-// A failed lockfile update after d keeps the removal and says so.
-func TestRemoveSaysTheEditStandsWhenTheLockfileUpdateFails(t *testing.T) {
-	g, calls := installWorkspace(t, "web")
-	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
-	g.selectProject("web")
-	g.m.focus = focusPackages
-	g.m.packages.cursor = rowNamed(t, g.m, "alpha")
-	g.handleKey("d")
-	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
-	g.pumpUntil("the removal", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
-	g.settle()
-	if runs := runsIn(t, calls); len(runs) != 1 {
-		t.Fatalf("npm ran %q", runs)
-	}
-	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); strings.Contains(web, `"alpha"`) {
-		t.Errorf("the removal did not stay:\n%s", web)
-	}
-	if status := g.m.ctx.StatusLine; !g.m.ctx.StatusIsErr || !strings.HasPrefix(status, "✗ alpha removed, lockfile not updated: npm install failed") {
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "; lockfile behind, r restores") {
 		t.Errorf("status %q", status)
 	}
 }
@@ -358,40 +306,43 @@ func TestNuGetAddRunsNothing(t *testing.T) {
 	}
 }
 
-// a moving an npm package across a major updates the lockfile even when
-// npm has to override a peer dependency to do it, which npm says only in a
-// warning: the result says it too. The output is npm 11's, as captured.
-func TestAUpdateSaysNPMOverrodeAPeerDependency(t *testing.T) {
+// r after a moves an npm package across a major updates the lockfile even
+// when npm has to override a peer dependency to do it, which npm says only
+// in a warning: the result says it too. The output is npm 11's, as
+// captured.
+func TestRSaysNPMOverrodeAPeerDependency(t *testing.T) {
 	captured, err := filepath.Abs(filepath.Join("internal", "ecosystem", "npm", "testdata", "peers"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, calls := installWorkspace(t, "web")
-	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-11.21.3-overriding.txt"))
-	g.selectProject("web")
-	g.selectPackage("alpha")
-	g.handleKey("a")
-	g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
-	g.settle()
-	if runs := runsIn(t, calls); len(runs) != 1 || !strings.Contains(runs[0], "npm install --package-lock-only") {
-		t.Fatalf("npm ran %q", runs)
+	update := func(output string) (*goldenApp, string) {
+		g, calls := installWorkspace(t, "web")
+		t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, output))
+		g.selectProject("web")
+		g.selectPackage("alpha")
+		g.handleKey("a")
+		g.pumpUntil("the update", 15*time.Second, func() bool { return !g.m.ctx.Saving && g.m.refreshJob == nil && !g.m.ctx.Reloading })
+		g.settle()
+		if runs := runsIn(t, calls); len(runs) > 0 {
+			t.Fatalf("a ran %q", runs)
+		}
+		g.handleKey("r")
+		g.pumpUntil("the restore", 15*time.Second, func() bool { return g.m.refreshJob == nil && !g.m.ctx.Reloading })
+		g.settle()
+		if runs := runsIn(t, calls); len(runs) != 1 || runs[0] != "web: npm install --no-audit --no-fund" {
+			t.Fatalf("npm ran %q", runs)
+		}
+		return g, g.m.ctx.StatusLine
 	}
-	status := g.m.ctx.StatusLine
-	if !strings.HasPrefix(status, "✓ Updated alpha to 2.0.0") || !strings.HasSuffix(status, " · npm warns: @tanstack/react-query needs peer react@^18.0.0 (+1 more); l for logs") {
+	g, status := update("npm-11.21.3-overriding.txt")
+	if !strings.HasPrefix(status, "✓ Restored web") || !strings.Contains(status, "npm warns: @tanstack/react-query needs peer react@^18.0.0 (+1 more)") {
 		t.Errorf("status %q", status)
 	}
 	if log := g.logged(); !strings.Contains(log, "a later npm install may refuse it") {
 		t.Errorf("the log does not say what it means:\n%s", log)
 	}
 	// Without a peer warning, a plain success.
-	g2, _ := installWorkspace(t, "web")
-	t.Setenv("GUGET_FAKE_TOOL_OUTPUT", filepath.Join(captured, "npm-11.21.3-clean.txt"))
-	g2.selectProject("web")
-	g2.selectPackage("alpha")
-	g2.handleKey("a")
-	g2.pumpUntil("the update", 15*time.Second, func() bool { return !g2.m.ctx.Saving && g2.m.refreshJob == nil && !g2.m.ctx.Reloading })
-	g2.settle()
-	if status := g2.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated alpha to 2.0.0") || strings.Contains(status, "warns") {
+	if _, status := update("npm-11.21.3-clean.txt"); status != "✓ Restored web" {
 		t.Errorf("clean status %q", status)
 	}
 }

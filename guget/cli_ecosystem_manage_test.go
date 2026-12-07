@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 )
 
@@ -50,9 +49,11 @@ func TestAddWritesAnotherEcosystemsManifest(t *testing.T) {
 		t.Fatalf("dry run: code %d: %s", code, stderr)
 	}
 	plan := decodePlan(t, stdout)
-	if len(plan.Changes) != 2 || plan.Changes[0].Operation != "add reference" || plan.Changes[0].Path != manifest || plan.Changes[0].Version != "3.0.1" ||
-		plan.Changes[1] != (nuget.PlanRow{Operation: lockfileRefreshOperation, Package: "is-odd", Version: "3.0.1", Path: filepath.Join(root, "web", "package-lock.json")}) {
+	if len(plan.Changes) != 1 || plan.Changes[0].Operation != "add reference" || plan.Changes[0].Path != manifest || plan.Changes[0].Version != "3.0.1" {
 		t.Fatalf("changes = %+v", plan.Changes)
+	}
+	if len(plan.LockfilesBehind) != 1 || !plan.LockfilesBehind[0].Edited || plan.LockfilesBehind[0].Restore != "guget restore --file web/package.json" {
+		t.Fatalf("lockfilesBehind = %+v", plan.LockfilesBehind)
 	}
 	if after, _ := os.ReadFile(manifest); string(after) != string(before) {
 		t.Fatal("dry run wrote the manifest")
@@ -133,8 +134,7 @@ func TestRemoveDeletesAnotherEcosystemsDeclaration(t *testing.T) {
 	if code != ExitSuccess {
 		t.Fatalf("npm dry run: code %d: %s", code, stderr)
 	}
-	if plan := decodePlan(t, stdout); len(plan.Changes) != 2 || plan.Changes[0].Operation != "remove reference" || plan.Changes[0].Path != manifest ||
-		plan.Changes[1] != (nuget.PlanRow{Operation: lockfileRefreshOperation, Package: "shared", Path: filepath.Join(root, "web", "package-lock.json")}) {
+	if plan := decodePlan(t, stdout); len(plan.Changes) != 1 || plan.Changes[0].Operation != "remove reference" || plan.Changes[0].Path != manifest {
 		t.Fatalf("changes = %+v", plan.Changes)
 	}
 	code, _, stderr = runHermetic(t, "remove", "nothing-here", "--project", root, "--file", "web/package.json")
@@ -146,8 +146,10 @@ func TestRemoveDeletesAnotherEcosystemsDeclaration(t *testing.T) {
 	if code != ExitSuccess {
 		t.Fatalf("apply: code %d: %s", code, stderr)
 	}
-	// package-lock.json follows the edit.
-	if plan := decodePlan(t, stdout); plan.Status != "changed" || len(plan.Changed) != 2 || plan.Changed[1] != filepath.Join(root, "web", "package-lock.json") {
+	// Only package.json changes; package-lock.json is behind until a
+	// restore.
+	if plan := decodePlan(t, stdout); plan.Status != "changed" || len(plan.Changed) != 1 || plan.Changed[0] != manifest ||
+		len(plan.LockfilesBehind) != 1 || plan.LockfilesBehind[0].Lockfile != filepath.Join(root, "web", "package-lock.json") {
 		t.Errorf("document = %+v", plan)
 	}
 	data, _ := os.ReadFile(manifest)
@@ -210,7 +212,7 @@ func TestAddWithoutVersionChoosesFromTheRegistry(t *testing.T) {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
 	plan := decodePlan(t, stdout)
-	if len(plan.Changes) != 2 || plan.Changes[0].Version != "3.0.1" || plan.Changes[1].Version != "3.0.1" || plan.UpdateTarget == nil {
+	if len(plan.Changes) != 1 || plan.Changes[0].Version != "3.0.1" || plan.UpdateTarget == nil {
 		t.Fatalf("plan = %+v", plan)
 	}
 	code, _, stderr = runHermetic(t, "add", "not-published", "--project", root, "--file", "web/package.json", "--dry-run")

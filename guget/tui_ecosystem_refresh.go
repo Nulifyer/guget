@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -19,9 +18,10 @@ import (
 
 // guget edits manifests itself but cannot resolve a lockfile without the
 // package manager's resolver, so r runs the tool's install for the selected
-// project (and R for every project), and an edit runs its lockfile-only
-// command. Workspace members share their root's lockfile, so each command
-// runs once however many projects need it.
+// project (and R for every project), which brings its lockfile up to date
+// and makes the moves that wait for it (tui_lockfile_pending.go). Nothing
+// else runs a tool. Workspace members share their root's lockfile, so each
+// command runs once however many projects need it.
 
 type lockfilesRefreshedMsg struct {
 	// action is the history entry the commands are steps of.
@@ -55,14 +55,6 @@ type lockfilesRefreshedMsg struct {
 	// timedOut names the lockfile whose command passed timeout.
 	timedOut string
 	timeout  time.Duration
-	// success, when set, is the status after every run succeeds, such as
-	// an update's "Updated serde to 1.0.200 in Cargo.lock"; subject is
-	// then the package updated, which a failure names.
-	success, subject string
-	// saved is set when the commands followed manifest edits guget saved
-	// (lockfileJob.saved), and savedAs says what the edits did.
-	saved   bool
-	savedAs string
 	// wrote are the revisions, read once the commands ended, of the files
 	// the commands may have written: guget's own changes, which the file
 	// watcher must not reload a second time.
@@ -88,9 +80,9 @@ type stepEnd struct {
 // restoreEcoProjects is r and R for projects of every ecosystem but NuGet:
 // it runs their restore commands (npm install, uv sync, cargo fetch, libman
 // restore) off the event loop, one after another, continuing past
-// failures. Esc stops them.
+// failures, with the lockfile moves that wait for them. Esc stops them.
 func (m *App) restoreEcoProjects(projects []*ecoProject) ui.Effect {
-	steps := restoreRefreshes(projects, m.eco.edited)
+	steps := restoreRefreshes(projects, m.eco.edited, m.eco.moves)
 	if len(steps) == 0 {
 		return nil
 	}
@@ -98,34 +90,30 @@ func (m *App) restoreEcoProjects(projects []*ecoProject) ui.Effect {
 		// The tool would read manifests guget is still writing.
 		return m.errorStatus("Not restored: wait for the save to finish, then press r again")
 	}
-	return m.runLockfileSteps(steps, lockfileJob{})
-}
-
-// lockfileJob is how runLockfileSteps reports and ends a job.
-type lockfileJob struct {
-	// success, when set, is the status when every step succeeds, and
-	// subject the package the steps update.
-	success, subject string
-	// saved is set when the steps follow manifest edits guget wrote: the
-	// job's end reloads for them whatever the steps did, and a failure
-	// says the edits were saved: savedAs, such as "removed", or "saved"
-	// when empty.
-	saved   bool
-	savedAs string
-	// selection is the row to select after that reload; nil keeps the
-	// cursor's.
-	selection *reloadSelection
+	var manifests []string
+	for _, step := range steps {
+		manifests = append(manifests, step.manifests...)
+	}
+	moves := m.eco.moves.covering(manifests)
+	effect := m.runLockfileSteps(steps)
+	if len(moves) > 0 && m.refreshJob != nil {
+		parts := make([]string, len(moves))
+		for i, move := range moves {
+			parts[i] = move.name + " " + move.version + " in " + m.relativePath(move.lockfile)
+		}
+		m.refreshJob.action.Note(logging.LevelInfo, "Makes the lockfile moves that waited for r: "+strings.Join(parts, ", "))
+	}
+	return effect
 }
 
 // runLockfileSteps runs steps' commands off the event loop as one tool job,
 // one step after another, continuing past failures. Esc stops them.
-func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effect {
+func (m *App) runLockfileSteps(steps []lockfileRefresh) ui.Effect {
 	if m.eco.refreshing > 0 {
 		return m.errorStatus("Lockfile not updated: wait for " + m.refreshWait() + " to finish, then try again")
 	}
 	m.eco.refreshing = len(steps)
 	m.eco.restoring = allRestore(steps)
-	m.refreshSelection = job.selection
 	m.runningSteps = steps
 	targets := make([]string, len(steps))
 	for i, step := range steps {
@@ -146,7 +134,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout, restoring := m.toolTimeout, m.eco.restoring
 	return func() ui.Event {
-		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), allRestore: restoring, success: job.success, subject: job.subject, saved: job.saved, savedAs: job.savedAs}
+		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), allRestore: restoring}
 		result.ends = make([]stepEnd, len(steps))
 		var ran []lockfileRefresh
 		for i, step := range steps {
@@ -234,25 +222,21 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.eco.refreshing = 0
 	m.runningSteps = nil
 	endToolJob(&m.refreshJob)
-	m.lockfileRunEnded(msg.updated)
+	// A restore that succeeded brought its lockfile up to date with the
+	// manifests and made the moves that waited for it.
+	for _, manifest := range msg.updated {
+		delete(m.eco.edited, manifest)
+	}
+	m.eco.moves = m.eco.moves.done(msg.updated)
 	problem := "lockfile update failed"
 	if msg.restoring() {
 		problem = "restore failed"
 	}
 	m.markProjects(msg.failedManifests, msg.updated, problem)
 	held := m.heldWatchChanges
-	selection := m.refreshSelection
-	m.refreshWrites, m.heldWatchChanges, m.refreshSelection = nil, nil, nil
-	if selection == nil {
-		selection = m.asyncReloadSelection()
-	}
-	// The runs of Ctrl+U or Ctrl+A end with the run's one reload, also for
-	// the manifests it wrote before them.
-	shown := m.shown != nil && msg.action == m.shown.action
-	if shown {
-		m.shownRunsEnded(msg)
-	}
-	if msg.done > 0 || msg.stopped || msg.saved || (shown && m.shown.wrote) {
+	m.refreshWrites, m.heldWatchChanges = nil, nil
+	selection := m.asyncReloadSelection()
+	if msg.done > 0 || msg.stopped {
 		// The files the commands wrote are guget's own from now on, also
 		// to a watcher change that arrives before the reload below ends.
 		m.watchInputs.acknowledge(msg.wrote)
@@ -290,8 +274,7 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		}
 		o.status += " · " + alone + "; l for logs"
 	}
-	// The edits saved meanwhile bring their lockfiles along next.
-	return ui.Batch(m.finishJob(o), m.pumpLockfiles())
+	return m.finishJob(o)
 }
 
 // lockfileRefreshStatus is lockfileRefreshSummary with a failure's reason
@@ -336,11 +319,6 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 	if msg.restoring() || msg.restores == msg.runs {
 		verb, gerund = "restore", "Restoring"
 	}
-	// After a save the package's edits stand; only its lockfile is behind.
-	notUpdated := msg.subject + " not updated"
-	if msg.saved {
-		notUpdated = msg.subject + " " + cmp.Or(msg.savedAs, "saved") + ", lockfile not updated"
-	}
 	switch {
 	case msg.stopped:
 		text := "■ " + stoppedText(msg.stoppedCommand, msg.stoppedTarget, msg.stoppedAfter)
@@ -350,35 +328,21 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 		if msg.failed > 0 {
 			text += fmt.Sprintf(", %d failed; l for logs", msg.failed)
 		}
-		if msg.subject != "" && msg.done < msg.planned {
-			text += "; " + notUpdated
-		}
 		return text, msg.failed > 0
-	case msg.subject != "" && msg.timedOut != "" && msg.runs == 1:
-		return "✗ " + notUpdated + ": " + shortCommand(msg.failedCommand) + " " + timedOutText(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "" && msg.runs == 1:
 		return "✗ " + gerund + " " + msg.only + " " + timedOutText(msg.timeout) + "; l for logs", true
 	case msg.timedOut != "":
 		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s, the tool-timeout setting); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
 	case msg.err != nil && msg.runs == 1 && strings.Contains(msg.err.Error(), "not installed"):
-		if msg.subject != "" {
-			return "✗ " + notUpdated + ": " + msg.err.Error(), true
-		}
 		return "✗ Could not " + verb + " " + msg.only + ": " + msg.err.Error(), true
-	case msg.err != nil && msg.runs == 1 && msg.subject != "":
-		return "✗ " + notUpdated + ": " + shortCommand(msg.failedCommand) + " failed; l for logs", true
 	case msg.err != nil && msg.runs == 1:
 		return "✗ " + gerund + " " + msg.only + " failed; l for logs", true
-	case msg.err != nil && msg.subject != "":
-		return fmt.Sprintf("✗ %s in %d of %d lockfiles%s; l for logs", notUpdated, msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil && msg.restores == 0:
 		return fmt.Sprintf("✗ %d of %d lockfiles failed to update%s; l for logs", msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil && msg.restoring():
 		return fmt.Sprintf("✗ %d of %d restores failed%s; l for logs", msg.failed, msg.runs, parenList(msg.failedNames)), true
 	case msg.err != nil:
 		return fmt.Sprintf("✗ %d of %d lockfile updates and restores failed; l for logs", msg.failed, msg.runs), true
-	case msg.success != "":
-		return "✓ " + msg.success, false
 	case msg.runs == 1:
 		return "✓ " + strings.ToUpper(verb[:1]) + verb[1:] + "d " + msg.only, false
 	case msg.restores == 0:
@@ -409,9 +373,14 @@ func (m *App) refreshWait() string {
 }
 
 // ecoRefreshKeys is the footer label of r/R: every ecosystem restores, the
-// selected project with r and every project with R.
+// selected project with r and every project with R. While lockfile moves
+// wait for a restore it says how many: "restore/all · 2 moves wait".
 func (m *App) ecoRefreshKeys() kv {
-	return tuiActionKey("r/R")
+	key := tuiActionKey("r/R")
+	if note := m.pendingMovesNote(); note != "" {
+		key.v += " · " + note
+	}
+	return key
 }
 
 // restoreEverything is R: restore every .NET project and every other
@@ -420,7 +389,7 @@ func (m *App) ecoRefreshKeys() kv {
 // does, and an answer names the key the user pressed.
 func (m *App) restoreEverything(key string) ui.Effect {
 	hasDotnet := len(m.nugetProjects()) > 0
-	hasOthers := len(restoreRefreshes(m.eco.projects, nil)) > 0
+	hasOthers := len(restoreRefreshes(m.eco.projects, nil, m.eco.moves)) > 0
 	if !hasDotnet && !hasOthers {
 		return m.refusalStatus("Not restored", "this workspace has no project Guget can restore")
 	}
@@ -431,7 +400,7 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	if m.ctx.Restoring {
 		running = append(running, "the restore")
 	}
-	if m.eco.refreshing > 0 && !m.editLockfileRunning() && !slices.Contains(running, m.refreshWait()) {
+	if m.eco.refreshing > 0 && !slices.Contains(running, m.refreshWait()) {
 		running = append(running, m.refreshWait())
 	}
 	if len(running) > 0 {
@@ -456,11 +425,7 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	if hasDotnet {
 		effects = append(effects, m.restore(scopeAll))
 	}
-	if hasOthers && m.editLockfileRunning() {
-		// The lockfile update after an edit ends first; the restore,
-		// which may update the same lockfiles, follows it.
-		effects = append(effects, m.waitRestore(key, m.eco.projects))
-	} else if hasOthers {
+	if hasOthers {
 		effects = append(effects, m.restoreEcoProjects(m.eco.projects))
 	}
 	return ui.Batch(effects...)

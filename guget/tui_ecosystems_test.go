@@ -242,7 +242,7 @@ func (a refreshingAdapter) lock(p ecosystem.Project, changed []int) ([]ecosystem
 	return []ecosystem.Command{{Dir: a.dir, Argv: argv}}, true
 }
 
-func TestLockfileRefreshesRunOncePerWorkspace(t *testing.T) {
+func TestRestoresRunOncePerWorkspace(t *testing.T) {
 	adapter := refreshingAdapter{dir: "/ws"}
 	lock := "/ws/tool.lock"
 	projects := []*ecoProject{
@@ -250,7 +250,7 @@ func TestLockfileRefreshesRunOncePerWorkspace(t *testing.T) {
 		{adapter: adapter, project: ecosystem.Project{Name: "member", Lockfile: lock}},
 		{adapter: adapter, project: ecosystem.Project{Name: "loose"}},
 	}
-	steps := lockfileRefreshes(projects, nil)
+	steps := restoreRefreshes(projects, nil, nil)
 	if len(steps) != 1 || steps[0].lockfile != "tool.lock" || steps[0].String() != "tool lock" || len(steps[0].manifests) != 2 {
 		t.Fatalf("steps = %+v", steps)
 	}
@@ -265,7 +265,7 @@ func TestLockfileRefreshesRunOncePerWorkspace(t *testing.T) {
 	}
 }
 
-func TestLockfileRefreshNamesTheChangedDependencies(t *testing.T) {
+func TestRestoreNamesTheChangedDependencies(t *testing.T) {
 	adapter := refreshingAdapter{dir: "/ws"}
 	p := &ecoProject{adapter: adapter, project: ecosystem.Project{
 		Manifest: "/ws/build.gradle", Lockfile: "/ws/gradle.lockfile",
@@ -274,7 +274,7 @@ func TestLockfileRefreshNamesTheChangedDependencies(t *testing.T) {
 	pending := pendingChanges{}
 	pending.add(p, 2)
 	pending.add(p, 0)
-	steps := lockfileRefreshes([]*ecoProject{p}, pending)
+	steps := restoreRefreshes([]*ecoProject{p}, pending, nil)
 	if len(steps) != 1 || steps[0].String() != "tool lock a c" {
 		t.Fatalf("steps = %+v", steps)
 	}

@@ -104,7 +104,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		assessCLIEcoProjects(metaCtx, projects, nil)
 	}
 	var changes []edit.Change
-	var moves []lockfileRefresh
+	var moves []pendingMove
 	var touched []*ecoProject
 	written := map[string]bool{}
 	moved := map[string]bool{}
@@ -177,7 +177,8 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				key := ecosystem.CommandsKey(chosen.Commands)
 				if !moved[key] {
 					moved[key] = true
-					moves = append(moves, lockfileStep(set.owner, chosen.Commands))
+					moves = append(moves, pendingMove{eco: set.owner.project.Ecosystem, name: chosen.Package, version: chosen.To,
+						lockfile: set.owner.project.Lockfile, manifests: []string{set.owner.project.Manifest}, commands: chosen.Commands})
 					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
 				}
 			}
@@ -201,24 +202,12 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		return mutationPlan{}, inv.fail(ExitRefused, "no fix for %s can be made here; the fixes field lists each way and why it is refused", packageID)
 	}
 	warnings = append(warnings, refusals...)
-	// The projects whose files a fix wrote restore, and with them every
-	// project that reads a written file: a central version pinned for
-	// every project using Directory.Packages.props.
-	var changed []string
-	for _, c := range changes {
-		if !c.ReadOnly {
-			changed = append(changed, c.Path)
-		}
-	}
-	steps := planEcoRestore(route.projects, touched, changed)
-	plan := r.ecoMutationPlan(changes, moves, steps, touched, route.projects, partial)
+	// --restore restores the projects whose files a fix wrote, and with
+	// them every project that reads a written file: a central version
+	// pinned for every project using Directory.Packages.props.
+	plan, notes := r.ecoMutationPlan(doc, args, changes, moves, touched, route.projects, nil, partial)
 	plan.items, plan.columns = doc.Fixes, fixColumns
-	// A parent update or an override edits a manifest, whose lockfile
-	// follows as after any edit.
-	refreshes := plan.bringLockfilesAlong(doc, args, touched, nil, packageID, "")
-	if len(steps) > 0 && !args.bools["restore"] && len(changes) > 0 {
-		warnings = append(warnings, lockfileHint(doc.Workspace, refreshesOf(steps), refreshes, touched[0].project.Ecosystem))
-	}
+	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
 	return plan, ExitSuccess

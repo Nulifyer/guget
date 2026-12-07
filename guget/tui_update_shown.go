@@ -24,12 +24,13 @@ import (
 // the selected project choose the packages. One question comes first,
 // Cancel focused, with the count per ecosystem and what is skipped. Then
 // the run is one batch: each package is planned as u and a plan it, the
-// manifest edits of each project are written in one transaction, each
-// lockfile's moves run in as few tool runs as its tool allows
-// (ecosystem.BatchMoves), and the workspace reloads once at the end. The
-// run is one entry of the history, and the status row gets one summary.
-// Exact pins and read-only rows are skipped: a pin moves only when its own
-// key asks first.
+// manifest edits of each project are written in one transaction, and the
+// workspace reloads once at the end. It runs no tool: the lockfiles stay
+// behind, and the moves inside declared specs wait for r or R, as u's do.
+// The run is one entry of the history, and the status row gets one
+// summary, which counts the lockfiles left behind. Exact pins and
+// read-only rows are skipped: a pin moves only when its own key asks
+// first.
 
 // shownUpdateKey is the history key of the run: "ctrl+u" or "ctrl+a".
 func shownUpdateKey(stable bool) string {
@@ -211,7 +212,7 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 			return m.noticeStatus(key + " is already running; esc stops it")
 		}
 		return m.noticeStatus(key + ": " + m.shown.key + " is running; esc stops it")
-	case m.actionBusy() || m.eco.loading || m.lockfileBusy() || len(m.lockWaiting) > 0:
+	case m.actionBusy() || m.eco.loading || m.refreshJob != nil:
 		return m.noticeStatus(key + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate(stable)
@@ -240,30 +241,23 @@ type shownUpdate struct {
 	total  int
 	// items are the packages of the run, in list order.
 	items []shownItem
-	// writing is set while the manifest edits are planned and written;
-	// stopAsked, when esc was pressed meanwhile: the lockfile moves then
-	// do not start.
-	writing, stopAsked bool
+	// writing is set while the manifest edits are planned and written.
+	writing bool
 	// wrote is set once the run changed a file, so that it ends with a
 	// reload.
 	wrote bool
-	// runs are the lockfile tool runs, in order, once the edits are
-	// written.
-	runs []shownRun
-	// updated are the packages updated, per ecosystem; failed and
-	// refused name those that were not, with why; stopped names those
-	// whose lockfile move esc stopped or kept from starting.
+	// updated are the packages the run updated, per ecosystem; waiting
+	// counts those of them that only move inside their declared specs,
+	// which wait for r; failed and refused name those that were not
+	// updated, with why.
 	updated                   map[ecosystem.ID]int
+	waiting                   int
 	failed, refused           []shownProblem
-	stopped                   []string
 	pinned, readOnly, loading int
-	// touched are the projects whose manifests the run edited, for the
-	// hint that brings their lockfiles along.
+	// touched are the projects whose manifests the run edited, and moves
+	// the moves it left waiting: the lockfiles behind, which r restores.
 	touched []*ecoProject
-	// lockfilesFailed say which lockfile updates after the edits failed
-	// and why: "web/package-lock.json (npm install failed)";
-	// lockfilesStopped name those esc stopped or kept from starting.
-	lockfilesFailed, lockfilesStopped []string
+	moves   []pendingMove
 	// capturing is set while a part of the run reports: its status lines
 	// are the run's, not the status row's.
 	capturing bool
@@ -274,25 +268,8 @@ type shownItem struct {
 	name string
 	eco  ecosystem.ID
 	up   ecoUpdate
-	// runs counts the lockfile runs the package's moves are part of that
-	// have not ended; ended is set once the package is counted in the
-	// summary.
-	runs  int
+	// ended is set once the package is counted in the summary.
 	ended bool
-}
-
-// shownRun is one lockfile tool run of the run: the moves of every package
-// of one lockfile that its tool can make at once, or the lockfile update
-// the manifest edits of one lockfile need.
-type shownRun struct {
-	step lockfileRefresh
-	// items are the packages it moves, or whose edits it brings into the
-	// lockfile, as indexes into the run's items.
-	items []int
-	// edits is set for the lockfile update after the manifest edits. Its
-	// packages are updated once their edits are saved; its failure or
-	// stop is the lockfile's, which the summary names.
-	edits bool
 }
 
 // shownProblem is packages that were not updated for one reason.
@@ -395,12 +372,14 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		return nil // settleShown ends the run
 	}
 	// Remember the edits for the next lockfile update. A write that fails
-	// leaves extra names here, which only widen that update.
+	// leaves extra names here, which only widen that update. Each update
+	// replaces a move of its package that waits for r.
 	if m.eco.edited == nil {
 		m.eco.edited = pendingChanges{}
 	}
 	for _, it := range s.items {
 		touchedByUpdate(it.up.edited, m.eco.projects, m.eco.edited.add)
+		m.eco.moves = m.eco.moves.without(it.eco, it.name, refManifests(it.up.edited))
 	}
 	s.writing = true
 	m.forgetPlans()
@@ -410,10 +389,8 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	action.Note(logging.LevelInfo, fmt.Sprintf("Writing the edits of %s", plural(len(s.items), "package")))
 	items := slices.Clone(s.items)
 	projects := m.eco.projects
-	pending := m.eco.edited.clone()
 	ctx := m.ecoContext()
-	root := m.projectDir
-	return func() ui.Event { return writeShownBatch(ctx, key, items, root, projects, pending) }
+	return func() ui.Event { return writeShownBatch(ctx, key, items, projects) }
 }
 
 // shownRow is the row of the plan named name in ecosystem id.
@@ -450,7 +427,7 @@ func (s *shownUpdate) clears(b model.Blocker, id ecosystem.ID) bool {
 }
 
 // shownWrittenMsg is the end of the run's writing: what each package's
-// edits came to, and the lockfile runs that follow.
+// edits came to, and the moves that wait for r.
 type shownWrittenMsg struct {
 	// refused and failed say why packages, by index into the run's
 	// items, were not updated: refused planned nothing, failed wrote
@@ -464,7 +441,10 @@ type shownWrittenMsg struct {
 	// paths.
 	changed, restoreChanged, paths []string
 	touched                        []*ecoProject
-	runs                           []shownRun
+	// moves are the moves inside declared specs, and moved the packages,
+	// by index into the run's items, whose only change they are.
+	moves []pendingMove
+	moved map[int]bool
 }
 
 // shownSave is one transaction the run wrote.
@@ -478,13 +458,10 @@ type shownSave struct {
 // Directory.Packages.props) are one transaction; each other project is
 // its own, so one project's failure leaves the others written. Packages
 // whose edits of one file overlap are left for another press of key. It
-// runs no command: it returns the lockfile moves, joined per lockfile,
-// then one lockfile-only update for each lockfile whose manifests it
-// edited (editRefreshesAsWritten, planned with pending from the files as
-// written), so each lockfile is brought along once at the end of the
-// batch. root is the workspace root.
-func writeShownBatch(ctx context.Context, key string, items []shownItem, root string, projects []*ecoProject, pending pendingChanges) shownWrittenMsg {
-	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}}
+// runs no command: the moves inside declared specs come back to wait for
+// r, and the lockfiles of the edited projects stay behind.
+func writeShownBatch(ctx context.Context, key string, items []shownItem, projects []*ecoProject) shownWrittenMsg {
+	msg := shownWrittenMsg{refused: map[int]string{}, failed: map[int]string{}, moved: map[int]bool{}}
 	type planned struct {
 		item    int
 		change  edit.Change
@@ -601,85 +578,26 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, root st
 			msg.saves = append(msg.saves, shownSave{files: result.Changed, items: groupItems})
 		}
 	}
-	// touchedBy are the packages whose edits each touched project's
-	// manifest holds.
-	touchedBy := map[*ecoProject][]int{}
-	for i := range items {
-		if notDone(i) {
-			for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
-				if !slices.Contains(msg.touched, p) {
-					msg.touched = append(msg.touched, p)
-				}
-				touchedBy[p] = append(touchedBy[p], i)
-			}
-		}
-	}
-	// The moves of each lockfile, joined where its tool takes several
-	// packages in one run.
-	type lockGroup struct {
-		adapter ecosystem.Adapter
-		moves   []lockfileRefresh
-		items   []int
-	}
-	var locks []*lockGroup
-	byLock := map[string]*lockGroup{}
 	for i := range items {
 		if !notDone(i) {
 			continue
 		}
-		for _, move := range ups[i].moves {
-			key := move.path + "\x00" + move.lockfile
-			g := byLock[key]
-			if g == nil {
-				g = &lockGroup{adapter: ups[i].edited[0].project.adapter}
-				byLock[key] = g
-				locks = append(locks, g)
-			}
-			g.moves = append(g.moves, move)
-			g.items = append(g.items, i)
-		}
-	}
-	for _, g := range locks {
-		lists := make([][]ecosystem.Command, len(g.moves))
-		for i, move := range g.moves {
-			lists[i] = move.commands
-		}
-		for _, run := range ecosystem.BatchMoves(g.adapter, lists) {
-			first := g.moves[run.Moves[0]]
-			step := lockfileRefresh{commands: run.Commands, lockfile: first.lockfile, restores: first.restores, path: first.path}
-			var runItems []int
-			for _, k := range run.Moves {
-				for _, manifest := range g.moves[k].manifests {
-					if !slices.Contains(step.manifests, manifest) {
-						step.manifests = append(step.manifests, manifest)
-					}
-				}
-				if !slices.Contains(runItems, g.items[k]) {
-					runItems = append(runItems, g.items[k])
-				}
-			}
-			msg.runs = append(msg.runs, shownRun{step: step, items: runItems})
-		}
-	}
-	for _, step := range editRefreshesAsWritten(root, projects, msg.touched, pending) {
-		var runItems []int
-		for _, p := range msg.touched {
-			if slices.Contains(step.manifests, p.project.Manifest) {
-				for _, i := range touchedBy[p] {
-					if !slices.Contains(runItems, i) {
-						runItems = append(runItems, i)
-					}
-				}
+		for _, p := range touchedByUpdate(ups[i].changeRefs, projects, nil) {
+			if !slices.Contains(msg.touched, p) {
+				msg.touched = append(msg.touched, p)
 			}
 		}
-		msg.runs = append(msg.runs, shownRun{step: step, items: runItems, edits: true})
+		msg.moves = append(msg.moves, ups[i].moves...)
+		if len(ups[i].moves) > 0 && len(ups[i].changes) == 0 {
+			msg.moved[i] = true
+		}
 	}
 	return msg
 }
 
 // handleShownWritten takes the result of the run's writing: it counts the
-// packages it settled, logs each transaction, and starts the lockfile runs,
-// or reloads when there are none.
+// packages it settled, logs each transaction and the moves that wait for
+// r, and reloads.
 func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	s := m.shown
 	m.ctx.Saving = false
@@ -717,117 +635,33 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	s.wrote = len(msg.changed) > 0
 	s.touched = msg.touched
 	m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.restoreChanged...)
-	s.runs = msg.runs
-	for _, run := range s.runs {
-		if run.edits {
+	for _, move := range msg.moves {
+		m.eco.moves = m.eco.moves.add(move)
+		s.moves = append(s.moves, move)
+	}
+	if len(msg.moves) > 0 {
+		parts := make([]string, len(msg.moves))
+		for i, move := range msg.moves {
+			parts[i] = move.name + " " + move.version + " (" + m.workspacePath(move.lockfile) + ")"
+		}
+		s.action.Note(logging.LevelInfo, "Nothing ran yet; inside their requested ranges, only the lockfiles move, with r: "+strings.Join(parts, ", "))
+	}
+	for i := range s.items {
+		it := &s.items[i]
+		if it.ended {
 			continue
 		}
-		for _, item := range run.items {
-			s.items[item].runs++
+		it.ended = true
+		s.updated[it.eco]++
+		if msg.moved[i] {
+			s.waiting++
 		}
 	}
-	// A package with no moves left is updated once its edits are written.
-	for i := range s.items {
-		s.endItem(i)
-	}
-	if len(s.runs) > 0 && s.stopAsked {
-		for _, run := range s.runs {
-			s.stopRun(m, run)
-		}
-		s.runs = nil
-	}
-	if len(s.runs) == 0 {
-		if s.wrote {
-			m.requestReload(reloadRequestedMsg{reason: "package files changed", selection: m.asyncReloadSelection()})
-		} else {
-			m.maybeStartQueuedReload()
-		}
-		return nil
-	}
-	steps := make([]lockfileRefresh, len(s.runs))
-	for i, run := range s.runs {
-		steps[i] = run.step
-	}
-	m.actionKey = s.key
-	effect := m.runLockfileSteps(steps, lockfileJob{})
-	// The runs' end reloads once, also for the manifests written before
-	// them: the watcher holds what it sees of them meanwhile.
-	m.refreshWrites = append(append(m.refreshWrites, msg.changed...), msg.paths...)
-	slices.Sort(m.refreshWrites)
-	m.refreshWrites = slices.Compact(m.refreshWrites)
-	return effect
-}
-
-// endItem counts package i once nothing of it is left to run.
-func (s *shownUpdate) endItem(i int) {
-	it := &s.items[i]
-	if it.ended || it.runs > 0 {
-		return
-	}
-	it.ended = true
-	s.updated[it.eco]++
-}
-
-// stopRun counts the packages of run, which esc stopped or kept from
-// starting, as stopped; for the lockfile update after the edits, the
-// lockfile.
-func (s *shownUpdate) stopRun(m *App, run shownRun) {
-	if run.edits {
-		s.lockfilesStopped = append(s.lockfilesStopped, m.workspacePath(run.step.path))
-		return
-	}
-	for _, item := range run.items {
-		it := &s.items[item]
-		if !it.ended {
-			it.ended = true
-			s.stopped = append(s.stopped, it.name)
-		}
-	}
-}
-
-// shownRunsEnded counts the packages of the run's lockfile runs once the
-// job that ran them ends.
-func (m *App) shownRunsEnded(msg lockfilesRefreshedMsg) {
-	s := m.shown
-	for i, run := range s.runs {
-		var end stepEnd
-		if i < len(msg.ends) {
-			end = msg.ends[i]
-		}
-		switch {
-		case run.edits && end.problem != "":
-			s.lockfilesFailed = append(s.lockfilesFailed, m.workspacePath(run.step.path)+" ("+end.problem+")")
-		case run.edits && end.ok:
-		case end.ok:
-			for _, item := range run.items {
-				s.items[item].runs--
-				s.endItem(item)
-			}
-		case end.problem != "":
-			var names []string
-			for _, item := range run.items {
-				if it := &s.items[item]; !it.ended {
-					it.ended = true
-					names = append(names, it.name)
-				}
-			}
-			if len(names) > 0 {
-				s.failed = addProblem(s.failed, end.problem+" in "+m.workspacePath(run.step.path), names...)
-			}
-		default:
-			// Stopped, or not started after a stop.
-			s.stopRun(m, run)
-		}
-	}
-}
-
-// shownStopWrite is esc while the run writes: the writing ends as planned,
-// and the lockfile moves do not start.
-func (m *App) shownStopWrite() ui.Effect {
-	s := m.shown
-	if !s.stopAsked {
-		s.stopAsked = true
-		s.action.Note(logging.LevelInfo, "esc: the edits being written finish; no lockfile move starts")
+	if s.wrote {
+		m.requestReload(reloadRequestedMsg{reason: "package files changed", selection: m.asyncReloadSelection()})
+	} else {
+		m.maybeStartQueuedReload()
+		m.refreshDetail()
 	}
 	return nil
 }
@@ -860,8 +694,8 @@ func (m *App) settleShown() ui.Effect {
 	return m.finishShown()
 }
 
-// finishShown ends the run with one summary on the status row and one
-// hint that brings the lockfiles along.
+// finishShown ends the run with one summary on the status row and the
+// one key that restores the lockfiles it left behind.
 func (m *App) finishShown() ui.Effect {
 	s := m.shown
 	m.shown = nil
@@ -888,9 +722,10 @@ func (m *App) finishShown() ui.Effect {
 }
 
 // shownSummary is the run's status line: "✓ Updated 24 packages (NuGet 6
-// · npm 11 · Go 4 · Cargo 3) in 14s · skipped 3 pinned; r restores and
-// updates the lockfiles", or with failures "✗ Updated 22 of 24 packages
-// · 2 failed: axios (...), serde (...) · l for logs".
+// · npm 11 · Go 4 · Cargo 3) in 14s · 3 lockfiles behind · skipped 3
+// pinned; R restores", or with failures "✗ Updated 22 of 24 packages · 2
+// failed: axios (...), serde (...) · l for logs". Packages that move only
+// inside their declared specs wait for r: "2 wait for r".
 func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	updated := 0
 	var counts []ecoCount
@@ -915,30 +750,23 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 		head += " (" + m.countsText(counts) + ")"
 	}
 	parts := []string{head + elapsed}
-	// What a stop left, said once: "stopped: 14 not updated (…), 1
-	// lockfile not updated (…)".
-	var stoppedLong, stoppedShort []string
-	if len(s.stopped) > 0 {
-		stoppedLong = append(stoppedLong, fmt.Sprintf("%d not updated (%s)", len(s.stopped), strings.Join(s.stopped, ", ")))
-		stoppedShort = append(stoppedShort, fmt.Sprintf("%d not updated", len(s.stopped)))
+	// What the run leaves for r: the moves inside declared specs, and the
+	// lockfiles behind the edits.
+	var behind []string
+	if s.waiting == 1 {
+		behind = append(behind, "1 waits for r")
+	} else if s.waiting > 1 {
+		behind = append(behind, fmt.Sprintf("%d wait for r", s.waiting))
 	}
-	if len(s.lockfilesStopped) > 0 {
-		stoppedLong = append(stoppedLong, fmt.Sprintf("%s not updated (%s)", plural(len(s.lockfilesStopped), "lockfile"), strings.Join(s.lockfilesStopped, ", ")))
-		stoppedShort = append(stoppedShort, plural(len(s.lockfilesStopped), "lockfile")+" not updated")
+	if n := m.shownLockfilesBehind(s); n > 0 {
+		behind = append(behind, plural(n, "lockfile")+" behind")
 	}
-	if len(stoppedLong) > 0 {
-		parts = append(parts, "stopped: "+strings.Join(stoppedLong, ", "))
-	}
+	parts = append(parts, behind...)
 	if len(s.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed: %s", problemCount(s.failed), problemsText(s.failed)))
 	}
 	if len(s.refused) > 0 {
 		parts = append(parts, fmt.Sprintf("%d not updated: %s", problemCount(s.refused), problemsText(s.refused)))
-	}
-	// The packages' edits stand when the lockfile update after them does
-	// not finish; the lockfile is behind until r.
-	if len(s.lockfilesFailed) > 0 {
-		parts = append(parts, fmt.Sprintf("%s failed: %s", plural(len(s.lockfilesFailed), "lockfile update"), strings.Join(s.lockfilesFailed, ", ")))
 	}
 	var skipped []string
 	if s.pinned > 0 {
@@ -955,17 +783,17 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	glyph := "✓ "
 	switch {
-	case len(s.failed) > 0 || len(s.lockfilesFailed) > 0:
+	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.stopped) > 0 || len(s.lockfilesStopped) > 0:
-		glyph = "■ "
 	case len(s.refused) > 0:
 		glyph = "▲ "
 	}
 	text := glyph + strings.Join(parts, " · ")
+	hint := ""
 	if updated > 0 {
-		text += m.shownHint(s.touched)
+		hint = m.shownHint(s)
 	}
+	text += hint
 	if isErr {
 		text += " · l for logs"
 	}
@@ -984,11 +812,10 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	// The counts, and with them the first failure's reason while it fits:
 	// "10 failed: npm is not installed or not on PATH".
-	var problems, problemsWhy, problemsNamed []string
-	if len(stoppedShort) > 0 {
-		problems = append(problems, "stopped: "+strings.Join(stoppedShort, ", "))
-	}
-	problemsWhy = slices.Clone(problems)
+	// What r is for stays as long as the hint does.
+	problems := slices.Clone(behind)
+	problemsWhy := slices.Clone(problems)
+	var problemsNamed []string
 	if len(s.failed) > 0 {
 		// The names alone, without their reasons, outlast the counts
 		// per ecosystem: "2 failed: express, typescript".
@@ -1016,18 +843,11 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.refused) > 0 {
 		more(fmt.Sprintf("%d not updated", problemCount(s.refused)))
 	}
-	if len(s.lockfilesFailed) > 0 {
-		more(fmt.Sprintf("%s failed", plural(len(s.lockfilesFailed), "lockfile update")))
-	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
 	if len(skipped) > 0 {
 		skippedLong = []string{"skipped " + strings.Join(skipped, ", ")}
 		skippedShort = []string{fmt.Sprintf("skipped %d", s.pinned+s.readOnly+s.loading)}
-	}
-	hint := ""
-	if updated > 0 {
-		hint = m.shownHint(s.touched)
 	}
 	// The fewest words for the count, before what was skipped goes:
 	// "Updated 24 · skipped 3; R restores".
@@ -1084,10 +904,58 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	return text, full, isErr
 }
 
-// shownHint is the one key that makes the run's projects ready to build:
+// shownHint is the one key that makes the run's projects ready to build,
+// bringing their lockfiles up to date and making the moves that wait:
 // "; r restores" (dotnet restore, npm install, uv sync). On All Projects r
 // does what R does; in a project it covers that project.
-func (m *App) shownHint(touched []*ecoProject) string {
+func (m *App) shownHint(s *shownUpdate) string {
+	unique := m.shownProjects(s)
+	restores := slices.ContainsFunc(unique, workspaceRestore)
+	var others []*ecoProject
+	for _, p := range unique {
+		if !workspaceRestore(p) {
+			others = append(others, p)
+		}
+	}
+	steps := restoreRefreshes(others, nil, s.moves)
+	if !restores && len(steps) == 0 {
+		return ""
+	}
+	key := "r"
+	if m.selectedEco() != nil && (len(unique) > 1 || (restores && len(steps) > 0)) {
+		key = "R"
+	}
+	return "; " + key + " restores"
+}
+
+// shownLockfilesBehind counts the lockfiles the run left behind: those of
+// the projects it edited, and those its moves wait to change.
+func (m *App) shownLockfilesBehind(s *shownUpdate) int {
+	var paths []string
+	for _, p := range m.shownProjects(s) {
+		if p.project.Lockfile != "" && !workspaceRestore(p) && !slices.Contains(paths, p.project.Lockfile) {
+			paths = append(paths, p.project.Lockfile)
+		}
+	}
+	for _, move := range s.moves {
+		if !slices.Contains(paths, move.lockfile) {
+			paths = append(paths, move.lockfile)
+		}
+	}
+	return len(paths)
+}
+
+// shownProjects are the projects the run edited or left moves waiting in,
+// each once, as loaded now.
+func (m *App) shownProjects(s *shownUpdate) []*ecoProject {
+	touched := slices.Clone(s.touched)
+	for _, move := range s.moves {
+		for _, p := range m.eco.projects {
+			if slices.Contains(move.manifests, p.project.Manifest) {
+				touched = append(touched, p)
+			}
+		}
+	}
 	// Each update's reload loads the projects anew, so the run can hold
 	// several copies of one project: count each once, as loaded now.
 	var unique []*ecoProject
@@ -1106,53 +974,17 @@ func (m *App) shownHint(touched []*ecoProject) string {
 		}
 		unique = append(unique, p)
 	}
-	restores := slices.ContainsFunc(unique, workspaceRestore)
-	var others []*ecoProject
-	for _, p := range unique {
-		if !workspaceRestore(p) {
-			others = append(others, p)
-		}
-	}
-	steps := restoreRefreshes(others, nil)
-	if !restores && len(steps) == 0 {
-		return ""
-	}
-	key := "r"
-	if m.selectedEco() != nil && (len(unique) > 1 || (restores && len(steps) > 0)) {
-		key = "R"
-	}
-	return "; " + key + " restores"
+	return unique
 }
 
 // shownProgress is the run's part of a busy line: "ctrl+u · 24
-// packages" while it writes, then "ctrl+u 1/3 · left-pad, react" with the
-// packages of the running tool run, of every run.
-func (m *App) shownProgress() string { return m.shownProgressWith(true) }
-
-// shownProgressWith is shownProgress, without the packages' names unless
-// names: "ctrl+u 1/3", for a line that has an answer to a key to show.
-func (m *App) shownProgressWith(names bool) string {
+// packages" while it writes.
+func (m *App) shownProgress() string {
 	s := m.shown
 	if s == nil {
 		return ""
 	}
-	if len(s.runs) == 0 || m.refreshJob == nil || m.refreshJob.action != s.action {
-		return s.key + " · " + plural(len(s.items), "package")
-	}
-	step := min(max(m.refreshJob.step, 1), len(s.runs))
-	if !names {
-		return fmt.Sprintf("%s %d/%d", s.key, step, len(s.runs))
-	}
-	shown := make([]string, 0, 3)
-	items := s.runs[step-1].items
-	for _, item := range items[:min(len(items), 3)] {
-		shown = append(shown, s.items[item].name)
-	}
-	text := fmt.Sprintf("%s %d/%d · %s", s.key, step, len(s.runs), strings.Join(shown, ", "))
-	if len(items) > 3 {
-		text += fmt.Sprintf(" +%d", len(items)-3)
-	}
-	return text
+	return s.key + " · " + plural(len(s.items), "package")
 }
 
 // confirmShown asks before Ctrl+U or Ctrl+A runs. Cancel has the focus,
@@ -1201,7 +1033,7 @@ func (s *confirmShown) confirm() ui.Effect {
 	plan := s.plan
 	s.closeOverlay()
 	s.plan = shownUpdatePlan{}
-	if !s.app.canMutate() || s.app.actionBusy() || s.app.lockfileBusy() || len(s.app.lockWaiting) > 0 {
+	if !s.app.canMutate() || s.app.actionBusy() || s.app.refreshJob != nil {
 		return s.app.noticeStatus(shownUpdateKey(plan.stable) + ": wait for the running change to finish, then press it again")
 	}
 	return s.app.startShownUpdate(plan)

@@ -3,8 +3,8 @@
 Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does. It runs the go command
-only to restore a module, to update `go.sum`, and to read the module graph,
-and, when you opt in, to ask about modules no proxy serves.
+only to restore a module, which also updates `go.sum`, to read the module
+graph, and, when you opt in, to ask about modules no proxy serves.
 
 ## Files Guget reads
 
@@ -317,7 +317,7 @@ the required module with the longest matching path, so removing
 its own, is imported.
 
 An `// indirect` requirement can be removed. If another module still needs
-it, the next `go.sum` update lists it again as `// indirect`, at the version
+it, the next restore lists it again as `// indirect`, at the version
 that module asks for.
 
 A `replace` in `go.work` is not a requirement. Guget refuses to remove it and
@@ -400,11 +400,11 @@ deprecated module shows its deprecation message.
 5. `go mod download`, when the module does not vendor, which fills the
    module cache so the build needs no network. No code runs.
 
-After an add, a removal, or an update edits a `go.mod`, in the TUI or with
-`guget add`, `update`, or `remove` without `--restore`, Guget runs steps 1
-to 4 right after the edit, without the download. Guget plans them from `go.mod`
-as written, so `go get` fetches the version an update wrote and the module
-an add declared.
+An add, a removal, or an update, in the TUI or with `guget add`, `update`,
+or `remove` without `--restore`, edits `go.mod` only and runs nothing.
+`go.sum` stays behind until the restore runs these steps. Guget plans them
+from `go.mod` as written, so `go get` fetches the version an update wrote
+and the module an add declared.
 
 Every command runs with `GOTOOLCHAIN=local`, so the go command never
 downloads the toolchain a `go.mod` asks for. A module with requirements but
@@ -491,13 +491,14 @@ would raise your project's minimum Go version. See
 imports or the `tool` directive the message names, then remove it again.
 
 **An added module disappeared after `go mod tidy`.** Nothing imports it yet,
-and `go mod tidy` drops unused requirements. Guget's own `go.sum` update puts
-it back as `// indirect`. Import one of its packages to keep it for good.
+and `go mod tidy` drops unused requirements. Guget's restore puts it back as
+`// indirect`. Import one of its packages to keep it for good.
 
 **`go build` reports `missing go.sum entry`.** `go.sum` is out of date after
-an edit. Press `r` in the TUI or run `guget restore`.
+an edit: Guget's edits leave it behind until a restore. Press `r` in the TUI
+or run `guget restore`.
 
-**The `go.sum` update fails with `go.mod requires go >= 1.xx (running go
+**The restore fails with `go.mod requires go >= 1.xx (running go
 1.yy; GOTOOLCHAIN=local)`.** The `go.mod` asks for a newer go than the one
 installed, and Guget runs the go command with `GOTOOLCHAIN=local` so that it
 never downloads a toolchain. Install that Go version.

@@ -273,10 +273,12 @@ edit. A restore without edits never adds `--force-evaluate`.
 
 In the other ecosystems, `--restore` runs the same restore as `guget restore`:
 the package manager's own install, such as `npm install` or `uv sync`, which
-also runs the packages' install scripts. In the TUI, `u`, `a`, `Ctrl+U`, and
-`Ctrl+A` update an npm, Python, Cargo, or Go lockfile right after they edit
-the manifest, lockfile only and without install scripts; `r` then installs.
-.NET projects keep their own order: the edit, then `r` restores.
+also runs the packages' install scripts. It brings the lockfile up to date
+and makes any lockfile moves that wait. In the TUI, `u`, `a`, `Ctrl+U`, and
+`Ctrl+A` edit manifests only and run no package manager; the lockfile stays
+behind until `r` or `R` restores. An update inside the declared range waits
+for that restore too. .NET projects work the same way: the edit, then `r`
+restores.
 
 ## Editing limits
 

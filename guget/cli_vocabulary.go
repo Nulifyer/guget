@@ -158,11 +158,11 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 	"add": {
 		{"NuGet", "a PackageReference in the project; under central package management, a PackageVersion in Directory.Packages.props too. Like dotnet package add."},
-		{"npm", "a package.json entry with npm's ^ save prefix, then the lockfile-only update: npm install --package-lock-only --ignore-scripts --no-audit --no-fund, pnpm install --lockfile-only, yarn install --mode=update-lockfile, or bun install --lockfile-only. Like npm install PACKAGE, without installing it."},
+		{"npm", "a package.json entry with npm's ^ save prefix; the lockfile follows with --restore or guget restore. Like npm install PACKAGE, without installing it or updating the lockfile."},
 		{"LibMan", "a libman.json library. Like libman install."},
-		{"Go", "a go.mod require line, then go mod tidy and go get MODULE@VERSION for go.sum. Like go get MODULE@VERSION."},
-		{"Cargo", "a Cargo.toml dependency, then cargo update --workspace for Cargo.lock. Like cargo add."},
-		{"Python", "a pyproject.toml or requirements entry in the project's style, then uv lock, poetry lock, pdm lock --update-reuse, or the recorded pip-compile command. Like uv add --no-sync or poetry add --lock."},
+		{"Go", "a go.mod require line; go.sum follows with --restore or guget restore. Like go get MODULE@VERSION."},
+		{"Cargo", "a Cargo.toml dependency; Cargo.lock follows with --restore or guget restore. Like cargo add."},
+		{"Python", "a pyproject.toml or requirements entry in the project's style; the lockfile follows with --restore or guget restore. Like uv add --frozen."},
 		{"Maven/Gradle", "a pom.xml dependency, or a build.gradle line and version catalog entry. gradle.lockfile waits for restore."},
 	},
 	"update": {
@@ -176,11 +176,11 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 	"remove": {
 		{"NuGet", "the PackageReference; a central PackageVersion other projects still use stays. Like dotnet package remove."},
-		{"npm", "the package.json entry, then the lockfile-only update that add names. Like npm uninstall, without touching node_modules."},
+		{"npm", "the package.json entry; the lockfile follows with --restore or guget restore. Like npm uninstall, without touching node_modules."},
 		{"LibMan", "the libman.json library. Like libman uninstall."},
-		{"Go", "the go.mod require line, then go mod tidy for go.sum. Like go get MODULE@none."},
-		{"Cargo", "the Cargo.toml dependency, then cargo update --workspace. Like cargo remove."},
-		{"Python", "the pyproject.toml or requirements entry, then the lock command add names. Like uv remove --no-sync or poetry remove --lock."},
+		{"Go", "the go.mod require line; go.sum follows with --restore or guget restore. Like go get MODULE@none."},
+		{"Cargo", "the Cargo.toml dependency; Cargo.lock follows with --restore or guget restore. Like cargo remove."},
+		{"Python", "the pyproject.toml or requirements entry; the lockfile follows with --restore or guget restore. Like uv remove --frozen."},
 		{"Maven/Gradle", "the pom.xml dependency or build.gradle line; a catalog entry or property other declarations use stays."},
 	},
 	"restore": {
@@ -189,7 +189,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"LibMan", "libman restore, which downloads the library files; LibMan keeps no lockfile."},
 		{"Go", "go mod tidy, go get for a newly added module the code does not import yet, then go mod download, which fills the module cache; go mod vendor or go work vendor instead when the module vendors. No code runs."},
 		{"Cargo", "cargo update --workspace, then cargo fetch, which downloads the crates without building them: no build script runs."},
-		{"Python", "uv sync (--all-packages in a workspace), poetry install (--no-root when Poetry finds no package for the project), or pdm install: each locks if needed and syncs the project's environment, building packages and running their build scripts. A project with requirements files only gets its lockfile update: pip-compile or uv pip compile for requirements.in, with the options in the compiled file's header."},
+		{"Python", "uv sync (--all-packages in a workspace), poetry lock then poetry install (--no-root when Poetry finds no package for the project), or pdm install: each locks if needed and syncs the project's environment, building packages and running their build scripts. A project with requirements files only gets its lockfile update: pip-compile or uv pip compile for requirements.in, with the options in the compiled file's header."},
 		{"Maven/Gradle", "gradle dependencies --write-locks, or --update-locks for the changed packages, when the build keeps lockfiles. Maven keeps no lockfile, so nothing runs."},
 	},
 	"sources": {

@@ -155,8 +155,8 @@ func TestCtrlUFollowsTheEcosystemFilter(t *testing.T) {
 }
 
 // Esc while the run writes lets the edits finish: they are one
-// transaction per project, written in a moment. The lockfile moves that
-// would follow do not start, and the summary names their packages.
+// transaction per project, written in a moment. Nothing runs a tool after
+// them: a lockfile move waits for r.
 func TestEscStopsCtrlU(t *testing.T) {
 	m, root := shownApp(t)
 	m.HandleEvent(ctrl('u'))
@@ -176,8 +176,7 @@ func TestEscStopsCtrlU(t *testing.T) {
 		t.Fatalf("package.json:\n%s", web)
 	}
 
-	// With a lockfile move to follow, esc during the write keeps it from
-	// starting.
+	// A lockfile move runs nothing, esc or not: it waits for r.
 	cargoRoot, calls := cargoMoveWorkspace(t, "record")
 	m, _, _ = newActionTestApp(t, "")
 	m.send = nil
@@ -197,8 +196,11 @@ func TestEscStopsCtrlU(t *testing.T) {
 	if got := recordedCalls(t, calls); got != nil {
 		t.Errorf("cargo ran %q after esc", got)
 	}
-	if status := m.ctx.StatusLine; !strings.HasPrefix(status, "■ Updated 0 of 1 package") || !strings.Contains(status, "stopped: 1 not updated (serde)") {
+	if status := m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 1 package") || !strings.Contains(status, "1 waits for r") {
 		t.Fatalf("status %q", status)
+	}
+	if len(m.eco.moves) != 1 {
+		t.Errorf("moves = %+v", m.eco.moves)
 	}
 }
 
@@ -275,7 +277,7 @@ func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 		pinned:  3,
 		touched: m.eco.projects,
 	}
-	if hint := m.shownHint(run.touched); hint != "; r restores" {
+	if hint := m.shownHint(run); hint != "; r restores" {
 		t.Fatalf("hint %q", hint)
 	}
 	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})

@@ -148,20 +148,15 @@ type writeResultMsg struct {
 	refused, problem string
 	// notice is the status of a change that needed no write.
 	notice string
-	// moves are lockfile commands to run once the write succeeds: an
-	// update's moves inside the declared spec; refreshes, the lockfile
-	// updates its manifest edits need. movesDone is the status when they
-	// all succeed.
-	moves, refreshes []lockfileRefresh
-	movesDone        string
+	// moves are an update's moves inside the declared spec, which wait
+	// for the project's restore (pendingMove); movesDone is the status
+	// that says so.
+	moves     []pendingMove
+	movesDone string
 	// eco is the ecosystem of the package changed, and files the files
 	// the write changed.
 	eco   ecosystem.ID
 	files []string
-	// movesSubject is the package the moves update, and savedAs what the
-	// write did to it, for a failure: "left-pad removed, lockfile not
-	// updated"; empty says "saved".
-	movesSubject, savedAs string
 	// touched are the projects whose manifests the write edited, whose
 	// lockfiles it leaves behind.
 	touched []*ecoProject

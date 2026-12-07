@@ -772,9 +772,10 @@ type RestoreRequest struct {
 	// fetch. Those steps set Installs, and Scripts where the tool runs the
 	// packages' install scripts or builds. Without it, each step only
 	// brings the lockfile in line with the manifests (npm install
-	// --package-lock-only --ignore-scripts, uv lock), as guget runs after
-	// an edit. Adapters whose restore is the same either way (NuGet,
-	// LibMan, Maven/Gradle) ignore it.
+	// --package-lock-only --ignore-scripts, uv lock); guget's own restores
+	// (r, R, guget restore, --restore) always set it. Adapters whose
+	// restore is the same either way (NuGet, LibMan, Maven/Gradle) ignore
+	// it.
 	Install bool
 }
 

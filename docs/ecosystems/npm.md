@@ -4,8 +4,8 @@ Guget manages the packages a JavaScript or TypeScript project declares in
 `package.json`, whichever of npm, pnpm, yarn, or bun installs it. It reads
 manifests, workspaces, catalogs, lockfiles, and each tool's configuration
 itself, and asks registries over HTTP. It runs the package manager only to
-restore a project, to update the lockfile after a change, and to print a
-binary `bun.lockb`.
+restore a project, which also updates the lockfile, and to print a binary
+`bun.lockb`.
 
 ## Which package manager Guget follows
 
@@ -377,7 +377,7 @@ or `"3"`, and a range with an upper bound in every part, such as
 tool's `save-prefix` is `~`, because the tool writes it by default. `u`
 stays inside a pinned range and keeps its form: `"~4.1.0"` becomes
 `"~4.1.2"`. A form that already allows the new version, such as `"18.x"`,
-moves only the lockfile. Going past the range asks first, as for any pin,
+moves only the lockfile, with the next restore. Going past the range asks first, as for any pin,
 and keeps its form: `"~4.1.0"` becomes `"~6.0.1"`, `"18.x"` becomes
 `"19.x"`, and `"5.4"` becomes `"7.0"`. A range with an explicit upper bound
 cannot move past itself; edit it by hand. See
@@ -405,8 +405,8 @@ that npm ships:
   past the range and across major versions, as `npm-check-updates` does,
   and never past the `latest` tag unless the range itself allows the
   version. When that version is inside the range and `package-lock.json`
-  records the package, `u` is `npm update`'s own move and `package.json`
-  keeps its range. A range written at a prerelease, such as
+  records the package, `u` is `npm update`'s own move, which waits for the
+  next restore, and `package.json` keeps its range. A range written at a prerelease, such as
   `^2.0.0-beta.1`, takes newer prereleases until a newer stable version is
   published.
 - `a` offers the `latest` tag, or, when that version is deprecated, the
@@ -458,37 +458,37 @@ it. npm 11 only warns that a script is "not yet covered by allowScripts"
 and still runs it, so that warning is no notice. `guget restore` shows the
 tool's own warning among its output.
 
-Guget edits manifests, catalogs, and overrides itself. After an add, a
-removal, or an update changes one, in the TUI or with `guget add`,
-`update`, or `remove` without `--restore`, Guget updates the lockfile
-alone, with no install scripts, in the same folder:
+Guget edits manifests, catalogs, and overrides itself, and runs nothing
+after an edit. An add, a removal, or an update, in the TUI or with
+`guget add`, `update`, or `remove` without `--restore`, changes the manifest
+only, and the lockfile stays behind until the restore above updates it. The
+TUI's status line says so, `✓ Updated alpha to 2.0.0 (1 file); lockfile
+behind, r restores`, and the CLI's `lockfilesBehind` lists the lockfile. A
+`deno.lock` is not updated; deno updates it on its next run.
 
-| Lockfile | Command |
-| --- | --- |
-| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` |
-| `pnpm-lock.yaml` | `pnpm install --lockfile-only` |
-| `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile` |
-| `yarn.lock` (yarn 1) | `yarn install --ignore-scripts`. Yarn 1 has no lockfile-only mode, so this also fills `node_modules`. |
-| `bun.lock`, `bun.lockb` | `bun install --lockfile-only` |
+An update inside the range that `package-lock.json` records is `npm
+update`'s own move, which changes only the lockfile. It waits for the next
+restore: in the TUI, `r`; on the command line, `--restore` on the same
+`guget update`. That restore runs one command in place of `npm install`:
 
-Each command resolves what changed and keeps every other locked version. The
-updated lockfile passes the tool's frozen install (`npm ci`,
-`pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`,
-`yarn install --immutable`, `bun install --frozen-lockfile`). A `deno.lock`
-is not updated; deno updates it on its next run. After an edit, a project
-without a lockfile runs nothing until you restore it.
+```bash
+npm update react react-dom --no-save --no-audit --no-fund
+```
 
-When an update moves a package that other packages ask for as a peer
+`npm update` installs the whole tree as `npm install` does and moves the
+named packages; `--no-save` keeps `package.json` as written.
+
+When a restore moves a package that other packages ask for as a peer
 dependency, such as `react` across a major version, npm may override their
-peer requirement to update the lockfile and say so only in a warning
-(`ERESOLVE overriding peer dependency`). The TUI then says it after the
-success, `✓ Updated react to 19.3.1 (2 files); r restores · npm warns:
-@tanstack/react-query needs peer react@^18.0.0 (+1 more); l for logs`, and
-the log adds that a later `npm install` may refuse the tree until the
-packages agree. The CLI shows npm's own warning among its output.
+peer requirement and say so only in a warning (`ERESOLVE overriding peer
+dependency`). The TUI then says it after the success, `✓ Restored web · npm
+warns: @tanstack/react-query needs peer react@^18.0.0 (+1 more); l for
+logs`, and the log adds that a later `npm install` may refuse the tree
+(`ERESOLVE`) until the packages agree. The CLI shows npm's own warning among
+its output.
 
-npm runs with `--no-audit --no-fund` and `npm_config_update_notifier=false`,
-in a lockfile update and in a restore alike: Guget checks vulnerabilities
+npm runs with `--no-audit --no-fund` and `npm_config_update_notifier=false`
+in every restore: Guget checks vulnerabilities
 itself, so npm's audit request, its funding message and its check for a
 newer npm only cost time, up to a minute on a slow network. pnpm runs
 without its check for a newer pnpm (`updateNotifier`), and Yarn 2 and later
@@ -553,6 +553,7 @@ scope.
 manager refuses or cannot do that move. Remove the package from that
 section first, then add it.
 
-**A frozen install fails after a change.** The lockfile was not updated.
-Run `guget restore --file <manifest>`, or the command in
+**A frozen install fails after a change.** The lockfile was not updated:
+Guget's edits leave it behind until a restore. Run
+`guget restore --file <manifest>`, or the command in
 [restore and update the lockfile](#restore-and-update-the-lockfile).

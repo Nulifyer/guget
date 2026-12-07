@@ -17,11 +17,90 @@ import (
 // guget edits manifests itself but cannot resolve a lockfile without the
 // package manager's resolver, so the TUI's r and R and the CLI's restore run
 // the tool: its own install (npm install, uv sync), which makes the project
-// ready to build. After an edit the TUI runs the lockfile-only command
-// (npm install --package-lock-only --ignore-scripts --no-audit --no-fund,
-// uv lock) by itself.
+// ready to build and brings its lockfile up to date. Nothing else runs a
+// tool: an edit changes manifests only, and leaves the lockfile behind until
+// the user restores. An update inside the declared spec changes no manifest
+// at all; it waits as a pendingMove and runs with the project's restore.
 // Workspace members share their root's lockfile, so each command runs once
 // however many projects need it.
+
+// pendingMove is an update inside the declared spec that only the
+// lockfile takes: the package manager's own move (npm update react
+// --package-lock-only, cargo update -p serde --precise 1.0.200), planned
+// by the adapter's UpdateVersion. guget runs it as part of the project's
+// next restore (ecosystem.WithMoves), never on its own; until then the
+// manifest and the lockfile stay as they are.
+type pendingMove struct {
+	eco ecosystem.ID
+	// name is the package, and version the version the move reaches.
+	name, version string
+	// lockfile is the lockfile the move changes, and manifests the
+	// projects whose declarations it moves.
+	lockfile  string
+	manifests []string
+	commands  []ecosystem.Command
+}
+
+// pendingMoves are the moves waiting for a restore, in the order they
+// were asked for.
+type pendingMoves []pendingMove
+
+// add records move in place of an earlier move of the same package in the
+// same lockfile, which the newer choice replaces.
+func (ms pendingMoves) add(move pendingMove) pendingMoves {
+	out := slices.DeleteFunc(slices.Clone(ms), func(old pendingMove) bool {
+		return old.eco == move.eco && old.lockfile == move.lockfile && samePackage(old.eco, old.name, move.name)
+	})
+	return append(out, move)
+}
+
+// without drops the moves of package name (ecosystem id) in the projects
+// of manifests: an edit of the manifest takes the package past them.
+func (ms pendingMoves) without(id ecosystem.ID, name string, manifests []string) pendingMoves {
+	return slices.DeleteFunc(slices.Clone(ms), func(move pendingMove) bool {
+		return move.eco == id && samePackage(id, move.name, name) && slices.ContainsFunc(move.manifests, func(m string) bool { return slices.Contains(manifests, m) })
+	})
+}
+
+// covering are the moves of any of manifests.
+func (ms pendingMoves) covering(manifests []string) pendingMoves {
+	var out pendingMoves
+	for _, move := range ms {
+		if slices.ContainsFunc(move.manifests, func(m string) bool { return slices.Contains(manifests, m) }) {
+			out = append(out, move)
+		}
+	}
+	return out
+}
+
+// done drops the moves whose lockfile a restore of manifests brought up to
+// date.
+func (ms pendingMoves) done(manifests []string) pendingMoves {
+	return slices.DeleteFunc(slices.Clone(ms), func(move pendingMove) bool {
+		return slices.ContainsFunc(move.manifests, func(m string) bool { return slices.Contains(manifests, m) })
+	})
+}
+
+// of is the move of package name (ecosystem id) in manifest, or nil.
+func (ms pendingMoves) of(id ecosystem.ID, name, manifest string) *pendingMove {
+	for i, move := range ms {
+		if move.eco == id && samePackage(id, move.name, name) && slices.Contains(move.manifests, manifest) {
+			return &ms[i]
+		}
+	}
+	return nil
+}
+
+// lockfiles counts the distinct lockfiles ms move.
+func (ms pendingMoves) lockfiles() int {
+	var paths []string
+	for _, move := range ms {
+		if !slices.Contains(paths, move.lockfile) {
+			paths = append(paths, move.lockfile)
+		}
+	}
+	return len(paths)
+}
 
 // lockfileRefresh is the commands that bring one lockfile up to date, or
 // restore one project: install its packages (npm install), or for LibMan,
@@ -129,39 +208,52 @@ func (c pendingChanges) indexes(p *ecoProject) []int {
 	return out
 }
 
-// lockfileRefreshes returns the distinct lockfile steps of projects, which
-// update each lockfile and install nothing. Workspace members that share a
-// lockfile share one entry. NuGet projects restore together, planned
-// across the workspace (workspaceRestore), and have none here.
-func lockfileRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
-	return plannedRefreshes(projects, pending, false)
-}
-
 // restoreRefreshes returns the distinct restore steps of projects, which
-// make each ready to build: npm install, uv sync, cargo fetch, libman
-// restore, as r and R run them.
-func restoreRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
-	return plannedRefreshes(projects, pending, true)
-}
-
-// editRefreshes are the lockfile steps guget runs by itself after an edit
-// of projects' manifests: those that only update a lockfile and run no
-// code of the project or its packages. LibMan's restore and Gradle's lock
-// update, which runs the build script, wait for r.
-func editRefreshes(projects []*ecoProject, pending pendingChanges) []lockfileRefresh {
-	return slices.DeleteFunc(lockfileRefreshes(projects, pending), func(step lockfileRefresh) bool {
-		return step.restores || step.scripts
-	})
-}
-
-// editRefreshesAsWritten is editRefreshes for touched, planned once the
-// edit is written, from the manifests as they now read (asWritten): Go's
-// go get must name the version an update wrote and the module an add
-// declared, which the projects as loaded before the edit do not hold.
-// all are every project loaded with touched, so a workspace member loads
-// again with its workspace; root is the workspace root.
-func editRefreshesAsWritten(root string, all, touched []*ecoProject, pending pendingChanges) []lockfileRefresh {
-	return editRefreshes(asWritten(root, all, touched), pending)
+// make each ready to build and bring its lockfile up to date: npm install,
+// uv sync, cargo fetch, libman restore, as r and R run them. Workspace
+// members that share a lockfile share one step. NuGet projects restore
+// together, planned across the workspace (workspaceRestore), and have none
+// here. moves are the lockfile moves waiting for a restore; each step makes
+// those of its projects as part of it (ecosystem.WithMoves), and a project
+// with moves but no restore of its own gets a step of the moves alone.
+func restoreRefreshes(projects []*ecoProject, pending pendingChanges, moves pendingMoves) []lockfileRefresh {
+	var steps []ecosystem.RestoreStep
+	owner := make(map[string]*ecoProject)
+	for _, p := range projects {
+		if workspaceRestore(p) {
+			continue
+		}
+		step, ok := p.refreshStep(pending.indexes(p))
+		if !ok || len(step.Commands) == 0 || len(step.Commands[0].Argv) == 0 || len(step.Manifests) == 0 {
+			if len(moves.covering([]string{p.project.Manifest})) == 0 {
+				continue
+			}
+			step = ecosystem.LockfileStep(p.project, nil)
+		}
+		steps = append(steps, step)
+		if owner[p.project.Manifest] == nil {
+			owner[p.project.Manifest] = p
+		}
+	}
+	merged := ecosystem.MergeSteps(steps)
+	out := make([]lockfileRefresh, 0, len(merged))
+	for _, step := range merged {
+		p := owner[step.Manifests[0]]
+		var commands [][]ecosystem.Command
+		seen := map[string]bool{}
+		for _, move := range moves.covering(step.Manifests) {
+			if key := ecosystem.CommandsKey(move.commands); !seen[key] {
+				seen[key] = true
+				commands = append(commands, move.commands)
+			}
+		}
+		step = ecosystem.WithMoves(p.adapter, step, commands)
+		if len(step.Commands) == 0 {
+			continue
+		}
+		out = append(out, refreshOf(p, step))
+	}
+	return out
 }
 
 // asWritten is touched as their manifests now read on disk. Each adapter
@@ -222,35 +314,6 @@ func regularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func plannedRefreshes(projects []*ecoProject, pending pendingChanges, install bool) []lockfileRefresh {
-	var steps []ecosystem.RestoreStep
-	owner := make(map[string]*ecoProject)
-	for _, p := range projects {
-		if workspaceRestore(p) {
-			continue
-		}
-		step, ok := p.refreshStep(pending.indexes(p), install)
-		if !ok || len(step.Commands) == 0 || len(step.Commands[0].Argv) == 0 || len(step.Manifests) == 0 {
-			continue
-		}
-		steps = append(steps, step)
-		if owner[p.project.Manifest] == nil {
-			owner[p.project.Manifest] = p
-		}
-	}
-	merged := ecosystem.MergeSteps(steps)
-	out := make([]lockfileRefresh, len(merged))
-	for i, step := range merged {
-		out[i] = refreshOf(owner[step.Manifests[0]], step)
-	}
-	return out
-}
-
-// lockfileStep is commands run for p's lockfile: an update's lockfile move.
-func lockfileStep(p *ecoProject, commands []ecosystem.Command) lockfileRefresh {
-	return refreshOf(p, ecosystem.LockfileStep(p.project, commands))
-}
-
 // refreshOf is step as the TUI and CLI run it. The footer names p's
 // lockfile, or its manifest for a Files step or before a lockfile exists.
 func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
@@ -275,7 +338,7 @@ func (r lockfileRefresh) restoreStep() ecosystem.RestoreStep {
 
 // ecoRefreshRefusal explains why r cannot restore p, or is empty.
 func ecoRefreshRefusal(p *ecoProject) string {
-	if len(restoreRefreshes([]*ecoProject{p}, nil)) > 0 {
+	if len(restoreRefreshes([]*ecoProject{p}, nil, nil)) > 0 {
 		return ""
 	}
 	if p.project.Ecosystem == ecosystem.LibMan {

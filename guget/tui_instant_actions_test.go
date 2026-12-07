@@ -15,10 +15,11 @@ import (
 )
 
 // Package actions are instant: u writes its manifest edit and shows it at
-// once, whatever the package manager is doing; the lockfile commands run in
-// the background, one run per lockfile for all the edits made meanwhile.
-// The package manager here is the recording fake, slowed to 2 seconds a
-// run, as npm takes a second or two.
+// once, whatever the package manager is doing, and runs no tool. The
+// lockfile follows only when the user restores: r runs the package manager
+// once for the project, with every lockfile move that waits. The package
+// manager here is the recording fake, slowed to 2 seconds a run, as npm
+// takes a second or two.
 
 // quickPackages are web's dependencies, each declared at ^1.0.0 and locked
 // at 1.0.0 on a registry whose latest is 2.0.0: u moves each range to
@@ -26,7 +27,8 @@ import (
 var quickPackages = []string{"alpha", "bravo", "charlie", "delta", "echo"}
 
 // quickMove is a dependency of web declared at ^1.0.0 and locked at 1.0.0
-// whose latest is 1.5.0: u moves its lockfile alone, with npm update.
+// whose latest is 1.5.0: u moves its lockfile alone, with npm update, at
+// the next r.
 const quickMove = "foxtrot"
 
 // quickWorkspace is two npm projects with package-lock.json files: web,
@@ -137,76 +139,97 @@ func (g *goldenApp) pressU(dir, name string) time.Duration {
 	return time.Since(start)
 }
 
-// lockfilesIdle reports whether no lockfile command runs or waits.
+// lockfilesIdle reports whether no tool runs and nothing is being saved.
 func lockfilesIdle(m *App) bool {
-	return m.refreshJob == nil && len(m.lockWaiting) == 0 && !m.ctx.Saving && !m.ctx.Reloading
+	return m.refreshJob == nil && !m.ctx.Saving && !m.ctx.Reloading
 }
 
 // Five quick u presses on one npm project write each edit within 100ms of
-// its key while npm takes 2 seconds a run, and npm runs at most twice: once
-// for the first edit, and once for the four made while it ran. The log says
-// which edits the second run brought along.
-func TestQuickUpdatesAreWrittenAtOnceAndShareTheLockfileRun(t *testing.T) {
+// its key and run no tool: package-lock.json is behind until r.
+func TestQuickUpdatesAreWrittenAtOnceAndRunNoTool(t *testing.T) {
 	g, calls := quickWorkspace(t, 2*time.Second)
 	for _, name := range quickPackages {
 		took := g.pressU("web", name)
 		t.Logf("u %s: written after %s", name, took.Round(time.Millisecond))
 	}
-	if runs := runsIn(t, calls); len(runs) > 1 {
-		t.Fatalf("npm ran %d times before the edits were written: %q", len(runs), runs)
+	g.pumpFor("the saves", 10*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.settle()
+	if runs := runsIn(t, calls); len(runs) > 0 {
+		t.Fatalf("npm ran %q", runs)
 	}
-	g.pumpFor("the lockfile runs", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
-	runs := runsIn(t, calls)
-	if len(runs) > 2 {
-		t.Fatalf("npm ran %d times, want at most 2:\n%s", len(runs), strings.Join(runs, "\n"))
+	if g.m.refreshJob != nil || g.m.eco.refreshing != 0 {
+		t.Fatal("a tool job started")
 	}
-	for _, run := range runs {
-		if run != "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund" {
-			t.Errorf("npm ran %q", run)
-		}
-	}
-	logged := g.logged()
-	if !strings.Contains(logged, "Brings the lockfile along for bravo, charlie, delta and echo") {
-		t.Errorf("the log does not say which edits the second run covered:\n%s", logged)
-	}
-	if !strings.Contains(g.m.ctx.StatusLine, "Updated package-lock.json for bravo, charlie, delta and echo") {
-		t.Errorf("status %q", g.m.ctx.StatusLine)
+	if hint := ecoLockfileHint([]*ecoProject{g.m.selectedEco()}); hint != "; lockfile behind, r restores" {
+		t.Errorf("hint = %q", hint)
 	}
 }
 
-// A lockfile-only move pressed while npm runs joins the next run with the
-// edits, and the log names it by its package, as it names them.
-func TestALockfileMoveJoinsTheNextRunByName(t *testing.T) {
-	g, calls := quickWorkspace(t, time.Second)
+// u inside the declared range runs no tool: the row says the lockfile is
+// behind and that r makes the move, and r then runs npm once, a single
+// command that makes the move as it installs.
+func TestAnInRangeUpdateWaitsForOneRestoreCommand(t *testing.T) {
+	g, calls := quickWorkspace(t, 0)
 	g.pressU("web", "alpha")
-	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
 	g.moveTo(quickMove)
 	g.handleKey("u")
-	g.pumpFor("the move to wait", instantLimit(), func() bool { return len(g.m.lockWaiting) == 1 })
-	g.pressU("web", "bravo")
-	g.pumpFor("the lockfile runs", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
-	runs := runsIn(t, calls)
-	want := []string{
-		"web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
-		"web: npm update " + quickMove + " --package-lock-only --ignore-scripts --no-save --no-audit --no-fund",
-		"web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
+	g.pumpFor("the move to wait", instantLimit(), func() bool { return len(g.m.eco.moves) == 1 })
+	g.pumpFor("the saves", 10*time.Second, func() bool { return lockfilesIdle(g.m) })
+	if runs := runsIn(t, calls); len(runs) > 0 {
+		t.Fatalf("u ran %q", runs)
 	}
-	if !slices.Equal(runs, want) {
+	if status := g.m.ctx.StatusLine; !strings.Contains(status, quickMove+" 1.5.0 waits for r") || !strings.Contains(status, "nothing ran yet") {
+		t.Errorf("status %q", status)
+	}
+	frame := g.frame()
+	if !strings.Contains(frame, "1.5.0 on r") {
+		t.Errorf("the row does not say the move waits for r:\n%s", frame)
+	}
+	// The log says it too.
+	g.pumpFor("the log", 5*time.Second, func() bool {
+		logged := g.logged()
+		return strings.Contains(logged, quickMove+" 1.5.0 waits for r") && strings.Contains(logged, "nothing ran yet")
+	})
+
+	g.handleKey("r")
+	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.settle()
+	want := []string{"web: npm update " + quickMove + " --no-save --no-audit --no-fund"}
+	if runs := runsIn(t, calls); !slices.Equal(runs, want) {
 		t.Errorf("npm ran:\n%s\nwant:\n%s", strings.Join(runs, "\n"), strings.Join(want, "\n"))
 	}
-	if logged := g.logged(); !strings.Contains(logged, "Brings the lockfile along for "+quickMove+" and bravo\n") {
-		t.Errorf("the log does not name the move by its package:\n%s", logged)
-	}
-	if want := "✓ Updated package-lock.json for " + quickMove + " and bravo"; !strings.HasPrefix(g.m.ctx.StatusLine, want) {
-		t.Errorf("status %q, want %q", g.m.ctx.StatusLine, want)
+	if len(g.m.eco.moves) != 0 {
+		t.Errorf("moves left after r: %+v", g.m.eco.moves)
 	}
 }
 
-// While npm runs, the keys answer at once: the cursor moves, help opens and
-// esc closes it, the log opens, q quits; esc on the main view stops npm.
-func TestKeysAnswerWhileTheLockfileUpdates(t *testing.T) {
+// A restore that fails keeps the moves waiting, so the next r makes them.
+func TestAFailedRestoreKeepsTheMovesWaiting(t *testing.T) {
+	g, calls := quickWorkspace(t, 0)
+	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
+	g.moveTo(quickMove)
+	g.handleKey("u")
+	g.pumpFor("the move to wait", instantLimit(), func() bool { return len(g.m.eco.moves) == 1 })
+	g.handleKey("r")
+	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	g.settle()
+	if runs := runsIn(t, calls); len(runs) != 1 {
+		t.Fatalf("npm ran %q", runs)
+	}
+	if !g.m.ctx.StatusIsErr || len(g.m.eco.moves) != 1 {
+		t.Errorf("status %q, moves %+v", g.m.ctx.StatusLine, g.m.eco.moves)
+	}
+	if frame := g.frame(); !strings.Contains(frame, "1.5.0 on r") {
+		t.Errorf("the row lost the waiting move:\n%s", frame)
+	}
+}
+
+// While npm restores, the keys answer at once: the cursor moves, help
+// opens and esc closes it, the log opens, q quits; esc on the main view
+// stops npm.
+func TestKeysAnswerWhileTheRestoreRuns(t *testing.T) {
 	g, _ := quickWorkspace(t, 2*time.Second)
-	g.pressU("web", "alpha")
+	g.handleKey("r")
 	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
 	timed := func(what string, key ui.Key) ui.Effect {
 		t.Helper()
@@ -240,16 +263,16 @@ func TestKeysAnswerWhileTheLockfileUpdates(t *testing.T) {
 		t.Fatal("esc did not stop npm")
 	}
 	g.pumpFor("the stop", 10*time.Second, func() bool { return g.m.refreshJob == nil })
-	if !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped npm install") {
+	if !strings.HasPrefix(g.m.ctx.StatusLine, "■ Stopped") {
 		t.Errorf("status %q", g.m.ctx.StatusLine)
 	}
 }
 
-// An edit to another project does not wait for the first project's npm:
-// it is written at once, and its lockfile follows.
-func TestAnotherProjectsEditDoesNotWaitForTheLockfile(t *testing.T) {
+// An edit to another project does not wait for the first project's
+// restore: it is written at once, and runs nothing.
+func TestAnotherProjectsEditDoesNotWaitForTheRestore(t *testing.T) {
 	g, calls := quickWorkspace(t, 2*time.Second)
-	g.pressU("web", "alpha")
+	g.handleKey("r")
 	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
 	g.selectProjectFast("api")
 	took := g.pressU("api", "alpha")
@@ -257,9 +280,8 @@ func TestAnotherProjectsEditDoesNotWaitForTheLockfile(t *testing.T) {
 	if g.m.refreshJob == nil {
 		t.Fatal("web's npm run ended before api's edit; the test proves nothing")
 	}
-	g.pumpFor("the lockfile runs", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
-	want := "web: npm install --package-lock-only --ignore-scripts --no-audit --no-fund\napi: npm install --package-lock-only --ignore-scripts --no-audit --no-fund"
-	if runs := strings.Join(runsIn(t, calls), "\n"); runs != want {
+	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
+	if runs := strings.Join(runsIn(t, calls), "\n"); runs != "web: npm install --no-audit --no-fund" {
 		t.Errorf("npm ran:\n%s", runs)
 	}
 }
@@ -283,32 +305,4 @@ func (g *goldenApp) selectProjectFast(name string) {
 		return
 	}
 	g.t.Fatalf("no project %q", name)
-}
-
-// A lockfile run that brought several edits along and failed names each
-// package it included, and the edits stay saved.
-func TestACoalescedLockfileFailureNamesEveryPackage(t *testing.T) {
-	g, calls := quickWorkspace(t, time.Second)
-	t.Setenv("GUGET_FAKE_TOOL_FAIL_FROM", "2") // the second run fails
-	g.pressU("web", "alpha")
-	g.pumpFor("npm to start", instantLimit(), func() bool { return g.m.refreshJob != nil })
-	g.pressU("web", "bravo")
-	g.pressU("web", "charlie")
-	g.pumpFor("the lockfile runs", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
-	if runs := runsIn(t, calls); len(runs) != 2 {
-		t.Fatalf("npm ran %q", runs)
-	}
-	status := g.m.ctx.StatusLine
-	if !g.m.ctx.StatusIsErr || !strings.HasPrefix(status, "✗ bravo and charlie saved, lockfile not updated: npm install failed") {
-		t.Errorf("status %q", status)
-	}
-	manifest := readFile(t, filepath.Join(g.root, "web", "package.json"))
-	for _, name := range []string{"alpha", "bravo", "charlie"} {
-		if !strings.Contains(manifest, fmt.Sprintf("%q: \"^2.0.0\"", name)) {
-			t.Errorf("%s's edit did not stay:\n%s", name, manifest)
-		}
-	}
-	if logged := g.logged(); !strings.Contains(logged, "bravo and charlie saved, lockfile not updated") {
-		t.Errorf("the log does not name the packages:\n%s", logged)
-	}
 }

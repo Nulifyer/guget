@@ -23,5 +23,6 @@ stdout:
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": []
+  "warnings": [],
+  "lockfilesBehind": []
 }

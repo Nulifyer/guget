@@ -6,8 +6,8 @@ and Gradle builds written in Groovy or the Kotlin DSL, with version catalogs,
 Android projects.
 
 Guget reads POMs and build scripts as files. It does not run Maven or Gradle
-to list or update packages. It runs them only to show a dependency tree and
-to update a Gradle lockfile.
+to list or update packages. It runs them only to show a dependency tree and,
+when you restore, to update a Gradle lockfile.
 
 ## Files Guget reads
 
@@ -446,9 +446,10 @@ Maven has no lockfile. Guget runs nothing after a Maven change.
 
 A Gradle project with dependency locking has a `gradle.lockfile`, and a
 `buildscript-gradle.lockfile` when it locks its build script's classpath. The
-root project may also have a `settings-gradle.lockfile`. After an update,
-add, or remove, `guget restore` and `--restore` run, in the build's
-directory:
+root project may also have a `settings-gradle.lockfile`. An update, add, or
+remove edits the build files only and runs nothing, so the lockfile stays
+behind until you restore. Then `r` in the TUI, `guget restore`, and
+`--restore` run, in the build's directory:
 
 ```bash
 ./gradlew :app:dependencies --update-locks com.example:lib

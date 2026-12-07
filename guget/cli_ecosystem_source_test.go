@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,26 +166,20 @@ func TestLibManRestoresLibrariesRatherThanALockfile(t *testing.T) {
 	ws := filepath.Join(string(filepath.Separator), "ws")
 	web := &ecoProject{adapter: libmanRestorer{}, project: ecosystem.Project{Ecosystem: ecosystem.LibMan, Name: "Web", Tool: "libman", Manifest: filepath.Join(ws, "Web", "libman.json")}}
 	vendored := &ecoProject{adapter: libmanRestorer{}, project: ecosystem.Project{Ecosystem: ecosystem.LibMan, Name: "Site", Tool: "none", Manifest: filepath.Join(ws, "Site", "Site.csproj")}}
-	steps := lockfileRefreshes([]*ecoProject{web, vendored}, nil)
+	steps := restoreRefreshes([]*ecoProject{web, vendored}, nil, nil)
 	if len(steps) != 1 || !steps[0].restores || steps[0].lockfile != "Web's LibMan libraries" || steps[0].String() != "libman restore" {
 		t.Fatalf("steps = %+v", steps)
 	}
 	if got := ecoRefreshRefusal(vendored); got != "Site has no libman.json libraries to restore" {
 		t.Errorf("refusal = %q", got)
 	}
-	hint := lockfileHint(ws, steps, nil, ecosystem.LibMan)
-	if want := "Guget changes manifests only; restore Web's LibMan libraries with --restore, or later with guget restore --file Web/libman.json"; hint != filepath.FromSlash(want) && hint != want {
-		t.Errorf("hint = %q", hint)
+	// An edit leaves the libraries behind; the warning names them.
+	rows := lockfilesBehind(ws, []*ecoProject{web, vendored}, nil, nil, true)
+	if len(rows) != 1 || rows[0].Lockfile != "" || !rows[0].Edited || rows[0].Restore != "guget restore --file Web/libman.json" {
+		t.Fatalf("rows = %+v", rows)
 	}
-
-	// guget restore reports no lockfile for the LibMan row.
-	var stderr strings.Builder
-	r := &cliRuntime{stderr: &stderr, refresh: func(context.Context, lockfileRefresh, io.Writer) error { return nil }}
-	rows, code := r.refreshLockfiles(context.Background(), steps, []*ecoProject{web})
-	if code != ExitSuccess || len(rows) != 1 || rows[0].Lockfile != nil || rows[0].Ecosystem != "libman" {
-		t.Errorf("rows = %+v, code %d", rows, code)
-	}
-	if got := stderr.String(); got != "guget: restoring Web's LibMan libraries: libman restore\n" {
-		t.Errorf("stderr = %q", got)
+	warnings := lockfileWarnings(ws, rows, nil, true)
+	if want := "Guget changes manifests only and runs no package manager; to bring Web's LibMan libraries up to date, pass --restore, or run guget restore --file Web/libman.json later"; len(warnings) != 1 || warnings[0] != want {
+		t.Errorf("warnings = %q", warnings)
 	}
 }

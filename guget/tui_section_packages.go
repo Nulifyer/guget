@@ -353,17 +353,23 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
-		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.lockfileRowState(row) != "" || m.queuedReason(row) != "" || m.ctx.Saving && m.isUpdating(row)) {
-			// A row still waiting for its data, its lockfile, or its
-			// queued action turns with the footer's spinner, and so does a
-			// row whose update is being saved, from the key press on: an
-			// update that MSBuild must check first takes a moment, and the
-			// row shows it has started.
+		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.queuedReason(row) != "" || m.ctx.Saving && m.isUpdating(row)) {
+			// A row still waiting for its data or its queued action turns
+			// with the footer's spinner, and so does a row whose update is
+			// being saved, from the key press on: an update that MSBuild
+			// must check first takes a moment, and the row shows it has
+			// started.
 			icon = m.ctx.Spinner.View()
 		}
 
-		// name
+		// name; a move waiting for r is behind its lockfile too.
 		name := renderPackageName(row, nameW, selected)
+		pending := m.pendingMoveCell(row)
+		if pending != "" && !row.model().LockBehind {
+			r := *row.model()
+			r.LockBehind = true
+			name = renderNameCell(&r, nameW, selected)
+		}
 
 		current := ""
 		if !columns.hideCurrent {
@@ -378,7 +384,10 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 		line += prefix + icon + " " + name + current
 
 		// available version (merged compatible + latest)
-		if showAvail {
+		if showAvail && pending != "" {
+			// "1.4.0 on r": the update chosen, which r makes.
+			line += padRight(styleYellow.Render(truncate(pending, max(1, colAvail-1))), colAvail)
+		} else if showAvail {
 			line += padRight(renderAvailableCell(row, colAvail), colAvail)
 		}
 

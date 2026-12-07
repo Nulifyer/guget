@@ -81,6 +81,7 @@ type App struct {
 	confirmRemove confirmRemove
 	confirmUpdate confirmUpdate
 	confirmShown  confirmShown
+	confirmQuit   confirmQuit
 	ecoPicker     ecoVersionPicker
 	ecoChoice     ecoChooser
 	depTree       depTreeOverlay
@@ -136,19 +137,8 @@ type App struct {
 	// write; heldWatchChanges, those of them the watcher saw change while
 	// the commands ran.
 	refreshWrites, heldWatchChanges []string
-	// refreshSelection is the row the running lockfile job's reload
-	// selects (lockfileJob.selection); nil keeps the cursor's.
-	refreshSelection *reloadSelection
 	// runningSteps are the steps of the running lockfile job.
 	runningSteps []lockfileRefresh
-	// lockWaiting are saved changes whose lockfile commands wait for the
-	// running job; lockRunning, those the running job brings along
-	// (tui_lockfile_lane.go).
-	lockWaiting, lockRunning []lockfileEdit
-	// restoreWaiting is the restore r or R asked for while a lockfile job
-	// ran: the projects it restores and the key; it starts after it.
-	restoreWaiting    []*ecoProject
-	restoreWaitingKey string
 	// flash is a status set while a busy line covers the status row: the
 	// busy line shows it until flashUntil.
 	flash      string
@@ -219,7 +209,7 @@ func (m *App) overlays() []Overlay {
 	return []Overlay{
 		&m.depTree, &m.releaseNotes, &m.sources, &m.help,
 		&m.search, &m.ecoPicker, &m.ecoChoice,
-		&m.confirmRemove, &m.confirmUpdate, &m.confirmShown,
+		&m.confirmRemove, &m.confirmUpdate, &m.confirmShown, &m.confirmQuit,
 	}
 }
 
@@ -389,12 +379,17 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		cmds = append(cmds, m.handleShownWritten(msg))
 
 	case writeResultMsg:
-		// Lockfile commands the save starts belong to the key that saved.
 		m.actionKey, m.actionTitle = m.saveKey, m.saveTitle
 		m.ctx.Saving = false
-		lockWork := len(msg.moves)+len(msg.refreshes) > 0
 		if msg.written > 0 || len(msg.moves) > 0 || msg.err != nil {
 			m.forgetPlans()
+		}
+		if msg.err == nil {
+			// Moves inside the declared spec wait for the project's
+			// restore; nothing runs a tool until r or R.
+			for _, move := range msg.moves {
+				m.eco.moves = m.eco.moves.add(move)
+			}
 		}
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
@@ -404,10 +399,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.queuedRestore = nil
 			msg.selection = nil
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
-		} else if lockWork && msg.written == 0 {
-			// Only lockfile moves: nothing changes on screen until they
-			// run, after any job that runs; the row says so meanwhile.
-			m.deferLockfile(lockfileEdit{key: m.saveKey, title: m.saveTitle, subject: msg.movesSubject, eco: msg.eco, done: msg.movesDone, moves: msg.moves, refreshes: msg.refreshes, selection: msg.selection})
+		} else if len(msg.moves) > 0 && msg.written == 0 {
+			// Only lockfile moves: the row says it waits for r.
+			cmds = append(cmds, m.noticeStatus(msg.movesDone))
+			m.refreshDetail()
 		} else {
 			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
 			status := "✓ Saved"
@@ -419,20 +414,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			if msg.summary != "" {
 				status = msg.summary
 			}
-			waits := m.lockfileBusy() || len(m.lockWaiting) > 0
-			if msg.written > 0 && lockWork && waits {
-				// The edit is saved and shown now; its lockfile follows
-				// the running command, with the edits made meanwhile.
-				next := lockfilesText(append(slices.Clone(msg.moves), msg.refreshes...))
-				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")+"; "+next+" is updated next") {
-					logging.Info("Saved: %s; %s is updated next", strings.TrimPrefix(status, "✓ "), next)
-				}
-			} else if msg.written > 0 && lockWork {
-				// The lockfile commands that start now end the action's
-				// history entry with the whole result, lockfile included;
-				// a "Saved" line now would count the files before the
-				// lockfile.
-			} else if msg.written > 0 {
+			if msg.written > 0 {
 				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")) {
 					logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
 				}
@@ -442,23 +424,12 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.setStatus(status, false))
 			m.lastWriteNotice = m.ctx.StatusLine
 			m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
-			if msg.written > 0 && lockWork {
-				// The edit shows at once (the reload below); its lockfile
-				// commands run in the background.
-				done := msg.movesDone
-				if done == "" {
-					done = strings.TrimPrefix(status, "✓ ")
-				}
-				m.deferLockfile(lockfileEdit{key: m.saveKey, title: m.saveTitle, subject: msg.movesSubject, eco: msg.eco, done: done, saved: true, savedAs: msg.savedAs,
-					logged: waits, moves: msg.moves, refreshes: msg.refreshes, selection: msg.selection})
-			}
 		}
 		if msg.reload {
 			m.requestReload(reloadRequestedMsg{reason: "package files changed", selection: msg.selection, saveError: msg.err})
 		} else {
 			m.maybeStartQueuedReload()
 		}
-		cmds = append(cmds, m.pumpLockfiles())
 
 	case toolStepMsg:
 		m.handleToolStep(msg)
@@ -842,6 +813,11 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 	case "ctrl+x":
 		return m.dismissUpdateNotice()
 	case "ctrl+c":
+		if msg.String() == "q" {
+			// q asks first while lockfile moves wait for r; ctrl+c
+			// quits at once.
+			return m.pressQuit()
+		}
 		return ui.Quit
 
 	case "tab":
@@ -916,9 +892,6 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			if m.eco.refreshing == 0 {
 				return m.restoreEcoProjects([]*ecoProject{eco})
 			}
-			if m.editLockfileRunning() {
-				return m.waitRestore("r", []*ecoProject{eco})
-			}
 			return m.noticeStatus("r: " + m.refreshWait() + " is already running; esc stops it")
 		}
 		return m.restoreEverything("r")
@@ -980,8 +953,6 @@ func (m *App) escape() ui.Effect {
 	case len(m.toolJobs()) > 0:
 		// Stopping clears the queue too; q and ctrl+c also stop them.
 		return m.stopToolJobs()
-	case m.shown != nil && m.shown.writing:
-		return m.shownStopWrite()
 	case len(m.actionQueue) > 0:
 		n := m.clearActionQueue()
 		return m.setStatus("■ Cleared "+plural(n, "queued action"), false)

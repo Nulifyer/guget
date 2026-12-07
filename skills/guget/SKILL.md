@@ -22,7 +22,7 @@ Help lists every flag a command accepts, the fields its templates can use, what 
 
 The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
-NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager to restore a project (`npm install`, `uv sync`, `libman restore`), and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
+NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager only to restore a project (`npm install`, `uv sync`, `libman restore`), which also updates its lockfile, and to read a dependency graph no file holds, such as `go mod graph` or `mvn dependency:tree`. `add`, `update`, and `remove` edit manifests only unless you pass `--restore`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
 
 ## Inspect, change, verify
 
@@ -60,7 +60,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    guget update <package> --project <workspace> --all --dry-run --format json
    ```
 
-   The plan's `fixes` lists each way, best first: `lock-move` (in the lockfile alone), `bump-parent` (update the package requiring it; `major: true` past its declared range), and `override`. `chosen` marks the one `update` applies; `refused` says why the package manager cannot make one. Report the plan, especially a `major` or `override` fix, before applying it. Cargo and LibMan have no override, Go, Maven, Gradle, and NuGet no lockfile move, and pnpm, bun, yarn 1, PDM, and pip no lockfile move of one package. NuGet's `update` takes declared packages only: suggest `guget add` at the fixed version, which overrides it. A package with no known vulnerability is left alone (exit 0, a warning); every fix refused exits 4.
+   The plan's `fixes` lists each way, best first: `lock-move` (in the lockfile alone), `bump-parent` (update the package requiring it; `major: true` past its declared range), and `override`. `chosen` marks the one `update` applies; `refused` says why the package manager cannot make one. A chosen `lock-move` is made only with `--restore`; without it nothing changes and `lockfilesBehind` names the command that makes it. Report the plan, especially a `major` or `override` fix, before applying it. Cargo and LibMan have no override, Go, Maven, Gradle, and NuGet no lockfile move, and pnpm, bun, yarn 1, PDM, and pip no lockfile move of one package. NuGet's `update` takes declared packages only: suggest `guget add` at the fixed version, which overrides it. A package with no known vulnerability is left alone (exit 0, a warning); every fix refused exits 4.
 
    To learn why a package is installed, ask for the paths from each project's declared packages to it:
 
@@ -147,7 +147,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - `update` takes at most one of `--version`, `--latest` (the latest stable version, like `a`), `--latest-stable` (the same), or `--latest-compatible` (`--update-target compatible-stable`). With none, it writes the update target, like `u`.
    - `--update-target` works only without those flags.
    - Each declaration gets its own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
-   - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`; a pinned range moves only inside itself and is skipped and counted when nothing newer is inside it. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
+   - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`; a pinned range moves only inside itself and is skipped and counted when nothing newer is inside it. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end and makes the moves inside declared ranges. Without it, one warning counts the lockfiles left behind and another names the in-range updates that did not change; `lockfilesBehind` merges every project's entries. Preview it with `--dry-run` and confirm the user wants every package moved.
 
    **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`). An exact version a tool writes by default, npm `1.2.3` or Python `==1.2.3`, is not a pin: it moves with every update and stays exact.
    - `update --all` skips them in every ecosystem (operation `skip (pinned)`, counted in `skipped`).
@@ -155,7 +155,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - Pass `--include-pinned` only when the user asked to move pins; the pin's form stays.
 
    **Pinned ranges** (`held: true`; the full list is in `guget help update`). Someone narrowed the range on purpose, so treat it as a pin.
-   - Without a version flag, `update` moves it only inside the range and keeps its form (`~5.4.2` to `~5.4.5`), or moves only the lockfile when the range already allows the version.
+   - Without a version flag, `update` moves it only inside the range and keeps its form (`~5.4.2` to `~5.4.5`), or moves only the lockfile when the range already allows the version, which takes `--restore`.
    - A version past the range (`--latest`, `--version`, or nothing newer inside) is skipped by `--all` (`skip (pinned)`) and refused with exit 4 for `--file`. `--include-pinned` rewrites the range in its own form (`~5.4.2` to `~7.0.2`). Use it only when the user asked to go past the range.
    - A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: report the refusal and that the range must be edited by hand.
 
@@ -184,9 +184,11 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
      - A project whose `packages.lock.json` is in locked mode is restored with `--force-evaluate`, which regenerates the lockfile. Report regenerated lockfiles as changed.
      - On a change, `--interactive` requires `--restore`. Use interactive authentication only when authorized and attached to a terminal.
    - **Other ecosystems:**
-     - `add`, `update`, and `remove` edit the manifest, then bring its lockfile along with the package manager's lockfile-only command (`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`, `cargo update --workspace`, `uv lock`, `go mod tidy`, ...), which runs no install scripts. The plan lists it as a `refresh lockfile` row with the lockfile as its path; a dry run runs nothing. Gradle and LibMan projects, and projects without a lockfile, get no lockfile update. If it fails, the edit stays, the command exits 6, and `error` names the lockfile that is behind and how to bring it along; report both. A warning names the project, and `--restore` runs that ecosystem's restore instead, as `guget restore` does. For npm-family and Python projects that install runs the packages' install scripts and builds; ask before adding `--restore` there unless the user asked to install. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
-     - Exception: an `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package runs the package manager's one-package update (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`) and leaves the manifest unchanged. The plan row's operation is `update lockfile`; a failure exits 6. For Poetry, PDM, and npm, which take no version, `update --version` asks the registry first whether the tool would choose that version.
-     - Without `--restore`, report that the packages are not installed (no `node_modules` or environment update), and for Gradle, LibMan, or a project without a lockfile, that the lockfile or library files are behind.
+     - Without `--restore`, `add`, `update`, and `remove` edit manifests only and run no package manager. The lockfile of each edited project stays behind, and a warning names it and the `guget restore` command that brings it up to date.
+     - Read `lockfilesBehind` in the JSON document: one entry per project left behind, with `ecosystem`, `project`, `projectPath`, `lockfile` (empty for a project without one, such as LibMan), `edited` (the command edited its manifests), `pendingMoves`, and `restore` (the command that brings the lockfile up to date). It is always present, `[]` when nothing is behind or with `--restore`. .NET projects are left out.
+     - An `update` inside the declared range of a Cargo, uv, Poetry, PDM, or npm project whose lockfile records the package is the package manager's one-package move (`cargo update --precise`, `uv lock --upgrade-package`, `poetry update`, `pdm update`, `npm update`). It changes only the lockfile and leaves the manifest unchanged; the plan row's operation is `update lockfile`. Without `--restore` it writes nothing, prints `no files changed: the update moves only lockfiles, which takes --restore`, has `status` `unchanged`, and exits 0. Each such move is in `pendingMoves`, with the `command` that makes it. A later `guget restore` does not make the move, because the CLI keeps no state: rerun the update with `--restore`. For Poetry, PDM, and npm, which take no version, `update --version` asks the registry first whether the tool would choose that version.
+     - Pass `--restore` to update lockfiles and install: guget edits, then restores each touched project once, as `guget restore` does, and makes the waiting moves as part of it. The changed lockfiles are listed in `changed`. A failed restore exits 6. For npm-family and Python projects that install runs the packages' install scripts and builds; ask before adding `--restore` there unless the user asked to install or to update the lockfile. For LibMan, which has no lockfile, `--restore` runs `libman restore`, which puts the library files on disk.
+     - Without `--restore`, report that the lockfiles in `lockfilesBehind` are behind and the packages are not installed (no `node_modules` or environment update), and report every move in `pendingMoves` as not made, with its `command`.
 
 5. Inspect package state again after applying. Confirm the requested version took effect in each selected framework or manifest, and identify effects through shared owners. Report changed files and restore or lockfile results separately. A successful dry run proves nothing changed. A restore or output failure can follow a successful file edit; inspect state before retrying.
 
@@ -196,10 +198,10 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    # Use --all instead of --file only when the request covers the workspace.
    ```
 
-   - **What `restore` does:** it makes each project ready to build with its own package manager. For a .NET project, `dotnet restore`. For npm, pnpm, Yarn, and Bun, the tool's `install`, once at a workspace root, which fills `node_modules`, updates the lockfile when needed, and runs install scripts. For uv, Poetry, and PDM, `uv sync`, `poetry install`, or `pdm install`, which build packages as needed. For Cargo and Go, the lockfile update then `cargo fetch` or `go mod download`, which run no code. A requirements-only Python project and a Gradle build get their lockfile update; Maven runs nothing. For a `libman.json`, `libman restore`. `guget restore --help` lists the commands. `--all` restores every project; `--ecosystem` keeps only the named ecosystems. Because npm-family and Python restores run project code, run them only when the user asked to install or restore.
+   - **What `restore` does:** it makes each project ready to build with its own package manager. For a .NET project, `dotnet restore`. For npm, pnpm, Yarn, and Bun, the tool's `install`, once at a workspace root, which fills `node_modules`, updates the lockfile when needed, and runs install scripts. For uv, Poetry, and PDM, `uv sync`, `poetry lock` then `poetry install`, or `pdm install`, which build packages as needed. For Cargo and Go, the lockfile update then `cargo fetch` or `go mod download`, which run no code. A requirements-only Python project and a Gradle build get their lockfile update; Maven runs nothing. For a `libman.json`, `libman restore`. `guget restore --help` lists the commands. `--all` restores every project; `--ecosystem` keeps only the named ecosystems. Because npm-family and Python restores run project code, run them only when the user asked to install or restore.
    - **Exit 4:** LibMan libraries copied without a `libman.json`, a project whose package manager guget has no restore for (Deno, requirements files with no lockfile), or nothing to restore at all.
    - **NuGet lockfiles:** `restore` alone never adds `--force-evaluate`, so a locked lockfile made stale by an outside edit fails with NU1004.
-   - **Exit 6:** a failed project or lockfile does not stop the others; the command exits 6.
+   - **Exit 6:** a failed project does not stop the others; the command exits 6.
 
 ## Output and failures
 
@@ -222,7 +224,7 @@ Every JSON document has `schemaVersion`, `command`, `status`, `error`, and `warn
   - `results` for `search`;
   - `changes` for `add`, `update`, and `remove`;
   - `settings` for `config show`.
-- **Change documents** also have `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, and `unrecovered`.
+- **Change documents** also have `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, and `lockfilesBehind`.
 - **`status`** is one of `ok`, `partial`, `dry-run`, `changed`, `unchanged`, `refused`, `invalid`, `failed`, `timed-out`, or `interrupted`.
 - **Failures:** with `--format json`, a failure after parsing still writes the document with `error` set. Usage errors print only to stderr.
 
@@ -230,13 +232,13 @@ Treat output files as results to verify, not as evidence that an edit succeeded.
 
 | Exit | Meaning and action |
 |---|---|
-| 0 | Success, including no change needed, an empty search, or an unreferenced `show`. Verify the change took effect. |
+| 0 | Success, including no change needed, an empty search, an unreferenced `show`, or an update inside the declared range without `--restore`, which changes nothing. Verify the change took effect. |
 | 1 | Usage or invalid input: unknown flag, conflicting flags, invalid version or template, unknown `--source` or `--kind`, `--source` for an ecosystem without sources to choose, or a `--file` that is not a discovered project. Correct the invocation. |
 | 2 | Workspace or evaluation failure: bad `--project`, no projects, or dotnet/MSBuild failure. Resolve the workspace. |
 | 3 | Source, authentication, or metadata failure, including no source or registry supplying the package. Preserve useful prior artifacts. |
 | 4 | Edit refused. NuGet causes: ownership, an exact pin, a shared file's sources, or version-selection policy. Other causes: a version past a pinned range without `--include-pinned`, a package several ecosystems declare, a declaration guget cannot edit or remove, an add of an unpublished version or an already declared package, a search that needs `--ecosystem`, a command for NuGet with NuGet turned off, or nothing to restore. Report the refusal. |
 | 5 | Write or rollback failure, or an unusable `--output`. Inspect changed paths and recovery state. |
-| 6 | Restore or lockfile update failed. Files may already have changed. |
+| 6 | Restore failed. Files may already have changed. |
 | 7 | Partial result. Preserve data and report warnings; judge whether it supports the next action. |
 | 124 | A time limit expired: `--timeout`, or the 30-second default for `search` and for metadata fetching in `list`, `add`, and `update`. Retry with a longer `--timeout` if appropriate. |
 | 130 | Interrupted. Inspect results before retrying a change. |

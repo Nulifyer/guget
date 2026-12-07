@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +15,9 @@ import (
 )
 
 // An update inside the declared requirement is the package manager's own
-// lockfile move (cargo update --precise here): the CLI and the TUI run it
-// through toolrun and leave the manifest alone. These tests put a fake
+// lockfile move (cargo update --precise here). Neither the CLI nor the TUI
+// runs it at the update: the manifest stays as written, and the move waits
+// for a restore (--restore, r or R), which makes it. These tests put a fake
 // cargo on PATH that records how it was run.
 
 const moveManifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = \"1.0.190\"\n"
@@ -74,7 +74,7 @@ func recordedCalls(t *testing.T, calls string) []string {
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 
-func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
+func TestCLIUpdateInRangeWaitsForRestore(t *testing.T) {
 	resetEcosystemsAfter(t)
 	root, calls := cargoMoveWorkspace(t, "record")
 	manifest, lockfile := filepath.Join(root, "Cargo.toml"), filepath.Join(root, "Cargo.lock")
@@ -85,10 +85,7 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 	if code != ExitSuccess {
 		t.Fatalf("dry run: code %d: %s", code, stderr)
 	}
-	var plan planDocument
-	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
-		t.Fatal(err)
-	}
+	plan := decodePlan(t, stdout)
 	want := nuget.PlanRow{Operation: "update lockfile", Package: "serde", Version: "1.0.200", Path: lockfile}
 	if len(plan.Changes) != 1 || plan.Changes[0] != want {
 		t.Fatalf("dry-run changes = %+v, want %+v", plan.Changes, want)
@@ -97,30 +94,48 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 		t.Fatalf("the dry run ran %q", got)
 	}
 
-	// The update runs cargo's move in the lockfile's directory.
+	// Without --restore nothing runs and nothing is written; the document
+	// says what waits, and the command that makes it. It exits 0.
 	code, stdout, stderr = runHermetic(t, append(args, "--version", "1.0.200")...)
 	if code != ExitSuccess {
 		t.Fatalf("update: code %d: %s", code, stderr)
 	}
-	plan = planDocument{}
-	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
-		t.Fatal(err)
+	if got := recordedCalls(t, calls); got != nil {
+		t.Fatalf("cargo ran %q", got)
 	}
-	if plan.Status != "changed" || len(plan.Changed) != 1 || plan.Changed[0] != lockfile {
-		t.Errorf("status %q, changed %q; want the lockfile", plan.Status, plan.Changed)
+	plan = decodePlan(t, stdout)
+	move := pendingMoveRow{Package: "serde", Version: "1.0.200", Command: "guget update serde --version 1.0.200 --file Cargo.toml --restore"}
+	if plan.Status != "unchanged" || len(plan.Changed) != 0 || len(plan.LockfilesBehind) != 1 || plan.LockfilesBehind[0].Edited ||
+		plan.LockfilesBehind[0].Lockfile != lockfile || len(plan.LockfilesBehind[0].PendingMoves) != 1 || plan.LockfilesBehind[0].PendingMoves[0] != move {
+		t.Errorf("status %q, changed %q, lockfilesBehind %+v", plan.Status, plan.Changed, plan.LockfilesBehind)
 	}
-	if got, want := recordedCalls(t, calls), []string{root + "\tcargo update -p serde@1.0.193 --precise 1.0.200"}; strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("cargo ran %q, want %q", got, want)
+	if !strings.Contains(stderr, "no files changed: the update moves only lockfiles, which takes --restore") ||
+		!strings.Contains(stderr, "Make the move with: "+move.Command) {
+		t.Errorf("stderr:\n%s", stderr)
 	}
 	if data, _ := os.ReadFile(manifest); string(data) != moveManifest {
 		t.Errorf("Cargo.toml changed:\n%s", data)
 	}
-	if strings.Contains(stderr, "--restore") {
-		t.Errorf("a lockfile move needs no lockfile hint: %s", stderr)
+
+	// With --restore the move runs, then the restore, in the lockfile's
+	// directory.
+	code, stdout, stderr = runHermetic(t, append(args, "--version", "1.0.200", "--restore")...)
+	if code != ExitSuccess {
+		t.Fatalf("update --restore: code %d: %s", code, stderr)
+	}
+	plan = decodePlan(t, stdout)
+	if plan.Status != "changed" || len(plan.Changed) != 1 || plan.Changed[0] != lockfile || plan.Restore != "succeeded" || len(plan.LockfilesBehind) != 0 {
+		t.Errorf("status %q, changed %q, restore %q, behind %+v", plan.Status, plan.Changed, plan.Restore, plan.LockfilesBehind)
+	}
+	wantRuns := []string{root + "\tcargo update -p serde@1.0.193 --precise 1.0.200", root + "\tcargo update --workspace", root + "\tcargo fetch"}
+	if got := recordedCalls(t, calls); strings.Join(got, "\n") != strings.Join(wantRuns, "\n") {
+		t.Errorf("cargo ran %q, want %q", got, wantRuns)
+	}
+	if data, _ := os.ReadFile(manifest); string(data) != moveManifest {
+		t.Errorf("Cargo.toml changed:\n%s", data)
 	}
 
-	// Past the requirement the manifest moves, and Cargo.lock follows the
-	// edit with cargo's lockfile-only update.
+	// Past the requirement the manifest moves, and nothing runs.
 	code, _, stderr = runHermetic(t, append(args, "--version", "2.0.0")...)
 	if code != ExitSuccess {
 		t.Fatalf("update past the requirement: code %d: %s", code, stderr)
@@ -128,32 +143,30 @@ func TestCLIUpdateMovesTheLockfileInRange(t *testing.T) {
 	if data, _ := os.ReadFile(manifest); !strings.Contains(string(data), `serde = "2.0.0"`) {
 		t.Errorf("Cargo.toml:\n%s", data)
 	}
-	if got := recordedCalls(t, calls); len(got) != 2 || got[1] != root+"\tcargo update --workspace" {
-		t.Errorf("cargo ran %q; want the move, then cargo update --workspace", got)
+	if got := recordedCalls(t, calls); len(got) != len(wantRuns) {
+		t.Errorf("cargo ran %q after the edit", got[len(wantRuns):])
 	}
 }
 
-func TestCLIUpdateLockfileMoveFailureExitsAsALockfileFailure(t *testing.T) {
+func TestCLIUpdateInRangeRestoreFailureExitsAsARestoreFailure(t *testing.T) {
 	resetEcosystemsAfter(t)
 	root, _ := cargoMoveWorkspace(t, "fail")
-	code, stdout, stderr := runHermetic(t, "update", "serde", "--project", root, "--file", "Cargo.toml", "--version", "1.0.200", "--format", "json")
+	code, stdout, stderr := runHermetic(t, "update", "serde", "--project", root, "--file", "Cargo.toml", "--version", "1.0.200", "--restore", "--format", "json")
 	if code != ExitRestore {
 		t.Fatalf("code %d, want %d: %s", code, ExitRestore, stderr)
 	}
-	var plan planDocument
-	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
-		t.Fatal(err)
-	}
-	if plan.Status != "failed" || len(plan.Changed) != 0 || plan.Error == nil {
-		t.Errorf("status %q, changed %q, error %v", plan.Status, plan.Changed, plan.Error)
+	plan := decodePlan(t, stdout)
+	if plan.Restore != "failed" || len(plan.Changed) != 0 || plan.Error == nil {
+		t.Errorf("restore %q, changed %q, error %v", plan.Restore, plan.Changed, plan.Error)
 	}
 }
 
-// u inside the requirement runs the move as a lockfile job: the footer
-// shows the command, and the status names the package and lockfile.
-func TestTUIUpdateMovesTheLockfileInRange(t *testing.T) {
+// u inside the requirement runs nothing: the row says the lockfile is
+// behind and which key makes the move, and r makes it with the restore.
+func TestTUIUpdateInRangeWaitsForR(t *testing.T) {
 	root, calls := cargoMoveWorkspace(t, "record")
 	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 160, 40
 	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
 	projects, warnings := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	if len(projects) != 1 {
@@ -175,19 +188,41 @@ func TestTUIUpdateMovesTheLockfileInRange(t *testing.T) {
 	if !ok || written.err != nil || written.written != 0 || len(written.moves) != 1 {
 		t.Fatalf("write result = %+v", written)
 	}
-	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(written))
-	if !ok {
-		t.Fatalf("no lockfile job started; status %q", m.ctx.StatusLine)
+	m.HandleEvent(written)
+	if m.refreshJob != nil || m.eco.refreshing != 0 {
+		t.Fatal("u started a tool job")
 	}
-	if got := recordedCalls(t, calls); len(got) != 1 || got[0] != root+"\tcargo update -p serde@1.0.193 --precise 1.0.200" {
-		t.Errorf("cargo ran %q", got)
+	if got := recordedCalls(t, calls); got != nil {
+		t.Fatalf("cargo ran %q", got)
+	}
+	if status := m.ctx.StatusLine; !strings.Contains(status, "serde 1.0.200 waits for r") || !strings.Contains(status, "nothing ran yet") {
+		t.Errorf("status = %q", status)
+	}
+	m.rebuildPackageRows()
+	frame := text.Strip(m.Render().Content)
+	if !strings.Contains(frame, "1.0.200 on r") || !strings.Contains(frame, "lock") || !strings.Contains(frame, "1 move waits") {
+		t.Errorf("the row and the footer do not say the move waits:\n%s", frame)
+	}
+	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(m.packages.rows[rowNamed(t, m, "serde")]))), " ")
+	for _, want := range []string{"Lockfile behind: waits for r", "Nothing ran yet. serde 1.0.200 is inside the requested range, so only Cargo.lock moves; the manifest stays as written.",
+		"Press r to restore the project with cargo update -p serde@1.0.193 --precise 1.0.200 && cargo update --workspace && cargo fetch, which makes the move."} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("the detail panel lacks %q:\n%s", want, detail)
+		}
+	}
+
+	// r makes the move as part of the restore: one step, the move first.
+	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'})))
+	if !ok {
+		t.Fatalf("r started no restore; status %q", m.ctx.StatusLine)
+	}
+	want := []string{root + "\tcargo update -p serde@1.0.193 --precise 1.0.200", root + "\tcargo update --workspace", root + "\tcargo fetch"}
+	if got := recordedCalls(t, calls); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("cargo ran %q, want %q", got, want)
 	}
 	m.HandleEvent(refreshed)
-	if m.ctx.StatusLine != "✓ Updated serde to 1.0.200 in Cargo.lock" {
-		t.Errorf("status = %q", m.ctx.StatusLine)
-	}
-	if m.eco.refreshing != 0 || m.refreshJob != nil {
-		t.Error("the lockfile job did not end")
+	if len(m.eco.moves) != 0 {
+		t.Errorf("moves left after r: %+v", m.eco.moves)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); string(data) != moveManifest {
 		t.Errorf("Cargo.toml changed:\n%s", data)
@@ -271,8 +306,8 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	if effect == nil {
 		t.Fatalf("confirming did nothing: %q", m.ctx.StatusLine)
 	}
-	// The edit brings Cargo.lock along right after, lockfile only.
-	if written, ok := effect().(writeResultMsg); !ok || written.err != nil || written.written != 1 || len(written.moves) != 0 || len(written.refreshes) != 1 || written.refreshes[0].String() != "cargo update --workspace" {
+	// The edit changes Cargo.toml only.
+	if written, ok := effect().(writeResultMsg); !ok || written.err != nil || written.written != 1 || len(written.moves) != 0 {
 		t.Fatalf("write result = %+v", written)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); !strings.Contains(string(data), `serde = "=2.0.0"`) {
@@ -283,9 +318,9 @@ func TestTUIUpdateAsksBeforeMovingAnExactPin(t *testing.T) {
 	}
 }
 
-// Ctrl+U moves a lockfile as u does; the command is a step of the run's
-// one history entry, and the run's summary replaces the move's own.
-func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
+// Ctrl+U runs no tool: a move inside the requirement waits for r, and the
+// summary says so.
+func TestCtrlURunsNoToolAndLeavesTheMoveForR(t *testing.T) {
 	root, calls := cargoMoveWorkspace(t, "record")
 	m, _, _ := newActionTestApp(t, "")
 	m.send = nil
@@ -298,38 +333,26 @@ func TestCtrlUMovesALockfileAsOneHistoryEntry(t *testing.T) {
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages
-	// The clock stands still, so the run takes no time even under -race.
-	now := time.Now()
-	m.clock = func() time.Time { return now }
 
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	written, ok := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))().(shownWrittenMsg)
-	if !ok || len(written.runs) != 1 || len(written.changed) != 0 {
+	if !ok || len(written.moves) != 1 || len(written.changed) != 0 {
 		t.Fatalf("write result = %+v", written)
 	}
-	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(written))
-	if !ok {
-		t.Fatal("no lockfile job started")
+	m.HandleEvent(written)
+	if m.refreshJob != nil || m.eco.refreshing != 0 {
+		t.Fatal("Ctrl+U started a tool job")
 	}
-	if !strings.Contains(text.Strip(m.renderFooter()), "ctrl+u 1/1 · serde") {
-		t.Errorf("running line:\n%s", text.Strip(m.renderFooter()))
-	}
-	m.HandleEvent(refreshed)
-	if got := recordedCalls(t, calls); len(got) != 1 || !strings.Contains(got[0], "cargo update -p serde@1.0.193 --precise 1.0.200") {
+	if got := recordedCalls(t, calls); got != nil {
 		t.Errorf("cargo ran %q", got)
 	}
-	// The move brought Cargo.lock along: no hint to update it. A run under a
-	// second says no time.
-	if m.ctx.StatusLine != "✓ Updated 1 package (Cargo 1)" || m.shown != nil {
-		t.Fatalf("status %q", m.ctx.StatusLine)
+	if status := m.ctx.StatusLine; !strings.Contains(status, "1 waits for r") || m.shown != nil {
+		t.Fatalf("status %q", status)
 	}
-	var entries []string
-	for _, entry := range m.ctx.Log {
-		if entry.action != nil {
-			entries = append(entries, entry.action.View().Text(m.historyFormat(), 0))
-		}
+	if len(m.eco.moves) != 1 || m.eco.moves[0].name != "serde" || m.eco.moves[0].version != "1.0.200" {
+		t.Errorf("moves = %+v", m.eco.moves)
 	}
-	if len(entries) != 1 || !strings.Contains(entries[0], "cargo update -p serde@1.0.193 --precise 1.0.200") {
-		t.Fatalf("history entries:\n%s", strings.Join(entries, "\n---\n"))
+	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); string(data) != moveManifest {
+		t.Errorf("Cargo.toml changed:\n%s", data)
 	}
 }

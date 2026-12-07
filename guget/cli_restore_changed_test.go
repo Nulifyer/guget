@@ -18,6 +18,11 @@ type changedRecorder struct {
 
 func (changedRecorder) ID() ecosystem.ID { return ecosystem.PyPI }
 
+// Wants and Load find nothing again, so the project stays as it was.
+func (changedRecorder) Wants(string) bool { return false }
+
+func (changedRecorder) Load(string, []string) ([]ecosystem.Project, []string) { return nil, nil }
+
 func (a changedRecorder) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
 	*a.changed = append(*a.changed, slices.Clone(req.Changed))
 	return ecosystem.RestoreLockfiles(req, func(ecosystem.Project, []int) ([]ecosystem.Command, bool) {
@@ -30,20 +35,18 @@ func (a changedRecorder) Restore(req ecosystem.RestoreRequest) []ecosystem.Resto
 // does, so NuGet restores the projects reading a written file.
 func TestEcoMutationRestoreIsToldTheWrittenFiles(t *testing.T) {
 	var requests [][]string
-	p := &ecoProject{adapter: changedRecorder{changed: &requests}, project: ecosystem.Project{Manifest: "/w/manifest", Lockfile: "/w/lockfile", Tool: "tool"}}
+	p := &ecoProject{adapter: changedRecorder{changed: &requests}, project: ecosystem.Project{Ecosystem: ecosystem.PyPI, Manifest: "/w/manifest", Lockfile: "/w/lockfile", Tool: "tool"}}
 	projects := []*ecoProject{p}
-	steps := planEcoRestore(projects, projects, nil)
-	if len(steps) != 1 {
-		t.Fatalf("steps = %+v", steps)
-	}
 	var commands []string
 	r := &cliRuntime{stdout: io.Discard, stderr: io.Discard, refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
 		commands = append(commands, step.String())
 		return nil
 	}}
-	plan := r.ecoMutationPlan(nil, nil, steps, projects, projects, false)
-	if plan.restore == nil {
-		t.Fatal("the plan has no restore")
+	doc := &planDocument{Workspace: "/w"}
+	args := cliArgs{bools: map[string]bool{"restore": true}}
+	plan, notes := r.ecoMutationPlan(doc, args, nil, nil, projects, projects, nil, false)
+	if plan.restore == nil || len(notes) > 0 {
+		t.Fatalf("restore %v, notes %q", plan.restore != nil, notes)
 	}
 	written := []string{"/w/manifest", "/w/Directory.Packages.props"}
 	if _, code := plan.restore(context.Background(), written); code != ExitSuccess {

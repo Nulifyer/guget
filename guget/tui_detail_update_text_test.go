@@ -40,9 +40,9 @@ func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
 
 // An update the package manager makes in the lockfile alone says so: the
 // lockfile moves and the manifest keeps its requirement. u's target stays
-// inside the requirement here because serde 2.0.0 needs a newer Rust. The a
-// key, which leaves the requirement, still rewrites the manifest, and Guget
-// brings the lockfile along after it.
+// inside the requirement here because serde 2.0.0 needs a newer Rust; the
+// move waits for r. The a key, which leaves the requirement, rewrites the
+// manifest alone, and r brings the lockfile along.
 func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"Cargo.toml": moveManifest,
@@ -52,8 +52,8 @@ func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	p := row.eco.project()
 	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
 	for _, want := range []string{
-		"Press u to update Cargo.lock to 1.0.200; Cargo.toml stays 1.0.190.",
-		"Press a to rewrite 1.0.190 to 2.0.0 in Cargo.toml. Guget then updates Cargo.lock.",
+		"Press u to move Cargo.lock to 1.0.200 with the next r; Cargo.toml stays 1.0.190.",
+		"Press a to rewrite 1.0.190 to 2.0.0. Only Cargo.toml changes. Then r runs cargo update --workspace && cargo fetch to update Cargo.lock.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("text lacks %q:\n%s", want, got)
@@ -64,8 +64,8 @@ func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	}
 }
 
-// pnpm's lockfile refresh loads the project's .pnpmfile.cjs, and the
-// Updating text says so: guget cannot skip it without a wrong lockfile.
+// pnpm's install loads the project's .pnpmfile.cjs, and the Updating text
+// says so where it names the command r runs.
 func TestDetailUpdateTextNamesThePnpmfile(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"web/package.json":   `{"name":"web","packageManager":"pnpm@9.0.0","dependencies":{"lodash":"^4.17.20"}}`,

@@ -20,9 +20,12 @@ import (
 // through each adapter's Restorer with every loaded project of that
 // adapter in the request, asking for the install that makes each project
 // ready to build (ecosystem.RestoreRequest.Install): npm install, uv sync.
-// NuGet then restores the projects an edit affects through
-// ProjectReference and adds --force-evaluate for their locked-mode lock
-// files. runRestorePlan runs the steps, each through internal/toolrun.
+// It brings each lockfile up to date, and makes the moves inside declared
+// specs that update asked for (ecosystem.WithMoves). NuGet then restores
+// the projects an edit affects through ProjectReference and adds
+// --force-evaluate for their locked-mode lock files. runRestorePlan runs
+// the steps, each through internal/toolrun. Nothing else in the CLI runs a
+// package manager.
 
 // cliRestoreStep is a planned restore step as the CLI runs and reports it.
 type cliRestoreStep struct {
@@ -34,29 +37,23 @@ type cliRestoreStep struct {
 	requested bool
 }
 
-// refresh is s in the form lockfileHint and cliRuntime.refresh take.
+// refresh is s in the form cliRuntime.refresh takes.
 func (s cliRestoreStep) refresh() lockfileRefresh {
 	return refreshOf(&ecoProject{project: s.project}, s.RestoreStep)
-}
-
-func refreshesOf(steps []cliRestoreStep) []lockfileRefresh {
-	out := make([]lockfileRefresh, len(steps))
-	for i, s := range steps {
-		out[i] = s.refresh()
-	}
-	return out
 }
 
 // planAdapterRestore asks adapter's Restorer for the steps that restore
 // projects[requested], and whatever changed affects among projects (every
 // project the adapter loaded). Each step is named by its first project.
 func planAdapterRestore(adapter ecosystem.Adapter, projects []ecosystem.Project, requested []int, changed []string) []cliRestoreStep {
-	return planAdapterRestoreEdited(adapter, projects, requested, changed, nil)
+	return planAdapterRestoreEdited(adapter, projects, requested, changed, nil, nil)
 }
 
 // planAdapterRestoreEdited is planAdapterRestore with the dependencies
-// guget edited in each project (ecosystem.RestoreRequest.Edited).
-func planAdapterRestoreEdited(adapter ecosystem.Adapter, projects []ecosystem.Project, requested []int, changed []string, edited map[int][]int) []cliRestoreStep {
+// guget edited in each project (ecosystem.RestoreRequest.Edited), and the
+// moves each step makes as part of it (ecosystem.WithMoves). A requested
+// project with moves but no step of its own gets a step of the moves.
+func planAdapterRestoreEdited(adapter ecosystem.Adapter, projects []ecosystem.Project, requested []int, changed []string, edited map[int][]int, moves pendingMoves) []cliRestoreStep {
 	restorer, ok := adapter.(ecosystem.Restorer)
 	if !ok || len(requested) == 0 {
 		return nil
@@ -65,8 +62,25 @@ func planAdapterRestoreEdited(adapter ecosystem.Adapter, projects []ecosystem.Pr
 	for _, i := range requested {
 		asked[projects[i].Manifest] = true
 	}
+	steps := restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed, Edited: edited, Install: true})
+	for _, i := range requested {
+		manifest := projects[i].Manifest
+		covered := slices.ContainsFunc(steps, func(step ecosystem.RestoreStep) bool { return slices.Contains(step.Manifests, manifest) })
+		if !covered && len(moves.covering([]string{manifest})) > 0 {
+			steps = append(steps, ecosystem.LockfileStep(projects[i], nil))
+		}
+	}
 	var out []cliRestoreStep
-	for _, step := range restorer.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: requested, Changed: changed, Edited: edited, Install: true}) {
+	for _, step := range steps {
+		var commands [][]ecosystem.Command
+		seen := map[string]bool{}
+		for _, move := range moves.covering(step.Manifests) {
+			if key := ecosystem.CommandsKey(move.commands); !seen[key] {
+				seen[key] = true
+				commands = append(commands, move.commands)
+			}
+		}
+		step = ecosystem.WithMoves(adapter, step, commands)
 		if len(step.Commands) == 0 || len(step.Manifests) == 0 {
 			continue
 		}
@@ -115,18 +129,14 @@ func planNuGetRestore(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProj
 	return planAdapterRestore(adapter, projects, requested, changed)
 }
 
-// planEcoRestore plans the restore of targets, projects of the other
+// planEcoRestoreEdited plans the restore of targets, projects of the other
 // ecosystems, through each adapter's Restorer with every one of projects
-// that adapter loaded in the request. Projects sharing a lockfile share a
-// step, and the steps keep the order of targets: each comes where its
-// first project does.
-func planEcoRestore(projects, targets []*ecoProject, changed []string) []cliRestoreStep {
-	return planEcoRestoreEdited(projects, targets, changed, nil)
-}
-
-// planEcoRestoreEdited is planEcoRestore telling each adapter which
-// dependencies of each project pending says guget edited.
-func planEcoRestoreEdited(projects, targets []*ecoProject, changed []string, pending pendingChanges) []cliRestoreStep {
+// that adapter loaded in the request, telling it which dependencies of
+// each project pending says guget edited. Projects sharing a lockfile
+// share a step, and the steps keep the order of targets: each comes where
+// its first project does. Each step makes the moves inside declared specs
+// that wait for its projects.
+func planEcoRestoreEdited(projects, targets []*ecoProject, changed []string, pending pendingChanges, moves pendingMoves) []cliRestoreStep {
 	type group struct {
 		adapter   ecosystem.Adapter
 		projects  []ecosystem.Project
@@ -168,7 +178,7 @@ func planEcoRestoreEdited(projects, targets []*ecoProject, changed []string, pen
 	}
 	var steps []cliRestoreStep
 	for _, g := range groups {
-		steps = append(steps, planAdapterRestoreEdited(g.adapter, g.projects, g.requested, changed, g.edited)...)
+		steps = append(steps, planAdapterRestoreEdited(g.adapter, g.projects, g.requested, changed, g.edited, moves)...)
 	}
 	slices.SortStableFunc(steps, func(a, b cliRestoreStep) int {
 		return cmp.Compare(position[a.Manifests[0]], position[b.Manifests[0]])

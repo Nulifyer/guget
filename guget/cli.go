@@ -170,7 +170,7 @@ func init() {
 
 // mutationLockfileNote is what add, update, and remove do to lockfiles,
 // as the TUI's edits do.
-const mutationLockfileNote = "After an edit of another ecosystem's manifest, guget brings its lockfile along with the package manager's lockfile-only command, as the TUI does: npm install --package-lock-only --ignore-scripts --no-audit --no-fund, pnpm install --lockfile-only, cargo update --workspace, uv lock, poetry lock, go mod tidy, and so on. It runs no install scripts and installs nothing, except that Yarn 1, which has no lockfile-only mode, fills node_modules; the plan lists it as refresh lockfile, and a dry run runs nothing. Gradle's lock update, which runs the build script, and LibMan's restore wait for guget restore, and a .NET project's edit for dotnet restore. --restore runs the full restore in its place. A failed lockfile update keeps the edit and exits 6."
+const mutationLockfileNote = "Without --restore, guget edits manifests only and runs no package manager: the lockfiles of the projects it edits stay behind until a restore, and the JSON's lockfilesBehind lists them. An update inside the declared range (npm update, cargo update --precise, uv lock --upgrade-package) changes only the lockfile, so without --restore it writes nothing, exits 0, and lockfilesBehind names the command that makes it. With --restore, guget runs each edited project's restore once, which updates its lockfile and makes those moves: npm install (or one npm update naming the moved packages), uv sync, poetry lock and poetry install, cargo update --workspace and cargo fetch, and so on. A .NET project restores with dotnet restore."
 
 func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	spec := cliVerbSpec{Name: verb, Order: order, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
@@ -327,6 +327,13 @@ type cliRuntime struct {
 	// holds (ecosystem.Dependency.Held) for --file as --all does: a
 	// declaration moves to the newest version inside its hold, or stays.
 	keepHolds bool
+	// collectMoves, set for an update without PACKAGE's nested runs,
+	// gathers the moves inside declared specs each nested update leaves
+	// waiting, and restoreMoves hands them to its nested restore, which
+	// makes them. With collectMoves set, the nested updates leave the
+	// lockfile warnings to the run's one summary.
+	collectMoves *pendingMoves
+	restoreMoves pendingMoves
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -1832,7 +1839,7 @@ func (r *cliRuntime) runRestore(ctx context.Context, inv *cliInvocation) ExitCod
 	// NuGet's steps run first, then the other ecosystems' in the order of
 	// their targets.
 	steps := planNuGetRestore(snapshot, targets, r.restoreChanged)
-	steps = append(steps, planEcoRestore(projects, ecoTargets, r.restoreChanged)...)
+	steps = append(steps, planEcoRestoreEdited(projects, ecoTargets, r.restoreChanged, nil, r.restoreMoves)...)
 	if len(steps) == 0 {
 		return inv.fail(ExitRefused, "nothing to restore: this workspace has no project guget can restore")
 	}

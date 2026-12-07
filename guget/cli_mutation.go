@@ -26,8 +26,11 @@ import (
 //     declaration's target with model.ChooseUpdate (and its pin rule) and
 //     asks the adapter's UpdateVersion for the edit or the lockfile-only
 //     move; add and remove ask the adapter's PackageManager.
-//  3. applyMutation writes the plan as one internal/edit transaction, runs
-//     the lockfile-only moves through internal/toolrun, and runs --restore.
+//  3. applyMutation writes the plan as one internal/edit transaction, and
+//     with --restore runs the restore, which brings the lockfiles along and
+//     makes the moves inside declared specs. Without --restore it runs no
+//     package manager: the lockfiles stay behind and the moves wait, and
+//     the document's lockfilesBehind says so.
 //
 // NuGet still plans in its own branch (planNuGetMutation): see there.
 
@@ -45,6 +48,9 @@ type planDocument struct {
 	Conflicting  []string        `json:"conflicting"`
 	Unrecovered  []string        `json:"unrecovered"`
 	Warnings     []string        `json:"warnings"`
+	// LockfilesBehind are the projects whose lockfiles the command left
+	// behind, with the moves inside declared specs that did not run.
+	LockfilesBehind []lockfileBehindRow `json:"lockfilesBehind"`
 	// Fixes are, for update of a package the projects resolve but do not
 	// declare, every way to move it, best first; left out otherwise.
 	Fixes []fixRow `json:"fixes,omitempty"`
@@ -61,25 +67,19 @@ type mutationPlan struct {
 	// and become a transaction when applied. Either may be empty.
 	edits   edit.Plan
 	changes []edit.Change
-	// moves are the lockfile-only updates (ecosystem.Update.Commands), run
-	// in order after the edits are written.
-	moves []lockfileRefresh
-	// refresh plans, once the edits are written, the lockfile-only
-	// updates they need, run after moves (bringLockfilesAlong); nil runs
-	// none. refreshRow is the plan row of one.
-	refresh    func() []lockfileRefresh
-	refreshRow func(lockfileRefresh) nuget.PlanRow
-	// projects are every loaded project of the other ecosystems, to name
-	// the moves' restore rows.
+	// moves are the updates inside declared specs, which only the
+	// lockfile takes (ecosystem.Update.Commands): --restore makes them as
+	// part of the restore; otherwise they wait, and nothing runs.
+	moves []pendingMove
+	// projects are every loaded project of the other ecosystems.
 	projects []*ecoProject
-	// restore runs --restore once the write changed files; changed are the
-	// paths written. Nil means there is nothing to restore.
-	restore func(ctx context.Context, changed []string) ([]restoreRow, ExitCode)
-	// restoreAs, when set, makes restore plan from the manifests as
+	// restore runs --restore once the write changed files or moves wait;
+	// changed are the paths written. It plans from the manifests as
 	// written, with the edited dependencies, as the TUI's r does after an
 	// edit: Go's restore must go get a module an add declared and no code
-	// imports yet, or go mod tidy drops it.
-	restoreAs *restoreInputs
+	// imports yet, or go mod tidy drops it. Nil means there is nothing to
+	// restore.
+	restore func(ctx context.Context, changed []string) ([]restoreRow, ExitCode)
 	// show is how the document names a written path; nil keeps it.
 	show func(string) string
 	// partial turns a success into ExitPartial: some metadata was missing.
@@ -96,7 +96,7 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	doc := &planDocument{
 		cliDocHeader: newDocHeader(verb, "dry-run"), DryRun: dryRun,
 		Changes: []nuget.PlanRow{}, Changed: []string{}, Restore: "not-requested",
-		RolledBack: []string{}, Conflicting: []string{}, Unrecovered: []string{}, Warnings: []string{},
+		RolledBack: []string{}, Conflicting: []string{}, Unrecovered: []string{}, Warnings: []string{}, LockfilesBehind: []lockfileBehindRow{},
 	}
 	if !dryRun {
 		doc.Status = "unchanged"
@@ -141,10 +141,11 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 
 // applyMutation finishes add, update, or remove once doc holds the planned
 // rows and warnings: a dry run emits the plan; otherwise the file changes
-// are written as one transaction, rolled back on failure, then the
-// lockfile-only moves run, and with --restore the restore runs. A failed
-// move exits 6, as a failed lockfile update does. plan.partial turns a
-// success into ExitPartial.
+// are written as one transaction, rolled back on failure, and with
+// --restore the restore runs, which makes the moves inside declared specs.
+// Without it nothing else runs: a plan of moves alone changes nothing and
+// exits 0, and lockfilesBehind lists them. A failed restore exits 6.
+// plan.partial turns a success into ExitPartial.
 func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc *planDocument, verb string, plan mutationPlan) ExitCode {
 	args := inv.args
 	if args.bools["dry-run"] {
@@ -209,61 +210,10 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, path)
 	}
 	code := ExitSuccess
-	if len(plan.moves) > 0 {
-		rows, moveCode := r.refreshLockfiles(ctx, plan.moves, plan.projects)
-		for i, row := range rows {
-			if row.Status == "succeeded" && !slices.Contains(doc.Changed, plan.moves[i].path) {
-				doc.Changed = append(doc.Changed, plan.moves[i].path)
-				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, plan.moves[i].path)
-			}
-		}
-		if moveCode == ExitInterrupted {
-			return moveCode
-		}
-		if moveCode != ExitSuccess {
-			code = moveCode
-			doc.Status = "failed"
-			inv.failure = restoreFailure(rows)
-			message := inv.failure
-			doc.Error = &message
-		}
-	}
-	if plan.refresh != nil && len(result.Changed) > 0 {
-		// The edits bring their lockfiles along, planned from the files
-		// as written.
-		steps := plan.refresh()
-		for _, step := range steps {
-			if row := plan.refreshRow(step); !slices.Contains(doc.Changes, row) {
-				doc.Changes = append(doc.Changes, row)
-			}
-		}
-		rows, refreshCode := r.refreshLockfiles(ctx, steps, plan.projects)
-		for i, row := range rows {
-			if row.Status == "succeeded" && !slices.Contains(doc.Changed, steps[i].path) {
-				doc.Changed = append(doc.Changed, steps[i].path)
-				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, steps[i].path)
-			}
-		}
-		if refreshCode == ExitInterrupted {
-			return refreshCode
-		}
-		if refreshCode != ExitSuccess {
-			code = refreshCode
-			doc.Status = "failed"
-			inv.failure = lockfileBehindFailure(doc.Workspace, steps, rows)
-			fmt.Fprintf(r.stderr, "guget: %s\n", inv.failure)
-			message := inv.failure
-			doc.Error = &message
-		}
-	}
-	if len(doc.Changed) == 0 {
-		fmt.Fprintln(r.stderr, "no changes needed")
-	} else if code == ExitSuccess {
-		doc.Status = "changed"
-	}
+	restoring := args.bools["restore"] && plan.restore != nil && (len(doc.Changed) > 0 || len(plan.moves) > 0)
 	if args.bools["restore"] {
 		doc.Restore = "skipped"
-		if code == ExitSuccess && len(doc.Changed) > 0 && plan.restore != nil {
+		if restoring {
 			var rows []restoreRow
 			rows, code = plan.restore(ctx, result.Changed)
 			doc.Restore = "succeeded"
@@ -273,7 +223,25 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 				message := inv.failure
 				doc.Error = &message
 			}
+			// The moves are made: their lockfiles changed with the
+			// restore.
+			for _, move := range plan.moves {
+				if code != ExitSuccess || slices.Contains(doc.Changed, move.lockfile) {
+					continue
+				}
+				doc.Changed = append(doc.Changed, move.lockfile)
+				fmt.Fprintf(r.stderr, "%s: changed %s\n", verb, move.lockfile)
+			}
 		}
+	}
+	if len(doc.Changed) == 0 {
+		if len(plan.moves) > 0 && !args.bools["restore"] {
+			fmt.Fprintln(r.stderr, "no files changed: the update moves only lockfiles, which takes --restore")
+		} else {
+			fmt.Fprintln(r.stderr, "no changes needed")
+		}
+	} else {
+		doc.Status = "changed"
 	}
 	if outputCode := inv.emitAfterWrite(applyResult); outputCode != ExitSuccess {
 		fmt.Fprintln(r.stderr, "guget: package changes were applied; result output failed, inspect files before retrying")
@@ -283,34 +251,6 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		return ExitPartial
 	}
 	return code
-}
-
-// lockfileBehindFailure says which lockfiles an edit left behind when
-// their lockfile-only update failed, rows being how steps ran, and how to
-// bring them along: the edit stays.
-func lockfileBehindFailure(workspace string, steps []lockfileRefresh, rows []restoreRow) string {
-	var failed []lockfileRefresh
-	for i, row := range rows {
-		if row.Status == "failed" {
-			failed = append(failed, steps[i])
-		}
-	}
-	if len(failed) == 0 {
-		return restoreFailure(rows)
-	}
-	var names []string
-	restore := "guget restore"
-	for _, step := range failed {
-		names = append(names, relOrAbs(workspace, step.path))
-		if len(step.manifests) > 0 {
-			restore += " --file " + relOrAbs(workspace, step.manifests[0])
-		}
-	}
-	if len(failed) == 1 {
-		dir := relOrAbs(workspace, failed[0].commands[0].Dir)
-		return fmt.Sprintf("the edit is saved, but %s is behind it: %s failed; run it again in %s, or restore with %s", names[0], failed[0].String(), dir, restore)
-	}
-	return fmt.Sprintf("the edit is saved, but %d lockfiles are behind it (%s): their updates failed; restore with %s", len(failed), strings.Join(names, ", "), restore)
 }
 
 // planNuGetMutation plans add, update, or remove for .NET projects.

@@ -158,7 +158,7 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 	for _, p := range m.eco.projects {
 		if p.project.Ecosystem == ecosystem.LibMan {
 			p.adapter = libmanRestorer{p.adapter}
-			p.refresh = nil // planned with the adapter it replaces
+			p.install = nil // planned with the adapter it replaces
 		}
 	}
 	web := selectLibManProject(t, m, "libman")
@@ -176,7 +176,7 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 
 	// A LibMan project of vendored copies alone has nothing to restore.
 	web.project.Tool = "none"
-	web.refresh = nil
+	web.install = nil
 	selectLibManProject(t, m, "none")
 	press(m, 'r')
 	if !strings.Contains(m.ctx.StatusLine, "Not restored") || !strings.Contains(m.ctx.StatusLine, "has no libman.json libraries to restore") {
@@ -201,9 +201,8 @@ func TestLibManRestoreReadsAsARestore(t *testing.T) {
 		{runs: 2, restores: 2}: "✓ Restored 2 projects",
 		{runs: 3, restores: 1}: "✓ Updated 2 lockfiles and restored 1 project",
 		{runs: 3, restores: 1, failed: 1, err: errors.New("x")}: "✗ 1 of 3 lockfile updates and restores failed; l for logs",
-		{runs: 1, failed: 1, subject: "axios", saved: true, failedCommand: "npm install --package-lock-only --ignore-scripts --no-audit --no-fund", err: errors.New("x")}: "✗ axios saved, lockfile not updated: npm install failed; l for logs",
-		{runs: 2, failed: 1, err: errors.New("x")}: "✗ 1 of 2 lockfiles failed to update; l for logs",
-		{runs: 1, only: "package-lock.json"}:       "✓ Updated package-lock.json",
+		{runs: 2, failed: 1, err: errors.New("x")}:              "✗ 1 of 2 lockfiles failed to update; l for logs",
+		{runs: 1, only: "package-lock.json"}:                    "✓ Updated package-lock.json",
 	} {
 		if got, _ := lockfileRefreshSummary(*msg); got != want {
 			t.Errorf("summary(%+v) = %q, want %q", *msg, got, want)

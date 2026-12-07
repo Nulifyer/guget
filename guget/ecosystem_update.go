@@ -22,12 +22,11 @@ type ecoUpdate struct {
 	changes        []edit.Change
 	changeRefs     []ecoRef
 	changeVersions []string
-	// moves are the lockfile commands of the declarations that move inside
-	// their spec with no manifest edit (ecosystem.Update.Commands), each
-	// command list once: workspace members that share a lockfile and a
-	// locked version share one. moved[i] is such a declaration, moving to
-	// movedVersions[i].
-	moves         []lockfileRefresh
+	// moves are the lockfile moves of the declarations that move inside
+	// their declared spec: one per package and lockfile, waiting for the
+	// project's restore (pendingMove). moved[i] is such a declaration,
+	// moving to movedVersions[i].
+	moves         []pendingMove
 	moved         []ecoRef
 	movedVersions []string
 	// targets are the distinct versions written, in the order chosen.
@@ -158,7 +157,12 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			continue
 		}
 		moveAt[key] = len(up.moves)
-		up.moves = append(up.moves, lockfileStep(ref.project, update.Commands))
+		lockfile := ref.project.project.Lockfile
+		if lockfile == "" {
+			lockfile = ref.project.project.Manifest
+		}
+		up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
+			version: up.versions[i], lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: update.Commands})
 	}
 	return nil
 }
