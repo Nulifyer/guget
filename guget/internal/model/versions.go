@@ -80,11 +80,26 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 		}
 		return lists[0]
 	}
+	// Each other list by spelling, so the common versions of a package with
+	// thousands of releases take one pass, not one pass a version.
+	spelled := make([]map[string]int, len(lists)-1)
+	for i, other := range lists[1:] {
+		spelled[i] = make(map[string]int, len(other))
+		for j := len(other) - 1; j >= 0; j-- {
+			spelled[i][other[j].Version] = j // the first of a repeated spelling
+		}
+	}
 	out := make([]ecosystem.PublishedVersion, 0, len(lists[0]))
 	for _, pv := range lists[0] {
 		keep := true
-		for _, other := range lists[1:] {
-			match, ok := findVersion(v, other, pv.Version)
+		for i, other := range lists[1:] {
+			var match ecosystem.PublishedVersion
+			j, ok := spelled[i][pv.Version]
+			if ok {
+				match = other[j]
+			} else {
+				match, ok = findVersion(v, other, pv.Version)
+			}
 			if !ok {
 				keep = false
 				break
