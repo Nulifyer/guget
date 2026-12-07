@@ -393,10 +393,10 @@ type Update struct {
 	// lockfile alone moves.
 	Changes []edit.Change
 	// Commands move the lockfile to the new version, run in order in each
-	// command's Dir after Changes are written: the package manager's own
-	// command for updating one package inside its declared spec. Empty when
-	// Changes are the whole update; the lockfile command that follows a
-	// manifest edit brings the lockfile along.
+	// command's Dir: the package manager's own command for updating one
+	// package inside its declared spec. guget runs them only as part of a
+	// restore the user starts (WithMoves). Empty when Changes are the whole
+	// update; a manifest edit leaves the lockfile to the next restore.
 	Commands []Command
 }
 
@@ -430,6 +430,41 @@ func BatchMoves(a Adapter, moves [][]Command) []MoveRun {
 		return b.BatchMoves(moves)
 	}
 	return SeparateMoves(moves)
+}
+
+// RestoreMover is a Restorer whose restore command can make lockfile moves
+// itself, so a restore with moves waiting is still one tool run: npm
+// update a b installs as npm install does and moves a and b on the way, and
+// uv sync takes uv lock's --upgrade-package.
+type RestoreMover interface {
+	// RestoreMoves folds runs, the lockfile moves BatchMoves joined for
+	// step's lockfile, into step's commands. ok is false when it cannot,
+	// and the runs then go before the step's commands.
+	RestoreMoves(step RestoreStep, runs []MoveRun) (RestoreStep, bool)
+}
+
+// WithMoves is step with moves (each the Commands of one Update planned
+// for step's lockfile) made as part of it: joined where the tool takes
+// several packages in one run (BatchMoves), and folded into the step's own
+// command where the adapter can (RestoreMover); otherwise they run first,
+// so the restore installs what they moved. A step with no moves is
+// returned as it is.
+func WithMoves(a Adapter, step RestoreStep, moves [][]Command) RestoreStep {
+	if len(moves) == 0 {
+		return step
+	}
+	runs := BatchMoves(a, moves)
+	if m, ok := a.(RestoreMover); ok {
+		if folded, ok := m.RestoreMoves(step, runs); ok {
+			return folded
+		}
+	}
+	var commands []Command
+	for _, run := range runs {
+		commands = append(commands, run.Commands...)
+	}
+	step.Commands = append(commands, step.Commands...)
+	return step
 }
 
 // SeparateMoves runs each move on its own, once for moves with the same

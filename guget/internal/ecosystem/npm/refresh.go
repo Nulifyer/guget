@@ -21,7 +21,14 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 			step := ecosystem.InstallStep(project, commands, true)
 			if ok {
 				tool := commands[0].Argv[0]
-				step.Notice = func(output []string) string { return skippedScripts(tool, output) }
+				step.Notice = func(output []string) string {
+					if notice := skippedScripts(tool, output); notice != "" || tool != "npm" {
+						return notice
+					}
+					// npm updates the lockfile over peer dependencies
+					// that no longer agree, and says so only in a warning.
+					return peerWarnings(output)
+				}
 			}
 			return step, ok
 		})

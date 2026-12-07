@@ -80,3 +80,55 @@ func TestCargoMovesRunOneByOne(t *testing.T) {
 		"/rs: cargo update -p regex@1.0.0 --precise 1.5.0 [1]",
 	)
 }
+
+// stepText is step's commands as "dir: argv && ...".
+func stepText(step ecosystem.RestoreStep) string {
+	var parts []string
+	for _, c := range step.Commands {
+		parts = append(parts, c.Dir+": "+strings.Join(c.Argv, " "))
+	}
+	return strings.Join(parts, " && ")
+}
+
+// A restore with moves waiting makes them: npm folds its batched npm update
+// into the install, which it replaces; uv takes the moves on its uv sync;
+// Cargo runs each move before the restore. With no moves the step is as it
+// was.
+func TestWithMovesMakesTheMovesInTheRestore(t *testing.T) {
+	npmInstall := ecosystem.RestoreStep{Installs: true, Commands: move("/web", "npm", "install", "--no-audit", "--no-fund")}
+	npmUp := func(name string) []ecosystem.Command {
+		return move("/web", "npm", "update", name, "--package-lock-only", "--ignore-scripts", "--no-save", "--no-audit", "--no-fund")
+	}
+	uvSync := ecosystem.RestoreStep{Installs: true, Commands: move("/py", "uv", "sync")}
+	cargoRestore := ecosystem.RestoreStep{Installs: true, Commands: append(move("/rs", "cargo", "update", "--workspace"), move("/rs", "cargo", "fetch")...)}
+	poetryRestore := ecosystem.RestoreStep{Installs: true, Commands: append(move("/po", "poetry", "lock"), move("/po", "poetry", "install")...)}
+	for _, c := range []struct {
+		name    string
+		adapter ecosystem.Adapter
+		step    ecosystem.RestoreStep
+		moves   [][]ecosystem.Command
+		want    string
+	}{
+		{"npm", npm.New(npm.Options{}), npmInstall, [][]ecosystem.Command{npmUp("left-pad"), npmUp("react")},
+			"/web: npm update left-pad react --no-save --no-audit --no-fund"},
+		{"npm, no moves", npm.New(npm.Options{}), npmInstall, nil, "/web: npm install --no-audit --no-fund"},
+		// The lockfile-only update is not an install: the moves go first.
+		{"npm lockfile only", npm.New(npm.Options{}), ecosystem.RestoreStep{Commands: move("/web", "npm", "install", "--package-lock-only")}, [][]ecosystem.Command{npmUp("left-pad")},
+			"/web: npm update left-pad --package-lock-only --ignore-scripts --no-save --no-audit --no-fund && /web: npm install --package-lock-only"},
+		// Another folder's npm install does not take the move.
+		{"npm elsewhere", npm.New(npm.Options{}), ecosystem.RestoreStep{Installs: true, Commands: move("/api", "npm", "install", "--no-audit", "--no-fund")}, [][]ecosystem.Command{npmUp("left-pad")},
+			"/web: npm update left-pad --package-lock-only --ignore-scripts --no-save --no-audit --no-fund && /api: npm install --no-audit --no-fund"},
+		{"uv", pypi.New(pypi.Options{}), uvSync, [][]ecosystem.Command{move("/py", "uv", "lock", "--upgrade-package", "rich==13.7.1"), move("/py", "uv", "lock", "--upgrade-package", "idna==3.7")},
+			"/py: uv sync --upgrade-package rich==13.7.1 --upgrade-package idna==3.7"},
+		{"poetry", pypi.New(pypi.Options{}), poetryRestore, [][]ecosystem.Command{move("/po", "poetry", "update", "httpx", "--lock")},
+			"/po: poetry update httpx --lock && /po: poetry lock && /po: poetry install"},
+		{"cargo", cargo.New(cargo.Options{}), cargoRestore, [][]ecosystem.Command{move("/rs", "cargo", "update", "-p", "serde@1.0.0", "--precise", "1.0.200")},
+			"/rs: cargo update -p serde@1.0.0 --precise 1.0.200 && /rs: cargo update --workspace && /rs: cargo fetch"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := stepText(ecosystem.WithMoves(c.adapter, c.step, c.moves)); got != c.want {
+				t.Errorf("restore runs %q, want %q", got, c.want)
+			}
+		})
+	}
+}

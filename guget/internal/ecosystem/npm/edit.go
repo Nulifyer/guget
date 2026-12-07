@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,6 +66,39 @@ func (a *Adapter) BatchMoves(moves [][]ecosystem.Command) []ecosystem.MoveRun {
 		}
 		return append([]string{"npm", "update"}, argv[3:]...), argv[2:3], true
 	})
+}
+
+var _ ecosystem.RestoreMover = (*Adapter)(nil)
+
+// RestoreMoves makes an npm install that has lockfile moves waiting one npm
+// update of the moved packages: npm update a b --no-save --no-audit
+// --no-fund. npm update installs every package as npm install does, and
+// moves the packages it names as its lockfile-only form would; --no-save
+// keeps package.json as it is. Only the install step (r and guget restore)
+// folds, and only one run of npm update in the install's directory.
+func (a *Adapter) RestoreMoves(step ecosystem.RestoreStep, runs []ecosystem.MoveRun) (ecosystem.RestoreStep, bool) {
+	if !step.Installs || len(step.Commands) != 1 || len(runs) != 1 || len(runs[0].Commands) != 1 {
+		return step, false
+	}
+	install, move := step.Commands[0], runs[0].Commands[0]
+	if install.Dir != move.Dir || !slices.Equal(install.Argv, npmCommand(install.Dir, "install").Argv) {
+		return step, false
+	}
+	if len(move.Argv) < 3 || move.Argv[0] != "npm" || move.Argv[1] != "update" {
+		return step, false
+	}
+	var names []string
+	for _, arg := range move.Argv[2:] {
+		if !strings.HasPrefix(arg, "-") {
+			names = append(names, arg)
+		}
+	}
+	if len(names) == 0 {
+		return step, false
+	}
+	args := append(append([]string{"update"}, names...), "--no-save")
+	step.Commands = []ecosystem.Command{npmCommand(install.Dir, args...)}
+	return step, true
 }
 
 var _ ecosystem.ToolPicker = (*Adapter)(nil)

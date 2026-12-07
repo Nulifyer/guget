@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -219,6 +220,34 @@ func (a *Adapter) BatchMoves(moves [][]ecosystem.Command) []ecosystem.MoveRun {
 	})
 }
 
+var _ ecosystem.RestoreMover = (*Adapter)(nil)
+
+// RestoreMoves makes a uv sync that has lockfile moves waiting take them
+// itself: uv sync --upgrade-package a==1 --upgrade-package b==2 locks with
+// the moves, as uv lock --upgrade-package does, then syncs. Poetry's and
+// PDM's installs take no package to update, so their moves run first.
+func (a *Adapter) RestoreMoves(step ecosystem.RestoreStep, runs []ecosystem.MoveRun) (ecosystem.RestoreStep, bool) {
+	if !step.Installs || len(step.Commands) != 1 || len(runs) != 1 || len(runs[0].Commands) != 1 {
+		return step, false
+	}
+	sync, move := step.Commands[0], runs[0].Commands[0]
+	if sync.Dir != move.Dir || len(sync.Argv) < 2 || sync.Argv[0] != "uv" || sync.Argv[1] != "sync" {
+		return step, false
+	}
+	if len(move.Argv) < 4 || move.Argv[0] != "uv" || move.Argv[1] != "lock" {
+		return step, false
+	}
+	argv := slices.Clone(sync.Argv)
+	for i := 2; i+1 < len(move.Argv); i += 2 {
+		if move.Argv[i] != "--upgrade-package" {
+			return step, false
+		}
+		argv = append(argv, move.Argv[i], move.Argv[i+1])
+	}
+	step.Commands = []ecosystem.Command{{Dir: sync.Dir, Argv: argv, Env: sync.Env}}
+	return step, true
+}
+
 // lockedMove reports whether project.Dependencies[index] is locked at a
 // version other than version, inside its declared requirement, so that the
 // lockfile tool could move it alone; moves compares the locked version with
@@ -390,6 +419,15 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 	if req.Install {
 		return ecosystem.PerProject(req, func(project ecosystem.Project, edited []int) (ecosystem.RestoreStep, bool) {
 			if commands, ok := installCommands(project); ok {
+				if filepath.Base(project.Lockfile) == "poetry.lock" {
+					// poetry install refuses a lockfile the manifest has
+					// moved past ("pyproject.toml changed significantly
+					// since poetry.lock was last generated"); poetry lock
+					// brings it along first and keeps every other locked
+					// version.
+					lock, _ := a.refreshCommands(project, edited)
+					commands = append(lock, commands...)
+				}
 				return ecosystem.InstallStep(project, commands, true), true
 			}
 			commands, ok := a.refreshCommands(project, edited)
