@@ -51,8 +51,15 @@ MSBuild:
   under a condition Guget cannot decide is ignored, so Guget never hides a
   vulnerability that restore reports. Such a suppression never blocks an edit.
 
-When a condition, import, or switch depends on something Guget cannot see,
-such as `$(Configuration)`, edits are checked with MSBuild evaluation first.
+When a condition, import, or switch that can decide where a package's version
+is declared depends on something Guget cannot see, such as `$(Configuration)`,
+edits are checked with MSBuild evaluation first. That covers conditions on
+imports, on the package's own items, and on the properties that locate the
+shared files or switch central package management. A condition on any other
+property or on another package's items, such as a Debug-only `Nullable` or
+analyzer, leaves the package's declaration as certain as before, so the TUI
+edits it without starting `dotnet`. The CLI still evaluates SDK projects with
+MSBuild before an edit.
 
 ## Change a project-owned version
 

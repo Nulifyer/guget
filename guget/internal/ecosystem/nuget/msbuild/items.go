@@ -82,8 +82,12 @@ func (e *evaluator) evaluateItems() {
 				e.suppressionItem(lists, child, element.file, conditional)
 				continue
 			}
+			// The items a condition might add, change or remove are marked
+			// conditional, and so is every declaration they reach, so the
+			// condition decides nothing for other packages. An item whose
+			// identity is unknown is a gap where it is expanded.
 			if conditional {
-				e.gap("%s %s in %s is conditional", child.name, itemSpec(child), filepath.Base(element.file))
+				e.reason("%s %s in %s is conditional", child.name, itemSpec(child), filepath.Base(element.file))
 			}
 			switch {
 			case hasAttr(child, "Include"):

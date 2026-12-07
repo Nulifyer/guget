@@ -115,7 +115,11 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				return false
 			}
 		}
-		return CanEditLiteralDeclaration(project, packageID)
+		if blocker := LiteralEditBlocker(project, packageID); blocker != "" {
+			logging.Debug("%s %s in %s uses MSBuild evaluation: %s", verb, packageID, project.FileName, blocker)
+			return false
+		}
+		return true
 	}
 	var operations []projectedit.Operation
 	var rows []PlanRow

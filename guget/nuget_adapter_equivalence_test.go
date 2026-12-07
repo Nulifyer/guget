@@ -275,12 +275,15 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 			}
 			edited++
 			change, err := manifestChange(adapter.UpdateVersion(context.Background(), project, j, "9.0.0"))
+			plan, _, _, planErr := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{StaticOwnership: true, Runner: refusingRunner{}})
 			if err != nil {
-				t.Errorf("%s %s: UpdateVersion: %v", project.Name, d.Name, err)
+				// A version past a held range is refused by both, the same way.
+				if planErr == nil || planErr.Error() != err.Error() {
+					t.Errorf("%s %s: UpdateVersion: %v; the TUI's plan: %v", project.Name, d.Name, err, planErr)
+				}
 				continue
 			}
-			plan, _, _, err := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{StaticOwnership: true, Runner: refusingRunner{}})
-			if err != nil {
+			if err := planErr; err != nil {
 				t.Errorf("%s %s: the TUI's plan refuses what the adapter allows: %v", project.Name, d.Name, err)
 				continue
 			}

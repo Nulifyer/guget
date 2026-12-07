@@ -196,9 +196,13 @@ type Evaluation struct {
 	// It is conservative: using an SDK, a condition, or an import is a reason.
 	Reasons []string
 	// Gaps is the subset of Reasons where the evaluator could not decide a
-	// value: an unresolved import, an undecidable condition or switch, or an
+	// value: an unresolved import, an undecidable import condition or switch,
+	// a property that decides ownership (OwnershipProperty) set under an
+	// undecidable condition, an item identity it cannot expand, or an
 	// unsupported construct. An evaluation without gaps read every declaration
-	// MSBuild would read from these files.
+	// MSBuild would read from these files. Other undecidable conditions are
+	// not gaps: a property under one is unknown wherever it is used, and an
+	// item under one, with each declaration it reaches, is Conditional.
 	Gaps []string
 	// Errors are inputs that could not be read or parsed.
 	Errors []error
@@ -516,6 +520,15 @@ func (e *evaluator) setProperty(file, name, raw string, condition truth) {
 	}
 	expanded := e.scope(file).expand(raw)
 	key := strings.ToLower(name)
+	// A property that might not be assigned becomes unknown, and every use
+	// of an unknown value is already a gap or a conditional declaration
+	// where it matters: in an item's Include or condition, an import, or
+	// a version. Only the properties read by name to find files and decide
+	// version rules have no such use to catch them.
+	note := e.reason
+	if OwnershipProperty(name) {
+		note = e.gap
+	}
 	if key == "targetframework" || key == "targetframeworks" {
 		for _, framework := range splitList(expanded.Text) {
 			if !strings.Contains(framework, "$(") {
@@ -527,7 +540,7 @@ func (e *evaluator) setProperty(file, name, raw string, condition truth) {
 		// The assignment may or may not happen: keep the previous text, as
 		// earlier guget versions skipped conditional groups, but stop
 		// treating the value as known.
-		e.gap("property %s depends on a condition", name)
+		note("property %s depends on a condition", name)
 		p := e.props[key]
 		if p == nil {
 			p = &property{value: value{Known: true}}
@@ -539,9 +552,33 @@ func (e *evaluator) setProperty(file, name, raw string, condition truth) {
 	known := expanded.Known
 	if e.uncertain > 0 {
 		known = false
-		e.gap("property %s is set in a conditional import", name)
+		note("property %s is set in a conditional import", name)
 	}
 	e.props[key] = &property{value: value{Text: expanded.Text, Known: known}, set: true}
+}
+
+// OwnershipProperty reports whether MSBuild, NuGet or this evaluator reads
+// the property by name to decide which files are imported, whether central
+// package management applies, or which version rules a package follows:
+// the implicit import switches, paths and file names, the central package
+// management switches, and MSBuild's own locations. A static guess at any of
+// them can change which file owns a version without any declaration
+// mentioning the property, so their values must be certain.
+func OwnershipProperty(name string) bool {
+	name = strings.TrimLeft(strings.ToLower(name), "_")
+	for _, prefix := range ownershipPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+var ownershipPrefixes = []string{
+	"managepackageversionscentrally", "centralpackage", "enablecentralpackageversions",
+	"restoreenableglobalpackagereference",
+	"importdirectory", "directorybuild", "directorypackages", "custombefore", "customafter",
+	"importprojectextension", "msbuild", "baseintermediateoutputpath",
 }
 
 func (e *evaluator) importElement(file string, element *node, context truth) {
