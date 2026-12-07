@@ -303,8 +303,8 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	if allReadOnly(refs) {
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
-	if m.eco.refreshing > 0 {
-		return m.errorStatus("Not updated: wait for " + m.refreshWait() + " to finish")
+	if reason := m.manifestConflict(refManifests(refs)); reason != "" {
+		return m.errorStatus("Not updated: " + reason + "; pick the version again when it ends")
 	}
 	if !m.canMutate() {
 		return m.noticeStatus("Wait for the save or workspace reload to finish")
@@ -352,11 +352,15 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	}
 	touchedByUpdate(up.edited, m.eco.projects, m.eco.edited.add)
 	if len(up.edited) > 0 {
-		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem}
+		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited)}
 	}
 	projects, root := m.eco.projects, m.projectDir
 	pending := m.eco.edited.clone()
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
+	var id ecosystem.ID
+	if len(up.edited) > 0 {
+		id = up.edited[0].project.project.Ecosystem
+	}
 	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
@@ -366,7 +370,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// edits leave one behind.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched,
+		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id,
 			refresh: func() []lockfileRefresh { return editRefreshesAsWritten(root, projects, touched, pending) }}
 		if follow {
 			w.selects = name
@@ -454,6 +458,8 @@ type ecoWrite struct {
 	selects string
 	// touched are the projects whose manifests the change edits.
 	touched []*ecoProject
+	// eco is the ecosystem of the package changed.
+	eco ecosystem.ID
 }
 
 // writeEcoChanges plans a change with plan and writes it, both off the
@@ -479,7 +485,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			return writeResultMsg{refused: refused, problem: w.problem}
 		}
 		if len(w.changes) == 0 && len(w.moves) > 0 {
-			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: cmp.Or(w.movesSubject, name), selection: selection}
+			return writeResultMsg{moves: w.moves, movesDone: w.movesDone, movesSubject: cmp.Or(w.movesSubject, name), selection: selection, eco: w.eco}
 		}
 		if len(w.changes) == 0 {
 			return writeResultMsg{notice: w.notice}
@@ -500,11 +506,11 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			changed = result.Changed
 		}
 		moves, movesDone := w.moves, w.movesDone
+		var refresh []lockfileRefresh
 		if err == nil && len(result.Changed) > 0 && w.refresh != nil {
 			// Planned from the files as written: the edits' lockfiles
-			// follow them in the same action.
-			refresh := w.refresh()
-			moves = append(slices.Clone(moves), refresh...)
+			// follow them.
+			refresh = w.refresh()
 			if movesDone == "" {
 				// Once they succeed, the count takes them in: package.json
 				// and package-lock.json are 2 files.
@@ -514,7 +520,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			}
 		}
 		subject := w.movesSubject
-		if len(moves) > 0 {
+		if len(moves)+len(refresh) > 0 {
 			subject = cmp.Or(subject, name)
 		}
 		return writeResultMsg{
@@ -525,6 +531,9 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 			reload:       len(result.Changed) > 0,
 			selection:    selection,
 			moves:        moves,
+			refreshes:    refresh,
+			eco:          w.eco,
+			files:        result.Changed,
 			movesDone:    movesDone,
 			movesSubject: subject,
 			savedAs:      w.savedAs,
@@ -590,7 +599,7 @@ func (m *App) confirmEcoRemove(row packageRow) ui.Effect {
 	if problem := ecoRemoveRefusal(m.ecoRemoveRefs(row.eco)); problem != "" {
 		return m.refusalStatus("Not removed", problem)
 	}
-	if m.actionBusy() && !m.workspaceStale {
+	if (m.actionBusy() || m.manifestConflict(refManifests(m.ecoRemoveRefs(row.eco))) != "") && !m.workspaceStale {
 		return m.queueRemoveConfirm(row)
 	}
 	if !m.canMutate() {
@@ -627,7 +636,7 @@ func ecoRemoveRefusal(refs []ecoRef) string {
 }
 
 func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
-	if m.actionBusy() && !m.workspaceStale {
+	if (m.actionBusy() || m.manifestConflict(refManifests(refs)) != "") && !m.workspaceStale {
 		return m.queueRemove(name, refs)
 	}
 	if !m.canMutate() {
@@ -650,7 +659,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
-		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "removed", refresh: func() []lockfileRefresh {
+		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "removed", eco: refs[0].project.project.Ecosystem, refresh: func() []lockfileRefresh {
 			return editRefreshesAsWritten(root, projects, touched, pending)
 		}, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
@@ -681,7 +690,11 @@ func (m *App) addEcoPackage(name, version, kind string, targets []*ecoProject) u
 
 // addEcoPackageKinds is addEcoPackage with each target's own kind.
 func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets []*ecoProject) ui.Effect {
-	if m.actionBusy() && !m.workspaceStale {
+	var manifests []string
+	for _, p := range targets {
+		manifests = append(manifests, p.project.Manifest)
+	}
+	if (m.actionBusy() || m.manifestConflict(manifests) != "") && !m.workspaceStale {
 		return m.queueAdd(name, version, kinds, targets)
 	}
 	if !m.canMutate() {
@@ -722,7 +735,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		hint := ecoLockfileHint(plan.touched)
 		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
-		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "added", refresh: func() []lockfileRefresh {
+		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), savedAs: "added", eco: targets[0].project.Ecosystem, refresh: func() []lockfileRefresh {
 			return editRefreshesAsWritten(root, projects, touched, pending)
 		}, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)

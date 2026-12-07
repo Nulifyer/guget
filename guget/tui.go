@@ -139,6 +139,16 @@ type App struct {
 	// refreshSelection is the row the running lockfile job's reload
 	// selects (lockfileJob.selection); nil keeps the cursor's.
 	refreshSelection *reloadSelection
+	// runningSteps are the steps of the running lockfile job.
+	runningSteps []lockfileRefresh
+	// lockWaiting are saved changes whose lockfile commands wait for the
+	// running job; lockRunning, those the running job brings along
+	// (tui_lockfile_lane.go).
+	lockWaiting, lockRunning []lockfileEdit
+	// restoreWaiting is the restore r or R asked for while a lockfile job
+	// ran: the projects it restores and the key; it starts after it.
+	restoreWaiting    []*ecoProject
+	restoreWaitingKey string
 	// flash is a status set while a busy line covers the status row: the
 	// busy line shows it until flashUntil.
 	flash      string
@@ -382,6 +392,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		// Lockfile commands the save starts belong to the key that saved.
 		m.actionKey, m.actionTitle = m.saveKey, m.saveTitle
 		m.ctx.Saving = false
+		lockWork := len(msg.moves)+len(msg.refreshes) > 0
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
 		} else if msg.notice != "" {
@@ -390,9 +401,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.queuedRestore = nil
 			msg.selection = nil
 			cmds = append(cmds, m.setStatus(m.saveFailureStatus(msg.err), true))
-		} else if len(msg.moves) > 0 && msg.written == 0 {
-			// Only the lockfile moves: its command's footer takes over.
-			cmds = append(cmds, m.runLockfileSteps(msg.moves, lockfileJob{success: msg.movesDone, subject: msg.movesSubject}))
+		} else if lockWork && msg.written == 0 {
+			// Only lockfile moves: nothing changes on screen until they
+			// run, after any job that runs; the row says so meanwhile.
+			m.deferLockfile(lockfileEdit{key: m.saveKey, title: m.saveTitle, subject: msg.movesSubject, eco: msg.eco, done: msg.movesDone, moves: msg.moves, refreshes: msg.refreshes, selection: msg.selection})
 		} else {
 			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
 			status := "✓ Saved"
@@ -404,10 +416,19 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			if msg.summary != "" {
 				status = msg.summary
 			}
-			if msg.written > 0 && len(msg.moves) > 0 {
-				// The lockfile steps that follow end the action's history
-				// entry with the whole result, lockfile included; a "Saved"
-				// line now would count the files before the lockfile.
+			waits := m.lockfileBusy() || len(m.lockWaiting) > 0
+			if msg.written > 0 && lockWork && waits {
+				// The edit is saved and shown now; its lockfile follows
+				// the running command, with the edits made meanwhile.
+				next := lockfilesText(append(slices.Clone(msg.moves), msg.refreshes...))
+				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")+"; "+next+" is updated next") {
+					logging.Info("Saved: %s; %s is updated next", strings.TrimPrefix(status, "✓ "), next)
+				}
+			} else if msg.written > 0 && lockWork {
+				// The lockfile commands that start now end the action's
+				// history entry with the whole result, lockfile included;
+				// a "Saved" line now would count the files before the
+				// lockfile.
 			} else if msg.written > 0 {
 				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")) {
 					logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
@@ -418,22 +439,15 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.setStatus(status, false))
 			m.lastWriteNotice = m.ctx.StatusLine
 			m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
-			if len(msg.moves) > 0 && msg.written > 0 {
-				// The lockfile commands that follow the edits (moves, and
-				// the lockfile update the edits need) end the update with
-				// its one reload, also for the manifests written here.
-				job := lockfileJob{success: msg.movesDone, subject: msg.movesSubject, saved: true, savedAs: msg.savedAs, selection: msg.selection}
-				if job.success == "" {
-					job.success = strings.TrimPrefix(status, "✓ ")
+			if msg.written > 0 && lockWork {
+				// The edit shows at once (the reload below); its lockfile
+				// commands run in the background.
+				done := msg.movesDone
+				if done == "" {
+					done = strings.TrimPrefix(status, "✓ ")
 				}
-				before := m.eco.refreshing
-				cmds = append(cmds, m.runLockfileSteps(msg.moves, job))
-				if before == 0 && m.eco.refreshing > 0 {
-					msg.reload = false
-					m.refreshWrites = append(m.refreshWrites, msg.changed...)
-					slices.Sort(m.refreshWrites)
-					m.refreshWrites = slices.Compact(m.refreshWrites)
-				}
+				m.deferLockfile(lockfileEdit{key: m.saveKey, title: m.saveTitle, subject: msg.movesSubject, eco: msg.eco, done: done, saved: true, savedAs: msg.savedAs,
+					logged: waits, moves: msg.moves, refreshes: msg.refreshes, selection: msg.selection})
 			}
 		}
 		if msg.reload {
@@ -441,6 +455,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		} else {
 			m.maybeStartQueuedReload()
 		}
+		cmds = append(cmds, m.pumpLockfiles())
 
 	case toolStepMsg:
 		m.handleToolStep(msg)
@@ -897,6 +912,9 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 			}
 			if m.eco.refreshing == 0 {
 				return m.restoreEcoProjects([]*ecoProject{eco})
+			}
+			if m.editLockfileRunning() {
+				return m.waitRestore("r", []*ecoProject{eco})
 			}
 			return m.noticeStatus("r: " + m.refreshWait() + " is already running; esc stops it")
 		}

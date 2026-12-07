@@ -119,8 +119,9 @@ func TestUpdateOfAnNPMRangeUpdatesTheLockfileOnce(t *testing.T) {
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"alpha": "^2.0.0"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
+	// One reload shows the edit at once, and one the lockfile after it.
+	if got := g.m.workspaceGeneration - reloads; got != 2 {
+		t.Errorf("%d reloads, want 2", got)
 	}
 	// The lockfile came along: package.json and package-lock.json (report
 	// P5).
@@ -146,8 +147,9 @@ func TestUpdateSaysTheEditStandsWhenTheLockfileUpdateFails(t *testing.T) {
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"alpha": "^2.0.0"`) {
 		t.Errorf("the edit did not stay:\n%s", web)
 	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
+	// One reload shows the edit at once, and one the lockfile after it.
+	if got := g.m.workspaceGeneration - reloads; got != 2 {
+		t.Errorf("%d reloads, want 2", got)
 	}
 	if status := g.m.ctx.StatusLine; !g.m.ctx.StatusIsErr || !strings.HasPrefix(status, "✗ alpha saved, lockfile not updated: npm install failed") {
 		t.Errorf("status %q", status)
@@ -273,8 +275,9 @@ func TestAddToAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); !strings.Contains(web, `"beta"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
+	// One reload shows the edit at once, and one the lockfile after it.
+	if got := g.m.workspaceGeneration - reloads; got != 2 {
+		t.Errorf("%d reloads, want 2", got)
 	}
 	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "; r restores") {
 		t.Errorf("status %q", status)
@@ -302,8 +305,9 @@ func TestRemoveFromAnNPMProjectUpdatesTheLockfileOnce(t *testing.T) {
 	if web := readFile(t, filepath.Join(g.root, "web", "package.json")); strings.Contains(web, `"alpha"`) {
 		t.Errorf("web/package.json:\n%s", web)
 	}
-	if got := g.m.workspaceGeneration - reloads; got != 1 {
-		t.Errorf("%d reloads, want 1", got)
+	// One reload shows the edit at once, and one the lockfile after it.
+	if got := g.m.workspaceGeneration - reloads; got != 2 {
+		t.Errorf("%d reloads, want 2", got)
 	}
 	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "; r restores") {
 		t.Errorf("status %q", status)

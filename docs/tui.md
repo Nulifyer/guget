@@ -86,9 +86,13 @@ for while the list has other updates, the status line counts them, past the
 end of a section too: `xunit is up to date · 20 more updates below`. To
 update them all at once, use [`Ctrl+U`](#update-every-package-shown).
 
-An update that runs the package manager to move a lockfile ends a second or
-more after the key. When it ends, the cursor stays on the package it is on,
-even if that package moves, so the next key acts on the package you are
+An update that edits the manifest shows on its row at once; the package
+manager brings the lockfile along afterwards (see
+[lockfiles after an edit](#lockfiles-after-an-edit)), and you can update the
+next package meanwhile. An update that moves the lockfile alone ends when the
+package manager does, a second or more after the key. When a lockfile
+command ends, the cursor stays on the package it is on, even if that
+package moves, so the next key acts on the package you are
 looking at. Holding `u`, or pressing it again on the package being updated,
 keeps the list position instead and walks on to the next package. An update
 that waited in the [queue](#queued-changes) leaves the cursor on the package
@@ -312,16 +316,24 @@ finish and keeps the tool runs from starting.
 
 ### Queued changes
 
-Guget makes one package change at a time. A change you press while a save,
-a reload, or a lockfile update runs waits in a queue instead: `u`, `a`, `U`,
-`A`, `d` (after you confirm), and an add. The status row shows the queue
-after the work it waits for, for example:
+Guget saves one package change at a time, and a save and the reload after it
+take milliseconds. A change you press during one waits in a queue: `u`, `a`,
+`U`, `A`, `d` (after you confirm), and an add. A lockfile update does not
+hold changes back: they are saved at once, and their lockfiles follow (see
+[lockfiles after an edit](#lockfiles-after-an-edit)). A change does wait
+while a command works on its own project and could undo it: a restore (`r`
+or `R`) of the project, a lockfile command that may rewrite its manifest
+(`go mod tidy` rewrites `go.mod`), or `Ctrl+U` and `Ctrl+A`. Changes to
+other projects go ahead of it meanwhile. The row of a queued change turns
+with the spinner, and the detail panel's **Queued** says what it waits for.
+The status row shows the queue after the work it waits for, for example:
 
 ```text
 ⠋ npm install · package-lock.json · 4s · queued: vite, react-dom
 ```
 
-The queued changes run in the order you pressed them once the work ends.
+The queued changes of a project run in the order you pressed them once the
+work ends.
 Each acts on the package it was pressed on, even if the cursor moved; a
 change whose package is gone after the reload is skipped, and the status
 line says so. Pressing the same key on the same package again does not
@@ -1038,8 +1050,9 @@ pip-tools, Guget edits the manifest, or the file holding the shared entry,
 then brings the lockfile along, as described in
 [lockfiles after an edit](#lockfiles-after-an-edit). The status line then
 says how to restore, for example `✓ Updated react to 18.3.1 (1 file);
-r restores`. A `u` or `a` pressed while a lockfile update or `libman
-restore` runs waits in the [queue](#queued-changes). When the command that moves the lockfile fails,
+r restores`. A `u` or `a` pressed while `libman restore` or a restore of the
+project runs waits in the [queue](#queued-changes); one pressed while a
+lockfile update runs is saved at once, and its lockfile follows. When the command that moves the lockfile fails,
 the status line names the package and the tool's error, for example
 `✗ serde not updated: cargo update failed (failed to get regex as a
 dependency); l for logs`.
@@ -1167,10 +1180,31 @@ then press r again`.
 ### Lockfiles after an edit
 
 When an add (`/`), a removal (`d`), or `u`, `a`, `U`, `A`, `v`, `Ctrl+U`, or
-`Ctrl+A` change another ecosystem's manifest, Guget brings that project's
-lockfile along in the same action, with the package manager's lockfile-only
-command, as `guget add`, `update`, and `remove` do. It runs
-no install scripts and fills no `node_modules` or environment; `r` does
+`Ctrl+A` change another ecosystem's manifest, Guget writes the edit and shows
+it at once, then brings that project's lockfile along in the background, with
+the package manager's lockfile-only command, as `guget add`, `update`, and
+`remove` do. The keys keep working while it runs, and you can make the next
+change: it is saved at once too. The changes made while a lockfile command
+runs wait for it, then come along together: each lockfile's moves run as one
+command where the tool takes several packages (`npm update alpha beta`), and
+each lockfile is updated once for all of them. Five quick `u` presses in one
+project run the package manager twice: once for the first change, and once
+for the four after it. The rows whose lockfile is waiting or being updated
+turn with the spinner, keep the yellow `lock` tag until the lockfile catches
+up, and the detail panel says **Updating the lockfile**. The log entry of
+each run says which changes it brought along, for example `Brings the
+lockfile along for bravo, charlie and delta`, and its status says
+`✓ Updated package-lock.json for bravo, charlie and delta`; a change that ran
+alone says `✓ Updated react to 19.3.1 (2 files)`, counting the lockfile.
+
+The lockfile-only commands of npm, pnpm, Yarn 1 and 2+, Bun, Cargo, uv, and
+Poetry in the table below never write the manifests, so a change can be
+saved while one runs. `go mod tidy` and `go get` rewrite `go.mod`, and PDM and
+pip-compile were not checked, so a change to such a project waits for its
+command in the [queue](#queued-changes). `r` or `R` pressed while a lockfile
+update runs starts once it ends.
+
+The lockfile command runs no install scripts and fills no `node_modules` or environment; `r` does
 that. Some package managers still load code the project provides to
 resolve: pnpm loads the project's `.pnpmfile.cjs`, and the `yarn` on
 `PATH` hands the command to the Yarn release that `yarnPath` in
@@ -1179,7 +1213,7 @@ leave them out without writing a lockfile the tool would not write, so the
 detail panel's **Updating** text names them, for example `pnpm runs the
 project's .pnpmfile.cjs to do it`. Opening the workspace still runs none
 of them. `Ctrl+U` and `Ctrl+A` run it once per lockfile, at the end of the run,
-before the one reload. A .NET project keeps its own flow: the edit waits for
+before the one reload; they start once no lockfile command runs or waits. A .NET project keeps its own flow: the edit waits for
 `r`, and nothing runs on its own.
 
 | Lockfile | Command |
@@ -1203,10 +1237,13 @@ their audit, update-check and telemetry requests; see
 [npm](ecosystems/npm.md#restore-and-update-the-lockfile).
 
 The footer shows the command, `Esc` stops it, and the edit stays saved
-either way. When the command fails, the status line says so after the
-edit, for example `✗ react saved, lockfile not updated: pnpm install
-failed; l for logs`, or after a removal `✗ left-pad removed, lockfile not
-updated: npm install failed; l for logs`.
+either way; `Esc` also keeps the lockfile updates that wait from starting,
+and the log names their packages. When the command fails, the status line
+says so after the edit, for example `✗ react saved, lockfile not updated:
+pnpm install failed; l for logs`, or after a removal `✗ left-pad removed,
+lockfile not updated: npm install failed; l for logs`. A run that brought
+several changes along names each package: `✗ bravo and charlie saved,
+lockfile not updated: npm install failed; l for logs`.
 
 ### Footer keys
 

@@ -43,9 +43,10 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 		// cursor walks on once a lockfile command ends.
 		m.heldUpdate = true
 		return nil
-	case m.actionBusy(), len(m.actionQueue) > 0:
-		// One package change runs at a time; this one waits its turn,
-		// behind any that wait for their package to load.
+	case m.actionBusy(), len(m.actionQueue) > 0, m.manifestConflict(m.rowManifests(m.packages.rows[m.packages.cursor], scope)) != "":
+		// One package change is saved at a time, and a project a restore
+		// works on keeps its changes until it ends; this one waits its
+		// turn, behind any that wait for their package to load.
 		return m.queueUpdate(m.packages.rows[m.packages.cursor], useStable, scope)
 	case m.isUpdating(m.packages.rows[m.packages.cursor]):
 		// Its update has ended but its data is still loading: updating it

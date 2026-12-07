@@ -122,9 +122,10 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		// u stops at an update restore would undo; a and v go ahead.
 		return m.errorStatus(blockerConflict(e.Blockers[0]))
 	}
-	if m.eco.refreshing > 0 {
-		// The package manager is reading the manifests guget would write.
-		return m.errorStatus("Not updated: wait for " + m.refreshWait() + " to finish")
+	if reason := m.manifestConflict(refManifests(refs)); reason != "" {
+		// A restore, or a command that may rewrite the manifests, works
+		// on the projects guget would write.
+		return m.errorStatus("Not updated: " + reason + "; press " + map[bool]string{false: "u", true: "a"}[useStable] + " again when it ends")
 	}
 	if !m.canMutate() {
 		return nil

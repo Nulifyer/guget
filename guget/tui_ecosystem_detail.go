@@ -60,7 +60,14 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleYellow.Render("Not listed") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(e.Unlisted+" is not listed by any source, and every version listed is older, so Guget cannot say whether it is current. Check the version for a typo, or a source it comes from that is not configured.", w)) + "\n\n")
 	}
-	if notice := m.lockBehindNotice(e); notice != "" {
+	if reason := m.queuedReason(row); reason != "" {
+		s.WriteString(styleAccent.Render("Queued") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(reason, w)) + "\n\n")
+	}
+	if notice := m.lockfileRowNotice(row); notice != "" {
+		s.WriteString(styleAccent.Render("Updating the lockfile") + "\n")
+		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
+	} else if notice := m.lockBehindNotice(e); notice != "" {
 		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
 	}

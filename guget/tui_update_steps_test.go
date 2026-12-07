@@ -94,9 +94,11 @@ func TestTUILockfileMoveRunsAsAToolJob(t *testing.T) {
 				t.Errorf("footer %q lacks %q", status, want)
 			}
 		}
-		// Another update waits for the move; the press changes nothing.
-		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil {
-			t.Error("a started an update while the lockfile moved")
+		// Another update does not wait for the move: cargo update never
+		// writes Cargo.toml, so the edit is saved at once and its lockfile
+		// update follows the move.
+		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect == nil || !m.ctx.Saving {
+			t.Errorf("a waited for the lockfile move: %q", m.ctx.StatusLine)
 		}
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 		if !strings.Contains(footerText(m), "stopping…") {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,8 +52,10 @@ func init() {
 		// One line per run in GUGET_FAKE_TOOL_LOG: the directory, a tab,
 		// and the command line. A run in the folder GUGET_FAKE_TOOL_FAIL
 		// names then fails; one in GUGET_FAKE_TOOL_HANG hangs. Any other
-		// prints the file GUGET_FAKE_TOOL_OUTPUT names, a tool's captured
-		// output, and succeeds.
+		// sleeps for GUGET_FAKE_TOOL_SLEEP (a Go duration) when set, fails
+		// when it is run number GUGET_FAKE_TOOL_FAIL_FROM or later, and
+		// otherwise prints the file GUGET_FAKE_TOOL_OUTPUT names, a tool's
+		// captured output, and succeeds.
 		dir, _ := os.Getwd()
 		line := dir + "\t" + strings.Join(append([]string{strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")}, os.Args[1:]...), " ") + "\n"
 		f, err := os.OpenFile(os.Getenv("GUGET_FAKE_TOOL_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -67,6 +70,15 @@ func init() {
 			os.Exit(1)
 		case os.Getenv("GUGET_FAKE_TOOL_HANG"):
 			time.Sleep(time.Hour)
+		}
+		if d, err := time.ParseDuration(os.Getenv("GUGET_FAKE_TOOL_SLEEP")); err == nil {
+			time.Sleep(d)
+		}
+		if from, err := strconv.Atoi(os.Getenv("GUGET_FAKE_TOOL_FAIL_FROM")); err == nil {
+			if data, _ := os.ReadFile(os.Getenv("GUGET_FAKE_TOOL_LOG")); strings.Count(string(data), "\n") >= from {
+				fmt.Fprintln(os.Stderr, "npm error code ERESOLVE")
+				os.Exit(1)
+			}
 		}
 		if output := os.Getenv("GUGET_FAKE_TOOL_OUTPUT"); output != "" {
 			data, _ := os.ReadFile(output)

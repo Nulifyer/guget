@@ -156,6 +156,7 @@ func (m *App) stopToolJobs() ui.Effect {
 	// packages are counted by its own summary.
 	m.droppedOnStop = append(m.droppedOnStop, m.queuedNames()...)
 	m.clearActionQueue()
+	m.dropWaitingLockfiles()
 	return nil
 }
 
@@ -475,6 +476,9 @@ func (m *App) busyTailFor(answerFirst, progressShown bool) []string {
 		tail = append(tail, statusStyle(note, failed).Render(note))
 	}
 	if note := m.queuedNote(); note != "" && !m.flashingQueue() {
+		tail = append(tail, styleSubtle.Render(note))
+	}
+	if note := m.lockWaitingNote(); note != "" {
 		tail = append(tail, styleSubtle.Render(note))
 	}
 	return tail

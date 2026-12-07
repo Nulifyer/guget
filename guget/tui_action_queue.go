@@ -10,11 +10,15 @@ import (
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-// One package change runs at a time: guget saves it, reloads the workspace,
-// and may run the package manager to bring a lockfile along. A package
-// action pressed meanwhile (u, a, U, A, d, or an add) is queued instead of
-// dropped, shown on the running line as "queued: vite, react-dom", and run
-// in order once the work before it ends. Esc clears the queue.
+// One package change is saved at a time: guget writes it and reloads the
+// workspace, which takes milliseconds; the lockfile commands it needs run
+// after it in the background (tui_lockfile_lane.go). A package action
+// pressed during a save or reload (u, a, U, A, d, or an add) is queued
+// instead of dropped, shown on the running line as "queued: vite,
+// react-dom", and run in order once it ends. An action on a project that a
+// restore, or a lockfile command that may rewrite its manifest, is
+// working on waits for that command alone: actions on other projects run
+// meanwhile. Esc clears the queue.
 
 // maxQueuedActions bounds the queue; a press past it is refused.
 const maxQueuedActions = 20
@@ -25,6 +29,9 @@ type queuedAction struct {
 	// name the package; item the Projects panel item it was pressed in.
 	key, name, item string
 	ecosystem       ecosystem.ID
+	// manifests are the projects the action changes: it waits while a
+	// command works on one of them (manifestConflict).
+	manifests []string
 	// label is the queue's text for it on the running line.
 	label string
 	// run starts the action once nothing else runs.
@@ -35,17 +42,26 @@ type queuedAction struct {
 	waits func(m *App) bool
 }
 
-// updatingPackage names the package an update is changing.
+// updatingPackage names the package an update is changing, and the
+// projects whose declarations of it it changes.
 type updatingPackage struct {
 	name      string
 	ecosystem ecosystem.ID
+	manifests []string
 }
 
 // isUpdating reports whether row's package is the one an update is
-// changing.
+// changing, in one of the row's projects: the same package in another
+// project is free to update.
 func (m *App) isUpdating(row packageRow) bool {
 	u := m.updating
-	return u != nil && row.eco != nil && row.eco.project().project.Ecosystem == u.ecosystem && model.SamePackage(u.ecosystem, row.name, u.name)
+	if u == nil || row.eco == nil || row.eco.project().project.Ecosystem != u.ecosystem || !model.SamePackage(u.ecosystem, row.name, u.name) {
+		return false
+	}
+	if len(u.manifests) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(refManifests(row.eco.refs), func(p string) bool { return slices.Contains(u.manifests, p) })
 }
 
 // settleUpdating forgets the package being updated once nothing runs and
@@ -63,10 +79,36 @@ func (m *App) settleUpdating() {
 	m.updating = nil
 }
 
-// actionBusy reports whether a package action must wait: a save, a
-// reload, the projects' load, or a lockfile command runs.
+// actionBusy reports whether every package action must wait, briefly: a
+// save, a reload, or the projects' load runs. A lockfile command or a
+// restore holds only the actions on its projects (manifestConflict).
 func (m *App) actionBusy() bool {
-	return m.ctx.Saving || m.ctx.Reloading || m.eco.loading || m.eco.refreshing > 0
+	return m.ctx.Saving || m.ctx.Reloading || m.eco.loading
+}
+
+// rowManifests are the projects an action on row in scope changes.
+func (m *App) rowManifests(row packageRow, scope actionScope) []string {
+	if row.eco == nil {
+		return nil
+	}
+	var out []string
+	for _, ref := range m.ecoScopeRefs(row.eco, scope) {
+		if !slices.Contains(out, ref.project.project.Manifest) {
+			out = append(out, ref.project.project.Manifest)
+		}
+	}
+	return out
+}
+
+// refManifests are the projects of refs.
+func refManifests(refs []ecoRef) []string {
+	var out []string
+	for _, ref := range refs {
+		if !slices.Contains(out, ref.project.project.Manifest) {
+			out = append(out, ref.project.project.Manifest)
+		}
+	}
+	return out
 }
 
 // queueAction adds a to the queue, once: a second press of the same key
@@ -84,7 +126,11 @@ func (m *App) queueAction(a queuedAction) ui.Effect {
 		a.label = a.name
 	}
 	m.actionQueue = append(m.actionQueue, a)
-	logging.Info("Queued %s %s until %s finishes", a.key, a.name, m.busyWhat())
+	if reason := m.manifestConflict(a.manifests); reason != "" && !m.actionBusy() {
+		logging.Info("Queued %s %s: %s", a.key, a.name, reason)
+	} else {
+		logging.Info("Queued %s %s until %s finishes", a.key, a.name, m.busyWhat())
+	}
 	if m.busyLine() {
 		// The queue is the answer to this press: it takes the answer's
 		// place on the running line, ahead of an older one.
@@ -96,12 +142,33 @@ func (m *App) queueAction(a queuedAction) ui.Effect {
 // busyWhat names the work queued actions wait for, for the log.
 func (m *App) busyWhat() string {
 	switch {
-	case m.eco.refreshing > 0:
-		return m.refreshWait()
 	case m.ctx.Saving:
 		return "the save"
+	case m.ctx.Reloading || m.eco.loading:
+		return "the workspace reload"
+	case m.eco.refreshing > 0:
+		return m.refreshWait()
 	}
-	return "the workspace reload"
+	return "the running change"
+}
+
+// queuedReason is why the queued action on row waits, for the detail
+// panel, or "" when none is queued for it.
+func (m *App) queuedReason(row packageRow) string {
+	if row.eco == nil {
+		return ""
+	}
+	id := row.eco.project().project.Ecosystem
+	for _, a := range m.actionQueue {
+		if a.ecosystem != id || !model.SamePackage(id, a.name, row.name) {
+			continue
+		}
+		if reason := m.manifestConflict(a.manifests); reason != "" {
+			return a.key + " is queued: " + reason + "; it runs when that ends, and esc drops it."
+		}
+		return a.key + " is queued until " + m.busyWhat() + " ends; esc drops it."
+	}
+	return ""
 }
 
 // queuedNames are the queue's labels, oldest first.
@@ -123,22 +190,30 @@ func (m *App) clearActionQueue() int {
 	return n
 }
 
-// runQueuedActions starts queued actions once nothing runs, in order, until
-// one starts work or opens a dialog.
+// runQueuedActions starts queued actions once nothing is saved or
+// reloaded, in order, until one starts work or opens a dialog. An action on
+// a project a command works on waits, with the later actions on that
+// project; actions on other projects go ahead of it.
 func (m *App) runQueuedActions() ui.Effect {
 	var effects []ui.Effect
-	for len(m.actionQueue) > 0 && !m.actionBusy() && !m.anyOverlayActive() {
+	var held []string // the projects of the actions that wait
+	for i := 0; i < len(m.actionQueue) && !m.actionBusy() && !m.anyOverlayActive(); {
 		if m.workspaceStale {
 			n := len(m.actionQueue)
 			m.actionQueue = nil
 			effects = append(effects, m.errorStatus(fmt.Sprintf("%s dropped: the workspace is out of date; fix files and Ctrl+R", plural(n, "queued action"))))
 			break
 		}
-		next := m.actionQueue[0]
+		next := m.actionQueue[i]
+		if m.manifestConflict(next.manifests) != "" || slices.ContainsFunc(next.manifests, func(p string) bool { return slices.Contains(held, p) }) {
+			held = append(held, next.manifests...)
+			i++
+			continue
+		}
 		if next.waits != nil && next.waits(m) {
 			break // an event to come, such as its package's data, resumes it
 		}
-		m.actionQueue = m.actionQueue[1:]
+		m.actionQueue = slices.Delete(slices.Clone(m.actionQueue), i, i+1)
 		effects = append(effects, next.run(m))
 	}
 	return ui.Batch(effects...)
@@ -208,7 +283,7 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		m.heldUpdate = true
 		return nil
 	}
-	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem}
+	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
 	var asked []pinnedDecl
 	askedVersion := ""
 	a.run = func(m *App) ui.Effect {
@@ -250,7 +325,8 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 // queueRemoveConfirm queues d on row: its confirmation opens once nothing
 // runs.
 func (m *App) queueRemoveConfirm(row packageRow) ui.Effect {
-	a := queuedAction{key: "d", name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, label: "remove " + row.name}
+	a := queuedAction{key: "d", name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, label: "remove " + row.name,
+		manifests: refManifests(m.ecoRemoveRefs(row.eco))}
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
 		if !ok {
@@ -271,7 +347,7 @@ func (m *App) queueRemove(name string, refs []ecoRef) ui.Effect {
 	if len(refs) == 0 {
 		return nil
 	}
-	a := queuedAction{key: "remove", name: name, item: m.selectedItemKey(), ecosystem: refs[0].project.project.Ecosystem, label: "remove " + name}
+	a := queuedAction{key: "remove", name: name, item: m.selectedItemKey(), ecosystem: refs[0].project.project.Ecosystem, label: "remove " + name, manifests: refManifests(refs)}
 	a.run = func(m *App) ui.Effect {
 		found, ok := m.queuedRow(a)
 		if !ok {
@@ -296,7 +372,11 @@ func (m *App) queueAdd(name, version string, kinds []string, targets []*ecoProje
 		keys[i] = ecoProjectKey(p)
 	}
 	from, source, sourceName := m.eco.addFrom, m.eco.addSource, m.eco.addSourceName
-	a := queuedAction{key: "add", name: name, item: m.selectedItemKey(), ecosystem: targets[0].project.Ecosystem, label: "add " + name}
+	var manifests []string
+	for _, p := range targets {
+		manifests = append(manifests, p.project.Manifest)
+	}
+	a := queuedAction{key: "add", name: name, item: m.selectedItemKey(), ecosystem: targets[0].project.Ecosystem, label: "add " + name, manifests: manifests}
 	a.run = func(m *App) ui.Effect {
 		// The reloads since replaced the projects; add to the same ones.
 		var current []*ecoProject

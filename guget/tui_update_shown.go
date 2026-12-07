@@ -211,7 +211,7 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 			return m.noticeStatus(key + " is already running; esc stops it")
 		}
 		return m.noticeStatus(key + ": " + m.shown.key + " is running; esc stops it")
-	case m.actionBusy() || m.eco.loading:
+	case m.actionBusy() || m.eco.loading || m.lockfileBusy() || len(m.lockWaiting) > 0:
 		return m.noticeStatus(key + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate(stable)
@@ -1200,7 +1200,7 @@ func (s *confirmShown) confirm() ui.Effect {
 	plan := s.plan
 	s.closeOverlay()
 	s.plan = shownUpdatePlan{}
-	if !s.app.canMutate() || s.app.actionBusy() {
+	if !s.app.canMutate() || s.app.actionBusy() || s.app.lockfileBusy() || len(s.app.lockWaiting) > 0 {
 		return s.app.noticeStatus(shownUpdateKey(plan.stable) + ": wait for the running change to finish, then press it again")
 	}
 	return s.app.startShownUpdate(plan)

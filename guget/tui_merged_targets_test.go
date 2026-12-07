@@ -316,8 +316,10 @@ func TestQueuedReplyOutranksAnEarlierRefusal(t *testing.T) {
 		now := time.Now()
 		m.clock = func() time.Time { return now }
 		job, _, _ := m.startToolJob("ctrl+u", 5, "npm update axios vite @tanstack/react-query", "src/client/package.json")
+		// A restore of the selected row's projects: u on it waits.
+		job.manifests = map[string][]string{"src/client/package.json": m.rowManifests(selectedRow(m), scopeSelected)}
 		m.refreshJob = job
-		m.eco.refreshing = 1
+		m.eco.refreshing, m.eco.restoring = 1, true
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: 'R', Text: "R"}))
 		if text, _ := m.flashText(); !strings.Contains(text, "already running") {
 			t.Fatalf("%d columns: R was not refused: %q", width, text)

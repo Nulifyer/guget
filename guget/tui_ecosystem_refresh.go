@@ -126,6 +126,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh, job lockfileJob) ui.Effe
 	m.eco.refreshing = len(steps)
 	m.eco.restoring = allRestore(steps)
 	m.refreshSelection = job.selection
+	m.runningSteps = steps
 	targets := make([]string, len(steps))
 	for i, step := range steps {
 		targets[i] = m.workspacePath(step.path)
@@ -231,10 +232,9 @@ func lockfileWritePaths(steps []lockfileRefresh) []string {
 
 func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 	m.eco.refreshing = 0
+	m.runningSteps = nil
 	endToolJob(&m.refreshJob)
-	for _, manifest := range msg.updated {
-		delete(m.eco.edited, manifest)
-	}
+	m.lockfileRunEnded(msg.updated)
 	problem := "lockfile update failed"
 	if msg.restoring() {
 		problem = "restore failed"
@@ -290,7 +290,8 @@ func (m *App) handleLockfilesRefreshed(msg lockfilesRefreshedMsg) ui.Effect {
 		}
 		o.status += " · " + alone + "; l for logs"
 	}
-	return m.finishJob(o)
+	// The edits saved meanwhile bring their lockfiles along next.
+	return ui.Batch(m.finishJob(o), m.pumpLockfiles())
 }
 
 // lockfileRefreshStatus is lockfileRefreshSummary with a failure's reason
@@ -430,7 +431,7 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	if m.ctx.Restoring {
 		running = append(running, "the restore")
 	}
-	if m.eco.refreshing > 0 && !slices.Contains(running, m.refreshWait()) {
+	if m.eco.refreshing > 0 && !m.editLockfileRunning() && !slices.Contains(running, m.refreshWait()) {
 		running = append(running, m.refreshWait())
 	}
 	if len(running) > 0 {
@@ -455,7 +456,11 @@ func (m *App) restoreEverything(key string) ui.Effect {
 	if hasDotnet {
 		effects = append(effects, m.restore(scopeAll))
 	}
-	if hasOthers {
+	if hasOthers && m.editLockfileRunning() {
+		// The lockfile update after an edit ends first; the restore,
+		// which may update the same lockfiles, follows it.
+		effects = append(effects, m.waitRestore(key, m.eco.projects))
+	} else if hasOthers {
 		effects = append(effects, m.restoreEcoProjects(m.eco.projects))
 	}
 	return ui.Batch(effects...)

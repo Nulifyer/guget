@@ -353,9 +353,9 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
-		if row.rule == nil && row.model().Status() == model.StatusLoading {
-			// A row still waiting for its data turns with the footer's
-			// spinner.
+		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.lockfileRowState(row) != "" || m.queuedReason(row) != "") {
+			// A row still waiting for its data, its lockfile, or its
+			// queued action turns with the footer's spinner.
 			icon = m.ctx.Spinner.View()
 		}
 
