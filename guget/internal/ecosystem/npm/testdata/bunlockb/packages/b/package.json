@@ -1,0 +1,1 @@
+{ "name": "b", "version": "2.3.0-beta.1", "dependencies": { "ms": "^2.1.3", "is-number": "^6.0.0" } }

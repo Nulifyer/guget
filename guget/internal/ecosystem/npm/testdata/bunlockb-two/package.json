@@ -1,0 +1,14 @@
+{
+  "name": "fixture-two",
+  "version": "0.1.0",
+  "dependencies": {
+    "ms": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+    "slash": "git+https://github.com/sindresorhus/slash.git#v3.0.0",
+    "react-dom": "18.2.0",
+    "string-width-cjs": "npm:string-width@^4.2.0",
+    "string-width": "^5.1.2",
+    "@types/node": "20.11.30"
+  },
+  "overrides": { "loose-envify": "1.4.0" },
+  "peerDependencies": { "react": "^18.0.0" }
+}

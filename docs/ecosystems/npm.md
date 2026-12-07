@@ -3,9 +3,9 @@
 Guget manages the packages a JavaScript or TypeScript project declares in
 `package.json`, whichever of npm, pnpm, yarn, or bun installs it. It reads
 manifests, workspaces, catalogs, lockfiles, and each tool's configuration
-itself, and asks registries over HTTP. It runs the package manager only to
-restore a project, which also updates the lockfile, and to print a binary
-`bun.lockb`.
+itself, the binary `bun.lockb` included, and asks registries over HTTP. It
+runs the package manager only to restore a project, which also updates the
+lockfile.
 
 ## Which package manager Guget follows
 
@@ -43,7 +43,7 @@ later.
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
 | `yarn.lock` | Installed versions and the tree, in yarn 1's format or yarn 4's YAML. |
 | `bun.lock` | Installed versions and the tree. |
-| `bun.lockb` | The same, through `bun bun.lockb`, which prints it as a yarn 1 lockfile. Guget needs bun on `PATH` for this. |
+| `bun.lockb` | The same. Guget decodes the binary format itself, format versions 2 and 3 (bun 0.1.7 and later), into what `bun bun.lockb` prints as a yarn 1 lockfile. bun need not be installed. |
 | `deno.lock` | Installed versions only. |
 
 The configuration files that name registries and settings are listed under
@@ -533,8 +533,9 @@ the project.** Run `npm install`, `pnpm install`, `yarn install`, or
 **The tree says `package-lock.json` version 1 has no packages map.** Run
 `npm install` with npm 7 or later to upgrade the lockfile.
 
-**The tree says `bun.lockb` is binary and bun could not print it.** Install
-bun, or run `bun install --save-text-lockfile` to write `bun.lock`.
+**The tree says `bun.lockb` is a format version Guget does not read, or
+that it is damaged.** Run `bun install --save-text-lockfile` to write
+`bun.lock`, or `bun install` to write `bun.lockb` again.
 
 **A private registry refuses access.** Check that the credential's key
 matches the registry URL exactly, including the port and path, such as

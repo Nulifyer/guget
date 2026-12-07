@@ -17,7 +17,7 @@ import (
 // Graph reads project's resolved dependency graph from its lockfile:
 // package-lock.json (versions 2 and 3), pnpm-lock.yaml (versions 6 and
 // later), yarn.lock (yarn 1 and yarn 2+), bun.lock, or bun.lockb, which
-// bun prints as a yarn 1 lockfile. It follows each package's dependencies,
+// guget decodes itself into what bun prints as a yarn 1 lockfile. It follows each package's dependencies,
 // optional dependencies, and peers the way the lockfile resolved them, and
 // includes the workspace packages the project links to, with their
 // dependencies. A package installed at several places with the same
@@ -52,16 +52,15 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 		if isYarnBerryLock(project.Lockfile) {
 			g, err = berryGraph(data, lockDir, rel)
 		} else {
-			g, err = yarnClassicGraph(data, project)
+			g, err = yarnClassicGraph(parseYarnClassicEntries(data), project)
 		}
 	case "bun.lock":
 		g, err = bunGraph(data, rel)
 	case "bun.lockb":
-		text, perr := printBunLockb(project.Lockfile)
-		if perr != nil {
-			return ecosystem.Graph{}, fmt.Errorf("bun.lockb is binary and bun could not print it (%v); install bun, or run `bun install --save-text-lockfile` to write bun.lock", perr)
+		var l *bunLockb
+		if l, err = parseBunLockb(data); err == nil {
+			g, err = yarnClassicGraph(l.yarnEntries(), project)
 		}
-		g, err = yarnClassicGraph(text, project)
 	default:
 		return ecosystem.Graph{}, fmt.Errorf("guget does not read a dependency graph from %s", base)
 	}
@@ -430,11 +429,11 @@ func parseYarnClassicEntries(data []byte) map[string]*yarnEntry {
 	return out
 }
 
-// yarnClassicGraph walks a yarn 1 lockfile (or bun.lockb's yarn 1 print)
-// from project's package.json. A dependency the lockfile does not list but
-// a workspace package provides is that workspace package.
-func yarnClassicGraph(data []byte, project ecosystem.Project) (*graphBuilder, error) {
-	entries := parseYarnClassicEntries(data)
+// yarnClassicGraph walks a yarn 1 lockfile's entries (or those of a
+// bun.lockb, as bun prints it in yarn 1's format) from project's
+// package.json. A dependency the lockfile does not list but a workspace
+// package provides is that workspace package.
+func yarnClassicGraph(entries map[string]*yarnEntry, project ecosystem.Project) (*graphBuilder, error) {
 	members := map[string]*manifest{} // workspace package name -> manifest
 	if project.WorkspaceRoot != "" || project.Lockfile != "" {
 		root := filepath.Dir(project.Lockfile)

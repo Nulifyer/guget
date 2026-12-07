@@ -1,15 +1,12 @@
 package npm
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // lockfileNames maps each lockfile to the package manager that writes it, in
@@ -50,26 +47,17 @@ func readLockfile(path string) (lockfile, error) {
 	case "deno.lock":
 		return parseDenoLock(data)
 	case "bun.lockb":
-		// The binary format is undocumented and versioned with bun. bun
-		// prints it as a yarn v1 lockfile in a few milliseconds, so this is
-		// the one lockfile guget asks the package manager to read.
-		text, err := printBunLockb(path)
+		l, err := parseBunLockb(data)
 		if err != nil {
-			return nil, fmt.Errorf("bun.lockb is binary and bun could not print it (%v); install bun, or run `bun install --save-text-lockfile` to write bun.lock", err)
+			return nil, err
 		}
-		return parseYarnLock(text), nil
+		y := &yarnLock{byDescriptor: map[string]string{}}
+		for descriptor, entry := range l.yarnEntries() {
+			y.add(descriptor, entry.version)
+		}
+		return y, nil
 	}
 	return nil, fmt.Errorf("%s is not a lockfile guget reads", filepath.Base(path))
-}
-
-// printBunLockb runs `bun <lockfile>`, which prints a bun.lockb as yarn v1
-// text. Tests replace it.
-var printBunLockb = func(path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bun", filepath.Base(path))
-	cmd.Dir = filepath.Dir(path)
-	return cmd.Output()
 }
 
 // packageLock reads package-lock.json versions 2 and 3, whose packages map is
@@ -279,14 +267,19 @@ func parseYarnLock(data []byte) *yarnLock {
 			continue
 		}
 		for _, descriptor := range descriptors {
-			l.byDescriptor[descriptor] = version
-			// Yarn 2+ writes name@npm:range for registry packages.
-			if at := strings.LastIndex(descriptor, "@npm:"); at > 0 {
-				l.byDescriptor[descriptor[:at]+"@"+descriptor[at+len("@npm:"):]] = version
-			}
+			l.add(descriptor, version)
 		}
 	}
 	return l
+}
+
+// add records that descriptor resolved to version.
+func (l *yarnLock) add(descriptor, version string) {
+	l.byDescriptor[descriptor] = version
+	// Yarn 2+ writes name@npm:range for registry packages.
+	if at := strings.LastIndex(descriptor, "@npm:"); at > 0 {
+		l.byDescriptor[descriptor[:at]+"@"+descriptor[at+len("@npm:"):]] = version
+	}
 }
 
 func (l *yarnLock) resolved(_, _, name, spec string) string {

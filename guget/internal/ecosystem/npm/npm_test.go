@@ -260,22 +260,3 @@ func TestDenoLockResolvesNpmSpecifiers(t *testing.T) {
 		t.Errorf("project = %+v", p)
 	}
 }
-
-func TestBinaryBunLockbIsReadThroughBun(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"legacy","dependencies":{"is-odd":"^3.0.1"}}`), 0o644)
-	os.WriteFile(filepath.Join(dir, "bun.lockb"), []byte("\x00binary"), 0o644)
-	original := printBunLockb
-	t.Cleanup(func() { printBunLockb = original })
-	printBunLockb = func(string) ([]byte, error) {
-		return []byte("# yarn lockfile v1\n\n\"is-odd@^3.0.1\":\n  version \"3.0.1\"\n"), nil
-	}
-	a := New(Options{Home: t.TempDir(), Env: func(string) string { return "" }})
-	projects, warnings := a.Load(dir, []string{filepath.Join(dir, "package.json")})
-	if len(warnings) > 0 || len(projects) != 1 {
-		t.Fatalf("projects %v warnings %v", projects, warnings)
-	}
-	if p := projects[0]; p.Tool != "bun" || p.Dependencies[0].Resolved != "3.0.1" {
-		t.Errorf("project = %+v", p)
-	}
-}
