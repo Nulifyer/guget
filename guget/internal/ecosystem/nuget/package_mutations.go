@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
@@ -130,18 +133,31 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 		operations = append(operations, projectedit.Operation{Kind: kind, Path: path, Package: packageID, Version: targetVersion})
 		rows = append(rows, PlanRow{Operation: operation, Package: packageID, Version: targetVersion, Path: path})
 	}
-	for _, target := range targets {
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	evaluate := make([]bool, len(targets))
+	var evaluations []string
+	for i, target := range targets {
+		if evaluate[i] = target.Project.RequiresEvaluation && !staticOwner(target.Project); evaluate[i] {
+			evaluations = append(evaluations, target.Project.FilePath)
+		}
+	}
+	if len(evaluations) > 1 {
+		// Each project's evaluation is its own dotnet process; run them
+		// side by side rather than one after another.
+		ctx = ecosystem.WithPlanCache(ctx)
+		prepareEvaluations(ctx, evaluations, options.Runner)
+	}
+	for i, target := range targets {
 		project := target.Project
 		if verb == "update" {
 			if err := declarationProblem(project, packageID); err != nil {
 				return editplan.Plan{}, nil, skipped, err
 			}
 		}
-		if project.RequiresEvaluation && !staticOwner(project) {
-			ctx := options.Context
-			if ctx == nil {
-				ctx = context.Background()
-			}
+		if evaluate[i] {
 			evaluated, err := evaluatedMutationProject(ctx, project, packageID, verb, options.Runner)
 			if err != nil {
 				return editplan.Plan{}, nil, skipped, err
@@ -425,9 +441,7 @@ func declarationProblem(project *msbuild.ParsedProject, packageID string) error 
 // package of a project, and each would otherwise run MSBuild again on the
 // same unchanged files.
 func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*msbuild.ParsedProject, error) {
-	snapshot, err := ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+project.FilePath, func() (msbuild.ProjectSnapshot, error) {
-		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
-	})
+	snapshot, err := evaluationSnapshot(ctx, project.FilePath, runner)
 	if err != nil {
 		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, EvaluationError{err})
 	}
@@ -462,6 +476,35 @@ func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProjec
 	}
 	return &copy, nil
 }
+
+// evaluationSnapshot is MSBuild's evaluation of the project at path, once
+// for every plan under the same plan cache (ecosystem.WithPlanCache).
+func evaluationSnapshot(ctx context.Context, path string, runner msbuild.ProcessRunner) (msbuild.ProjectSnapshot, error) {
+	return ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+path, func() (msbuild.ProjectSnapshot, error) {
+		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, path)
+	})
+}
+
+// prepareEvaluations evaluates the projects at paths side by side, a few at
+// a time, for the plans under ctx's plan cache to use. Each evaluation is a
+// dotnet process that mostly waits on its own startup and one core, so a
+// handful at once finish in about the time of one.
+func prepareEvaluations(ctx context.Context, paths []string, runner msbuild.ProcessRunner) {
+	limit := make(chan struct{}, min(runtime.NumCPU(), maxParallelEvaluations))
+	var wg sync.WaitGroup
+	for _, path := range slices.Compact(slices.Sorted(slices.Values(paths))) {
+		wg.Add(1)
+		limit <- struct{}{}
+		go func() {
+			defer func() { <-limit; wg.Done() }()
+			evaluationSnapshot(ctx, path, runner) // a failure is reported where it is used
+		}()
+	}
+	wg.Wait()
+}
+
+// maxParallelEvaluations bounds the dotnet processes one plan starts at once.
+const maxParallelEvaluations = 8
 
 func supportedMutationOwner(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {

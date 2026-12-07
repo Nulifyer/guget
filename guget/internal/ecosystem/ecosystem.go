@@ -564,6 +564,25 @@ type UpdateBlockers interface {
 	Blockers(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// UpdatePreparer is an adapter whose UpdateVersion has slow, read-only
+// preparation it can do for several declarations at once: NuGet evaluates
+// with MSBuild each project static evaluation cannot settle. guget's update
+// of several declarations prepares them together, then asks UpdateVersion
+// for each in order under the same context.
+type UpdatePreparer interface {
+	// PrepareUpdates does that preparation for each refs[i], running what it
+	// can concurrently, and keeps the results for UpdateVersion calls under
+	// the same WithPlanCache context. It reports nothing: UpdateVersion
+	// reports any failure where it would have met it.
+	PrepareUpdates(ctx context.Context, refs []DependencyRef)
+}
+
+// DependencyRef is Project.Dependencies[Dep].
+type DependencyRef struct {
+	Project Project
+	Dep     int
+}
+
 // RemoveRefusals is an adapter that can tell from what Load read, without
 // reading files again, that RemoveDependency refuses a declaration, so the
 // TUI says why before it asks to confirm the removal: NuGet refuses a

@@ -567,6 +567,35 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 	return a.readAgain(project)
 }
 
+// PrepareUpdates evaluates with MSBuild, side by side, the projects whose
+// update of refs static evaluation cannot settle, so that UpdateVersion of
+// each under the same plan cache (ecosystem.WithPlanCache) waits for one
+// evaluation round instead of one per project. It reads the projects again,
+// as UpdateVersion does, and does nothing without a Runner or with fewer
+// than two projects to evaluate.
+func (a *Adapter) PrepareUpdates(ctx context.Context, refs []ecosystem.DependencyRef) {
+	if a.opts.Runner == nil {
+		return
+	}
+	unmodeled := msbuild.UnmodeledMSBuildImports() != ""
+	var paths []string
+	for _, ref := range refs {
+		if ref.Dep < 0 || ref.Dep >= len(ref.Project.Dependencies) {
+			continue
+		}
+		parsed, err := a.readAgain(ref.Project)
+		if err != nil || !parsed.RequiresEvaluation {
+			continue
+		}
+		if unmodeled || !CanEditLiteralDeclaration(parsed, ref.Project.Dependencies[ref.Dep].Name) {
+			paths = append(paths, parsed.FilePath)
+		}
+	}
+	if len(paths) > 1 {
+		prepareEvaluations(ctx, paths, a.opts.Runner)
+	}
+}
+
 // UpdateVersion plans changing project.Dependencies[dep]'s version, with
 // the checks the TUI's update makes (PlanPackageMutation): restore errors,
 // supported owners, central floating versions. It reads the project again,

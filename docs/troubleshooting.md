@@ -93,6 +93,9 @@ when MSBuild may import files Guget does not read:
   user extensions path, such as
   `~/.local/share/Microsoft/MSBuild/Current/Microsoft.Common.targets/ImportAfter`.
 
+An update that changes several such projects at once, such as `u` on
+**All Projects**, evaluates them side by side, so it takes about as long as one.
+
 The log panel (`l`) names the reason once per session. If such a file sets a
 package version itself, for example with `PackageReference Update`, the save is
 refused because the project file does not control the version MSBuild uses.
