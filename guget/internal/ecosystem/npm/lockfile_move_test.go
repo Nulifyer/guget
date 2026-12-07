@@ -2,6 +2,7 @@ package npm
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,6 +150,24 @@ func TestNpmUpdatePick(t *testing.T) {
 	} {
 		if got := updatePick(tt.versions, tt.latest, tt.spec); got != tt.want {
 			t.Errorf("updatePick(%v, latest %s, %s) = %q, want %q", tt.versions, tt.latest, tt.spec, got, tt.want)
+		}
+	}
+}
+
+// A package with thousands of versions, as typescript has, is picked for
+// on every reassessment, so a pick parses the spec once.
+func BenchmarkUpdatePick(b *testing.B) {
+	var versions []ecosystem.PublishedVersion
+	for major := 4; major >= 0; major-- {
+		for minor := 29; minor >= 0; minor-- {
+			for patch := 19; patch >= 0; patch-- {
+				versions = append(versions, ecosystem.PublishedVersion{Version: fmt.Sprintf("%d.%d.%d", major, minor, patch)})
+			}
+		}
+	}
+	for range b.N {
+		if got := updatePick(versions, "9.0.0", "~1.2.3"); got != "1.2.19" {
+			b.Fatalf("pick %q", got)
 		}
 	}
 }

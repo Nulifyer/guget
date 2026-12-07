@@ -111,9 +111,15 @@ func movable(project ecosystem.Project, d ecosystem.Dependency) bool {
 // field fits the local Node.js, which guget cannot know; such a pick shows
 // after the reload.
 func updatePick(versions []ecosystem.PublishedVersion, latest, spec string) string {
+	// The spec is parsed once, not once a version: a range parse is the
+	// costly half of a match, and a package can have thousands of versions.
+	r, err := npmsemver.ParseRangeLoose(spec)
+	if err != nil {
+		return ""
+	}
 	fits := func(pv ecosystem.PublishedVersion) bool {
-		match, ok := (Versioning{}).Matches(spec, pv.Version)
-		return ok && match && !pv.Unlisted
+		v, err := npmsemver.Parse(pv.Version)
+		return err == nil && r.Satisfies(v) && !pv.Unlisted
 	}
 	var newest, newestLive string
 	for _, pv := range versions {
