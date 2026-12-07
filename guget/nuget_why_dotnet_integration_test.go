@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -137,7 +138,7 @@ func dotnetWhyPaths(output, pkg string, projects ...string) []string {
 	collecting := false // the next [framework] line starts a new group
 	var stack []string
 	top := 0
-	for _, line := range strings.Split(output, "\n") {
+	for _, line := range strings.Split(ansiEscape.ReplaceAllString(output, ""), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 			if !collecting {
@@ -159,10 +160,10 @@ func dotnetWhyPaths(output, pkg string, projects ...string) []string {
 		}
 		depth := (indent - top) / 4
 		collecting = false
-		name, version, _ := strings.Cut(strings.TrimSpace(line[branch+len("── "):]), " (v")
+		name, version := dotnetWhyNode(strings.TrimSpace(line[branch+len("── "):]))
 		step := name
 		if version != "" && !slices.Contains(projects, name) {
-			step += " " + strings.TrimSuffix(version, ")")
+			step += " " + version
 		}
 		stack = append(stack[:depth], step)
 		if strings.EqualFold(name, pkg) {
@@ -173,6 +174,21 @@ func dotnetWhyPaths(output, pkg string, projects ...string) []string {
 	}
 	slices.Sort(paths)
 	return paths
+}
+
+// ansiEscape matches the color codes newer SDKs put around the package
+// asked about.
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// dotnetWhyNode reads one tree node: "Mid.B (v1.0.0)" from SDK 10.0.1xx,
+// "Mid.B@1.0.0 (>= 1.0.0)" from 10.0.4xx, or a project name alone.
+func dotnetWhyNode(node string) (name, version string) {
+	if before, _, ok := strings.Cut(node, " ("); ok && strings.Contains(before, "@") {
+		name, version, _ = strings.Cut(before, "@")
+		return name, version
+	}
+	name, version, _ = strings.Cut(node, " (v")
+	return name, strings.TrimSuffix(version, ")")
 }
 
 // gugetWhyPaths are project's rows of document as dotnetWhyPaths lines. A

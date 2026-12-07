@@ -34,6 +34,34 @@ type Change struct {
 	// otherwise; it is never written. Guard makes one.
 	ReadOnly bool
 	hash     [sha256.Size]byte
+	// resolved is Path with symbolic links resolved, set by NewPlan: the
+	// file the plan locks, checks and writes. Path stays as the caller
+	// named it, and every path a plan reports is that one, so a project
+	// opened through a link (macOS /var, a Windows 8.3 short name) is
+	// reported as it was opened.
+	resolved string
+}
+
+// target is the file the change reads and writes: resolved when NewPlan
+// set it, otherwise Path.
+func (c Change) target() string {
+	if c.resolved != "" {
+		return c.resolved
+	}
+	return c.Path
+}
+
+// identity is the resolved file, for comparing changes whether or not a
+// plan resolved them: a change read through a link and one from a plan
+// name the same file.
+func (c Change) identity() string {
+	if c.resolved != "" {
+		return c.resolved
+	}
+	if path, err := canonicalPath(c.Path); err == nil {
+		return path
+	}
+	return filepath.Clean(c.Path)
 }
 
 // Guard is a read-only change: the plan applies only while the file at
@@ -49,7 +77,7 @@ func Guard(path string, digest [sha256.Size]byte) Change {
 // same contents and left with the same contents. Two targets that plan the
 // same edit of a shared file, such as one central version, need it once.
 func (c Change) Same(o Change) bool {
-	return c.Path == o.Path && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete &&
+	return c.identity() == o.identity() && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete &&
 		c.Mode == o.Mode && c.PruneUnder == o.PruneUnder && c.hash == o.hash &&
 		bytes.Equal(c.Before, o.Before) && bytes.Equal(c.After, o.After)
 }
@@ -57,7 +85,7 @@ func (c Change) Same(o Change) bool {
 // SameBefore reports whether c and o were planned from the same contents
 // of the same file, so a guard on it holds while either is written.
 func (c Change) SameBefore(o Change) bool {
-	return c.Path == o.Path && c.hash == o.hash
+	return c.identity() == o.identity() && c.hash == o.hash
 }
 
 func NewChange(path string, before, after []byte) (Change, error) {
@@ -120,7 +148,7 @@ func NewPlan(changes ...Change) (Plan, error) {
 			if err != nil {
 				return Plan{}, fmt.Errorf("%w: %s: %v", ErrStale, change.Path, err)
 			}
-			change.Path = path
+			change.resolved = path
 			guards = append(guards, change)
 			continue
 		}
@@ -143,7 +171,7 @@ func NewPlan(changes ...Change) (Plan, error) {
 			}
 		}
 		owners = append(owners, info)
-		change.Path = path
+		change.resolved = path
 		if change.Delete && change.PruneUnder != "" {
 			if change.PruneUnder, err = canonicalPath(change.PruneUnder); err != nil {
 				return Plan{}, fmt.Errorf("resolve %s: %w", change.PruneUnder, err)
@@ -165,14 +193,14 @@ func NewPlan(changes ...Change) (Plan, error) {
 	written := make(map[string][sha256.Size]byte, len(filtered))
 	for _, change := range changes {
 		if !change.ReadOnly {
-			if path, err := canonicalPath(change.Path); err == nil {
+			if path, err := canonicalPath(change.target()); err == nil {
 				written[ownerKey(path)] = change.hash
 			}
 		}
 	}
 	guarded := make(map[string][sha256.Size]byte, len(guards))
 	for _, guard := range guards {
-		key := ownerKey(guard.Path)
+		key := ownerKey(guard.resolved)
 		if digest, ok := written[key]; ok {
 			// The change checks the file itself; it must have been
 			// planned from the same contents.
@@ -269,7 +297,37 @@ func (p Plan) apply(write writeFunc) (Result, error) {
 	})
 }
 
+// applyChecked applies the plan to the resolved files and reports each
+// path as the caller named it.
 func (p Plan) applyChecked(ctx context.Context, write checkedWriteFunc) (Result, error) {
+	result, err := p.resolvedPlan().applyResolved(ctx, write)
+	named := make(map[string]string, len(p.changes)+len(p.guards))
+	for _, change := range append(slices.Clone(p.guards), p.changes...) {
+		named[change.target()] = change.Path
+	}
+	for _, paths := range []*[]string{&result.Changed, &result.RolledBack, &result.Conflicting, &result.Unrecovered} {
+		for i, path := range *paths {
+			if given, ok := named[path]; ok {
+				(*paths)[i] = given
+			}
+		}
+	}
+	return result, err
+}
+
+// resolvedPlan is the plan with every Path its resolved file.
+func (p Plan) resolvedPlan() Plan {
+	resolve := func(changes []Change) []Change {
+		out := slices.Clone(changes)
+		for i := range out {
+			out[i].Path = out[i].target()
+		}
+		return out
+	}
+	return Plan{changes: resolve(p.changes), guards: resolve(p.guards)}
+}
+
+func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result, error) {
 	var result Result
 	unlock, err := lockOwners(ctx, append(p.Paths(), p.Guarded()...))
 	if err != nil {

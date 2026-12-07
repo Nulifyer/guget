@@ -91,6 +91,12 @@ func TestNpmGlobalNpmrc(t *testing.T) {
 		t.Skip("the default prefix is the node folder itself on Windows; covered by the explicit settings below")
 	}
 	prefix, home, root := t.TempDir(), t.TempDir(), t.TempDir()
+	// npm takes the prefix from node's real path, and macOS's temp dir is
+	// reached through /var -> /private/var.
+	prefix, err := filepath.EvalSymlinks(prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFiles(t, prefix, map[string]string{
 		"bin/node":   "",
 		"etc/npmrc":  "registry=https://global.example/\n@g:registry=https://g.example/\n//global.example/:_authToken=${GLOBAL_TOKEN}\n",

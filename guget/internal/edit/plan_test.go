@@ -11,9 +11,20 @@ import (
 	"github.com/nulifyer/guget/internal/atomicfile"
 )
 
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func planPair(t *testing.T) (Plan, string, string) {
 	t.Helper()
-	first, second := filepath.Join(t.TempDir(), "A shared packages.props"), filepath.Join(t.TempDir(), "B-世界.csproj")
+	// Resolved temp dirs (macOS's is reached through /var), so the paths
+	// the plan reports are the files it writes; aliases have their own test.
+	first, second := filepath.Join(resolvedTempDir(t), "A shared packages.props"), filepath.Join(resolvedTempDir(t), "B-世界.csproj")
 	var changes []Change
 	for _, path := range []string{first, second} {
 		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {

@@ -291,9 +291,11 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	if err != nil {
 		return editplan.Plan{}, nil, skipped, err
 	}
+	// The plan reports paths as given; rows name each owner by its
+	// resolved identity.
 	changed := make(map[string]bool)
 	for _, path := range plan.Paths() {
-		changed[path] = true
+		changed[projectedit.InputKey(path)] = true
 	}
 	actualRows := make([]PlanRow, 0, plan.Len())
 	for _, row := range rows {
