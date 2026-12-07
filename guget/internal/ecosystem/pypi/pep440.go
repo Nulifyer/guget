@@ -376,6 +376,31 @@ func (c constraint) deliberatePin() bool {
 	return len(c.alts) == 1 && len(c.alts[0]) == 1 && c.alts[0][0].op == "==="
 }
 
+// held reports whether the spec is a range someone narrowed on purpose
+// (ecosystem.Dependency.Held): every alternative has ~=V, ==V.*, Poetry's
+// ~V or V.*, or an upper bound (<V, <=V). ==V (which pip freeze writes),
+// >=V, Poetry's ^V, and ===V (a pin) are not.
+func (c constraint) held() bool {
+	if c.deliberatePin() {
+		return false
+	}
+	for _, alt := range c.alts {
+		bounded := false
+		for _, cl := range alt {
+			switch {
+			case cl.op == "~=", cl.op == "~", cl.op == "<", cl.op == "<=":
+				bounded = true
+			case cl.wildcard && (cl.op == "==" || cl.op == ""):
+				bounded = true
+			}
+		}
+		if !bounded {
+			return false
+		}
+	}
+	return len(c.alts) > 0 && len(c.alts[0]) > 0
+}
+
 func (cl clause) matches(v Version) bool {
 	if cl.any {
 		return true
@@ -523,6 +548,10 @@ func floorClause(c constraint) (clause, bool) {
 	found := false
 	for _, cl := range c.alts[0] {
 		switch {
+		case cl.wildcard && (cl.op == "==" || cl.op == "") && len(c.alts[0]) == 1:
+			// A held series, "==1.4.*", moves to another series written
+			// the same way.
+			floor, found = cl, true
 		case cl.any || cl.wildcard && cl.op != "!=":
 			return clause{}, false
 		case cl.op == "==" || cl.op == ">=" || cl.op == "~=" || cl.op == "^" || cl.op == "~" || cl.op == "":

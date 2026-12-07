@@ -56,7 +56,7 @@ func TestLoadGradleCatalogScenario(t *testing.T) {
 		{"app", "androidx.lifecycle:lifecycle-runtime-ktx", "implementation", "$lifecycleVersion", "2.7.0", "2.7.0", "app/build.gradle.kts", "google", ""},
 		{"app", "com.jakewharton.timber:timber", "implementation", "5.0.1", "5.0.1", "5.0.1", "app/build.gradle.kts", "central", ""},
 		{"app", "io.coil-kt:coil", "implementation", `${property("coilVersion")}`, "2.5.0", "2.5.0", "gradle.properties", "central", ""},
-		{"app", "com.github.bumptech.glide:glide", "implementation", "4.+", "4.+", "4.16.0", "app/build.gradle.kts", "central", "dynamic version 4.+"},
+		{"app", "com.github.bumptech.glide:glide", "implementation", "4.+", "4.+", "4.16.0", "app/build.gradle.kts", "central", ""},
 		{"app", "junit:junit", "testImplementation", "libs.junit", "4.13.2", "4.13.2", toml, "central", ""},
 		{"app", "androidx.test.ext:junit", "androidTestImplementation", "1.1.5", "1.1.5", "1.1.5", "app/build.gradle.kts", "google", ""},
 
@@ -67,7 +67,7 @@ func TestLoadGradleCatalogScenario(t *testing.T) {
 		{"data", "androidx.room:room-runtime", "implementation", "${roomVersion}", "2.6.1", "2.6.1", "core/data/build.gradle", "google", ""},
 		{"data", "org.slf4j:slf4j-api", "implementation", "2.0.12", "2.0.12", "2.0.12", "core/data/build.gradle", "central", ""},
 		{"data", "com.google.guava:guava", "implementation", "32.1.3-jre", "32.1.3-jre", "32.1.3-jre", "core/data/build.gradle", "central", ""},
-		{"data", "org.apache.commons:commons-lang3", "implementation", "3.+", "3.+", "", "core/data/build.gradle", "central", "dynamic version 3.+"},
+		{"data", "org.apache.commons:commons-lang3", "implementation", "3.+", "3.+", "", "core/data/build.gradle", "central", ""},
 		{"data", "ch.qos.logback:logback-classic", "runtimeOnly", "${logbackVersion}", "1.4.14", "1.4.14", "gradle.properties", "central", ""},
 		{"data", "org.junit.jupiter:junit-jupiter", "testImplementation", "5.10.2", "5.10.2", "5.10.2", "core/data/build.gradle", "central", ""},
 

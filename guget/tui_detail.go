@@ -44,7 +44,9 @@ func renderDetailNotes(mr model.Row, w int) string {
 // there is neither, or a's version cannot be written into the spec.
 func renderDetailNotOffered(mr model.Row, w int) string {
 	var paragraphs []string
-	if stable := mr.Stable; stable != "" {
+	if held := heldParagraph(mr); held != "" {
+		paragraphs = append(paragraphs, held)
+	} else if stable := mr.Stable; stable != "" {
 		project := mr.Refs[0].Project
 		action := "Press a to update to it anyway."
 		rewritable := true
@@ -72,6 +74,44 @@ func renderDetailNotOffered(mr model.Row, w int) string {
 	}
 	return stylePurple.Render("Newer version not offered") + "\n" +
 		detailText(strings.Join(paragraphs, " "), w) + "\n\n"
+}
+
+// heldParagraph explains a newer version past the row's hold
+// (Dependency.Held), which u stays inside: what goes past it, and that the
+// key asks first; or, for a range with no form to keep, that only an edit
+// by hand widens it. Empty when the row has no hold or nothing past it.
+func heldParagraph(mr model.Row) string {
+	dep := mr.Dep
+	if !dep.Held || dep.Pinned || len(mr.Refs) != 1 {
+		return ""
+	}
+	past := mr.PastHold
+	if past == "" {
+		past = mr.Stable
+	}
+	crosses, spec := model.HoldCrossing(dep, mr.Versioning(), past)
+	if !crosses {
+		return ""
+	}
+	pinned := fmt.Sprintf("%s is pinned at %s", mr.Name, dep.EffectiveSpec)
+	if spec == "" {
+		return fmt.Sprintf("%s; %s is past it. Edit %s by hand to go past it.", pinned, past, filepath.Base(dep.VersionOwner))
+	}
+	keys := "a"
+	switch {
+	case mr.PastHold != "" && mr.PastHold == mr.Stable:
+		keys = "u or a"
+	case mr.PastHold != "":
+		keys = "u"
+	}
+	text := fmt.Sprintf("%s, and u stays inside it. %s is past it: press %s to update to it; Guget asks first.", pinned, past, keys)
+	if mr.Update == "" {
+		text = fmt.Sprintf("%s, and nothing newer is inside it. %s is past it: press %s to update to it; Guget asks first.", pinned, past, keys)
+	}
+	if mr.PastHold != "" && mr.Stable != "" && mr.Stable != mr.PastHold {
+		text += fmt.Sprintf(" a writes %s.", mr.Stable)
+	}
+	return text
 }
 
 // notUsableReason says that the platforms the row's projects declare

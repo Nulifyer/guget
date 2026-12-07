@@ -69,14 +69,15 @@ func TestNpmOverrides(t *testing.T) {
 		{"packages/app/package.json", "dependencies", "semver", "packages/app/package.json", "^7.0.0", true},
 		{"packages/app/package.json", "dependencies", "debug", "packages/app/package.json", "^4.0.0", true},
 		{"packages/app/package.json", "dependencies", "react", "packages/app/package.json", "^18.0.0", true},
-		{"packages/app/package.json", "devDependencies", "typescript", "package.json", "5.x", false},
+		// "5.x" is a hold guget rewrites in its form.
+		{"packages/app/package.json", "devDependencies", "typescript", "package.json", "5.x", true},
 		{"packages/app/package.json", "peerDependencies", "minimist", "packages/app/package.json", "^1", false},
 	})
 	if d := findDep(t, projects["packages/app/package.json"], "dependencies", "minimist"); d.Resolved != "1.2.8" {
 		t.Errorf("minimist resolved = %q", d.Resolved)
 	}
-	if d := findDep(t, projects["packages/app/package.json"], "devDependencies", "typescript"); d.Edit.Reason != `../../package.json sets the version: "5.x" is not a single version guget can rewrite` {
-		t.Errorf("typescript reason = %q", d.Edit.Reason)
+	if d := findDep(t, projects["packages/app/package.json"], "devDependencies", "typescript"); !d.Held {
+		t.Errorf("typescript %q from an override is no hold", d.EffectiveSpec)
 	}
 
 	path, changed := applyChange(t, a, projects["packages/app/package.json"], "minimist", "1.2.9")

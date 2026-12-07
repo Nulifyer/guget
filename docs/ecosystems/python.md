@@ -330,8 +330,9 @@ style: `>=2.31` becomes `>=2.32.3`, `==2.31.0` becomes `==2.32.3`, `~=2.31`
 becomes `~=2.32.3`, and Poetry's `^2.31` becomes `^2.32.3`. Guget can rewrite
 a requirement with one lower bound or pin (`==`, `>=`, `~=`, `^`, `~`, or a
 bare Poetry version) and any upper bounds and exclusions beside it, when the
-new version still fits them, and a lone `===` pin that names a version. It
-cannot rewrite `>`, `<` alone, `==2.*`, or `===` beside other clauses. A
+new version still fits them, a wildcard such as `==2.*`, and a lone `===`
+pin that names a version. It cannot rewrite `>`, `<` alone, or `===` beside
+other clauses. A
 local version such as `2.0+cpu` is written only after `==` or `===`, as
 PEP 440 allows.
 
@@ -341,9 +342,7 @@ and Poetry choose versions:
 - `u` offers the newest final release the project's Python can install,
   past the requirement and across major versions, keeping its style:
   `>=2.0` becomes `>=3.1.0`. A constraints file (`-c`) still limits it,
-  because pip refuses any version it rules out. When the new version breaks
-  another clause of the requirement, such as `<3` in `>=2.0,<3`, `u`
-  refuses as `a` does. Inside the requirement, with a uv, Poetry, or PDM
+  because pip refuses any version it rules out. Inside the requirement, with a uv, Poetry, or PDM
   lockfile, `u` is the tool's own update and the manifest stays as it is.
   A requirement written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
   until a final release newer than it is published. Other requirements
@@ -356,6 +355,15 @@ and Poetry choose versions:
 - `==2.31.0` is not a pin: `pip freeze`, `uv export`, and `poetry export`
   write it for every package. `u`, `Ctrl+U`, and `guget update --all` move
   it without asking, and it keeps its `==`.
+- A requirement narrowed on purpose is pinned by its range: `~=1.4.2`,
+  `~=1.4`, `==1.4.*`, any upper bound such as `<2` or `>=1.2,<2`, and
+  Poetry's `~1.2` and `1.2.*`. `u` stays inside it and keeps its form:
+  `~=1.4.2` becomes `~=1.4.9`, and `>=1.2,<2` becomes `>=1.9.0,<2`. Going
+  past it asks first, as for `===`, and keeps its form: `~=1.4.2` becomes
+  `~=2.1.0`, `~=1.4` becomes `~=2.1`, and `==1.4.*` becomes `==2.1.*`. An
+  upper bound cannot move past itself; edit it by hand. `Ctrl+U`,
+  `Ctrl+A`, and `guget update --all` move it only inside it. See
+  [pinned ranges](../cli.md#pinned-ranges).
 - `===2.31.0`, PEP 440's arbitrary equality, is a pin written on purpose.
   It does not hold `u` back either, but `u`, `U`, `a`, and `A` ask before
   they move it, from All Projects too, and the moved pin keeps its `===`.

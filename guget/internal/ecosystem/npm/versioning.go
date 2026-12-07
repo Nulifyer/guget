@@ -8,8 +8,8 @@ import (
 )
 
 // Versioning is node-semver's version rules. Specs guget can rewrite are a
-// single version with an optional operator: "1.2.3", "^1.2.3", "~1.2.3",
-// ">=1.2.3".
+// single version with an optional operator, "1.2.3", "^1.2.3", "~1.2.3",
+// ">=1.2.3", and the partial forms of a hold, "1.2.x", "1.x", "18", "~1.2".
 type Versioning struct{}
 
 func (a *Adapter) Versioning() ecosystem.Versioning { return Versioning{} }
@@ -23,20 +23,36 @@ func (Versioning) Compare(a, b string) (int, bool) {
 	return npmsemver.Compare(va, vb), true
 }
 
+// Floor is the version spec is written at: the version after the
+// operator of a single-version spec ("5.4.2" for "~5.4.2"), else, for a
+// hold ("18.x", ">=3.0.0 <3.3.0"), the lowest version it allows, as
+// node-semver's minVersion gives it. It is empty for any other spec, and
+// for a hold that allows 0.0.0 ("<4"), which has no floor of its own.
 func (Versioning) Floor(spec string) string {
-	prefix, ok := npmsemver.RangeStyle(spec)
-	if !ok {
+	if prefix, ok := npmsemver.RangeStyle(spec); ok {
+		return strings.TrimPrefix(spec, prefix)
+	}
+	if holdOf(spec) == noHold {
 		return ""
 	}
-	return strings.TrimPrefix(spec, prefix)
+	r, err := npmsemver.ParseRangeLoose(spec)
+	if err != nil {
+		return ""
+	}
+	if v, ok := r.MinVersion(); ok && v.String() != "0.0.0" && !v.IsPrerelease() {
+		return v.String()
+	}
+	return ""
 }
 
+// Rewrite keeps the spec's operator, or a partial spec's form: "^1.2.3" to
+// 2.0.0 is "^2.0.0", "5.4.x" to 7.0.2 is "7.0.x", "18" is "19". A range
+// with an explicit upper bound (">=3.0.0 <3.3.0") has no form to keep.
 func (Versioning) Rewrite(spec, version string) (string, bool) {
-	prefix, ok := npmsemver.RangeStyle(spec)
-	if !ok {
-		return "", false
+	if prefix, ok := npmsemver.RangeStyle(spec); ok {
+		return prefix + version, true
 	}
-	return prefix + version, true
+	return rewriteHold(spec, version)
 }
 
 // ExactVersioning is node-semver's ordering for specs that are always one

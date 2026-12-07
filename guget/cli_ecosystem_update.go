@@ -90,13 +90,31 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			warnings = append(warnings, fmt.Sprintf("%d declaration(s) of %s left unchanged: %s", failed, packageID, reason))
 		}
 	}
-	skipPins := !route.explicitFiles && !args.bools["include-pinned"]
-	up := chooseEcoUpdate(refs, skipPins, func(row model.Row) (string, bool) {
-		if !latest {
+	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest}, func(row model.Row) (string, bool) {
+		switch {
+		case !latest:
 			return versionUnlessAt(row, version), false
+		case !useStable && args.bools["include-pinned"]:
+			// Past holds too, rewriting each in its form.
+			return row.UpdatePastHolds(), false
+		case !useStable && !skipPins && row.UpdateTo(false) == "" && row.PastHold != "":
+			// Nothing newer is inside the hold: u's version is past it,
+			// which --file refuses below without --include-pinned.
+			return row.PastHold, false
 		}
 		return row.UpdateTo(useStable), false
 	})
+	rel := func(path string) string { return path }
+	if crossed := up.crossedHolds(); len(crossed) > 0 && !args.bools["include-pinned"] {
+		// --file names the declaration; going past its hold is a choice
+		// the user makes on purpose, as for a NuGet pin.
+		dep := crossed[0].ref.project.project.Dependencies[crossed[0].ref.index]
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is pinned at %q in %s; pass --include-pinned to update it", dep.Name, dep.EffectiveSpec, rel(dep.VersionOwner))
+	}
+	if refusal := up.holdRefusal(rel); refusal != "" {
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
+	}
 	if !latest {
 		pickWarnings, ok := assessToolPicks(ctx, inv, packageID, up)
 		if !ok {

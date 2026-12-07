@@ -44,11 +44,12 @@ func TestFloatingRequestUsesTheVersionRestoreSelects(t *testing.T) {
 	for _, row := range m.packages.rows {
 		switch row.name {
 		case "A":
-			if row.eco.Current != "1.5.0" || currentVersionText(row) != "1.*" {
+			// 1.* is a hold with 2.0.0 past it, so the column tags it "pin".
+			if row.eco.Current != "1.5.0" || currentVersionText(row) != "1.* pin" {
 				t.Fatalf("1.* resolved to %q and shows %q", row.eco.Current, currentVersionText(row))
 			}
-			if row.statusIcon() != "↑" {
-				t.Fatalf("1.* at 1.5.0 with 2.0.0 available shows %q", row.statusIcon())
+			if row.statusIcon() != "⇑" {
+				t.Fatalf("1.* at 1.5.0 with 2.0.0 past it shows %q", row.statusIcon())
 			}
 		case "B":
 			if currentVersionText(row) != "(,0.5]" || row.statusIcon() == "↑" {

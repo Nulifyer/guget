@@ -22,6 +22,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/selfupdate"
@@ -195,14 +196,14 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	case "update":
 		spec.Summary = "update one package, or every outdated package, in --file targets or --all"
 		spec.Positionals[0].Optional = true
-		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI; one with nothing newer is left unchanged. --latest moves it to the latest stable version, as a does. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. Exact pins (NuGet and Maven [1.2.3], Gradle strictly or 1.2.3!!, Cargo =1.2.3, Python ===1.2.3) are skipped by --all unless --include-pinned is given; NuGet also refuses one named with --file, while other ecosystems move it keeping its form. An exact version a tool writes by default, such as npm's 1.2.3 or Python's ==1.2.3, is not a pin and moves like any other.\n\nWithout PACKAGE, update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest to the latest stable version: the packages guget list --outdated --direct reports. Exact pins are skipped unless --include-pinned is given. Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI; one with nothing newer is left unchanged. --latest moves it to the latest stable version, as a does. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. Exact pins (NuGet and Maven [1.2.3], Gradle strictly or 1.2.3!!, Cargo =1.2.3, Python ===1.2.3) are skipped by --all unless --include-pinned is given; NuGet also refuses one named with --file, while other ecosystems move it keeping its form. An exact version a tool writes by default, such as npm's 1.2.3 or Python's ==1.2.3, is not a pin and moves like any other. A range narrowed on purpose is pinned by its range (held): npm ~1.2.3, 1.2.x, or 1.2; Cargo ~1.2.3 or 1.2.*; Python ~=1.4, ==1.4.*, or an upper bound; NuGet 1.2.* or a range with an upper bound; Gradle 1.2.+. Each moves only inside its range, keeping its form: a version past it, from --latest, --version, or nothing newer inside, is skipped by --all and exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2). A range with an explicit upper bound cannot be rewritten past it: edit it by hand.\n\nWithout PACKAGE, update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest to the latest stable version: the packages guget list --outdated --direct reports. Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given. Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."
 		selectors = append(selectors, versionSelectorFlags("update")...)
 		spec.Notes = append(spec.Notes,
 			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0.",
 			"A PACKAGE that no project in scope declares but one resolves (npm, Cargo, Go, Python, Maven/Gradle) gets a fix plan instead: every way to move it past its known vulnerabilities, or to --version, best first: a lockfile move, an update of the package requiring it (inside its range, then past it, labelled major), then an override. update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. A package with no known vulnerability is left alone; one whose every fix is refused exits 4.",
 			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and the version was chosen from the rest, or, without PACKAGE, that some packages were updated and others failed. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
-		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z"})
+		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"})
 	case "remove":
 		spec.Summary = "remove a package from --file targets or --all"
 		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
@@ -322,6 +323,10 @@ type cliRuntime struct {
 	// without PACKAGE prints each one once for the run and not again for
 	// every package its nested updates write.
 	warned map[string]bool
+	// keepHolds, set for an update without PACKAGE's nested runs, keeps
+	// holds (ecosystem.Dependency.Held) for --file as --all does: a
+	// declaration moves to the newest version inside its hold, or stays.
+	keepHolds bool
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -765,6 +770,10 @@ type cliPackageRow struct {
 	EditSupported    bool     `json:"editSupported"`
 	EditReason       *string  `json:"editReason"`
 	Locked           bool     `json:"locked"`
+	// Held marks a range narrowed on purpose (ecosystem.Dependency.Held):
+	// u stays inside it, update --all keeps it, and going past it takes
+	// --include-pinned. Locked is NuGet's exact pin.
+	Held bool `json:"held"`
 	// Global marks a GlobalPackageReference, which NuGet references with
 	// PrivateAssets=All in every project importing its file.
 	Global        bool    `json:"global"`
@@ -1004,6 +1013,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				row.Direct, row.Implicit = true, use.Implicit
 				row.EditSupported, row.EditReason = use.Edit.Supported, stringPtr(use.Edit.Reason)
 				row.Locked = msbuild.IsExactLock(use.EvaluatedExpression)
+				row.Held = !row.Locked && nugetversion.Held(use.EvaluatedExpression)
 				row.Global, row.PrivateAssets = use.Global, stringPtr(use.PrivateAssets)
 				rows = append(rows, row)
 			}
@@ -1049,6 +1059,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 					row.Direct = true
 					row.EditReason = stringPtr("MSBuild evaluation unavailable")
 					row.Locked = ref.Locked
+					row.Held = !ref.Locked && nugetversion.Held(requested)
 					row.Global, row.PrivateAssets = ref.Global, stringPtr(ref.PrivateAssets)
 					rows = append(rows, row)
 				}

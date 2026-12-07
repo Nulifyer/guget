@@ -301,10 +301,19 @@ alone.
 ## Update a crate
 
 `u`, `a`, and `guget update` change the version and keep its operator:
-`"1.2"` becomes `"1.3.0"`, `"^1.2"` becomes `"^1.3.0"`, and `"~1.2"` becomes
-`"~1.3.0"`. Guget can rewrite a requirement with one comparator: a bare
-version, `^`, `~`, `=`, or `>=`. It cannot rewrite `*`, `1.*`, or a range
-such as `">=1, <2"`.
+`"1.2"` becomes `"1.3.0"`, and `"^1.2"` becomes `"^1.3.0"`. Guget can
+rewrite a requirement with one comparator: a bare version, `^`, `~`, `=`,
+`>=`, or a wildcard such as `1.2.*`. It cannot rewrite `*` or move a range
+such as `">=1, <2"` past its upper bound.
+
+A requirement narrowed on purpose is pinned by its range: `"~1.2.3"`,
+`"1.2.*"`, `"1.*"`, and an explicit upper bound such as `">=1.2, <1.5"`.
+`u` stays inside it, in `Cargo.lock` when the requirement already allows
+the new version. Going past it asks first, as for an exact pin, and keeps
+its form: `"~1.2"` becomes `"~1.3.0"` and `"1.2.*"` becomes `"2.1.*"`. An
+upper bound cannot move past itself; edit it by hand. `Ctrl+U`, `Ctrl+A`,
+and `guget update --all` move a pinned requirement only inside it. See
+[pinned ranges](../cli.md#pinned-ranges).
 
 Guget follows Cargo's version rules:
 

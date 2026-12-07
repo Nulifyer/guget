@@ -1177,7 +1177,7 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 		in := updates.Input{
 			V:           Versioning{},
 			Versions:    got.Versions,
-			Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
+			Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held}},
 			Recommended: got.Recommended,
 		}
 		o := updates.Choose(in, updates.CompatibleStable) // inside the range
@@ -1186,7 +1186,13 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 		if o.Latest != want.Latest {
 			t.Errorf("%s %s: guget's latest %q, npm outdated latest %q", dep.Name, dep.Spec, o.Latest, want.Latest)
 		}
-		if inRange, _ := (Versioning{}).Matches(dep.EffectiveSpec, u.Candidate); u.Candidate != want.Latest &&
+		if dep.Held {
+			// A range narrowed on purpose holds u inside it, where npm's
+			// wanted is: u chooses there as the in-range choice does.
+			if u.Candidate != o.Candidate {
+				t.Errorf("%s %s is pinned: u's target %q, the in-range choice %q (npm wants %q)", dep.Name, dep.Spec, u.Candidate, o.Candidate, want.Wanted)
+			}
+		} else if inRange, _ := (Versioning{}).Matches(dep.EffectiveSpec, u.Candidate); u.Candidate != want.Latest &&
 			(!inRange || !ecosystem.Newer(Versioning{}, u.Candidate, want.Latest)) {
 			t.Errorf("%s %s: u's target %q, npm outdated latest %q", dep.Name, dep.Spec, u.Candidate, want.Latest)
 		}

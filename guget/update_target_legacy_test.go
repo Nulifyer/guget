@@ -160,3 +160,54 @@ func legacyAssessFloors(info *feed.PackageInfo, computed legacyFloors, framework
 	}
 	return a
 }
+
+// legacyAssessHeld is legacyAssessPackage with holds applied: under a
+// policy other than stable, the candidate and target come only from the
+// versions every held reference ("1.*", "(1.0.0,2.0.0)") allows, as u
+// chooses them now, and so does Prerelease. Every other field is the old
+// computation's.
+func legacyAssessHeld(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
+	a := legacyAssessPackage(info, refs, frameworks, policy)
+	if info == nil || a.Policy == UpdateTargetStable {
+		return a
+	}
+	var held []string
+	for _, ref := range refs {
+		if !ref.Locked && nugetversion.Held(ref.Requested) {
+			held = append(held, ref.Requested)
+		}
+	}
+	if len(held) == 0 {
+		return a
+	}
+	inside := *info
+	inside.Versions = nil
+	v := nugetversion.Versioning{}
+	for _, pv := range info.Versions {
+		if !slices.ContainsFunc(held, func(spec string) bool {
+			m, ok := v.Matches(spec, pv.SemVer.String())
+			return ok && !m
+		}) {
+			inside.Versions = append(inside.Versions, pv)
+		}
+	}
+	h := legacyAssessFloors(&inside, legacyFloorsOf(info, refs), frameworks, policy)
+	// Point at info's own entries, as assessPackage does.
+	entry := func(p *feed.PackageVersion) *feed.PackageVersion {
+		if p == nil {
+			return nil
+		}
+		for i := range info.Versions {
+			if info.Versions[i].SemVer.Equal(p.SemVer) {
+				return &info.Versions[i]
+			}
+		}
+		return nil
+	}
+	// A prerelease reference follows prereleases until a stable version
+	// newer than it is listed inside the hold, so Prerelease comes from the
+	// held versions too.
+	a.Candidate, a.CandidateCompatibility, a.Target = entry(h.Candidate), h.CandidateCompatibility, entry(h.Target)
+	a.Prerelease = h.Prerelease
+	return a
+}

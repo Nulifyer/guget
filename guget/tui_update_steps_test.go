@@ -156,7 +156,8 @@ func TestUUpdatesEveryProjectOfTheRowsEcosystem(t *testing.T) {
 			"web-a/package.json": `"shared": "^2.0.0"`, "web-b/package.json": `"shared": "^2.0.0"`,
 		}},
 		{"py-b/requirements.txt", "requests-oauthlib", map[string]string{
-			"py-a/requirements.txt": "requests_oauthlib~=2.0.0\n", "py-b/requirements.txt": "requests-oauthlib~=2.0.0\n",
+			// ~=1.0 is a hold: U moves inside it, as u does, keeping its form.
+			"py-a/requirements.txt": "requests_oauthlib~=1.5\n", "py-b/requirements.txt": "requests-oauthlib~=1.5\n",
 		}},
 	}
 	for _, tc := range cases {

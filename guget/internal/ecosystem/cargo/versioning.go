@@ -9,7 +9,7 @@ import (
 
 // Versioning is Cargo's version rules: SemVer 2.0 precedence, and version
 // requirements as Cargo reads them. Specs guget can rewrite are one version
-// with an optional ^, ~, =, or >= operator.
+// with an optional ^, ~, =, or >= operator, or a wildcard such as "1.2.*".
 type Versioning struct{}
 
 func (a *Adapter) Versioning() ecosystem.Versioning { return Versioning{} }
@@ -49,10 +49,14 @@ func (Versioning) Floor(spec string) string {
 
 // Rewrite moves a single-version requirement to version, keeping its
 // operator: "1.2" stays bare, "^1.2" stays a caret, "~1.2" a tilde.
+// A wildcard keeps its form: "1.2.*" to 2.1.0 is "2.1.*".
 func (Versioning) Rewrite(spec, version string) (string, bool) {
 	c, ok := rewritable(spec)
 	if !ok {
 		return "", false
+	}
+	if c.op == opWildcard {
+		return rewriteWildcard(c, version)
 	}
 	return c.prefix + version, true
 }
@@ -107,6 +111,9 @@ func rewritable(spec string) (comparator, bool) {
 		return comparator{}, false
 	}
 	c := r.comparators[0]
+	if c.op == opWildcard {
+		return c, true
+	}
 	if c.v.wildcard {
 		return comparator{}, false
 	}
@@ -119,7 +126,9 @@ func rewritable(spec string) (comparator, bool) {
 
 // editSupport says whether guget can rewrite spec, and why not.
 func editSupport(spec string) ecosystem.EditSupport {
-	if _, ok := rewritable(spec); ok {
+	if _, ok := rewritable(spec); ok || heldSpec(spec) {
+		// A held range guget cannot rewrite (">=1.2, <1.5") still moves
+		// inside itself in Cargo.lock; going past it is refused.
 		return ecosystem.EditSupport{Supported: true}
 	}
 	r, err := parseReq(spec)

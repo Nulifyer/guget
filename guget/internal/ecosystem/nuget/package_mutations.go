@@ -211,6 +211,34 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 				}
 				targetVersion = selected
 			}
+			if !installed.Locked && nugetversion.Held(installed.Requested) {
+				// A float or bounded range narrowed on purpose: a version
+				// inside it a float takes at restore, and a bounded range,
+				// whose lowest version restore takes, raises its lower
+				// bound to; one past it is a choice made on purpose,
+				// written in the hold's own form.
+				hold := nugetversion.Versioning{}
+				next, rewritten := hold.Rewrite(installed.Requested, targetVersion)
+				if inside, ok := hold.Matches(installed.Requested, targetVersion); ok && inside {
+					if !rewritten || next == installed.Requested {
+						skippedRows = append(skippedRows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: installed.Requested, Path: owner})
+						continue
+					}
+				} else {
+					if options.RefuseLocked {
+						return editplan.Plan{}, nil, skipped, PinnedPackageError{Package: packageID, Version: installed.Requested, Owner: owner}
+					}
+					if options.SkipLocked {
+						skipped++
+						skippedRows = append(skippedRows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: installed.Requested, Path: owner})
+						continue
+					}
+					if !rewritten {
+						return editplan.Plan{}, nil, skipped, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", packageID, installed.Requested, filepath.Base(owner))
+					}
+				}
+				targetVersion = next
+			}
 			if declaration := project.Declarations[strings.ToLower(packageID)]; declaration.VersionSource == msbuild.VersionCentral || declaration.VersionSource == msbuild.VersionGlobal {
 				if err := centralFloatingAllowed(project, targetVersion); err != nil {
 					return editplan.Plan{}, nil, skipped, err

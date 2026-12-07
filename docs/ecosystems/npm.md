@@ -364,17 +364,28 @@ in `peerDependencies`; Guget removes it.
 ## Update a package
 
 `u`, `a`, and `guget update` change the version and keep its operator:
-`"^4.18.0"` becomes `"^5.3.0"`, `"~4.1.0"` becomes `"~6.0.1"`, and
-`"18.2.0"` becomes `"19.3.1"`, still exact. An exact version is not a pin:
-npm has no pin syntax, and writes exact versions for every package under
-`save-exact`. So `u`, `a`, `Ctrl+U`, `Ctrl+A`, and `guget update --all` move
-it without asking, as they move any other range. Guget can rewrite
-a spec that names one version, bare or with `=`, `^`, `~`, `~>`, or `>=`. It
-cannot rewrite an x-range such as `1.x`, a compound range such as
-`">=1 <2"` or `"^1 || ^2"`, an upper bound such as `"<2"`, a dist-tag such
+`"^4.18.0"` becomes `"^5.3.0"`, and `"18.2.0"` becomes `"19.3.1"`, still
+exact. An exact version is not a pin: npm has no pin syntax, and writes exact
+versions for every package under `save-exact`. So `u`, `a`, `Ctrl+U`,
+`Ctrl+A`, and `guget update --all` move it without asking, as they move any
+other range. A `catalog:` spec updates the catalog entry.
+
+A range narrowed on purpose is pinned by its range: `"~4.1.0"`, `"~1.2"`,
+an x-range such as `"18.x"` or `"1.2.*"`, a partial version such as `"5.4"`
+or `"3"`, and a range with an upper bound in every part, such as
+`">=3.0.0 <3.3.0"`, `"1.2 - 1.4"`, or `"<4"`. A `~` is no pin when the
+tool's `save-prefix` is `~`, because the tool writes it by default. `u`
+stays inside a pinned range and keeps its form: `"~4.1.0"` becomes
+`"~4.1.2"`. A form that already allows the new version, such as `"18.x"`,
+moves only the lockfile. Going past the range asks first, as for any pin,
+and keeps its form: `"~4.1.0"` becomes `"~6.0.1"`, `"18.x"` becomes
+`"19.x"`, and `"5.4"` becomes `"7.0"`. A range with an explicit upper bound
+cannot move past itself; edit it by hand. See
+[pinned ranges](../cli.md#pinned-ranges).
+
+Guget cannot rewrite a compound range such as `"^1 || ^2"`, a dist-tag such
 as `latest`, an `npm:` alias, `workspace:`, `file:`, `link:`, git, or URL
-specs. Those rows are read-only, and the row says why. A `catalog:` spec
-updates the catalog entry.
+specs. Those rows are read-only, and the row says why.
 
 Under pnpm, Guget refuses an update that would leave a
 `patchedDependencies` entry unused, because `pnpm install` then fails. That

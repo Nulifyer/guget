@@ -130,7 +130,8 @@ func TestLoadAspnetReactClientApp(t *testing.T) {
 			{"ClientApp/package.json", "dependencies", "react", "^18.2.0", "", "18.3.1", true},
 			{"ClientApp/package.json", "dependencies", "react-router-dom", "~6.20.0", "", "6.20.1", true},
 			{"ClientApp/package.json", "devDependencies", "@types/react", "^18.2.43", "", "18.3.32", true},
-			{"ClientApp/package.json", "devDependencies", "typescript", ">=5.2.2 <5.4.0", "", "5.3.3", false},
+			// A bounded range is a hold: it moves inside itself.
+			{"ClientApp/package.json", "devDependencies", "typescript", ">=5.2.2 <5.4.0", "", "5.3.3", true},
 			{"ClientApp/package.json", "devDependencies", "vite", "^5.0.0", "", "5.4.21", true},
 			{"ClientApp/package.json", "optionalDependencies", "fsevents", "~2.3.3", "", "2.3.3", true},
 		})

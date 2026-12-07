@@ -152,9 +152,10 @@ func TestAssessPackageReportsWhetherPrereleasesCounted(t *testing.T) {
 
 func TestAssessPackageResolvesFloatingAndRestoredVersions(t *testing.T) {
 	info := testPackage("1.0.0", "1.5.0", "2.0.0")
-	// "1.*" restores 1.5.0, which is what an update compares with.
-	if a := assessPackage(info, testRefs("1.*"), nil, UpdateTargetCompatibleStable); versionText(a.Target) != "2.0.0" || len(a.Installed) != 1 || a.Installed[0].String() != "1.5.0" {
-		t.Fatalf("target %s installed %v", versionText(a.Target), a.Installed)
+	// "1.*" restores 1.5.0, which is what an update compares with. It is a
+	// hold, so u has nothing inside it; 2.0.0 is past it, for a to offer.
+	if a := assessPackage(info, testRefs("1.*"), nil, UpdateTargetCompatibleStable); a.Target != nil || versionText(a.LatestTarget) != "2.0.0" || len(a.Installed) != 1 || a.Installed[0].String() != "1.5.0" {
+		t.Fatalf("target %s latest target %s installed %v", versionText(a.Target), versionText(a.LatestTarget), a.Installed)
 	}
 	// A restored version newer than the lower bound is the comparison point.
 	restored := msbuild.PackageReference{Name: "Example", Requested: "1.0.0", Version: nugetversion.ParseSemVer("2.0.0")}

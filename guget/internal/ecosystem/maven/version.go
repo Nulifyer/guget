@@ -319,12 +319,73 @@ func pinnedVersion(spec string) (string, bool) {
 	return "", false
 }
 
+// prefixSpec reports whether spec is Gradle's prefix version with numbers
+// before it, "1.2.+" or "1.+": a hold (heldSpec). A bare "+" is not.
+func prefixSpec(spec string) bool {
+	spec = strings.TrimSpace(spec)
+	head, ok := strings.CutSuffix(spec, ".+")
+	if !ok || head == "" {
+		return false
+	}
+	for _, part := range strings.Split(head, ".") {
+		if part == "" || strings.TrimLeft(part, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// rewritePrefix writes version in a prefix version's form, keeping how many
+// numbers it names: "1.2.+" to 2.1.0 is "2.1.+".
+func rewritePrefix(spec, version string) (string, bool) {
+	major, minor, patch, ok := Versioning{}.Release(version)
+	if !ok {
+		return "", false
+	}
+	n := strings.Count(strings.TrimSpace(spec), ".")
+	if n > 3 {
+		return "", false
+	}
+	nums := []int{major, minor, patch}
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = strconv.Itoa(nums[i])
+	}
+	return strings.Join(parts, ".") + ".+", true
+}
+
+// heldSpec reports whether spec is a version someone narrowed on purpose
+// (ecosystem.Dependency.Held): Gradle's prefix "1.2.+", or a range whose
+// every restriction has an upper bound, "[1.0,2.0)" or "(,2.0)". A plain
+// version, "+", an open range "[1.0,)", and a pin "[1.2.3]" are not.
+func heldSpec(spec string) bool {
+	if strict, _, ok := strings.Cut(strings.TrimSpace(spec), "!!"); ok {
+		spec = strict
+	}
+	if prefixSpec(spec) {
+		return true
+	}
+	if pinnedSpec(spec) {
+		return false
+	}
+	ranges, ok := parseVersionRanges(spec)
+	if !ok || len(ranges) == 0 {
+		return false
+	}
+	for _, r := range ranges {
+		if r.upper == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // versionReason explains why spec cannot be edited, or is empty when it is
 // a plain version or a pin.
 func versionReason(spec string) string {
 	lower := strings.ToLower(spec)
 	switch {
-	case isPlainVersion(spec), pinnedSpec(spec):
+	case isPlainVersion(spec), pinnedSpec(spec), prefixSpec(spec):
 		return ""
 	case spec == "":
 		return "no version declared"
@@ -368,6 +429,8 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 		return "", false
 	}
 	switch {
+	case prefixSpec(spec):
+		return rewritePrefix(spec, version)
 	case isPlainVersion(spec):
 		return version, true
 	case !pinnedSpec(spec):

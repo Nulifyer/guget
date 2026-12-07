@@ -112,8 +112,12 @@ func TestVersioning(t *testing.T) {
 		if want == "" {
 			want = "9.9.9"
 		}
+		if prefixSpec(tt.spec) {
+			// A held prefix keeps its form.
+			want = "9.+"
+		}
 		got, ok := v.Rewrite(tt.spec, "9.9.9")
-		if ok != (tt.floor != "") || (ok && got != want) {
+		if ok != (tt.floor != "" || prefixSpec(tt.spec)) || (ok && got != want) {
 			t.Errorf("Rewrite(%q) = %q, %v", tt.spec, got, ok)
 		}
 	}
@@ -129,7 +133,8 @@ func TestVersionReason(t *testing.T) {
 	for spec, want := range map[string]string{
 		"1.0":            "",
 		"[1.0,2.0)":      "version range [1.0,2.0)",
-		"1.+":            "dynamic version 1.+",
+		"1.+":            "",
+		"+":              "dynamic version +",
 		"latest.release": "dynamic version latest.release",
 		"1.0!!":          "",
 		"[1.0]":          "",
@@ -183,5 +188,19 @@ func TestLoadMarksExactPins(t *testing.T) {
 		if got, ok := pinned[name]; !ok || got != w {
 			t.Errorf("%s: Pinned = %v (loaded %v), want %v", name, got, ok, w)
 		}
+	}
+}
+
+func TestHeldSpecs(t *testing.T) {
+	for spec, want := range map[string]bool{
+		"1.2.+": true, "1.+": true, "[1.0,2.0)": true, "(,2.0)": true, "[1.0,2.0),[3.0,4.0)": true,
+		"1.2.3": false, "+": false, "[1.0,)": false, "[1.2.3]": false, "1.2.3!!": false, "latest.release": false, "(,1.0],[1.2,)": false,
+	} {
+		if got := heldSpec(spec); got != want {
+			t.Errorf("heldSpec(%q) = %v, want %v", spec, got, want)
+		}
+	}
+	if got, ok := (Versioning{}).Rewrite("1.2.+", "2.1.0"); !ok || got != "2.1.+" {
+		t.Errorf("Rewrite(1.2.+) = %q %v", got, ok)
 	}
 }

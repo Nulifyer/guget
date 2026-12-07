@@ -539,4 +539,7 @@ type confirmUpdate struct {
 // project's name.
 type pinnedDecl struct {
 	project, spec string
+	// held is a range pinned on purpose (Dependency.Held) that the update
+	// goes past, rather than an exact pin.
+	held bool
 }

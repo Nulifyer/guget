@@ -165,8 +165,13 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 	if err := checkPnpmPatches(project, *dep, version); err != nil {
 		return edit.Change{}, err
 	}
-	prefix, _ := npmsemver.RangeStyle(dep.EffectiveSpec)
-	newSpec := prefix + version
+	newSpec, ok := Versioning{}.Rewrite(dep.EffectiveSpec, version)
+	switch {
+	case !ok:
+		return edit.Change{}, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", name, dep.EffectiveSpec, filepath.Base(dep.VersionOwner))
+	case newSpec == dep.EffectiveSpec:
+		return edit.Change{}, fmt.Errorf("%s %q already allows %s; only its lockfile can move to it", name, dep.EffectiveSpec, version)
+	}
 	before, err := os.ReadFile(dep.VersionOwner)
 	if err != nil {
 		return edit.Change{}, err

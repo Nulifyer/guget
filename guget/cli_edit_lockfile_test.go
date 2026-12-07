@@ -23,7 +23,8 @@ var lockfileEdits = []struct {
 	version string
 }{
 	{"add", []string{"add", "is-odd", "--file", "web/package.json", "--version", "3.0.1"}, "is-odd", "3.0.1"},
-	{"update", []string{"update", "shared", "--file", "web/package.json", "--version", "1.2.0"}, "shared", "1.2.0"},
+	// shared's "~1.0.0" is a hold: going past it takes --include-pinned.
+	{"update", []string{"update", "shared", "--file", "web/package.json", "--version", "1.2.0", "--include-pinned"}, "shared", "1.2.0"},
 	{"remove", []string{"remove", "left-pad", "--file", "web/package.json"}, "left-pad", ""},
 }
 

@@ -197,7 +197,7 @@ func nugetUpdateInput(info *feed.PackageInfo, refs []msbuild.PackageReference, f
 	}
 	var installed []nugetversion.SemVer
 	for _, ref := range refs {
-		f := updates.Floor{Spec: ref.Requested, Pinned: ref.Locked}
+		f := updates.Floor{Spec: ref.Requested, Pinned: ref.Locked, Held: !ref.Locked && nugetversion.Held(ref.Requested)}
 		if f.Spec == "" {
 			f.Spec = ref.Version.Raw
 		}

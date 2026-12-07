@@ -14,10 +14,15 @@ type UpdatePick func(Row) (target string, loading bool)
 
 // UpdateOptions says how ChooseUpdate treats the declarations it is given.
 type UpdateOptions struct {
-	// SkipPins leaves exact pins (Dependency.Pinned) where they are: an
-	// update from All Projects, or one across every project, moves a pin
-	// only from the pin's own project.
+	// SkipPins leaves exact pins (Dependency.Pinned) where they are, and
+	// keeps holds (Dependency.Held): a held declaration whose target is
+	// past its hold moves to u's target inside it instead, or stays. An
+	// update of every row or every project never crosses either.
 	SkipPins bool
+	// Exact reports that the pick names the one version the user asked
+	// for (v, --version): under SkipPins a held declaration it would carry
+	// past its hold stays, rather than moving to another version inside.
+	Exact bool
 	// Policy is the update-target policy for projects that name none.
 	Policy updates.Policy
 }
@@ -48,12 +53,13 @@ type UpdateChoice struct {
 	// adapter's reason for the first one.
 	ReadOnly       int
 	ReadOnlyReason string
-	// Pinned counts the exact pins SkipPins left behind their target.
-	// Pins already at their target are not counted.
+	// Pinned counts the exact pins SkipPins left behind their target, and
+	// the holds it left with nothing newer inside them. Pins already at
+	// their target are not counted.
 	Pinned int
 	// Pins are every exact pin SkipPins left where it is, behind its
-	// target or not, for a plan that lists each one (the CLI's
-	// "skip (pinned)" rows).
+	// target or not, and every hold it left with nothing to move to inside
+	// it, for a plan that lists each one (the CLI's "skip (pinned)" rows).
 	Pins []Ref
 }
 
@@ -85,6 +91,26 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 		if loading {
 			c.Loading++
 			continue
+		}
+		if opts.SkipPins && target == "" && row.PastHold != "" {
+			// Nothing newer inside the hold; u would offer past it.
+			c.Pinned++
+			c.Pins = append(c.Pins, ref)
+			continue
+		}
+		if opts.SkipPins && target != "" {
+			if crosses, _ := HoldCrossing(dep, row.Versioning(), target); crosses {
+				// The newest version inside the hold, or nothing.
+				target = ""
+				if !opts.Exact {
+					target = row.UpdateTo(false)
+				}
+				if crosses, _ := HoldCrossing(dep, row.Versioning(), target); crosses || target == "" {
+					c.Pinned++
+					c.Pins = append(c.Pins, ref)
+					continue
+				}
+			}
 		}
 		if target == "" {
 			c.Skipped++

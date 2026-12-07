@@ -139,6 +139,9 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 // version is a's: one the project's platforms cannot use or Guget could
 // not check, or, for Go, one outside the module's major.
 func (r *ecoRow) notOfferedWhy() string {
+	if r.Dep.Held && !r.Dep.Pinned && r.Offer.LatestCompat != ecosystem.Incompatible {
+		return "within " + r.Dep.EffectiveSpec
+	}
 	if r.Offer.LatestCompat == ecosystem.Incompatible || r.project().adapter.Info().UpdatePastSpec {
 		if len(r.refs) > 1 {
 			return "that these projects can use"
@@ -245,10 +248,30 @@ func requestedText(r *model.Row) (text, tag string) {
 	switch {
 	case r.ReadOnly():
 		tag = "ro"
+	case pinnedPast(r):
+		tag = "pin"
 	default:
 		tag = viaTag(r.Dep.Via)
 	}
 	return text, tag
+}
+
+// pinnedPast reports whether a newer version is past r's hold
+// (Dependency.Held), which u stays inside: the "pin" tag, so the question
+// that going past it asks is no surprise.
+func pinnedPast(r *model.Row) bool {
+	if r.PastHold != "" {
+		return true
+	}
+	if len(r.Refs) == 0 || r.Stable == "" {
+		return false
+	}
+	for _, ref := range r.Refs {
+		if crosses, _ := model.HoldCrossing(ref.Dependency(), r.Versioning(), r.Stable); crosses {
+			return true
+		}
+	}
+	return false
 }
 
 // installedDiffers reports whether r's lockfile installs a newer version

@@ -84,7 +84,9 @@ func TestUpdateChoosesTheEcosystemThatDeclaresThePackage(t *testing.T) {
 		t.Fatalf("ambiguous update: code %d: %s", code, stderr)
 	}
 
-	code, stdout, stderr := runHermetic(t, "update", "shared", "--project", root, "--all", "--ecosystem", "npm", "--version", "1.2.0", "--dry-run", "--format", "json")
+	// shared's "~1.0.0" is a hold, which --all keeps without
+	// --include-pinned.
+	code, stdout, stderr := runHermetic(t, "update", "shared", "--project", root, "--all", "--ecosystem", "npm", "--version", "1.2.0", "--include-pinned", "--dry-run", "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("npm dry run: code %d: %s", code, stderr)
 	}

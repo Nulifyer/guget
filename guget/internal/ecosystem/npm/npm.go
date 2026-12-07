@@ -227,6 +227,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		if _, ok := overrides[overrideKey]; !ok {
 			overrides[overrideKey] = loadOverrides(lockDir, tool)
 		}
+		// The tool's save-prefix decides whether a tilde is a hold; it is
+		// read once, when a spec needs it.
+		var savePrefix *string
 		for _, section := range dependencySections {
 			for _, name := range m.order[section] {
 				spec := m.sections[section][name]
@@ -280,6 +283,13 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 						owner, _ := filepath.Rel(dir, dep.VersionOwner)
 						dep.Edit.Reason = fmt.Sprintf("%s sets the version: %s", filepath.ToSlash(owner), dep.Edit.Reason)
 					}
+				}
+				if !linked && dep.Edit.Supported && holdOf(dep.EffectiveSpec) != noHold {
+					if savePrefix == nil {
+						p := a.client.savePrefix(project)
+						savePrefix = &p
+					}
+					dep.Held = held(dep.EffectiveSpec, *savePrefix)
 				}
 				switch {
 				case linked:
@@ -474,8 +484,10 @@ func editSupport(spec string) ecosystem.EditSupport {
 	case !registryPackage(spec):
 		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q does not name a registry version", spec), Removable: true}
 	}
-	if _, ok := npmsemver.RangeStyle(spec); !ok {
+	if _, ok := npmsemver.RangeStyle(spec); !ok && holdOf(spec) == noHold {
 		return ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a single version guget can rewrite", spec), Removable: true}
 	}
+	// A hold guget cannot rewrite (">=3.0.0 <3.3.0") still moves inside
+	// itself in the lockfile; going past it is refused.
 	return ecosystem.EditSupport{Supported: true}
 }

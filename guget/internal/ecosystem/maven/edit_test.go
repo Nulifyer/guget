@@ -207,7 +207,6 @@ func TestUpdateVersionErrors(t *testing.T) {
 		project, name, vers string
 		want                string
 	}{
-		{nil, "app", "com.github.bumptech.glide:glide", "5.0.0", "dynamic version 4.+"},
 		{nil, "data", "org.jetbrains.kotlinx:kotlinx-coroutines-core", "1.8.0", "rich version constraint"},
 		{nil, "app", "androidx.compose.ui:ui", "1.6.0", "version managed by a platform or plugin"},
 		{nil, "app", "com.jakewharton.timber:timber", "[1,2)", "is not a version"},
@@ -240,5 +239,19 @@ func TestUpdateVersionDetectsStaleFile(t *testing.T) {
 	}
 	if _, err := manifestChange(a.UpdateVersion(context.Background(), projects[0], 0, "2.0")); err == nil {
 		t.Error("UpdateVersion succeeded against a file that changed after Load")
+	}
+}
+
+// Gradle's prefix version is a hold: going past it keeps its form.
+func TestUpdateVersionKeepsAPrefixVersionsForm(t *testing.T) {
+	a := New(Options{})
+	root := scenario(t, "gradle-catalog")
+	project := findProject(t, loadTree(t, a, root), "app")
+	change, err := manifestChange(a.UpdateVersion(context.Background(), project, depIndex(t, project, "com.github.bumptech.glide:glide"), "5.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(change.After), `glide:5.+"`) && !strings.Contains(string(change.After), `"5.+"`) {
+		t.Errorf("%s:\n%s", change.Path, change.After)
 	}
 }

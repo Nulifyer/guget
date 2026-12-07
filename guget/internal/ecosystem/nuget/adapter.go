@@ -295,6 +295,7 @@ func (a *Adapter) importedProject(file *msbuild.ParsedProject, projects []*msbui
 			EffectiveSpec: ref.Requested,
 			VersionOwner:  file.FilePath,
 			Pinned:        ref.Locked,
+			Held:          !ref.Locked && nugetversion.Held(ref.Requested),
 			Edit:          ecosystem.EditSupport{Supported: true},
 		}
 		if ref.Global {
@@ -440,6 +441,7 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 		EffectiveSpec: ref.Requested,
 		VersionOwner:  p.SourceFileForPackage(ref.Name),
 		Pinned:        ref.Locked,
+		Held:          !ref.Locked && nugetversion.Held(ref.Requested),
 	}
 	if owner := p.ReferenceFileForPackage(ref.Name); !sameFile(owner, p.FilePath) {
 		dep.ReferenceOwner = owner

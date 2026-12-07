@@ -16,7 +16,7 @@ func TestReadOnlyRowsSayTheWayForwardAndCanBeRemoved(t *testing.T) {
 		name, manifest, content, pkg, gone string
 	}{
 		{"npm git", "src/client/package.json", `{"name":"client","version":"1.0.0","dependencies":{"left-pad":"github:stevemao/left-pad","lodash":"4.17.0"}}` + "\n", "left-pad", `"left-pad"`},
-		{"npm range", "src/client/package.json", `{"name":"client","version":"1.0.0","dependencies":{"lodash":">=4.17.0 <5","left-pad":"1.0.0"}}` + "\n", "lodash", `"lodash"`},
+		{"npm range", "src/client/package.json", `{"name":"client","version":"1.0.0","dependencies":{"lodash":">=4.17.0 || ^3.0.0","left-pad":"1.0.0"}}` + "\n", "lodash", `"lodash"`},
 		{"cargo git", "app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nregex = { git = \"https://example.invalid/regex\" }\nserde = \"1.0.0\"\n", "regex", "regex"},
 		{"python url", "svc/requirements.txt", "requests @ https://example.invalid/requests-2.0.0.tar.gz\nflask==3.0.0\n", "requests", "requests"},
 	}

@@ -484,14 +484,19 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		stable        bool
 	}
 	var keyWrites []keyWrite
-	if e.Update != "" {
+	// u past a hold, when nothing newer is inside it, asks first.
+	uTarget := e.Update
+	if uTarget == "" {
+		uTarget = e.PastHold
+	}
+	if uTarget != "" {
 		keys := "u"
-		if p.updateTarget == UpdateTargetStable || e.Update == e.Stable {
+		if p.updateTarget == UpdateTargetStable || uTarget == e.Stable {
 			keys = "u or a" // both go to the same version
 		}
-		keyWrites = append(keyWrites, keyWrite{keys, e.Update, false})
+		keyWrites = append(keyWrites, keyWrite{keys, uTarget, false})
 	}
-	if e.Stable != "" && e.Stable != e.Update {
+	if e.Stable != "" && e.Stable != uTarget {
 		keyWrites = append(keyWrites, keyWrite{"a", e.Stable, true})
 	}
 	var moves, writes []string
@@ -572,14 +577,19 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		text += "The u and a keys edit " + owner + " only."
 	}
 	if len(pins) > 0 {
-		what := "the exact pin " + pins[0].spec
-		if len(pins) > 1 {
-			what = plural(len(pins), "exact pin")
+		what := "it moves the exact pin " + pins[0].spec
+		switch {
+		case len(pins) > 1 && pins[0].held:
+			what = "it moves " + plural(len(pins), "pin")
+		case len(pins) > 1:
+			what = "it moves " + plural(len(pins), "exact pin")
+		case pins[0].held:
+			what = e.Name + " is pinned at " + pins[0].spec
 		}
 		if pins[0].project != "" && len(pins) == 1 {
 			what += " in " + pins[0].project
 		}
-		text += " The key asks first, with Cancel focused, because it moves " + what + "."
+		text += " The key asks first, with Cancel focused, because " + what + "."
 	}
 	if then == "" {
 		text += lockfileFollowUp(e)
@@ -708,12 +718,7 @@ func rewriteWords(rewrites []specRewrite) string {
 // reads no file and asks no registry: the adapters answer whether a move
 // is lockfile-only from what they loaded and assessed.
 func (m *App) ecoUpdateFiles(e *ecoRow, useStable bool) ecoKeyPlan {
-	up := chooseEcoUpdate(e.refs, false, func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		return r.UpdateTo(useStable), false
-	})
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(useStable, !useStable && e.Update == "" && e.PastHold != ""))
 	var plan ecoKeyPlan
 	var paths, locks []string
 	seen := map[string]bool{}
@@ -728,8 +733,8 @@ func (m *App) ecoUpdateFiles(e *ecoRow, useStable bool) ecoKeyPlan {
 			seen[path] = true
 			paths = append(paths, path)
 		}
-		if dep.Pinned {
-			plan.pins = append(plan.pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec})
+		if crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i]); dep.Pinned || crosses {
+			plan.pins = append(plan.pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec, held: !dep.Pinned})
 		}
 		if spec, ok := ref.project.adapter.Versioning().Rewrite(dep.EffectiveSpec, up.versions[i]); ok && spec != dep.EffectiveSpec {
 			if r := (specRewrite{dep.EffectiveSpec, spec}); !slices.Contains(plan.rewrites, r) {

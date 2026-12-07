@@ -135,9 +135,11 @@ func TestUpdateVersionRefusals(t *testing.T) {
 		dep           int
 		version, want string
 	}{
-		{byName("range"), "1.5.0", "is a range guget cannot rewrite"},
+		// A held range is edited by hand to go past it; a wildcard keeps
+		// its form, so one it already allows has nothing to rewrite.
+		{byName("range"), "2.5.0", "edit Cargo.toml by hand to go past it"},
 		{byName("star"), "1.0.0", "wildcard"},
-		{byName("wild"), "1.5.0", "wildcard"},
+		{byName("wild"), "1.5.0", "already allows 1.5.0"},
 		{byName("pathdep"), "1.5.0", "path dependency"},
 		{byName("gitdep"), "1.5.0", "git dependency"},
 		{-1, "1.0.0", "has no dependency -1"},

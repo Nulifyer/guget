@@ -635,15 +635,21 @@ func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dep
 	// ===X is a pin someone wrote on purpose. ==X (and Poetry's bare X) is
 	// what pip freeze and the lockfile tools' exports write for every
 	// package, so it moves with u like any other requirement.
+	// A range narrowed on purpose (~=1.4, ==1.4.*, <2) is a hold. It is
+	// judged on the declaration alone: a constraints file limits u
+	// whatever the declaration says.
+	held := false
 	if c, err := parseConstraint(d.spec); err == nil && reason == "" {
 		dep.Pinned = c.deliberatePin()
+		held = c.held()
+		dep.Held = held
 	}
 	switch {
 	case reason != "":
 		dep.Edit = ecosystem.EditSupport{Reason: reason, Removable: removable}
 	case d.spec == "":
 		dep.Edit = ecosystem.EditSupport{Reason: "no version is specified", Removable: true}
-	case Versioning{}.Floor(d.spec) == "":
+	case Versioning{}.Floor(d.spec) == "" && !held:
 		dep.Edit = ecosystem.EditSupport{Reason: fmt.Sprintf("%q is not a version guget can rewrite", d.spec), Removable: true}
 	case d.at == nil:
 		dep.Edit = ecosystem.EditSupport{Reason: "the requirement is written with escape sequences guget does not rewrite"}

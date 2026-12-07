@@ -313,18 +313,21 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	skipPins := m.updateSkipsPins(scope)
 	for _, ref := range refs {
 		dep := ref.project.project.Dependencies[ref.index]
-		if (dep.Pinned && skipPins) || !dep.Edit.Supported {
-			continue // left where it is
+		if (dep.Pinned && skipPins) || !dep.Edit.Supported || dep.Held {
+			continue // left where it is, or a hold: holdRefusal below
 		}
 		if _, ok := v.Rewrite(dep.EffectiveSpec, version); !ok {
 			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
 		}
 	}
-	up := chooseEcoUpdate(refs, skipPins, func(r model.Row) (string, bool) {
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins}, func(r model.Row) (string, bool) {
 		return versionUnlessAt(r, version), false
 	})
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, version))
+	}
+	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
+		return m.refusalStatus("Not updated", refusal)
 	}
 	key := "u"
 	if scope == scopeAll {

@@ -1,6 +1,11 @@
 package version
 
-import "github.com/nulifyer/guget/internal/ecosystem"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
 
 // Versioning is NuGet's version rules for the shared update code: NuGet
 // version ordering, and a spec's floor and match under NuGet's
@@ -32,14 +37,27 @@ func (Versioning) Floor(spec string) string {
 	return r.Min.Normalized()
 }
 
-// Rewrite keeps the two styles guget writes: a bare version stays bare and
-// an exact pin "[1.2.3]" stays a pin. Other ranges and floats have no
-// single version to move.
+// Rewrite keeps the styles guget writes: a bare version stays bare, an
+// exact pin "[1.2.3]" stays a pin, a held float keeps how many numbers
+// it names ("1.2.*" to 2.1.0 is "2.1.*"), and a bounded range moves its
+// lower bound to a version inside it. Other ranges and floats, and a
+// bounded range to a version past it, have no form to keep.
 func (Versioning) Rewrite(spec, version string) (string, bool) {
-	if !ParseSemVer(version).IsValid() {
+	v := ParseSemVer(version)
+	if !v.IsValid() {
 		return "", false
 	}
 	r, ok := ParseVersionRange(spec)
+	if ok && heldFloat(r) {
+		prefix := strings.TrimSuffix(strings.TrimSpace(spec), "*")
+		n := strings.Count(prefix, ".")
+		nums := []int{v.Major, v.Minor, v.Patch, v.Revision}
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = strconv.Itoa(nums[i])
+		}
+		return strings.Join(parts, ".") + ".*", true
+	}
 	if !ok || r.IsFloating() {
 		return "", false
 	}
@@ -48,6 +66,15 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 	}
 	if r.HasMin && r.HasMax && r.IncludeMin && r.IncludeMax && r.Min.Equal(r.Max) {
 		return "[" + version + "]", true
+	}
+	if r.HasMax && r.Satisfies(v) {
+		// Restore takes a range's lowest version, so a move inside a
+		// bounded range raises its lower bound and keeps its upper one:
+		// "[1.0,2.0)" to 1.5.0 is "[1.5.0,2.0)".
+		text := strings.TrimSpace(spec)
+		if comma := strings.Index(text, ","); comma > 0 {
+			return "[" + version + text[comma:], true
+		}
 	}
 	return "", false
 }
@@ -74,4 +101,38 @@ func (Versioning) Release(version string) (int, int, int, bool) {
 		return 0, 0, 0, false
 	}
 	return v.Major, v.Minor, v.Patch, true
+}
+
+// Held reports whether spec is a version someone narrowed on purpose
+// (ecosystem.Dependency.Held): a float of the release, "1.2.*", "1.*", or
+// "1.2.3.*", or a range with an upper bound, "[1.0,2.0)" or "(,2.0)". A
+// bare version (a minimum), "*", an open range "[1.0,)", and an exact pin
+// "[1.2.3]" are not.
+func Held(spec string) bool {
+	r, ok := ParseVersionRange(spec)
+	if !ok {
+		return false
+	}
+	if r.HasFloat {
+		return heldFloat(r)
+	}
+	exact := r.HasMin && r.HasMax && r.IncludeMin && r.IncludeMax && r.Min.Equal(r.Max)
+	return r.HasMax && !exact
+}
+
+// heldFloat reports whether r is a plain float of the release: "1.2.*",
+// with no brackets and no prerelease part.
+func heldFloat(r VersionRange) bool {
+	if !r.HasFloat || r.HasMax {
+		return false
+	}
+	text := strings.TrimSpace(r.Original)
+	if strings.ContainsAny(text, "[]()-,") || !strings.HasSuffix(text, ".*") {
+		return false
+	}
+	switch r.Float.Behavior {
+	case FloatMinor, FloatPatch, FloatRevision:
+		return true
+	}
+	return false
 }

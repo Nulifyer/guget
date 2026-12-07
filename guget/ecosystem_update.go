@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -55,17 +56,18 @@ type ecoUpdate struct {
 // pnpm-workspace.yaml) is counted in again, to be taken from the file as
 // written on the next run.
 func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (ecoUpdate, error) {
-	up := chooseEcoUpdate(refs, false, pick)
+	up := chooseEcoUpdate(refs, model.UpdateOptions{}, pick)
 	return up, up.makeChanges(ctx)
 }
 
 // chooseEcoUpdate is the first half of planEcoUpdate: model.ChooseUpdate
 // picks each declaration's target from the rows alone, reading no file, so
-// the TUI can run it on the event loop. skipPins leaves exact pins where
-// they are and counts those behind their target.
-func chooseEcoUpdate(refs []ecoRef, skipPins bool, pick model.UpdatePick) ecoUpdate {
+// the TUI can run it on the event loop. opts.SkipPins leaves exact pins
+// where they are, keeps holds, and counts those it left behind their
+// target.
+func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdatePick) ecoUpdate {
 	mrefs, owners := modelRefs(refs)
-	c := model.ChooseUpdate(mrefs, model.UpdateOptions{SkipPins: skipPins}, pick)
+	c := model.ChooseUpdate(mrefs, opts, pick)
 	return ecoUpdate{
 		edited:            ecoRefsOf(c.Edited, owners),
 		versions:          c.Versions,
@@ -172,4 +174,44 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 		}
 	}
 	return touched
+}
+
+// crossedHold is a held declaration (ecosystem.Dependency.Held) an update
+// carries past its hold.
+type crossedHold struct {
+	ref ecoRef
+	// spec is the hold rewritten to the update's version in its own form,
+	// or empty when it has none to keep (an explicitly bounded range).
+	spec string
+}
+
+// crossedHolds are the declarations the update carries past their hold.
+func (up *ecoUpdate) crossedHolds() []crossedHold {
+	var out []crossedHold
+	for i, ref := range up.edited {
+		dep := ref.project.project.Dependencies[ref.index]
+		if crosses, spec := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i]); crosses {
+			out = append(out, crossedHold{ref: ref, spec: spec})
+		}
+	}
+	return out
+}
+
+// holdRefusal is why the update cannot go ahead: it would carry a
+// declaration past a hold that has no form to keep, such as
+// ">=3.0.0 <3.3.0", which only an edit by hand can widen. Empty when
+// nothing stops it. rel shows a path as the front end does.
+func (up *ecoUpdate) holdRefusal(rel func(string) string) string {
+	for _, c := range up.crossedHolds() {
+		if c.spec != "" {
+			continue
+		}
+		dep := c.ref.project.project.Dependencies[c.ref.index]
+		owner := dep.VersionOwner
+		if owner == "" {
+			owner = c.ref.project.project.Manifest
+		}
+		return fmt.Sprintf("%s is pinned at %q, a range Guget cannot rewrite; edit %s by hand to go past it", dep.Name, dep.EffectiveSpec, rel(owner))
+	}
+	return ""
 }

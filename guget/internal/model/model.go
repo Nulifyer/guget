@@ -152,6 +152,13 @@ type Row struct {
 	RefUpdates   []string
 	UpdateChange ecosystem.Change
 	UpdateCompat ecosystem.Compatibility
+	// PastHold is what u offers past a hold (ecosystem.Dependency.Held)
+	// when nothing newer is inside it: the version u would take without
+	// the hold (Offer.Unheld). u asks before it writes it, as for a pin,
+	// and the rewrite keeps the hold's form. PastHoldChange is its size.
+	// Empty while Update is set.
+	PastHold       string
+	PastHoldChange ecosystem.Change
 	// Stable is what a writes when it is newer than both Current and
 	// Target: outside the spec, or past what the platforms can use.
 	Stable string
@@ -227,6 +234,16 @@ func (r *Row) UpdateTo(stable bool) string {
 		return ""
 	}
 	return target
+}
+
+// UpdatePastHolds is what u writes when holds do not limit it (the CLI's
+// --include-pinned): the version u would take without them
+// (Offer.Unheld), else UpdateTo(false).
+func (r *Row) UpdatePastHolds() string {
+	if u := r.Offer.Unheld; u != "" && r.Current != "" && ecosystem.Newer(r.Versioning(), u, r.Current) {
+		return u
+	}
+	return r.UpdateTo(false)
 }
 
 // VulnerabilityCount counts the advisories that are vulnerabilities,
@@ -434,7 +451,7 @@ func resolvedDependency(ref Ref) ecosystem.Dependency {
 }
 
 func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
-	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Constraints: dep.Constraints}
+	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held, Constraints: dep.Constraints}
 	if dep.Role == ecosystem.RoleVendored {
 		// The files are the version, and no spec limits a move.
 		floor.Spec = ""
@@ -591,8 +608,14 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		// than.
 		r.Update = r.Offer.Update
 		r.UpdateChange, r.UpdateCompat = r.Offer.UpdateChange, r.Offer.Compat
+		if len(refs) == 1 && r.Update != "" && CoveredByHold(refs[0], r.Update) {
+			r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
+		}
 		if len(refs) > 1 && !r.Offer.NoCommonVersion {
 			shownTarget = r.splitUpdate(policy)
+		}
+		if r.Update == "" && r.Offer.Unheld != "" {
+			r.PastHold, r.PastHoldChange = r.Offer.Unheld, r.Offer.UnheldChange
 		}
 	}
 	best := r.Current
@@ -664,6 +687,11 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 		}
 		compat = worseCompat(compat, own.Offer.Compat)
 	}
+	if !split && newest == "" && r.Update != "" && slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Held }) {
+		// Every reference's target is one its hold already allows and
+		// only a lockfile could take (CoveredByHold): nothing to do.
+		r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
+	}
 	if !split {
 		if r.Update == "" && newestTarget != "" && (r.Target == "" || ecosystem.Newer(v, newestTarget, r.Target)) {
 			shown = newestTarget
@@ -674,6 +702,53 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	r.Update, r.Target = newest, newest
 	r.UpdateChange, r.UpdateCompat = change, compat
 	return ""
+}
+
+// CoveredByHold reports whether ref's hold already allows target in a form
+// a rewrite would keep as it is ("5.4.x" for 5.4.5) or cannot keep
+// (">=3.0.0 <3.3.0"), and the adapter cannot move the lockfile to it
+// (ecosystem.LockfileMover): u then has nothing to do inside the hold.
+func CoveredByHold(ref Ref, target string) bool {
+	d := ref.Dependency()
+	if !d.Held || d.Pinned {
+		return false
+	}
+	v, spec := ref.Project.Adapter.Versioning(), holdSpec(d)
+	if m, ok := v.Matches(spec, target); !ok || !m {
+		return false
+	}
+	if next, ok := v.Rewrite(spec, target); ok && next != spec {
+		return false
+	}
+	mover, ok := ref.Project.Adapter.(ecosystem.LockfileMover)
+	return !ok || !mover.MovesLockfileOnly(ref.Project.Project, ref.Dep, target)
+}
+
+// HoldCrossing is how an update of d to target treats d's hold: crosses
+// reports that target is outside it, and spec is the hold rewritten to
+// target in its own form ("~5.4.2" to "~7.0.2", "18.x" to "19.x"), empty
+// when the hold has no form to keep (an explicitly bounded range) and must
+// be edited by hand. A declaration that is no hold, or a pin, never
+// crosses.
+func HoldCrossing(d ecosystem.Dependency, v ecosystem.Versioning, target string) (crosses bool, spec string) {
+	if !d.Held || d.Pinned || target == "" {
+		return false, ""
+	}
+	if m, ok := v.Matches(holdSpec(d), target); ok && m {
+		return false, ""
+	}
+	spec, _ = v.Rewrite(holdSpec(d), target)
+	return true, spec
+}
+
+// holdSpec is the spec a hold is judged on: EffectiveSpec, without the
+// constraints a file outside the declaration adds to it (pip's -c), which
+// limit u whatever the declaration says.
+func holdSpec(d ecosystem.Dependency) string {
+	if d.Constraints != "" {
+		return d.Spec
+	}
+	return d.EffectiveSpec
 }
 
 // RefUpdate is what u writes into Refs[i]: its own target in a row whose

@@ -133,10 +133,11 @@ func TestUCrossesANpmMajorTheProjectCanRun(t *testing.T) {
 			t.Errorf("%s/package.json:\n%s", project, data)
 		}
 	}
+	// A tilde npm does not write by default is a hold: u stays inside it.
 	m, root = newEcoTestApp(t, files, assessments)
 	pressU(t, m, "chalk")
-	if data := readFile(t, filepath.Join(root, "web", "package.json")); !strings.Contains(data, `"chalk": "~6.0.1"`) {
-		t.Errorf("tilde keeps its style:\n%s", data)
+	if data := readFile(t, filepath.Join(root, "web", "package.json")); !strings.Contains(data, `"chalk": "~4.1.2"`) {
+		t.Errorf("tilde keeps its hold:\n%s", data)
 	}
 }
 
@@ -175,7 +176,8 @@ func TestUCrossesAPythonMajorItsPythonCanInstall(t *testing.T) {
 	}
 	m, root = newEcoTestApp(t, files, assessments)
 	pressU(t, m, "click")
-	if data := readFile(t, filepath.Join(root, "svc", "requirements.txt")); !strings.Contains(data, "click~=8.3.0\n") {
+	// ~=8.0.0 is a hold: u takes the newest 8.0.x and keeps the form.
+	if data := readFile(t, filepath.Join(root, "svc", "requirements.txt")); !strings.Contains(data, "click~=8.0.4\n") {
 		t.Errorf("click:\n%s", data)
 	}
 }
@@ -240,7 +242,7 @@ func TestCLIUpdateAllMatchesU(t *testing.T) {
 	got := planSummary(decodePlan(t, stdout))
 	for _, want := range []string{
 		"package.json update version express 5.3.0",
-		"package.json update version chalk 6.0.1",
+		"package.json update version chalk 4.1.2",
 		"package.json update version react 19.3.1",
 		"package.json update version lodash 4.17.21",
 	} {
@@ -264,8 +266,9 @@ func TestCtrlUQuestionCountsMajors(t *testing.T) {
 		t.Fatalf("ctrl+u did not ask: %q", m.ctx.StatusLine)
 	}
 	frame := text.Strip(m.confirmShown.Render())
-	// express, chalk, and react cross a major; lodash does not.
-	if !strings.Contains(frame, "Update 4 packages?") || !strings.Contains(frame, "3 of 4 are major updates") {
+	// express and react cross a major; lodash does not, nor chalk inside
+	// its ~ hold.
+	if !strings.Contains(frame, "Update 4 packages?") || !strings.Contains(frame, "2 of 4 are major updates") {
 		t.Fatalf("question:\n%s", frame)
 	}
 }

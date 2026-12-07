@@ -411,6 +411,7 @@ func (a *Adapter) dependency(m *manifest, entry *depEntry, ws *workspace, lock *
 		dep.Source = a.sourceFor(filepath.Dir(declPath), decl)
 		dep.Edit = editSupport(dep.EffectiveSpec)
 		dep.Pinned = exactPin(dep.EffectiveSpec)
+		dep.Held = heldSpec(dep.EffectiveSpec)
 		dep.Resolved = lock.resolved(owner, dep.Name, fromRegistry, dep.EffectiveSpec)
 	}
 	return dep

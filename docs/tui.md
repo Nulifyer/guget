@@ -134,6 +134,17 @@ pin as its project writes it. `Cancel` comes first and has the focus, so
 `Enter` alone leaves the pin; press `y`, or `→` then `Enter`, to move it. The
 moved reference stays a pin. `Ctrl+U` and `Ctrl+A` leave pins alone.
 
+A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
+`~5.4.2` or `18.x`, or Python's `~=1.4`, is pinned by its range. The CLI's
+[pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
+with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
+question: `a`, `A`, `U`, or `v` to a version past it, and `u` when nothing
+newer is inside it, in which case the Requested column tags the row `pin`.
+The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
+becomes `2.1.*`. A range with an explicit upper bound, such as
+`>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: the key says to
+edit it by hand. `Ctrl+U` and `Ctrl+A` move a pinned range only inside it.
+
 To see which setting is active, press `?`: the Settings section of the help
 names it and what it chooses. The footer reads `u/U update/all projects ·
 a/A stable/all projects` under every setting, with a project or All Projects
@@ -243,8 +254,9 @@ Skipped: 3 pinned, 2 read-only
 ```
 
 Press `y`, or move to `Update` with the arrow keys or `Tab` and press
-`Enter`. Exact pins and read-only rows are skipped: a pin moves only with
-`u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
+`Enter`. Exact pins and read-only rows are skipped, and a pinned range moves
+only inside itself and counts as pinned when nothing newer is inside it: a
+pin moves only with `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
 too.
 
 The run then plans every package at once and writes each project's edits
@@ -716,7 +728,7 @@ change a setting.
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
 | `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. |
 | `↑` | An update to the update target is available. |
-| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. |
+| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
@@ -931,7 +943,7 @@ when the project has a lockfile.
 Guget cannot edit some declarations. Their names are dim, the Requested
 column shows `ro`, and the detail panel shows **Read-only** and the reason.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
-range with no single version to rewrite, such as `>=1 <3`; a Cargo path
+range with no single version to rewrite, such as `>=4.17.0 || ^3.0.0`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
 the build classpath; and a vendored library. `u`, `a`, and `v` on such a row
 report `▲ Not updated:` or `▲ No version picker:`, the reason, and the way
@@ -957,14 +969,17 @@ others, such as a workspace link, a replaced Go module, or a vendored library,
 What the project can use follows the ecosystem's own check: npm compares a
 version's `engines.node` with the project's, Cargo its `rust-version`, and
 Python its `Requires-Python` with the project's oldest Python. `u` and `a`
-rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `~4.1.0`
-becomes `~6.0.1`, `>=2.0` becomes `>=3.1.0`, and an exact version stays
-exact. Past the range, npm's `u` stops at the `latest` dist-tag, as `a` does.
-A pip constraints file (`-c`) still limits `u`, since pip refuses any version
-it rules out. When Guget cannot rewrite a range for the new version, such as
-Python's `>=2.0,<3` for 3.1, `u` refuses as `a` does and says why; `v` picks
-a version that fits. A Go module stays on its major version, since a newer
-major is another module path.
+rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `>=2.0`
+becomes `>=3.1.0`, and an exact version stays exact. Past the range, npm's
+`u` stops at the `latest` dist-tag, as `a` does. A pinned range, such as
+`~4.1.0`, `18.x`, `~=1.4`, or `>=2.0,<3`, holds `u` inside it: `~4.1.0`
+becomes `~4.1.2`, and going past it asks first, as for an exact pin (see
+[Update a package](#update-a-package)). A pip constraints file (`-c`) still
+limits `u`, since pip refuses any version it rules out. When Guget cannot
+rewrite a range for the new version, such as Python's `>=2.0,<3` for 3.1,
+the key refuses and says to edit the range by hand; `v` picks a version that
+fits. A Go module stays on its major version, since a newer major is another
+module path.
 
 When the only newer version is one the project cannot use, `u` writes nothing
 and says so, for example `Nothing newer that this project can use; a updates

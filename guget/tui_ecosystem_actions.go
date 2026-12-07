@@ -90,6 +90,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		return m.setStatus("✗ Cannot update "+row.name+": "+sourceProblem(rowLookupHost(row), row.err.Error())+"; ctrl+r retries · l for logs", true)
 	}
 	version := e.Update
+	// u past a hold: nothing newer is inside it, and u offers what it would
+	// take without the hold, after the pin question.
+	pastHold := !useStable && version == "" && e.PastHold != ""
+	if pastHold {
+		version = e.PastHold
+	}
 	if useStable || version == "" {
 		if e.Stable != "" {
 			version = e.Stable
@@ -105,7 +111,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
-	if !useStable && e.Update == "" && scope != scopeAll {
+	if !useStable && e.Update == "" && !pastHold && scope != scopeAll {
 		// The reason comes first and the name gives way, so a narrow row
 		// still says why.
 		rest := " to " + version + m.moreUpdatesNote(row.name, useStable)
@@ -123,14 +129,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	if !m.canMutate() {
 		return nil
 	}
-	up := chooseEcoUpdate(refs, m.updateSkipsPins(scope), func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		return r.UpdateTo(useStable), false
-	})
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
 	if len(up.edited) == 0 {
 		return m.noticeStatus(up.nothingWritten(row.name, ""))
+	}
+	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
+		return m.refusalStatus("Not updated", refusal)
 	}
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {
@@ -140,6 +144,22 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
 		return m.applyEcoUpdate(up, row.name, written, key, false)
 	})
+}
+
+// ecoKeyPick is the version u (or a, with useStable) writes into one
+// declaration's row; with pastHold, u takes the version past the row's hold
+// where nothing newer is inside it.
+func ecoKeyPick(useStable, pastHold bool) model.UpdatePick {
+	return func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		target := r.UpdateTo(useStable)
+		if target == "" && pastHold {
+			target = r.PastHold
+		}
+		return target, false
+	}
 }
 
 // written names what an update writes: its one target, or for
@@ -171,15 +191,17 @@ func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionSco
 			version = e.Stable
 		}
 	}
-	if version == "" || (!useStable && e.Update == "" && scope != scopeAll) || (!useStable && len(e.Blockers) > 0) {
+	pastHold := !useStable && e.Update == "" && e.PastHold != ""
+	if pastHold {
+		version = e.PastHold
+	}
+	if version == "" || (!useStable && e.Update == "" && !pastHold && scope != scopeAll) || (!useStable && len(e.Blockers) > 0) {
 		return "", nil
 	}
-	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), m.updateSkipsPins(scope), func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		return r.UpdateTo(useStable), false
-	})
+	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
+	if up.holdRefusal(m.relativePath) != "" {
+		return "", nil
+	}
 	return up.written(version, useStable), up.movedPins()
 }
 
@@ -247,20 +269,20 @@ func (m *App) confirmPinsAsked(name, version, key string, up ecoUpdate, asked []
 	return nil
 }
 
-// movedPins are the exact pins the update moves, each as its project
-// writes it.
+// movedPins are the exact pins the update moves, and the holds it carries
+// past (crossedHolds), each as its project writes it.
 func (up *ecoUpdate) movedPins() []pinnedDecl {
 	var pins []pinnedDecl
-	for _, ref := range up.edited {
+	for i, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]
-		if !dep.Pinned {
+		if crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i]); !dep.Pinned && !crosses {
 			continue
 		}
 		spec := dep.EffectiveSpec
 		if spec == "" {
 			spec = newEcoPackageRow(ref.project, ref.index).eco.Current
 		}
-		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec})
+		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec, held: !dep.Pinned})
 	}
 	return pins
 }

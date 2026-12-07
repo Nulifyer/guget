@@ -254,6 +254,29 @@ type ecoListed struct {
 	pinned bool
 }
 
+// stays reports whether update without a package leaves the row where it
+// is for a pin or a hold, unless --include-pinned: an exact pin, or a hold
+// with nothing newer inside it for the update (u, or a with stable).
+func (l ecoListed) stays(stable bool) bool {
+	if l.pinned {
+		return true
+	}
+	if l.model == nil || len(l.model.Refs) == 0 {
+		return false
+	}
+	dep, v := l.model.Refs[0].Dependency(), l.model.Versioning()
+	target := l.model.UpdateTo(stable)
+	if target == "" {
+		return dep.Held && l.model.PastHold != ""
+	}
+	if crosses, _ := model.HoldCrossing(dep, v, target); !crosses {
+		return false
+	}
+	inside := l.model.UpdateTo(false)
+	crosses, _ := model.HoldCrossing(dep, v, inside)
+	return inside == "" || crosses
+}
+
 // matches reports whether filter keeps the row. A row with no assessment
 // fields matches no --outdated, --vulnerable or --deprecated selection.
 func (l ecoListed) matches(filter model.Filter) bool {
@@ -300,7 +323,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		Ecosystem: string(r.Ecosystem), Project: project, ProjectPath: ref.Project.Manifest,
 		Package: dep.Name, RequestedExpression: stringPtr(dep.Spec), ResolvedVersion: stringPtr(dep.Resolved),
 		TargetFrameworks: []string{}, Direct: dep.Role != ecosystem.RoleIndirect,
-		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason),
+		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason), Held: dep.Held,
 		Kind: stringPtr(dep.Kind), Role: stringPtr(string(dep.Role)), Via: stringPtr(string(dep.Via)),
 		VersionRef: stringPtr(dep.VersionRef), Source: stringPtr(dep.Source),
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},

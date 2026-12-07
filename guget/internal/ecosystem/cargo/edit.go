@@ -82,8 +82,13 @@ func (a *Adapter) editVersion(project ecosystem.Project, dep int, version string
 		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
 	}
 	spec, ok := Versioning{}.Rewrite(d.EffectiveSpec, version)
-	if !ok {
+	switch {
+	case !ok && d.Held:
+		return edit.Change{}, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", d.Name, d.EffectiveSpec, filepath.Base(d.VersionOwner))
+	case !ok:
 		return edit.Change{}, errors.New(editSupport(d.EffectiveSpec).Reason)
+	case spec == d.EffectiveSpec:
+		return edit.Change{}, fmt.Errorf("%s %q already allows %s; only Cargo.lock can move to it", d.Name, d.EffectiveSpec, version)
 	}
 
 	manifestData, err := os.ReadFile(project.Manifest)

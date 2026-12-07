@@ -81,13 +81,17 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 			continue
 		}
 		if row.eco.UpdateTo(stable) == "" {
+			if !stable && row.eco.PastHold != "" && !row.eco.readOnly() {
+				// Nothing newer inside its hold; it stays pinned.
+				plan.pinned++
+			}
 			continue
 		}
 		if row.eco.readOnly() {
 			plan.readOnly++
 			continue
 		}
-		up := chooseEcoUpdate(row.eco.refs, true, pick)
+		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
 		if len(up.edited) == 0 {
 			if up.pinned > 0 {
 				plan.pinned++
@@ -99,6 +103,10 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		plan.rows = append(plan.rows, row)
 		byEco[row.eco.project().project.Ecosystem]++
 		change, compat := targetRisk(row.eco.Row, stable)
+		if stable && !slices.Contains(up.targets, row.eco.UpdateTo(true)) {
+			// Every declaration moves inside its hold: u's move, not a's.
+			change, compat = row.eco.UpdateChange, row.eco.UpdateCompat
+		}
 		if change == ecosystem.ChangeMajor {
 			plan.majors++
 		}
@@ -356,7 +364,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		return r.UpdateTo(plan.stable), false
 	}
 	for _, row := range plan.rows {
-		up := chooseEcoUpdate(row.eco.refs, true, pick)
+		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
 		if len(up.edited) == 0 {
 			// Nothing left to move: count it as not updated.
 			s.refused = addProblem(s.refused, "already at its target", row.name)

@@ -287,12 +287,19 @@ func TestOracleUpdateTarget(t *testing.T) {
 			o.mustCargo(t, dir, "generate-lockfile")
 			projects := loadAll(t, a, dir)
 			result := ecosystem.AssessAll(context.Background(), a, projects)
-			latest := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0]).Latest
+			inRange := chosen(projects[0].Dependencies[0].EffectiveSpec, result[0][0])
+			latest := inRange.Latest
 			dep := projects[0].Dependencies[0]
-			u := updates.Choose(updates.Input{V: Versioning{}, Versions: result[0][0].Versions, Floors: []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned}},
+			u := updates.Choose(updates.Input{V: Versioning{}, Versions: result[0][0].Versions, Floors: []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held}},
 				PastSpec: a.Info().UpdatePastSpec}, updates.CompatibleStable)
-			if u.Candidate != latest {
-				t.Fatalf("u's target %q, a's %q", u.Candidate, latest)
+			// A requirement narrowed on purpose ("~1.2") holds u inside it,
+			// where cargo update moves; a's version is past it.
+			want := latest
+			if dep.Held {
+				want = inRange.Candidate
+			}
+			if dep.Held != (req == "~1.2") || u.Candidate != want {
+				t.Fatalf("held %v: u's target %q, want %q (a's %q)", dep.Held, u.Candidate, want, latest)
 			}
 			update, err := a.UpdateVersion(context.Background(), projects[0], 0, latest)
 			if err != nil {

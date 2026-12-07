@@ -37,7 +37,9 @@ func TestLongRequestDoesNotHideAvailable(t *testing.T) {
 			t.Fatalf("width %d allocates %d cells inside %d", w, used, columns.innerW)
 		}
 		frame := text.Strip((&packagePanel{sectionBase: sectionBase{app: m}}).Draw(ui.Rect{W: w, H: 12}))
-		if !strings.Contains(frame, "Available") || !strings.Contains(frame, "[1.0.0-") || !strings.Contains(frame, "...") {
+		// The range is a hold with 3.0.0 past it, so its "pin" tag shares the
+		// column with the shortened request.
+		if !strings.Contains(frame, "Available") || !strings.Contains(frame, "[1.0") || !strings.Contains(frame, "...") || !strings.Contains(frame, " pin ") {
 			t.Fatalf("width %d:\n%s", w, frame)
 		}
 		for _, line := range strings.Split(frame, "\n") {
@@ -48,7 +50,7 @@ func TestLongRequestDoesNotHideAvailable(t *testing.T) {
 	}
 	// With room for everything, the request is whole.
 	wide := m.packageColumns(140)
-	if !wide.showAvail || wide.currentW != style.Width(longRequest)+3 {
+	if !wide.showAvail || wide.currentW != style.Width(longRequest+" pin")+3 {
 		t.Fatalf("wide layout: %+v", wide)
 	}
 

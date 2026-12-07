@@ -264,6 +264,7 @@ Package rows have these fields:
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |
 | `locked` | `true` for an exact pin such as `[1.2.3]`. |
+| `held` | `true` for a range narrowed on purpose, which Guget treats as pinned by its range: a NuGet float such as `1.2.*`, or a range with an upper bound such as `[1.0,2.0)`. Other ecosystems set it too; see [pinned ranges](#pinned-ranges). |
 | `global` | `true` for a `GlobalPackageReference`, which applies to every project importing its file. |
 | `privateAssets` | The reference's `PrivateAssets`, such as `All` for a global package, or `null`. |
 | `download` | `true` for a read-only `PackageDownload` row. Downloads are restore-only and not dependencies. |
@@ -491,8 +492,9 @@ guget update --latest --project ./src --all --restore
 target, or to the latest stable version with `--latest`. A package is
 outdated when `list --outdated --direct` would list it. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
-pass `--include-pinned`, and read-only declarations are skipped with a
-warning.
+pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
+itself and is skipped and counted when nothing newer is inside it, and
+read-only declarations are skipped with a warning.
 
 Guget plans and writes one package at a time, as `update PACKAGE` would, and
 the result document holds every change. When one package fails, for example
@@ -510,6 +512,38 @@ by `update --all`. The plan lists it with the operation `skip (pinned)`, and
 `skipped` counts such rows. Updating a pinned project named with `--file` is
 refused with exit 4. Add `--include-pinned` to update pins in either scope; the
 edit keeps the exact-version brackets.
+
+### Pinned ranges
+
+A range narrowed on purpose holds the package inside it, and Guget treats it
+as pinned by its range. The `held` field of `list` and `show` marks it.
+
+| Ecosystem | Pinned ranges | Not pinned |
+| --- | --- | --- |
+| npm, pnpm, Yarn, Bun | `~1.2.3`, `~1.2`, `1.2.x`, `1.x`, `1.2`, `1`, and ranges with an upper bound in every part, such as `>=3.0.0 <3.3.0`, `1.2 - 1.4`, or `<4` | `^1.2.3`, exact `1.2.3`, `>=1.2.3`, `*`, dist-tags, `workspace:`, and git, file, or URL specs; `~` too when the tool's save-prefix is `~` |
+| Cargo | `~1.2.3`, `1.2.*`, `1.*`, and upper bounds such as `>=1.2, <1.5` | `1.2.3`, `^1.2.3`, `>=1.2`; `=1.2.3` is an exact pin |
+| Python | `~=1.4.2`, `~=1.4`, `==1.4.*`, upper bounds such as `<2` or `>=1.2,<2`, and Poetry's `~1.2` and `1.2.*` | `==1.2.3`, `>=1.2`, Poetry's `^1.2`; `===1.2.3` is an exact pin |
+| NuGet | floats such as `1.2.*`, and ranges with an upper bound, such as `[1.0,2.0)` or `(,2.0)` | `1.2.3`, `[1.0,)`, `*`; `[1.2.3]` is an exact pin |
+| Maven, Gradle | ranges with an upper bound, such as `[1.0,2.0)`, and Gradle's `1.2.+` | `1.2.3`; `[1.2.3]` and `1.2.3!!` are exact pins |
+
+Go and LibMan have no pinned ranges.
+
+Without a version selector, `update` moves a pinned range only inside
+itself, to the newest version there the project can use, and keeps its form:
+`~5.4.2` becomes `~5.4.5`. A form that already allows that version, such as
+`5.4.x`, moves only the lockfile, and has nothing to do when the project has
+no lockfile. A NuGet range takes its lowest version at restore, so its lower
+bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
+
+A version past the range, from `--latest`, `--version`, or because nothing
+newer is inside it, is a choice made on purpose. `--all` and `update` without
+a package skip it with the operation `skip (pinned)` and count it, and a
+manifest named with `--file` is refused with exit 4. `--version` inside the
+range is allowed. With `--include-pinned` the range is rewritten in its own
+form: `~5.4.2` becomes `~7.0.2`, `18.x` becomes `19.x`, `~=1.4` becomes
+`~=2.1`, and `1.2.*` becomes `2.1.*`. A range with an explicit upper bound,
+such as `>=3.0.0 <3.3.0`, `>=1.2,<2`, or `[1.0,2.0)`, has no form to move:
+going past it is refused, and the message says to edit the range by hand.
 
 ## Choose project scope
 
@@ -915,6 +949,7 @@ A row of `list --metadata --format json`:
   "editSupported": true,
   "editReason": null,
   "locked": false,
+  "held": false,
   "global": false,
   "privateAssets": null,
   "download": false,
@@ -969,7 +1004,9 @@ are, the plan lists each file with the operation `skip (pinned)`, and
 `skipped` counts them, unless you pass `--include-pinned`. A pin in a
 manifest named with `--file` moves and keeps its form, as `u` moves one
 inside a project; only NuGet refuses a `--file` pin without
-`--include-pinned`.
+`--include-pinned`. A [pinned range](#pinned-ranges), such as npm's
+`~1.2.3` or Python's `~=1.4`, moves only inside itself; going past it with
+`--file` exits 4 in every ecosystem unless you pass `--include-pinned`.
 
 When more than one ecosystem declares the package, such as a NuGet package
 and an npm package with the same name, `update` exits 4 and asks for

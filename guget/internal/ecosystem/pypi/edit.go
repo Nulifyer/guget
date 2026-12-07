@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -35,7 +36,7 @@ func (Versioning) Floor(spec string) string {
 		return ""
 	}
 	cl, ok := floorClause(c)
-	if !ok {
+	if !ok || cl.wildcard {
 		return ""
 	}
 	return spec[cl.start:cl.end]
@@ -105,6 +106,30 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 	}
 	if floor.op == "~=" && len(v.release) < 2 {
 		return "", 0, 0, false
+	}
+	plain := !v.IsPrerelease() && !v.hasPost && len(v.local) == 0
+	if floor.wildcard || ((floor.op == "~=" || floor.op == "~") && plain) {
+		// A hold keeps how many release numbers it names: "~=1.4" to
+		// 2.1.0 is "~=2.1", "~=1.4.2" is "~=2.1.0", "==1.4.*" is
+		// "==2.1.*".
+		if len(v.local) > 0 {
+			return "", 0, 0, false
+		}
+		release := make([]string, len(floor.v.release))
+		for i := range release {
+			x := 0
+			if i < len(v.release) {
+				x = v.release[i]
+			}
+			release[i] = strconv.Itoa(x)
+		}
+		version = strings.Join(release, ".")
+		if v.epoch != 0 {
+			version = strconv.Itoa(v.epoch) + "!" + version
+		}
+		if floor.wildcard {
+			version += ".*"
+		}
 	}
 	// PEP 440 allows a local version only after == (and !=), and ===
 	// compares the text as written.
@@ -270,8 +295,13 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 		return edit.Change{}, fmt.Errorf("%q is not a version: %w", version, err)
 	}
 	moved, _, _, ok := rewriteSpec(dep.Spec, version)
-	if !ok {
+	switch {
+	case !ok && dep.Held:
+		return edit.Change{}, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", dep.Name, dep.Spec, filepath.Base(dep.VersionOwner))
+	case !ok:
 		return edit.Change{}, fmt.Errorf("%q cannot be moved to %s", dep.Spec, version)
+	case moved == dep.Spec:
+		return edit.Change{}, fmt.Errorf("%s %q already allows %s; only a lockfile can move to it", dep.Name, dep.Spec, version)
 	}
 	// A constraints file (-c) narrows the requirement, pinned or not; pip
 	// would refuse a version outside it.
@@ -287,14 +317,17 @@ func (a *Adapter) editVersion(project ecosystem.Project, index int, version stri
 	if target.at == nil {
 		return edit.Change{}, errors.New("the requirement is written with escape sequences guget does not rewrite")
 	}
-	_, start, end, _ := rewriteSpec(target.spec, version)
+	next, start, end, _ := rewriteSpec(target.spec, version)
 	from, to := target.at(start), target.at(end-1)+1
 	if to-from != end-start || string(before[from:to]) != target.spec[start:end] {
 		return edit.Change{}, fmt.Errorf("%s: the version of %s is split across lines", dep.VersionOwner, dep.Name)
 	}
-	after := make([]byte, 0, len(before)+len(version))
+	// What replaces the floor's text: version, or a hold's form of it
+	// ("2.1" in "~=2.1", "2.1.*" in "==2.1.*").
+	written := next[start : len(next)-(len(target.spec)-end)]
+	after := make([]byte, 0, len(before)+len(written))
 	after = append(after, before[:from]...)
-	after = append(after, version...)
+	after = append(after, written...)
 	after = append(after, before[to:]...)
 	return edit.NewChange(dep.VersionOwner, before, after)
 }

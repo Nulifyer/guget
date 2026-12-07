@@ -28,6 +28,7 @@ stdout:
       "editSupported": true,
       "editReason": null,
       "locked": false,
+      "held": false,
       "global": true,
       "privateAssets": "All",
       "download": false,

@@ -1,0 +1,374 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/pypi"
+	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
+)
+
+// A range narrowed on purpose (~5.4.2, 18.x, ~=1.4.2, an upper bound) is a
+// hold, which the UI calls pinned: u stays inside it without a question,
+// one row going past it asks with Cancel focused and keeps the hold's form,
+// and the bulk updates move inside holds and leave the rest, counting them.
+
+// holdWorkspace is one npm project with holds of each kind beside a caret,
+// npm's default, which is no hold.
+func holdWorkspace() (map[string]string, map[string]ecosystem.Assessment) {
+	files := map[string]string{
+		"web/package.json": `{
+  "name": "web",
+  "dependencies": {
+    "typescript": "~5.4.2",
+    "react": "^18.2.0",
+    "react-dom": "18.x",
+    "vite": "~5.4.2",
+    "prettier": ">=3.0.0 <3.3.0"
+  }
+}
+`,
+	}
+	assessments := map[string]ecosystem.Assessment{
+		"typescript": {Versions: npmVersions("7.0.2", "5.4.5", "5.4.2")},
+		"react":      {Versions: npmVersions("19.3.1", "18.3.1", "18.2.0")},
+		"react-dom":  {Versions: npmVersions("19.3.1", "18.3.1", "18.2.0")},
+		"vite":       {Versions: npmVersions("7.0.2", "5.4.2")},
+		"prettier":   {Versions: npmVersions("3.6.0", "3.2.5", "3.0.0")},
+	}
+	return files, assessments
+}
+
+func webManifest(t *testing.T, root string) string {
+	t.Helper()
+	return readFile(t, filepath.Join(root, "web", "package.json"))
+}
+
+func TestUStaysInsideAnNpmTildeHold(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	pressU(t, m, "typescript")
+	if data := webManifest(t, root); !strings.Contains(data, `"typescript": "~5.4.5"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// A caret is npm's default, no hold: u crosses the major and asks nothing.
+func TestUCrossesACaretWithoutAQuestion(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	pressU(t, m, "react")
+	if data := webManifest(t, root); !strings.Contains(data, `"react": "^19.3.1"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// With nothing newer inside the hold, u offers the version past it, which
+// the row tags pin; it asks with Cancel focused, enter leaves the hold, and
+// yes rewrites it in its own form.
+func TestUAsksPastAHoldWithNothingNewerInside(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	m.packages.cursor = rowNamed(t, m, "vite")
+	if got := currentVersionText(m.packages.rows[m.packages.cursor]); got != "~5.4.2 pin" {
+		t.Errorf("Requested shows %q", got)
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("u past the hold did not ask: %q", m.ctx.StatusLine)
+	}
+	question := strings.Join(strings.Fields(text.Strip(m.confirmUpdate.Render())), " ")
+	if !strings.Contains(question, "~5.4.2") || !strings.Contains(question, "7.0.2") || !strings.Contains(question, "▸ Cancel ◂") {
+		t.Errorf("question:\n%s", question)
+	}
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})); effect != nil || m.confirmUpdate.active {
+		t.Fatal("enter on the question did not cancel")
+	}
+	if data := webManifest(t, root); !strings.Contains(data, `"vite": "~5.4.2"`) {
+		t.Fatalf("Cancel moved the hold:\n%s", data)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+	if effect == nil {
+		t.Fatalf("yes did nothing: %q", m.ctx.StatusLine)
+	}
+	if result, ok := effect().(writeResultMsg); !ok || result.err != nil || result.written != 1 {
+		t.Fatalf("result %+v", result)
+	}
+	if data := webManifest(t, root); !strings.Contains(data, `"vite": "~7.0.2"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// a goes past the hold, so it asks even where u would move inside it.
+func TestAAsksPastAHold(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	m.packages.cursor = rowNamed(t, m, "typescript")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("a past the hold did not ask: %q", m.ctx.StatusLine)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+	if effect == nil {
+		t.Fatalf("yes did nothing: %q", m.ctx.StatusLine)
+	}
+	effect()
+	if data := webManifest(t, root); !strings.Contains(data, `"typescript": "~7.0.2"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// 18.x already allows 18.3.1, and with no lockfile there is nothing inside
+// to move; u asks to go past it and keeps the x-range.
+func TestUOnAnXRangeWithoutALockfileAsksPastIt(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	m.packages.cursor = rowNamed(t, m, "react-dom")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+	if effect == nil {
+		t.Fatalf("yes did nothing: %q", m.ctx.StatusLine)
+	}
+	effect()
+	if data := webManifest(t, root); !strings.Contains(data, `"react-dom": "19.x"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// An explicitly bounded range is not rewritten: going past it is refused,
+// with no question, and the status says to edit it by hand.
+func TestGoingPastABoundedRangeIsRefused(t *testing.T) {
+	files, assessments := holdWorkspace()
+	m, root := newEcoTestApp(t, files, assessments)
+	m.packages.cursor = rowNamed(t, m, "prettier")
+	for _, key := range []rune{'u', 'a'} {
+		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key})); effect != nil || m.confirmUpdate.active {
+			t.Fatalf("%c past >=3.0.0 <3.3.0 went ahead: %q", key, m.ctx.StatusLine)
+		}
+		if !strings.Contains(m.ctx.StatusLine, "by hand") {
+			t.Errorf("%c status %q", key, m.ctx.StatusLine)
+		}
+	}
+	if data := webManifest(t, root); !strings.Contains(data, `"prettier": ">=3.0.0 <3.3.0"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+}
+
+// Ctrl+U and Ctrl+A move inside holds, cross the caret, and leave the
+// holds with nothing newer inside, with no question about them, counting
+// them as pinned.
+func TestBulkUpdatesMoveInsideHoldsAndCountTheRest(t *testing.T) {
+	for _, key := range []rune{'u', 'a'} {
+		files, assessments := holdWorkspace()
+		m, root := newEcoTestApp(t, files, assessments)
+		m.send = nil
+		m.HandleEvent(ctrl(key))
+		if !m.confirmShown.active {
+			t.Fatalf("ctrl+%c did not ask: %q", key, m.ctx.StatusLine)
+		}
+		if plan := m.confirmShown.plan; len(plan.rows) != 2 || plan.pinned != 3 {
+			t.Fatalf("ctrl+%c plan: %d rows, %d pinned", key, len(plan.rows), plan.pinned)
+		}
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		if m.confirmUpdate.active {
+			t.Fatalf("ctrl+%c asked about a pin", key)
+		}
+		data := webManifest(t, root)
+		for _, want := range []string{`"typescript": "~5.4.5"`, `"react": "^19.3.1"`, `"react-dom": "18.x"`, `"vite": "~5.4.2"`, `"prettier": ">=3.0.0 <3.3.0"`} {
+			if !strings.Contains(data, want) {
+				t.Errorf("ctrl+%c: package.json lacks %s:\n%s", key, want, data)
+			}
+		}
+		if !strings.Contains(m.ctx.StatusLine, "3 pinned") {
+			t.Errorf("ctrl+%c status %q", key, m.ctx.StatusLine)
+		}
+	}
+}
+
+// A Cargo ~ hold that already allows u's target moves Cargo.lock alone.
+func TestUOnACargoTildeHoldMovesTheLockfileOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CARGO_HOME", t.TempDir())
+	root := t.TempDir()
+	manifest := strings.Replace(moveManifest, `serde = "1.0.190"`, `serde = "~1.0.190"`, 1)
+	mustWriteFile(t, filepath.Join(root, "Cargo.toml"), manifest)
+	mustWriteFile(t, filepath.Join(root, "Cargo.lock"), moveLock)
+	m, _, _ := newActionTestApp(t, "")
+	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
+	projects, warnings := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+	if len(projects) != 1 || !projects[0].Dependencies[0].Held {
+		t.Fatalf("projects %+v, warnings %v", projects, warnings)
+	}
+	// serde 2.0.0 is usable, but past the hold.
+	p := &ecoProject{adapter: a, project: projects[0],
+		assessments: []ecosystem.Assessment{{Versions: published(a.Versioning(), "2.0.0", "1.0.200", "1.0.193", "1.0.190")}}}
+	m.eco.projects = []*ecoProject{p}
+	m.refreshProjectItems()
+	m.selectProjectByKey(ecoProjectKey(p))
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if effect == nil || m.confirmUpdate.active {
+		t.Fatalf("u: question %v, status %q", m.confirmUpdate.active, m.ctx.StatusLine)
+	}
+	written, ok := effect().(writeResultMsg)
+	if !ok || written.err != nil || written.written != 0 || len(written.moves) != 1 {
+		t.Fatalf("write result = %+v", written)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "Cargo.toml")); string(data) != manifest {
+		t.Errorf("Cargo.toml changed:\n%s", data)
+	}
+}
+
+// Python's ~= stays inside its release series, and an upper bound keeps
+// its bound and raises its floor; a past either asks.
+func TestUStaysInsidePythonHolds(t *testing.T) {
+	files := map[string]string{"svc/requirements.txt": "attrs~=1.4.2\nclick>=1.2,<2\n"}
+	v := pypi.Versioning{}
+	assessments := map[string]ecosystem.Assessment{
+		"attrs": {Versions: published(v, "2.1.0", "1.4.9", "1.4.2")},
+		"click": {Versions: published(v, "2.3.0", "1.9.0", "1.2.0")},
+	}
+	for name, want := range map[string]string{"attrs": "attrs~=1.4.9\nclick>=1.2,<2\n", "click": "attrs~=1.4.2\nclick>=1.9.0,<2\n"} {
+		m, root := newEcoTestApp(t, files, assessments)
+		pressU(t, m, name)
+		if data := readFile(t, filepath.Join(root, "svc", "requirements.txt")); data != want {
+			t.Errorf("u on %s:\n%s", name, data)
+		}
+	}
+	m, _ := newEcoTestApp(t, files, assessments)
+	m.packages.cursor = rowNamed(t, m, "attrs")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("a past ~= did not ask: %q", m.ctx.StatusLine)
+	}
+}
+
+// A NuGet float moves past its hold only after a question, and keeps its
+// form. A bounded range, whose lowest version restore takes, raises its
+// lower bound with u; going past it is refused with the reason.
+func TestNuGetHoldsAskOrRefuse(t *testing.T) {
+	m, messages, path := newActionTestAppFeed(t, netProject("A", "1.*", "B", "[1.0.0,2.0.0)"), []goldenFeedPackage{registrationPackage("A"), registrationPackage("B")})
+	m.selectPackageByName("A")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("a past 1.* did not ask: %q", m.ctx.StatusLine)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	finishActionReload(t, m, messages)
+	if data := readFile(t, path); !strings.Contains(data, `Include="A" Version="2.*"`) {
+		t.Fatalf("project:\n%s", data)
+	}
+
+	m.selectPackageByName("B")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil || m.confirmUpdate.active {
+		t.Fatalf("a past [1.0.0,2.0.0) went ahead: %q", m.ctx.StatusLine)
+	}
+	if !strings.Contains(m.ctx.StatusLine, "by hand") {
+		t.Errorf("status %q", m.ctx.StatusLine)
+	}
+	m.selectPackageByName("B")
+	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))
+	if m.confirmUpdate.active {
+		t.Fatal("u inside the range asked")
+	}
+	executeActionCmd(t, m, cmd)
+	finishActionReload(t, m, messages)
+	if data := readFile(t, path); !strings.Contains(data, `Include="B" Version="[1.5.0,2.0.0)"`) {
+		t.Errorf("u inside the range:\n%s", data)
+	}
+}
+
+// The CLI: update --all moves inside holds; --file past a hold exits 4;
+// --version inside it is fine; --include-pinned rewrites past it; list's
+// JSON says which ranges hold.
+func TestCLIRespectsHolds(t *testing.T) {
+	root := npmCLIWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--dry-run", "--format", "json")
+	if code != ExitSuccess || !strings.Contains(planSummary(decodePlan(t, stdout)), "update version chalk 4.1.2") {
+		t.Fatalf("--all: code %d, plan %s, stderr %s", code, stdout, stderr)
+	}
+	file := []string{"update", "chalk", "--project", root, "--file", "web/package.json"}
+	code, _, stderr = runHermetic(t, append(file, "--version", "6.0.1")...)
+	if code != ExitRefused || !strings.Contains(stderr, "pinned at \"~4.1.0\"") || !strings.Contains(stderr, "--include-pinned") {
+		t.Fatalf("past the hold: code %d: %s", code, stderr)
+	}
+	code, _, stderr = runHermetic(t, append(file, "--latest")...)
+	if code != ExitRefused {
+		t.Fatalf("--latest past the hold: code %d: %s", code, stderr)
+	}
+	if data := readFile(t, filepath.Join(root, "web", "package.json")); !strings.Contains(data, `"chalk": "~4.1.0"`) {
+		t.Fatalf("a refused update wrote:\n%s", data)
+	}
+	if code, _, stderr = runHermetic(t, append(file, "--version", "4.1.2")...); code != ExitSuccess {
+		t.Fatalf("inside the hold: code %d: %s", code, stderr)
+	}
+	if code, _, stderr = runHermetic(t, append(file, "--version", "6.0.1", "--include-pinned")...); code != ExitSuccess {
+		t.Fatalf("--include-pinned: code %d: %s", code, stderr)
+	}
+	if data := readFile(t, filepath.Join(root, "web", "package.json")); !strings.Contains(data, `"chalk": "~6.0.1"`) {
+		t.Errorf("package.json:\n%s", data)
+	}
+
+	code, stdout, stderr = runHermetic(t, "list", "--project", root, "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("list: code %d: %s", code, stderr)
+	}
+	var listed struct {
+		Packages []struct {
+			Package string `json:"package"`
+			Held    *bool  `json:"held"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]bool{}
+	for _, p := range listed.Packages {
+		if p.Held == nil {
+			t.Fatalf("%s has no held field", p.Package)
+		}
+		held[p.Package] = *p.Held
+	}
+	if !held["chalk"] || held["lodash"] || held["react"] {
+		t.Errorf("held = %v", held)
+	}
+}
+
+// With nothing newer inside the hold, u's version is past it: update
+// --all skips it as pinned and counts it, --file refuses it with exit 4,
+// and --include-pinned moves it.
+func TestCLIHoldWithNothingNewerInside(t *testing.T) {
+	root := npmCLIWorkspace(t)
+	mustWriteFile(t, filepath.Join(root, "web", "package.json"), `{"name":"web","dependencies":{"chalk":"~4.1.2"}}`)
+	run := func(args ...string) (ExitCode, string, string) {
+		return runHermetic(t, append(args, "--project", root, "--dry-run", "--format", "json")...)
+	}
+	for _, args := range [][]string{{"update", "chalk", "--all"}, {"update", "chalk", "--all", "--latest"}} {
+		code, stdout, stderr := run(args...)
+		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package.json skip (pinned) chalk ~4.1.2" {
+			t.Errorf("%v: code %d, plan %s: %s", args, code, got, stderr)
+		}
+	}
+	if code, _, stderr := run("update", "chalk", "--file", "web/package.json"); code != ExitRefused || !strings.Contains(stderr, `chalk is pinned at "~4.1.2"`) {
+		t.Errorf("--file: code %d: %s", code, stderr)
+	}
+	code, stdout, stderr := run("update", "--all")
+	if code != ExitSuccess || strings.Contains(stdout, "chalk") || !strings.Contains(stderr, "1 package(s) pinned by their range") {
+		t.Errorf("update --all: code %d, plan %s: %s", code, planSummary(decodePlan(t, stdout)), stderr)
+	}
+	code, stdout, stderr = run("update", "--all", "--include-pinned")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || !strings.Contains(got, "update version chalk 6.0.1") {
+		t.Errorf("--include-pinned: code %d, plan %s: %s", code, got, stderr)
+	}
+	code, stdout, stderr = run("update", "chalk", "--file", "web/package.json", "--include-pinned")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "package.json update version chalk 6.0.1" {
+		t.Errorf("--file --include-pinned: code %d, plan %s: %s", code, got, stderr)
+	}
+}

@@ -55,9 +55,9 @@ func (s *helpOverlay) refreshView() {
 	}
 	// ⇑ is one status, a newer stable version (a) beyond the update
 	// target (u); what puts it beyond differs by ecosystem.
-	latest := "update available, and a newer stable version exists that a target framework cannot use"
+	latest := "a newer stable version (a) is beyond the update target (u): one a target framework cannot use, or one past a pinned range"
 	if others {
-		latest = "a newer stable version (a) is beyond the update target (u): one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python), or for Go a newer major"
+		latest = "a newer stable version (a) is beyond the update target (u): one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python), one past a pinned range, or for Go a newer major"
 	}
 	packageList := [][2]string{
 		{"↑", "update available; u applies it"},
@@ -68,7 +68,7 @@ func (s *helpOverlay) refreshView() {
 		{"?", "nothing says whether it is current: no source lists the version in use"},
 		{".  ✗", "metadata is loading / lookup failed, or no version is on every project's sources"},
 		{"1.2.0 (2.0.0)", "Available: the update target (u), then the latest stable version (a) when it differs"},
-		{"[deps]  pin", "update needs a dependency changed first / exact-version pin"},
+		{"[deps]  pin", "update needs a dependency changed first / pinned by its range (1.2.*, [1.0,2.0), ~1.2.3): u stays inside it, and going past it asks first"},
 	}
 	if len(s.app.eco.projects) > 0 {
 		packageList = append(packageList, [2]string{lockBehindTag, "the lockfile is behind the requested version, which the row describes; r restores, which updates the lockfile"})

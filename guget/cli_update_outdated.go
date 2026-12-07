@@ -127,6 +127,11 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	args := inv.args
 	dryRun := args.bools["dry-run"]
 	all := args.bools["all"]
+	// The nested runs keep holds for --file too: many packages at once
+	// never cross one.
+	r.keepHolds = true
+	defer func() { r.keepHolds = false }()
+	stable := args.bools["latest"] || args.bools["latest-stable"]
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
 	scope := newCLIEcosystemScope(args)
@@ -210,7 +215,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 
 	var packages []*outdatedPackage
 	byKey := map[string]*outdatedPackage{}
-	pinned, readOnly := 0, 0
+	pinned, held, readOnly := 0, 0, 0
 	add := func(id, name, file string) {
 		key := id + "\x00" + strings.ToLower(name)
 		p := byKey[key]
@@ -242,15 +247,23 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	partial = partial || ecoPartial
 	for _, l := range listed {
 		row := l.row
-		if !row.Direct || !l.matches(model.Filter{Outdated: true}) {
+		// A hold with nothing newer inside it is no outdated row, but u
+		// has a version past it, so it is counted, or moved with
+		// --include-pinned.
+		pastHold := l.model != nil && l.model.PastHold != ""
+		if !row.Direct || !l.matches(model.Filter{Outdated: true}) && !pastHold {
 			continue
 		}
 		if !row.EditSupported {
 			readOnly++
 			continue
 		}
-		if l.pinned && !args.bools["include-pinned"] {
-			pinned++
+		if !args.bools["include-pinned"] && l.stays(stable) {
+			if l.pinned {
+				pinned++
+			} else {
+				held++
+			}
 			continue
 		}
 		add(row.Ecosystem, row.Package, row.ProjectPath)
@@ -258,6 +271,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	notes := warnings
 	if pinned > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated exact pin(s) left unchanged; pass --include-pinned to update them", pinned))
+	}
+	if held > 0 {
+		notes = append(notes, fmt.Sprintf("%d package(s) pinned by their range, with nothing newer inside it, left unchanged; pass --include-pinned to update them", held))
 	}
 	if readOnly > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", readOnly))

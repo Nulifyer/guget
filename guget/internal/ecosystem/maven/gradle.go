@@ -594,6 +594,7 @@ func (a *Adapter) finishGradleDep(dep *ecosystem.Dependency, b *gradleBuild, gp 
 		dep.Resolved = v
 	}
 	dep.Pinned = dep.Pinned || pinnedSpec(dep.EffectiveSpec)
+	dep.Held = !dep.Pinned && heldSpec(dep.EffectiveSpec)
 	group, _, _ := strings.Cut(dep.Name, ":")
 	dep.Source = a.repoFor(group)
 	if plugin {

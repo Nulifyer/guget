@@ -436,7 +436,7 @@ func compareOffer(t *testing.T, where string, adapter *nuget.Adapter, deps []eco
 		if version == "" {
 			version = assessments[k].Resolved
 		}
-		in.Floors = append(in.Floors, updates.Floor{Version: version, Spec: d.EffectiveSpec, Pinned: d.Pinned})
+		in.Floors = append(in.Floors, updates.Floor{Version: version, Spec: d.EffectiveSpec, Pinned: d.Pinned, Held: d.Held})
 	}
 	o := updates.Choose(in, policy)
 	name := func(v *feed.PackageVersion) string {

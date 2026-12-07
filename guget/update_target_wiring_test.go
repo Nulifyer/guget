@@ -21,7 +21,7 @@ func TestAssessPackageMatchesTheOldComputation(t *testing.T) {
 	for _, input := range inputs {
 		stable := legacyAssessPackage(input.info, input.refs, input.frameworks, UpdateTargetStable)
 		for _, policy := range policies {
-			want := legacyAssessPackage(input.info, input.refs, input.frameworks, policy)
+			want := legacyAssessHeld(input.info, input.refs, input.frameworks, policy)
 			got := assessPackage(input.info, input.refs, input.frameworks, policy)
 			check := func(field string, w, g any) {
 				if fmt.Sprint(w) != fmt.Sprint(g) {

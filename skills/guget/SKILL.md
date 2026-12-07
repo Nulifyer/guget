@@ -41,6 +41,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - `versionOwner` is the file whose edit changes the version. `referenceOwner` is the file that declares the package. They differ under CPM and for shared entries such as npm catalogs, Maven properties, or `[workspace.dependencies]`.
    - For NuGet:
      - `locked: true` marks an exact pin such as `[1.2.3]`, not a lockfile.
+   - `held: true`, in every ecosystem, marks a range narrowed on purpose, which guget treats as pinned by its range: npm `~1.2.3` or `18.x`, Cargo `~1.2.3`, Python `~=1.4` or an upper bound, NuGet `1.2.*` or `[1.0,2.0)`. Older releases lack the field.
      - `global: true` marks a `GlobalPackageReference`, and `download: true` a read-only `PackageDownload`.
      - Inspect every relevant framework row.
    - For other ecosystems:
@@ -146,12 +147,17 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - `update` takes at most one of `--version`, `--latest` (the latest stable version, like `a`), `--latest-stable` (the same), or `--latest-compatible` (`--update-target compatible-stable`). With none, it writes the update target, like `u`.
    - `--update-target` works only without those flags.
    - Each declaration gets its own target, so `--all` can leave projects on different versions. A declaration with nothing newer shows the operation `unchanged`.
-   - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
+   - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`; a pinned range moves only inside itself and is skipped and counted when nothing newer is inside it. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end. Preview it with `--dry-run` and confirm the user wants every package moved.
 
    **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`). An exact version a tool writes by default, npm `1.2.3` or Python `==1.2.3`, is not a pin: it moves with every update and stays exact.
    - `update --all` skips them in every ecosystem (operation `skip (pinned)`, counted in `skipped`).
    - `update --file` refuses a NuGet pin with exit 4; other ecosystems move a pin in a `--file` manifest and keep its form.
    - Pass `--include-pinned` only when the user asked to move pins; the pin's form stays.
+
+   **Pinned ranges** (`held: true`; the full list is in `guget help update`). Someone narrowed the range on purpose, so treat it as a pin.
+   - Without a version flag, `update` moves it only inside the range and keeps its form (`~5.4.2` to `~5.4.5`), or moves only the lockfile when the range already allows the version.
+   - A version past the range (`--latest`, `--version`, or nothing newer inside) is skipped by `--all` (`skip (pinned)`) and refused with exit 4 for `--file`. `--include-pinned` rewrites the range in its own form (`~5.4.2` to `~7.0.2`). Use it only when the user asked to go past the range.
+   - A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: report the refusal and that the range must be edited by hand.
 
    **Updates in other ecosystems**
    - A range keeps its style: `^1.2.3` becomes `^2.0.0`.
@@ -228,7 +234,7 @@ Treat output files as results to verify, not as evidence that an edit succeeded.
 | 1 | Usage or invalid input: unknown flag, conflicting flags, invalid version or template, unknown `--source` or `--kind`, `--source` for an ecosystem without sources to choose, or a `--file` that is not a discovered project. Correct the invocation. |
 | 2 | Workspace or evaluation failure: bad `--project`, no projects, or dotnet/MSBuild failure. Resolve the workspace. |
 | 3 | Source, authentication, or metadata failure, including no source or registry supplying the package. Preserve useful prior artifacts. |
-| 4 | Edit refused. NuGet causes: ownership, an exact pin, a shared file's sources, or version-selection policy. Other causes: a package several ecosystems declare, a declaration guget cannot edit or remove, an add of an unpublished version or an already declared package, a search that needs `--ecosystem`, a command for NuGet with NuGet turned off, or nothing to restore. Report the refusal. |
+| 4 | Edit refused. NuGet causes: ownership, an exact pin, a shared file's sources, or version-selection policy. Other causes: a version past a pinned range without `--include-pinned`, a package several ecosystems declare, a declaration guget cannot edit or remove, an add of an unpublished version or an already declared package, a search that needs `--ecosystem`, a command for NuGet with NuGet turned off, or nothing to restore. Report the refusal. |
 | 5 | Write or rollback failure, or an unusable `--output`. Inspect changed paths and recovery state. |
 | 6 | Restore or lockfile update failed. Files may already have changed. |
 | 7 | Partial result. Preserve data and report warnings; judge whether it supports the next action. |

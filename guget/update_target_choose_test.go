@@ -95,7 +95,7 @@ func TestChooseMatchesAssessPackage(t *testing.T) {
 	for _, input := range inputs {
 		stable := legacyAssessPackage(input.info, input.refs, input.frameworks, UpdateTargetStable)
 		for _, policy := range policies {
-			a := legacyAssessPackage(input.info, input.refs, input.frameworks, policy)
+			a := legacyAssessHeld(input.info, input.refs, input.frameworks, policy)
 			in, _ := nugetUpdateInput(input.info, input.refs, input.frameworks)
 			o := updates.Choose(in, policy)
 			fail := func(field string, want, got any) {
