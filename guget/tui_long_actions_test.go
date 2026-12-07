@@ -176,6 +176,13 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 
 	t.Run("stop", func(t *testing.T) {
 		g, clock := newApp(t, "hang")
+		// The tool marks when it has started, and esc waits for that, as
+		// a user who watches it run does. Pressed at once, esc stops the
+		// run before the tool starts: the run lasts no measurable time
+		// (none at all on Windows, whose clock moves in steps of up to
+		// 16ms), and the status then names no time.
+		ready := filepath.Join(t.TempDir(), "ready")
+		t.Setenv("GUGET_FAKE_TOOL_READY", ready)
 		g.handleKey("R")
 		status := g.statusRow()
 		if !strings.Contains(status, "npm install --no-audit --no-fund · package.json") {
@@ -199,6 +206,10 @@ func TestLongLockfileUpdateStaysResponsiveAndCanBeStopped(t *testing.T) {
 			t.Fatal("up did not move the selection back")
 		}
 
+		g.pumpUntil("npm to start", 15*time.Second, func() bool {
+			_, err := os.Stat(ready)
+			return err == nil
+		})
 		g.handleKey("esc")
 		if !strings.Contains(g.statusRow(), "stopping…") {
 			t.Fatalf("the footer does not show the stop: %q", g.statusRow())
