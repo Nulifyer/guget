@@ -243,11 +243,8 @@ func (s scope) callStatic(call string) value {
 		if len(args) != 2 {
 			return value{}
 		}
-		path := s.eval.pathOfFileAbove(args[1], absoluteFrom(projectDir, args[0]))
-		if path == "" {
-			return value{Text: "", Known: true}
-		}
-		return value{Text: filepath.Dir(path), Known: true}
+		dir, _ := s.eval.fileAbove(args[1], absoluteFrom(projectDir, args[0]))
+		return value{Text: dir, Known: true}
 	case "msbuild::normalizepath", "system.io.path::getfullpath":
 		if len(args) == 0 {
 			return value{}

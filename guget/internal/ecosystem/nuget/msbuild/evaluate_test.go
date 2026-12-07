@@ -485,3 +485,50 @@ func TestUndecidableVersionOverrideSwitchIsAGap(t *testing.T) {
 		}
 	}
 }
+
+// The common targets find Directory.Build.targets by the file name and base
+// directory properties when they are set (Microsoft.Common.targets:49-54).
+// A name static evaluation cannot decide must not be read as the default.
+func TestDirectoryBuildTargetsLocationFollowsItsProperties(t *testing.T) {
+	const targets = `<Project><ItemGroup><PackageReference Update="A" Version="9.0.0"/></ItemGroup></Project>`
+	t.Run("file name from an unknown property", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"Directory.Build.props":   `<Project><PropertyGroup><_DirectoryBuildTargetsFile>$(Flavor).targets</_DirectoryBuildTargetsFile></PropertyGroup></Project>`,
+			"Directory.Build.targets": targets,
+			"App/App.csproj":          sdkProject(`<PackageReference Include="A" Version="1.0.0"/>`),
+		})
+		result := evaluate(t, root, "App/App.csproj")
+		if len(result.Gaps) == 0 {
+			t.Fatalf("an unknown Directory.Build.targets name is not a gap; imports %+v", result.Imports)
+		}
+	})
+	t.Run("file name and base directory set", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"Directory.Build.props":   `<Project><PropertyGroup><_DirectoryBuildTargetsFile>Shared.targets</_DirectoryBuildTargetsFile><_DirectoryBuildTargetsBasePath>$(MSBuildThisFileDirectory)build</_DirectoryBuildTargetsBasePath></PropertyGroup></Project>`,
+			"Directory.Build.targets": `<Project/>`,
+			"App/Shared.targets":      `<Project/>`,
+			"build/Shared.targets":    targets,
+			"App/App.csproj":          sdkProject(`<PackageReference Include="A" Version="1.0.0"/>`),
+		})
+		result := evaluate(t, root, "App/App.csproj")
+		if result.DirectoryBuildTargets != path(root, "build/Shared.targets") {
+			t.Fatalf("Directory.Build.targets = %s", result.DirectoryBuildTargets)
+		}
+		if got := reference(t, result, "A"); got.Version != "9.0.0" {
+			t.Fatalf("A = %+v", got)
+		}
+	})
+}
+
+// GetDirectoryNameOfFileAbove returns the directory it searched from, not
+// the directory of a file name with a path in it.
+func TestGetDirectoryNameOfFileAboveWithASubdirectory(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"eng/Versions.props": `<Project><ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"src/App/App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Root>$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildProjectDirectory), eng/Versions.props))</Root></PropertyGroup><Import Project="$(Root)/eng/Versions.props"/></Project>`,
+	})
+	result := evaluate(t, root, "src/App/App.csproj")
+	if got := reference(t, result, "A"); got.ReferenceOwner != path(root, "eng/Versions.props") {
+		t.Fatalf("A = %+v", got)
+	}
+}

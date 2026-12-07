@@ -347,15 +347,23 @@ func (e *evaluator) absent(path string) {
 func (e *evaluator) scope(file string) scope { return scope{eval: e, thisFile: file} }
 
 func (e *evaluator) pathOfFileAbove(file, start string) string {
+	_, path := e.fileAbove(file, start)
+	return path
+}
+
+// fileAbove finds file in start or the nearest directory above it, as
+// MSBuild's GetPathOfFileAbove and GetDirectoryNameOfFileAbove do, and returns
+// that directory and the file's path, or two empty strings.
+func (e *evaluator) fileAbove(file, start string) (dir, path string) {
 	file = nativePath(file)
 	for dir := filepath.Clean(start); ; dir = filepath.Dir(dir) {
 		candidate := filepath.Join(dir, file)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
+			return dir, candidate
 		}
 		e.absent(candidate)
 		if filepath.Dir(dir) == dir {
-			return ""
+			return "", ""
 		}
 	}
 }
@@ -672,21 +680,11 @@ func (e *evaluator) implicitProps() {
 		return
 	}
 	e.propsDone = true
-	projectDir := filepath.Dir(e.projectPath)
 
 	e.setDefault("ImportDirectoryBuildProps", "true")
 	importBuildProps := e.switchEnabled("ImportDirectoryBuildProps")
-	if path := e.value("DirectoryBuildPropsPath"); importBuildProps == isTrue && path.Known && path.Text == "" {
-		file := e.value("_DirectoryBuildPropsFile")
-		if file.Known && file.Text == "" {
-			file.Text = "Directory.Build.props"
-		}
-		if file.Known {
-			if found := e.pathOfFileAbove(file.Text, projectDir); found != "" {
-				e.setKnown("_DirectoryBuildPropsBasePath", filepath.Dir(found))
-				e.setKnown("DirectoryBuildPropsPath", found)
-			}
-		}
+	if importBuildProps == isTrue {
+		e.locateImplicit("DirectoryBuildPropsPath", "_DirectoryBuildPropsFile", "_DirectoryBuildPropsBasePath", "Directory.Build.props", false)
 	}
 	e.customImport("CustomBeforeDirectoryBuildProps", ImportCustomBuildProps)
 	e.result.DirectoryBuildProps = e.implicitImport("DirectoryBuildPropsPath", ImportDirectoryBuildProps, importBuildProps)
@@ -694,30 +692,47 @@ func (e *evaluator) implicitProps() {
 
 	e.setDefault("ImportDirectoryPackagesProps", "true")
 	importPackagesProps := e.switchEnabled("ImportDirectoryPackagesProps")
-	if path := e.value("DirectoryPackagesPropsPath"); importPackagesProps == isTrue && path.Known && path.Text == "" {
-		file := e.value("_DirectoryPackagesPropsFile")
-		if file.Known && file.Text == "" {
-			file.Text = "Directory.Packages.props"
-		}
-		base := e.value("_DirectoryPackagesPropsBasePath")
-		if file.Known && base.Known {
-			if base.Text == "" {
-				if found := e.pathOfFileAbove(file.Text, projectDir); found != "" {
-					base.Text = filepath.Dir(found)
-				}
-			}
-			if base.Text != "" && file.Text != "" {
-				e.setKnown("_DirectoryPackagesPropsBasePath", base.Text)
-				e.setKnown("DirectoryPackagesPropsPath", absoluteFrom(projectDir, combine(base.Text, file.Text)))
-			}
-		} else {
-			e.gap("Directory.Packages.props location needs MSBuild evaluation")
-		}
+	if importPackagesProps == isTrue {
+		e.locateImplicit("DirectoryPackagesPropsPath", "_DirectoryPackagesPropsFile", "_DirectoryPackagesPropsBasePath", "Directory.Packages.props", true)
 	}
 	if central := e.implicitImport("DirectoryPackagesPropsPath", ImportDirectoryPackagesProps, importPackagesProps); central != "" {
 		e.result.DirectoryPackagesProps = central
 		e.setKnown("CentralPackageVersionsFileImported", "true")
 	}
+}
+
+// locateImplicit sets the path property of an implicit import the way the
+// common props and targets and NuGet.props do when it is empty: the file
+// name and base directory properties keep any value already set, the base
+// directory defaults to the nearest directory above the project holding the
+// file, and the path combines the two (Microsoft.Common.props:21-26,
+// Microsoft.Common.targets:49-54, NuGet.props:31-35). NuGet normalizes its
+// path; the common files combine theirs as written. A name or base directory
+// static evaluation cannot decide is a gap rather than the default.
+func (e *evaluator) locateImplicit(pathName, fileName, baseName, defaultFile string, normalize bool) {
+	if path := e.value(pathName); !path.Known || path.Text != "" {
+		return // implicitImport reports an unknown path
+	}
+	file, base := e.value(fileName), e.value(baseName)
+	if !file.Known || !base.Known {
+		e.gap("%s location needs MSBuild evaluation", defaultFile)
+		return
+	}
+	if file.Text == "" {
+		file.Text = defaultFile
+	}
+	if base.Text == "" {
+		base.Text, _ = e.fileAbove(file.Text, filepath.Dir(e.projectPath))
+	}
+	if base.Text == "" {
+		return
+	}
+	location := combine(base.Text, file.Text)
+	if normalize {
+		location = absoluteFrom(filepath.Dir(e.projectPath), location)
+	}
+	e.setKnown(baseName, base.Text)
+	e.setKnown(pathName, location)
 }
 
 func (e *evaluator) customImport(name string, kind ImportKind) {
@@ -747,7 +762,6 @@ func (e *evaluator) implicitTargets() {
 	}
 	e.targetsDone = true
 	e.propsDone = true
-	projectDir := filepath.Dir(e.projectPath)
 
 	// NuGet.targets:65 computes _CentralPackageVersionsEnabled here, before
 	// Directory.Build.targets can change ManagePackageVersionsCentrally.
@@ -759,17 +773,8 @@ func (e *evaluator) implicitTargets() {
 
 	e.setDefault("ImportDirectoryBuildTargets", "true")
 	importTargets := e.switchEnabled("ImportDirectoryBuildTargets")
-	if path := e.value("DirectoryBuildTargetsPath"); importTargets == isTrue && path.Known && path.Text == "" {
-		file := e.value("_DirectoryBuildTargetsFile")
-		if file.Known && file.Text == "" {
-			file.Text = "Directory.Build.targets"
-		}
-		if file.Known {
-			if found := e.pathOfFileAbove(file.Text, projectDir); found != "" {
-				e.setKnown("_DirectoryBuildTargetsBasePath", filepath.Dir(found))
-				e.setKnown("DirectoryBuildTargetsPath", found)
-			}
-		}
+	if importTargets == isTrue {
+		e.locateImplicit("DirectoryBuildTargetsPath", "_DirectoryBuildTargetsFile", "_DirectoryBuildTargetsBasePath", "Directory.Build.targets", false)
 	}
 	e.customImport("CustomBeforeDirectoryBuildTargets", ImportCustomBuildTargets)
 	e.result.DirectoryBuildTargets = e.implicitImport("DirectoryBuildTargetsPath", ImportDirectoryBuildTargets, importTargets)

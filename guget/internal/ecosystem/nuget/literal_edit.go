@@ -80,7 +80,7 @@ func CanEditLiteralDeclaration(project *msbuild.ParsedProject, packageID string)
 		}
 		for _, group := range source.PropertyGroups {
 			for name := range group.Properties {
-				name = strings.ToLower(name)
+				name = strings.TrimLeft(strings.ToLower(name), "_")
 				if name == "baseintermediateoutputpath" || strings.HasPrefix(name, "msbuild") ||
 					strings.HasPrefix(name, "custom") || strings.HasPrefix(name, "import") ||
 					strings.HasPrefix(name, "directorybuild") || strings.HasPrefix(name, "directorypackages") {

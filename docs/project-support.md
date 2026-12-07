@@ -35,7 +35,9 @@ MSBuild:
   `DirectoryBuildPropsPath`, `CustomBeforeDirectoryBuildProps`,
   `CustomAfterDirectoryBuildProps`, `ImportDirectoryPackagesProps`,
   `DirectoryPackagesPropsPath`, `ImportDirectoryBuildTargets`, and
-  `DirectoryBuildTargetsPath`, when they are set in `Directory.Build.props`
+  `DirectoryBuildTargetsPath`, and the file name and base directory
+  properties the common props and targets read to find each file, such as
+  `_DirectoryBuildTargetsFile`, when they are set in `Directory.Build.props`
   or the environment.
 - Properties in order, so a later value replaces an earlier one, and
   `$([MSBuild]::GetPathOfFileAbove(...))` imports with or without quotes. The
