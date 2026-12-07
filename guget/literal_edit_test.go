@@ -91,6 +91,38 @@ func TestReadySDKQuickUpdateNeedsNoSDKProcess(t *testing.T) {
 	}
 }
 
+// Targets and task registrations take no part in evaluation, which is all
+// MSBuild's fallback (-getItem) sees, and a project reference whose path
+// static evaluation cannot expand says nothing about who owns this
+// project's package versions. nopCommerce's plugins have both, and are
+// still edited without starting dotnet.
+func TestQuickUpdateIgnoresTargetsTasksAndProjectReferencePaths(t *testing.T) {
+	project := `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup>
+  <ItemGroup><ProjectReference Include="$(SolutionDir)\Lib\Lib.csproj"/></ItemGroup>
+  <UsingTask TaskName="Clear" AssemblyFile="Clear.dll"/>
+  <Target Name="AfterBuildClear" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup><Stale Include="$(OutDir)*.pdb"/></ItemGroup>
+    <MSBuild Projects="Clear.proj" Properties="PluginPath=$(OutDir)" Targets="Clear"/>
+    <Delete Files="@(Stale)"/>
+  </Target>
+</Project>`
+	files := map[string]string{
+		"App.csproj":              project,
+		"Directory.Build.targets": `<Project><Target Name="Stamp" BeforeTargets="Build"><Message Text="built"/></Target></Project>`,
+	}
+	m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
+	path := filepath.Join(root, "App.csproj")
+	selectProjectFile(t, m, path)
+	m.selectPackageByName("A")
+	updateWithoutSDK(t, m, messages, 'u')
+	want := strings.Replace(project, `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1)
+	if after := readFile(t, path); after != want {
+		t.Fatalf("unexpected source edit: %s", after)
+	}
+}
+
 func TestLiteralUpdateRetainsEvaluationForUncertainOwnership(t *testing.T) {
 	const reference = `<ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup>`
 	for _, test := range []struct {

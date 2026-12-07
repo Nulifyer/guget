@@ -207,6 +207,14 @@ func simpleLiteralUpdateInput(data []byte) bool {
 			}
 			if depth == 1 {
 				switch token.Name.Local {
+				case "Target", "UsingTask", "ProjectExtensions":
+					// Evaluation never runs targets or reads task
+					// registrations, and MSBuild's own answer (-getItem) is
+					// an evaluation too, so these change nothing it would.
+					if decoder.Skip() != nil {
+						return false
+					}
+					continue
 				case "PropertyGroup", "ItemGroup", "Import":
 				default:
 					return false

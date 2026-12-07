@@ -156,15 +156,22 @@ func itemSpec(element *node) string {
 
 // identities expands an Include, Update, or Remove value into item IDs.
 func (e *evaluator) identities(kind string, element *node, file, attribute string) ([]string, bool) {
+	// A project reference that cannot be expanded leaves the project graph
+	// uncertain, not who owns this project's package versions, so it is a
+	// reason to evaluate rather than a gap that blocks a direct edit.
+	note := e.gap
+	if kind == typeProjectRef {
+		note = e.reason
+	}
 	expanded := e.scope(file).expand(element.attrValue(attribute))
 	if !expanded.Known {
-		e.gap("%s %s %q in %s needs MSBuild evaluation", element.name, attribute, element.attrValue(attribute), filepath.Base(file))
+		note("%s %s %q in %s needs MSBuild evaluation", element.name, attribute, element.attrValue(attribute), filepath.Base(file))
 		return nil, false
 	}
 	ids := splitList(expanded.Text)
 	for _, id := range ids {
 		if strings.ContainsAny(id, "*?") {
-			e.gap("wildcard %s %q in %s needs MSBuild evaluation", element.name, id, filepath.Base(file))
+			note("wildcard %s %q in %s needs MSBuild evaluation", element.name, id, filepath.Base(file))
 			return nil, false
 		}
 	}
