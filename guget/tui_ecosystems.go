@@ -457,7 +457,9 @@ func (m *App) startAssessments(groups []assessGroup, reassess bool) (fresh []eco
 		b := &assessBatch{id: m.eco.lastBatch, adapter: g.adapter, signature: g.signature, origin: g.projects, current: g.projects, cancel: cancel}
 		kept = append(kept, b)
 		fresh = append(fresh, g.adapter)
-		go assessEcoProjects(ctx, m.eco.generation, b.id, g.adapter, g.projects, m.send)
+		// The limit is read here, on the UI goroutine: the assessment may
+		// outlive whoever changes it (a test restoring its default).
+		go assessEcoProjects(ctx, m.eco.generation, b.id, g.adapter, g.projects, m.send, metadataStallLimit)
 	}
 	for _, b := range m.eco.batches {
 		b.cancel() // its adapter has no projects any more
@@ -507,10 +509,10 @@ const progressInterval = 25 * time.Millisecond
 // as they arrive, every progressInterval, then all of them together. A
 // project with a lockfile behind its manifest is assessed at the version
 // the manifest asks for, in one batch (assessRequested).
-func assessEcoProjects(ctx context.Context, generation, batchID int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event)) {
-	// A source that sends nothing for metadataStallLimit is given up on;
+func assessEcoProjects(ctx context.Context, generation, batchID int, adapter ecosystem.Adapter, projects []*ecoProject, send func(ui.Event), stall time.Duration) {
+	// A source that sends nothing for stall is given up on;
 	// ctx, which a newer load ends, still decides whether results are sent.
-	guard := newStallGuard(ctx, metadataStallLimit)
+	guard := newStallGuard(ctx, stall)
 	defer guard.stop()
 	adapter = progressAdapter{Adapter: adapter, progress: guard.progress}
 	list := make([]ecosystem.Project, len(projects))
@@ -527,7 +529,7 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	if behind {
 		assessments, installed := assessRequested(guard.ctx, adapter, list)
 		if guard.gaveUp() {
-			markUnanswered(list, assessments, metadataStallLimit)
+			markUnanswered(list, assessments, stall)
 		}
 		if ctx.Err() == nil {
 			send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: assessments, installed: installed})
@@ -555,7 +557,7 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 			return
 		}
 		if guard.gaveUp() {
-			markUnansweredOne(list[project].Dependencies[dep], &a, metadataStallLimit)
+			markUnansweredOne(list[project].Dependencies[dep], &a, stall)
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -572,7 +574,7 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	batch, timer = nil, nil
 	mu.Unlock()
 	if guard.gaveUp() {
-		markUnanswered(list, out, metadataStallLimit)
+		markUnanswered(list, out, stall)
 	}
 	if ctx.Err() == nil {
 		send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: out})
