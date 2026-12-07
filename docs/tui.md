@@ -734,7 +734,7 @@ change a setting.
 
 | Marker | Meaning |
 | --- | --- |
-| `⠋` (spinner) | Metadata is loading. |
+| `⠋` (spinner) | Metadata is loading, or the package's update is being saved. |
 | `✗` | Metadata lookup failed, or the projects referencing the package use NuGet sources with no version of it in common. The detail panel says which: **No version for every project** lists those projects. |
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |

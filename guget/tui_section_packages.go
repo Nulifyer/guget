@@ -353,9 +353,12 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
-		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.lockfileRowState(row) != "" || m.queuedReason(row) != "") {
+		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.lockfileRowState(row) != "" || m.queuedReason(row) != "" || m.ctx.Saving && m.isUpdating(row)) {
 			// A row still waiting for its data, its lockfile, or its
-			// queued action turns with the footer's spinner.
+			// queued action turns with the footer's spinner, and so does a
+			// row whose update is being saved, from the key press on: an
+			// update that MSBuild must check first takes a moment, and the
+			// row shows it has started.
 			icon = m.ctx.Spinner.View()
 		}
 
