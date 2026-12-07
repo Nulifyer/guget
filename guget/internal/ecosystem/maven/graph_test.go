@@ -2,10 +2,7 @@ package maven
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -46,82 +43,6 @@ func describeGraph(g ecosystem.Graph) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// tgf is dependency:tree's output for a project with a classifier, an
-// optional dependency, and a shared transitive one.
-const tgf = `100 org.acme:app:jar:1.0.0
-200 com.example:alpha:jar:1.2:compile
-300 com.example:beta:jar:1.5:compile
-400 com.example:delta:jar:1.0:compile
-500 com.example:native:jar:linux-x86_64:2.0:runtime
-600 com.example:opt:jar:1.0:compile (optional)
-#
-300 400 compile
-200 300 compile
-100 200 compile
-100 500 runtime
-500 400 runtime
-100 600 compile
-`
-
-func TestMavenGraph(t *testing.T) {
-	root := writeTree(t, map[string]string{
-		"pom.xml":          `<project><groupId>org.acme</groupId><artifactId>root</artifactId><version>1</version><packaging>pom</packaging><modules><module>libs</module></modules></project>`,
-		"libs/pom.xml":     `<project><groupId>org.acme</groupId><artifactId>libs</artifactId><version>1</version><packaging>pom</packaging><modules><module>app</module></modules></project>`,
-		"libs/app/pom.xml": `<project><groupId>org.acme</groupId><artifactId>app</artifactId><version>1.0.0</version></project>`,
-		"mvnw":             "#!/bin/sh\n",
-		"mvnw.cmd":         "@echo off\r\n",
-	})
-	if err := os.Chmod(filepath.Join(root, "mvnw"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeRunner{answer: func(cmd ecosystem.Command) ([]byte, error) {
-		for _, arg := range cmd.Argv {
-			if out, ok := strings.CutPrefix(arg, "-DoutputFile="); ok {
-				return nil, os.WriteFile(out, []byte(tgf), 0o644)
-			}
-		}
-		return nil, errors.New("no output file")
-	}}
-	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: runner.run})
-	app := findProject(t, loadTree(t, a, root), "app")
-	g, err := a.Graph(context.Background(), app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"com.example:alpha@1.2* -> com.example:beta@1.5",
-		"com.example:beta@1.5 -> com.example:delta@1.0",
-		"com.example:delta@1.0",
-		"com.example:native@2.0* -> com.example:delta@1.0",
-		"com.example:opt@1.0*",
-	}
-	if got := describeGraph(g); !slices.Equal(got, want) {
-		t.Errorf("graph\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	if g.From != "mvn dependency:tree" {
-		t.Errorf("From = %q", g.From)
-	}
-	// From the outermost aggregator, through the wrapper, selecting the
-	// module and what it needs from the reactor.
-	argv := runner.cmds[0].Argv
-	// Windows runs the build's mvnw.cmd; the shell script mvnw is for Unix.
-	wrapper := filepath.Join(root, "mvnw")
-	if runtime.GOOS == "windows" {
-		wrapper += ".cmd"
-	}
-	wantArgv := []string{wrapper, "-B", "-q", "-f", filepath.Join(root, "pom.xml"), "-pl", "libs/app", "-am", "dependency:tree", "-DoutputType=tgf"}
-	if runner.cmds[0].Dir != root || !slices.Equal(argv[:len(wantArgv)], wantArgv) {
-		t.Errorf("command %v in %s", argv, runner.cmds[0].Dir)
-	}
-
-	runner.answer = func(ecosystem.Command) ([]byte, error) {
-		return nil, errors.New("mvn failed: exit status 1\n[ERROR] Plugin org.apache.maven.plugins:maven-dependency-plugin could not be resolved")
-	}
-	if _, err := a.Graph(context.Background(), app); err == nil || !strings.Contains(err.Error(), "maven-dependency-plugin could not be resolved") {
-		t.Errorf("failure = %v", err)
-	}
 }
 
 const gradleTree = `

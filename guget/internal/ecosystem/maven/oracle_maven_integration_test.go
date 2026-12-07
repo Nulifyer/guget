@@ -190,7 +190,13 @@ func mavenTree(t *testing.T, e *mavenEnv, dir string, extra ...string) []string 
 	t.Helper()
 	outFile := filepath.Join(t.TempDir(), "tree.txt")
 	e.mustMvn(t, dir, append([]string{"-q", "dependency:tree", "-DoutputFile=" + outFile}, extra...)...)
-	data, err := os.ReadFile(outFile)
+	return readMavenTree(t, outFile)
+}
+
+// readMavenTree reads a file dependency:tree wrote in text form.
+func readMavenTree(t *testing.T, file string) []string {
+	t.Helper()
+	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,11 +317,12 @@ func TestMavenRemoveKeepsSharedProperty(t *testing.T) {
 	}
 }
 
-// TestMavenGraphMatchesDependencyTree compares Graph, which runs
-// dependency:tree in TGF, with Maven's text tree of the same project, in
-// a standalone POM and in a module of a multi-module build.
+// TestMavenGraphMatchesDependencyTree compares Graph, which reads the
+// POMs itself, with Maven's text tree of the same project, in a
+// standalone POM and in a module of a multi-module build.
 func TestMavenGraphMatchesDependencyTree(t *testing.T) {
 	o := newMavenOracle(t)
+	publishGraphRules(o.repo)
 	root := writeProject(t, map[string]string{
 		"pom.xml": `<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -326,10 +333,12 @@ func TestMavenGraphMatchesDependencyTree(t *testing.T) {
   <modules>
     <module>core</module>
     <module>app</module>
+    <module>rules</module>
   </modules>
 </project>
 `,
-		"core/pom.xml": strings.Replace(oraclePOM, "<artifactId>app</artifactId>", "<artifactId>core</artifactId>", 1),
+		"rules/pom.xml": rulesPOM,
+		"core/pom.xml":  strings.Replace(oraclePOM, "<artifactId>app</artifactId>", "<artifactId>core</artifactId>", 1),
 		"app/pom.xml": `<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>org.acme</groupId>
@@ -343,46 +352,182 @@ func TestMavenGraphMatchesDependencyTree(t *testing.T) {
 `,
 	})
 	a := o.adapter(t)
+	a.run = noRun(t) // the graph comes from the POMs alone
 	projects := loadTree(t, a, root)
-	for _, name := range []string{"core", "app"} {
+	for _, name := range []string{"core", "app", "rules"} {
 		project := findProject(t, projects, name)
 		g, err := a.Graph(context.Background(), project)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []string
-		var walk func(i, depth int, seen map[int]bool)
-		walk = func(i, depth int, seen map[int]bool) {
-			n := g.Nodes[i]
-			got = append(got, fmt.Sprintf("%d %s:%s", depth, n.Name, n.Version))
-			for _, r := range n.Requires {
-				if !seen[r.Node] {
-					seen[r.Node] = true
-					walk(r.Node, depth+1, seen)
-				}
-			}
-		}
-		for i, n := range g.Nodes {
-			if n.Direct {
-				walk(i, 0, map[int]bool{i: true})
-			}
+		if g.From != "POM files" {
+			t.Errorf("From = %q", g.From)
 		}
 		// Maven's tree, from the reactor root for the module.
-		var want []string
-		for _, entry := range mavenTree(t, o.env, root, "-pl", name, "-am") {
-			depth, coord, _ := strings.Cut(entry, " ")
-			p := strings.Split(coord, ":")
-			want = append(want, depth+" "+p[0]+":"+p[1]+":"+p[2])
+		matchTree(t, name, g, mavenTree(t, o.env, root, "-pl", name, "-am"))
+	}
+}
+
+// publishGraphRules publishes artifacts that exercise the rules of
+// Maven's resolution: nearest wins and then the first declared, version
+// ranges, exclusions, the root's dependencyManagement over transitive
+// versions, relocation, classifiers, a parent's properties, and profiles
+// active by default or by JDK.
+func publishGraphRules(f *fakeM2) {
+	for _, v := range []string{"1.0", "2.0", "3.0"} {
+		f.publish("org.rules", "shared", v, "")
+	}
+	f.publish("org.rules", "near", "1.0", `  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>shared</artifactId><version>2.0</version></dependency>
+  </dependencies>`)
+	f.publish("org.rules", "mid", "1.0", `  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>shared</artifactId><version>3.0</version></dependency>
+  </dependencies>`)
+	f.publish("org.rules", "far", "1.0", `  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>mid</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>dropped</artifactId><version>1.0</version></dependency>
+  </dependencies>`)
+	f.publish("org.rules", "dropped", "1.0", "")
+	for _, v := range []string{"1.0", "1.4", "2.0"} {
+		f.publish("org.rules", "ranged", v, "")
+	}
+	f.publish("org.rules", "managed", "1.0", "")
+	f.publish("org.rules", "managed", "5.0", "")
+	f.publish("org.rules", "wants-managed", "1.0", `  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>managed</artifactId><version>5.0</version></dependency>
+  </dependencies>`)
+	f.publish("org.rules", "moved", "1.0", `  <distributionManagement><relocation><artifactId>landed</artifactId></relocation></distributionManagement>`)
+	f.publish("org.rules", "landed", "1.0", "")
+	f.publish("org.rules", "native", "1.0", "")
+	f.publish("org.rules", "native-user", "1.0", `  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>native</artifactId><version>1.0</version><classifier>linux</classifier></dependency>
+  </dependencies>`)
+	f.publish("org.rules", "rules-parent", "1", `  <packaging>pom</packaging>
+  <properties><shared.version>1.0</shared.version></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>dropped</artifactId><version>1.0</version></dependency>
+  </dependencies></dependencyManagement>`)
+	f.publish("org.rules", "child", "1.0", `  <parent><groupId>org.rules</groupId><artifactId>rules-parent</artifactId><version>1</version></parent>
+  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>dropped</artifactId></dependency>
+  </dependencies>
+  <profiles>
+    <profile><id>default</id><activation><activeByDefault>true</activeByDefault></activation>
+      <dependencies><dependency><groupId>org.rules</groupId><artifactId>landed</artifactId><version>1.0</version></dependency></dependencies>
+    </profile>
+    <profile><id>java8</id><activation><jdk>1.8</jdk></activation>
+      <dependencies><dependency><groupId>org.rules</groupId><artifactId>ranged</artifactId><version>1.0</version></dependency></dependencies>
+    </profile>
+    <profile><id>modern</id><activation><jdk>[11,)</jdk></activation>
+      <dependencies><dependency><groupId>org.rules</groupId><artifactId>shared</artifactId><version>${shared.version}</version></dependency></dependencies>
+    </profile>
+  </profiles>`)
+}
+
+// rulesPOM is a module that depends on publishGraphRules' artifacts.
+const rulesPOM = `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.acme</groupId>
+  <artifactId>rules</artifactId>
+  <version>1.0.0</version>
+  <dependencyManagement>
+    <dependencies>
+      <dependency><groupId>org.rules</groupId><artifactId>managed</artifactId><version>1.0</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>
+    <dependency><groupId>org.rules</groupId><artifactId>far</artifactId><version>1.0</version>
+      <exclusions><exclusion><groupId>org.rules</groupId><artifactId>dropped</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>near</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>ranged</artifactId><version>[1.0,2.0)</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>wants-managed</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>moved</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>native-user</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.rules</groupId><artifactId>child</artifactId><version>1.0</version></dependency>
+  </dependencies>
+</project>
+`
+
+// matchTree checks a graph against dependency:tree's entries (from
+// mavenTree): the same artifacts at the same depths, each placed where
+// Maven placed it, and each of Maven's edges in the graph. The graph also
+// has the edges from a dependent to the version that won a conflict,
+// which the tree leaves out, so the depth of a node in the graph is its
+// shortest distance from a direct dependency. The graph has a node per
+// package and version, so the tree's entries for each classifier of one
+// artifact count once, at the shallowest of their depths.
+func matchTree(t *testing.T, label string, g ecosystem.Graph, entries []string) {
+	t.Helper()
+	wantDepth := map[string]int{}
+	wantEdges := map[string]bool{}
+	var stack []string
+	for _, entry := range entries {
+		depthText, coord, _ := strings.Cut(entry, " ")
+		var depth int
+		fmt.Sscan(depthText, &depth)
+		p := strings.Split(coord, ":")
+		id := p[0] + ":" + p[1] + "@" + p[2]
+		if d, ok := wantDepth[id]; !ok || depth < d {
+			wantDepth[id] = depth
 		}
-		// -am prints the upstream modules' trees first; keep the module's.
-		want = want[len(want)-len(got):]
-		sort.Strings(got)
-		sort.Strings(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s: Graph\n%s\nMaven\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		stack = append(stack[:depth], id)
+		if depth > 0 {
+			wantEdges[stack[depth-1]+" -> "+id] = true
 		}
-		if g.From != "mvn dependency:tree" {
-			t.Errorf("From = %q", g.From)
+	}
+	var want []string
+	for id, d := range wantDepth {
+		want = append(want, fmt.Sprintf("%d %s", d, id))
+	}
+	id := func(i int) string { return g.Nodes[i].Name + "@" + g.Nodes[i].Version }
+	depth := map[int]int{}
+	var queue []int
+	for i, n := range g.Nodes {
+		if n.Direct {
+			depth[i] = 0
+			queue = append(queue, i)
+		}
+	}
+	edges := map[string]bool{}
+	for len(queue) > 0 {
+		i := queue[0]
+		queue = queue[1:]
+		for _, r := range g.Nodes[i].Requires {
+			edges[id(i)+" -> "+id(r.Node)] = true
+			if _, ok := depth[r.Node]; !ok {
+				depth[r.Node] = depth[i] + 1
+				queue = append(queue, r.Node)
+			}
+		}
+	}
+	var got []string
+	for i := range g.Nodes {
+		if d, ok := depth[i]; ok {
+			got = append(got, fmt.Sprintf("%d %s", d, id(i)))
+		} else {
+			got = append(got, "unreachable "+id(i))
+		}
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		var only []string
+		for _, s := range got {
+			if !slices.Contains(want, s) {
+				only = append(only, "guget only: "+s)
+			}
+		}
+		for _, s := range want {
+			if !slices.Contains(got, s) {
+				only = append(only, "Maven only: "+s)
+			}
+		}
+		t.Errorf("%s: %d artifacts from guget, %d from Maven\n%s", label, len(got), len(want), strings.Join(only, "\n"))
+	}
+	for e := range wantEdges {
+		if !edges[e] {
+			t.Errorf("%s: Maven's edge %s is not in the graph", label, e)
 		}
 	}
 }

@@ -355,7 +355,7 @@ func (a *Adapter) getPOM(ctx context.Context, repos []string, creds map[string]*
 		}
 		p, err := parsePOM(u, data)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: malformed POM for %s:%s:%s", repoLabel(repo), group, artifact, version)
+			return nil, "", fmt.Errorf("%s: malformed POM for %s:%s:%s (%w)", repoLabel(repo), group, artifact, version, errBadPOM)
 		}
 		return p, repo, nil
 	}

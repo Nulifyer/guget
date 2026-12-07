@@ -127,7 +127,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Go", "go.mod require lines; transitive packages from the module graph, which guget builds from go.mod files as go mod graph does. Like go list -m all."},
 		{"Cargo", "Cargo.toml and Cargo.lock. Like cargo tree --depth 1."},
 		{"Python", "pyproject.toml, requirements files, and uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt. Like pip list."},
-		{"Maven/Gradle", "pom.xml, build.gradle(.kts), and version catalogs; transitive packages from gradle.lockfile, mvn dependency:tree, or gradle dependencies."},
+		{"Maven/Gradle", "pom.xml, build.gradle(.kts), and version catalogs; transitive packages from gradle.lockfile, POM files, or gradle dependencies."},
 	},
 	"show": {
 		{"NuGet", "every PackageReference, PackageVersion, GlobalPackageReference, and PackageDownload of PACKAGE; --versions asks the project's NuGet sources."},
@@ -145,7 +145,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"Go", "paths from the module graph, built from go.mod files. Like go mod why -m."},
 		{"Cargo", "paths from Cargo.lock. Like cargo tree --invert."},
 		{"Python", "paths from uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt. Without a lockfile there is no path. Like uv tree --invert."},
-		{"Maven/Gradle", "paths from gradle.lockfile, mvn dependency:tree, or gradle dependencies. Like mvn dependency:tree -Dincludes=."},
+		{"Maven/Gradle", "paths from gradle.lockfile, POM files, or gradle dependencies. Like mvn dependency:tree -Dincludes=."},
 	},
 	"search": {
 		{"NuGet", "the search service of each HTTP source in NuGet.Config. Like dotnet package search."},

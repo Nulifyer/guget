@@ -75,7 +75,7 @@ is left there after you quit.
 `tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
 package managers that restore projects or update lockfiles, such as
 `npm install` or `uv sync`, `libman restore`, and the commands
-that read a dependency tree (`dotnet list`, Maven and Gradle),
+that read a dependency tree (`dotnet list` and Gradle),
 in the TUI and the CLI. A command that passes the limit is
 stopped together with the processes it started (on Linux and macOS, those
 still in its process group), and the restore or update

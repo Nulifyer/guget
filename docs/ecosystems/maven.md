@@ -96,8 +96,9 @@ A `<mirror>` in `~/.m2/settings.xml` replaces each repository it mirrors,
 as Maven does: a mirror naming the repository's ID wins over `*`,
 `external:*`, and `external:http:*`, and `!id` excludes a repository.
 
-Guget does not evaluate profile activation by JDK, operating system,
-property, or file, or read `-P` from `.mvn/maven.config`.
+For versions and sources, Guget does not evaluate profile activation by JDK,
+operating system, property, or file, or read `-P` from `.mvn/maven.config`.
+Dependency trees do evaluate it; see [dependency trees](#dependency-trees).
 
 ### Gradle
 
@@ -492,13 +493,23 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 
 `T` and `--include-transitive` show the resolved graph:
 
-- Maven: Guget runs
-  `mvn -B -q dependency:tree -DoutputType=tgf -DoutputFile=<temp file>` and
-  reads the result. A module of a multi-module build runs from the outermost
-  aggregator with `-pl <module> -am`, so the build's other modules resolve
-  from the reactor. Guget uses `mvnw` when the build has one. The command
-  reads POMs only, but needs `maven-dependency-plugin` from your
-  repositories or your local repository.
+- Maven: Guget resolves the graph itself from the POMs, as Maven 3.9 does
+  for `mvn dependency:tree`, without running Maven. It reads each POM with
+  its parents, properties, `<dependencyManagement>`, imported BOMs, and
+  profiles; follows scopes, optional dependencies, exclusions, version
+  ranges, and relocations; and settles each conflict for the nearest
+  version, then the first declared. The project's own
+  `<dependencyManagement>` sets the versions of transitive dependencies.
+  POMs come over HTTP from the repositories the project uses, with your
+  `settings.xml` mirrors and credentials. Modules of the same build come
+  from their `pom.xml` files and are marked as local. A dependency whose POM
+  no repository has is shown without children, as Maven shows it with a
+  warning. Profiles count as active when `settings.xml`
+  `<activeProfiles>` or `-P` in `MAVEN_ARGS` names them, by default, or by
+  their `<activation>`: the JDK in `JAVA_HOME` or on `PATH` (read from its
+  `release` file, not run), the operating system, an environment variable
+  or Java system property Guget can see, or a file next to the project's
+  own POM.
 - Gradle with a `gradle.lockfile`: Guget reads every locked module from the
   lockfile, without running Gradle. The lockfile does not record what
   requires what, so the modules have no children.
@@ -513,8 +524,9 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 - Guget does not decrypt Maven 4's encrypted passwords, read repositories
   or credentials from an init script or a plugin, or use AWS or Google
   Cloud credentials.
-- Guget does not evaluate profile activation by JDK, operating system,
-  property, or file, or read `.mvn/maven.config`.
+- Outside dependency trees, Guget does not evaluate profile activation by
+  JDK, operating system, property, or file. It never reads
+  `.mvn/maven.config`.
 - Free-text search covers Maven Central only. Google's Maven repository, the
   Gradle Plugin Portal, and private repositories need the exact
   `group:artifact`.
@@ -524,8 +536,10 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 - A catalog library written as its own table (`[libraries.okhttp]`) is not
   removed from the catalog when its last use goes.
 - Profiles' dependencies are not listed or edited.
-- Dependency trees need Maven or Gradle installed, and for Maven,
-  `maven-dependency-plugin`.
+- Gradle dependency trees without a lockfile need Gradle installed.
+- Maven trees do not see properties set with `-D` on Maven's command line or
+  in `.mvn/maven.config`, so a profile activated only by such a property is
+  left out.
 
 ## Troubleshooting
 
@@ -551,10 +565,10 @@ properties in `gradle.properties`, not from `MAVEN_OPTS`, `GRADLE_OPTS`, or
 **Search finds nothing for an internal artifact.** Free-text search covers
 Maven Central only. Type the exact `group:artifact`.
 
-**`T` fails with `maven-dependency-plugin could not be resolved`.** Maven
-needs the plugin to print the tree. Run `mvn dependency:tree` once with
-access to Maven Central or your mirror, so the plugin reaches your local
-repository.
+**A Maven `T` differs from `mvn dependency:tree`.** Check the profiles
+first. Maven may activate a profile through a `-D` property or
+`.mvn/maven.config`, which Guget does not read. Add the profile's ID to
+`MAVEN_ARGS` as `-P<id>`, or to `<activeProfiles>` in `settings.xml`.
 
 **`T` fails with `configuration 'runtimeClasspath' not found`.** The project
 applies no Java plugin, such as a Gradle root project that only configures

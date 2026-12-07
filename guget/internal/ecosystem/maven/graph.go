@@ -2,7 +2,6 @@ package maven
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,8 +65,8 @@ func outputTail(outputs ...[]byte) string {
 }
 
 // Graph is the project's resolved dependency graph. Maven keeps no
-// lockfile, so guget runs maven-dependency-plugin's dependency:tree, which
-// resolves POMs only, and reads its TGF output. A Gradle project with
+// lockfile, so guget resolves the tree from POM files itself, as Maven does
+// (mvngraph.go). A Gradle project with
 // dependency locking is read from gradle.lockfile, which records every
 // locked module but not what requires what; without one, guget runs
 // "gradle dependencies" for the runtime classpath and reads its tree. The
@@ -93,67 +92,6 @@ func (a *Adapter) graph(ctx context.Context, project ecosystem.Project) (ecosyst
 		return a.gradleGraph(ctx, project)
 	}
 	return a.mavenGraph(ctx, project)
-}
-
-// mavenGraphCommand is the dependency:tree run for project, writing TGF to
-// output. A module is run from the outermost aggregator with -pl and -am,
-// so modules of the same build resolve from the reactor rather than from a
-// repository; the selected module comes last, so its tree is what output
-// holds at the end.
-func (a *Adapter) mavenGraphCommand(project ecosystem.Project, output string) ecosystem.Command {
-	pom := project.Manifest
-	root := a.topAggregator(pom)
-	dir := filepath.Dir(root)
-	argv := append(mavenCommand(dir, runtime.GOOS), "-B", "-q", "-f", root)
-	if root != pom {
-		rel, _ := filepath.Rel(dir, filepath.Dir(pom))
-		argv = append(argv, "-pl", filepath.ToSlash(rel), "-am")
-	}
-	argv = append(argv, "dependency:tree", "-DoutputType=tgf", "-DoutputFile="+output)
-	return ecosystem.Command{Dir: dir, Argv: argv}
-}
-
-func (a *Adapter) mavenGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	tmp, err := os.MkdirTemp("", "guget-maven-tree-")
-	if err != nil {
-		return ecosystem.Graph{}, err
-	}
-	defer os.RemoveAll(tmp)
-	output := filepath.Join(tmp, "tree.tgf")
-	cmd := a.mavenGraphCommand(project, output)
-	if _, err := a.run(ctx, cmd); err != nil {
-		return ecosystem.Graph{}, fmt.Errorf("couldn't run mvn dependency:tree (Maven needs maven-dependency-plugin, from your repositories or its local repository): %w", err)
-	}
-	data, err := os.ReadFile(output)
-	if err != nil {
-		return ecosystem.Graph{}, fmt.Errorf("mvn dependency:tree wrote no tree: %w", err)
-	}
-	g, err := parseTGF(data)
-	if err != nil {
-		return ecosystem.Graph{}, err
-	}
-	g.From = "mvn dependency:tree"
-	return g, nil
-}
-
-// mavenCommand is the build's Maven wrapper when it has one, else mvn from
-// PATH.
-func mavenCommand(dir, goos string) []string {
-	if goos == "windows" {
-		if cmd := filepath.Join(dir, "mvnw.cmd"); fileExists(cmd) {
-			return []string{cmd}
-		}
-		return []string{"mvn"}
-	}
-	wrapper := filepath.Join(dir, "mvnw")
-	info, err := os.Stat(wrapper)
-	switch {
-	case err != nil || info.IsDir():
-		return []string{"mvn"}
-	case info.Mode().Perm()&0o111 == 0:
-		return []string{"sh", wrapper}
-	}
-	return []string{wrapper}
 }
 
 // topAggregator is the outermost POM that lists pom as a module, directly
@@ -204,99 +142,6 @@ func (b *graphBuilder) require(from, to int, spec string) {
 		}
 	}
 	b.g.Nodes[from].Requires = append(b.g.Nodes[from].Requires, ecosystem.Edge{Node: to, Spec: spec})
-}
-
-// parseTGF reads dependency:tree's Trivial Graph Format: node lines
-// "id group:artifact:type[:classifier]:version[:scope]", a "#", then edge
-// lines "from to scope". The first node is the project itself.
-func parseTGF(data []byte) (ecosystem.Graph, error) {
-	type tgfNode struct{ name, version string }
-	nodes := map[string]tgfNode{}
-	var rootID string
-	edges := false
-	var edgeList [][2]string
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if line == "#" {
-			edges = true
-			continue
-		}
-		id, rest, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		if edges {
-			to, _, _ := strings.Cut(rest, " ")
-			edgeList = append(edgeList, [2]string{id, to})
-			continue
-		}
-		label, _, _ := strings.Cut(rest, " ") // drops " (optional)" and similar notes
-		parts := strings.Split(label, ":")
-		var n tgfNode
-		switch {
-		case rootID == "" && len(parts) >= 4:
-			// The project: group:artifact:type[:classifier]:version.
-			n = tgfNode{parts[0] + ":" + parts[1], parts[len(parts)-1]}
-			rootID = id
-		case len(parts) == 5:
-			n = tgfNode{parts[0] + ":" + parts[1], parts[3]}
-		case len(parts) == 6:
-			n = tgfNode{parts[0] + ":" + parts[1], parts[4]}
-		default:
-			continue
-		}
-		nodes[id] = n
-	}
-	if rootID == "" {
-		return ecosystem.Graph{}, errors.New("mvn dependency:tree printed no project")
-	}
-	b := newGraphBuilder()
-	at := map[string]int{}
-	// Nodes in the order the edges reach them, which is the tree's order.
-	index := func(id string) (int, bool) {
-		if i, ok := at[id]; ok {
-			return i, true
-		}
-		n, ok := nodes[id]
-		if !ok || id == rootID {
-			return 0, false
-		}
-		at[id] = b.node(n.name, n.version)
-		return at[id], true
-	}
-	// TGF lists a node's edges after its children's; walk from the root so
-	// the nodes come out in tree order.
-	children := map[string][]string{}
-	for _, e := range edgeList {
-		children[e[0]] = append(children[e[0]], e[1])
-	}
-	var visit func(id string, depth int)
-	visited := map[string]bool{}
-	visit = func(id string, depth int) {
-		if visited[id] || depth > 64 {
-			return
-		}
-		visited[id] = true
-		from, fromOK := index(id)
-		for _, c := range children[id] {
-			to, ok := index(c)
-			if !ok {
-				continue
-			}
-			if id == rootID {
-				b.g.Nodes[to].Direct = true
-			} else if fromOK {
-				// TGF names only the version Maven selected.
-				b.require(from, to, "")
-			}
-			visit(c, depth+1)
-		}
-	}
-	visit(rootID, 0)
-	return b.g, nil
 }
 
 // lockfileGraph lists every module gradle.lockfile locks, in any
