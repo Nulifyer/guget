@@ -153,6 +153,18 @@ type Dependency struct {
 	// move a pin; its update of every row shown, and the CLI's update
 	// --all, skip it.
 	Pinned bool `json:"pinned,omitempty"`
+	// Held is true when the declaration is a range someone narrowed on
+	// purpose, judged on EffectiveSpec: npm "~5.4.2", "5.4.x", "18", or a
+	// range with an upper bound; Cargo "~1.2.3", "1.2.*", or an upper bound;
+	// Python "~=1.4", "==1.4.*", or an upper bound; NuGet and Maven ranges
+	// with an upper bound, NuGet "1.2.*", Gradle "1.2.+". A form a tool
+	// writes by default is never a hold: npm's "^1.2.3" (or "~1.2.3" under
+	// save-prefix "~"), Cargo's "1.2.3", Poetry's "^1.2". u stays inside a
+	// hold without asking; going past it asks, as for a pin, and the
+	// rewrite keeps its form ("~5.4.2" to "~7.0.2", "18.x" to "19.x").
+	// Ctrl+U, Ctrl+A, and the CLI's update --all take the newest version
+	// inside it. The TUI calls a hold "pinned", as people do.
+	Held bool `json:"held,omitempty"`
 	// Notes are detail lines the adapter writes about the declaration, such
 	// as a global reference or the central version an override replaces.
 	Notes []Note `json:"notes,omitempty"`

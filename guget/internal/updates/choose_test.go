@@ -216,3 +216,49 @@ func TestPrereleaseFallbackCapability(t *testing.T) {
 		t.Fatal("MatchesPrerelease(<2.0, 2.0b1) must follow PEP 440's exclusive ordering")
 	}
 }
+
+func hold(version, spec string) updates.Floor {
+	return updates.Floor{Version: version, Spec: spec, Held: true}
+}
+
+// A hold limits u even where u leaves the spec, and Unheld is what u would
+// take without it: npm "~5.4.2" stays on 5.4, "^5.4.2" crosses.
+func TestChooseRespectsHolds(t *testing.T) {
+	v := npm.Versioning{}
+	list := versions(v, "5.4.2", "5.4.5", "5.5.0", "7.0.2")
+	cases := []struct {
+		name   string
+		floors []updates.Floor
+		policy updates.Policy
+		update string
+		unheld string
+	}{
+		{"held moves inside", []updates.Floor{hold("5.4.2", "~5.4.2")}, updates.CompatibleStable, "5.4.5", "7.0.2"},
+		{"held at its newest offers past it", []updates.Floor{hold("5.4.5", "~5.4.2")}, updates.CompatibleStable, "", "7.0.2"},
+		{"caret is no hold", []updates.Floor{floor("5.4.2", "^5.4.2")}, updates.CompatibleStable, "7.0.2", ""},
+		{"compatible holds too", []updates.Floor{hold("5.4.2", "~5.4.2")}, updates.Compatible, "5.4.5", "7.0.2"},
+		{"stable ignores holds", []updates.Floor{hold("5.4.2", "~5.4.2")}, updates.Stable, "7.0.2", ""},
+		{"a pin is no hold", []updates.Floor{{Version: "5.4.2", Spec: "~5.4.2", Held: true, Pinned: true}}, updates.CompatibleStable, "7.0.2", ""},
+		{"one held floor holds a merged row", []updates.Floor{hold("5.4.2", "~5.4.2"), floor("5.4.2", "^5.4.2")}, updates.CompatibleStable, "5.4.5", "7.0.2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := updates.Choose(updates.Input{V: v, Versions: list, Floors: tc.floors, PastSpec: true}, tc.policy)
+			if o.Update != tc.update || o.Unheld != tc.unheld || o.Latest != "7.0.2" {
+				t.Fatalf("Update %q Unheld %q Latest %q, want %q %q 7.0.2", o.Update, o.Unheld, o.Latest, tc.update, tc.unheld)
+			}
+			if tc.unheld != "" && o.UnheldChange != major {
+				t.Fatalf("UnheldChange = %v", o.UnheldChange)
+			}
+		})
+	}
+}
+
+// Without PastSpec (Go) a hold changes nothing: every spec limits u.
+func TestChooseHoldWithoutPastSpec(t *testing.T) {
+	v := npm.Versioning{}
+	o := updates.Choose(updates.Input{V: v, Versions: versions(v, "5.4.2", "5.4.5", "7.0.2"), Floors: []updates.Floor{hold("5.4.2", "~5.4.2")}}, updates.CompatibleStable)
+	if o.Update != "5.4.5" || o.Unheld != "" {
+		t.Fatalf("offer = %+v", o)
+	}
+}

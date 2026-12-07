@@ -18,6 +18,11 @@ type Floor struct {
 	// Pinned is an exact pin. Its spec does not limit an update: moving a
 	// pin is always a choice the user makes on purpose.
 	Pinned bool
+	// Held is a range narrowed on purpose (ecosystem.Dependency.Held), such
+	// as npm "~5.4.2" or Python "~=1.4". It limits the compatible policies
+	// even with PastSpec: u stays inside it, and Offer.Unheld is what u
+	// would take without it.
+	Held bool
 	// Constraints limit the reference from outside its declaration (pip's
 	// constraints files), so that the package manager refuses any version
 	// they rule out, pinned or not. Under the compatible policies a version
@@ -95,6 +100,13 @@ type Offer struct {
 	// than the oldest known floor: NuGet's "not usable by every target
 	// framework" detail. Empty under stable.
 	Skipped string
+	// Unheld is the compatible policy's update with every hold left loose
+	// (Floor.Held), when it is newer than Update: what u offers past a
+	// hold once the user agrees. UnheldChange is its size, as for Update.
+	// Empty when no floor is held, under stable, or when the holds keep
+	// nothing back.
+	Unheld       string
+	UnheldChange ecosystem.Change
 	// NoCommonVersion reports an empty Versions: the references' sources
 	// share no version (NuGet's errNoCommonVersion). Nothing else is set.
 	NoCommonVersion bool
@@ -119,7 +131,9 @@ type PrereleaseFallback interface {
 //     stable.
 //  3. Under the compatible policies a version qualifies only when Compat is
 //     neither Incompatible nor Unchecked, every floor's Constraints match
-//     it, and, unless PastSpec, every non-pinned floor's spec does too.
+//     it, and, unless PastSpec, every non-pinned floor's spec does too; a
+//     held floor's spec limits them even with PastSpec (Offer.Unheld is
+//     the choice without it).
 //     With PastSpec, a version past Recommended qualifies only when those
 //     specs match it. With a PrereleaseFallback Versioning, a spec no
 //     listed, usable final release matches lets prereleases in.
@@ -147,6 +161,14 @@ func Choose(in Input, p Policy) Offer {
 		o.Update = o.Candidate
 		o.UpdateChange = c.change(o.Update)
 	}
+	if p != Stable && c.held() {
+		c.looseHolds = true
+		unheld, _, _ := c.walk(p)
+		c.looseHolds = false
+		if unheld != "" && c.isUpdate(unheld) && (o.Update == "" || c.newer(unheld, o.Update)) {
+			o.Unheld, o.UnheldChange = unheld, c.change(unheld)
+		}
+	}
 	if o.Latest != "" && c.isUpdate(o.Latest) {
 		o.LatestUpdate = o.Latest
 		o.LatestChange = c.change(o.LatestUpdate)
@@ -172,6 +194,24 @@ type chooser struct {
 	// at the newest version (or any floor, when none is known) is written
 	// at a prerelease.
 	followsPrerelease bool
+	// looseHolds treats held floors as any other spec PastSpec may leave,
+	// for Offer.Unheld.
+	looseHolds bool
+}
+
+// held reports whether a floor's hold limits the compatible policies: a
+// held, unpinned floor with a spec, under PastSpec (without it every spec
+// limits u already).
+func (c *chooser) held() bool {
+	if !c.in.PastSpec {
+		return false
+	}
+	for _, f := range c.floors {
+		if f.Held && !f.Pinned && f.Spec != "" {
+			return true
+		}
+	}
+	return false
 }
 
 type floor struct {
@@ -323,7 +363,8 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 
 // specChecks is the spec test of one policy, under the compatible
 // policies: every floor's Constraints must match, and every non-pinned
-// floor's spec too unless the update may leave it (PastSpec). A spec an
+// floor's spec too unless the update may leave it (PastSpec and not held).
+// A spec an
 // update may leave is kept apart (loose): it still decides pip's
 // prerelease fallback and whether a version past Recommended counts.
 type specChecks struct {
@@ -360,7 +401,7 @@ func (c *chooser) specChecks(p Policy) specChecks {
 		if f.Pinned || f.Spec == "" {
 			continue
 		}
-		if c.in.PastSpec {
+		if c.in.PastSpec && (!f.Held || c.looseHolds) {
 			s.loose = append(s.loose, check(f.Spec))
 		} else {
 			s.specs = append(s.specs, check(f.Spec))
