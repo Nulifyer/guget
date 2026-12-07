@@ -156,3 +156,40 @@ func TestPrepareUpdatesEvaluatesEachProjectOnceForTheTUI(t *testing.T) {
 		t.Fatalf("UpdateVersion evaluated again: %v", runner.calls)
 	}
 }
+
+// Under a cache kept across updates, a project is evaluated once while
+// the files static evaluation read are unchanged, and again once one of
+// them changes.
+func TestKeptPlanCacheEvaluatesAProjectOncePerRevision(t *testing.T) {
+	_, paths := evaluatedProjects(t, "One")
+	path := paths[0]
+	runner := &countingMSBuild{calls: map[string]int{}}
+	kept := ecosystem.NewKeptPlanCache()
+	plan := func() {
+		t.Helper()
+		project, err := msbuild.ParseCsproj(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := ecosystem.WithKeptPlanCache(context.Background(), kept)
+		if _, _, _, err := PlanPackageMutation("update", "A", "2.0.0", []MutationTarget{{Project: project}}, MutationOptions{Context: ctx, StaticOwnership: true, Runner: runner}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan()
+	plan()
+	if runner.calls[path] != 1 {
+		t.Fatalf("evaluations of the unchanged project: %d", runner.calls[path])
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan()
+	if runner.calls[path] != 2 {
+		t.Fatalf("evaluations after the project changed: %d", runner.calls[path])
+	}
+}

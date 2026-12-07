@@ -22,6 +22,8 @@ func (m *App) SetSender(send func(ui.Event)) {
 }
 
 func (m *App) requestReload(req reloadRequestedMsg) {
+	// Files changed, or may have: plans read them again.
+	m.forgetPlans()
 	if m.send == nil {
 		return
 	}

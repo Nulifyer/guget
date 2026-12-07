@@ -393,6 +393,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.actionKey, m.actionTitle = m.saveKey, m.saveTitle
 		m.ctx.Saving = false
 		lockWork := len(msg.moves)+len(msg.refreshes) > 0
+		if msg.written > 0 || len(msg.moves) > 0 || msg.err != nil {
+			m.forgetPlans()
+		}
 		if msg.refused != "" {
 			cmds = append(cmds, m.refusalStatus(msg.refused, msg.problem))
 		} else if msg.notice != "" {

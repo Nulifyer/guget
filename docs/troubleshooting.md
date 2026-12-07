@@ -95,6 +95,8 @@ when MSBuild may import files Guget does not read:
 
 An update that changes several such projects at once, such as `u` on
 **All Projects**, evaluates them side by side, so it takes about as long as one.
+Until a save, a command such as a restore, or a reload, Guget keeps each
+evaluation, so pressing `u` again on an update MSBuild refused answers at once.
 
 The log panel (`l`) names the reason once per session. If such a file sets a
 package version itself, for example with `PackageReference Update`, the save is

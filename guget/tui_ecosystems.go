@@ -151,6 +151,12 @@ type ecoState struct {
 	filter ecosystem.ID
 	// refreshing counts the lockfile commands r is running.
 	refreshing int
+	// plans keeps what updates, adds and removals learn while planning,
+	// NuGet's MSBuild evaluation of a project, from one to the next until
+	// files may change: a write, a command, or a reload drops it
+	// (forgetPlans). Pressing u again on an update MSBuild evaluation
+	// refused then answers at once.
+	plans *ecosystem.KeptPlanCache
 	// edited are the dependencies edited since each lockfile's last update.
 	edited pendingChanges
 	// inputs are the files the loaded projects depend on (Project.Inputs);

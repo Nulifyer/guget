@@ -578,7 +578,7 @@ func (a *Adapter) PrepareUpdates(ctx context.Context, refs []ecosystem.Dependenc
 		return
 	}
 	unmodeled := msbuild.UnmodeledMSBuildImports() != ""
-	var paths []string
+	var projects []*msbuild.ParsedProject
 	for _, ref := range refs {
 		if ref.Dep < 0 || ref.Dep >= len(ref.Project.Dependencies) {
 			continue
@@ -588,11 +588,11 @@ func (a *Adapter) PrepareUpdates(ctx context.Context, refs []ecosystem.Dependenc
 			continue
 		}
 		if unmodeled || !CanEditLiteralDeclaration(parsed, ref.Project.Dependencies[ref.Dep].Name) {
-			paths = append(paths, parsed.FilePath)
+			projects = appendProject(projects, parsed)
 		}
 	}
-	if len(paths) > 1 {
-		prepareEvaluations(ctx, paths, a.opts.Runner)
+	if len(projects) > 1 {
+		prepareEvaluations(ctx, projects, a.opts.Runner)
 	}
 }
 

@@ -97,6 +97,12 @@ func (m *App) ecoContext() context.Context {
 	return context.Background()
 }
 
+// forgetPlans drops what earlier plans learned (ecoState.plans) when the
+// files may change.
+func (m *App) forgetPlans() {
+	m.eco.plans = nil
+}
+
 // cachedEcoPackage is the cached registry data of key, or nil.
 func (m *App) cachedEcoPackage(key string) *ecosystem.PackageInfo {
 	if entry := m.eco.packages[key]; entry != nil {
@@ -474,7 +480,10 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 	m.savingSince = m.timeNow()
 	m.saveKey, m.saveTitle = cmp.Or(m.editKey, m.actionKey), m.editTitle
 	m.editKey, m.editTitle = "", ""
-	ctx := m.ecoContext()
+	if m.eco.plans == nil {
+		m.eco.plans = ecosystem.NewKeptPlanCache()
+	}
+	ctx := ecosystem.WithKeptPlanCache(m.ecoContext(), m.eco.plans)
 	selection := m.changeReloadSelection(name)
 	if !m.shownLog(logging.LevelInfo, start) {
 		logging.Info("%s", start)

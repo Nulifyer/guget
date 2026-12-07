@@ -12,6 +12,9 @@ type planCacheKey struct{}
 type planCache struct {
 	mu      sync.Mutex
 	entries map[string]*planEntry
+	// retry forgets a failed answer once its callers have it, so a later
+	// batch asks again (a KeptPlanCache).
+	retry bool
 }
 
 type planEntry struct {
@@ -36,8 +39,9 @@ func WithPlanCache(ctx context.Context) context.Context {
 }
 
 // PlanCached is compute's answer for key, computed once for every call
-// under the same WithPlanCache context, failures included; calls for one
-// key at the same time wait for the first. Without a plan cache in ctx,
+// under the same WithPlanCache context, failures included (a
+// KeptPlanCache asks again after a failure); calls for one key at the
+// same time wait for the first. Without a plan cache in ctx,
 // compute runs every time.
 func PlanCached[T any](ctx context.Context, key string, compute func() (T, error)) (T, error) {
 	cache, ok := ctx.Value(planCacheKey{}).(*planCache)
@@ -52,6 +56,37 @@ func PlanCached[T any](ctx context.Context, key string, compute func() (T, error
 	}
 	cache.mu.Unlock()
 	entry.once.Do(func() { entry.value, entry.err = compute() })
+	if entry.err != nil && cache.retry {
+		cache.mu.Lock()
+		if cache.entries[key] == entry {
+			delete(cache.entries, key)
+		}
+		cache.mu.Unlock()
+	}
 	value, _ := entry.value.(T)
 	return value, entry.err
+}
+
+// KeptPlanCache is a plan cache its owner keeps across batches until the
+// files may have changed: the TUI keeps one from a reload to the next
+// write, so pressing u again on an update MSBuild evaluation refused, or
+// updating another package of the same project, does not evaluate the
+// project again. Its answers must be keyed by every input a change between
+// batches could alter that the owner does not watch, as NuGet keys MSBuild
+// evaluation by the project's input revisions. A failure is not kept: the
+// next batch asks again.
+type KeptPlanCache struct{ cache *planCache }
+
+// NewKeptPlanCache returns an empty KeptPlanCache.
+func NewKeptPlanCache() *KeptPlanCache {
+	return &KeptPlanCache{&planCache{entries: map[string]*planEntry{}, retry: true}}
+}
+
+// WithKeptPlanCache returns ctx with kept as its plan cache, unless ctx
+// has one already. A nil kept starts a cache for this batch alone.
+func WithKeptPlanCache(ctx context.Context, kept *KeptPlanCache) context.Context {
+	if _, ok := ctx.Value(planCacheKey{}).(*planCache); ok || kept == nil {
+		return WithPlanCache(ctx)
+	}
+	return context.WithValue(ctx, planCacheKey{}, kept.cache)
 }

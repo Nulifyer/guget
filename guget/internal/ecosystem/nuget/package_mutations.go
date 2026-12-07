@@ -2,7 +2,10 @@ package nuget
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -138,10 +141,10 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 		ctx = context.Background()
 	}
 	evaluate := make([]bool, len(targets))
-	var evaluations []string
+	var evaluations []*msbuild.ParsedProject
 	for i, target := range targets {
 		if evaluate[i] = target.Project.RequiresEvaluation && !staticOwner(target.Project); evaluate[i] {
-			evaluations = append(evaluations, target.Project.FilePath)
+			evaluations = appendProject(evaluations, target.Project)
 		}
 	}
 	if len(evaluations) > 1 {
@@ -441,7 +444,7 @@ func declarationProblem(project *msbuild.ParsedProject, packageID string) error 
 // package of a project, and each would otherwise run MSBuild again on the
 // same unchanged files.
 func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*msbuild.ParsedProject, error) {
-	snapshot, err := evaluationSnapshot(ctx, project.FilePath, runner)
+	snapshot, err := evaluationSnapshot(ctx, project, runner)
 	if err != nil {
 		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, EvaluationError{err})
 	}
@@ -477,30 +480,54 @@ func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProjec
 	return &copy, nil
 }
 
-// evaluationSnapshot is MSBuild's evaluation of the project at path, once
-// for every plan under the same plan cache (ecosystem.WithPlanCache).
-func evaluationSnapshot(ctx context.Context, path string, runner msbuild.ProcessRunner) (msbuild.ProjectSnapshot, error) {
-	return ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+path, func() (msbuild.ProjectSnapshot, error) {
-		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, path)
+// evaluationSnapshot is MSBuild's evaluation of project, once for every
+// plan under the same plan cache (ecosystem.WithPlanCache). The key holds
+// the revisions of the files static evaluation read, so a cache kept
+// across updates (ecosystem.KeptPlanCache) evaluates the project again once
+// any of them changes.
+func evaluationSnapshot(ctx context.Context, project *msbuild.ParsedProject, runner msbuild.ProcessRunner) (msbuild.ProjectSnapshot, error) {
+	return ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+project.FilePath+"\x00"+inputsFingerprint(project.InputRevisions), func() (msbuild.ProjectSnapshot, error) {
+		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
 	})
 }
 
-// prepareEvaluations evaluates the projects at paths side by side, a few at
-// a time, for the plans under ctx's plan cache to use. Each evaluation is a
-// dotnet process that mostly waits on its own startup and one core, so a
-// handful at once finish in about the time of one.
-func prepareEvaluations(ctx context.Context, paths []string, runner msbuild.ProcessRunner) {
+// inputsFingerprint is one hash of every path and revision in revisions.
+func inputsFingerprint(revisions map[string][sha256.Size]byte) string {
+	hash := sha256.New()
+	for _, path := range slices.Sorted(maps.Keys(revisions)) {
+		revision := revisions[path]
+		hash.Write([]byte(path))
+		hash.Write([]byte{0})
+		hash.Write(revision[:])
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// prepareEvaluations evaluates projects side by side, a few at a time, for
+// the plans under ctx's plan cache to use. Each evaluation is a dotnet
+// process that mostly waits on its own startup and one core, so a handful
+// at once finish in about the time of one.
+func prepareEvaluations(ctx context.Context, projects []*msbuild.ParsedProject, runner msbuild.ProcessRunner) {
 	limit := make(chan struct{}, min(runtime.NumCPU(), maxParallelEvaluations))
 	var wg sync.WaitGroup
-	for _, path := range slices.Compact(slices.Sorted(slices.Values(paths))) {
+	for _, project := range projects {
 		wg.Add(1)
 		limit <- struct{}{}
 		go func() {
 			defer func() { <-limit; wg.Done() }()
-			evaluationSnapshot(ctx, path, runner) // a failure is reported where it is used
+			evaluationSnapshot(ctx, project, runner) // a failure is reported where it is used
 		}()
 	}
 	wg.Wait()
+}
+
+// appendProject appends project to projects unless one at its path is
+// there already.
+func appendProject(projects []*msbuild.ParsedProject, project *msbuild.ParsedProject) []*msbuild.ParsedProject {
+	if slices.ContainsFunc(projects, func(p *msbuild.ParsedProject) bool { return p.FilePath == project.FilePath }) {
+		return projects
+	}
+	return append(projects, project)
 }
 
 // maxParallelEvaluations bounds the dotnet processes one plan starts at once.

@@ -403,6 +403,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		touchedByUpdate(it.up.edited, m.eco.projects, m.eco.edited.add)
 	}
 	s.writing = true
+	m.forgetPlans()
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
 	m.saveKey = key
