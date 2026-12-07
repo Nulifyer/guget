@@ -139,8 +139,9 @@ A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 [pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
 with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
 question: `a`, `A`, `U`, or `v` to a version past it, and `u` when nothing
-newer is inside it, in which case the Requested column tags the row `pin`.
-The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
+newer is inside it. The Requested column tags the row `pin`, and the detail
+panel's **Pinned range** section names the version past it and the key that
+goes there. The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
 becomes `2.1.*`. A range with an explicit upper bound, such as
 `>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: the key says to
 edit it by hand. `Ctrl+U` and `Ctrl+A` move a pinned range only inside it.

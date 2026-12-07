@@ -360,7 +360,7 @@ func TestCLIHoldWithNothingNewerInside(t *testing.T) {
 		t.Errorf("--file: code %d: %s", code, stderr)
 	}
 	code, stdout, stderr := run("update", "--all")
-	if code != ExitSuccess || strings.Contains(stdout, "chalk") || !strings.Contains(stderr, "1 package(s) pinned by their range") {
+	if code != ExitSuccess || strings.Contains(stdout, "chalk") || !strings.Contains(stderr, "1 outdated pinned range(s) left unchanged") {
 		t.Errorf("update --all: code %d, plan %s: %s", code, planSummary(decodePlan(t, stdout)), stderr)
 	}
 	code, stdout, stderr = run("update", "--all", "--include-pinned")

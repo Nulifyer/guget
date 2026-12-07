@@ -44,7 +44,10 @@ func renderDetailNotes(mr model.Row, w int) string {
 // there is neither, or a's version cannot be written into the spec.
 func renderDetailNotOffered(mr model.Row, w int) string {
 	var paragraphs []string
+	title := "Newer version not offered"
 	if held := heldParagraph(mr); held != "" {
+		// The newer version is offered, after a question.
+		title = "Pinned range"
 		paragraphs = append(paragraphs, held)
 	} else if stable := mr.Stable; stable != "" {
 		project := mr.Refs[0].Project
@@ -72,7 +75,7 @@ func renderDetailNotOffered(mr model.Row, w int) string {
 	if len(paragraphs) == 0 {
 		return ""
 	}
-	return stylePurple.Render("Newer version not offered") + "\n" +
+	return stylePurple.Render(title) + "\n" +
 		detailText(strings.Join(paragraphs, " "), w) + "\n\n"
 }
 
@@ -148,7 +151,10 @@ func renderDetailAvailable(mr model.Row) string {
 		!dep.Pinned && dep.Role != ecosystem.RoleVendored
 	candidate, update, change := o.Candidate, o.Update, o.UpdateChange
 	what := "newest in major"
-	if !inRange {
+	if dep.Held && !dep.Pinned && project.Policy != UpdateTargetStable {
+		// u stays inside a pinned range.
+		what, inRange = "newest inside "+dep.EffectiveSpec, true
+	} else if !inRange {
 		what = "newest usable"
 	}
 	if mr.RefUpdates != nil {

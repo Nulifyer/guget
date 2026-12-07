@@ -1223,14 +1223,19 @@ func listed(versions []ecosystem.PublishedVersion, version string) *ecosystem.Pu
 }
 
 // TestVersioningMatchesNodeSemver checks Floor against node-semver's
-// minVersion and that Rewrite's result admits exactly the new version as
-// its floor, using the node-semver inside npm.
+// minVersion and that Rewrite's result admits the new version, keeps the
+// spec's operators, and has the new version as its floor at the spec's own
+// precision ("1.x" becomes "2.x", floor 2.0.0), using the node-semver inside
+// npm.
 func TestVersioningMatchesNodeSemver(t *testing.T) {
 	semverDir := npmSemverDir(t)
 	specs := []string{
 		"1.2.3", "^1.2.3", "~1.2.3", ">=1.2.3", "=1.2.3", "v1.2.3", "^0.0.1", "~0.1.0-beta.1", "^1.2.3-rc.1",
 		">1.2.3", "<2", "1.x", "*", "^1.2", "~1", "^1.2.3 || ^2", "1.2.3 - 2", "latest", "workspace:*", "npm:x@1",
+		"1.2.x", "~1.2", "1", "1.2", "1.*",
 	}
+	// A spec written to a major or a minor keeps that precision.
+	partialMin := map[string]string{"1.x": "2.0.0", "~1": "2.0.0", "1": "2.0.0", "1.*": "2.0.0", "1.2.x": "2.4.0", "~1.2": "2.4.0", "1.2": "2.4.0"}
 	type row struct {
 		Spec      string `json:"spec"`
 		Floor     string `json:"floor"`
@@ -1289,7 +1294,11 @@ console.log(JSON.stringify(out))
 			}
 		}
 		if r.Rewritten != "" {
-			if res.Rewritten == nil || res.Rewritten.Min != "2.4.6" || !res.Rewritten.Sat || !res.Rewritten.SameOp {
+			wantMin := "2.4.6"
+			if m, ok := partialMin[r.Spec]; ok {
+				wantMin = m
+			}
+			if res.Rewritten == nil || res.Rewritten.Min != wantMin || !res.Rewritten.Sat || !res.Rewritten.SameOp {
 				t.Errorf("Rewrite(%q, 2.4.6) = %q: node-semver %+v", r.Spec, r.Rewritten, res.Rewritten)
 			}
 		}
