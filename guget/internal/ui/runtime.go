@@ -380,7 +380,9 @@ func (s *Screen) Draw(frame Frame, w, h int) error {
 	}
 	// Synchronized output keeps changed rows in one visible commit on terminals
 	// supporting mode 2026. Other terminals ignore it.
+	head := b.Len()
 	b.WriteString("\x1b[?2026h")
+	changed := false
 	for i := range next {
 		if i < len(lines) {
 			next[i] = text.Truncate(lines[i], w, "")
@@ -388,13 +390,24 @@ func (s *Screen) Draw(frame Frame, w, h int) error {
 		if i < len(s.prev) && next[i] == s.prev[i] {
 			continue
 		}
+		changed = true
 		// Erase the old row before drawing. Erasing after a full row would
 		// run with the cursor on the last column and a wrap pending, and the
 		// Windows console then erases that column.
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[0m\x1b[K%s\x1b[0m\x1b]8;;\x1b\\", i+1, next[i])
 	}
 	b.WriteString("\x1b[?2026l")
-	if _, err := io.WriteString(s.out, b.String()); err != nil {
+	out := b.String()
+	if !changed {
+		// Nothing changed, as when the spinner ticks with no spinner on
+		// screen: write only a mouse mode change, if any.
+		out = out[:head]
+	}
+	if out == "" {
+		s.prev = next
+		return nil
+	}
+	if _, err := io.WriteString(s.out, out); err != nil {
 		return err
 	}
 	s.prev = next
