@@ -16,38 +16,58 @@ type token struct {
 
 func tokens(s string) []token {
 	out := make([]token, 0, len(s))
-	for len(s) > 0 {
-		if s[0] == 27 {
-			n := 1
-			if len(s) > 1 {
-				switch s[1] {
-				case '[':
-					n = 2
-					for n < len(s) {
-						b := s[n]
-						n++
-						if b >= 0x40 && b <= 0x7e {
-							break
-						}
-					}
-				case ']':
-					n = 2
-					for n < len(s) {
-						if s[n] == 7 {
-							n++
-							break
-						}
-						if s[n] == 27 && n+1 < len(s) && s[n+1] == '\\' {
-							n += 2
-							break
-						}
-						n++
-					}
-				default:
-					n = 2
+	walk(s, func(t token) bool {
+		out = append(out, t)
+		return true
+	})
+	return out
+}
+
+// escapeLen is the length of the escape sequence at the start of s, which
+// starts with ESC.
+func escapeLen(s string) int {
+	n := 1
+	if len(s) > 1 {
+		switch s[1] {
+		case '[':
+			n = 2
+			for n < len(s) {
+				b := s[n]
+				n++
+				if b >= 0x40 && b <= 0x7e {
+					break
 				}
 			}
-			out = append(out, token{s[:n], 0, true})
+		case ']':
+			n = 2
+			for n < len(s) {
+				if s[n] == 7 {
+					n++
+					break
+				}
+				if s[n] == 27 && n+1 < len(s) && s[n+1] == '\\' {
+					n += 2
+					break
+				}
+				n++
+			}
+		default:
+			n = 2
+		}
+	}
+	return n
+}
+
+// walk calls yield with each escape sequence and grapheme of s in order,
+// until yield returns false. It allocates nothing: rendering measures and
+// cuts every cell of the screen on each frame.
+func walk(s string, yield func(token) bool) {
+	for len(s) > 0 {
+		if s[0] == 27 {
+			n := escapeLen(s)
+			if !yield(token{s[:n], 0, true}) {
+				return
+			}
 			s = s[n:]
 			continue
 		}
@@ -55,65 +75,120 @@ func tokens(s string) []token {
 		if end < 0 {
 			end = len(s)
 		}
-		out = appendGraphemes(out, s[:end])
+		if !walkGraphemes(s[:end], yield) {
+			return
+		}
 		s = s[end:]
 	}
-	return out
 }
 
-// appendGraphemes splits text without escapes into grapheme tokens. A
+// asciiRun is the length of the run of printable ASCII bytes at the start of
+// s that are certain to be one cell and one grapheme each: a printable ASCII
+// byte followed by another ASCII byte (or nothing).
+func asciiRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= 0x20 && s[n] < 0x7f && (n+1 == len(s) || s[n+1] < 0x80) {
+		n++
+	}
+	return n
+}
+
+// segmentEnd is where the stretch of s that needs full segmentation ends:
+// before the next two adjacent printable ASCII bytes that follow an ASCII
+// byte, the first of which is certain to start a grapheme.
+func segmentEnd(s string) int {
+	for i := 1; i+1 < len(s); i++ {
+		if plainASCII(s[i]) && plainASCII(s[i+1]) && s[i-1] < 0x80 {
+			return i
+		}
+	}
+	return len(s)
+}
+
+// walkGraphemes yields the grapheme tokens of text without escapes. A
 // printable ASCII byte followed by another ASCII byte is always one cell and
 // one grapheme, so only the stretches around other characters, where a
 // combining mark or joiner may attach, pay for full segmentation.
-func appendGraphemes(out []token, s string) []token {
+func walkGraphemes(s string, yield func(token) bool) bool {
 	for len(s) > 0 {
-		n := 0
-		for n < len(s) && s[n] >= 0x20 && s[n] < 0x7f && (n+1 == len(s) || s[n+1] < 0x80) {
-			n++
-		}
+		n := asciiRun(s)
 		for i := 0; i < n; i++ {
-			out = append(out, token{s[i : i+1], 1, false})
+			if !yield(token{s[i : i+1], 1, false}) {
+				return false
+			}
 		}
 		s = s[n:]
 		if len(s) == 0 {
 			break
 		}
-		// Segment up to the next two adjacent printable ASCII bytes that
-		// follow an ASCII byte: the first of them is certain to start a
-		// grapheme, and the fast path can take it.
-		end := len(s)
-		for i := 1; i+1 < len(s); i++ {
-			if plainASCII(s[i]) && plainASCII(s[i+1]) && s[i-1] < 0x80 {
-				end = i
-				break
+		end := segmentEnd(s)
+		state := -1
+		rest := s[:end]
+		for len(rest) > 0 {
+			var cluster string
+			var boundaries int
+			cluster, rest, boundaries, state = uniseg.StepString(rest, state)
+			if !yield(token{cluster, boundaries >> uniseg.ShiftWidth, false}) {
+				return false
 			}
-		}
-		g := uniseg.NewGraphemes(s[:end])
-		for g.Next() {
-			out = append(out, token{g.Str(), g.Width(), false})
 		}
 		s = s[end:]
 	}
-	return out
+	return true
+}
+
+// width is the cells of text without escapes.
+func width(s string) int {
+	w := 0
+	for len(s) > 0 {
+		n := asciiRun(s)
+		w += n
+		s = s[n:]
+		if len(s) == 0 {
+			break
+		}
+		end := segmentEnd(s)
+		w += uniseg.StringWidth(s[:end])
+		s = s[end:]
+	}
+	return w
 }
 
 func plainASCII(b byte) bool { return b >= 0x20 && b < 0x7f }
 
 func Strip(s string) string {
+	if strings.IndexByte(s, 27) < 0 {
+		return s
+	}
 	var b strings.Builder
-	for _, t := range tokens(s) {
-		if !t.escape {
-			b.WriteString(t.s)
+	b.Grow(len(s))
+	for len(s) > 0 {
+		if s[0] == 27 {
+			s = s[escapeLen(s):]
+			continue
 		}
+		end := strings.IndexByte(s, 27)
+		if end < 0 {
+			end = len(s)
+		}
+		b.WriteString(s[:end])
+		s = s[end:]
 	}
 	return b.String()
 }
 func StringWidth(s string) int {
 	w := 0
-	for _, t := range tokens(s) {
-		if !t.escape {
-			w += t.width
+	for len(s) > 0 {
+		if s[0] == 27 {
+			s = s[escapeLen(s):]
+			continue
 		}
+		end := strings.IndexByte(s, 27)
+		if end < 0 {
+			end = len(s)
+		}
+		w += width(s[:end])
+		s = s[end:]
 	}
 	return w
 }
@@ -136,7 +211,27 @@ func Cut(s string, start, end int) string {
 	if end <= start {
 		return ""
 	}
-	return cutTokens(tokens(s), start, end)
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	pos := 0
+	walk(s, func(t token) bool {
+		if t.escape {
+			if pos < end {
+				b.WriteString(t.s)
+			}
+			return true
+		}
+		if pos >= end {
+			return false
+		}
+		if pos >= start && pos+t.width <= end {
+			b.WriteString(t.s)
+		}
+		pos += t.width
+		return true
+	})
+	b.WriteString("\x1b[0m\x1b]8;;\x1b\\")
+	return b.String()
 }
 
 func cutTokens(ts []token, start, end int) string {

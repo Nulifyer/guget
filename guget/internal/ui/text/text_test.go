@@ -25,10 +25,28 @@ func TestTokensMatchFullSegmentation(t *testing.T) {
 		if len(got) != len(want) {
 			t.Fatalf("%q: %d tokens, want %d\n got %+v\nwant %+v", s, len(got), len(want), got, want)
 		}
+		cells := 0
 		for i := range want {
 			if got[i] != want[i] {
 				t.Fatalf("%q: token %d is %q (%d cells), want %q (%d cells)", s, i, got[i].s, got[i].width, want[i].s, want[i].width)
 			}
+			cells += want[i].width
+		}
+		// The measures that skip building tokens agree with them, also
+		// with styles around the text.
+		styled := "\x1b[1m" + s + "\x1b]8;;x\x1b\\" + s + "\x1b[0m"
+		if w := StringWidth(styled); w != 2*cells {
+			t.Fatalf("%q: StringWidth %d, want %d", s, w, 2*cells)
+		}
+		for start := 0; start <= 2*cells; start += 3 {
+			for end := start; end <= 2*cells+1; end += 2 {
+				if got, want := Cut(styled, start, end), cutTokens(tokens(styled), start, end); end > start && got != want {
+					t.Fatalf("%q: Cut(%d, %d) = %q, want %q", styled, start, end, got, want)
+				}
+			}
+		}
+		if got := Strip(styled); got != s+s {
+			t.Fatalf("%q: Strip = %q", styled, got)
 		}
 	}
 	for _, a := range pieces {
