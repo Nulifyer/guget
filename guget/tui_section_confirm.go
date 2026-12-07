@@ -146,7 +146,20 @@ func (s *confirmUpdate) Render() string {
 	}
 	short := s.app.overlayHeight() < 10
 	if len(s.pins) == 1 {
-		lines = append(lines, pinLine(s.pkgName, s.pins[0]))
+		pin := s.pins[0]
+		whole := s.pkgName + "  " + pin.spec
+		if pin.project != "" {
+			whole += " in " + pin.project
+		}
+		if style.Width(whole) <= innerW || pin.project == "" {
+			lines = append(lines, pinLine(s.pkgName, pin))
+		} else {
+			// The project goes on its own line rather than being cut:
+			// "Swashbuckle.AspNetCore  [6.5.0]" then "in Bookshelf.Api.csproj".
+			alone := pin
+			alone.project = ""
+			lines = append(lines, pinLine(s.pkgName, alone), styleSubtle.Render(truncate("in "+pin.project, innerW)))
+		}
 	} else {
 		lines = append(lines, styleSubtle.Render(truncate(s.pkgName, innerW)))
 		shown := len(s.pins)

@@ -327,3 +327,17 @@ func TestPinQuestionUsesTheEcosystemsPinSyntax(t *testing.T) {
 		t.Fatalf("question:\n%s", frame)
 	}
 }
+
+// A pin whose package and project do not fit on one line puts the project
+// on its own line, whole, rather than cutting it ("in Bookshelf.A").
+func TestPinQuestionNamesALongProjectWhole(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 160, 46
+	m.relayout()
+	m.confirmUpdate = newConfirmUpdate(m, "Swashbuckle.AspNetCore", "10.3.1", []pinnedDecl{{project: "Bookshelf.Api.csproj", spec: "[6.5.0]"}}, nil)
+	frame := text.Strip(m.confirmUpdate.Render())
+	if !strings.Contains(frame, "Swashbuckle.AspNetCore  [6.5.0]") || !strings.Contains(frame, "in Bookshelf.Api.csproj") {
+		t.Fatalf("question:\n%s", frame)
+	}
+}
