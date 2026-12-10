@@ -760,7 +760,7 @@ change a setting.
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
 | `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. |
 | `↑` | An update to the update target is available. |
-| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. |
+| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel's **Update limit** says why. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
@@ -949,7 +949,7 @@ applies, in this order:
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
 | `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
-| `⇑` | A newer version exists that the project's platform cannot use, or, for Go, a newer major version. `a` writes it. |
+| `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `a` writes it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
 | `✓` | Up to date. |
