@@ -162,7 +162,11 @@ Under `compatible-stable` and `compatible`:
   newest allowed version when none fits, as Cargo's resolver 3 does.
   Python checks `Requires-Python` against the project's oldest Python. npm checks a
   version's `engines.node` against the oldest Node.js the project's
-  `engines.node` allows. Maven and LibMan have no such check.
+  `engines.node` allows. Maven/Gradle checks the Java version a library
+  version's Gradle Module Metadata names against the Java release the
+  project builds for; a version that publishes none is not checked. See
+  [the Java release](ecosystems/maven.md#the-java-release). LibMan has no
+  such check.
 - A Go module stays on its major version: a newer major is another module
   path, and moving to it changes imports.
 - A pip constraints file (`-c`) still limits the update, because pip

@@ -418,7 +418,8 @@ declared through a bundle, which declares other libraries too.
 and change nothing else: a POM's `<version>` or `<properties>` entry, a
 catalog version, a `gradle.properties` value, a build-script variable, or the
 version inside `"g:a:v"`. Maven and Gradle dependencies declare one exact
-version, so `u` and `a` both move to the latest stable version.
+version, so `a` moves to the latest stable version, and `u` to the newest
+stable version the project's Java release can use (see below).
 
 Versions follow Maven's `ComparableVersion` order, as Maven 3.9 compares
 them: `1.0-alpha-1` < `1.0-beta` < `1.0-M1` < `1.0-RC1` < `1.0-SNAPSHOT` <
@@ -440,6 +441,57 @@ The oracle tests check this target against
 `versions-maven-plugin:display-dependency-updates` told to ignore prerelease
 qualifiers, and against the version Gradle resolves for `+` with the same
 rule.
+
+### The Java release
+
+`u` passes over a library version that needs a newer Java than the project
+builds for, as Gradle does when it resolves the project. `a` still offers
+it, and the detail panel gives the reason: "3.0.0 needs Java 17, but this
+project builds for Java 11." `v` marks such versions. The JSON output
+reports the release as `"platform": "java 11"`.
+
+Guget reads the release from the build files as written, and runs neither
+Maven nor Gradle to learn it:
+
+- **Maven**: the `maven-compiler-plugin`'s `<release>` in `<plugins>` or
+  `<pluginManagement>`, else `maven.compiler.release`; then `<target>` or
+  `maven.compiler.target`; then `<source>` or `maven.compiler.source`. The
+  plugin's setting wins over the property, as in Maven. Properties are
+  read through the POM and its parents in the workspace. A parent that
+  comes from a repository, such as `spring-boot-starter-parent`, is not
+  read, so a release that only it sets, through `java.version` for
+  example, is unknown.
+- **Gradle**: `options.release` of a `JavaCompile` task, then
+  `targetCompatibility`, then `sourceCompatibility` (in `java { }` or
+  Android's `compileOptions { }`), then a toolchain's `languageVersion` or
+  Kotlin's `jvmToolchain(N)`, then Kotlin's `jvmTarget`. Guget reads the
+  project's own script and the root script's `allprojects { }` and
+  `subprojects { }` blocks, and only literal values: `17`, `'17'`, `1.8`,
+  `JavaVersion.VERSION_17`, `JavaLanguageVersion.of(17)`,
+  `JvmTarget.JVM_17`. A variable, a catalog value, or a convention plugin
+  leaves the release unknown, even when a lower setting has a literal.
+
+`1.8` is Java 8. When the release is unknown, nothing is checked and
+`platform` is `null`.
+
+A version's own Java need comes from the Gradle Module Metadata it
+publishes: the `.module` file beside its POM, fetched from the repository
+that answered for the package, with the same credentials. Guget takes the
+lowest `org.gradle.jvm.version` among the variants a Java consumer would
+use: library variants for the API or the runtime, and the `jvm` variants of
+a Kotlin Multiplatform library, not the Android ones. Guget reads the files
+for the versions `u` would take, newest first, and halves the range on each
+read until it finds the newest version that fits. A dozen versions that
+all need Java 17 cost a few reads, not twelve. The versions it skipped
+between two that need a newer Java are marked unchecked, and `u` passes
+over them too.
+
+A version is not checked when it has no `.module` (libraries built with
+Maven publish none), or its `.module` names no Java version. `u` offers a
+version that is not checked, as npm's `u` offers a version with no
+`engines.node`, and the JSON's `updateTargetCompatibility` is `null` for
+it. Plugins, BOMs, and parent POMs are not checked: they run on the build's
+JDK or carry no code.
 
 ## Lockfiles and the commands Guget runs
 
