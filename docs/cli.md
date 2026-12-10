@@ -482,7 +482,9 @@ pass `--include-pinned`; it then joins the group and keeps its form, so
 bound that the group's version is past, such as `[1.0,2.0)` with the group at
 2.0.0, cannot keep its form there and stays out. A pin or range that stays
 out keeps the projects it references from moving past it, and a note says
-so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. The TUI's `U` works
+so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. A project it
+caps still moves up to its version when it can use that version:
+`Db: M.csproj stops at 1.5.0: S6.csproj pins Db to [1.5.0]`. The TUI's `U` works
 differently: it assesses every reference in scope together, chooses one
 target, and refuses the update when a project already uses a newer version
 than that target.

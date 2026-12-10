@@ -71,9 +71,10 @@ type UpdateChoice struct {
 	// the holds it left with nothing newer inside them. Pins already at
 	// their target are not counted.
 	Pinned int
-	// Capped are the declarations that stay where they are because a
-	// project referencing theirs stays below their target: a pin or a
-	// hold SkipPins keeps, or a declaration guget cannot edit (refTargets).
+	// Capped are the declarations that stay where they are, or move no
+	// further than Cap.To, because a project referencing theirs ends below
+	// their target: a pin or a hold SkipPins keeps, a declaration guget
+	// cannot edit, or one that stays (refTargets).
 	Capped []Cap
 	// Pins are every exact pin SkipPins left where it is, behind its
 	// target or not, and every hold it left with nothing to move to inside
@@ -93,7 +94,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 	targets, loads, shared := plan.targets, plan.loading, plan.shared
 	for i, by := range plan.capped {
 		if by >= 0 {
-			c.Capped = append(c.Capped, Cap{Ref: refs[i], By: refs[by]})
+			c.Capped = append(c.Capped, Cap{Ref: refs[i], By: refs[by], To: targets[i]})
 		}
 	}
 	for i, ref := range refs {
@@ -183,10 +184,12 @@ func jointly(a, b Ref) bool {
 		SamePackage(a.Project.Ecosystem, a.Dependency().Name, b.Dependency().Name)
 }
 
-// Cap is a declaration (Ref) kept where it is by the declaration of a
-// project that references its project (By), which stays lower.
+// Cap is a declaration (Ref) kept where it is, or moved no further than
+// To, by the declaration of a project that references its project (By),
+// which ends lower than Ref's target.
 type Cap struct {
 	Ref, By Ref
+	To      string
 }
 
 // At is the version the row is at as its list shows it: Current, or the

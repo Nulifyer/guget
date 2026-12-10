@@ -95,7 +95,8 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 // empty where it stays; loading[i] reports that pick found its row
 // loading; shared[i] that its version is its group's rather than its own;
 // capped[i] is the index of the reference whose project, referencing
-// refs[i]'s, keeps it where it is (a pin or a hold), or -1; group[i] is
+// refs[i]'s, keeps it where it is or at the version that project ends on
+// (targets[i]), or -1; group[i] is
 // the index of the first reference of refs[i]'s group of linked
 // references, or -1 when it is in none.
 type refPlan struct {
@@ -205,14 +206,29 @@ func linkGroups(refs []Ref, policy updates.Policy, pick UpdatePick, find func(in
 	}
 }
 
+// canTake reports whether ref's project can move to version: a listed
+// version, which under the compatible policies its platforms can use.
+func canTake(ref Ref, policy updates.Policy, version string) bool {
+	a := ref.Assessment()
+	if a == nil || a.Err != "" {
+		return false
+	}
+	pv, ok := findVersion(ref.Project.Adapter.Versioning(), a.Versions, version)
+	if !ok || pv.Unlisted {
+		return false
+	}
+	return !updates.PolicyOrDefault(string(policy)).ChecksCompatibility() || !pv.Compat.Disqualifies()
+}
+
 // capByStayers keeps each reference from moving past the version a
 // project referencing it ends on, when that project stays out of the
 // update's moves: a declaration guget cannot edit, one still loading, one
 // with nothing to move to (a hold u stays inside), and with pinsStay a pin
 // or a hold it would cross. Restore would refuse the result (NuGet's
 // NU1605: the referencing project's own version is lower than the one it
-// gets through the reference). A capped reference stays where it is, and
-// so, in turn, may the ones it references.
+// gets through the reference). A capped reference moves up to that version
+// when it can take it, and otherwise stays where it is; in turn, the ones
+// it references may be capped too.
 func capByStayers(refs []Ref, policy updates.Policy, references [][]int, pinsStay bool, p *refPlan) {
 	v := refs[0].Project.Adapter.Versioning()
 	// moving is the version refs[i] moves to, or "".
@@ -252,7 +268,12 @@ func capByStayers(refs []Ref, policy updates.Policy, references [][]int, pinsSta
 				if moving(b) == "" || final(a) == "" || !ecosystem.Newer(v, final(b), final(a)) {
 					continue
 				}
+				// b goes no further than a ends: up to there, when that
+				// is a move it can make, else it stays.
 				p.targets[b] = ""
+				if limit, current := final(a), versionOf(resolvedDependency(refs[b]), v).current; (current == "" || ecosystem.Newer(v, limit, current)) && canTake(refs[b], policy, limit) {
+					p.targets[b] = limit
+				}
 				p.capped[b] = a
 				if p.capped[a] >= 0 {
 					// Capped in turn: the reason is the one that started it.

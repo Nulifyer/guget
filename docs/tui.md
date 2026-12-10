@@ -178,7 +178,8 @@ its own, except that a referenced project never ends on a newer version than
 a project that references it, which restore would refuse (NU1605); it stays
 where it is. A pinned or held reference that stays where it is stays out of
 the group, and a project it references does not move past the version it
-stays at, for the same reason. A pin or a hold that `u` or `a` moves on
+stays at, for the same reason: it moves up to that version when it can use
+it, and otherwise stays. A pin or a hold that `u` or `a` moves on
 purpose, after its question, joins the group and takes its version in its
 own form: `[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`. Latest stable and explicit
 picker choices can require newer frameworks; restore and test each affected

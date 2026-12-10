@@ -106,6 +106,33 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 		}
 		return rowVersion(d.installed, info)
 	}
+	// usable reports whether d's project can take version: listed by its
+	// sources, and under the compatible policies usable by its frameworks.
+	usable := func(d declared, version nugetversion.SemVer) bool {
+		if metadata.packages == nil {
+			return false
+		}
+		info := metadata.forProject(packageID, d.project.FilePath).Info
+		if info == nil {
+			return false
+		}
+		listed := listedVersion(info, version.String())
+		if listed == nil {
+			return false
+		}
+		if !updateTargetOrDefault(string(policy)).ChecksCompatibility() {
+			return true
+		}
+		frameworks := set.New[framework.TargetFramework]()
+		for tf := range packageFrameworksForView(snapshot.ParsedProjects, d.project)[strings.ToLower(packageID)] {
+			frameworks.Add(tf)
+		}
+		for tf := range d.project.TargetFrameworks {
+			frameworks.Add(tf)
+		}
+		compat := listed.CompatibilityFor(frameworks)
+		return compat == framework.FrameworkCompatible || compat == framework.FrameworkFallback
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, a := range all {
@@ -119,11 +146,24 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 				if chosen == nil {
 					chosen = map[string]string{}
 				}
+				// b goes no further than a ends: up to there, when that
+				// is a move it can make, else it stays.
 				chosen[b.key] = ""
+				at := cmp.Or(b.installed.Version.String(), cmp.Or(b.installed.Requested, b.installed.Version.Raw))
+				var info *feed.PackageInfo
+				if metadata.packages != nil {
+					info = metadata.forProject(packageID, b.project.FilePath).Info
+				}
+				if limit := final(a); limit.IsNewerThan(rowVersion(b.installed, info)) && usable(b, limit) {
+					chosen[b.key], at = limit.String(), ""
+				}
 				changed = true
 				if a.pinned {
-					at := cmp.Or(b.installed.Version.String(), cmp.Or(b.installed.Requested, b.installed.Version.Raw))
-					note := stayNote(b.project.FileName, at, stayReason(a.project.FileName, packageID, cmp.Or(a.installed.Requested, a.installed.Version.Raw), "", true, false))
+					why := stayReason(a.project.FileName, packageID, cmp.Or(a.installed.Requested, a.installed.Version.Raw), "", true, false)
+					note := stayNote(b.project.FileName, at, why)
+					if at == "" {
+						note = stopNote(b.project.FileName, chosen[b.key], why)
+					}
 					if !slices.Contains(capped, note) {
 						capped = append(capped, note)
 					}

@@ -105,6 +105,9 @@ func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject) []string 
 		d := cap.By.Dependency()
 		why := stayReason(ecoProjectName(by), d.Name, d.EffectiveSpec, newEcoPackageRow(by, cap.By.Dep).eco.At(), d.Pinned || d.Held, !d.Edit.Supported)
 		note := stayNote(ecoProjectName(stays), at, why)
+		if cap.To != "" {
+			note = stopNote(ecoProjectName(stays), cap.To, why)
+		}
 		if !slices.Contains(notes, note) {
 			notes = append(notes, note)
 		}
@@ -116,6 +119,12 @@ func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject) []string 
 // [6.0.0]": project stays at version because of why.
 func stayNote(project, at, why string) string {
 	return project + " stays at " + at + ": " + why
+}
+
+// stopNote is "M.csproj stops at 1.5.0: S6.csproj pins Db to [1.5.0]":
+// project moves to version, no further, because of why.
+func stopNote(project, version, why string) string {
+	return project + " stops at " + version + ": " + why
 }
 
 // stayReason is why a project referencing another keeps it where it is:

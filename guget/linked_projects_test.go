@@ -511,3 +511,63 @@ func TestAHeldMoveKeepsItsReferencesBelowIt(t *testing.T) {
 		}
 	})
 }
+
+// A pin caps the projects it references at its version, and they move up
+// to it rather than staying where they are: S6 pins Db to [1.5.0] and
+// references M at 1.0.0, so update --all and Ctrl+U take M to 1.5.0, not
+// to its own 2.0.0, and say why.
+func TestPinCapMovesUpToThePin(t *testing.T) {
+	project := func(version, ref string) string {
+		items := `<PackageReference Include="Db" Version="` + version + `" />`
+		if ref != "" {
+			items += `<ProjectReference Include="` + ref + `" />`
+		}
+		return "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n  <ItemGroup>" + items + "</ItemGroup>\n</Project>\n"
+	}
+	files := map[string]string{
+		"M/M.csproj":   project("1.0.0", ""),
+		"S6/S6.csproj": project("[1.5.0]", "../M/M.csproj"),
+	}
+	feed := []goldenFeedPackage{{id: "Db", versions: []goldenFeedVersion{
+		{version: "1.0.0", frameworks: []string{"net8.0"}},
+		{version: "1.5.0", frameworks: []string{"net8.0"}},
+		{version: "2.0.0", frameworks: []string{"net8.0"}},
+	}}}
+	versions := func(t *testing.T, root string) string {
+		var out []string
+		for _, name := range []string{"M", "S6"} {
+			out = append(out, name+" "+dbVersion.FindStringSubmatch(readFile(t, filepath.Join(root, name, name+".csproj")))[1])
+		}
+		return strings.Join(out, ", ")
+	}
+	const want = "M 1.5.0, S6 [1.5.0]"
+	const note = "M.csproj stops at 1.5.0: S6.csproj pins Db to [1.5.0]"
+	t.Run("update --all", func(t *testing.T) {
+		root := linkedCLIRoot(t, files, feed)
+		code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+		if code != ExitSuccess {
+			t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+		}
+		if got := versions(t, root); got != want {
+			t.Fatalf("versions %s, want %s\nstderr=%s", got, want, stderr)
+		}
+		if notes := decodePlan(t, stdout).Notes; !slices.Contains(notes, "Db: "+note) {
+			t.Fatalf("notes %q", notes)
+		}
+	})
+	t.Run("ctrl+u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, files, feed)
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.HandleEvent(ctrl('u'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		if got := versions(t, root); got != want {
+			t.Fatalf("versions %s, want %s; status %q", got, want, m.ctx.StatusLine)
+		}
+		if all := m.ctx.StatusLine + "\n" + m.logPlainText(); !strings.Contains(all, note) {
+			t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+		}
+	})
+}
