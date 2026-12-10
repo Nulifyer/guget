@@ -11,6 +11,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/atomicfile"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/parallel"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -208,20 +209,36 @@ func scanWatchedWorkspaceFiles(rootDir string, opts workspaceScanOptions, extraP
 
 // readWatchedFileStates reads the given files without listing directories.
 // Missing files are left out of the result.
+// The files are read several at a time; on an error the result holds the
+// files listed before the one that failed, as a read in order would.
 func readWatchedFileStates(paths, extraPaths []string) (map[string]watchedFileState, error) {
-	files := make(map[string]watchedFileState, len(paths)+len(extraPaths))
+	var ordered []string
+	seen := make(map[string]bool, len(paths)+len(extraPaths))
 	for _, group := range [][]string{paths, extraPaths} {
 		for _, path := range group {
-			if _, seen := files[path]; seen {
-				continue
+			if !seen[path] {
+				seen[path] = true
+				ordered = append(ordered, path)
 			}
-			state, exists, err := readWatchedFileState(path)
-			if err != nil {
-				return files, err
-			}
-			if exists {
-				files[path] = state
-			}
+		}
+	}
+	type result struct {
+		state  watchedFileState
+		exists bool
+		err    error
+	}
+	results := make([]result, len(ordered))
+	parallel.For(len(ordered), func(i int) {
+		r := &results[i]
+		r.state, r.exists, r.err = readWatchedFileState(ordered[i])
+	})
+	files := make(map[string]watchedFileState, len(ordered))
+	for i, path := range ordered {
+		if results[i].err != nil {
+			return files, results[i].err
+		}
+		if results[i].exists {
+			files[path] = results[i].state
 		}
 	}
 	return files, nil

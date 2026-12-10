@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
@@ -43,6 +44,7 @@ func assertCoherentVersion(t *testing.T, snapshot *workspaceSnapshot, want strin
 }
 
 func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T) {
+	parseProjectsInOrder(t)
 	root, owner := sharedCoherenceFixture(t)
 	firstParsed := make(chan struct{})
 	resume := make(chan struct{})
@@ -79,15 +81,15 @@ func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T)
 
 func TestWorkspaceScanTracksNewExternalInputBeforePublishing(t *testing.T) {
 	root, owner := sharedCoherenceFixture(t)
-	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses++; return msbuild.ParseCsproj(file) })
+	var parses atomic.Int32
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses.Add(1); return msbuild.ParseCsproj(file) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Parsing discovers the import. Its consumed revision proves the disk
 	// view, so the scan must not parse the workspace a second time.
-	if parses != 2 {
-		t.Fatalf("discovered import cost another scan: parses=%d, want 2", parses)
+	if parses.Load() != 2 {
+		t.Fatalf("discovered import cost another scan: parses=%d, want 2", parses.Load())
 	}
 	assertCoherentVersion(t, snapshot, "1.0.0")
 	state, exists, err := readWatchedFileState(owner)
@@ -100,6 +102,7 @@ func TestWorkspaceScanTracksNewExternalInputBeforePublishing(t *testing.T) {
 }
 
 func TestWorkspaceScanRetriesDiscoveredImportEditedAfterParsing(t *testing.T) {
+	parseProjectsInOrder(t)
 	root, owner := sharedCoherenceFixture(t)
 	parses := 0
 	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
@@ -171,6 +174,7 @@ func TestWorkspaceRevisionLedgerTreatsMissingAndPresentAsAConflict(t *testing.T)
 // read it, so the attempt is retried and the snapshot shows the props in both
 // projects.
 func TestWorkspaceScanRetriesImportCreatedBetweenProjectParses(t *testing.T) {
+	parseProjectsInOrder(t)
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "A", "A.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
 	mustWriteFile(t, filepath.Join(root, "B", "B.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
@@ -204,6 +208,7 @@ func TestWorkspaceScanRetriesImportCreatedBetweenProjectParses(t *testing.T) {
 // A props file created after the only project was parsed, but before the
 // scan's closing read, also needs another attempt.
 func TestWorkspaceScanRetriesImportCreatedAfterParsing(t *testing.T) {
+	parseProjectsInOrder(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "App", "App.csproj")
 	mustWriteFile(t, project, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
@@ -273,18 +278,19 @@ func TestWorkspaceScanWithMissingCandidatesTakesOnePass(t *testing.T) {
 	for _, name := range []string{"A", "B"} {
 		mustWriteFile(t, filepath.Join(root, name, name+".csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project="Optional.props" Condition="Exists('Optional.props')"/></Project>`)
 	}
-	parses := 0
-	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses++; return msbuild.ParseCsproj(file) })
+	var parses atomic.Int32
+	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) { parses.Add(1); return msbuild.ParseCsproj(file) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parses != 2 {
-		t.Fatalf("parses = %d, want 2", parses)
+	if parses.Load() != 2 {
+		t.Fatalf("parses = %d, want 2", parses.Load())
 	}
 	assertNoAbsentRevisions(t, snapshot)
 }
 
 func TestWorkspaceScanContinuousExternalChangesReturnUnstableError(t *testing.T) {
+	parseProjectsInOrder(t)
 	root, owner := sharedCoherenceFixture(t)
 	parses := 0
 	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, func(file string) (*msbuild.ParsedProject, error) {
@@ -307,6 +313,7 @@ func TestWorkspaceScanContinuousExternalChangesReturnUnstableError(t *testing.T)
 }
 
 func TestWorkspaceScanRejectsConsumedOwnerRevisionEvenIfDiskRestored(t *testing.T) {
+	parseProjectsInOrder(t)
 	root, owner := sharedCoherenceFixture(t)
 	stable, err := os.ReadFile(owner)
 	if err != nil {
@@ -390,16 +397,16 @@ func TestWorkspaceScanWithOtherEcosystemManifestScansOnce(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "App", "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Serilog" Version="3.0.0" /></ItemGroup></Project>`)
 	mustWriteFile(t, filepath.Join(root, "web", "package.json"), `{"name":"web","dependencies":{"left-pad":"^1.3.0"}}`)
 	mustWriteFile(t, filepath.Join(root, "tool", "go.mod"), "module example.com/tool\n\ngo 1.22\n")
-	parses := 0
+	var parses atomic.Int32
 	snapshot, err := scanWorkspaceWithParser(root, workspaceScanOptions{AllowEcosystemOnly: true}, func(file string) (*msbuild.ParsedProject, error) {
-		parses++
+		parses.Add(1)
 		return msbuild.ParseCsproj(file)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parses != 1 {
-		t.Fatalf("the workspace was scanned %d times, want once", parses)
+	if parses.Load() != 1 {
+		t.Fatalf("the workspace was scanned %d times, want once", parses.Load())
 	}
 	if len(snapshot.EcosystemFiles) != 2 {
 		t.Fatalf("ecosystem files %v", snapshot.EcosystemFiles)
@@ -423,4 +430,18 @@ func rewriteVersionOfA(owner, version string) error {
 		return fmt.Errorf("no version of A in %s", owner)
 	}
 	return os.WriteFile(owner, after, 0o644)
+}
+
+// parseProjectsInOrder makes the scans of a test parse their projects one
+// after another, so a parser that changes files between two parses sees
+// each change at the same point every run.
+func parseProjectsInOrder(t *testing.T) {
+	t.Helper()
+	previous := forEachProjectParse
+	forEachProjectParse = func(n int, fn func(int)) {
+		for i := range n {
+			fn(i)
+		}
+	}
+	t.Cleanup(func() { forEachProjectParse = previous })
 }

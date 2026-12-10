@@ -15,6 +15,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/parallel"
 )
 
 type workspaceSnapshot struct {
@@ -88,6 +89,10 @@ func loadWorkspaceReusingServices(ctx context.Context, projectDir string, opts w
 func scanWorkspace(projectDir string) (*workspaceSnapshot, error) {
 	return scanWorkspaceWith(projectDir, workspaceScanOptions{})
 }
+
+// forEachProjectParse runs a scan's project parses. Tests that change files
+// between two parses replace it with a loop in order.
+var forEachProjectParse = parallel.For
 
 func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspaceSnapshot, error) {
 	return scanWorkspaceWithParser(projectDir, opts, msbuild.NewProjectParser())
@@ -274,10 +279,19 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		logging.Debug("Skipped %d path(s) excluded by .gitignore; use --%s to search them", tree.GitIgnored, includeIgnoredFlag)
 	}
 
+	// The projects are read at the same time: a reload is mostly waiting on
+	// files, which on Windows costs far more than the evaluation. The
+	// checks below then run in order, so the first project in the list
+	// that failed is the one reported.
+	parsedAll := make([]*msbuild.ParsedProject, len(projectFiles))
+	parseErrs := make([]error, len(projectFiles))
+	forEachProjectParse(len(projectFiles), func(i int) {
+		parsedAll[i], parseErrs[i] = parse(projectFiles[i])
+	})
 	consumed := make(workspaceRevisionLedger)
 	var parsedProjects []*msbuild.ParsedProject
-	for _, file := range projectFiles {
-		project, err := parse(file)
+	for i, file := range projectFiles {
+		project, err := parsedAll[i], parseErrs[i]
 		if err != nil {
 			return nil, nil, fmt.Errorf("incomplete workspace discovery: project %s could not be parsed: %w", file, err)
 		}

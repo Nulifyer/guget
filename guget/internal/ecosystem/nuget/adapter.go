@@ -18,6 +18,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/parallel"
 )
 
 // Options configure an Adapter. There are none yet.
@@ -169,24 +170,39 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	primed, primedOrder, primedSources := a.primed, a.primedOrder, a.primedSources
 	a.primed, a.primedOrder, a.primedSources = nil, nil, nil
 	a.mu.Unlock()
-	var parsed []*msbuild.ParsedProject
-	for _, file := range files {
+	// The projects the scan did not parse already are read at the same
+	// time; the list keeps the files' order.
+	type loaded struct {
+		project *msbuild.ParsedProject
+		warning string
+	}
+	results := make([]loaded, len(files))
+	parallel.For(len(files), func(i int) {
+		file := files[i]
 		if !a.Wants(filepath.Base(file)) {
-			continue
+			return
 		}
 		abs, err := filepath.Abs(file)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", file, err))
-			continue
+			results[i].warning = fmt.Sprintf("%s: %v", file, err)
+			return
 		}
 		project := primed[abs]
 		if project == nil {
 			if project, err = parse(abs); err != nil {
-				warnings = append(warnings, err.Error())
-				continue
+				results[i].warning = err.Error()
+				return
 			}
 		}
-		parsed = append(parsed, project)
+		results[i].project = project
+	})
+	var parsed []*msbuild.ParsedProject
+	for _, r := range results {
+		if r.warning != "" {
+			warnings = append(warnings, r.warning)
+		} else if r.project != nil {
+			parsed = append(parsed, r.project)
+		}
 	}
 	imported, problems := importedFiles(parsed)
 	warnings = append(warnings, problems...)
