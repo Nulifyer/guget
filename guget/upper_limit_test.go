@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -355,5 +356,40 @@ func TestUpdateAllReadsLimitMetadataOnce(t *testing.T) {
 	}
 	if got := feed.registrationReadsOf("Auto"); got != 1 {
 		t.Fatalf("Auto's metadata read %d times, want 1", got)
+	}
+}
+
+// update PACKAGE says what a limit passed over, as update without
+// PACKAGE does, whether it names every project or one: on stderr once,
+// and in the JSON warnings.
+func TestUpdatePackageNotesTheLimit(t *testing.T) {
+	stops := "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
+	for _, scope := range [][]string{{"--all"}, {"--file", "T/T.csproj"}} {
+		t.Run(strings.Join(scope, " "), func(t *testing.T) {
+			root := linkedCLIRoot(t, limitFiles(), limitFeed(false, true))
+			argv := append(append([]string{"update", "Sub"}, scope...), "--project", root)
+			if scope[0] == "--file" {
+				argv[3] = filepath.Join(root, "T", "T.csproj")
+			}
+			code, stdout, stderr := runHermetic(t, append(argv, "--dry-run")...)
+			if code != ExitSuccess || strings.Count(stderr, stops) != 1 {
+				t.Fatalf("code=%d; want one note %q\nstdout=%s\nstderr=%s", code, stops, stdout, stderr)
+			}
+			code, stdout, stderr = runHermetic(t, append(argv, "--format", "json")...)
+			if code != ExitSuccess {
+				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+			}
+			if got := limitVersionsIn(t, root); got != "Auto 1.0.0, Sub 1.5.0" {
+				t.Fatalf("versions %s\nstderr=%s", got, stderr)
+			}
+			if doc := decodePlan(t, stdout); !slices.Contains(doc.Warnings, stops) {
+				t.Fatalf("warnings %q", doc.Warnings)
+			}
+			// Nothing left to stop: no note.
+			_, _, stderr = runHermetic(t, argv...)
+			if strings.Contains(stderr, "stops at") {
+				t.Fatalf("second run: %s", stderr)
+			}
+		})
 	}
 }

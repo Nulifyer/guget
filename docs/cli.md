@@ -297,7 +297,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | --- | --- |
 | `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. |
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
-| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -480,6 +480,15 @@ referenced project that would end newer than one referencing it stays
 differently: it assesses every reference in scope together, chooses one
 target, and refuses the update when a project already uses a newer version
 than that target.
+
+An installed package can allow only some versions of another, such as
+`Auto 1.0.0 allows Sub < 2.0.0 only`. Restore checks that range in every
+project the move reaches through `ProjectReference`, so the update stops at
+the newest version the range allows, and a warning says what it passed over:
+`Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0
+only (T.csproj)`. This holds for `update PACKAGE`, with `--all` or `--file`,
+and for `update` without a package. `--latest-stable` and `--version` go past
+the limit.
 
 A version written to a shared file, such as `Directory.Packages.props` or an
 imported props file, applies to every project that takes the package's

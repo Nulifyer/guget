@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 )
@@ -466,6 +467,30 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 	}
+	// The moves the plan writes, for the notes of the ones a limit stops.
+	var written []nugetBulkMove
+	if latest && options.SelectVersion != nil {
+		selectVersion := options.SelectVersion
+		owners := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
+		for _, project := range snapshot.ParsedProjects {
+			owners[nuget.OwnerKey(filepath.Clean(project.FilePath))] = project
+		}
+		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+			version, ok := selectVersion(project, installed)
+			if owner := owners[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && owner != nil && nugetversion.ParseSemVer(version).IsNewerThan(installed.Version) {
+				move := nugetBulkMove{project: owner, view: project, name: installed.Name, to: version}
+				if project != owner {
+					// One definition of a file that defines the package
+					// once per group of frameworks.
+					for tf := range project.TargetFrameworks {
+						move.frameworks = append(move.frameworks, tf.String())
+					}
+				}
+				written = append(written, move)
+			}
+			return version, ok
+		}
+	}
 	plan, rows, skipped, err := nuget.PlanPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
 	if err != nil {
 		var pinned nuget.PinnedPackageError
@@ -481,6 +506,15 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if len(sharedWarnings) > 0 {
 		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
 		r.emitWarnings(sharedWarnings)
+	}
+	if r.collectMoves == nil && len(written) > 0 {
+		// A move that stops below a limit says what it passed over, as
+		// update without PACKAGE does for its moves (it says so for its
+		// nested updates itself).
+		if notes := cappedMoveNotes(snapshot, metadata, cliUpdateTarget(args), written); len(notes) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
+			r.emitWarnings(notes)
+		}
 	}
 	if !args.bools["restore"] {
 		// Without --restore the lock files of the projects the write
