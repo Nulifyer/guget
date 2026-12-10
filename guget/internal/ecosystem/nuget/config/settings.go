@@ -219,7 +219,13 @@ func LoadCached(root string, env Environment, cache *Cache) (*Settings, error) {
 	for _, dir := range ancestorDirs(root) {
 		for _, name := range configFileNames(ignoreCase) {
 			// NuGet uses the first existing name in each directory.
+			before := len(files)
 			if add(filepath.Join(dir, name)) {
+				if ignoreCase && len(files) > before {
+					// A case-insensitive probe finds nuget.config as
+					// NuGet.Config; name the file as it is on disk.
+					files[len(files)-1].path = onDiskSpelling(files[len(files)-1].path)
+				}
 				break
 			}
 		}
@@ -277,6 +283,27 @@ func CandidatePaths(root string, env Environment) []string {
 // from the project up. On a file system NuGet treats as case-insensitive it
 // probes only NuGet.Config, which the file system matches to any spelling.
 // Otherwise it probes three exact spellings and ignores all others.
+// onDiskSpelling is path with its file name spelled as the directory
+// lists it, or path when no entry matches it ignoring case.
+func onDiskSpelling(path string) string {
+	dir, base := filepath.Split(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return path
+	}
+	for _, entry := range entries {
+		if entry.Name() == base {
+			return path
+		}
+	}
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), base) {
+			return filepath.Join(dir, entry.Name())
+		}
+	}
+	return path
+}
+
 func configFileNames(caseInsensitive bool) []string {
 	if caseInsensitive {
 		return []string{"NuGet.Config"}
