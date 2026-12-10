@@ -269,7 +269,7 @@ Package rows have these fields:
 | `referenceOwner` | File that declares the reference, or `null`. |
 | `targetFramework` | Target framework of this row, or `null` when the project declares none. |
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
-| `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, `go 1.20`, or `java 17`. `null` when the project declares none or Guget cannot read it, and for LibMan, which has no such check. |
+| `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, `go 1.20`, or `java 17` (once metadata is fetched, for a Maven project whose release a parent POM in a repository sets). `null` when the project declares none or Guget cannot read it, and for LibMan, which has no such check. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
 | `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise. |
 | `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it. Left out otherwise. |

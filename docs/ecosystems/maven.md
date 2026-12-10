@@ -457,10 +457,14 @@ Maven nor Gradle to learn it:
   `<pluginManagement>`, else `maven.compiler.release`; then `<target>` or
   `maven.compiler.target`; then `<source>` or `maven.compiler.source`. The
   plugin's setting wins over the property, as in Maven. Properties are
-  read through the POM and its parents in the workspace. A parent that
-  comes from a repository, such as `spring-boot-starter-parent`, is not
-  read, so a release that only it sets, through `java.version` for
-  example, is unknown.
+  read through the POM and its parents in the workspace, then through
+  the parents that come from a repository, such as
+  `spring-boot-starter-parent`, which sets `maven.compiler.release` from
+  `java.version`. Guget fetches those parents only while it looks up
+  versions, from the repository that lists the first of them, with its
+  credentials, and asks no other repository for its own parents. Until
+  then, `platform` is `null` for such a project; once the versions are
+  in, the JSON and the TUI show the release, `"platform": "java 17"`.
 - **Gradle**: `options.release` of a `JavaCompile` task, then
   `targetCompatibility`, then `sourceCompatibility` (in `java { }` or
   Android's `compileOptions { }`), then a toolchain's `languageVersion` or
@@ -468,8 +472,9 @@ Maven nor Gradle to learn it:
   project's own script and the root script's `allprojects { }` and
   `subprojects { }` blocks, and only literal values: `17`, `'17'`, `1.8`,
   `JavaVersion.VERSION_17`, `JavaLanguageVersion.of(17)`,
-  `JvmTarget.JVM_17`. A variable, a catalog value, or a convention plugin
-  leaves the release unknown, even when a lower setting has a literal.
+  `JvmTarget.JVM_17`. A variable, a catalog value, `gradle.properties`,
+  or a convention plugin (`buildSrc`, an included build) leaves the
+  release unknown, even when a lower setting has a literal.
 
 `1.8` is Java 8. When the release is unknown, nothing is checked and
 `platform` is `null`.
@@ -486,12 +491,25 @@ all need Java 17 cost a few reads, not twelve. The versions it skipped
 between two that need a newer Java are marked unchecked, and `u` passes
 over them too.
 
-A version is not checked when it has no `.module` (libraries built with
-Maven publish none), or its `.module` names no Java version. `u` offers a
-version that is not checked, as npm's `u` offers a version with no
-`engines.node`, and the JSON's `updateTargetCompatibility` is `null` for
-it. Plugins, BOMs, and parent POMs are not checked: they run on the build's
-JDK or carry no code.
+A version with no `.module` (libraries built with Maven publish none), or
+whose `.module` names no Java version, is judged by its jar. Every class
+file records the Java it was compiled for (class file version 52 is Java
+8, 61 is Java 17), and Guget reads that from three classes without
+downloading the jar. It asks the same repository, with the same
+credentials, for byte ranges: the last 64 KB of the jar, which hold its
+table of contents, more of that table only when its end names too few
+classes, and the first kilobyte or so of each class. It takes the highest
+Java of the three, and skips the classes under `META-INF/versions/`, which
+a multi-release jar loads only on a newer Java, and `module-info.class`.
+A jar usually costs one to four requests and about 70 KB, and only for the
+versions the search reads.
+
+A version is not checked when neither tells: a POM-only artifact, an
+Android AAR, a missing jar, or a repository that ignores range requests.
+Guget never downloads a whole jar for this. `u` offers a version that is
+not checked, as npm's `u` offers a version with no `engines.node`, and the
+JSON's `updateTargetCompatibility` is `null` for it. Plugins, BOMs, and
+parent POMs are not checked: they run on the build's JDK or carry no code.
 
 ## Lockfiles and the commands Guget runs
 
