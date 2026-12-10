@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 // memRepo is a Maven repository in memory: POMs, with maven-metadata.xml
@@ -73,13 +71,6 @@ func dep(coord string, extra ...string) string {
 }
 
 func deps(ds ...string) string { return "<dependencies>" + strings.Join(ds, "") + "</dependencies>" }
-
-func noRun(t *testing.T) Runner {
-	return func(_ context.Context, cmd ecosystem.Command) ([]byte, error) {
-		t.Errorf("ran %v", cmd.Argv)
-		return nil, fmt.Errorf("no commands")
-	}
-}
 
 func TestMavenGraphFromPOMs(t *testing.T) {
 	t.Setenv("MAVEN_ARGS", "")
@@ -150,7 +141,7 @@ func TestMavenGraphFromPOMs(t *testing.T) {
 				dep("com.example:ghost:1.0"),
 			) + `<profiles><profile><id>p</id><activation><activeByDefault>true</activeByDefault></activation>` + deps(dep("com.example:prof:1.0")) + `</profile></profiles></project>`,
 	})
-	a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: noRun(t)})
+	a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	app := findProject(t, loadTree(t, a, root), "app")
 	g, err := a.Graph(context.Background(), app)
 	if err != nil {
@@ -216,7 +207,7 @@ func TestMavenGraphRepositoryFailure(t *testing.T) {
 	t.Cleanup(srv.Close)
 	root := writeTree(t, map[string]string{"pom.xml": `<project><groupId>org.acme</groupId><artifactId>app</artifactId><version>1</version>` +
 		deps(dep("com.example:alpha:1.0")) + `</project>`})
-	a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: noRun(t)})
+	a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	app := findProject(t, loadTree(t, a, root), "app")
 	if _, err := a.Graph(context.Background(), app); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Errorf("err = %v", err)
@@ -238,7 +229,7 @@ func TestMavenGraphImportCycle(t *testing.T) {
 	root := writeTree(t, map[string]string{"pom.xml": `<project><groupId>org.acme</groupId><artifactId>app</artifactId><version>1</version>` +
 		deps(dep("com.example:x:1.0"), dep("com.example:y:1.0")) + `</project>`})
 	for range 20 {
-		a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: noRun(t)})
+		a := New(Options{HTTP: srv.Client(), Central: srv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 		app := findProject(t, loadTree(t, a, root), "app")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		g, err := a.Graph(ctx, app)

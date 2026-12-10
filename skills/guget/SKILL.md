@@ -22,7 +22,7 @@ Help lists every flag a command accepts, the fields its templates can use, what 
 
 The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
-NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager only to restore a project (`npm install`, `uv sync`, `libman restore`), which also updates its lockfile, and to read a Gradle dependency graph no file holds, with `gradle dependencies`. `add`, `update`, and `remove` edit manifests only unless you pass `--restore`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
+NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager only to restore a project (`npm install`, `uv sync`, `libman restore`), which also updates its lockfile; dependency graphs come from lockfiles or guget's own resolution. `add`, `update`, and `remove` edit manifests only unless you pass `--restore`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
 
 ## Inspect, change, verify
 
@@ -52,7 +52,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
 
    A partial result (exit 7) can support inspecting declarations, but unresolved evaluation or ownership must block dependent edits.
 
-   `--framework TFM` and `--direct` narrow NuGet rows; `--framework` leaves out other ecosystems' rows. `--include-transitive` adds installed but undeclared packages (`direct: false`) in every ecosystem: from restore output for NuGet, otherwise from the lockfile or the package manager's read-only graph command. A project whose graph cannot be read adds a warning and exits 7. Outside NuGet, transitive rows are assessed through the project's own registries (private names stay private), the filters such as `--vulnerable` apply to them, and each has `paths`: up to three chains such as `express 4.17.1 > qs 6.7.0`.
+   `--framework TFM` and `--direct` narrow NuGet rows; `--framework` leaves out other ecosystems' rows. `--include-transitive` adds installed but undeclared packages (`direct: false`) in every ecosystem: from restore output for NuGet, otherwise from the lockfile or guget's own resolution (Go's `go.mod` files, Maven's POMs, and an estimate for a Gradle project without `gradle.lockfile`, whose rows have `approximate: true`). A project whose graph cannot be read adds a warning and exits 7. Outside NuGet, transitive rows are assessed through the project's own registries (private names stay private), the filters such as `--vulnerable` apply to them, and each has `paths`: up to three chains such as `express 4.17.1 > qs 6.7.0`.
 
    To fix a vulnerable transitive package, preview `update` on it; it plans the fix instead of refusing:
 
@@ -68,7 +68,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    guget why <package> --project <workspace> --format json
    ```
 
-   Each row in `paths` is one path, root first, with `direct`, `path` (`name` and `version` per step), and `chain` as text. Paths come from the lockfile or the package manager's graph command. NuGet's restored listing has no edges, so a transitive NuGet row has `path: null`; suggest `dotnet nuget why <project> <package>`. A project whose graph cannot be read is named in a warning and the command exits 7.
+   Each row in `paths` is one path, root first, with `direct`, `path` (`name` and `version` per step), and `chain` as text. Paths come from the lockfile or guget's own resolution; `approximate: true` marks an estimated Gradle graph, which build scripts can change, so say so when reporting it. NuGet's restored listing has no edges, so a transitive NuGet row has `path: null`; suggest `dotnet nuget why <project> <package>`. A project whose graph cannot be read is named in a warning and the command exits 7.
 
 2. Find what needs updating. These `list` flags fetch registry metadata and fill `updateTarget`, `vulnerable`, `advisories`, `deprecated`, and related fields:
 

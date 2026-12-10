@@ -584,3 +584,19 @@ func TestEcoGraphWhyGroupsPathsByFramework(t *testing.T) {
 		t.Fatalf("Same:\n%s", got)
 	}
 }
+
+// A tree guget estimated says so in its title and above the tree.
+func TestApproximateTreeSaysSo(t *testing.T) {
+	m, _, fake := newManagedEcosystemApp(t)
+	fake.graph.From, fake.graph.Approximate = "build.gradle and POM files", true
+	selectEcoProject(t, m, ecosystem.NPM)
+	m.focus = focusPackages
+	follow(t, m, press(m, 'T'))
+	if !m.depTree.active || m.depTree.title != "clientapp (resolved packages, from build.gradle and POM files, approximate)" {
+		t.Fatalf("T: title %q err %v", m.depTree.title, m.depTree.err)
+	}
+	content := text.Strip(m.depTree.content)
+	if !strings.Contains(content, "Approximate: guget estimated this tree") || !strings.Contains(content, "react 18.2.0") {
+		t.Errorf("T content:\n%s", content)
+	}
+}

@@ -61,6 +61,7 @@ func ecoTransitiveRows(sets []*transitiveSet, onlyPackage string, assessed bool)
 				l.row.RequestedExpression, l.row.Kind, l.row.LockfileBehind = nil, nil, false
 				l.row.setOwners(set.owner.project.Manifest, ref.Dependency().VersionOwner)
 				l.row.Paths, _ = set.paths(ref.Dep, transitivePathLimit)
+				l.row.Approximate = set.graph.Approximate
 				if l.row.Paths == nil {
 					l.row.Paths = []string{}
 				}

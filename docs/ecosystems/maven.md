@@ -6,7 +6,7 @@ and Gradle builds written in Groovy or the Kotlin DSL, with version catalogs,
 Android projects.
 
 Guget reads POMs and build scripts as files. It does not run Maven or Gradle
-to list or update packages. It runs them only to show a dependency tree and,
+to list or update packages, or to show a dependency tree. It runs Gradle only
 when you restore, to update a Gradle lockfile.
 
 ## Files Guget reads
@@ -513,11 +513,27 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 - Gradle with a `gradle.lockfile`: Guget reads every locked module from the
   lockfile, without running Gradle. The lockfile does not record what
   requires what, so the modules have no children.
-- Gradle without a lockfile: Guget runs
-  `gradle -q --console=plain :app:dependencies --configuration runtimeClasspath`
-  (`releaseRuntimeClasspath` for an Android module) and reads the tree.
-  Constraints and unresolved entries are left out. A project dependency
-  shows as its path, such as `:lib`.
+- Gradle without a lockfile: Guget estimates the runtime classpath's tree
+  itself, without running Gradle or the build's scripts, and marks it
+  approximate: `T`'s title ends in `approximate` and a note above the tree
+  says so, and in JSON a `why` row has `approximate: true`, as does a
+  transitive `list` row. Guget starts from what the project's build script
+  declares for the runtime classpath (`implementation`, `api`,
+  `runtimeOnly`, and an Android module's `release` ones), catalog entries
+  included, and from the project dependencies it declares, such as
+  `project(":lib")` or `projects.lib`, which show as their path with their
+  own declarations below them. It reads each module's Gradle Module Metadata
+  (the `.module` file) when the module was published with one, taking the
+  variant for the classpath (the Android variant in an Android project), and
+  the module's POM otherwise. Each module gets the highest version any part
+  of the tree asks for, as Gradle's conflict rule does, and constraints from
+  `platform(...)`, from a dependency on a platform, and from module
+  metadata raise versions of modules already in the tree. With the Spring
+  Boot and dependency-management plugins applied, Spring Boot's BOM, at the
+  plugin's version, sets every module's version and exclusions, as the
+  plugin does; BOMs that `dependencyManagement { imports { mavenBom } }`
+  names do too. Kotlin's `jvm` and `android` plugins, when the build script
+  applies them with a version, add `kotlin-stdlib` at that version.
 
 ## Limits
 
@@ -536,7 +552,13 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
 - A catalog library written as its own table (`[libraries.okhttp]`) is not
   removed from the catalog when its last use goes.
 - Profiles' dependencies are not listed or edited.
-- Gradle dependency trees without a lockfile need Gradle installed.
+- A Gradle tree without a lockfile is an estimate. Guget does not see what
+  plugins and convention plugins in `buildSrc` or an included build add or
+  change, `resolutionStrategy` rules, capabilities, component metadata
+  rules, or rejected versions. On spring-petclinic the estimate matched
+  `gradle dependencies` module for module; on nowinandroid, whose convention
+  plugins add many libraries, it found 50 to 100% of each module's
+  packages. Turn on dependency locking for the exact versions.
 - Maven trees do not see properties set with `-D` on Maven's command line or
   in `.mvn/maven.config`, so a profile activated only by such a property is
   left out.
@@ -570,9 +592,13 @@ first. Maven may activate a profile through a `-D` property or
 `.mvn/maven.config`, which Guget does not read. Add the profile's ID to
 `MAVEN_ARGS` as `-P<id>`, or to `<activeProfiles>` in `settings.xml`.
 
-**`T` fails with `configuration 'runtimeClasspath' not found`.** The project
-applies no Java plugin, such as a Gradle root project that only configures
-its subprojects. Open a subproject instead.
+**A Gradle `T` differs from `gradle dependencies`.** Without a
+`gradle.lockfile`, `T` is Guget's estimate from the build script and the
+published metadata. Packages that a plugin or a convention plugin adds, and
+versions its rules change, are missing or differ. Turn on [dependency
+locking](https://docs.gradle.org/current/userguide/dependency_locking.html)
+and run `./gradlew dependencies --write-locks`; `T` then shows every
+locked version.
 
 **After an add, Gradle fails with `not part of the dependency lock state`.**
 The lockfile is older than the build script. Run `guget restore`, or

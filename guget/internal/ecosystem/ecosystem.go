@@ -1144,6 +1144,11 @@ type Graph struct {
 	// From names where the graph came from: the lockfile, or the tool
 	// command guget ran, or what guget built it from ("go.mod files").
 	From string `json:"from"`
+	// Approximate is true when guget estimated the graph from what the
+	// build declares and the build itself decides it: a Gradle project
+	// without gradle.lockfile, whose build scripts and plugins can add,
+	// remove, or change packages that guget does not run.
+	Approximate bool `json:"approximate,omitempty"`
 }
 
 // Frameworks are the target frameworks g's nodes name, sorted; nil for a
@@ -1167,7 +1172,7 @@ func (g Graph) Frameworks() []string {
 func (g Graph) ForFramework(framework string) Graph {
 	in := func(frameworks []string) bool { return len(frameworks) == 0 || slices.Contains(frameworks, framework) }
 	index := make([]int, len(g.Nodes))
-	out := Graph{From: g.From}
+	out := Graph{From: g.From, Approximate: g.Approximate}
 	for i, node := range g.Nodes {
 		index[i] = -1
 		if in(node.Frameworks) {

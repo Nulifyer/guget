@@ -5,10 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
-
-	"github.com/nulifyer/guget/internal/ecosystem"
 )
 
 const verificationSHA256 = `<?xml version="1.0" encoding="UTF-8"?>
@@ -127,8 +124,7 @@ dependencies { implementation 'g:a:1.+' }
 		"buildscript-gradle.lockfile": "com.example:tool:1.5=classpath\n",
 		"settings-gradle.lockfile":    "empty=\n",
 	})
-	runner := &fakeRunner{answer: func(cmd ecosystem.Command) ([]byte, error) { return []byte("+--- g:a:1.2\n"), nil }}
-	a := New(Options{Run: runner.run})
+	a := New(Options{})
 	p := loadTree(t, a, root)[0]
 	if tool := findDep(t, p, "com.example:tool", "classpath"); tool.Resolved != "1.5" {
 		t.Errorf("classpath Resolved = %q, want the buildscript lockfile's", tool.Resolved)
@@ -148,8 +144,9 @@ dependencies { implementation 'g:a:1.+' }
 		}
 	}
 
-	// Without gradle.lockfile, the graph comes from Gradle, not from the
-	// buildscript lockfile.
+	// Without gradle.lockfile, the graph is guget's estimate, not the
+	// buildscript lockfile. No repository is declared, so the version
+	// stays as written.
 	if err := os.Remove(filepath.Join(root, "gradle.lockfile")); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +155,7 @@ dependencies { implementation 'g:a:1.+' }
 		t.Errorf("Lockfile = %s", p.Lockfile)
 	}
 	g, err := a.Graph(context.Background(), p)
-	if err != nil || !strings.HasPrefix(g.From, "gradle dependencies") {
+	if err != nil || g.From != "build.gradle and POM files" || !g.Approximate || !slices.Equal(describeGraph(g), []string{"g:a@1.+*"}) {
 		t.Errorf("Graph = %+v, %v", g, err)
 	}
 }

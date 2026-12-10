@@ -100,7 +100,7 @@ func newMavenOracle(t *testing.T) *mavenOracle {
 func (o *mavenOracle) adapter(t *testing.T) *Adapter {
 	return New(Options{
 		HTTP: o.srv.Client(), Central: o.srv.URL + "/", OSV: quietOSV(t),
-		MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Search: o.srv.URL + "/search", Run: o.env.runner(),
+		MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Search: o.srv.URL + "/search",
 	})
 }
 
@@ -352,7 +352,6 @@ func TestMavenGraphMatchesDependencyTree(t *testing.T) {
 `,
 	})
 	a := o.adapter(t)
-	a.run = noRun(t) // the graph comes from the POMs alone
 	projects := loadTree(t, a, root)
 	for _, name := range []string{"core", "app", "rules"} {
 		project := findProject(t, projects, name)

@@ -53,7 +53,7 @@ func TestMavenGraphMatchesRealProjects(t *testing.T) {
 			}
 			t.Logf("mvn dependency:tree: %v", time.Since(start).Round(time.Millisecond))
 
-			a := New(Options{MavenSettings: env.settings, Run: noRun(t)})
+			a := New(Options{MavenSettings: env.settings})
 			projects := loadTree(t, a, root)
 			compared := 0
 			for _, p := range projects {
@@ -71,8 +71,13 @@ func TestMavenGraphMatchesRealProjects(t *testing.T) {
 					t.Errorf("%s: %v", p.Manifest, err)
 					continue
 				}
+				cold := time.Since(start)
+				start = time.Now()
+				if _, err := a.Graph(context.Background(), p); err != nil {
+					t.Errorf("%s: %v", p.Manifest, err)
+				}
 				rel, _ := filepath.Rel(root, p.Manifest)
-				t.Logf("%s: %d artifacts in %v", rel, len(g.Nodes), time.Since(start).Round(time.Millisecond))
+				t.Logf("%s: %d artifacts in %v (again %v)", rel, len(g.Nodes), cold.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 				matchTree(t, rel, g, readMavenTree(t, tree))
 				compared++
 			}

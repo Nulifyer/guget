@@ -830,6 +830,10 @@ type cliPackageRow struct {
 	// project has no current project.assets.json (dotnet package list
 	// gives no paths).
 	Paths []string `json:"paths,omitempty"`
+	// Approximate marks a transitive row from a graph Guget estimated (a
+	// Gradle project without gradle.lockfile): its version and paths are
+	// Guget's estimate. Left out otherwise.
+	Approximate bool `json:"approximate,omitempty"`
 }
 
 // cliAdvisory is one known advisory of the row's version. ID, title, the

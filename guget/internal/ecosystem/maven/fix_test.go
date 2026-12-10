@@ -3,7 +3,6 @@ package maven
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,22 +17,20 @@ func TestGraphSourcesLeaveOutTheReactor(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"pom.xml":     `<project><groupId>org.acme</groupId><artifactId>root</artifactId><version>1</version><packaging>pom</packaging><modules><module>app</module><module>lib</module></modules></project>`,
 		"app/pom.xml": `<project><groupId>org.acme</groupId><artifactId>app</artifactId><version>1.0.0</version><dependencies><dependency><groupId>org.acme</groupId><artifactId>lib</artifactId><version>1.0.0</version></dependency></dependencies></project>`,
-		"lib/pom.xml": `<project><groupId>org.acme</groupId><artifactId>lib</artifactId><version>1.0.0</version></project>`,
+		"lib/pom.xml": `<project><groupId>org.acme</groupId><artifactId>lib</artifactId><version>1.0.0</version>` + deps(dep("com.example:alpha:1.2")) + `</project>`,
 	})
-	tree := "100 org.acme:app:jar:1.0.0\n200 org.acme:lib:jar:1.0.0:compile\n300 com.example:alpha:jar:1.2:compile\n400 androidx.core:core:jar:1.12.0:compile\n#\n100 200 compile\n200 300 compile\n300 400 compile\n"
-	runner := &fakeRunner{answer: func(cmd ecosystem.Command) ([]byte, error) {
-		for _, arg := range cmd.Argv {
-			if out, ok := strings.CutPrefix(arg, "-DoutputFile="); ok {
-				return nil, os.WriteFile(out, []byte(tree), 0o644)
-			}
-		}
-		return nil, errors.New("no output file")
-	}}
-	a := New(Options{MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: runner.run})
+	central, centralSrv := newMemRepo(t)
+	central.pom("com.example", "alpha", "1.2", deps(dep("androidx.core:core:1.12.0")))
+	google, googleSrv := newMemRepo(t)
+	google.pom("androidx.core", "core", "1.12.0", "")
+	a := New(Options{HTTP: centralSrv.Client(), Central: centralSrv.URL, Google: googleSrv.URL, MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	app := findProject(t, loadTree(t, a, root), "app")
 	g, err := a.Graph(context.Background(), app)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(g.Nodes) != 3 {
+		t.Errorf("graph %v", describeGraph(g))
 	}
 	want := map[string]string{"org.acme:lib": "", "com.example:alpha": a.central, "androidx.core:core": a.google}
 	for _, n := range g.Nodes {

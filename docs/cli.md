@@ -85,11 +85,12 @@ does not declare, with `direct` set to `false` and `resolvedVersion` set.
 .NET projects take these from the `project.assets.json` the last restore
 wrote, as `T` and `why` do, or from `dotnet package list --include-transitive`
 when that file is missing or out of date. Other ecosystems take them
-from the lockfile, or from the package manager's read-only graph command when
-the ecosystem keeps none in a file, such as `gradle dependencies`. Guget builds
-Go's module graph itself from `go.mod` files, and Maven's from POM files. A
-project whose graph cannot be read adds a warning and the command exits 7, as an
-unrestored .NET project does.
+from the lockfile, or from the graph Guget builds itself: Go's module graph
+from `go.mod` files, Maven's from POM files, and, for a Gradle project
+without `gradle.lockfile`, an estimate from the build script and the
+published metadata, whose rows have `approximate: true`. Guget runs no
+package manager for them. A project whose graph cannot be read adds a
+warning and the command exits 7, as an unrestored .NET project does.
 
 In ecosystems other than NuGet, transitive rows are assessed like declared
 ones, through the project's own registries: a package from a private registry
@@ -120,9 +121,9 @@ npm        web      0.0.10   optimist 0.6.1 > minimist 0.0.10
 
 A declared package is a path of one. Each project shows at most 10 paths;
 a warning says when there are more. The paths come from the same resolved
-graph `T` shows in the TUI: the lockfile, the graph Guget builds from Go's
-`go.mod` files or Maven's POM files, or `gradle dependencies` where the
-ecosystem keeps no lockfile Guget reads. A project whose graph cannot be read, such as a Python
+graph `T` shows in the TUI: the lockfile, or the graph Guget builds from Go's
+`go.mod` files, Maven's POM files, or a Gradle build script without a
+lockfile, which is an estimate. A project whose graph cannot be read, such as a Python
 project without a lockfile, is named in a warning, its declarations still
 appear as paths of one, and the command exits 7.
 
@@ -138,9 +139,11 @@ changed since its restore, is named in a warning that says how to restore it.
 
 Each JSON row has `ecosystem`, `project`, `projectPath`, `package`, `version`,
 `targetFramework` (NuGet only), `direct`, `path` (a list of `name` and
-`version`, root first), `chain` (the path as text), and `from` (the lockfile
-or command the path came from). A package no project installs gives an empty
-`paths` array and a warning.
+`version`, root first), `chain` (the path as text), `from` (the lockfile, or
+what Guget built the graph from, such as `go.mod files`, `POM files`, or
+`build.gradle and POM files`), and `approximate` (`true` when the graph is
+Guget's estimate of a Gradle project without `gradle.lockfile`). A package
+no project installs gives an empty `paths` array and a warning.
 
 ### Show the published versions of a package
 
@@ -261,6 +264,7 @@ Package rows have these fields:
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
 | `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise, and for a NuGet row read from `dotnet package list`. |
+| `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it. Left out otherwise. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |
@@ -838,9 +842,9 @@ Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md) say
 what Guget reads and writes for each. For ecosystems other than NuGet, Guget
 reads manifests and lockfiles itself and asks registries over HTTP. It runs a
-package manager only to restore a project, which also updates its lockfile,
-and to read a dependency graph no file holds, such as `gradle dependencies`
-for `--include-transitive`. The commands offer the same versions as the TUI's
+package manager only to restore a project, which also updates its lockfile.
+Dependency graphs, for `--include-transitive` and `why`, come from lockfiles or
+from Guget's own resolution. The commands offer the same versions as the TUI's
 `u` and `a`, and restore as `r` and `R` do.
 
 `--ecosystem` keeps one ecosystem, by its ID: `nuget`, `npm`, `libman`, `go`,

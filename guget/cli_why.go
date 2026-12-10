@@ -57,9 +57,13 @@ type whyRow struct {
 	// Chain is Path as text, "a 1.0 > b 2.0"; null with Path.
 	Chain *string `json:"chain"`
 	// From is where the path came from: a lockfile (project.assets.json
-	// for NuGet), "go.mod files" for Go's module graph, or the command
-	// Guget ran.
+	// for NuGet), or what Guget built the graph from ("go.mod files",
+	// "POM files", "build.gradle and POM files").
 	From *string `json:"from"`
+	// Approximate is true when Guget estimated the graph the path comes
+	// from: a Gradle project without gradle.lockfile, whose build scripts
+	// can change it.
+	Approximate bool `json:"approximate"`
 }
 
 type whyDocument struct {
@@ -240,6 +244,7 @@ func ecoWhyRows(ctx context.Context, projects []*ecoProject, packageID string) (
 					Ecosystem: string(id), Project: ecoProjectName(p), ProjectPath: p.project.Manifest,
 					Package: last.Name, Version: stringPtr(last.Version), Direct: len(path) == 1,
 					Path: steps, Chain: stringPtr(strings.Join(text, " > ")), From: stringPtr(graphSource(g)),
+					Approximate: g.Approximate,
 				}
 				if len(view.frameworks) > 0 {
 					row.TargetFramework = stringPtr(strings.Join(view.frameworks, ", "))

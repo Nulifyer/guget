@@ -33,7 +33,7 @@ func newGradleOracle(t *testing.T) *gradleOracle {
 	publishUniverse(f)
 	o := &gradleOracle{repo: f, url: srv.URL + "/", env: newGradleEnv(t)}
 	o.adapter = func(t *testing.T) *Adapter {
-		return New(Options{HTTP: srv.Client(), OSV: quietOSV(t), MavenSettings: filepath.Join(t.TempDir(), "none.xml"), Run: o.env.runner()})
+		return New(Options{HTTP: srv.Client(), OSV: quietOSV(t), MavenSettings: filepath.Join(t.TempDir(), "none.xml")})
 	}
 	return o
 }
@@ -321,9 +321,9 @@ tasks.register('latest') {
 	}
 }
 
-// TestGradleGraphMatchesGradle reads the graph of a build without locking
-// by running Gradle, checks its edges against the published POMs, then
-// turns locking on and checks the lockfile graph lists the same modules.
+// TestGradleGraphMatchesGradle estimates the graph of a build without
+// locking and compares it with the tree Gradle prints, then turns locking
+// on and checks the lockfile graph lists the same modules.
 func TestGradleGraphMatchesGradle(t *testing.T) {
 	o := newGradleOracle(t)
 	files := o.kotlinBuild(false)
@@ -335,25 +335,22 @@ func TestGradleGraphMatchesGradle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.From != "gradle dependencies --configuration runtimeClasspath" {
-		t.Errorf("From = %q", g.From)
+	if g.From != "build.gradle.kts and POM files" || !g.Approximate {
+		t.Errorf("From = %q, Approximate = %v", g.From, g.Approximate)
 	}
-	var edges, nodes []string
+	want := parseGradleTree([]byte(o.env.mustGradle(t, root, "-q", ":app:dependencies", "--configuration", "runtimeClasspath")))
+	if got, wantDesc := describeGraph(g), describeGraph(want); !slices.Equal(got, wantDesc) {
+		t.Errorf("guget\n%s\ngradle\n%s", strings.Join(got, "\n"), strings.Join(wantDesc, "\n"))
+	}
+	var nodes []string
 	for _, n := range g.Nodes {
 		nodes = append(nodes, n.Name+":"+n.Version)
-		for _, r := range n.Requires {
-			edges = append(edges, n.Name+" -> "+g.Nodes[r.Node].Name+":"+g.Nodes[r.Node].Version)
-		}
 	}
 	sort.Strings(nodes)
 	// alpha 1.2 needs beta 1.5 (from a property) and, optionally, delta
 	// 1.1, which does not reach a consumer; beta needs delta 1.0.
 	if want := []string{"com.example:alpha:1.2", "com.example:beta:1.5", "com.example:delta:1.0"}; !slices.Equal(nodes, want) {
 		t.Errorf("nodes = %v, want %v", nodes, want)
-	}
-	sort.Strings(edges)
-	if want := []string{"com.example:alpha -> com.example:beta:1.5", "com.example:beta -> com.example:delta:1.0"}; !slices.Equal(edges, want) {
-		t.Errorf("edges = %v, want %v", edges, want)
 	}
 
 	locked := o.kotlinBuild(true)
@@ -375,10 +372,10 @@ func TestGradleGraphMatchesGradle(t *testing.T) {
 	sort.Strings(lockNodes)
 	// The lockfile covers every configuration: the test classpath adds
 	// gamma.
-	want := append(slices.Clone(nodes), "com.example:gamma:3.0")
-	sort.Strings(want)
-	if !slices.Equal(lockNodes, want) || lg.From != "gradle.lockfile" {
-		t.Errorf("lockfile graph %v from %s, want %v", lockNodes, lg.From, want)
+	wantLocked := append(slices.Clone(nodes), "com.example:gamma:3.0")
+	sort.Strings(wantLocked)
+	if !slices.Equal(lockNodes, wantLocked) || lg.From != "gradle.lockfile" || lg.Approximate {
+		t.Errorf("lockfile graph %v from %s, want %v", lockNodes, lg.From, wantLocked)
 	}
 }
 

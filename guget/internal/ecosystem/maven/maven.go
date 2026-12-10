@@ -56,8 +56,6 @@ type Options struct {
 	GradleUserHome string
 	// Search overrides Maven Central's search API URL.
 	Search string
-	// Run runs Maven or Gradle for Graph; nil runs the command for real.
-	Run Runner
 }
 
 // Adapter implements ecosystem.Adapter for Maven and Gradle projects.
@@ -70,7 +68,6 @@ type Adapter struct {
 	securityXML             string
 	gradleUserHome          string
 	search                  string
-	run                     Runner
 	// meta holds each repository's answer for each artifact, by request.
 	meta *fetch.Cache[metaResult]
 	// poms holds POMs fetched by URL; a published POM does not change.
@@ -85,6 +82,8 @@ type Adapter struct {
 	creds  map[string]map[string]*credential
 	repos  map[string]projectRepos // manifest -> declared repositories
 	gradle map[string]gradleRef
+	// gradleInputs holds what each Gradle project declares, for its tree.
+	gradleInputs map[gradleRef]*gradleGraphInput
 	// aggregators maps a module POM to the innermost POM listing it in
 	// <modules>.
 	aggregators map[string]string
@@ -112,8 +111,8 @@ func New(opts Options) *Adapter {
 		fetch:   fetch.New(fetch.Options{HTTP: originBound(opts.HTTP), MaxInFlight: maxInFlight}),
 		central: withSlash(opts.Central), google: withSlash(opts.Google), portal: withSlash(opts.PluginPortal),
 		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings, securityXML: opts.MavenSettingsSecurity,
-		gradleUserHome: opts.GradleUserHome, search: opts.Search, run: opts.Run, creds: map[string]map[string]*credential{},
-		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, aggregators: map[string]string{},
+		gradleUserHome: opts.GradleUserHome, search: opts.Search, creds: map[string]map[string]*credential{},
+		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, gradleInputs: map[gradleRef]*gradleGraphInput{}, aggregators: map[string]string{},
 		maybePrivate: map[string]bool{}, answered: map[string]string{},
 		proxies: map[string]*proxyConfig{}, removed: map[string][]string{}, locks: map[string][]string{},
 	}
@@ -128,9 +127,6 @@ func New(opts Options) *Adapter {
 	}
 	if a.search == "" {
 		a.search = DefaultSearch
-	}
-	if a.run == nil {
-		a.run = runCommand
 	}
 	if a.osv == nil {
 		a.osv = osv.New(osv.Options{HTTP: opts.HTTP})

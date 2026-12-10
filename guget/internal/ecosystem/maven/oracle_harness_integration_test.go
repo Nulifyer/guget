@@ -209,7 +209,7 @@ func (e *mavenEnv) mustMvn(t *testing.T, dir string, args ...string) string {
 
 // runner runs Graph's commands with the oracle's options added after the
 // program name and its environment.
-func (e *mavenEnv) runner() Runner {
+func (e *mavenEnv) runner() cmdRunner {
 	return func(ctx context.Context, cmd ecosystem.Command) ([]byte, error) {
 		argv := slices.Clone(cmd.Argv)
 		if filepath.Base(argv[0]) == "mvn" {
@@ -282,7 +282,7 @@ func (g *gradleEnv) mustGradle(t *testing.T, dir string, args ...string) string 
 	return out
 }
 
-func (g *gradleEnv) runner() Runner {
+func (g *gradleEnv) runner() cmdRunner {
 	return func(ctx context.Context, cmd ecosystem.Command) ([]byte, error) {
 		c := exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
 		c.Dir = cmd.Dir

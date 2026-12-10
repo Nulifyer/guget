@@ -1033,10 +1033,19 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if g.From != "" {
 			title += ", from " + g.From
 		}
+		if g.Approximate {
+			title += ", approximate"
+		}
 		title += ")"
 		why := ecoGraphWhy(g, p.project.Ecosystem, selected)
 		body := func(width int, vulnerable map[int]bool) string {
 			var sb strings.Builder
+			if g.Approximate {
+				for _, line := range text.Wrap(approximateTreeNote, max(1, width)) {
+					sb.WriteString(styleMuted.Render(line) + "\n")
+				}
+				sb.WriteString("\n")
+			}
 			if why != nil {
 				sb.WriteString(renderEcoWhy(selected, why, width) + "\n")
 			}
@@ -1067,6 +1076,9 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess}
 	}
 }
+
+// approximateTreeNote heads a tree guget estimated (Graph.Approximate).
+const approximateTreeNote = "Approximate: guget estimated this tree from the build scripts and the published metadata. Gradle's plugins and build logic can add or change packages. With dependency locking, T shows the locked versions from gradle.lockfile."
 
 func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s := &m.depTree

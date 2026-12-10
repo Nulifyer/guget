@@ -329,6 +329,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 				scripts = append(scripts, b.settings)
 			}
 			repos := gradleRepos(b, gp, warn)
+			graphIn := &gradleGraphInput{}
 			for _, s := range scripts {
 				if s == nil {
 					continue
@@ -338,7 +339,12 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 						project.Dependencies = append(project.Dependencies, dep)
 					}
 				}
+				graphIn.projectDeps = append(graphIn.projectDeps, s.projectDeps()...)
+				graphIn.plugins = append(graphIn.plugins, s.appliedPlugins()...)
+				graphIn.boms = append(graphIn.boms, a.mavenBoms(b, gp, s)...)
 			}
+			graphIn.deps = project.Dependencies
+			a.setGradleInput(gradleRef{dir: b.dir, path: gp.path}, graphIn)
 			a.setRepos(gp.manifest, repos)
 			// The project's script reads the project's properties; the root
 			// script and settings read the build's.

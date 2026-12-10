@@ -1,0 +1,172 @@
+package maven
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+)
+
+// Gradle Module Metadata (the .module file Gradle publishes beside a POM,
+// https://github.com/gradle/gradle/blob/master/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md)
+// describes a module's variants: their attributes, dependencies,
+// dependency constraints, and the module a variant is available at. Gradle
+// reads it instead of the POM when the POM carries the marker comment
+// below, so guget's Gradle tree does too.
+
+// gmmMarker is the comment Gradle writes into a POM published with module
+// metadata.
+const gmmMarker = "published-with-gradle-metadata"
+
+type gmmFile struct {
+	FormatVersion string       `json:"formatVersion"`
+	Variants      []gmmVariant `json:"variants"`
+}
+
+type gmmVariant struct {
+	Name        string          `json:"name"`
+	Attributes  map[string]any  `json:"attributes"`
+	AvailableAt *gmmAvailableAt `json:"available-at"`
+	Deps        []gmmDep        `json:"dependencies"`
+	Constraints []gmmDep        `json:"dependencyConstraints"`
+}
+
+type gmmAvailableAt struct {
+	Group   string `json:"group"`
+	Module  string `json:"module"`
+	Version string `json:"version"`
+}
+
+type gmmDep struct {
+	Group   string `json:"group"`
+	Module  string `json:"module"`
+	Version struct {
+		Requires string `json:"requires"`
+		Strictly string `json:"strictly"`
+		Prefers  string `json:"prefers"`
+	} `json:"version"`
+	Excludes   []struct{ Group, Module string } `json:"excludes"`
+	Attributes map[string]any                   `json:"attributes"`
+}
+
+// spec is the version a dependency or constraint asks for: the strict
+// version, else the required one, else the preferred one.
+func (d gmmDep) spec() string {
+	switch {
+	case d.Version.Strictly != "":
+		return d.Version.Strictly
+	case d.Version.Requires != "":
+		return d.Version.Requires
+	}
+	return d.Version.Prefers
+}
+
+func attr(attrs map[string]any, name string) string {
+	s, _ := attrs[name].(string)
+	return s
+}
+
+// gmmConsumer is what the project's runtime classpath asks of a variant.
+type gmmConsumer struct {
+	android  bool
+	platform bool // the dependency asks for a platform (category platform)
+}
+
+// score rates variant v for consumer c: -1 when it does not fit, else
+// higher for a better fit, as Gradle's attribute matching prefers exact
+// matches and then compatible ones.
+func (c gmmConsumer) score(v gmmVariant) int {
+	category := attr(v.Attributes, "org.gradle.category")
+	switch {
+	case c.platform && category != "platform" && category != "enforced-platform":
+		return -1
+	case !c.platform && category != "" && category != "library":
+		return -1
+	}
+	if usage := attr(v.Attributes, "org.gradle.usage"); usage != "" && usage != "java-runtime" && usage != "java-runtime-jars" {
+		if !c.platform || usage != "java-api" {
+			return -1
+		}
+	}
+	s := 1
+	if attr(v.Attributes, "org.gradle.usage") == "java-runtime" {
+		s += 2
+	}
+	switch attr(v.Attributes, "org.jetbrains.kotlin.platform.type") {
+	case "":
+	case "androidJvm":
+		if !c.android {
+			return -1
+		}
+		s += 8
+	case "jvm":
+		s += 4
+	default:
+		return -1 // common metadata, JS, native, Wasm
+	}
+	switch attr(v.Attributes, "org.gradle.jvm.environment") {
+	case "android":
+		if !c.android {
+			return -1
+		}
+		s += 2
+	case "standard-jvm", "":
+		s++
+	default:
+		return -1
+	}
+	switch attr(v.Attributes, "com.android.build.api.attributes.BuildTypeAttr") {
+	case "", "release":
+	default:
+		s-- // debug and others, when nothing better fits
+	}
+	return s
+}
+
+// variant picks the variant of f the consumer gets, or nil.
+func (c gmmConsumer) variant(f *gmmFile) *gmmVariant {
+	best, bestScore := -1, -1
+	for i, v := range f.Variants {
+		if s := c.score(v); s > bestScore {
+			best, bestScore = i, s
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	return &f.Variants[best]
+}
+
+// moduleMetadata is g's Gradle Module Metadata from the repository that
+// served its POM, when the POM says it was published with one; nil
+// otherwise or when it cannot be read, so that the POM is used.
+func (gr *gradleResolver) moduleMetadata(ctx context.Context, repos []string, g gav) *gmmFile {
+	p, repo, err := gr.a.getPOM(ctx, repos, gr.r.creds, g.group, g.artifact, g.version)
+	if err != nil || p == nil || !bytes.Contains(p.data, []byte(gmmMarker)) {
+		return nil
+	}
+	u := strings.TrimSuffix(pomURL(repo, g.group, g.artifact, g.version), ".pom") + ".module"
+	req := fetch.Request{URL: u, Header: http.Header{"Accept": {"application/json, */*;q=0.5"}}, MaxBody: maxMetadataSize}
+	cctx := gr.a.credIn(gr.r.creds, repo).apply(ctx, &req)
+	data, err := gr.a.poms.Get(cctx, cacheKey(req), func(ctx context.Context, _ *[]byte) ([]byte, error) {
+		resp, err := gr.a.fetch.Do(ctx, req)
+		switch {
+		case fetch.IsNotFound(err):
+			return nil, nil
+		case err != nil:
+			return nil, err
+		}
+		return resp.Body, nil
+	})
+	if err != nil || data == nil {
+		return nil
+	}
+	var f gmmFile
+	if json.Unmarshal(data, &f) != nil || !strings.HasPrefix(f.FormatVersion, "1.") {
+		return nil
+	}
+	return &f
+}
