@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -98,9 +99,26 @@ func (a *Adapter) lookupJsDelivr(ctx context.Context, name string) (jsdelivrDoc,
 		return doc, err
 	})
 	if err != nil && !fetch.IsContext(err) {
+		if repo, ok := strings.CutPrefix(name, "gh/"); ok {
+			return doc, ghProblem(repo, err)
+		}
 		return doc, fmt.Errorf("jsDelivr %s: %w", name, err)
 	}
 	return doc, err
+}
+
+// ghProblem words a failure to list a GitHub repository's tags. jsDelivr
+// serves only public repositories, and answers for one it cannot find
+// (missing, or private) with 404, or with 500 "Couldn't fetch versions":
+// that is not found, not a fault to retry.
+func ghProblem(repo string, err error) error {
+	if code := fetch.StatusCode(err); code == http.StatusNotFound || code == http.StatusInternalServerError || code == http.StatusBadGateway {
+		return fmt.Errorf("jsDelivr has no GitHub repository %s (it answered %d); it serves only public repositories, so the name is wrong or the repository is private", repo, code)
+	}
+	if fetch.IsContext(err) {
+		return err
+	}
+	return fmt.Errorf("jsDelivr gh/%s: %w", repo, err)
 }
 
 // escapeName escapes each path segment of a library name, keeping the

@@ -648,3 +648,44 @@ func TestAdoptAVersionlessEntry(t *testing.T) {
 		t.Fatalf("edited: %v", err)
 	}
 }
+
+// jsDelivr GitHub libraries list their tags through jsDelivr and update
+// like other libraries; a repository jsDelivr cannot see is not found.
+func TestJsDelivrGitHubLibraries(t *testing.T) {
+	isolateLocks(t)
+	cdn := &cdnFake{
+		ghTags: map[string][]string{"twbs/bootstrap": {"5.3.3", "5.3.2", "6.0.0-alpha.1"}},
+		libs: map[string]map[string]map[string]string{ProviderJsDelivr: {
+			"gh/twbs/bootstrap@5.3.3": {"dist/css/bootstrap.css": "a"},
+		}},
+	}
+	a := cdn.serve(t)
+	root := writeTree(t, map[string]string{
+		"Web.csproj": "<Project/>",
+		"libman.json": `{"defaultProvider":"jsdelivr","libraries":[
+			{"library":"gh/twbs/bootstrap@5.3.2","destination":"wwwroot/lib/bootstrap","files":["dist/css/bootstrap.css"]},
+			{"library":"gh/acme/private-widgets@1.0.0","destination":"wwwroot/lib/widgets"}]}`,
+	})
+	p := loadOne(t, a, root)
+	if !p.Dependencies[0].Edit.Supported {
+		t.Fatalf("gh library is read-only: %+v", p.Dependencies[0])
+	}
+	results := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0]
+	if got := versionList(results[0].Versions); got != "6.0.0-alpha.1(pre) 5.3.3 5.3.2" || results[0].Err != "" {
+		t.Fatalf("versions %q err %q", got, results[0].Err)
+	}
+	if !strings.Contains(results[1].Err, "no GitHub repository acme/private-widgets") || !strings.Contains(results[1].Err, "private") {
+		t.Fatalf("private repository: %q", results[1].Err)
+	}
+	if !strings.HasPrefix(results[0].AdvisoryErr, ecosystem.NotChecked) {
+		t.Errorf("advisories: %q", results[0].AdvisoryErr)
+	}
+	info, err := a.Package(context.Background(), p, "gh/twbs/bootstrap")
+	if err != nil || len(info.Versions) != 3 {
+		t.Fatalf("package %+v, %v", info, err)
+	}
+	change, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "5.3.3"))
+	if err != nil || !strings.Contains(string(change.After), `"gh/twbs/bootstrap@5.3.3"`) {
+		t.Fatalf("update %v: %s", err, change.After)
+	}
+}

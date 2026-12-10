@@ -247,8 +247,6 @@ func loadManifest(path string) (*ecosystem.Project, []string, error) {
 				// there; u writes it (see Adopt).
 				dep.Resolved = installedBanner(dir, m, lib, name)
 			}
-		case provider == ProviderJsDelivr && strings.HasPrefix(name, "gh/"):
-			dep.Edit.Reason = "jsDelivr GitHub libraries are not supported yet"
 		case provider == ProviderCdnjs || provider == ProviderJsDelivr || provider == ProviderUnpkg:
 			dep.Edit.Supported = true
 		default:
@@ -500,6 +498,22 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					result.Versions = sharedList(ProviderCdnjs+"\x00"+dep.Name, doc.Versions, nil)
 					*npmName = doc.npmName()
 				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
+					if repo, ok := strings.CutPrefix(dep.Name, "gh/"); ok && dep.Source == ProviderJsDelivr {
+						// A GitHub repository's tags, from jsDelivr.
+						doc, err := a.lookupJsDelivr(ctx, dep.Name)
+						if err != nil {
+							result.Err = ghProblem(repo, err).Error()
+							return
+						}
+						result.Versions = sharedList(ProviderJsDelivr+"\x00"+dep.Name, doc.versionList(), nil)
+						for _, v := range result.Versions {
+							if !v.Prerelease {
+								latest = v.Version
+								break
+							}
+						}
+						return
+					}
 					if a.npm == nil {
 						result.Err = "no npm registry configured"
 						return
