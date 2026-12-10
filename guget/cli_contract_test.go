@@ -458,6 +458,11 @@ func TestListRowsAreCompleteAndSortedInBothModes(t *testing.T) {
 	if ran := calls(); len(ran) != 0 {
 		t.Fatalf("list ran dotnet: %v", ran)
 	}
+	// The hint's relative path uses forward slashes on every system, as the
+	// other paths relative to the workspace do.
+	if !strings.Contains(stderr, " --file Unrestored/Unrestored.csproj") {
+		t.Errorf("restore hint does not name Unrestored/Unrestored.csproj:\n%s", stderr)
+	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	var got []string
 	for _, line := range lines {

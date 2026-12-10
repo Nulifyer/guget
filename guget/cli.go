@@ -917,7 +917,8 @@ func (row *cliPackageRow) setOwners(reference, version string) {
 func restoreCommand(root, project string) string {
 	file := project
 	if rel, err := filepath.Rel(root, project); err == nil {
-		file = rel
+		// Relative paths use forward slashes, as relOrAbs writes them.
+		file = filepath.ToSlash(rel)
 	}
 	return "guget restore --project " + nuget.QuoteShellArg(root) + " --file " + nuget.QuoteShellArg(file)
 }
