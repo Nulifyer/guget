@@ -76,6 +76,10 @@ func isolateEcosystemHome(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CARGO_HOME", filepath.Join(home, ".cargo"))
 	t.Setenv("NPM_CONFIG_USERCONFIG", filepath.Join(home, ".npmrc"))
+	// The user's cache folder holds the lock files saves take: on Windows
+	// it is LocalAppData, which USERPROFILE does not move.
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 }
 
 // writeGoldenNPMWorkspace writes an npm workspace (a root and two members)
