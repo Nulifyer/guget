@@ -140,6 +140,11 @@ type Request struct {
 	Retry bool
 	// MaxBody overrides the client's body limit.
 	MaxBody int64
+	// Partial marks a request for part of a body (a Range header): only
+	// 206 Partial Content answers it. A server that ignores the range and
+	// answers 200 with the whole body fails with ErrRangeIgnored, and that
+	// body is not read.
+	Partial bool
 }
 
 func (r Request) method() string {
@@ -247,6 +252,11 @@ func (c *Client) once(ctx context.Context, method string, r Request) (*Response,
 			retryable: retryableStatus(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After")),
 		}
 	}
+	if r.Partial && resp.StatusCode != http.StatusPartialContent {
+		// Closing the body unread drops the connection rather than
+		// downloading what the range was meant to spare.
+		return nil, &Error{Host: host, StatusCode: resp.StatusCode, Reason: "range requests not supported", err: ErrRangeIgnored, retryAfter: -1}
+	}
 	limit := c.maxBody
 	if r.MaxBody > 0 {
 		limit = r.MaxBody
@@ -263,6 +273,10 @@ func (c *Client) once(ctx context.Context, method string, r Request) (*Response,
 	}
 	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: data}, nil
 }
+
+// ErrRangeIgnored is the error of a Partial request the server answered
+// with something other than the range asked for.
+var ErrRangeIgnored = errors.New("range ignored")
 
 // errStalled ends an attempt that made no progress for the client's timeout.
 var errStalled = errors.New("stalled")

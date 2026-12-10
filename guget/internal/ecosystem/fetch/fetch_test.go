@@ -488,3 +488,57 @@ func TestKeySeparatesCredentialsWithoutHoldingThem(t *testing.T) {
 		t.Error("the same credential gave two keys")
 	}
 }
+
+// A Partial request takes 206 Partial Content; a server that ignores the
+// range fails it with ErrRangeIgnored, and its body is not read.
+func TestPartial(t *testing.T) {
+	body := strings.Repeat("0123456789abcdef", 1<<16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ignore" {
+			r.Header.Del("Range")
+		}
+		http.ServeContent(w, r, "f", time.Time{}, strings.NewReader(body))
+	}))
+	t.Cleanup(srv.Close)
+	var read atomic.Int64
+	c, _ := fastClient(t, Options{HTTP: &http.Client{Transport: countingTransport{srv.Client().Transport, &read}}})
+	req := Request{URL: srv.URL + "/ranged", Header: http.Header{"Range": {"bytes=16-31"}}, Partial: true}
+	resp, err := c.Do(context.Background(), req)
+	if err != nil || string(resp.Body) != body[16:32] || resp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("ranged: %v, %+v", err, resp)
+	}
+	read.Store(0)
+	req.URL = srv.URL + "/ignore"
+	_, err = c.Do(context.Background(), req)
+	if !errors.Is(err, ErrRangeIgnored) || StatusCode(err) != http.StatusOK {
+		t.Fatalf("ignored: %v", err)
+	}
+	if n := read.Load(); n > 64<<10 {
+		t.Errorf("read %d bytes of %d", n, len(body))
+	}
+}
+
+// countingTransport counts the body bytes read.
+type countingTransport struct {
+	next http.RoundTripper
+	read *atomic.Int64
+}
+
+func (c countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(r)
+	if err == nil {
+		resp.Body = countingBody{resp.Body, c.read}
+	}
+	return resp, err
+}
+
+type countingBody struct {
+	io.ReadCloser
+	read *atomic.Int64
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read.Add(int64(n))
+	return n, err
+}
