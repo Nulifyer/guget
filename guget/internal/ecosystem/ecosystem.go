@@ -658,8 +658,13 @@ type RemoveRefusals interface {
 
 // Blocker is one declaration that must update first.
 type Blocker struct {
-	// Dep is the declaration's index in the project's Dependencies.
+	// Dep is the declaration's index in the project's Dependencies, or -1
+	// for a declaration of another project (Project).
 	Dep int
+	// Project and Name are set for a declaration of another project whose
+	// restore the update reaches, such as a project that references this
+	// one: Project is its manifest and Name the package it declares.
+	Project, Name string
 	// Requested is what the declaration asks for now, and Minimum the
 	// lowest version the update needs, with ">=" or ">" before it, or,
 	// without one, the requirement the declaration's version must meet in

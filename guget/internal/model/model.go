@@ -419,13 +419,29 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 	for _, cr := range consumers {
 		c, to := cr.ref, cr.to
 		for _, b := range ub.Blockers(c.Project.Project, c.Dep, to) {
-			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
-				continue
+			if blocker, ok := blockerOf(c, b); ok && !slices.Contains(out, blocker) {
+				out = append(out, blocker)
 			}
-			out = append(out, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest})
 		}
 	}
 	return out
+}
+
+// blockerOf is the adapter's b for c's update as the row model words it:
+// a declaration of c's project by its index, or one of another project
+// the update reaches by that project's manifest. Projects sharing a
+// version entry may report the same declaration; callers keep one.
+func blockerOf(c Ref, b ecosystem.Blocker) (Blocker, bool) {
+	out := Blocker{Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest}
+	switch {
+	case b.Project != "" && b.Name != "":
+		out.Name, out.Project = b.Name, b.Project
+	case b.Dep >= 0 && b.Dep < len(c.Project.Dependencies):
+		out.Name = c.Project.Dependencies[b.Dep].Name
+	default:
+		return Blocker{}, false
+	}
+	return out, true
 }
 
 // nameKey is how the ecosystem tells package names apart: NuGet IDs ignore

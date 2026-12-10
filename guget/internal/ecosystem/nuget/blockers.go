@@ -1,10 +1,12 @@
 package nuget
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
@@ -32,7 +34,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, sources, err := a.workspace, a.sources, a.sourcesErr
+	workspace, references, sources, err := a.workspace, a.projectRefs, a.sources, a.sourcesErr
 	a.mu.Unlock()
 	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
 		return nil
@@ -59,19 +61,41 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
 		out = blockersFor(project, p, d.Name, candidate.DependencyGroups)
 	}
-	// The installed packages whose own dependencies cap the move.
-	for _, limit := range Limits(p, d.Name, want, func(id string) *feed.PackageInfo {
-		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(p.FilePath))
+	return append(out, a.limitBlockers(project, d.Name, want, sharers, workspace, references, sources)...)
+}
+
+// limitBlockers are the installed packages whose own dependencies cap the
+// move of packageID to want in every restore it reaches from the projects
+// sharing the declaration's version (GraphLimits): a reference of the
+// project's own by its index, another project's by its manifest and name.
+func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers, workspace []*msbuild.ParsedProject, references map[string][]string, sources nugetconfig.Workspace) []ecosystem.Blocker {
+	infoFor := func(owner *msbuild.ParsedProject, id string) *feed.PackageInfo {
+		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(owner.FilePath))
 		if !ok {
 			return nil
 		}
 		return metadata.Info
-	}) {
-		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
-			return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, limit.Name)
-		})
-		if at >= 0 {
-			out = append(out, ecosystem.Blocker{Dep: at, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit})
+	}
+	var out []ecosystem.Blocker
+	seen := map[string]bool{}
+	for _, sharer := range sharers {
+		for _, limit := range GraphLimits(workspace, references, sharer, packageID, want, infoFor) {
+			key := OwnerKey(filepath.Clean(limit.Project)) + "\x00" + strings.ToLower(limit.Name)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			b := ecosystem.Blocker{Dep: -1, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: limit.Project, Name: limit.Name}
+			if sameFile(limit.Project, project.Manifest) {
+				at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+					return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, limit.Name)
+				})
+				if at < 0 {
+					continue
+				}
+				b.Dep, b.Project, b.Name = at, "", ""
+			}
+			out = append(out, b)
 		}
 	}
 	return out
@@ -90,11 +114,106 @@ func Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, 
 	if !to.IsValid() {
 		return nil
 	}
+	return limitsIn(p, sortedFrameworks(p), packageID, to, false, infoFor)
+}
+
+// GraphLimits are Limits over every restore an update of packageID in p
+// reaches, so that a cap split across a ProjectReference is found: the
+// restore of p and, unless p's reference is private (PrivateAssets all),
+// of every project that references p, directly or through others. Each
+// of those restores reads its own references and, except private ones,
+// those of every project it references, directly or through others, for
+// its own target frameworks. A project referencing a test library that
+// has AutoFixture.AutoNSubstitute 4.18.1 caps NSubstitute below 6.0.0 in
+// the library's references (NuGet's NU1107 in the referencing project),
+// and a test project with NSubstitute is capped by AutoNSubstitute in a
+// library it references (NU1608). Each Need names the project whose
+// reference it is (Need.Project), once. projects are the workspace's
+// project files and references their ProjectReferences. infoFor gives a
+// package's metadata from a project's own sources, or nil.
+func GraphLimits(projects []*msbuild.ParsedProject, references map[string][]string, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, infoFor func(project *msbuild.ParsedProject, id string) *feed.PackageInfo) []Need {
+	if !to.IsValid() {
+		return nil
+	}
+	byKey := make(map[string]*msbuild.ParsedProject, len(projects))
+	for _, project := range projects {
+		byKey[OwnerKey(filepath.Clean(project.FilePath))] = project
+	}
+	self := OwnerKey(filepath.Clean(p.FilePath))
+	// The restores the update reaches: p's own, and those of the projects
+	// that reference it.
+	roots := []*msbuild.ParsedProject{p}
+	if !privateReference(p, packageID) {
+		for _, project := range projects {
+			if OwnerKey(filepath.Clean(project.FilePath)) == self {
+				continue
+			}
+			if slices.ContainsFunc(references[project.FilePath], func(path string) bool { return OwnerKey(filepath.Clean(path)) == self }) {
+				roots = append(roots, project)
+			}
+		}
+	}
+	var out []Need
+	seen := map[string]bool{}
+	add := func(needs []Need) {
+		for _, need := range needs {
+			key := OwnerKey(filepath.Clean(need.Project)) + "\x00" + strings.ToLower(need.Name)
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, need)
+			}
+		}
+	}
+	for _, root := range roots {
+		frameworks := sortedFrameworks(root)
+		add(limitsIn(root, frameworks, packageID, to, false, func(id string) *feed.PackageInfo { return infoFor(root, id) }))
+		for _, path := range references[root.FilePath] {
+			project := byKey[OwnerKey(filepath.Clean(path))]
+			if project == nil {
+				continue
+			}
+			add(limitsIn(project, frameworks, packageID, to, true, func(id string) *feed.PackageInfo { return infoFor(project, id) }))
+		}
+	}
+	return out
+}
+
+// privateReference reports whether p's reference to packageID stays in
+// p's own restore (PrivateAssets all), so it reaches no project that
+// references p.
+func privateReference(p *msbuild.ParsedProject, packageID string) bool {
+	for ref := range p.Packages {
+		if strings.EqualFold(ref.Name, packageID) {
+			return isPrivate(ref)
+		}
+	}
+	return false
+}
+
+// isPrivate reports whether ref flows to no project that references its
+// project: PrivateAssets all.
+func isPrivate(ref msbuild.PackageReference) bool {
+	for _, asset := range strings.Split(ref.PrivateAssets, ";") {
+		if strings.EqualFold(strings.TrimSpace(asset), "all") {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedFrameworks(p *msbuild.ParsedProject) []framework.TargetFramework {
 	frameworks := p.TargetFrameworks.ToSlice()
 	slices.SortFunc(frameworks, func(a, b framework.TargetFramework) int { return strings.Compare(a.String(), b.String()) })
+	return frameworks
+}
+
+// limitsIn are Limits for p's references, judged for frameworks, leaving
+// out private references when skipPrivate (a project another builds
+// against, whose private references stay in its own restore).
+func limitsIn(p *msbuild.ParsedProject, frameworks []framework.TargetFramework, packageID string, to nugetversion.SemVer, skipPrivate bool, infoFor func(id string) *feed.PackageInfo) []Need {
 	var refs []msbuild.PackageReference
 	for ref := range p.Packages {
-		if !strings.EqualFold(ref.Name, packageID) {
+		if !strings.EqualFold(ref.Name, packageID) && (!skipPrivate || !isPrivate(ref)) {
 			refs = append(refs, ref)
 		}
 	}
@@ -123,7 +242,7 @@ func Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, 
 		if !capped {
 			continue
 		}
-		need := Need{Name: ref.Name, Requested: requested, Limit: packageID + " " + limit}
+		need := Need{Name: ref.Name, Requested: requested, Limit: packageID + " " + limit, Project: p.FilePath}
 		for i := at - 1; i >= 0; i-- { // newest first: the oldest newer one first
 			v := info.Versions[i]
 			if v.Unlisted || v.SemVer.IsPreRelease() && !installed.IsPreRelease() {
@@ -216,6 +335,9 @@ type Need struct {
 	// Limit is what Name allows of the package that would move, when it
 	// caps the update and no version lifts the cap (Limits).
 	Limit string
+	// Project is the file of the project whose reference it is, for
+	// Limits and GraphLimits.
+	Project string
 }
 
 // Needs applies Blockers' rule to p, for an update of packageID to a

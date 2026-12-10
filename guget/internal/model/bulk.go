@@ -117,10 +117,9 @@ func bulkMoveOf(sharers *sharers, ref Ref, to string) BulkMove {
 			continue
 		}
 		for _, b := range ub.Blockers(c.Project.Project, c.Dep, ecosystem.PublishedVersion{Version: to}) {
-			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
-				continue
+			if need, ok := blockerOf(c, b); ok && !slices.Contains(move.Needs, need) {
+				move.Needs = append(move.Needs, need)
 			}
-			move.Needs = append(move.Needs, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest})
 		}
 	}
 	return move
