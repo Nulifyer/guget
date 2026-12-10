@@ -510,6 +510,12 @@ func ecoFileTargets(projects []*ecoProject, root string, files []string) (matche
 			// A .NET project file is NuGet's, though LibMan reads the
 			// client libraries beside it.
 			if isProjectFile(filepath.Base(p.project.Manifest)) {
+				// A project with only copies in wwwroot/lib has no
+				// libman.json yet; add names the one it creates.
+				if p.project.Ecosystem == ecosystem.LibMan && filepath.Join(filepath.Dir(filepath.Clean(p.project.Manifest)), "libman.json") == abs {
+					matched[raw] = append(matched[raw], p)
+					found = true
+				}
 				continue
 			}
 			if filepath.Clean(p.project.Manifest) == abs {

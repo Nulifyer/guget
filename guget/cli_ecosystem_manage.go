@@ -62,6 +62,12 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	targets, projects, warnings := route.targets, route.projects, route.warnings
 	name, version := args.positionals[0], args.value("version", "")
 	first := targets[0]
+	if index, ok := adoptable(first, name); ok {
+		if len(targets) > 1 {
+			return mutationPlan{}, inv.fail(ExitUsage, "%s in %s is a copy guget adds to its manifest as it is; add it to one --file at a time", name, ecoProjectName(first))
+		}
+		return r.planEcoAdoptCommand(ctx, inv, doc, route, index)
+	}
 	displayName := first.adapter.Info().DisplayName
 	if _, ok := first.adapter.Versioning().Compare(version, version); version != "" && !ok {
 		return mutationPlan{}, inv.fail(ExitUsage, "invalid --version %q: not a %s version", version, displayName)
@@ -157,6 +163,55 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		pending.addName(p.project.Manifest, name, kinds[i])
 	}
 	return r.finishEcoEdit(inv, doc, plan, projects, warnings, pending), ExitSuccess
+}
+
+// adoptable is the dependency of p named name that its adapter can adopt
+// (ecosystem.Adopter): a LibMan library copied into wwwroot/lib, or a
+// libman.json entry with no version.
+func adoptable(p *ecoProject, name string) (int, bool) {
+	adopter, ok := p.adapter.(ecosystem.Adopter)
+	if !ok {
+		return 0, false
+	}
+	for i, dep := range p.project.Dependencies {
+		if samePackage(p.project.Ecosystem, dep.Name, name) {
+			if _, ok := adopter.AdoptOffer(p.project, i); ok {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// planEcoAdoptCommand plans add for a package the target has as a copy, or
+// declares with no version: the adapter adds it to the manifest as the
+// files on disk are (ecosystem.Adopter), at --version or the version the
+// files show, and refuses when they are not the registry's. It asks the
+// registries about the name, which the user named on the command line.
+func (r *cliRuntime) planEcoAdoptCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute, index int) (mutationPlan, ExitCode) {
+	args := inv.args
+	p := route.targets[0]
+	if args.value("source", "") != "" {
+		return mutationPlan{}, inv.fail(ExitUsage, "--source does not apply to %s: guget takes it from the provider whose files match the copy", args.positionals[0])
+	}
+	adopter := p.adapter.(ecosystem.Adopter)
+	if offer, _ := adopter.AdoptOffer(p.project, index); offer.Version == "" && args.value("version", "") == "" {
+		return mutationPlan{}, inv.fail(ExitUsage, "no file of %s shows its version; pass --version", args.positionals[0])
+	}
+	adoption, err := adopter.Adopt(ctx, p.project, index, args.value("version", ""))
+	if err != nil {
+		if ctx.Err() != nil {
+			return mutationPlan{}, ExitInterrupted
+		}
+		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", logging.RedactCredentials(err.Error()))
+	}
+	var plan ecoChangePlan
+	plan.addTo(p, adoption.Changes, "add reference", adoption.Name, adoption.Version)
+	doc.Changes = append(doc.Changes, plan.rows...)
+	pending := pendingChanges{}
+	pending.addName(p.project.Manifest, adoption.Name, p.project.Dependencies[index].Kind)
+	warnings := append(route.warnings, adoption.Notes...)
+	return r.finishEcoEdit(inv, doc, plan, route.projects, warnings, pending), ExitSuccess
 }
 
 // planEcoRemoveCommand plans deleting each declaration of PACKAGE in
