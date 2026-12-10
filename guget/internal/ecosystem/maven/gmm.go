@@ -148,11 +148,28 @@ func (gr *gradleResolver) moduleMetadata(ctx context.Context, repos []string, g 
 	if err != nil || p == nil || !bytes.Contains(p.data, []byte(gmmMarker)) {
 		return nil
 	}
-	u := strings.TrimSuffix(pomURL(repo, g.group, g.artifact, g.version), ".pom") + ".module"
-	req := fetch.Request{URL: u, Header: http.Header{"Accept": {"application/json, */*;q=0.5"}}, MaxBody: maxMetadataSize}
-	cctx := gr.a.credIn(gr.r.creds, repo).apply(ctx, &req)
-	data, err := gr.a.poms.Get(cctx, cacheKey(req), func(ctx context.Context, _ *[]byte) ([]byte, error) {
-		resp, err := gr.a.fetch.Do(ctx, req)
+	f, err := gr.a.moduleFile(ctx, repo, gr.a.credIn(gr.r.creds, repo), g)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+// moduleURL is where repo keeps g's Gradle Module Metadata: beside its
+// POM, as <artifact>-<version>.module.
+func moduleURL(repo string, g gav) string {
+	return strings.TrimSuffix(pomURL(repo, g.group, g.artifact, g.version), ".pom") + ".module"
+}
+
+// moduleFile is g's Gradle Module Metadata from repo, asked with cred
+// (nil for none). It is nil, with no error, when repo has none or it is
+// not a format guget reads. A published file does not change, so the
+// answer, found or not, is kept as POMs are.
+func (a *Adapter) moduleFile(ctx context.Context, repo string, cred *credential, g gav) (*gmmFile, error) {
+	req := fetch.Request{URL: moduleURL(repo, g), Header: http.Header{"Accept": {"application/json, */*;q=0.5"}}, MaxBody: maxMetadataSize}
+	cctx := cred.apply(ctx, &req)
+	data, err := a.poms.Get(cctx, cacheKey(req), func(ctx context.Context, _ *[]byte) ([]byte, error) {
+		resp, err := a.fetch.Do(ctx, req)
 		switch {
 		case fetch.IsNotFound(err):
 			return nil, nil
@@ -162,11 +179,11 @@ func (gr *gradleResolver) moduleMetadata(ctx context.Context, repos []string, g 
 		return resp.Body, nil
 	})
 	if err != nil || data == nil {
-		return nil
+		return nil, err
 	}
 	var f gmmFile
 	if json.Unmarshal(data, &f) != nil || !strings.HasPrefix(f.FormatVersion, "1.") {
-		return nil
+		return nil, nil
 	}
-	return &f
+	return &f, nil
 }

@@ -189,6 +189,11 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		// copies keepFlavour makes, by flavour.
 		list      []ecosystem.PublishedVersion
 		flavoured map[string][]ecosystem.PublishedVersion
+		// java reads the .module files of the versions u considers, for
+		// the projects whose Java release guget knows; javaLists holds
+		// the lists it marks, by flavour and release.
+		java      *javaProbe
+		javaLists map[javaListKey][]ecosystem.PublishedVersion
 	}
 	type use struct {
 		i, j int
@@ -279,6 +284,43 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}(k)
 	}
 	wg.Wait()
+	// The versions of each list as Assess reports them, before Java is
+	// checked: the job's list, with other flavours unlisted.
+	flavoured := func(jb *job, dep ecosystem.Dependency) []ecosystem.PublishedVersion {
+		if jb.list == nil {
+			jb.list = publishedVersions(jb.versions)
+			jb.flavoured = map[string][]ecosystem.PublishedVersion{}
+			jb.java = newJavaProbe(jb.answered, a.credIn(jb.creds, jb.answered), jb.group, jb.artifact)
+			jb.javaLists = map[javaListKey][]ecosystem.PublishedVersion{}
+		}
+		current := dep.Resolved
+		if current == "" {
+			current = Versioning{}.Floor(dep.EffectiveSpec)
+		}
+		f := flavour(current)
+		list, ok := jb.flavoured[f]
+		if !ok {
+			list = keepFlavour(jb.list, f)
+			jb.flavoured[f] = list
+		}
+		return list
+	}
+	// Each version u considers is checked against the Java release of
+	// the project that declares the dependency.
+	for _, u := range uses {
+		dep := projects[u.i].Dependencies[u.j]
+		release := projectJava(projects[u.i])
+		if u.job.err != nil || release == 0 || !javaChecked(dep) {
+			continue
+		}
+		list := flavoured(u.job, dep)
+		wg.Add(1)
+		go func(jb *job, list []ecosystem.PublishedVersion, dep ecosystem.Dependency, release int) {
+			defer wg.Done()
+			jb.java.probe(withProxy(ctx, jb.proxy), a, list, dep, release)
+		}(u.job, list, dep, release)
+	}
+	wg.Wait()
 	var audit []advisoryUse
 	for _, u := range uses {
 		result := &out[u.i][u.j]
@@ -292,19 +334,15 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			result.Source = u.job.answered
 		}
 		a.noteAnswered(dep.Name, u.job.answered)
-		if u.job.list == nil {
-			u.job.list = publishedVersions(u.job.versions)
-			u.job.flavoured = map[string][]ecosystem.PublishedVersion{}
-		}
-		current := dep.Resolved
-		if current == "" {
-			current = Versioning{}.Floor(dep.EffectiveSpec)
-		}
-		f := flavour(current)
-		list, ok := u.job.flavoured[f]
-		if !ok {
-			list = keepFlavour(u.job.list, f)
-			u.job.flavoured[f] = list
+		list := flavoured(u.job, dep)
+		if release := projectJava(projects[u.i]); release != 0 && javaChecked(dep) && len(list) > 0 {
+			key := javaListKey{&list[0], release}
+			marked, ok := u.job.javaLists[key]
+			if !ok {
+				marked = u.job.java.withJava(list, release)
+				u.job.javaLists[key] = marked
+			}
+			list = marked
 		}
 		result.Versions = list
 		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
@@ -322,6 +360,13 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	}
 	a.assessAdvisories(ctx, audit, out)
 	return out
+}
+
+// javaListKey names a version list marked for one Java release: the
+// flavoured list it marks, by its first element, and the release.
+type javaListKey struct {
+	list    *ecosystem.PublishedVersion
+	release int
 }
 
 // notChecked explains why a dependency's advisories were not checked.

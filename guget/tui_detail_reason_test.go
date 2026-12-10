@@ -68,3 +68,29 @@ func TestDetailNotOfferedNamesThePlatform(t *testing.T) {
 		}
 	}
 }
+
+// A Maven version whose Gradle Module Metadata needs a newer Java than the
+// project builds for is explained with the adapter's sentence, from the
+// assessment through the row.
+func TestDetailNotOfferedNamesTheJavaRelease(t *testing.T) {
+	project := &model.Project{
+		Project: ecosystem.Project{
+			Ecosystem: ecosystem.Maven, Manifest: "/w/app/pom.xml", Platforms: []string{"11"},
+			Dependencies: []ecosystem.Dependency{{Name: "com.example:lib", Spec: "2.0.0", EffectiveSpec: "2.0.0", Resolved: "2.0.0", Source: "https://repo1.maven.org/maven2/", Edit: ecosystem.EditSupport{Supported: true}}},
+		},
+		Adapter: maven.New(maven.Options{}),
+		Assessments: []ecosystem.Assessment{{Advisories: []ecosystem.Advisory{}, Versions: []ecosystem.PublishedVersion{
+			{Version: "3.0.0", Compat: ecosystem.Incompatible, Reason: "3.0.0 needs Java 17, but this project builds for Java 11."},
+			{Version: "2.1.0", Compat: ecosystem.Compatible},
+			{Version: "2.0.0"},
+		}}},
+	}
+	row := model.NewRow([]model.Ref{{Project: project, Dep: 0}}, updates.CompatibleStable)
+	if row.Update != "2.1.0" || row.Offer.Limit != updates.LimitPlatform {
+		t.Fatalf("update %q, limit %q", row.Update, row.Offer.Limit)
+	}
+	got := text.Strip(renderDetailNotOffered(row, 200))
+	if !strings.Contains(got, "3.0.0 needs Java 17, but this project builds for Java 11. v shows the versions this project can use.") {
+		t.Errorf("not offered:\n%s", got)
+	}
+}
