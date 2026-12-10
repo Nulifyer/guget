@@ -132,22 +132,20 @@ func packHints(keys []kv, width int) [][]kv {
 	return lines
 }
 
-// hintDropOrder is the order hints give way in when the footer's height is
-// fixed; ? help, and esc and q, which stop and quit, never do.
-var hintDropOrder = []string{"/", "^u/^a", "n", "T", "t/T", "^r", "d", "v", "o/O", "tab/↑↓", "tab", "↑↓", "enter"}
+// hintDropOrder is the order hints give way in when they do not fit the
+// footer's one row: first the keys the help overlay explains, last the
+// update and change keys.
+var hintDropOrder = []string{"o/O", "n", "t/T", "T", "^r", "tab/↑↓", "tab", "↑↓", "enter", "[ ]", "l", "/", "d", "v", "^u/^a", "a/A"}
 
-// shortHintRows is the most key hint rows a short terminal gives up.
-const shortHintRows = 3
+// keptHints never give way: help, which lists every key, and the keys
+// that go back, stop, and quit.
+var keptHints = []string{"?", "esc", "q"}
 
-// shortTerminal reports whether the terminal is too short to keep hint rows
-// that the focused panel does not use.
-func (m *App) shortTerminal() bool { return m.ctx.Height < 24 }
-
-// footerHints are the key hint lines. Their height is that of the tallest
-// panel's hints, so moving the focus between panels does not resize them;
-// hints that do not fit give way. A short terminal keeps no blank rows for
-// another panel's hints: the height is the focused panel's, at most
-// shortHintRows.
+// footerHints are the key hints: one row on the main screen whatever the
+// focus, so the panels keep their height when the focus moves or a
+// command starts. Hints that do not fit give way in hintDropOrder, then
+// from the front, except keptHints. An overlay's hints and the
+// full-screen log's keep their own rows.
 func (m *App) footerHints() [][]kv {
 	keys := m.footerKeys()
 	w := m.layoutWidth() - 4
@@ -155,30 +153,22 @@ func (m *App) footerHints() [][]kv {
 	if m.overlayActive() || m.compactLogs() {
 		return lines
 	}
-	// The reference ends with the longer quit keys, so the footer keeps
-	// its height when a command starts or ends.
-	reference := func(focus focusPanel) []kv {
-		return append(m.panelKeys(focus), kv{"esc", "stop"}, kv{"q", "quit"})
-	}
-	height := len(packHints(reference(m.focus), w))
-	if m.shortTerminal() {
-		height = min(height, shortHintRows)
-	} else {
-		for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-			height = max(height, len(packHints(reference(focus), w)))
-		}
-	}
 	for _, drop := range hintDropOrder {
-		if len(lines) <= height {
+		if len(lines) <= 1 {
 			break
 		}
 		keys = slices.DeleteFunc(keys, func(pair kv) bool { return pair.k == drop })
 		lines = packHints(keys, w)
 	}
-	for len(lines) < height {
-		lines = append(lines, nil)
+	for len(lines) > 1 {
+		i := slices.IndexFunc(keys, func(pair kv) bool { return !slices.Contains(keptHints, pair.k) })
+		if i < 0 {
+			break
+		}
+		keys = slices.Delete(keys, i, i+1)
+		lines = packHints(keys, w)
 	}
-	return lines
+	return lines[:1]
 }
 
 // overlayActive reports whether an overlay owns the footer.

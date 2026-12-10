@@ -1306,13 +1306,10 @@ The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
 While a command runs, `q quit` becomes `esc stop · q quit`.
 
 On a NuGet selection, the footer is the one described above for NuGet. The
-footer keeps one height, that of the panel with the most hints, as you move
-between panels and rows, so the panels do not resize. In a workspace with
-several ecosystems, that is the height of the NuGet footer; hints that do not
-fit are left out, and `?` help always stays. A terminal under 24 rows has no
-room to spare: there the footer takes only the rows the focused panel's hints
-need, at most three, and the panels grow or shrink by a row or two as the
-focus moves.
+key hints take one row whatever the focus, so the panels do not resize. Hints
+that do not fit are left out, in this order: `o/O`, `n`, `t/T`, `T`, `^r`,
+the navigation keys, `/`, `d`, `v`, `^u/^a`, and `a/A`. `?` help, which lists
+every key, and `esc` and `q` always stay.
 
 When a narrow Projects panel cannot show a project's whole name, it drops the
 file extension, then keeps the last dot-separated part of the name whole and

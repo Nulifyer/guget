@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,36 +341,34 @@ func TestNarrowPanelDoesNotWrapItsBorderOrHeading(t *testing.T) {
 	}
 }
 
-// A short terminal keeps no blank hint rows for another panel's hints, and
-// the Projects panel still tells sibling projects apart.
-func TestShortTerminalKeepsNoBlankHintRows(t *testing.T) {
+// The key hints take one row at every width and focus, and keep help and
+// quit; the frame keeps the terminal's height.
+func TestKeyHintsTakeOneRow(t *testing.T) {
 	m, _ := shownApp(t)
-	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 20})
-	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-		m.focus = focus
-		m.relayout()
-		hints := m.footerHints()
-		if len(hints) > shortHintRows {
-			t.Errorf("focus %v: %d hint rows", focus, len(hints))
-		}
-		for i, line := range hints {
-			if len(line) == 0 {
-				t.Errorf("focus %v: hint row %d is blank of %d", focus, i, len(hints))
+	for _, size := range [][2]int{{70, 20}, {100, 30}, {137, 40}, {200, 50}} {
+		m.HandleEvent(ui.ResizeEvent{Width: size[0], Height: size[1]})
+		for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail, focusLog} {
+			m.focus = focus
+			m.relayout()
+			hints := m.footerHints()
+			if len(hints) != 1 || len(hints[0]) == 0 {
+				t.Errorf("%v focus %v: %d hint rows", size, focus, len(hints))
+				continue
+			}
+			var keys []string
+			for _, pair := range hints[0] {
+				keys = append(keys, pair.k)
+			}
+			if !slices.Contains(keys, "?") || !slices.Contains(keys, "q") {
+				t.Errorf("%v focus %v: hints %v lack ? or q", size, focus, keys)
+			}
+			if m.footerLines() != 2 {
+				t.Errorf("%v focus %v: footer has %d rows", size, focus, m.footerLines())
+			}
+			if lines := strings.Split(m.Render().Content, "\n"); len(lines) != size[1] {
+				t.Errorf("%v focus %v: frame has %d rows", size, focus, len(lines))
 			}
 		}
-		if lines := strings.Split(m.Render().Content, "\n"); len(lines) != 20 {
-			t.Errorf("focus %v: frame has %d rows", focus, len(lines))
-		}
-	}
-	// A taller terminal keeps the tallest panel's height for every focus.
-	m.HandleEvent(ui.ResizeEvent{Width: 70, Height: 30})
-	heights := map[int]bool{}
-	for _, focus := range []focusPanel{focusProjects, focusPackages, focusDetail} {
-		m.focus = focus
-		heights[m.footerLines()] = true
-	}
-	if len(heights) != 1 {
-		t.Errorf("70x30: footer height changes with focus: %v", heights)
 	}
 }
 
