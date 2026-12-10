@@ -65,6 +65,14 @@ func renderDetailNotOffered(mr model.Row, w int) string {
 				why = mr.StableReason
 			}
 		}
+		if mr.StableUnusable() {
+			// a would write it all the same; point to what works.
+			users := "this project"
+			if len(mr.Refs) > 1 {
+				users = "these projects"
+			}
+			action = "v shows the versions " + users + " can use."
+		}
 		if rewritable {
 			paragraphs = append(paragraphs, why+" "+action)
 		}

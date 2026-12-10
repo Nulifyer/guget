@@ -415,8 +415,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 				status = msg.summary
 			}
 			if msg.written > 0 {
-				if !m.shownLog(logging.LevelInfo, "Saved: "+strings.TrimPrefix(status, "✓ ")) {
-					logging.Info("Saved: %s", strings.TrimPrefix(status, "✓ "))
+				saved := "Saved: " + strings.TrimPrefix(strings.TrimPrefix(status, "✓ "), "▲ ")
+				if !m.shownLog(logging.LevelInfo, saved) {
+					logging.Info("%s", saved)
 				}
 			} else if !m.shownLog(logging.LevelInfo, status) {
 				logging.Info("%s", status)

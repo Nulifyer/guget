@@ -111,6 +111,13 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
+	if !useStable && e.Update == "" && !pastHold && scope != scopeAll && e.StableUnusable() {
+		// a's version would not work here: point to the versions that do,
+		// not to a.
+		head := "Nothing newer for "
+		rest := "; v shows the versions " + e.usersWord() + " can use" + m.moreUpdatesNote(row.name, useStable)
+		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
+	}
 	if !useStable && e.Update == "" && !pastHold && scope != scopeAll {
 		// The reason comes first and the name gives way, so a narrow row
 		// still says why.

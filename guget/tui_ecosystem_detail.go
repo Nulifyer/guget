@@ -527,7 +527,10 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		}
 		keyWrites = append(keyWrites, keyWrite{keys, uTarget, false})
 	}
-	if e.Stable != "" && e.Stable != uTarget {
+	// a's version is not offered when the projects' platforms cannot use
+	// it: v shows the versions they can.
+	unusable := e.StableUnusable() && e.Stable != uTarget
+	if e.Stable != "" && e.Stable != uTarget && !unusable {
 		keyWrites = append(keyWrites, keyWrite{"a", e.Stable, true})
 	}
 	var moves, writes []string
@@ -579,6 +582,10 @@ func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Depen
 		text += "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
 	case len(writes) > 0:
 		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
+	case unusable && len(files) == 1:
+		text += "v shows the versions " + e.usersWord() + " can use. Only " + files[0] + " changes."
+	case unusable:
+		text += "v shows the versions " + e.usersWord() + " can use, and edits " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	case len(files) > 1:
 		text += "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
 	default:

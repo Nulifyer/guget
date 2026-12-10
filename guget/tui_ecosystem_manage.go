@@ -362,6 +362,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	}
 	projects := m.eco.projects
 	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
+	// What a (or v) wrote that a project's platforms cannot use: the
+	// status says so, as the detail did before.
+	unusable := up.unusableNote()
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
@@ -408,6 +411,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 			}
 			if pinned > 0 {
 				summary += "; select a project to update a pin"
+			}
+			if changed > 0 && unusable != "" {
+				summary = "▲ " + strings.TrimPrefix(summary, "✓ ") + "; " + unusable
 			}
 			if changed > 0 {
 				summary += hint

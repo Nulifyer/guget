@@ -143,12 +143,18 @@ func (r *ecoRow) notOfferedWhy() string {
 		return "within " + r.Dep.EffectiveSpec
 	}
 	if r.Offer.LatestCompat == ecosystem.Incompatible || r.project().adapter.Info().UpdatePastSpec {
-		if len(r.refs) > 1 {
-			return "that these projects can use"
-		}
-		return "that this project can use"
+		return "that " + r.usersWord() + " can use"
 	}
 	return "within " + r.Dep.EffectiveSpec
+}
+
+// usersWord names the row's projects: "this project", or "these projects"
+// for a row that covers several.
+func (r *ecoRow) usersWord() string {
+	if len(r.refs) > 1 {
+		return "these projects"
+	}
+	return "this project"
 }
 
 // versioning is the version rules of the row's ecosystem.

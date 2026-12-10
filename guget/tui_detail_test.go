@@ -135,7 +135,7 @@ func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 		t.Errorf("update %q (%v) from %q; want 2.0.0, major, from 1.0.0", o.Update, o.UpdateChange, mr.Current)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
-	if !strings.Contains(detail, "Newer version not offered 3.0.0 is not usable by every target framework of the affected projects. Press a to update to it anyway.") {
+	if !strings.Contains(detail, "Newer version not offered 3.0.0 is not usable by every target framework of the affected projects. v shows the versions this project can use.") {
 		t.Errorf("detail does not explain the skipped version: %s", detail)
 	}
 }

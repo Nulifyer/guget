@@ -17,7 +17,8 @@ import (
 // These changes since were made on purpose and recorded again: the footer
 // keeps the height of the tallest panel's hints, so the Projects frames
 // end in an empty hint row above panels one row shorter; the detail
-// panel says "Press a to update to it anyway"; opening the workspace
+// panel and status line point to v, "v shows the versions this project
+// can use", where a's version is not usable; opening the workspace
 // no longer says "✓ reloaded from disk", which only Ctrl+R says; esc
 // no longer quits, so the key row ends "q quit"; the footer says u/U
 // update/all projects and a/A stable/all projects, and adds ^u/^a update

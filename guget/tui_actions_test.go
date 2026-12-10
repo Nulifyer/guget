@@ -542,7 +542,7 @@ func TestQuickUpdateExplainsUnavailableActions(t *testing.T) {
 			prepare func(*App)
 			want    string
 			isErr   bool
-		}{"no compatible version", func(*App) {}, "Nothing newer that this project can use; a updates A to 9.0.0", false},
+		}{"no compatible version", func(*App) {}, "Nothing newer for A; v shows the versions this project can use", false},
 		struct {
 			name    string
 			prepare func(*App)

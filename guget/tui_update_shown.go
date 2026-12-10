@@ -176,6 +176,22 @@ func (p shownUpdatePlan) riskText() string {
 	return strings.Join(parts, " · ")
 }
 
+// wrapParts lays out "a · b" in width: one line when it fits, otherwise
+// each part on lines of its own, wrapped at words. Empty gives nothing.
+func wrapParts(s string, width int) []string {
+	if s == "" {
+		return nil
+	}
+	if style.Width(s) <= width {
+		return []string{s}
+	}
+	var lines []string
+	for _, part := range strings.Split(s, " · ") {
+		lines = append(lines, strings.Split(wordWrap(part, width), "\n")...)
+	}
+	return lines
+}
+
 // skippedText is "3 pinned, 2 read-only", or "".
 func (p shownUpdatePlan) skippedText() string {
 	var parts []string
@@ -1102,8 +1118,9 @@ func (s *confirmShown) Render() string {
 		styleSubtle.Render(truncate(m.countsText(plan.counts), innerW)),
 		styleSubtle.Render(truncate(target+", "+where, innerW)),
 	}
-	if risk := plan.riskText(); risk != "" {
-		lines = append(lines, styleYellow.Render(truncate(risk, innerW)))
+	for _, line := range wrapParts(plan.riskText(), innerW) {
+		// Wrapped, not cut: the compatibility count follows the majors.
+		lines = append(lines, styleYellow.Render(line))
 	}
 	if skipped := plan.skippedText(); skipped != "" {
 		lines = append(lines, styleYellow.Render(truncate("Skipped: "+skipped, innerW)))

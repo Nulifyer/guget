@@ -592,6 +592,14 @@ type Info struct {
 	ListPlatforms bool
 }
 
+// UnusablePlatforms is an adapter that can name which of a project's
+// Platforms cannot use a version: NuGet's target frameworks that none of
+// the version's frameworks support. guget says so after a writes such a
+// version.
+type UnusablePlatforms interface {
+	UnusableBy(project Project, to PublishedVersion) []string
+}
+
 // UpdateBlockers is an adapter that knows, from a version's declared
 // dependencies, which other packages a project must update before it can
 // take that version: NuGet compares a version's dependency group for each

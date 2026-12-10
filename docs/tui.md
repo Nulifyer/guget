@@ -1006,9 +1006,12 @@ fits. A Go module stays on its major version, since a newer major is another
 module path.
 
 When the only newer version is one the project cannot use, `u` writes nothing
-and says so, for example `Nothing newer that this project can use; a updates
-react to 19.3.1`. The detail panel then shows **Newer version not offered**
-and why.
+and points to `v`, for example `Nothing newer for react; v shows the versions
+this project can use`. The detail panel then shows **Newer version not
+offered** and why, and its **Updating** section does not offer `a` either.
+`a` still writes that version when pressed; the status line then says what
+cannot use it, for example `▲ Updated Microsoft.EntityFrameworkCore to 11.0.1
+(1 file); net6.0 cannot use 11.0.1`.
 
 After an update the cursor keeps its row, as it does for a NuGet package. When
 the updated package moves down a list sorted by status, the next package comes

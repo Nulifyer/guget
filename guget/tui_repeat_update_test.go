@@ -72,7 +72,7 @@ func TestRepeatedUpdatePressesWorkDownTheStatusSortedList(t *testing.T) {
 		t.Fatalf("versions=%v", versions)
 	}
 	// Nothing is left: further presses report it and write nothing.
-	if press() != nil || m.ctx.Saving || m.packages.cursor != 0 || !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer that this project can use; a updates") {
+	if press() != nil || m.ctx.Saving || m.packages.cursor != 0 || !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A; v shows the versions this project can use") {
 		t.Fatalf("cursor=%d status=%q", m.packages.cursor, m.ctx.StatusLine)
 	}
 }
@@ -140,7 +140,8 @@ func TestUpdatePressDuringReloadLeavesTheStatusRow(t *testing.T) {
 // A row the key cannot update stops the progress there: repeated presses
 // stay on it with its reason, and how many updates the list still has,
 // and touch no other row. A's only newer
-// version is for net9.0, so u has nothing to write and says what a would.
+// version is for net9.0, so u has nothing to write and points to v, not
+// to a.
 func TestRepeatedUpdatePressesStayOnARowTheyCannotUpdate(t *testing.T) {
 	packages := actionTestPackages()
 	packages[0].versions = []goldenFeedVersion{{version: "9.0.0", frameworks: []string{"net9.0"}}}
@@ -148,7 +149,7 @@ func TestRepeatedUpdatePressesStayOnARowTheyCannotUpdate(t *testing.T) {
 	m.selectPackageByName("A")
 	for range 5 {
 		if m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', IsRepeat: true})) != nil || m.ctx.Saving || selectedActionPackage(m) != "A" ||
-			m.ctx.StatusLine != "Nothing newer that this project can use; a updates A to 9.0.0 · 2 more updates above" {
+			m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use · 2 more updates above" {
 			t.Fatalf("selected=%s status=%q", selectedActionPackage(m), m.ctx.StatusLine)
 		}
 	}
@@ -219,12 +220,12 @@ func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	}
 	// A pin already at the target is not reported as skipped: u has
-	// nothing to write, and says what a would.
+	// nothing to write, and points to v.
 	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[2.0.0]"/></ItemGroup></Project>`)
 	reloadActionApp(t, m, messages)
 	selectAllProjectsForTest(t, m)
 	m.selectPackageByName("A")
-	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.StatusLine != "Nothing newer that these projects can use; a updates A to 3.0.0" {
+	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'u'})); cmd != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions these projects can use" {
 		t.Fatalf("status=%q", m.ctx.StatusLine)
 	}
 }

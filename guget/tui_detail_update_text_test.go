@@ -41,8 +41,8 @@ func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
 // An update the package manager makes in the lockfile alone says so: the
 // lockfile moves and the manifest keeps its requirement. u's target stays
 // inside the requirement here because serde 2.0.0 needs a newer Rust; the
-// move waits for r. The a key, which leaves the requirement, rewrites the
-// manifest alone, and r brings the lockfile along.
+// move waits for r. The text does not offer a's 2.0.0, which this project's
+// Rust cannot build.
 func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"Cargo.toml": moveManifest,
@@ -53,14 +53,13 @@ func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
 	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
 	for _, want := range []string{
 		"Press u to move Cargo.lock to 1.0.200 with the next r; Cargo.toml stays 1.0.190.",
-		"Press a to rewrite 1.0.190 to 2.0.0. Only Cargo.toml changes. Then r runs cargo update --workspace && cargo fetch to update Cargo.lock.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("text lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "u to rewrite") {
-		t.Errorf("text says u rewrites the manifest:\n%s", got)
+	if strings.Contains(got, "u to rewrite") || strings.Contains(got, "a to rewrite") {
+		t.Errorf("text says u rewrites the manifest, or offers a's unusable version:\n%s", got)
 	}
 }
 

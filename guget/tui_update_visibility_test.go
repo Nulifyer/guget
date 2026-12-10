@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ui"
+	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
@@ -102,7 +103,8 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 }
 
 // With nothing newer the project can use, Available offers only what a
-// would write, and u says so and names it.
+// would write, and u points to v instead of naming a version no framework
+// of the project can use.
 func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 	for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible} {
 		m := visibilityApp(t, policy, "1.0.0", "2.0.0@net9.0", "3.0.0@net9.0")
@@ -110,7 +112,7 @@ func TestQuickUpdateNamesWhatThePolicyLookedFor(t *testing.T) {
 			t.Fatalf("%s: icon %s available %q", policy, row.statusIcon(), availableVersionText(row))
 		}
 		m.updatePackage(false, scopeSelected)
-		if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer that this project can use; a updates A to 3.0.0") {
+		if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A; v shows the versions this project can use") {
 			t.Fatalf("%s status %q", policy, m.ctx.StatusLine)
 		}
 	}
@@ -184,5 +186,62 @@ func TestCtrlAQuestionSaysWhatWillNotRestore(t *testing.T) {
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Mod: ui.ModCtrl}))
 	if frame := text.Strip(m.confirmShown.Render()); strings.Contains(frame, "major") || strings.Contains(frame, "support") {
 		t.Fatalf("ctrl+u question:\n%s", frame)
+	}
+}
+
+// When a's version is one the project's frameworks cannot use, nothing
+// steers to a: the status line, Newer version not offered, and Updating
+// point to v. When a writes it all the same, the status says which
+// framework cannot use it.
+func TestUnusableStableVersionPointsToV(t *testing.T) {
+	m, messages, path := newActionTestAppFeed(t, netProject("A", "1.0.0"), []goldenFeedPackage{testFeedPackage("A", "1.0.0", "2.0.0@net9.0")})
+	m.selectPackageByName("A")
+	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(selectedRow(m)))), " ")
+	for _, want := range []string{
+		"2.0.0 is not usable by every target framework of the affected projects. v shows the versions this project can use.",
+		"Updating v shows the versions this project can use. Only App.csproj changes.",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q:\n%s", want, detail)
+		}
+	}
+	if strings.Contains(detail, "Press a") || strings.Contains(detail, "a to rewrite") {
+		t.Errorf("detail names a:\n%s", detail)
+	}
+	if m.updatePackage(false, scopeSelected) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
+		t.Fatalf("u status %q", m.ctx.StatusLine)
+	}
+	executeActionCmd(t, m, m.updatePackage(true, scopeSelected))
+	finishActionReload(t, m, messages)
+	if want := "▲ Updated A to 2.0.0 (1 file); net8.0 cannot use 2.0.0"; !strings.HasPrefix(m.ctx.StatusLine, want) {
+		t.Fatalf("a status %q, want %q", m.ctx.StatusLine, want)
+	}
+	if !strings.Contains(readFile(t, path), `Version="2.0.0"`) {
+		t.Fatalf("a did not write 2.0.0:\n%s", readFile(t, path))
+	}
+}
+
+// Ctrl+A's risk line wraps instead of cutting the compatibility count.
+func TestCtrlAQuestionWrapsItsRiskLine(t *testing.T) {
+	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "1.5.0@net8.0", "3.0.0@net9.0")
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Mod: ui.ModCtrl}))
+	if !m.confirmShown.active {
+		t.Fatalf("ctrl+a did not ask: %q", m.ctx.StatusLine)
+	}
+	// The reviewer's workspace: 18 majors, 7 targets their projects'
+	// frameworks cannot use.
+	m.confirmShown.plan.rows = make([]packageRow, 18)
+	m.confirmShown.plan.majors, m.confirmShown.plan.unusable = 18, 7
+	m.confirmShown.plan.platforms = []string{"net48", "net6.0", "net8.0"}
+	frame := text.Strip(m.confirmShown.Render())
+	words := strings.Join(strings.FieldsFunc(frame, func(r rune) bool { return r == ' ' || r == '\n' || r == '│' }), " ")
+	if !strings.Contains(words, "18 of 18 are major updates 7 do not support what their projects declare") || strings.Contains(frame, "...") {
+		t.Fatalf("question:\n%s", frame)
+	}
+	for _, line := range strings.Split(frame, "\n") {
+		if w := style.Width(line); w > 80 {
+			t.Fatalf("line of %d cells:\n%s", w, frame)
+		}
 	}
 }

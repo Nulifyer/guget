@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -254,4 +255,48 @@ func (up *ecoUpdate) holdRefusal(rel func(string) string) string {
 		return fmt.Sprintf("%s is pinned at %q, a range Guget cannot rewrite; edit %s by hand to go past it", dep.Name, dep.EffectiveSpec, rel(owner))
 	}
 	return ""
+}
+
+// unusableNote says which platforms of the projects up writes cannot use
+// what it writes, after a or a version picked with v: "net6.0 cannot use
+// 11.0.1", or "" when every one can or guget cannot tell. An adapter that
+// names platforms (NuGet's target frameworks) names them; otherwise the
+// project's manifest stands for them.
+func (up ecoUpdate) unusableNote() string {
+	var who, versions []string
+	for i, ref := range up.edited {
+		p := ref.project
+		if ref.index >= len(p.assessments) || i >= len(up.versions) {
+			continue
+		}
+		version := up.versions[i]
+		v := p.adapter.Versioning()
+		for _, pv := range p.assessments[ref.index].Versions {
+			if c, ok := v.Compare(pv.Version, version); !ok || c != 0 || pv.Compat != ecosystem.Incompatible || pv.WarnOnly {
+				continue
+			}
+			names := []string{filepath.Base(p.project.Manifest)}
+			if checker, ok := p.adapter.(ecosystem.UnusablePlatforms); ok {
+				if platforms := checker.UnusableBy(p.project, pv); len(platforms) > 0 {
+					names = platforms
+				}
+			}
+			for _, name := range names {
+				if !slices.Contains(who, name) {
+					who = append(who, name)
+				}
+			}
+			if !slices.Contains(versions, version) {
+				versions = append(versions, version)
+			}
+			break
+		}
+	}
+	if len(who) == 0 {
+		return ""
+	}
+	if len(versions) == 1 {
+		return joinAnd(who) + " cannot use " + versions[0]
+	}
+	return joinAnd(who) + " cannot use the versions written"
 }

@@ -66,7 +66,7 @@ func TestQuickUpdateTreatsShortVersionAsCurrent(t *testing.T) {
 	if cmd := m.updatePackage(false, scopeSelected); cmd != nil {
 		t.Fatal("an update to the version already requested scheduled work")
 	}
-	if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer that this project can use") {
+	if !strings.HasPrefix(m.ctx.StatusLine, "Nothing newer for A") {
 		t.Fatalf("status = %q", m.ctx.StatusLine)
 	}
 	if readFile(t, path) != before {

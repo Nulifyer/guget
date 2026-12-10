@@ -223,6 +223,13 @@ func (r *Row) OffersUpdate() bool {
 	return r.Update != "" || (r.Stable != "" && r.Offer.LatestCompat != ecosystem.Incompatible)
 }
 
+// StableUnusable reports whether a's version is one the project's
+// platforms cannot use: the TUI then points to v, which shows the versions
+// they can, instead of naming a.
+func (r *Row) StableUnusable() bool {
+	return r.Stable != "" && r.Offer.LatestCompat == ecosystem.Incompatible
+}
+
 // UpdateTo is what u writes, or with stable what a writes: empty when that
 // version is not newer than Current.
 func (r *Row) UpdateTo(stable bool) string {

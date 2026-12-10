@@ -80,10 +80,11 @@ func New(opts Options) *Adapter {
 }
 
 var (
-	_ ecosystem.PackageManager = (*Adapter)(nil)
-	_ ecosystem.UpdateBlockers = (*Adapter)(nil)
-	_ ecosystem.RemoveRefusals = (*Adapter)(nil)
-	_ ecosystem.Refresher      = (*Adapter)(nil)
+	_ ecosystem.PackageManager    = (*Adapter)(nil)
+	_ ecosystem.UpdateBlockers    = (*Adapter)(nil)
+	_ ecosystem.UnusablePlatforms = (*Adapter)(nil)
+	_ ecosystem.RemoveRefusals    = (*Adapter)(nil)
+	_ ecosystem.Refresher         = (*Adapter)(nil)
 )
 
 // UseParsed hands the next Load projects the caller has already parsed with
