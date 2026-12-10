@@ -772,11 +772,18 @@ type cliPackageRow struct {
 	VersionOwner     *string  `json:"versionOwner"`
 	TargetFramework  *string  `json:"targetFramework"`
 	TargetFrameworks []string `json:"targetFrameworks"`
-	Direct           bool     `json:"direct"`
-	Implicit         bool     `json:"implicit"`
-	EditSupported    bool     `json:"editSupported"`
-	EditReason       *string  `json:"editReason"`
-	Locked           bool     `json:"locked"`
+	// Platform is what the project declares it runs on, against which
+	// updateTarget is judged, named the same way in every ecosystem
+	// (model.PlatformLabel): NuGet's target frameworks ("net8.0", or every
+	// framework the reference applies to once assessed), "node >=18",
+	// "python >=3.8", "rust 1.70", "go 1.20". Null when the project
+	// declares none, or its ecosystem has no such check.
+	Platform      *string `json:"platform"`
+	Direct        bool    `json:"direct"`
+	Implicit      bool    `json:"implicit"`
+	EditSupported bool    `json:"editSupported"`
+	EditReason    *string `json:"editReason"`
+	Locked        bool    `json:"locked"`
 	// Locked marks an exact pin (ecosystem.Dependency.Pinned) in every
 	// ecosystem: NuGet and Maven "[1.2.3]", Cargo "=1.2.3", Python
 	// "===1.2.3", Gradle strictly or "1.2.3!!". update --all skips it.
@@ -808,15 +815,21 @@ type cliPackageRow struct {
 	// package metadata is fetched (--metadata, --outdated, --vulnerable,
 	// --deprecated), and stay so for PackageDownload rows and packages whose
 	// metadata could not be fetched.
-	UpdateTarget              *string       `json:"updateTarget"`
-	UpdateTargetCompatibility *string       `json:"updateTargetCompatibility"`
-	LatestStable              *string       `json:"latestStable"`
-	LatestVersion             *string       `json:"latestVersion"`
-	Vulnerable                *bool         `json:"vulnerable"`
-	Advisories                []cliAdvisory `json:"advisories"`
-	Deprecated                *bool         `json:"deprecated"`
-	DeprecationReasons        []string      `json:"deprecationReasons"`
-	AlternatePackage          *string       `json:"alternatePackage"`
+	UpdateTarget              *string `json:"updateTarget"`
+	UpdateTargetCompatibility *string `json:"updateTargetCompatibility"`
+	// UpdateTargetLimit says why updateTarget is older than latestStable,
+	// or why there is none while latestStable is newer, in every
+	// ecosystem (updates.Limit): platform, unchecked, hold, constraints,
+	// or range. Null when nothing holds the update back, and under the
+	// stable update target.
+	UpdateTargetLimit  *string       `json:"updateTargetLimit"`
+	LatestStable       *string       `json:"latestStable"`
+	LatestVersion      *string       `json:"latestVersion"`
+	Vulnerable         *bool         `json:"vulnerable"`
+	Advisories         []cliAdvisory `json:"advisories"`
+	Deprecated         *bool         `json:"deprecated"`
+	DeprecationReasons []string      `json:"deprecationReasons"`
+	AlternatePackage   *string       `json:"alternatePackage"`
 	// MetadataError says the registry could not answer for this row;
 	// AdvisoryError says advisories could not be checked (vulnerable is
 	// then null). Other ecosystems only; NuGet reports failed sources in
@@ -891,7 +904,7 @@ func newPackageRow(project *msbuild.ParsedProject, packageID, framework string) 
 	}
 	return cliPackageRow{
 		Ecosystem: string(ecosystem.NuGet), Project: project.FileName, ProjectPath: project.FilePath, Package: packageID,
-		TargetFramework: stringPtr(framework), TargetFrameworks: frameworks,
+		TargetFramework: stringPtr(framework), TargetFrameworks: frameworks, Platform: stringPtr(framework),
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
 	}
 }

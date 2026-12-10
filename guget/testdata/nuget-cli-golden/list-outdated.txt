@@ -25,6 +25,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -41,6 +42,7 @@ stdout:
       "source": null,
       "updateTarget": "2.0.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "2.0.0",
       "latestVersion": "2.0.0",
       "vulnerable": false,
@@ -66,6 +68,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -82,6 +85,7 @@ stdout:
       "source": null,
       "updateTarget": "8.0.1",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "8.0.1",
       "latestVersion": "8.0.1",
       "vulnerable": false,
@@ -107,6 +111,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -123,6 +128,7 @@ stdout:
       "source": null,
       "updateTarget": "1.2.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.2.0",
       "latestVersion": "1.2.0",
       "vulnerable": false,
@@ -148,6 +154,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -164,6 +171,7 @@ stdout:
       "source": null,
       "updateTarget": "1.0.1",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.0.1",
       "latestVersion": "1.0.1",
       "vulnerable": false,
@@ -189,6 +197,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -205,6 +214,7 @@ stdout:
       "source": null,
       "updateTarget": "10.0.0-rc.1.25451.107",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": null,
       "latestVersion": "10.0.0-rc.1.25451.107",
       "vulnerable": false,
@@ -230,6 +240,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -246,6 +257,7 @@ stdout:
       "source": null,
       "updateTarget": "2.0.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "2.0.0",
       "latestVersion": "2.0.0",
       "vulnerable": false,
@@ -271,6 +283,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -287,6 +300,7 @@ stdout:
       "source": null,
       "updateTarget": "1.2.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.2.0",
       "latestVersion": "2.0.0-beta.1",
       "vulnerable": false,
@@ -312,6 +326,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -328,6 +343,7 @@ stdout:
       "source": null,
       "updateTarget": "1.2.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.2.0",
       "latestVersion": "2.0.0-beta.1",
       "vulnerable": false,
@@ -353,6 +369,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -369,6 +386,7 @@ stdout:
       "source": null,
       "updateTarget": "1.1.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.1.0",
       "latestVersion": "1.1.0",
       "vulnerable": true,
@@ -405,6 +423,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -421,6 +440,7 @@ stdout:
       "source": null,
       "updateTarget": "2.0.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "2.0.0",
       "latestVersion": "2.0.0",
       "vulnerable": false,

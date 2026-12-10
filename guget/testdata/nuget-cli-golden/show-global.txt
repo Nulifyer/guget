@@ -23,6 +23,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -39,6 +40,7 @@ stdout:
       "source": null,
       "updateTarget": null,
       "updateTargetCompatibility": null,
+      "updateTargetLimit": null,
       "latestStable": null,
       "latestVersion": null,
       "vulnerable": null,

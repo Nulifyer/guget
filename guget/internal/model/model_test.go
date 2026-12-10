@@ -595,3 +595,21 @@ func TestBuildCarriesAdapterReasons(t *testing.T) {
 		t.Errorf("quiet: withheld %q %q", r.Withheld, r.WithheldReason)
 	}
 }
+
+func TestPlatformLabel(t *testing.T) {
+	for _, tc := range []struct {
+		project ecosystem.Project
+		want    string
+	}{
+		{ecosystem.Project{Ecosystem: ecosystem.NPM, Platforms: []string{"node >=18.0.0"}}, "node >=18.0.0"},
+		{ecosystem.Project{Ecosystem: ecosystem.PyPI, Platforms: []string{">=3.8"}}, "python >=3.8"},
+		{ecosystem.Project{Ecosystem: ecosystem.Cargo, Platforms: []string{"1.70"}}, "rust 1.70"},
+		{ecosystem.Project{Ecosystem: ecosystem.Go, Platforms: []string{"go 1.20", "toolchain go1.21.0"}}, "go 1.20, toolchain go1.21.0"},
+		{ecosystem.Project{Ecosystem: ecosystem.NuGet, Platforms: []string{"net48", "net8.0"}}, "net48, net8.0"},
+		{ecosystem.Project{Ecosystem: ecosystem.Maven}, ""},
+	} {
+		if got := model.PlatformLabel(tc.project); got != tc.want {
+			t.Errorf("%s %q: %q, want %q", tc.project.Ecosystem, tc.project.Platforms, got, tc.want)
+		}
+	}
+}

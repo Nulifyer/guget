@@ -67,6 +67,9 @@ type PackageAssessment struct {
 	LatestStable *feed.PackageVersion
 	// LatestVersion is the newest listed version, prerelease or not.
 	LatestVersion *feed.PackageVersion
+	// Limit says why Target is older than LatestStable's update, or why
+	// there is none (updates.Offer.Limit).
+	Limit updates.Limit
 	// Installed are the distinct versions the scope uses, oldest first.
 	// Unknown versions (an unresolved float) are left out.
 	Installed []nugetversion.SemVer
@@ -109,6 +112,7 @@ func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, fram
 			a.Target = a.Candidate
 		}
 	}
+	a.Limit = o.Limit
 	a.Latest = listedVersion(info, o.Latest)
 	if a.Latest != nil && o.LatestUpdate != "" {
 		a.LatestTarget = a.Latest

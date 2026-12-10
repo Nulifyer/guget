@@ -426,8 +426,9 @@ func publishedVersions(versions []indexVersion) []ecosystem.PublishedVersion {
 // withRustCompat is list with each version's Compat judged against the
 // rust-version of every package in the workspace (rust), as Cargo's
 // resolver 3 weighs them: Incompatible when the version's rust-version
-// does not fit every one of them, CompatUnknown otherwise, since a version
-// that states none may still need a newer Rust. Cargo applies the
+// does not fit every one of them, with a Reason that names both;
+// Compatible when it states one that fits; CompatUnknown when it states
+// none, since it may still need a newer Rust. Cargo applies the
 // workspace's rust-versions to every dependency, including those of a
 // member that declares none (see resolve_with_previous in cargo's
 // ops/resolve.rs).
@@ -438,17 +439,22 @@ func publishedVersions(versions []indexVersion) []ecosystem.PublishedVersion {
 // CompatUnknown, so that updates.Choose offers what Cargo would lock.
 // allows reports whether the requirement lets a version in.
 //
-// It returns list itself, shared, when no version is marked.
+// It returns list itself, shared, when no version states a rust-version.
 func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, rust []rustVersion, allows func(version string) bool) []ecosystem.PublishedVersion {
 	tooNew := map[string]string{}
+	fits := map[string]bool{}
 	for i := range versions {
-		if need := versions[i].rustVersion; need != nil {
-			if misfit, ok := firstMisfit(*need, rust); ok {
-				tooNew[versions[i].raw] = fmt.Sprintf("%s needs Rust %s, but this workspace's rust-version is %s.", versions[i].raw, need, misfit)
-			}
+		need := versions[i].rustVersion
+		if need == nil {
+			continue
+		}
+		if misfit, ok := firstMisfit(*need, rust); ok {
+			tooNew[versions[i].raw] = fmt.Sprintf("%s needs Rust %s, but this workspace's rust-version is %s.", versions[i].raw, need, misfit)
+		} else {
+			fits[versions[i].raw] = true
 		}
 	}
-	if len(tooNew) == 0 {
+	if len(tooNew) == 0 && len(fits) == 0 {
 		return list
 	}
 	fallback := true
@@ -460,15 +466,12 @@ func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, 
 	}
 	out := make([]ecosystem.PublishedVersion, len(list))
 	copy(out, list)
-	marked := false
 	for i := range out {
 		if reason, needsNewer := tooNew[out[i].Version]; needsNewer && !(fallback && allows(out[i].Version)) {
 			out[i].Compat, out[i].Reason = ecosystem.Incompatible, reason
-			marked = true
+		} else if fits[out[i].Version] {
+			out[i].Compat = ecosystem.Compatible
 		}
-	}
-	if !marked {
-		return list
 	}
 	return out
 }

@@ -266,6 +266,16 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 			}
 		}
 		assessment := assessPackage(info, []msbuild.PackageReference{ref}, frameworks, policy)
+		if frameworks.Len() > 0 {
+			// The limit the target was judged against: every framework
+			// the reference applies to.
+			names := make([]string, 0, frameworks.Len())
+			for f := range frameworks {
+				names = append(names, f.String())
+			}
+			slices.Sort(names)
+			row.Platform = stringPtr(strings.Join(names, ", "))
+		}
 		// Report what restore reports for the row's project: its
 		// NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply.
 		if project := projects[row.ProjectPath]; project != nil {
@@ -286,6 +296,7 @@ func setAssessmentFields(row *cliPackageRow, a PackageAssessment) {
 	if a.Target != nil {
 		row.UpdateTargetCompatibility = stringPtr(compatibilityLabel(a.CandidateCompatibility))
 	}
+	row.UpdateTargetLimit = stringPtr(string(a.Limit))
 	row.LatestStable, row.LatestVersion = version(a.LatestStable), version(a.LatestVersion)
 	vulnerable, deprecated := a.Vulnerable(), a.Deprecated()
 	row.Vulnerable, row.Deprecated = &vulnerable, &deprecated

@@ -25,6 +25,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -41,6 +42,7 @@ stdout:
       "source": null,
       "updateTarget": null,
       "updateTargetCompatibility": null,
+      "updateTargetLimit": null,
       "latestStable": "1.0.0",
       "latestVersion": "1.0.0",
       "vulnerable": false,
@@ -68,6 +70,7 @@ stdout:
       "targetFrameworks": [
         "net8.0"
       ],
+      "platform": "net8.0",
       "direct": true,
       "implicit": false,
       "editSupported": true,
@@ -84,6 +87,7 @@ stdout:
       "source": null,
       "updateTarget": "1.1.0",
       "updateTargetCompatibility": "compatible",
+      "updateTargetLimit": null,
       "latestStable": "1.1.0",
       "latestVersion": "1.1.0",
       "vulnerable": true,

@@ -354,16 +354,16 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	}
 
 	// Platforms is the project's own rust-version, inherited or not. Compat
-	// marks the versions that need a newer Rust, unless the configuration
-	// says "allow".
+	// marks the versions that need a newer Rust, and those that state one
+	// that fits, unless the configuration says "allow".
 	type view struct{ platforms, compat string }
 	wantCompat := map[string]view{
-		"app":      {"1.70", "4.5.20:incompatible 4.0.32:unknown"},
-		"solo":     {"1.80", "4.5.20:unknown 4.0.32:unknown"},
+		"app":      {"1.70", "4.5.20:incompatible 4.0.32:compatible"},
+		"solo":     {"1.80", "4.5.20:compatible 4.0.32:compatible"},
 		"allow":    {"1.62", "4.5.20:unknown 4.0.32:unknown"},
-		"v2":       {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
-		"fallback": {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
-		"inherit":  {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
+		"v2":       {"1.62", "4.5.20:incompatible 4.0.32:compatible"},
+		"fallback": {"1.62", "4.5.20:incompatible 4.0.32:compatible"},
+		"inherit":  {"1.62", "4.5.20:incompatible 4.0.32:compatible"},
 	}
 	for i, p := range projects {
 		w, ok := wantCompat[p.Name]
@@ -474,9 +474,9 @@ func TestAssessRustVersionFallback(t *testing.T) {
 	// outside the requirement, still needs a newer Rust. new and bare
 	// follow old's 1.62 too.
 	want := map[string]struct{ candidate, compat string }{
-		"old":  {"4.6.0", "5.0.0:incompatible 4.6.0:unknown 4.5.20:incompatible 4.0.32:unknown"},
-		"new":  {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:unknown"},
-		"bare": {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:unknown"},
+		"old":  {"4.6.0", "5.0.0:incompatible 4.6.0:unknown 4.5.20:incompatible 4.0.32:compatible"},
+		"new":  {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:compatible"},
+		"bare": {"4.0.32", "5.0.0:incompatible 4.6.0:incompatible 4.5.20:incompatible 4.0.32:compatible"},
 	}
 	seen := 0
 	for i, p := range projects {

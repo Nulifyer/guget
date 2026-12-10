@@ -338,6 +338,9 @@ Guget follows Cargo's version rules:
   whose index entry names no Rust version fits any. When no package in the
   workspace declares a `rust-version`, nothing is checked: Cargo then uses
   the installed `rustc`, and Guget does not ask `rustc` for its version.
+  The detail panel names the Rust version a newer crate needs, and the
+  JSON's `updateTargetLimit` is `platform` with `platform` such as
+  `rust 1.70`.
 - How this relates to Cargo: Cargo's resolver weighs `rust-version` by
   default only under resolver 3 (`resolver = "3"`, or a root package on
   edition 2024 or later). Resolvers 1 and 2 ignore it unless

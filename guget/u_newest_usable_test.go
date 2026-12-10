@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -294,5 +295,42 @@ func TestCLIUpdateAllPrintsEachRestoreHintOnce(t *testing.T) {
 	}
 	if hints == 0 {
 		t.Errorf("no restore hint:\n%s", stderr)
+	}
+}
+
+// list's JSON says, in fields every ecosystem fills, which platform the
+// update target was judged against and why it stops below the latest:
+// express 6 needs a newer Node.js, chalk's ~ range is held, and react
+// and lodash are held back by nothing.
+func TestListReportsWhyTheTargetIsBelowTheLatest(t *testing.T) {
+	root := npmCLIWorkspace(t)
+	code, stdout, stderr := runHermetic(t, "list", "--metadata", "--project", root, "--format", "json")
+	if code != ExitSuccess && code != ExitPartial {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	var doc listDocument
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	type view struct{ target, latest, compat, limit, platform string }
+	want := map[string]view{
+		"express": {"5.3.0", "6.0.0", "compatible", "platform", "node >=18"},
+		"chalk":   {"4.1.2", "6.0.1", "", "hold", "node >=18"},
+		"react":   {"19.3.1", "19.3.1", "", "", "node >=18"},
+	}
+	seen := 0
+	for _, row := range doc.Packages {
+		w, ok := want[row.Package]
+		if !ok || row.Project != "web" {
+			continue
+		}
+		seen++
+		got := view{deref(row.UpdateTarget), deref(row.LatestStable), deref(row.UpdateTargetCompatibility), deref(row.UpdateTargetLimit), deref(row.Platform)}
+		if got != w {
+			t.Errorf("%s: got %+v, want %+v", row.Package, got, w)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("checked %d rows, want %d:\n%s", seen, len(want), stdout)
 	}
 }

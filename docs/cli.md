@@ -262,6 +262,7 @@ Package rows have these fields:
 | `referenceOwner` | File that declares the reference, or `null`. |
 | `targetFramework` | Target framework of this row, or `null` when the project declares none. |
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
+| `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, or `go 1.20`. `null` when the project declares none, and for Maven and LibMan, which have no such check. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
 | `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise, and for a NuGet row read from `dotnet package list`. |
 | `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it. Left out otherwise. |
@@ -280,7 +281,8 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | Field | Meaning |
 | --- | --- |
 | `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. |
-| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), or `incompatible` (only under `stable`), or `null` without an update target. |
+| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), or `incompatible` (only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -879,7 +881,9 @@ turned off. An other-ecosystem row describes one declaration:
   the file that holds a shared entry such as a catalog.
 - `direct` is `false` only for a Go `// indirect` requirement.
 - `targetFramework` is `null` and `targetFrameworks` is `[]`, so
-  `--framework` leaves these rows out.
+  `--framework` leaves these rows out. `platform` names what the project
+  declares instead: `engines.node`, `requires-python`, `rust-version`, or
+  the `go` and `toolchain` lines.
 - `locked` is `true` for the ecosystem's exact pin: Cargo `=1.2.3`, Python
   `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`.
 - `implicit`, `global`, and `download` are `false`, and `privateAssets` and
@@ -905,7 +909,13 @@ rows too:
   when nothing newer qualifies. `--outdated` keeps rows that have one, as for
   NuGet.
 - `latestStable` and `latestVersion` are both the version the registry
-  recommends, such as npm's `latest` tag.
+  recommends, such as npm's `latest` tag. `updateTargetLimit` says why
+  `updateTarget` stops below it, as for NuGet, and the TUI's detail panel
+  gives the same reason under **Newer version not offered**.
+- `updateTargetCompatibility` is `compatible` when the registry states the
+  platform the version needs and the project's `platform` meets it (npm's
+  `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's
+  `go` line), and `null` when the registry states none.
 - `deprecated` is `true` when the installed version is deprecated, yanked, or
   retracted. `deprecationReasons` holds the registry's message.
 - `advisories` lists the advisories that affect the installed version,
@@ -960,6 +970,7 @@ A row of `list --metadata --format json`:
   "versionOwner": "/path/to/src/web/package.json",
   "targetFramework": null,
   "targetFrameworks": [],
+  "platform": "node >=18",
   "direct": true,
   "implicit": false,
   "editSupported": true,
@@ -975,7 +986,8 @@ A row of `list --metadata --format json`:
   "versionRef": null,
   "source": "https://registry.npmjs.org/",
   "updateTarget": "5.9.3",
-  "updateTargetCompatibility": null,
+  "updateTargetCompatibility": "compatible",
+  "updateTargetLimit": null,
   "latestStable": "5.9.3",
   "latestVersion": "5.9.3",
   "vulnerable": false,

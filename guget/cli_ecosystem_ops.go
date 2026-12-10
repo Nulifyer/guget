@@ -322,7 +322,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 	row := cliPackageRow{
 		Ecosystem: string(r.Ecosystem), Project: project, ProjectPath: ref.Project.Manifest,
 		Package: dep.Name, RequestedExpression: stringPtr(dep.Spec), ResolvedVersion: stringPtr(dep.Resolved),
-		TargetFrameworks: []string{}, Direct: dep.Role != ecosystem.RoleIndirect,
+		TargetFrameworks: []string{}, Platform: stringPtr(model.PlatformLabel(ref.Project.Project)), Direct: dep.Role != ecosystem.RoleIndirect,
 		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason), Locked: dep.Pinned, Held: dep.Held,
 		Kind: stringPtr(dep.Kind), Role: stringPtr(string(dep.Role)), Via: stringPtr(string(dep.Via)),
 		VersionRef: stringPtr(dep.VersionRef), Source: stringPtr(dep.Source),
@@ -349,6 +349,10 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		row.Source = stringPtr(a.Source)
 	}
 	row.UpdateTarget = stringPtr(r.Update)
+	if r.Update != "" {
+		row.UpdateTargetCompatibility = ecoCompatibilityLabel(r.UpdateCompat)
+	}
+	row.UpdateTargetLimit = stringPtr(string(r.Offer.Limit))
 	row.LatestStable, row.LatestVersion = stringPtr(r.Offer.Latest), stringPtr(r.Offer.Latest)
 	deprecated := r.Deprecated != ""
 	row.Deprecated = &deprecated
@@ -373,6 +377,17 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		row.Vulnerable = &vulnerable
 	}
 	return ecoListed{row: row, model: r, pinned: dep.Pinned}
+}
+
+// ecoCompatibilityLabel is the updateTargetCompatibility of another
+// ecosystem's target: compatible, fallback, or incompatible (only under
+// stable), as for NuGet; null when the adapter knows nothing either way.
+func ecoCompatibilityLabel(c ecosystem.Compatibility) *string {
+	switch c {
+	case ecosystem.Compatible, ecosystem.Fallback, ecosystem.Incompatible:
+		return stringPtr(c.String())
+	}
+	return nil
 }
 
 // ecoAssessmentProblems summarizes what the registries could not answer for

@@ -107,10 +107,38 @@ type Offer struct {
 	// nothing back.
 	Unheld       string
 	UnheldChange ecosystem.Change
+	// Limit says why the compatible policy's choice stops below what a
+	// writes: why Update is older than LatestUpdate, or why there is no
+	// Update while there is a LatestUpdate, or why u asks first (Unheld).
+	// Empty when nothing holds u back, and under stable.
+	Limit Limit
 	// NoCommonVersion reports an empty Versions: the references' sources
 	// share no version (NuGet's errNoCommonVersion). Nothing else is set.
 	NoCommonVersion bool
 }
+
+// Limit is the reason the compatible policies stop below the latest
+// stable version, the same for every ecosystem.
+type Limit string
+
+const (
+	// LimitPlatform: the newer versions need a newer platform than the
+	// scope declares (Skipped): target frameworks, engines.node,
+	// rust-version, requires-python, or Go's go line.
+	LimitPlatform Limit = "platform"
+	// LimitUnchecked: the newer versions' platform was not checked
+	// (Unchecked), so u does not offer them.
+	LimitUnchecked Limit = "unchecked"
+	// LimitHold: a range narrowed on purpose (Floor.Held) keeps u inside
+	// it; Unheld is what u offers past it once the user agrees.
+	LimitHold Limit = "hold"
+	// LimitConstraints: a constraints file outside the declaration
+	// (Floor.Constraints) rules the newer versions out.
+	LimitConstraints Limit = "constraints"
+	// LimitRange: the ecosystem's update stays inside the spec (no
+	// PastSpec), which for Go is the module's major version.
+	LimitRange Limit = "range"
+)
 
 // PrereleaseFallback is a Versioning whose resolver takes prereleases for a
 // spec when no final release satisfies it, as pip and Poetry do. Its
@@ -178,7 +206,51 @@ func Choose(in Input, p Policy) Offer {
 		(!c.haveFloor || c.newer(o.Latest, c.oldest)) {
 		o.Skipped = o.Latest
 	}
+	if p != Stable {
+		o.Limit = c.limit(p, o)
+	}
 	return o
+}
+
+// limit is o.Limit under a compatible policy p.
+func (c *chooser) limit(p Policy, o Offer) Limit {
+	if o.Unheld != "" {
+		return LimitHold
+	}
+	latest := o.LatestUpdate
+	if latest == "" || (o.Update != "" && !c.newer(latest, o.Update)) {
+		return ""
+	}
+	if o.Skipped != "" {
+		return LimitPlatform
+	}
+	if o.LatestCompat == ecosystem.Unchecked {
+		return LimitUnchecked
+	}
+	for _, f := range c.floors {
+		if f.Pinned || f.Spec == "" {
+			if f.Constraints != "" && !c.matches(f.Constraints, latest) {
+				return LimitConstraints
+			}
+			continue
+		}
+		if c.in.PastSpec && f.Held && !c.matches(f.Spec, latest) {
+			return LimitHold
+		}
+		if f.Constraints != "" && !c.matches(f.Constraints, latest) {
+			return LimitConstraints
+		}
+	}
+	if !c.in.PastSpec && !c.specChecks(p).allow(latest) {
+		return LimitRange
+	}
+	return ""
+}
+
+// matches reports whether spec accepts version, prereleases included.
+func (c *chooser) matches(spec, version string) bool {
+	m, ok := c.in.V.Matches(spec, version)
+	return ok && m
 }
 
 // chooser holds the floors of one Input, which every policy shares.

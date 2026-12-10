@@ -125,11 +125,10 @@ func notUsableReason(mr model.Row, version string) string {
 		// project the row covers.
 		return version + " is not usable by every target framework of the affected projects."
 	}
-	// Platforms is a rust-version or requires-python; Go's go line is not
-	// listed there.
-	platforms := mr.Refs[0].Project.Platforms
-	if len(platforms) > 0 {
-		return fmt.Sprintf("%s does not run on what this project declares (%s).", version, strings.Join(platforms, ", "))
+	// The platform the JSON's platform field names: engines.node,
+	// requires-python, rust-version, or the go line.
+	if platform := model.PlatformLabel(mr.Refs[0].Project.Project); platform != "" {
+		return fmt.Sprintf("%s does not run on what this project declares (%s).", version, platform)
 	}
 	return fmt.Sprintf("%s does not run on what this project declares.", version)
 }
