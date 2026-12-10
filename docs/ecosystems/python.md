@@ -353,9 +353,11 @@ and Poetry choose versions:
   prerelease, as uv and Poetry pick. pip finds nothing there, because it
   rules out prereleases before it drops yanked versions. Guget does not
   follow pip in this case, whatever the project's tool.
-- `==2.31.0` is not a pin: `pip freeze`, `uv export`, and `poetry export`
-  write it for every package. `u`, `Ctrl+U`, and `guget update --all` move
-  it without asking, and it keeps its `==`.
+- `==2.31.0` is an ordinary version, not a pin: `pip freeze`, `uv export`,
+  and `poetry export` write it for every package. `u`, `Ctrl+U`, and
+  `guget update --all` move it without asking, and it keeps its `==`.
+  `guget list` reports it with `locked` and `held` both `false`. Write
+  `===` to pin a version on purpose.
 - A requirement narrowed on purpose is pinned by its range: `~=1.4.2`,
   `~=1.4`, `==1.4.*`, any upper bound such as `<2` or `>=1.2,<2`, and
   Poetry's `~1.2` and `1.2.*`. `u` stays inside it and keeps its form:
@@ -375,7 +377,10 @@ and Poetry choose versions:
   Python: the lower bound of `requires-python` in `[project]`, or of
   Poetry's `python` dependency. A version qualifies when one of its files
   has no `Requires-Python` or one that admits that Python. Indexes give
-  `Requires-Python` in both the JSON and HTML forms.
+  `Requires-Python` in both the JSON and HTML forms. In
+  `guget list --metadata`, `updateTargetCompatibility` is `compatible` when
+  the update target's `Requires-Python` admits that Python, and `null` when
+  the version states none or the project gives no Python.
 - `a` offers the newest final release that is not yanked, and ignores the
   requirement and the project's Python. A requirement written at a
   prerelease follows prereleases as for `u`. When `u` offers a newer

@@ -563,9 +563,11 @@ type versionsKey struct {
 // yanked versions (PEP 592) and those the project's release-age limit
 // (uv's exclude-newer, pip's uploaded-prior-to) leaves out are Unlisted,
 // and versions whose Requires-Python excludes the lowest Python the
-// project supports are Incompatible. A version that passes stays
-// CompatUnknown rather than Compatible, so that projects share the list;
-// unknown counts as compatible. pinned is dep's yankedPin: a yanked
+// project supports are Incompatible. A version whose Requires-Python
+// admits it is Compatible, and one that states none stays CompatUnknown,
+// which counts as compatible, as npm treats a version with no
+// engines.node. A project with no Python floor shares the page's list.
+// pinned is dep's yankedPin: a yanked
 // release an exact pin selects, which PEP 592 allows, stays listed, still
 // marked yanked in Deprecated, as Package keeps it.
 func (l versionLists) forDep(page *projectPage, name string, rules projectRules, pinned string) []ecosystem.PublishedVersion {
@@ -589,21 +591,25 @@ func (l versionLists) forDep(page *projectPage, name string, rules projectRules,
 	if list, ok := l[key]; ok {
 		return list
 	}
-	var held, supports func(Version) bool
+	var held func(Version) bool
 	if !key.cutoff.IsZero() {
 		before := uploadedBefore(page, key.cutoff)
 		held = func(v Version) bool { return !before(v) }
 	}
+	var compat func(Version) ecosystem.Compatibility
 	if rules.python != nil {
-		supports = supportsPython(page, *rules.python)
+		compat = pythonCompat(page, *rules.python)
 	}
 	var list []ecosystem.PublishedVersion
 	for i, n := 0, len(page.versions); i < n; i++ {
 		v := page.versions[n-1-i]
 		unlisted := held != nil && held(v) && !base[i].Unlisted
-		incompatible := supports != nil && !supports(v)
+		c := ecosystem.CompatUnknown
+		if compat != nil {
+			c = compat(v)
+		}
 		pinned := key.pinned != "" && v.String() == key.pinned
-		if !unlisted && !incompatible && !pinned {
+		if !unlisted && c == ecosystem.CompatUnknown && !pinned {
 			continue
 		}
 		if list == nil {
@@ -616,8 +622,8 @@ func (l versionLists) forDep(page *projectPage, name string, rules projectRules,
 		if pinned {
 			list[i].Unlisted = false
 		}
-		if incompatible {
-			list[i].Compat = ecosystem.Incompatible
+		if c != ecosystem.CompatUnknown {
+			list[i].Compat = c
 		}
 	}
 	if list == nil {
@@ -675,11 +681,25 @@ func limited(page *projectPage, name string, rules projectRules) *projectPage {
 }
 
 // supportsPython reports which versions of page install on python: those
-// with a file that is not yanked whose Requires-Python admits it, or that
-// states none. A version whose files are all yanked is judged by them all,
-// and one the page lists without files passes.
+// pythonCompat does not find Incompatible.
 func supportsPython(page *projectPage, python Version) func(Version) bool {
-	type verdict struct{ files, live, ok, okLive bool }
+	compat := pythonCompat(page, python)
+	return func(v Version) bool { return compat(v) != ecosystem.Incompatible }
+}
+
+// pythonCompat is each version of page's compatibility with python, judged
+// on its files that are not yanked, or on them all when every one is
+// yanked. A version installs when one of those files has a Requires-Python
+// that admits python, or states none. It is Compatible when a file states
+// one that admits python, Incompatible when no file admits it, and
+// CompatUnknown when the files that admit it state nothing, or the page
+// lists the version without files.
+func pythonCompat(page *projectPage, python Version) func(Version) ecosystem.Compatibility {
+	type judged struct{ ok, stated bool }
+	type verdict struct {
+		files, live   bool
+		all, unyanked judged
+	}
 	byVersion := map[string]*verdict{}
 	for _, f := range page.files {
 		v := byVersion[f.version]
@@ -687,28 +707,36 @@ func supportsPython(page *projectPage, python Version) func(Version) bool {
 			v = &verdict{}
 			byVersion[f.version] = v
 		}
-		ok := true
+		ok, stated := true, false
 		if f.requiresPython != "" {
 			if c, err := parseConstraint(f.requiresPython); err == nil {
 				ok = c.allows(python)
+				stated = ok
 			}
 		}
 		v.files = true
-		v.ok = v.ok || ok
+		v.all.ok, v.all.stated = v.all.ok || ok, v.all.stated || stated
 		if !f.yanked {
 			v.live = true
-			v.okLive = v.okLive || ok
+			v.unyanked.ok, v.unyanked.stated = v.unyanked.ok || ok, v.unyanked.stated || stated
 		}
 	}
-	return func(ver Version) bool {
+	return func(ver Version) ecosystem.Compatibility {
 		v := byVersion[ver.String()]
-		switch {
-		case v == nil || !v.files:
-			return true
-		case v.live:
-			return v.okLive
+		if v == nil || !v.files {
+			return ecosystem.CompatUnknown
 		}
-		return v.ok
+		j := v.all
+		if v.live {
+			j = v.unyanked
+		}
+		switch {
+		case !j.ok:
+			return ecosystem.Incompatible
+		case j.stated:
+			return ecosystem.Compatible
+		}
+		return ecosystem.CompatUnknown
 	}
 }
 

@@ -43,9 +43,12 @@ func htmlPage(body string) http.Handler {
 }
 
 // Wanted is the newest version within the spec whose Requires-Python
-// admits the project's lowest Python; Latest is not filtered.
+// admits the project's lowest Python; Latest is not filtered. A version
+// whose Requires-Python admits it is compatible, and one that states none
+// is unknown, as npm treats a version with no engines.node.
 func TestRequiresPython(t *testing.T) {
 	page := pageWith("lib",
+		pyFile{version: "0.9"},
 		pyFile{version: "1.0", requiresPython: ">=3.7"},
 		pyFile{version: "1.5", requiresPython: ">=3.8"},
 		// 1.8's only live file needs 3.10; a yanked one does not count.
@@ -56,14 +59,15 @@ func TestRequiresPython(t *testing.T) {
 	for _, tc := range []struct {
 		name, pyproject, wanted string
 		// platforms is Project.Platforms; incompatible lists the versions
-		// whose Requires-Python excludes the project's lowest Python.
-		platforms, incompatible string
+		// whose Requires-Python excludes the project's lowest Python, and
+		// compatible those whose Requires-Python admits it.
+		platforms, incompatible, compatible string
 	}{
-		{"requires-python", "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "1.5", ">=3.9", "2.0 1.8"},
-		{"no requires-python", "[project]\nname = \"p\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", "", ""},
-		{"newer floor", "[project]\nname = \"p\"\nrequires-python = \">=3.11,<4\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", ">=3.11,<4", ""},
-		{"poetry python", "[tool.poetry]\nname = \"p\"\n[tool.poetry.dependencies]\npython = \"^3.8\"\nlib = \">=1\"\n", "1.5", "^3.8", "2.0 1.8"},
-		{"no spec", "[project]\nname = \"p\"\nrequires-python = \"~=3.10\"\ndependencies = [\"lib\"]\n[tool.uv]\n", "1.8", "~=3.10", "2.0"},
+		{"requires-python", "[project]\nname = \"p\"\nrequires-python = \">=3.9\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "1.5", ">=3.9", "2.0 1.8", "1.5 1.0"},
+		{"no requires-python", "[project]\nname = \"p\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", "", "", ""},
+		{"newer floor", "[project]\nname = \"p\"\nrequires-python = \">=3.11,<4\"\ndependencies = [\"lib>=1\"]\n[tool.uv]\n", "2.0", ">=3.11,<4", "", "2.0 1.8 1.5 1.0"},
+		{"poetry python", "[tool.poetry]\nname = \"p\"\n[tool.poetry.dependencies]\npython = \"^3.8\"\nlib = \">=1\"\n", "1.5", "^3.8", "2.0 1.8", "1.5 1.0"},
+		{"no spec", "[project]\nname = \"p\"\nrequires-python = \"~=3.10\"\ndependencies = [\"lib\"]\n[tool.uv]\n", "1.8", "~=3.10", "2.0", "1.8 1.5 1.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pypi := &jsonPages{pages: map[string]string{"lib": page}}
@@ -78,14 +82,20 @@ func TestRequiresPython(t *testing.T) {
 			if g := strings.Join(projects[0].Platforms, " "); g != tc.platforms {
 				t.Errorf("Platforms = %q, want %q", g, tc.platforms)
 			}
-			var listed, incompatible []string
+			var listed, incompatible, compatible []string
 			for _, v := range got.Versions {
 				listed = append(listed, v.Version)
-				if v.Compat == ecosystem.Incompatible {
+				switch v.Compat {
+				case ecosystem.Incompatible:
 					incompatible = append(incompatible, v.Version)
+				case ecosystem.Compatible:
+					compatible = append(compatible, v.Version)
 				}
 			}
-			if g := strings.Join(listed, " "); g != "2.0 1.8 1.5 1.0" {
+			if g := strings.Join(compatible, " "); g != tc.compatible {
+				t.Errorf("compatible = %q, want %q", g, tc.compatible)
+			}
+			if g := strings.Join(listed, " "); g != "2.0 1.8 1.5 1.0 0.9" {
 				t.Errorf("Versions = %s", g)
 			}
 			if g := strings.Join(incompatible, " "); g != tc.incompatible {
