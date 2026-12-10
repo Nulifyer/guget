@@ -281,7 +281,7 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 			vp:          viewport.New(),
 		},
 		help: helpOverlay{
-			sectionBase: sectionBase{basePct: 60, minWidth: 56, maxMargin: 4},
+			sectionBase: sectionBase{basePct: 60, minWidth: 72, maxMargin: 4},
 			vp:          viewport.New(viewport.WithWidth(60), viewport.WithHeight(20)),
 		},
 	}
