@@ -146,10 +146,10 @@ func TestCLINuGetEditLeavesTheLockFileBehind(t *testing.T) {
 				t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
 			}
 			row := doc.LockfilesBehind[0]
-			if row.Ecosystem != "nuget" || row.Lockfile != filepath.Join(root, "Locked", "packages.lock.json") || !row.Edited || row.Restore != "guget restore --file "+filepath.Join("Locked", "Locked.csproj") {
+			if row.Ecosystem != "nuget" || row.Lockfile != filepath.Join(root, "Locked", "packages.lock.json") || !row.Edited || row.Restore != "guget restore --file Locked/Locked.csproj" {
 				t.Errorf("lockfilesBehind = %+v", row)
 			}
-			if !strings.Contains(stderr, "to bring "+filepath.Join("Locked", "packages.lock.json")+" up to date, pass --restore") {
+			if !strings.Contains(stderr, "to bring Locked/packages.lock.json up to date, pass --restore") {
 				t.Errorf("stderr: %s", stderr)
 			}
 		})

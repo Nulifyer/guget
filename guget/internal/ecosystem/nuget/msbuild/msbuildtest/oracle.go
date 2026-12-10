@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -475,11 +476,24 @@ func sdkFile(path string) string {
 	return filepath.Base(path)
 }
 
+// samePath reports whether a and b name one file. On Windows the two
+// sides can spell it differently: a temporary folder under an 8.3 short
+// name (C:\Users\RUNNER~1) on guget's side and the long name in MSBuild's
+// answer, and either case, so both are resolved to their final long form.
 func samePath(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	return filepath.Clean(a) == filepath.Clean(b)
+	norm := func(p string) string {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		return filepath.Clean(p)
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(norm(a), norm(b))
+	}
+	return norm(a) == norm(b)
 }
 
 func cmpFramework(framework string) string {

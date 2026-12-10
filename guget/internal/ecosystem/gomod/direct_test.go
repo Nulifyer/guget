@@ -129,7 +129,10 @@ func directAdapter(h *gitHost, env map[string]string) *Adapter {
 	if env["GOPRIVATE"] == "" && env["GONOPROXY"] == "" && env["GOPROXY"] == "" {
 		env["GOPRIVATE"] = "corp.example,github.com/acme"
 	}
-	env["HOME"] = h.t.TempDir()
+	// The home folder the credential helper runs in: HOME, or USERPROFILE
+	// on Windows.
+	home := h.t.TempDir()
+	env["HOME"], env["USERPROFILE"] = home, home
 	return New(Options{HTTP: h.doer(), Env: envOf(env), Direct: true, OSV: osv.New(osv.Options{HTTP: failingDoer{h.t}}),
 		authExec: func(context.Context, string, []string, string, []string) ([]byte, error) {
 			h.t.Error("ran a credential helper")
