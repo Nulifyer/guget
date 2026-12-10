@@ -48,9 +48,18 @@ func (e *InputChangedError) Error() string {
 // NuGet configuration from the project directory upward, then the project's
 // RestoreSources overrides. Configuration errors make the view unusable.
 func ResolveWorkspace(projects []Project) (Workspace, error) {
+	return ResolveWorkspaceReading(projects, nil)
+}
+
+// ResolveWorkspaceReading is ResolveWorkspace reading each configuration
+// file through read, which must return what os.ReadFile would. A workspace
+// scan passes one that shares the reads of its projects. A nil read reads
+// the file system.
+func ResolveWorkspaceReading(projects []Project, read func(string) ([]byte, error)) (Workspace, error) {
 	result := Workspace{InputRevisions: make(map[string][sha256.Size]byte)}
 	settingsByDir := make(map[string]*Settings)
 	configs := NewCache() // one read of each shared file per resolution
+	configs.readFile = read
 	scopes := make(map[string]int)
 	projectScopes := make(map[string]int)
 	importers := make(map[string][]int)

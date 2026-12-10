@@ -95,7 +95,15 @@ func scanWorkspace(projectDir string) (*workspaceSnapshot, error) {
 var forEachProjectParse = parallel.For
 
 func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspaceSnapshot, error) {
-	return scanWorkspaceWithParser(projectDir, opts, msbuild.NewProjectParser())
+	return scanWorkspaceAttempts(projectDir, opts, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
+		return msbuild.NewProjectParserReading(reads.readFile)
+	})
+}
+
+// scanWorkspaceWithParser scans with parse for every attempt. parse reads
+// the file system itself; tests use it to change files between parses.
+func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
+	return scanWorkspaceAttempts(projectDir, opts, func(*scanFileReads) func(string) (*msbuild.ParsedProject, error) { return parse })
 }
 
 // Validate a whole disk view, including external owners discovered during parsing.
@@ -103,8 +111,9 @@ func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspace
 // Each attempt lists the workspace once and reads its known inputs before and
 // after parsing. Parsing records the exact bytes it consumed, so an input first
 // discovered through an import is validated against that consumed revision
-// instead of costing another full scan.
-func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
+// instead of costing another full scan. parserFor makes each attempt's parser
+// from the attempt's reads, which the reads before parsing fill.
+func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, parserFor func(*scanFileReads) func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
 	fullProjectPath, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("getting absolute project directory: %w", err)
@@ -116,14 +125,15 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 		if err != nil {
 			return nil, fmt.Errorf("finding projects: %w", err)
 		}
+		reads := newScanFileReads()
 		// The other ecosystems' manifests are inputs of the snapshot
 		// too. Read them now, or the check below finds them new and
 		// unconsumed and scans the workspace a second time.
-		before, err := readWatchedFileStates(tree.WatchedFiles, mergeWorkspaceInputPaths(inputs, tree.EcosystemFiles))
+		before, err := reads.states(tree.WatchedFiles, mergeWorkspaceInputPaths(inputs, tree.EcosystemFiles))
 		if err != nil {
 			return nil, fmt.Errorf("reading workspace input revisions: %w", err)
 		}
-		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parse, before, opts)
+		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parserFor(reads), reads, before, opts)
 		if errors.Is(err, errWorkspaceInputsChanged) {
 			continue
 		}
@@ -132,6 +142,8 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 		}
 		// Paths a parse found missing are read again too, so one created
 		// meanwhile is seen. Missing paths never enter FileRevisions.
+		// This read is from disk, not the attempt's reads: it is what
+		// proves that nothing changed since they were made.
 		inputs = mergeWorkspaceInputPaths(inputs, workspaceInputPaths(fullProjectPath, snapshot))
 		inputs = mergeWorkspaceInputPaths(inputs, consumed.absentPaths())
 		after, err := readWatchedFileStates(tree.WatchedFiles, inputs)
@@ -262,7 +274,10 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 
 var errWorkspaceInputsChanged = msbuild.ErrInputsChanged
 
-func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*msbuild.ParsedProject, error), revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
+// scanWorkspaceOnce parses the projects of tree. reads, when set, is the
+// attempt's reads that the props views and the source configuration read
+// through too.
+func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(string) (*msbuild.ParsedProject, error), reads *scanFileReads, revisions map[string]watchedFileState, opts workspaceScanOptions) (*workspaceSnapshot, workspaceRevisionLedger, error) {
 	logging.Debug("Scanning workspace: %s", fullProjectPath)
 
 	projectFiles := tree.ProjectFiles
@@ -319,7 +334,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		return nil, nil, fmt.Errorf("no parseable .csproj, .fsproj, or .vbproj files found in: %s", fullProjectPath)
 	}
 
-	propsProjects := collectPropsProjects(parsedProjects)
+	propsProjects := collectPropsProjects(parsedProjects, reads.fileReader())
 	for _, project := range propsProjects {
 		if err := validateConsumedInputRevisions(project, revisions, consumed); err != nil {
 			return nil, nil, err
@@ -331,7 +346,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 		logging.Warn("Read-only package artifact %s: %s", artifact.Path, artifact.Reason)
 	}
 
-	detected, err := resolveWorkspaceSources(parsedProjects)
+	detected, err := resolveWorkspaceSourcesReading(parsedProjects, reads.fileReader())
 	for path, actual := range detected.InputRevisions {
 		if expected, known := revisions[path]; known && expected.Hash != actual {
 			return nil, nil, fmt.Errorf("%w: source configuration %s consumed a different revision", errWorkspaceInputsChanged, path)
@@ -388,7 +403,9 @@ func validateConsumedInputRevisions(project *msbuild.ParsedProject, baseline map
 	return consumed.recordAll(project.InputRevisions)
 }
 
-func collectPropsProjects(parsedProjects []*msbuild.ParsedProject) []*msbuild.ParsedProject {
+// collectPropsProjects reads the props files that own the projects'
+// packages, through read when set.
+func collectPropsProjects(parsedProjects []*msbuild.ParsedProject, read func(string) ([]byte, error)) []*msbuild.ParsedProject {
 	propsSet := make(map[string]bool)
 	for _, p := range parsedProjects {
 		for _, source := range p.PackageSources {
@@ -409,7 +426,7 @@ func collectPropsProjects(parsedProjects []*msbuild.ParsedProject) []*msbuild.Pa
 
 	var propsProjects []*msbuild.ParsedProject
 	for _, propsPath := range propsPaths {
-		pp, err := msbuild.ParsePropsAsProject(propsPath)
+		pp, err := msbuild.ParsePropsAsProjectReading(propsPath, read)
 		if err != nil {
 			logging.Warn("Failed to parse props file %s as project: %v", propsPath, err)
 			continue

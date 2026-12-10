@@ -355,19 +355,26 @@ func ProjectInputPaths(project *ParsedProject) []string {
 // ParseCsproj statically evaluates a project's package declarations. See
 // Evaluate for the MSBuild and NuGet rules it applies.
 func ParseCsproj(filePath string) (*ParsedProject, error) {
-	return parseCsprojCached(filePath, nil)
+	return parseCsprojWith(filePath, Options{})
 }
 
 // NewProjectParser returns a ParseCsproj for one scan or reconciliation. Its
 // projects share parsed imports whose bytes are identical; each parse still
 // reads and records every file it consumes.
 func NewProjectParser() func(string) (*ParsedProject, error) {
-	cache := NewParseCache()
-	return func(filePath string) (*ParsedProject, error) { return parseCsprojCached(filePath, cache) }
+	return NewProjectParserReading(nil)
 }
 
-func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, error) {
-	evaluation, err := Evaluate(filePath, Options{Cache: cache})
+// NewProjectParserReading is NewProjectParser with every file a parse
+// consumes read through read (see Options.ReadFile). A nil read reads the
+// file system.
+func NewProjectParserReading(read func(string) ([]byte, error)) func(string) (*ParsedProject, error) {
+	options := Options{Cache: NewParseCache(), ReadFile: read}
+	return func(filePath string) (*ParsedProject, error) { return parseCsprojWith(filePath, options) }
+}
+
+func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
+	evaluation, err := Evaluate(filePath, options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
 	}
@@ -380,7 +387,7 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		return path
 	}
 
-	uses, inner, err := frameworkUses(evaluation, Options{Cache: cache})
+	uses, inner, err := frameworkUses(evaluation, options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
 	}
@@ -752,13 +759,16 @@ func findFileAbove(startDir, name string) string {
 // parsePropsFile parses a .props file and returns its PackageReferences, Import
 // elements, and PropertyGroups.
 func parsePropsFile(filePath string) ([]rawPackageReference, []ImportElement, []PropertyGroup, error) {
-	return parsePropsFileRecording(filePath, nil)
+	return parsePropsFileRecording(filePath, nil, nil)
 }
 
 // parsePropsFileRecording reads the package elements one file declares,
 // without following imports. It backs the single-file props views.
-func parsePropsFileRecording(filePath string, result *ParsedProject) ([]rawPackageReference, []ImportElement, []PropertyGroup, error) {
-	data, err := os.ReadFile(filePath)
+func parsePropsFileRecording(filePath string, result *ParsedProject, read func(string) ([]byte, error)) ([]rawPackageReference, []ImportElement, []PropertyGroup, error) {
+	if read == nil {
+		read = os.ReadFile
+	}
+	data, err := read(filePath)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to read props file: %w", err)
 	}
@@ -828,6 +838,12 @@ func parsePropsFileRecording(filePath string, result *ParsedProject) ([]rawPacka
 // ParsePropsAsProject parses a .props file and returns a ParsedProject
 // containing only the packages directly defined in that file.
 func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
+	return ParsePropsAsProjectReading(filePath, nil)
+}
+
+// ParsePropsAsProjectReading is ParsePropsAsProject reading the file
+// through read (see Options.ReadFile). A nil read reads the file system.
+func ParsePropsAsProjectReading(filePath string, read func(string) ([]byte, error)) (*ParsedProject, error) {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve path: %w", err)
@@ -841,7 +857,7 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 		PackageSources:   make(map[string]string),
 	}
 
-	refs, _, propertyGroups, err := parsePropsFileRecording(absPath, result)
+	refs, _, propertyGroups, err := parsePropsFileRecording(absPath, result, read)
 	if err != nil {
 		return nil, err
 	}

@@ -111,14 +111,14 @@ func TestNuGetOffRefusesNuGetCommands(t *testing.T) {
 	_, _, err = scanWorkspaceOnce(root, tree, func(string) (*msbuild.ParsedProject, error) {
 		t.Fatal("parsed a .NET project with NuGet off")
 		return nil, nil
-	}, nil, workspaceScanOptions{})
+	}, nil, nil, workspaceScanOptions{})
 	if err == nil || err.Error() != nugetDisabledMessage() {
 		t.Errorf("err = %v", err)
 	}
 	// The TUI opens the workspace for the ecosystems that are on.
 	mustWriteFile(t, filepath.Join(root, "package.json"), `{"name":"x"}`)
 	tree, _ = walkWorkspace(root, workspaceScanOptions{AllowEcosystemOnly: true})
-	snapshot, _, err := scanWorkspaceOnce(root, tree, nil, nil, workspaceScanOptions{AllowEcosystemOnly: true})
+	snapshot, _, err := scanWorkspaceOnce(root, tree, nil, nil, nil, workspaceScanOptions{AllowEcosystemOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

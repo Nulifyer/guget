@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -444,4 +445,128 @@ func parseProjectsInOrder(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { forEachProjectParse = previous })
+}
+
+// scanSharingReads scans as scanWorkspaceWith does, with every attempt's
+// parses reading through the attempt's shared reads, and calls after with
+// the number of parses so far once each parse ends.
+func scanSharingReads(t *testing.T, root string, after func(parses int)) (*workspaceSnapshot, int, error) {
+	t.Helper()
+	parses := 0
+	snapshot, err := scanWorkspaceAttempts(root, workspaceScanOptions{}, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
+		parse := msbuild.NewProjectParserReading(reads.readFile)
+		return func(file string) (*msbuild.ParsedProject, error) {
+			parsed, err := parse(file)
+			parses++
+			after(parses)
+			return parsed, err
+		}
+	})
+	return snapshot, parses, err
+}
+
+// With shared reads the second parse reads the owner as the first did, so
+// the attempt is coherent at the old revision; the closing read finds the
+// edit and the next attempt reads the new one.
+func TestWorkspaceScanSharingReadsRetriesOwnerChangedBetweenParses(t *testing.T) {
+	parseProjectsInOrder(t)
+	root, owner := sharedCoherenceFixture(t)
+	snapshot, parses, err := scanSharingReads(t, root, func(parses int) {
+		if parses == 1 {
+			if err := rewriteVersionOfA(owner, "2.0.0"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 4 {
+		t.Fatalf("parses = %d, want 4: the edit must cost one more attempt", parses)
+	}
+	assertCoherentVersion(t, snapshot, "2.0.0")
+	state, _, err := readWatchedFileState(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.FileRevisions[owner].Hash != state.Hash {
+		t.Fatal("the snapshot does not track the owner's current revision")
+	}
+}
+
+// An edit made while the projects are parsed is seen even when the file was
+// read before parsing began.
+func TestWorkspaceScanSharingReadsSeesEditAfterLastParse(t *testing.T) {
+	parseProjectsInOrder(t)
+	root, owner := sharedCoherenceFixture(t)
+	snapshot, parses, err := scanSharingReads(t, root, func(parses int) {
+		if parses == 2 {
+			if err := rewriteVersionOfA(owner, "3.0.0"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 4 {
+		t.Fatalf("parses = %d, want 4", parses)
+	}
+	assertCoherentVersion(t, snapshot, "3.0.0")
+}
+
+// A props file created between two parses is missing for the first and,
+// read from disk, present for the second: the attempt is retried and both
+// projects see it.
+func TestWorkspaceScanSharingReadsRetriesImportCreatedBetweenParses(t *testing.T) {
+	parseProjectsInOrder(t)
+	root := t.TempDir()
+	for _, name := range []string{"A", "B"} {
+		mustWriteFile(t, filepath.Join(root, name, name+".csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	}
+	props := filepath.Join(root, "Directory.Build.props")
+	snapshot, parses, err := scanSharingReads(t, root, func(parses int) {
+		if parses == 1 {
+			mustWriteFile(t, props, `<Project><ItemGroup><PackageReference Include="Shared" Version="1.0.0"/></ItemGroup></Project>`)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 4 {
+		t.Fatalf("parses = %d, want 4", parses)
+	}
+	for _, project := range snapshot.ParsedProjects {
+		if project.Packages.Len() != 1 {
+			t.Fatalf("mixed snapshot: %s has %v", project.FilePath, project.Packages.ToSlice())
+		}
+	}
+	assertNoAbsentRevisions(t, snapshot)
+}
+
+// Nothing changing, the shared reads take one attempt and publish the
+// same view as parses that read the disk themselves.
+func TestWorkspaceScanSharingReadsMatchesOwnReads(t *testing.T) {
+	root, _ := sharedCoherenceFixture(t)
+	shared, parses, err := scanSharingReads(t, root, func(int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parses != 2 {
+		t.Fatalf("parses = %d, want 2", parses)
+	}
+	own, err := scanWorkspaceWithParser(root, workspaceScanOptions{}, msbuild.ParseCsproj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameWorkspaceInputRevisions(shared.FileRevisions, own.FileRevisions) {
+		t.Fatalf("revisions differ:\nshared %v\nown    %v", shared.FileRevisions, own.FileRevisions)
+	}
+	for i := range own.ParsedProjects {
+		if !maps.Equal(shared.ParsedProjects[i].InputRevisions, own.ParsedProjects[i].InputRevisions) ||
+			!slices.Equal(shared.ParsedProjects[i].AbsentInputs, own.ParsedProjects[i].AbsentInputs) {
+			t.Fatalf("%s consumed other inputs", own.ParsedProjects[i].FilePath)
+		}
+	}
+	assertCoherentVersion(t, shared, "1.0.0")
 }

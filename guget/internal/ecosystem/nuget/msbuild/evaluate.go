@@ -41,6 +41,10 @@ type Options struct {
 	// -property does and as NuGet sets TargetFramework for each framework
 	// of a multi-targeted project. Project files cannot change them.
 	GlobalProperties map[string]string
+	// ReadFile reads the files evaluation consumes. It defaults to
+	// os.ReadFile. A workspace scan passes one that reads each file once
+	// for all its projects; it must return what os.ReadFile would.
+	ReadFile func(string) ([]byte, error)
 }
 
 // ParseCache keeps parsed project files by path and content digest. Every
@@ -339,6 +343,7 @@ type evaluator struct {
 	props       map[string]*property
 	files       map[string]*node
 	cache       *ParseCache
+	readFile    func(string) ([]byte, error)
 	imported    map[string]bool
 	items       []itemElement
 	uncertain   int
@@ -379,6 +384,7 @@ func runEvaluation(projectPath string, options Options) (*evaluator, error) {
 		props:       map[string]*property{},
 		files:       map[string]*node{},
 		cache:       options.Cache,
+		readFile:    options.ReadFile,
 		imported:    map[string]bool{abs: true},
 		globals:     map[string]string{},
 	}
@@ -434,7 +440,7 @@ func (e *evaluator) load(path string) (*node, error) {
 	if root, ok := e.files[path]; ok {
 		return root, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := e.read(path)
 	if err != nil {
 		return nil, err
 	}
@@ -448,6 +454,14 @@ func (e *evaluator) load(path string) (*node, error) {
 	}
 	e.files[path] = root
 	return root, nil
+}
+
+// read reads a file evaluation consumes, through Options.ReadFile when set.
+func (e *evaluator) read(path string) ([]byte, error) {
+	if e.readFile != nil {
+		return e.readFile(path)
+	}
+	return os.ReadFile(path)
 }
 
 // absent records that path was checked and is not a file.

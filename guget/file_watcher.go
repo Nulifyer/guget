@@ -170,31 +170,39 @@ func isWatchedWorkspaceFile(path string) bool {
 }
 
 func readWatchedFileState(path string) (watchedFileState, bool, error) {
+	_, state, exists, err := readWatchedFile(path)
+	return state, exists, err
+}
+
+// readWatchedFile reads path's state and returns the bytes it hashed.
+// Missing files and anything other than a regular file are reported as not
+// existing.
+func readWatchedFile(path string) ([]byte, watchedFileState, bool, error) {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
-		return watchedFileState{}, false, nil
+		return nil, watchedFileState{}, false, nil
 	}
 	if err != nil {
-		return watchedFileState{}, false, err
+		return nil, watchedFileState{}, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return watchedFileState{}, false, nil
+		return nil, watchedFileState{}, false, nil
 	}
 	owner, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return watchedFileState{}, false, err
+		return nil, watchedFileState{}, false, err
 	}
 	// guget may be saving the file meanwhile: the watcher and the end of a
 	// lockfile job read while a held u saves. A plain read fails on Windows
 	// while the save's rename runs.
 	data, err := atomicfile.ReadFile(path)
 	if os.IsNotExist(err) {
-		return watchedFileState{}, false, nil
+		return nil, watchedFileState{}, false, nil
 	}
 	if err != nil {
-		return watchedFileState{}, false, err
+		return nil, watchedFileState{}, false, err
 	}
-	return watchedFileState{Size: int64(len(data)), ModTime: info.ModTime().UnixNano(), Hash: sha256.Sum256(data), Owner: owner}, true, nil
+	return data, watchedFileState{Size: int64(len(data)), ModTime: info.ModTime().UnixNano(), Hash: sha256.Sum256(data), Owner: owner}, true, nil
 }
 
 // scanWatchedWorkspaceFiles walks rootDir and reads every watched file it
@@ -212,6 +220,12 @@ func scanWatchedWorkspaceFiles(rootDir string, opts workspaceScanOptions, extraP
 // The files are read several at a time; on an error the result holds the
 // files listed before the one that failed, as a read in order would.
 func readWatchedFileStates(paths, extraPaths []string) (map[string]watchedFileState, error) {
+	return readWatchedFileStatesWith(readWatchedFileState, paths, extraPaths)
+}
+
+// readWatchedFileStatesWith is readWatchedFileStates reading each file
+// with read.
+func readWatchedFileStatesWith(read func(string) (watchedFileState, bool, error), paths, extraPaths []string) (map[string]watchedFileState, error) {
 	var ordered []string
 	seen := make(map[string]bool, len(paths)+len(extraPaths))
 	for _, group := range [][]string{paths, extraPaths} {
@@ -230,7 +244,7 @@ func readWatchedFileStates(paths, extraPaths []string) (map[string]watchedFileSt
 	results := make([]result, len(ordered))
 	parallel.For(len(ordered), func(i int) {
 		r := &results[i]
-		r.state, r.exists, r.err = readWatchedFileState(ordered[i])
+		r.state, r.exists, r.err = read(ordered[i])
 	})
 	files := make(map[string]watchedFileState, len(ordered))
 	for i, path := range ordered {

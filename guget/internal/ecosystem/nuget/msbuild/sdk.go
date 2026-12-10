@@ -235,7 +235,7 @@ func (e *evaluator) globalJSONSDKVersion(name string) string {
 	if path == "" {
 		return ""
 	}
-	data, err := os.ReadFile(path)
+	data, err := e.read(path)
 	if err != nil {
 		return ""
 	}

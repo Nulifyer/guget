@@ -12,6 +12,12 @@ import (
 // resolveWorkspaceSources resolves the sources restore uses for each project
 // (see nugetconfig.ResolveWorkspace).
 func resolveWorkspaceSources(projects []*msbuild.ParsedProject) (nugetconfig.Workspace, error) {
+	return resolveWorkspaceSourcesReading(projects, nil)
+}
+
+// resolveWorkspaceSourcesReading is resolveWorkspaceSources reading the
+// configuration files through read; nil reads the file system.
+func resolveWorkspaceSourcesReading(projects []*msbuild.ParsedProject, read func(string) ([]byte, error)) (nugetconfig.Workspace, error) {
 	inputs := make([]nugetconfig.Project, 0, len(projects))
 	for _, project := range projects {
 		inputs = append(inputs, nugetconfig.Project{
@@ -21,7 +27,7 @@ func resolveWorkspaceSources(projects []*msbuild.ParsedProject) (nugetconfig.Wor
 			ConsumedFiles:                   consumedFiles(project),
 		})
 	}
-	result, err := nugetconfig.ResolveWorkspace(inputs)
+	result, err := nugetconfig.ResolveWorkspaceReading(inputs, read)
 	if changed, ok := err.(*nugetconfig.InputChangedError); ok {
 		return nugetconfig.Workspace{}, fmt.Errorf("%w: source configuration %s", errWorkspaceInputsChanged, changed.Path)
 	}

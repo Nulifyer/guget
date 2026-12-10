@@ -122,6 +122,8 @@ type Cache struct {
 	stats      map[string]statResult
 	files      map[string]readResult
 	dirs       map[string]dirResult
+	// readFile reads a configuration file; nil reads the file system.
+	readFile func(string) ([]byte, error)
 }
 
 type dirResult struct {
@@ -167,7 +169,11 @@ func (c *Cache) read(path string) readResult {
 		}
 	}
 	var result readResult
-	data, err := os.ReadFile(path)
+	readFile := os.ReadFile
+	if c != nil && c.readFile != nil {
+		readFile = c.readFile
+	}
+	data, err := readFile(path)
 	if err != nil {
 		result.err = fmt.Errorf("read NuGet configuration %s: %w", path, err)
 	} else {
