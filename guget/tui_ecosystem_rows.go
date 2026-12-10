@@ -326,6 +326,9 @@ func availableParts(r *model.Row) (target, stable string) {
 			s = availableStyle(r, r.Target, styleYellow)
 		}
 		target = s.Render(shortVersion(r.Target))
+		if lowest := lowestRefUpdate(r); lowest != "" && !sameShownVersion(r, lowest, r.Target) {
+			target = s.Render(shortVersion(lowest)) + styleMuted.Render("–") + target
+		}
 		if len(r.Blockers) > 0 {
 			target += styleYellow.Render(blockersTag)
 		}
@@ -383,6 +386,11 @@ func availableText(r *model.Row) string {
 	text := "-"
 	if r.Target != "" {
 		text = shortVersion(r.Target)
+		if lowest := lowestRefUpdate(r); lowest != "" && !sameShownVersion(r, lowest, r.Target) {
+			// The projects each get their own: the spread, as Requested
+			// shows the versions they are at.
+			text = shortVersion(lowest) + "–" + text
+		}
 		if len(r.Blockers) > 0 {
 			text += blockersTag
 		}
@@ -391,6 +399,18 @@ func availableText(r *model.Row) string {
 		text += " (" + shortVersion(r.Stable) + ")"
 	}
 	return text
+}
+
+// lowestRefUpdate is the oldest of the targets u gives the projects of a
+// row whose projects each get their own (RefUpdates), or "".
+func lowestRefUpdate(r *model.Row) string {
+	lowest := ""
+	for _, target := range r.RefUpdates {
+		if target != "" && (lowest == "" || ecosystem.Newer(r.Versioning(), lowest, target)) {
+			lowest = target
+		}
+	}
+	return lowest
 }
 
 // pseudoVersion matches a Go pseudo-version's timestamp and commit:

@@ -10,6 +10,7 @@ import (
 
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	ui "github.com/nulifyer/guget/internal/ui"
+	"github.com/nulifyer/guget/internal/ui/text"
 )
 
 // compatFeed is a feed shaped like the review's compat workspace: Core needs
@@ -211,4 +212,34 @@ func TestBulkUpdateLeavesAWorkspaceThatRestores(t *testing.T) {
 			t.Fatalf("warnings %q", document.Warnings)
 		}
 	})
+}
+
+// On All Projects a row whose projects each get their own target shows the
+// spread in Available, heads each project's update requirements with that
+// project's target, and lists the projects' targets before the package's
+// description.
+func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
+	m, _, _ := newActionTestAppFiles(t, compatFiles(), compatFeed())
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	for i, row := range m.packages.rows {
+		if row.eco != nil && row.name == "Core" {
+			m.packages.cursor = i
+		}
+	}
+	row := selectedRow(m)
+	if got := availableText(&row.eco.Row); got != "2.0.0–3.0.0 [deps]" {
+		t.Fatalf("Available %q", got)
+	}
+	detail := text.Strip(m.renderEcoDetail(row))
+	want := []string{"Update requirements", "For 3.0.0:", "Locked/Locked.csproj", "Web/Web.csproj", "For 2.0.0:", "cpm/A6/A6.csproj", "Project versions", "Updating"}
+	at := 0
+	for _, w := range want {
+		i := strings.Index(detail[at:], w)
+		if i < 0 {
+			t.Fatalf("detail lacks %q after offset %d:\n%s", w, at, detail)
+		}
+		at += i + len(w)
+	}
 }

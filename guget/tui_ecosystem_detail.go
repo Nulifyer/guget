@@ -23,6 +23,12 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	s.WriteString(hyperlink(p.adapter.PackageURL(dep), styleAccentBold.Render(dep.Name)) + "\n")
 	s.WriteString(styleSubtle.Render(m.ecoDetailWhere(e, w)) + "\n\n")
 	s.WriteString(m.renderUpdateNotes(e, w))
+	// A merged row whose projects each get their own target lists them
+	// first, with each target after →, so they show on a short panel.
+	targetsFirst := len(e.refs) > 1 && e.RefUpdates != nil
+	if targetsFirst {
+		s.WriteString(m.renderEcoDeclarations(e))
+	}
 
 	// What the registry says about the package, fetched once in the
 	// background, as NuGet's detail shows its description.
@@ -175,7 +181,7 @@ func (m *App) renderEcoDetail(row packageRow) string {
 		s.WriteString(styleMuted.Render("Installed") + "\n")
 		s.WriteString(styleSubtle.Render("not in "+filepath.Base(p.project.Lockfile)) + "\n\n")
 	}
-	if len(e.refs) > 1 {
+	if len(e.refs) > 1 && !targetsFirst {
 		s.WriteString(m.renderEcoDeclarations(e))
 	}
 	if dep.Edit.Supported && !e.readOnly() {
@@ -341,10 +347,14 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 	}
 	if len(e.Blockers) > 0 {
 		s.WriteString(styleYellowBold.Render("Update requirements") + "\n")
-		s.WriteString(styleText.Render("For "+e.Update+":") + "\n")
-		last := ""
+		// Each project's requirements are those of its own target.
+		last, lastTarget := "", ""
 		for _, b := range e.Blockers {
 			if b.Project != last {
+				if target := blockerTarget(e, b.Project); target != lastTarget {
+					s.WriteString(styleText.Render("For "+target+":") + "\n")
+					lastTarget = target
+				}
 				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
 				last = b.Project
 			}
@@ -355,6 +365,20 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 		s.WriteString(styleMuted.Render("v/a can override this check; restore and test afterward.") + "\n\n")
 	}
 	return s.String()
+}
+
+// blockerTarget is the version u writes into the project whose manifest is
+// project: its own target in a row whose projects each have one, else the
+// row's.
+func blockerTarget(e *ecoRow, project string) string {
+	for i, ref := range e.Refs {
+		if ref.Project.Manifest == project {
+			if target := e.RefUpdate(i); target != "" {
+				return target
+			}
+		}
+	}
+	return e.Update
 }
 
 // renderDetailPlatforms lists the platforms the offered version supports,

@@ -160,9 +160,11 @@ On All Projects, `u`, `U`, and `Ctrl+U` give each project its own newest
 version that its frameworks can use. When a test project targets `net6.0` and
 the app targets `net8.0`, one package can move to 7.0.20 in the test project
 and to 9.0.23 in the app. The row then shows an update while any project has
-one, the Available column shows the newest of those versions (and still does
-once each project is at its own), and the detail's
-**Project versions** lists each project's target after `→`. A version that
+one, and the Available column shows the spread of those versions, such as
+`7.0.20–9.0.23`, as Requested shows the versions in use. Once each project
+is at its own, it shows the newest. The detail panel lists each project's
+target after `→` under **Project versions**, at the top of the panel, and
+heads each project's **Update requirements** with that project's target. A version that
 several projects share, such as one in `Directory.Packages.props`, gets the
 newest version every one of those projects can use.
 
