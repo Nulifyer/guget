@@ -3,9 +3,9 @@
 Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does, and builds the module
-graph from `go.mod` files. It runs the go command only to restore a module,
-which also updates `go.sum`, and, when you opt in, to ask about modules no
-proxy serves.
+graph from `go.mod` files. When you opt in, it also looks up modules no proxy
+serves in their own repositories. It runs the go command only to restore a
+module, which also updates `go.sum`.
 
 ## Files Guget reads
 
