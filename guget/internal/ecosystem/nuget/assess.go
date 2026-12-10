@@ -239,6 +239,7 @@ func (a *Adapter) servicesFor(sources []nugetconfig.Source) []*feed.NugetService
 	if a.services == nil || a.servicesKey != key {
 		a.services, a.servicesKey = metadataServices(sources), key
 		a.metadata = nil
+		a.metadataGen++
 	}
 	return a.services
 }
@@ -297,6 +298,7 @@ func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetServ
 				a.metadata = make(map[string]feed.PackageMetadata)
 			}
 			a.metadata[metadataKey(mapping, packageID, scope)] = metadata
+			a.metadataGen++
 		}
 	}
 	return byScope

@@ -34,7 +34,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, graph, sources, err := a.workspace, a.graph, a.sources, a.sourcesErr
+	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
 	a.mu.Unlock()
 	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
 		return nil
@@ -61,7 +61,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
 		out = blockersFor(project, p, d.Name, candidate.DependencyGroups)
 	}
-	return append(out, a.limitBlockers(project, d.Name, want, sharers, graph, sources)...)
+	return append(out, a.limitBlockers(project, d.Name, want, sharers, graph, gen, sources)...)
 }
 
 // Limits are the upper limits on an update of project.Dependencies[dep]
@@ -74,14 +74,14 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, graph, sources, err := a.workspace, a.graph, a.sources, a.sourcesErr
+	workspace, graph, sources, err, gen := a.workspace, a.graph, a.sources, a.sourcesErr, a.metadataGen
 	a.mu.Unlock()
 	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
 		return nil
 	}
 	d := project.Dependencies[dep]
 	var out []ecosystem.Blocker
-	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), sharersOf(workspace, p, project, d), graph, sources) {
+	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), sharersOf(workspace, p, project, d), graph, gen, sources) {
 		if b.Minimum == "" && b.Limit != "" {
 			out = append(out, b)
 		}
@@ -93,8 +93,8 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 // move of packageID to want in every restore it reaches from the projects
 // sharing the declaration's version (ProjectGraph.Limits): a reference of
 // the project's own by its index, another project's by its manifest and
-// name.
-func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers []*msbuild.ParsedProject, graph *ProjectGraph, sources nugetconfig.Workspace) []ecosystem.Blocker {
+// name. gen is the metadataGen the caller read with graph.
+func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers []*msbuild.ParsedProject, graph *ProjectGraph, gen uint64, sources nugetconfig.Workspace) []ecosystem.Blocker {
 	infoFor := func(owner *msbuild.ParsedProject, id string) *feed.PackageInfo {
 		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(owner.FilePath))
 		if !ok {
@@ -108,7 +108,7 @@ func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, wan
 	var out []ecosystem.Blocker
 	seen := map[string]bool{}
 	for _, sharer := range sharers {
-		for _, limit := range graph.Limits(sharer, packageID, want, infoFor) {
+		for _, limit := range a.graphLimits(graph, gen, sharer, packageID, want, infoFor) {
 			key := OwnerKey(filepath.Clean(limit.Project)) + "\x00" + strings.ToLower(limit.Name)
 			if seen[key] {
 				continue
@@ -128,6 +128,116 @@ func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, wan
 		}
 	}
 	return out
+}
+
+// limitMemo remembers ProjectGraph.Limits for one graph and metadata
+// generation. Rows ask about every version of every package each time
+// they are built, and few packages are bounded by anything.
+type limitMemo struct {
+	graph *ProjectGraph
+	gen   uint64
+	// bounded is, by project file and lower-cased package ID, whether
+	// anything the project's restores reach bounds the package from above
+	// at all; needs is each answer, by project, package and version.
+	bounded map[[2]string]bool
+	needs   map[[3]string][]Need
+	// upper are the lower-cased IDs of the packages some installed
+	// reference in graph bounds from above in any dependency group; nil
+	// until read (upperBounded). A package not in it is capped nowhere.
+	upper map[string]bool
+}
+
+// upperBounded fills memo.upper: every package ID a dependency group of
+// the installed version of any reference in graph gives an upper bound.
+func upperBounded(graph *ProjectGraph, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) map[string]bool {
+	upper := map[string]bool{}
+	seen := map[*feed.PackageVersion]bool{}
+	for _, project := range graph.byKey {
+		for ref := range project.Packages {
+			requested := ref.Requested
+			if requested == "" {
+				requested = ref.Version.String()
+			}
+			installed, known := literalDependencyRequest(requested)
+			if !known {
+				continue
+			}
+			info := infoFor(project, ref.Name)
+			if info == nil {
+				continue
+			}
+			at := slices.IndexFunc(info.Versions, func(v feed.PackageVersion) bool { return v.SemVer.Equal(installed) })
+			if at < 0 || seen[&info.Versions[at]] {
+				continue
+			}
+			seen[&info.Versions[at]] = true
+			for _, group := range info.Versions[at].DependencyGroups {
+				for _, dependency := range group.Dependencies {
+					if !strings.Contains(dependency.Range, ",") && !strings.HasPrefix(strings.TrimSpace(dependency.Range), "[") {
+						continue // a plain minimum: no upper bound
+					}
+					if r, ok := nugetversion.ParseVersionRange(dependency.Range); ok && r.HasMax && !r.IsFloating() {
+						upper[strings.ToLower(dependency.ID)] = true
+					}
+				}
+			}
+		}
+	}
+	return upper
+}
+
+// pastEveryBound is a version every upper bound caps: if it is not capped,
+// no version is (an upper bound caps every version past one it caps).
+var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
+
+// graphLimits is graph.Limits(sharer, packageID, want, infoFor),
+// remembered while graph and the metadata generation gen stay current.
+func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.ParsedProject, packageID string, want nugetversion.SemVer, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) []Need {
+	if !want.IsValid() {
+		return nil
+	}
+	a.limitMu.Lock()
+	memo := a.limits
+	if memo == nil || memo.graph != graph || memo.gen != gen {
+		memo = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}}
+		a.limits = memo
+	}
+	upper := memo.upper
+	a.limitMu.Unlock()
+	if upper == nil {
+		upper = upperBounded(graph, infoFor)
+		a.limitMu.Lock()
+		memo.upper = upper
+		a.limitMu.Unlock()
+	}
+	id := strings.ToLower(packageID)
+	if !upper[id] {
+		return nil
+	}
+	a.limitMu.Lock()
+	boundKey := [2]string{sharer.FilePath, id}
+	bounded, known := memo.bounded[boundKey]
+	a.limitMu.Unlock()
+	if !known {
+		bounded = len(graph.Limits(sharer, packageID, pastEveryBound, infoFor)) > 0
+		a.limitMu.Lock()
+		memo.bounded[boundKey] = bounded
+		a.limitMu.Unlock()
+	}
+	if !bounded {
+		return nil
+	}
+	key := [3]string{sharer.FilePath, id, want.String()}
+	a.limitMu.Lock()
+	needs, known := memo.needs[key]
+	a.limitMu.Unlock()
+	if !known {
+		needs = graph.Limits(sharer, packageID, want, infoFor)
+		a.limitMu.Lock()
+		memo.needs[key] = needs
+		a.limitMu.Unlock()
+	}
+	return needs
 }
 
 // Limits are the direct references of p whose installed version caps an

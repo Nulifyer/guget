@@ -70,6 +70,14 @@ type Adapter struct {
 	// scope configuration (metadataKey). Only answers are kept: a failure
 	// is asked again next time.
 	metadata map[string]feed.PackageMetadata
+	// metadataGen counts changes to metadata, so remembered limits
+	// (limitMemo) are dropped when the metadata they read changes.
+	metadataGen uint64
+
+	// limitMu guards limits, the limits worked out for the current graph
+	// and metadataGen.
+	limitMu sync.Mutex
+	limits  *limitMemo
 }
 
 // New returns a NuGet adapter.
@@ -113,6 +121,7 @@ func (a *Adapter) Refresh() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.services, a.servicesKey, a.metadata = nil, "", nil
+	a.metadataGen++
 	feed.ForgetServiceIndexes()
 }
 

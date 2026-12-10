@@ -103,3 +103,45 @@ func TestLimitsFollowProjectReferences(t *testing.T) {
 		})
 	}
 }
+
+// Remembered limits last only while the graph and the metadata they read
+// stay the same: a limit whose package's metadata arrives later is found
+// on the next generation, and a package nothing bounds has none.
+func TestRememberedLimitsFollowTheMetadata(t *testing.T) {
+	auto := &feed.PackageInfo{Versions: []feed.PackageVersion{{
+		SemVer:           nugetversion.ParseSemVer("1.0.0"),
+		DependencyGroups: []feed.DependencyGroup{{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "Sub", Range: "[1.0.0, 2.0.0)"}, {ID: "Other", Range: "1.0.0"}}}},
+	}}}
+	known := false
+	infoFor := func(_ *msbuild.ParsedProject, id string) *feed.PackageInfo {
+		if known && id == "Auto" {
+			return auto
+		}
+		return nil
+	}
+	refs := set.Set[msbuild.PackageReference]{}
+	for _, name := range []string{"Auto", "Sub", "Other"} {
+		refs[msbuild.PackageReference{Name: name, Version: nugetversion.ParseSemVer("1.0.0"), Requested: "1.0.0"}] = struct{}{}
+	}
+	p := &msbuild.ParsedProject{
+		FilePath:         "/w/P/P.csproj",
+		TargetFrameworks: set.Set[framework.TargetFramework]{framework.ParseTargetFramework("net8.0"): {}},
+		Packages:         refs,
+	}
+	graph := NewProjectGraph([]*msbuild.ParsedProject{p}, nil)
+	a := New(Options{})
+	to := nugetversion.ParseSemVer("2.0.0")
+	if got := a.graphLimits(graph, 0, p, "Sub", to, infoFor); len(got) != 0 {
+		t.Fatalf("limits before Auto's metadata: %+v", got)
+	}
+	known = true
+	if got := a.graphLimits(graph, 1, p, "Sub", to, infoFor); len(got) != 1 || got[0].Name != "Auto" || got[0].Limit != "Sub < 2.0.0" {
+		t.Fatalf("limits once Auto's metadata is known: %+v", got)
+	}
+	if got := a.graphLimits(graph, 1, p, "Sub", nugetversion.ParseSemVer("1.5.0"), infoFor); len(got) != 0 {
+		t.Fatalf("1.5.0 is under the limit: %+v", got)
+	}
+	if got := a.graphLimits(graph, 1, p, "Other", to, infoFor); len(got) != 0 {
+		t.Fatalf("Other has no upper bound: %+v", got)
+	}
+}
