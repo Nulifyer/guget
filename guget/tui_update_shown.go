@@ -52,6 +52,9 @@ type shownUpdatePlan struct {
 	// needs another package first, which the run does not move far
 	// enough (settleShownItems).
 	pinned, readOnly, loading, waiting int
+	// limited are the rows whose every move another installed package
+	// caps with a limit no version of it lifts (Blocker.Limit).
+	limited int
 	// majors counts the rows whose move crosses a major version, and
 	// unusable those whose target a project's platforms cannot use, as
 	// their assessments already say; platforms are those projects'
@@ -113,7 +116,17 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 	held := m.heldShownMoves(ups)
 	for i, row := range candidates {
 		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
-			plan.waiting++
+			// Every move waits: for another package, or on a limit no
+			// version of it lifts.
+			limited := true
+			for _, need := range held[i] {
+				limited = limited && need.Minimum == "" && need.Limit != ""
+			}
+			if limited {
+				plan.limited++
+			} else {
+				plan.waiting++
+			}
 			continue
 		}
 		up := ups[i]
@@ -219,6 +232,9 @@ func (p shownUpdatePlan) skippedText() string {
 	}
 	if p.waiting > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s another package first", p.waiting, map[bool]string{true: "needs", false: "need"}[p.waiting == 1]))
+	}
+	if p.limited > 0 {
+		parts = append(parts, fmt.Sprintf("%d capped by another package", p.limited))
 	}
 	if p.loading > 0 {
 		parts = append(parts, fmt.Sprintf("%d still loading", p.loading))
@@ -449,14 +465,26 @@ func (m *App) settleShownItems(s *shownUpdate) {
 			s.action.Note(logging.LevelWarn, fmt.Sprintf("%s stays in %s: %s", it.name, ecoProjectName(ref.project), blockerConflict(*need)))
 		}
 		if len(needs) == len(it.up.edited) {
-			s.refused = addProblem(s.refused, "needs "+first.Name+" first", it.name)
+			s.refused = addProblem(s.refused, waitReason(*first), it.name)
 			continue
 		}
 		it.up = it.up.without(needs)
-		s.heldBack = addProblem(s.heldBack, "needs "+first.Name+" first", it.name)
+		s.heldBack = addProblem(s.heldBack, waitReason(*first), it.name)
 		kept = append(kept, it)
 	}
 	s.items = kept
+}
+
+// waitReason is why a move of a bulk update waits, after the package's
+// name: "needs AutoFixture.AutoNSubstitute first" for a package the run
+// does not move far enough, or, for a limit no version lifts
+// (Blocker.Limit), "AutoFixture.AutoNSubstitute allows NSubstitute <
+// 6.0.0 only": no update of it helps yet.
+func waitReason(b model.Blocker) string {
+	if b.Minimum == "" && b.Limit != "" {
+		return b.Name + " allows " + b.Limit + " only"
+	}
+	return "needs " + b.Name + " first"
 }
 
 // heldShownMoves settles the moves of ups together (model.SettleBulk):

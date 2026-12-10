@@ -239,3 +239,47 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 		})
 	}
 }
+
+// A move that waits on a limit no version lifts is worded as a limit,
+// not as a package to update first: Ctrl+A takes Sub to 2.0.0, which
+// Auto 1.0.0 in T allows not, so Sub stays in T and moves in U, and the
+// status says "Auto allows Sub < 2.0.0 only"; with Sub in T alone, the
+// question's count says the row is capped.
+func TestBulkWordsALimitAsALimit(t *testing.T) {
+	files := limitFiles()
+	files["U/U.csproj"] = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="Sub" Version="1.0.0" /></ItemGroup>
+</Project>
+`
+	m, messages, root := newActionTestAppFiles(t, files, limitFeed(false, true))
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(ctrl('a'))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+	finishActionReload(t, m, messages)
+	if got := limitVersionsIn(t, root); got != "Auto 1.0.0, Sub 1.0.0" {
+		t.Fatalf("T: %s; status %q", got, m.ctx.StatusLine)
+	}
+	if got := readFile(t, filepath.Join(root, "U", "U.csproj")); !strings.Contains(got, `Version="2.0.0"`) {
+		t.Fatalf("U:\n%s", got)
+	}
+	executeActionCmd(t, m, m.settleShown())
+	all := m.ctx.StatusLine + "\n" + m.logPlainText()
+	if !strings.Contains(all, "Sub (Auto allows Sub < 2.0.0 only)") || strings.Contains(all, "needs Auto first") {
+		t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+	}
+
+	m, _, _ = newActionTestAppFiles(t, limitFiles(), limitFeed(false, false))
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(ctrl('a'))
+	if m.confirmShown.active {
+		t.Fatalf("asks %q", m.confirmShown.plan.question())
+	}
+	if !strings.Contains(m.ctx.StatusLine, "1 capped by another package") || strings.Contains(m.ctx.StatusLine, "needs another package first") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}
