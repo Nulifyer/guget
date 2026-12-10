@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +94,24 @@ func instantLimit() time.Duration {
 	return 100 * time.Millisecond
 }
 
+// pumpInstant waits instantLimit for a save to reach the disk. On Windows
+// the file system itself stalls 40-500ms on about 1-3% of file creates
+// (measured on a Windows 11 VM with Defender on and off, while guget's own
+// work stayed under 5ms), so one save per test may take up to a second and
+// is logged; a second slow one fails, as any slow save fails elsewhere.
+func (g *goldenApp) pumpInstant(what string, done func() bool) time.Duration {
+	g.t.Helper()
+	if runtime.GOOS != "windows" || g.stalled {
+		return g.pumpFor(what, instantLimit(), done)
+	}
+	took := g.pumpFor(what, time.Second, done)
+	if took > instantLimit() {
+		g.stalled = true
+		g.t.Logf("%s took %s: a Windows file-system stall, allowed once per test", what, took.Round(time.Millisecond))
+	}
+	return took
+}
+
 // pumpFor handles the app's events until done holds, failing the test
 // after within. Unlike settle, it does not wait for the running tool.
 func (g *goldenApp) pumpFor(what string, within time.Duration, done func() bool) time.Duration {
@@ -133,7 +152,7 @@ func (g *goldenApp) pressU(dir, name string) time.Duration {
 	manifest := filepath.Join(g.root, dir, "package.json")
 	start := time.Now()
 	g.handleKey("u")
-	g.pumpFor(name+"'s edit", instantLimit(), func() bool {
+	g.pumpInstant(name+"'s edit", func() bool {
 		return strings.Contains(readFile(g.t, manifest), fmt.Sprintf("%q: \"^2.0.0\"", name))
 	})
 	return time.Since(start)
@@ -173,7 +192,7 @@ func TestAnInRangeUpdateWaitsForOneRestoreCommand(t *testing.T) {
 	g.pressU("web", "alpha")
 	g.moveTo(quickMove)
 	g.handleKey("u")
-	g.pumpFor("the move to wait", instantLimit(), func() bool { return len(g.m.eco.moves) == 1 })
+	g.pumpInstant("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
 	g.pumpFor("the saves", 10*time.Second, func() bool { return lockfilesIdle(g.m) })
 	if runs := runsIn(t, calls); len(runs) > 0 {
 		t.Fatalf("u ran %q", runs)
@@ -209,7 +228,7 @@ func TestAFailedRestoreKeepsTheMovesWaiting(t *testing.T) {
 	t.Setenv("GUGET_FAKE_TOOL_FAIL", "web")
 	g.moveTo(quickMove)
 	g.handleKey("u")
-	g.pumpFor("the move to wait", instantLimit(), func() bool { return len(g.m.eco.moves) == 1 })
+	g.pumpInstant("the move to wait", func() bool { return len(g.m.eco.moves) == 1 })
 	g.handleKey("r")
 	g.pumpFor("the restore", 20*time.Second, func() bool { return lockfilesIdle(g.m) })
 	g.settle()
