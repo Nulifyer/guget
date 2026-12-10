@@ -1,10 +1,12 @@
 package framework
 
 import (
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nulifyer/guget/internal/set"
 )
@@ -565,26 +567,65 @@ func CompatibilityFor(frameworks []TargetFramework, targets set.Set[TargetFramew
 	return level
 }
 
+// compatibilityProvider remembers each pair's answer, keyed by the two
+// values themselves: the answer depends on nothing else, and two spellings
+// of one framework only take two entries. The pairs are few and read far
+// more often than added, by assessments on many goroutines, so answers are
+// read without a lock from a map that is never changed once published.
+// New answers wait in pending, under mu, until they have been asked for as
+// often as there are of them, and are then published with the others in a
+// new map, as sync.Map promotes its entries.
 type compatibilityProvider struct {
-	mu    sync.Mutex
-	cache map[[2]FrameworkKey]bool
+	published atomic.Pointer[map[[2]TargetFramework]bool]
+	mu        sync.Mutex
+	pending   map[[2]TargetFramework]bool
+	misses    int
 }
 
-var frameworkCompat = &compatibilityProvider{cache: map[[2]FrameworkKey]bool{}}
+var frameworkCompat = &compatibilityProvider{}
 
 func (p *compatibilityProvider) isCompatible(target, candidate TargetFramework) bool {
-	cacheKey := [2]FrameworkKey{target.Key(), candidate.Key()}
+	key := [2]TargetFramework{target, candidate}
+	if published := p.published.Load(); published != nil {
+		if result, ok := (*published)[key]; ok {
+			return result
+		}
+	}
 	p.mu.Lock()
-	result, ok := p.cache[cacheKey]
+	result, ok := p.pending[key]
+	if ok {
+		p.missed()
+	}
 	p.mu.Unlock()
 	if ok {
 		return result
 	}
 	result = p.isCompatibleCore(target, candidate)
 	p.mu.Lock()
-	p.cache[cacheKey] = result
+	if p.pending == nil {
+		p.pending = make(map[[2]TargetFramework]bool)
+	}
+	p.pending[key] = result
 	p.mu.Unlock()
 	return result
+}
+
+// missed counts an answer looked up in pending, and publishes pending once
+// that has happened as often as it holds answers. Called with mu held.
+func (p *compatibilityProvider) missed() {
+	p.misses++
+	if p.misses < len(p.pending) {
+		return
+	}
+	published := p.published.Load()
+	if published == nil {
+		published = &map[[2]TargetFramework]bool{}
+	}
+	next := make(map[[2]TargetFramework]bool, len(*published)+len(p.pending))
+	maps.Copy(next, *published)
+	maps.Copy(next, p.pending)
+	p.published.Store(&next)
+	p.pending, p.misses = nil, 0
 }
 
 func (p *compatibilityProvider) isCompatibleCore(target, candidate TargetFramework) bool {
