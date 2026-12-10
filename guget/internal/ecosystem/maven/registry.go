@@ -250,6 +250,22 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			jb.versions, jb.answered, jb.err = a.lookup(withProxy(ctx, jb.proxy), jb.group, jb.artifact, jb.repos, jb.creds)
 		}(jb)
 	}
+	// The Java release of each project, which a Maven project whose
+	// workspace POMs leave it unknown may inherit from a parent in a
+	// repository; learned marks those.
+	releases := make([]int, len(projects))
+	learned := make([]bool, len(projects))
+	for i, project := range projects {
+		if releases[i] = projectJava(project); releases[i] != 0 {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, project ecosystem.Project) {
+			defer wg.Done()
+			releases[i] = a.remoteJavaRelease(ctx, project)
+			learned[i] = releases[i] != 0
+		}(i, project)
+	}
 	wg.Wait()
 	// A resolved version whose POM relocates the artifact is deprecated in
 	// favour of the new coordinates. The POM comes from the repository that
@@ -309,7 +325,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 	// the project that declares the dependency.
 	for _, u := range uses {
 		dep := projects[u.i].Dependencies[u.j]
-		release := projectJava(projects[u.i])
+		release := releases[u.i]
 		if u.job.err != nil || release == 0 || !javaChecked(dep) {
 			continue
 		}
@@ -335,7 +351,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 		a.noteAnswered(dep.Name, u.job.answered)
 		list := flavoured(u.job, dep)
-		if release := projectJava(projects[u.i]); release != 0 && javaChecked(dep) && len(list) > 0 {
+		if release := releases[u.i]; release != 0 && javaChecked(dep) && len(list) > 0 {
 			key := javaListKey{&list[0], release}
 			marked, ok := u.job.javaLists[key]
 			if !ok {
@@ -359,6 +375,13 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		}
 	}
 	a.assessAdvisories(ctx, audit, out)
+	for i := range projects {
+		if learned[i] {
+			for j := range out[i] {
+				out[i][j].Platforms = javaPlatform(releases[i])
+			}
+		}
+	}
 	return out
 }
 

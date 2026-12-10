@@ -277,6 +277,23 @@ type Assessment struct {
 	// fetched, so a slow advisory source does not hold up the versions. A
 	// later emit for the same dependency replaces it.
 	AdvisoriesPending bool `json:"-"`
+	// Platforms are the project's Platforms as the adapter learned them
+	// while assessing, when Load could not read them from the workspace's
+	// files: a Maven project's Java release set by a parent POM in a
+	// repository. Every assessment of the project carries them; Versions'
+	// Compat is judged against them. Empty leaves Project.Platforms.
+	Platforms []string `json:"-"`
+}
+
+// AssessedPlatforms are the Platforms the assessments of one project's
+// dependencies learned (Assessment.Platforms), or nil.
+func AssessedPlatforms(assessments []Assessment) []string {
+	for _, a := range assessments {
+		if len(a.Platforms) > 0 {
+			return a.Platforms
+		}
+	}
+	return nil
 }
 
 // NotChecked prefixes an AdvisoryErr that reports a deliberate skip rather

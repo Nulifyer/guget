@@ -48,8 +48,14 @@ type packageRule struct {
 // modelProject is p as the row model reads it. It shares p's slices, so
 // build rows from it right away.
 func (p *ecoProject) modelProject() *model.Project {
+	project := p.project
+	if len(project.Platforms) == 0 {
+		// What Assess learned, such as a Java release from a parent POM
+		// in a repository.
+		project.Platforms = ecosystem.AssessedPlatforms(p.assessments)
+	}
 	return &model.Project{
-		Project:             p.project,
+		Project:             project,
 		Adapter:             p.adapter,
 		Assessments:         p.assessments,
 		Stale:               p.stale,

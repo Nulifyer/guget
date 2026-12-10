@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -297,6 +298,96 @@ func TestAssessJavaPerProject(t *testing.T) {
 			if o.Update != tc.want {
 				t.Errorf("%s: update %q, want %s", tc.project, o.Update, tc.want)
 			}
+		}
+	}
+}
+
+// A project whose workspace POMs leave its Java release unknown reads it
+// through its parents in a repository during Assess: the first from the
+// repository that lists it, its own parents from that repository alone.
+// Load leaves Platforms empty; every assessment of the project carries
+// the release.
+func TestAssessJavaFromRepositoryParent(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	files := map[string]string{
+		"/corp/com/acme/acme-parent/maven-metadata.xml":      `<metadata><versioning><versions><version>1.0</version></versions></versioning></metadata>`,
+		"/corp/com/acme/acme-parent/1.0/acme-parent-1.0.pom": `<project><parent><groupId>com.acme</groupId><artifactId>acme-base</artifactId><version>1.0</version></parent><artifactId>acme-parent</artifactId><packaging>pom</packaging><properties><maven.compiler.release>${java.version}</maven.compiler.release></properties></project>`,
+		"/corp/com/acme/acme-base/1.0/acme-base-1.0.pom":     `<project><groupId>com.acme</groupId><artifactId>acme-base</artifactId><version>1.0</version><packaging>pom</packaging><properties><java.version>17</java.version></properties></project>`,
+		"/central/com/example/lib/maven-metadata.xml":        `<metadata><versioning><versions><version>1.0</version><version>2.0</version></versions></versioning></metadata>`,
+		"/central/com/example/lib/1.0/lib-1.0.module":        gmmWithJava(11),
+		"/central/com/example/lib/2.0/lib-2.0.module":        gmmWithJava(17),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		body, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	osvSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"results":[]}`) }))
+	t.Cleanup(osvSrv.Close)
+	a := New(Options{
+		HTTP: srv.Client(), Central: srv.URL + "/central/", Google: srv.URL + "/google/", PluginPortal: srv.URL + "/portal/",
+		OSV:           osv.New(osv.Options{HTTP: osvSrv.Client(), API: osvSrv.URL}),
+		MavenSettings: filepath.Join(t.TempDir(), "settings.xml"),
+	})
+	child := func(name, props string) string {
+		return `<project><parent><groupId>com.acme</groupId><artifactId>acme-parent</artifactId><version>1.0</version><relativePath/></parent>
+  <artifactId>` + name + `</artifactId>` + props + `
+  <repositories><repository><id>corp</id><url>` + srv.URL + `/corp/</url></repository></repositories>
+  <dependencies><dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>1.0</version></dependency></dependencies></project>`
+	}
+	root := writeTree(t, map[string]string{
+		"pom.xml":      `<project><groupId>g</groupId><artifactId>root</artifactId><version>1</version><packaging>pom</packaging><modules><module>boot</module><module>old</module><module>own</module></modules></project>`,
+		"boot/pom.xml": child("boot", ""),
+		"old/pom.xml":  child("old", `<properties><java.version>11</java.version></properties>`),
+		"own/pom.xml":  child("own", `<properties><maven.compiler.release>21</maven.compiler.release></properties>`),
+	})
+	projects := loadTree(t, a, root)
+	for _, p := range projects {
+		if p.Name != "own" && len(p.Platforms) != 0 {
+			t.Errorf("%s: Load set Platforms %q", p.Name, p.Platforms)
+		}
+	}
+	out := ecosystem.AssessAll(context.Background(), a, projects)
+	for _, tc := range []struct {
+		project, platforms, update string
+		compat2                    ecosystem.Compatibility
+	}{
+		{"boot", "[17]", "2.0", ecosystem.Compatible},
+		{"old", "[11]", "", ecosystem.Incompatible},
+		{"own", "[]", "2.0", ecosystem.Compatible},
+	} {
+		p := findProject(t, projects, tc.project)
+		i := slices.IndexFunc(projects, func(q ecosystem.Project) bool { return q.Name == tc.project })
+		j := depIndex(t, p, "com.example:lib")
+		if got := fmt.Sprint(ecosystem.AssessedPlatforms(out[i])); got != tc.platforms {
+			t.Errorf("%s: assessed platforms %s, want %s", tc.project, got, tc.platforms)
+		}
+		for k := range out[i] {
+			if fmt.Sprint(out[i][k].Platforms) != fmt.Sprint(out[i][j].Platforms) {
+				t.Errorf("%s: dependency %d carries %q", tc.project, k, out[i][k].Platforms)
+			}
+		}
+		o := updates.Choose(updates.Input{V: Versioning{}, Versions: out[i][j].Versions, Floors: []updates.Floor{{Version: "1.0", Spec: "1.0"}}, PastSpec: true}, updates.CompatibleStable)
+		if o.Update != tc.update {
+			t.Errorf("%s: update %q, want %q", tc.project, o.Update, tc.update)
+		}
+		if got := out[i][j].Versions[0]; got.Version != "2.0" || got.Compat != tc.compat2 {
+			t.Errorf("%s: %+v", tc.project, got)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range asked {
+		if strings.HasPrefix(path, "/central/") && strings.Contains(path, "acme") {
+			t.Errorf("asked Central for %s", path)
 		}
 	}
 }

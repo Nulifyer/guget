@@ -1,6 +1,7 @@
 package maven
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -79,8 +80,8 @@ var compilerSettings = [][2]string{
 // read through p and the parents the workspace holds, with properties
 // interpolated. The plugin's configuration in <plugins> or
 // <pluginManagement> wins over the property, as it does in Maven. 0 when
-// none is set or the value does not read as a release; a parent from a
-// repository is not read.
+// none is set or the value does not read as a release. Load reads no
+// parent from a repository; Assess does (remoteJavaRelease).
 func (s *pomSet) javaRelease(p *pomFile) int {
 	for _, setting := range compilerSettings {
 		text, ok := s.compilerParam(p, setting[0])
@@ -306,4 +307,75 @@ func gradleJavaRelease(b *gradleBuild, gp *gradleProject) int {
 		}
 	}
 	return own.release()
+}
+
+// parentRelease is what Load keeps of a Maven project whose Java release
+// its workspace POMs do not decide, though its parent chain leaves the
+// workspace: Spring Boot's spring-boot-starter-parent sets
+// maven.compiler.release from java.version. Assess reads the parents from
+// the repository (remoteJavaRelease).
+type parentRelease struct {
+	// chain is the project's POM and the ancestors the workspace holds,
+	// child first; the last one's parent is in a repository.
+	chain []*pomFile
+}
+
+// parentReleaseOf is what Assess needs to read p's Java release through
+// its parents in a repository, or nil when the workspace decides it or
+// p's chain does not leave the workspace.
+func (s *pomSet) parentReleaseOf(p *pomFile) *parentRelease {
+	if s.javaRelease(p) != 0 {
+		return nil
+	}
+	chain := s.chain(p)
+	top := chain[len(chain)-1].parent
+	if top == nil || top.groupID == "" || top.artifactID == "" || !isPlainVersion(top.version) {
+		return nil
+	}
+	return &parentRelease{chain: chain}
+}
+
+func (a *Adapter) setParentRelease(manifest string, pr *parentRelease) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if pr == nil {
+		delete(a.parentReleases, manifest)
+		return
+	}
+	a.parentReleases[manifest] = pr
+}
+
+// remoteJavaRelease is project's Java release read through its parent
+// POMs in a repository, as Load reads it through the workspace's: 0 when
+// Load found none to read, or they do not decide it either. The first
+// parent comes from the repository that lists it, which Assess asks
+// anyway (lookup shares the answer), and its own parents from that
+// repository alone, with the project's credentials.
+func (a *Adapter) remoteJavaRelease(ctx context.Context, project ecosystem.Project) int {
+	a.mu.Lock()
+	pr := a.parentReleases[project.Manifest]
+	a.mu.Unlock()
+	if pr == nil || project.Ecosystem != ecosystem.Maven {
+		return 0
+	}
+	top := pr.chain[len(pr.chain)-1]
+	parent := ecosystem.Dependency{Name: top.parent.groupID + ":" + top.parent.artifactID, Kind: "parent", Role: ecosystem.RoleParent}
+	repos := a.reposFor(parent, project, false)
+	if len(repos) == 0 {
+		return 0
+	}
+	ctx = withProxy(ctx, a.proxyFor(project))
+	creds := a.credsFor(project)
+	_, answered, err := a.lookup(ctx, top.parent.groupID, top.parent.artifactID, repos, creds)
+	if err != nil {
+		return 0
+	}
+	set := newPomSet("")
+	set.remote = true // parents by coordinates, never on disk
+	for _, f := range pr.chain {
+		set.files[f.path] = f
+		set.byCoord[f.group()+":"+f.artifactID] = f
+	}
+	a.addParents(ctx, set, []string{answered}, creds, top, maxRemotePOMs)
+	return set.javaRelease(pr.chain[0])
 }

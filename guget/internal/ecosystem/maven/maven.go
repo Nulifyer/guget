@@ -100,6 +100,10 @@ type Adapter struct {
 	// removed holds, for each manifest, the coordinates RemoveDependency
 	// took out, so refreshCommands can update just their locks.
 	removed map[string][]string
+	// parentReleases holds, for each Maven manifest whose Java release
+	// its workspace POMs leave unknown, the chain to read it through its
+	// parents in a repository.
+	parentReleases map[string]*parentRelease
 	// locks holds, for each Gradle manifest, its dependency lockfiles that
 	// exist: gradle.lockfile, buildscript-gradle.lockfile, and for the root
 	// project, settings-gradle.lockfile.
@@ -116,7 +120,7 @@ func New(opts Options) *Adapter {
 		gradleUserHome: opts.GradleUserHome, search: opts.Search, creds: map[string]map[string]*credential{},
 		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), jars: fetch.NewCache[int](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, gradleInputs: map[gradleRef]*gradleGraphInput{}, aggregators: map[string]string{},
 		maybePrivate: map[string]bool{}, answered: map[string]string{},
-		proxies: map[string]*proxyConfig{}, removed: map[string][]string{}, locks: map[string][]string{},
+		proxies: map[string]*proxyConfig{}, removed: map[string][]string{}, parentReleases: map[string]*parentRelease{}, locks: map[string][]string{},
 	}
 	if a.central == "" {
 		a.central = DefaultCentral

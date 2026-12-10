@@ -556,6 +556,7 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 			project.Dependencies = append(project.Dependencies, a.pomDependency(set, p, d))
 		}
 		project.Inputs = a.pomInputs(set, p, aggregator)
+		a.setParentRelease(path, set.parentReleaseOf(p))
 		repos := set.repositories(p, external, active, argInactive)
 		a.setRepos(path, repos)
 		a.setCreds(path, a.mavenCredentials(repos, warn))
