@@ -12,17 +12,23 @@ import (
 
 // limitFeed is Bitwarden's AutoFixture.AutoNSubstitute in small: Auto
 // 1.0.0 allows Sub < 2.0.0 only. With lifted, Auto 2.0.0 allows Sub 2.x.
-func limitFeed(lifted bool) []goldenFeedPackage {
+// With between, Sub 1.5.0 is listed too, the newest version Auto 1.0.0
+// allows.
+func limitFeed(lifted, between bool) []goldenFeedPackage {
 	auto := goldenFeedPackage{id: "Auto", versions: []goldenFeedVersion{
 		{version: "1.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Sub": "[1.0.0, 2.0.0)"}},
 	}}
 	if lifted {
 		auto.versions = append(auto.versions, goldenFeedVersion{version: "2.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Sub": "[2.0.0, 3.0.0)"}})
 	}
-	return []goldenFeedPackage{auto, {id: "Sub", versions: []goldenFeedVersion{
+	sub := goldenFeedPackage{id: "Sub", versions: []goldenFeedVersion{
 		{version: "1.0.0", frameworks: []string{"net8.0"}},
 		{version: "2.0.0", frameworks: []string{"net8.0"}},
-	}}}
+	}}
+	if between {
+		sub.versions = append(sub.versions, goldenFeedVersion{version: "1.5.0", frameworks: []string{"net8.0"}})
+	}
+	return []goldenFeedPackage{auto, sub}
 }
 
 func limitFiles() map[string]string {
@@ -47,57 +53,108 @@ func limitVersionsIn(t *testing.T, root string) string {
 	return strings.Join(out, ", ")
 }
 
-// An installed package whose dependency range has an upper limit holds a
-// bulk update of that dependency, as a prerequisite does: Auto 1.0.0
-// allows Sub < 2.0.0 only, so update --all and Ctrl+U leave Sub at 1.0.0
-// and say why, the row shows [deps], and u refuses. When a newer Auto
-// allows Sub 2.0.0, both move together.
-func TestUpperLimitHoldsTheMove(t *testing.T) {
-	for _, lifted := range []bool{false, true} {
-		want := "Auto 1.0.0, Sub 1.0.0"
-		if lifted {
-			want = "Auto 2.0.0, Sub 2.0.0"
-		}
-		t.Run(map[bool]string{false: "capped", true: "lifted"}[lifted]+"/update --all", func(t *testing.T) {
-			root := linkedCLIRoot(t, limitFiles(), limitFeed(lifted))
-			code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
-			if code != ExitSuccess {
-				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+// limitCase is one feed for the upper-limit tests and what an update
+// writes on it: want, the files' versions, and u's target, empty when u
+// has nothing below the limit.
+type limitCase struct {
+	name            string
+	lifted, between bool
+	want, u         string
+}
+
+var limitCases = []limitCase{
+	{"capped", false, true, "Auto 1.0.0, Sub 1.5.0", "1.5.0"},
+	{"nothing fits", false, false, "Auto 1.0.0, Sub 1.0.0", ""},
+	{"lifted", true, true, "Auto 2.0.0, Sub 2.0.0", ""},
+}
+
+// An installed package whose dependency range has an upper limit no
+// version of it lifts stops an update below the limit, as a pin's range
+// does: Auto 1.0.0 allows Sub < 2.0.0 only, so list --outdated, the row,
+// u, Ctrl+U and update --all take Sub to 1.5.0, the newest version it
+// allows, and say why it stops there; a second update changes nothing.
+// When nothing below the limit is newer, Sub stays and is not outdated.
+// When a newer Auto allows Sub 2.0.0, both move together.
+func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
+	for _, tc := range limitCases {
+		t.Run(tc.name+"/update --all", func(t *testing.T) {
+			root := linkedCLIRoot(t, limitFiles(), limitFeed(tc.lifted, tc.between))
+			if !tc.lifted {
+				target, limit := "", ""
+				_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+				for _, row := range decodeList(t, stdout).Packages {
+					if row.Package == "Sub" {
+						target, limit = *row.UpdateTarget, *row.UpdateTargetLimit
+					}
+				}
+				if target != tc.u || tc.u != "" && limit != "dependency" {
+					t.Fatalf("list --outdated: Sub to %q (limit %q), want %q", target, limit, tc.u)
+				}
 			}
-			if got := limitVersionsIn(t, root); got != want {
-				t.Fatalf("%s, want %s\nstdout=%s\nstderr=%s", got, want, stdout, stderr)
-			}
-			if !lifted && !strings.Contains(stdout+stderr, "Sub left unchanged in T.csproj: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)") {
-				t.Fatalf("no reason\nstdout=%s\nstderr=%s", stdout, stderr)
+			for run := 1; run <= 2; run++ {
+				code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
+				if code != ExitSuccess {
+					t.Fatalf("run %d: code=%d\nstdout=%s\nstderr=%s", run, code, stdout, stderr)
+				}
+				if got := limitVersionsIn(t, root); got != tc.want {
+					t.Fatalf("run %d: %s, want %s\nstdout=%s\nstderr=%s", run, got, tc.want, stdout, stderr)
+				}
+				if run == 2 && !strings.Contains(stderr, "no outdated packages") {
+					t.Fatalf("second run changed something\nstdout=%s\nstderr=%s", stdout, stderr)
+				}
 			}
 		})
-		t.Run(map[bool]string{false: "capped", true: "lifted"}[lifted]+"/ctrl+u", func(t *testing.T) {
-			m, messages, root := newActionTestAppFiles(t, limitFiles(), limitFeed(lifted))
+		t.Run(tc.name+"/u", func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, limitFiles(), limitFeed(tc.lifted, tc.between))
 			m.selectProjectByKey("")
 			m.rebuildPackageRows()
 			m.focus = focusPackages
-			if !lifted {
-				m.selectPackageByName("Sub")
-				row := selectedRow(m)
+			m.selectPackageByName("Sub")
+			row := selectedRow(m)
+			if tc.lifted {
 				if !strings.Contains(availableVersionText(row), "2.0.0 [deps]") {
 					t.Fatalf("available %q", availableVersionText(row))
 				}
-				detail := text.Strip(m.renderEcoDetail(row))
-				if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") {
-					t.Fatalf("detail: %s", detail)
-				}
-				if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); cmd != nil || m.ctx.Saving {
-					t.Fatal("u went ahead")
-				}
-				if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, "Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)") {
-					t.Fatalf("status %q", m.ctx.StatusLine)
-				}
+				return
 			}
+			available := "1.5.0 (2.0.0)"
+			if tc.u == "" {
+				available = "(2.0.0)"
+			}
+			if got := availableVersionText(row); got != available {
+				t.Fatalf("available %q, want %q", got, available)
+			}
+			detail := text.Strip(m.renderEcoDetail(row))
+			stops := "so u stops at 1.5.0"
+			if tc.u == "" {
+				stops = "so u stays where it is"
+			}
+			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") || !strings.Contains(detail, stops) {
+				t.Fatalf("detail: %s", detail)
+			}
+			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+			if tc.u == "" {
+				if cmd != nil || m.ctx.Saving || !strings.Contains(m.ctx.StatusLine, "Nothing newer that Auto allows; a updates Sub to 2.0.0") {
+					t.Fatalf("u: status %q", m.ctx.StatusLine)
+				}
+				return
+			}
+			executeActionCmd(t, m, cmd)
+			finishActionReload(t, m, messages)
+			if got := limitVersionsIn(t, root); got != tc.want {
+				t.Fatalf("%s, want %s; status %q", got, tc.want, m.ctx.StatusLine)
+			}
+		})
+		t.Run(tc.name+"/ctrl+u", func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, limitFiles(), limitFeed(tc.lifted, tc.between))
+			m.selectProjectByKey("")
+			m.rebuildPackageRows()
+			m.focus = focusPackages
 			m.HandleEvent(ctrl('u'))
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
 			finishActionReload(t, m, messages)
-			if got := limitVersionsIn(t, root); got != want {
-				t.Fatalf("%s, want %s; status %q", got, want, m.ctx.StatusLine)
+			if got := limitVersionsIn(t, root); got != tc.want {
+				t.Fatalf("%s, want %s; status %q", got, tc.want, m.ctx.StatusLine)
 			}
 		})
 	}
@@ -136,21 +193,21 @@ func limitRefVersionsIn(t *testing.T, root string) string {
 	return strings.Join(out, ", ")
 }
 
-// A cap that reaches a project only through a ProjectReference holds the
-// move as one in the project itself does, in both directions: the
-// project that would move Sub is told which project's Auto caps it, in
-// update --all, the row's [deps] tag and detail, u's refusal, and Ctrl+U.
+// A cap that reaches a project only through a ProjectReference stops the
+// move as one in the project itself does, in both directions: update
+// --all, the row, its detail (which names the project of the limit) and
+// Ctrl+U take Sub to 1.5.0, the newest version the referenced or
+// referencing project's Auto allows.
 func TestUpperLimitThroughAProjectReference(t *testing.T) {
 	for _, layout := range []string{"T1", "T2"} {
-		mover, limiter := "T.csproj", "L.csproj"
-		want := "L Auto 1.0.0, T Sub 1.0.0"
+		limiter := "L/L.csproj"
+		want := "L Auto 1.0.0, T Sub 1.5.0"
 		if layout == "T2" {
-			mover, limiter = "L.csproj", "T.csproj"
-			want = "L Sub 1.0.0, T Auto 1.0.0"
+			limiter = "T/T.csproj"
+			want = "L Sub 1.5.0, T Auto 1.0.0"
 		}
-		reason := "Auto 1.0.0 allows Sub < 2.0.0 only (" + limiter + ")"
 		t.Run(layout+"/update --all", func(t *testing.T) {
-			root := linkedCLIRoot(t, limitRefFiles(layout), limitFeed(false))
+			root := linkedCLIRoot(t, limitRefFiles(layout), limitFeed(false, true))
 			code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
 			if code != ExitSuccess {
 				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
@@ -158,29 +215,20 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 			if got := limitRefVersionsIn(t, root); got != want {
 				t.Fatalf("%s, want %s\nstdout=%s\nstderr=%s", got, want, stdout, stderr)
 			}
-			if !strings.Contains(stdout+stderr, "Sub left unchanged in "+mover+": "+reason) {
-				t.Fatalf("no reason\nstdout=%s\nstderr=%s", stdout, stderr)
-			}
 		})
 		t.Run(layout+"/ctrl+u", func(t *testing.T) {
-			m, messages, root := newActionTestAppFiles(t, limitRefFiles(layout), limitFeed(false))
+			m, messages, root := newActionTestAppFiles(t, limitRefFiles(layout), limitFeed(false, true))
 			m.selectProjectByKey("")
 			m.rebuildPackageRows()
 			m.focus = focusPackages
 			m.selectPackageByName("Sub")
 			row := selectedRow(m)
-			if !strings.Contains(availableVersionText(row), "2.0.0 [deps]") {
-				t.Fatalf("available %q", availableVersionText(row))
+			if got := availableVersionText(row); got != "1.5.0 (2.0.0)" {
+				t.Fatalf("available %q", got)
 			}
 			detail := text.Strip(m.renderEcoDetail(row))
 			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") || !strings.Contains(detail, limiter) {
 				t.Fatalf("detail: %s", detail)
-			}
-			if cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); cmd != nil || m.ctx.Saving {
-				t.Fatal("u went ahead")
-			}
-			if !m.ctx.StatusIsErr || !strings.Contains(m.ctx.StatusLine, reason) {
-				t.Fatalf("status %q", m.ctx.StatusLine)
 			}
 			m.HandleEvent(ctrl('u'))
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))

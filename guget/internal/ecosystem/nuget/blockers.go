@@ -64,6 +64,31 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	return append(out, a.limitBlockers(project, d.Name, want, sharers, workspace, references, sources)...)
 }
 
+// Limits are the upper limits on an update of project.Dependencies[dep]
+// to to that no version lifts (Blocker.Limit): what a bulk update moves
+// below instead (ecosystem.UpdateLimiter). Like Blockers, it reads only
+// the metadata Assess fetched.
+func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	if dep < 0 || dep >= len(project.Dependencies) || to.Version == "" {
+		return nil
+	}
+	a.mu.Lock()
+	p := a.parsed[project.Manifest]
+	workspace, references, sources, err := a.workspace, a.projectRefs, a.sources, a.sourcesErr
+	a.mu.Unlock()
+	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
+		return nil
+	}
+	d := project.Dependencies[dep]
+	var out []ecosystem.Blocker
+	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), sharersOf(workspace, p, project, d), workspace, references, sources) {
+		if b.Minimum == "" && b.Limit != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // limitBlockers are the installed packages whose own dependencies cap the
 // move of packageID to want in every restore it reaches from the projects
 // sharing the declaration's version (GraphLimits): a reference of the

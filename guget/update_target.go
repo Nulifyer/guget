@@ -96,12 +96,21 @@ func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 // prerelease rule follows the references at the newest installed version.
 // It does no I/O.
 func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
+	return assessPackageCapped(info, refs, frameworks, policy, nil)
+}
+
+// assessPackageCapped is assessPackage for an update that another
+// installed package may cap: capped reports the versions it caps
+// (updates.Input.Capped, nugetCapped), and Target stops below them, with
+// Limit "dependency".
+func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget, capped func(string) bool) PackageAssessment {
 	policy = updateTargetOrDefault(string(policy))
 	a := PackageAssessment{Policy: policy}
 	if info == nil {
 		return a
 	}
 	in, installed := nugetUpdateInput(info, refs, frameworks)
+	in.Capped = capped
 	o := updates.Choose(in, policy)
 	// With no versions nothing is chosen, and Prerelease stays false.
 	a.Prerelease = o.Prerelease

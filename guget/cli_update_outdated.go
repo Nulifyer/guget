@@ -218,6 +218,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		assessCLIEcoProjects(metaCtx, ecoTargets, func(_ ecosystem.ID, dep ecosystem.Dependency) bool { return dep.Role != ecosystem.RoleIndirect })
 	}()
 	metadata := r.fetchCLIMetadata(metaCtx, snapshot, requests)
+	ids := make([]string, len(requests))
+	for i, request := range requests {
+		ids[i] = request.ID
+	}
+	// The installed packages that may cap an update, for this run and
+	// the updates it runs.
+	metadata = r.withLimits(metaCtx, snapshot, targets, ids, metadata)
 	ecoDone.Wait()
 	timedOut := metadataTimedOut(ctx, metaCtx)
 	cancel()
@@ -260,7 +267,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		key := strings.ToLower(c.ref.Name)
 		target, ok := selectors[key]
 		if !ok {
-			own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+			own := latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 				return metadata.forProject(c.ref.Name, project.FilePath).Info
 			}, policy)
 			var linked, capped []string
@@ -395,6 +402,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		fmt.Fprintln(r.stderr, "no outdated packages")
 	}
 
+	if metadata.limits != nil {
+		r.limitMetadata = metadata.limits
+		defer func() { r.limitMetadata = nil }()
+	}
 	common := passFlags(args, "project", includeIgnoredFlag, "interactive", "timeout")
 	selector := passFlags(args, "latest", "latest-stable", "latest-compatible", "update-target", "include-pinned", "dry-run")
 	updated, failed := 0, 0

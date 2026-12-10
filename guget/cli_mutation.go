@@ -341,6 +341,14 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 		metadata = r.fetchCLIMetadata(metaCtx, snapshot, []metadataRequest{request})
+		if latest {
+			// The installed packages that may cap the update.
+			users := slices.Clone(targets)
+			for _, owner := range owners {
+				users = append(users, owner.Consumers...)
+			}
+			metadata = r.withLimits(metaCtx, snapshot, users, []string{packageID}, metadata)
+		}
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
@@ -394,7 +402,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			infos[target] = info
 		}
 		partialMetadata = metadata.incomplete
-		var own versionSelector = latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+		var own versionSelector = latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			if info, ok := infos[project]; ok {
 				return info
 			}
@@ -442,7 +450,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				}
 				return "", false
 			}
-			version, ok := latestVersionSelector(snapshot, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy)(project, installed)
+			version, ok := latestVersionSelector(snapshot, metadata, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy)(project, installed)
 			if !ok {
 				if _, newer := own(project, installed); newer {
 					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())

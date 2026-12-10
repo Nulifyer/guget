@@ -380,6 +380,23 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 		}
 		s.WriteString(styleMuted.Render("v/a can override this check; restore and test afterward.") + "\n\n")
 	}
+	if len(e.Limits) > 0 {
+		s.WriteString(styleYellowBold.Render("Update limit") + "\n")
+		last := ""
+		for _, b := range e.Limits {
+			if b.Project != last {
+				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
+				last = b.Project
+			}
+			s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Requested+" allows "+b.Limit+" only") + "\n")
+		}
+		stops := "No newer version of that package allows more yet, so u stays where it is."
+		if e.Update != "" {
+			stops = "No newer version of that package allows more yet, so u stops at " + e.Update + "."
+		}
+		s.WriteString(detailText(stops, w) + "\n")
+		s.WriteString(styleMuted.Render("v/a can go past it; restore and test afterward.") + "\n\n")
+	}
 	return s.String()
 }
 

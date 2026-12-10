@@ -270,3 +270,46 @@ func TestChooseHoldWithoutPastSpec(t *testing.T) {
 		t.Fatalf("offer = %+v", o)
 	}
 }
+
+// A version another installed package caps (Input.Capped) is passed over
+// as one the platforms cannot use: u takes the newest version below the
+// cap and says why (LimitDependency), a still offers the latest, and a
+// reference already at the newest allowed version has no update. A
+// reference already past the cap is not held by it.
+func TestChooseStopsBelowACap(t *testing.T) {
+	v := nugetversion.Versioning{}
+	list := versions(v, "5.1.0", "5.3.0", "6.0.0", "6.2.0")
+	below6 := func(version string) bool { c, _ := v.Compare(version, "6.0.0"); return c >= 0 }
+	cases := []struct {
+		name                   string
+		at                     string
+		policy                 updates.Policy
+		update, capped, latest string
+		limit                  updates.Limit
+	}{
+		{"moves to the newest allowed", "5.1.0", updates.CompatibleStable, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency},
+		{"nothing newer allowed", "5.3.0", updates.CompatibleStable, "", "6.2.0", "6.2.0", updates.LimitDependency},
+		{"compatible too", "5.1.0", updates.Compatible, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency},
+		{"stable ignores the cap", "5.1.0", updates.Stable, "6.2.0", "", "6.2.0", ""},
+		{"past the cap already: no hold", "6.0.0", updates.CompatibleStable, "6.2.0", "", "6.2.0", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			asked := 0
+			capped := func(version string) bool { asked++; return below6(version) }
+			o := updates.Choose(updates.Input{V: v, Versions: list, Floors: []updates.Floor{floor(tc.at, tc.at)}, PastSpec: true, Capped: capped}, tc.policy)
+			if o.Update != tc.update || o.Capped != tc.capped || o.LatestUpdate != tc.latest || o.Limit != tc.limit {
+				t.Fatalf("Update %q Capped %q LatestUpdate %q Limit %q, want %q %q %q %q", o.Update, o.Capped, o.LatestUpdate, o.Limit, tc.update, tc.capped, tc.latest, tc.limit)
+			}
+			if asked > len(list) {
+				t.Fatalf("asked %d times", asked)
+			}
+		})
+	}
+	// Without a cap on the choice, Capped is asked once.
+	asked := 0
+	o := updates.Choose(updates.Input{V: v, Versions: list, Floors: []updates.Floor{floor("5.1.0", "5.1.0")}, PastSpec: true, Capped: func(string) bool { asked++; return false }}, updates.CompatibleStable)
+	if o.Update != "6.2.0" || o.Limit != "" || asked != 1 {
+		t.Fatalf("Update %q Limit %q asked %d", o.Update, o.Limit, asked)
+	}
+}

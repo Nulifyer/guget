@@ -219,7 +219,13 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		// The newest version every member can use, whether or not it
 		// moves anyone: a member already there, or past it, still keeps
 		// the others at it.
-		if candidate := assessPackage(info, installed, frameworks, policy).Candidate; candidate != nil {
+		// No member moves past a cap another installed package puts on it.
+		projects := make([]*msbuild.ParsedProject, len(group))
+		for k, i := range group {
+			projects[k] = members[i].project
+		}
+		capped := nugetCapped(snapshot, metadata, references, projects, packageID)
+		if candidate := assessPackageCapped(info, installed, frameworks, policy, capped).Candidate; candidate != nil {
 			together := candidate.SemVer
 			for k, i := range group {
 				version := ""

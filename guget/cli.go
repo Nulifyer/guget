@@ -337,6 +337,10 @@ type cliRuntime struct {
 	// framework): the nested update writes each its own, and leaves a
 	// definition it has none for where it is.
 	definitionVersions []plannedDefinition
+	// limitMetadata, set for an update without PACKAGE's nested runs, is
+	// the run's metadata of every package that may cap an update
+	// (nugetCapped), so the nested updates need not fetch it again.
+	limitMetadata *cliMetadata
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with

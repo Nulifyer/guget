@@ -145,6 +145,16 @@ func ecoPackageRow(r model.Row, owners map[*model.Project]*ecoProject) packageRo
 // version is a's: one the project's platforms cannot use or Guget could
 // not check, or, for Go, one outside the module's major.
 func (r *ecoRow) notOfferedWhy() string {
+	if len(r.Limits) > 0 {
+		// Another installed package allows nothing newer.
+		var names []string
+		for _, b := range r.Limits {
+			if !slices.Contains(names, b.Name) {
+				names = append(names, b.Name)
+			}
+		}
+		return "that " + strings.Join(names, " and ") + " allows"
+	}
 	if r.Dep.Held && !r.Dep.Pinned && r.Offer.LatestCompat != ecosystem.Incompatible {
 		return "within " + r.Dep.EffectiveSpec
 	}

@@ -55,6 +55,15 @@ type Input struct {
 	// framework reduction): Choose asks only for the versions it looks at,
 	// once each.
 	CompatOf func(i int) ecosystem.Compatibility
+	// Capped, when set, reports that another installed package caps
+	// version: its dependency range has an upper bound that version
+	// passes and no version of it lifts (NuGet's NU1608 and NU1107).
+	// Under the compatible policies a capped version does not qualify,
+	// so u takes the newest version below the cap (Offer.Capped). Choose
+	// asks only when the policy's choice would be a capped update, then
+	// for the versions it walks and the floors' own. A floor already at a
+	// capped version lifts the cap: nothing is kept working by it.
+	Capped func(version string) bool
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
 	// past it, nor does a compatible choice that leaves the spec
@@ -107,6 +116,10 @@ type Offer struct {
 	// nothing back.
 	Unheld       string
 	UnheldChange ecosystem.Change
+	// Capped is what u would take if no installed package capped it
+	// (Input.Capped), when the cap keeps Update below it; Limit is then
+	// LimitDependency. Empty otherwise.
+	Capped string
 	// Limit says why the compatible policy's choice stops below what a
 	// writes: why Update is older than LatestUpdate, or why there is no
 	// Update while there is a LatestUpdate, or why u asks first (Unheld).
@@ -138,6 +151,10 @@ const (
 	// LimitRange: the ecosystem's update stays inside the spec (no
 	// PastSpec), which for Go is the module's major version.
 	LimitRange Limit = "range"
+	// LimitDependency: another installed package's dependency range
+	// allows only older versions, and no version of it allows more
+	// (Input.Capped).
+	LimitDependency Limit = "dependency"
 )
 
 // PrereleaseFallback is a Versioning whose resolver takes prereleases for a
@@ -162,6 +179,8 @@ type PrereleaseFallback interface {
 //     it, and, unless PastSpec, every non-pinned floor's spec does too; a
 //     held floor's spec limits them even with PastSpec (Offer.Unheld is
 //     the choice without it).
+//     When the choice would be an update that Input.Capped reports, it
+//     is the newest version Capped does not report (Offer.Capped).
 //     With PastSpec, a version past Recommended qualifies only when those
 //     specs match it. With a PrereleaseFallback Versioning, a spec no
 //     listed, usable final release matches lets prereleases in.
@@ -184,6 +203,12 @@ func Choose(in Input, p Policy) Offer {
 		o.Candidate, o.Compat, o.Prerelease = o.Latest, o.LatestCompat, latestPrerelease
 	} else {
 		o.Candidate, o.Compat, o.Prerelease = c.walk(p)
+		if in.Capped != nil && o.Candidate != "" && c.isUpdate(o.Candidate) && c.capped(o.Candidate) && !c.pastCap() {
+			// The newest version below the cap, as u inside a hold.
+			o.Capped = o.Candidate
+			c.capping = true
+			o.Candidate, o.Compat, o.Prerelease = c.walk(p)
+		}
 	}
 	if o.Candidate != "" && c.isUpdate(o.Candidate) {
 		o.Update = o.Candidate
@@ -216,6 +241,9 @@ func Choose(in Input, p Policy) Offer {
 func (c *chooser) limit(p Policy, o Offer) Limit {
 	if o.Unheld != "" {
 		return LimitHold
+	}
+	if o.Capped != "" {
+		return LimitDependency
 	}
 	latest := o.LatestUpdate
 	if latest == "" || (o.Update != "" && !c.newer(latest, o.Update)) {
@@ -269,6 +297,34 @@ type chooser struct {
 	// looseHolds treats held floors as any other spec PastSpec may leave,
 	// for Offer.Unheld.
 	looseHolds bool
+	// capping leaves out the versions Input.Capped reports, under the
+	// compatible policies; cappedAt caches its answers.
+	capping  bool
+	cappedAt map[string]bool
+}
+
+// pastCap reports whether a floor is at a version Input.Capped reports
+// already: the cap then keeps nothing working, and u is not held by it.
+func (c *chooser) pastCap() bool {
+	for _, f := range c.floors {
+		if f.known && c.capped(f.version) {
+			return true
+		}
+	}
+	return false
+}
+
+// capped is Input.Capped, asked once per version.
+func (c *chooser) capped(version string) bool {
+	if at, ok := c.cappedAt[version]; ok {
+		return at
+	}
+	if c.cappedAt == nil {
+		c.cappedAt = map[string]bool{}
+	}
+	at := c.in.Capped(version)
+	c.cappedAt[version] = at
+	return at
 }
 
 // held reports whether a floor's hold limits the compatible policies: a
@@ -412,6 +468,9 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		}
 		compat := c.compatOf(i)
 		if checks && compat.Disqualifies() {
+			continue
+		}
+		if checks && c.capping && c.capped(v.Version) {
 			continue
 		}
 		if capped && c.newer(v.Version, c.in.Recommended) && (p == Stable || !specs.inSpec(v.Version)) {

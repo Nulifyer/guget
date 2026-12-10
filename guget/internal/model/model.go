@@ -201,6 +201,12 @@ type Row struct {
 	// an adapter that implements ecosystem.UpdateBlockers, for every
 	// project whose version of the package the update changes.
 	Blockers []Blocker
+	// Limits are what keeps Update below the version it would be without
+	// them (Offer.Capped): another installed package allows only older
+	// versions, and no version of it allows more (Blocker.Limit), from an
+	// adapter that implements ecosystem.UpdateLimiter. u takes the newest
+	// version they allow.
+	Limits []Blocker
 	// CurrentPublished and TargetPublished are when Current and the
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
@@ -427,6 +433,41 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 	return out
 }
 
+// cappedBy is updates.Input.Capped for refs: whether another installed
+// package caps moving any of them to a version, by the adapter's
+// ecosystem.UpdateLimiter; nil when the adapter has none.
+func cappedBy(refs []Ref) func(string) bool {
+	ul, ok := refs[0].Project.Adapter.(ecosystem.UpdateLimiter)
+	if !ok {
+		return nil
+	}
+	return func(version string) bool {
+		for _, ref := range refs {
+			if len(ul.Limits(ref.Project.Project, ref.Dep, ecosystem.PublishedVersion{Version: version})) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// limitsOf are the limits on moving refs to version (Row.Limits).
+func limitsOf(refs []Ref, version string) []Blocker {
+	ul, ok := refs[0].Project.Adapter.(ecosystem.UpdateLimiter)
+	if !ok {
+		return nil
+	}
+	var out []Blocker
+	for _, ref := range refs {
+		for _, b := range ul.Limits(ref.Project.Project, ref.Dep, ecosystem.PublishedVersion{Version: version}) {
+			if limit, ok := blockerOf(ref, b); ok && !slices.Contains(out, limit) {
+				out = append(out, limit)
+			}
+		}
+	}
+	return out
+}
+
 // blockerOf is the adapter's b for c's update as the row model words it:
 // a declaration of c's project by its index, or one of another project
 // the update reaches by that project's manifest. Projects sharing a
@@ -618,7 +659,11 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		Floors:      floors,
 		PastSpec:    adapter.Info().UpdatePastSpec,
 		Recommended: recommendedOf(v, assessed),
+		Capped:      cappedBy(refs),
 	}, policy)
+	if r.Offer.Capped != "" {
+		r.Limits = limitsOf(refs, r.Offer.Capped)
+	}
 	if r.Offer.NoCommonVersion && r.State == Assessed {
 		r.State = NoCommonVersion
 		if !slices.ContainsFunc(refs, func(ref Ref) bool { return FromRegistry(ref.Dependency()) }) {

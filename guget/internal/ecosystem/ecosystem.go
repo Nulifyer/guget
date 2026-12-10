@@ -645,6 +645,18 @@ type UpdateBlockers interface {
 	Blockers(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// UpdateLimiter is an UpdateBlockers adapter that tells apart the
+// blockers no version lifts: another installed package's dependency
+// range allows only older versions (Blocker.Limit). u then takes the
+// newest version below the limit, as it stays inside a hold, rather than
+// waiting for a move that cannot come.
+type UpdateLimiter interface {
+	// Limits are the blockers of moving project.Dependencies[dep] to to
+	// that no version lifts. Empty when nothing caps it, or nothing is
+	// known.
+	Limits(project Project, dep int, to PublishedVersion) []Blocker
+}
+
 // RemoveRefusals is an adapter that can tell from what Load read, without
 // reading files again, that RemoveDependency refuses a declaration, so the
 // TUI says why before it asks to confirm the removal: NuGet refuses a
