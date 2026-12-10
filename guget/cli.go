@@ -1227,6 +1227,10 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	if scope.wants(ecosystem.NuGet) && len(snapshot.ParsedProjects) > 0 {
 		var nugetWarnings []string
 		rows, nugetWarnings, partial = r.packageRows(ctx, snapshot, only, args.bools["include-transitive"])
+		// The packages an SDK adds are missing until the SDK is fetched.
+		if gaps := nuget.SDKGapWarnings(snapshot.ParsedProjects); len(gaps) > 0 {
+			warnings, partial = append(warnings, gaps...), true
+		}
 		warnings = append(warnings, nugetWarnings...)
 	}
 	frameworks := args.values["framework"]

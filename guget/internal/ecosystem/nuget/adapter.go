@@ -204,6 +204,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			parsed = append(parsed, r.project)
 		}
 	}
+	warnings = append(warnings, SDKGapWarnings(parsed)...)
 	imported, problems := importedFiles(parsed)
 	warnings = append(warnings, problems...)
 	var sources nugetconfig.Workspace

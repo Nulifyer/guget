@@ -3,10 +3,12 @@ package msbuild
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -195,24 +197,35 @@ func (e *evaluator) resolveSDK(ref sdkReference) (SDK, bool) {
 		version = e.globalJSONSDKVersion(ref.name)
 	}
 	if version == "" {
-		e.gap("SDK %s has no version in the project or global.json; its packages are not read", ref.name)
+		e.sdkGap("SDK %s has no version in the project or global.json; its packages are not read", ref.name)
 		return SDK{}, false
 	}
 	folder := e.globalPackagesFolder()
 	if folder == "" {
-		e.gap("the NuGet global packages folder is unknown; the packages of SDK %s are not read", ref.name)
+		e.sdkGap("the NuGet global packages folder is unknown; the packages of SDK %s are not read", ref.name)
 		return SDK{}, false
 	}
 	dir := filepath.Join(folder, strings.ToLower(ref.name), strings.ToLower(version))
 	props := filepath.Join(dir, "Sdk", "Sdk.props")
 	if info, err := os.Stat(props); err != nil || info.IsDir() {
 		e.absent(props)
-		e.gap("SDK %s %s is not in the NuGet global packages folder; restore the project to read the packages it adds", ref.name, version)
+		e.sdkGap("SDK %s %s is not in the NuGet global packages folder; restore the project to read the packages it adds", ref.name, version)
 		return SDK{}, false
 	}
 	sdk := SDK{Name: ref.name, Version: version, Dir: dir}
 	e.result.SDKs = append(e.result.SDKs, sdk)
 	return sdk, true
+}
+
+// sdkGap is a gap that leaves out the packages an SDK adds. It is also
+// kept in SDKGaps, which the user is told about: unlike other gaps, rows
+// go missing with nothing else to show for it.
+func (e *evaluator) sdkGap(format string, args ...any) {
+	e.gap(format, args...)
+	message := fmt.Sprintf(format, args...)
+	if !slices.Contains(e.result.SDKGaps, message) {
+		e.result.SDKGaps = append(e.result.SDKGaps, message)
+	}
 }
 
 // globalJSONSDKVersion reads the version of an SDK from the msbuild-sdks

@@ -249,7 +249,10 @@ type ParsedProject struct {
 	FileName string
 	// StaticGaps lists what static evaluation could not decide, such as an
 	// unresolved import or an undecidable condition. See Evaluation.Gaps.
-	StaticGaps             []string
+	StaticGaps []string
+	// SDKGaps are the static gaps that leave out the packages an SDK adds.
+	// See Evaluation.SDKGaps.
+	SDKGaps                []string
 	DiscoveryErrors        []error
 	FilePath               string // full path to the .csproj/.fsproj file
 	TargetFrameworks       set.Set[nugetframework.TargetFramework]
@@ -386,6 +389,7 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		FileName:          filepath.Base(filePath),
 		FilePath:          filePath,
 		StaticGaps:        evaluation.Gaps,
+		SDKGaps:           evaluation.SDKGaps,
 		DiscoveryErrors:   evaluation.Errors,
 		TargetFrameworks:  set.New[nugetframework.TargetFramework](),
 		Packages:          set.New[PackageReference](),

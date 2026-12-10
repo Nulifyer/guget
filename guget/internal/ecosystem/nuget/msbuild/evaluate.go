@@ -223,6 +223,10 @@ type Evaluation struct {
 	// not gaps: a property under one is unknown wherever it is used, and an
 	// item under one, with each declaration it reaches, is Conditional.
 	Gaps []string
+	// SDKGaps are the gaps that leave out the packages an SDK adds: the SDK
+	// is not in the NuGet global packages folder before the first restore,
+	// or its version or the folder is unknown.
+	SDKGaps []string
 	// Errors are inputs that could not be read or parsed.
 	Errors []error
 
