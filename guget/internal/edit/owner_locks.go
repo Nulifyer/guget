@@ -30,10 +30,13 @@ func ownerKey(path string) string {
 	return path
 }
 
-// lockOwners locks stable path identities as well as current file IDs because
-// atomic replacement changes the file ID. Lock files are retained: unlinking one can
-// let two processes lock different inodes for the same owner. The OS releases
-// held locks when a process exits, including abrupt termination.
+// lockOwners locks stable path identities, and the current file ID of a file
+// with hard links, because a hard link is another path to the same file.
+// Atomic replacement gives the file a new ID, so an ID lock is taken only
+// when it is needed: one for every save would leave a lock file behind per
+// save. Lock files are retained: unlinking one can let two processes lock
+// different inodes for the same owner. The OS releases held locks when a
+// process exits, including abrupt termination.
 func lockOwners(ctx context.Context, paths []string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -59,14 +62,14 @@ func lockOwners(ctx context.Context, paths []string) (func(), error) {
 		}
 		// Also serialize aliases made with hard links while they still refer
 		// to the same file. The path lock remains necessary across replacement.
-		identity, err := ownerFileIdentity(path)
+		identity, links, err := ownerFileIdentity(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // Keep the path lock; preflight reports the removed revision.
 		}
 		if err != nil {
 			return nil, fmt.Errorf("identify owner %s: %w", path, err)
 		}
-		if !seen[identity] {
+		if links > 1 && !seen[identity] {
 			seen[identity] = true
 			keys = append(keys, identity)
 		}

@@ -11,19 +11,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ownerFileIdentity opens path sharing it with a replacement: another save
-// renaming over it at that moment neither fails this open nor is held up.
-func ownerFileIdentity(path string) (string, error) {
+// ownerFileIdentity is path's file ID and its number of hard links. It
+// opens path sharing it with a replacement: another save renaming over it at
+// that moment neither fails this open nor is held up.
+func ownerFileIdentity(path string) (string, uint64, error) {
 	file, err := atomicfile.OpenShared(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer file.Close()
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return fmt.Sprintf("file:%d:%d:%d", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), nil
+	return fmt.Sprintf("file:%d:%d:%d", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), uint64(info.NumberOfLinks), nil
 }
 
 func tryLockOwner(file *os.File) (bool, error) {

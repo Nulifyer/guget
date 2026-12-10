@@ -10,12 +10,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func ownerFileIdentity(path string) (string, error) {
+// ownerFileIdentity is path's file ID and its number of hard links.
+func ownerFileIdentity(path string) (string, uint64, error) {
 	var info unix.Stat_t
 	if err := unix.Stat(path, &info); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return fmt.Sprintf("file:%d:%d", info.Dev, info.Ino), nil
+	return fmt.Sprintf("file:%d:%d", info.Dev, info.Ino), uint64(info.Nlink), nil
 }
 
 func tryLockOwner(file *os.File) (bool, error) {

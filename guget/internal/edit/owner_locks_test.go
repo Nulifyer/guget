@@ -293,3 +293,38 @@ func TestConcurrentPlansAreCheckedAfterAcquiringOwnerLock(t *testing.T) {
 		t.Fatalf("second writer result = %+v, error = %v", result, err)
 	}
 }
+
+// Saves of a file without hard links leave one lock file, its path's, however
+// many there are: atomic replacement gives the file a new ID each save, and a
+// lock file per ID would pile up in the user's cache.
+func TestSavesLeaveOneLockFile(t *testing.T) {
+	isolateLocks(t)
+	owner := filepath.Join(t.TempDir(), "package.json")
+	if err := os.WriteFile(owner, []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		change, err := ReadChange(owner, []byte(fmt.Sprint(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := NewPlan(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := plan.ApplyContextBuffered(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks, err := os.ReadDir(filepath.Join(cache, "guget", "owner-locks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(locks) != 1 {
+		t.Fatalf("%d lock files after 5 saves, want 1", len(locks))
+	}
+}
