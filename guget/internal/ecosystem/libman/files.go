@@ -235,15 +235,31 @@ func braceExpand(pattern string) []string {
 // not answer refuses the edit rather than holding it up.
 const fileListTimeout = 15 * time.Second
 
+// fileListing is a provider's list of one version's files, without the
+// leading slash, as LibMan's catalogs give them, and the hashes it
+// publishes of them in Subresource Integrity form ("sha256-<base64>"):
+// jsDelivr's and unpkg's for every file, cdnjs's for its scripts and
+// styles. A file jsDelivr minifies on request has none.
+type fileListing struct {
+	files  []string
+	hashes map[string]string
+}
+
 // libraryFiles lists the files of name@version as provider serves them,
 // with the URLs LibMan uses: cdnjs's API ("files"), jsDelivr's flat listing
 // with the minified files it makes on request, and unpkg's ?meta listing.
 // Answers are cached like the version lists.
 func (a *Adapter) libraryFiles(ctx context.Context, provider, name, version string) ([]string, error) {
+	listing, err := a.libraryListing(ctx, provider, name, version)
+	return listing.files, err
+}
+
+// libraryListing is libraryFiles with the hashes the provider publishes.
+func (a *Adapter) libraryListing(ctx context.Context, provider, name, version string) (fileListing, error) {
 	var req fetch.Request
 	switch provider {
 	case ProviderCdnjs:
-		req.URL = a.cdnjsAPI + "libraries/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "?fields=files"
+		req.URL = a.cdnjsAPI + "libraries/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "?fields=files,sri"
 	case ProviderJsDelivr:
 		kind, repo := "npm", name
 		if r, ok := strings.CutPrefix(name, "gh/"); ok {
@@ -253,47 +269,70 @@ func (a *Adapter) libraryFiles(ctx context.Context, provider, name, version stri
 	case ProviderUnpkg:
 		req.URL = a.unpkgURL + escapeName(name) + "@" + url.PathEscape(version) + "/?meta"
 	default:
-		return nil, fmt.Errorf("unknown provider %q", provider)
+		return fileListing{}, fmt.Errorf("unknown provider %q", provider)
 	}
-	files, err := fetch.Get(ctx, a.fetch, a.fileLists, req, func(resp *fetch.Response) ([]string, error) {
+	listing, err := fetch.Get(ctx, a.fetch, a.fileLists, req, func(resp *fetch.Response) (fileListing, error) {
 		return parseFileList(provider, resp.Body)
 	})
 	if err != nil && !fetch.IsContext(err) {
-		return nil, fmt.Errorf("%s %s@%s: %w", provider, name, version, err)
+		return fileListing{}, fmt.Errorf("%s %s@%s: %w", provider, name, version, err)
 	}
-	return files, err
+	return listing, err
+}
+
+// fileURL is where provider serves file of name@version, as LibMan
+// downloads it.
+func (a *Adapter) fileURL(provider, name, version, file string) string {
+	switch provider {
+	case ProviderCdnjs:
+		return a.cdnjsCDN + url.PathEscape(name) + "/" + url.PathEscape(version) + "/" + escapeName(file)
+	case ProviderJsDelivr:
+		kind, repo := "npm/", name
+		if r, ok := strings.CutPrefix(name, "gh/"); ok {
+			kind, repo = "gh/", r
+		}
+		return a.jsdelivrCDN + kind + escapeName(repo) + "@" + url.PathEscape(version) + "/" + escapeName(file)
+	default: // unpkg
+		return a.unpkgURL + escapeName(name) + "@" + url.PathEscape(version) + "/" + escapeName(file)
+	}
 }
 
 // parseFileList reads a provider's list of a version's files, without the
-// leading slash, as LibMan's catalogs do.
-func parseFileList(provider string, body []byte) ([]string, error) {
+// leading slash, as LibMan's catalogs do, and the hashes it gives.
+func parseFileList(provider string, body []byte) (fileListing, error) {
+	out := fileListing{hashes: map[string]string{}}
 	switch provider {
 	case ProviderCdnjs:
 		var doc struct {
-			Files []string `json:"files"`
+			Files []string          `json:"files"`
+			SRI   map[string]string `json:"sri"`
 		}
 		if err := json.Unmarshal(body, &doc); err != nil {
-			return nil, err
+			return out, err
 		}
 		if doc.Files == nil {
-			return nil, errors.New("cdnjs listed no files")
+			return out, errors.New("cdnjs listed no files")
 		}
-		return doc.Files, nil
+		out.files = doc.Files
+		for file, sri := range doc.SRI {
+			out.hashes[file] = sri
+		}
+		return out, nil
 	case ProviderJsDelivr:
 		var doc struct {
 			Files []struct {
 				Name string `json:"name"`
+				Hash string `json:"hash"`
 			} `json:"files"`
 		}
 		if err := json.Unmarshal(body, &doc); err != nil {
-			return nil, err
+			return out, err
 		}
-		var out []string
 		seen := map[string]bool{}
 		add := func(f string) {
 			if !seen[f] {
 				seen[f] = true
-				out = append(out, f)
+				out.files = append(out.files, f)
 			}
 		}
 		for _, f := range doc.Files {
@@ -302,6 +341,9 @@ func parseFileList(provider string, body []byte) ([]string, error) {
 				continue
 			}
 			add(name)
+			if f.Hash != "" {
+				out.hashes[name] = "sha256-" + f.Hash
+			}
 			// jsDelivr minifies a .js or .css file on request, so LibMan
 			// lists the .min file too (JsDelivrCatalog.GetFiles).
 			lower := strings.ToLower(name)
@@ -315,15 +357,15 @@ func parseFileList(provider string, body []byte) ([]string, error) {
 		return out, nil
 	default: // unpkg
 		type entry struct {
-			Path  string  `json:"path"`
-			Type  string  `json:"type"`
-			Files []entry `json:"files"`
+			Path      string  `json:"path"`
+			Type      string  `json:"type"`
+			Integrity string  `json:"integrity"`
+			Files     []entry `json:"files"`
 		}
 		var doc entry
 		if err := json.Unmarshal(body, &doc); err != nil {
-			return nil, err
+			return out, err
 		}
-		var out []string
 		// The listing is flat; older unpkg nested directories, which are
 		// read too.
 		var walk func(entries []entry)
@@ -334,7 +376,10 @@ func parseFileList(provider string, body []byte) ([]string, error) {
 					continue
 				}
 				if p := strings.TrimPrefix(e.Path, "/"); p != "" {
-					out = append(out, p)
+					out.files = append(out.files, p)
+					if e.Integrity != "" {
+						out.hashes[p] = e.Integrity
+					}
 				}
 			}
 		}

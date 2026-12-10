@@ -492,6 +492,12 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 // there (indentation, line endings, spacing around colons, objects on one
 // line or several), and for an empty array the layout libman writes.
 func (d *manifestDoc) addLibrary(fields, setDefault [][2]string) ([]byte, error) {
+	return d.addLibraryFiles(fields, nil, setDefault)
+}
+
+// addLibraryFiles is addLibrary for a library whose "files" names files,
+// written after fields.
+func (d *manifestDoc) addLibraryFiles(fields [][2]string, files []string, setDefault [][2]string) ([]byte, error) {
 	data := d.data
 	nl := newline(data)
 	multiline := strings.Contains(string(data[d.root.open:d.root.close]), "\n")
@@ -524,7 +530,7 @@ func (d *manifestDoc) addLibrary(fields, setDefault [][2]string) ([]byte, error)
 	// newArray is a libraries array holding only the new library, for a
 	// libraries key at keyIndent.
 	newArray := func(keyIndent string) string {
-		entry := d.renderLibrary(fields, keyIndent, unit, colon, nl, multiline)
+		entry := d.renderLibrary(fields, files, keyIndent, unit, colon, nl, multiline)
 		if !multiline {
 			return "[" + entry + "]"
 		}
@@ -558,16 +564,18 @@ func (d *manifestDoc) addLibrary(fields, setDefault [][2]string) ([]byte, error)
 		sep = string(data[elems[len(elems)-2].end:elems[len(elems)-1].start])
 	}
 	out.Write(data[libs.keyStart:lastEnd])
-	out.WriteString(sep + d.renderLibrary(fields, keyIndent, unit, colon, nl, multiline))
+	out.WriteString(sep + d.renderLibrary(fields, files, keyIndent, unit, colon, nl, multiline))
 	out.Write(data[lastEnd:])
 	return []byte(out.String()), nil
 }
 
-// renderLibrary writes one library object. When libraries exist, the first
-// one with properties is the template; otherwise the object goes one level
-// below the libraries key (at keyIndent) and its properties one per line a
-// level further, as libman writes them.
-func (d *manifestDoc) renderLibrary(fields [][2]string, keyIndent, unit, colon, nl string, multiline bool) string {
+// renderLibrary writes one library object, with files as its "files"
+// array when there are any. When libraries exist, the first one with
+// properties is the template; otherwise the object goes one level below
+// the libraries key (at keyIndent) and its properties one per line a level
+// further, as libman writes them. The array follows the object: one file a
+// line, a level below its key, in an object laid out over several lines.
+func (d *manifestDoc) renderLibrary(fields [][2]string, files []string, keyIndent, unit, colon, nl string, multiline bool) string {
 	data := d.data
 	for _, lib := range d.libs {
 		if len(lib.members) == 0 {
@@ -586,19 +594,42 @@ func (d *manifestDoc) renderLibrary(fields [][2]string, keyIndent, unit, colon, 
 		if trimmed := strings.TrimLeft(closing, " \t"); strings.HasPrefix(trimmed, ",") {
 			closing = strings.TrimPrefix(strings.TrimLeft(closing, " \t"), ",")
 		}
-		return "{" + open + joinFields(fields, colon, between) + closing + "}"
+		propIndent := ""
+		if strings.Contains(open, "\n") {
+			propIndent = lineIndent(data, first.keyStart)
+		}
+		return "{" + open + joinFields(fields, files, colon, between, propIndent, unit, nl) + closing + "}"
 	}
 	if !multiline {
-		return "{" + joinFields(fields, colon, ",") + "}"
+		return "{" + joinFields(fields, files, colon, ",", "", unit, nl) + "}"
 	}
 	ind := keyIndent + unit
-	return "{" + nl + ind + unit + joinFields(fields, colon, ","+nl+ind+unit) + nl + ind + "}"
+	return "{" + nl + ind + unit + joinFields(fields, files, colon, ","+nl+ind+unit, ind+unit, unit, nl) + nl + ind + "}"
 }
 
-func joinFields(fields [][2]string, colon, between string) string {
-	parts := make([]string, len(fields))
-	for i, kv := range fields {
-		parts[i] = quoteJSON(kv[0]) + colon + quoteJSON(kv[1])
+// joinFields writes fields, then files as "files" when there are any:
+// over several lines when propIndent, the properties' indentation, is set,
+// otherwise on one.
+func joinFields(fields [][2]string, files []string, colon, between, propIndent, unit, nl string) string {
+	parts := make([]string, 0, len(fields)+1)
+	for _, kv := range fields {
+		parts = append(parts, quoteJSON(kv[0])+colon+quoteJSON(kv[1]))
+	}
+	if len(files) > 0 {
+		quoted := make([]string, len(files))
+		for i, f := range files {
+			quoted[i] = quoteJSON(f)
+		}
+		if propIndent == "" {
+			sep := ","
+			if strings.HasSuffix(colon, " ") {
+				sep = ", "
+			}
+			parts = append(parts, quoteJSON("files")+colon+"["+strings.Join(quoted, sep)+"]")
+		} else {
+			inner := propIndent + unit
+			parts = append(parts, quoteJSON("files")+colon+"["+nl+inner+strings.Join(quoted, ","+nl+inner)+nl+propIndent+"]")
+		}
 	}
 	return strings.Join(parts, between)
 }

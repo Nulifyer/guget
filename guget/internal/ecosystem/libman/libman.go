@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -41,6 +42,13 @@ const (
 // CdnjsAPI is cdnjs's metadata API.
 const CdnjsAPI = "https://api.cdnjs.com/"
 
+// CdnjsCDN and JsDelivrCDN are where cdnjs and jsDelivr serve files, as
+// LibMan downloads them.
+const (
+	CdnjsCDN    = "https://cdnjs.cloudflare.com/ajax/libs/"
+	JsDelivrCDN = "https://cdn.jsdelivr.net/"
+)
+
 type Adapter struct {
 	npm          *npm.Registry
 	fetch        *fetch.Client
@@ -51,7 +59,9 @@ type Adapter struct {
 	npmSearchAPI string
 	unpkgURL     string
 	// fileLists holds the files of one version, from any provider.
-	fileLists *fetch.Cache[[]string]
+	fileLists *fetch.Cache[fileListing]
+	// cdnjsCDN and jsdelivrCDN serve the files themselves.
+	cdnjsCDN, jsdelivrCDN string
 
 	mu sync.Mutex
 	// confirmed holds the vendored libraries (by VersionOwner) whose name
@@ -76,6 +86,9 @@ type Options struct {
 	// UnpkgURL overrides unpkg's base URL, which lists a version's files,
 	// for tests.
 	UnpkgURL string
+	// CdnjsCDN and JsDelivrCDN override where cdnjs and jsDelivr serve
+	// files, for tests.
+	CdnjsCDN, JsDelivrCDN string
 }
 
 func New(opts Options) *Adapter {
@@ -83,7 +96,8 @@ func New(opts Options) *Adapter {
 		cdnjsAPI: withDefault(opts.CdnjsAPI, CdnjsAPI), cdnjs: fetch.NewCache[cdnjsDoc](cdnjsTTL),
 		jsdelivrAPI: withDefault(opts.JsDelivrAPI, JsDelivrAPI), jsdelivr: fetch.NewCache[jsdelivrDoc](cdnjsTTL),
 		npmSearchAPI: withDefault(opts.NPMSearchAPI, NPMSearchAPI), unpkgURL: withDefault(opts.UnpkgURL, UnpkgURL),
-		fileLists: fetch.NewCache[[]string](cdnjsTTL), confirmed: map[string]bool{}}
+		cdnjsCDN: withDefault(opts.CdnjsCDN, CdnjsCDN), jsdelivrCDN: withDefault(opts.JsDelivrCDN, JsDelivrCDN),
+		fileLists: fetch.NewCache[fileListing](cdnjsTTL), confirmed: map[string]bool{}}
 }
 
 func withDefault(s, def string) string {
@@ -228,6 +242,11 @@ func loadManifest(path string) (*ecosystem.Project, []string, error) {
 			dep.Edit.Reason = "filesystem libraries have no registry versions"
 		case version == "":
 			dep.Edit.Reason = "the library has no version"
+			if isCDN(provider) {
+				// The installed files' banner says which version is
+				// there; u writes it (see Adopt).
+				dep.Resolved = installedBanner(dir, m, lib, name)
+			}
 		case provider == ProviderJsDelivr && strings.HasPrefix(name, "gh/"):
 			dep.Edit.Reason = "jsDelivr GitHub libraries are not supported yet"
 		case provider == ProviderCdnjs || provider == ProviderJsDelivr || provider == ProviderUnpkg:
@@ -238,6 +257,21 @@ func loadManifest(path string) (*ecosystem.Project, []string, error) {
 		project.Dependencies = append(project.Dependencies, dep)
 	}
 	return project, dests, nil
+}
+
+// installedBanner is the banner version of the library in lib as installed
+// below dir: read from the first of its destination folders that exists.
+func installedBanner(dir string, m manifestFile, lib libraryEntry, name string) string {
+	for _, mp := range lib.mappings(lib.destination(m.DefaultDestination, name, "")) {
+		folder := filepath.Join(dir, filepath.FromSlash(mp.destination))
+		if info, err := os.Stat(folder); err != nil || !info.IsDir() || !under(folder, dir) {
+			continue
+		}
+		if version, _ := readBanner(folder, path.Base(name)); version != "" {
+			return version
+		}
+	}
+	return ""
 }
 
 // splitLibrary splits "name@version" at the last @, so scoped names such as

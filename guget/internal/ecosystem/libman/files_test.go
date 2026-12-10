@@ -222,7 +222,7 @@ func TestAssessFetchesTheLatestFileList(t *testing.T) {
 		t.Fatalf("assessments = %+v", got)
 	}
 	asked := f.requests()
-	if !slices.Contains(asked, "/cdnjs/libraries/jquery/4.0.0?fields=files") || slices.Contains(asked, "/cdnjs/libraries/lodash.js/4.0.0?fields=files") {
+	if !slices.Contains(asked, "/cdnjs/libraries/jquery/4.0.0?fields=files,sri") || slices.Contains(asked, "/cdnjs/libraries/lodash.js/4.0.0?fields=files,sri") {
 		t.Errorf("requests = %v; want jquery 4.0.0's files only", asked)
 	}
 	if _, err := manifestChange(a.UpdateVersion(context.Background(), p, 0, "4.0.0")); err != nil {

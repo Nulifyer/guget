@@ -1593,3 +1593,42 @@ func Newer(v Versioning, a, b string) bool {
 type LockfileMover interface {
 	MovesLockfileOnly(project Project, dep int, version string) bool
 }
+
+// Adopter brings a dependency guget reads but cannot change under the
+// project's manifest, so it becomes an ordinary one: LibMan's copies of
+// libraries in wwwroot/lib, and libman.json entries that name no version.
+// Adopting asks the registries about the dependency's name, so it is done
+// one row at a time when the user asks for it: u on the row, or the CLI's
+// add naming it. Ctrl+U, U, and the CLI's update never adopt.
+type Adopter interface {
+	// AdoptOffer says what adopting project.Dependencies[dep] would do,
+	// from the project's own files: nothing is sent anywhere. ok is false
+	// when the dependency cannot be adopted.
+	AdoptOffer(project Project, dep int) (offer AdoptOffer, ok bool)
+	// Adopt plans adopting project.Dependencies[dep] at version, or at the
+	// offer's version when version is empty. It refuses, saying why, when
+	// the result would not keep the files the project has.
+	Adopt(ctx context.Context, project Project, dep int, version string) (Adoption, error)
+}
+
+// AdoptOffer is what adopting a dependency would do.
+type AdoptOffer struct {
+	// Version is the version the project's files show, or "" when the user
+	// must choose one.
+	Version string
+	// Detail explains the offer, for the detail panel.
+	Detail string
+}
+
+// Adoption is a planned adoption.
+type Adoption struct {
+	// Name, Version, and Source are the package as the manifest will
+	// declare it: Source is the registry or provider chosen.
+	Name, Version, Source string
+	Changes               []edit.Change
+	// Question asks before the changes are written, naming what they
+	// declare and where.
+	Question string
+	// Notes are differences the checks ignored, said with the result.
+	Notes []string
+}
