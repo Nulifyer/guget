@@ -213,3 +213,46 @@ func TestSecondCtrlUSkipsMovesThatWait(t *testing.T) {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 }
+
+// u writes every definition its row covers, each its own target, as
+// Ctrl+U does, rather than one per press: on All Projects, Db's row covers
+// both definitions in C.csproj and E's, so one u takes C to 3.0.0 (net48)
+// and 9.0.0 (net8.0) and E to 9.0.0, with nothing left for another press.
+// U on C's net48 row does the same.
+func TestUMovesEveryDefinitionItCovers(t *testing.T) {
+	feed := definitionsFeed()
+	for i := range feed[0].versions {
+		feed[0].versions[i].deps = nil // no Cache first
+	}
+	for _, key := range []rune{'u', 'U'} {
+		t.Run(string(key), func(t *testing.T) {
+			m, messages, root := newActionTestAppFiles(t, definitionsFiles(), feed)
+			m.selectProjectByKey("")
+			if key == 'U' {
+				for _, p := range m.eco.projects {
+					if filepath.Base(p.project.Manifest) == "C.csproj" {
+						m.selectProjectByKey(ecoProjectKey(p))
+					}
+				}
+			}
+			m.rebuildPackageRows()
+			m.focus = focusPackages
+			m.selectPackageByName("Db")
+			effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: key, Text: string(key)}))
+			if m.confirmUpdate.active {
+				effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))
+			}
+			executeActionCmd(t, m, effect)
+			finishActionReload(t, m, messages)
+			if got := dbVersionsIn(t, filepath.Join(root, "C", "C.csproj")); got != "3.0.0 9.0.0" {
+				t.Fatalf("C: Db %s, want 3.0.0 9.0.0; status %q", got, m.ctx.StatusLine)
+			}
+			if got := dbVersionsIn(t, filepath.Join(root, "E", "E.csproj")); got != "9.0.0" {
+				t.Fatalf("E: Db %s, want 9.0.0; status %q", got, m.ctx.StatusLine)
+			}
+			if strings.Contains(m.ctx.StatusLine, "again") {
+				t.Fatalf("status %q", m.ctx.StatusLine)
+			}
+		})
+	}
+}

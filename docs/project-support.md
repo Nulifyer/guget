@@ -65,7 +65,9 @@ An update edits the version where it is written:
   duplicate declaration, and an `Update` item.
 - A declaration whose condition names a target framework, such as
   `'$(TargetFramework)' == 'net8.0'`, gets the newest version that framework
-  can use. In the TUI it is a separate row.
+  can use. In a project's list in the TUI it is a separate row; on All
+  Projects, and with `U` or `A`, one press writes every definition the row
+  covers, each with its own version.
 - A version taken from a property, such as `Version="$(XunitVersion)"`, is
   edited where the property is defined, in the project or a `.props` or
   `.targets` file. Guget names the other packages that read the same
