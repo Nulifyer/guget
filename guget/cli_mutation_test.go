@@ -111,8 +111,8 @@ func (p *pinnedAdapter) Assess(_ context.Context, projects []ecosystem.Project, 
 
 // The pin rule holds in every ecosystem: --all and update without a
 // package leave exact pins (Cargo's =1.0.0) where they are and list or
-// count them, --include-pinned moves them, and a pin named with --file
-// moves keeping its form, as u moves one inside a project.
+// count them, a pin named with --file is refused with exit 4, as NuGet's
+// is, and --include-pinned moves them keeping their form.
 func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CARGO_HOME", t.TempDir())
@@ -152,9 +152,20 @@ func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 	if got := summary(doc); doc.Skipped != 0 || !strings.Contains(got, "pinned/Cargo.toml update version serde 1.0.5") {
 		t.Errorf("--include-pinned: skipped %d, plan %q", doc.Skipped, got)
 	}
-	doc = run("update", "serde", "--file", "pinned/Cargo.toml", "--version", "1.0.5")
+	// Named with --file, the pin is refused, as NuGet's [1.0.0] is.
+	code, stdout, stderr := runHermetic(t, "update", "serde", "--file", "pinned/Cargo.toml", "--version", "1.0.5", "--project", root, "--format", "json")
+	if code != ExitRefused || !strings.Contains(stderr, `serde is pinned at "=1.0.0"`) || !strings.Contains(stderr, "pass --include-pinned") {
+		t.Errorf("--file: code %d, stderr %q", code, stderr)
+	}
+	if refused := decodePlan(t, stdout); refused.Status != "refused" || len(refused.Changes) != 0 {
+		t.Errorf("--file: status %q, changes %+v", refused.Status, refused.Changes)
+	}
+	if code, _, stderr := runHermetic(t, "update", "serde", "--file", "pinned/Cargo.toml", "--project", root, "--format", "json"); code != ExitRefused {
+		t.Errorf("--file without --version: code %d, stderr %q", code, stderr)
+	}
+	doc = run("update", "serde", "--file", "pinned/Cargo.toml", "--version", "1.0.5", "--include-pinned")
 	if got := summary(doc); got != "pinned/Cargo.toml update version serde 1.0.5" {
-		t.Errorf("--file: plan %q", got)
+		t.Errorf("--file --include-pinned: plan %q", got)
 	}
 
 	doc = run("update", "--all")

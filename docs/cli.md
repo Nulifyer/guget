@@ -538,11 +538,12 @@ prints once for the run.
 
 ### Exact pins
 
-A reference pinned to one version, such as `Version="[13.0.1]"`, is left alone
-by `update --all`. The plan lists it with the operation `skip (pinned)`, and
-`skipped` counts such rows. Updating a pinned project named with `--file` is
-refused with exit 4. Add `--include-pinned` to update pins in either scope; the
-edit keeps the exact-version brackets.
+A reference pinned to one version, such as `Version="[13.0.1]"`, Cargo's
+`=1.2.3`, or Python's `===1.2.3`, is left alone by `update --all`. The plan
+lists it with the operation `skip (pinned)`, and `skipped` counts such rows.
+Updating a pin named with `--file` is refused with exit 4, in every
+ecosystem. Add `--include-pinned` to update pins in either scope; the edit
+keeps the pin's form, such as the exact-version brackets or Cargo's `=`.
 
 ### Pinned ranges
 

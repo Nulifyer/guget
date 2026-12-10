@@ -52,7 +52,8 @@ A fixed version is a pin: Maven's `[1.2.3]`, Gradle's `1.2.3!!`, and a
 `{ strictly = "1.2.3" }`. A `require` alone is an ordinary version. As in
 every ecosystem, `u` and `a` move a pin only after a question with Cancel
 focused, `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave pins alone
-unless you pass `--include-pinned`, and the edit keeps the form: `[1.2.3]`
+and `guget update --file` refuses one with exit 4, unless you pass
+`--include-pinned`, and the edit keeps the form: `[1.2.3]`
 becomes `[1.3.0]`, `1.2.3!!` becomes `1.3.0!!`, and `strictly` keeps its
 call or catalog entry.
 

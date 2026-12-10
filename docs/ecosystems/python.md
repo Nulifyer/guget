@@ -368,8 +368,9 @@ and Poetry choose versions:
 - `===2.31.0`, PEP 440's arbitrary equality, is a pin written on purpose.
   It does not hold `u` back either, but `u`, `U`, `a`, and `A` ask before
   they move it, from All Projects too, and the moved pin keeps its `===`.
-  `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave it where it is unless
-  you pass `--include-pinned`.
+  `Ctrl+U`, `Ctrl+A`, and `guget update --all` leave it where it is, and
+  `guget update --file` refuses it with exit 4, unless you pass
+  `--include-pinned`.
 - `u` also leaves out versions that cannot install on the project's oldest
   Python: the lower bound of `requires-python` in `[project]`, or of
   Poetry's `python` dependency. A version qualifies when one of its files

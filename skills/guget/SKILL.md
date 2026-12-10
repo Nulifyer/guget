@@ -151,7 +151,7 @@ NuGet projects need the .NET SDK only to restore: guget reads and edits project 
 
    **Exact pins** (NuGet `[1.2.3]`, Cargo `=1.2.3`, Python `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`). An exact version a tool writes by default, npm `1.2.3` or Python `==1.2.3`, is not a pin: it moves with every update and stays exact.
    - `update --all` skips them in every ecosystem (operation `skip (pinned)`, counted in `skipped`).
-   - `update --file` refuses a NuGet pin with exit 4; other ecosystems move a pin in a `--file` manifest and keep its form.
+   - `update --file` refuses a pin with exit 4, in every ecosystem.
    - Pass `--include-pinned` only when the user asked to move pins; the pin's form stays.
 
    **Pinned ranges** (`held: true`; the full list is in `guget help update`). Someone narrowed the range on purpose, so treat it as a pin.

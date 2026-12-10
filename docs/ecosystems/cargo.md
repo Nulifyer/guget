@@ -329,8 +329,10 @@ Guget follows Cargo's version rules:
 - An exact pin such as `"=1.2.3"` moves like any other requirement, still
   following `rust-version`, but `u`, `U`, `a`, and `A` ask before they move
   a pin, from All Projects too,
-  and the moved pin keeps its `=`. `Ctrl+U` and `Ctrl+A` leave pins where
-  they are.
+  and the moved pin keeps its `=`. `Ctrl+U`, `Ctrl+A`, and
+  `guget update --all` leave pins where they are, and
+  `guget update serde --file Cargo.toml` refuses one with exit 4, unless
+  you pass `--include-pinned`.
 - `u` follows `rust-version` whatever the resolver. It prefers versions
   that fit the `rust-version` of every package in the workspace, declared
   or inherited from `[workspace.package]`, as Cargo's resolver 3 does.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -18,10 +19,10 @@ import (
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
 // the TUI's u (no selector or --latest), a (--latest-stable), or an explicit --version, for
 // each declaration in route.refs, with the TUI's planner (model.ChooseUpdate
-// and the adapter's UpdateVersion). With --all and without
-// --include-pinned, exact pins are left where they are and listed, as
-// NuGet's are; a pin named with --file moves, keeping its form, as u moves
-// one inside a project.
+// and the adapter's UpdateVersion). Without --include-pinned, exact pins
+// are left where they are and listed with --all, and refused when named
+// with --file, as NuGet's are; --include-pinned moves them, keeping their
+// form.
 func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocation, doc *planDocument, route mutationRoute) (mutationPlan, ExitCode) {
 	args := inv.args
 	refs, projects, warnings := route.refs, route.projects, route.warnings
@@ -107,11 +108,25 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		return row.UpdateTo(useStable), false
 	})
 	rel := func(path string) string { return path }
-	if crossed := up.crossedHolds(); len(crossed) > 0 && !args.bools["include-pinned"] {
-		// --file names the declaration; going past its hold is a choice
-		// the user makes on purpose, as for a NuGet pin.
-		dep := crossed[0].ref.project.project.Dependencies[crossed[0].ref.index]
-		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is pinned at %q in %s; pass --include-pinned to update it", dep.Name, dep.EffectiveSpec, rel(dep.VersionOwner))
+	if !args.bools["include-pinned"] {
+		// --file names the declaration; moving its exact pin, or going
+		// past its hold, is a choice the user makes on purpose, as for
+		// a NuGet pin.
+		var refused *ecoRef
+		for i, ref := range up.edited {
+			if ref.project.project.Dependencies[ref.index].Pinned {
+				refused = &up.edited[i]
+				break
+			}
+		}
+		if crossed := up.crossedHolds(); refused == nil && len(crossed) > 0 {
+			refused = &crossed[0].ref
+		}
+		if refused != nil {
+			dep := refused.project.project.Dependencies[refused.index]
+			owner := cmp.Or(dep.VersionOwner, refused.project.project.Manifest)
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s is pinned at %q in %s; pass --include-pinned to update it", dep.Name, dep.EffectiveSpec, rel(owner))
+		}
 	}
 	if refusal := up.holdRefusal(rel); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)

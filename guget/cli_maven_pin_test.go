@@ -10,7 +10,8 @@ import (
 )
 
 // Maven's [1.0.0] and Gradle's strictly are pins under the shared rules:
-// update --all leaves them and counts them, --include-pinned moves them,
+// update --all leaves them and counts them, --file refuses them,
+// --include-pinned moves them,
 // and the edit keeps the brackets or the strictly call.
 func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -57,6 +58,13 @@ func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 	doc = run("update", "--all", "--latest", "--dry-run")
 	if got := summary(doc); strings.Contains(got, "pinned/pom.xml update") || !strings.Contains(strings.Join(doc.Warnings, "\n"), "2 outdated exact pin(s) left unchanged") {
 		t.Errorf("--latest: plan %q, warnings %v", got, doc.Warnings)
+	}
+	// Named with --file, each pin is refused, as NuGet's is.
+	for _, file := range []string{"pinned/pom.xml", "strict/build.gradle.kts"} {
+		code, _, stderr := runHermetic(t, "update", "com.example:lib", "--file", file, "--version", "1.0.5", "--project", root, "--format", "json")
+		if code != ExitRefused || !strings.Contains(stderr, "pass --include-pinned") {
+			t.Errorf("--file %s: code %d, stderr %q", file, code, stderr)
+		}
 	}
 	doc = run("update", "com.example:lib", "--all", "--version", "1.0.5", "--include-pinned")
 	if got := summary(doc); doc.Skipped != 0 || strings.Count(got, "update version com.example:lib 1.0.5") != 3 {
