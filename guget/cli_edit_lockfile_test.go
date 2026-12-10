@@ -117,3 +117,41 @@ func TestCLIEditWithRestoreInstallsOnce(t *testing.T) {
 		})
 	}
 }
+
+// A .NET project's packages.lock.json is behind after an edit too:
+// lockfilesBehind lists it, for the project's own file and for a shared
+// Directory.Packages.props, and a project without one is left out.
+func TestCLINuGetEditLeavesTheLockFileBehind(t *testing.T) {
+	for _, c := range []struct{ name, props, project string }{
+		{"project file", "", `<PackageReference Include="A" Version="1.0.0"/>`},
+		{"central props", `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`, `<PackageReference Include="A"/>`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateNuGetUser(t)
+			feed := newGoldenFeed(t, []goldenFeedPackage{registrationPackage("A")}, false)
+			root := t.TempDir()
+			project := func(lock string) string {
+				return `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework>` + lock + `</PropertyGroup><ItemGroup>` + c.project + `</ItemGroup></Project>`
+			}
+			mustWriteFile(t, filepath.Join(root, "Locked", "Locked.csproj"), project(`<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>`))
+			mustWriteFile(t, filepath.Join(root, "Locked", "packages.lock.json"), `{"version":1,"dependencies":{"net8.0":{"A":{"type":"Direct","requested":"[1.0.0, )","resolved":"1.0.0"}}}}`)
+			mustWriteFile(t, filepath.Join(root, "Free", "Free.csproj"), project(""))
+			if c.props != "" {
+				mustWriteFile(t, filepath.Join(root, "Directory.Packages.props"), c.props)
+			}
+			mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+			_, stdout, stderr := runHermetic(t, "update", "A", "--all", "--version", "1.5.0", "--project", root, "--format", "json")
+			doc := decodePlan(t, stdout)
+			if doc.Status != "changed" || len(doc.LockfilesBehind) != 1 {
+				t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
+			}
+			row := doc.LockfilesBehind[0]
+			if row.Ecosystem != "nuget" || row.Lockfile != filepath.Join(root, "Locked", "packages.lock.json") || !row.Edited || row.Restore != "guget restore --file "+filepath.Join("Locked", "Locked.csproj") {
+				t.Errorf("lockfilesBehind = %+v", row)
+			}
+			if !strings.Contains(stderr, "to bring "+filepath.Join("Locked", "packages.lock.json")+" up to date, pass --restore") {
+				t.Errorf("stderr: %s", stderr)
+			}
+		})
+	}
+}

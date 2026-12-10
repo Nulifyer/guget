@@ -1220,9 +1220,11 @@ once at the end and makes the moves.
 
 The JSON document's `lockfilesBehind` lists the lockfiles the command leaves
 behind, one entry per project. It is always present, and `[]` when nothing
-is behind or with `--restore`. .NET projects, which keep their own restore
-flow, and projects with nothing to restore, such as a Maven project, are left
-out. `guget update` without a package merges every project's entries.
+is behind or with `--restore`. A .NET project is listed when it has a
+`packages.lock.json` and the command edits its project file or a file it takes
+the package's version from, such as `Directory.Packages.props`. Projects with
+nothing to restore, such as a Maven project, are left out. `guget update`
+without a package merges every project's entries.
 
 ```json
 {

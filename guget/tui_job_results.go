@@ -586,7 +586,9 @@ func npmConflict(tail []string) string {
 }
 
 // pendingRestoreNote is the status row's reminder of package edits no
-// restore has covered yet: "2 edited files not restored · r".
+// restore has covered yet: "2 edited files not restored · r", and the .NET
+// lock files they leave behind: "1 edited file not restored, 1 lockfile
+// behind · r".
 func (m *App) pendingRestoreNote() string {
 	files := slices.Clone(m.pendingRestoreChanges)
 	slices.Sort(files)
@@ -594,8 +596,30 @@ func (m *App) pendingRestoreNote() string {
 	if len(files) == 0 {
 		return ""
 	}
-	what := plural(len(files), "edited file")
-	return styleYellow.Render(what+" not restored") + styleMuted.Render(" · ") + styleAccentBold.Render(m.restoreKeyFor(files))
+	what := plural(len(files), "edited file") + " not restored"
+	if n := len(m.lockfilesBehindEdits(files)); n > 0 {
+		what += ", " + plural(n, "lockfile") + " behind"
+	}
+	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(m.restoreKeyFor(files))
+}
+
+// lockfilesBehindEdits are the packages.lock.json files of the .NET
+// projects that read files: a restore brings them along.
+func (m *App) lockfilesBehindEdits(files []string) []string {
+	var locks []string
+	for _, p := range m.nugetProjects() {
+		locker, ok := p.adapter.(interface{ LockFileOf(string) string })
+		if !ok {
+			continue
+		}
+		reads := slices.ContainsFunc(files, func(file string) bool {
+			return samePath(file, p.project.Manifest) || slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) })
+		})
+		if lock := locker.LockFileOf(p.project.Manifest); reads && lock != "" && !slices.Contains(locks, lock) {
+			locks = append(locks, lock)
+		}
+	}
+	return locks
 }
 
 // restoreKeyFor is the key that restores every project files feed: r, or R

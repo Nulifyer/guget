@@ -26,3 +26,4 @@ func (a *Adapter) UnusableBy(project ecosystem.Project, to ecosystem.PublishedVe
 	}
 	return out
 }
+

@@ -469,7 +469,9 @@ seconds, such as the answer to a key.
 
 After a NuGet update, add, or remove, the status line ends with `; r restores`,
 and the right of the status row keeps a reminder, `1 edited file not restored ·
-r`, until a restore that covers the edit succeeds. When the edited file feeds
+r`, until a restore that covers the edit succeeds. When a project that reads
+the edited file has a `packages.lock.json`, the reminder counts it too: `1
+edited file not restored, 1 lockfile behind · r`. When the edited file feeds
 other projects too, such as a shared `Directory.Packages.props` with one
 project selected, both say `R`, which restores them all. A run that takes
 under a second states no time.

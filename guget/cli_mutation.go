@@ -455,6 +455,17 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
 		r.emitWarnings(sharedWarnings)
 	}
+	if !args.bools["restore"] {
+		// Without --restore the lock files of the projects the write
+		// touches stay behind, as other ecosystems' lockfiles do.
+		doc.LockfilesBehind = nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, rows, packageID)
+		if r.collectMoves == nil {
+			if warnings := lockfileWarnings(doc.Workspace, doc.LockfilesBehind, nil, true); len(warnings) > 0 {
+				doc.Warnings = append(doc.Warnings, warnings...)
+				r.emitWarnings(warnings)
+			}
+		}
+	}
 	paths := newPathDisplay(snapshot)
 	for i := range rows {
 		rows[i].Path = paths.show(rows[i].Path)

@@ -157,3 +157,29 @@ func TestShownHintCountsAReloadedProjectOnce(t *testing.T) {
 		t.Errorf("two projects: %q", got)
 	}
 }
+
+// An edit leaves a .NET project's packages.lock.json behind until a
+// restore; the note counts it beside the edited files, for the project's
+// own file and for a shared props file alike.
+func TestPendingRestoreNoteCountsALockFileBehind(t *testing.T) {
+	files := map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include="A" Version="1.0.0"/></ItemGroup></Project>`,
+		"App/App.csproj":           `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+		"App/packages.lock.json":   `{"version":1,"dependencies":{"net8.0":{"A":{"type":"Direct","requested":"[1.0.0, )","resolved":"1.0.0"}}}}`,
+		"Other/Other.csproj":       `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`,
+	}
+	m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
+	selectAllProjectsForTest(t, m)
+	note := func(changed string) string {
+		m.pendingRestoreChanges = []string{filepath.Join(root, filepath.FromSlash(changed))}
+		return text.Strip(m.pendingRestoreNote())
+	}
+	for _, changed := range []string{"App/App.csproj", "Directory.Packages.props"} {
+		if got := note(changed); got != "1 edited file not restored, 1 lockfile behind · r" {
+			t.Errorf("%s: %q", changed, got)
+		}
+	}
+	if got := note("Other/Other.csproj"); got != "1 edited file not restored · r" {
+		t.Errorf("a project without a lock file: %q", got)
+	}
+}
