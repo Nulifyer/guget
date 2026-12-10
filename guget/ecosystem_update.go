@@ -29,8 +29,10 @@ type ecoUpdate struct {
 	moves         []pendingMove
 	moved         []ecoRef
 	movedVersions []string
-	// targets are the distinct versions written, in the order chosen.
-	targets []string
+	// targets are the distinct versions written, in the order chosen, and
+	// linked those of them projects linked by project references share
+	// where their own would differ (model.UpdateChoice.Linked).
+	targets, linked []string
 	// skipped declarations are already at or past their target; loading
 	// ones have no assessment yet; again ones share a file another change
 	// already writes and need another run; readOnly ones cannot be edited.
@@ -71,6 +73,7 @@ func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdateP
 		edited:            ecoRefsOf(c.Edited, owners),
 		versions:          c.Versions,
 		targets:           c.Targets,
+		linked:            c.Linked,
 		skipped:           c.Skipped,
 		loading:           c.Loading,
 		again:             c.Again,
@@ -86,8 +89,8 @@ func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdateP
 // without is up less the declarations edited[j] for each j in drop, before
 // makeChanges plans it: those stay where they are.
 func (up ecoUpdate) without(drop map[int]*model.Blocker) ecoUpdate {
-	edited, versions := up.edited, up.versions
-	up.edited, up.versions, up.targets = nil, nil, nil
+	edited, versions, linked := up.edited, up.versions, up.linked
+	up.edited, up.versions, up.targets, up.linked = nil, nil, nil, nil
 	for j, ref := range edited {
 		if _, dropped := drop[j]; dropped {
 			continue
@@ -96,6 +99,9 @@ func (up ecoUpdate) without(drop map[int]*model.Blocker) ecoUpdate {
 		up.versions = append(up.versions, versions[j])
 		if !slices.Contains(up.targets, versions[j]) {
 			up.targets = append(up.targets, versions[j])
+			if slices.Contains(linked, versions[j]) {
+				up.linked = append(up.linked, versions[j])
+			}
 		}
 	}
 	return up

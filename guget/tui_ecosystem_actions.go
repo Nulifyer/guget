@@ -147,6 +147,19 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	})
 }
 
+// linkedShare starts what an update wrote when linked projects share a
+// version: "Updated Npgsql: linked projects share 8.0.9".
+const linkedShare = "linked projects share "
+
+// toWritten is written after a package name: " to 8.0.9", or
+// ": linked projects share 8.0.9".
+func toWritten(written string) string {
+	if strings.HasPrefix(written, linkedShare) {
+		return ": " + written
+	}
+	return " to " + written
+}
+
 // ecoKeyPick is the version u (or a, with useStable) writes into one
 // declaration's row; with pastHold, u takes the version past the row's hold
 // where nothing newer is inside it.
@@ -164,8 +177,17 @@ func ecoKeyPick(useStable, pastHold bool) model.UpdatePick {
 }
 
 // written names what an update writes: its one target, or for
-// declarations that each got their own, what they have in common.
+// declarations that each got their own, what they have in common. When
+// projects linked by project references share a version their own targets
+// would not give them, it says so: "linked projects share 8.0.9".
 func (up *ecoUpdate) written(version string, useStable bool) string {
+	if len(up.linked) > 0 {
+		text := linkedShare + strings.Join(up.linked, " and ")
+		if len(up.targets) > len(up.linked) {
+			text += "; the others get their own newest usable version"
+		}
+		return text
+	}
 	switch {
 	case len(up.targets) == 1:
 		return up.targets[0]

@@ -48,6 +48,9 @@ type planDocument struct {
 	Conflicting  []string        `json:"conflicting"`
 	Unrecovered  []string        `json:"unrecovered"`
 	Warnings     []string        `json:"warnings"`
+	// Notes say how the update chose its versions where that is not
+	// plain: "Npgsql: linked projects share 8.0.9". Left out when none.
+	Notes []string `json:"notes,omitempty"`
 	// LockfilesBehind are the projects whose lockfiles the command left
 	// behind, with the moves inside declared specs that did not run.
 	LockfilesBehind []lockfileBehindRow `json:"lockfilesBehind"`
@@ -376,12 +379,20 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			infos[target] = info
 		}
 		partialMetadata = metadata.incomplete
-		own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+		var own versionSelector = latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			if info, ok := infos[project]; ok {
 				return info
 			}
 			return metadata.forProject(packageID, project.FilePath).Info
 		}, policy)
+		// Projects linked by ProjectReference share one version.
+		var linked []string
+		own, linked = linkedVersions(snapshot, metadata, targets, packageID, policy, own)
+		if len(linked) > 0 {
+			note := packageID + ": " + linkedShare + strings.Join(linked, " and ")
+			doc.Notes = append(doc.Notes, note)
+			fmt.Fprintln(r.stderr, "guget: "+note)
+		}
 		shared := make(map[string]nuget.SharedOwner, len(owners))
 		for _, owner := range owners {
 			shared[nuget.PackageOwner(owner.Consumers[0], packageID)] = owner

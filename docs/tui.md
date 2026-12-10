@@ -164,7 +164,17 @@ one, the Available column shows the newest of those versions (and still does
 once each project is at its own), and the detail's
 **Project versions** lists each project's target after `→`. A version that
 several projects share, such as one in `Directory.Packages.props`, gets the
-newest version every one of those projects can use. Latest stable and explicit
+newest version every one of those projects can use.
+
+Projects linked by `ProjectReference` share one version: the projects of the
+row that reference one another, directly or through another project, get the
+newest version every one of them can use, so a library and the app that
+builds against it run the same version. The status line says so: `✓ Updated
+Npgsql: linked projects share 8.0.9`. A project with no such link keeps its
+own newest version. When no one version fits every linked project, each gets
+its own, except that a referenced project never ends on a newer version than
+a project that references it, which restore would refuse (NU1605); it stays
+where it is. A pinned or held reference stays out of the group. Latest stable and explicit
 picker choices can require newer frameworks; restore and test each affected
 project.
 When a project uses a version its frameworks cannot use, the detail panel adds

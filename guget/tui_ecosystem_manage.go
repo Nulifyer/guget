@@ -369,7 +369,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// own move, or a manifest edit that goes past it.
 		m.eco.moves = m.eco.moves.without(id, name, refManifests(up.edited))
 	}
-	start := fmt.Sprintf("Updating %s to %s (%s)", name, written, plural(len(up.edited), "declaration"))
+	start := fmt.Sprintf("Updating %s%s (%s)", name, toWritten(written), plural(len(up.edited), "declaration"))
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}

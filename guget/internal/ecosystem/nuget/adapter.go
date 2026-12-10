@@ -218,8 +218,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	a.sources, a.sourcesErr = sources, err
 	a.mu.Unlock()
 	projects := make([]ecosystem.Project, 0, len(parsed)+len(imported))
+	references := ProjectReferences(parsed)
 	for _, project := range parsed {
-		projects = append(projects, a.project(project, sources, err == nil))
+		p := a.project(project, sources, err == nil)
+		p.References = references[project.FilePath]
+		projects = append(projects, p)
 	}
 	for _, file := range imported {
 		projects = append(projects, a.importedProject(file, parsed, sources, err == nil))

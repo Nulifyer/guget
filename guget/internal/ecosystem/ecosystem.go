@@ -84,6 +84,12 @@ type Project struct {
 	// the projects that import it, so All Projects shows them only through
 	// those projects.
 	Imported bool `json:"imported,omitempty"`
+	// References are the manifests of the workspace's projects this one
+	// builds against, directly or through another (NuGet's
+	// ProjectReference), as absolute paths. A package such projects share
+	// is restored together, so u gives them one version where it can.
+	// Empty when it has none or the ecosystem does not say.
+	References []string `json:"-"`
 }
 
 // Dependency is one declared dependency of a project.

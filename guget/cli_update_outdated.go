@@ -115,6 +115,9 @@ type outdatedPackage struct {
 	// (settleNuGetBulk): the update names the others with --file, even
 	// under --all.
 	narrowed bool
+	// versions are, for a NuGet package, the version planned for each
+	// file: a narrowed update writes these, so it writes what was settled.
+	versions map[string]string
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated direct
@@ -239,10 +242,19 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	var nugetMoves []nugetBulkMove
+	// Each package's targets as its update picks them, linked projects
+	// sharing one version.
+	selectors := map[string]versionSelector{}
 	for _, c := range candidates {
-		target := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
-			return metadata.forProject(c.ref.Name, project.FilePath).Info
-		}, policy)
+		key := strings.ToLower(c.ref.Name)
+		target, ok := selectors[key]
+		if !ok {
+			own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+				return metadata.forProject(c.ref.Name, project.FilePath).Info
+			}, policy)
+			target, _ = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, own)
+			selectors[key] = target
+		}
 		to, outdated := target(c.project, c.ref)
 		if !outdated {
 			continue
@@ -267,7 +279,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	for _, move := range nugetMoves {
 		if move.held == nil {
 			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
-			byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)].narrowed = narrowed[strings.ToLower(move.name)]
+			p := byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)]
+			p.narrowed = narrowed[strings.ToLower(move.name)]
+			if p.versions == nil {
+				p.versions = map[string]string{}
+			}
+			p.versions[move.project.FilePath] = move.to
 		}
 	}
 	listed := ecoListRows(ecoTargets, "", true)
@@ -319,7 +336,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	firstFailure, firstCode := "", ExitSuccess
 	edited := map[string]bool{}
 	// run is one nested update; it adds what the update did to doc.
-	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
+	pinnedFlags := passFlags(args, "include-pinned", "dry-run")
+	runOnce := func(p *outdatedPackage, version string, files ...string) (ExitCode, string) {
 		argv := []string{p.name, "--ecosystem", p.ecosystem}
 		if len(files) == 0 {
 			argv = append(argv, "--all")
@@ -327,7 +345,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		for _, file := range files {
 			argv = append(argv, "--file", file)
 		}
-		argv = append(append(argv, selector...), common...)
+		if version != "" {
+			argv = append(append(argv, "--version", version), pinnedFlags...)
+		} else {
+			argv = append(argv, selector...)
+		}
+		argv = append(argv, common...)
 		sub := &planDocument{}
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
 		doc.Changes = append(doc.Changes, sub.Changes...)
@@ -341,10 +364,38 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				doc.Warnings = append(doc.Warnings, warning)
 			}
 		}
+		doc.Notes = append(doc.Notes, sub.Notes...)
 		if len(sub.Changed) > 0 || slices.ContainsFunc(sub.LockfilesBehind, func(row lockfileBehindRow) bool { return len(row.PendingMoves) > 0 }) {
 			edited[p.ecosystem] = true
 		}
 		doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, sub.LockfilesBehind)
+		return code, failure
+	}
+	// run updates files, or with none every project; files with planned
+	// versions get them, one update per version.
+	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
+		if len(files) == 0 || p.versions == nil {
+			return runOnce(p, "", files...)
+		}
+		var order []string
+		byVersion := map[string][]string{}
+		for _, file := range files {
+			version := p.versions[file]
+			if _, seen := byVersion[version]; !seen {
+				order = append(order, version)
+			}
+			byVersion[version] = append(byVersion[version], file)
+		}
+		code, failure := ExitSuccess, ""
+		for _, version := range order {
+			c, f := runOnce(p, version, byVersion[version]...)
+			if c != ExitSuccess && (code == ExitSuccess || code == ExitPartial) {
+				code, failure = c, f
+			}
+			if c == ExitWrite || c == ExitTimeout || c == ExitInterrupted {
+				break
+			}
+		}
 		return code, failure
 	}
 	stop := func(code ExitCode, failure string) ExitCode {

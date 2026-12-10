@@ -113,7 +113,7 @@ func mutationSummary(verb, packageID, version string, written, skipped int) stri
 	var summary string
 	switch verb {
 	case "update":
-		summary = fmt.Sprintf("Updated %s to %s", packageID, version)
+		summary = "Updated " + packageID + toWritten(version)
 	case "add":
 		summary = fmt.Sprintf("Added %s %s", packageID, version)
 	case "remove":

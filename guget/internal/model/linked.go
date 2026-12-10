@@ -1,0 +1,128 @@
+package model
+
+import (
+	"slices"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
+)
+
+// refTargets is what pick gives each of refs, the declarations of one
+// package, when u (or a) moves them all: each reference's own version,
+// except that projects linked by project references
+// (ecosystem.Project.References) among refs share one. A group of linked
+// projects takes the version pick gives their declarations together, the
+// newest every one of them can use. When it gives none, each takes its own
+// version, except a project that would then end newer than a project
+// referencing it, which stays where it is: restore refuses that downgrade
+// (NuGet's NU1605).
+// A pin, a hold, or a declaration guget cannot edit stays out of a group.
+//
+// loading[i] reports that pick found refs[i]'s row loading, and shared[i]
+// that refs[i]'s version is its group's rather than its own.
+func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick) (targets []string, loading, shared []bool) {
+	n := len(refs)
+	targets, loading, shared = make([]string, n), make([]bool, n), make([]bool, n)
+	own := make([]string, n)
+	for i, ref := range refs {
+		own[i], loading[i] = pick(NewRow([]Ref{ref}, policy))
+		targets[i] = own[i]
+	}
+	if n < 2 {
+		return targets, loading, shared
+	}
+	linkable := func(i int) bool {
+		d := refs[i].Dependency()
+		return d.Edit.Supported && !d.Pinned && !d.Held && d.Role != ecosystem.RoleVendored
+	}
+	// references[i] are the indexes of the references whose projects
+	// refs[i]'s project builds against.
+	references := make([][]int, n)
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		if parent[i] != i {
+			parent[i] = find(parent[i])
+		}
+		return parent[i]
+	}
+	linked := false
+	for i, a := range refs {
+		for j, b := range refs {
+			if i == j || a.Project == b.Project || !slices.Contains(a.Project.References, b.Project.Manifest) {
+				continue
+			}
+			references[i] = append(references[i], j)
+			if linkable(i) && linkable(j) {
+				parent[find(i)] = find(j)
+				linked = true
+			}
+		}
+	}
+	if !linked {
+		return targets, loading, shared
+	}
+	groups := map[int][]int{}
+	var order []int
+	for i := range refs {
+		root := find(i)
+		if _, seen := groups[root]; !seen {
+			order = append(order, root)
+		}
+		groups[root] = append(groups[root], i)
+	}
+	v := refs[0].Project.Adapter.Versioning()
+	at := func(i int) string { return versionOf(resolvedDependency(refs[i]), v).current }
+	for _, root := range order {
+		members := groups[root]
+		if len(members) < 2 || slices.ContainsFunc(members, func(i int) bool { return loading[i] }) {
+			continue
+		}
+		group := make([]Ref, len(members))
+		for k, i := range members {
+			group[k] = refs[i]
+		}
+		row := newRow(group, policy, false)
+		together := ""
+		if !row.Offer.NoCommonVersion {
+			together, _ = pick(row)
+		}
+		if together != "" {
+			for _, i := range members {
+				targets[i] = ""
+				if current := at(i); current == "" || ecosystem.Newer(v, together, current) {
+					targets[i] = together
+				}
+				shared[i] = own[i] != targets[i]
+			}
+			continue
+		}
+		// No one version: each its own, none newer than what a project
+		// referencing it ends on.
+		final := func(i int) string {
+			if targets[i] != "" {
+				return targets[i]
+			}
+			return at(i)
+		}
+		for changed := true; changed; {
+			changed = false
+			for _, a := range members {
+				for _, b := range references[a] {
+					if find(b) != root || targets[b] == "" || final(a) == "" || !ecosystem.Newer(v, final(b), final(a)) {
+						continue
+					}
+					// Any version b could take below final(a) is one a
+					// could take too, so the group would share it: b stays.
+					targets[b] = ""
+					shared[b] = true
+					changed = true
+				}
+			}
+		}
+	}
+	return targets, loading, shared
+}

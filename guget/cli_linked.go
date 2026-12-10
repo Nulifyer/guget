@@ -1,0 +1,164 @@
+package main
+
+import (
+	"cmp"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/set"
+)
+
+// versionSelector is the version an update writes into one reference, and
+// whether there is one.
+type versionSelector func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool)
+
+// linkedVersions is how an update of packageID in targets gives projects
+// linked by ProjectReference one version, as the TUI's u does
+// (model.refTargets): the targets that reference the package in their own
+// file, unpinned and unheld, are grouped by the project references among
+// them. A group takes the newest version every one of its projects can
+// use, from the sources all of them may use; a project already newer
+// stays. When there is none, each takes own's version, except a project
+// that would then end newer than a project referencing it, which stays
+// (NU1605). select is own for every other reference, and linked lists the
+// versions a group shares where a project's own would differ.
+func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (selectVersion versionSelector, linked []string) {
+	type member struct {
+		project   *msbuild.ParsedProject
+		installed msbuild.PackageReference
+	}
+	var members []member
+	for _, project := range targets {
+		if !sameOwnerFile(project.SourceFileForPackage(packageID), project.FilePath) {
+			continue // a central or imported version: one declaration already
+		}
+		for ref := range project.Packages {
+			if strings.EqualFold(ref.Name, packageID) && !ref.Locked && !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw)) {
+				members = append(members, member{project, ref})
+			}
+		}
+	}
+	if len(members) < 2 {
+		return own, nil
+	}
+	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
+	references := nuget.ProjectReferences(snapshot.ParsedProjects)
+	refers := func(a, b member) bool {
+		return slices.ContainsFunc(references[a.project.FilePath], func(path string) bool { return sameOwnerFile(path, b.project.FilePath) })
+	}
+	parent := make([]int, len(members))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		if parent[i] != i {
+			parent[i] = find(parent[i])
+		}
+		return parent[i]
+	}
+	linkedAny := false
+	for i := range members {
+		for j := range members {
+			if i != j && members[i].project != members[j].project && refers(members[i], members[j]) {
+				parent[find(i)] = find(j)
+				linkedAny = true
+			}
+		}
+	}
+	if !linkedAny {
+		return own, nil
+	}
+	chosen := map[string]string{} // by OwnerKey of the project file
+	groups := map[int][]int{}
+	var order []int
+	for i := range members {
+		root := find(i)
+		if _, seen := groups[root]; !seen {
+			order = append(order, root)
+		}
+		groups[root] = append(groups[root], i)
+	}
+	for _, root := range order {
+		group := groups[root]
+		if len(group) < 2 {
+			continue
+		}
+		mine := make([]string, len(group))
+		for k, i := range group {
+			mine[k], _ = own(members[i].project, members[i].installed)
+		}
+		paths := make([]string, len(group))
+		installed := make([]msbuild.PackageReference, len(group))
+		frameworks := set.New[framework.TargetFramework]()
+		for k, i := range group {
+			paths[k] = members[i].project.FilePath
+			installed[k] = members[i].installed
+			for tf := range members[i].project.TargetFrameworks {
+				frameworks.Add(tf)
+			}
+		}
+		var info *feed.PackageInfo
+		if metadata.packages != nil {
+			info = feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)]).Info
+		}
+		if target := assessPackage(info, installed, frameworks, policy).Target; target != nil {
+			together := target.SemVer
+			for k, i := range group {
+				version := ""
+				if together.IsNewerThan(members[i].installed.Version) {
+					version = together.String()
+				}
+				chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = version
+				if version != mine[k] && version != "" && !slices.Contains(linked, version) {
+					linked = append(linked, version)
+				}
+			}
+			continue
+		}
+		// No one version: each its own, none newer than what a project
+		// referencing it ends on.
+		final := make([]nugetversion.SemVer, len(group))
+		versions := slices.Clone(mine)
+		for k, i := range group {
+			final[k] = members[i].installed.Version
+			if versions[k] != "" {
+				final[k] = nugetversion.ParseSemVer(versions[k])
+			}
+		}
+		for changed := true; changed; {
+			changed = false
+			for a := range group {
+				for b := range group {
+					if a == b || versions[b] == "" || !refers(members[group[a]], members[group[b]]) || !final[b].IsNewerThan(final[a]) {
+						continue
+					}
+					// Any version b could take below final[a] is one a could
+					// take too, so the group would share it: b stays.
+					versions[b], final[b] = "", members[group[b]].installed.Version
+					changed = true
+				}
+			}
+		}
+		for k, i := range group {
+			chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = versions[k]
+		}
+	}
+	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+		// The planner may pass an evaluated copy of the project.
+		if version, ok := chosen[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && strings.EqualFold(installed.Name, packageID) {
+			return version, version != ""
+		}
+		return own(project, installed)
+	}, linked
+}
+
+func sameOwnerFile(a, b string) bool {
+	return nuget.OwnerKey(filepath.Clean(a)) == nuget.OwnerKey(filepath.Clean(b))
+}

@@ -455,7 +455,13 @@ The document's `updateTarget` key names the policy used, or is `null` for
 > update target, leave the selector out.
 
 With `--all`, each project gets its own target, as with `dotnet package
-update`, so projects can end on different versions. The TUI's `U` works
+update`, so projects can end on different versions. Projects linked by
+`ProjectReference`, directly or through another project, share the newest
+version every one of them can use, as in the TUI, and a note says so:
+`Npgsql: linked projects share 8.0.9` on stderr and in the `notes` field.
+When no one version fits them all, each gets its own, except that a
+referenced project that would end newer than one referencing it stays
+(NU1605). The TUI's `U` works
 differently: it assesses every reference in scope together, chooses one
 target, and refuses the update when a project already uses a newer version
 than that target.
@@ -712,7 +718,9 @@ Plan rows, in `changes`, have these fields:
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
-[lockfiles follow a restore](#lockfiles-follow-a-restore).
+[lockfiles follow a restore](#lockfiles-follow-a-restore). `notes`, present
+only when there is one, says how a version was chosen where that is not
+plain, such as `Npgsql: linked projects share 8.0.9`.
 
 ## Restore projects
 
@@ -1418,7 +1426,7 @@ The rows sit under a key named for the command:
 | `list`, `show` | `packages` | `workspace`, `updateTarget`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind` |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |

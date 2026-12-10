@@ -39,6 +39,10 @@ type UpdateChoice struct {
 	// Targets are the distinct versions written, in the order first
 	// chosen.
 	Targets []string
+	// Linked are the versions written into projects linked by project
+	// references that share one where a project's own would differ, in
+	// the order first chosen (refTargets).
+	Linked []string
 	// Skipped declarations are already at or past their target, and
 	// Unchanged lists them, with the version each is at.
 	Skipped           int
@@ -65,12 +69,14 @@ type UpdateChoice struct {
 
 // ChooseUpdate picks each declaration's target with pick, from the
 // declaration's own row, so one project's target is never written into
-// another. A file is written by one move only: a second entry in it is
+// another, except that projects linked by project references share the
+// newest version they all can use (refTargets). A file is written by one move only: a second entry in it is
 // counted in Again, to be taken from the file as written on the next run.
 func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice {
 	var c UpdateChoice
 	owners := make(map[string]ecosystem.Dependency)
-	for _, ref := range refs {
+	targets, loads, shared := refTargets(refs, opts.Policy, pick)
+	for i, ref := range refs {
 		dep := ref.Dependency()
 		if !dep.Edit.Supported {
 			c.ReadOnly++
@@ -80,7 +86,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			continue
 		}
 		row := NewRow([]Ref{ref}, opts.Policy)
-		target, loading := pick(row)
+		target, loading := targets[i], loads[i]
 		if opts.SkipPins && dep.Pinned {
 			if target != "" && !loading {
 				c.Pinned++
@@ -130,6 +136,9 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 		}
 		c.Edited = append(c.Edited, ref)
 		c.Versions = append(c.Versions, target)
+		if shared[i] && !slices.Contains(c.Linked, target) {
+			c.Linked = append(c.Linked, target)
+		}
 	}
 	return c
 }

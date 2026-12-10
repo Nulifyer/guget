@@ -471,6 +471,13 @@ func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
 // must not be empty. The first reference's project gives the ecosystem,
 // the adapter, and the policy (or policy when it names none).
 func NewRow(refs []Ref, policy updates.Policy) Row {
+	return newRow(refs, policy, true)
+}
+
+// newRow is NewRow; without split, a row of several references keeps the
+// one version all of them can use as Update, rather than giving each its
+// own (splitUpdate).
+func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	first := refs[0].Project
 	if first.Policy != "" {
 		policy = first.Policy
@@ -611,7 +618,7 @@ func NewRow(refs []Ref, policy updates.Policy) Row {
 		if len(refs) == 1 && r.Update != "" && CoveredByHold(refs[0], r.Update) {
 			r.Update, r.UpdateChange = "", ecosystem.ChangeUnknown
 		}
-		if len(refs) > 1 && !r.Offer.NoCommonVersion {
+		if split && len(refs) > 1 && !r.Offer.NoCommonVersion {
 			shownTarget = r.splitUpdate(policy)
 		}
 		if r.Update == "" && r.Offer.Unheld != "" {
@@ -666,12 +673,15 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	split := false
 	change, compat := ecosystem.ChangeUnknown, ecosystem.CompatUnknown
 	newest, newestTarget := "", ""
+	// u's targets: each reference's own, or its linked projects' shared
+	// one.
+	linked, _, _ := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false })
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
 		if own.Target != "" && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {
 			newestTarget = own.Target
 		}
-		t := own.UpdateTo(false)
+		t := linked[i]
 		targets[i] = t
 		if t == "" {
 			continue
