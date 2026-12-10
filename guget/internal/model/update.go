@@ -25,6 +25,10 @@ type UpdateOptions struct {
 	Exact bool
 	// Policy is the update-target policy for projects that name none.
 	Policy updates.Policy
+	// Downgrade lets the pick name a version older than a declaration's
+	// own: one the user chose (v, --version). Otherwise a declaration is
+	// never moved down; it stays where it is.
+	Downgrade bool
 }
 
 // UpdateChoice is what an update of some declarations of one package
@@ -116,6 +120,12 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 					c.Pins = append(c.Pins, ref)
 					continue
 				}
+			}
+		}
+		if target != "" && !opts.Downgrade {
+			if current := versionOf(resolvedDependency(ref), row.Versioning()).current; current != "" && ecosystem.Newer(row.Versioning(), current, target) {
+				// Never down, whatever the pick says.
+				target = ""
 			}
 		}
 		if target == "" {

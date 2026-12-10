@@ -118,6 +118,10 @@ type outdatedPackage struct {
 	// versions are, for a NuGet package, the version planned for each
 	// file: a narrowed update writes these, so it writes what was settled.
 	versions map[string]string
+	// definitions are the versions planned for each definition of a file
+	// that defines the package once per group of frameworks: a narrowed
+	// update writes each its own, never one version over all of them.
+	definitions []plannedDefinition
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated direct
@@ -255,25 +259,31 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			target, _ = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, own)
 			selectors[key] = target
 		}
-		to, outdated := target(c.project, c.ref)
-		if !outdated {
-			// Each framework's own declaration is judged against its own
-			// frameworks, as the update writes it.
-			for _, view := range nuget.DeclarationViews(c.project, c.ref) {
-				if version, newer := target(view.Project, view.Ref); newer {
-					to, outdated = version, true
-					break
-				}
+		// A file that defines the package once per group of frameworks
+		// moves each definition to its own frameworks' target, as the
+		// update writes it, and never down.
+		views := nuget.DeclarationViews(c.project, c.ref)
+		var moves []nugetBulkMove
+		locked := false
+		for _, view := range views {
+			to, newer := target(view.Project, view.Ref)
+			if !newer || len(views) > 1 && !nugetversion.ParseSemVer(to).IsNewerThan(view.Ref.Version) {
+				continue
 			}
+			if view.Ref.Locked && !args.bools["include-pinned"] {
+				locked = true
+				continue
+			}
+			move := nugetBulkMove{project: c.project, view: view.Project, name: c.ref.Name, to: to}
+			if len(views) > 1 {
+				move.frameworks = slices.Clone(view.Frameworks)
+			}
+			moves = append(moves, move)
 		}
-		if !outdated {
-			continue
-		}
-		if c.ref.Locked && !args.bools["include-pinned"] {
+		if locked {
 			pinned++
-			continue
 		}
-		nugetMoves = append(nugetMoves, nugetBulkMove{project: c.project, name: c.ref.Name, to: to})
+		nugetMoves = append(nugetMoves, moves...)
 	}
 	if !args.bools["latest-stable"] {
 		// As Ctrl+U: a move that needs another package of its project
@@ -291,6 +301,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
 			p := byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)]
 			p.narrowed = narrowed[strings.ToLower(move.name)]
+			if move.frameworks != nil {
+				p.definitions = append(p.definitions, plannedDefinition{file: move.project.FilePath, name: move.name, frameworks: move.frameworks, version: move.to})
+				continue
+			}
 			if p.versions == nil {
 				p.versions = map[string]string{}
 			}
@@ -410,12 +424,17 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// run updates files, or with none every project; files with planned
 	// versions get them, one update per version.
 	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
-		if len(files) == 0 || p.versions == nil {
+		if len(files) == 0 || p.versions == nil && p.definitions == nil {
 			return runOnce(p, "", files...)
 		}
 		var order []string
 		byVersion := map[string][]string{}
+		var defined []string
 		for _, file := range files {
+			if slices.ContainsFunc(p.definitions, func(d plannedDefinition) bool { return d.file == file }) {
+				defined = append(defined, file)
+				continue
+			}
 			version := p.versions[file]
 			if _, seen := byVersion[version]; !seen {
 				order = append(order, version)
@@ -423,8 +442,20 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			byVersion[version] = append(byVersion[version], file)
 		}
 		code, failure := ExitSuccess, ""
+		runs := make([]func() (ExitCode, string), 0, len(order)+1)
 		for _, version := range order {
-			c, f := runOnce(p, version, byVersion[version]...)
+			runs = append(runs, func() (ExitCode, string) { return runOnce(p, version, byVersion[version]...) })
+		}
+		if len(defined) > 0 {
+			// Each definition gets its own settled version.
+			runs = append(runs, func() (ExitCode, string) {
+				r.definitionVersions = p.definitions
+				defer func() { r.definitionVersions = nil }()
+				return runOnce(p, "", defined...)
+			})
+		}
+		for _, each := range runs {
+			c, f := each()
 			if c != ExitSuccess && (code == ExitSuccess || code == ExitPartial) {
 				code, failure = c, f
 			}
@@ -621,9 +652,14 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 // reference to name in project, to version to. held is the need that keeps
 // it where it is, or nil.
 type nugetBulkMove struct {
-	project  *msbuild.ParsedProject
-	name, to string
-	held     *model.Blocker
+	project *msbuild.ParsedProject
+	// view is project as the definition's frameworks see it, and
+	// frameworks those frameworks when the file defines the package once
+	// per group of them (nuget.DeclarationViews); nil otherwise.
+	view       *msbuild.ParsedProject
+	frameworks []string
+	name, to   string
+	held       *model.Blocker
 }
 
 // settleNuGetBulk sets held on the moves that need another package of their
@@ -634,8 +670,11 @@ type nugetBulkMove struct {
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	for i, move := range moves {
-		consumers := []*msbuild.ParsedProject{move.project}
+		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
+			if other == move.project {
+				continue
+			}
 			if !slices.Contains(consumers, other) {
 				consumers = append(consumers, other)
 			}
@@ -717,4 +756,41 @@ func settleEcoBulk(moves []ecoListed) ([]*model.Blocker, []string) {
 		notes = append(notes, fmt.Sprintf("%s (%s) left unchanged in %s: %s", moves[i].row.Package, moves[i].row.Ecosystem, moves[i].row.Project, blockerConflict(*need)))
 	}
 	return held, notes
+}
+
+// plannedDefinition is the version an update without PACKAGE settled for
+// one definition of a package in a file that defines it once per group of
+// target frameworks (nuget.DeclarationViews).
+type plannedDefinition struct {
+	file, name string
+	// frameworks are the definition's frameworks, sorted.
+	frameworks []string
+	version    string
+}
+
+// plannedVersionFor is the version planned holds for the definition of
+// packageID that project, as the planner limits it to one definition's
+// frameworks, reads; empty when there is none.
+func plannedVersionFor(planned []plannedDefinition, project *msbuild.ParsedProject, packageID string) string {
+	var frameworks []string
+	for tf := range project.TargetFrameworks {
+		frameworks = append(frameworks, tf.String())
+	}
+	key := frameworkKey(frameworks)
+	for _, p := range planned {
+		if strings.EqualFold(p.name, packageID) && sameOwnerFile(p.file, project.FilePath) && frameworkKey(p.frameworks) == key {
+			return p.version
+		}
+	}
+	return ""
+}
+
+// frameworkKey compares framework lists as sets of frameworks.
+func frameworkKey(frameworks []string) string {
+	lower := make([]string, len(frameworks))
+	for i, name := range frameworks {
+		lower[i] = strings.ToLower(framework.ParseTargetFramework(name).String())
+	}
+	slices.Sort(lower)
+	return strings.Join(lower, ";")
 }

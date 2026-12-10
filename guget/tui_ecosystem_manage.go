@@ -325,7 +325,7 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 			return m.refusalStatus("Not updated", fmt.Sprintf("%s names no version Guget can rewrite; edit %s in %s", dep.EffectiveSpec, dep.Name, filepath.Base(dep.VersionOwner)))
 		}
 	}
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins}, func(r model.Row) (string, bool) {
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Downgrade: true}, func(r model.Row) (string, bool) {
 		return versionUnlessAt(r, version), false
 	})
 	if len(up.edited) == 0 {

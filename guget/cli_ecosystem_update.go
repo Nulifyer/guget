@@ -93,7 +93,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	skipPins := (!route.explicitFiles || r.keepHolds) && !args.bools["include-pinned"]
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest}, func(row model.Row) (string, bool) {
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Exact: !latest, Downgrade: !latest && !r.keepHolds}, func(row model.Row) (string, bool) {
 		switch {
 		case !latest:
 			return versionUnlessAt(row, version), false

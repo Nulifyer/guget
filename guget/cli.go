@@ -331,6 +331,12 @@ type cliRuntime struct {
 	// lockfile warnings to the run's one summary.
 	collectMoves *pendingMoves
 	restoreMoves pendingMoves
+	// definitionVersions, set for one nested run of an update without
+	// PACKAGE, are the versions it settled for each definition of the
+	// package in a file that defines it more than once (one per target
+	// framework): the nested update writes each its own, and leaves a
+	// definition it has none for where it is.
+	definitionVersions []plannedDefinition
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with

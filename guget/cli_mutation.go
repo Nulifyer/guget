@@ -304,7 +304,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitUsage, "%v", err)
 	}
-	options := nuget.MutationOptions{Context: ctx}
+	// An update the user names no version for, and every update of an
+	// update without PACKAGE, never moves a declaration down.
+	options := nuget.MutationOptions{Context: ctx, NoDowngrade: latest || r.keepHolds}
 	if verb == "update" && !args.bools["include-pinned"] {
 		options.SkipLocked = args.bools["all"]
 		options.RefuseLocked = !args.bools["all"]
@@ -400,7 +402,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}, policy)
 		// Projects linked by ProjectReference share one version.
 		var linked []string
-		own, linked = linkedVersions(snapshot, metadata, targets, packageID, policy, own)
+		if r.definitionVersions == nil {
+			own, linked = linkedVersions(snapshot, metadata, targets, packageID, policy, own)
+		}
 		if len(linked) > 0 {
 			note := packageID + ": " + linkedShare + strings.Join(linked, " and ")
 			doc.Notes = append(doc.Notes, note)
@@ -446,6 +450,13 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				}
 			}
 			return version, ok
+		}
+		if planned := r.definitionVersions; planned != nil {
+			// The run settled each definition's version: write those.
+			options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+				version := plannedVersionFor(planned, project, packageID)
+				return version, version != ""
+			}
 		}
 	}
 	plan, rows, skipped, err := nuget.PlanPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)

@@ -36,6 +36,10 @@ type MutationOptions struct {
 	// just those frameworks, so each declaration gets its frameworks' own
 	// target.
 	SelectVersion func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (version string, ok bool)
+	// NoDowngrade leaves a declaration whose chosen version is older than
+	// the one it is at unchanged: an update the user did not name a
+	// version for never moves a declaration down.
+	NoDowngrade bool
 }
 
 // PlanRow is one file change in a mutation plan, as the CLI reports it.

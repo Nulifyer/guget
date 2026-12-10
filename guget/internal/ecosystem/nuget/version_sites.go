@@ -219,6 +219,10 @@ func planVersionSites(project *msbuild.ParsedProject, frameworks []string, packa
 			}
 			targetVersion = selected
 		}
+		if options.NoDowngrade && Downgrades(current, targetVersion) {
+			rows = append(rows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: current, Path: owner})
+			continue
+		}
 		if !locked && nugetversion.Held(current) {
 			// A float or bounded range narrowed on purpose: a version
 			// inside it a float takes at restore, and a bounded range,
@@ -291,4 +295,13 @@ func PropertySharers(project *msbuild.ParsedProject, site msbuild.Site, packageI
 	}
 	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
 	return names
+}
+
+// Downgrades reports whether writing version over current, the text a
+// version site holds, moves the declaration down: version is older than
+// the version current names, or the lowest one its range allows.
+func Downgrades(current, version string) bool {
+	at := nugetversion.RequestedVersion(current)
+	to := nugetversion.ParseSemVer(version)
+	return at.IsValid() && to.IsValid() && at.IsNewerThan(to)
 }

@@ -93,3 +93,21 @@ func TestSamePackage(t *testing.T) {
 		}
 	}
 }
+
+// ChooseUpdate never moves a declaration down, whatever the pick names,
+// unless the pick is a version the user chose (Downgrade).
+func TestChooseUpdateNeverMovesADeclarationDown(t *testing.T) {
+	const crates = "https://index.crates.io/"
+	p := project(cargoAdapter, "app", dep("serde", "2.0.0", "2.0.0", crates))
+	p.Dependencies[0].VersionOwner = p.Manifest
+	p.Assessments = []ecosystem.Assessment{{Versions: versions(cargoAdapter.v, "2.0.0", "1.5.0", "1.0.0")}}
+	older := func(model.Row) (string, bool) { return "1.5.0", false }
+	c := model.ChooseUpdate([]model.Ref{{Project: p}}, model.UpdateOptions{SkipPins: true}, older)
+	if len(c.Edited) != 0 || c.Skipped != 1 {
+		t.Fatalf("moved down: edited %d to %v, skipped %d", len(c.Edited), c.Versions, c.Skipped)
+	}
+	c = model.ChooseUpdate([]model.Ref{{Project: p}}, model.UpdateOptions{Downgrade: true}, older)
+	if len(c.Edited) != 1 || c.Versions[0] != "1.5.0" {
+		t.Fatalf("a chosen version: edited %d to %v", len(c.Edited), c.Versions)
+	}
+}
