@@ -102,6 +102,11 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 				if run == 2 && !strings.Contains(stderr, "no outdated packages") {
 					t.Fatalf("second run changed something\nstdout=%s\nstderr=%s", stdout, stderr)
 				}
+				// The run says what the limit passed over, once.
+				stops := "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
+				if want := run == 1 && !tc.lifted && tc.u != ""; strings.Count(stderr, stops) != map[bool]int{true: 1}[want] || !want && strings.Contains(stderr, "stops at") {
+					t.Fatalf("run %d: note %q shown %d times\nstderr=%s", run, stops, strings.Count(stderr, stops), stderr)
+				}
 			}
 		})
 		t.Run(tc.name+"/u", func(t *testing.T) {
@@ -130,6 +135,10 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 				stops = "so u stays where it is"
 			}
 			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") || !strings.Contains(detail, stops) {
+				t.Fatalf("detail: %s", detail)
+			}
+			// The version a writes is past the limit, not outside a range.
+			if strings.Contains(detail, "is outside") || !strings.Contains(strings.Join(strings.Fields(detail), " "), "2.0.0 is past the update limit above.") {
 				t.Fatalf("detail: %s", detail)
 			}
 			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))

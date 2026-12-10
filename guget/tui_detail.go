@@ -59,6 +59,10 @@ func renderDetailNotOffered(mr model.Row, w int) string {
 			action = fmt.Sprintf("Press a to rewrite it to %s.", rewritten)
 		}
 		why := fmt.Sprintf("%s is outside %s.", stable, mr.Dep.EffectiveSpec)
+		if len(mr.Limits) > 0 {
+			// The Update limit section above says why.
+			why = fmt.Sprintf("%s is past the update limit above.", stable)
+		}
 		if mr.Offer.Skipped == stable {
 			why = notUsableReason(mr, stable)
 			if mr.StableReason != "" {

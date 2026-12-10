@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,8 +11,11 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // capReader answers updates.Input.Capped for one command: the workspace's project
@@ -213,4 +218,83 @@ func (r *cliRuntime) withLimits(ctx context.Context, snapshot *workspaceSnapshot
 	}
 	metadata.limits = &limits
 	return metadata
+}
+
+// cappedMoveNotes say, for each move of update --all that an installed
+// package's dependency range keeps below the version the update target
+// would take, which version was passed over and why, once per package
+// and reason: "NSubstitute stops at 5.3.0 in SSO.Test.csproj and 23
+// other projects, not 6.2.0: AutoFixture.AutoNSubstitute 4.18.1 allows
+// NSubstitute < 6.0.0 only (Common.csproj)". Moves held back are left
+// to settleNuGetBulk's notes.
+func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, moves []nugetBulkMove) []string {
+	reader := newCapReader(snapshot, metadata)
+	if reader == nil {
+		return nil
+	}
+	upper := reader.graph.UpperBounded(reader.infoFor)
+	var order []string
+	where := map[string][]string{}
+	for _, move := range moves {
+		id := strings.ToLower(move.name)
+		if move.held != nil || !upper[id] {
+			continue
+		}
+		project := cmp.Or(move.view, move.project)
+		var installed msbuild.PackageReference
+		found := false
+		for ref := range project.Packages {
+			if strings.EqualFold(ref.Name, move.name) {
+				installed, found = ref, true
+				break
+			}
+		}
+		info := metadata.forProject(move.name, project.FilePath).Info
+		if !found || info == nil {
+			continue
+		}
+		frameworks := set.New[framework.TargetFramework]()
+		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[id] {
+			frameworks.Add(framework)
+		}
+		for framework := range project.TargetFrameworks {
+			frameworks.Add(framework)
+		}
+		uncapped := assessPackage(info, []msbuild.PackageReference{installed}, frameworks, policy).Target
+		if uncapped == nil || !uncapped.SemVer.IsNewerThan(nugetversion.ParseSemVer(move.to)) {
+			continue
+		}
+		reason := ""
+		for _, consumer := range versionConsumers(snapshot, project, move.name) {
+			for _, limit := range reader.graph.Limits(consumer, move.name, uncapped.SemVer, reader.infoFor) {
+				if limit.Minimum == "" && limit.Limit != "" {
+					reason = blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Limit: limit.Limit, Project: limit.Project})
+					break
+				}
+			}
+			if reason != "" {
+				break
+			}
+		}
+		if reason == "" {
+			continue
+		}
+		key := move.name + "\x00" + move.to + "\x00" + uncapped.SemVer.String() + "\x00" + reason
+		if _, ok := where[key]; !ok {
+			order = append(order, key)
+		}
+		if !slices.Contains(where[key], move.project.FileName) {
+			where[key] = append(where[key], move.project.FileName)
+		}
+	}
+	var notes []string
+	for _, key := range order {
+		parts := strings.SplitN(key, "\x00", 4)
+		at := where[key][0]
+		if more := len(where[key]) - 1; more > 0 {
+			at += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
+		}
+		notes = append(notes, fmt.Sprintf("%s stops at %s in %s, not %s: %s", parts[0], parts[1], at, parts[2], parts[3]))
+	}
+	return notes
 }
