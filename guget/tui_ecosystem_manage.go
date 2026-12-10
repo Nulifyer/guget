@@ -360,7 +360,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited)}
 	}
 	projects := m.eco.projects
-	skipped, loading, again, pinned, readOnly := up.skipped, up.loading, up.again, up.pinned, up.readOnly
+	skipped, loading, again, pinned, readOnly, capped := up.skipped, up.loading, up.again, up.pinned, up.readOnly, up.capped
 	// What a (or v) wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
@@ -396,8 +396,11 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 			// status says what moves them.
 			summary := mutationSummary("update", name, written, changed, pinned)
 			if changed > 0 {
-				if skipped > 0 {
-					summary += fmt.Sprintf("; %d already newer", skipped)
+				if n := skipped - len(capped); n > 0 {
+					summary += fmt.Sprintf("; %d already newer", n)
+				}
+				for _, note := range capped {
+					summary += "; " + note
 				}
 				if loading > 0 {
 					summary += fmt.Sprintf("; %d still loading", loading)

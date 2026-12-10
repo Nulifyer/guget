@@ -249,6 +249,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// Each package's targets as its update picks them, linked projects
 	// sharing one version.
 	selectors := map[string]versionSelector{}
+	// What each package's update says about linked projects, for the
+	// packages the run writes file by file: the others' nested updates
+	// say it themselves.
+	linkNotes := map[string][]string{}
 	for _, c := range candidates {
 		key := strings.ToLower(c.ref.Name)
 		target, ok := selectors[key]
@@ -256,8 +260,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 				return metadata.forProject(c.ref.Name, project.FilePath).Info
 			}, policy)
-			target, _ = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, own)
+			var linked, capped []string
+			target, linked, capped = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, !args.bools["include-pinned"], own)
 			selectors[key] = target
+			linkNotes[key] = linkedNotes(c.ref.Name, linked, capped)
 		}
 		// A file that defines the package once per group of frameworks
 		// moves each definition to its own frameworks' target, as the
@@ -477,6 +483,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		var files []string
 		if !all || p.narrowed {
 			files = p.files
+			if p.ecosystem == string(ecosystem.NuGet) {
+				for _, note := range linkNotes[strings.ToLower(p.name)] {
+					doc.Notes = append(doc.Notes, note)
+					fmt.Fprintln(r.stderr, "guget: "+note)
+				}
+			}
 		}
 		code, failure := run(p, files...)
 		if code == ExitRefused && p.ecosystem == string(ecosystem.NuGet) && (len(files) == 0 || len(files) > 1) && strings.Contains(failure, "is read-only") {

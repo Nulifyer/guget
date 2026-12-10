@@ -361,6 +361,9 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	}
 	for _, row := range plan.rows {
 		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
+		for _, note := range up.capped {
+			action.Note(logging.LevelWarn, row.name+": "+note)
+		}
 		if len(up.edited) == 0 {
 			// Nothing left to move: count it as not updated.
 			s.refused = addProblem(s.refused, "already at its target", row.name)

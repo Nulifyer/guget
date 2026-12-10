@@ -374,6 +374,8 @@ func pinsSkippedNote(n int) string {
 // the target when it was one version, as v chooses.
 func (up *ecoUpdate) nothingWritten(name, at string) string {
 	switch {
+	case len(up.capped) > 0 && up.pinned == 0:
+		return name + " unchanged: " + strings.Join(up.capped, "; ")
 	case up.loading > 0 && up.skipped == 0 && up.pinned == 0:
 		return name + " is still loading"
 	case up.pinned > 0:

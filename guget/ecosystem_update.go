@@ -49,6 +49,10 @@ type ecoUpdate struct {
 	// unchanged are the skipped declarations, with the version each is at.
 	unchanged         []ecoRef
 	unchangedVersions []string
+	// capped say which declarations stay because a project referencing
+	// theirs stays lower (model.UpdateChoice.Capped): "M.csproj stays at
+	// 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
+	capped []string
 }
 
 // planEcoUpdate plans moving each declaration in refs to the version pick
@@ -85,7 +89,46 @@ func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdateP
 		readOnlyReason:    c.ReadOnlyReason,
 		unchanged:         ecoRefsOf(c.Unchanged, owners),
 		unchangedVersions: c.UnchangedVersions,
+		capped:            capNotes(c.Capped, owners),
 	}
+}
+
+// capNotes word caps for the status and the log.
+func capNotes(caps []model.Cap, owners map[*model.Project]*ecoProject) []string {
+	var notes []string
+	for _, cap := range caps {
+		stays, by := owners[cap.Ref.Project], owners[cap.By.Project]
+		if stays == nil || by == nil {
+			continue
+		}
+		at := newEcoPackageRow(stays, cap.Ref.Dep).eco.At()
+		d := cap.By.Dependency()
+		why := stayReason(ecoProjectName(by), d.Name, d.EffectiveSpec, newEcoPackageRow(by, cap.By.Dep).eco.At(), d.Pinned || d.Held, !d.Edit.Supported)
+		note := stayNote(ecoProjectName(stays), at, why)
+		if !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
+// stayNote is "M.csproj stays at 6.0.0: S6.csproj pins Npgsql to
+// [6.0.0]": project stays at version because of why.
+func stayNote(project, at, why string) string {
+	return project + " stays at " + at + ": " + why
+}
+
+// stayReason is why a project referencing another keeps it where it is:
+// its own declaration of name, written spec, at version at, is pinned
+// (an exact pin or a hold), read-only, or simply stays.
+func stayReason(project, name, spec, at string, pinned, readOnly bool) string {
+	switch {
+	case pinned:
+		return project + " pins " + name + " to " + spec
+	case readOnly:
+		return project + "'s " + name + " is read-only at " + at
+	}
+	return project + " stays at " + at
 }
 
 // without is up less the declarations edited[j] for each j in drop, before

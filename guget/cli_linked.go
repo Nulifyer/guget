@@ -28,10 +28,10 @@ type versionSelector func(*msbuild.ParsedProject, msbuild.PackageReference) (str
 // that would then end newer than a project referencing it, which stays
 // (NU1605). select is own for every other reference, and linked lists the
 // versions a group shares where a project's own would differ.
-func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (selectVersion versionSelector, linked []string) {
-	chosen, linked := linkedChoices(snapshot, metadata, targets, packageID, policy, own)
+func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsStay bool, own versionSelector) (selectVersion versionSelector, linked, capped []string) {
+	chosen, linked, capped := linkedChoices(snapshot, metadata, targets, packageID, policy, pinsStay, own)
 	if chosen == nil {
-		return own, nil
+		return own, nil, nil
 	}
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
 		// The planner may pass an evaluated copy of the project.
@@ -39,14 +39,104 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 			return version, version != ""
 		}
 		return own(project, installed)
-	}, linked
+	}, linked, capped
 }
 
 // linkedChoices is linkedVersions' choice: the version each project of a
-// linked group takes, empty where it stays, by nuget.OwnerKey of its
-// file. Projects in no group are not in it, and it is nil when there is
-// no group.
-func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string) {
+// linked group takes, and each project capped by one referencing it,
+// empty where it stays, by nuget.OwnerKey of its file. Other projects are
+// not in it, and it is nil when there are none. With pinsStay (an update
+// that leaves exact pins where they are, as --all does without
+// --include-pinned), a pin or a hold of a project referencing another
+// caps it: the referenced project does not move past the version the pin
+// keeps, since restore would refuse that (NU1605). capped says so for
+// each: "M.csproj stays at 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
+func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsStay bool, own versionSelector) (chosen map[string]string, linked, capped []string) {
+	chosen, linked = linkedGroupChoices(snapshot, metadata, targets, packageID, policy, own)
+	// Every declaration in a project's own file, and where it ends.
+	type declared struct {
+		project   *msbuild.ParsedProject
+		installed msbuild.PackageReference
+		key       string
+		pinned    bool
+	}
+	var all []declared
+	for _, project := range targets {
+		if !sameOwnerFile(project.SourceFileForPackage(packageID), project.FilePath) {
+			continue
+		}
+		for ref := range project.Packages {
+			if strings.EqualFold(ref.Name, packageID) {
+				requested := cmp.Or(ref.Requested, ref.Version.Raw)
+				all = append(all, declared{project, ref, nuget.OwnerKey(filepath.Clean(project.FilePath)), ref.Locked || nugetversion.Held(requested)})
+			}
+		}
+	}
+	if len(all) < 2 {
+		return chosen, linked, nil
+	}
+	slices.SortFunc(all, func(a, b declared) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
+	references := nuget.ProjectReferences(snapshot.ParsedProjects)
+	moving := func(d declared) string {
+		if version, ok := chosen[d.key]; ok {
+			return version
+		}
+		if d.installed.Locked && pinsStay {
+			return ""
+		}
+		version, ok := own(d.project, d.installed)
+		if !ok {
+			return ""
+		}
+		if requested := cmp.Or(d.installed.Requested, d.installed.Version.Raw); pinsStay && !d.installed.Locked && nugetversion.Held(requested) {
+			if inside, ok := (nugetversion.Versioning{}).Matches(requested, version); !ok || !inside {
+				return "" // a bulk update keeps the hold
+			}
+		}
+		return version
+	}
+	final := func(d declared) nugetversion.SemVer {
+		if version := moving(d); version != "" {
+			return nugetversion.ParseSemVer(version)
+		}
+		// A float is at what restore resolves it to.
+		var info *feed.PackageInfo
+		if metadata.packages != nil {
+			info = metadata.forProject(packageID, d.project.FilePath).Info
+		}
+		return rowVersion(d.installed, info)
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, a := range all {
+			for _, b := range all {
+				if a.project == b.project || moving(b) == "" || !slices.ContainsFunc(references[a.project.FilePath], func(path string) bool { return sameOwnerFile(path, b.project.FilePath) }) {
+					continue
+				}
+				if !final(a).IsValid() || !final(b).IsNewerThan(final(a)) {
+					continue
+				}
+				if chosen == nil {
+					chosen = map[string]string{}
+				}
+				chosen[b.key] = ""
+				changed = true
+				if a.pinned {
+					at := cmp.Or(b.installed.Version.String(), cmp.Or(b.installed.Requested, b.installed.Version.Raw))
+					note := stayNote(b.project.FileName, at, stayReason(a.project.FileName, packageID, cmp.Or(a.installed.Requested, a.installed.Version.Raw), "", true, false))
+					if !slices.Contains(capped, note) {
+						capped = append(capped, note)
+					}
+				}
+			}
+		}
+	}
+	return chosen, linked, capped
+}
+
+// linkedGroupChoices are the versions of linkedChoices' groups of linked
+// projects, nil when there is no group.
+func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string) {
 	type member struct {
 		project   *msbuild.ParsedProject
 		installed msbuild.PackageReference
@@ -176,4 +266,19 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 
 func sameOwnerFile(a, b string) bool {
 	return nuget.OwnerKey(filepath.Clean(a)) == nuget.OwnerKey(filepath.Clean(b))
+}
+
+// linkedNotes are what an update of packageID says about linked projects:
+// "Npgsql: linked projects share 8.0.9", and each project a pin keeps
+// where it is, "Npgsql: M.csproj stays at 6.0.0: S6.csproj pins Npgsql
+// to [6.0.0]".
+func linkedNotes(packageID string, linked, capped []string) []string {
+	var notes []string
+	if len(linked) > 0 {
+		notes = append(notes, packageID+": "+linkedShare+strings.Join(linked, " and "))
+	}
+	for _, note := range capped {
+		notes = append(notes, packageID+": "+note)
+	}
+	return notes
 }

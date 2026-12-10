@@ -682,7 +682,8 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	newest, newestTarget := "", ""
 	// u's targets: each reference's own, or its linked projects' shared
 	// one.
-	linked, _, shared := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false })
+	plan := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false }, true)
+	linked, shared := plan.targets, plan.shared
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
 		// A linked project's own newest is not on offer: it takes its

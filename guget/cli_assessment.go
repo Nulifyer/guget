@@ -248,7 +248,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			return metadata.forProject(packageID, project.FilePath).Info
 		}, policy)
-		chosen, _ := linkedChoices(snapshot, metadata, users, packageID, policy, own)
+		chosen, _, _ := linkedChoices(snapshot, metadata, users, packageID, policy, true, own)
 		linkedByPackage[key] = chosen
 		return chosen
 	}

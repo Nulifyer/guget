@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -224,4 +225,58 @@ func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pin in a project that references another caps it: the referenced
+// project does not move past the pinned version, since restore would
+// refuse that (NU1605), and the result says so. S6 pins Db to [1.0.0] and
+// references M, so M stays at 1.0.0 while S8, linked to M too, takes the
+// version M could share.
+func TestPinCapsTheProjectsItReferences(t *testing.T) {
+	for _, pin := range []string{"[1.0.0]", "[1.0.0,2.0.0)", "1.0.*"} {
+		t.Run(pin, func(t *testing.T) { testPinCaps(t, pin) })
+	}
+}
+
+func testPinCaps(t *testing.T, pin string) {
+	want := "M 1.0.0, S6 " + pin + ", S8 2.0.0, T8 4.0.0"
+	note := "Db: M.csproj stays at 1.0.0: S6.csproj pins Db to " + pin
+	at := map[string]string{"S6": pin}
+	for _, args := range [][]string{{"update", "Db", "--all"}, {"update", "--all"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root := linkedCLIRoot(t, linkedFilesAt(at), linkedFeed())
+			code, stdout, stderr := runHermetic(t, append(args, "--project", root, "--format", "json")...)
+			if code != ExitSuccess {
+				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+			}
+			if got := linkedVersionsOf(t, root); got != want {
+				t.Fatalf("versions %s, want %s\nstdout=%s", got, want, stdout)
+			}
+			if notes := decodePlan(t, stdout).Notes; !slices.Contains(notes, note) {
+				t.Fatalf("notes %q, want %q", notes, note)
+			}
+			code, stdout, _ = runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+			for _, row := range decodeList(t, stdout).Packages {
+				if row.Package == "Db" && row.Project == "M.csproj" && row.UpdateTarget != nil {
+					t.Fatalf("list --outdated offers M %s (code %d)", *row.UpdateTarget, code)
+				}
+			}
+		})
+	}
+	t.Run("ctrl+u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, linkedFilesAt(at), linkedFeed())
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.HandleEvent(ctrl('u'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		if got := linkedVersionsOf(t, root); got != want {
+			t.Fatalf("versions %s, want %s; status %q", got, want, m.ctx.StatusLine)
+		}
+		executeActionCmd(t, m, m.settleShown())
+		if log := m.logPlainText(); !strings.Contains(log, note) {
+			t.Fatalf("log lacks the cap (%d entries, status %q):\n%s", len(m.ctx.Log), m.ctx.StatusLine, log)
+		}
+	})
 }

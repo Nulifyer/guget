@@ -401,12 +401,11 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return metadata.forProject(packageID, project.FilePath).Info
 		}, policy)
 		// Projects linked by ProjectReference share one version.
-		var linked []string
+		var linked, capped []string
 		if r.definitionVersions == nil {
-			own, linked = linkedVersions(snapshot, metadata, targets, packageID, policy, own)
+			own, linked, capped = linkedVersions(snapshot, metadata, targets, packageID, policy, !args.bools["include-pinned"], own)
 		}
-		if len(linked) > 0 {
-			note := packageID + ": " + linkedShare + strings.Join(linked, " and ")
+		for _, note := range linkedNotes(packageID, linked, capped) {
 			doc.Notes = append(doc.Notes, note)
 			fmt.Fprintln(r.stderr, "guget: "+note)
 		}

@@ -19,20 +19,22 @@ import (
 // A member that stays where it is counts as much as one that moves: the
 // group's version is the newest all of them can use, whether or not it
 // moves anyone, so a second update after the first changes nothing.
-// A pin, a hold, or a declaration guget cannot edit stays out of a group.
-//
-// loading[i] reports that pick found refs[i]'s row loading, and shared[i]
-// that refs[i]'s version is its group's rather than its own.
-func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick) (targets []string, loading, shared []bool) {
+// A pin, a hold, or a declaration guget cannot edit stays out of a group,
+// and with pinsStay (a bulk update, which never crosses a pin or a hold)
+// caps the projects it references: none of them moves past the version it
+// ends on.
+func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
 	n := len(refs)
-	targets, loading, shared = make([]string, n), make([]bool, n), make([]bool, n)
+	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n)}
+	targets, loading := p.targets, p.loading
 	own := make([]string, n)
 	for i, ref := range refs {
 		own[i], loading[i] = pick(NewRow([]Ref{ref}, policy))
 		targets[i] = own[i]
+		p.capped[i] = -1
 	}
 	if n < 2 {
-		return targets, loading, shared
+		return p
 	}
 	linkable := func(i int) bool {
 		d := refs[i].Dependency()
@@ -65,9 +67,29 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick) (targets []s
 			}
 		}
 	}
-	if !linked {
-		return targets, loading, shared
+	if linked {
+		linkGroups(refs, policy, pick, find, references, own, &p)
 	}
+	if pinsStay {
+		capByStayers(refs, policy, references, &p)
+	}
+	return p
+}
+
+// refPlan is refTargets' answer: targets[i] is what refs[i] moves to,
+// empty where it stays; loading[i] reports that pick found its row
+// loading; shared[i] that its version is its group's rather than its own;
+// capped[i] is the index of the reference whose project, referencing
+// refs[i]'s, keeps it where it is (a pin or a hold), or -1.
+type refPlan struct {
+	targets         []string
+	loading, shared []bool
+	capped          []int
+}
+
+// linkGroups gives each group of linked references (find) one version.
+func linkGroups(refs []Ref, policy updates.Policy, pick UpdatePick, find func(int) int, references [][]int, own []string, p *refPlan) {
+	targets, loading, shared := p.targets, p.loading, p.shared
 	groups := map[int][]int{}
 	var order []int
 	for i := range refs {
@@ -134,5 +156,57 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick) (targets []s
 			}
 		}
 	}
-	return targets, loading, shared
+}
+
+// capByStayers keeps each reference from moving past the version a
+// project referencing it ends on, when that project stays out of the
+// update's moves: a pin, a hold it would cross, a declaration guget
+// cannot edit, or one still loading. Restore would refuse the result
+// (NuGet's NU1605: the referencing project's own version is lower than
+// the one it gets through the reference). A capped reference stays where
+// it is, and so, in turn, may the ones it references.
+func capByStayers(refs []Ref, policy updates.Policy, references [][]int, p *refPlan) {
+	v := refs[0].Project.Adapter.Versioning()
+	// moving is the version refs[i] moves to in a bulk update, or "".
+	moving := func(i int) string {
+		d := refs[i].Dependency()
+		target := p.targets[i]
+		switch {
+		case target == "", !d.Edit.Supported, d.Pinned, d.Role == ecosystem.RoleVendored, p.loading[i]:
+			return ""
+		case d.Held:
+			if crosses, _ := HoldCrossing(d, v, target); crosses {
+				// As ChooseUpdate keeps a hold: the newest inside it.
+				row := NewRow([]Ref{refs[i]}, policy)
+				target = row.UpdateTo(false)
+				if crosses, _ := HoldCrossing(d, v, target); crosses {
+					return ""
+				}
+			}
+		}
+		return target
+	}
+	final := func(i int) string {
+		if target := moving(i); target != "" {
+			return target
+		}
+		return versionOf(resolvedDependency(refs[i]), v).current
+	}
+	for changed := true; changed; {
+		changed = false
+		for a := range refs {
+			for _, b := range references[a] {
+				if moving(b) == "" || final(a) == "" || !ecosystem.Newer(v, final(b), final(a)) {
+					continue
+				}
+				p.targets[b] = ""
+				p.capped[b] = a
+				if p.capped[a] >= 0 {
+					// Capped in turn: the reason is the one that started it.
+					p.capped[b] = p.capped[a]
+				}
+				changed = true
+			}
+		}
+	}
 }
