@@ -114,3 +114,90 @@ func TestBlockersReadPeerDependencies(t *testing.T) {
 		t.Errorf("without documents: %+v", got)
 	}
 }
+
+// A peer that does not match holds an update back under every package
+// manager, whether it refuses the tree (npm) or warns (pnpm, yarn, bun),
+// until the project's own configuration says to accept it: npm's
+// legacy-peer-deps, and pnpm's peerDependencyRules. The settings that
+// only make the tool stricter change nothing.
+func TestBlockersFollowPeerSettings(t *testing.T) {
+	registry := peerRegistry(t)
+	manifest := func(packageManager, extra string) string {
+		return `{"name":"app","packageManager":"` + packageManager + `","devDependencies":{"vitest":"~3.2.4","@vitest/coverage-v8":"3.2.4"}` + extra + `}`
+	}
+	npmrc := "registry=" + registry.URL + "\n"
+	const blocked = "vitest ~3.2.4 -> 4.0.18"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		to    string
+		want  string
+	}{
+		{"npm", map[string]string{"package.json": manifest("npm@11.0.0", ""), ".npmrc": npmrc}, "4.0.18", blocked},
+		{"npm strict-peer-deps", map[string]string{"package.json": manifest("npm@11.0.0", ""), ".npmrc": npmrc + "strict-peer-deps=true\n"}, "4.0.18", blocked},
+		{"npm legacy-peer-deps", map[string]string{"package.json": manifest("npm@11.0.0", ""), ".npmrc": npmrc + "legacy-peer-deps=true\n"}, "4.0.18", ""},
+		{"npm legacy-peer-deps=false", map[string]string{"package.json": manifest("npm@11.0.0", ""), ".npmrc": npmrc + "legacy-peer-deps=false\n"}, "4.0.18", blocked},
+		// legacy-peer-deps is npm's: pnpm, yarn and bun read .npmrc
+		// without acting on it.
+		{"pnpm 10 with npm's legacy-peer-deps", map[string]string{"package.json": manifest("pnpm@10.4.0", ""), ".npmrc": npmrc + "legacy-peer-deps=true\n"}, "4.0.18", blocked},
+		{"yarn", map[string]string{"package.json": manifest("yarn@1.22.22", ""), ".npmrc": npmrc + "legacy-peer-deps=true\n"}, "4.0.18", blocked},
+		{"bun", map[string]string{"package.json": manifest("bun@1.2.0", ""), ".npmrc": npmrc}, "4.0.18", blocked},
+		{"pnpm", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc}, "4.0.18", blocked},
+		{"pnpm strictPeerDependencies off", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "strictPeerDependencies: false\nautoInstallPeers: true\npeerDependencyRules:\n  ignoreMissing:\n    - vitest\n"}, "4.0.18", blocked},
+		{"pnpm allowAny", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowAny:\n    - \"@babel/*\"\n    - vite*\n"}, "4.0.18", ""},
+		{"pnpm allowedVersions", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowedVersions:\n    vitest: \"2 || 3\"\n"}, "4.0.18", ""},
+		{"pnpm allowedVersions for another version", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowedVersions:\n    vitest: \"2\"\n"}, "4.0.18", blocked},
+		{"pnpm allowedVersions for this parent", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowedVersions:\n    \"@vitest/coverage-v8@>=4>vitest\": \"3\"\n"}, "4.0.18", ""},
+		{"pnpm allowedVersions for another parent version", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowedVersions:\n    \"@vitest/coverage-v8@5>vitest\": \"3\"\n    \"@vitest/ui>vitest\": \"3\"\n"}, "4.0.18", blocked},
+		{"pnpm allowedVersions in a flow mapping", map[string]string{"package.json": manifest("pnpm@11.0.0", ""), ".npmrc": npmrc,
+			"pnpm-workspace.yaml": "peerDependencyRules:\n  allowedVersions: {vitest: \"3\"}\n"}, "4.0.18", ""},
+		// pnpm 10 reads the pnpm field of package.json; pnpm 11 does not.
+		{"pnpm 10 package.json rules", map[string]string{"package.json": manifest("pnpm@10.4.0", `,"pnpm":{"peerDependencyRules":{"allowedVersions":{"@vitest/coverage-v8>vitest":"3"}}}`), ".npmrc": npmrc}, "4.0.18", ""},
+		{"pnpm 10 package.json allowAny", map[string]string{"package.json": manifest("pnpm@10.4.0", `,"pnpm":{"peerDependencyRules":{"allowAny":["vitest"]}}`), ".npmrc": npmrc}, "4.0.18", ""},
+		{"pnpm 11 ignores package.json rules", map[string]string{"package.json": manifest("pnpm@11.0.0", `,"pnpm":{"peerDependencyRules":{"allowAny":["vitest"]}}`), ".npmrc": npmrc}, "4.0.18", blocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, tc.files)
+			a := New(Options{Home: t.TempDir(), Env: envMap(nil), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
+			app := loadDir(t, a, root)["package.json"]
+			ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{app})
+			at := -1
+			for i, d := range app.Dependencies {
+				if d.Name == "@vitest/coverage-v8" {
+					at = i
+				}
+			}
+			var parts []string
+			for _, b := range a.Blockers(app, at, ecosystem.PublishedVersion{Version: tc.to}) {
+				parts = append(parts, fmt.Sprintf("%s %s -> %s", app.Dependencies[b.Dep].Name, b.Requested, b.Minimum))
+			}
+			if got := strings.Join(parts, "; "); got != tc.want {
+				t.Errorf("%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseAllowedPeer(t *testing.T) {
+	for selector, want := range map[string]allowedPeer{
+		"react":                      {peer: "react"},
+		"@babel/core":                {peer: "@babel/core"},
+		"card>react":                 {parent: "card", peer: "react"},
+		"button@2>react":             {parent: "button", parentRange: "2", peer: "react"},
+		"button@>=2>react":           {parent: "button", parentRange: ">=2", peer: "react"},
+		"@a/b@1 || >=3>@c/d":         {parent: "@a/b", parentRange: "1 || >=3", peer: "@c/d"},
+		"button@>=2 <4>@types/react": {parent: "button", parentRange: ">=2 <4", peer: "@types/react"},
+	} {
+		got := parseAllowedPeer(selector, "17 || 18")
+		if got.parent != want.parent || got.parentRange != want.parentRange || got.peer != want.peer || strings.Join(got.ranges, ",") != "17,18" {
+			t.Errorf("%s: %+v", selector, got)
+		}
+	}
+}

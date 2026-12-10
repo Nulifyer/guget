@@ -36,8 +36,8 @@ later.
 
 | File | What Guget reads |
 | --- | --- |
-| `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides` and `pnpm.patchedDependencies`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
-| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
+| `package.json` | `name`, `version`, `packageManager`, `devEngines.packageManager`, `engines.node`; `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`; `workspaces`, as a list or as `{ "packages": [...] }` with `catalog` and `catalogs`; top-level `catalog` and `catalogs` (bun); `overrides` (npm, bun), `resolutions` (yarn, bun), and, for pnpm 10, `pnpm.overrides`, `pnpm.patchedDependencies`, and `pnpm.peerDependencyRules`. pnpm 11 ignores the `pnpm` field, and so does Guget. |
+| `pnpm-workspace.yaml` | `packages`, `catalog`, `catalogs`, `overrides`, `patchedDependencies`, `allowUnusedPatches`, and the settings below: `catalogMode`, `saveCatalogName`, `savePrefix`, `saveExact`, `catalogPrune` or `cleanupUnusedCatalogs`, `minimumReleaseAge`, `minimumReleaseAgeExclude`, `peerDependencyRules`; for pnpm 11, `registry`, `registries`, and `namedRegistries`. |
 | `.yarnrc.yml` | Yarn 4's registries, scopes, and tokens; catalogs (yarn 4.10 and later); `defaultSemverRangePrefix`; `npmMinimalAgeGate` and `npmPreapprovedPackages`. |
 | `package-lock.json`, `npm-shrinkwrap.json` | The installed version of each package, and the tree. Lockfile version 2 or 3; version 1 has no `packages` map. |
 | `pnpm-lock.yaml` | Installed versions and the tree, for lockfile version 6 and later. |
@@ -404,13 +404,35 @@ a project with `"vitest": "^3.2.4"` the row shows `[deps]`, `u` says
 lists it under **Update requirements**. npm refuses such a tree
 (`ERESOLVE`); pnpm, yarn, and bun install it with a warning, and the package
 then runs against a peer it does not support. Guget marks it under every
-tool. `Ctrl+U` moves `vitest` first when its own update reaches the peer
+tool, because the peer range is the package's own statement of what it
+works with, whichever tool installs it. `Ctrl+U` moves `vitest` first when its own update reaches the peer
 range, and then `@vitest/coverage-v8`. A peer that `peerDependenciesMeta`
 marks optional does not count, nor a package the project lists only in
 `peerDependencies`, which its consumer provides. Neither does a declaration
 whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
-no package manager. `v` and `a` can still choose the version. The CLI's
+no package manager.
+
+Your project's own settings can accept a peer that does not match, and then
+it holds nothing back:
+
+| Tool | Setting | Effect in Guget |
+| --- | --- | --- |
+| npm | `legacy-peer-deps=true` in `.npmrc`, or `npm_config_legacy_peer_deps` | npm ignores peers, so no peer marks a version `[deps]`. |
+| pnpm | `peerDependencyRules.allowAny` | The peers it names never mark a version `[deps]`. |
+| pnpm | `peerDependencyRules.allowedVersions` | A peer whose version the entry allows counts as matching: `vitest: "3"`, or for one package `"@vitest/coverage-v8@4>vitest": "3"`. |
+
+pnpm's rules are read from `pnpm-workspace.yaml`, and for pnpm 10 and
+earlier from the `pnpm` field of the root `package.json` too. Settings that
+only change how a mismatch is reported make no difference: npm's
+`strict-peer-deps` and `force`, and pnpm's `strictPeerDependencies`. Nor do
+settings about peers the project does not declare, such as pnpm's
+`autoInstallPeers` and `peerDependencyRules.ignoreMissing`. yarn and bun
+have no setting that accepts a mismatched peer. Guget does not read pnpm
+`overrides` with a `:peer` suffix, yarn `packageExtensions`, or
+`.pnpmfile.cjs` when it checks peers.
+
+ `v` and `a` can still choose the version. The CLI's
 `guget update --all` without a package does the same as `Ctrl+U`: it leaves a
 package unchanged, with a warning, when the run does not move its peer far
 enough.

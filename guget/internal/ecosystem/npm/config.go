@@ -67,6 +67,9 @@ type registryConfig struct {
 	// named maps a pnpm 11 named-registry prefix ("work", "gh") to its URL.
 	named map[string]string
 	gate  releaseGate
+	// peers are the settings that accept a peer dependency that does not
+	// match (peerRules).
+	peers peerRules
 	// origin names the file or environment variable that set the default
 	// registry (key ""), a scope's registry (key "@scope"), or a named
 	// registry (key "work:").
@@ -378,6 +381,17 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 			c.applyBunfig(cfg, dir)
 		}
 	}
+	// legacy-peer-deps is npm's setting alone: the other tools that read
+	// .npmrc do not act on it.
+	if flavor != flavorNPM {
+		cfg.peers.legacy = false
+	}
+	switch flavor {
+	case flavorPnpm, flavorPnpmUnpinned:
+		applyPnpmPeerRules(cfg, dir, true)
+	case flavorPnpm11:
+		applyPnpmPeerRules(cfg, dir, false)
+	}
 	c.configs[key] = cfg
 	return cfg
 }
@@ -505,6 +519,9 @@ func (c *registryClient) applyNpmrcFiles(cfg *registryConfig, dir string, withGl
 	}
 	if days := firstEnv(c.env, "npm_config_min_release_age", "NPM_CONFIG_MIN_RELEASE_AGE"); days != "" {
 		minAge = parseCount(days, 24*time.Hour)
+	}
+	if legacy := firstEnv(c.env, "npm_config_legacy_peer_deps", "NPM_CONFIG_LEGACY_PEER_DEPS"); legacy != "" {
+		cfg.peers.legacy = legacy == "true"
 	}
 	return minAge
 }
@@ -706,6 +723,8 @@ func applyNpmrcEntries(cfg *registryConfig, f npmrcFile, creds map[string]*npmrc
 			cfg.setRegistry(e.value, f.path)
 		case key == "min-release-age":
 			*minAge = parseCount(e.value, 24*time.Hour)
+		case key == "legacy-peer-deps":
+			cfg.peers.legacy = e.value == "true"
 		case strings.HasPrefix(key, "@") && strings.HasSuffix(key, ":registry"):
 			cfg.setScope(strings.TrimSuffix(key, ":registry"), e.value, f.path)
 		case strings.HasPrefix(key, "//"):

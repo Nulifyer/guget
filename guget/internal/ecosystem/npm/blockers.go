@@ -19,6 +19,12 @@ import (
 // as "4.0.18" or "^4.0.0", not a ">=" bound: a declaration clears it when
 // a version it moves to matches the range.
 //
+// The peer range counts under every package manager, whether it refuses
+// the tree or only warns: it is the version's own statement of what it
+// works with. What the project's configuration accepts does not block
+// (peerRules): no peer under npm's legacy-peer-deps, and under pnpm the
+// peers allowAny names and the versions allowedVersions names.
+//
 // A peer the version marks optional (peerDependenciesMeta) does not count,
 // nor a package the project only declares as a peer itself (its consumer
 // provides it), nor a declaration that is not a registry range. A
@@ -38,6 +44,10 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		return nil
 	}
 	cfg := a.client.projectConfig(project)
+	rules := cfg.peers
+	if rules.legacy {
+		return nil
+	}
 	doc := a.cachedDocFor(cfg, d.Source, d.Name)
 	if doc == nil {
 		return nil
@@ -53,21 +63,22 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	slices.Sort(names)
 	var out []ecosystem.Blocker
 	for _, name := range names {
-		if name == d.Name || version.PeerDependenciesMeta[name].Optional {
+		if name == d.Name || version.PeerDependenciesMeta[name].Optional || rules.accepts(name) {
 			continue
 		}
 		peer := version.PeerDependencies[name]
-		want, err := npmsemver.ParseRangeLoose(peer)
+		stated, err := npmsemver.ParseRangeLoose(peer)
 		if err != nil {
 			continue
 		}
+		want := append([]npmsemver.Range{stated}, rules.allowedFor(d.Name, to.Version, name)...)
 		at := peerDeclaration(project, name)
 		if at < 0 {
 			continue
 		}
 		decl := project.Dependencies[at]
 		if decl.Resolved != "" {
-			if v, err := npmsemver.Parse(decl.Resolved); err == nil && want.Satisfies(v) {
+			if v, err := npmsemver.Parse(decl.Resolved); err == nil && anySatisfies(want, v) {
 				continue
 			}
 		}
@@ -105,12 +116,23 @@ func peerDeclaration(project ecosystem.Project, name string) int {
 	return at
 }
 
+// anySatisfies reports whether v matches one of ranges.
+func anySatisfies(ranges []npmsemver.Range, v npmsemver.Version) bool {
+	for _, r := range ranges {
+		if r.Satisfies(v) {
+			return true
+		}
+	}
+	return false
+}
+
 // allowsSatisfying reports whether a published version of doc's package
-// matches both spec, a declaration's range, and want, a peer range.
-func allowsSatisfying(doc *packument, spec string, want npmsemver.Range) bool {
+// matches both spec, a declaration's range, and one of want, the ranges
+// of a peer that count as matching.
+func allowsSatisfying(doc *packument, spec string, want []npmsemver.Range) bool {
 	for raw := range doc.Versions {
 		v, err := npmsemver.Parse(raw)
-		if err != nil || !want.Satisfies(v) {
+		if err != nil || !anySatisfies(want, v) {
 			continue
 		}
 		if m, ok := (Versioning{}).Matches(spec, raw); ok && m {
