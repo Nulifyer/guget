@@ -327,9 +327,10 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 		// Resolver 3, but the configuration turns the preference off.
 		"allow/Cargo.toml":         "[package]\nname = \"allow\"\nedition = \"2024\"\nrust-version = \"1.62\"\n[dependencies]\nclap = \"4.0\"\n",
 		"allow/.cargo/config.toml": "[resolver]\nincompatible-rust-versions = \"allow\"\n",
-		// Edition 2021 means resolver 2, which ignores rust-version...
+		// Edition 2021 means resolver 2, which ignores rust-version; Guget
+		// weighs it anyway, and asks Cargo to in a restore...
 		"v2/Cargo.toml": "[package]\nname = \"v2\"\nedition = \"2021\"\nrust-version = \"1.62\"\n[dependencies]\nclap = \"4.0\"\n",
-		// ...unless the configuration turns it on.
+		// ...unless the configuration already turns it on.
 		"fallback/Cargo.toml":         "[package]\nname = \"fallback\"\nedition = \"2021\"\nrust-version = \"1.62\"\n[dependencies]\nclap = \"4.0\"\n",
 		"fallback/.cargo/config.toml": "[resolver]\nincompatible-rust-versions = \"fallback\"\n",
 		// An edition inherited from the workspace counts.
@@ -338,7 +339,7 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	a := newTestAdapter(t, Options{Index: srv.URL, OSV: osv.New(osv.Options{API: fakeOSV(t, nil, false).URL})})
 	_, projects := loadTree(t, a, files)
 	got := ecosystem.AssessAll(context.Background(), a, projects)
-	want := map[string]string{"allow": "4.5.20", "app": "4.0.32", "solo": "4.5.20", "v2": "4.5.20", "fallback": "4.0.32", "inherit": "4.0.32"}
+	want := map[string]string{"allow": "4.5.20", "app": "4.0.32", "solo": "4.5.20", "v2": "4.0.32", "fallback": "4.0.32", "inherit": "4.0.32"}
 	seen := 0
 	for i, p := range projects {
 		if w, ok := want[p.Name]; ok {
@@ -353,14 +354,14 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 	}
 
 	// Platforms is the project's own rust-version, inherited or not. Compat
-	// marks the versions that need a newer Rust, only where the resolver
-	// weighs rust-version.
+	// marks the versions that need a newer Rust, unless the configuration
+	// says "allow".
 	type view struct{ platforms, compat string }
 	wantCompat := map[string]view{
 		"app":      {"1.70", "4.5.20:incompatible 4.0.32:unknown"},
 		"solo":     {"1.80", "4.5.20:unknown 4.0.32:unknown"},
 		"allow":    {"1.62", "4.5.20:unknown 4.0.32:unknown"},
-		"v2":       {"1.62", "4.5.20:unknown 4.0.32:unknown"},
+		"v2":       {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
 		"fallback": {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
 		"inherit":  {"1.62", "4.5.20:incompatible 4.0.32:unknown"},
 	}
@@ -378,6 +379,18 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 		}
 		if g := (view{strings.Join(p.Platforms, " "), strings.Join(compat, " ")}); g != w {
 			t.Errorf("%s: got %+v, want %+v", p.Name, g, w)
+		}
+		if v := got[i][0].Versions[0]; v.Compat == ecosystem.Incompatible && v.Reason != "4.5.20 needs Rust 1.74, but this workspace's rust-version is "+w.platforms+"." {
+			t.Errorf("%s: reason %q", p.Name, v.Reason)
+		}
+		// Only v2's resolver ignores rust-version with nothing configured:
+		// its restore asks Cargo to weigh it.
+		wantEnv := ""
+		if p.Name == "v2" {
+			wantEnv = fallbackEnv
+		}
+		if env := strings.Join(a.restoreEnv(p), " "); env != wantEnv {
+			t.Errorf("%s: restore env %q, want %q", p.Name, env, wantEnv)
 		}
 	}
 }

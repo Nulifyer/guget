@@ -70,8 +70,10 @@ type Adapter struct {
 	clients map[string]*fetch.Client
 	// authRequired lists registries whose config.json answered 401.
 	authRequired map[string]bool
-	// rust holds, by manifest, the rust-versions Load found (rustVersionsOf).
-	rust map[string][]rustVersion
+	// rust holds, by manifest, the rust-versions Load found
+	// (rustVersionsOf), and whether a restore has to ask Cargo to weigh
+	// them (restoreEnv).
+	rust map[string]rustLimit
 	// crates holds each crate's index file by request (index, name,
 	// credential).
 	crates *fetch.Cache[crateFile]
@@ -90,7 +92,7 @@ func New(opts Options) *Adapter {
 		registries: map[string]registryInfo{}, crates: fetch.NewCache[crateFile](cacheTTL),
 		api: opts.API, configs: fetch.NewCache[indexConfig](cacheTTL), apiDocs: fetch.NewCache[[]byte](cacheTTL),
 		baseHTTP: opts.HTTP, creds: newCredentials(), clients: map[string]*fetch.Client{},
-		authRequired: map[string]bool{}, rust: map[string][]rustVersion{}}
+		authRequired: map[string]bool{}, rust: map[string]rustLimit{}}
 	if a.index == "" {
 		a.index = DefaultIndex
 	}
@@ -333,12 +335,20 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 }
 
 // workspaceRust is the rust-version of every package in ws (or of the
-// standalone package at path) that declares one, which Cargo's resolver
-// weighs when it picks versions for the whole workspace. It is nil when the
-// resolver does not honor rust-version: below resolver 3, unless
-// resolver.incompatible-rust-versions = "fallback" in the configuration that
-// applies in dir, or with "allow" there.
-func (a *Adapter) workspaceRust(ws *workspace, path, dir string, memberOf map[string]*workspace, load func(string) *manifest) []rustVersion {
+// standalone package at path) that declares one: the Rust releases the
+// workspace says it builds with, which Cargo's resolver weighs when it
+// picks versions for the whole workspace. Its versions are nil when no
+// package declares one, or when resolver.incompatible-rust-versions =
+// "allow" in the configuration that applies in dir: the user told Cargo
+// to ignore rust-version.
+//
+// Cargo's resolver weighs rust-version by default only from resolver 3;
+// resolvers 1 and 2 default to "allow". Guget weighs it whatever the
+// resolver, as cargo add does when it picks a requirement, since u is the
+// newest version the project's platform can use. Where the resolver would
+// not weigh it and the configuration does not say, the limit's fallback
+// is set, so that a restore asks Cargo to weigh it too.
+func (a *Adapter) workspaceRust(ws *workspace, path, dir string, memberOf map[string]*workspace, load func(string) *manifest) rustLimit {
 	members := []string{path}
 	var root *manifest
 	top := load(path)
@@ -351,25 +361,21 @@ func (a *Adapter) workspaceRust(ws *workspace, path, dir string, memberOf map[st
 			}
 		}
 	}
-	switch a.cargoConfig(dir).incompatibleRustVersions {
-	case "allow":
-		return nil
-	case "fallback":
-	default:
-		if !honorsRustVersion(top) {
-			return nil
-		}
+	setting := a.cargoConfig(dir).incompatibleRustVersions
+	if setting == "allow" {
+		return rustLimit{}
 	}
-	var out []rustVersion
+	var out rustLimit
 	for _, member := range members {
 		m := load(member)
 		if m == nil || !m.hasPackage {
 			continue
 		}
 		if rv, ok := rustVersionOf(m, root); ok {
-			out = append(out, rv)
+			out.versions = append(out.versions, rv)
 		}
 	}
+	out.fallback = len(out.versions) > 0 && setting == "" && !honorsRustVersion(top)
 	return out
 }
 
@@ -508,7 +514,7 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 			case project.WorkspaceRoot != "":
 				dir = filepath.Dir(project.WorkspaceRoot)
 			}
-			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"cargo", "fetch"}})
+			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"cargo", "fetch"}, Env: a.restoreEnv(project)})
 			return ecosystem.InstallStep(project, commands, false), true
 		})
 	}
@@ -517,12 +523,13 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 
 // refreshCommands re-resolves the workspace's Cargo.lock against its edited
 // manifests. cargo update --workspace updates only the workspace's own
-// entries, so crates the manifests did not change keep their versions.
+// entries, so crates the manifests did not change keep their versions. It
+// weighs rust-version as u does (restoreEnv).
 func (a *Adapter) refreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
 	if project.Lockfile == "" {
 		return nil, false
 	}
-	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}}}, true
+	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}, Env: a.restoreEnv(project)}}, true
 }
 
 // workspaceMembers lists the member manifests of the workspace whose root

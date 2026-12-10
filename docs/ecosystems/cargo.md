@@ -331,17 +331,27 @@ Guget follows Cargo's version rules:
   a pin, from All Projects too,
   and the moved pin keeps its `=`. `Ctrl+U` and `Ctrl+A` leave pins where
   they are.
-- When the workspace uses resolver 3, `u` also follows `rust-version`. A
-  workspace uses resolver 3 when it sets `resolver = "3"` or its root
-  package uses edition 2024 or later.
-  `resolver.incompatible-rust-versions = "fallback"` turns this on for
-  older resolvers, and `"allow"` turns it off. `u` then prefers versions
+- `u` follows `rust-version` whatever the resolver. It prefers versions
   that fit the `rust-version` of every package in the workspace, declared
-  or inherited from `[workspace.package]`, as Cargo does. This applies to
-  a package that declares no `rust-version` too. A version whose index
-  entry names no Rust version fits any. When no package in the workspace
-  declares a `rust-version`, nothing is checked: Cargo then uses the
-  installed `rustc`, and Guget does not ask `rustc` for its version.
+  or inherited from `[workspace.package]`, as Cargo's resolver 3 does.
+  This applies to a package that declares no `rust-version` too. A version
+  whose index entry names no Rust version fits any. When no package in the
+  workspace declares a `rust-version`, nothing is checked: Cargo then uses
+  the installed `rustc`, and Guget does not ask `rustc` for its version.
+- How this relates to Cargo: Cargo's resolver weighs `rust-version` by
+  default only under resolver 3 (`resolver = "3"`, or a root package on
+  edition 2024 or later). Resolvers 1 and 2 ignore it unless
+  `resolver.incompatible-rust-versions = "fallback"` is configured.
+  `cargo add` weighs it under every resolver when it picks a requirement,
+  and Guget's `u` does the same, so that `u` is the newest version the
+  project's Rust can build. Where the resolver would ignore it and nothing
+  is configured, `guget restore` runs `cargo update` and `cargo fetch` with
+  `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`, so that
+  `Cargo.lock` gets versions that fit as well (Cargo 1.84 or later; older
+  Cargo ignores the variable). A plain `cargo update` later still ignores
+  `rust-version` under resolver 2; set `resolver = "3"` or the setting
+  above to keep it. `resolver.incompatible-rust-versions = "allow"` turns
+  the check off in Guget too.
 - When no version the requirement allows fits, Cargo falls back to the
   newest allowed version, and `u` offers that version too.
 - In All Projects, a crate that packages in different workspaces use is
@@ -460,7 +470,8 @@ setting in `.cargo/config.toml`, or the `CARGO_HTTP_CAINFO` or
 
 **`u` offers an older version than the newest one the requirement allows.**
 The newer versions need a newer Rust than the `rust-version` of some package
-in the workspace. Raise `rust-version`, or set
+in the workspace, under any resolver. The detail panel names the Rust
+version they need. Raise `rust-version`, or set
 `resolver.incompatible-rust-versions = "allow"`.
 
 **Search finds only one crate, or nothing.** The registry has no web API, so

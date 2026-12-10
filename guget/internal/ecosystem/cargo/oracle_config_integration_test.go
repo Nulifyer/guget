@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -67,17 +68,21 @@ func TestOracleConfigFileChoice(t *testing.T) {
 }
 
 // TestOracleRustVersion compares the version updates.Choose picks from
-// guget's assessment with the one cargo locks for a new lockfile. Resolver
-// 3 (explicit, or from edition 2024) prefers versions whose rust-version
-// fits the package's, and falls back when none does; resolver 2 ignores
-// rust-version; resolver.incompatible-rust-versions overrides both. Where
-// cargo falls back, guget leaves the versions the requirement matches
-// unmarked, so Choose offers the same newest match.
+// guget's assessment with the one cargo locks for a new lockfile, run as
+// guget's restore runs it. Resolver 3 (explicit, or from edition 2024)
+// prefers versions whose rust-version fits the package's, and falls back
+// when none does; resolver 2 ignores rust-version unless
+// resolver.incompatible-rust-versions says otherwise. Guget weighs
+// rust-version whatever the resolver, and its restore asks cargo to as
+// well where nothing is configured (restoreEnv). Where cargo falls back,
+// guget leaves the versions the requirement matches unmarked, so Choose
+// offers the same newest match.
 //
 // u leaves the requirement (Info.UpdatePastSpec): its target is what cargo
 // locks when the requirement does not limit it ("*"), the newest version
 // whose rust-version fits, and never below what the requirement itself
-// locks.
+// locks. Unless the configuration says "allow", that is also the version
+// cargo add picks, which weighs rust-version under every resolver.
 func TestOracleRustVersion(t *testing.T) {
 	o := newOracle(t, "")
 	o.addRegistry(t, "msrv", []fakeCrate{
@@ -98,41 +103,44 @@ func TestOracleRustVersion(t *testing.T) {
 		{"newer toolchain", "2021", "1.85", "4.0", v3, ""},
 		{"no rust_version in the index fits", "2021", "1.70", "1", v3, ""},
 		{"edition 2024", "2024", "1.85", "4.0", "", ""},
-		{"edition 2021 ignores it", "2021", "1.62", "4.0", "", ""},
+		{"edition 2021, weighed anyway", "2021", "1.62", "4.0", "", ""},
+		{"resolver 2 falls back", "2021", "1.62", "4.6", "resolver = \"2\"", ""},
 		{"fallback in config", "2021", "1.62", "4.0", "", "fallback"},
 		{"allow in config", "2021", "1.62", "4.0", v3, "allow"},
+		{"allow in config, resolver 2", "2021", "1.62", "4.0", "", "allow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			crate := "clap"
 			if tc.req == "1" {
 				crate = "plain"
 			}
-			manifest := "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"" + tc.edition + "\"\nrust-version = \"" + tc.rust + "\"\n" + tc.resolver + "\n\n[dependencies]\n" +
-				crate + " = { version = \"" + tc.req + "\", registry = \"msrv\" }\n"
-			files := map[string]string{"Cargo.toml": manifest}
-			if tc.config != "" {
-				files[".cargo/config.toml"] = "[resolver]\nincompatible-rust-versions = \"" + tc.config + "\"\n"
+			head := "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"" + tc.edition + "\"\nrust-version = \"" + tc.rust + "\"\n" + tc.resolver + "\n"
+			manifest := head + "\n[dependencies]\n" + crate + " = { version = \"" + tc.req + "\", registry = \"msrv\" }\n"
+			withConfig := func(files map[string]string) map[string]string {
+				if tc.config != "" {
+					files[".cargo/config.toml"] = "[resolver]\nincompatible-rust-versions = \"" + tc.config + "\"\n"
+				}
+				return files
 			}
-			dir := o.tree(files)
-			o.mustCargo(t, dir, "generate-lockfile")
-			locked := lockedVersion(t, dir, crate)
-			anyFiles := map[string]string{"Cargo.toml": strings.Replace(manifest, "version = \""+tc.req+"\"", "version = \"*\"", 1)}
-			if tc.config != "" {
-				anyFiles[".cargo/config.toml"] = files[".cargo/config.toml"]
-			}
-			anyDir := o.tree(anyFiles)
-			o.mustCargo(t, anyDir, "generate-lockfile")
-			unlimited := lockedVersion(t, anyDir, crate)
 
-			fresh := o.tree(files)
+			fresh := o.tree(withConfig(map[string]string{"Cargo.toml": manifest}))
 			a := o.adapter()
 			projects := loadAll(t, a, fresh)
+			env := a.restoreEnv(projects[0])
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
 			if got.Err != "" {
 				t.Fatalf("assess: %s", got.Err)
 			}
+
+			dir := o.tree(withConfig(map[string]string{"Cargo.toml": manifest}))
+			o.mustCargoEnv(t, env, dir, "generate-lockfile")
+			locked := lockedVersion(t, dir, crate)
+			anyDir := o.tree(withConfig(map[string]string{"Cargo.toml": strings.Replace(manifest, "version = \""+tc.req+"\"", "version = \"*\"", 1)}))
+			o.mustCargoEnv(t, env, anyDir, "generate-lockfile")
+			unlimited := lockedVersion(t, anyDir, crate)
+
 			if pick := chosen(tc.req, got).Candidate; pick != locked {
-				t.Errorf("guget chose %q, cargo locked %s", pick, locked)
+				t.Errorf("guget chose %q, cargo locked %s (env %q)", pick, locked, env)
 			}
 			want := unlimited
 			if ecosystem.Newer(Versioning{}, locked, unlimited) {
@@ -142,9 +150,36 @@ func TestOracleRustVersion(t *testing.T) {
 			if u.Candidate != want {
 				t.Errorf("u's target %q; cargo locks %s for \"*\" and %s for %q", u.Candidate, unlimited, locked, tc.req)
 			}
-			t.Logf("cargo locked %s %s, and %s for \"*\"", crate, locked, unlimited)
+
+			// cargo add, in the same package without the dependency and
+			// without guget's environment, writes the requirement of the
+			// version "*" locks under guget's: the newest whose
+			// rust-version fits. Unless "allow" is set, that is u's target
+			// when the requirement does not lock a newer one itself.
+			addDir := o.tree(withConfig(map[string]string{"Cargo.toml": head}))
+			o.mustCargo(t, addDir, "add", crate, "--registry", "msrv")
+			added := addedRequirement(t, addDir, crate)
+			if tc.config != "allow" && added != unlimited {
+				t.Errorf("cargo add wrote %q, and %s locks for \"*\" with env %q", added, unlimited, env)
+			}
+			t.Logf("cargo locked %s %s, %s for \"*\", and cargo add wrote %q (env %q)", crate, locked, unlimited, added, env)
 		})
 	}
+}
+
+// addedRequirement is the version requirement of crate in the Cargo.toml in
+// dir, as cargo add writes it: crate = { version = "...", ... }.
+func addedRequirement(t *testing.T, dir, crate string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(crate) + ` = \{ version = "([^"]+)"`).FindSubmatch(data)
+	if m == nil {
+		t.Fatalf("cargo add wrote no requirement for %s:\n%s", crate, data)
+	}
+	return string(m[1])
 }
 
 // TestOracleRustVersionWorkspace compares guget's choice with cargo's lock

@@ -440,10 +440,12 @@ func publishedVersions(versions []indexVersion) []ecosystem.PublishedVersion {
 //
 // It returns list itself, shared, when no version is marked.
 func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, rust []rustVersion, allows func(version string) bool) []ecosystem.PublishedVersion {
-	tooNew := map[string]bool{}
+	tooNew := map[string]string{}
 	for i := range versions {
-		if need := versions[i].rustVersion; need != nil && !fitsAll(*need, rust) {
-			tooNew[versions[i].raw] = true
+		if need := versions[i].rustVersion; need != nil {
+			if misfit, ok := firstMisfit(*need, rust); ok {
+				tooNew[versions[i].raw] = fmt.Sprintf("%s needs Rust %s, but this workspace's rust-version is %s.", versions[i].raw, need, misfit)
+			}
 		}
 	}
 	if len(tooNew) == 0 {
@@ -451,7 +453,7 @@ func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, 
 	}
 	fallback := true
 	for _, pv := range list {
-		if !pv.Unlisted && !tooNew[pv.Version] && allows(pv.Version) {
+		if _, needsNewer := tooNew[pv.Version]; !pv.Unlisted && !needsNewer && allows(pv.Version) {
 			fallback = false
 			break
 		}
@@ -460,8 +462,8 @@ func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, 
 	copy(out, list)
 	marked := false
 	for i := range out {
-		if tooNew[out[i].Version] && !(fallback && allows(out[i].Version)) {
-			out[i].Compat = ecosystem.Incompatible
+		if reason, needsNewer := tooNew[out[i].Version]; needsNewer && !(fallback && allows(out[i].Version)) {
+			out[i].Compat, out[i].Reason = ecosystem.Incompatible, reason
 			marked = true
 		}
 	}
@@ -471,15 +473,15 @@ func withRustCompat(list []ecosystem.PublishedVersion, versions []indexVersion, 
 	return out
 }
 
-// fitsAll reports whether a package that needs need builds with every
-// toolchain in rust.
-func fitsAll(need rustVersion, rust []rustVersion) bool {
+// firstMisfit is the first toolchain in rust that a package needing need
+// does not build with, if any.
+func firstMisfit(need rustVersion, rust []rustVersion) (rustVersion, bool) {
 	for _, r := range rust {
 		if !need.compatibleWith(r) {
-			return false
+			return r, true
 		}
 	}
-	return true
+	return rustVersion{}, false
 }
 
 // assessAdvisories asks OSV, in one batch, about the locked version of

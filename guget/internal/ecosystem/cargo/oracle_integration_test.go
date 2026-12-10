@@ -283,6 +283,20 @@ func (o *oracle) cargo(dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
+// mustCargoEnv is mustCargo with env added, as a restore step's
+// ecosystem.Command.Env adds it.
+func (o *oracle) mustCargoEnv(t *testing.T, env []string, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("cargo", args...)
+	cmd.Dir = dir
+	cmd.Env = append(o.env(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("cargo %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
+	}
+	return string(out)
+}
+
 func (o *oracle) mustCargo(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := o.cargo(dir, args...)

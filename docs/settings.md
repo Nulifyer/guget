@@ -158,9 +158,10 @@ Under `compatible-stable` and `compatible`:
 
 - The ecosystem's check leaves out versions the project cannot use. Go
   checks the version's `go` line against the project's `go` line. Cargo
-  checks `rust-version` when the resolver weighs it, and falls back to the
-  newest allowed version when none fits, as Cargo does. Python checks
-  `Requires-Python` against the project's oldest Python. npm checks a
+  checks `rust-version` under every resolver, as `cargo add` does, unless
+  `resolver.incompatible-rust-versions = "allow"`, and falls back to the
+  newest allowed version when none fits, as Cargo's resolver 3 does.
+  Python checks `Requires-Python` against the project's oldest Python. npm checks a
   version's `engines.node` against the oldest Node.js the project's
   `engines.node` allows. Maven and LibMan have no such check.
 - A Go module stays on its major version: a newer major is another module
