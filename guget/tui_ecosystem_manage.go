@@ -301,6 +301,11 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	e := row.eco
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
+		if scope != scopeAll {
+			if effect, ok := m.adoptEco(row, version); ok {
+				return effect
+			}
+		}
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
 	if reason := m.manifestConflict(refManifests(refs)); reason != "" {

@@ -540,6 +540,10 @@ type confirmUpdate struct {
 	// focus is the focused button: 0 Cancel, 1 Update. Cancel starts
 	// focused, so enter alone leaves the pin where it is.
 	focus int
+	// question, when set, is asked in place of the pin question, under
+	// title, and button labels the button that runs update: adopting a
+	// library u offers to add to its manifest (tui_ecosystem_adopt.go).
+	title, question, button string
 }
 
 // pinnedDecl is an exact pin an update would move: its spec as the

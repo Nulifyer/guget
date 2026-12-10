@@ -1627,8 +1627,8 @@ type Adoption struct {
 	Name, Version, Source string
 	Changes               []edit.Change
 	// Question asks before the changes are written, naming what they
-	// declare and where.
-	Question string
+	// declare and where; Done says what they did once written.
+	Question, Done string
 	// Notes are differences the checks ignored, said with the result.
 	Notes []string
 }

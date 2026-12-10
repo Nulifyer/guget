@@ -80,6 +80,10 @@ func (m *App) renderEcoDetail(row packageRow) string {
 	if e.readOnly() {
 		s.WriteString(styleYellow.Render("Read-only") + "\n")
 		s.WriteString(styleSubtle.Render(wordWrap(sentence(dep.Edit.Reason), w)) + "\n\n")
+		if offer := adoptOffer(row); offer != "" {
+			s.WriteString(styleMuted.Render("Adding it to the manifest") + "\n")
+			s.WriteString(styleSubtle.Render(wordWrap(offer, w)) + "\n\n")
+		}
 	}
 	if a := e.Assessment; a != nil && len(a.Advisories) > 0 {
 		in := ""

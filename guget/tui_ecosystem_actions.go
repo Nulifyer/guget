@@ -33,7 +33,12 @@ func (m *App) ecoRefusal(row packageRow, action string) string {
 			}
 		}
 		fallthrough
-	case "Choosing a version", "update":
+	case "Choosing a version":
+		if _, _, _, n := adoptTarget(row); n == 1 {
+			return "" // the version picked is the one u adds
+		}
+		fallthrough
+	case "update":
 		// The selected row needs no name; a narrow status line keeps the
 		// word and the start of the cause, then the way forward.
 		return "read-only, " + strings.TrimSuffix(e.Dep.Edit.Reason, ".") + m.readOnlyWayForward(e)
@@ -76,6 +81,13 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	e := row.eco
 	refs := m.ecoScopeRefs(e, scope)
 	if allReadOnly(refs) {
+		if scope != scopeAll {
+			// A copy or a versionless entry: u offers to bring it under
+			// the manifest, one row at a time.
+			if effect, ok := m.adoptEco(row, ""); ok {
+				return effect
+			}
+		}
 		return m.refusalStatus("Not updated", m.ecoRefusal(row, "update"))
 	}
 	switch {

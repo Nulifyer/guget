@@ -64,7 +64,11 @@ func (s *confirmRemove) confirm() ui.Effect {
 }
 
 func (s *confirmUpdate) FooterKeys() []kv {
-	return []kv{{"←→", "choose"}, {"enter", "press"}, {"y", "update"}, {"esc", "cancel"}}
+	verb := "update"
+	if s.button != "" {
+		verb = strings.ToLower(s.button)
+	}
+	return []kv{{"←→", "choose"}, {"enter", "press"}, {"y", verb}, {"esc", "cancel"}}
 }
 
 func (s *confirmUpdate) HandleKey(msg ui.KeyEvent) ui.Effect {
@@ -129,6 +133,9 @@ func (s *confirmRemove) Render() string {
 func (s *confirmUpdate) Render() string {
 	w := s.Width()
 	innerW := w - 6
+	if s.question != "" {
+		return s.renderQuestion(w, innerW)
+	}
 	title, question := "Version is pinned", "Update to "+s.newVersion+" anyway?"
 	if len(s.pins) > 1 {
 		title, question = "Versions are pinned", fmt.Sprintf("Move these %d pins to %s?", len(s.pins), s.newVersion)
@@ -217,4 +224,24 @@ func (s *confirmRemove) fromText(width int) string {
 		return truncate("from "+names[0], width)
 	}
 	return truncate(fmt.Sprintf("from %d projects", len(names)), width)
+}
+
+// renderQuestion draws a question set by the caller (confirmUpdate.question)
+// with Cancel focused first.
+func (s *confirmUpdate) renderQuestion(w, innerW int) string {
+	lines := []string{overlayTitleLine(s.title, innerW)}
+	for _, line := range strings.Split(wordWrap(s.question, innerW), "\n") {
+		lines = append(lines, styleSubtle.Render(line))
+	}
+	lines = append(lines, "")
+	buttons := []overlayButton{
+		{label: "Cancel", code: ui.KeyEscape},
+		{label: s.button, code: 'y'},
+	}
+	buttonLine, buttonRegions := renderOverlayButtons(innerW, len(lines), s.HandleKey, buttons...)
+	lines = append(lines, markFocusedButton(buttonLine, buttons, s.focus))
+	regions := []mouseRegion{overlayCloseRegion(w, s.HandleKey)}
+	regions = append(regions, buttonRegions...)
+	box := styleOverlay.Width(w).Render(strings.Join(lines, "\n"))
+	return s.centerOverlayInteractive(box, regions)
 }

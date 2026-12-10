@@ -296,6 +296,7 @@ func (a *Adapter) adoptVendored(ctx context.Context, project ecosystem.Project, 
 	return ecosystem.Adoption{
 		Name: dep.Name, Version: version, Source: chosen.provider, Changes: []edit.Change{change}, Notes: notes,
 		Question: fmt.Sprintf("Add %s %s to libman.json from %s? The files stay as they are.", dep.Name, version, chosen.provider),
+		Done:     fmt.Sprintf("Added %s %s to libman.json from %s; the files stayed as they were", dep.Name, version, chosen.provider),
 	}, nil
 }
 
@@ -379,6 +380,7 @@ func (a *Adapter) adoptVersionless(ctx context.Context, project ecosystem.Projec
 	return ecosystem.Adoption{
 		Name: dep.Name, Version: version, Source: dep.Source, Changes: []edit.Change{change}, Notes: notes,
 		Question: fmt.Sprintf("Write %s@%s into libman.json? The files stay as they are.", dep.Name, version),
+		Done:     fmt.Sprintf("Wrote %s@%s into libman.json; the files stayed as they were", dep.Name, version),
 	}, nil
 }
 

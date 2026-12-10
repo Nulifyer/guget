@@ -156,6 +156,9 @@ type App struct {
 	// save through its lockfile command and the reload, until its row has
 	// loaded again. A press of an update key on it meanwhile is dropped.
 	updating *updatingPackage
+	// adopting names the package whose files are being checked before u
+	// offers to add it to its manifest (tui_ecosystem_adopt.go).
+	adopting string
 	// heldUpdate is set while the repeats of a held u or a, or presses of
 	// it again, arrive during the update of the package under the cursor;
 	// any other key clears it. A lockfile command that ends then leaves
@@ -541,6 +544,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case ecoPackageMsg:
 		cmds = append(cmds, m.handleEcoPackage(msg))
+
+	case adoptPlannedMsg:
+		cmds = append(cmds, m.handleAdoptPlanned(msg))
 
 	case ecoPlacesMsg:
 		cmds = append(cmds, m.handleEcoPlaces(msg))
