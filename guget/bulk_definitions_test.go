@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	ui "github.com/nulifyer/guget/internal/ui"
 )
 
 // definitionsFeed is cond's EF Core in small: Db 3.0.0 is the newest
@@ -86,5 +88,43 @@ func TestUpdateWithoutPackageMovesEachDefinitionWhenNarrowed(t *testing.T) {
 				t.Fatalf("E: Db %s, want 8.0.0", got)
 			}
 		})
+	}
+}
+
+// Ctrl+U writes every definition of a package in a file, each its own
+// target, as update --all does: Db's two in C.csproj, and the two
+// definitions of the property Json takes its version from.
+func TestCtrlUMovesEveryDefinitionInAFile(t *testing.T) {
+	files := definitionsFiles()
+	files["Directory.Build.props"] = `<Project>
+  <PropertyGroup>
+    <JsonVersion Condition="'$(TargetFramework)' == 'net48'">1.0.0</JsonVersion>
+    <JsonVersion Condition="'$(TargetFramework)' != 'net48'">1.0.0</JsonVersion>
+  </PropertyGroup>
+</Project>
+`
+	files["C/C.csproj"] = strings.Replace(files["C/C.csproj"], "</Project>", `  <ItemGroup><PackageReference Include="Json" Version="$(JsonVersion)" /></ItemGroup>
+</Project>`, 1)
+	feed := append(definitionsFeed(), goldenFeedPackage{id: "Json", versions: []goldenFeedVersion{
+		{version: "1.0.0", frameworks: []string{"netstandard2.0"}},
+		{version: "2.0.0", frameworks: []string{"netstandard2.0"}},
+		{version: "3.0.0", frameworks: []string{"net8.0"}},
+	}})
+	m, messages, root := newActionTestAppFiles(t, files, feed)
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(ctrl('u'))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+	finishActionReload(t, m, messages)
+	if got := dbVersionsIn(t, filepath.Join(root, "C", "C.csproj")); got != "3.0.0 9.0.0" {
+		t.Fatalf("C: Db %s, want 3.0.0 9.0.0; status %q", got, m.ctx.StatusLine)
+	}
+	if got := dbVersionsIn(t, filepath.Join(root, "E", "E.csproj")); got != "8.0.0" {
+		t.Fatalf("E: Db %s, want 8.0.0", got)
+	}
+	props := readFile(t, filepath.Join(root, "Directory.Build.props"))
+	if !strings.Contains(props, `'net48'">2.0.0<`) || !strings.Contains(props, `'net48'">3.0.0<`) {
+		t.Fatalf("Directory.Build.props:\n%s\nstatus %q", props, m.ctx.StatusLine)
 	}
 }

@@ -25,6 +25,11 @@ type UpdateOptions struct {
 	Exact bool
 	// Policy is the update-target policy for projects that name none.
 	Policy updates.Policy
+	// Joint writes every declaration of a project that shares one file,
+	// each with its own version, when the adapter can write them in one
+	// change (ecosystem.JointUpdater): a package defined once per group of
+	// target frameworks. Otherwise the second of them is counted in Again.
+	Joint bool
 	// Downgrade lets the pick name a version older than a declaration's
 	// own: one the user chose (v, --version). Otherwise a declaration is
 	// never moved down; it stays where it is.
@@ -82,7 +87,7 @@ type UpdateChoice struct {
 // counted in Again, to be taken from the file as written on the next run.
 func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice {
 	var c UpdateChoice
-	owners := make(map[string]ecosystem.Dependency)
+	owners := make(map[string]Ref)
 	plan := refTargets(refs, opts.Policy, pick, opts.SkipPins)
 	targets, loads, shared := plan.targets, plan.loading, plan.shared
 	for i, by := range plan.capped {
@@ -145,12 +150,17 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			continue
 		}
 		if first, written := owners[dep.VersionOwner]; written {
-			if !SameEntry(dep, first) {
-				c.Again++
+			if !SameEntry(dep, first.Dependency()) {
+				if !opts.Joint || !jointly(first, ref) {
+					c.Again++
+					continue
+				}
+			} else {
+				continue
 			}
-			continue
+		} else {
+			owners[dep.VersionOwner] = ref
 		}
-		owners[dep.VersionOwner] = dep
 		if !slices.Contains(c.Targets, target) {
 			c.Targets = append(c.Targets, target)
 		}
@@ -161,6 +171,15 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 		}
 	}
 	return c
+}
+
+// jointly reports whether a and b, two declarations written in one file,
+// can be written in one change: definitions of one package in one project
+// for different target frameworks, by an ecosystem.JointUpdater.
+func jointly(a, b Ref) bool {
+	_, ok := a.Project.Adapter.(ecosystem.JointUpdater)
+	return ok && a.Project == b.Project && a.Dependency().Condition != "" && b.Dependency().Condition != "" &&
+		SamePackage(a.Project.Ecosystem, a.Dependency().Name, b.Dependency().Name)
 }
 
 // Cap is a declaration (Ref) kept where it is by the declaration of a

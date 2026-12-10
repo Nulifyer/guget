@@ -424,6 +424,17 @@ type Update struct {
 	Commands []Command
 }
 
+// JointUpdater is an Adapter that can write several declarations of one
+// package in one project in a single change: a NuGet project that
+// defines the package once per group of target frameworks, each
+// definition moving to its own version. UpdateVersion alone writes one of
+// them per change, since each change is planned from the file as it is.
+type JointUpdater interface {
+	// UpdateVersions is UpdateVersion for deps[i] to versions[i], all of
+	// them declarations of one package in project, as one update.
+	UpdateVersions(ctx context.Context, project Project, deps []int, versions []string) (Update, error)
+}
+
 // MoveBatcher is an Adapter whose package manager moves several packages of
 // one lockfile in one run: npm update a b, uv lock --upgrade-package a
 // --upgrade-package b. guget's update of every outdated package runs the

@@ -191,8 +191,38 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	moveAt := make(map[string]int)
+	// Declarations of one project written in one file go together, when
+	// the adapter writes them in one change (ecosystem.JointUpdater).
+	joint := map[int][]int{}
+	jointAt := map[string]int{}
 	for i, ref := range up.edited {
-		update, err := ref.project.adapter.UpdateVersion(ctx, ref.project.project, ref.index, up.versions[i])
+		if _, ok := ref.project.adapter.(ecosystem.JointUpdater); !ok {
+			continue
+		}
+		key := ref.project.project.Manifest + "\x00" + ref.project.project.Dependencies[ref.index].VersionOwner
+		if first, seen := jointAt[key]; seen {
+			joint[first] = append(joint[first], i)
+			joint[i] = nil
+			continue
+		}
+		jointAt[key] = i
+		joint[i] = []int{i}
+	}
+	for i, ref := range up.edited {
+		var update ecosystem.Update
+		var err error
+		switch members, ok := joint[i]; {
+		case ok && len(members) == 0:
+			continue // written with the first of its file
+		case len(members) > 1:
+			deps, versions := make([]int, len(members)), make([]string, len(members))
+			for k, j := range members {
+				deps[k], versions[k] = up.edited[j].index, up.versions[j]
+			}
+			update, err = ref.project.adapter.(ecosystem.JointUpdater).UpdateVersions(ctx, ref.project.project, deps, versions)
+		default:
+			update, err = ref.project.adapter.UpdateVersion(ctx, ref.project.project, ref.index, up.versions[i])
+		}
 		if err != nil {
 			return err
 		}

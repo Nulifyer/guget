@@ -15,6 +15,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
@@ -752,6 +753,77 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, de
 		return nil, fmt.Errorf("%s is already at %s in %s", d.Name, version, filepath.Base(d.VersionOwner))
 	}
 	return changes, nil
+}
+
+// UpdateVersions writes each of deps, the definitions of one package for
+// different target frameworks in project, its own version, in one change
+// (ecosystem.JointUpdater).
+func (a *Adapter) UpdateVersions(ctx context.Context, project ecosystem.Project, deps []int, versions []string) (ecosystem.Update, error) {
+	if len(deps) == 1 {
+		return a.UpdateVersion(ctx, project, deps[0], versions[0])
+	}
+	if len(deps) == 0 || len(deps) != len(versions) {
+		return ecosystem.Update{}, fmt.Errorf("no versions for the declarations of %s", project.Manifest)
+	}
+	parsed, err := a.readAgain(project)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	name := ""
+	targets := make([]MutationTarget, len(deps))
+	byFrameworks := map[string]string{}
+	for i, dep := range deps {
+		if dep < 0 || dep >= len(project.Dependencies) {
+			return ecosystem.Update{}, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
+		}
+		d := project.Dependencies[dep]
+		if name == "" {
+			name = d.Name
+		} else if !strings.EqualFold(name, d.Name) {
+			return ecosystem.Update{}, fmt.Errorf("%s and %s are not one package", name, d.Name)
+		}
+		if d.Role == ecosystem.RoleDownload {
+			return ecosystem.Update{}, errors.New(d.Edit.Reason)
+		}
+		frameworks := declarationFrameworks(parsed, d)
+		if frameworks == nil {
+			return ecosystem.Update{}, fmt.Errorf("%s no longer declares %s for %s; reload", parsed.FileName, d.Name, d.Condition)
+		}
+		targets[i] = MutationTarget{Project: parsed, Frameworks: frameworks}
+		byFrameworks[frameworksKey(frameworks)] = versions[i]
+	}
+	plan, _, _, err := PlanPackageMutation("update", name, "", targets, MutationOptions{Context: ctx, NoDowngrade: true,
+		SelectVersion: func(view *msbuild.ParsedProject, _ msbuild.PackageReference) (string, bool) {
+			var frameworks []string
+			for tf := range view.TargetFrameworks {
+				frameworks = append(frameworks, tf.String())
+			}
+			version, ok := byFrameworks[frameworksKey(frameworks)]
+			return version, ok
+		}})
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	changes := plan.Changes()
+	if len(changes) == 0 {
+		return ecosystem.Update{}, fmt.Errorf("%s is already at its versions in %s", name, filepath.Base(project.Manifest))
+	}
+	for _, version := range versions {
+		if problem := a.sharedOwnerProblem(ctx, project, name, version); problem != "" {
+			return ecosystem.Update{}, errors.New(problem)
+		}
+	}
+	return ecosystem.Update{Changes: append(changes, a.guards(project, name)...)}, nil
+}
+
+// frameworksKey compares lists of target frameworks as sets.
+func frameworksKey(frameworks []string) string {
+	keys := make([]string, len(frameworks))
+	for i, name := range frameworks {
+		keys[i] = strings.ToLower(framework.ParseTargetFramework(name).String())
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, ";")
 }
 
 func findReference(project *msbuild.ParsedProject, name string) (msbuild.PackageReference, bool) {
