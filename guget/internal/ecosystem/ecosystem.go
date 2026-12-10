@@ -534,12 +534,12 @@ func JoinMoves(moves [][]Command, join func(argv []string) (key, args []string, 
 			single, singleAt = append(single, commands), append(singleAt, i)
 			continue
 		}
-		id := CommandsKey([]Command{{Dir: c.Dir, Argv: key, Env: c.Env}})
+		id := CommandsKey([]Command{{Dir: c.Dir, Argv: key, Env: c.Env, ShownEnv: c.ShownEnv}})
 		g, seen := groups[id]
 		if !seen {
 			g = &group{run: len(runs)}
 			groups[id] = g
-			runs = append(runs, MoveRun{Commands: []Command{{Dir: c.Dir, Argv: key, Env: c.Env}}})
+			runs = append(runs, MoveRun{Commands: []Command{{Dir: c.Dir, Argv: key, Env: c.Env, ShownEnv: c.ShownEnv}}})
 		}
 		if !containsRun(g.args, args) {
 			g.args = append(g.args, args...)
@@ -929,17 +929,22 @@ func MergeSteps(steps []RestoreStep) []RestoreStep {
 func CommandsKey(commands []Command) string {
 	var key strings.Builder
 	for _, c := range commands {
-		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x01")
+		key.WriteString(c.Dir + "\x00" + strings.Join(c.Argv, "\x00") + "\x00" + strings.Join(c.Env, "\x00") + "\x00" + strings.Join(c.ShownEnv, "\x00") + "\x01")
 	}
 	return key.String()
 }
 
 // Command is one program run in Dir. Env adds variables to guget's own
-// environment ("GOTOOLCHAIN=local").
+// environment ("GOTOOLCHAIN=local"), and is never logged. ShownEnv adds
+// variables too, and the log writes them before the command: those that
+// change what the tool decides, such as Cargo's
+// CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS, so that the logged line run
+// in a shell does what guget did. Never a credential.
 type Command struct {
-	Dir  string
-	Argv []string
-	Env  []string
+	Dir      string
+	Argv     []string
+	Env      []string
+	ShownEnv []string
 }
 
 // The interfaces below are what make an adapter a full package manager, as

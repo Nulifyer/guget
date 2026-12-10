@@ -160,10 +160,12 @@ func (r lockfileRefresh) gerund() string {
 	return "updating"
 }
 
+// String is the commands as the CLI reports them: each with the
+// variables that change its result before it (ecosystem.Command.ShownEnv).
 func (r lockfileRefresh) String() string {
 	parts := make([]string, len(r.commands))
 	for i, c := range r.commands {
-		parts[i] = strings.Join(c.Argv, " ")
+		parts[i] = strings.Join(append(append([]string(nil), c.ShownEnv...), c.Argv...), " ")
 	}
 	return strings.Join(parts, " && ")
 }
@@ -373,7 +375,7 @@ func runRefreshWith(ctx context.Context, step lockfileRefresh, o refreshRun) too
 		if o.starting != nil {
 			o.starting(c)
 		}
-		result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
+		result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, ShownEnv: c.ShownEnv}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
 		if result.Err != nil {
 			return result
 		}

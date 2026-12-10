@@ -351,7 +351,10 @@ Guget follows Cargo's version rules:
   is configured, `guget restore` runs `cargo update` and `cargo fetch` with
   `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`, so that
   `Cargo.lock` gets versions that fit as well (Cargo 1.84 or later; older
-  Cargo ignores the variable). A plain `cargo update` later still ignores
+  Cargo ignores the variable). The setting only prefers versions that fit,
+  so it never makes a restore fail. The log, and the `command` that
+  `guget restore` reports, show the variable in front of the command, so
+  you can run the same line yourself. A plain `cargo update` later still ignores
   `rust-version` under resolver 2; set `resolver = "3"` or the setting
   above to keep it. `resolver.incompatible-rust-versions = "allow"` turns
   the check off in Guget too.

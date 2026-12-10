@@ -42,6 +42,9 @@ func fakeTool(mode string) int {
 		fmt.Print("a b\nc d\n")
 		fmt.Fprintln(os.Stderr, "go: downloading example.com/m v1.0.0")
 		return 0
+	case "env":
+		fmt.Printf("shown %s\n", os.Getenv("GUGET_TOOLRUN_SHOWN"))
+		return 0
 	case "stdin":
 		data, err := io.ReadAll(os.Stdin)
 		fmt.Printf("read %d bytes, err %v\n", len(data), err)
@@ -342,6 +345,33 @@ func TestToolName(t *testing.T) {
 
 // Under a history action, a run is one of its steps: the action records
 // the command, its folder, the exit status and the last output, and the
+// ShownEnv reaches the tool like Env, and the log and the action's step
+// write it before the command, so that the line can be run as it is. Env
+// stays out of both.
+func TestRunShowsTheEnvironmentThatChangesTheResult(t *testing.T) {
+	log := captureLog(t, logging.LevelDebug)
+	tool := fake("env")
+	tool.ShownEnv = []string{"GUGET_TOOLRUN_SHOWN=fallback"}
+	command := "GUGET_TOOLRUN_SHOWN=fallback " + os.Args[0]
+	if tool.String() != command {
+		t.Fatalf("String() = %q, want %q", tool.String(), command)
+	}
+	result := Run(context.Background(), tool, Options{Capture: true})
+	if result.Err != nil || strings.Join(result.Tail, "|") != "shown fallback" {
+		t.Fatalf("tail %q, err %v", result.Tail, result.Err)
+	}
+	if text := log.String(); !strings.Contains(text, "started "+command) || strings.Contains(text, "GUGET_TOOLRUN_FAKE") {
+		t.Errorf("log:\n%s", text)
+	}
+	action := history.New("R", "restore all", nil)
+	if result := Run(history.WithAction(context.Background(), action), tool, Options{}); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if step := action.View().Items[0].Step; step.Command != command {
+		t.Errorf("step command %q, want %q", step.Command, command)
+	}
+}
+
 // log gets the run only at debug level, so the panel does not show it
 // twice.
 func TestRunUnderAnActionRecordsAStep(t *testing.T) {

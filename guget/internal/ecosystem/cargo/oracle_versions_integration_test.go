@@ -396,7 +396,7 @@ func runRefresh(t *testing.T, o *oracle, a *Adapter, dir, manifest string) {
 		t.Fatal("no refresh commands")
 	}
 	for _, c := range commands {
-		o.mustCargoEnv(t, c.Env, c.Dir, c.Argv[1:]...)
+		o.mustCargoEnv(t, append(append([]string(nil), c.Env...), c.ShownEnv...), c.Dir, c.Argv[1:]...)
 	}
 	o.mustCargo(t, filepath.Dir(project.Lockfile), "metadata", "--locked", "--format-version", "1")
 }

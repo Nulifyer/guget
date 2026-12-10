@@ -44,3 +44,17 @@ func TestLockfileCommandIsPlannedOnceAtLoad(t *testing.T) {
 		t.Fatalf("a pending change did not ask the adapter: %d calls", calls)
 	}
 }
+
+// The command the CLI reports for a restore has the variables that change
+// its result before it, so that it can be run as reported: Cargo's
+// rust-version fallback.
+func TestRefreshCommandShowsItsEnvironment(t *testing.T) {
+	step := lockfileRefresh{commands: []ecosystem.Command{
+		{Argv: []string{"cargo", "update", "--workspace"}, ShownEnv: []string{"CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback"}, Env: []string{"SECRET=1"}},
+		{Argv: []string{"cargo", "fetch"}},
+	}}
+	want := "CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update --workspace && cargo fetch"
+	if got := step.String(); got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+}

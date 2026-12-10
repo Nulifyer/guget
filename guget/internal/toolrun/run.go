@@ -60,9 +60,17 @@ type Command struct {
 	// Env is added to guget's own environment. It is never logged, because
 	// it can hold credentials.
 	Env []string
+	// ShownEnv is added to the environment too, and is written before
+	// the command wherever the run is logged, as a shell would take it:
+	// variables that change what the tool does, which the user needs to
+	// run the same command. Never a credential.
+	ShownEnv []string
 }
 
-func (c Command) String() string { return strings.Join(c.Argv, " ") }
+// String is the command as logged: ShownEnv, then Argv.
+func (c Command) String() string {
+	return strings.Join(append(append([]string(nil), c.ShownEnv...), c.Argv...), " ")
+}
 
 // Options are how one run is logged, limited and reported.
 type Options struct {
@@ -219,8 +227,8 @@ func Run(ctx context.Context, c Command, o Options) Result {
 
 	cmd := exec.CommandContext(runCtx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir = c.Dir
-	if len(c.Env) > 0 {
-		cmd.Env = append(os.Environ(), c.Env...)
+	if len(c.Env)+len(c.ShownEnv) > 0 {
+		cmd.Env = append(append(os.Environ(), c.Env...), c.ShownEnv...)
 	}
 	cmd.Stdin = o.Stdin // nil is the null device: a prompt fails instead of waiting
 	cmd.WaitDelay = waitDelay

@@ -142,7 +142,9 @@ const fallbackEnv = "CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback"
 // restoreEnv is the environment of the cargo commands that resolve
 // project's lockfile in a restore: fallbackEnv where the workspace declares
 // a rust-version that its resolver would not weigh, so that Cargo locks
-// versions the rust-version allows, as u chose them. Nil otherwise.
+// versions the rust-version allows, as u chose them. Nil otherwise. It is
+// a Command's ShownEnv: the variable decides which versions Cargo locks,
+// so the log writes it with the command.
 func (a *Adapter) restoreEnv(project ecosystem.Project) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()

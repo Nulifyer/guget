@@ -392,6 +392,17 @@ func TestAssessRustVersionFromWorkspace(t *testing.T) {
 		if env := strings.Join(a.restoreEnv(p), " "); env != wantEnv {
 			t.Errorf("%s: restore env %q, want %q", p.Name, env, wantEnv)
 		}
+		// The variable changes which versions Cargo locks, so the restore
+		// shows it with each command instead of hiding it in Env.
+		steps := a.Restore(ecosystem.RestoreRequest{Projects: projects, Requested: []int{i}, Install: true})
+		if len(steps) != 1 || len(steps[0].Commands) == 0 {
+			t.Fatalf("%s: restore steps %+v", p.Name, steps)
+		}
+		for _, c := range steps[0].Commands {
+			if shown := strings.Join(c.ShownEnv, " "); shown != wantEnv || len(c.Env) != 0 {
+				t.Errorf("%s: %v runs with ShownEnv %q and Env %q, want ShownEnv %q alone", p.Name, c.Argv, shown, c.Env, wantEnv)
+			}
+		}
 	}
 }
 

@@ -514,7 +514,7 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 			case project.WorkspaceRoot != "":
 				dir = filepath.Dir(project.WorkspaceRoot)
 			}
-			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"cargo", "fetch"}, Env: a.restoreEnv(project)})
+			commands = append(commands, ecosystem.Command{Dir: dir, Argv: []string{"cargo", "fetch"}, ShownEnv: a.restoreEnv(project)})
 			return ecosystem.InstallStep(project, commands, false), true
 		})
 	}
@@ -524,12 +524,13 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 // refreshCommands re-resolves the workspace's Cargo.lock against its edited
 // manifests. cargo update --workspace updates only the workspace's own
 // entries, so crates the manifests did not change keep their versions. It
-// weighs rust-version as u does (restoreEnv).
+// weighs rust-version as u does (restoreEnv), and the log shows the
+// variable that makes it.
 func (a *Adapter) refreshCommands(project ecosystem.Project, _ []int) ([]ecosystem.Command, bool) {
 	if project.Lockfile == "" {
 		return nil, false
 	}
-	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}, Env: a.restoreEnv(project)}}, true
+	return []ecosystem.Command{{Dir: filepath.Dir(project.Lockfile), Argv: []string{"cargo", "update", "--workspace"}, ShownEnv: a.restoreEnv(project)}}, true
 }
 
 // workspaceMembers lists the member manifests of the workspace whose root

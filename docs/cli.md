@@ -773,7 +773,7 @@ Restore rows, in `projects`, have these fields:
 | `ecosystem` | `nuget`, or the ecosystem of the project restored. |
 | `project` | Project file name, or the other ecosystem's project name. |
 | `projectPath` | Absolute project or manifest path. |
-| `command` | Command Guget ran, such as `dotnet restore App.csproj`, `npm install`, or `cargo update --workspace && cargo fetch`. |
+| `command` | Command Guget ran, such as `dotnet restore App.csproj`, `npm install`, or `cargo update --workspace && cargo fetch`. A variable Guget set that changes the result comes first, as a shell takes it: `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update --workspace` (see [Cargo](ecosystems/cargo.md)). |
 | `lockfile` | Lockfile the command updates, or `null` for a .NET or LibMan project, and for a project whose install creates its first lockfile. |
 | `status` | `succeeded` or `failed`. |
 | `error` | Why the restore failed, or `null`. |
