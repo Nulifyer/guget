@@ -64,6 +64,30 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 // blockersFor applies Blockers' rule to p, whose declarations project
 // lists, for an update of packageID to a version with groups.
 func blockersFor(project ecosystem.Project, p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []ecosystem.Blocker {
+	var out []ecosystem.Blocker
+	for _, need := range Needs(p, packageID, groups) {
+		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+			return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, need.Name)
+		})
+		if at < 0 {
+			continue
+		}
+		out = append(out, ecosystem.Blocker{Dep: at, Requested: need.Requested, Minimum: need.Minimum})
+	}
+	return out
+}
+
+// Need is a package reference of a project that must move before another
+// package can: the project asks for Requested, and the update needs
+// Minimum, with ">=" or ">" before it.
+type Need struct {
+	Name, Requested, Minimum string
+}
+
+// Needs applies Blockers' rule to p, for an update of packageID to a
+// version whose dependency groups are groups: the direct references of p
+// the update needs newer first, by name.
+func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []Need {
 	ids := make(map[string]bool)
 	for _, group := range groups {
 		for _, dependency := range group.Dependencies {
@@ -87,7 +111,7 @@ func blockersFor(project ecosystem.Project, p *msbuild.ParsedProject, packageID 
 		sorted = append(sorted, id)
 	}
 	slices.Sort(sorted)
-	var out []ecosystem.Blocker
+	var out []Need
 	for _, id := range sorted {
 		refs := references[id]
 		if len(refs) != 1 {
@@ -129,17 +153,11 @@ func blockersFor(project ecosystem.Project, p *msbuild.ParsedProject, packageID 
 			if !conflict {
 				continue
 			}
-			at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
-				return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, reference.Name)
-			})
-			if at < 0 {
-				break
-			}
 			operator := ">="
 			if !requiredInclusive {
 				operator = ">"
 			}
-			out = append(out, ecosystem.Blocker{Dep: at, Requested: requested, Minimum: operator + required.String()})
+			out = append(out, Need{Name: reference.Name, Requested: requested, Minimum: operator + required.String()})
 			break // one blocker per dependency, whichever framework found it
 		}
 	}

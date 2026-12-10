@@ -503,6 +503,14 @@ pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
 itself and is skipped and counted when nothing newer is inside it, and
 read-only declarations are skipped with a warning.
 
+The plan is settled one project at a time, as the TUI's `Ctrl+U` settles it:
+a NuGet package whose new version needs another package of the project
+newer goes ahead when the same run moves that package far enough in that
+project. Otherwise it is left unchanged in that project only, with a warning
+such as `Core left unchanged in Locked.csproj: Update Cache first: [1.0.0] ->
+>=3.0.0 (Locked.csproj)`, and so are that project's packages that need its
+new version. With `--latest-stable` nothing is held back.
+
 Guget plans and writes one package at a time, as `update PACKAGE` would, and
 the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;

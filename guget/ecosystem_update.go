@@ -83,6 +83,24 @@ func chooseEcoUpdate(refs []ecoRef, opts model.UpdateOptions, pick model.UpdateP
 	}
 }
 
+// without is up less the declarations edited[j] for each j in drop, before
+// makeChanges plans it: those stay where they are.
+func (up ecoUpdate) without(drop map[int]*model.Blocker) ecoUpdate {
+	edited, versions := up.edited, up.versions
+	up.edited, up.versions, up.targets = nil, nil, nil
+	for j, ref := range edited {
+		if _, dropped := drop[j]; dropped {
+			continue
+		}
+		up.edited = append(up.edited, ref)
+		up.versions = append(up.versions, versions[j])
+		if !slices.Contains(up.targets, versions[j]) {
+			up.targets = append(up.targets, versions[j])
+		}
+	}
+	return up
+}
+
 // modelRefs are refs as the row model reads them, with one model project
 // for each of the TUI's, and the map back.
 func modelRefs(refs []ecoRef) ([]model.Ref, map[*model.Project]*ecoProject) {

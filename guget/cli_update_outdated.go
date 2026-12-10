@@ -16,6 +16,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
@@ -110,6 +111,10 @@ func passFlags(args cliArgs, names ...string) []string {
 type outdatedPackage struct {
 	ecosystem, name string
 	files           []string
+	// narrowed is set when some projects keep the package where it is
+	// (settleNuGetBulk): the update names the others with --file, even
+	// under --all.
+	narrowed bool
 }
 
 // runUpdateOutdated is update without PACKAGE: every outdated direct
@@ -233,18 +238,37 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			p.files = append(p.files, file)
 		}
 	}
+	var nugetMoves []nugetBulkMove
 	for _, c := range candidates {
 		target := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			return metadata.forProject(c.ref.Name, project.FilePath).Info
 		}, policy)
-		if _, outdated := target(c.project, c.ref); !outdated {
+		to, outdated := target(c.project, c.ref)
+		if !outdated {
 			continue
 		}
 		if c.ref.Locked && !args.bools["include-pinned"] {
 			pinned++
 			continue
 		}
-		add(string(ecosystem.NuGet), c.ref.Name, c.project.FilePath)
+		nugetMoves = append(nugetMoves, nugetBulkMove{project: c.project, name: c.ref.Name, to: to})
+	}
+	if !args.bools["latest-stable"] {
+		// As Ctrl+U: a move that needs another package of its project
+		// first goes ahead only when the run moves that one far enough.
+		warnings = append(warnings, settleNuGetBulk(snapshot.ParsedProjects, metadata, nugetMoves)...)
+	}
+	narrowed := map[string]bool{}
+	for _, move := range nugetMoves {
+		if move.held != nil {
+			narrowed[strings.ToLower(move.name)] = true
+		}
+	}
+	for _, move := range nugetMoves {
+		if move.held == nil {
+			add(string(ecosystem.NuGet), move.name, move.project.FilePath)
+			byKey[string(ecosystem.NuGet)+"\x00"+strings.ToLower(move.name)].narrowed = narrowed[strings.ToLower(move.name)]
+		}
 	}
 	listed := ecoListRows(ecoTargets, "", true)
 	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
@@ -294,14 +318,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	updated, failed := 0, 0
 	firstFailure, firstCode := "", ExitSuccess
 	edited := map[string]bool{}
-	for _, p := range packages {
+	// run is one nested update; it adds what the update did to doc.
+	run := func(p *outdatedPackage, files ...string) (ExitCode, string) {
 		argv := []string{p.name, "--ecosystem", p.ecosystem}
-		if all {
+		if len(files) == 0 {
 			argv = append(argv, "--all")
-		} else {
-			for _, file := range p.files {
-				argv = append(argv, "--file", file)
-			}
+		}
+		for _, file := range files {
+			argv = append(argv, "--file", file)
 		}
 		argv = append(append(argv, selector...), common...)
 		sub := &planDocument{}
@@ -321,6 +345,44 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			edited[p.ecosystem] = true
 		}
 		doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, sub.LockfilesBehind)
+		return code, failure
+	}
+	stop := func(code ExitCode, failure string) ExitCode {
+		doc.Status = "failed"
+		inv.failure = failure
+		message := logging.RedactCredentials(failure)
+		doc.Error = &message
+		inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns})
+		return code
+	}
+	for _, p := range packages {
+		var files []string
+		if !all || p.narrowed {
+			files = p.files
+		}
+		code, failure := run(p, files...)
+		if code == ExitRefused && p.ecosystem == string(ecosystem.NuGet) && (len(files) == 0 || len(files) > 1) && strings.Contains(failure, "is read-only") {
+			// One project's reference is read-only: update the others, as
+			// Ctrl+U does, each on its own.
+			moved := false
+			for _, file := range p.files {
+				code, failure := run(p, file)
+				switch code {
+				case ExitSuccess, ExitPartial:
+					moved = true
+					partial = partial || code == ExitPartial
+					continue
+				case ExitWrite, ExitTimeout, ExitInterrupted:
+					return stop(code, failure)
+				}
+				warning := fmt.Sprintf("%s (%s) left unchanged in %s: %s", p.name, p.ecosystem, relOrAbs(doc.Workspace, file), failure)
+				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+			}
+			if moved {
+				updated++
+				continue
+			}
+		}
 		switch code {
 		case ExitSuccess:
 			updated++
@@ -330,12 +392,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			partial = true
 			continue
 		case ExitWrite, ExitTimeout, ExitInterrupted:
-			doc.Status = "failed"
-			inv.failure = failure
-			message := logging.RedactCredentials(failure)
-			doc.Error = &message
-			inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns})
-			return code
+			return stop(code, failure)
 		}
 		failed++
 		warning := fmt.Sprintf("%s (%s) left unchanged: %s", p.name, p.ecosystem, failure)
@@ -469,6 +526,63 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 	notes := []string{fmt.Sprintf("Guget changes manifests only and runs no package manager: %s %s behind until you restore; pass --restore, or run guget restore --all later", plural(len(lockfiles), "lockfile"), verb)}
 	if len(moves) > 0 {
 		notes = append(notes, fmt.Sprintf("%s inside the declared range move only the lockfile and did not change: %s; run the command again with --restore to make them", plural(len(moves), "update"), strings.Join(moves, ", ")))
+	}
+	return notes
+}
+
+// nugetBulkMove is one NuGet declaration update without PACKAGE moves: the
+// reference to name in project, to version to. held is the need that keeps
+// it where it is, or nil.
+type nugetBulkMove struct {
+	project  *msbuild.ParsedProject
+	name, to string
+	held     *model.Blocker
+}
+
+// settleNuGetBulk sets held on the moves that need another package of their
+// project at a version the run does not write, as Ctrl+U settles its moves
+// (model.SettleBulk): each move sets its project and every project sharing
+// its version entry, and needs what the version's dependency groups ask of
+// each of them (nuget.Needs). It returns a warning for each move held back.
+func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
+	bulk := make([]model.BulkMove, len(moves))
+	for i, move := range moves {
+		consumers := []*msbuild.ParsedProject{move.project}
+		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
+			if !slices.Contains(consumers, other) {
+				consumers = append(consumers, other)
+			}
+		}
+		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to}
+		want := nugetversion.ParseSemVer(move.to)
+		for _, consumer := range consumers {
+			b.Projects = append(b.Projects, consumer.FilePath)
+			info := metadata.forProject(move.name, consumer.FilePath).Info
+			if info == nil {
+				info = metadata.forProject(move.name, move.project.FilePath).Info
+			}
+			if info == nil {
+				continue
+			}
+			for _, version := range info.Versions {
+				if !version.SemVer.Equal(want) {
+					continue
+				}
+				for _, need := range nuget.Needs(consumer, move.name, version.DependencyGroups) {
+					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: consumer.FilePath})
+				}
+				break
+			}
+		}
+		bulk[i] = b
+	}
+	var notes []string
+	for i, need := range model.SettleBulk(bulk) {
+		if need == nil {
+			continue
+		}
+		moves[i].held = need
+		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", moves[i].name, moves[i].project.FileName, blockerConflict(*need)))
 	}
 	return notes
 }

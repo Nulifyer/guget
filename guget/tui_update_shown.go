@@ -250,9 +250,12 @@ type shownUpdate struct {
 	// counts those of them that only move inside their declared specs,
 	// which wait for r; failed and refused name those that were not
 	// updated, with why.
-	updated                   map[ecosystem.ID]int
-	waiting                   int
-	failed, refused           []shownProblem
+	updated         map[ecosystem.ID]int
+	waiting         int
+	failed, refused []shownProblem
+	// heldBack name the packages updated in some projects only: the
+	// others need another package first (settleShownItems).
+	heldBack                  []shownProblem
 	pinned, readOnly, loading int
 	// touched are the projects whose manifests the run edited, and moves
 	// the moves it left waiting: the lockfiles behind, which r restores.
@@ -350,23 +353,10 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up})
 	}
 	if !plan.stable {
-		// A package that needs another updated first goes along when
-		// the run moves that one far enough; otherwise it waits, as u
-		// refuses it.
-		s.items = slices.DeleteFunc(s.items, func(it shownItem) bool {
-			e := m.shownRow(plan, it.name, it.eco)
-			if e == nil {
-				return false
-			}
-			for _, b := range e.Blockers {
-				if !s.clears(b, it.eco) {
-					s.refused = addProblem(s.refused, "needs "+b.Name+" first", it.name)
-					action.Note(logging.LevelWarn, it.name+": "+blockerConflict(b))
-					return true
-				}
-			}
-			return false
-		})
+		// A move that needs another package updated first goes along when
+		// the run moves that one far enough in the same project; otherwise
+		// it waits, as u refuses it, and so do the moves that need it.
+		m.settleShownItems(s)
 	}
 	if len(s.items) == 0 {
 		return nil // settleShown ends the run
@@ -393,47 +383,78 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	return func() ui.Event { return writeShownBatch(ctx, key, items, projects) }
 }
 
-// shownRow is the row of the plan named name in ecosystem id.
-func (m *App) shownRow(plan shownUpdatePlan, name string, id ecosystem.ID) *ecoRow {
-	for _, row := range plan.rows {
-		if row.name == name && row.eco.project().project.Ecosystem == id {
-			return row.eco
-		}
+// settleShownItems holds back the moves of the run that need another
+// package in their project at a version the run does not write
+// (model.SettleBulk): a package one project holds back still moves in the
+// others. A package held back everywhere is not updated; one held back in
+// some projects is updated in the rest, and the log says where it stayed.
+func (m *App) settleShownItems(s *shownUpdate) {
+	ws := &model.Workspace{}
+	byProject := map[*ecoProject]*model.Project{}
+	for _, p := range m.eco.projects {
+		mp := p.modelProject()
+		ws.Projects = append(ws.Projects, mp)
+		byProject[p] = mp
 	}
-	return nil
-}
-
-// clears reports whether the run moves blocker b's package, in b's
-// project, to at least the version b needs.
-func (s *shownUpdate) clears(b model.Blocker, id ecosystem.ID) bool {
-	for _, it := range s.items {
-		if it.eco != id || !model.SamePackage(id, it.name, b.Name) {
-			continue
-		}
-		for i, ref := range it.up.edited {
-			if ref.project.project.Manifest != b.Project {
+	type at struct{ item, ref int }
+	var refs []model.Ref
+	var versions []string
+	var where []at
+	for i, it := range s.items {
+		for j, ref := range it.up.edited {
+			mp := byProject[ref.project]
+			if mp == nil {
 				continue
 			}
-			if blockerMet(ref.project.adapter.Versioning(), b.Minimum, it.up.versions[i]) {
-				return true
-			}
+			refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
+			versions = append(versions, it.up.versions[j])
+			where = append(where, at{i, j})
 		}
 	}
-	return false
+	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions))
+	drop := map[int]map[int]*model.Blocker{}
+	for k, need := range held {
+		if need == nil {
+			continue
+		}
+		if drop[where[k].item] == nil {
+			drop[where[k].item] = map[int]*model.Blocker{}
+		}
+		drop[where[k].item][where[k].ref] = need
+	}
+	kept := s.items[:0:0]
+	for i, it := range s.items {
+		needs := drop[i]
+		if len(needs) == 0 {
+			kept = append(kept, it)
+			continue
+		}
+		var first *model.Blocker
+		for j, ref := range it.up.edited {
+			need := needs[j]
+			if need == nil {
+				continue
+			}
+			if first == nil {
+				first = need
+			}
+			s.action.Note(logging.LevelWarn, fmt.Sprintf("%s stays in %s: %s", it.name, ecoProjectName(ref.project), blockerConflict(*need)))
+		}
+		if len(needs) == len(it.up.edited) {
+			s.refused = addProblem(s.refused, "needs "+first.Name+" first", it.name)
+			continue
+		}
+		it.up = it.up.without(needs)
+		s.heldBack = addProblem(s.heldBack, "needs "+first.Name+" first", it.name)
+		kept = append(kept, it)
+	}
+	s.items = kept
 }
 
-// blockerMet reports whether version meets a Blocker's Minimum: a ">=" or
-// ">" bound (NuGet), or a requirement in the ecosystem's syntax, such as an
-// npm peer range ("4.0.18", "^4.0.0", ">=3 <5").
+// blockerMet reports whether version meets a Blocker's Minimum
+// (model.MeetsMinimum).
 func blockerMet(v ecosystem.Versioning, minimum, version string) bool {
-	if bound, ok := strings.CutPrefix(minimum, ">"); ok {
-		bound, orEqual := strings.CutPrefix(bound, "=")
-		if c, ok := v.Compare(version, bound); ok {
-			return c > 0 || (c == 0 && orEqual)
-		}
-	}
-	m, ok := v.Matches(minimum, version)
-	return ok && m
+	return model.MeetsMinimum(v, version, minimum)
 }
 
 // shownWrittenMsg is the end of the run's writing: what each package's
@@ -778,6 +799,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(s.refused) > 0 {
 		parts = append(parts, fmt.Sprintf("%d not updated: %s", problemCount(s.refused), problemsText(s.refused)))
 	}
+	if len(s.heldBack) > 0 {
+		parts = append(parts, fmt.Sprintf("%d kept in some projects: %s", problemCount(s.heldBack), problemsText(s.heldBack)))
+	}
 	var skipped []string
 	if s.pinned > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d pinned", s.pinned))
@@ -795,7 +819,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0:
 		glyph = "▲ "
 	}
 	text := glyph + strings.Join(parts, " · ")
@@ -852,6 +876,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	}
 	if len(s.refused) > 0 {
 		more(fmt.Sprintf("%d not updated", problemCount(s.refused)))
+	}
+	if len(s.heldBack) > 0 {
+		more(fmt.Sprintf("%d kept in some projects", problemCount(s.heldBack)))
 	}
 	// What was skipped, then just how many: the question said which.
 	var skippedLong, skippedShort []string
