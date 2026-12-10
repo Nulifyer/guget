@@ -28,6 +28,9 @@ type capReader struct {
 	// packages, and few packages are bounded by anything.
 	bounded map[[2]string]bool
 	answers map[[3]string]bool
+	// upper is graph.UpperBounded, nil until read: the packages anything
+	// bounds from above at all.
+	upper map[string]bool
 }
 
 // beyondAll is past every upper bound a dependency can give: a version
@@ -79,6 +82,12 @@ func (c *capReader) capped(consumers []*msbuild.ParsedProject, packageID string)
 
 // cappedIn is capped for one consumer, id lower-cased.
 func (c *capReader) cappedIn(consumer *msbuild.ParsedProject, id, version string, to nugetversion.SemVer) bool {
+	if c.upper == nil {
+		c.upper = c.graph.UpperBounded(c.infoFor)
+	}
+	if !c.upper[id] {
+		return false
+	}
 	bound := [2]string{id, consumer.FilePath}
 	bounded, ok := c.bounded[bound]
 	if !ok {
@@ -180,8 +189,17 @@ func (r *cliRuntime) withLimits(ctx context.Context, snapshot *workspaceSnapshot
 		metadata.limits = r.limitMetadata
 		return metadata
 	}
+	if ctx.Err() != nil {
+		return metadata
+	}
 	requests := limitRequests(snapshot, targets, packageIDs, metadata)
-	if len(requests) == 0 || ctx.Err() != nil {
+	if len(requests) == 0 {
+		// metadata already holds every package that may cap the update.
+		// Say so, so that an update without PACKAGE hands it to its
+		// nested updates instead of each fetching them again.
+		limits := metadata
+		limits.limits = nil
+		metadata.limits = &limits
 		return metadata
 	}
 	fetched := r.fetchCLIMetadata(ctx, snapshot, requests)

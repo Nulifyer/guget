@@ -141,15 +141,17 @@ type limitMemo struct {
 	// at all; needs is each answer, by project, package and version.
 	bounded map[[2]string]bool
 	needs   map[[3]string][]Need
-	// upper are the lower-cased IDs of the packages some installed
-	// reference in graph bounds from above in any dependency group; nil
-	// until read (upperBounded). A package not in it is capped nowhere.
+	// upper is graph.UpperBounded, nil until read. A package not in it is
+	// capped nowhere.
 	upper map[string]bool
 }
 
-// upperBounded fills memo.upper: every package ID a dependency group of
-// the installed version of any reference in graph gives an upper bound.
-func upperBounded(graph *ProjectGraph, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) map[string]bool {
+// UpperBounded are the lower-cased IDs of every package that a dependency
+// group of the installed version of any reference in the graph bounds
+// from above. Limits finds nothing for a package not among them, so a
+// caller asking about many versions of many packages can skip those.
+// infoFor is as for Limits.
+func (graph *ProjectGraph) UpperBounded(infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) map[string]bool {
 	upper := map[string]bool{}
 	seen := map[*feed.PackageVersion]bool{}
 	for _, project := range graph.byKey {
@@ -205,7 +207,7 @@ func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.P
 	upper := memo.upper
 	a.limitMu.Unlock()
 	if upper == nil {
-		upper = upperBounded(graph, infoFor)
+		upper = graph.UpperBounded(infoFor)
 		a.limitMu.Lock()
 		memo.upper = upper
 		a.limitMu.Unlock()

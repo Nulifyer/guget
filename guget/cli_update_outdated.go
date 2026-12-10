@@ -702,6 +702,13 @@ type nugetBulkMove struct {
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	graph := nuget.NewProjectGraph(projects, nil)
+	infoFor := func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
+		return metadata.forProject(id, project.FilePath).Info
+	}
+	// Only a package something bounds from above can be capped, and the
+	// projects of a shared version entry ask the same question once per move.
+	upper := graph.UpperBounded(infoFor)
+	limits := map[[3]string][]nuget.Need{}
 	for i, move := range moves {
 		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
@@ -734,9 +741,16 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 			}
 			// The installed packages whose own dependencies cap the move,
 			// in every restore it reaches.
-			for _, limit := range graph.Limits(consumer, move.name, want, func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
-				return metadata.forProject(id, project.FilePath).Info
-			}) {
+			if !upper[strings.ToLower(move.name)] {
+				continue
+			}
+			key := [3]string{consumer.FilePath, strings.ToLower(move.name), move.to}
+			found, known := limits[key]
+			if !known {
+				found = graph.Limits(consumer, move.name, want, infoFor)
+				limits[key] = found
+			}
+			for _, limit := range found {
 				need := model.Blocker{Name: limit.Name, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: limit.Project}
 				if !slices.Contains(b.Needs, need) {
 					b.Needs = append(b.Needs, need)

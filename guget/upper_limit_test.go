@@ -283,3 +283,38 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 		t.Fatalf("status %q", m.ctx.StatusLine)
 	}
 }
+
+// update --all reads each package's metadata for the limits once: its
+// nested updates take the packages that may cap them from the outer run
+// instead of fetching them again. Auto is current, so only the outer
+// run reads it; Sub, X and Y each get a nested update.
+func TestUpdateAllReadsLimitMetadataOnce(t *testing.T) {
+	isolateNuGetUser(t)
+	packages := append(limitFeed(false, true),
+		goldenFeedPackage{id: "X", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}}}},
+		goldenFeedPackage{id: "Y", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}}}},
+	)
+	feed := newGoldenFeed(t, packages, false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "T", "T.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Auto" Version="1.0.0" />
+    <PackageReference Include="Sub" Version="1.0.0" />
+    <PackageReference Include="X" Version="1.0.0" />
+    <PackageReference Include="Y" Version="1.0.0" />
+  </ItemGroup>
+</Project>
+`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
+	if code != ExitSuccess {
+		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	if got := limitVersionsIn(t, root); got != "Auto 1.0.0, Sub 1.5.0" {
+		t.Fatalf("versions %s\nstderr=%s", got, stderr)
+	}
+	if got := feed.registrationReadsOf("Auto"); got != 1 {
+		t.Fatalf("Auto's metadata read %d times, want 1", got)
+	}
+}

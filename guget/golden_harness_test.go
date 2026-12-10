@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -387,6 +388,17 @@ type goldenFeed struct {
 	hang     bool
 	// indexReads counts the requests for the service index.
 	indexReads atomic.Int64
+	// registrationReads counts the registration requests, by lower-cased
+	// package ID.
+	registrationMu    sync.Mutex
+	registrationReads map[string]int
+}
+
+// registrationReadsOf is how many times the feed served id's registration.
+func (f *goldenFeed) registrationReadsOf(id string) int {
+	f.registrationMu.Lock()
+	defer f.registrationMu.Unlock()
+	return f.registrationReads[strings.ToLower(id)]
 }
 
 // newGoldenFeed starts the feed. Packages whose fail is "hang" block only
@@ -420,6 +432,12 @@ func (f *goldenFeed) serve(w http.ResponseWriter, r *http.Request) {
 		f.search(w, r.URL.Query().Get("q"))
 	case strings.HasPrefix(path, "/registration/") && strings.HasSuffix(path, "/index.json"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/registration/"), "/index.json")
+		f.registrationMu.Lock()
+		if f.registrationReads == nil {
+			f.registrationReads = map[string]int{}
+		}
+		f.registrationReads[strings.ToLower(id)]++
+		f.registrationMu.Unlock()
 		f.registration(w, r, id)
 	case strings.HasPrefix(path, "/flat/") && strings.HasSuffix(path, ".nuspec"):
 		parts := strings.Split(strings.TrimPrefix(path, "/flat/"), "/")
