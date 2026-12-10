@@ -105,6 +105,11 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	}
 	for _, target := range targets {
 		project := target.Project
+		if verb == "update" || verb == "remove" {
+			if err := sdkProblem(project, packageID); err != nil {
+				return editplan.Plan{}, nil, skipped, err
+			}
+		}
 		if verb == "update" {
 			if err := declarationProblem(project, packageID); err != nil {
 				return editplan.Plan{}, nil, skipped, err
@@ -350,6 +355,50 @@ func declarationProblem(project *msbuild.ParsedProject, packageID string) error 
 		return fmt.Errorf("%q has no central PackageVersion, so restore fails (NU1010); add a PackageVersion to %s first", packageID, ProjectCPMTarget(project))
 	case "NU1013":
 		return fmt.Errorf("%s sets VersionOverride on %q while CentralPackageVersionOverrideEnabled is false, so restore fails (NU1013); remove the VersionOverride or enable overrides", project.FileName, packageID)
+	}
+	return nil
+}
+
+// SDKPackageError refuses to change a package an SDK declares, or whose
+// version an SDK's own file sets: those files are the SDK package's, in
+// the NuGet global packages folder, not the project's.
+type SDKPackageError struct {
+	Package string
+	SDK     msbuild.SDK
+	// Version is set when only the version comes from the SDK.
+	Version bool
+}
+
+func (e SDKPackageError) Error() string {
+	if e.Version {
+		return fmt.Sprintf("the version of %s is set by the %s %s SDK; change it with the property the SDK reads, or with the SDK's version in global.json", e.Package, e.SDK.Name, e.SDK.Version)
+	}
+	return fmt.Sprintf("%s is added by the %s %s SDK; the SDK's version in global.json, or a property it reads, decides it", e.Package, e.SDK.Name, e.SDK.Version)
+}
+
+// declarationSDK is the SDK whose files declare packageID's reference.
+func declarationSDK(project *msbuild.ParsedProject, packageID string) (msbuild.SDK, bool) {
+	declaration := project.Declarations[strings.ToLower(packageID)]
+	if declaration.SDK == "" {
+		return msbuild.SDK{}, false
+	}
+	for _, sdk := range project.SDKs {
+		if strings.EqualFold(sdk.Name, declaration.SDK) {
+			return sdk, true
+		}
+	}
+	return msbuild.SDK{Name: declaration.SDK}, true
+}
+
+// sdkProblem refuses a change to a package an SDK declares or versions.
+func sdkProblem(project *msbuild.ParsedProject, packageID string) error {
+	if sdk, ok := declarationSDK(project, packageID); ok {
+		return SDKPackageError{Package: packageID, SDK: sdk}
+	}
+	for _, site := range project.Versions[strings.ToLower(packageID)].Sites {
+		if sdk, ok := project.SDKOf(site.File); ok {
+			return SDKPackageError{Package: packageID, SDK: sdk, Version: true}
+		}
 	}
 	return nil
 }

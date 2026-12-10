@@ -192,6 +192,8 @@ type PackageDeclaration struct {
 	// Problem is a restore error for this reference, such as NU1008 for a
 	// Version on a centrally managed reference. Version edits are refused.
 	Problem string
+	// SDK names the SDK whose own files declare the reference (Package.SDK).
+	SDK string
 }
 
 // PackageDownload is a restore-only PackageDownload item. It is shown but
@@ -296,6 +298,20 @@ type ParsedProject struct {
 	// Audit is the project's NuGetAudit, NuGetAuditLevel, and
 	// NuGetAuditSuppress configuration.
 	Audit ProjectAudit
+
+	// SDKs are the SDKs from NuGet packages static evaluation read, whose
+	// files declare packages the project does not own (Evaluation.SDKs).
+	SDKs []SDK
+}
+
+// SDKOf returns the SDK whose package holds path, if any.
+func (pp *ParsedProject) SDKOf(path string) (SDK, bool) {
+	for _, sdk := range pp.SDKs {
+		if sdk.Owns(path) {
+			return sdk, true
+		}
+	}
+	return SDK{}, false
 }
 
 // SourceFileForPackage returns the file path where pkgName is defined.
@@ -426,7 +442,7 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		result.PackageSources[key] = owner(versionOwner)
 		result.Declarations[key] = PackageDeclaration{
 			ReferenceOwner: owner(pkg.ReferenceOwner), VersionOwner: owner(pkg.VersionOwner), VersionSource: pkg.VersionSource,
-			Global: pkg.Global, Conditional: pkg.Conditional, Duplicate: pkg.Duplicate, Problem: pkg.Problem,
+			Global: pkg.Global, Conditional: pkg.Conditional, Duplicate: pkg.Duplicate, Problem: pkg.Problem, SDK: pkg.SDK,
 		}
 	}
 	for _, use := range uses {
@@ -447,7 +463,7 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		result.PackageSources[key] = owner(versionOwner)
 		result.Declarations[key] = PackageDeclaration{
 			ReferenceOwner: owner(use.ReferenceOwner), VersionOwner: owner(use.VersionOwner), VersionSource: use.VersionSource,
-			Global: use.Global, Conditional: true, Problem: use.Problem,
+			Global: use.Global, Conditional: true, Problem: use.Problem, SDK: use.SDK,
 		}
 	}
 	for key, versions := range result.Versions {
@@ -481,6 +497,14 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 	result.RestoreSources, result.RestoreAdditionalProjectSources = restoreSourceProperties(filePath, evaluation)
 	result.Audit = AuditSettings(filePath, evaluation)
 	result.AddTargets = addTargets(evaluation, result.FileName)
+	result.SDKs = evaluation.SDKs
+	for _, e := range inner {
+		for _, sdk := range e.SDKs {
+			if !slices.ContainsFunc(result.SDKs, func(known SDK) bool { return strings.EqualFold(known.Name, sdk.Name) }) {
+				result.SDKs = append(result.SDKs, sdk)
+			}
+		}
+	}
 
 	if len(result.DiscoveryErrors) > 0 {
 		return nil, fmt.Errorf("incomplete package discovery for %s: %w", filePath, errors.Join(result.DiscoveryErrors...))

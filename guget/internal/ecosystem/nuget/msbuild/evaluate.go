@@ -91,6 +91,9 @@ const (
 	ImportDirectoryBuildTargets
 	ImportCustomBuildProps
 	ImportCustomBuildTargets
+	// ImportSDK is the Sdk.props or Sdk.targets of an SDK that comes as a
+	// NuGet package (SDK).
+	ImportSDK
 )
 
 // Import is one file imported during evaluation, in evaluation order.
@@ -142,6 +145,9 @@ type Package struct {
 	// a property no file defines; Sites then holds the rest.
 	Sites     []Site
 	Unwritten string
+	// SDK names the SDK whose own files declare the reference, such as
+	// MSTest.Sdk, or is empty for a reference the project's files declare.
+	SDK string
 }
 
 // CentralVersion is the effective PackageVersion for an ID (first wins).
@@ -202,6 +208,9 @@ type Evaluation struct {
 	// AuditSuppressions are the NuGetAuditSuppress items, in order.
 	AuditSuppressions []AuditSuppression
 	UsesSDK           bool
+	// SDKs are the SDKs from NuGet packages whose files were read, in the
+	// order they were first imported.
+	SDKs []SDK
 	// Reasons explains why MSBuild evaluation could differ from this result.
 	// It is conservative: using an SDK, a condition, or an import is a reason.
 	Reasons []string
@@ -242,14 +251,74 @@ func (e *Evaluation) Property(name string) (text string, known bool, set bool) {
 
 // TargetFrameworks returns the project's frameworks: the final
 // TargetFrameworks or TargetFramework value, or every value assigned anywhere
-// when neither is known.
+// when neither is known. A project that sets neither, such as an old-style
+// .NET Framework project, has the one its TargetFrameworkIdentifier and
+// TargetFrameworkVersion name (legacyFramework).
 func (e *Evaluation) TargetFrameworks() []string {
 	for _, name := range []string{"TargetFrameworks", "TargetFramework"} {
 		if text, known, set := e.Property(name); set && known && strings.TrimSpace(text) != "" {
 			return splitList(text)
 		}
 	}
-	return append([]string(nil), e.frameworks...)
+	if len(e.frameworks) > 0 {
+		return append([]string(nil), e.frameworks...)
+	}
+	if framework := e.legacyFramework(); framework != "" {
+		return []string{framework}
+	}
+	return nil
+}
+
+// legacyFramework is the framework of a project that names it by
+// TargetFrameworkVersion (v4.6.1) and TargetFrameworkIdentifier, which
+// Microsoft.Common.CurrentVersion.targets defaults to .NETFramework, with
+// any TargetFrameworkProfile: its short name, such as net461, when it has
+// one, else its full name. It is "" when the version is unknown.
+func (e *Evaluation) legacyFramework() string {
+	version, known, set := e.Property("TargetFrameworkVersion")
+	version = strings.TrimSpace(version)
+	if !set || !known || version == "" {
+		return ""
+	}
+	identifier := ".NETFramework"
+	if text, known, set := e.Property("TargetFrameworkIdentifier"); set {
+		if !known {
+			return ""
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			identifier = text
+		}
+	}
+	profile := ""
+	if text, known, set := e.Property("TargetFrameworkProfile"); set && known {
+		profile = strings.TrimSpace(text)
+	}
+	return frameworkMoniker(identifier, version, profile)
+}
+
+// frameworkMoniker names a framework by identifier, version (v4.6.1 or
+// 4.6.1) and profile: net461, netstandard2.0, netcoreapp3.1, net8.0, or
+// the full name for any other identifier or a profile.
+func frameworkMoniker(identifier, version, profile string) string {
+	number := strings.TrimPrefix(strings.TrimPrefix(version, "v"), "V")
+	if profile == "" || strings.EqualFold(identifier, ".NETFramework") && strings.EqualFold(profile, "Client") {
+		switch strings.ToLower(identifier) {
+		case ".netframework":
+			return "net" + strings.ReplaceAll(number, ".", "")
+		case ".netstandard":
+			return "netstandard" + number
+		case ".netcoreapp":
+			if major, _, _ := strings.Cut(number, "."); len(major) == 1 && major < "5" {
+				return "netcoreapp" + number
+			}
+			return "net" + number
+		}
+	}
+	name := identifier + ",Version=v" + number
+	if profile != "" {
+		name += ",Profile=" + profile
+	}
+	return name
 }
 
 type itemElement struct {
@@ -276,6 +345,9 @@ type evaluator struct {
 	strict      bool // only reserved properties are known (ImportPath)
 	globals     map[string]string
 	lists       map[string][]*item // the items after the item pass, by type
+	// dotnetSDK is set once a .NET SDK flavor's props are imported: its
+	// implicit references apply (implicitReferences).
+	dotnetSDK bool
 }
 
 // Evaluate statically evaluates the project at projectPath. It returns an
@@ -409,14 +481,13 @@ func (e *evaluator) fileAbove(file, start string) (dir, path string) {
 }
 
 func (e *evaluator) evaluateProject(root *node) {
-	sdk := strings.TrimSpace(root.attrValue("Sdk")) != ""
+	sdks := projectSDKs(root)
+	sdk := len(sdks) > 0
 	explicitProps, explicitTargets := false, false
 	var visit func(*node)
 	visit = func(parent *node) {
 		for _, child := range parent.children {
 			switch child.name {
-			case "Sdk":
-				sdk = true
 			case "ImportGroup":
 				visit(child)
 			case "Import":
@@ -430,20 +501,46 @@ func (e *evaluator) evaluateProject(root *node) {
 		}
 	}
 	visit(root)
-	e.result.UsesSDK = sdk
-	if sdk {
-		e.reason("SDK imports are not read statically")
+	e.result.UsesSDK = sdk || explicitProps && hasSDKImport(root)
+	if e.result.UsesSDK {
+		e.reason("the .NET SDK's own imports are not read statically")
+	}
+	// MSBuild imports each SDK's Sdk.props before the project and its
+	// Sdk.targets after it, in the order the project names them.
+	for _, ref := range sdks {
+		e.sdkImport(ref, "Sdk.props", isTrue)
 	}
 	// A project without an SDK or common imports never imports the Directory
 	// files in MSBuild. Earlier guget versions treated such projects as if they
 	// did; keep that so plain project files stay usable.
-	if sdk || !explicitProps {
+	if !sdk && !explicitProps {
 		e.implicitProps()
 	}
 	e.walk(e.projectPath, root, isTrue)
-	if sdk || !explicitTargets {
+	for _, ref := range sdks {
+		e.sdkImport(ref, "Sdk.targets", isTrue)
+	}
+	if !sdk && !explicitTargets {
 		e.implicitTargets()
 	}
+}
+
+// hasSDKImport reports whether the project imports an SDK's files itself
+// (<Import Project="Sdk.props" Sdk="..."/>).
+func hasSDKImport(root *node) bool {
+	for _, child := range root.children {
+		switch child.name {
+		case "Import":
+			if strings.TrimSpace(child.attrValue("Sdk")) != "" {
+				return true
+			}
+		case "ImportGroup":
+			if hasSDKImport(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // implicitImportPoint recognizes the imports that bring in the common props
@@ -635,21 +732,33 @@ var ownershipPrefixes = []string{
 }
 
 func (e *evaluator) importElement(file string, element *node, context truth) {
-	switch implicitImportPoint(element) {
-	case "props":
-		e.implicitProps()
-		return
-	case "targets":
-		e.implicitTargets()
-		return
-	case "sdk":
-		e.gap("SDK import %q in %s is not read statically", element.attrValue("Project"), filepath.Base(file))
-		return
-	}
 	dir := filepath.Dir(file)
 	condition := context.and(e.scope(file).evaluateCondition(element.attrValue("Condition"), dir))
 	if strings.TrimSpace(element.attrValue("Condition")) != "" {
 		e.reason("conditions in %s are evaluated statically", filepath.Base(file))
+	}
+	if name := strings.TrimSpace(element.attrValue("Sdk")); name != "" {
+		// An undecided condition imports the SDK's files, as before
+		// SDKs were read: the common imports are what most projects
+		// need from them.
+		ref := sdkReference{name: name, version: strings.TrimSpace(element.attrValue("Version"))}
+		if condition == unknown {
+			condition = isTrue
+		}
+		e.sdkImport(ref, strings.TrimSpace(element.attrValue("Project")), condition)
+		return
+	}
+	switch implicitImportPoint(element) {
+	case "props":
+		if condition != isFalse {
+			e.implicitProps()
+		}
+		return
+	case "targets":
+		if condition != isFalse {
+			e.implicitTargets()
+		}
+		return
 	}
 	e.reason("%s imports other files", filepath.Base(file))
 	if condition == isFalse {

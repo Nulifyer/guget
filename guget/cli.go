@@ -1028,7 +1028,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			return "", false
 		}
 		for _, use := range project.Uses {
-			if use.Implicit || !matches(use.ID) {
+			if !matches(use.ID) {
 				continue
 			}
 			uses := []string{use.Framework}
@@ -1044,13 +1044,17 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				versionOwner = versions.Sites[0].File
 			}
 			support := nuget.UpdateSupport(project, use.ID)
+			if use.Implicit {
+				// The .NET SDK's own reference, such as NETStandard.Library.
+				support = ecosystem.EditSupport{Reason: implicitEditReason}
+			}
 			for _, framework := range uses {
 				row := newPackageRow(project, use.ID, framework)
 				row.RequestedExpression = stringPtr(use.Version)
 				resolved := ""
 				if restored {
 					version, found := resolvedIn(use.ID, framework)
-					if !found {
+					if !found && !use.Implicit {
 						partial = true
 						warnings = append(warnings, fmt.Sprintf("%s: resolved version for %s (%s) is missing; restore metadata is incomplete", project.FileName, use.ID, framework))
 					}
@@ -1058,7 +1062,7 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 				}
 				row.ResolvedVersion = stringPtr(resolved)
 				row.setOwners(paths.show(use.ReferenceOwner), paths.show(versionOwner))
-				row.Direct = true
+				row.Direct, row.Implicit = true, use.Implicit
 				row.EditSupported, row.EditReason = support.Supported, stringPtr(support.Reason)
 				row.Locked = msbuild.IsExactLock(use.Version)
 				row.Held = !row.Locked && nugetversion.Held(use.Version)
@@ -1104,6 +1108,10 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 
 // restoredOnlyReason says why a reference only the restore records cannot
 // be edited.
+// implicitEditReason is why a reference the .NET SDK adds itself, such as
+// NETStandard.Library for .NET Standard 2.0, is read-only.
+const implicitEditReason = "implicit SDK reference is read-only"
+
 const restoredOnlyReason = "not declared in the project's files: something outside them, such as an MSBuild SDK package, adds it"
 
 // restoredOnlyRows are the packages the last restore of project, whose

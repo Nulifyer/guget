@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+
+	nugetframework "github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 )
 
 // value is an evaluated property value. Known is false when the text depends
@@ -114,9 +117,58 @@ func (s scope) evaluateReference(inner string) value {
 		return s.callStatic(inner)
 	}
 	if !isPropertyName(inner) {
-		return value{} // instance methods such as $(Name.Trim()) are not modeled
+		return s.callMethod(inner)
 	}
 	return s.property(inner)
+}
+
+// callMethod evaluates Name.Method(arguments), a string method called on a
+// property's value, for the methods conditions commonly use:
+// $(MSBuildProjectName.EndsWith('Tests')), $(TargetFramework.StartsWith('net4')).
+// Any other expression is unknown.
+func (s scope) callMethod(inner string) value {
+	dot := strings.Index(inner, ".")
+	if dot < 0 || !isPropertyName(strings.TrimSpace(inner[:dot])) {
+		return value{}
+	}
+	rest := strings.TrimSpace(inner[dot+1:])
+	open := strings.Index(rest, "(")
+	if open < 0 || matchParen(rest, open) != len(rest)-1 {
+		return value{}
+	}
+	method := strings.ToLower(strings.TrimSpace(rest[:open]))
+	var args []string
+	for _, raw := range splitArguments(rest[open+1 : len(rest)-1]) {
+		arg := s.expand(unquote(raw))
+		if !arg.Known {
+			return value{}
+		}
+		args = append(args, arg.Text)
+	}
+	target := s.property(strings.TrimSpace(inner[:dot]))
+	if !target.Known {
+		return value{}
+	}
+	text := target.Text
+	switch {
+	case len(args) == 1 && method == "startswith":
+		return boolValue(strings.HasPrefix(text, args[0]))
+	case len(args) == 1 && method == "endswith":
+		return boolValue(strings.HasSuffix(text, args[0]))
+	case len(args) == 1 && method == "contains":
+		return boolValue(strings.Contains(text, args[0]))
+	case len(args) == 1 && method == "equals":
+		return boolValue(text == args[0])
+	case len(args) == 0 && (method == "tolower" || method == "tolowerinvariant"):
+		return value{Text: strings.ToLower(text), Known: true}
+	case len(args) == 0 && (method == "toupper" || method == "toupperinvariant"):
+		return value{Text: strings.ToUpper(text), Known: true}
+	case len(args) == 0 && method == "trim":
+		return value{Text: strings.TrimSpace(text), Known: true}
+	case len(args) == 2 && method == "replace" && args[0] != "":
+		return value{Text: strings.ReplaceAll(text, args[0], args[1]), Known: true}
+	}
+	return value{}
 }
 
 func (s scope) property(name string) value {
@@ -138,7 +190,10 @@ func (s scope) property(name string) value {
 	if v, ok := s.eval.lookupEnv(name); ok {
 		return value{Text: v, Known: true}
 	}
-	if defaultEmpty[strings.ToLower(name)] {
+	if defaultEmpty[strings.ToLower(name)] || s.eval.inSDK(s.thisFile) {
+		// An SDK package's own files are read after the .NET SDK's props
+		// (sdkProps), and read their own switches with '$(Name)' == ''
+		// defaults: a property no file set is empty there.
 		return value{Text: "", Known: true}
 	}
 	return value{}
@@ -190,6 +245,12 @@ func init() {
 		"CustomBeforeDirectoryBuildTargets", "CustomAfterDirectoryBuildTargets",
 		"RestorePackagesWithLockFile", "RestoreLockedMode", "NuGetLockFilePath",
 		"RestoreSources", "RestoreAdditionalProjectSources",
+		// The project sets its frameworks; no SDK file does. NuGet sets
+		// TargetFramework globally for each framework of a multi-targeted
+		// project, so where none is set it is empty: in an outer
+		// evaluation, in Directory.Build.props before the project sets it,
+		// and in an old-style project that names TargetFrameworkVersion.
+		"TargetFramework", "TargetFrameworks",
 	} {
 		defaultEmpty[strings.ToLower(name)] = true
 	}
@@ -287,6 +348,9 @@ func (s scope) callStatic(call string) value {
 			return value{}
 		}
 		return boolValue(strings.EqualFold(args[0], osPlatform()))
+	case "msbuild::gettargetframeworkidentifier", "msbuild::gettargetframeworkversion",
+		"msbuild::gettargetplatformidentifier", "msbuild::gettargetplatformversion":
+		return frameworkFunction(method, args)
 	case "msbuild::isosunixlike":
 		if len(args) != 0 {
 			return value{}
@@ -294,6 +358,38 @@ func (s scope) callStatic(call string) value {
 		return boolValue(runtime.GOOS != "windows")
 	}
 	return value{}
+}
+
+// frameworkFunction evaluates MSBuild's functions that take a target
+// framework apart, which parse it as NuGet does
+// (msbuild IntrinsicFunctions.cs, NuGetFrameworkWrapper): its identifier
+// (.NETCoreApp), version (8.0), platform (windows) and platform version.
+// An empty framework gives empty text.
+func frameworkFunction(method string, args []string) value {
+	if len(args) < 1 || len(args) > 2 {
+		return value{}
+	}
+	minParts := 2
+	if len(args) == 2 {
+		n, err := strconv.Atoi(strings.TrimSpace(args[1]))
+		if err != nil || n < 1 || n > 4 {
+			return value{}
+		}
+		minParts = n
+	}
+	if strings.TrimSpace(args[0]) == "" {
+		return value{Text: "", Known: true}
+	}
+	tf := nugetframework.ParseTargetFramework(args[0])
+	switch method {
+	case "gettargetframeworkidentifier":
+		return value{Text: tf.Framework, Known: true}
+	case "gettargetframeworkversion":
+		return value{Text: tf.VersionText(minParts), Known: true}
+	case "gettargetplatformidentifier":
+		return value{Text: tf.Platform, Known: true}
+	}
+	return value{Text: tf.PlatformVersionText(minParts), Known: true}
 }
 
 // osPlatform is the name MSBuild's IsOSPlatform gives this machine's

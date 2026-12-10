@@ -2,6 +2,7 @@ package msbuild
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -423,6 +424,9 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			PrivateAssets: reference.metadata("PrivateAssets").Text,
 			Implicit:      strings.EqualFold(reference.metadata("IsImplicitlyDefined").Text, "true"),
 		}
+		if sdk, ok := result.SDKOf(reference.file); ok {
+			pkg.SDK = sdk.Name
+		}
 		if pkg.Duplicate {
 			e.reason("PackageReference %s is declared more than once (NU1504)", reference.id)
 		}
@@ -473,6 +477,9 @@ func (e *evaluator) finish(lists map[string][]*item) {
 		result.References = append(result.References, pkg)
 	}
 
+	if implicit, ok := e.implicitReference(); ok && !slices.ContainsFunc(result.References, func(p Package) bool { return strings.EqualFold(p.ID, implicit.ID) }) {
+		result.References = append(result.References, implicit)
+	}
 	for _, download := range lists[typeDownload] {
 		m := download.metadata("Version")
 		result.Downloads = append(result.Downloads, Download{ID: download.id, Version: m.Text, Owner: download.file, Conditional: download.conditional || m.conditional})

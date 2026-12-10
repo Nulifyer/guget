@@ -236,6 +236,9 @@ func importedFiles(projects []*msbuild.ParsedProject) ([]*msbuild.ParsedProject,
 			if !strings.EqualFold(filepath.Ext(owner), ".props") {
 				continue
 			}
+			if _, sdk := project.SDKOf(owner); sdk {
+				continue // an SDK's own file is not the workspace's
+			}
 			abs, err := filepath.Abs(owner)
 			if err != nil || seen[abs] {
 				continue
@@ -503,6 +506,9 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 	if declaration.Problem != "" {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Restore error", Text: declaration.Problem})
 	}
+	if sdk, ok := declarationSDK(p, ref.Name); ok {
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "SDK", Text: "added by the " + sdk.Name + " " + sdk.Version + " SDK, not by the project's files"})
+	}
 	dep.Edit = UpdateSupport(p, ref.Name)
 	return dep
 }
@@ -512,6 +518,9 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 // error is refused, and so is a version no file writes literally.
 func UpdateSupport(p *msbuild.ParsedProject, name string) ecosystem.EditSupport {
 	declaration := p.Declarations[strings.ToLower(name)]
+	if err := sdkProblem(p, name); err != nil {
+		return ecosystem.EditSupport{Reason: err.Error()}
+	}
 	if err := declarationProblem(p, name); err != nil {
 		return ecosystem.EditSupport{Reason: err.Error()}
 	}
