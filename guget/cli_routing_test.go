@@ -37,7 +37,7 @@ func TestTUIHelpIsDeterministicAndNamesCommands(t *testing.T) {
 		resetCLIParserForTest(t)
 		registerCLIFlags(effectiveSettings())
 		oldEpilogue := usageEpilogue
-		usageEpilogue = tuiUsageEpilogue()
+		usageEpilogue = tuiUsageEpilogue
 		t.Cleanup(func() { usageEpilogue = oldEpilogue })
 		reader, writer, err := os.Pipe()
 		if err != nil {
@@ -57,7 +57,7 @@ func TestTUIHelpIsDeterministicAndNamesCommands(t *testing.T) {
 			t.Fatalf("TUI help changed between runs:\n%s\n---\n%s", first, again)
 		}
 	}
-	if !strings.Contains(first, "Commands: list, show") || strings.Index(first, "include-ignored") > strings.Index(first, "no-color") {
+	if !strings.Contains(first, "Commands:\n  list, show") || strings.Index(first, "include-ignored") > strings.Index(first, "no-color") {
 		t.Fatalf("help=%s", first)
 	}
 }
@@ -87,7 +87,7 @@ func TestCLIAliasesRouteToTheirVerbs(t *testing.T) {
 		if got == nil || strings.Join(resolved, " ") != want[alias.Name]+" --project . X" {
 			t.Errorf("resolve %s = %q", alias.Name, resolved)
 		}
-		if !strings.Contains(strings.Join(strings.Fields(cliUsage()), " "), alias.Name+" = "+want[alias.Name]) {
+		if !strings.Contains(strings.Join(strings.Fields(cliUsage()), " "), " "+alias.Name+" "+want[alias.Name]+" ") {
 			t.Errorf("guget help does not list alias %s", alias.Name)
 		}
 		if !strings.Contains(verbHelp(lookupCLIVerb(alias.Verb)), alias.Name) {

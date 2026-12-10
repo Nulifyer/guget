@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +33,9 @@ type cliFlagSpec struct {
 	// well as repeated flags.
 	List  bool
 	Short string // deliberate alias such as "h" for --help
+	// Group is the help section the flag is listed in; empty takes the
+	// group flagGroups gives its name.
+	Group string
 }
 
 func (f cliFlagSpec) takesValue() bool { return f.Value != "" }
@@ -63,14 +65,21 @@ func (p cliPositionalSpec) choices() []string {
 // cliVerbSpec owns one command's contract: synopsis, positionals, flags,
 // validation, and the row fields its templates may reference.
 type cliVerbSpec struct {
-	Name        string
-	Order       int    // position in command listings
-	Label       string // command listing label; defaults to the name and positionals
-	Summary     string
+	Name    string
+	Order   int    // position in command listings
+	Label   string // command listing label; defaults to the name and positionals
+	Summary string
+	// Group is the heading guget help lists the command under.
+	Group string
+	// Description opens the command's help: what it does, in a few lines.
+	// Detail goes in Topics. An empty Description is the Summary.
 	Description string
 	Positionals []cliPositionalSpec
 	Flags       []cliFlagSpec
-	Notes       []string
+	// Topics are the command's own help sections, after its options.
+	Topics []helpTopic
+	// Exits are the exit statuses the command's help explains.
+	Exits []helpRow
 	// Validate checks flag combinations before any workspace or network work.
 	// Its errors are usage errors.
 	Validate func(*cliInvocation) error
@@ -162,9 +171,9 @@ var (
 	flagNoHeaders = cliFlagSpec{Name: "no-headers",
 		Description: "omit the header row of table, tsv, and table template output"}
 	flagNoColor = cliFlagSpec{Name: "no-color",
-		Description: "accepted for symmetry with the TUI; no effect on CLI output, which is never colored"}
+		Description: "print this help without color; other CLI output is never colored"}
 	flagHelp         = cliFlagSpec{Name: "help", Short: "h", Description: "show this help"}
-	flagUpdateTarget = cliFlagSpec{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets,
+	flagUpdateTarget = cliFlagSpec{Name: "update-target", Value: "TARGET", Kind: valueChoice, Choices: updateTargets, Group: groupFilter,
 		Description: "update-target policy: compatible-stable, compatible, or stable", Default: "the update-target setting"}
 )
 
@@ -306,7 +315,7 @@ func parseVerbArgs(spec *cliVerbSpec, argv []string) (cliArgs, error) {
 		if maxArgs == 0 {
 			return cliArgs{}, fmt.Errorf("guget %s does not accept arguments; got %q", spec.Name, strings.Join(parsed.positionals, " "))
 		}
-		return cliArgs{}, fmt.Errorf("wrong number of arguments\n%s", verbSynopsis(spec))
+		return cliArgs{}, fmt.Errorf("wrong number of arguments\nUsage: %s", verbSynopsis(spec))
 	}
 	for i, value := range parsed.positionals {
 		if positional := spec.Positionals[i]; positional.Kind == valueChoice && len(positional.After) == 0 && !containsFold(positional.choices(), value) {
@@ -386,176 +395,6 @@ func (r *cliRuntime) prepareInvocation(spec *cliVerbSpec, argv []string) (*cliIn
 		}
 	}
 	return inv, nil
-}
-
-func verbSynopsis(spec *cliVerbSpec) string {
-	var b strings.Builder
-	b.WriteString("Usage: guget ")
-	b.WriteString(spec.Name)
-	for _, positional := range spec.Positionals {
-		if positional.Optional {
-			fmt.Fprintf(&b, " [%s]", positional.Name)
-		} else {
-			fmt.Fprintf(&b, " %s", positional.Name)
-		}
-	}
-	if len(spec.Flags) > 0 {
-		b.WriteString(" [options]")
-	}
-	b.WriteString("\n")
-	return b.String()
-}
-
-// verbHelp renders `guget VERB --help` and `guget help VERB`.
-func verbHelp(spec *cliVerbSpec) string {
-	var b strings.Builder
-	b.WriteString(verbSynopsis(spec))
-	b.WriteString("\n")
-	description := spec.Description
-	if description == "" {
-		description = strings.ToUpper(spec.Summary[:1]) + spec.Summary[1:] + "."
-	}
-	b.WriteString(wrapHelp(description, 0))
-	if aliases := aliasHelp(spec.Name); aliases != "" {
-		b.WriteString("\n")
-		b.WriteString(wrapHelp(aliases, 0))
-	}
-	if table := ecosystemHelp(spec.Name); table != "" {
-		b.WriteString("\n")
-		b.WriteString(table)
-	}
-	if keys := tuiHelp(spec.Name); keys != "" {
-		b.WriteString("\n")
-		b.WriteString(wrapHelp(keys, 0))
-	}
-	// The --format example names a field this verb's rows have.
-	example := "{{.package}}"
-	if spec.Row != nil {
-		if keys := cliRowKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": true}, values: map[string][]string{}}})); len(keys) > 0 && !slices.Contains(keys, "package") {
-			example = "{{." + keys[0] + "}}"
-		}
-	}
-	if len(spec.Flags) > 0 {
-		b.WriteString("\nOptions:\n")
-		width := 0
-		labels := make([]string, len(spec.Flags))
-		for i, flag := range spec.Flags {
-			labels[i] = flagLabel(flag)
-			width = max(width, len(labels[i]))
-		}
-		for i, flag := range spec.Flags {
-			text := strings.ReplaceAll(flag.Description, "{{.package}}", example)
-			if flag.Repeatable {
-				text += " (repeatable)"
-			}
-			if flag.Default != "" && flag.Default != "none" {
-				text += " (default: " + flag.Default + ")"
-			}
-			lines := wrapText(text, max(30, 78-width-4))
-			for j, line := range lines {
-				label := ""
-				if j == 0 {
-					label = labels[i]
-				}
-				fmt.Fprintf(&b, "  %-*s  %s\n", width, label, line)
-			}
-		}
-	}
-	for _, note := range spec.Notes {
-		b.WriteString("\n")
-		b.WriteString(wrapHelp(note, 0))
-	}
-	if spec.hasFlag("format") && spec.Row != nil {
-		b.WriteString("\n")
-		b.WriteString(wrapHelp("Templates: --format '"+example+"' prints one line per row, and a 'table ' prefix adds an aligned header row. Type \\t for a tab. Template fields are the JSON keys of one row; null prints as empty text. Funcs: json, join, lower, upper.", 0))
-		rowKeys := func(dryRun bool) []string {
-			return cliRowKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": dryRun}, values: map[string][]string{}}}))
-		}
-		applyKeys, dryRunKeys := rowKeys(false), rowKeys(true)
-		b.WriteString("\n")
-		if strings.Join(applyKeys, ",") == strings.Join(dryRunKeys, ",") {
-			b.WriteString(wrapHelp("Fields: "+strings.Join(applyKeys, ", ")+".", 0))
-		} else {
-			b.WriteString(wrapHelp("Fields with --dry-run: "+strings.Join(dryRunKeys, ", ")+".", 0))
-			b.WriteString(wrapHelp("Fields when applying: "+strings.Join(applyKeys, ", ")+".", 0))
-		}
-	}
-	return b.String()
-}
-
-func flagLabel(flag cliFlagSpec) string {
-	label := "--" + flag.Name
-	if flag.takesValue() {
-		label += " " + flag.Value
-	}
-	if flag.Short != "" {
-		label = "-" + flag.Short + ", " + label
-	}
-	return label
-}
-
-func wrapHelp(text string, indent int) string {
-	var b strings.Builder
-	for _, paragraph := range strings.Split(text, "\n") {
-		if strings.TrimSpace(paragraph) == "" {
-			b.WriteString("\n")
-			continue
-		}
-		if strings.HasPrefix(paragraph, "  ") {
-			b.WriteString(paragraph + "\n")
-			continue
-		}
-		for _, line := range wrapText(paragraph, 78-indent) {
-			b.WriteString(strings.Repeat(" ", indent) + line + "\n")
-		}
-	}
-	return b.String()
-}
-
-// cliUsage is `guget help`: every command, then a short note on the TUI.
-func cliUsage() string {
-	var b strings.Builder
-	b.WriteString("Usage: guget <command> [options]\n       guget [TUI options] [DIRECTORY]\n\nCommands:\n")
-	specs := cliVerbsInOrder()
-	width := 0
-	labels := make([]string, len(specs))
-	for i, spec := range specs {
-		label := spec.Name
-		for _, positional := range spec.Positionals {
-			if positional.Optional {
-				label += " [" + positional.Name + "]"
-			} else {
-				label += " " + positional.Name
-			}
-		}
-		if spec.Label != "" {
-			label = spec.Label
-		}
-		labels[i] = label
-		width = max(width, len(label))
-	}
-	for i, spec := range specs {
-		fmt.Fprintf(&b, "  %-*s  %s\n", width, labels[i], spec.Summary)
-	}
-	b.WriteString("\n")
-	b.WriteString(wrapHelp(aliasSummary(), 0))
-	b.WriteString(`
-Run "guget help COMMAND" or "guget COMMAND --help" for a command's options.
-Options such as --project, --include-ignored, and --no-color may also appear
-before the command.
-
-Without a command, guget starts the interactive TUI in DIRECTORY or the current
-directory. TUI options include --project, --select, --theme, --sort-by,
---no-mouse, --no-color, --log-file, --verbose, --no-update-check, and
---include-ignored.
-Run "guget --help" for the full TUI option list.
-`)
-	return b.String()
-}
-
-// tuiUsageEpilogue ends `guget --help` with the CLI commands.
-func tuiUsageEpilogue() string {
-	return wrapHelp("Commands: "+strings.Join(cliVerbNames(), ", ")+". "+aliasSummary()+" Run \"guget help\" for the command-line interface or \"guget help COMMAND\" for one command.", 0)
 }
 
 // cliGlobalValueFlags lists long flags that take a separate value when they

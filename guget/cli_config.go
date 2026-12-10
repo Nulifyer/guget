@@ -16,16 +16,14 @@ var configArgCounts = map[string]int{"path": 0, "show": 0, "get": 1, "set": 2, "
 
 func init() {
 	registerCLIVerb(cliVerbSpec{
-		Name: "config", Order: 85, Label: "config SUBCOMMAND", Summary: "show or change user settings (path, show, get, set, unset)",
-		Description: `Show or change the user settings file.
-
-  path            print the settings file location
-  show            list every setting with its value and source (env, file, or default)
-  get KEY         print a setting's effective value
-  set KEY VALUE   validate VALUE and store it in the settings file
-  unset KEY       remove KEY from the settings file
-
-Command-line flags override the environment, which overrides the file. --format, --output, and --no-headers apply to show.`,
+		Name: "config", Order: 85, Group: verbGroupOther, Label: "config SUBCOMMAND", Summary: "show or change user settings (path, show, get, set, unset)",
+		Description: "Show or change the user settings file. Command-line flags override the environment, which overrides the file.",
+		Topics: []helpTopic{{"Subcommands", "  path\tprint the settings file location\n" +
+			"  show\tlist every setting with its value and source (env, file, or default)\n" +
+			"  get KEY\tprint a setting's effective value\n" +
+			"  set KEY VALUE\tvalidate VALUE and store it in the settings file\n" +
+			"  unset KEY\tremove KEY from the settings file\n" +
+			"--format, --output, and --no-headers apply to show."}},
 		Positionals: []cliPositionalSpec{
 			{Name: "SUBCOMMAND", Kind: valueChoice, Choices: configSubcommands, Unknown: "unknown config subcommand %q"},
 			{Name: "KEY", Optional: true, Kind: valueChoice, ChoicesFunc: settingNames, After: []string{"get", "set", "unset"}},

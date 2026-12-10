@@ -73,7 +73,7 @@ var flagEcosystem = cliFlagSpec{Name: "ecosystem", Value: "ID", Repeatable: true
 
 func init() {
 	registerCLIVerb(cliVerbSpec{
-		Name: "detect", Order: 85, Summary: "report the package ecosystems in the workspace",
+		Name: "detect", Order: 85, Group: verbGroupInspect, Summary: "report the package ecosystems in the workspace",
 		Description: "List every project guget recognizes, by ecosystem, without network access or package managers. Editors use it to decide which features to enable.",
 		Flags:       joinFlags(workspaceFlags(), outputFlags(), tailFlags()),
 		Row:         func(*cliInvocation) any { return detectProject{} },

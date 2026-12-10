@@ -69,7 +69,7 @@ func settingKeys() []userconfig.Key {
 		},
 		{
 			Name: settingColor, Kind: userconfig.Bool, Default: "true",
-			Description: "colored TUI output (false is --no-color)",
+			Description: "colored TUI and help output (false is --no-color)",
 			// https://no-color.org: any non-empty value disables color.
 			Aliases: []userconfig.EnvAlias{{Name: "NO_COLOR", Map: func(string) (string, bool) { return "false", true }}},
 		},

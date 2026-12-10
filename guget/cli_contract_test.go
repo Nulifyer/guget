@@ -136,7 +136,7 @@ func TestHelpBehavesTheSameForEveryVerb(t *testing.T) {
 
 func TestSearchHelpShowsDefaultTimeoutAndNoColorNote(t *testing.T) {
 	help := verbHelp(lookupCLIVerb("search"))
-	if !strings.Contains(help, "(default: 30s)") || !strings.Contains(help, "--no-color") || !strings.Contains(flagNoColor.Description, "no effect on CLI output") {
+	if !strings.Contains(help, "(default: 30s)") || !strings.Contains(help, "--no-color") || !strings.Contains(flagNoColor.Description, "other CLI output is never colored") {
 		t.Fatalf("help=%s", help)
 	}
 	if !strings.Contains(cliUsage(), "--theme") {

@@ -211,13 +211,15 @@ func registerCLIFlags(settings Settings) {
 	RegisterFlag(Flag[string]{
 		Name:           Flag_Verbosity,
 		Aliases:        []string{"-v", "--verbose"},
+		ValueName:      "LEVEL",
 		Default:        Optional(settings.Verbosity),
 		Description:    "Set the logging verbosity level",
 		ExpectedValues: []string{"", "none", "error", "err", "warn", "warning", "info", "debug", "dbg", "trace", "trc"},
 	})
 	RegisterFlag(Flag[string]{
-		Name:    Flag_ProjectDir,
-		Aliases: []string{"-p", "--project"},
+		Name:      Flag_ProjectDir,
+		Aliases:   []string{"-p", "--project"},
+		ValueName: "DIR",
 		DefaultFunc: func() string {
 			dir, err := os.Getwd()
 			if err != nil {
@@ -230,18 +232,21 @@ func registerCLIFlags(settings Settings) {
 	RegisterFlag(Flag[string]{
 		Name:        Flag_Select,
 		Aliases:     []string{"--select"},
+		ValueName:   "MANIFEST",
 		Default:     Optional(""),
 		Description: "Select the project with this manifest (such as a workspace member's package.json) once the workspace loads",
 	})
 	RegisterFlag(Flag[string]{
 		Name:        Flag_LogFile,
 		Aliases:     []string{"-lf", "--log-file"},
+		ValueName:   "FILE",
 		Default:     Optional(""),
 		Description: "Write all log output to this file (in addition to the TUI log panel)",
 	})
 	RegisterFlag(Flag[string]{
 		Name:           Flag_Theme,
 		Aliases:        []string{"-t", "--theme"},
+		ValueName:      "THEME",
 		Default:        Optional(settings.Theme),
 		Description:    "Color theme",
 		ExpectedValues: validThemeNames,
@@ -249,6 +254,7 @@ func registerCLIFlags(settings Settings) {
 	RegisterFlag(Flag[string]{
 		Name:        Flag_SortBy,
 		Aliases:     []string{"-o", "--sort-by"},
+		ValueName:   "SORT",
 		Default:     Optional(settings.Sort),
 		Description: "Initial sort order (status, name, source, requested, available) with optional :asc or :desc",
 		Parser:      parseSortBy,
@@ -279,7 +285,8 @@ func initCLI(settings Settings) BuiltFlags {
 	logging.SetLevel(logging.ParseLevel(settings.Verbosity))
 
 	registerCLIFlags(settings)
-	usageEpilogue = tuiUsageEpilogue()
+	usageEpilogue = tuiUsageEpilogue
+	usageSettings = settings
 	parsedFlags, _ := ParseFlags()
 	builtFlags := BuildFlags(parsedFlags)
 	builtFlags.UpdateTarget = settings.UpdateTarget

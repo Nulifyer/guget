@@ -47,7 +47,7 @@ const (
 // Built-in verbs. Each spec is the single owner of its command's contract.
 func init() {
 	registerCLIVerb(cliVerbSpec{
-		Name: "list", Order: 10, Summary: "list the packages every project in the workspace uses",
+		Name: "list", Order: 10, Group: verbGroupInspect, Summary: "list the packages every project in the workspace uses",
 		Description: "List the packages of every discovered project in each ecosystem the ecosystems setting turns on: NuGet (one row per project, package, and target framework), npm (npm, bun, pnpm, yarn), LibMan, Go, Cargo, Python (uv, Poetry, PDM, pip), and Maven/Gradle. Other ecosystems are read from manifests and lockfiles directly, without their package managers.",
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
@@ -61,16 +61,23 @@ func init() {
 			flagUpdateTarget,
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
-		Notes: []string{
-			"--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem. --outdated lists rows with an update target: for NuGet the newest version the update-target policy allows for the project's frameworks; for other ecosystems the version u writes in the TUI: the newest the project's platform can use (engines.node, rust-version, requires-python), past the declared range if need be (Go stays on the module's major), or the latest under the stable policy. Without --timeout, fetching metadata stops after 30s and the command exits 124.",
-			"Vulnerabilities follow NuGet audit: each NuGet project's NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply, and the vulnerability data of the <auditSources> in NuGet.Config (or of the package sources when there are none) adds to what the sources' package metadata reports.",
-			"Exit status 7 means some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata or vulnerability data is missing; warnings say what. 3 means every source failed.",
+		Topics: []helpTopic{
+			{"Combining filters", "--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem."},
+			{"Outdated rows", "--outdated lists rows with an update target.\n" +
+				"  NuGet\tthe newest version the update-target policy allows for the project's frameworks\n" +
+				"  other ecosystems\tthe version u writes in the TUI: the newest the project's platform can use (engines.node, rust-version, requires-python), past the declared range if need be (Go stays on the module's major), or the latest under the stable policy"},
+			{"Vulnerabilities", "Vulnerabilities follow NuGet audit: each NuGet project's NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply. The vulnerability data of the <auditSources> in NuGet.Config (or of the package sources when there are none) adds to what the sources' package metadata reports."},
+		},
+		Exits: []helpRow{
+			{Term: "3", Text: "every source failed"},
+			{Term: "7", Text: "some data could not be produced, for example when MSBuild evaluation, restore metadata, or some package metadata or vulnerability data is missing; warnings say what"},
+			exitTimeout("fetching metadata"),
 		},
 		Row: func(*cliInvocation) any { return cliPackageRow{} },
 		Run: (*cliRuntime).runList,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "show", Order: 20, Summary: "show one package across projects",
+		Name: "show", Order: 20, Group: verbGroupInspect, Summary: "show one package across projects",
 		Description: "Show every reference to PACKAGE in the workspace, in every ecosystem that declares it. An unreferenced package is not an error: the result is empty and a warning says so.",
 		Positionals: []cliPositionalSpec{{Name: "PACKAGE"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
@@ -81,7 +88,7 @@ func init() {
 			{Name: "versions", Description: "also list the versions the sources of the declaring projects publish, newest first; fetches metadata"},
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
-		Notes: []string{"With --versions, table, TSV, jsonl, and templates print one row per published version instead of one per reference; the JSON document has both, in packages and versions."},
+		Topics: []helpTopic{{"Output", "With --versions, table, TSV, jsonl, and templates print one row per published version instead of one per reference. The JSON document has both, in packages and versions."}},
 		Row: func(inv *cliInvocation) any {
 			if inv.args.bools["versions"] {
 				return versionRow{}
@@ -91,15 +98,16 @@ func init() {
 		Run: (*cliRuntime).runList,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "sources", Order: 30, Summary: "show the package sources and registries the workspace uses",
-		Description: "Show the NuGet sources and package source mapping patterns that apply to the workspace, and the registries the projects of other ecosystems use, with the scope each serves (an npm scope, GOPRIVATE, a Cargo registry). Credentials are never shown: URLs are redacted, and authenticated says only whether Guget found credentials.",
+		Name: "sources", Order: 30, Group: verbGroupInspect, Summary: "show the package sources and registries the workspace uses",
+		Description: "Show the NuGet sources and package source mapping patterns that apply to the workspace, and the registries the projects of other ecosystems use, with the scope each serves (an npm scope, GOPRIVATE, a Cargo registry).",
 		Flags:       joinFlags(workspaceFlags(), []cliFlagSpec{flagEcosystem}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
+		Topics:      []helpTopic{{"Credentials", "Credentials are never shown: URLs are redacted, and authenticated says only whether Guget found credentials."}},
 		Row:         func(*cliInvocation) any { return sourceRow{} },
 		Run:         (*cliRuntime).runSources,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "search", Order: 40, Summary: "search the workspace's package sources",
-		Description: "Search the workspace's HTTP NuGet sources for QUERY, or the registries the projects of another ecosystem use. Without --ecosystem, search covers NuGet when the workspace has .NET projects, or else the one ecosystem it has; a workspace with several other ecosystems needs --ecosystem. Local and UNC NuGet sources support restore only and are skipped with a warning.",
+		Name: "search", Order: 40, Group: verbGroupInspect, Summary: "search the workspace's package sources",
+		Description: "Search the workspace's HTTP NuGet sources for QUERY, or the registries the projects of another ecosystem use.",
 		Positionals: []cliPositionalSpec{{Name: "QUERY"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
@@ -107,11 +115,16 @@ func init() {
 			{Name: "prerelease", Description: "include NuGet prerelease versions; on by default when the update-target setting is compatible"},
 			flagInteractiveSignIn,
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("30s")}, tailFlags()),
-		Notes: []string{
-			"For NuGet, version is the newest stable version, or the newest version with --prerelease; downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing.",
-			"PyPI has no search service: for Python, QUERY is looked up as an exact package name, and the result is that package or nothing.",
-			"Go searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev.",
-			"Exit status 7 means some sources failed and the results come from the rest; 3 means every searched source failed; 4 means the workspace has several ecosystems and --ecosystem does not choose.",
+		Topics: []helpTopic{
+			{"Which ecosystem is searched", "Without --ecosystem, search covers NuGet when the workspace has .NET projects, or else the one ecosystem it has. A workspace with several other ecosystems needs --ecosystem."},
+			{"Results", "  NuGet\tversion is the newest stable version, or the newest version with --prerelease. downloads and verified are what the source reports (nuget.org reports both) and null when it reports nothing. Local and UNC NuGet sources support restore only and are skipped with a warning.\n" +
+				"  Python\tPyPI has no search service: QUERY is looked up as an exact package name, and the result is that package or nothing.\n" +
+				"  Go\tGo searches pkg.go.dev, except that a QUERY matching GOPRIVATE, GONOSUMDB, or GONOPROXY is looked up as an exact module path through the configured proxies and never sent to pkg.go.dev."},
+		},
+		Exits: []helpRow{
+			{Term: "3", Text: "every searched source failed"},
+			{Term: "4", Text: "the workspace has several ecosystems and --ecosystem does not choose"},
+			{Term: "7", Text: "some sources failed and the results come from the rest"},
 		},
 		Row: func(*cliInvocation) any { return searchRow{} },
 		Run: (*cliRuntime).runSearch,
@@ -120,8 +133,14 @@ func init() {
 	registerCLIVerb(mutationVerbSpec("update", 60))
 	registerCLIVerb(mutationVerbSpec("remove", 70))
 	registerCLIVerb(cliVerbSpec{
-		Name: "restore", Order: 80, Summary: "make projects ready to build, as dotnet restore and npm install do",
-		Description: "Make each target project ready to build with its own package manager, as r and R do in the TUI: dotnet restore for .NET projects; npm, pnpm, Yarn, or Bun install, and uv sync, poetry install, or pdm install, which also run the packages' install scripts and builds; cargo fetch and go mod download after the lockfile update; libman restore for LibMan projects. The table below lists each ecosystem's commands. Workspace members share one run at their root. A failure does not stop the others; the command exits 6 if any failed.",
+		Name: "restore", Order: 80, Group: verbGroupChange, Summary: "make projects ready to build, as dotnet restore and npm install do",
+		Description: "Make each target project ready to build with its own package manager, as r and R do in the TUI. Workspace members share one run at their root. A failure does not stop the others.",
+		Topics: []helpTopic{{"What runs", "  .NET\tdotnet restore\n" +
+			"  npm, Python\tnpm, pnpm, Yarn, or Bun install, and uv sync, poetry install, or pdm install, which also run the packages' install scripts and builds\n" +
+			"  Cargo, Go\tcargo fetch and go mod download, after the lockfile update\n" +
+			"  LibMan\tlibman restore\n" +
+			"The table under \"In each ecosystem\" lists each ecosystem's commands in full."}},
+		Exits: []helpRow{{Term: "6", Text: "a restore failed"}},
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			flagEcosystem,
 			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "restore this discovered project or manifest, relative to --project"},
@@ -138,14 +157,15 @@ func init() {
 		Run: (*cliRuntime).runRestore,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "completion", Order: 90, Summary: "emit completion for bash, zsh, or fish",
-		Description: "Print a shell completion script. Completion covers commands, each command's flags, and flag values with fixed choices.\n\n  bash: source <(guget completion bash)\n  zsh:  source <(guget completion zsh)\n  fish: guget completion fish | source",
+		Name: "completion", Order: 90, Group: verbGroupOther, Summary: "emit completion for bash, zsh, or fish",
+		Description: "Print a shell completion script. Completion covers commands, each command's flags, and flag values with fixed choices.",
 		Positionals: []cliPositionalSpec{{Name: "SHELL", Kind: valueChoice, Choices: completionShells}},
 		Flags:       tailFlags(),
+		Topics:      []helpTopic{{"Loading it", "  bash\tsource <(guget completion bash)\n  zsh\tsource <(guget completion zsh)\n  fish\tguget completion fish | source"}},
 		Run:         (*cliRuntime).runCompletion,
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "self-update", Order: 100, Summary: "update the Guget executable (--check to inspect only)",
+		Name: "self-update", Order: 100, Group: verbGroupOther, Summary: "update the Guget executable (--check to inspect only)",
 		Description: "Replace this Guget executable with the latest stable release.",
 		Flags:       joinFlags([]cliFlagSpec{{Name: "check", Description: "report whether a newer release exists without installing it"}}, tailFlags()),
 		Run: func(r *cliRuntime, ctx context.Context, inv *cliInvocation) ExitCode {
@@ -153,7 +173,7 @@ func init() {
 		},
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "version", Order: 110, Summary: "print the Guget version",
+		Name: "version", Order: 110, Group: verbGroupOther, Summary: "print the Guget version",
 		Flags: tailFlags(),
 		Run: func(r *cliRuntime, _ context.Context, _ *cliInvocation) ExitCode {
 			fmt.Fprintln(r.stdout, versionString())
@@ -161,7 +181,7 @@ func init() {
 		},
 	})
 	registerCLIVerb(cliVerbSpec{
-		Name: "help", Order: 120, Summary: "show help for Guget or one command",
+		Name: "help", Order: 120, Group: verbGroupOther, Summary: "show help for Guget or one command",
 		Positionals: []cliPositionalSpec{{Name: "COMMAND", Optional: true, Kind: valueChoice, ChoicesFunc: cliVerbAndAliasNames}},
 		Flags:       tailFlags(),
 		Run:         (*cliRuntime).runHelp,
@@ -170,10 +190,20 @@ func init() {
 
 // mutationLockfileNote is what add, update, and remove do to lockfiles,
 // as the TUI's edits do.
-const mutationLockfileNote = "Without --restore, guget edits manifests only and runs no package manager: the lockfiles of the projects it edits stay behind until a restore, and the JSON's lockfilesBehind lists them. An update inside the declared range (npm update, cargo update --precise, uv lock --upgrade-package) changes only the lockfile, so without --restore it writes nothing, exits 0, and lockfilesBehind names the command that makes it. With --restore, guget runs each edited project's restore once, which updates its lockfile and makes those moves: npm install (or one npm update naming the moved packages), uv sync, poetry lock and poetry install, cargo update --workspace and cargo fetch, and so on. A .NET project restores with dotnet restore."
+var mutationLockfileTopic = helpTopic{"Lockfiles", "Without --restore, guget edits manifests only and runs no package manager: the lockfiles of the projects it edits stay behind until a restore, and the JSON's lockfilesBehind lists them. An update inside the declared range (npm update, cargo update --precise, uv lock --upgrade-package) changes only the lockfile, so without --restore it writes nothing, exits 0, and lockfilesBehind names the command that makes it.\n" +
+	"With --restore, guget runs each edited project's restore once, which updates its lockfile and makes those moves: npm install (or one npm update naming the moved packages), uv sync, poetry lock and poetry install, cargo update --workspace and cargo fetch, and so on. A .NET project restores with dotnet restore."}
+
+// mutationOutputTopic is what add, update, and remove print.
+var mutationOutputTopic = helpTopic{"Output", "A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}
+
+// exitTimeout is the Exit status row of a command that stops what (such
+// as fetching metadata) after 30s when no --timeout is given.
+func exitTimeout(what string) helpRow {
+	return helpRow{Term: "124", Text: "--timeout ran out; without --timeout, " + what + " stops after 30s"}
+}
 
 func mutationVerbSpec(verb string, order int) cliVerbSpec {
-	spec := cliVerbSpec{Name: verb, Order: order, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
+	spec := cliVerbSpec{Name: verb, Order: order, Group: verbGroupChange, Positionals: []cliPositionalSpec{{Name: "PACKAGE"}}}
 	scope := []cliFlagSpec{{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "edit this discovered project, relative to --project"}}
 	if verb == "update" {
 		scope[0].Description = "edit this discovered project or manifest (package.json, Cargo.toml, ...), relative to --project"
@@ -185,30 +215,64 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 	switch verb {
 	case "add":
 		spec.Summary = "add a package to explicit --file targets"
-		spec.Description = "Add PACKAGE to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). In a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix. One add writes to one ecosystem."
+		spec.Description = "Add PACKAGE to each --file target: a .NET project, or a manifest of another ecosystem (package.json, Cargo.toml, go.mod, pyproject.toml, pom.xml, build.gradle, libman.json, ...). One add writes to one ecosystem.\nIn a central package management workspace the version goes to Directory.Packages.props. Other ecosystems write the declaration the way their package manager does, such as npm's ^ prefix."
 		scope[0].Description = "add to this discovered project or manifest, relative to --project"
 		selectors = append(selectors, versionSelectorFlags("add")...)
-		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
-		spec.Notes = append(spec.Notes,
-			"Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the same; --latest-stable writes the latest stable version instead. In a central package management workspace the version must be available from the NuGet sources of every project that takes its version from Directory.Packages.props.",
-			"For other ecosystems the version is checked against the registries the manifest uses: exit status 3 means no registry answered, and 4 means the version is not published or PACKAGE is already declared in that section.",
-			"--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source. A name the manifest cannot use exits 1 and lists the ones it can; other ecosystems pick the source from their configuration and exit 1 for any --source.")
+		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "source", Value: "NAME", Group: groupTarget, Description: "take PACKAGE from this source of another ecosystem's manifest: a LibMan provider (cdnjs, jsdelivr, unpkg) or a Cargo registry; default: the manifest's default source. .NET projects and ecosystems that pick the source from configuration take none"}, cliFlagSpec{Name: "kind", Value: "KIND", Description: "the section of another ecosystem's manifest to add to, in its own words (devDependencies, dev-dependencies, testImplementation, ...); default: the first section the manifest offers, its regular dependencies"})
+		spec.Topics = append(spec.Topics,
+			helpTopic{"The version written", "Without --version, add writes the update target: the newest version the update-target policy allows for the targets (under compatible-stable, the newest stable version every target's frameworks or platforms can use). --latest writes the same; --latest-stable writes the latest stable version instead.\n" +
+				"In a central package management workspace the version must be available from the NuGet sources of every project that takes its version from Directory.Packages.props. For other ecosystems the version is checked against the registries the manifest uses."},
+			helpTopic{"Sources", "--source chooses where another ecosystem's manifest takes PACKAGE from, for ecosystems whose manifest names it: LibMan's providers and Cargo's registries (crates-io for crates.io). The version is checked in that source.\n" +
+				"A name the manifest cannot use exits 1 and lists the ones it can. Other ecosystems pick the source from their configuration and exit 1 for any --source."})
+		spec.Exits = []helpRow{
+			{Term: "1", Text: "--source names a source the manifest cannot use, or the ecosystem takes none"},
+			{Term: "3", Text: "other ecosystems: no registry answered"},
+			{Term: "4", Text: "other ecosystems: the version is not published, or PACKAGE is already declared in that section"},
+		}
 	case "update":
 		spec.Summary = "update one package, or every outdated package, in --file targets or --all"
 		spec.Positionals[0].Optional = true
-		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI; one with nothing newer is left unchanged. --latest does the same, as in earlier releases. --latest-stable moves it to the latest stable version, as a does, even when the project's frameworks or platform cannot use it. --all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem. Exact pins (NuGet and Maven [1.2.3], Gradle strictly or 1.2.3!!, Cargo =1.2.3, Python ===1.2.3) are skipped by --all, and one named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form. An exact version a tool writes by default, such as npm's 1.2.3 or Python's ==1.2.3, is not a pin and moves like any other. A range narrowed on purpose is pinned by its range (held): npm ~1.2.3, 1.2.x, or 1.2; Cargo ~1.2.3 or 1.2.*; Python ~=1.4, ==1.4.*, or an upper bound; NuGet 1.2.* or a range with an upper bound; Gradle 1.2.+. Each moves only inside its range, keeping its form: a version past it, from --latest-stable, --version, or nothing newer inside, is skipped by --all and exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2). A range with an explicit upper bound cannot be rewritten past it: edit it by hand.\n\nWithout PACKAGE, update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports. Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given. Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."
+		spec.Description = "Update the version of PACKAGE where it is owned, in whichever ecosystem declares it: NuGet, or npm, LibMan, Go, Cargo, Python, and Maven/Gradle. Without PACKAGE, update every outdated direct package.\nWithout a version selector each declaration moves to its update target under the update-target policy, as u does in the TUI. One with nothing newer is left unchanged."
 		selectors = append(selectors, versionSelectorFlags("update")...)
-		spec.Notes = append(spec.Notes,
-			"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0.",
-			"A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first: a lockfile move, an update of the package requiring it (inside its range, then past it, labelled major), then an override (for NuGet a direct PackageReference, or a PackageVersion with central transitive pinning). update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. NuGet plans from each project's project.assets.json, so restore first. A package with no known vulnerability is left alone; one whose every fix is refused exits 4.",
-			"Without --timeout, fetching package metadata stops after 30s and the command exits 124. Exit status 3 means no source supplied PACKAGE, or a source failed while checking a version for a shared file; 7 means some sources failed and the version was chosen from the rest, or, without PACKAGE, that some packages were updated and others failed. 4 means the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version.")
+		spec.Topics = append(spec.Topics,
+			helpTopic{"The version written", "--latest does the same as no selector, as in earlier releases. --latest-stable moves each declaration to the latest stable version, as a does in the TUI, even when the project's frameworks or platform cannot use it.\n" +
+				"Other ecosystems keep the declaration's style: ^1.2.3 updated to 2.0.0 becomes ^2.0.0."},
+			helpTopic{"Scope", "--all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
+			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
+				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
+				"Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."},
+			helpTopic{"Exact pins", "--all skips exact pins, and one named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
+				"  NuGet, Maven\t[1.2.3]\n" +
+				"  Gradle\tstrictly or 1.2.3!!\n" +
+				"  Cargo\t=1.2.3\n" +
+				"  Python\t===1.2.3\n" +
+				"An exact version a tool writes by default, such as npm's 1.2.3 or Python's ==1.2.3, is not a pin and moves like any other."},
+			helpTopic{"Pinned ranges", "A range narrowed on purpose is pinned by its range (held).\n" +
+				"  npm\t~1.2.3, 1.2.x, or 1.2\n" +
+				"  Cargo\t~1.2.3 or 1.2.*\n" +
+				"  Python\t~=1.4, ==1.4.*, or an upper bound\n" +
+				"  NuGet\t1.2.* or a range with an upper bound\n" +
+				"  Gradle\t1.2.+\n" +
+				"Each moves only inside its range, keeping its form. A version past it, from --latest-stable, --version, or nothing newer inside, is skipped by --all and exits 4 with --file, unless --include-pinned is given, which rewrites the range in its own form (~5.4.2 to ~7.0.2).\n" +
+				"A range with an explicit upper bound cannot be rewritten past it: edit it by hand."},
+			helpTopic{"Packages no project declares", "A PACKAGE that no project in scope declares but one resolves gets a fix plan instead, in every ecosystem but LibMan: every way to move it past its known vulnerabilities, or to --version, best first.\n" +
+				"  1.\ta lockfile move\n" +
+				"  2.\tan update of the package requiring it (inside its range, then past it, labelled major)\n" +
+				"  3.\tan override (for NuGet a direct PackageReference, or a PackageVersion with central transitive pinning)\n" +
+				"update applies the first one the package manager can make; --dry-run shows the plan in the document's fixes. NuGet plans from each project's project.assets.json, so restore first.\n" +
+				"A package with no known vulnerability is left alone; one whose every fix is refused exits 4."})
+		spec.Exits = []helpRow{
+			{Term: "3", Text: "no source supplied PACKAGE, or a source failed while checking a version for a shared file"},
+			{Term: "4", Text: "the edit was refused, for example when PACKAGE is declared in more than one ecosystem, or only where guget cannot edit its version"},
+			{Term: "7", Text: "some sources failed and the version was chosen from the rest, or, without PACKAGE, some packages were updated and others failed"},
+			exitTimeout("fetching package metadata"),
+		}
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE; without PACKAGE, every project"})
 		extra = append(extra, flagEcosystem, cliFlagSpec{Name: "include-pinned", Description: "also update exact pins, such as NuGet [x.y.z], Cargo =x.y.z, or Python ===x.y.z, and move pinned ranges, such as npm ~x.y.z or Python ~=x.y, past themselves"})
 	case "remove":
 		spec.Summary = "remove a package from --file targets or --all"
 		spec.Description = "Remove PACKAGE from each target, in whichever ecosystem declares it: the reference in a .NET project, or the declaration in another ecosystem's manifest. A shared central version, catalog entry, or version property that other declarations still use stays in place. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."
-		spec.Notes = append(spec.Notes,
-			"Exit status 4 means the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files.")
+		spec.Exits = []helpRow{{Term: "4", Text: "the removal was refused: PACKAGE is declared in more than one ecosystem, or a declaration is inherited or vendored and cannot be removed by editing the target's own files"}}
 		extra = append(extra, flagEcosystem)
 		scope[0].Description = "remove from this discovered project or manifest, relative to --project"
 		scope = append(scope, cliFlagSpec{Name: "all", Description: "every discovered project that references PACKAGE"})
@@ -219,8 +283,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 		{Name: "restore", Description: "after a successful edit, restore the targets as guget restore does, in place of the lockfile update: dotnet restore for the targets and every project the edit affects, or another ecosystem's install (npm install, uv sync, cargo fetch, libman restore)"},
 		interactiveMutationFlag(verb),
 	}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags())
-	spec.Notes = append([]string{"A dry run prints one row per planned file change. Applying prints the same rows as a table or TSV, and one result document for json, jsonl, and templates."}, spec.Notes...)
-	spec.Notes = append(spec.Notes, mutationLockfileNote)
+	spec.Topics = append(spec.Topics, mutationOutputTopic, mutationLockfileTopic)
 	spec.Validate = func(inv *cliInvocation) error { return validateMutation(verb, inv) }
 	spec.Row = func(inv *cliInvocation) any {
 		if inv.args.bools["dry-run"] {
@@ -306,6 +369,9 @@ type cliRuntime struct {
 	// refresh runs one lockfile update; nil runs the package manager.
 	// Tests inject a fake.
 	refresh func(context.Context, lockfileRefresh, io.Writer) error
+	// settings are the effective settings of the run; help reads its color
+	// and theme from them.
+	settings Settings
 	// settingWarnings report invalid ecosystems or update-target values,
 	// which are ignored.
 	settingWarnings []string
@@ -380,18 +446,20 @@ func (r *cliRuntime) dispatch(ctx context.Context, argv []string) ExitCode {
 	logging.SetLevel(logging.LevelNone)
 	logging.SetColor(false)
 
+	r.settings = settings
 	if len(argv) == 0 {
-		fmt.Fprint(r.stderr, cliUsage())
+		writeHelp(r.stderr, settings, false, cliUsageWith)
 		return ExitUsage
 	}
 	argv, alias := resolveCLIAlias(argv)
 	spec := lookupCLIVerb(argv[0])
 	if spec == nil {
-		fmt.Fprintf(r.stderr, "guget: unknown command %q\n\n%s", argv[0], cliUsage())
+		fmt.Fprintf(r.stderr, "guget: unknown command %q\n\n", argv[0])
+		writeHelp(r.stderr, settings, argsDisableColor(argv[1:]), cliUsageWith)
 		return ExitUsage
 	}
 	if wantsHelp(argv[1:]) {
-		fmt.Fprint(r.stdout, verbHelp(spec))
+		r.writeVerbHelp(spec, argsDisableColor(argv[1:]))
 		return ExitSuccess
 	}
 	inv, err := r.prepareInvocation(spec, argv[1:])
@@ -650,8 +718,9 @@ func (r *cliRuntime) emitWarnings(warnings []string) {
 }
 
 func (r *cliRuntime) runHelp(_ context.Context, inv *cliInvocation) ExitCode {
+	noColor := inv.args.bools["no-color"]
 	if len(inv.args.positionals) == 0 {
-		fmt.Fprint(r.stdout, cliUsage())
+		writeHelp(r.stdout, r.settings, noColor, cliUsageWith)
 		return ExitSuccess
 	}
 	name, _ := resolveCLIAlias(inv.args.positionals[:1])
@@ -660,8 +729,13 @@ func (r *cliRuntime) runHelp(_ context.Context, inv *cliInvocation) ExitCode {
 		fmt.Fprintf(r.stderr, "guget: unknown command %q\n", inv.args.positionals[0])
 		return ExitUsage
 	}
-	fmt.Fprint(r.stdout, verbHelp(spec))
+	r.writeVerbHelp(spec, noColor)
 	return ExitSuccess
+}
+
+// writeVerbHelp prints spec's help on stdout.
+func (r *cliRuntime) writeVerbHelp(spec *cliVerbSpec, noColor bool) {
+	writeHelp(r.stdout, r.settings, noColor, func(pen helpPen) string { return verbHelpWith(pen, spec) })
 }
 
 func (r *cliRuntime) runCompletion(_ context.Context, inv *cliInvocation) ExitCode {

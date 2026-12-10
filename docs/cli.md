@@ -13,7 +13,14 @@ guget update --help
 
 `--help` and `-h` print a command's usage on stdout and exit 0 for every
 command. The help lists every flag the command accepts, with its default, and
-the fields its templates can use.
+the fields its templates can use. Every command's help has the same sections
+in the same order: usage, what the command does, aliases, options, the
+command's own topics, what it does in each ecosystem, the TUI keys that do the
+same, exit status, and template fields.
+
+On a terminal the help wraps to the window, up to 100 columns, and uses the
+theme's colors for headings. Piped or redirected, it is plain text 80 columns
+wide with the same layout.
 
 Workspace flags may come before the command. These two lines are equivalent:
 
@@ -23,7 +30,8 @@ guget list --project ./src
 ```
 
 Without a command, `guget` and `guget ./src` start the TUI. `--no-color` is
-accepted everywhere but has no effect on CLI output, which is never colored.
+accepted everywhere. It prints help without color, as `NO_COLOR` and the
+`color` setting do; other CLI output is never colored.
 
 Every command also covers npm, LibMan, Go, Cargo, Python, and Maven/Gradle
 projects; see [other ecosystems](#other-ecosystems). Each command's help has a

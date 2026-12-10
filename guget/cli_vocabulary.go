@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -81,21 +80,9 @@ func cliVerbAndAliasNames() []string {
 	return names
 }
 
-// aliasSummary is the aliases paragraph of guget help.
-func aliasSummary() string {
-	parts := make([]string, len(cliAliases))
-	for i, alias := range cliAliases {
-		parts[i] = alias.Name + " = " + strings.Join(append([]string{alias.Verb}, alias.Args...), " ")
-	}
-	return "Aliases for words from other package managers: " + strings.Join(parts, ", ") + "."
-}
-
-// aliasHelp is the Aliases line of a verb's help, or "".
+// aliasHelp is the Aliases section of a verb's help, or "".
 func aliasHelp(verb string) string {
 	aliases := aliasesOf(verb)
-	if len(aliases) == 0 {
-		return ""
-	}
 	parts := make([]string, len(aliases))
 	for i, alias := range aliases {
 		parts[i] = alias.Name
@@ -103,7 +90,7 @@ func aliasHelp(verb string) string {
 			parts[i] += " (" + verb + " " + strings.Join(alias.Args, " ") + ")"
 		}
 	}
-	return "Aliases: " + strings.Join(parts, ", ") + "."
+	return strings.Join(parts, ", ")
 }
 
 // ecosystemHelpRow says what a verb does in one ecosystem, with the
@@ -112,9 +99,6 @@ type ecosystemHelpRow struct {
 	Ecosystem string
 	Text      string
 }
-
-// ecosystemHelpWidth is the ecosystem column of help tables.
-const ecosystemHelpWidth = 12
 
 // verbEcosystemHelp is each verb's per-ecosystem table. The commands named
 // for restore are the ones the adapters' Restore methods build; keep them
@@ -203,26 +187,13 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 	},
 }
 
-// ecosystemHelp renders verb's per-ecosystem table, or "".
-func ecosystemHelp(verb string) string {
-	rows := verbEcosystemHelp[verb]
-	if len(rows) == 0 {
-		return ""
+// ecosystemHelp is verb's per-ecosystem table.
+func ecosystemHelp(verb string) []helpRow {
+	var rows []helpRow
+	for _, row := range verbEcosystemHelp[verb] {
+		rows = append(rows, helpRow{Term: row.Ecosystem, Text: row.Text})
 	}
-	var b strings.Builder
-	b.WriteString("In each ecosystem:\n")
-	indent := 2 + ecosystemHelpWidth + 2
-	for _, row := range rows {
-		lines := wrapText(row.Text, 78-indent)
-		for i, line := range lines {
-			label := ""
-			if i == 0 {
-				label = row.Ecosystem
-			}
-			fmt.Fprintf(&b, "  %-*s  %s\n", ecosystemHelpWidth, label, line)
-		}
-	}
-	return b.String()
+	return rows
 }
 
 // tuiAction is a TUI key pair that does what a CLI verb does. The footers
@@ -240,11 +211,11 @@ var tuiActions = []tuiAction{
 	{Keys: "u/U", Label: "update/all projects", Verb: "update", Means: "update to the update target (selected project / the selected package in all projects)"},
 	{Keys: "a/A", Label: "stable/all projects", Verb: "update", Means: "update to the latest stable version (selected project / the selected package in all projects)"},
 	{Keys: "^u/^a", Label: "update shown", Verb: "update", Means: "update every outdated package shown, after one confirmation, to the update target / the latest stable version"},
-	{Keys: "d", Label: "remove", Verb: "remove", Means: "removes the selected reference"},
+	{Keys: "d", Label: "remove", Verb: "remove", Means: "remove the selected reference"},
 	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project with its package manager, as the restore help table says"},
-	{Keys: "/", Label: "add", Verb: "add", Means: "searches the sources and adds a package"},
-	{Keys: "s", Label: "sources", Verb: "sources", Means: "shows every source"},
-	{Keys: "T", Label: "deps", Verb: "why", Means: "shows the project's transitive packages"},
+	{Keys: "/", Label: "add", Verb: "add", Means: "search the sources and add a package"},
+	{Keys: "s", Label: "sources", Verb: "sources", Means: "show every source"},
+	{Keys: "T", Label: "deps", Verb: "why", Means: "show the project's transitive packages"},
 }
 
 // tuiActionKey is the footer entry of the action with these keys.
@@ -257,16 +228,14 @@ func tuiActionKey(keys string) kv {
 	panic("no TUI action for keys " + keys)
 }
 
-// tuiHelp is the "In the TUI" line of verb's help, or "".
-func tuiHelp(verb string) string {
-	var parts []string
+// tuiHelp is the "In the TUI" table of verb's help: the keys that do
+// what the verb does.
+func tuiHelp(verb string) []helpRow {
+	var rows []helpRow
 	for _, action := range tuiActions {
 		if action.Verb == verb {
-			parts = append(parts, action.Keys+" "+action.Means)
+			rows = append(rows, helpRow{Term: action.Keys, Text: action.Means})
 		}
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "In the TUI: " + strings.Join(parts, "; ") + "."
+	return rows
 }

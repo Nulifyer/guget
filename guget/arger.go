@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/logging"
-	xterm "golang.org/x/term"
 )
 
 var registeredFlags = make(map[string]IFlag)
@@ -20,6 +19,7 @@ type IFlag interface {
 	GetAliases() []string
 	GetPositional() bool
 	GetFlagType() string
+	GetValueName() string
 	GetDefault() any
 	GetExpectedValues() []any
 	parse(value string) (IParsedFlag, error)
@@ -32,12 +32,15 @@ type IParsedFlag interface {
 }
 
 type Flag[T any] struct {
-	Name           string
-	Description    string
-	Required       bool
-	Default        *T
-	DefaultFunc    func() T
-	Aliases        []string
+	Name        string
+	Description string
+	Required    bool
+	Default     *T
+	DefaultFunc func() T
+	Aliases     []string
+	// ValueName is the placeholder help shows for the flag's value, such as
+	// DIR. A flag that takes a value and names none shows VALUE.
+	ValueName      string
 	Positional     bool
 	ExpectedValues []T
 	Parser         func(string) (T, error)
@@ -49,6 +52,15 @@ func (f Flag[T]) GetRequired() bool      { return f.Required }
 func (f Flag[T]) GetAliases() []string   { return f.Aliases }
 func (f Flag[T]) GetPositional() bool    { return f.Positional }
 func (f Flag[T]) GetFlagType() string    { return fmt.Sprintf("%T", *new(T)) }
+func (f Flag[T]) GetValueName() string {
+	if _, isSwitch := any(f).(Flag[bool]); isSwitch && f.Parser == nil {
+		return ""
+	}
+	if f.ValueName == "" {
+		return "VALUE"
+	}
+	return f.ValueName
+}
 func (f Flag[T]) GetDefault() any {
 	if f.Default != nil {
 		return *f.Default
@@ -254,67 +266,90 @@ func ParseFlags() (map[string]IParsedFlag, []string) {
 	return parsedFlags, extraArgs
 }
 
-// usageEpilogue is printed after the flag list, for example to name the CLI
-// commands that share the executable.
-var usageEpilogue string
+// usageEpilogue adds sections after the option list, for example to name
+// the CLI commands that share the executable.
+var usageEpilogue func(*helpDoc)
 
-// PrintUsage lists registered flags sorted by name, so the output is stable.
+// usageSettings are the settings help is drawn with: color and theme.
+var usageSettings = Settings{Color: true, Theme: "auto"}
+
+// tuiSynopsis is the usage line of the TUI.
+const tuiSynopsis = "guget [options] [DIRECTORY]"
+
+// PrintUsage prints the TUI's option help on stdout.
 func PrintUsage() {
-	fmt.Println("Usage: guget [options] [DIRECTORY]")
-	fmt.Println()
-	fmt.Println("Options:")
+	writeHelp(os.Stdout, usageSettings, argsDisableColor(os.Args[1:]), tuiOptionsHelp)
+}
 
-	termWidth, _, err := xterm.GetSize(int(os.Stdout.Fd()))
-	if err != nil {
-		termWidth = 80
-	}
-
-	indent := 4
-	leftColWidth := 0
-	for name := range registeredFlags {
-		if len(name) > leftColWidth {
-			leftColWidth = len(name)
+// flagUsageRow is a flag's line of the option help: its aliases with the
+// short ones first, its value placeholder, its description, and the values
+// it accepts.
+func flagUsageRow(f IFlag, shortWidth int) helpRow {
+	var short, long []string
+	for _, alias := range f.GetAliases() {
+		if strings.HasPrefix(alias, "--") {
+			long = append(long, alias)
+		} else {
+			short = append(short, alias)
 		}
 	}
-	if leftColWidth < 10 {
-		leftColWidth = 10
+	term := strings.Join(long, ", ")
+	if shortWidth > 0 {
+		prefix := strings.Join(short, ", ")
+		if prefix != "" {
+			prefix += ","
+		}
+		term = fmt.Sprintf("%-*s %s", shortWidth+1, prefix, term)
 	}
-	leftColWidth += 2
+	if value := f.GetValueName(); value != "" {
+		term += " " + value
+	}
+	text := f.GetDescription()
+	if expected := f.GetExpectedValues(); len(expected) > 0 {
+		values := make([]string, len(expected))
+		for i, v := range expected {
+			values[i] = fmt.Sprintf("%v", v)
+			if values[i] == "" {
+				values[i] = "<empty>"
+			}
+		}
+		if text != "" {
+			text = strings.TrimSuffix(text, ".") + ". "
+		}
+		text += "One of: " + strings.Join(values, ", ") + "."
+	}
+	return helpRow{Term: term, Text: text}
+}
 
-	descWidth := termWidth - indent - leftColWidth - 1
-	if descWidth < 20 {
-		descWidth = 20
-	}
+// tuiOptionsHelp is `guget --help`: the registered flags sorted by name, so
+// the output is stable, then the epilogue.
+func tuiOptionsHelp(pen helpPen) string {
+	d := &helpDoc{pen: pen}
+	d.usage(tuiSynopsis)
+	d.blank()
+	d.paragraph("Start the interactive TUI in DIRECTORY or the current directory.", 0)
 
 	names := make([]string, 0, len(registeredFlags))
-	for name := range registeredFlags {
+	shortWidth := 0
+	for name, f := range registeredFlags {
 		names = append(names, name)
+		for _, alias := range f.GetAliases() {
+			if !strings.HasPrefix(alias, "--") {
+				shortWidth = max(shortWidth, len(alias))
+			}
+		}
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		f := registeredFlags[name]
-		aliases := strings.Join(f.GetAliases(), ", ")
-		fmt.Printf("%s%-*s %s\n", strings.Repeat(" ", indent), leftColWidth, f.GetName(), aliases)
-		if f.GetDescription() != "" {
-			for _, ln := range wrapText(f.GetDescription(), descWidth) {
-				fmt.Printf("%s%s\n", strings.Repeat(" ", indent+leftColWidth), ln)
-			}
-		}
-		if len(f.GetExpectedValues()) > 0 {
-			values := make([]string, len(f.GetExpectedValues()))
-			for i, v := range f.GetExpectedValues() {
-				values[i] = fmt.Sprintf("%v", v)
-				if values[i] == "" {
-					values[i] = "<empty>"
-				}
-			}
-			fmt.Printf("%s[%s]\n", strings.Repeat(" ", indent+leftColWidth), strings.Join(values, ", "))
-		}
-		fmt.Println()
+	rows := make([]helpRow, len(names))
+	for i, name := range names {
+		rows[i] = flagUsageRow(registeredFlags[name], shortWidth)
 	}
-	if usageEpilogue != "" {
-		fmt.Print(usageEpilogue)
+	d.heading("Options")
+	d.rows(rows, 2)
+	if usageEpilogue != nil {
+		usageEpilogue(d)
 	}
+	return d.b.String()
 }
 
 func wrapText(s string, maxWidth int) []string {
@@ -346,15 +381,21 @@ func wrapText(s string, maxWidth int) []string {
 
 func Optional[T any](v T) *T { return &v }
 
+// usageHint follows a usage error on stderr: the usage line and where the
+// full help is. The error stays the last thing above it.
+func usageHint() {
+	fmt.Fprintf(os.Stderr, "Usage: %s\nRun \"guget --help\" for the TUI options, or \"guget help\" for the commands.\n", tuiSynopsis)
+}
+
 func usageError(format string, args ...any) {
 	logging.Error(format, args...)
-	PrintUsage()
+	usageHint()
 	os.Exit(1)
 }
 
 func flagError(f IFlag, format string, args ...any) {
 	logging.Error("error with flag %s (%s): %s", f.GetName(), strings.Join(f.GetAliases(), ", "), fmt.Sprintf(format, args...))
-	PrintUsage()
+	usageHint()
 	os.Exit(1)
 }
 
