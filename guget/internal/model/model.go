@@ -747,7 +747,18 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	newest, newestTarget := "", ""
 	// u's targets: each reference's own, or its linked projects' shared
 	// one.
-	plan := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false }, true)
+	pick := func(row Row) (string, bool) { return row.UpdateTo(false), false }
+	plan := refTargets(r.Refs, policy, pick, true)
+	if slices.ContainsFunc(r.Refs, func(ref Ref) bool { return ref.Dependency().Pinned }) {
+		// A pin moves only when u's question is answered, and then takes
+		// its linked projects' version: show that one.
+		moved := refTargets(r.Refs, policy, pick, false)
+		for i, ref := range r.Refs {
+			if ref.Dependency().Pinned {
+				plan.targets[i], plan.shared[i] = moved.targets[i], moved.shared[i]
+			}
+		}
+	}
 	linked, shared := plan.targets, plan.shared
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)

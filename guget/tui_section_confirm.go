@@ -136,14 +136,23 @@ func (s *confirmUpdate) Render() string {
 	if s.question != "" {
 		return s.renderQuestion(w, innerW)
 	}
-	title, question := "Version is pinned", "Update to "+s.newVersion+" anyway?"
+	to := s.pinsTo()
+	title, question := "Version is pinned", "Update to "+to+" anyway?"
 	if len(s.pins) > 1 {
-		title, question = "Versions are pinned", fmt.Sprintf("Move these %d pins to %s?", len(s.pins), s.newVersion)
+		title, question = "Versions are pinned", fmt.Sprintf("Move these %d pins to %s?", len(s.pins), to)
+		if to == "" {
+			question = fmt.Sprintf("Move these %d pins?", len(s.pins))
+		}
 	}
 	lines := []string{overlayTitleLine(title, innerW)}
 	// Each pin as its project writes it: [2.0.123], ==3.1.2, =1.2.3.
 	pinLine := func(lead string, pin pinnedDecl) string {
-		spec := truncate(pin.spec, max(1, innerW/2-2))
+		spec := pin.spec
+		if to == "" && pin.to != "" {
+			// The pins move to versions of their own: each says where.
+			spec += " → " + pin.to
+		}
+		spec = truncate(spec, max(1, innerW/2-2))
 		where := ""
 		if pin.project != "" {
 			where = " in " + pin.project
@@ -197,6 +206,27 @@ func (s *confirmUpdate) Render() string {
 		Width(w).
 		Render(strings.Join(lines, "\n"))
 	return s.centerOverlayInteractive(box, regions)
+}
+
+// pinsTo is the version the question names: the one every pin moves to,
+// as the pins write it ("[8.0.9]"), else the update's own words when
+// no pin says, or "" when the pins move to versions of their own.
+func (s *confirmUpdate) pinsTo() string {
+	to := ""
+	for _, pin := range s.pins {
+		switch {
+		case pin.to == "":
+			return s.newVersion
+		case to == "":
+			to = pin.to
+		case to != pin.to:
+			return ""
+		}
+	}
+	if to == "" {
+		return s.newVersion
+	}
+	return to
 }
 
 // fromText names the projects that lose the package, within width: "from

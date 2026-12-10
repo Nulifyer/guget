@@ -324,7 +324,13 @@ func (up *ecoUpdate) movedPins() []pinnedDecl {
 		if spec == "" {
 			spec = newEcoPackageRow(ref.project, ref.index).eco.Current
 		}
-		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec, held: !dep.Pinned})
+		to := up.versions[i]
+		if rewritten, ok := ref.project.adapter.Versioning().Rewrite(spec, to); ok && dep.Pinned {
+			to = rewritten // "[6.0.0]" to "[8.0.9]"
+		} else if _, rewritten := model.HoldCrossing(dep, ref.project.adapter.Versioning(), to); rewritten != "" {
+			to = rewritten // "~5.4.2" to "~7.0.2"
+		}
+		pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: spec, to: to, held: !dep.Pinned})
 	}
 	return pins
 }

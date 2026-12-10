@@ -550,7 +550,9 @@ type confirmUpdate struct {
 // project writes it, such as [2.0.123], ==3.1.2, or =1.2.3, and the
 // project's name.
 type pinnedDecl struct {
-	project, spec string
+	// to is the pin as the update rewrites it ("[8.0.9]"), or the version
+	// it moves to when it has no form to keep; empty where not known.
+	project, spec, to string
 	// held is a range pinned on purpose (Dependency.Held) that the update
 	// goes past, rather than an exact pin.
 	held bool

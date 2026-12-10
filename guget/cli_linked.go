@@ -52,7 +52,7 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 // keeps, since restore would refuse that (NU1605). capped says so for
 // each: "M.csproj stays at 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
 func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsStay bool, own versionSelector) (chosen map[string]string, linked, capped []string) {
-	chosen, linked = linkedGroupChoices(snapshot, metadata, targets, packageID, policy, own)
+	chosen, linked, groups := linkedGroupChoices(snapshot, metadata, targets, packageID, policy, !pinsStay, own)
 	// Every declaration in a project's own file, and where it ends.
 	type declared struct {
 		project   *msbuild.ParsedProject
@@ -131,12 +131,29 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 			}
 		}
 	}
-	return chosen, linked, capped
+	// "linked projects share" a version only when at least two projects
+	// of one group end on it.
+	shared := linked[:0:0]
+	for _, version := range linked {
+		count := map[int]int{}
+		for _, d := range all {
+			if g, ok := groups[d.key]; ok && final(d).Equal(nugetversion.ParseSemVer(version)) {
+				count[g]++
+				if count[g] == 2 {
+					shared = append(shared, version)
+					break
+				}
+			}
+		}
+	}
+	return chosen, shared, capped
 }
 
 // linkedGroupChoices are the versions of linkedChoices' groups of linked
-// projects, nil when there is no group.
-func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string) {
+// projects, nil when there is no group, and the group of each project in
+// one, by nuget.OwnerKey of its file. With pinsMove (--include-pinned) an
+// exact pin moves on purpose, and joins its group.
+func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsMove bool, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
 	type member struct {
 		project   *msbuild.ParsedProject
 		installed msbuild.PackageReference
@@ -147,13 +164,16 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 			continue // a central or imported version: one declaration already
 		}
 		for ref := range project.Packages {
-			if strings.EqualFold(ref.Name, packageID) && !ref.Locked && !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw)) {
+			if !strings.EqualFold(ref.Name, packageID) {
+				continue
+			}
+			if ref.Locked && pinsMove || !ref.Locked && !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw)) {
 				members = append(members, member{project, ref})
 			}
 		}
 	}
 	if len(members) < 2 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
@@ -181,22 +201,26 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		}
 	}
 	if !linkedAny {
-		return nil, nil
+		return nil, nil, nil
 	}
 	chosen = map[string]string{} // by OwnerKey of the project file
-	groups := map[int][]int{}
+	groups = map[string]int{}
+	byRoot := map[int][]int{}
 	var order []int
 	for i := range members {
 		root := find(i)
-		if _, seen := groups[root]; !seen {
+		if _, seen := byRoot[root]; !seen {
 			order = append(order, root)
 		}
-		groups[root] = append(groups[root], i)
+		byRoot[root] = append(byRoot[root], i)
 	}
 	for _, root := range order {
-		group := groups[root]
+		group := byRoot[root]
 		if len(group) < 2 {
 			continue
+		}
+		for _, i := range group {
+			groups[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = root
 		}
 		mine := make([]string, len(group))
 		for k, i := range group {
@@ -267,7 +291,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 			chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = versions[k]
 		}
 	}
-	return chosen, linked
+	return chosen, linked, groups
 }
 
 func sameOwnerFile(a, b string) bool {

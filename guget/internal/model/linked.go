@@ -19,26 +19,30 @@ import (
 // A member that stays where it is counts as much as one that moves: the
 // group's version is the newest all of them can use, whether or not it
 // moves anyone, so a second update after the first changes nothing.
-// A pin, a hold, or a declaration guget cannot edit stays out of a group,
-// and with pinsStay (a bulk update, which never crosses a pin or a hold)
-// caps the projects it references: none of them moves past the version it
-// ends on.
+// A hold, or a declaration guget cannot edit, stays out of a group, and so
+// does a pin with pinsStay (a bulk update, which never crosses a pin or a
+// hold); with pinsStay each caps the projects it references: none of them
+// moves past the version it ends on. Without pinsStay a pin moves on
+// purpose (u after its question), and takes its group's version.
 func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
 	n := len(refs)
-	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n)}
+	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
 	targets, loading := p.targets, p.loading
 	own := make([]string, n)
 	for i, ref := range refs {
 		own[i], loading[i] = pick(NewRow([]Ref{ref}, policy))
 		targets[i] = own[i]
-		p.capped[i] = -1
+		p.capped[i], p.group[i] = -1, -1
 	}
 	if n < 2 {
 		return p
 	}
 	linkable := func(i int) bool {
 		d := refs[i].Dependency()
-		return d.Edit.Supported && !d.Pinned && !d.Held && d.Role != ecosystem.RoleVendored
+		if d.Pinned {
+			return d.Edit.Supported && !pinsStay
+		}
+		return d.Edit.Supported && !d.Held && d.Role != ecosystem.RoleVendored
 	}
 	// references[i] are the indexes of the references whose projects
 	// refs[i]'s project builds against.
@@ -80,11 +84,40 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 // empty where it stays; loading[i] reports that pick found its row
 // loading; shared[i] that its version is its group's rather than its own;
 // capped[i] is the index of the reference whose project, referencing
-// refs[i]'s, keeps it where it is (a pin or a hold), or -1.
+// refs[i]'s, keeps it where it is (a pin or a hold), or -1; group[i] is
+// the index of the first reference of refs[i]'s group of linked
+// references, or -1 when it is in none.
 type refPlan struct {
 	targets         []string
 	loading, shared []bool
-	capped          []int
+	capped, group   []int
+}
+
+// sharedBy reports whether at least two references of one linked group
+// end on version: what "linked projects share" says. A reference that
+// stays ends where it is.
+func (p refPlan) sharedBy(refs []Ref, version string) bool {
+	if len(refs) == 0 {
+		return false
+	}
+	v := refs[0].Project.Adapter.Versioning()
+	count := map[int]int{}
+	for i, g := range p.group {
+		if g < 0 {
+			continue
+		}
+		final := p.targets[i]
+		if final == "" {
+			final = versionOf(resolvedDependency(refs[i]), v).current
+		}
+		if final != "" && sameVersion(v, final, version) {
+			count[g]++
+			if count[g] >= 2 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // linkGroups gives each group of linked references (find) one version.
@@ -105,6 +138,9 @@ func linkGroups(refs []Ref, policy updates.Policy, pick UpdatePick, find func(in
 		members := groups[root]
 		if len(members) < 2 || slices.ContainsFunc(members, func(i int) bool { return loading[i] }) {
 			continue
+		}
+		for _, i := range members {
+			p.group[i] = members[0]
 		}
 		group := make([]Ref, len(members))
 		for k, i := range members {

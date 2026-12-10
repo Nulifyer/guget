@@ -381,7 +381,7 @@ func TestUpdateAcrossProjectsAsksBeforeMovingAPin(t *testing.T) {
 	if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: 'U'})); cmd != nil || !m.confirmUpdate.active {
 		t.Fatalf("U did not ask before moving the pin: %q", m.ctx.StatusLine)
 	}
-	if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0] != (pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
+	if pins := m.confirmUpdate.pins; len(pins) != 1 || !samePin(pins[0], pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
 		t.Fatalf("the question names %+v", pins)
 	}
 	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'}))

@@ -204,7 +204,7 @@ func TestUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 					// The question names the project and the pin as its
 					// ecosystem writes it.
 					want := pinnedDecl{project: ecoProjectName(pinnedProject), spec: tc.pinSpec}
-					if pins := m.confirmUpdate.pins; !slices.Contains(pins, want) {
+					if pins := m.confirmUpdate.pins; !slices.ContainsFunc(pins, func(p pinnedDecl) bool { return samePin(p, want) }) {
 						t.Fatalf("%c: the question names %+v, want %+v", key, pins, want)
 					}
 					m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
@@ -272,7 +272,7 @@ func TestNuGetUpdatesFromAllProjectsAskBeforeMovingExactPins(t *testing.T) {
 			if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || !m.confirmUpdate.active {
 				t.Fatalf("%c did not ask: %q", key, m.ctx.StatusLine)
 			}
-			if pins := m.confirmUpdate.pins; !slices.Contains(pins, pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) {
+			if pins := m.confirmUpdate.pins; !slices.ContainsFunc(pins, func(p pinnedDecl) bool { return samePin(p, pinnedDecl{project: "Locked.csproj", spec: "[1.0.0]"}) }) {
 				t.Fatalf("%c: the question names %+v", key, pins)
 			}
 			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
@@ -339,5 +339,41 @@ func TestPinQuestionNamesALongProjectWhole(t *testing.T) {
 	frame := text.Strip(m.confirmUpdate.Render())
 	if !strings.Contains(frame, "Swashbuckle.AspNetCore  [6.5.0]") || !strings.Contains(frame, "in Bookshelf.Api.csproj") {
 		t.Fatalf("question:\n%s", frame)
+	}
+}
+
+// samePin reports whether a question's pin is want's: the same project,
+// spec and kind, whatever it moves to.
+func samePin(pin, want pinnedDecl) bool {
+	pin.to = want.to
+	return pin == want
+}
+
+// The pin question names the version as the pins write it: "Update to
+// [8.0.9] anyway?" for one, "Move these 2 pins to [8.0.9]?" when they
+// move together, and each pin's own when they move apart.
+func TestPinQuestionNamesTheVersionThePinsTake(t *testing.T) {
+	initTheme("auto-dark", true)
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 160, 46
+	m.relayout()
+	for _, tc := range []struct {
+		pins []pinnedDecl
+		want []string
+	}{
+		{[]pinnedDecl{{project: "S6.csproj", spec: "[6.0.0]", to: "[8.0.9]"}}, []string{"Update to [8.0.9] anyway?"}},
+		{[]pinnedDecl{{project: "A.csproj", spec: "[6.0.0]", to: "[8.0.9]"}, {project: "B.csproj", spec: "[7.0.0]", to: "[8.0.9]"}}, []string{"Move these 2 pins to [8.0.9]?"}},
+		{[]pinnedDecl{{project: "A.csproj", spec: "[6.0.0]", to: "[8.0.9]"}, {project: "B.csproj", spec: "[7.0.0]", to: "[9.0.5]"}}, []string{"Move these 2 pins?", "[6.0.0] → [8.0.9]", "[7.0.0] → [9.0.5]"}},
+	} {
+		m.confirmUpdate = newConfirmUpdate(m, "Npgsql", "linked projects share 8.0.9", tc.pins, nil)
+		frame := text.Strip(m.confirmUpdate.Render())
+		for _, want := range tc.want {
+			if !strings.Contains(frame, want) {
+				t.Errorf("question lacks %q:\n%s", want, frame)
+			}
+		}
+		if strings.Contains(frame, "share") {
+			t.Errorf("question words the summary:\n%s", frame)
+		}
 	}
 }

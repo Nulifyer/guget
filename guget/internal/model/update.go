@@ -50,7 +50,8 @@ type UpdateChoice struct {
 	Targets []string
 	// Linked are the versions written into projects linked by project
 	// references that share one where a project's own would differ, in
-	// the order first chosen (refTargets).
+	// the order first chosen (refTargets), when at least two projects of
+	// a group end on it.
 	Linked []string
 	// Skipped declarations are already at or past their target, and
 	// Unchanged lists them, with the version each is at.
@@ -166,7 +167,7 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 		}
 		c.Edited = append(c.Edited, ref)
 		c.Versions = append(c.Versions, target)
-		if shared[i] && !slices.Contains(c.Linked, target) {
+		if shared[i] && !slices.Contains(c.Linked, target) && plan.sharedBy(refs, target) {
 			c.Linked = append(c.Linked, target)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // linkedFeed has Db 2.0.0 for netstandard2.0, 3.0.0 for net6.0, and 4.0.0
@@ -279,4 +280,66 @@ func testPinCaps(t *testing.T, pin string) {
 			t.Fatalf("log lacks the cap (%d entries, status %q):\n%s", len(m.ctx.Log), m.ctx.StatusLine, log)
 		}
 	})
+}
+
+// A pin moved on purpose takes its linked projects' version, keeping its
+// form: S6 pins Db to [1.0.0] and references M, so u on All Projects,
+// once its question (which names the version) is confirmed, and update
+// --all --include-pinned give S6 [2.0.0], the version M and S8 share,
+// not S6's own newest (3.0.0). A second update changes nothing.
+func TestMovedPinTakesTheLinkedVersion(t *testing.T) {
+	const want = "M 2.0.0, S6 [2.0.0], S8 2.0.0, T8 4.0.0"
+	at := map[string]string{"S6": "[1.0.0]"}
+	t.Run("update --all --include-pinned", func(t *testing.T) {
+		root := linkedCLIRoot(t, linkedFilesAt(at), linkedFeed())
+		for run := 1; run <= 2; run++ {
+			code, stdout, stderr := runHermetic(t, "update", "--all", "--include-pinned", "--project", root, "--format", "json")
+			if code != ExitSuccess {
+				t.Fatalf("run %d: code=%d\nstdout=%s\nstderr=%s", run, code, stdout, stderr)
+			}
+			if got := linkedVersionsOf(t, root); got != want {
+				t.Fatalf("run %d: versions %s, want %s\nstdout=%s", run, got, want, stdout)
+			}
+			if notes := decodePlan(t, stdout).Notes; run == 1 && !slices.Contains(notes, "Db: linked projects share 2.0.0") {
+				t.Fatalf("notes %q", notes)
+			}
+		}
+	})
+	t.Run("u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, linkedFilesAt(at), linkedFeed())
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.selectPackageByName("Db")
+		if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})); effect != nil || !m.confirmUpdate.active {
+			t.Fatalf("u did not ask: %q", m.ctx.StatusLine)
+		}
+		if frame := text.Strip(m.confirmUpdate.Render()); !strings.Contains(frame, "Update to [2.0.0] anyway?") {
+			t.Fatalf("question:\n%s", frame)
+		}
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		if got := linkedVersionsOf(t, root); got != want {
+			t.Fatalf("versions %s, want %s; status %q", got, want, m.ctx.StatusLine)
+		}
+		if !strings.HasPrefix(m.ctx.StatusLine, "✓ Updated Db: linked projects share 2.0.0") {
+			t.Fatalf("status %q", m.ctx.StatusLine)
+		}
+	})
+}
+
+// Linked projects "share" a version only when at least two of a group
+// end on it: with S6's pin kept, M stays at 1.0.0 under it and only S8
+// of the group takes 2.0.0, so update --all says why M stays and not that
+// the group shares 2.0.0.
+func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
+	root := linkedCLIRoot(t, linkedFilesAt(map[string]string{"S6": "[1.0.0]"}), linkedFeed())
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	notes := decodePlan(t, stdout).Notes
+	if !slices.Contains(notes, "Db: M.csproj stays at 1.0.0: S6.csproj pins Db to [1.0.0]") || slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "share") }) {
+		t.Fatalf("notes %q", notes)
+	}
 }

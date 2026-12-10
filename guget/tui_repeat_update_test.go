@@ -214,7 +214,7 @@ func TestQuickUpdateAcrossProjectsAsksAboutAPinLeftBehind(t *testing.T) {
 		if cmd := m.handleKey(ui.KeyPress(ui.Key{Code: key})); cmd != nil || m.ctx.Saving || !m.confirmUpdate.active {
 			t.Fatalf("%c: status=%q saving=%v", key, m.ctx.StatusLine, m.ctx.Saving)
 		}
-		if pins := m.confirmUpdate.pins; len(pins) != 1 || pins[0] != (pinnedDecl{project: "App.csproj", spec: "[1.0.0]"}) {
+		if pins := m.confirmUpdate.pins; len(pins) != 1 || !samePin(pins[0], pinnedDecl{project: "App.csproj", spec: "[1.0.0]"}) {
 			t.Fatalf("%c: the question names %+v", key, pins)
 		}
 		m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
