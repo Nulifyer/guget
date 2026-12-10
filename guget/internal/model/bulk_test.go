@@ -68,3 +68,34 @@ func TestSettleBulkHoldsBackInOneProjectOnly(t *testing.T) {
 		}
 	}
 }
+
+// A move held back keeps the projects that reference its project from
+// being left below it: Core waits in App for Cache, so Core stays at
+// 1.0.0 in App, and Lib, which App references, keeps Core at 1.0.0 too,
+// and so in turn does Base, which Lib references. Other, which no held
+// project references, moves; so does Lib's move of a package App does not
+// hold back.
+func TestSettleBulkHoldsTheReferencesOfAHeldMove(t *testing.T) {
+	core := func(project string, referencing ...string) BulkMove {
+		m := bulk("Core", "2.0.0", []string{project})
+		m.At, m.Referencing = "1.0.0", referencing
+		return m
+	}
+	moves := []BulkMove{
+		bulk("Core", "2.0.0", []string{"App"}, need("App", "Cache", ">=2.0.0")),
+		core("Lib", "App"),
+		core("Base", "Lib", "App"),
+		core("Other"),
+		bulk("Json", "2.0.0", []string{"Lib"}),
+	}
+	moves[0].At = "1.0.0"
+	moves[4].At, moves[4].Referencing = "1.0.0", []string{"App"}
+	got := SettleBulk(moves)
+	held := heldNames(moves, got)
+	if len(held) != 3 || held["Core@App"] != "Cache" || held["Core@Lib"] != "Core" || held["Core@Base"] != "Core" {
+		t.Fatalf("held %v", held)
+	}
+	if b := got[1]; !b.Stays || b.Project != "App" || b.Requested != "1.0.0" {
+		t.Fatalf("Lib's reason %+v", *b)
+	}
+}

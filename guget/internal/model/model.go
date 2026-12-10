@@ -109,6 +109,11 @@ type Blocker struct {
 	Limit string
 	// Project is the manifest of the project whose declaration must move.
 	Project string
+	// Stays reports a project that builds against the one moving and
+	// keeps Name, the package that would move, at Requested (SettleBulk):
+	// Project is that project, and the move would leave it below what it
+	// gets through the reference.
+	Stays bool
 }
 
 // Row is one package in a list: one dependency of a project, or in All

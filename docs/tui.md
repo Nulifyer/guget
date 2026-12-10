@@ -289,8 +289,9 @@ restores: a NuGet package whose new version needs another package
 of the project newer (a `[deps]` row) goes along when the same run moves that
 package far enough in that project. When it does not, for example because
 that package is pinned, the package stays where it is in that project only,
-and so do that project's packages that need its new version. The other
-projects still get it. The log names each package that stayed and the
+and so do that project's packages that need its new version. It also stays
+in the projects that project references, which restore would otherwise
+refuse (NU1605). The other projects still get it. The log names each package that stayed and the
 project, and the summary counts them: `2 kept in some projects: Core (needs
 Cache first)`. For `Ctrl+U` the result is what `guget update --all` writes.
 `a` on one row and `guget update --latest-stable` do not settle.

@@ -439,3 +439,75 @@ func TestListOutdatedLinksByTheRestoredVersion(t *testing.T) {
 		t.Fatalf("outdated: %s\nstdout=%s", got, stdout)
 	}
 }
+
+// prereqFiles: S6 references M; both have Db 1.0.0, and S6 pins X, which
+// Db 2.0.0 needs at 2.0.0 or newer. T has Db alone.
+func prereqFiles() map[string]string {
+	project := func(items string) string {
+		return "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n  <ItemGroup>" + items + "</ItemGroup>\n</Project>\n"
+	}
+	return map[string]string{
+		"M/M.csproj":   project(`<PackageReference Include="Db" Version="1.0.0" />`),
+		"S6/S6.csproj": project(`<PackageReference Include="Db" Version="1.0.0" /><PackageReference Include="X" Version="[1.0.0]" /><ProjectReference Include="../M/M.csproj" />`),
+		"T/T.csproj":   project(`<PackageReference Include="Db" Version="1.0.0" />`),
+	}
+}
+
+func prereqFeed() []goldenFeedPackage {
+	return []goldenFeedPackage{
+		{id: "Db", versions: []goldenFeedVersion{
+			{version: "1.0.0", frameworks: []string{"net8.0"}},
+			{version: "2.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"X": "2.0.0"}},
+		}},
+		{id: "X", versions: []goldenFeedVersion{{version: "1.0.0", frameworks: []string{"net8.0"}}, {version: "2.0.0", frameworks: []string{"net8.0"}}}},
+	}
+}
+
+func prereqVersionsIn(t *testing.T, root string) string {
+	t.Helper()
+	var out []string
+	for _, name := range []string{"M", "S6", "T"} {
+		out = append(out, name+" "+dbVersion.FindStringSubmatch(readFile(t, filepath.Join(root, name, name+".csproj")))[1])
+	}
+	return strings.Join(out, ", ")
+}
+
+// A move the settle step holds back keeps the projects it references
+// below it, as a pin does: Db 2.0.0 needs X 2.0.0, which S6 pins at
+// 1.0.0, so Db stays in S6; M, which S6 references, stays at 1.0.0 too,
+// since restore would refuse S6 below the Db it gets through M (NU1605).
+// T moves. update --all and Ctrl+U say why M stays.
+func TestAHeldMoveKeepsItsReferencesBelowIt(t *testing.T) {
+	const want = "M 1.0.0, S6 1.0.0, T 2.0.0"
+	t.Run("update --all", func(t *testing.T) {
+		root := linkedCLIRoot(t, prereqFiles(), prereqFeed())
+		code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
+		if code != ExitSuccess && code != ExitPartial {
+			t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+		}
+		if got := prereqVersionsIn(t, root); got != want {
+			t.Fatalf("versions %s, want %s\nstderr=%s", got, want, stderr)
+		}
+		if note := "Db left unchanged in M.csproj: S6.csproj references it and stays at Db 1.0.0"; !strings.Contains(stderr, note) {
+			t.Fatalf("want %q\nstderr=%s", note, stderr)
+		}
+	})
+	t.Run("ctrl+u", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, prereqFiles(), prereqFeed())
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.HandleEvent(ctrl('u'))
+		if m.confirmShown.active {
+			executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+			finishActionReload(t, m, messages)
+		}
+		if got := prereqVersionsIn(t, root); got != want {
+			t.Fatalf("versions %s, want %s; status %q\nlog:\n%s", got, want, m.ctx.StatusLine, m.logPlainText())
+		}
+		all := m.ctx.StatusLine + "\n" + m.logPlainText()
+		if !strings.Contains(all, "Db stays in M.csproj: S6.csproj references it and stays at Db 1.0.0") {
+			t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+		}
+	})
+}

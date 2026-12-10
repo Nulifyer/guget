@@ -512,8 +512,12 @@ func (m *App) settleShownItems(s *shownUpdate) {
 // name: "needs AutoFixture.AutoNSubstitute first" for a package the run
 // does not move far enough, or, for a limit no version lifts
 // (Blocker.Limit), "AutoFixture.AutoNSubstitute allows NSubstitute <
-// 6.0.0 only": no update of it helps yet.
+// 6.0.0 only": no update of it helps yet. For a project referencing the
+// one moving that stays (Blocker.Stays), "S6.csproj stays at 1.0.0".
 func waitReason(b model.Blocker) string {
+	if b.Stays {
+		return filepath.Base(b.Project) + " stays at " + b.Requested
+	}
 	if b.Minimum == "" && b.Limit != "" {
 		return b.Name + " allows " + b.Limit + " only"
 	}

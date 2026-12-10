@@ -20,6 +20,12 @@ type BulkMove struct {
 	To         string
 	Projects   []string
 	Needs      []Blocker
+	// At is the version Projects are at, which they keep when the move is
+	// held back; empty when unknown. Referencing are the projects that
+	// build against one of Projects, directly or through others (NuGet's
+	// ProjectReference).
+	At          string
+	Referencing []string
 }
 
 // SettleBulk decides which moves of one bulk update go ahead. A move goes
@@ -28,8 +34,11 @@ type BulkMove struct {
 // the minimum. Otherwise it is held back, and so, in turn, is every move
 // whose need only that move met, until nothing changes. Each project is
 // settled on its own: a move held back in one project holds back nothing in
-// another. It returns, for each move, the need that held it back, or nil
-// when it goes ahead. The moves may be of several ecosystems.
+// another, except that a project held back keeps the projects it builds
+// against from moving its package past the version it stays at: restore
+// would refuse that (NuGet's NU1605), so such a move is held back too
+// (Blocker.Stays). It returns, for each move, the need that held it back,
+// or nil when it goes ahead. The moves may be of several ecosystems.
 func SettleBulk(moves []BulkMove) []*Blocker {
 	held := make([]*Blocker, len(moves))
 	for {
@@ -62,10 +71,39 @@ func SettleBulk(moves []BulkMove) []*Blocker {
 				}
 			}
 		}
+		for i, move := range moves {
+			if held[i] != nil || len(move.Referencing) == 0 {
+				continue
+			}
+			if stays := stayingReferrer(moves, held, move); stays != nil {
+				held[i] = stays
+				changed = true
+			}
+		}
 		if !changed {
 			return held
 		}
 	}
+}
+
+// stayingReferrer is the reason move must stay too: a move of the same
+// package held back in a project that builds against move's, which stays
+// at an older version than move.To; nil when there is none.
+func stayingReferrer(moves []BulkMove, held []*Blocker, move BulkMove) *Blocker {
+	for j, other := range moves {
+		if held[j] == nil || other.At == "" || other.Ecosystem != move.Ecosystem || nameKey(other.Ecosystem, other.Package) != nameKey(move.Ecosystem, move.Package) {
+			continue
+		}
+		if !ecosystem.Newer(move.Versioning, move.To, other.At) {
+			continue
+		}
+		for _, project := range other.Projects {
+			if slices.Contains(move.Referencing, project) {
+				return &Blocker{Name: move.Package, Requested: other.At, Project: project, Stays: true}
+			}
+		}
+	}
+	return nil
 }
 
 // MeetsMinimum reports whether version meets a Blocker's Minimum: a
@@ -96,6 +134,12 @@ func BulkMovesOf(ws *Workspace, refs []Ref, to []string) []BulkMove {
 	moves := make([]BulkMove, len(refs))
 	for i, ref := range refs {
 		moves[i] = bulkMoveOf(sharers, ref, to[i])
+		moves[i].At = versionOf(resolvedDependency(ref), ref.Project.Adapter.Versioning()).current
+		for _, p := range ws.Projects {
+			if p.Ecosystem == ref.Project.Ecosystem && slices.ContainsFunc(moves[i].Projects, func(m string) bool { return slices.Contains(p.References, m) }) {
+				moves[i].Referencing = append(moves[i].Referencing, p.Manifest)
+			}
+		}
 	}
 	return moves
 }

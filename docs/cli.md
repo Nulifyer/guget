@@ -545,7 +545,11 @@ newer goes ahead when the same run moves that package far enough in that
 project. Otherwise it is left unchanged in that project only, with a warning
 such as `Core left unchanged in Locked.csproj: Update Cache first: [1.0.0] ->
 >=3.0.0 (Locked.csproj)`, and so are that project's packages that need its
-new version. With `--latest-stable` nothing is held back.
+new version. A package left unchanged in a project also stays in the
+projects it references, where moving it would leave that project below the
+version it gets through the reference (NU1605): `Db left unchanged in
+M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
+`--latest-stable` nothing is held back.
 
 Guget plans and writes one package at a time, as `update PACKAGE` would, and
 the result document holds every change. When one package fails, for example

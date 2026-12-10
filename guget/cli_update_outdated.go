@@ -727,7 +727,10 @@ type nugetBulkMove struct {
 // project at a version the run does not write, as Ctrl+U and Ctrl+A settle
 // theirs (model.SettleBulk): each move sets its project and every project
 // sharing its version entry, and needs what the version's dependency groups
-// ask of each of them (nuget.Needs). It returns a warning for each move held back.
+// ask of each of them (nuget.Needs). A move held back also holds back the
+// moves of its package in the projects its project builds against, where
+// they would end newer (NU1605). It returns a warning for each move held
+// back.
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	graph := nuget.NewProjectGraph(projects, nil)
@@ -738,6 +741,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 	// projects of a shared version entry ask the same question once per move.
 	upper := graph.UpperBounded(infoFor)
 	limits := map[[3]string][]nuget.Need{}
+	references := nuget.ProjectReferences(projects)
 	for i, move := range moves {
 		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
@@ -749,6 +753,23 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 			}
 		}
 		b := model.BulkMove{Ecosystem: ecosystem.NuGet, Versioning: nugetversion.Versioning{}, Package: move.name, To: move.to}
+		// Where the move's project stays if it is held back, and the
+		// projects it then keeps below that version (NU1605).
+		for ref := range cmp.Or(move.view, move.project).Packages {
+			if strings.EqualFold(ref.Name, move.name) {
+				if at := rowVersion(ref, infoFor(move.project, move.name)); at.IsValid() && at.String() != "" {
+					b.At = at.String()
+				}
+				break
+			}
+		}
+		for _, project := range projects {
+			if slices.ContainsFunc(references[project.FilePath], func(path string) bool {
+				return slices.ContainsFunc(consumers, func(c *msbuild.ParsedProject) bool { return sameOwnerFile(path, c.FilePath) })
+			}) {
+				b.Referencing = append(b.Referencing, project.FilePath)
+			}
+		}
 		want := nugetversion.ParseSemVer(move.to)
 		for _, consumer := range consumers {
 			b.Projects = append(b.Projects, consumer.FilePath)
