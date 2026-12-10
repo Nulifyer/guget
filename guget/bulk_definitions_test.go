@@ -189,3 +189,27 @@ func TestConditionalReferenceIsJudgedByItsOwnFrameworks(t *testing.T) {
 		}
 	})
 }
+
+// A second Ctrl+U has nothing to update when what is left waits for a
+// package the run does not move: E's Db needs Cache 9.0.0, which E pins
+// to [8.0.0]. It says so instead of asking to update a package it would
+// leave where it is.
+func TestSecondCtrlUSkipsMovesThatWait(t *testing.T) {
+	m, messages, root := newActionTestAppFiles(t, definitionsFiles(), definitionsFeed())
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(ctrl('u'))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+	finishActionReload(t, m, messages)
+	if got := dbVersionsIn(t, filepath.Join(root, "C", "C.csproj")); got != "3.0.0 9.0.0" {
+		t.Fatalf("C: Db %s; status %q", got, m.ctx.StatusLine)
+	}
+	m.HandleEvent(ctrl('u'))
+	if m.confirmShown.active {
+		t.Fatalf("asks %q", m.confirmShown.plan.question())
+	}
+	if !strings.Contains(m.ctx.StatusLine, "Nothing shown to update") || !strings.Contains(m.ctx.StatusLine, "1 needs another package first") {
+		t.Fatalf("status %q", m.ctx.StatusLine)
+	}
+}

@@ -48,8 +48,10 @@ type shownUpdatePlan struct {
 	// counts are the packages per ecosystem, in ecosystemOrder.
 	counts []ecoCount
 	// pinned and readOnly are the outdated rows left alone; loading the
-	// rows whose data has not arrived.
-	pinned, readOnly, loading int
+	// rows whose data has not arrived; waiting the rows whose every move
+	// needs another package first, which the run does not move far
+	// enough (settleShownItems).
+	pinned, readOnly, loading, waiting int
 	// majors counts the rows whose move crosses a major version, and
 	// unusable those whose target a project's platforms cannot use, as
 	// their assessments already say; platforms are those projects'
@@ -67,6 +69,8 @@ type ecoCount struct {
 func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 	plan := shownUpdatePlan{stable: stable}
 	byEco := map[ecosystem.ID]int{}
+	var candidates []packageRow
+	var ups []ecoUpdate
 	pick := func(r model.Row) (string, bool) {
 		if r.State == model.Loading {
 			return "", true
@@ -101,6 +105,18 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 			}
 			continue
 		}
+		candidates = append(candidates, row)
+		ups = append(ups, up)
+	}
+	// A row every move of which waits for another package is no update:
+	// the run would leave it where it is.
+	held := m.heldShownMoves(ups)
+	for i, row := range candidates {
+		if len(held[i]) > 0 && len(held[i]) == len(ups[i].edited) {
+			plan.waiting++
+			continue
+		}
+		up := ups[i]
 		plan.rows = append(plan.rows, row)
 		byEco[row.eco.project().project.Ecosystem]++
 		change, compat := targetRisk(row.eco.Row, stable)
@@ -200,6 +216,9 @@ func (p shownUpdatePlan) skippedText() string {
 	}
 	if p.readOnly > 0 {
 		parts = append(parts, fmt.Sprintf("%d read-only", p.readOnly))
+	}
+	if p.waiting > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s another package first", p.waiting, map[bool]string{true: "needs", false: "need"}[p.waiting == 1]))
 	}
 	if p.loading > 0 {
 		parts = append(parts, fmt.Sprintf("%d still loading", p.loading))
@@ -406,39 +425,11 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 // others. A package held back everywhere is not updated; one held back in
 // some projects is updated in the rest, and the log says where it stayed.
 func (m *App) settleShownItems(s *shownUpdate) {
-	ws := &model.Workspace{}
-	byProject := map[*ecoProject]*model.Project{}
-	for _, p := range m.eco.projects {
-		mp := p.modelProject()
-		ws.Projects = append(ws.Projects, mp)
-		byProject[p] = mp
-	}
-	type at struct{ item, ref int }
-	var refs []model.Ref
-	var versions []string
-	var where []at
+	ups := make([]ecoUpdate, len(s.items))
 	for i, it := range s.items {
-		for j, ref := range it.up.edited {
-			mp := byProject[ref.project]
-			if mp == nil {
-				continue
-			}
-			refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
-			versions = append(versions, it.up.versions[j])
-			where = append(where, at{i, j})
-		}
+		ups[i] = it.up
 	}
-	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions))
-	drop := map[int]map[int]*model.Blocker{}
-	for k, need := range held {
-		if need == nil {
-			continue
-		}
-		if drop[where[k].item] == nil {
-			drop[where[k].item] = map[int]*model.Blocker{}
-		}
-		drop[where[k].item][where[k].ref] = need
-	}
+	drop := m.heldShownMoves(ups)
 	kept := s.items[:0:0]
 	for i, it := range s.items {
 		needs := drop[i]
@@ -466,6 +457,46 @@ func (m *App) settleShownItems(s *shownUpdate) {
 		kept = append(kept, it)
 	}
 	s.items = kept
+}
+
+// heldShownMoves settles the moves of ups together (model.SettleBulk):
+// for each update, the edits it holds back by index, with the need that
+// holds each.
+func (m *App) heldShownMoves(ups []ecoUpdate) map[int]map[int]*model.Blocker {
+	ws := &model.Workspace{}
+	byProject := map[*ecoProject]*model.Project{}
+	for _, p := range m.eco.projects {
+		mp := p.modelProject()
+		ws.Projects = append(ws.Projects, mp)
+		byProject[p] = mp
+	}
+	type at struct{ item, ref int }
+	var refs []model.Ref
+	var versions []string
+	var where []at
+	for i, up := range ups {
+		for j, ref := range up.edited {
+			mp := byProject[ref.project]
+			if mp == nil {
+				continue
+			}
+			refs = append(refs, model.Ref{Project: mp, Dep: ref.index})
+			versions = append(versions, up.versions[j])
+			where = append(where, at{i, j})
+		}
+	}
+	held := model.SettleBulk(model.BulkMovesOf(ws, refs, versions))
+	drop := map[int]map[int]*model.Blocker{}
+	for k, need := range held {
+		if need == nil {
+			continue
+		}
+		if drop[where[k].item] == nil {
+			drop[where[k].item] = map[int]*model.Blocker{}
+		}
+		drop[where[k].item][where[k].ref] = need
+	}
+	return drop
 }
 
 // blockerMet reports whether version meets a Blocker's Minimum
