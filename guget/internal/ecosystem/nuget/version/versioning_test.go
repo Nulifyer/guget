@@ -53,7 +53,8 @@ func TestVersioning(t *testing.T) {
 func TestHeldAndItsRewrite(t *testing.T) {
 	for spec, want := range map[string]bool{
 		"1.2.*": true, "1.*": true, "1.2.3.*": true, "[1.0,2.0)": true, "(,2.0)": true, "[1.0, 2.0]": true,
-		"1.2.3": false, "*": false, "[1.0,)": false, "[1.2.3]": false, "1.2.3-*": false, "": false,
+		"1.2.*-*": true, "1.*-*": true, "1.2.3.*-*": true, "8.0.*-beta*": true,
+		"1.2.3": false, "*": false, "*-*": false, "[1.0,)": false, "[1.2.3]": false, "1.2.3-*": false, "": false,
 	} {
 		if got := Held(spec); got != want {
 			t.Errorf("Held(%q) = %v, want %v", spec, got, want)
@@ -62,6 +63,7 @@ func TestHeldAndItsRewrite(t *testing.T) {
 	v := Versioning{}
 	for _, tc := range []struct{ spec, to, want string }{
 		{"1.2.*", "2.1.0", "2.1.*"}, {"1.*", "2.1.0", "2.*"}, {"1.2.3.*", "2.1.0", "2.1.0.*"}, {"1.2.*", "1.2.5", "1.2.*"},
+		{"8.0.*-*", "11.0.1", "11.0.*-*"}, {"8.0.*-beta*", "9.0.0", "9.0.*-beta*"}, {"1.*-*", "2.0.0-rc.1", "2.*-*"},
 	} {
 		if got, ok := v.Rewrite(tc.spec, tc.to); !ok || got != tc.want {
 			t.Errorf("Rewrite(%q, %s) = %q %v, want %q", tc.spec, tc.to, got, ok, tc.want)

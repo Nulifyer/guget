@@ -372,3 +372,35 @@ func TestCLIHoldWithNothingNewerInside(t *testing.T) {
 		t.Errorf("--file --include-pinned: code %d, plan %s: %s", code, got, stderr)
 	}
 }
+
+// A float of the release with prereleases, "1.0.*-*", holds like "1.0.*":
+// update --all leaves it, and list's JSON says it holds. The TUI's u stays
+// inside it too, and a past it keeps its form.
+func TestNuGetPrereleaseFloatIsAHold(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{registrationPackage("A")}, false)
+	root := t.TempDir()
+	path := filepath.Join(root, "App.csproj")
+	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.*-*"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	code, stdout, stderr := runHermetic(t, "update", "A", "--all", "--project", root, "--dry-run", "--format", "json")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || strings.Contains(got, "update version") {
+		t.Fatalf("update A --all: code %d, plan %s: %s", code, got, stderr)
+	}
+	// list exits 7 here: the test has no dotnet to evaluate the project.
+	if _, stdout, stderr = runHermetic(t, "list", "--project", root, "--format", "json"); !strings.Contains(stdout, `"held": true`) {
+		t.Fatalf("list: %s %s", stdout, stderr)
+	}
+
+	m, messages, _ := newActionTestAppFeed(t, netProject("A", "1.0.*-*"), []goldenFeedPackage{registrationPackage("A")})
+	m.selectPackageByName("A")
+	if effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a'})); effect != nil || !m.confirmUpdate.active {
+		t.Fatalf("a past 1.0.*-* did not ask: %q", m.ctx.StatusLine)
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyRight}))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter})))
+	finishActionReload(t, m, messages)
+	if data := readFile(t, m.eco.projects[0].project.Manifest); !strings.Contains(data, `Include="A" Version="2.0.*-*"`) {
+		t.Fatalf("project:\n%s", data)
+	}
+}

@@ -49,14 +49,20 @@ func (Versioning) Rewrite(spec, version string) (string, bool) {
 	}
 	r, ok := ParseVersionRange(spec)
 	if ok && heldFloat(r) {
-		prefix := strings.TrimSuffix(strings.TrimSpace(spec), "*")
-		n := strings.Count(prefix, ".")
+		// The float keeps its form: "1.2.*" and "1.2.*-*" move to
+		// "2.1.*" and "2.1.*-*".
+		release, label, _ := strings.Cut(strings.TrimSpace(spec), "-")
+		n := strings.Count(strings.TrimSuffix(release, "*"), ".")
 		nums := []int{v.Major, v.Minor, v.Patch, v.Revision}
 		parts := make([]string, n)
 		for i := range parts {
 			parts[i] = strconv.Itoa(nums[i])
 		}
-		return strings.Join(parts, ".") + ".*", true
+		rewritten := strings.Join(parts, ".") + ".*"
+		if label != "" {
+			rewritten += "-" + label
+		}
+		return rewritten, true
 	}
 	if !ok || r.IsFloating() {
 		return "", false
@@ -105,9 +111,10 @@ func (Versioning) Release(version string) (int, int, int, bool) {
 
 // Held reports whether spec is a version someone narrowed on purpose
 // (ecosystem.Dependency.Held): a float of the release, "1.2.*", "1.*", or
-// "1.2.3.*", or a range with an upper bound, "[1.0,2.0)" or "(,2.0)". A
-// bare version (a minimum), "*", an open range "[1.0,)", and an exact pin
-// "[1.2.3]" are not.
+// "1.2.3.*", with or without prereleases ("1.2.*-*", "1.2.*-beta*"), or a
+// range with an upper bound, "[1.0,2.0)" or "(,2.0)". A bare version (a
+// minimum), "*", "*-*", a float of the prerelease label only, "1.2.3-*",
+// an open range "[1.0,)", and an exact pin "[1.2.3]" are not.
 func Held(spec string) bool {
 	r, ok := ParseVersionRange(spec)
 	if !ok {
@@ -121,18 +128,23 @@ func Held(spec string) bool {
 }
 
 // heldFloat reports whether r is a plain float of the release: "1.2.*",
-// with no brackets and no prerelease part.
+// with no brackets, or the same with a floating prerelease label,
+// "1.2.*-*" or "1.2.*-beta*".
 func heldFloat(r VersionRange) bool {
 	if !r.HasFloat || r.HasMax {
 		return false
 	}
 	text := strings.TrimSpace(r.Original)
-	if strings.ContainsAny(text, "[]()-,") || !strings.HasSuffix(text, ".*") {
+	release, label, prerelease := strings.Cut(text, "-")
+	if strings.ContainsAny(text, "[](),") || !strings.HasSuffix(release, ".*") ||
+		(prerelease && !strings.HasSuffix(label, "*")) {
 		return false
 	}
 	switch r.Float.Behavior {
 	case FloatMinor, FloatPatch, FloatRevision:
-		return true
+		return !prerelease
+	case FloatPrereleaseMinor, FloatPrereleasePatch, FloatPrereleaseRevision:
+		return prerelease
 	}
 	return false
 }

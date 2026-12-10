@@ -41,7 +41,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - `versionOwner` is the file whose edit changes the version. `referenceOwner` is the file that declares the package. They differ under CPM and for shared entries such as npm catalogs, Maven properties, or `[workspace.dependencies]`.
    - For NuGet:
      - `locked: true` marks an exact pin such as `[1.2.3]`, not a lockfile.
-   - `held: true`, in every ecosystem, marks a range narrowed on purpose, which guget treats as pinned by its range: npm `~1.2.3` or `18.x`, Cargo `~1.2.3`, Python `~=1.4` or an upper bound, NuGet `1.2.*` or `[1.0,2.0)`. Older releases lack the field.
+   - `held: true`, in every ecosystem, marks a range narrowed on purpose, which guget treats as pinned by its range: npm `~1.2.3` or `18.x`, Cargo `~1.2.3`, Python `~=1.4` or an upper bound, NuGet `1.2.*`, `1.2.*-*`, or `[1.0,2.0)`. Older releases lack the field.
      - `global: true` marks a `GlobalPackageReference`, and `download: true` a read-only `PackageDownload`.
      - Inspect every relevant framework row.
    - For other ecosystems:

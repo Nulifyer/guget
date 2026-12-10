@@ -243,12 +243,12 @@ package shown, skip pinned references. In the CLI, `update --all` skips
 pins, and `update --file` refuses them with exit 4. Pass `--include-pinned` to
 update them. The edit keeps the brackets. See [exact pins](cli.md#exact-pins).
 
-A float such as `1.2.*` and a range with an upper bound such as `[1.0,2.0)`
-are pinned by their range. `u` and `update` stay inside them: a float has
+A float such as `1.2.*` or `1.2.*-*` and a range with an upper bound such as
+`[1.0,2.0)` are pinned by their range. `u` and `update` stay inside them: a float has
 nothing to write, since restore takes its newest version, and a range raises
 its lower bound, so `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`. Going past one
 asks first in the TUI and needs `--include-pinned` in the CLI. A float keeps
-its form, so `1.2.*` becomes `2.1.*`. A bounded range cannot move past its
+its form, so `1.2.*` becomes `2.1.*` and `1.2.*-*` becomes `2.1.*-*`. A bounded range cannot move past its
 upper bound; edit it by hand. See [pinned ranges](cli.md#pinned-ranges).
 
 For projects targeting different frameworks, inspect each framework's result
