@@ -279,15 +279,17 @@ only inside itself and counts as pinned when nothing newer is inside it: a
 pin moves only with `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
 too.
 
-The run then plans every package at once. `Ctrl+U` settles the plan one
-project at a time: a NuGet package whose new version needs another package
+The run then plans every package at once. `Ctrl+U` and `Ctrl+A` settle the
+plan one project at a time, so every bulk update leaves a workspace that
+restores: a NuGet package whose new version needs another package
 of the project newer (a `[deps]` row) goes along when the same run moves that
 package far enough in that project. When it does not, for example because
 that package is pinned, the package stays where it is in that project only,
 and so do that project's packages that need its new version. The other
 projects still get it. The log names each package that stayed and the
 project, and the summary counts them: `2 kept in some projects: Core (needs
-Cache first)`. The result is what `guget update --all` writes.
+Cache first)`. For `Ctrl+U` the result is what `guget update --all` writes.
+`a` on one row and `guget update --latest-stable` do not settle.
 
 The run writes each project's edits in one transaction; projects that share a file, such as a pnpm catalog or a
 `Directory.Packages.props`, write together. A failed write leaves that

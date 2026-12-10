@@ -627,10 +627,10 @@ type nugetBulkMove struct {
 }
 
 // settleNuGetBulk sets held on the moves that need another package of their
-// project at a version the run does not write, as Ctrl+U settles its moves
-// (model.SettleBulk): each move sets its project and every project sharing
-// its version entry, and needs what the version's dependency groups ask of
-// each of them (nuget.Needs). It returns a warning for each move held back.
+// project at a version the run does not write, as Ctrl+U and Ctrl+A settle
+// theirs (model.SettleBulk): each move sets its project and every project
+// sharing its version entry, and needs what the version's dependency groups
+// ask of each of them (nuget.Needs). It returns a warning for each move held back.
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
 	for i, move := range moves {

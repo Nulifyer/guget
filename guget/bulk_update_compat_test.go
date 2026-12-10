@@ -190,6 +190,51 @@ func TestBulkUpdateLeavesAWorkspaceThatRestores(t *testing.T) {
 		}
 	})
 
+	// Ctrl+A settles its moves the same way: the latest stable version
+	// of each package, as a picks it, held back where a project keeps
+	// what it needs.
+	t.Run("ctrl+a", func(t *testing.T) {
+		want := strings.Join([]string{
+			"Locked/Locked.csproj Cache 1.0.0",
+			"Locked/Locked.csproj Core 1.0.0",
+			"Locked/Locked.csproj Rel 1.0.0",
+			"Old/Old.csproj Cache 3.0.0",
+			"Old/Old.csproj Core 3.0.0",
+			"Web/Web.csproj Cache 3.0.0",
+			"Web/Web.csproj Core 3.0.0",
+			"Web/Web.csproj Rel 3.0.0",
+			"cpm/A6/A6.csproj Cache 3.0.0",
+			"cpm/A6/A6.csproj Core 3.0.0",
+			"cpm/B8/B8.csproj Cache 3.0.0",
+			"cpm/B8/B8.csproj Core 3.0.0",
+		}, "\n")
+		m, messages, root := newActionTestAppFiles(t, compatFiles(), compatFeed())
+		m.projects.cursor = 0 // All Projects
+		m.rebuildPackageRows()
+		m.HandleEvent(ctrl('a'))
+		if !m.confirmShown.active {
+			t.Fatalf("ctrl+a asked nothing: %q", m.ctx.StatusLine)
+		}
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		executeActionCmd(t, m, m.settleShown())
+		versions := compatVersions(t, root)
+		checkCompatConstraints(t, versions)
+		if got := compatSummary(versions); got != want {
+			t.Fatalf("versions:\n%s\nwant:\n%s\nstatus %q", got, want, m.ctx.StatusLine)
+		}
+		status := m.ctx.StatusLine
+		if !strings.HasPrefix(status, "▲ Updated 3 packages (NuGet 3)") || !strings.Contains(status, "2 kept in some projects") {
+			t.Fatalf("status %q", status)
+		}
+		log := m.logPlainText()
+		for _, note := range []string{"Core stays in Locked", "Rel stays in Locked"} {
+			if !strings.Contains(log, note) {
+				t.Fatalf("log lacks %q:\n%s", note, log)
+			}
+		}
+	})
+
 	t.Run("update --all", func(t *testing.T) {
 		isolateNuGetUser(t)
 		feed := newGoldenFeed(t, compatFeed(), false)

@@ -368,12 +368,11 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		}
 		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up})
 	}
-	if !plan.stable {
-		// A move that needs another package updated first goes along when
-		// the run moves that one far enough in the same project; otherwise
-		// it waits, as u refuses it, and so do the moves that need it.
-		m.settleShownItems(s)
-	}
+	// A move that needs another package updated first goes along when the
+	// run moves that one far enough in the same project; otherwise it
+	// waits, as u refuses it, and so do the moves that need it. Ctrl+A
+	// settles too, so every bulk update leaves a workspace that restores.
+	m.settleShownItems(s)
 	if len(s.items) == 0 {
 		return nil // settleShown ends the run
 	}
