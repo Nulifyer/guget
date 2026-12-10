@@ -35,6 +35,10 @@ func shapeCentralFiles(body string) map[string]string {
 	return map[string]string{"Directory.Packages.props": shapeCentral, "App.csproj": shapeProject(body)}
 }
 
+// shapePerFrameworkProps defines AVersion once for net8.0 and once for
+// net9.0.
+const shapePerFrameworkProps = `<Project><PropertyGroup><AVersion Condition="'$(TargetFramework)' == 'net8.0'">1.0.0</AVersion><AVersion Condition="'$(TargetFramework)' != 'net8.0'">1.5.0</AVersion></PropertyGroup></Project>`
+
 // toCurrent is the edit of A's central version to 2.0.0, the newest A
 // net8.0 can use.
 var toCurrent = shapeEdit{"Directory.Packages.props", shapeCentralVersion, `Include="A" Version="2.0.0"`}
@@ -201,6 +205,10 @@ var updateShapes = []updateShape{
 	{name: "declarations per framework",
 		files: map[string]string{"App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup Condition="'$(TargetFramework)' == 'net8.0'"><PackageReference Include="A" Version="1.0.0"/></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net9.0'"><PackageReference Include="A" Version="1.5.0"/></ItemGroup></Project>`},
 		edits: []shapeEdit{{"App.csproj", `Version="1.0.0"`, `Version="2.0.0"`}, {"App.csproj", `Version="1.5.0"`, `Version="3.0.0"`}}},
+	{name: "property defined per framework",
+		files: map[string]string{"App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(AVersion)"/></ItemGroup></Project>`,
+			"Directory.Build.props": shapePerFrameworkProps},
+		edits: []shapeEdit{{"Directory.Build.props", `>1.0.0<`, `>2.0.0<`}, {"Directory.Build.props", `>1.5.0<`, `>3.0.0<`}}},
 
 	// VersionOverride under central management.
 	{name: "VersionOverride",
@@ -278,6 +286,34 @@ func TestUpdateWithoutDotnetEditsWhereTheVersionIsWritten(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// update --all finds each framework's own declaration outdated against
+// its own frameworks, and gives it that framework's target: a property
+// defined once per framework keeps its split.
+func TestUpdateAllMovesEachFrameworksDefinition(t *testing.T) {
+	root, _ := writeShapeWorkspace(t, map[string]string{
+		"App.csproj":            `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="A" Version="$(AVersion)"/></ItemGroup></Project>`,
+		"Directory.Build.props": strings.Replace(shapePerFrameworkProps, `>1.5.0<`, `>3.0.0<`, 1),
+	})
+	calls := noDotnet(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, "list", "--outdated", "--project", root, "--format", "json")
+	// Not restored: the list is partial.
+	if code != ExitPartial || !strings.Contains(stdout, `"updateTarget": "2.0.0"`) {
+		t.Fatalf("list: code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	code, _, stderr = runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, "update", "--all", "--project", root)
+	if code != ExitSuccess {
+		t.Fatalf("update: code=%d stderr=%s", code, stderr)
+	}
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("ran dotnet: %q", ran)
+	}
+	want := strings.Replace(shapePerFrameworkProps, `>1.5.0<`, `>3.0.0<`, 1)
+	want = strings.Replace(want, `>1.0.0<`, `>2.0.0<`, 1)
+	if got := readFile(t, filepath.Join(root, "Directory.Build.props")); got != want {
+		t.Fatalf("Directory.Build.props:\n got %s\nwant %s", got, want)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
@@ -240,6 +241,11 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		}
 		frameworks := set.New[framework.TargetFramework]()
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
+			if row.TargetFramework != nil {
+				// A framework with a declaration of its own is judged
+				// by its own frameworks.
+				project = nuget.DeclarationViewFor(project, msbuild.PackageReference{Name: row.Package}, *row.TargetFramework).Project
+			}
 			view, ok := frameworkViews[project]
 			if !ok {
 				view = packageFrameworksForView(snapshot.ParsedProjects, project)

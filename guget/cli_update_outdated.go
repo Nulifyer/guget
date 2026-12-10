@@ -257,6 +257,16 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		to, outdated := target(c.project, c.ref)
 		if !outdated {
+			// Each framework's own declaration is judged against its own
+			// frameworks, as the update writes it.
+			for _, view := range nuget.DeclarationViews(c.project, c.ref) {
+				if version, newer := target(view.Project, view.Ref); newer {
+					to, outdated = version, true
+					break
+				}
+			}
+		}
+		if !outdated {
 			continue
 		}
 		if c.ref.Locked && !args.bools["include-pinned"] {

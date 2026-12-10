@@ -1038,10 +1038,19 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			}
 			key := strings.ToLower(use.ID)
 			versionOwner := cmp.Or(use.VersionOwner, use.ReferenceOwner)
-			if versions := project.Versions[key]; len(versions.Sites) == 1 && versions.Unwritten == "" {
+			if versions := project.Versions[key]; versions.Unwritten == "" {
 				// The file an update writes: a property's, when the
-				// version comes from one.
-				versionOwner = versions.Sites[0].File
+				// version comes from one, and for a framework with a
+				// declaration of its own, that declaration's.
+				var files []string
+				for _, site := range versions.Sites {
+					if use.Framework == "" || site.Frameworks == nil || slices.Contains(site.Frameworks, use.Framework) {
+						files = append(files, site.File)
+					}
+				}
+				if files = slices.Compact(files); len(files) == 1 {
+					versionOwner = files[0]
+				}
 			}
 			support := nuget.UpdateSupport(project, use.ID)
 			if use.Implicit {

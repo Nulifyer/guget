@@ -103,6 +103,50 @@ func withFrameworks(project *msbuild.ParsedProject, frameworks []string) *msbuil
 	return &view
 }
 
+// DeclarationView is a package's declaration as one set of target
+// frameworks reads it: the project limited to those frameworks, and the
+// reference with the version written for them.
+type DeclarationView struct {
+	Project *msbuild.ParsedProject
+	Ref     msbuild.PackageReference
+	// Frameworks are the frameworks reading the declaration, or nil when
+	// it serves all of the project's.
+	Frameworks []string
+}
+
+// DeclarationViews splits ref's declaration in project by the frameworks
+// reading each place its version is written (versionGroups): one view for
+// a version every framework reads alike, else one per group, so each is
+// judged against its own frameworks, as an update writes each one.
+func DeclarationViews(project *msbuild.ParsedProject, ref msbuild.PackageReference) []DeclarationView {
+	groups := versionGroups(project, ref.Name)
+	if len(groups) < 2 {
+		return []DeclarationView{{Project: project, Ref: ref}}
+	}
+	views := make([]DeclarationView, 0, len(groups))
+	for _, group := range groups {
+		declared := ref
+		text := group.Sites[0].Text
+		declared.Requested, declared.Version, declared.Locked = text, nugetversion.RequestedVersion(text), msbuild.IsExactLock(text)
+		views = append(views, DeclarationView{Project: withFrameworks(project, group.Frameworks), Ref: declared, Frameworks: group.Frameworks})
+	}
+	return views
+}
+
+// DeclarationViewFor is the view of ref's declaration that framework
+// reads, or the whole project's when no group is for it alone.
+func DeclarationViewFor(project *msbuild.ParsedProject, ref msbuild.PackageReference, framework string) DeclarationView {
+	views := DeclarationViews(project, ref)
+	for _, view := range views {
+		for _, name := range view.Frameworks {
+			if strings.EqualFold(name, framework) {
+				return view
+			}
+		}
+	}
+	return DeclarationView{Project: project, Ref: ref}
+}
+
 // editableVersionFile reports whether guget writes versions in path: a
 // project file, or a .props or .targets file it imports.
 func editableVersionFile(path string) bool {
