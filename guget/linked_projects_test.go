@@ -412,3 +412,30 @@ func TestUKeepsAHoldsReferencesBelowIt(t *testing.T) {
 		t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
 	}
 }
+
+// list --outdated links projects by the version in use, as it judges each
+// row: M, S6, and S8 declare Db 1.0.0 but restore recorded 2.0.0, the
+// newest version all three can use, so none of them is outdated. T8,
+// with no restore, still is.
+func TestListOutdatedLinksByTheRestoredVersion(t *testing.T) {
+	root := linkedCLIRoot(t, linkedFiles(), linkedFeed())
+	frameworks := map[string][]string{"M": {"netstandard2.0", "net8.0"}, "S6": {"net6.0"}, "S8": {"net8.0"}}
+	for name, list := range frameworks {
+		var targets []assetsTarget
+		for _, framework := range list {
+			targets = append(targets, assetsTarget{framework: framework, refs: map[string]string{"Db": "1.0.0"}, libraries: map[string]map[string]string{"Db/2.0.0": nil}})
+		}
+		writeAssetsFile(t, filepath.Join(root, name, name+".csproj"), targets...)
+	}
+	code, stdout, stderr := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+	if code != ExitSuccess && code != ExitPartial {
+		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	var outdated []string
+	for _, row := range decodeList(t, stdout).Packages {
+		outdated = append(outdated, row.Project+" "+*row.UpdateTarget)
+	}
+	if got := strings.Join(outdated, ", "); got != "T8.csproj 4.0.0" {
+		t.Fatalf("outdated: %s\nstdout=%s", got, stdout)
+	}
+}

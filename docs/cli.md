@@ -295,7 +295,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 
 | Field | Meaning |
 | --- | --- |
-| `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. |
+| `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. It is judged against the version in use: the restored one when the project is restored. For projects [linked by `ProjectReference`](#let-guget-choose-the-version) it is the version they share, judged the same way. |
 | `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
 | `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |

@@ -237,7 +237,23 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 	frameworkViews := make(map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework])
 	caps := newCapReader(snapshot, metadata)
 	// A project linked to others by ProjectReference takes its group's
-	// version, as update --all writes it (linkedChoices).
+	// version, as update --all writes it (linkedChoices), judged from the
+	// version in use, as each row is: the restored one where the restore
+	// recorded it.
+	inUse := map[[2]string]nugetversion.SemVer{}
+	for _, row := range rows {
+		if !row.Direct || row.ResolvedVersion == nil {
+			continue
+		}
+		resolved := nugetversion.ParseSemVer(*row.ResolvedVersion)
+		if !resolved.IsValid() {
+			continue
+		}
+		key := [2]string{row.ProjectPath, strings.ToLower(row.Package)}
+		if at, ok := inUse[key]; !ok || at.IsNewerThan(resolved) {
+			inUse[key] = resolved // the oldest of its frameworks
+		}
+	}
 	linkedByPackage := map[string]map[string]string{}
 	linkedFor := func(packageID string) map[string]string {
 		key := strings.ToLower(packageID)
@@ -247,6 +263,9 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		var users []*msbuild.ParsedProject
 		for _, project := range snapshot.ParsedProjects {
 			if referencesPackage(project, packageID) {
+				if restored, ok := inUse[[2]string{project.FilePath, key}]; ok {
+					project = restoredView(project, packageID, restored)
+				}
 				users = append(users, project)
 			}
 		}
@@ -333,6 +352,23 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		}
 		setAssessmentFields(row, assessment)
 	}
+}
+
+// restoredView is a copy of project with its reference to packageID at
+// restored, the version the restore recorded.
+func restoredView(project *msbuild.ParsedProject, packageID string, restored nugetversion.SemVer) *msbuild.ParsedProject {
+	copied := *project
+	copied.Packages = set.New[msbuild.PackageReference]()
+	for ref := range project.Packages {
+		if strings.EqualFold(ref.Name, packageID) {
+			if ref.Requested == "" {
+				ref.Requested = ref.Version.Raw
+			}
+			ref.Version = restored
+		}
+		copied.Packages.Add(ref)
+	}
+	return &copied
 }
 
 func setAssessmentFields(row *cliPackageRow, a PackageAssessment) {
