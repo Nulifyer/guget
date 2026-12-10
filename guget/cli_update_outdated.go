@@ -228,6 +228,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
 	}
 	warnings = append(warnings, metadata.warnings...)
+	// The packages an SDK adds are missing until the SDK is fetched. They
+	// are read-only, so the update is not partial for them; still say so.
+	warnings = append(warnings, nuget.SDKGapWarnings(snapshot.ParsedProjects)...)
 	partial := metadata.failed > 0 || metadata.incomplete
 
 	var packages []*outdatedPackage
