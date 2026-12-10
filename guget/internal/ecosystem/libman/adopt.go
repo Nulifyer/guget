@@ -239,22 +239,30 @@ func (a *Adapter) adoptVendored(ctx context.Context, project ecosystem.Project, 
 	}
 	var chosen *candidate
 	var notes []string
-	var firstDiff []string
+	var firstDiff, leftOut []string
 	for i := range complete {
 		c := &complete[i]
 		diff, crlf, err := a.compareFiles(ctx, c.provider, dep.Name, version, c.listing, files)
 		if err != nil {
 			return ecosystem.Adoption{}, err
 		}
-		if len(diff) == 0 {
-			chosen = c
+		// A licence file the copy changed, as the ASP.NET Core templates
+		// change jQuery's and Bootstrap's, is left out of "files": LibMan
+		// then never writes it, so no edit is lost, and the code files
+		// still must match.
+		licences, code := splitLicences(diff)
+		if len(code) == 0 {
+			chosen, leftOut = c, licences
 			if len(crlf) > 0 {
 				notes = append(notes, lineEndingNote(crlf, c.provider))
+			}
+			if len(licences) > 0 {
+				notes = append(notes, fmt.Sprintf("%s differs from %s's copy, so libman.json leaves it out and it stays as it is", listFiles(licences), c.provider))
 			}
 			break
 		}
 		if firstDiff == nil {
-			firstDiff = diff
+			firstDiff = code
 		}
 	}
 	if chosen == nil {
@@ -262,9 +270,15 @@ func (a *Adapter) adoptVendored(ctx context.Context, project ecosystem.Project, 
 			relTo(dir, folder), dep.Name, version, complete[0].provider, listFiles(firstDiff))
 	}
 
-	rels := make([]string, len(files))
-	for i, f := range files {
-		rels[i] = f.rel
+	var rels []string
+	for _, f := range files {
+		if !slices.Contains(leftOut, f.rel) {
+			rels = append(rels, f.rel)
+		}
+	}
+	if len(rels) == 0 {
+		// No "files" would take every file of the library.
+		return ecosystem.Adoption{}, fmt.Errorf("%s holds only %s, which differs from %s %s on %s", relTo(dir, folder), listFiles(leftOut), dep.Name, version, chosen.provider)
 	}
 	destination := filepath.ToSlash(relTo(dir, folder))
 	var change edit.Change
@@ -382,6 +396,24 @@ func (a *Adapter) adoptVersionless(ctx context.Context, project ecosystem.Projec
 		Question: fmt.Sprintf("Write %s@%s into libman.json? The files stay as they are.", dep.Name, version),
 		Done:     fmt.Sprintf("Wrote %s@%s into libman.json; the files stayed as they were", dep.Name, version),
 	}, nil
+}
+
+// splitLicences splits files into licence and notice files at the top of
+// a library (LICENSE, LICENCE.txt, COPYING.md, NOTICE) and the rest.
+func splitLicences(files []string) (licences, rest []string) {
+	for _, f := range files {
+		base := strings.ToUpper(f)
+		if ext := filepath.Ext(base); ext == ".TXT" || ext == ".MD" {
+			base = strings.TrimSuffix(base, ext)
+		}
+		switch base {
+		case "LICENSE", "LICENCE", "COPYING", "NOTICE", "LICENSE-MIT":
+			licences = append(licences, f)
+		default:
+			rest = append(rest, f)
+		}
+	}
+	return licences, rest
 }
 
 // providerOrder is the order providers are preferred in: defaultProvider

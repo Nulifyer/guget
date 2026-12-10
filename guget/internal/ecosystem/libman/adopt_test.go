@@ -689,3 +689,32 @@ func TestJsDelivrGitHubLibraries(t *testing.T) {
 		t.Fatalf("update %v: %s", err, change.After)
 	}
 }
+
+// The ASP.NET Core templates ship jQuery's and Bootstrap's licence files
+// changed: such a file is left out of "files", so LibMan never writes it,
+// and the result says so. A folder of nothing else is refused.
+func TestAdoptLeavesOutAChangedLicence(t *testing.T) {
+	isolateLocks(t)
+	cdn := templateCDN()
+	a := cdn.serve(t)
+	files := templateFiles(cdn)
+	files["wwwroot/lib/jquery/LICENSE.txt"] = "\r\n" + strings.ReplaceAll(files["wwwroot/lib/jquery/LICENSE.txt"], "\n", "\r\n")
+	files["wwwroot/lib/bootstrap/LICENSE"] = "Copyright (c) 2011-2021 Twitter, Inc."
+	files["wwwroot/lib/only-licence/LICENSE"] = "changed"
+	cdn.libs[ProviderJsDelivr]["only-licence@1.0.0"] = map[string]string{"LICENSE": "original", "index.js": "x"}
+	root := writeTree(t, files)
+	p := loadOne(t, a, root)
+	adoption, err := a.Adopt(context.Background(), p, depIndex(t, p, "jquery"), "")
+	if err != nil || len(adoption.Notes) != 1 || adoption.Notes[0] != "LICENSE.txt differs from jsdelivr's copy, so libman.json leaves it out and it stays as it is" {
+		t.Fatalf("adoption %+v, %v", adoption, err)
+	}
+	if after := string(adoption.Changes[0].After); strings.Contains(after, "LICENSE.txt") || !strings.Contains(after, "dist/jquery.js") {
+		t.Fatalf("libman.json:\n%s", after)
+	}
+	if _, err := a.Adopt(context.Background(), p, depIndex(t, p, "bootstrap"), ""); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if _, err := a.Adopt(context.Background(), p, depIndex(t, p, "only-licence"), "1.0.0"); err == nil || !strings.Contains(err.Error(), "holds only LICENSE") {
+		t.Fatalf("only a licence: %v", err)
+	}
+}

@@ -196,6 +196,11 @@ Guget then:
    hashes jsDelivr, unpkg, and cdnjs publish, and downloads a file only when
    there is no hash or the hash does not match. A difference in line endings
    alone (CRLF or LF) is ignored, and the result says which files had it.
+   A licence or notice file at the top of the folder (`LICENSE`,
+   `LICENSE.txt`, `LICENSE.md`, `COPYING`, `NOTICE`) that differs is left
+   out of `files` instead, so LibMan never writes it and it stays as it is;
+   the result says so. The templates ship jQuery's and Bootstrap's licence
+   files changed: an added blank line, and an older copyright line.
 4. Asks before writing, with Cancel selected: "Add jquery 3.7.1 to
    libman.json from jsdelivr? The files stay as they are." The CLI's
    `--dry-run` shows the change without writing it.
@@ -234,8 +239,9 @@ Guget refuses, and changes nothing, when:
   to search for it.
 - The folder has files that no provider's version has, such as a hand-made
   bundle or two libraries in one folder. Guget names the files.
-- A file differs from the provider's copy. Adding the library would let a
-  later restore overwrite the edit, so Guget names the edited files instead.
+- A file other than a licence file differs from the provider's copy. Adding
+  the library would let a later restore overwrite the edit, so Guget names
+  the edited files instead.
 - `libman.json` already defines a library of that name.
 
 Adopting contacts the CDNs with the folder's name, so Guget does it only for
