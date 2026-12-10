@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,6 +195,22 @@ type PackageDependency struct {
 type PackageVulnerability struct {
 	AdvisoryURL string      `json:"advisoryUrl"`
 	Severity    IntOrString `json:"severity"` // 0=low 1=moderate 2=high 3=critical
+}
+
+// ghsaID matches a path segment that is a GitHub Security Advisory id,
+// such as GHSA-g98v-hv3f-hcfr.
+var ghsaID = regexp.MustCompile(`(?i)/(GHSA(?:-[0-9a-z]{4}){3})(?:$|[/?#])`)
+
+// AdvisoryID is the advisory's GHSA id, taken from AdvisoryURL, since
+// NuGet's vulnerability data gives no id of its own; empty when no path
+// segment of the URL is one. It is written as GitHub writes it:
+// GHSA-g98v-hv3f-hcfr.
+func (v PackageVulnerability) AdvisoryID() string {
+	m := ghsaID.FindStringSubmatch(v.AdvisoryURL)
+	if m == nil {
+		return ""
+	}
+	return "GHSA" + strings.ToLower(m[1][len("GHSA"):])
 }
 
 // SeverityLabel returns a human-readable severity string.

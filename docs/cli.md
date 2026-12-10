@@ -293,7 +293,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
-| `advisories` | The advisories of the row's version as objects with `id`, `aliases`, `title`, `severity` (`low`, `moderate`, `high`, or `critical`), `url`, `range`, `fixed`, and `informational`. NuGet gives no ID, title, range, or fixed version, so those are `null` and `aliases` is `[]` on NuGet rows. `informational` is `null` for a vulnerability; see [other ecosystems](#other-ecosystems). |
+| `advisories` | The advisories of the row's version as objects with `id`, `aliases`, `title`, `severity` (`low`, `moderate`, `high`, or `critical`), `url`, `range`, `fixed`, and `informational`. NuGet gives no ID, title, range, or fixed version. On NuGet rows `id` is the GHSA ID in the advisory's `url` (`null` when the URL has none), `title`, `range`, and `fixed` are `null`, and `aliases` is `[]`. `informational` is `null` for a vulnerability; see [other ecosystems](#other-ecosystems). |
 | `deprecated` | `true` when the row's version is deprecated. |
 | `deprecationReasons` | Reasons the source gives, such as `Legacy` or `CriticalBugs`. |
 | `alternatePackage` | Package the source recommends instead, or `null`. |

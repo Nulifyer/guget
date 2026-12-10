@@ -423,6 +423,7 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 // advisory is a NuGet vulnerability as the contract reports one.
 func advisory(v feed.PackageVulnerability) ecosystem.Advisory {
 	return ecosystem.Advisory{
+		ID:       v.AdvisoryID(),
 		Aliases:  []string{},
 		Severity: v.SeverityLabel(),
 		URL:      v.AdvisoryURL,
