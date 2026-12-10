@@ -72,6 +72,8 @@ type Adapter struct {
 	meta *fetch.Cache[metaResult]
 	// poms holds POMs fetched by URL; a published POM does not change.
 	poms *fetch.Cache[[]byte]
+	// jars holds the Java each jar read needs, by URL (jarJava).
+	jars *fetch.Cache[int]
 
 	mirrorsOnce sync.Once
 	settings    *settingsData
@@ -112,7 +114,7 @@ func New(opts Options) *Adapter {
 		central: withSlash(opts.Central), google: withSlash(opts.Google), portal: withSlash(opts.PluginPortal),
 		osv: opts.OSV, settingsXML: opts.MavenSettings, globalSettingsXML: opts.MavenGlobalSettings, securityXML: opts.MavenSettingsSecurity,
 		gradleUserHome: opts.GradleUserHome, search: opts.Search, creds: map[string]map[string]*credential{},
-		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, gradleInputs: map[gradleRef]*gradleGraphInput{}, aggregators: map[string]string{},
+		meta: fetch.NewCache[metaResult](metadataTTL), poms: fetch.NewCache[[]byte](pomTTL), jars: fetch.NewCache[int](pomTTL), repos: map[string]projectRepos{}, gradle: map[string]gradleRef{}, gradleInputs: map[gradleRef]*gradleGraphInput{}, aggregators: map[string]string{},
 		maybePrivate: map[string]bool{}, answered: map[string]string{},
 		proxies: map[string]*proxyConfig{}, removed: map[string][]string{}, locks: map[string][]string{},
 	}

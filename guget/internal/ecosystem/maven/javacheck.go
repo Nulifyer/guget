@@ -18,19 +18,21 @@ import (
 // versions u considers, so that u passes over one the project's Java
 // release cannot use, as it does for target frameworks, engines.node,
 // requires-python, rust-version, and the go line. A version with no
-// .module, or none that names a Java version, is not checked: u offers it,
-// as npm's u offers a version with no engines field.
+// .module, or none that names a Java version, is judged by its jar's
+// classes instead (jarjava.go). One whose jar cannot tell either is not
+// checked: u offers it, as npm's u offers a version with no engines field.
 
-// maxJavaProbes bounds the .module files read for one dependency.
+// maxJavaProbes bounds the versions read for one dependency.
 const maxJavaProbes = 24
 
 // javaNeed is what one version's metadata says about Java.
 type javaNeed struct {
-	// java is the lowest Java a JVM consumer's variant needs; 0 when the
-	// version is not checked (no .module, or no variant names one).
+	// java is the lowest Java a JVM consumer's variant needs, else the
+	// Java its jar's classes were compiled for; 0 when the version is not
+	// checked (neither tells).
 	java int
-	// failed is set when the .module could not be fetched: the version is
-	// then Unchecked, which u does not offer.
+	// failed is set when the .module or the jar could not be fetched: the
+	// version is then Unchecked, which u does not offer.
 	failed bool
 }
 
@@ -68,7 +70,8 @@ func javaChecked(dep ecosystem.Dependency) bool {
 	return true
 }
 
-// need is version's Java need, fetching its .module once.
+// need is version's Java need, fetching its .module once, and its jar
+// when the .module does not tell.
 func (p *javaProbe) need(ctx context.Context, a *Adapter, version string) javaNeed {
 	p.mu.Lock()
 	n, ok := p.needs[version]
@@ -76,7 +79,13 @@ func (p *javaProbe) need(ctx context.Context, a *Adapter, version string) javaNe
 	if ok {
 		return n
 	}
-	java, err := a.moduleJava(ctx, p.repo, p.cred, gav{p.group, p.art, version})
+	g := gav{p.group, p.art, version}
+	java, err := a.moduleJava(ctx, p.repo, p.cred, g)
+	if err == nil && java == 0 {
+		// No .module, or none naming a Java version: the jar's classes
+		// say which Java they were compiled for.
+		java, err = a.jarJava(ctx, p.repo, p.cred, g)
+	}
 	n = javaNeed{java: java, failed: err != nil}
 	if ctx.Err() != nil {
 		return n // not kept: the next Assess asks again
@@ -159,9 +168,9 @@ func jvmVersionAttr(v any) int {
 	return 0
 }
 
-// probe reads the .module files of the versions u would take for dep on
-// a project building for release, newest first, until one fits. list is
-// the versions as Assess reports them, newest first.
+// probe reads the Java needs of the versions u would take for dep on a
+// project building for release, newest first, until one fits. list is the
+// versions as Assess reports them, newest first.
 //
 // The versions newer than dep's are searched by halves: Java needs only
 // grow from one version to the next, so the newest version that fits is
@@ -251,9 +260,9 @@ func (p *javaProbe) probe(ctx context.Context, a *Adapter, list []ecosystem.Publ
 // withJava is list with each version's Compat judged against release, as
 // far as the probes read: Incompatible, with the reason, for a version
 // that needs a newer Java; Compatible for one that names a Java it fits;
-// Unchecked for one whose .module could not be fetched or that a probe
-// passed over; CompatUnknown otherwise, which u offers. It returns list
-// itself when nothing is marked.
+// Unchecked for one whose .module or jar could not be fetched or that a
+// probe passed over; CompatUnknown otherwise, which u offers. It returns
+// list itself when nothing is marked.
 func (p *javaProbe) withJava(list []ecosystem.PublishedVersion, release int) []ecosystem.PublishedVersion {
 	p.mu.Lock()
 	defer p.mu.Unlock()
