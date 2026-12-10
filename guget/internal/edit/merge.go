@@ -46,7 +46,7 @@ func Merge(changes []Change) (merged []Change, conflicts []int) {
 		if slices.ContainsFunc(changes[:i], func(c Change) bool { return c.Same(change) }) {
 			continue
 		}
-		if change.Delete || first.Delete || change.Mode != first.Mode || !bytes.Equal(change.Before, first.Before) {
+		if change.Delete || first.Delete || change.Create || first.Create || change.Mode != first.Mode || !bytes.Equal(change.Before, first.Before) {
 			conflicts = append(conflicts, i)
 			continue
 		}

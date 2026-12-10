@@ -525,3 +525,50 @@ func TestDeletionRefusesAFileOutsideThroughALinkedFolder(t *testing.T) {
 		t.Errorf("the outside file changed: %q", data)
 	}
 }
+
+func TestPlanCreatesAFileAndDeletesItOnRollback(t *testing.T) {
+	isolateLocks(t)
+	root := resolvedTempDir(t)
+	created := filepath.Join(root, "libman.json")
+	other := filepath.Join(root, "App.csproj")
+	os.WriteFile(other, []byte("old"), 0o644)
+	creation, err := NewCreation(created, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write, _ := ReadChange(other, []byte("new"))
+	plan, err := NewPlan(creation, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := plan.apply(func(path string, data []byte, mode os.FileMode) error {
+		if string(data) == "new" {
+			return errors.New("injected failure")
+		}
+		return os.WriteFile(path, data, mode)
+	})
+	if err == nil || len(result.RolledBack) != 1 || len(result.Unrecovered) != 0 {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	if _, err := os.Stat(created); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("created file after rollback: %v", err)
+	}
+
+	plan, err = NewPlan(creation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(created); err != nil || string(data) != "{}" {
+		t.Fatalf("created = %q, %v", data, err)
+	}
+	// A second creation of the same file finds it there.
+	if _, err := plan.Apply(); !errors.Is(err, ErrStale) {
+		t.Fatalf("second creation: %v", err)
+	}
+	if _, err := NewCreation(created, []byte("{}")); !errors.Is(err, ErrStale) {
+		t.Fatalf("NewCreation over a file: %v", err)
+	}
+}

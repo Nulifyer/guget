@@ -24,6 +24,10 @@ type Change struct {
 	// Delete removes the file at Path instead of writing After. A rollback
 	// writes Before back. NewDeletion plans one.
 	Delete bool
+	// Create writes After to a file that does not exist yet, in a folder
+	// that does: applying refuses with ErrStale when something has taken
+	// its place, and a rollback deletes it again. NewCreation plans one.
+	Create bool
 	// PruneUnder, for a deletion, is a folder above Path: the folders the
 	// deletion leaves empty are removed too, up to but not including
 	// PruneUnder. Empty removes no folder.
@@ -77,7 +81,7 @@ func Guard(path string, digest [sha256.Size]byte) Change {
 // same contents and left with the same contents. Two targets that plan the
 // same edit of a shared file, such as one central version, need it once.
 func (c Change) Same(o Change) bool {
-	return c.identity() == o.identity() && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete &&
+	return c.identity() == o.identity() && c.ReadOnly == o.ReadOnly && c.Delete == o.Delete && c.Create == o.Create &&
 		c.Mode == o.Mode && c.PruneUnder == o.PruneUnder && c.hash == o.hash &&
 		bytes.Equal(c.Before, o.Before) && bytes.Equal(c.After, o.After)
 }
@@ -122,6 +126,25 @@ func NewDeletion(path, pruneUnder string) (Change, error) {
 	return change, nil
 }
 
+// NewCreation plans writing a new file at path holding after. Its folder
+// must exist and the file must not; the file gets mode 0644, as an editor
+// would make it.
+func NewCreation(path string, after []byte) (Change, error) {
+	info, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return Change{}, fmt.Errorf("stat %s: %w", filepath.Dir(path), err)
+	}
+	if !info.IsDir() {
+		return Change{}, fmt.Errorf("%s is not a folder", filepath.Dir(path))
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return Change{}, fmt.Errorf("%w: %s already exists", ErrStale, path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Change{}, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	return Change{Path: path, After: append([]byte(nil), after...), Mode: 0o644, Create: true}, nil
+}
+
 // ReadChange plans replacing the file at path with after. It reads the file
 // as atomicfile.ReadFile does, so another save replacing it at that moment
 // does not fail the read.
@@ -153,6 +176,22 @@ func NewPlan(changes ...Change) (Plan, error) {
 			}
 			change.resolved = path
 			guards = append(guards, change)
+			continue
+		}
+		if change.Create {
+			// The file does not exist yet: its folder is resolved.
+			dir, err := canonicalPath(filepath.Dir(change.Path))
+			if err != nil {
+				return Plan{}, fmt.Errorf("resolve %s: %w", filepath.Dir(change.Path), err)
+			}
+			path := filepath.Join(dir, filepath.Base(change.Path))
+			if _, ok := seen[path]; ok {
+				return Plan{}, fmt.Errorf("duplicate edit target %s", path)
+			}
+			seen[path] = struct{}{}
+			change.resolved = path
+			change.After = append([]byte(nil), change.After...)
+			filtered = append(filtered, change)
 			continue
 		}
 		path, err := canonicalPath(change.Path)
@@ -338,7 +377,7 @@ func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result
 	}
 	defer unlock()
 	for _, change := range append(slices.Clone(p.guards), p.changes...) {
-		if err := checkRevision(change.Path, change.hash); err != nil {
+		if err := change.checkBefore(); err != nil {
 			if errors.Is(err, ErrStale) {
 				result.Conflicting = append(result.Conflicting, change.Path)
 			}
@@ -351,7 +390,7 @@ func (p Plan) applyResolved(ctx context.Context, write checkedWriteFunc) (Result
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			return checkRevision(change.Path, change.hash)
+			return change.checkBefore()
 		}
 		var err error
 		if change.Delete {
@@ -384,6 +423,19 @@ func (p Plan) rollback(write checkedWriteFunc, changed []string, result *Result)
 		path := changed[i]
 		change := byPath[path]
 		check := func() error { return checkRevision(path, sha256.Sum256(change.After)) }
+		if change.Create {
+			// Undo a creation by deleting the file it wrote.
+			if err := removeChecked(Change{Path: path}, check); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result.Unrecovered = append(result.Unrecovered, path)
+				if errors.Is(err, ErrStale) {
+					result.Conflicting = append(result.Conflicting, path)
+				}
+				errs = append(errs, fmt.Errorf("rollback %s: %w", path, err))
+				continue
+			}
+			result.RolledBack = append(result.RolledBack, path)
+			continue
+		}
 		if change.Delete {
 			check = func() error { return checkAbsent(path) }
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -431,6 +483,18 @@ func removeChecked(change Change, check func() error) error {
 			return nil
 		}
 	}
+}
+
+// checkBefore checks that the file still holds what the change was planned
+// from: the same contents, or for a creation, nothing.
+func (c Change) checkBefore() error {
+	if c.Create {
+		if err := checkAbsent(c.Path); err != nil {
+			return fmt.Errorf("%w: %s exists now", ErrStale, c.Path)
+		}
+		return nil
+	}
+	return checkRevision(c.Path, c.hash)
 }
 
 // checkAbsent is a deleted file's revision check before a rollback writes it
