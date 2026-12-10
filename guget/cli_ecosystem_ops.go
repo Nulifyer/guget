@@ -252,6 +252,9 @@ type ecoListed struct {
 	// pinned is the declaration's exact pin (Dependency.Pinned), which
 	// update without a package leaves alone unless --include-pinned.
 	pinned bool
+	// ref is the declaration the row lists, which update without a
+	// package settles its moves by (settleEcoBulk).
+	ref model.Ref
 }
 
 // stays reports whether update without a package leaves the row where it
@@ -376,7 +379,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		vulnerable := r.Vulnerable()
 		row.Vulnerable = &vulnerable
 	}
-	return ecoListed{row: row, model: r, pinned: dep.Pinned}
+	return ecoListed{row: row, model: r, pinned: dep.Pinned, ref: ref}
 }
 
 // ecoCompatibilityLabel is the updateTargetCompatibility of another

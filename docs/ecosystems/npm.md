@@ -411,7 +411,9 @@ marks optional does not count, nor a package the project lists only in
 whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
 no package manager. `v` and `a` can still choose the version. The CLI's
-`guget update --outdated` does not check peers yet.
+`guget update --all` without a package does the same as `Ctrl+U`: it leaves a
+package unchanged, with a warning, when the run does not move its peer far
+enough.
 
 Guget follows npm's version rules, which it checks against the node-semver
 that npm ships:

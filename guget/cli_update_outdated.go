@@ -291,6 +291,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	ecoWarnings, ecoPartial := ecoAssessmentProblems(ecoTargets, listedRows(listed))
 	warnings = append(warnings, ecoWarnings...)
 	partial = partial || ecoPartial
+	var ecoMoves []ecoListed
 	for _, l := range listed {
 		row := l.row
 		// A hold with nothing newer inside it is no outdated row, but u
@@ -312,7 +313,32 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 			continue
 		}
-		add(row.Ecosystem, row.Package, row.ProjectPath)
+		ecoMoves = append(ecoMoves, l)
+	}
+	ecoHeld := make([]*model.Blocker, len(ecoMoves))
+	if !args.bools["latest-stable"] {
+		// As Ctrl+U: a move that needs another package of its project
+		// first, such as an npm peer, goes ahead only when the run moves
+		// that one far enough.
+		var notes []string
+		ecoHeld, notes = settleEcoBulk(ecoMoves)
+		warnings = append(warnings, notes...)
+	}
+	ecoNarrowed := map[string]bool{}
+	for i, l := range ecoMoves {
+		if ecoHeld[i] != nil {
+			ecoNarrowed[l.row.Ecosystem+"\x00"+strings.ToLower(l.row.Package)] = true
+		}
+	}
+	for i, l := range ecoMoves {
+		if ecoHeld[i] != nil {
+			continue
+		}
+		add(l.row.Ecosystem, l.row.Package, l.row.ProjectPath)
+		key := l.row.Ecosystem + "\x00" + strings.ToLower(l.row.Package)
+		if ecoNarrowed[key] {
+			byKey[key].narrowed = true
+		}
 	}
 	notes := warnings
 	if pinned > 0 {
@@ -636,4 +662,49 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", moves[i].name, moves[i].project.FileName, blockerConflict(*need)))
 	}
 	return notes
+}
+
+// settleEcoBulk settles the moves of the other ecosystems' rows as
+// settleNuGetBulk settles NuGet's (model.SettleBulk): each row moves to
+// its update target, or past its hold with --include-pinned, and needs
+// what the adapter's UpdateBlockers report, such as an npm peer. It
+// returns the need that holds back each move, or nil, and a warning for
+// each move held back.
+func settleEcoBulk(moves []ecoListed) ([]*model.Blocker, []string) {
+	held := make([]*model.Blocker, len(moves))
+	ws := &model.Workspace{}
+	var refs []model.Ref
+	var to []string
+	var at []int
+	for i, l := range moves {
+		if l.model == nil || l.ref.Project == nil {
+			continue
+		}
+		version := l.model.Update
+		if version == "" {
+			version = l.model.PastHold
+		}
+		if version == "" {
+			continue
+		}
+		if !slices.Contains(ws.Projects, l.ref.Project) {
+			ws.Projects = append(ws.Projects, l.ref.Project)
+		}
+		refs = append(refs, l.ref)
+		to = append(to, version)
+		at = append(at, i)
+	}
+	if len(refs) == 0 {
+		return held, nil
+	}
+	var notes []string
+	for k, need := range model.SettleBulk(model.BulkMovesOf(ws, refs, to)) {
+		if need == nil {
+			continue
+		}
+		i := at[k]
+		held[i] = need
+		notes = append(notes, fmt.Sprintf("%s (%s) left unchanged in %s: %s", moves[i].row.Package, moves[i].row.Ecosystem, moves[i].row.Project, blockerConflict(*need)))
+	}
+	return held, notes
 }
