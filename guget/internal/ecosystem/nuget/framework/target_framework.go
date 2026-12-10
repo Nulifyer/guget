@@ -118,6 +118,30 @@ func (tf TargetFramework) String() string {
 	return tf.Framework + versionDisplay(tf.Version)
 }
 
+// VersionText is the framework's version with at least minParts parts,
+// as MSBuild's GetTargetFrameworkVersion writes it: 8.0, 4.6.1.
+func (tf TargetFramework) VersionText(minParts int) string {
+	return partsText(tf.Version, minParts)
+}
+
+// PlatformVersionText is the platform's version with at least minParts
+// parts, as MSBuild's GetTargetPlatformVersion writes it.
+func (tf TargetFramework) PlatformVersionText(minParts int) string {
+	return partsText(tf.PlatformVersion, minParts)
+}
+
+func partsText(v fwVersion, minParts int) string {
+	last := len(v)
+	for last > minParts && v[last-1] == 0 {
+		last--
+	}
+	parts := make([]string, last)
+	for i := range parts {
+		parts[i] = strconv.Itoa(v[i])
+	}
+	return strings.Join(parts, ".")
+}
+
 func versionDisplay(v fwVersion) string {
 	s := strconv.Itoa(v[0]) + "." + strconv.Itoa(v[1])
 	if v[2] > 0 || v[3] > 0 {
@@ -432,6 +456,11 @@ const (
 	FrameworkFallback
 	// FrameworkCompatible: some package framework is compatible.
 	FrameworkCompatible
+	// FrameworkUnknown: the project's target frameworks are unknown, such
+	// as a framework static evaluation could not read, so nothing is known
+	// about a package that declares frameworks. It is not compatible:
+	// guget offers no update it cannot check.
+	FrameworkUnknown
 )
 
 func (c FrameworkCompatibility) String() string {
@@ -440,6 +469,8 @@ func (c FrameworkCompatibility) String() string {
 		return "compatible"
 	case FrameworkFallback:
 		return "compatible through AssetTargetFallback"
+	case FrameworkUnknown:
+		return "unknown: the project's target framework is not known"
 	}
 	return "incompatible"
 }
@@ -511,20 +542,25 @@ func (tf TargetFramework) CompatibilityWith(packageFrameworks []TargetFramework)
 // declared frameworks; a version without any supports everything. Targets
 // NuGet cannot parse (unevaluated MSBuild expressions) carry no information
 // and are skipped, so a version is never rejected for them. The result is the
-// weakest level across the remaining targets.
+// weakest level across the remaining targets, or FrameworkUnknown when no
+// target remains: a project whose frameworks are unknown cannot be checked.
 func CompatibilityFor(frameworks []TargetFramework, targets set.Set[TargetFramework]) FrameworkCompatibility {
 	if len(frameworks) == 0 {
 		return FrameworkCompatible
 	}
-	level := FrameworkCompatible
+	level, checked := FrameworkCompatible, false
 	for target := range targets {
 		if target.IsUnsupported() {
 			continue
 		}
+		checked = true
 		level = min(level, target.CompatibilityWith(frameworks))
 		if level == FrameworkIncompatible {
 			break
 		}
+	}
+	if !checked {
+		return FrameworkUnknown
 	}
 	return level
 }

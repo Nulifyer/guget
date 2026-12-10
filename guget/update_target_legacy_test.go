@@ -103,7 +103,7 @@ func legacyAssessFloors(info *feed.PackageInfo, computed legacyFloors, framework
 			continue
 		}
 		compatibility := v.CompatibilityFor(frameworks)
-		if policy.ChecksCompatibility() && compatibility == framework.FrameworkIncompatible {
+		if policy.ChecksCompatibility() && (compatibility == framework.FrameworkIncompatible || compatibility == framework.FrameworkUnknown) {
 			continue
 		}
 		if needStable {

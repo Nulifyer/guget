@@ -60,12 +60,12 @@ func TestCompatibilityForTargets(t *testing.T) {
 		compatible bool
 	}{
 		{"no declared frameworks", packageVersionFor("1.0.0"), targetsOf("net48"), framework.FrameworkCompatible, true},
-		{"no targets", packageVersionFor("1.0.0", "net8.0"), targetsOf(), framework.FrameworkCompatible, true},
+		{"no targets", packageVersionFor("1.0.0", "net8.0"), targetsOf(), framework.FrameworkUnknown, false},
 		{"every target compatible", packageVersionFor("1.0.0", ".NETStandard2.0"), targetsOf("net48", "net8.0"), framework.FrameworkCompatible, true},
 		{"one target incompatible", packageVersionFor("1.0.0", "net8.0"), targetsOf("net48", "net8.0"), framework.FrameworkIncompatible, false},
 		{"weakest target wins", packageVersionFor("1.0.0", ".NETFramework4.7.2"), targetsOf("net48", "net8.0"), framework.FrameworkFallback, true},
 		{"unknown targets are skipped", packageVersionFor("1.0.0", "net8.0"), targetsOf("net8.0", "$(TargetFrameworksForLibraries)"), framework.FrameworkCompatible, true},
-		{"only unknown targets", packageVersionFor("1.0.0", "net8.0"), targetsOf("$(TargetFrameworks)"), framework.FrameworkCompatible, true},
+		{"only unknown targets", packageVersionFor("1.0.0", "net8.0"), targetsOf("$(TargetFrameworks)"), framework.FrameworkUnknown, false},
 		{"platform package needs the platform", packageVersionFor("1.0.0", "net8.0-windows7.0"), targetsOf("net8.0"), framework.FrameworkIncompatible, false},
 	}
 	for _, tc := range cases {

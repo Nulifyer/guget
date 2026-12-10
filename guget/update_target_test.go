@@ -85,7 +85,10 @@ func updateTargetCases() []updateTargetCase {
 		{"nothing compatible means no target", []string{"1.0.0@net9.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "-", framework.FrameworkIncompatible},
 		{"fallback counts as compatible", []string{"1.0.0", "2.0.0@net48"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", framework.FrameworkFallback},
 		{"unlisted versions are never chosen", []string{"1.0.0", "2.0.0!"}, []string{"1.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "1.0.0", framework.FrameworkCompatible},
-		{"unparseable project frameworks are skipped", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "$(Unknown)", UpdateTargetCompatibleStable, "2.0.0", "2.0.0", framework.FrameworkCompatible},
+		// guget cannot check a version against frameworks it does not
+		// know, so it offers none that declares frameworks.
+		{"unknown project frameworks offer no unchecked version", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "$(Unknown)", UpdateTargetCompatibleStable, "-", "1.0.0", framework.FrameworkCompatible},
+		{"unknown project frameworks under stable", []string{"1.0.0", "2.0.0@net9.0"}, []string{"1.0.0"}, "$(Unknown)", UpdateTargetStable, "2.0.0", "2.0.0", framework.FrameworkUnknown},
 		{"diverged versions converge without lowering", []string{"1.0.0", "2.0.0", "3.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0", "3.0.0", framework.FrameworkCompatible},
 		{"diverged versions never lower the newest", []string{"1.0.0", "2.0.0"}, []string{"1.0.0", "3.0.0"}, "net8.0", UpdateTargetCompatibleStable, "-", "2.0.0", framework.FrameworkCompatible},
 		{"diverged versions converge on the newest prerelease", []string{"1.0.0", "2.0.0", "3.0.0-beta"}, []string{"1.0.0", "3.0.0-beta"}, "net8.0", UpdateTargetCompatibleStable, "3.0.0-beta", "3.0.0-beta", framework.FrameworkCompatible},

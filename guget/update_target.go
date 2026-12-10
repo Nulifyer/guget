@@ -222,6 +222,8 @@ func nugetCompatibility(c framework.FrameworkCompatibility) ecosystem.Compatibil
 		return ecosystem.Compatible
 	case framework.FrameworkFallback:
 		return ecosystem.Fallback
+	case framework.FrameworkUnknown:
+		return ecosystem.Unchecked
 	}
 	return ecosystem.Incompatible
 }
@@ -233,6 +235,8 @@ func compatibilityLabel(c framework.FrameworkCompatibility) string {
 		return "compatible"
 	case framework.FrameworkFallback:
 		return "fallback"
+	case framework.FrameworkUnknown:
+		return "unknown"
 	}
 	return "incompatible"
 }

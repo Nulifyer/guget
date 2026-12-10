@@ -467,6 +467,8 @@ func Compatibility(c framework.FrameworkCompatibility) ecosystem.Compatibility {
 		return ecosystem.Compatible
 	case framework.FrameworkFallback:
 		return ecosystem.Fallback
+	case framework.FrameworkUnknown:
+		return ecosystem.Unchecked
 	}
 	return ecosystem.Incompatible
 }
