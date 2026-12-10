@@ -124,8 +124,11 @@ func trimMSBuildOutput(t *testing.T, raw []byte, root string) string {
 // MSBuild inputs (project, props, targets, global.json and NuGet.config
 // files) and changes only the copy; it gives dotnet a new HOME and package
 // folder, and runs nothing from the repository: an evaluation runs no
-// targets. GUGET_ORACLE_REPORT names a directory for each repository's
-// report as JSON.
+// targets. GUGET_ORACLE_PACKAGES names a package folder to copy into the
+// new one, such as one holding the MSBuild SDK packages the repositories
+// use, so neither MSBuild nor guget needs a package source.
+// GUGET_ORACLE_REPORT names a directory for each repository's report as
+// JSON.
 //
 //	GUGET_ORACLE_REPOS=$HOME/src/jellyfin=$HOME/sdk/10.0 go test -tags integration -run TestRepositoryEditsMatchDotnet .
 func TestRepositoryEditsMatchDotnet(t *testing.T) {
@@ -151,6 +154,11 @@ func TestRepositoryEditsMatchDotnet(t *testing.T) {
 				"MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER": "1",
 			} {
 				t.Setenv(name, value)
+			}
+			if seed := os.Getenv("GUGET_ORACLE_PACKAGES"); seed != "" {
+				if err := os.CopyFS(filepath.Join(base, "packages"), os.DirFS(seed)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if dotnetRoot != "" {
 				t.Setenv("DOTNET_ROOT", dotnetRoot)
@@ -181,10 +189,10 @@ func TestRepositoryEditsMatchDotnet(t *testing.T) {
 // MSBuild, after logging the counts.
 func requireOracleAgrees(t *testing.T, report msbuildtest.OracleReport) {
 	t.Helper()
-	t.Logf("projects %d (%d not evaluated), uses %d (%d undecided, %d without a version); certain %d, matched %d; versions matched %d; edits %d landed %d (certain %d/%d, ambiguous %d/%d); sites %d, outside the workspace %d; refused %v",
+	t.Logf("projects %d (%d not evaluated), uses %d (%d undecided, %d without a version); certain %d, matched %d; versions matched %d; edits %d landed %d (certain %d/%d, ambiguous %d/%d); sites %d, outside the workspace %d; implicit %d matched %d; refused %v",
 		report.Projects, len(report.Failed), report.Uses, report.Undecided, report.Unversioned, report.Certain, report.CertainMatched, report.VersionMatched,
 		report.Edits, report.EditsLanded, report.CertainLanded, report.CertainEdits, report.AmbiguousLanded, report.AmbiguousEdits,
-		report.SitesWritten, report.SitesOutsideRoot, report.Refused)
+		report.SitesWritten, report.SitesOutsideRoot, report.Implicit, report.ImplicitMatched, report.Refused)
 	for _, shape := range slices.Sorted(maps.Keys(report.Shapes)) {
 		tally := report.Shapes[shape]
 		t.Logf("shape %q: %d uses, %d landed, writes %v", shape, tally.Uses, tally.Landed, tally.Writes)
@@ -198,7 +206,7 @@ func requireOracleAgrees(t *testing.T, report msbuildtest.OracleReport) {
 	for _, problem := range report.Problems {
 		t.Error(problem)
 	}
-	if report.CertainMatched != report.Certain || report.EditsLanded != report.Edits {
+	if report.CertainMatched != report.Certain || report.EditsLanded != report.Edits || report.ImplicitMatched != report.Implicit {
 		t.Errorf("certain %d matched %d; edits %d landed %d", report.Certain, report.CertainMatched, report.Edits, report.EditsLanded)
 	}
 }

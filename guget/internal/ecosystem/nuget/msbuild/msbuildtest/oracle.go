@@ -40,7 +40,7 @@ type OracleReport struct {
 	// matches MSBuild's.
 	VersionMatched int `json:"versionMatched"`
 	// Edits are the uses whose version guget can edit (a site, none
-	// unwritten), and EditsLanded those whose version MSBuild reads, after
+	// unwritten, not added by an SDK package), and EditsLanded those whose version MSBuild reads, after
 	// guget writes a different sentinel version at every site, as one of
 	// the sentinels written for that use's framework.
 	Edits            int `json:"edits"`
@@ -57,6 +57,11 @@ type OracleReport struct {
 	// by its reason, with what guget writes for them and whether the edit
 	// landed.
 	Shapes map[string]*ShapeTally `json:"shapes"`
+	// Implicit are MSBuild's implicit SDK references, such as
+	// NETStandard.Library, and ImplicitMatched those static evaluation adds
+	// with the same version.
+	Implicit        int `json:"implicit"`
+	ImplicitMatched int `json:"implicitMatched"`
 	// Problems are every mismatch, one line each.
 	Problems []string `json:"problems"`
 	// DeclaredOutside counts the uses static evaluation does not see because
@@ -192,12 +197,51 @@ func RunOracle(ctx context.Context, inspector MSBuildInspector, root string, pro
 				report.Problems = append(report.Problems, fmt.Sprintf("%s: owner %s, MSBuild %s", where, rel(owner), rel(u.msb.VersionOwner)))
 			}
 		}
+		// guget lists the packages an MSBuild SDK package adds read-only:
+		// the SDK's files are not the project's to edit.
+		if static.SDK != "" {
+			report.Refused["added by an SDK package"]++
+			continue
+		}
 		if why := u.parsed.Versions[key].Unwritten; why != "" {
 			report.Refused[why]++
 			continue
 		}
 		if len(group) == 0 {
 			report.Refused["no version written"]++
+		}
+	}
+
+	// Static evaluation declares nothing MSBuild does not, but under a
+	// condition it cannot decide, and the implicit
+	// references the SDK adds match.
+	for _, project := range projects {
+		p := parsed[project]
+		for _, use := range p.Uses {
+			where := fmt.Sprintf("%s %s (%s)", rel(project), use.ID, cmpFramework(use.Framework))
+			msb, ok := msbuildUse(before[project], use.ID, use.Framework)
+			switch {
+			case !ok && use.Conditional:
+				// Under a condition static evaluation cannot decide, which
+				// this configuration evaluates false.
+			case !ok:
+				report.Problems = append(report.Problems, where+": static evaluation declares it, MSBuild does not")
+			case use.Implicit != msb.Implicit:
+				report.Problems = append(report.Problems, fmt.Sprintf("%s: implicit %v, MSBuild %v", where, use.Implicit, msb.Implicit))
+			case use.Implicit && use.Version != msb.EvaluatedExpression:
+				report.Problems = append(report.Problems, fmt.Sprintf("%s: implicit version %q, MSBuild %q", where, use.Version, msb.EvaluatedExpression))
+			case use.Implicit:
+				report.ImplicitMatched++
+			}
+		}
+		for _, use := range before[project].PackageUses {
+			if !use.Implicit {
+				continue
+			}
+			report.Implicit++
+			if _, found := staticImplicit(p, use.PackageID, use.TargetFramework); !found {
+				report.Problems = append(report.Problems, fmt.Sprintf("%s %s (%s): MSBuild adds it implicitly, static evaluation does not", rel(project), use.PackageID, cmpFramework(use.TargetFramework)))
+			}
 		}
 	}
 
@@ -239,7 +283,7 @@ func RunOracle(ctx context.Context, inspector MSBuildInspector, root string, pro
 		key := strings.ToLower(u.msb.PackageID)
 		versions := u.parsed.Versions[key]
 		group := groupSites(versions, u.framework)
-		if _, found := staticUse(u.parsed, u.msb.PackageID, u.framework); !found || versions.Unwritten != "" || len(group) == 0 || u.msb.EvaluatedExpression == "" {
+		if static, found := staticUse(u.parsed, u.msb.PackageID, u.framework); !found || static.SDK != "" || versions.Unwritten != "" || len(group) == 0 || u.msb.EvaluatedExpression == "" {
 			continue
 		}
 		var want []string
@@ -327,6 +371,27 @@ func staticUse(p *msbuild.ParsedProject, packageID, framework string) (msbuild.P
 		}
 	}
 	return msbuild.Package{}, false
+}
+
+// staticImplicit is static evaluation's implicit reference to packageID
+// for framework.
+func staticImplicit(p *msbuild.ParsedProject, packageID, framework string) (msbuild.Package, bool) {
+	for _, use := range p.Uses {
+		if use.Implicit && strings.EqualFold(use.ID, packageID) && (use.Framework == framework || use.Framework == "" || framework == "") {
+			return use.Package, true
+		}
+	}
+	return msbuild.Package{}, false
+}
+
+// msbuildUse is MSBuild's use of packageID for framework.
+func msbuildUse(snapshot ProjectSnapshot, packageID, framework string) (PackageUse, bool) {
+	for _, use := range snapshot.PackageUses {
+		if strings.EqualFold(use.PackageID, packageID) && (use.TargetFramework == framework || use.TargetFramework == "" || framework == "") {
+			return use, true
+		}
+	}
+	return PackageUse{}, false
 }
 
 // groupSites are the places framework reads packageID's version from.
