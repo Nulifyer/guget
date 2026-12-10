@@ -244,7 +244,7 @@ Treat output files as results to verify, not as evidence that an edit succeeded.
 | 130 | Interrupted. Inspect results before retrying a change. |
 
 Respect refusals. guget refuses:
-- conditional or inherited ownership, exact pins, transitive packages, `Directory.Build.targets` declarations, `PackageDownload`, unsupported MSBuild shapes, and packages.config;
+- conditional or inherited ownership, exact pins, direct edits of transitive packages (`update` plans their fix instead), `Directory.Build.targets` declarations, `PackageDownload`, unsupported MSBuild shapes, and packages.config;
 - read-only declarations in other ecosystems, and removals that need code, a parent POM, or another shared file changed.
 
 Do not bypass a refusal by editing XML or manifests unless separately requested.
