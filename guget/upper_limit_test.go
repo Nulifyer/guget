@@ -293,6 +293,36 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
 	}
 }
 
+// The note names the limit that holds after the run. Auto 1.0.0 allows
+// Sub < 2.0.0, and Auto 2.0.0 allows Sub < 3.0.0, so update --all moves
+// Auto to 2.0.0 and Sub to 2.5.0, not 3.0.0. The note reads Auto 2.0.0's
+// limit, not 1.0.0's, which the move to 2.5.0 is already past.
+func TestCappedNoteReadsTheLimitAfterTheRun(t *testing.T) {
+	packages := []goldenFeedPackage{
+		{id: "Auto", versions: []goldenFeedVersion{
+			{version: "1.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Sub": "[1.0.0, 2.0.0)"}},
+			{version: "2.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Sub": "[2.0.0, 3.0.0)"}},
+		}},
+		{id: "Sub", versions: []goldenFeedVersion{
+			{version: "1.0.0", frameworks: []string{"net8.0"}},
+			{version: "2.5.0", frameworks: []string{"net8.0"}},
+			{version: "3.0.0", frameworks: []string{"net8.0"}},
+		}},
+	}
+	root := linkedCLIRoot(t, limitFiles(), packages)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
+	if code != ExitSuccess {
+		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	if got := limitVersionsIn(t, root); got != "Auto 2.0.0, Sub 2.5.0" {
+		t.Fatalf("versions %s\nstderr=%s", got, stderr)
+	}
+	want := "Sub stops at 2.5.0 in T.csproj, not 3.0.0: Auto 2.0.0 allows Sub < 3.0.0 only (T.csproj)"
+	if strings.Count(stderr, want) != 1 || strings.Count(stderr, "stops at") != 1 {
+		t.Fatalf("want one note %q\nstderr=%s", want, stderr)
+	}
+}
+
 // update --all reads each package's metadata for the limits once: its
 // nested updates take the packages that may cap them from the outer run
 // instead of fetching them again. Auto is current, so only the outer

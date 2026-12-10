@@ -233,6 +233,14 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 		return nil
 	}
 	upper := reader.graph.UpperBounded(reader.infoFor)
+	// The limit a note names is the one that holds after the run: a
+	// limiting package the run moves too is read at its new version.
+	after := projectedProjects(snapshot.ParsedProjects, moves)
+	afterGraph := nuget.NewProjectGraph(after, nil)
+	afterOf := make(map[string]*msbuild.ParsedProject, len(after))
+	for _, project := range after {
+		afterOf[project.FilePath] = project
+	}
 	var order []string
 	where := map[string][]string{}
 	for _, move := range moves {
@@ -266,7 +274,8 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 		}
 		reason := ""
 		for _, consumer := range versionConsumers(snapshot, project, move.name) {
-			for _, limit := range reader.graph.Limits(consumer, move.name, uncapped.SemVer, reader.infoFor) {
+			consumer = cmp.Or(afterOf[consumer.FilePath], consumer)
+			for _, limit := range afterGraph.Limits(consumer, move.name, uncapped.SemVer, reader.infoFor) {
 				if limit.Minimum == "" && limit.Limit != "" {
 					reason = blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Limit: limit.Limit, Project: limit.Project})
 					break
@@ -297,4 +306,42 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 		notes = append(notes, fmt.Sprintf("%s stops at %s in %s, not %s: %s", parts[0], parts[1], at, parts[2], parts[3]))
 	}
 	return notes
+}
+
+// projectedProjects are projects as moves leave them: each reference a
+// move that is not held writes takes the move's version. A project no
+// move changes is returned as it is; the others are copies. A move of
+// one per-framework definition is left out: the copy cannot say which
+// definition it is.
+func projectedProjects(projects []*msbuild.ParsedProject, moves []nugetBulkMove) []*msbuild.ParsedProject {
+	to := map[[2]string]string{}
+	for _, move := range moves {
+		if move.held == nil && move.frameworks == nil {
+			to[[2]string{move.project.FilePath, strings.ToLower(move.name)}] = move.to
+		}
+	}
+	out := make([]*msbuild.ParsedProject, len(projects))
+	for i, project := range projects {
+		out[i] = project
+		moved := false
+		for ref := range project.Packages {
+			if _, ok := to[[2]string{project.FilePath, strings.ToLower(ref.Name)}]; ok {
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			continue
+		}
+		copied := *project
+		copied.Packages = set.New[msbuild.PackageReference]()
+		for ref := range project.Packages {
+			if version, ok := to[[2]string{project.FilePath, strings.ToLower(ref.Name)}]; ok {
+				ref.Version, ref.Requested = nugetversion.ParseSemVer(version), version
+			}
+			copied.Packages.Add(ref)
+		}
+		out[i] = &copied
+	}
+	return out
 }
