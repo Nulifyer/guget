@@ -93,7 +93,11 @@ type Settings struct {
 	// restore uses instead of the package sources' when there are any.
 	AuditSources []Source
 	Mapping      *Mapping // nil when package source mapping is not configured
-	Warnings     []string // non-fatal problems; never contain secret values
+	// GlobalPackagesFolder is the <config> globalPackagesFolder of the
+	// closest file that sets it, made absolute against that file's
+	// folder, or "" when none does. NUGET_PACKAGES overrides it.
+	GlobalPackagesFolder string
+	Warnings             []string // non-fatal problems; never contain secret values
 }
 
 // Load resolves the configuration NuGet restore uses for a project whose

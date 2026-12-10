@@ -225,3 +225,21 @@ func TestSDKOwnsOnlyItsFolder(t *testing.T) {
 		}
 	}
 }
+
+// Without NUGET_PACKAGES, an SDK package is found in the
+// globalPackagesFolder that a NuGet.Config above the project sets, taken
+// against that file's folder, as NuGet's SDK resolver finds it.
+func TestPackageSDKFromConfiguredGlobalPackagesFolder(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"repo/NuGet.Config":                   `<configuration><config><add key="globalPackagesFolder" value="../pkgs"/></config></configuration>`,
+		"repo/global.json":                    `{"msbuild-sdks":{"Test.Sdk":"1.2.0"}}`,
+		"repo/App/App.csproj":                 `<Project Sdk="Test.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+		"pkgs/test.sdk/1.2.0/Sdk/Sdk.props":   `<Project/>`,
+		"pkgs/test.sdk/1.2.0/Sdk/Sdk.targets": `<Project><ItemGroup><PackageReference Include="Test.Framework" Version="3.1.0"/></ItemGroup></Project>`,
+	})
+	noEnv := func(string) (string, bool) { return "", false }
+	result := evaluateWith(t, path(root, "repo/App/App.csproj"), noEnv)
+	if len(result.SDKs) != 1 || result.SDKs[0].Dir != path(root, "pkgs/test.sdk/1.2.0") {
+		t.Fatalf("SDKs %+v, want Test.Sdk from pkgs", result.SDKs)
+	}
+}

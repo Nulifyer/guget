@@ -3,6 +3,7 @@ package msbuild
 import (
 	"crypto/sha256"
 	"encoding/json"
+	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -245,10 +246,14 @@ func (e *evaluator) globalJSONSDKVersion(name string) string {
 }
 
 // globalPackagesFolder is where NuGet keeps packages: NUGET_PACKAGES, else
-// .nuget/packages in the user's home directory.
+// the globalPackagesFolder of the NuGet.Config files that apply to the
+// project, else .nuget/packages in the user's home directory.
 func (e *evaluator) globalPackagesFolder() string {
 	if folder, ok := e.lookupEnv("NUGET_PACKAGES"); ok && strings.TrimSpace(folder) != "" {
 		return filepath.Clean(strings.TrimSpace(folder))
+	}
+	if settings, err := nugetconfig.Load(filepath.Dir(e.projectPath), nugetconfig.Environment{LookupEnv: e.lookupEnv}); err == nil && settings.GlobalPackagesFolder != "" {
+		return settings.GlobalPackagesFolder
 	}
 	names := []string{"HOME", "USERPROFILE"}
 	if runtime.GOOS == "windows" {

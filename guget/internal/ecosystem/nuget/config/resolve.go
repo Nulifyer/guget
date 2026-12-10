@@ -67,7 +67,30 @@ func resolve(files []*configFile, userStart, machineStart int, defaults *configF
 	if mapping.configured() {
 		settings.Mapping = mapping
 	}
+	settings.GlobalPackagesFolder = resolveGlobalPackagesFolder(files, env)
 	return settings
+}
+
+// resolveGlobalPackagesFolder reads <config> globalPackagesFolder as NuGet
+// SettingsUtility.GetGlobalPackagesFolder does: the closest file that sets
+// it wins, and a relative path is taken against that file's folder.
+func resolveGlobalPackagesFolder(files []*configFile, env Environment) string {
+	for _, file := range files {
+		for _, item := range file.config.items {
+			if !strings.EqualFold(item.key, "globalPackagesFolder") {
+				continue
+			}
+			value := strings.TrimSpace(expandEnv(item.value, env))
+			if value == "" || file.path == "" {
+				return ""
+			}
+			return resolveLocalPath(value, filepath.Dir(file.path))
+		}
+		if file.config.cleared {
+			break
+		}
+	}
+	return ""
 }
 
 // resolveSourceList returns the enabled sources of one source section
