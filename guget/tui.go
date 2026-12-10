@@ -281,7 +281,9 @@ func NewApp(projectDir string, snapshot *workspaceSnapshot, initialLogLines []st
 			vp:          viewport.New(),
 		},
 		help: helpOverlay{
-			sectionBase: sectionBase{basePct: 60, minWidth: 72, maxMargin: 4},
+			// 104 columns keeps most notes on one line; a narrower
+			// terminal caps it.
+			sectionBase: sectionBase{baseWidth: 104, minWidth: 72, maxMargin: 4},
 			vp:          viewport.New(viewport.WithWidth(60), viewport.WithHeight(20)),
 		},
 	}

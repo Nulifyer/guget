@@ -405,7 +405,7 @@ type sourcesOverlay struct {
 }
 
 type helpOverlay struct {
-	sectionBase // basePct=60, minWidth=56, maxMargin=4
+	sectionBase // baseWidth=104, minWidth=72, maxMargin=4
 	vp          viewport.Model
 }
 

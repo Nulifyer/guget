@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
+	viewport "github.com/nulifyer/guget/internal/ui/viewport"
 )
 
 func (s *helpOverlay) FooterKeys() []kv {
@@ -33,8 +35,20 @@ func (s *helpOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 }
 
 // updateTargetSummary says in a few words what the update-target policy
-// chooses, for the help overlay.
-func updateTargetSummary(policy UpdateTarget) string {
+// chooses, for the help overlay. others is set in a workspace with
+// projects outside NuGet, where frameworks are one platform limit of
+// several.
+func updateTargetSummary(policy UpdateTarget, others bool) string {
+	if others {
+		switch policy {
+		case UpdateTargetCompatible:
+			return "newest version, prereleases included, that the project's platform can use"
+		case UpdateTargetStable:
+			return "newest stable version, whatever the platform"
+		default:
+			return "newest stable version that the project's platform can use"
+		}
+	}
 	switch policy {
 	case UpdateTargetCompatible:
 		return "newest version, prereleases included, that every target framework can use"
@@ -89,20 +103,19 @@ func (s *helpOverlay) refreshView() {
 		{
 			title: "Version picker  (v)",
 			rows: []keyHelpRow{
-				{key: "↑ / ↓ / j / k", text: "move cursor"},
+				{key: "↑ / ↓ / j / k", text: "move the cursor"},
 				{key: "pgup / pgdn", text: "move a page"},
 				{key: "home / end", text: "move to the first or last version", detail: []string{"g and G too"}},
-				{key: "u", text: "apply version", detail: []string{rowScope}},
-				{key: "U", text: "apply version (all projects)"},
-				{key: "enter", text: "apply version"},
-				{key: "esc / q", text: "close picker"},
+				{key: "u / enter", text: "write the selected version", detail: []string{rowScope}},
+				{key: "U", text: "write it in every project that declares the package"},
+				{key: "esc / q", text: "close the picker"},
 			},
 		},
 		{
 			title: "Dependency tree  (t / T)",
 			rows: []keyHelpRow{
-				{key: "↑ / ↓ / j / k", text: "scroll content"},
-				{key: "esc", text: "close panel"},
+				{key: "↑ / ↓ / j / k", text: "scroll"},
+				{key: "esc", text: "close the tree"},
 			},
 		},
 		{
@@ -110,7 +123,7 @@ func (s *helpOverlay) refreshView() {
 			rows: []keyHelpRow{
 				{key: "tab", text: "switch focus between releases and notes"},
 				{key: "↑ / ↓ / j / k", text: "navigate releases (left) or scroll notes (right)"},
-				{key: "esc", text: "close panel"},
+				{key: "esc", text: "close the notes"},
 			},
 		},
 		{
@@ -120,7 +133,7 @@ func (s *helpOverlay) refreshView() {
 		{
 			title: "Settings",
 			rows: []keyHelpRow{
-				{key: "update-target", text: string(updateTargetOrDefault(string(s.app.updateTarget))) + ": what u, U, and Available choose", detail: []string{"the " + updateTargetSummary(s.app.updateTarget)}},
+				{key: "update-target", text: string(updateTargetOrDefault(string(s.app.updateTarget))) + ": what u, U, and Available choose", detail: []string{"the " + updateTargetSummary(s.app.updateTarget, others)}},
 				{key: "guget config", text: "show, set, or unset saved settings", detail: []string{"theme, sort, mouse, update-target, and more"}},
 				{key: "GUGET_<KEY>", text: "environment variable that overrides the saved setting"},
 			},
@@ -185,6 +198,20 @@ func helpLines(sections []keyHelpSection, width int) []string {
 	return lines
 }
 
+// helpPositionLine says which lines of the help show and the key for the
+// rest, right-aligned under the help.
+func helpPositionLine(vp viewport.Model, width int) string {
+	total := vp.TotalLineCount()
+	first := vp.YOffset() + 1
+	last := min(vp.YOffset()+vp.Height(), total)
+	hint := "pgdn for more"
+	if vp.AtBottom() {
+		hint = "home for the top"
+	}
+	line := truncate(fmt.Sprintf("lines %d–%d of %d, %s", first, last, total, hint), width)
+	return strings.Repeat(" ", max(0, width-style.Width(line))) + styleSubtle.Render(line)
+}
+
 func (s *helpOverlay) boxStyle() style.Style {
 	if s.app.overlayHeight() < 12 {
 		return styleOverlay.Padding(0, 2)
@@ -196,13 +223,24 @@ func (s *helpOverlay) Render() string {
 	w := s.Width()
 	innerW := w - 6
 	s.vp.SetWidth(innerW)
-	s.vp.SetHeight(max(1, s.app.overlayHeight()-6))
+	h := max(1, s.app.overlayHeight()-6)
+	// Help longer than the box gives its last row to where the view is,
+	// so the keys below the first screen are not missed.
+	position := s.vp.TotalLineCount() > h && h >= 3
+	if position {
+		h--
+	}
+	s.vp.SetHeight(h)
 
-	content := strings.Join([]string{
+	parts := []string{
 		overlayTitleLine("Keybindings", innerW),
 		styleBorder.Render(strings.Repeat("─", innerW)),
 		s.vp.View(),
-	}, "\n")
+	}
+	if position {
+		parts = append(parts, helpPositionLine(s.vp, innerW))
+	}
+	content := strings.Join(parts, "\n")
 
 	box := s.boxStyle().
 		Width(w).

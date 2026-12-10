@@ -771,7 +771,8 @@ The help overlay (`?`) gives each key a one-line answer, with its notes
 indented beneath. It repeats these markers and the Available convention under
 **Package list**. In a workspace with projects outside NuGet, **Update rules**
 lists what `u` and `a` write: ranges, pinned ranges, Go majors, and LibMan
-libraries with no version.
+libraries with no version. When the help is longer than the overlay, its last
+line says which lines show, such as `lines 1–34 of 150, pgdn for more`.
 
 The legacy Windows console (conhost, outside Windows Terminal and terminals
 that set `TERM_PROGRAM`) uses Consolas or Lucida Console, which lack some of
