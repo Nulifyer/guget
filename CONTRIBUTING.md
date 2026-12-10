@@ -131,10 +131,14 @@ a verb, flag, output field, exit code, or supported ecosystem, update
 
 ## Record the demo
 
-`.scripts/demo.sh` creates three small projects, builds Guget, and records
-`docs/demo.gif` and `docs/screenshot.png` with
-[VHS](https://github.com/charmbracelet/vhs). It needs `vhs`, `ttyd`, `ffmpeg`,
-`bun`, and the .NET SDK, and network access to the public registries.
+`.scripts/demo.sh` creates one repository with .NET, npm, Go, and Python
+projects, builds Guget, and records `docs/demo.gif` and `docs/screenshot.png`
+with [VHS](https://github.com/charmbracelet/vhs). It needs `vhs`, `ttyd`,
+`ffmpeg`, `bun`, `go`, and the .NET SDK, and network access to the public
+registries. The xterm.js that ttyd 1.7.7 bundles drops a character such as `…`
+when ttyd's read splits it after its second byte, so a row of the recording
+can shift a column left. Serve a page with the fixed decoder through
+`ttyd --index`, or record again after the content changes.
 
 ## Release
 

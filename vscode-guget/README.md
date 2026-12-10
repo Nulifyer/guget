@@ -12,7 +12,7 @@
 
 </div>
 
-![Guget updating vulnerable packages in a .NET and React app, a Python service, and a Bun API](https://raw.githubusercontent.com/nulifyer/guget/main/docs/demo.gif)
+![Guget listing a repository's NuGet, npm, Go, and Python packages, updating all of them after one question while pinned versions stay, and restoring each project with its own package manager](https://raw.githubusercontent.com/nulifyer/guget/main/docs/demo.gif)
 
 Browse packages across C#, F#, and VB projects without leaving your editor.
 Guget also lists the dependencies of npm, LibMan, Go, Cargo, Python, and

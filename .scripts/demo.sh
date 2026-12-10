@@ -2,31 +2,33 @@
 # Records docs/demo.gif and docs/screenshot.png from .scripts/demo.tape with
 # VHS (https://github.com/charmbracelet/vhs), which needs ttyd and ffmpeg.
 #
-#   .scripts/demo.sh            build guget, create the demo projects, record
-#   .scripts/demo.sh workspace  only create the projects and print their folder
+#   .scripts/demo.sh            build guget, create the demo repository, record
+#   .scripts/demo.sh workspace  only create the repository and print its folder
 #
-# The recording visits three small projects, one after another:
+# The recording opens one repository, bookshelf/, that mixes four ecosystems:
 #
-#   bookshelf/  an ASP.NET Core API with tests under central package
-#               management, and a React client built with Vite (npm)
-#   pricing/    a Python FastAPI service with pinned requirements
-#   edge-api/   a Bun API on Hono
+#   src/Bookshelf.Api/          an ASP.NET Core API under central package
+#   tests/Bookshelf.Api.Tests/  management, with Swashbuckle pinned on purpose
+#   web/                        a React client installed with bun, with
+#                               TypeScript held to its minor
+#   services/pricing/           a Python service with pinned requirements
+#   services/notifier/          a Go worker
 #
-# Versions are pinned about two years behind on purpose, so each project has
-# updates and advisories to show; the newer versions and the advisories come
-# from the live registries at recording time. Creating edge-api needs bun,
-# which writes its lockfile; the .NET projects are restored when dotnet is on
-# PATH.
+# Versions are pinned about two years behind on purpose, so the repository
+# has updates and advisories to show; the newer versions and the advisories
+# come from the live registries at recording time. Creating it needs bun and
+# go, which write the lockfiles; the .NET projects are restored when dotnet is
+# on PATH.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${GUGET_DEMO_DIR:-${TMPDIR:-/tmp}/guget-demo}
-projects=$work/projects
+ws=$work/bookshelf
 
-make_bookshelf() {
-  local ws=$projects/bookshelf
-  mkdir -p "$ws/src/Bookshelf.Api" "$ws/tests/Bookshelf.Api.Tests" "$ws/src/client/src"
+make_dotnet() {
+  mkdir -p "$ws/src/Bookshelf.Api" "$ws/tests/Bookshelf.Api.Tests"
 
+  # Swashbuckle stays on 6.5.0 on purpose: the brackets pin it.
   cat >"$ws/Directory.Packages.props" <<'EOF'
 <Project>
   <PropertyGroup>
@@ -38,7 +40,7 @@ make_bookshelf() {
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.2" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.2" />
     <PackageVersion Include="Serilog.AspNetCore" Version="8.0.1" />
-    <PackageVersion Include="Swashbuckle.AspNetCore" Version="6.5.0" />
+    <PackageVersion Include="Swashbuckle.AspNetCore" Version="[6.5.0]" />
     <PackageVersion Include="System.Text.Json" Version="8.0.3" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.2" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
@@ -90,9 +92,21 @@ app.Run();' >"$ws/src/Bookshelf.Api/Program.cs"
 </Project>
 EOF
 
-  cat >"$ws/src/client/package.json" <<'EOF'
+  if command -v dotnet >/dev/null; then
+    dotnet restore "$ws/tests/Bookshelf.Api.Tests/Bookshelf.Api.Tests.csproj" >/dev/null
+  fi
+}
+
+make_web() {
+  local dir=$ws/web
+  mkdir -p "$dir/src"
+  # Exact versions while bun writes the lockfile, then the ranges a project
+  # installed two years ago declares. TypeScript is held to its minor with ~
+  # on purpose.
+  write_package() {
+    cat >"$dir/package.json" <<EOF
 {
-  "name": "bookshelf-client",
+  "name": "bookshelf-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -101,63 +115,35 @@ EOF
     "build": "tsc && vite build"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.24.1",
-    "axios": "^1.6.7",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-router-dom": "^6.22.1"
+    "@tanstack/react-query": "${1}5.24.1",
+    "axios": "${1}1.6.7",
+    "react": "${1}18.2.0",
+    "react-dom": "${1}18.2.0",
+    "react-router-dom": "${1}6.22.1"
   },
   "devDependencies": {
-    "@types/react": "^18.2.56",
-    "@vitejs/plugin-react": "^4.2.1",
-    "eslint": "^8.56.0",
-    "typescript": "^5.3.3",
-    "vite": "^5.1.4"
+    "@types/react": "${1}18.2.56",
+    "@vitejs/plugin-react": "${1}4.2.1",
+    "eslint": "${1}8.56.0",
+    "typescript": "${2}5.3.3",
+    "vite": "${1}5.1.4"
   }
 }
 EOF
-  echo 'export default function App() { return <h1>Bookshelf</h1> }' >"$ws/src/client/src/App.tsx"
-
-  # The lockfile of a client last installed in early 2024. A real one also
-  # lists the transitive packages; guget reads the direct ones.
-  local lock=$ws/src/client/package-lock.json entries="" name version
-  while read -r name version; do
-    entries+=",
-    \"node_modules/$name\": { \"version\": \"$version\" }"
-  done <<'EOF'
-@tanstack/react-query 5.24.1
-axios 1.6.7
-react 18.2.0
-react-dom 18.2.0
-react-router-dom 6.22.1
-@types/react 18.2.56
-@vitejs/plugin-react 4.2.1
-eslint 8.56.0
-typescript 5.3.3
-vite 5.1.4
-EOF
-  {
-    echo '{'
-    echo '  "name": "bookshelf-client",'
-    echo '  "version": "0.1.0",'
-    echo '  "lockfileVersion": 3,'
-    echo '  "requires": true,'
-    echo '  "packages": {'
-    echo '    "": { "name": "bookshelf-client", "version": "0.1.0" }'"$entries"
-    echo '  }'
-    echo '}'
-  } >"$lock"
-
-  if command -v dotnet >/dev/null; then
-    dotnet restore "$ws/tests/Bookshelf.Api.Tests/Bookshelf.Api.Tests.csproj" >/dev/null
-  fi
+  }
+  write_package "" ""
+  (cd "$dir" && bun install --lockfile-only --silent)
+  write_package "^" "~"
+  # The lockfile repeats package.json's specifiers; match them there too.
+  sed -E -i 's/^( +"[^"]+": ")([0-9])/\1^\2/; s/"typescript": "\^5\.3\.3"/"typescript": "~5.3.3"/' "$dir/bun.lock"
+  echo 'export default function App() { return <h1>Bookshelf</h1> }' >"$dir/src/App.tsx"
 }
 
 make_pricing() {
-  local ws=$projects/pricing
-  mkdir -p "$ws/app"
+  local dir=$ws/services/pricing
+  mkdir -p "$dir/app"
 
-  cat >"$ws/requirements.txt" <<'EOF'
+  cat >"$dir/requirements.txt" <<'EOF'
 fastapi==0.109.0
 uvicorn[standard]==0.27.0
 pydantic==2.6.1
@@ -168,7 +154,7 @@ requests==2.31.0
 python-multipart==0.0.6
 EOF
 
-  cat >"$ws/requirements-dev.txt" <<'EOF'
+  cat >"$dir/requirements-dev.txt" <<'EOF'
 -r requirements.txt
 pytest==8.0.0
 ruff==0.2.1
@@ -176,55 +162,57 @@ mypy==1.8.0
 EOF
   echo 'from fastapi import FastAPI
 
-app = FastAPI()' >"$ws/app/main.py"
+app = FastAPI()' >"$dir/app/main.py"
 }
 
-make_edge_api() {
-  local ws=$projects/edge-api
-  mkdir -p "$ws/src"
+make_notifier() {
+  local dir=$ws/services/notifier
+  mkdir -p "$dir"
+  cat >"$dir/main.go" <<'EOF'
+package main
 
-  # Pin exact versions while bun writes the lockfile, then loosen them to
-  # ranges, as if the lockfile were from an install two years ago.
-  write_edge_package() {
-    cat >"$ws/package.json" <<EOF
-{
-  "name": "edge-api",
-  "module": "src/index.ts",
-  "type": "module",
-  "scripts": {
-    "dev": "bun --hot src/index.ts"
-  },
-  "dependencies": {
-    "@hono/zod-validator": "${1}0.2.1",
-    "drizzle-orm": "${1}0.29.3",
-    "hono": "${1}4.0.5",
-    "jose": "${1}5.2.2",
-    "zod": "${1}3.22.4"
-  },
-  "devDependencies": {
-    "@types/bun": "${1}1.0.7",
-    "drizzle-kit": "${1}0.20.14",
-    "typescript": "${1}5.3.3"
-  }
+import (
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
+	"github.com/rs/zerolog/log"
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/net/http2"
+)
+
+func main() {
+	_ = redis.NewClient(&redis.Options{})
+	_ = jwt.New(jwt.SigningMethodHS256)
+	_, _ = bcrypt.GenerateFromPassword(nil, bcrypt.DefaultCost)
+	_ = http2.Server{}
+	log.Info().Msg("notifier")
 }
 EOF
-  }
-  write_edge_package ""
-  (cd "$ws" && bun install --lockfile-only --silent)
-  write_edge_package "^"
-  # The lockfile repeats package.json's specifiers; loosen them there too.
-  sed -E -i 's/^( +"[^"]+": ")([0-9])/\1^\2/' "$ws/bun.lock"
-  echo 'import { Hono } from "hono"
+  cat >"$dir/go.mod" <<'EOF'
+module example.com/bookshelf/notifier
 
-export default new Hono().get("/health", (c) => c.text("ok"))' >"$ws/src/index.ts"
+go 1.26.0
+
+require (
+	github.com/golang-jwt/jwt/v5 v5.2.0
+	github.com/redis/go-redis/v9 v9.4.0
+	github.com/rs/zerolog v1.31.0
+	golang.org/x/crypto v0.18.0
+	golang.org/x/net v0.20.0
+)
+EOF
+  (cd "$dir" && GOTOOLCHAIN=local GOFLAGS=-mod=mod go mod tidy)
 }
 
-rm -rf "$projects"
-make_bookshelf
+rm -rf "$ws"
+make_dotnet
+make_web
 make_pricing
-make_edge_api
+make_notifier
+# A repository, as the team's would be.
+(cd "$ws" && git init -q && git add -A &&
+  git -c user.name=demo -c user.email=demo@example.invalid commit -qm "two years ago")
 if [[ ${1:-} == workspace ]]; then
-  echo "$projects"
+  echo "$ws"
   exit 0
 fi
 
@@ -234,5 +222,5 @@ done
 mkdir -p "$work/bin"
 (cd "$repo/guget" && go build -o "$work/bin/guget" .)
 cd "$repo"
-GUGET_DEMO_PROJECTS=$projects PATH="$work/bin:$PATH" vhs .scripts/demo.tape
+GUGET_DEMO_WORKSPACE=$ws PATH="$work/bin:$PATH" vhs .scripts/demo.tape
 echo "wrote docs/demo.gif and docs/screenshot.png"

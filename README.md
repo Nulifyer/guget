@@ -4,7 +4,7 @@
 
 <img src="vscode-guget/icon.svg" alt="guget logo" width="128" height="128">
 
-**Manage NuGet packages across your .NET projects, right from the terminal.**
+**Update every dependency in your repository from one terminal: .NET, JavaScript, Go, Rust, Python, and Java.**
 
 [![CI](https://github.com/nulifyer/guget/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/nulifyer/guget/actions/workflows/ci.yml)
 [![CLI release](https://img.shields.io/github/v/release/nulifyer/guget?label=CLI&logo=github&cacheSeconds=300)](https://github.com/nulifyer/guget/releases/latest)
@@ -14,26 +14,31 @@
 
 </div>
 
-![Guget updating vulnerable packages in a .NET and React app, a Python service, and a Bun API](docs/demo.gif)
+![Guget listing a repository's NuGet, npm, Go, and Python packages, updating all of them after one question while pinned versions stay, and restoring each project with its own package manager](docs/demo.gif)
 
-Browse your solution, compare package versions, and update dependencies without
-opening each project file. Use the interactive terminal UI for day-to-day work
-or the headless CLI for scripts and agents.
+Guget reads NuGet, npm, pnpm, Yarn, Bun, LibMan, Go, Cargo, Python, and
+Maven/Gradle projects and shows their packages in one list, with known
+vulnerabilities and deprecations. Update one package or everything shown,
+keep the versions you pinned on purpose, and restore each project with its own
+package manager. Use the terminal UI day to day, or the CLI for scripts and
+agents.
 
 ## Features
 
 | | Feature | What you can do |
 | :-: | --- | --- |
-| 📦 | Package management | Search, add, update, and remove NuGet references. |
-| 🗂️ | Multi-project view | Browse C#, F#, and VB projects together and update a package across projects. |
-| ⬆️ | Version picker | Compare available versions, see framework compatibility hints, and choose a release. |
-| 🛡️ | Vulnerability notices | See known vulnerabilities and deprecation notices when metadata is available. |
-| 🌐 | Public and private sources | Use configured NuGet sources and Package Source Mapping. |
-| 🔗 | Shared versions | Work with Central Package Management and supported imported props files. |
-| 🌳 | Dependency trees | Inspect package dependencies and a project's full transitive graph. |
-| 📝 | Release notes | Browse GitHub releases and NuSpec notes alongside your packages. |
-| 🔄 | Restore | Run restore for a selected project or the workspace. |
-| 🧭 | Other ecosystems | See npm, LibMan, Go, Cargo, Python, and Maven/Gradle dependencies beside your .NET projects, update their versions, and update their lockfiles. |
+| 🧭 | Every ecosystem in one list | See the packages of NuGet, npm, pnpm, Yarn, Bun, LibMan, Go, Cargo, Python, and Maven/Gradle projects together, worst first. |
+| 🗂️ | Whole-repository updates | Update a package in every project that declares it, or update everything shown after one question. |
+| 🎯 | Versions your projects can use | Each update stops at the newest version the project's target frameworks, `engines.node`, `rust-version`, `requires-python`, or go line allow. |
+| 📌 | Pins stay pinned | A pinned version, such as NuGet's `[6.5.0]` or npm's `~5.3.3`, stays where it is; moving past one asks first. |
+| 🛡️ | Vulnerability notices | See known vulnerabilities and deprecations for each installed version. |
+| 🔄 | Restore and lockfiles | Restore each project with its own package manager, such as `dotnet restore`, `bun install`, `uv sync`, or `go mod tidy`, which brings its lockfile up to date. |
+| 📦 | Package management | Search each ecosystem's registries, and add, update, and remove packages. |
+| ⬆️ | Version picker | Compare available versions, see which ones a project can use, and choose a release. |
+| 🌐 | Public and private sources | Use each ecosystem's configured sources and credentials, including NuGet Package Source Mapping. |
+| 🔗 | Shared versions | Update a version where it is defined: Central Package Management, imported props files, version catalogs, workspace dependencies, and properties. |
+| 🌳 | Dependency trees | Inspect what an installed version declares and a project's resolved dependency graph. |
+| 📝 | Release notes | Browse GitHub releases and NuGet release notes alongside your packages. |
 | 🖱️ | Keyboard and mouse | Navigate panels, select versions, open links, and use visible action buttons. |
 | 🎨 | Themes and layout | Choose light or dark themes, resize panels, and sort package lists. |
 | ⌨️ | CLI for scripts and agents | List outdated, vulnerable, or deprecated packages as JSON, preview scoped changes, and apply them without the TUI. |
@@ -43,7 +48,7 @@ or the headless CLI for scripts and agents.
 
 ## Install
 
-Install Guget. For .NET projects, Guget needs the [.NET SDK](https://dotnet.microsoft.com/download) only to restore: it reads and edits project files itself.
+Install Guget. It reads and edits project files itself, and needs an ecosystem's tools, such as the [.NET SDK](https://dotnet.microsoft.com/download), npm, or Go, only to restore.
 
 Linux and macOS:
 
@@ -63,14 +68,15 @@ source builds, and upgrading Guget.
 
 ## Try it
 
-Open a directory containing your .NET projects:
+Open your repository:
 
 ```bash
-guget --project ./src
+guget --project .
 ```
 
-Select a project, press `Tab` to focus its packages, and press `v` to choose a
-version. Press `?` for keyboard help. The TUI needs a terminal of at least
+All Projects lists every package in the repository. Press `Tab` to focus the
+packages, `u` to update the selected one, or `Ctrl+U` to update everything
+shown. Press `?` for keyboard help. The TUI needs a terminal of at least
 70 columns by 12 rows and supports both keyboard and mouse navigation.
 
 For scripts and agents, inspect packages or preview an update without opening
