@@ -387,6 +387,12 @@ App.csproj may not use source nuget.org for Serilog 4.0.0; see its NuGet
 configuration`. Nothing is written; choose a version from a source that
 project lists, or change its NuGet configuration.
 
+Each source's results show as soon as it answers, so a slow private feed
+does not hold back nuget.org's. While other sources are still searching, the
+last row names them: `Still searching corp...`. Their results join the list
+as they arrive, and the selected result stays selected. Typing a new query
+stops the sources still searching the old one.
+
 NuGet results show the newest stable version. Press `Ctrl+T` in the search
 dialog to include prereleases; the title shows `+prerelease` while they are
 included. They are included from the start when the

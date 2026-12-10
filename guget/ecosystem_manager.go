@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 )
 
 // The CLI and the TUI search, add, remove, list versions, and read
@@ -305,26 +306,7 @@ func ecoSearchFrom(ctx context.Context, projects []*ecoProject, source, query st
 // set, from registries that leave them out unless asked
 // (ecosystem.PrereleaseSearcher).
 func ecoSearchWith(ctx context.Context, projects []*ecoProject, source, query string, limit int, prerelease bool) (results []ecoSearchResult, failures []error, searched int) {
-	type group struct {
-		project *ecoProject
-		results []ecosystem.SearchResult
-		err     error
-	}
-	var groups []*group
-	seenKey := map[string]bool{}
-	for _, p := range projects {
-		pm, err := packageManagerOf(p.adapter)
-		if err != nil {
-			groups = append(groups, &group{project: p, err: err})
-			continue
-		}
-		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project))
-		if seenKey[key] {
-			continue
-		}
-		seenKey[key] = true
-		groups = append(groups, &group{project: p})
-	}
+	groups := ecoSearchGroups(projects)
 	var wg sync.WaitGroup
 	for _, g := range groups {
 		if g.err != nil {
@@ -333,16 +315,7 @@ func ecoSearchWith(ctx context.Context, projects []*ecoProject, source, query st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if chooser, ok := g.project.adapter.(ecosystem.SourceChooser); ok && source != "" {
-				g.results, g.err = chooser.SearchSource(ctx, g.project.project, source, query, limit)
-				return
-			}
-			if searcher, ok := g.project.adapter.(ecosystem.PrereleaseSearcher); ok && prerelease {
-				g.results, g.err = searcher.SearchPrerelease(ctx, g.project.project, query, limit, true)
-				return
-			}
-			pm, _ := packageManagerOf(g.project.adapter)
-			g.results, g.err = pm.Search(ctx, g.project.project, query, limit)
+			g.results, g.err = g.search(ctx, source, query, limit, prerelease)
 		}()
 	}
 	wg.Wait()
@@ -353,21 +326,167 @@ func ecoSearchWith(ctx context.Context, projects []*ecoProject, source, query st
 			failures = append(failures, fmt.Errorf("%s: %w", ecoProjectName(g.project), g.err))
 			continue
 		}
-		for _, r := range g.results {
-			key := string(g.project.project.Ecosystem) + "\x00" + strings.ToLower(r.Name) + "\x00" + r.Source
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			results = append(results, ecoSearchResult{SearchResult: r, project: g.project})
-		}
+		results = g.merge(results, g.results, seen)
 	}
+	sortExactFirst(results, query)
+	return results, failures, searched
+}
+
+// ecoSearchGroup is one search of ecoSearchWith: a project, for every
+// project that uses the same registries.
+type ecoSearchGroup struct {
+	project *ecoProject
+	results []ecosystem.SearchResult
+	err     error
+}
+
+// ecoSearchGroups are the searches of projects: one for each distinct set
+// of registries, and a failed one for each project that cannot search.
+func ecoSearchGroups(projects []*ecoProject) []*ecoSearchGroup {
+	var groups []*ecoSearchGroup
+	seenKey := map[string]bool{}
+	for _, p := range projects {
+		pm, err := packageManagerOf(p.adapter)
+		if err != nil {
+			groups = append(groups, &ecoSearchGroup{project: p, err: err})
+			continue
+		}
+		key := registriesKey(p.project.Ecosystem, pm.Registries(p.project))
+		if seenKey[key] {
+			continue
+		}
+		seenKey[key] = true
+		groups = append(groups, &ecoSearchGroup{project: p})
+	}
+	return groups
+}
+
+// search runs the group's search: in source alone when it is set and the
+// ecosystem lets a manifest name one, with prereleases when asked and the
+// registry leaves them out unless asked.
+func (g *ecoSearchGroup) search(ctx context.Context, source, query string, limit int, prerelease bool) ([]ecosystem.SearchResult, error) {
+	if chooser, ok := g.project.adapter.(ecosystem.SourceChooser); ok && source != "" {
+		return chooser.SearchSource(ctx, g.project.project, source, query, limit)
+	}
+	if searcher, ok := g.project.adapter.(ecosystem.PrereleaseSearcher); ok && prerelease {
+		return searcher.SearchPrerelease(ctx, g.project.project, query, limit, true)
+	}
+	pm, _ := packageManagerOf(g.project.adapter)
+	return pm.Search(ctx, g.project.project, query, limit)
+}
+
+// streams reports whether the group's search can report each source as it
+// answers (ecosystem.StreamingSearcher).
+func (g *ecoSearchGroup) streams(source string) (ecosystem.StreamingSearcher, bool) {
+	if _, ok := g.project.adapter.(ecosystem.SourceChooser); ok && source != "" {
+		return nil, false
+	}
+	searcher, ok := g.project.adapter.(ecosystem.StreamingSearcher)
+	return searcher, ok
+}
+
+// merge appends found to results, each package once per source of the
+// ecosystem; seen holds the ones results has.
+func (g *ecoSearchGroup) merge(results []ecoSearchResult, found []ecosystem.SearchResult, seen map[string]bool) []ecoSearchResult {
+	for _, r := range found {
+		key := string(g.project.project.Ecosystem) + "\x00" + strings.ToLower(r.Name) + "\x00" + r.Source
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		results = append(results, ecoSearchResult{SearchResult: r, project: g.project})
+	}
+	return results
+}
+
+// sortExactFirst puts the results named query first, keeping the order of
+// the rest.
+func sortExactFirst(results []ecoSearchResult, query string) {
 	sort.SliceStable(results, func(i, j int) bool {
 		a := samePackage(results[i].project.project.Ecosystem, results[i].Name, query)
 		b := samePackage(results[j].project.project.Ecosystem, results[j].Name, query)
 		return a && !b
 	})
-	return results, failures, searched
+}
+
+// ecoSearchProgress is what a streamed search found so far.
+type ecoSearchProgress struct {
+	// results are every result so far, exact name matches first, the rest
+	// in the order their sources answered.
+	results []ecoSearchResult
+	// failures are the searches and sources that failed so far.
+	failures []error
+	// pending names the sources still searching, as the results name
+	// sources; done is set in the last report, once every search ended.
+	pending []string
+	done    bool
+}
+
+// ecoSearchStream is ecoSearchWith reporting as results arrive: a search
+// whose adapter reports each source as it answers
+// (ecosystem.StreamingSearcher) reports each, others report once they
+// end. report is called one call at a time; its last call is done. Every
+// report holds what the ones before it held, in the same order, followed
+// by what arrived, except that an exact name match moves first.
+func ecoSearchStream(ctx context.Context, projects []*ecoProject, source, query string, limit int, prerelease bool, report func(ecoSearchProgress)) {
+	groups := ecoSearchGroups(projects)
+	var mu sync.Mutex
+	var results []ecoSearchResult
+	var failures []error
+	seen := map[string]bool{}
+	pending := map[*ecoSearchGroup][]ecosystem.Registry{}
+	publish := func(done bool) {
+		var names []string
+		for _, g := range groups {
+			for _, r := range pending[g] {
+				name := model.SourceLabel(g.project.adapter, ecosystem.Dependency{Source: r.URL, SourceName: r.Name})
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+			}
+		}
+		report(ecoSearchProgress{results: slices.Clone(results), failures: slices.Clone(failures), pending: names, done: done})
+	}
+	add := func(g *ecoSearchGroup, found []ecosystem.SearchResult, err error) {
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", ecoProjectName(g.project), err))
+			return
+		}
+		results = g.merge(results, found, seen)
+		sortExactFirst(results, query)
+	}
+	var wg sync.WaitGroup
+	for _, g := range groups {
+		if g.err != nil {
+			add(g, nil, g.err)
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if searcher, ok := g.streams(source); ok {
+				searcher.SearchStream(ctx, g.project.project, query, limit, prerelease, func(p ecosystem.SearchProgress) {
+					mu.Lock()
+					defer mu.Unlock()
+					pending[g] = p.Pending
+					if p.Source.URL != "" || p.Err != nil {
+						add(g, p.Results, p.Err)
+					}
+					publish(false)
+				})
+				mu.Lock()
+				delete(pending, g)
+				mu.Unlock()
+				return
+			}
+			found, err := g.search(ctx, source, query, limit, prerelease)
+			mu.Lock()
+			defer mu.Unlock()
+			add(g, found, err)
+		}()
+	}
+	wg.Wait()
+	publish(true)
 }
 
 // registriesKey identifies a set of registries, so projects that use the

@@ -117,7 +117,7 @@ func (s *packageSearch) researchQuery() ui.Effect {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.ecoResults, s.cursor, s.err = nil, 0, nil
+	s.ecoResults, s.cursor, s.err, s.pending = nil, 0, nil, nil
 	if s.lastQuery == "" {
 		s.loading = false
 		s.debounceID++
@@ -266,7 +266,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.ecoResults = nil
+		s.ecoResults, s.pending = nil, nil
 		s.cursor = 0
 		s.err = nil
 		s.loading = false
@@ -279,7 +279,7 @@ func (s *packageSearch) handleInput(msg ui.Event) ui.Effect {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.ecoResults = nil
+		s.ecoResults, s.pending = nil, nil
 		s.cursor = 0
 		s.err = nil
 		s.lastQuery = newQuery
@@ -298,14 +298,15 @@ func (s *packageSearch) debounceCmd(query string) ui.Effect {
 	})
 }
 
-// doSearchCmd searches the registries of the search's projects.
+// doSearchCmd searches the registries of the search's projects. Each
+// source's results show as it answers (ecoSearchStream), so a slow private
+// feed does not hold back nuget.org's.
 func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 	projects, name, source, prerelease := s.ecoProjects, s.app.ecosystemName(s.eco), s.chosenSource(), s.prerelease && s.searchesPrereleases()
 	requestID, id := s.requestID, s.debounceID
 	ctx, cancel := context.WithCancel(s.app.ecoContext())
 	s.cancel = cancel
 	return func() ui.Event {
-		defer cancel()
 		if source != "" {
 			// Search from the projects whose manifests can name the
 			// source; AddSources may read their configuration.
@@ -318,17 +319,73 @@ func (s *packageSearch) doSearchCmd(query string) ui.Effect {
 			projects = offering
 		}
 		if len(projects) == 0 {
+			cancel()
 			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("no %s project to search from", name)}
 		}
-		results, failures, _ := ecoSearchWith(ctx, projects, source, query, 50, prerelease)
-		for _, err := range failures {
-			logging.Warn("search %s failed: %v", name, logging.RedactCredentials(err.Error()))
-		}
-		if len(results) == 0 && len(failures) > 0 {
-			return searchResultsMsg{requestID: requestID, id: id, query: query, err: fmt.Errorf("%s", logging.RedactCredentials(failures[0].Error()))}
-		}
-		return searchResultsMsg{requestID: requestID, id: id, query: query, ecoResults: results}
+		reports := make(chan ecoSearchProgress)
+		go func() {
+			defer close(reports)
+			defer cancel()
+			ecoSearchStream(ctx, projects, source, query, 50, prerelease, func(p ecoSearchProgress) {
+				select {
+				case reports <- p:
+				case <-ctx.Done():
+				}
+			})
+		}()
+		return searchReportCmd(ctx, reports, name, searchResultsMsg{requestID: requestID, id: id, query: query})()
 	}
+}
+
+// searchReportCmd waits for a streamed search's next report and turns it
+// into the search's results: msg stamped with what was found so far. It
+// returns nothing once the search ended without a last report, as a
+// canceled one does.
+func searchReportCmd(ctx context.Context, reports <-chan ecoSearchProgress, name string, msg searchResultsMsg) ui.Effect {
+	return func() ui.Event {
+		p, ok := <-reports
+		if !ok {
+			return nil
+		}
+		msg.ecoResults, msg.pending = p.results, p.pending
+		if !p.done {
+			msg.next = searchReportCmd(ctx, reports, name, msg)
+			return msg
+		}
+		if ctx.Err() == nil {
+			// A canceled search's sources fail for that alone.
+			for _, err := range p.failures {
+				logging.Warn("search %s failed: %v", name, logging.RedactCredentials(err.Error()))
+			}
+		}
+		if len(p.results) == 0 && len(p.failures) > 0 {
+			msg.err = fmt.Errorf("%s", logging.RedactCredentials(p.failures[0].Error()))
+			msg.ecoResults = nil
+		}
+		return msg
+	}
+}
+
+// showResults shows a report of the current search. The result under the
+// cursor stays under it as more sources answer: a later report keeps every
+// result of the one before.
+func (s *packageSearch) showResults(msg searchResultsMsg) {
+	s.err, s.pending = msg.err, msg.pending
+	s.loading = msg.err == nil && len(msg.ecoResults) == 0 && len(msg.pending) > 0
+	if msg.err != nil {
+		s.cursor = 0
+		return
+	}
+	cursor := 0
+	if s.cursor >= 0 && s.cursor < len(s.ecoResults) {
+		selected := s.ecoResults[s.cursor]
+		if i := slices.IndexFunc(msg.ecoResults, func(r ecoSearchResult) bool {
+			return r.project == selected.project && r.Name == selected.Name && r.Source == selected.Source
+		}); i >= 0 {
+			cursor = i
+		}
+	}
+	s.ecoResults, s.cursor = msg.ecoResults, cursor
 }
 
 // renderEcoResults draws an ecosystem search's results as the NuGet ones
@@ -485,9 +542,13 @@ func (s *packageSearch) Render() string {
 				styleAccent.Render("Fetching package info..."))
 
 	case s.loading:
+		searching := "Searching..."
+		if len(s.pending) > 0 {
+			searching = "Searching " + strings.Join(s.pending, ", ") + "..."
+		}
 		lines = append(lines,
 			s.app.ctx.Spinner.View()+" "+
-				styleSubtle.Render("Searching..."))
+				styleSubtle.Render(truncate(searching, max(1, innerW-2))))
 
 	case s.err != nil:
 		errorLines := text.Wrap("✗ "+s.err.Error(), innerW)
@@ -506,6 +567,13 @@ func (s *packageSearch) Render() string {
 	case s.resultCount() == 0:
 		lines = append(lines,
 			styleMuted.Render("Type to search "+s.app.ecosystemName(s.eco)+"..."))
+
+	case len(s.pending) > 0:
+		// The sources still searching get the last row; their results
+		// join the list as they answer.
+		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, max(1, maxVisible-1))
+		lines = append(lines, s.app.ctx.Spinner.View()+" "+
+			styleSubtle.Render(truncate("Still searching "+strings.Join(s.pending, ", ")+"...", max(1, innerW-2))))
 
 	default:
 		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, maxVisible)

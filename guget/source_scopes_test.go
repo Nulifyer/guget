@@ -317,8 +317,7 @@ func TestSearchKeepsAPrivatelyMappedQueryFromNuGetOrg(t *testing.T) {
 	m.openSearch()
 	m.search.ecoProjects, m.search.eco = m.eco.projects, ecosystem.NuGet
 	for _, query := range []string{"Contoso.Secret", "Json"} {
-		m.search.lastQuery = query
-		m.HandleEvent(m.search.doSearchCmd(query)())
+		searchFor(t, m, query)
 	}
 	mu.Lock()
 	defer mu.Unlock()

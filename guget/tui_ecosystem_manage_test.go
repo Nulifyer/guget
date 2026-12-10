@@ -99,11 +99,33 @@ func follow(t *testing.T, m *App, effect ui.Effect) (writeResultMsg, bool) {
 }
 
 // searchFor runs the search overlay's search for query without its
-// debounce.
+// debounce, until every source answered.
 func searchFor(t *testing.T, m *App, query string) {
 	t.Helper()
 	m.search.lastQuery = query
-	m.HandleEvent(m.search.doSearchCmd(query)())
+	followSearch(t, m, m.search.doSearchCmd(query))
+}
+
+// followSearch hands the app each report of a search, and returns once the
+// last one is in.
+func followSearch(t *testing.T, m *App, effect ui.Effect) {
+	t.Helper()
+	for range 100 {
+		if effect == nil {
+			return
+		}
+		event := effect()
+		if event == nil {
+			return
+		}
+		msg, ok := event.(searchResultsMsg)
+		if !ok {
+			t.Fatalf("search reported %T", event)
+		}
+		m.HandleEvent(msg)
+		effect = msg.next
+	}
+	t.Fatal("search did not end")
 }
 
 func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing.T) {

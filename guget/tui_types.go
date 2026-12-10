@@ -203,12 +203,17 @@ type searchDebounceMsg struct {
 	query     string
 }
 
+// searchResultsMsg is what a search found so far. While sources are
+// still searching, pending names them and next waits for the next report;
+// each report holds every result of the one before it.
 type searchResultsMsg struct {
 	requestID  int
 	id         int
 	ecoResults []ecoSearchResult
 	query      string
 	err        error
+	pending    []string
+	next       ui.Effect
 }
 
 type logBatchMsg struct {
@@ -487,6 +492,9 @@ type packageSearch struct {
 	ecoChoices  []ecosystem.ID
 	ecoProjects []*ecoProject
 	ecoResults  []ecoSearchResult
+	// pending names the sources still searching: their results join
+	// ecoResults as they answer.
+	pending []string
 	// sources are the sources ctrl+s cycles through when the ecosystem
 	// searched lets a manifest name one (ecosystem.SourceChooser) and offers
 	// more than one, the default first; source is the one searched. Both

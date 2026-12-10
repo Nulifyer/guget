@@ -453,13 +453,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case searchResultsMsg:
 		if m.search.active && msg.requestID == m.search.requestID && msg.id == m.search.debounceID && msg.query == m.search.lastQuery {
-			m.search.loading = false
-			m.search.err = msg.err
-			if msg.err == nil {
-				m.search.ecoResults = msg.ecoResults
-			}
-			m.search.cursor = 0
+			m.search.showResults(msg)
 		}
+		// A replaced search was canceled: reading on lets it end.
+		cmds = append(cmds, msg.next)
 
 	case logBatchMsg:
 		for _, line := range msg.lines {
