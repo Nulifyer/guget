@@ -449,20 +449,20 @@ func parseProjectsInOrder(t *testing.T) {
 
 // scanSharingReads scans as scanWorkspaceWith does, with every attempt's
 // parses reading through the attempt's shared reads, and calls after with
-// the number of parses so far once each parse ends.
+// the number of parses so far once each parse ends. Without
+// parseProjectsInOrder the parses, and so after, run at the same time.
 func scanSharingReads(t *testing.T, root string, after func(parses int)) (*workspaceSnapshot, int, error) {
 	t.Helper()
-	parses := 0
+	var parses atomic.Int32
 	snapshot, err := scanWorkspaceAttempts(root, workspaceScanOptions{}, nil, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
 		parse := msbuild.NewProjectParserReading(nil, reads.readFile)
 		return func(file string) (*msbuild.ParsedProject, error) {
 			parsed, err := parse(file)
-			parses++
-			after(parses)
+			after(int(parses.Add(1)))
 			return parsed, err
 		}
 	})
-	return snapshot, parses, err
+	return snapshot, int(parses.Load()), err
 }
 
 // With shared reads the second parse reads the owner as the first did, so
