@@ -103,6 +103,10 @@ type Unusable struct {
 // and Project's declaration asks for Requested.
 type Blocker struct {
 	Name, Requested, Minimum string
+	// Limit says what Name's declaration allows of the package that would
+	// move, when it caps the update and no version of Name is known to
+	// allow more (ecosystem.Blocker.Limit); Minimum is then empty.
+	Limit string
 	// Project is the manifest of the project whose declaration must move.
 	Project string
 }
@@ -418,7 +422,7 @@ func blockersOf(r *Row, sharers *sharers, all bool) []Blocker {
 			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
 				continue
 			}
-			out = append(out, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Project: c.Project.Manifest})
+			out = append(out, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest})
 		}
 	}
 	return out

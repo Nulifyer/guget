@@ -32,6 +32,9 @@ import (
 // nor one whose range allows a published version that does, since an
 // install inside the range can take it.
 //
+// The reverse counts too (peerLimits): a declaration whose installed
+// version's peer range the move leaves.
+//
 // It reads the package documents Assess fetched, from memory, with the
 // configuration Assess read: a version or peer whose document is not
 // cached has no blockers. It makes no request and runs no token helper.
@@ -48,11 +51,19 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	if rules.legacy {
 		return nil
 	}
+	out := a.peerBlockers(cfg, project, d, to.Version)
+	return append(out, a.peerLimits(cfg, project, dep, to.Version)...)
+}
+
+// peerBlockers are Blockers' declarations whose version to's peers ask to
+// move.
+func (a *Adapter) peerBlockers(cfg *registryConfig, project ecosystem.Project, d ecosystem.Dependency, to string) []ecosystem.Blocker {
+	rules := cfg.peers
 	doc := a.cachedDocFor(cfg, d.Source, d.Name)
 	if doc == nil {
 		return nil
 	}
-	version, ok := doc.Versions[to.Version]
+	version, ok := doc.Versions[to]
 	if !ok || len(version.PeerDependencies) == 0 {
 		return nil
 	}
@@ -71,7 +82,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 		if err != nil {
 			continue
 		}
-		want := append([]npmsemver.Range{stated}, rules.allowedFor(d.Name, to.Version, name)...)
+		want := append([]npmsemver.Range{stated}, rules.allowedFor(d.Name, to, name)...)
 		at := peerDeclaration(project, name)
 		if at < 0 {
 			continue
@@ -87,6 +98,80 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 			continue
 		}
 		out = append(out, ecosystem.Blocker{Dep: at, Requested: decl.Spec, Minimum: peer})
+	}
+	return out
+}
+
+// peerLimits are the declarations of project whose installed version caps
+// a move of its declaration dep to to: the installed version's peer range
+// for the package, which to does not match ("vitest": "^3.2.0" in
+// @vitest/ui 3.2.4 caps vitest at 3.x). npm refuses that tree too.
+//
+// Each comes with the oldest newer version of the declaration whose peer
+// range to matches, as Minimum (">=4.0.18"), or with Limit, the peer
+// range, when no published version has one. The rules of Blockers apply:
+// an optional peer, a peer the configuration accepts, a declaration
+// without an installed version or a cached document, and one whose range
+// allows a published version that lifts the cap do not block.
+func (a *Adapter) peerLimits(cfg *registryConfig, project ecosystem.Project, dep int, to string) []ecosystem.Blocker {
+	name := project.Dependencies[dep].Name
+	target, err := npmsemver.Parse(to)
+	if err != nil || cfg.peers.accepts(name) {
+		return nil
+	}
+	admits := func(parent, version string, manifest packumentVersion) bool {
+		peer, ok := manifest.PeerDependencies[name]
+		if !ok || manifest.PeerDependenciesMeta[name].Optional {
+			return true
+		}
+		stated, err := npmsemver.ParseRangeLoose(peer)
+		if err != nil {
+			return true
+		}
+		return anySatisfies(append([]npmsemver.Range{stated}, cfg.peers.allowedFor(parent, version, name)...), target)
+	}
+	var out []ecosystem.Blocker
+	seen := map[string]bool{name: true}
+	for i, other := range project.Dependencies {
+		if seen[other.Name] || other.Role == ecosystem.RolePeer || other.Source == "" || other.Resolved == "" {
+			continue
+		}
+		seen[other.Name] = true
+		installed, err := npmsemver.Parse(other.Resolved)
+		if err != nil {
+			continue
+		}
+		doc := a.cachedDocFor(cfg, other.Source, other.Name)
+		if doc == nil {
+			continue
+		}
+		manifest, ok := doc.Versions[other.Resolved]
+		if !ok || admits(other.Name, other.Resolved, manifest) {
+			continue
+		}
+		var lifts []npmsemver.Version
+		for raw, m := range doc.Versions {
+			v, err := npmsemver.Parse(raw)
+			if err != nil || npmsemver.Compare(v, installed) <= 0 || v.IsPrerelease() && !installed.IsPrerelease() || !admits(other.Name, raw, m) {
+				continue
+			}
+			lifts = append(lifts, v)
+		}
+		allowed := false
+		for _, v := range lifts {
+			if m, ok := (Versioning{}).Matches(other.EffectiveSpec, v.String()); ok && m {
+				allowed = true // an install inside the range can take it
+				break
+			}
+		}
+		if allowed {
+			continue
+		}
+		b := ecosystem.Blocker{Dep: i, Requested: other.Spec, Limit: name + " " + manifest.PeerDependencies[name]}
+		if len(lifts) > 0 {
+			b.Minimum, b.Limit = ">="+slices.MinFunc(lifts, npmsemver.Compare).String(), ""
+		}
+		out = append(out, b)
 	}
 	return out
 }

@@ -68,7 +68,7 @@ func (s *helpOverlay) refreshView() {
 		{"?", "nothing says whether it is current: no source lists the version in use"},
 		{".  ✗", "metadata is loading / lookup failed, or no version is on every project's sources"},
 		{"1.2.0 (2.0.0)", "Available: the update target (u), then the latest stable version (a) when it differs"},
-		{"[deps]  pin", "update needs a dependency changed first / pinned by its range (1.2.*, [1.0,2.0), ~1.2.3): u stays inside it, and going past it asks first"},
+		{"[deps]  pin", "update needs a dependency changed first, or another package caps it / pinned by its range (1.2.*, [1.0,2.0), ~1.2.3): u stays inside it, and going past it asks first"},
 	}
 	if len(s.app.eco.projects) > 0 {
 		packageList = append(packageList, [2]string{lockBehindTag, "the lockfile is behind the requested version, which the row describes; r restores, which updates the lockfile"})

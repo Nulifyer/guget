@@ -59,6 +59,9 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 // blockerConflict is u's refusal of an update that must wait for b's
 // package: "Update B first: 1.0.0 -> >=2.0.0 (App.csproj)".
 func blockerConflict(b model.Blocker) string {
+	if b.Minimum == "" && b.Limit != "" {
+		return fmt.Sprintf("%s %s allows %s only (%s)", b.Name, b.Requested, b.Limit, filepath.Base(b.Project))
+	}
 	return fmt.Sprintf("Update %s first: %s -> %s (%s)", b.Name, b.Requested, b.Minimum, filepath.Base(b.Project))
 }
 

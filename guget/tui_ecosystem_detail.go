@@ -353,6 +353,7 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 		s.WriteString(styleYellowBold.Render("Update requirements") + "\n")
 		// Each project's requirements are those of its own target.
 		last, lastTarget := "", ""
+		fixable, capped := false, false
 		for _, b := range e.Blockers {
 			if b.Project != last {
 				if target := blockerTarget(e, b.Project); target != lastTarget {
@@ -362,10 +363,21 @@ func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
 				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
 				last = b.Project
 			}
+			if b.Minimum == "" && b.Limit != "" {
+				s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Requested+" allows "+b.Limit+" only") + "\n")
+				capped = true
+				continue
+			}
 			s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Minimum) + "\n")
 			s.WriteString(styleMuted.Render("  requested "+b.Requested) + "\n")
+			fixable = true
 		}
-		s.WriteString(detailText("Update these dependencies first, then press u again.", w) + "\n")
+		if fixable {
+			s.WriteString(detailText("Update these dependencies first, then press u again.", w) + "\n")
+		}
+		if capped {
+			s.WriteString(detailText("No newer version of that package allows more yet.", w) + "\n")
+		}
 		s.WriteString(styleMuted.Render("v/a can override this check; restore and test afterward.") + "\n\n")
 	}
 	return s.String()

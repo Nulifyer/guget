@@ -24,6 +24,8 @@ func peerRegistry(t *testing.T) *httptest.Server {
 		"@vitest/ui":          `{"name":"@vitest/ui","dist-tags":{"latest":"4.0.18"},"versions":{"3.2.4":{},"4.0.18":{"peerDependencies":{"vitest":"^3.2.0 || ^4.0.0"}}}}`,
 		"plugin":              `{"name":"plugin","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{"peerDependencies":{"vitest":"^4.0.0"},"peerDependenciesMeta":{"vitest":{"optional":true}}}}}`,
 		"patchy":              `{"name":"patchy","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{"peerDependencies":{"vitest":"^3.2.5"}}}}`,
+		"capper":              `{"name":"capper","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"peerDependencies":{"vitest":"^3.0.0"}}}}`,
+		"roomy":               `{"name":"roomy","dist-tags":{"latest":"1.1.0"},"versions":{"1.0.0":{"peerDependencies":{"vitest":"^3.0.0"}},"1.1.0":{"peerDependencies":{"vitest":"^3.0.0 || ^4.0.0"}}}}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -199,5 +201,42 @@ func TestParseAllowedPeer(t *testing.T) {
 		if got.parent != want.parent || got.parentRange != want.parentRange || got.peer != want.peer || strings.Join(got.ranges, ",") != "17,18" {
 			t.Errorf("%s: %+v", selector, got)
 		}
+	}
+}
+
+// An installed version whose peer range the move leaves holds it back too:
+// coverage-v8 3.2.4 asks for vitest 3.2.4, so vitest waits for coverage-v8
+// 4.0.18, and capper allows vitest ^3.0.0 in every version, a limit no
+// update lifts. roomy's range allows 1.1.0, which allows vitest 4, and an
+// install inside the range can take it.
+func TestBlockersReadInstalledPeerRanges(t *testing.T) {
+	registry := peerRegistry(t)
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"app/package.json": `{"name":"app","devDependencies":{"vitest":"~3.2.4","@vitest/coverage-v8":"3.2.4","capper":"1.0.0","roomy":"^1.0.0","@vitest/ui":"3.2.4"}}`,
+	})
+	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": registry.URL}), OSV: osv.New(osv.Options{API: "http://127.0.0.1:1"})})
+	app := loadDir(t, a, root)["app/package.json"]
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{app})
+	vitest := -1
+	for i := range app.Dependencies {
+		d := &app.Dependencies[i]
+		d.Resolved = strings.Trim(d.Spec, "~^")
+		if d.Name == "vitest" {
+			vitest = i
+		}
+	}
+	var got []string
+	for _, b := range a.Blockers(app, vitest, ecosystem.PublishedVersion{Version: "4.0.18"}) {
+		got = append(got, fmt.Sprintf("%s %s -> %q limit %q", app.Dependencies[b.Dep].Name, b.Requested, b.Minimum, b.Limit))
+	}
+	want := `@vitest/coverage-v8 3.2.4 -> ">=4.0.18" limit ""; capper 1.0.0 -> "" limit "vitest ^3.0.0"`
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("got %q\nwant %q", strings.Join(got, "; "), want)
+	}
+	// coverage-v8 asks for vitest 3.2.4 exactly, and no version of it
+	// allows 3.2.5.
+	if got := a.Blockers(app, vitest, ecosystem.PublishedVersion{Version: "3.2.5"}); len(got) != 1 || got[0].Limit != "vitest 3.2.4" {
+		t.Fatalf("3.2.5: %+v", got)
 	}
 }

@@ -633,7 +633,9 @@ type UnusablePlatforms interface {
 // dependencies, which other packages a project must update before it can
 // take that version: NuGet compares a version's dependency group for each
 // target framework with the project's own requests, and npm a version's
-// peerDependencies with the project's declarations. guget's update refuses
+// peerDependencies with the project's declarations. It also knows the
+// installed packages whose own dependencies cap the version: NuGet's
+// AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0 only. guget's update refuses
 // such a version until they are updated, and marks the row [deps].
 type UpdateBlockers interface {
 	// Blockers are the declarations of project that must move before
@@ -663,6 +665,12 @@ type Blocker struct {
 	// without one, the requirement the declaration's version must meet in
 	// the ecosystem's syntax (an npm peer range such as "4.0.18").
 	Requested, Minimum string
+	// Limit is set when the declaration's version caps the update instead:
+	// it allows the package that would move only up to a version the
+	// update passes, and no newer version of it is known to allow more.
+	// It says what it allows, such as "NSubstitute < 6.0.0"; Minimum is
+	// then empty, and nothing the run moves clears it.
+	Limit string
 }
 
 // Refresher is an adapter that keeps registry sessions between loads, such

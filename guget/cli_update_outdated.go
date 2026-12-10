@@ -711,16 +711,40 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 				}
 				break
 			}
+			// The installed packages whose own dependencies cap the move.
+			for _, limit := range nuget.Limits(consumer, move.name, want, func(id string) *feed.PackageInfo {
+				return metadata.forProject(id, consumer.FilePath).Info
+			}) {
+				b.Needs = append(b.Needs, model.Blocker{Name: limit.Name, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: consumer.FilePath})
+			}
 		}
 		bulk[i] = b
 	}
-	var notes []string
+	// One note per package and reason: the projects of a shared version
+	// entry are held back by the same need.
+	var order []string
+	held := map[string][]string{}
 	for i, need := range model.SettleBulk(bulk) {
 		if need == nil {
 			continue
 		}
 		moves[i].held = need
-		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", moves[i].name, moves[i].project.FileName, blockerConflict(*need)))
+		key := moves[i].name + "\x00" + blockerConflict(*need)
+		if _, ok := held[key]; !ok {
+			order = append(order, key)
+		}
+		if !slices.Contains(held[key], moves[i].project.FileName) {
+			held[key] = append(held[key], moves[i].project.FileName)
+		}
+	}
+	var notes []string
+	for _, key := range order {
+		name, reason, _ := strings.Cut(key, "\x00")
+		where := held[key][0]
+		if more := len(held[key]) - 1; more > 0 {
+			where += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
+		}
+		notes = append(notes, fmt.Sprintf("%s left unchanged in %s: %s", name, where, reason))
 	}
 	return notes
 }

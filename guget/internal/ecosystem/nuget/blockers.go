@@ -55,10 +55,141 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 			break
 		}
 	}
-	if candidate == nil || len(candidate.DependencyGroups) == 0 {
+	var out []ecosystem.Blocker
+	if candidate != nil && len(candidate.DependencyGroups) > 0 {
+		out = blockersFor(project, p, d.Name, candidate.DependencyGroups)
+	}
+	// The installed packages whose own dependencies cap the move.
+	for _, limit := range Limits(p, d.Name, want, func(id string) *feed.PackageInfo {
+		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(p.FilePath))
+		if !ok {
+			return nil
+		}
+		return metadata.Info
+	}) {
+		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
+			return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, limit.Name)
+		})
+		if at >= 0 {
+			out = append(out, ecosystem.Blocker{Dep: at, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit})
+		}
+	}
+	return out
+}
+
+// Limits are the direct references of p whose installed version caps an
+// update of packageID to to: a dependency group of the installed version,
+// for one of p's target frameworks, allows packageID only up to a version
+// to passes ("NSubstitute (>= 2.0.3 && < 6.0.0)"). Restore warns (NU1608),
+// and a build that treats warnings as errors fails. Each comes with the
+// oldest newer version of the reference that lifts the cap, as Minimum,
+// or with Limit, what it allows, when infoFor knows none. infoFor gives a
+// package's metadata from the project's sources, or nil when it is not
+// known; a reference without it caps nothing.
+func Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, infoFor func(id string) *feed.PackageInfo) []Need {
+	if !to.IsValid() {
 		return nil
 	}
-	return blockersFor(project, p, d.Name, candidate.DependencyGroups)
+	frameworks := p.TargetFrameworks.ToSlice()
+	slices.SortFunc(frameworks, func(a, b framework.TargetFramework) int { return strings.Compare(a.String(), b.String()) })
+	var refs []msbuild.PackageReference
+	for ref := range p.Packages {
+		if !strings.EqualFold(ref.Name, packageID) {
+			refs = append(refs, ref)
+		}
+	}
+	slices.SortFunc(refs, func(a, b msbuild.PackageReference) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	var out []Need
+	for _, ref := range refs {
+		requested := ref.Requested
+		if requested == "" {
+			requested = ref.Version.String()
+		}
+		installed, known := literalDependencyRequest(requested)
+		if !known {
+			continue
+		}
+		info := infoFor(ref.Name)
+		if info == nil {
+			continue
+		}
+		at := slices.IndexFunc(info.Versions, func(v feed.PackageVersion) bool { return v.SemVer.Equal(installed) })
+		if at < 0 {
+			continue
+		}
+		limit, capped := upperLimit(info.Versions[at].DependencyGroups, frameworks, packageID, to)
+		if !capped {
+			continue
+		}
+		need := Need{Name: ref.Name, Requested: requested, Limit: packageID + " " + limit}
+		for i := at - 1; i >= 0; i-- { // newest first: the oldest newer one first
+			v := info.Versions[i]
+			if v.Unlisted || v.SemVer.IsPreRelease() && !installed.IsPreRelease() {
+				continue
+			}
+			if _, capped := upperLimit(v.DependencyGroups, frameworks, packageID, to); !capped {
+				need.Minimum, need.Limit = ">="+v.SemVer.String(), ""
+				break
+			}
+		}
+		out = append(out, need)
+	}
+	return out
+}
+
+// upperLimit is the upper bound groups put on packageID for one of
+// frameworks that to passes, as "< 6.0.0" or "<= 6.0.0". As in Needs,
+// NuGet's nearest-framework choice is not guessed: a framework counts
+// only when every group that applies to it caps the package, and the
+// loosest of their bounds is the one given (AutoNSubstitute 4.18.1 caps
+// NSubstitute below 5.0.0 for netstandard1.5 and below 6.0.0 for
+// netstandard2.0, which net10.0 reads).
+func upperLimit(groups []feed.DependencyGroup, frameworks []framework.TargetFramework, packageID string, to nugetversion.SemVer) (string, bool) {
+	for _, target := range frameworks {
+		applying := preflightDependencyGroups(groups, target)
+		var loosest nugetversion.VersionRange
+		capped := len(applying) > 0
+		for _, group := range applying {
+			r, ok := groupUpperLimit(group, packageID, to)
+			if !ok {
+				capped = false
+				break
+			}
+			if loosest.Max.IsValid() && !r.Max.IsNewerThan(loosest.Max) && (!r.Max.Equal(loosest.Max) || loosest.IncludeMax) {
+				continue
+			}
+			loosest = r
+		}
+		if !capped {
+			continue
+		}
+		if loosest.IncludeMax {
+			return "<= " + loosest.Max.String(), true
+		}
+		return "< " + loosest.Max.String(), true
+	}
+	return "", false
+}
+
+// groupUpperLimit is group's range for packageID when its upper bound is
+// one to passes.
+func groupUpperLimit(group feed.DependencyGroup, packageID string, to nugetversion.SemVer) (nugetversion.VersionRange, bool) {
+	for _, dependency := range group.Dependencies {
+		if !strings.EqualFold(dependency.ID, packageID) {
+			continue
+		}
+		r, ok := nugetversion.ParseVersionRange(dependency.Range)
+		if !ok || !r.HasMax || r.IsFloating() {
+			return nugetversion.VersionRange{}, false
+		}
+		if to.IsNewerThan(r.Max) || to.Equal(r.Max) && !r.IncludeMax {
+			return r, true
+		}
+		return nugetversion.VersionRange{}, false
+	}
+	return nugetversion.VersionRange{}, false
 }
 
 // blockersFor applies Blockers' rule to p, whose declarations project
@@ -82,6 +213,9 @@ func blockersFor(project ecosystem.Project, p *msbuild.ParsedProject, packageID 
 // Minimum, with ">=" or ">" before it.
 type Need struct {
 	Name, Requested, Minimum string
+	// Limit is what Name allows of the package that would move, when it
+	// caps the update and no version lifts the cap (Limits).
+	Limit string
 }
 
 // Needs applies Blockers' rule to p, for an update of packageID to a

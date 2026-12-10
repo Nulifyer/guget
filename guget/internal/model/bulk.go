@@ -73,6 +73,10 @@ func SettleBulk(moves []BulkMove) []*Blocker {
 // ecosystem's own syntax, such as an npm peer range ("4.0.18", "^4.0.0",
 // ">=3 <5").
 func MeetsMinimum(v ecosystem.Versioning, version, minimum string) bool {
+	if minimum == "" {
+		// A limit no version is known to lift (Blocker.Limit).
+		return false
+	}
 	if bound, ok := strings.CutPrefix(minimum, ">"); ok {
 		bound, orEqual := strings.CutPrefix(bound, "=")
 		if c, ok := v.Compare(version, bound); ok {
@@ -116,7 +120,7 @@ func bulkMoveOf(sharers *sharers, ref Ref, to string) BulkMove {
 			if b.Dep < 0 || b.Dep >= len(c.Project.Dependencies) {
 				continue
 			}
-			move.Needs = append(move.Needs, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Project: c.Project.Manifest})
+			move.Needs = append(move.Needs, Blocker{Name: c.Project.Dependencies[b.Dep].Name, Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest})
 		}
 	}
 	return move
