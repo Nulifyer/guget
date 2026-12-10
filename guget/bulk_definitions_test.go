@@ -3,9 +3,11 @@ package main
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -127,4 +129,63 @@ func TestCtrlUMovesEveryDefinitionInAFile(t *testing.T) {
 	if !strings.Contains(props, `'net48'">2.0.0<`) || !strings.Contains(props, `'net48'">3.0.0<`) {
 		t.Fatalf("Directory.Build.props:\n%s\nstatus %q", props, m.ctx.StatusLine)
 	}
+}
+
+// A reference under a TargetFramework condition is judged against the
+// frameworks that read it, as update --all writes it: compat's Multi
+// (net48;net8.0) references Db for net8.0 only. The TUI row offers
+// net8.0's target, not a version net48 can use, the detail says which
+// frameworks declare it, Ctrl+U moves it, and list --outdated lists it.
+func TestConditionalReferenceIsJudgedByItsOwnFrameworks(t *testing.T) {
+	files := map[string]string{"Multi/Multi.csproj": `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net48;net8.0</TargetFrameworks></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Db" Version="8.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+  </ItemGroup>
+</Project>
+`}
+	feed := definitionsFeed()[:1]
+	feed[0].versions = []goldenFeedVersion{
+		{version: "3.0.0", frameworks: []string{"netstandard2.0"}},
+		{version: "8.0.0", frameworks: []string{"net8.0"}},
+		{version: "9.0.0", frameworks: []string{"net8.0"}},
+	}
+	t.Run("list --outdated", func(t *testing.T) {
+		root := linkedCLIRoot(t, files, feed)
+		_, stdout, stderr := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+		var rows []string
+		for _, row := range decodeList(t, stdout).Packages {
+			if row.UpdateTarget != nil {
+				rows = append(rows, row.Package+" "+*row.UpdateTarget)
+			}
+		}
+		if strings.Join(rows, "; ") != "Db 9.0.0" {
+			t.Fatalf("rows %q\nstdout=%s\nstderr=%s", rows, stdout, stderr)
+		}
+	})
+	t.Run("tui", func(t *testing.T) {
+		m, messages, root := newActionTestAppFiles(t, files, feed)
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		var row packageRow
+		for _, r := range m.packages.rows {
+			if r.eco != nil && r.name == "Db" {
+				row = r
+			}
+		}
+		if row.eco == nil || row.eco.UpdateTo(false) != "9.0.0" || len(row.eco.Unusable) != 0 {
+			t.Fatalf("row %+v", row.eco)
+		}
+		dep := row.eco.refs[0].project.project.Dependencies[row.eco.refs[0].index]
+		if !slices.ContainsFunc(dep.Notes, func(n ecosystem.Note) bool { return n.Label == "Condition" && n.Text == "declared for net8.0 only" }) {
+			t.Fatalf("notes %+v", dep.Notes)
+		}
+		m.HandleEvent(ctrl('u'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		if got := dbVersionsIn(t, filepath.Join(root, "Multi", "Multi.csproj")); got != "9.0.0" {
+			t.Fatalf("Db %s, want 9.0.0; status %q", got, m.ctx.StatusLine)
+		}
+	})
 }

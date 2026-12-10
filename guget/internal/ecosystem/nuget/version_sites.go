@@ -89,6 +89,38 @@ func declarationFrameworks(project *msbuild.ParsedProject, dep ecosystem.Depende
 	return nil
 }
 
+// onlyFrameworks are the target frameworks that alone read packageID's
+// version when it is written for some of project's frameworks only, in
+// one place or in places those frameworks all read alike: a reference
+// under a TargetFramework condition, which only that framework's
+// evaluation declares. Nil when every framework reads it, or when the
+// frameworks read it from different places (versionGroups).
+func onlyFrameworks(project *msbuild.ParsedProject, packageID string) []string {
+	sites := project.Versions[strings.ToLower(packageID)].Sites
+	if len(sites) == 0 || len(sites[0].Frameworks) == 0 {
+		return nil
+	}
+	frameworks := slices.Clone(sites[0].Frameworks)
+	sort.Strings(frameworks)
+	for _, site := range sites[1:] {
+		other := slices.Clone(site.Frameworks)
+		sort.Strings(other)
+		if !slices.Equal(frameworks, other) {
+			return nil
+		}
+	}
+	reads := set.New[framework.TargetFramework]()
+	for _, name := range frameworks {
+		reads.Add(framework.ParseTargetFramework(name))
+	}
+	for tf := range project.TargetFrameworks {
+		if !reads.Contains(tf) {
+			return frameworks
+		}
+	}
+	return nil
+}
+
 // withFrameworks is project as the given frameworks alone see it, for
 // choosing the version of a declaration only they read.
 func withFrameworks(project *msbuild.ParsedProject, frameworks []string) *msbuild.ParsedProject {
@@ -121,7 +153,9 @@ type DeclarationView struct {
 func DeclarationViews(project *msbuild.ParsedProject, ref msbuild.PackageReference) []DeclarationView {
 	groups := versionGroups(project, ref.Name)
 	if len(groups) < 2 {
-		return []DeclarationView{{Project: project, Ref: ref}}
+		// One declaration, which only some frameworks may read.
+		only := onlyFrameworks(project, ref.Name)
+		return []DeclarationView{{Project: withFrameworks(project, only), Ref: ref, Frameworks: only}}
 	}
 	views := make([]DeclarationView, 0, len(groups))
 	for _, group := range groups {

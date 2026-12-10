@@ -518,7 +518,10 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 	if ref.PrivateAssets != "" && !ref.Global {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Private assets", Text: ref.PrivateAssets})
 	}
-	if declaration.Conditional {
+	if only := onlyFrameworks(p, ref.Name); only != nil {
+		// Each framework's evaluation decided it: only these declare it.
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "declared for " + strings.Join(only, ", ") + " only"})
+	} else if declaration.Conditional {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "declared under a condition static evaluation could not decide"})
 	}
 	if declaration.Problem != "" {
