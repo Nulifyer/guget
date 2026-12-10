@@ -1467,6 +1467,30 @@ workspace scan. Guget does not resolve symbolic links in output, so `list`,
 `show`, plans, and `restore` report one file the same way. `detect` reports
 paths relative to the workspace, with `/` separators.
 
+### Values that changed since v1.12.0
+
+No key was removed or changed type since v1.12.0. Three NuGet values mean
+something different now. Check them if a script reads them:
+
+- **`versionOwner` and `ownerPath` of a version set by a property** name
+  the file that defines the property, such as `Directory.Build.props`,
+  because that is the file `update` edits. v1.12.0 named the project file.
+  `referenceOwner` still names the file with the `PackageReference`.
+- **The implicit `NETStandard.Library` row** of a `netstandard` project has
+  `versionOwner`, `ownerPath`, and `referenceOwner` set to `null`, and
+  `privateAssets` set to `null`. v1.12.0 gave the SDK's props file and
+  `All`. The row is still `implicit` and read-only.
+- **`vulnerable` and `advisories` follow the project's `NuGetAuditLevel`**,
+  as restore does. A project that sets it to `critical` reports a package
+  with only high advisories as `vulnerable: false` with no `advisories`.
+  v1.12.0 reported every advisory whatever the level. `NuGetAudit` and
+  `NuGetAuditSuppress` apply the same way; see
+  [find outdated, vulnerable, and deprecated packages](#find-outdated-vulnerable-and-deprecated-packages).
+
+Entries in `advisories` gained `id`, `aliases`, `title`, `range`, `fixed`,
+and `informational`. On NuGet rows only `id` is filled, from the GHSA ID in
+the advisory's `url`.
+
 ### Errors
 
 With `--format json`, a command that fails after its arguments are parsed still
