@@ -22,7 +22,9 @@ import (
 // no longer says "✓ reloaded from disk", which only Ctrl+R says; esc
 // no longer quits, so the key row ends "q quit"; the footer says u/U
 // update/all projects and a/A stable/all projects, and adds ^u/^a update
-// shown; and help lists PgUp, PgDn, Home, End, Ctrl+U, and Ctrl+A.
+// shown; help lists PgUp, PgDn, Home, End, Ctrl+U, and Ctrl+A; and help
+// puts each key's answer on one line with its notes beneath, under
+// headings without rules.
 func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 	record := os.Getenv("GUGET_GOLDEN_RECORD") != ""
 	// Styles are package state; pin them so the frames do not depend on

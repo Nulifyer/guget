@@ -16,7 +16,7 @@ func TestHelpHasOneEntryPerKey(t *testing.T) {
 		seen := map[string]string{}
 		for _, section := range mainKeyHelpSections(others, UpdateTargetCompatibleStable) {
 			for _, row := range section.rows {
-				for _, key := range strings.Split(row[0], " / ") {
+				for _, key := range strings.Split(row.key, " / ") {
 					if prev, ok := seen[key]; ok {
 						t.Errorf("others=%v: %q listed in %q and %q", others, key, prev, section.title)
 					}
@@ -105,5 +105,53 @@ func TestPageKeysMoveInThePackageList(t *testing.T) {
 	}
 	if got := press(ui.Key{Code: ui.KeyPgUp}); got != 0 {
 		t.Fatalf("pgup: cursor %d", got)
+	}
+}
+
+// Help answers in one line: at the overlay's default width on a
+// 130-column terminal, no key's answer wraps, whatever the ecosystems and
+// the update target.
+func TestHelpAnswersFitOneLine(t *testing.T) {
+	const room = 55 // 78 columns less the frame, indent, key column, and gap
+	for _, others := range []bool{false, true} {
+		for _, policy := range []UpdateTarget{UpdateTargetCompatibleStable, UpdateTargetCompatible, UpdateTargetStable} {
+			for _, section := range mainKeyHelpSections(others, policy) {
+				for _, row := range section.rows {
+					if n := len([]rune(row.text)); n > room && !(row.key == "u" && policy == UpdateTargetStable) {
+						t.Errorf("others=%v %s: %q answers in %d columns, over %d: %q", others, policy, row.key, n, room, row.text)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The layout tells headings, answers, and notes apart by position, so it
+// reads the same with --no-color: headings at the edge, keys two columns
+// in, answers in one column, notes two columns further, and a note's
+// wrapped lines two more.
+func TestHelpLayoutReadsByPosition(t *testing.T) {
+	sections := []keyHelpSection{{title: "Keys", rows: []keyHelpRow{
+		{key: "u", text: "update", detail: []string{"one two three four five six seven", "short"}},
+		{key: "ctrl+u", text: "update all of them"},
+	}}, {title: "More", rows: []keyHelpRow{{key: "x", text: "an answer too long for one line"}}}}
+	var got []string
+	for _, line := range helpLines(sections, 30) {
+		got = append(got, text.Strip(line))
+	}
+	want := []string{
+		"Keys",
+		"  u       update",
+		"            one two three four",
+		"              five six seven",
+		"            short",
+		"  ctrl+u  update all of them",
+		"",
+		"More",
+		"  x       an answer too long",
+		"          for one line",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("layout:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

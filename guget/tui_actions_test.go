@@ -307,7 +307,7 @@ func TestSortAndNavigationAliases(t *testing.T) {
 		t.Fatal("k did not navigate")
 	}
 	m.help.refreshView()
-	if !strings.Contains(m.help.vp.GetContent(), "keep row") {
+	if !strings.Contains(m.help.vp.GetContent(), "the cursor stays on the row") {
 		t.Fatal("quick-update help omits cursor behavior")
 	}
 }

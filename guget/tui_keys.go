@@ -3,24 +3,39 @@ package main
 // Main key aliases, help labels, and descriptions share one definition. Overlay
 // keys remain beside their modal handlers because their actions depend on mode.
 type mainKeyBinding struct {
-	key         string
-	aliases     []string
-	label       string
+	key     string
+	aliases []string
+	label   string
+	// description is the one-line answer; detail holds the notes help
+	// lists beneath it, one to a line.
 	description string
+	detail      []string
 	section     string
-	// others, when set, replaces description in a workspace with projects
-	// outside NuGet, so each key has one entry whatever the ecosystems.
-	others string
+	// others and othersDetail, when set, replace description and detail
+	// in a workspace with projects outside NuGet, so each key has one
+	// entry whatever the ecosystems.
+	others       string
+	othersDetail []string
 	// othersOnly keys are listed only in such a workspace.
 	othersOnly bool
 }
 
+// keyHelpRow is one help entry: a key or a legend label, its one-line
+// answer, and the notes beneath it.
+type keyHelpRow struct {
+	key, text string
+	detail    []string
+}
+
 type keyHelpSection struct {
 	title string
-	rows  [][2]string
+	rows  []keyHelpRow
 }
 
 const packageActions = "Package actions  (packages panel)"
+
+// rowScope says which projects u, a, and the version picker's u change.
+const rowScope = "the selected project, or from All Projects every project in the row"
 
 var mainKeyBindings = []mainKeyBinding{
 	{key: "tab", label: "tab", description: "focus next panel", section: "Navigation"},
@@ -29,48 +44,76 @@ var mainKeyBindings = []mainKeyBinding{
 	{key: "down", aliases: []string{"j"}, label: "↓ / j", description: "move down in list", section: "Navigation"},
 	{key: "pgup", label: "pgup / pgdn", description: "move a page up or down in the list", section: "Navigation"},
 	{key: "pgdown", section: "Navigation"},
-	{key: "home", aliases: []string{"g"}, label: "home / end", description: "move to the first or last row; g and G too", section: "Navigation"},
+	{key: "home", aliases: []string{"g"}, label: "home / end", description: "move to the first or last row", section: "Navigation",
+		detail: []string{"g and G too"}},
 	{key: "end", aliases: []string{"G"}, section: "Navigation"},
-	{key: "enter", label: "enter", description: "focus the packages panel; on a package, its detail (a terminal under 100 columns shows the detail only then)", section: "Navigation"},
-	{key: "u", label: "u", description: "update to the update target; keep row (selected project, or every project in the row from All Projects)", section: packageActions,
-		others: "update to the update target: the newest version the project can use (its frameworks, engines.node, rust-version, or requires-python), past the range and across majors, the range keeping its style; a range narrowed on purpose (~1.2.3, 1.2.x, ~=1.4, an upper bound) is pinned: u stays inside it, and asks first when only a version past it is newer; Go stays on the module's major; on a LibMan library copied into wwwroot/lib, or one libman.json names with no version, u checks the files against the CDNs and asks before adding it to libman.json as it is, one row at a time; keep row (selected project, or every project in the row from All Projects)"},
-	{key: "U", label: "U", description: "update the selected package to the update target in all projects", section: packageActions,
-		others: "update the selected package to the update target in every project of its ecosystem that declares it"},
-	{key: "a", label: "a", description: "update to latest stable, whatever the frameworks; keep row (selected project, or every project in the row from All Projects)", section: packageActions,
-		others: "update to latest stable, whatever the project's platform can use; another ecosystem's range keeps its style, ^1.2.3 becomes ^2.0.0, and going past a pin or a pinned range asks first (selected project, or every project in the row from All Projects)"},
-	{key: "A", label: "A", description: "update the selected package to latest stable, whatever the frameworks, in all projects", section: packageActions,
-		others: "update the selected package to latest stable in every project of its ecosystem that declares it"},
-	{key: "ctrl+u", label: "ctrl+u / ctrl+a", description: "update every outdated package shown to the update target / latest stable, after one confirmation; follows the ecosystem filter and the selected project, moves a pinned range only inside it, and skips pins and read-only rows", section: packageActions},
-	{key: "ctrl+a", section: packageActions},
+	{key: "enter", label: "enter", description: "focus the packages panel; on a package, its detail", section: "Navigation",
+		detail: []string{"a terminal under 100 columns shows the detail only then"}},
+	{key: "u", label: "u", description: "update to the update target", section: packageActions,
+		detail: []string{rowScope + "; the cursor stays on the row"}},
+	{key: "U", label: "U", description: "the same, in all projects", section: packageActions,
+		others: "the same, in every project that declares it", othersDetail: []string{"projects of the package's ecosystem only"}},
+	{key: "a", label: "a", description: "update to latest stable, whatever the frameworks", section: packageActions,
+		detail:       []string{"projects and cursor as for u"},
+		others:       "update to latest stable, whatever the platform can use",
+		othersDetail: []string{"projects as for u"}},
+	{key: "A", label: "A", description: "the same, in all projects", section: packageActions,
+		others: "the same, in every project that declares it", othersDetail: []string{"projects of the package's ecosystem only"}},
+	{key: "ctrl+u", label: "ctrl+u", description: "update all outdated packages shown to the update target", section: packageActions},
+	{key: "ctrl+a", label: "ctrl+a", description: "the same, to latest stable", section: packageActions,
+		detail: []string{
+			"both ask once first, and follow the ecosystem filter and the selected project",
+			"both move a pinned range only inside it, and skip pins and read-only rows",
+		}},
 	{key: "v", label: "v", description: "pick a specific version from the list", section: packageActions,
-		others: "pick a version the registry publishes; the range keeps its style"},
-	{key: "d", label: "d", description: "remove selected reference (every project from All Projects; a props row must hold it)", section: packageActions,
-		others: "remove the selected package (every project of its ecosystem from All Projects; a props row must hold it)"},
+		others: "pick a version the registry publishes", othersDetail: []string{"the range keeps its style"}},
+	{key: "d", label: "d", description: "remove the selected reference", section: packageActions,
+		detail:       []string{"from All Projects, in every project; a props row must hold it"},
+		others:       "remove the selected package",
+		othersDetail: []string{"from All Projects, in every project of its ecosystem; a props row must hold it"}},
 	{key: "t", label: "t", description: "show declared dependency tree for package", section: packageActions,
 		others: "show what the installed version declares"},
 	{key: "n", label: "n", description: "view release notes (GitHub or NuGet)", section: packageActions,
 		others: "view release notes (GitHub releases, or NuGet's)"},
-	{key: "o", label: "o", description: "cycle sort order", section: packageActions},
-	{key: "O", label: "O", description: "change sort direction", section: packageActions},
+	{key: "o", label: "o / O", description: "cycle sort order / change sort direction", section: packageActions},
+	{key: "O", section: packageActions},
 	{key: "ctrl+r", label: "ctrl+r", description: "reload projects from disk", section: "Project actions"},
-	{key: "r", label: "r", description: "run dotnet restore (selected project, or all from All Projects or a props file; plus projects that unrestored edits affect)", section: "Project actions",
-		others: "restore the selected project with its package manager (dotnet restore, npm install, uv sync, libman restore); from All Projects or a props file, what R does"},
-	{key: "R", label: "R", description: "run dotnet restore (all projects)", section: "Project actions",
-		others: "restore every project with its package manager (dotnet restore, npm install, uv sync, libman restore), whatever e shows"},
+	{key: "r", label: "r", description: "run dotnet restore on the selected project", section: "Project actions",
+		detail: []string{
+			"on all projects from All Projects or a props file",
+			"also on the projects that unrestored edits affect",
+		},
+		others: "restore the selected project with its package manager",
+		othersDetail: []string{
+			"dotnet restore, npm install, uv sync, libman restore",
+			"from All Projects or a props file, what R does",
+		}},
+	{key: "R", label: "R", description: "run dotnet restore on all projects", section: "Project actions",
+		others: "restore every project with its package manager", othersDetail: []string{"the same commands, whatever e shows"}},
 	{key: "T", label: "T", description: "show full transitive dependency tree", section: "Project actions",
 		others: "show the selected project's resolved dependency graph"},
 	{key: "/", label: "/", description: "search NuGet and add a package", section: "Project actions",
-		others: "search the project's registries and add a package; tab picks the ecosystem, and ctrl+s the source where the manifest names one (LibMan providers, Cargo registries)"},
+		others: "search the project's registries and add a package",
+		othersDetail: []string{
+			"tab picks the ecosystem",
+			"ctrl+s picks the source where the manifest names one (LibMan providers, Cargo registries)",
+		}},
 	{key: "e", label: "e / E", description: "show only the next / previous ecosystem", section: "View toggles", othersOnly: true},
-	{key: "[", label: "[", description: "shrink focused panel", section: "View toggles"},
-	{key: "]", label: "]", description: "grow focused panel", section: "View toggles"},
+	{key: "[", label: "[ / ]", description: "shrink / grow the focused panel", section: "View toggles"},
+	{key: "]", section: "View toggles"},
 	{key: "l", label: "l", description: "log: panel, full screen, hidden", section: "View toggles"},
 	{key: "s", label: "s", description: "toggle sources panel", section: "View toggles",
 		others: "toggle every ecosystem's sources, without credentials"},
 	{key: "?", label: "?", description: "toggle this help", section: "View toggles"},
 	{key: "ctrl+x", label: "ctrl+x", description: "dismiss Guget update notice for this release", section: "View toggles"},
-	{key: "esc", label: "esc", description: "stop running commands and the processes they started, and clear queued changes; else leave the full-screen log or go back from a focused detail to the packages, else clear the status row. Closes an overlay. Never quits", section: "View toggles"},
-	{key: "ctrl+c", aliases: []string{"q"}, label: "q / ctrl+c", description: "quit, stopping running commands; ctrl+c also quits from overlays", section: "View toggles"},
+	{key: "esc", label: "esc", description: "stop running commands and clear queued changes", section: "View toggles",
+		detail: []string{
+			"stops the processes the commands started too",
+			"with nothing running: leave the full-screen log or go back from a focused detail to the packages, else clear the status row",
+			"closes an overlay; never quits",
+		}},
+	{key: "ctrl+c", aliases: []string{"q"}, label: "q / ctrl+c", description: "quit, stopping running commands", section: "View toggles",
+		detail: []string{"ctrl+c also quits from overlays"}},
 }
 
 func mainKey(key string) string {
@@ -92,18 +135,51 @@ func mainKey(key string) string {
 func tagHelp() keyHelpSection {
 	tags := keyHelpSection{title: "Tags"}
 	for _, t := range roleTags {
-		tags.rows = append(tags.rows, [2]string{t.tag, t.means})
+		tags.rows = append(tags.rows, keyHelpRow{key: t.tag, text: t.means})
 	}
 	for _, t := range viaTags {
-		tags.rows = append(tags.rows, [2]string{t.tag, t.means})
+		tags.rows = append(tags.rows, keyHelpRow{key: t.tag, text: t.means})
 	}
-	tags.rows = append(tags.rows, [2]string{"ro", "read-only: Guget cannot edit this version"})
+	tags.rows = append(tags.rows, keyHelpRow{key: "ro", text: "read-only: Guget cannot edit this version"})
 	return tags
 }
 
+// updateRulesHelp is what u and a write in a workspace with projects
+// outside NuGet: the rules too long for the keys' own entries. Under the
+// stable update target, u there writes what a does.
+func updateRulesHelp(policy UpdateTarget) keyHelpSection {
+	rules := keyHelpSection{title: "Update rules  (u / a)"}
+	if policy == UpdateTargetStable {
+		rules.rows = []keyHelpRow{
+			{key: "range", text: "keeps its style: ^1.2.3 becomes ^2.0.0"},
+			{key: "pin", text: "going past a pin or a pinned range asks first"},
+		}
+		return rules
+	}
+	rules.rows = []keyHelpRow{
+		{key: "update target", text: "the newest version the project can use", detail: []string{
+			"by its frameworks, engines.node, rust-version, or requires-python",
+		}},
+		{key: "range", text: "u goes past it and across majors", detail: []string{
+			"it keeps its style, with u and with a: ^1.2.3 becomes ^2.0.0",
+		}},
+		{key: "pinned range", text: "a range narrowed on purpose", detail: []string{
+			"~1.2.3, 1.2.x, ~=1.4, an upper bound",
+			"u stays inside it, and asks first when only a version past it is newer",
+			"a asks before going past a pin or a pinned range",
+		}},
+		{key: "Go", text: "u stays on the module's major"},
+		{key: "LibMan", text: "u identifies a library that has no version", detail: []string{
+			"one copied into wwwroot/lib, or one libman.json names with no version",
+			"u checks the files against the CDNs and asks before adding it to libman.json as it is, one row at a time",
+		}},
+	}
+	return rules
+}
+
 // mainKeyHelpSections are the main screen's keys, one entry each. others
-// is set in a workspace with projects outside NuGet; under the stable
-// update target, u there writes what a does.
+// is set in a workspace with projects outside NuGet, where the update
+// rules follow the package actions.
 func mainKeyHelpSections(others bool, policy UpdateTarget) []keyHelpSection {
 	var sections []keyHelpSection
 	for _, binding := range mainKeyBindings {
@@ -111,18 +187,24 @@ func mainKeyHelpSections(others bool, policy UpdateTarget) []keyHelpSection {
 			// A key without a label shares the entry before it.
 			continue
 		}
-		description := binding.description
+		row := keyHelpRow{key: binding.label, text: binding.description, detail: binding.detail}
 		if others && binding.others != "" {
-			description = binding.others
+			row.text, row.detail = binding.others, binding.othersDetail
 		}
-		if others && binding.key == "u" && policy == UpdateTargetStable {
-			description = "update to the latest stable version, as update-target is stable; keep row (selected project, or every project in the row from All Projects)"
+		if others && binding.key == "u" {
+			row.detail = []string{rowScope, "the cursor stays on the row", "what it writes: Update rules, below"}
+			if policy == UpdateTargetStable {
+				row.text = "update to the latest stable version, as update-target is stable"
+			}
 		}
 		if len(sections) == 0 || sections[len(sections)-1].title != binding.section {
+			if others && len(sections) > 0 && sections[len(sections)-1].title == packageActions {
+				sections = append(sections, updateRulesHelp(policy))
+			}
 			sections = append(sections, keyHelpSection{title: binding.section})
 		}
 		section := &sections[len(sections)-1]
-		section.rows = append(section.rows, [2]string{binding.label, description})
+		section.rows = append(section.rows, row)
 	}
 	return sections
 }
