@@ -51,6 +51,11 @@ func OpenTerminal() (*Terminal, error) {
 	return &Terminal{InFd: inFd, OutFd: outFd, oldState: st, restoreOutput: restoreOutput, Width: w, Height: h}, nil
 }
 
+// EnableOutput makes the terminal on fd draw escape sequences, which a
+// Windows console does only when asked to. The returned function puts the
+// terminal back as it was. Output that is not a console is an error.
+func EnableOutput(fd int) (func(), error) { return enableOutput(fd) }
+
 func (t *Terminal) Restore() error {
 	if t == nil || t.oldState == nil {
 		return nil

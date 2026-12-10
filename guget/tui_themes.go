@@ -204,6 +204,25 @@ var themes = map[string]Theme{
 	},
 }
 
+// resolveTheme is the theme called name. "auto" follows the terminal's
+// background, and an unknown name falls back to auto-dark with a warning.
+func resolveTheme(name string) Theme {
+	lower := strings.ToLower(name)
+	if lower == "auto" {
+		if style.HasDarkBackground(os.Stdin, os.Stdout) {
+			lower = "auto-dark"
+		} else {
+			lower = "auto-light"
+		}
+	}
+	t, ok := themes[lower]
+	if !ok {
+		logging.Warn("Unknown theme %q, falling back to \"auto-dark\"", name)
+		t = themes["auto-dark"]
+	}
+	return t
+}
+
 // initTheme applies the named theme to the package-level color and style vars.
 // Call this before NewApp. If noColor is true, all color output is disabled.
 func initTheme(name string, noColor bool) {
@@ -226,22 +245,7 @@ func initTheme(name string, noColor bool) {
 		return
 	}
 
-	lower := strings.ToLower(name)
-
-	// "auto" resolves to auto-dark or auto-light based on terminal background.
-	if lower == "auto" {
-		if style.HasDarkBackground(os.Stdin, os.Stdout) {
-			lower = "auto-dark"
-		} else {
-			lower = "auto-light"
-		}
-	}
-
-	t, ok := themes[lower]
-	if !ok {
-		logging.Warn("Unknown theme %q, falling back to \"auto-dark\"", name)
-		t = themes["auto-dark"]
-	}
+	t := resolveTheme(name)
 
 	colorBorder = t.Border
 	colorMuted = t.Muted
