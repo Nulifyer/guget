@@ -286,6 +286,12 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 			moves = append(moves, move)
 		}
+		if len(moves) > 0 && !nuget.UpdateSupport(c.project, c.ref.Name).Supported {
+			// An SDK adds it, or sets its version: read-only, as the
+			// other ecosystems' rows guget cannot edit.
+			readOnly++
+			continue
+		}
 		if locked {
 			pinned++
 		}
