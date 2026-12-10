@@ -16,7 +16,7 @@ import (
 )
 
 // planEcoUpdateCommand plans update for one ecosystem other than NuGet:
-// the TUI's u (no selector), a (--latest), or an explicit --version, for
+// the TUI's u (no selector or --latest), a (--latest-stable), or an explicit --version, for
 // each declaration in route.refs, with the TUI's planner (model.ChooseUpdate
 // and the adapter's UpdateVersion). With --all and without
 // --include-pinned, exact pins are left where they are and listed, as
@@ -28,7 +28,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	packageID := args.positionals[0]
 	version := args.value("version", "")
 	latest := version == ""
-	useStable := args.bools["latest"] || args.bools["latest-stable"]
+	useStable := args.bools["latest-stable"]
 	name := refs[0].project.adapter.Info().DisplayName
 
 	editable := 0
@@ -137,7 +137,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
 			if row.eco.Update == "" && row.eco.Stable != "" {
-				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.Stable))
+				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest-stable updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.Stable))
 				break
 			}
 		}

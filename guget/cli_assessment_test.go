@@ -282,7 +282,8 @@ func TestUpdateLatestSelectors(t *testing.T) {
 		want string
 	}{
 		{[]string{}, "2.0.0"},
-		{[]string{"--latest"}, "3.0.0"},
+		{[]string{"--latest"}, "2.0.0"},
+		{[]string{"--latest", "--update-target", "stable"}, "3.0.0"},
 		{[]string{"--latest-stable"}, "3.0.0"},
 		{[]string{"--update-target", "stable"}, "3.0.0"},
 		{[]string{"--latest-compatible"}, "2.0.0"},
@@ -313,7 +314,6 @@ func TestUpdateLatestSelectors(t *testing.T) {
 			{"--latest", "--version", "2.0.0"},
 			{"--latest", "--latest-stable"},
 			{"--latest-stable", "--update-target", "stable"},
-			{"--latest", "--update-target", "stable"},
 			{"--latest-compatible", "--update-target", "compatible"},
 			{"--version", "2.0.0", "--update-target", "stable"},
 		} {
@@ -342,7 +342,7 @@ func TestAddWithoutVersionWritesTheUpdateTarget(t *testing.T) {
 		want string
 	}{
 		{[]string{}, "2.0.0"},
-		{[]string{"--latest"}, "3.0.0"},
+		{[]string{"--latest"}, "2.0.0"},
 		{[]string{"--latest-stable"}, "3.0.0"},
 		{[]string{"--latest-compatible"}, "2.0.0"},
 		{[]string{"--update-target", "compatible"}, "4.0.0-beta"},

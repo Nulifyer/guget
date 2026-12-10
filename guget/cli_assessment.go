@@ -31,7 +31,7 @@ func cliUpdateTarget(args cliArgs) UpdateTarget {
 	switch {
 	case args.bools["latest-compatible"]:
 		return UpdateTargetCompatibleStable
-	case args.bools["latest"], args.bools["latest-stable"]:
+	case args.bools["latest-stable"]:
 		return UpdateTargetStable
 	}
 	if raw := args.value("update-target", ""); raw != "" {

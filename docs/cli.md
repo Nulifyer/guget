@@ -425,14 +425,14 @@ Without `--version`, `update` chooses each project's version:
 
 ```bash
 guget update Newtonsoft.Json --project ./src --all --dry-run --format json
-guget update Newtonsoft.Json --latest --project ./src --all
+guget update Newtonsoft.Json --latest-stable --project ./src --all
 ```
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
 | none | The update target: the version `list --outdated` shows as `updateTarget`, under the [update target](settings.md#update-target) setting or `--update-target`. | `u` |
-| `--latest` | The latest stable version, whatever the frameworks allow. This is what `dotnet package update` chooses. | `a` |
-| `--latest-stable` | The same as `--latest`. | `a` |
+| `--latest` | The same as no flag: the update target, the newest version every framework of the project can use under the default setting. `--update-target` works with it. | `u` |
+| `--latest-stable` | The latest stable version, even when the project's frameworks cannot use it. This is what `dotnet package update` chooses. | `a` |
 | `--latest-compatible` | The update target under `compatible-stable`, the same as `--update-target compatible-stable`. | `u` |
 | `--version VERSION` | That version. | |
 
@@ -440,19 +440,19 @@ The update target compares with the requested lower bound, as
 `dotnet package update` does, and never lowers a version. A project with
 nothing newer keeps its version; the plan lists it with the operation
 `unchanged`, and the command still exits 0. `--update-target stable` chooses
-what `--latest` chooses, except that a reference on a prerelease moves to a
+what `--latest-stable` chooses, except that a reference on a prerelease moves to a
 newer stable version once one is listed.
 
 Give at most one of `--version`, `--latest`, `--latest-stable`, and
-`--latest-compatible`. `--update-target` works only without them. Other
-combinations exit 1. Exact pins follow the same rules as an explicit version.
+`--latest-compatible`. `--update-target` works with `--latest` or alone.
+Other combinations exit 1. Exact pins follow the same rules as an explicit version.
 The document's `updateTarget` key names the policy used, or is `null` for
 `--version`.
 
 > [!NOTE]
-> Before this release, `--latest` meant the update target and needed no other
-> flag. It now means the latest stable version, as the `a` key does. For the
-> update target, leave the selector out.
+> `--latest` means the update target, as in v1.12.0 and earlier. The 2.0
+> release candidates used it for the latest stable version; use
+> `--latest-stable` for that.
 
 With `--all`, each project gets its own target, as with `dotnet package
 update`, so projects can end on different versions. Projects linked by
@@ -497,12 +497,12 @@ Leave out the package to update everything that is outdated:
 ```bash
 guget update --project ./src --all --dry-run
 guget update --project ./src --file App/App.csproj
-guget update --latest --project ./src --all --restore
+guget update --latest-stable --project ./src --all --restore
 ```
 
 `update` without a package moves every outdated direct package of the
 `--file` targets, or of the whole workspace with `--all`, to its update
-target, or to the latest stable version with `--latest`. A package is
+target, or to the latest stable version with `--latest-stable`. A package is
 outdated when `list --outdated --direct` would list it. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
@@ -560,7 +560,7 @@ itself, to the newest version there the project can use, and keeps its form:
 to do when the project has no lockfile. A NuGet range takes its lowest version at restore, so its lower
 bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
 
-A version past the range, from `--latest`, `--version`, or because nothing
+A version past the range, from `--latest-stable`, `--version`, or because nothing
 newer is inside it, is a choice made on purpose. `--all` and `update` without
 a package skip it with the operation `skip (pinned)` and count it, and a
 manifest named with `--file` is refused with exit 4. `--version` inside the
@@ -608,8 +608,9 @@ guget show Newtonsoft.Json --project ./src --format json
 Without `--version`, `add` writes the update target of a new reference: under
 the default `compatible-stable` policy, the newest stable version that every
 target's frameworks can use, from the versions every target's sources list.
-`--latest` writes the latest stable version, and `--update-target` and
-`--latest-compatible` work as for [update](#let-guget-choose-the-version).
+`--latest` writes the same, `--latest-stable` writes the latest stable
+version, and `--update-target` and `--latest-compatible` work as for
+[update](#let-guget-choose-the-version).
 The document's `updateTarget` names the policy. When no source supplies the
 package, `add` exits 3; when no version qualifies, it exits 4.
 
@@ -711,7 +712,7 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer for `--latest`). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
@@ -1025,15 +1026,15 @@ ecosystem:
 
 ```bash
 guget update react --project ./src --all --dry-run --format json
-guget update serde --latest --project ./src --file tool/Cargo.toml
+guget update serde --latest-stable --project ./src --file tool/Cargo.toml
 guget update left-pad --version 1.3.0 --project ./src --file web/package.json --restore
 ```
 
 | Flag | Writes | TUI key |
 | --- | --- | --- |
-| none | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
+| none, `--latest` | The newest version the project's platform can use, past the declared range if need be, or the latest under the `stable` [update target](settings.md#other-ecosystems) or `--update-target stable`. | `u` |
 | `--latest-compatible` | The newest version the project's platform can use, under the `compatible-stable` update target. | `u` |
-| `--latest`, `--latest-stable` | The latest version, whatever the project's platform can use. | `a` |
+| `--latest-stable` | The latest version, even when the project's platform cannot use it. | `a` |
 | `--version VERSION` | That version, checked against the ecosystem's version syntax. | |
 
 The range keeps its style: `^1.2.3` becomes `^2.0.0`, and an exact npm

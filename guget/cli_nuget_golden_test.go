@@ -38,10 +38,8 @@ import (
 )
 
 func TestNuGetCLIJSONGolden(t *testing.T) {
-	// The update-latest-* recordings were made with update --latest when it
-	// meant the update target. update without a selector means that now
-	// (--latest is the latest stable version), so they run without one and
-	// the recordings stay as they were.
+	// The update-latest-* recordings were made with v1.12.0's update
+	// --latest, the update target, which --latest means again.
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -53,9 +51,9 @@ func TestNuGetCLIJSONGolden(t *testing.T) {
 		{"show-shared-versions", []string{"show", "Shared.Pkg", "--versions", "--format", "json"}},
 		{"show-vulnerable-versions", []string{"show", "Vuln.Pkg", "--versions", "--format", "json"}},
 		{"show-global", []string{"show", "Global.Analyzer", "--format", "json"}},
-		{"update-latest-all-dry-run", []string{"update", "Shared.Pkg", "--all", "--dry-run", "--format", "json"}},
-		{"update-latest-all-pinned-dry-run", []string{"update", "Pinned.Pkg", "--all", "--dry-run", "--format", "json"}},
-		{"update-latest-all-cpm-dry-run", []string{"update", "Cpm.Pkg", "--all", "--dry-run", "--format", "json"}},
+		{"update-latest-all-dry-run", []string{"update", "Shared.Pkg", "--all", "--latest", "--dry-run", "--format", "json"}},
+		{"update-latest-all-pinned-dry-run", []string{"update", "Pinned.Pkg", "--all", "--latest", "--dry-run", "--format", "json"}},
+		{"update-latest-all-cpm-dry-run", []string{"update", "Cpm.Pkg", "--all", "--latest", "--dry-run", "--format", "json"}},
 		{"add-dry-run", []string{"add", "Golden.Search", "--version", "1.0.0", "--file", "src/App/App.csproj", "--dry-run", "--format", "json"}},
 		{"add-cpm-dry-run", []string{"add", "Golden.Search", "--version", "1.0.0", "--file", "central/Lib/Lib.csproj", "--dry-run", "--format", "json"}},
 		{"remove-all-dry-run", []string{"remove", "Shared.Pkg", "--all", "--dry-run", "--format", "json"}},

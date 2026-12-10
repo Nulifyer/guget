@@ -18,7 +18,7 @@ guget help update
 
 Help lists every flag a command accepts, the fields its templates can use, what the command does in each ecosystem, and its aliases. Older releases lack some commands and flags in this skill, such as `why`, `--ecosystem`, `--include-pinned`, and `--kind`. Check help before relying on one. A release whose `guget help add` has no `--kind` searches, adds, and removes NuGet packages only.
 
-`--latest` changed meaning. It now writes the latest stable version, as the TUI's `a` does, and `update` with no version flag writes the update target. In older releases `--latest` meant the update target. If `guget help update` does not describe `--latest` as the latest stable version, use the old meaning.
+`--latest` writes the update target, as `update` with no version flag does; `--latest-stable` writes the latest stable version, as the TUI's `a` does. The 2.0 release candidates used `--latest` for the latest stable version. If `guget help update` describes `--latest` as the latest stable version, use `--latest` only for that and leave the flag out for the update target.
 
 The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
@@ -131,7 +131,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - When more than one ecosystem declares the package, `update` and `remove` exit 4. Choose one with `--ecosystem`.
 
    **Add**
-   - Without `--version`, `add` writes the update target of a new reference: the newest stable version every target's frameworks (or, elsewhere, registries) allow. `--latest` writes the latest stable version. Prefer the user's exact version when they gave one. guget checks the version against the registries the manifest uses: an invalid version exits 1, one the registries do not publish exits 4 naming the newest, and no registry answering exits 3. A deprecated, yanked, or retracted version is added with a warning. A package already declared in that section exits 4.
+   - Without `--version`, `add` writes the update target of a new reference: the newest stable version every target's frameworks (or, elsewhere, registries) allow. `--latest-stable` writes the latest stable version. Prefer the user's exact version when they gave one. guget checks the version against the registries the manifest uses: an invalid version exits 1, one the registries do not publish exits 4 naming the newest, and no registry answering exits 3. A deprecated, yanked, or retracted version is added with a warning. A package already declared in that section exits 4.
    - Other ecosystems get the declaration their package manager would write: npm's save prefix (`^1.2.3`), a bare Cargo version, a Go `require` line, the project's existing style for Python, and a Gradle version catalog entry together with the build script line.
    - `--kind` chooses the section in the ecosystem's words, such as `devDependencies`, `dev-dependencies`, a Python dependency group, or `testImplementation`. Without it, the package goes to regular dependencies. A section the manifest cannot take exits 1 and lists the valid ones.
    - `--source` applies to LibMan and Cargo only (see above); guget writes a LibMan `provider` or a Cargo `registry = "name"` when it differs from the default.
@@ -144,8 +144,8 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
    - LibMan remove also deletes the library's files and the folders it empties, as `libman uninstall` does; each deleted file is a `delete file` row in `changes`.
 
    **Version flags**
-   - `update` takes at most one of `--version`, `--latest` (the latest stable version, like `a`), `--latest-stable` (the same), or `--latest-compatible` (`--update-target compatible-stable`). With none, it writes the update target, like `u`.
-   - `--update-target` works only without those flags.
+   - `update` takes at most one of `--version`, `--latest` (the update target, like `u` and like no flag), `--latest-stable` (the latest stable version, like `a`, even when the frameworks cannot use it), or `--latest-compatible` (`--update-target compatible-stable`). With none, it writes the update target, like `u`.
+   - `--update-target` works alone or with `--latest`.
    - Each declaration gets its own target, so `--all` can leave projects on different versions; NuGet projects linked by `ProjectReference` share the newest version all of them can use (the `notes` field says so). A declaration with nothing newer shows the operation `unchanged`.
    - `update` without a package updates every outdated direct package of the `--file` targets or `--all`, one package at a time, and skips exact pins unless `--include-pinned`; a pinned range moves only inside itself and is skipped and counted when nothing newer is inside it. A package that fails is named in a warning and the rest go on (exit 7). With `--restore`, one restore per edited ecosystem runs at the end and makes the moves inside declared ranges. Without it, one warning counts the lockfiles left behind and another names the in-range updates that did not change; `lockfilesBehind` merges every project's entries. Preview it with `--dry-run` and confirm the user wants every package moved.
 
@@ -156,7 +156,7 @@ NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests an
 
    **Pinned ranges** (`held: true`; the full list is in `guget help update`). Someone narrowed the range on purpose, so treat it as a pin.
    - Without a version flag, `update` moves it only inside the range and keeps its form (`~5.4.2` to `~5.4.5`), or moves only the lockfile when the range already allows the version, which takes `--restore`.
-   - A version past the range (`--latest`, `--version`, or nothing newer inside) is skipped by `--all` (`skip (pinned)`) and refused with exit 4 for `--file`. `--include-pinned` rewrites the range in its own form (`~5.4.2` to `~7.0.2`). Use it only when the user asked to go past the range.
+   - A version past the range (`--latest-stable`, `--version`, or nothing newer inside) is skipped by `--all` (`skip (pinned)`) and refused with exit 4 for `--file`. `--include-pinned` rewrites the range in its own form (`~5.4.2` to `~7.0.2`). Use it only when the user asked to go past the range.
    - A range with an explicit upper bound, such as `>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: report the refusal and that the range must be edited by hand.
 
    **Updates in other ecosystems**

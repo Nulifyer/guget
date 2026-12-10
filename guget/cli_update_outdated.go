@@ -57,7 +57,7 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 	}
 	target := assessPackage(combined.Info, nil, frameworks, policy).Target
 	if target == nil {
-		return "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest for the latest stable version", packageID, policy, projectNames(projects))
+		return "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest-stable for the latest stable version", packageID, policy, projectNames(projects))
 	}
 	return target.SemVer.String(), ExitSuccess
 }
@@ -144,7 +144,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	var moves pendingMoves
 	r.collectMoves = &moves
 	defer func() { r.collectMoves = nil }()
-	stable := args.bools["latest"] || args.bools["latest-stable"]
+	stable := args.bools["latest-stable"]
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
 	scope := newCLIEcosystemScope(args)

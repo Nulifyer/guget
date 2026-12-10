@@ -88,7 +88,7 @@ one with real-time virus scanning, need longer.
 every ecosystem: the TUI's Available column, status marker, `u` and `U` keys,
 and version-picker default, and the CLI's `updateTarget` field,
 `list --outdated`, and the version `update` and `add` write without
-`--version` or `--latest`.
+`--version` or `--latest-stable`.
 
 | Value | Update target |
 | --- | --- |
@@ -175,7 +175,7 @@ Under `compatible-stable` and `compatible`:
   range written at a prerelease follows newer prereleases until a newer
   stable version is published.
 
-`a`, `A`, and `update --latest` always write the latest version. Each
+`a`, `A`, and `update --latest-stable` always write the latest version. Each
 ecosystem decides which versions count as prereleases and when it offers
 one; see [Other ecosystems](tui.md#update-a-package-in-another-ecosystem).
 

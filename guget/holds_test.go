@@ -299,9 +299,9 @@ func TestCLIRespectsHolds(t *testing.T) {
 	if code != ExitRefused || !strings.Contains(stderr, "pinned at \"~4.1.0\"") || !strings.Contains(stderr, "--include-pinned") {
 		t.Fatalf("past the hold: code %d: %s", code, stderr)
 	}
-	code, _, stderr = runHermetic(t, append(file, "--latest")...)
+	code, _, stderr = runHermetic(t, append(file, "--latest-stable")...)
 	if code != ExitRefused {
-		t.Fatalf("--latest past the hold: code %d: %s", code, stderr)
+		t.Fatalf("--latest-stable past the hold: code %d: %s", code, stderr)
 	}
 	if data := readFile(t, filepath.Join(root, "web", "package.json")); !strings.Contains(data, `"chalk": "~4.1.0"`) {
 		t.Fatalf("a refused update wrote:\n%s", data)

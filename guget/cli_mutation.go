@@ -38,7 +38,8 @@ type planDocument struct {
 	cliDocHeader
 	Workspace string `json:"workspace"`
 	DryRun    bool   `json:"dryRun"`
-	// UpdateTarget is the update-target policy --latest used, or null.
+	// UpdateTarget is the update-target policy the version came from, or
+	// null for --version.
 	UpdateTarget *string         `json:"updateTarget"`
 	Changes      []nuget.PlanRow `json:"changes"`
 	Skipped      int             `json:"skipped"`
