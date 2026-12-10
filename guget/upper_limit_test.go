@@ -404,3 +404,43 @@ func TestUpdatePackageNotesTheLimit(t *testing.T) {
 		})
 	}
 }
+
+// add stops below a limit as update does: Auto 1.0.0 in T allows Sub <
+// 2.0.0 only, so add Sub writes 1.5.0, the newest version Auto allows,
+// and says why; --latest-stable writes 2.0.0. When nothing below the
+// limit is listed, add is refused with the reason.
+func TestAddStopsBelowALimit(t *testing.T) {
+	files := map[string]string{"T/T.csproj": `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Auto" Version="1.0.0" />
+  </ItemGroup>
+</Project>
+`}
+	reason := "Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"
+	root := linkedCLIRoot(t, files, limitFeed(false, true))
+	add := []string{"add", "Sub", "--project", root, "--file", filepath.Join(root, "T", "T.csproj")}
+	code, stdout, stderr := runHermetic(t, append(add, "--dry-run", "--latest-stable")...)
+	if code != ExitSuccess || !strings.Contains(stdout, "2.0.0") || strings.Contains(stderr, "stops at") {
+		t.Fatalf("--latest-stable: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	code, stdout, stderr = runHermetic(t, append(add, "--format", "json")...)
+	if code != ExitSuccess {
+		t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	if got := limitVersionsIn(t, root); got != "Auto 1.0.0, Sub 1.5.0" {
+		t.Fatalf("versions %s\nstderr=%s", got, stderr)
+	}
+	note := "Sub stops at 1.5.0, not 2.0.0: " + reason
+	if !strings.Contains(stderr, note) || !slices.Contains(decodePlan(t, stdout).Warnings, note) {
+		t.Fatalf("want note %q\nstdout=%s\nstderr=%s", note, stdout, stderr)
+	}
+
+	only2 := limitFeed(false, false)
+	only2[1].versions = only2[1].versions[1:] // Sub 2.0.0 alone
+	root = linkedCLIRoot(t, files, only2)
+	code, stdout, stderr = runHermetic(t, "add", "Sub", "--project", root, "--file", filepath.Join(root, "T", "T.csproj"))
+	if code != ExitRefused || !strings.Contains(stderr, reason) {
+		t.Fatalf("nothing allowed: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+}

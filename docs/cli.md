@@ -645,6 +645,14 @@ version, and `--update-target` and `--latest-compatible` work as for
 The document's `updateTarget` names the policy. When no source supplies the
 package, `add` exits 3; when no version qualifies, it exits 4.
 
+The update target of a new reference respects
+[limits](#let-guget-choose-the-version) as `update` does: when a package
+already installed, in the target or in a project its restore reaches, allows
+only older versions, `add` writes the newest version it allows and warns:
+`Sub stops at 1.5.0, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only
+(T.csproj)`. When it allows no listed version, `add` exits 4 with the same
+reason. `--latest-stable` and `--version` go past the limit.
+
 In a CPM workspace, `add` writes a reference without a version, and a new
 `PackageVersion` goes to the central file the project imports. When the package
 already has a central version, request that version and `add` writes only the

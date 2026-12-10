@@ -132,7 +132,9 @@ func versionConsumers(snapshot *workspaceSnapshot, project *msbuild.ParsedProjec
 // limitRequests ask for the metadata of every package that may cap an
 // update of packageID in targets and is not in have: the packages of
 // every project whose restore the update reaches (nuget.ProjectGraph.Limits).
-func limitRequests(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageIDs []string, have cliMetadata) []metadataRequest {
+// With adding, the targets are where add writes a new reference, which
+// none of them has yet.
+func limitRequests(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageIDs []string, have cliMetadata, adding bool) []metadataRequest {
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
 	byKey := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
 	for _, project := range snapshot.ParsedProjects {
@@ -148,7 +150,7 @@ func limitRequests(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject
 		}
 	}
 	for _, target := range targets {
-		if !slices.ContainsFunc(packageIDs, func(id string) bool { return referencesPackage(target, id) }) {
+		if !adding && !slices.ContainsFunc(packageIDs, func(id string) bool { return referencesPackage(target, id) }) {
 			continue
 		}
 		reach(target)
@@ -194,10 +196,20 @@ func (r *cliRuntime) withLimits(ctx context.Context, snapshot *workspaceSnapshot
 		metadata.limits = r.limitMetadata
 		return metadata
 	}
+	return r.fetchLimits(ctx, snapshot, targets, packageIDs, metadata, false)
+}
+
+// withAddLimits is withLimits for add, which writes packageID as a new
+// reference of targets.
+func (r *cliRuntime) withAddLimits(ctx context.Context, snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageID string, metadata cliMetadata) cliMetadata {
+	return r.fetchLimits(ctx, snapshot, targets, []string{packageID}, metadata, true)
+}
+
+func (r *cliRuntime) fetchLimits(ctx context.Context, snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageIDs []string, metadata cliMetadata, adding bool) cliMetadata {
 	if ctx.Err() != nil {
 		return metadata
 	}
-	requests := limitRequests(snapshot, targets, packageIDs, metadata)
+	requests := limitRequests(snapshot, targets, packageIDs, metadata, adding)
 	if len(requests) == 0 {
 		// metadata already holds every package that may cap the update.
 		// Say so, so that an update without PACKAGE hands it to its

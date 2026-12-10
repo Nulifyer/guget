@@ -350,6 +350,14 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 			metadata = r.withLimits(metaCtx, snapshot, users, []string{packageID}, metadata)
 		}
+		if chooseForAdd {
+			// The installed packages that may cap the version add picks.
+			users := slices.Clone(targets)
+			for _, owner := range owners {
+				users = append(users, owner.Consumers...)
+			}
+			metadata = r.withAddLimits(metaCtx, snapshot, users, packageID, metadata)
+		}
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
@@ -364,9 +372,13 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if chooseForAdd {
 		policy := cliUpdateTarget(args)
 		doc.UpdateTarget = stringPtr(string(policy))
-		version, code := chooseAddVersion(inv, snapshot, metadata, packageID, targets, owners, policy)
+		version, note, code := chooseAddVersion(inv, snapshot, metadata, packageID, targets, owners, policy)
 		if code != ExitSuccess {
 			return mutationPlan{}, code
+		}
+		if note != "" {
+			doc.Warnings = append(doc.Warnings, redactAll([]string{note})...)
+			r.emitWarnings([]string{note})
 		}
 		explicitVersion = version
 		partialMetadata = metadata.incomplete

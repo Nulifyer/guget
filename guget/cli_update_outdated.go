@@ -20,14 +20,18 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // chooseAddVersion is the version add writes without --version: the
 // update target of a new reference (Choose with no floors) under policy,
 // from the versions the NuGet sources of every target publish, and of
 // every project that takes its version from the same central file, for
-// the frameworks of all of them.
-func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*msbuild.ParsedProject, owners []nuget.SharedOwner, policy UpdateTarget) (string, ExitCode) {
+// the frameworks of all of them. Under the compatible policies it is never
+// one an installed package's dependency range forbids in a restore the new
+// reference reaches (nuget.ProjectGraph.Limits): it is the newest version
+// the range allows, and note says what it passed over and why.
+func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*msbuild.ParsedProject, owners []nuget.SharedOwner, policy UpdateTarget) (version, note string, code ExitCode) {
 	projects := append([]*msbuild.ParsedProject(nil), targets...)
 	for _, owner := range owners {
 		for _, consumer := range owner.Consumers {
@@ -49,17 +53,39 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 		}
 	}
 	if !answered {
-		return "", inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
+		return "", "", inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
 	}
 	combined := feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)])
 	if combined.Info == nil {
-		return "", inv.fail(ExitRefused, "edit refused: no version of %s is available from the NuGet sources of every project it would be added for (%s); pass --version", packageID, projectNames(projects))
+		return "", "", inv.fail(ExitRefused, "edit refused: no version of %s is available from the NuGet sources of every project it would be added for (%s); pass --version", packageID, projectNames(projects))
 	}
-	target := assessPackage(combined.Info, nil, frameworks, policy).Target
+	caps := newCapReader(snapshot, metadata)
+	assessment := assessPackageCapped(combined.Info, nil, frameworks, policy, caps.capped(projects, packageID))
+	target := assessment.Target
+	// What the update target would be without the limit, and why it stops.
+	reason, passed := "", ""
+	if caps != nil && assessment.Limit == updates.LimitDependency {
+		if uncapped := assessPackage(combined.Info, nil, frameworks, policy).Target; uncapped != nil {
+			passed = uncapped.SemVer.String()
+			for _, project := range projects {
+				for _, limit := range caps.graph.Limits(project, packageID, uncapped.SemVer, caps.infoFor) {
+					if limit.Minimum == "" && limit.Limit != "" && reason == "" {
+						reason = blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Limit: limit.Limit, Project: limit.Project})
+					}
+				}
+			}
+		}
+	}
 	if target == nil {
-		return "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest-stable for the latest stable version", packageID, policy, projectNames(projects))
+		if reason != "" {
+			return "", "", inv.fail(ExitRefused, "edit refused: no version of %s is allowed by the packages installed with it: %s; pass --version, or --latest-stable for the latest stable version", packageID, reason)
+		}
+		return "", "", inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target for %s; pass --version, or --latest-stable for the latest stable version", packageID, policy, projectNames(projects))
 	}
-	return target.SemVer.String(), ExitSuccess
+	if reason != "" {
+		note = fmt.Sprintf("%s stops at %s, not %s: %s", packageID, target.SemVer.String(), passed, reason)
+	}
+	return target.SemVer.String(), note, ExitSuccess
 }
 
 func projectNames(projects []*msbuild.ParsedProject) string {
