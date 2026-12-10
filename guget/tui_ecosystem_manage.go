@@ -1002,8 +1002,7 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 // fix plans.
 //
 // T is one entry of the history, "T  dependency tree App.csproj", with
-// the commands its work runs (dotnet package list, an MSBuild evaluation
-// for a fix plan) as its steps, and what it found as its note.
+// the steps of its work as its steps, and what it found as its note.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
 	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
@@ -1388,9 +1387,8 @@ func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool)
 	for _, root := range byName(roots) {
 		walk(root, "", true, 0)
 	}
-	// A graph without edges (NuGet's dotnet package list, read when a
-	// project has no project.assets.json, names the transitive packages but
-	// not who requires them) leaves them out of the tree.
+	// A graph without edges (one that names the transitive packages but not
+	// who requires them) leaves them out of the tree.
 	var rest []int
 	for i := range g.Nodes {
 		if !drawn[i] {

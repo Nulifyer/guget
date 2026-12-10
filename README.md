@@ -43,7 +43,7 @@ or the headless CLI for scripts and agents.
 
 ## Install
 
-Install the [.NET SDK](https://dotnet.microsoft.com/download), then install Guget.
+Install Guget. For .NET projects, Guget needs the [.NET SDK](https://dotnet.microsoft.com/download) only to restore: it reads and edits project files itself.
 
 Linux and macOS:
 

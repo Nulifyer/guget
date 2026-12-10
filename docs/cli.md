@@ -70,9 +70,12 @@ project files, and the restored version from the `project.assets.json` the
 last restore wrote. A project that was never restored, or whose restore is out
 of date, has `null` resolved versions; a warning explains why and gives the
 `guget restore` command, and the command exits 7. A package that an MSBuild
-SDK package adds, such as `MSTest.Sdk`, is listed from the restore with
-`editSupported: false`. Inspect `warnings`
-before relying on such a result.
+SDK package adds, such as `MSTest.Sdk`, is read from that SDK's files in the
+NuGet package folder and listed with `editSupported: false`; when the SDK
+package is not there yet, a warning says to restore. Only `restore` runs
+`dotnet`: `list`, `show`, `why`, `add`, `update`, `remove`, and their dry
+runs read and edit files themselves. Inspect `warnings` before relying on
+such a result.
 
 `show` of a package that no project references is not an error. It exits 0
 with an empty `packages` array and a warning, so test for emptiness.
@@ -88,8 +91,8 @@ guget list --project ./src --include-transitive --format json
 `--include-transitive` adds a row for each package a project installs but
 does not declare, with `direct` set to `false` and `resolvedVersion` set.
 .NET projects take these from the `project.assets.json` the last restore
-wrote, as `T` and `why` do, or from `dotnet package list --include-transitive`
-when that file is missing or out of date. Other ecosystems take them
+wrote, as `T` and `why` do; a project whose file is missing or out of date
+gets a warning that says to restore it. Other ecosystems take them
 from the lockfile, or from the graph Guget builds itself: Go's module graph
 from `go.mod` files, Maven's from POM files, and, for a Gradle project
 without `gradle.lockfile`, an estimate from the build script and the
@@ -103,8 +106,7 @@ or scope is asked about only there and never reaches a public service or
 OSV. `--outdated`, `--vulnerable`, and the other filters apply to them.
 Each transitive row has `paths`: up to three shortest chains from a package
 the project declares, such as `express 4.17.1 > qs 6.7.0`. A .NET row has
-one row per target framework, with that framework's paths, and has no
-`paths` when it comes from `dotnet package list`. To fix a
+one row per target framework, with that framework's paths. To fix a
 vulnerable one, see [fix a vulnerable transitive
 package](#fix-a-vulnerable-transitive-package).
 
@@ -269,7 +271,7 @@ Package rows have these fields:
 | `targetFrameworks` | The same framework as a one-element array, or `[]`. |
 | `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, or `go 1.20`. `null` when the project declares none, and for Maven and LibMan, which have no such check. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
-| `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise, and for a NuGet row read from `dotnet package list`. |
+| `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise. |
 | `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it. Left out otherwise. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
@@ -286,7 +288,7 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | Field | Meaning |
 | --- | --- |
 | `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. |
-| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), or `incompatible` (only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
+| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
 | `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |

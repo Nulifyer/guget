@@ -1,7 +1,9 @@
 # Install and update Guget
 
-Guget runs on Linux, macOS, and Windows, on amd64 and arm64. For .NET projects,
-install the [.NET SDK](https://dotnet.microsoft.com/download). Guget reads the
+Guget runs on Linux, macOS, and Windows, on amd64 and arm64. Guget reads and
+edits .NET project files itself; install the
+[.NET SDK](https://dotnet.microsoft.com/download) to restore .NET projects,
+the only thing Guget runs `dotnet` for. Guget reads the
 other ecosystems' manifests and lockfiles itself. It runs their package
 managers to restore projects, update lockfiles, and read a dependency
 graph that no file holds, so install the tools your projects use. The TUI needs

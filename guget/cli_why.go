@@ -52,7 +52,7 @@ type whyRow struct {
 	Direct          bool    `json:"direct"`
 	// Path is root first: the direct package, then each package requiring
 	// the next, ending at PACKAGE. Null when the graph's origin cannot say
-	// (NuGet's dotnet package list, read when no project.assets.json is).
+	// who requires whom.
 	Path []whyStep `json:"path"`
 	// Chain is Path as text, "a 1.0 > b 2.0"; null with Path.
 	Chain *string `json:"chain"`

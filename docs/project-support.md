@@ -83,8 +83,16 @@ written anywhere it can edit: a property function such as
 `obj/project.assets.json` (or wherever the project's
 `BaseIntermediateOutputPath` puts it). A project that was never restored shows
 no resolved versions, and the command says how to restore it. A package that
-something outside the project's files adds, such as an MSBuild SDK package
-like `MSTest.Sdk`, is listed from the restore, read-only.
+an MSBuild SDK package adds, such as `MSTest.Sdk` or a company build SDK named
+in `global.json`'s `msbuild-sdks`, is read from that SDK's `Sdk.props` and
+`Sdk.targets` in the NuGet package folder and listed read-only, naming the
+SDK. Guget reads those files and never runs them. When the SDK package is not
+in the package folder yet, the project gets a warning that says to restore it.
+
+A project whose target framework Guget does not know, such as one set by an
+SDK Guget cannot read, gets no compatibility check: its update target is
+`unknown` and bulk updates leave it alone. An old-style project's
+`TargetFrameworkVersion`, such as `v4.6.1`, is read as `net461`.
 
 ## Change a project-owned version
 
@@ -314,7 +322,7 @@ restores.
 | CPM reference or `VersionOverride` | Inspect reference/version locations and review shared effects. |
 | Imported props or targets, conditions, properties, or duplicate declarations | Every declaration restore may read is updated; a shared property names the packages that share it. Review the preview. |
 | Version computed by a property function, or from a property no file defines | Listed; updates are refused with the reason. |
-| Package an MSBuild SDK package adds | Listed from the restore; read-only. |
+| Package an MSBuild SDK package adds | Read from the SDK package's files; read-only. |
 | Transitive package | Inspect a restored graph with `--include-transitive`, `why`, or `T`; `update PACKAGE` plans its fix as a direct reference or a pinned central version. |
 | SDK-controlled implicit package | Treat it as SDK-controlled; avoid applying direct package edits to it. |
 | `GlobalPackageReference` | Version edits go to its file; removal is a shared-file edit. |
