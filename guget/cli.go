@@ -777,9 +777,12 @@ type cliPackageRow struct {
 	EditSupported    bool     `json:"editSupported"`
 	EditReason       *string  `json:"editReason"`
 	Locked           bool     `json:"locked"`
+	// Locked marks an exact pin (ecosystem.Dependency.Pinned) in every
+	// ecosystem: NuGet and Maven "[1.2.3]", Cargo "=1.2.3", Python
+	// "===1.2.3", Gradle strictly or "1.2.3!!". update --all skips it.
 	// Held marks a range narrowed on purpose (ecosystem.Dependency.Held):
 	// u stays inside it, update --all keeps it, and going past it takes
-	// --include-pinned. Locked is NuGet's exact pin.
+	// --include-pinned.
 	Held bool `json:"held"`
 	// Global marks a GlobalPackageReference, which NuGet references with
 	// PrivateAssets=All in every project importing its file.

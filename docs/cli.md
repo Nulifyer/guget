@@ -268,7 +268,7 @@ Package rows have these fields:
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |
-| `locked` | `true` for an exact pin such as `[1.2.3]`. |
+| `locked` | `true` for an exact pin, which `update --all` skips: `[1.2.3]` (NuGet, Maven), `=1.2.3` (Cargo), `===1.2.3` (Python), `strictly` or `1.2.3!!` (Gradle). An exact version a tool writes by default, such as npm's `1.2.3` or Python's `==1.2.3`, is not one. |
 | `held` | `true` for a range narrowed on purpose, which Guget treats as pinned by its range: a NuGet float such as `1.2.*`, or a range with an upper bound such as `[1.0,2.0)`. Other ecosystems set it too; see [pinned ranges](#pinned-ranges). |
 | `global` | `true` for a `GlobalPackageReference`, which applies to every project importing its file. |
 | `privateAssets` | The reference's `PrivateAssets`, such as `All` for a global package, or `null`. |
@@ -880,8 +880,10 @@ turned off. An other-ecosystem row describes one declaration:
 - `direct` is `false` only for a Go `// indirect` requirement.
 - `targetFramework` is `null` and `targetFrameworks` is `[]`, so
   `--framework` leaves these rows out.
-- `implicit`, `locked`, `global`, and `download` are `false`, and
-  `privateAssets` and `alternatePackage` are `null`.
+- `locked` is `true` for the ecosystem's exact pin: Cargo `=1.2.3`, Python
+  `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`.
+- `implicit`, `global`, and `download` are `false`, and `privateAssets` and
+  `alternatePackage` are `null`.
 
 These fields describe the declaration, and are `null` for NuGet rows:
 

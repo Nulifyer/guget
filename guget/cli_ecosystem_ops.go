@@ -323,7 +323,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 		Ecosystem: string(r.Ecosystem), Project: project, ProjectPath: ref.Project.Manifest,
 		Package: dep.Name, RequestedExpression: stringPtr(dep.Spec), ResolvedVersion: stringPtr(dep.Resolved),
 		TargetFrameworks: []string{}, Direct: dep.Role != ecosystem.RoleIndirect,
-		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason), Held: dep.Held,
+		EditSupported: dep.Edit.Supported, EditReason: stringPtr(dep.Edit.Reason), Locked: dep.Pinned, Held: dep.Held,
 		Kind: stringPtr(dep.Kind), Role: stringPtr(string(dep.Role)), Via: stringPtr(string(dep.Via)),
 		VersionRef: stringPtr(dep.VersionRef), Source: stringPtr(dep.Source),
 		Advisories: []cliAdvisory{}, DeprecationReasons: []string{},
