@@ -674,7 +674,7 @@ func TestJsDelivrGitHubLibraries(t *testing.T) {
 	if got := versionList(results[0].Versions); got != "6.0.0-alpha.1(pre) 5.3.3 5.3.2" || results[0].Err != "" {
 		t.Fatalf("versions %q err %q", got, results[0].Err)
 	}
-	if !strings.Contains(results[1].Err, "no GitHub repository acme/private-widgets") || !strings.Contains(results[1].Err, "private") {
+	if !strings.HasPrefix(results[1].Err, "jsDelivr has no GitHub repository acme/private-widgets (it answered 500)") || !strings.Contains(results[1].Err, "private") {
 		t.Fatalf("private repository: %q", results[1].Err)
 	}
 	if !strings.HasPrefix(results[0].AdvisoryErr, ecosystem.NotChecked) {

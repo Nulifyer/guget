@@ -498,11 +498,11 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					result.Versions = sharedList(ProviderCdnjs+"\x00"+dep.Name, doc.Versions, nil)
 					*npmName = doc.npmName()
 				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
-					if repo, ok := strings.CutPrefix(dep.Name, "gh/"); ok && dep.Source == ProviderJsDelivr {
+					if strings.HasPrefix(dep.Name, "gh/") && dep.Source == ProviderJsDelivr {
 						// A GitHub repository's tags, from jsDelivr.
 						doc, err := a.lookupJsDelivr(ctx, dep.Name)
 						if err != nil {
-							result.Err = ghProblem(repo, err).Error()
+							result.Err = err.Error()
 							return
 						}
 						result.Versions = sharedList(ProviderJsDelivr+"\x00"+dep.Name, doc.versionList(), nil)
