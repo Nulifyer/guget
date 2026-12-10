@@ -1387,13 +1387,15 @@ type sourceRow struct {
 	Capability string   `json:"capability"`
 	Mapped     bool     `json:"mapped"`
 	Patterns   []string `json:"patterns"`
-	// Public marks an ecosystem's public registry; null for NuGet.
+	// Public marks an ecosystem's public registry: nuget.org for NuGet.
 	Public *bool `json:"public"`
 	// Authenticated says Guget found credentials for the source; the
 	// credentials are never shown.
 	Authenticated bool `json:"authenticated"`
-	// ConfiguredIn is the file or environment variable naming another
-	// ecosystem's registry, or null for a built-in default and for NuGet.
+	// ConfiguredIn is the file or environment variable naming the source,
+	// relative to the workspace when inside it, or null for a built-in
+	// default (NuGet's nuget.org before NuGet creates the user
+	// NuGet.Config).
 	ConfiguredIn *string `json:"configuredIn"`
 }
 
@@ -1433,7 +1435,9 @@ func (r *cliRuntime) runSources(ctx context.Context, inv *cliInvocation) ExitCod
 			if !source.IsHTTP() {
 				capability = "restore-only"
 			}
-			row := sourceRow{Ecosystem: string(ecosystem.NuGet), Name: source.Name, URL: logging.RedactURL(source.URL), Capability: capability, Patterns: []string{}, Authenticated: source.Username != "" || source.Password != ""}
+			public := nuget.PublicSource(source.URL)
+			row := sourceRow{Ecosystem: string(ecosystem.NuGet), Name: source.Name, URL: logging.RedactURL(source.URL), Capability: capability, Patterns: []string{},
+				Public: &public, Authenticated: source.Username != "" || source.Password != "", ConfiguredIn: optionalRel(doc.Workspace, source.ConfiguredIn)}
 			if patterns := snapshot.SourceMapping.Patterns(source); len(patterns) > 0 {
 				row.Patterns = patterns
 			}

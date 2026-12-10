@@ -40,5 +40,5 @@ func SearchServices[S nugetconfig.Service](services []S, query string, allows fu
 // PublicSearchSource reports whether a source is nuget.org: its V3 index,
 // or the key NuGet's own default configuration gives it.
 func PublicSearchSource(name, url string) bool {
-	return publicSource(url) || strings.EqualFold(name, "nuget.org")
+	return PublicSource(url) || strings.EqualFold(name, "nuget.org")
 }

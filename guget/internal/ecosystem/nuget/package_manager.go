@@ -382,8 +382,9 @@ func (a *Adapter) Registries(project ecosystem.Project) []ecosystem.Registry {
 			Name:          source.Name,
 			URL:           source.URL,
 			Scope:         "all",
-			Public:        publicSource(source.URL),
+			Public:        PublicSource(source.URL),
 			Authenticated: source.Username != "" || source.Password != "",
+			ConfiguredIn:  source.ConfiguredIn,
 		}
 		if patterns != nil {
 			r.Scope = strings.Join(patterns[source.Name], " ")

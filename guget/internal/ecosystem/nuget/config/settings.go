@@ -54,6 +54,10 @@ type Source struct {
 	URL      string
 	Username string
 	Password string
+	// ConfiguredIn is the configuration file whose <add> defines the
+	// source, or empty for the nuget.org entry of a user configuration
+	// NuGet has not created yet.
+	ConfiguredIn string
 	// Proxy is the proxy NuGet.Config sets for every source; the zero value
 	// leaves the choice to the environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY).
 	Proxy Proxy
@@ -422,6 +426,7 @@ func configsInDir(cache *Cache, dir, exclude string, env Environment, ignoreCase
 func defaultUserConfig(path string) *configFile {
 	return &configFile{
 		path:    path,
+		builtin: true,
 		sources: section[sourceItem]{items: []sourceItem{{key: "nuget.org", value: DefaultSourceURL}}},
 	}
 }

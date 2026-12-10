@@ -127,7 +127,7 @@ func TestLoadExpandsPercentVariablesOnly(t *testing.T) {
 			"</packageSourceCredentials>")
 
 	settings := f.load()
-	if got, want := sourceNamed(t, settings, "feed"), (Source{Name: "feed", URL: "https://feed.test/group/index.json", Username: "ci-user", Password: "secret"}); got != want {
+	if got, want := sourceNamed(t, settings, "feed"), (Source{Name: "feed", URL: "https://feed.test/group/index.json", Username: "ci-user", Password: "secret", ConfiguredIn: filepath.Join(f.repo, "nuget.config")}); got != want {
 		t.Fatalf("feed = %+v, want %+v", got, want)
 	}
 	if got := sourceNamed(t, settings, "other"); got.Username != "%UNDEFINED_VARIABLE%" || got.Password != "$TOKEN" {
@@ -239,10 +239,11 @@ func TestLoadClosestFileWinsForDuplicateNames(t *testing.T) {
 	f.write(f.userConfig(), sources(add("user", "https://user.test/index.json")))
 
 	settings := f.load()
+	// ConfiguredIn is the file whose entry won.
 	want := []Source{
-		{Name: "Feed", URL: "https://nested.test/index.json"},
-		{Name: "repo", URL: "https://repo-only.test/index.json"},
-		{Name: "user", URL: "https://user.test/index.json"},
+		{Name: "Feed", URL: "https://nested.test/index.json", ConfiguredIn: filepath.Join(f.repo, "src", "nuget.config")},
+		{Name: "repo", URL: "https://repo-only.test/index.json", ConfiguredIn: filepath.Join(f.repo, "nuget.config")},
+		{Name: "user", URL: "https://user.test/index.json", ConfiguredIn: f.userConfig()},
 	}
 	if !reflect.DeepEqual(settings.Sources, want) {
 		t.Fatalf("sources = %+v, want %+v", settings.Sources, want)
@@ -297,6 +298,10 @@ func TestLoadMissingUserConfigImpliesNuGetOrg(t *testing.T) {
 	settings := f.load()
 	if got, want := sourceNames(settings), []string{"repo", "nuget.org"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("sources = %v, want %v", got, want)
+	}
+	// The implied nuget.org is in no file on disk.
+	if got := settings.Sources[1].ConfiguredIn; got != "" {
+		t.Errorf("implied nuget.org ConfiguredIn = %q", got)
 	}
 	for _, file := range settings.Files {
 		if file.Path == f.userConfig() {
@@ -534,7 +539,7 @@ func TestProjectSources(t *testing.T) {
 	}
 	want := []Source{
 		{Name: "https://props.test/index.json", URL: "https://props.test/index.json"},
-		{Name: "cfg", URL: "https://cfg.test/index.json", Username: "u", Password: "p"},
+		{Name: "cfg", URL: "https://cfg.test/index.json", Username: "u", Password: "p", ConfiguredIn: filepath.Join(f.repo, "nuget.config")},
 		{Name: filepath.Join(f.repo, "src", "feed"), URL: filepath.Join(f.repo, "src", "feed")},
 		{Name: "https://add.test/index.json", URL: "https://add.test/index.json"},
 		{Name: "https://off.test/index.json", URL: "https://off.test/index.json"},

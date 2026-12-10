@@ -13,7 +13,10 @@ import (
 
 // configFile holds the sections of one NuGet.Config that affect sources.
 type configFile struct {
-	path         string
+	path string
+	// builtin marks the user configuration NuGet would create, which is
+	// not on disk yet.
+	builtin      bool
 	sources      section[sourceItem]
 	auditSources section[sourceItem]
 	disabled     section[string]

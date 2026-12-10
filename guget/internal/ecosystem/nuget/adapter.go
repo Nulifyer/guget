@@ -147,13 +147,15 @@ func (a *Adapter) Versioning() ecosystem.Versioning { return nugetversion.Versio
 // source the project may get it from. A package any other source may
 // supply could be a private package that shares a public name.
 func (a *Adapter) PackageURL(dep ecosystem.Dependency) string {
-	if dep.Name == "" || !publicSource(dep.Source) {
+	if dep.Name == "" || !PublicSource(dep.Source) {
 		return ""
 	}
 	return "https://www.nuget.org/packages/" + url.PathEscape(dep.Name)
 }
 
-func publicSource(sourceURL string) bool {
+// PublicSource reports whether sourceURL is nuget.org's V3 index, the one
+// public NuGet source.
+func PublicSource(sourceURL string) bool {
 	return strings.EqualFold(strings.TrimRight(sourceURL, "/"), nugetOrgIndex)
 }
 

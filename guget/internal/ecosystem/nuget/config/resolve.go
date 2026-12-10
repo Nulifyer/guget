@@ -86,7 +86,7 @@ func resolveSourceList(files []*configFile, machineStart int, defaults *configFi
 			if lower := strings.ToLower(item.key); !names[lower] {
 				names[lower] = true
 				loaded = append(loaded, loadedSource{
-					source:  buildSource(item, file.path, credentials, env, warnings),
+					source:  buildSource(item, file, credentials, env, warnings),
 					enabled: !disabled[item.key],
 					machine: index >= machineStart,
 				})
@@ -108,7 +108,7 @@ func resolveSourceList(files []*configFile, machineStart int, defaults *configFi
 		defaultsCredentials := credentialsByName([]*configFile{defaults})
 		var added []loadedSource
 		for _, item := range pick(defaults).items {
-			source := buildSource(item, defaults.path, defaultsCredentials, env, warnings)
+			source := buildSource(item, defaults, defaultsCredentials, env, warnings)
 			duplicate := false
 			for _, existing := range loaded {
 				duplicate = duplicate || strings.EqualFold(existing.source.Name, source.Name) || strings.EqualFold(existing.source.URL, source.URL)
@@ -192,12 +192,15 @@ func credentialsByName(files []*configFile) map[string]credentialItem {
 
 // buildSource expands a declared source and resolves a local feed against the
 // directory of the file that declared it.
-func buildSource(item sourceItem, configPath string, credentials map[string]credentialItem, env Environment, warnings *[]string) Source {
+func buildSource(item sourceItem, file *configFile, credentials map[string]credentialItem, env Environment, warnings *[]string) Source {
 	value := expandEnv(item.value, env)
 	if !isHTTP(value) {
-		value = resolveLocalPath(value, filepath.Dir(configPath))
+		value = resolveLocalPath(value, filepath.Dir(file.path))
 	}
 	source := Source{Name: item.key, URL: value}
+	if !file.builtin {
+		source.ConfiguredIn = file.path
+	}
 	source.Username, source.Password = sourceCredential(item.key, credentials, env, warnings)
 	return source
 }

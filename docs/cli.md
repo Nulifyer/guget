@@ -372,9 +372,9 @@ Source rows have these fields:
 | `capability` | `metadata` for HTTP sources, `restore-only` for local and UNC sources. |
 | `mapped` | `true` when package source mapping assigns patterns to the source, or when another ecosystem's registry serves only some packages. |
 | `patterns` | Mapped package patterns, the registry's scope (`@corp/*`, `GOPRIVATE=corp.example/*`), or `[]`. |
-| `public` | `true` for an ecosystem's public registry, such as registry.npmjs.org or crates.io; `null` for NuGet. |
+| `public` | `true` for an ecosystem's public registry, such as nuget.org (its V3 index), registry.npmjs.org, or crates.io. |
 | `authenticated` | `true` when Guget found credentials for the source. |
-| `configuredIn` | File or environment variable that names another ecosystem's registry, or `null` for a built-in default and for NuGet. |
+| `configuredIn` | File or environment variable that names the source, relative to the workspace when inside it: for NuGet the `NuGet.Config` whose `<add>` defines it. `null` for a built-in default, such as nuget.org before NuGet creates the user `NuGet.Config`. |
 
 Search rows have these fields:
 

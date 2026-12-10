@@ -57,7 +57,7 @@ func TestResolveWorkspaceSourcesAppliesProjectRestoreSources(t *testing.T) {
 	}
 	feed := filepath.Join(root, "feed")
 	want := []nugetconfig.Source{
-		{Name: "company", URL: "https://company.test/index.json", Username: "ci", Password: "company-token"},
+		{Name: "company", URL: "https://company.test/index.json", Username: "ci", Password: "company-token", ConfiguredIn: filepath.Join(root, "nuget.config")},
 		{Name: feed, URL: feed},
 	}
 	if !reflect.DeepEqual(resolved.Sources, want) {
@@ -81,8 +81,8 @@ func TestResolveWorkspaceSourcesExpandsEnvironmentCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []nugetconfig.Source{
-		{Name: "config", URL: "https://config.test/index.json", Username: "ci-user", Password: "config-token-value"},
-		{Name: "env", URL: "https://env.test/index.json", Username: "env-user", Password: "env-token-value"},
+		{Name: "config", URL: "https://config.test/index.json", Username: "ci-user", Password: "config-token-value", ConfiguredIn: filepath.Join(root, "nuget.config")},
+		{Name: "env", URL: "https://env.test/index.json", Username: "env-user", Password: "env-token-value", ConfiguredIn: filepath.Join(root, "nuget.config")},
 	}
 	if !reflect.DeepEqual(resolved.Sources, want) {
 		t.Fatalf("sources = %+v, want %+v", resolved.Sources, want)
