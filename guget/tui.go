@@ -100,6 +100,9 @@ type App struct {
 	hasPendingReload bool
 	watchInputs      *workspaceWatchInputs
 	workspaceStale   bool
+	// lastWalk is the directory walk of the last snapshot shown, or nil
+	// after a failed reload.
+	lastWalk *workspaceTree
 
 	resizeDebounceID     int
 	requestID            int
@@ -427,7 +430,11 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.lastWriteNoticeUntil = time.Now().Add(5 * time.Second)
 		}
 		if msg.reload {
-			m.requestReload(reloadRequestedMsg{reason: "package files changed", selection: msg.selection, saveError: msg.err})
+			req := reloadRequestedMsg{reason: "package files changed", selection: msg.selection, saveError: msg.err}
+			if msg.err == nil {
+				req.wrote = msg.files
+			}
+			m.requestReload(req)
 		} else {
 			m.maybeStartQueuedReload()
 		}

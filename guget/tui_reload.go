@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -69,13 +70,17 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 		m.eco.refreshSources = true
 	}
 
+	walk := m.reusableWalk(req)
 	go func() {
 		if req.automatic && len(req.paths) > 0 {
 			logging.Debug("Workspace change detected: %s", formatReloadPaths(m.projectDir, req.paths))
 		} else {
 			logging.Debug("Reload requested: %s", reloadStatusText(req))
 		}
-		snapshot, err := scanWorkspaceWith(m.projectDir, m.scanOptions)
+		if walk != nil && !regularFiles(req.wrote) {
+			walk = nil
+		}
+		snapshot, err := scanWorkspaceReusingWalk(m.projectDir, m.scanOptions, walk)
 		if err == nil {
 			err = validateWorkspaceSnapshot(snapshot)
 		}
@@ -89,6 +94,41 @@ func (m *App) requestReload(req reloadRequestedMsg) {
 			err:        err,
 		})
 	}()
+}
+
+// reusableWalk is the walk of the last snapshot shown when req may scan
+// on it instead of walking the workspace again, or nil. That is a reload
+// guget's own save alone asked for, of files that walk lists: replacing a
+// listed file leaves every directory listing as it was, so a walk now
+// would find the same files. A reload any disk change, a manual reload or
+// a failed save asked for, or one after a save that wrote any other file,
+// such as one it created, walks again. An external change the watcher
+// has not reported yet is not seen by a walk reused here; the watcher
+// reports it, as it does one made just after a walk.
+func (m *App) reusableWalk(req reloadRequestedMsg) *workspaceTree {
+	walk := m.lastWalk
+	if walk == nil || len(req.wrote) == 0 || len(req.paths) > 0 || req.automatic || req.saveError != nil ||
+		req.reason == manualReloadReason || req.reason == initialLoadReason {
+		return nil
+	}
+	for _, path := range req.wrote {
+		if !walk.lists(path) {
+			return nil
+		}
+	}
+	return walk
+}
+
+// regularFiles reports whether every path is a regular file now: a file
+// guget wrote and then found removed is a change the walk must see.
+func regularFiles(paths []string) bool {
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 // initialLoadReason is the reload the app starts with; manualReloadReason
@@ -120,11 +160,13 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.err != nil {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
+		m.lastWalk = nil
 		m.setStatus("▲ Reload failed; fix files and Ctrl+R: "+msg.err.Error(), true)
 		m.maybeStartQueuedReload()
 		return
 	}
 	m.applyWorkspaceSnapshot(msg.snapshot)
+	m.lastWalk = msg.snapshot.walk
 	m.reloadIgnored = msg.snapshot.GitIgnored
 	m.startEcosystemLoad(msg.snapshot)
 	m.workspaceStale = false
@@ -328,6 +370,12 @@ func mergeReloadRequests(previous, next reloadRequestedMsg) reloadRequestedMsg {
 	}
 	if next.saveError == nil {
 		next.saveError = previous.saveError
+	}
+	// A merged reload reuses the last walk only if each request could.
+	if len(previous.wrote) == 0 || len(next.wrote) == 0 {
+		next.wrote = nil
+	} else {
+		next.wrote = mergeWorkspaceInputPaths(previous.wrote, next.wrote)
 	}
 	if len(previous.acknowledge) > 0 {
 		merged := make(map[string]watchedFileState, len(previous.acknowledge)+len(next.acknowledge))

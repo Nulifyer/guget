@@ -45,6 +45,17 @@ type workspaceTree struct {
 	GitIgnored int
 }
 
+// lists reports whether the walk found path, as any of the files it
+// lists.
+func (t *workspaceTree) lists(path string) bool {
+	match := func(p string) bool { return samePath(p, path) }
+	if slices.ContainsFunc(t.ProjectFiles, match) || slices.ContainsFunc(t.WatchedFiles, match) ||
+		slices.ContainsFunc(t.SolutionFiles, match) || slices.ContainsFunc(t.EcosystemFiles, match) {
+		return true
+	}
+	return slices.ContainsFunc(t.Unsupported, func(a unsupportedPackageArtifact) bool { return samePath(a.Path, path) })
+}
+
 func isSolutionFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".sln", ".slnx", ".slnf":

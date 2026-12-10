@@ -36,6 +36,9 @@ type workspaceSnapshot struct {
 	UnreadProjectFiles []string
 	// GitIgnored counts the paths the scan skipped for .gitignore.
 	GitIgnored int
+	// walk is the directory walk the snapshot was read from, which a
+	// reload after guget's own save may reuse (scanWorkspaceReusingWalk).
+	walk *workspaceTree
 }
 
 type unsupportedPackageArtifact struct {
@@ -95,15 +98,33 @@ func scanWorkspace(projectDir string) (*workspaceSnapshot, error) {
 var forEachProjectParse = parallel.For
 
 func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspaceSnapshot, error) {
-	return scanWorkspaceAttempts(projectDir, opts, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
+	return scanWorkspaceReusingWalk(projectDir, opts, nil)
+}
+
+// scanWorkspaceReusingWalk is scanWorkspaceWith, with walk standing in
+// for the first attempt's directory walk. The caller passes one only when
+// the tree cannot have gained or lost a file the walk lists since walk was
+// made: after guget's own save of files walk already lists. If the scan
+// fails on it, perhaps for a project removed since, it scans again with a
+// walk of its own; an attempt after the first always walks.
+func scanWorkspaceReusingWalk(projectDir string, opts workspaceScanOptions, walk *workspaceTree) (*workspaceSnapshot, error) {
+	parserFor := func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
 		return msbuild.NewProjectParserReading(reads.readFile)
-	})
+	}
+	if walk != nil {
+		snapshot, err := scanWorkspaceAttempts(projectDir, opts, walk, parserFor)
+		if err == nil {
+			return snapshot, nil
+		}
+		logging.Debug("Scan on the previous walk failed; walking the workspace again: %v", err)
+	}
+	return scanWorkspaceAttempts(projectDir, opts, nil, parserFor)
 }
 
 // scanWorkspaceWithParser scans with parse for every attempt. parse reads
 // the file system itself; tests use it to change files between parses.
 func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
-	return scanWorkspaceAttempts(projectDir, opts, func(*scanFileReads) func(string) (*msbuild.ParsedProject, error) { return parse })
+	return scanWorkspaceAttempts(projectDir, opts, nil, func(*scanFileReads) func(string) (*msbuild.ParsedProject, error) { return parse })
 }
 
 // Validate a whole disk view, including external owners discovered during parsing.
@@ -112,8 +133,9 @@ func scanWorkspaceWithParser(projectDir string, opts workspaceScanOptions, parse
 // after parsing. Parsing records the exact bytes it consumed, so an input first
 // discovered through an import is validated against that consumed revision
 // instead of costing another full scan. parserFor makes each attempt's parser
-// from the attempt's reads, which the reads before parsing fill.
-func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, parserFor func(*scanFileReads) func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
+// from the attempt's reads, which the reads before parsing fill. walk, when
+// set, is the first attempt's walk (scanWorkspaceReusingWalk).
+func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *workspaceTree, parserFor func(*scanFileReads) func(string) (*msbuild.ParsedProject, error)) (*workspaceSnapshot, error) {
 	fullProjectPath, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("getting absolute project directory: %w", err)
@@ -121,9 +143,13 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, parserF
 	inputs := workspaceInputPaths(fullProjectPath, &workspaceSnapshot{})
 	const maxAttempts = 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		tree, err := walkWorkspace(fullProjectPath, opts)
-		if err != nil {
-			return nil, fmt.Errorf("finding projects: %w", err)
+		tree := walk
+		walk = nil
+		if tree == nil {
+			tree, err = walkWorkspace(fullProjectPath, opts)
+			if err != nil {
+				return nil, fmt.Errorf("finding projects: %w", err)
+			}
 		}
 		reads := newScanFileReads()
 		// The other ecosystems' manifests are inputs of the snapshot
@@ -152,6 +178,7 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, parserF
 		}
 		if consistentWorkspaceInputRevisions(before, after, consumed) {
 			snapshot.FileRevisions = after
+			snapshot.walk = tree
 			return snapshot, nil
 		}
 	}

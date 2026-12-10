@@ -125,6 +125,10 @@ type reloadRequestedMsg struct {
 	// watcher must take as shown once this reload's snapshot replaces its
 	// baselines.
 	acknowledge map[string]watchedFileState
+	// wrote are the files guget's own save wrote, when nothing else asked
+	// for this reload. Such a reload may reuse the last walk of the
+	// workspace (reusableWalk).
+	wrote []string
 }
 
 type workspaceReloadedMsg struct {

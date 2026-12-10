@@ -453,7 +453,7 @@ func parseProjectsInOrder(t *testing.T) {
 func scanSharingReads(t *testing.T, root string, after func(parses int)) (*workspaceSnapshot, int, error) {
 	t.Helper()
 	parses := 0
-	snapshot, err := scanWorkspaceAttempts(root, workspaceScanOptions{}, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
+	snapshot, err := scanWorkspaceAttempts(root, workspaceScanOptions{}, nil, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
 		parse := msbuild.NewProjectParserReading(reads.readFile)
 		return func(file string) (*msbuild.ParsedProject, error) {
 			parsed, err := parse(file)
