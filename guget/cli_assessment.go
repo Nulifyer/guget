@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -230,6 +231,27 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		projects[project.FilePath] = project
 	}
 	frameworkViews := make(map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework])
+	// A project linked to others by ProjectReference takes its group's
+	// version, as update --all writes it (linkedChoices).
+	linkedByPackage := map[string]map[string]string{}
+	linkedFor := func(packageID string) map[string]string {
+		key := strings.ToLower(packageID)
+		if chosen, ok := linkedByPackage[key]; ok {
+			return chosen
+		}
+		var users []*msbuild.ParsedProject
+		for _, project := range snapshot.ParsedProjects {
+			if referencesPackage(project, packageID) {
+				users = append(users, project)
+			}
+		}
+		own := latestVersionSelector(snapshot, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+			return metadata.forProject(packageID, project.FilePath).Info
+		}, policy)
+		chosen, _ := linkedChoices(snapshot, metadata, users, packageID, policy, own)
+		linkedByPackage[key] = chosen
+		return chosen
+	}
 	for i := range rows {
 		row := &rows[i]
 		if !assessableRow(*row) {
@@ -272,6 +294,17 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 			}
 		}
 		assessment := assessPackage(info, []msbuild.PackageReference{ref}, frameworks, policy)
+		if project := projects[row.ProjectPath]; project != nil && row.Direct {
+			if version, linked := linkedFor(row.Package)[nuget.OwnerKey(filepath.Clean(project.FilePath))]; linked {
+				assessment.Target = nil
+				if version != "" {
+					assessment.Target = listedVersion(info, version)
+				}
+				if assessment.Target != nil {
+					assessment.CandidateCompatibility = assessment.Target.CompatibilityFor(frameworks)
+				}
+			}
+		}
 		if frameworks.Len() > 0 {
 			// The limit the target was judged against: every framework
 			// the reference applies to.

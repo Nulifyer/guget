@@ -65,13 +65,29 @@ func TestChooseUpdateGivesLinkedProjectsOneVersion(t *testing.T) {
 // that a referenced project that would end newer than one referencing it
 // stays where it is.
 func TestChooseUpdateNeverLeavesAReferencedProjectNewer(t *testing.T) {
-	// Api cannot use 3.0.0, the one newer version both list.
+	// Api cannot use 3.0.0, the one version both list.
 	projects := map[string][]string{
-		"Lib": {"1.0.0", "3.0.0", "5.0.0"},
+		"Lib": {"3.0.0", "5.0.0"},
 		"Api": {"1.0.0", "2.0.0", "3.0.0~x"},
 	}
 	got, linked := linkedChoice(t, projects, map[string][]string{"Api": {"Lib"}})
 	if got["Api"] != "2.0.0" || got["Lib"] != "" || len(linked) != 0 {
 		t.Fatalf("targets %v linked %v", got, linked)
+	}
+}
+
+// The version linked projects share is the newest all of them can use,
+// whether or not it moves anyone: once they are there, or one of them is,
+// the others do not move past it to their own.
+func TestChooseUpdateKeepsLinkedProjectsAtTheirCommonVersion(t *testing.T) {
+	// 1.0.0, where both are, is the newest version both list that Lib can
+	// use; Api alone would take 3.0.0.
+	projects := map[string][]string{
+		"Lib": {"1.0.0", "2.0.0", "3.0.0~x"},
+		"Api": {"1.0.0", "3.0.0"},
+	}
+	got, linked := linkedChoice(t, projects, map[string][]string{"Api": {"Lib"}})
+	if len(got) != 0 || len(linked) != 0 {
+		t.Fatalf("targets %v linked %v, want none", got, linked)
 	}
 }

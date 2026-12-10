@@ -16,6 +16,9 @@ import (
 // version, except a project that would then end newer than a project
 // referencing it, which stays where it is: restore refuses that downgrade
 // (NuGet's NU1605).
+// A member that stays where it is counts as much as one that moves: the
+// group's version is the newest all of them can use, whether or not it
+// moves anyone, so a second update after the first changes nothing.
 // A pin, a hold, or a declaration guget cannot edit stays out of a group.
 //
 // loading[i] reports that pick found refs[i]'s row loading, and shared[i]
@@ -89,6 +92,13 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick) (targets []s
 		together := ""
 		if !row.Offer.NoCommonVersion {
 			together, _ = pick(row)
+			if together == "" {
+				// The pick moves no one: the group is at or past the
+				// newest version all of them can use, or a member is
+				// past it. That version still limits the others, so a
+				// member already there keeps the rest at it.
+				together = row.Offer.Candidate
+			}
 		}
 		if together != "" {
 			for _, i := range members {

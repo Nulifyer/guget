@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -24,18 +25,28 @@ func linkedFeed() []goldenFeedPackage {
 // linkedFiles is c2 with ProjectReference links: S6 and S8 build against
 // the library M (netstandard2.0;net8.0); T8 stands alone.
 func linkedFiles() map[string]string {
-	project := func(frameworks string, refs ...string) string {
-		items := `<PackageReference Include="Db" Version="1.0.0" />`
+	return linkedFilesAt(map[string]string{})
+}
+
+// linkedFilesAt is linkedFiles with Db at the version at gives each
+// project, 1.0.0 where it gives none.
+func linkedFilesAt(at map[string]string) map[string]string {
+	project := func(name, frameworks string, refs ...string) string {
+		version := at[name]
+		if version == "" {
+			version = "1.0.0"
+		}
+		items := `<PackageReference Include="Db" Version="` + version + `" />`
 		for _, ref := range refs {
 			items += `<ProjectReference Include="` + ref + `" />`
 		}
 		return "<Project>\n  <PropertyGroup><TargetFrameworks>" + frameworks + "</TargetFrameworks></PropertyGroup>\n  <ItemGroup>" + items + "</ItemGroup>\n</Project>\n"
 	}
 	return map[string]string{
-		"M/M.csproj":   project("netstandard2.0;net8.0"),
-		"S6/S6.csproj": project("net6.0", `..\M\M.csproj`),
-		"S8/S8.csproj": project("net8.0", "../M/M.csproj"),
-		"T8/T8.csproj": project("net8.0"),
+		"M/M.csproj":   project("M", "netstandard2.0;net8.0"),
+		"S6/S6.csproj": project("S6", "net6.0", `..\M\M.csproj`),
+		"S8/S8.csproj": project("S8", "net8.0", "../M/M.csproj"),
+		"T8/T8.csproj": project("T8", "net8.0"),
 	}
 }
 
@@ -112,6 +123,104 @@ func TestLinkedProjectsShareOneVersion(t *testing.T) {
 			}
 			if notes := decodePlan(t, stdout).Notes; len(notes) != 1 || notes[0] != "Db: linked projects share 2.0.0" {
 				t.Fatalf("notes %q", notes)
+			}
+		})
+	}
+}
+
+// linkedCLIRoot is a workspace of files on a feed of packages, for the
+// CLI.
+func linkedCLIRoot(t *testing.T, files map[string]string, packages []goldenFeedPackage) string {
+	t.Helper()
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, packages, false)
+	root := t.TempDir()
+	for name, content := range files {
+		mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), content)
+	}
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	return root
+}
+
+// The linked rule holds for every update, not only the first: a linked
+// project that stays where it is still limits the others. Once linked
+// projects share their newest common version, list --outdated lists none
+// of them, the All Projects row offers nothing, and u, Ctrl+U, update PKG
+// --all and update --all change nothing. A project of the group that is
+// behind moves to the version the others are at, not to its own newest.
+func TestLinkedProjectsStayLinkedOnTheNextUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		at       map[string]string
+		want     string
+		outdated []string // list --outdated's Db rows
+	}{
+		{"shared", map[string]string{"M": "2.0.0", "S6": "2.0.0", "S8": "2.0.0", "T8": "4.0.0"}, "M 2.0.0, S6 2.0.0, S8 2.0.0, T8 4.0.0", nil},
+		// S8 went past the others by hand: it stays, and S6 joins M.
+		{"one behind", map[string]string{"M": "2.0.0", "S8": "4.0.0", "T8": "4.0.0"}, "M 2.0.0, S6 2.0.0, S8 4.0.0, T8 4.0.0", []string{"S6.csproj 2.0.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, args := range [][]string{{"update", "Db", "--all"}, {"update", "--all"}} {
+				t.Run(strings.Join(args, " "), func(t *testing.T) {
+					root := linkedCLIRoot(t, linkedFilesAt(tc.at), linkedFeed())
+					code, stdout, stderr := runHermetic(t, "list", "--outdated", "--project", root, "--format", "json")
+					if code != ExitSuccess && code != ExitPartial { // partial: not restored
+						t.Fatalf("list: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+					}
+					var rows []string
+					for _, row := range decodeList(t, stdout).Packages {
+						if row.Package == "Db" && row.UpdateTarget != nil {
+							rows = append(rows, row.Project+" "+*row.UpdateTarget)
+						}
+					}
+					if strings.Join(rows, "; ") != strings.Join(tc.outdated, "; ") {
+						t.Fatalf("list --outdated %q, want %q", rows, tc.outdated)
+					}
+					code, stdout, stderr = runHermetic(t, append(args, "--project", root, "--format", "json")...)
+					if code != ExitSuccess {
+						t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+					}
+					if got := linkedVersionsOf(t, root); got != tc.want {
+						t.Fatalf("versions %s, want %s\nstdout=%s", got, tc.want, stdout)
+					}
+					// And again: nothing more to do.
+					code, stdout, stderr = runHermetic(t, append(args, "--project", root, "--format", "json")...)
+					if code != ExitSuccess || len(decodePlan(t, stdout).Changed) != 0 {
+						t.Fatalf("second run: code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+					}
+				})
+			}
+			for _, key := range []string{"u", "ctrl+u"} {
+				t.Run(key, func(t *testing.T) {
+					m, messages, root := newActionTestAppFiles(t, linkedFilesAt(tc.at), linkedFeed())
+					m.selectProjectByKey("")
+					m.rebuildPackageRows()
+					m.focus = focusPackages
+					for i, row := range m.packages.rows {
+						if row.eco != nil && row.name == "Db" {
+							m.packages.cursor = i
+						}
+					}
+					row := selectedRow(m)
+					offers := len(tc.outdated) > 0
+					if (row.eco.UpdateTo(false) != "") != offers || (row.eco.Status() != model.StatusCurrent && !offers) {
+						t.Fatalf("row u %q, status %v, per project %v", row.eco.UpdateTo(false), row.eco.Status(), row.eco.RefUpdates)
+					}
+					for range 2 {
+						if key == "u" {
+							executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"})))
+						} else {
+							m.HandleEvent(ctrl('u'))
+							if m.confirmShown.active {
+								executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+							}
+						}
+						finishActionReload(t, m, messages)
+						if got := linkedVersionsOf(t, root); got != tc.want {
+							t.Fatalf("versions %s, want %s; status %q", got, tc.want, m.ctx.StatusLine)
+						}
+					}
+				})
 			}
 		})
 	}

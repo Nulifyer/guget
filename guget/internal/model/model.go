@@ -682,10 +682,12 @@ func (r *Row) splitUpdate(policy updates.Policy) (shown string) {
 	newest, newestTarget := "", ""
 	// u's targets: each reference's own, or its linked projects' shared
 	// one.
-	linked, _, _ := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false })
+	linked, _, shared := refTargets(r.Refs, policy, func(row Row) (string, bool) { return row.UpdateTo(false), false })
 	for i, ref := range r.Refs {
 		own := NewRow([]Ref{ref}, policy)
-		if own.Target != "" && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {
+		// A linked project's own newest is not on offer: it takes its
+		// group's version.
+		if own.Target != "" && !shared[i] && (newestTarget == "" || ecosystem.Newer(v, own.Target, newestTarget)) {
 			newestTarget = own.Target
 		}
 		t := linked[i]

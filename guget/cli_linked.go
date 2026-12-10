@@ -29,6 +29,24 @@ type versionSelector func(*msbuild.ParsedProject, msbuild.PackageReference) (str
 // (NU1605). select is own for every other reference, and linked lists the
 // versions a group shares where a project's own would differ.
 func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (selectVersion versionSelector, linked []string) {
+	chosen, linked := linkedChoices(snapshot, metadata, targets, packageID, policy, own)
+	if chosen == nil {
+		return own, nil
+	}
+	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+		// The planner may pass an evaluated copy of the project.
+		if version, ok := chosen[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && strings.EqualFold(installed.Name, packageID) {
+			return version, version != ""
+		}
+		return own(project, installed)
+	}, linked
+}
+
+// linkedChoices is linkedVersions' choice: the version each project of a
+// linked group takes, empty where it stays, by nuget.OwnerKey of its
+// file. Projects in no group are not in it, and it is nil when there is
+// no group.
+func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string) {
 	type member struct {
 		project   *msbuild.ParsedProject
 		installed msbuild.PackageReference
@@ -45,7 +63,7 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 		}
 	}
 	if len(members) < 2 {
-		return own, nil
+		return nil, nil
 	}
 	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
@@ -73,9 +91,9 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 		}
 	}
 	if !linkedAny {
-		return own, nil
+		return nil, nil
 	}
-	chosen := map[string]string{} // by OwnerKey of the project file
+	chosen = map[string]string{} // by OwnerKey of the project file
 	groups := map[int][]int{}
 	var order []int
 	for i := range members {
@@ -108,8 +126,11 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 		if metadata.packages != nil {
 			info = feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)]).Info
 		}
-		if target := assessPackage(info, installed, frameworks, policy).Target; target != nil {
-			together := target.SemVer
+		// The newest version every member can use, whether or not it
+		// moves anyone: a member already there, or past it, still keeps
+		// the others at it.
+		if candidate := assessPackage(info, installed, frameworks, policy).Candidate; candidate != nil {
+			together := candidate.SemVer
 			for k, i := range group {
 				version := ""
 				if together.IsNewerThan(members[i].installed.Version) {
@@ -150,13 +171,7 @@ func linkedVersions(snapshot *workspaceSnapshot, metadata cliMetadata, targets [
 			chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = versions[k]
 		}
 	}
-	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-		// The planner may pass an evaluated copy of the project.
-		if version, ok := chosen[nuget.OwnerKey(filepath.Clean(project.FilePath))]; ok && strings.EqualFold(installed.Name, packageID) {
-			return version, version != ""
-		}
-		return own(project, installed)
-	}, linked
+	return chosen, linked
 }
 
 func sameOwnerFile(a, b string) bool {
