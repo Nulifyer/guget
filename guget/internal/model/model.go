@@ -207,6 +207,11 @@ type Row struct {
 	// adapter that implements ecosystem.UpdateLimiter. u takes the newest
 	// version they allow.
 	Limits []Blocker
+	// StableLimits are the limits on the latest stable version, when they
+	// keep it out (Offer.LatestCapped): a bulk update to the latest stable
+	// version (Ctrl+A) stops at the newest version they allow, which
+	// UpdateUnderLimits gives.
+	StableLimits []Blocker
 	// CurrentPublished and TargetPublished are when Current and the
 	// newest offered version were published; zero when unknown. The
 	// Current and Available sorts use them.
@@ -251,6 +256,27 @@ func (r *Row) UpdateTo(stable bool) string {
 		return ""
 	}
 	return target
+}
+
+// UpdateUnderLimits is UpdateTo for a bulk update, which stops below an
+// update limit instead of waiting on it. u's version already does (Limits)
+// under the compatible policies. The latest stable version, a's and the
+// stable policy's, is replaced by the newest stable version the limits
+// allow when they keep it out (StableLimits, Offer.LatestCapped), or by
+// u's version when that is newer.
+func (r *Row) UpdateUnderLimits(stable bool) string {
+	target := r.UpdateTo(stable)
+	under := r.Offer.LatestCapped
+	if under == "" || target == "" || target != r.Offer.LatestUpdate {
+		return target
+	}
+	if u := r.UpdateTo(false); u != "" && ecosystem.Newer(r.Versioning(), u, under) {
+		under = u
+	}
+	if r.Current != "" && !ecosystem.Newer(r.Versioning(), under, r.Current) {
+		return ""
+	}
+	return under
 }
 
 // UpdatePastHolds is what u writes when holds do not limit it (the CLI's
@@ -663,6 +689,9 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	}, policy)
 	if r.Offer.Capped != "" {
 		r.Limits = limitsOf(refs, r.Offer.Capped)
+	}
+	if r.Offer.LatestCapped != "" {
+		r.StableLimits = limitsOf(refs, r.Offer.LatestUpdate)
 	}
 	if r.Offer.NoCommonVersion && r.State == Assessed {
 		r.State = NoCommonVersion

@@ -275,7 +275,9 @@ func TestChooseHoldWithoutPastSpec(t *testing.T) {
 // as one the platforms cannot use: u takes the newest version below the
 // cap and says why (LimitDependency), a still offers the latest, and a
 // reference already at the newest allowed version has no update. A
-// reference already past the cap is not held by it.
+// reference already past the cap is not held by it. Under every policy,
+// LatestCapped is the newest stable version below the cap, which Ctrl+A
+// takes.
 func TestChooseStopsBelowACap(t *testing.T) {
 	v := nugetversion.Versioning{}
 	list := versions(v, "5.1.0", "5.3.0", "6.0.0", "6.2.0")
@@ -286,18 +288,22 @@ func TestChooseStopsBelowACap(t *testing.T) {
 		policy                 updates.Policy
 		update, capped, latest string
 		limit                  updates.Limit
+		latestCapped           string
 	}{
-		{"moves to the newest allowed", "5.1.0", updates.CompatibleStable, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency},
-		{"nothing newer allowed", "5.3.0", updates.CompatibleStable, "", "6.2.0", "6.2.0", updates.LimitDependency},
-		{"compatible too", "5.1.0", updates.Compatible, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency},
-		{"stable ignores the cap", "5.1.0", updates.Stable, "6.2.0", "", "6.2.0", ""},
-		{"past the cap already: no hold", "6.0.0", updates.CompatibleStable, "6.2.0", "", "6.2.0", ""},
+		{"moves to the newest allowed", "5.1.0", updates.CompatibleStable, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency, "5.3.0"},
+		{"nothing newer allowed", "5.3.0", updates.CompatibleStable, "", "6.2.0", "6.2.0", updates.LimitDependency, ""},
+		{"compatible too", "5.1.0", updates.Compatible, "5.3.0", "6.2.0", "6.2.0", updates.LimitDependency, "5.3.0"},
+		{"stable ignores the cap", "5.1.0", updates.Stable, "6.2.0", "", "6.2.0", "", "5.3.0"},
+		{"past the cap already: no hold", "6.0.0", updates.CompatibleStable, "6.2.0", "", "6.2.0", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			asked := 0
 			capped := func(version string) bool { asked++; return below6(version) }
 			o := updates.Choose(updates.Input{V: v, Versions: list, Floors: []updates.Floor{floor(tc.at, tc.at)}, PastSpec: true, Capped: capped}, tc.policy)
+			if o.LatestCapped != tc.latestCapped {
+				t.Fatalf("LatestCapped %q, want %q", o.LatestCapped, tc.latestCapped)
+			}
 			if o.Update != tc.update || o.Capped != tc.capped || o.LatestUpdate != tc.latest || o.Limit != tc.limit {
 				t.Fatalf("Update %q Capped %q LatestUpdate %q Limit %q, want %q %q %q %q", o.Update, o.Capped, o.LatestUpdate, o.Limit, tc.update, tc.capped, tc.latest, tc.limit)
 			}

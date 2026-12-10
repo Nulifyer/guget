@@ -295,6 +295,15 @@ project, and the summary counts them: `2 kept in some projects: Core (needs
 Cache first)`. For `Ctrl+U` the result is what `guget update --all` writes.
 `a` on one row and `guget update --latest-stable` do not settle.
 
+When another installed package allows only older versions of a package,
+such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below
+6.0.0, `Ctrl+U` and `Ctrl+A` both stop at the newest version that limit
+allows, as `u` does, and the log says so: `NSubstitute stops at 5.3.0 in
+Tests.csproj, not 6.2.0: AutoFixture.AutoNSubstitute 4.18.1 allows
+NSubstitute < 6.0.0 only (Tests.csproj)`. When the limit allows nothing
+newer, the package stays and the question counts it as `capped by another
+package`.
+
 The run writes each project's edits in one transaction; projects that share a file, such as a pnpm catalog or a
 `Directory.Packages.props`, write together. A failed write leaves that
 project's files as they were and the other projects' edits in place. A

@@ -74,12 +74,7 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 	byEco := map[ecosystem.ID]int{}
 	var candidates []packageRow
 	var ups []ecoUpdate
-	pick := func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		return r.UpdateTo(stable), false
-	}
+	pick := shownPick(stable)
 	for _, row := range m.packages.rows {
 		if row.rule != nil || row.eco == nil {
 			continue
@@ -388,16 +383,14 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
 	}
-	pick := func(r model.Row) (string, bool) {
-		if r.State == model.Loading {
-			return "", true
-		}
-		return r.UpdateTo(plan.stable), false
-	}
+	pick := shownPick(plan.stable)
 	for _, row := range plan.rows {
 		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true, Joint: true}, pick)
 		for _, note := range up.capped {
 			action.Note(logging.LevelWarn, row.name+": "+note)
+		}
+		for _, note := range limitStops(row.name, up, plan.stable) {
+			action.Note(logging.LevelInfo, note)
 		}
 		if len(up.edited) == 0 {
 			// Nothing left to move: count it as not updated.
@@ -433,6 +426,46 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	projects := m.eco.projects
 	ctx := m.ecoContext()
 	return func() ui.Event { return writeShownBatch(ctx, key, items, projects) }
+}
+
+// shownPick is the version Ctrl+U (stable false) or Ctrl+A moves a
+// declaration's row to: its update target, or the latest stable version,
+// stopping below an update limit at the newest version the limit allows
+// (model.Row.UpdateUnderLimits). When the limit allows nothing newer, it
+// is the version past the limit, which the settling then holds back and
+// counts as capped by another package.
+func shownPick(stable bool) model.UpdatePick {
+	return func(r model.Row) (string, bool) {
+		if r.State == model.Loading {
+			return "", true
+		}
+		if under := r.UpdateUnderLimits(stable); under != "" {
+			return under, false
+		}
+		return r.UpdateTo(stable), false
+	}
+}
+
+// limitStops say where up stops below an update limit, as update --all
+// does: "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows
+// Sub < 2.0.0 only (T.csproj)".
+func limitStops(name string, up ecoUpdate, stable bool) []string {
+	var notes []string
+	for i, ref := range up.edited {
+		row := newEcoPackageRow(ref.project, ref.index).eco
+		passed, limits := row.Offer.Capped, row.Limits
+		if stable && row.Offer.LatestCapped != "" {
+			passed, limits = row.Offer.LatestUpdate, row.StableLimits
+		}
+		if passed == "" || len(limits) == 0 || i >= len(up.versions) || !ecosystem.Newer(row.Versioning(), passed, up.versions[i]) {
+			continue
+		}
+		note := fmt.Sprintf("%s stops at %s in %s, not %s: %s", name, up.versions[i], ecoProjectName(ref.project), passed, blockerConflict(limits[0]))
+		if !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 // settleShownItems holds back the moves of the run that need another

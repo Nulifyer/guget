@@ -250,11 +250,13 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 	}
 }
 
-// A move that waits on a limit no version lifts is worded as a limit,
-// not as a package to update first: Ctrl+A takes Sub to 2.0.0, which
-// Auto 1.0.0 in T allows not, so Sub stays in T and moves in U, and the
-// status says "Auto allows Sub < 2.0.0 only"; with Sub in T alone, the
-// question's count says the row is capped.
+// Ctrl+A stops below a limit no version lifts, as Ctrl+U does: Auto 1.0.0
+// in T allows Sub < 2.0.0 only, so Ctrl+A takes Sub to 1.5.0 in T, the
+// newest version Auto allows, and to 2.0.0 in U, and the log says where it
+// stopped. When nothing below the limit is newer, the move waits, worded
+// as a limit, not as a package to update first: Sub stays in T, moves in
+// U, and the status says "Auto allows Sub < 2.0.0 only"; with Sub in T
+// alone, the question's count says the row is capped.
 func TestBulkWordsALimitAsALimit(t *testing.T) {
 	files := limitFiles()
 	files["U/U.csproj"] = `<Project Sdk="Microsoft.NET.Sdk">
@@ -262,26 +264,35 @@ func TestBulkWordsALimitAsALimit(t *testing.T) {
   <ItemGroup><PackageReference Include="Sub" Version="1.0.0" /></ItemGroup>
 </Project>
 `
-	m, messages, root := newActionTestAppFiles(t, files, limitFeed(false, true))
-	m.selectProjectByKey("")
-	m.rebuildPackageRows()
-	m.focus = focusPackages
-	m.HandleEvent(ctrl('a'))
-	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
-	finishActionReload(t, m, messages)
-	if got := limitVersionsIn(t, root); got != "Auto 1.0.0, Sub 1.0.0" {
-		t.Fatalf("T: %s; status %q", got, m.ctx.StatusLine)
-	}
-	if got := readFile(t, filepath.Join(root, "U", "U.csproj")); !strings.Contains(got, `Version="2.0.0"`) {
-		t.Fatalf("U:\n%s", got)
-	}
-	executeActionCmd(t, m, m.settleShown())
-	all := m.ctx.StatusLine + "\n" + m.logPlainText()
-	if !strings.Contains(all, "Sub (Auto allows Sub < 2.0.0 only)") || strings.Contains(all, "needs Auto first") {
-		t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+	for _, between := range []bool{true, false} {
+		m, messages, root := newActionTestAppFiles(t, files, limitFeed(false, between))
+		m.selectProjectByKey("")
+		m.rebuildPackageRows()
+		m.focus = focusPackages
+		m.HandleEvent(ctrl('a'))
+		executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+		finishActionReload(t, m, messages)
+		want := map[bool]string{true: "Auto 1.0.0, Sub 1.5.0", false: "Auto 1.0.0, Sub 1.0.0"}[between]
+		if got := limitVersionsIn(t, root); got != want {
+			t.Fatalf("between %v: T: %s, want %s; status %q\nlog:\n%s", between, got, want, m.ctx.StatusLine, m.logPlainText())
+		}
+		if got := readFile(t, filepath.Join(root, "U", "U.csproj")); !strings.Contains(got, `Version="2.0.0"`) {
+			t.Fatalf("between %v: U:\n%s", between, got)
+		}
+		executeActionCmd(t, m, m.settleShown())
+		all := m.ctx.StatusLine + "\n" + m.logPlainText()
+		if between {
+			if stops := "Sub stops at 1.5.0 in T.csproj, not 2.0.0: Auto 1.0.0 allows Sub < 2.0.0 only (T.csproj)"; !strings.Contains(all, stops) || strings.Contains(all, "Sub stays in T") {
+				t.Fatalf("want %q\nstatus %q\nlog:\n%s", stops, m.ctx.StatusLine, m.logPlainText())
+			}
+			continue
+		}
+		if !strings.Contains(all, "Sub (Auto allows Sub < 2.0.0 only)") || strings.Contains(all, "needs Auto first") {
+			t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+		}
 	}
 
-	m, _, _ = newActionTestAppFiles(t, limitFiles(), limitFeed(false, false))
+	m, _, _ := newActionTestAppFiles(t, limitFiles(), limitFeed(false, false))
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
 	m.focus = focusPackages

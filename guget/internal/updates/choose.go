@@ -120,6 +120,12 @@ type Offer struct {
 	// (Input.Capped), when the cap keeps Update below it; Limit is then
 	// LimitDependency. Empty otherwise.
 	Capped string
+	// LatestCapped is the newest version Latest's walk takes when the
+	// versions Input.Capped reports are left out, when the cap keeps
+	// LatestUpdate out and it is an update: what a bulk update to the
+	// latest stable version (Ctrl+A) takes, as u stops below the cap.
+	// Empty otherwise, under every policy.
+	LatestCapped string
 	// Limit says why the compatible policy's choice stops below what a
 	// writes: why Update is older than LatestUpdate, or why there is no
 	// Update while there is a LatestUpdate, or why u asks first (Unheld).
@@ -225,6 +231,15 @@ func Choose(in Input, p Policy) Offer {
 	if o.Latest != "" && c.isUpdate(o.Latest) {
 		o.LatestUpdate = o.Latest
 		o.LatestChange = c.change(o.LatestUpdate)
+		if in.Capped != nil && c.capped(o.Latest) && !c.pastCap() {
+			capping := c.capping
+			c.capping = true
+			under, _, _ := c.walk(Stable)
+			c.capping = capping
+			if under != "" && c.isUpdate(under) {
+				o.LatestCapped = under
+			}
+		}
 	}
 	if p != Stable && o.Latest != "" && o.LatestCompat == ecosystem.Incompatible &&
 		(o.Candidate == "" || c.newer(o.Latest, o.Candidate)) &&
@@ -470,7 +485,7 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		if checks && compat.Disqualifies() {
 			continue
 		}
-		if checks && c.capping && c.capped(v.Version) {
+		if c.capping && c.capped(v.Version) {
 			continue
 		}
 		if capped && c.newer(v.Version, c.in.Recommended) && (p == Stable || !specs.inSpec(v.Version)) {
