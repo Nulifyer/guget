@@ -285,6 +285,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// Each package's targets as its update picks them, linked projects
 	// sharing one version.
 	selectors := map[string]versionSelector{}
+	// pastHold is each package's update past its holds, which a hold with
+	// nothing newer inside is counted by when --include-pinned is not
+	// given.
+	pastHold := map[string]versionSelector{}
 	// What each package's update says about linked projects, for the
 	// packages the run writes file by file: the others' nested updates
 	// say it themselves.
@@ -293,9 +297,11 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		key := strings.ToLower(c.ref.Name)
 		target, ok := selectors[key]
 		if !ok {
-			own := latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+			infoFor := func(project *msbuild.ParsedProject) *feed.PackageInfo {
 				return metadata.forProject(c.ref.Name, project.FilePath).Info
-			}, policy)
+			}
+			own := latestVersionSelector(snapshot, metadata, infoFor, policy, args.bools["include-pinned"])
+			pastHold[key] = latestVersionSelector(snapshot, metadata, infoFor, policy, true)
 			var linked, capped []string
 			target, linked, capped = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, !args.bools["include-pinned"], own)
 			selectors[key] = target
@@ -306,9 +312,14 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// update writes it, and never down.
 		views := nuget.DeclarationViews(c.project, c.ref)
 		var moves []nugetBulkMove
-		locked := false
+		locked, stuck := false, false
 		for _, view := range views {
 			to, newer := target(view.Project, view.Ref)
+			if !newer && !args.bools["include-pinned"] && !view.Ref.Locked && nugetversion.Held(view.Ref.Requested) {
+				// Nothing newer inside the hold, and a version past it.
+				_, past := pastHold[key](view.Project, view.Ref)
+				stuck = stuck || past
+			}
 			if !newer || len(views) > 1 && !nugetversion.ParseSemVer(to).IsNewerThan(view.Ref.Version) {
 				continue
 			}
@@ -330,6 +341,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		if locked {
 			pinned++
+		} else if stuck && len(moves) == 0 {
+			held++
 		}
 		nugetMoves = append(nugetMoves, moves...)
 	}

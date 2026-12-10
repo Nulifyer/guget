@@ -271,7 +271,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		}
 		own := latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
 			return metadata.forProject(packageID, project.FilePath).Info
-		}, policy)
+		}, policy, false)
 		chosen, _, _ := linkedChoices(snapshot, metadata, users, packageID, policy, true, own)
 		linkedByPackage[key] = chosen
 		return chosen
@@ -420,7 +420,7 @@ func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
 // with the requested lower bound, as dotnet package update does. An
 // installed package whose dependency range caps the move, in a restore
 // it reaches, keeps it below the cap (capReader), read from metadata.
-func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget) func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) {
+func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget, pastHolds bool) func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) {
 	var caps *capReader
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
 		info := infoFor(project)
@@ -438,7 +438,16 @@ func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, in
 			caps = newCapReader(snapshot, metadata)
 		}
 		capped := caps.capped(versionConsumers(snapshot, project, installed.Name), installed.Name)
-		target := assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped).Target
+		assessment := assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped)
+		target := assessment.Target
+		if pastHolds && assessment.Unheld != nil {
+			// --include-pinned: past a range narrowed on purpose, when
+			// the editor can rewrite it in its own form, such as 1.* to
+			// 2.*. A bounded range it cannot rewrite stays and caps.
+			if _, ok := (nugetversion.Versioning{}).Rewrite(installed.Requested, assessment.Unheld.SemVer.String()); ok {
+				target = assessment.Unheld
+			}
+		}
 		if target == nil {
 			return "", false
 		}

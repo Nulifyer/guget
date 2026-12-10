@@ -373,6 +373,32 @@ func TestCLIHoldWithNothingNewerInside(t *testing.T) {
 	}
 }
 
+// A NuGet hold with nothing newer inside, as an npm one: update --all
+// leaves it and counts it, and --include-pinned moves it past itself in its
+// own form, with --all and with --file.
+func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{registrationPackage("A")}, false)
+	root := t.TempDir()
+	path := filepath.Join(root, "App.csproj")
+	mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.*"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--dry-run", "--format", "json")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || strings.Contains(got, "update version") || !strings.Contains(stderr, "1 outdated pinned range(s) left unchanged") {
+		t.Fatalf("update --all: code %d, plan %s: %s", code, got, stderr)
+	}
+	for _, args := range [][]string{{"update", "--all"}, {"update", "A", "--file", "App.csproj"}} {
+		code, stdout, stderr = runHermetic(t, append(args, "--include-pinned", "--project", root, "--format", "json")...)
+		if code != ExitSuccess {
+			t.Fatalf("%v --include-pinned: code %d: %s %s", args, code, stdout, stderr)
+		}
+		if data := readFile(t, path); !strings.Contains(data, `Include="A" Version="2.*"`) {
+			t.Fatalf("%v --include-pinned wrote:\n%s", args, data)
+		}
+		mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.*"/></ItemGroup></Project>`)
+	}
+}
+
 // A float of the release with prereleases, "1.0.*-*", holds like "1.0.*":
 // update --all leaves it, and list's JSON says it holds. The TUI's u stays
 // inside it too, and a past it keeps its form.

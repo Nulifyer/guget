@@ -420,7 +420,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				return info
 			}
 			return metadata.forProject(packageID, project.FilePath).Info
-		}, policy)
+		}, policy, args.bools["include-pinned"])
 		// Projects linked by ProjectReference share one version.
 		var linked, capped []string
 		if r.definitionVersions == nil {
@@ -463,7 +463,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				}
 				return "", false
 			}
-			version, ok := latestVersionSelector(snapshot, metadata, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy)(project, installed)
+			version, ok := latestVersionSelector(snapshot, metadata, func(*msbuild.ParsedProject) *feed.PackageInfo { return combined.Info }, policy, args.bools["include-pinned"])(project, installed)
 			if !ok {
 				if _, newer := own(project, installed); newer {
 					warn("%s in %s left unchanged: no newer version is available from the NuGet sources of every project sharing it (%s)", packageID, name, owner.ConsumerNames())

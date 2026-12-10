@@ -70,6 +70,10 @@ type PackageAssessment struct {
 	// Limit says why Target is older than LatestStable's update, or why
 	// there is none (updates.Offer.Limit).
 	Limit updates.Limit
+	// Unheld is the update past a deliberately narrowed range
+	// (updates.Offer.Unheld), when the hold keeps Target below it: what
+	// --include-pinned moves to. Nil otherwise.
+	Unheld *feed.PackageVersion
 	// Installed are the distinct versions the scope uses, oldest first.
 	// Unknown versions (an unresolved float) are left out.
 	Installed []nugetversion.SemVer
@@ -122,6 +126,7 @@ func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference
 		}
 	}
 	a.Limit = o.Limit
+	a.Unheld = listedVersion(info, o.Unheld)
 	a.Latest = listedVersion(info, o.Latest)
 	if a.Latest != nil && o.LatestUpdate != "" {
 		a.LatestTarget = a.Latest
