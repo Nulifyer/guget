@@ -101,7 +101,7 @@ func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, fram
 
 // assessPackageCapped is assessPackage for an update that another
 // installed package may cap: capped reports the versions it caps
-// (updates.Input.Capped, nugetCapped), and Target stops below them, with
+// (updates.Input.Capped, capReader), and Target stops below them, with
 // Limit "dependency".
 func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget, capped func(string) bool) PackageAssessment {
 	policy = updateTargetOrDefault(string(policy))

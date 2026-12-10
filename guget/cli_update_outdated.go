@@ -701,7 +701,7 @@ type nugetBulkMove struct {
 // ask of each of them (nuget.Needs). It returns a warning for each move held back.
 func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, moves []nugetBulkMove) []string {
 	bulk := make([]model.BulkMove, len(moves))
-	references := nuget.ProjectReferences(projects)
+	graph := nuget.NewProjectGraph(projects, nil)
 	for i, move := range moves {
 		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
@@ -734,7 +734,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 			}
 			// The installed packages whose own dependencies cap the move,
 			// in every restore it reaches.
-			for _, limit := range nuget.GraphLimits(projects, references, consumer, move.name, want, func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
+			for _, limit := range graph.Limits(consumer, move.name, want, func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
 				return metadata.forProject(id, project.FilePath).Info
 			}) {
 				need := model.Blocker{Name: limit.Name, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: limit.Project}

@@ -177,6 +177,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 	}
 	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
+	caps := newCapReader(snapshot, metadata)
 	refers := func(a, b member) bool {
 		return slices.ContainsFunc(references[a.project.FilePath], func(path string) bool { return sameOwnerFile(path, b.project.FilePath) })
 	}
@@ -248,7 +249,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		for k, i := range group {
 			projects[k] = members[i].project
 		}
-		capped := nugetCapped(snapshot, metadata, references, projects, packageID)
+		capped := caps.capped(projects, packageID)
 		if candidate := assessPackageCapped(info, installed, frameworks, policy, capped).Candidate; candidate != nil {
 			together := candidate.SemVer
 			for k, i := range group {

@@ -48,7 +48,7 @@ func TestUpperLimitTakesEveryGroupThatApplies(t *testing.T) {
 // A cap split across a ProjectReference is found in both directions, and
 // a private reference (PrivateAssets all) stays in its own project's
 // restore: it neither caps a project that references it nor reaches one.
-func TestGraphLimitsFollowProjectReferences(t *testing.T) {
+func TestLimitsFollowProjectReferences(t *testing.T) {
 	auto := &feed.PackageInfo{Versions: []feed.PackageVersion{{
 		SemVer:           nugetversion.ParseSemVer("1.0.0"),
 		DependencyGroups: []feed.DependencyGroup{{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "Sub", Range: "[1.0.0, 2.0.0)"}}}},
@@ -91,7 +91,7 @@ func TestGraphLimitsFollowProjectReferences(t *testing.T) {
 			projects := []*msbuild.ParsedProject{l, top}
 			mover := map[string]*msbuild.ParsedProject{"L": l, "T": top}[tc.mover]
 			got := ""
-			for _, need := range GraphLimits(projects, ProjectReferences(projects), mover, "Sub", to, infoFor) {
+			for _, need := range NewProjectGraph(projects, nil).Limits(mover, "Sub", to, infoFor) {
 				if need.Name != "Auto" || need.Limit != "Sub < 2.0.0" {
 					t.Fatalf("need %+v", need)
 				}

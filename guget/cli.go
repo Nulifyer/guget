@@ -339,7 +339,7 @@ type cliRuntime struct {
 	definitionVersions []plannedDefinition
 	// limitMetadata, set for an update without PACKAGE's nested runs, is
 	// the run's metadata of every package that may cap an update
-	// (nugetCapped), so the nested updates need not fetch it again.
+	// (capReader), so the nested updates need not fetch it again.
 	limitMetadata *cliMetadata
 }
 

@@ -34,7 +34,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, references, sources, err := a.workspace, a.projectRefs, a.sources, a.sourcesErr
+	workspace, graph, sources, err := a.workspace, a.graph, a.sources, a.sourcesErr
 	a.mu.Unlock()
 	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
 		return nil
@@ -61,7 +61,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
 		out = blockersFor(project, p, d.Name, candidate.DependencyGroups)
 	}
-	return append(out, a.limitBlockers(project, d.Name, want, sharers, workspace, references, sources)...)
+	return append(out, a.limitBlockers(project, d.Name, want, sharers, graph, sources)...)
 }
 
 // Limits are the upper limits on an update of project.Dependencies[dep]
@@ -74,14 +74,14 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 	}
 	a.mu.Lock()
 	p := a.parsed[project.Manifest]
-	workspace, references, sources, err := a.workspace, a.projectRefs, a.sources, a.sourcesErr
+	workspace, graph, sources, err := a.workspace, a.graph, a.sources, a.sourcesErr
 	a.mu.Unlock()
 	if p == nil || err != nil || p.TargetFrameworks.Len() == 0 {
 		return nil
 	}
 	d := project.Dependencies[dep]
 	var out []ecosystem.Blocker
-	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), sharersOf(workspace, p, project, d), workspace, references, sources) {
+	for _, b := range a.limitBlockers(project, d.Name, nugetversion.ParseSemVer(to.Version), sharersOf(workspace, p, project, d), graph, sources) {
 		if b.Minimum == "" && b.Limit != "" {
 			out = append(out, b)
 		}
@@ -91,9 +91,10 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 
 // limitBlockers are the installed packages whose own dependencies cap the
 // move of packageID to want in every restore it reaches from the projects
-// sharing the declaration's version (GraphLimits): a reference of the
-// project's own by its index, another project's by its manifest and name.
-func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers, workspace []*msbuild.ParsedProject, references map[string][]string, sources nugetconfig.Workspace) []ecosystem.Blocker {
+// sharing the declaration's version (ProjectGraph.Limits): a reference of
+// the project's own by its index, another project's by its manifest and
+// name.
+func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers []*msbuild.ParsedProject, graph *ProjectGraph, sources nugetconfig.Workspace) []ecosystem.Blocker {
 	infoFor := func(owner *msbuild.ParsedProject, id string) *feed.PackageInfo {
 		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(owner.FilePath))
 		if !ok {
@@ -101,10 +102,13 @@ func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, wan
 		}
 		return metadata.Info
 	}
+	if graph == nil {
+		return nil
+	}
 	var out []ecosystem.Blocker
 	seen := map[string]bool{}
 	for _, sharer := range sharers {
-		for _, limit := range GraphLimits(workspace, references, sharer, packageID, want, infoFor) {
+		for _, limit := range graph.Limits(sharer, packageID, want, infoFor) {
 			key := OwnerKey(filepath.Clean(limit.Project)) + "\x00" + strings.ToLower(limit.Name)
 			if seen[key] {
 				continue
@@ -142,7 +146,38 @@ func Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, 
 	return limitsIn(p, sortedFrameworks(p), packageID, to, false, infoFor)
 }
 
-// GraphLimits are Limits over every restore an update of packageID in p
+// ProjectGraph is the workspace's projects with their ProjectReferences,
+// indexed for Limits.
+type ProjectGraph struct {
+	references map[string][]string
+	byKey      map[string]*msbuild.ParsedProject
+	// referencedBy are, by OwnerKey of a project file, the projects that
+	// build against it, directly or through others.
+	referencedBy map[string][]*msbuild.ParsedProject
+}
+
+// NewProjectGraph indexes projects; references are their
+// ProjectReferences, or nil to read them.
+func NewProjectGraph(projects []*msbuild.ParsedProject, references map[string][]string) *ProjectGraph {
+	if references == nil {
+		references = ProjectReferences(projects)
+	}
+	g := &ProjectGraph{references: references, byKey: make(map[string]*msbuild.ParsedProject, len(projects)), referencedBy: map[string][]*msbuild.ParsedProject{}}
+	for _, project := range projects {
+		g.byKey[OwnerKey(filepath.Clean(project.FilePath))] = project
+	}
+	for _, project := range projects {
+		self := OwnerKey(filepath.Clean(project.FilePath))
+		for _, path := range references[project.FilePath] {
+			if key := OwnerKey(filepath.Clean(path)); key != self {
+				g.referencedBy[key] = append(g.referencedBy[key], project)
+			}
+		}
+	}
+	return g
+}
+
+// Limits are Limits over every restore an update of packageID in p
 // reaches, so that a cap split across a ProjectReference is found: the
 // restore of p and, unless p's reference is private (PrivateAssets all),
 // of every project that references p, directly or through others. Each
@@ -153,30 +188,17 @@ func Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, 
 // the library's references (NuGet's NU1107 in the referencing project),
 // and a test project with NSubstitute is capped by AutoNSubstitute in a
 // library it references (NU1608). Each Need names the project whose
-// reference it is (Need.Project), once. projects are the workspace's
-// project files and references their ProjectReferences. infoFor gives a
-// package's metadata from a project's own sources, or nil.
-func GraphLimits(projects []*msbuild.ParsedProject, references map[string][]string, p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, infoFor func(project *msbuild.ParsedProject, id string) *feed.PackageInfo) []Need {
+// reference it is (Need.Project), once. infoFor gives a package's
+// metadata from a project's own sources, or nil.
+func (g *ProjectGraph) Limits(p *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, infoFor func(project *msbuild.ParsedProject, id string) *feed.PackageInfo) []Need {
 	if !to.IsValid() {
 		return nil
 	}
-	byKey := make(map[string]*msbuild.ParsedProject, len(projects))
-	for _, project := range projects {
-		byKey[OwnerKey(filepath.Clean(project.FilePath))] = project
-	}
-	self := OwnerKey(filepath.Clean(p.FilePath))
 	// The restores the update reaches: p's own, and those of the projects
 	// that reference it.
 	roots := []*msbuild.ParsedProject{p}
 	if !privateReference(p, packageID) {
-		for _, project := range projects {
-			if OwnerKey(filepath.Clean(project.FilePath)) == self {
-				continue
-			}
-			if slices.ContainsFunc(references[project.FilePath], func(path string) bool { return OwnerKey(filepath.Clean(path)) == self }) {
-				roots = append(roots, project)
-			}
-		}
+		roots = append(roots, g.referencedBy[OwnerKey(filepath.Clean(p.FilePath))]...)
 	}
 	var out []Need
 	seen := map[string]bool{}
@@ -192,8 +214,8 @@ func GraphLimits(projects []*msbuild.ParsedProject, references map[string][]stri
 	for _, root := range roots {
 		frameworks := sortedFrameworks(root)
 		add(limitsIn(root, frameworks, packageID, to, false, func(id string) *feed.PackageInfo { return infoFor(root, id) }))
-		for _, path := range references[root.FilePath] {
-			project := byKey[OwnerKey(filepath.Clean(path))]
+		for _, path := range g.references[root.FilePath] {
+			project := g.byKey[OwnerKey(filepath.Clean(path))]
 			if project == nil {
 				continue
 			}
@@ -361,7 +383,7 @@ type Need struct {
 	// caps the update and no version lifts the cap (Limits).
 	Limit string
 	// Project is the file of the project whose reference it is, for
-	// Limits and GraphLimits.
+	// Limits and ProjectGraph.Limits.
 	Project string
 }
 

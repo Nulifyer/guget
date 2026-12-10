@@ -48,10 +48,9 @@ type Adapter struct {
 	// projects that may share a version owner, a restore, or a source
 	// scope with each other.
 	workspace []*msbuild.ParsedProject
-	// projectRefs are the workspace's project references, by project file:
-	// every project each builds against, directly or through others
-	// (ProjectReferences).
-	projectRefs map[string][]string
+	// graph is the workspace's projects and their project references, for
+	// the limits an update meets (ProjectGraph.Limits).
+	graph *ProjectGraph
 	// sources is the source configuration of the last Load; sourcesErr
 	// says why it could not be read.
 	sources    nugetconfig.Workspace
@@ -232,7 +231,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		a.parsed[file.FilePath] = file
 	}
 	references := ProjectReferences(parsed)
-	a.workspace, a.projectRefs = parsed, references
+	a.workspace, a.graph = parsed, NewProjectGraph(parsed, references)
 	a.sources, a.sourcesErr = sources, err
 	a.mu.Unlock()
 	projects := make([]ecosystem.Project, 0, len(parsed)+len(imported))

@@ -53,7 +53,7 @@ type cliMetadata struct {
 	failed, sourceFailed int
 	incomplete           bool // a package's metadata misses a failed source
 	// limits, when set, is where the packages that may cap an update
-	// are read from instead (nugetCapped): fetched apart, so a package
+	// are read from instead (capReader): fetched apart, so a package
 	// that fails there makes no warning.
 	limits *cliMetadata
 }
@@ -235,7 +235,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		projects[project.FilePath] = project
 	}
 	frameworkViews := make(map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework])
-	var references map[string][]string
+	caps := newCapReader(snapshot, metadata)
 	// A project linked to others by ProjectReference takes its group's
 	// version, as update --all writes it (linkedChoices).
 	linkedByPackage := map[string]map[string]string{}
@@ -302,10 +302,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
 			// An installed package whose dependency range caps the move
 			// keeps the target below it, as update --all writes it.
-			if references == nil {
-				references = nuget.ProjectReferences(snapshot.ParsedProjects)
-			}
-			capped = nugetCapped(snapshot, metadata, references, versionConsumers(snapshot, project, row.Package), row.Package)
+			capped = caps.capped(versionConsumers(snapshot, project, row.Package), row.Package)
 		}
 		assessment := assessPackageCapped(info, []msbuild.PackageReference{ref}, frameworks, policy, capped)
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
@@ -386,9 +383,9 @@ func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
 // the frameworks of every project sharing its version owner. It compares
 // with the requested lower bound, as dotnet package update does. An
 // installed package whose dependency range caps the move, in a restore
-// it reaches, keeps it below the cap (nugetCapped), read from metadata.
+// it reaches, keeps it below the cap (capReader), read from metadata.
 func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget) func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) {
-	var references map[string][]string
+	var caps *capReader
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
 		info := infoFor(project)
 		if info == nil {
@@ -401,10 +398,10 @@ func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, in
 		for framework := range project.TargetFrameworks {
 			frameworks.Add(framework)
 		}
-		if references == nil && metadata.packages != nil {
-			references = nuget.ProjectReferences(snapshot.ParsedProjects)
+		if caps == nil {
+			caps = newCapReader(snapshot, metadata)
 		}
-		capped := nugetCapped(snapshot, metadata, references, versionConsumers(snapshot, project, installed.Name), installed.Name)
+		capped := caps.capped(versionConsumers(snapshot, project, installed.Name), installed.Name)
 		target := assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped).Target
 		if target == nil {
 			return "", false

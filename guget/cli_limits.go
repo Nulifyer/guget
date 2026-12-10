@@ -13,34 +13,93 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
-// nugetCapped is updates.Input.Capped for an update of packageID in
-// consumers, as the TUI's rows ask the adapter (nuget.Adapter.Limits):
-// whether an installed package caps moving any of them to a version, in
-// a restore the move reaches (nuget.GraphLimits), with no version of it
-// that lifts the cap. references are
-// nuget.ProjectReferences(snapshot.ParsedProjects). Nil without metadata.
-func nugetCapped(snapshot *workspaceSnapshot, metadata cliMetadata, references map[string][]string, consumers []*msbuild.ParsedProject, packageID string) func(string) bool {
-	if metadata.packages == nil || len(consumers) == 0 {
+// capReader answers updates.Input.Capped for one command: the workspace's project
+// graph, built once, and each package's metadata for each project, looked
+// up once. Nil without metadata.
+type capReader struct {
+	graph *nuget.ProjectGraph
+	// limits is where the packages that may cap an update are read:
+	// cliMetadata.limits, or the command's own metadata.
+	limits cliMetadata
+	info   map[[2]string]*feed.PackageInfo
+	// bounded is whether any package reachable from a consumer bounds
+	// an id from above at all, and capped each answer, by id, consumer
+	// path and version: a chooser asks about many versions of many
+	// packages, and few packages are bounded by anything.
+	bounded map[[2]string]bool
+	answers map[[3]string]bool
+}
+
+// beyondAll is past every upper bound a dependency can give: a version
+// any bound caps.
+var beyondAll = nugetversion.ParseSemVer("2147483647.0.0")
+
+func newCapReader(snapshot *workspaceSnapshot, metadata cliMetadata) *capReader {
+	if metadata.packages == nil {
 		return nil
 	}
 	limits := metadata
 	if metadata.limits != nil {
 		limits = *metadata.limits
 	}
-	infoFor := func(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
-		return limits.forProject(id, project.FilePath).Info
+	return &capReader{graph: nuget.NewProjectGraph(snapshot.ParsedProjects, nil), limits: limits, info: map[[2]string]*feed.PackageInfo{}, bounded: map[[2]string]bool{}, answers: map[[3]string]bool{}}
+}
+
+// infoFor is id's metadata from the sources project may use.
+func (c *capReader) infoFor(project *msbuild.ParsedProject, id string) *feed.PackageInfo {
+	key := [2]string{strings.ToLower(id), project.FilePath}
+	info, ok := c.info[key]
+	if !ok {
+		info = c.limits.forProject(id, project.FilePath).Info
+		c.info[key] = info
 	}
+	return info
+}
+
+// capped is updates.Input.Capped for an update of packageID in
+// consumers, as the TUI's rows ask the adapter (nuget.Adapter.Limits):
+// whether an installed package caps moving any of them to a version, in
+// a restore the move reaches (nuget.ProjectGraph.Limits), with no version
+// of it that lifts the cap. Nil for a nil reader.
+func (c *capReader) capped(consumers []*msbuild.ParsedProject, packageID string) func(string) bool {
+	if c == nil || len(consumers) == 0 {
+		return nil
+	}
+	id := strings.ToLower(packageID)
 	return func(version string) bool {
 		to := nugetversion.ParseSemVer(version)
 		for _, consumer := range consumers {
-			for _, limit := range nuget.GraphLimits(snapshot.ParsedProjects, references, consumer, packageID, to, infoFor) {
-				if limit.Minimum == "" && limit.Limit != "" {
-					return true
-				}
+			if c.cappedIn(consumer, id, version, to) {
+				return true
 			}
 		}
 		return false
 	}
+}
+
+// cappedIn is capped for one consumer, id lower-cased.
+func (c *capReader) cappedIn(consumer *msbuild.ParsedProject, id, version string, to nugetversion.SemVer) bool {
+	bound := [2]string{id, consumer.FilePath}
+	bounded, ok := c.bounded[bound]
+	if !ok {
+		bounded = len(c.graph.Limits(consumer, id, beyondAll, c.infoFor)) > 0
+		c.bounded[bound] = bounded
+	}
+	if !bounded {
+		return false
+	}
+	key := [3]string{id, consumer.FilePath, version}
+	answer, ok := c.answers[key]
+	if !ok {
+		for _, limit := range c.graph.Limits(consumer, id, to, c.infoFor) {
+			if limit.Minimum == "" && limit.Limit != "" {
+				answer = true
+				break
+			}
+		}
+		c.answers[key] = answer
+	}
+	return answer
 }
 
 // versionConsumers are the projects an update of packageID in project
@@ -58,7 +117,7 @@ func versionConsumers(snapshot *workspaceSnapshot, project *msbuild.ParsedProjec
 
 // limitRequests ask for the metadata of every package that may cap an
 // update of packageID in targets and is not in have: the packages of
-// every project whose restore the update reaches (nuget.GraphLimits).
+// every project whose restore the update reaches (nuget.ProjectGraph.Limits).
 func limitRequests(snapshot *workspaceSnapshot, targets []*msbuild.ParsedProject, packageIDs []string, have cliMetadata) []metadataRequest {
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
 	byKey := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
