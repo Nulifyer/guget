@@ -16,6 +16,10 @@ type node struct {
 	attrs    []xml.Attr
 	children []*node
 	text     string
+	// The element's byte offsets in its file: where its start tag begins
+	// and ends, where its end tag begins, and where it ends. A self-closing
+	// element's end tag is empty, so innerEnd is tagEnd.
+	start, tagEnd, innerEnd, end int
 }
 
 func (n *node) attr(name string) (string, bool) {
@@ -37,6 +41,7 @@ func parseProjectXML(data []byte) (*node, error) {
 	var stack []*node
 	var root *node
 	for {
+		before := int(decoder.InputOffset())
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -44,9 +49,10 @@ func parseProjectXML(data []byte) (*node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse XML: %w", err)
 		}
+		after := int(decoder.InputOffset())
 		switch token := token.(type) {
 		case xml.StartElement:
-			element := &node{name: token.Name.Local, attrs: append([]xml.Attr(nil), token.Attr...)}
+			element := &node{name: token.Name.Local, attrs: append([]xml.Attr(nil), token.Attr...), start: before, tagEnd: after}
 			if len(stack) == 0 {
 				if root != nil {
 					return nil, fmt.Errorf("parse XML: multiple root elements")
@@ -58,6 +64,8 @@ func parseProjectXML(data []byte) (*node, error) {
 			}
 			stack = append(stack, element)
 		case xml.EndElement:
+			element := stack[len(stack)-1]
+			element.innerEnd, element.end = before, after
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
 			if len(stack) > 0 {

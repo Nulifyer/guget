@@ -267,6 +267,7 @@ func sourcesOfProject(snapshot *workspaceSnapshot, path string) []string {
 func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 	root, _ := adapterWorkspace(t)
 	_, adapter, projects, parsed := loadBoth(t, root)
+	noDotnet(t)
 	edited := 0
 	for i, project := range projects {
 		for j, d := range project.Dependencies {
@@ -275,7 +276,7 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 			}
 			edited++
 			change, err := manifestChange(adapter.UpdateVersion(context.Background(), project, j, "9.0.0"))
-			plan, _, _, planErr := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{StaticOwnership: true, Runner: refusingRunner{}})
+			plan, _, _, planErr := nuget.PlanPackageMutation("update", d.Name, "9.0.0", []nuget.MutationTarget{{Project: parsed[i]}}, nuget.MutationOptions{})
 			if err != nil {
 				// A version past a held range is refused by both, the same way.
 				if planErr == nil || planErr.Error() != err.Error() {
@@ -296,14 +297,6 @@ func TestNuGetAdapterUpdateVersionMatchesStaticEditPlan(t *testing.T) {
 	if edited == 0 {
 		t.Fatal("fixture problem: no dependency is editable")
 	}
-}
-
-// refusingRunner fails every command, so a plan that would start MSBuild
-// fails instead.
-type refusingRunner struct{}
-
-func (refusingRunner) Run(context.Context, string, ...string) ([]byte, error) {
-	return nil, fmt.Errorf("the test does not run MSBuild")
 }
 
 func TestNuGetAdapterAssessAndChooseMatchAssessPackage(t *testing.T) {

@@ -22,7 +22,7 @@ Help lists every flag a command accepts, the fields its templates can use, what 
 
 The commands are `list`, `show`, `why`, `search`, `add`, `update`, `remove`, `restore`, `sources`, `config`, `detect`, and `version`. Words from other package managers are aliases of them: `ls`, `outdated` (`list --outdated`), `audit` (`list --vulnerable`), `info`, `upgrade`, `uninstall`, `rm`, and `install` (`restore`, not add). Write the canonical names in commands you run; older releases lack the aliases.
 
-NuGet projects need the .NET SDK. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager only to restore a project (`npm install`, `uv sync`, `libman restore`), which also updates its lockfile; dependency graphs come from lockfiles or guget's own resolution. `add`, `update`, and `remove` edit manifests only unless you pass `--restore`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
+NuGet projects need the .NET SDK only to restore: guget reads and edits project files and `project.assets.json` itself, and runs `dotnet` only for `restore`. For other ecosystems, guget reads manifests and lockfiles itself and asks registries over HTTP. It runs an ecosystem's package manager only to restore a project (`npm install`, `uv sync`, `libman restore`), which also updates its lockfile; dependency graphs come from lockfiles or guget's own resolution. `add`, `update`, and `remove` edit manifests only unless you pass `--restore`. Search, metadata flags, restore, and lockfile updates can need network access and source credentials; guget reads credentials where each package manager does. If guget is absent, report it. Install or replace it only when the user asks.
 
 ## Inspect, change, verify
 
@@ -234,7 +234,7 @@ Treat output files as results to verify, not as evidence that an edit succeeded.
 |---|---|
 | 0 | Success, including no change needed, an empty search, an unreferenced `show`, or an update inside the declared range without `--restore`, which changes nothing. Verify the change took effect. |
 | 1 | Usage or invalid input: unknown flag, conflicting flags, invalid version or template, unknown `--source` or `--kind`, `--source` for an ecosystem without sources to choose, or a `--file` that is not a discovered project. Correct the invocation. |
-| 2 | Workspace or evaluation failure: bad `--project`, no projects, or dotnet/MSBuild failure. Resolve the workspace. |
+| 2 | Workspace failure: bad `--project`, no projects, or a project file guget cannot read. Resolve the workspace. |
 | 3 | Source, authentication, or metadata failure, including no source or registry supplying the package. Preserve useful prior artifacts. |
 | 4 | Edit refused. NuGet causes: ownership, an exact pin, a shared file's sources, or version-selection policy. Other causes: a version past a pinned range without `--include-pinned`, a package several ecosystems declare, a declaration guget cannot edit or remove, an add of an unpublished version or an already declared package, a search that needs `--ecosystem`, a command for NuGet with NuGet turned off, or nothing to restore. Report the refusal. |
 | 5 | Write or rollback failure, or an unusable `--output`. Inspect changed paths and recovery state. |
@@ -244,7 +244,7 @@ Treat output files as results to verify, not as evidence that an edit succeeded.
 | 130 | Interrupted. Inspect results before retrying a change. |
 
 Respect refusals. guget refuses:
-- conditional or inherited ownership, exact pins, direct edits of transitive packages (`update` plans their fix instead), `Directory.Build.targets` declarations, `PackageDownload`, unsupported MSBuild shapes, and packages.config;
+- a NuGet version not written in any file it can edit (a property function, a version built from parts like `$(Major).0.0`, a property no file defines, or a property such as `$(TargetFramework)` that also decides the build), exact pins without `--include-pinned`, direct edits of transitive packages (`update` plans their fix instead), `PackageDownload`, packages an MSBuild SDK package adds, removal of a conditional or inherited reference, and packages.config;
 - read-only declarations in other ecosystems, and removals that need code, a parent POM, or another shared file changed.
 
 Do not bypass a refusal by editing XML or manifests unless separately requested.

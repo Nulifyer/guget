@@ -62,6 +62,18 @@ type planDocument struct {
 
 var planColumns = []cliColumn{{"OPERATION", "operation"}, {"PACKAGE", "package"}, {"VERSION", "version"}, {"PATH", "path"}}
 
+// planColumnsFor are the table columns of rows: planColumns, then the
+// property an update writes and the other packages it also sets, when an
+// update writes a property.
+func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
+	for _, row := range rows {
+		if row.Property != "" {
+			return append(slices.Clone(planColumns), cliColumn{"PROPERTY", "property"}, cliColumn{"ALSO SETS", "sharedWith"})
+		}
+	}
+	return planColumns
+}
+
 // mutationPlan is a planned add, update, or remove in one ecosystem, as
 // applyMutation writes it. The plan document already holds its rows and
 // warnings.
@@ -156,7 +168,7 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		if args.bools["restore"] {
 			doc.Restore = "skipped-dry-run"
 		}
-		result := cliResult{Document: doc, Items: doc.Changes, Columns: planColumns}
+		result := cliResult{Document: doc, Items: doc.Changes, Columns: planColumnsFor(doc.Changes)}
 		if plan.items != nil {
 			result.Items, result.Columns = plan.items, plan.columns
 		}
@@ -179,7 +191,7 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		}
 		return shown
 	}
-	applyResult := cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns}
+	applyResult := cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumnsFor(doc.Changes)}
 	edits := plan.edits
 	if len(plan.changes) > 0 {
 		var err error
@@ -292,7 +304,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitUsage, "%v", err)
 	}
-	options := nuget.MutationOptions{Context: ctx, Runner: r.runner}
+	options := nuget.MutationOptions{Context: ctx}
 	if verb == "update" && !args.bools["include-pinned"] {
 		options.SkipLocked = args.bools["all"]
 		options.RefuseLocked = !args.bools["all"]
@@ -438,13 +450,10 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 	}
 	plan, rows, skipped, err := nuget.PlanPackageMutation(verb, packageID, explicitVersion, mutationTargetsFor(targets), options)
 	if err != nil {
-		var evaluation nuget.EvaluationError
 		var pinned nuget.PinnedPackageError
 		switch {
 		case ctx.Err() != nil:
 			return mutationPlan{}, ExitInterrupted
-		case errors.As(err, &evaluation):
-			return mutationPlan{}, inv.fail(ExitWorkspace, "%v", err)
 		case errors.As(err, &pinned):
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v; pass --include-pinned to update it", err)
 		default:

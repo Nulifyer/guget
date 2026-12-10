@@ -1,24 +1,15 @@
 package nuget
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"maps"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
-	"sync"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
-	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	editplan "github.com/nulifyer/guget/internal/edit"
-	"github.com/nulifyer/guget/internal/logging"
-	"github.com/nulifyer/guget/internal/set"
 )
 
 // MutationTarget records an explicit add location when the TUI location picker
@@ -26,6 +17,10 @@ import (
 type MutationTarget struct {
 	Project   *msbuild.ParsedProject
 	AddTarget *msbuild.AddTarget
+	// Frameworks, when set, limits an update to the declarations of the
+	// package for exactly these target frameworks (versionGroups), as the
+	// TUI lists them; otherwise every declaration is updated.
+	Frameworks []string
 }
 
 // MutationOptions are the front end's choices for PlanPackageMutation.
@@ -34,17 +29,12 @@ type MutationOptions struct {
 	SkipLocked      bool // bulk updates leave exact [x.y.z] pins alone
 	RefuseLocked    bool // explicit updates of an exact pin are refused
 	RemoveInherited bool
-	// StaticOwnership lets an update or removal use the owner static
-	// evaluation found (CanEditLiteralDeclaration) instead of MSBuild
-	// evaluation. Only the TUI sets it, after validating the loaded input
-	// revisions; the CLI keeps MSBuild evaluation as the authority. It is
-	// ignored while an MSBuild import outside the workspace is configured
-	// (msbuild.UnmodeledMSBuildImports).
-	StaticOwnership bool
-	Runner          msbuild.ProcessRunner // MSBuild runner; nil runs dotnet
 	// SelectVersion, when set, chooses each update target's version instead
 	// of the plan's single version, from the project and its installed
 	// reference. ok=false leaves the reference unchanged (nothing newer).
+	// For a declaration that only some target frameworks read, project has
+	// just those frameworks, so each declaration gets its frameworks' own
+	// target.
 	SelectVersion func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (version string, ok bool)
 }
 
@@ -54,6 +44,11 @@ type PlanRow struct {
 	Package   string `json:"package"`
 	Version   string `json:"version"`
 	Path      string `json:"path"`
+	// Property names the MSBuild property an update writes the version
+	// to, and SharedWith the other packages whose version it also sets,
+	// comma-separated.
+	Property   string `json:"property,omitempty"`
+	SharedWith string `json:"sharedWith,omitempty"`
 }
 
 // PinnedSkipOperation marks a plan row for an exact pin that a bulk update left
@@ -64,14 +59,6 @@ const PinnedSkipOperation = "skip (pinned)"
 // update leaves alone because nothing newer qualifies. It has no file
 // operation.
 const UnchangedOperation = "unchanged"
-
-// EvaluationError reports that MSBuild evaluation, required to establish
-// ownership, was unavailable or failed. It is a workspace failure rather than
-// an edit-policy refusal.
-type EvaluationError struct{ err error }
-
-func (e EvaluationError) Error() string { return e.err.Error() }
-func (e EvaluationError) Unwrap() error { return e.err }
 
 // PinnedPackageError refuses an explicit update of an exact version pin.
 type PinnedPackageError struct {
@@ -105,29 +92,9 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 			return editplan.Plan{}, nil, 0, err
 		}
 	}
-	// The imports outside the workspace are checked once per plan, off the
-	// TUI event loop, and only when a project would otherwise need MSBuild.
-	staticOwnership, checkedImports := options.StaticOwnership && (verb == "update" || verb == "remove"), false
-	staticOwner := func(project *msbuild.ParsedProject) bool {
-		if !staticOwnership {
-			return false
-		}
-		if !checkedImports {
-			checkedImports = true
-			if reason := msbuild.UnmodeledMSBuildImports(); reason != "" {
-				msbuild.ReportUnmodeledImports(reason)
-				logging.Debug("%s %s uses MSBuild evaluation: %s", verb, packageID, reason)
-				staticOwnership = false
-				return false
-			}
-		}
-		if blocker := LiteralEditBlocker(project, packageID); blocker != "" {
-			logging.Debug("%s %s in %s uses MSBuild evaluation: %s", verb, packageID, project.FileName, blocker)
-			return false
-		}
-		return true
-	}
 	var operations []projectedit.Operation
+	values := make(map[string][]projectedit.ValueEdit) // by file
+	var valueFiles []string
 	var rows []PlanRow
 	var skippedRows []PlanRow
 	skipped := 0
@@ -136,36 +103,12 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 		operations = append(operations, projectedit.Operation{Kind: kind, Path: path, Package: packageID, Version: targetVersion})
 		rows = append(rows, PlanRow{Operation: operation, Package: packageID, Version: targetVersion, Path: path})
 	}
-	ctx := options.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	evaluate := make([]bool, len(targets))
-	var evaluations []*msbuild.ParsedProject
-	for i, target := range targets {
-		if evaluate[i] = target.Project.RequiresEvaluation && !staticOwner(target.Project); evaluate[i] {
-			evaluations = appendProject(evaluations, target.Project)
-		}
-	}
-	if len(evaluations) > 1 {
-		// Each project's evaluation is its own dotnet process; run them
-		// side by side rather than one after another.
-		ctx = ecosystem.WithPlanCache(ctx)
-		prepareEvaluations(ctx, evaluations, options.Runner)
-	}
-	for i, target := range targets {
+	for _, target := range targets {
 		project := target.Project
 		if verb == "update" {
 			if err := declarationProblem(project, packageID); err != nil {
 				return editplan.Plan{}, nil, skipped, err
 			}
-		}
-		if evaluate[i] {
-			evaluated, err := evaluatedMutationProject(ctx, project, packageID, verb, options.Runner)
-			if err != nil {
-				return editplan.Plan{}, nil, skipped, err
-			}
-			project = evaluated
 		}
 		var installed *msbuild.PackageReference
 		for ref := range project.Packages {
@@ -209,65 +152,23 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 			if installed == nil {
 				continue
 			}
-			owner := project.SourceFileForPackage(packageID)
-			if installed.Locked && options.RefuseLocked {
-				return editplan.Plan{}, nil, skipped, PinnedPackageError{Package: packageID, Version: installed.Requested, Owner: owner}
+			edits, siteRows, err := planVersionSites(project, target.Frameworks, packageID, version, *installed, options, &skipped)
+			if err != nil {
+				return editplan.Plan{}, nil, skipped, err
 			}
-			if options.SkipLocked && installed.Locked {
-				skipped++
-				skippedRows = append(skippedRows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: installed.Requested, Path: owner})
-				continue
-			}
-			if !supportedMutationOwner(owner) {
-				return editplan.Plan{}, nil, skipped, fmt.Errorf("unsupported package owner %s; supported owners are project and .props files", owner)
-			}
-			targetVersion := version
-			if options.SelectVersion != nil {
-				selected, ok := options.SelectVersion(project, *installed)
-				if !ok {
-					current := installed.Requested
-					if current == "" {
-						current = installed.Version.String()
-					}
-					skippedRows = append(skippedRows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: current, Path: owner})
-					continue
-				}
-				targetVersion = selected
-			}
-			if !installed.Locked && nugetversion.Held(installed.Requested) {
-				// A float or bounded range narrowed on purpose: a version
-				// inside it a float takes at restore, and a bounded range,
-				// whose lowest version restore takes, raises its lower
-				// bound to; one past it is a choice made on purpose,
-				// written in the hold's own form.
-				hold := nugetversion.Versioning{}
-				next, rewritten := hold.Rewrite(installed.Requested, targetVersion)
-				if inside, ok := hold.Matches(installed.Requested, targetVersion); ok && inside {
-					if !rewritten || next == installed.Requested {
-						skippedRows = append(skippedRows, PlanRow{Operation: UnchangedOperation, Package: packageID, Version: installed.Requested, Path: owner})
-						continue
-					}
+			for _, row := range siteRows {
+				if row.Operation == PinnedSkipOperation || row.Operation == UnchangedOperation {
+					skippedRows = append(skippedRows, row)
 				} else {
-					if options.RefuseLocked {
-						return editplan.Plan{}, nil, skipped, PinnedPackageError{Package: packageID, Version: installed.Requested, Owner: owner}
-					}
-					if options.SkipLocked {
-						skipped++
-						skippedRows = append(skippedRows, PlanRow{Operation: PinnedSkipOperation, Package: packageID, Version: installed.Requested, Path: owner})
-						continue
-					}
-					if !rewritten {
-						return editplan.Plan{}, nil, skipped, fmt.Errorf("%s is pinned at %q, a range guget cannot rewrite; edit %s by hand to go past it", packageID, installed.Requested, filepath.Base(owner))
-					}
-				}
-				targetVersion = next
-			}
-			if declaration := project.Declarations[strings.ToLower(packageID)]; declaration.VersionSource == msbuild.VersionCentral || declaration.VersionSource == msbuild.VersionGlobal {
-				if err := centralFloatingAllowed(project, targetVersion); err != nil {
-					return editplan.Plan{}, nil, skipped, err
+					rows = append(rows, row)
 				}
 			}
-			appendOperation(projectedit.UpdateVersion, owner, "update version", targetVersion)
+			for _, e := range edits {
+				if _, seen := values[e.file]; !seen {
+					valueFiles = append(valueFiles, e.file)
+				}
+				values[e.file] = append(values[e.file], e.ValueEdit)
+			}
 		case "remove":
 			if installed == nil {
 				continue
@@ -314,6 +215,21 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 	if err != nil {
 		return editplan.Plan{}, nil, skipped, err
 	}
+	if len(valueFiles) > 0 {
+		changes := plan.Changes()
+		for _, file := range valueFiles {
+			change, err := projectedit.PlanSetValues(file, values[file])
+			if err != nil {
+				return editplan.Plan{}, nil, skipped, err
+			}
+			if !bytes.Equal(change.Before, change.After) {
+				changes = append(changes, change)
+			}
+		}
+		if plan, err = editplan.NewPlan(changes...); err != nil {
+			return editplan.Plan{}, nil, skipped, err
+		}
+	}
 	// The plan reports paths as given; rows name each owner by its
 	// resolved identity.
 	changed := make(map[string]bool)
@@ -321,15 +237,17 @@ func PlanPackageMutation(verb, packageID, version string, targets []MutationTarg
 		changed[projectedit.InputKey(path)] = true
 	}
 	actualRows := make([]PlanRow, 0, plan.Len())
+	seenRows := make(map[string]bool)
 	for _, row := range rows {
 		path, err := projectedit.CanonicalPath(row.Path)
 		if err != nil {
 			return editplan.Plan{}, nil, skipped, err
 		}
-		if changed[path] {
+		key := path + "\x00" + row.Operation + "\x00" + row.Version + "\x00" + row.Property
+		if changed[path] && !seenRows[key] {
 			row.Path = path
 			actualRows = append(actualRows, row)
-			delete(changed, path)
+			seenRows[key] = true
 		}
 	}
 	seenSkips := make(map[string]bool)
@@ -435,103 +353,6 @@ func declarationProblem(project *msbuild.ParsedProject, packageID string) error 
 	}
 	return nil
 }
-
-// evaluatedMutationProject resolves conditional imports for every framework.
-// Source edits still require a unique unconditional literal declaration.
-//
-// Under a plan cache (ecosystem.WithPlanCache) the project is evaluated
-// once for all the plans made under it: T plans a fix for each vulnerable
-// package of a project, and each would otherwise run MSBuild again on the
-// same unchanged files.
-func evaluatedMutationProject(ctx context.Context, project *msbuild.ParsedProject, packageID, verb string, runner msbuild.ProcessRunner) (*msbuild.ParsedProject, error) {
-	snapshot, err := evaluationSnapshot(ctx, project, runner)
-	if err != nil {
-		return nil, fmt.Errorf("%s requires MSBuild evaluation to establish active ownership: %w", project.FileName, EvaluationError{err})
-	}
-	if verb == "add" && snapshot.CentralPackageManagement != (ProjectCPMTarget(project) != "") {
-		return nil, fmt.Errorf("%s has evaluated central-package configuration that cannot be assigned to a unique add target safely", project.FileName)
-	}
-	copy := *project
-	copy.Packages = set.New[msbuild.PackageReference]()
-	copy.PackageSources = make(map[string]string)
-	var first *msbuild.PackageUse
-	for _, use := range snapshot.PackageUses {
-		if !strings.EqualFold(use.PackageID, packageID) {
-			continue
-		}
-		if !use.Edit.Supported || use.Implicit {
-			return nil, fmt.Errorf("%q in %s is read-only: %s", packageID, project.FileName, use.Edit.Reason)
-		}
-		if first != nil && (first.ReferenceOwner != use.ReferenceOwner || first.VersionOwner != use.VersionOwner || first.EvaluatedExpression != use.EvaluatedExpression) {
-			return nil, fmt.Errorf("%q in %s has different ownership or versions across target frameworks", packageID, project.FileName)
-		}
-		value := use
-		first = &value
-	}
-	if first != nil {
-		declaredOwner, declaredErr := projectedit.CanonicalPath(project.SourceFileForPackage(packageID))
-		evaluatedOwner, evaluatedErr := projectedit.CanonicalPath(first.VersionOwner)
-		if declaredErr != nil || evaluatedErr != nil || declaredOwner != evaluatedOwner || !sameMutationFile(project.ReferenceFileForPackage(packageID), first.ReferenceOwner) {
-			return nil, fmt.Errorf("evaluated ownership of %q in %s differs from declared discovery; this scope is read-only", packageID, project.FileName)
-		}
-		copy.Packages.Add(msbuild.PackageReference{Name: first.PackageID, Version: nugetversion.RequestedVersion(first.EvaluatedExpression), Requested: first.EvaluatedExpression, Locked: msbuild.IsExactLock(first.EvaluatedExpression), PrivateAssets: first.PrivateAssets, Global: first.Global})
-		copy.PackageSources[strings.ToLower(packageID)] = first.VersionOwner
-	}
-	return &copy, nil
-}
-
-// evaluationSnapshot is MSBuild's evaluation of project, once for every
-// plan under the same plan cache (ecosystem.WithPlanCache). The key holds
-// the revisions of the files static evaluation read, so a cache kept
-// across updates (ecosystem.KeptPlanCache) evaluates the project again once
-// any of them changes.
-func evaluationSnapshot(ctx context.Context, project *msbuild.ParsedProject, runner msbuild.ProcessRunner) (msbuild.ProjectSnapshot, error) {
-	return ecosystem.PlanCached(ctx, "nuget msbuild evaluation\x00"+project.FilePath+"\x00"+inputsFingerprint(project.InputRevisions), func() (msbuild.ProjectSnapshot, error) {
-		return (msbuild.MSBuildInspector{Runner: runner}).InspectProject(ctx, project.FilePath)
-	})
-}
-
-// inputsFingerprint is one hash of every path and revision in revisions.
-func inputsFingerprint(revisions map[string][sha256.Size]byte) string {
-	hash := sha256.New()
-	for _, path := range slices.Sorted(maps.Keys(revisions)) {
-		revision := revisions[path]
-		hash.Write([]byte(path))
-		hash.Write([]byte{0})
-		hash.Write(revision[:])
-	}
-	return hex.EncodeToString(hash.Sum(nil))
-}
-
-// prepareEvaluations evaluates projects side by side, a few at a time, for
-// the plans under ctx's plan cache to use. Each evaluation is a dotnet
-// process that mostly waits on its own startup and one core, so a handful
-// at once finish in about the time of one.
-func prepareEvaluations(ctx context.Context, projects []*msbuild.ParsedProject, runner msbuild.ProcessRunner) {
-	limit := make(chan struct{}, min(runtime.NumCPU(), maxParallelEvaluations))
-	var wg sync.WaitGroup
-	for _, project := range projects {
-		wg.Add(1)
-		limit <- struct{}{}
-		go func() {
-			defer func() { <-limit; wg.Done() }()
-			evaluationSnapshot(ctx, project, runner) // a failure is reported where it is used
-		}()
-	}
-	wg.Wait()
-}
-
-// appendProject appends project to projects unless one at its path is
-// there already.
-func appendProject(projects []*msbuild.ParsedProject, project *msbuild.ParsedProject) []*msbuild.ParsedProject {
-	if slices.ContainsFunc(projects, func(p *msbuild.ParsedProject) bool { return p.FilePath == project.FilePath }) {
-		return projects
-	}
-	return append(projects, project)
-}
-
-// maxParallelEvaluations bounds the dotnet processes one plan starts at once.
-const maxParallelEvaluations = 8
 
 func supportedMutationOwner(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {

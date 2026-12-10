@@ -14,7 +14,6 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
-	"github.com/nulifyer/guget/internal/toolrun"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
@@ -145,12 +144,6 @@ type ecoState struct {
 	filter ecosystem.ID
 	// refreshing counts the lockfile commands r is running.
 	refreshing int
-	// plans keeps what updates, adds and removals learn while planning,
-	// NuGet's MSBuild evaluation of a project, from one to the next until
-	// files may change: a write, a command, or a reload drops it
-	// (forgetPlans). Pressing u again on an update MSBuild evaluation
-	// refused then answers at once.
-	plans *ecosystem.KeptPlanCache
 	// edited are the dependencies edited since each lockfile's last update.
 	edited pendingChanges
 	// moves are the updates inside a declared spec that wait for the
@@ -248,31 +241,13 @@ type ecosystemAssessedMsg struct {
 }
 
 // newTUIAdapters are the adapters the TUI loads projects with, in section
-// order: NuGet's, given a runner for the dotnet commands the TUI runs (an
-// edit static evaluation cannot place, and T's dotnet package list), then
-// every other ecosystem's.
+// order: NuGet's, then every other ecosystem's.
 func newTUIAdapters() []ecosystem.Adapter {
 	var adapters []ecosystem.Adapter
 	if ecosystemEnabled(ecosystem.NuGet) {
-		adapters = append(adapters, nuget.New(nuget.Options{Runner: toolrunRunner{}}))
+		adapters = append(adapters, nuget.New(nuget.Options{}))
 	}
 	return append(adapters, newEcosystemAdapters()...)
-}
-
-// toolrunRunner runs the dotnet commands the NuGet adapter asks for through
-// toolrun, under the tool-timeout setting the context carries, logging
-// them as every other tool the TUI starts.
-type toolrunRunner struct{}
-
-func (toolrunRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	run := toolrun.Run(ctx, toolrun.Command{Argv: append([]string{name}, args...)}, toolrun.Options{Label: "Running " + name, Capture: true})
-	if run.Err != nil {
-		if tail := strings.TrimSpace(strings.Join(run.Tail, "\n")); tail != "" {
-			return run.Output, fmt.Errorf("%s: %w", tail, run.Err)
-		}
-		return run.Output, run.Err
-	}
-	return run.Output, nil
 }
 
 // startEcosystemLoad loads every adapter's projects from the files a scan

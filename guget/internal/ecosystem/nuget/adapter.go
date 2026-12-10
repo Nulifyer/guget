@@ -20,25 +20,18 @@ import (
 	"github.com/nulifyer/guget/internal/edit"
 )
 
-// Options configure an Adapter.
-type Options struct {
-	// Runner runs dotnet for the operations that need MSBuild's own answer:
-	// an edit whose owning file static evaluation cannot establish, and
-	// Graph, which reads the restored graph with dotnet package list. Nil
-	// means the adapter never starts a process; those operations then
-	// refuse, saying why. Load never uses it.
-	Runner msbuild.ProcessRunner
-}
+// Options configure an Adapter. There are none yet.
+type Options struct{}
 
 // Adapter is NuGet behind the ecosystem contract, for PackageReference
 // projects (.csproj, .fsproj, .vbproj).
 //
 // Load reads projects with the static MSBuild evaluator
-// (msbuild.ParseCsproj), the TUI's reader: it never starts MSBuild or any
-// other process, and never runs anything a project file names. Projects
-// whose declarations depend on what static evaluation cannot decide are
-// still listed; their declarations that cannot be edited without MSBuild
-// evaluation say so in Edit, unless Options.Runner allows evaluation.
+// (msbuild.ParseCsproj): it never starts MSBuild or any other process, and
+// never runs anything a project file names. Nothing but restore, which the
+// user starts, runs dotnet: an update edits the text that sets the version
+// wherever it is written (planVersionSites), and Graph reads the last
+// restore's project.assets.json.
 //
 // Assess uses each project's own NuGet configuration (NuGet.Config files
 // and RestoreSources), with package source mapping deciding which sources
@@ -392,7 +385,7 @@ func (a *Adapter) project(p *msbuild.ParsedProject, sources nugetconfig.Workspac
 	refs := p.Packages.ToSlice()
 	sort.Slice(refs, func(i, j int) bool { return strings.ToLower(refs[i].Name) < strings.ToLower(refs[j].Name) })
 	for _, ref := range refs {
-		out.Dependencies = append(out.Dependencies, a.reference(p, ref))
+		out.Dependencies = append(out.Dependencies, a.references(p, ref)...)
 	}
 	for _, download := range p.Downloads {
 		dep := ecosystem.Dependency{
@@ -436,6 +429,32 @@ func projectInputs(p *msbuild.ParsedProject, sources nugetconfig.Workspace) []st
 	return slices.Compact(inputs)
 }
 
+// references describes one PackageReference or GlobalPackageReference: one
+// declaration, or one for each set of target frameworks that reads its
+// version from different places (versionGroups), so that each is assessed
+// and updated against its own frameworks.
+func (a *Adapter) references(p *msbuild.ParsedProject, ref msbuild.PackageReference) []ecosystem.Dependency {
+	groups := versionGroups(p, ref.Name)
+	if len(groups) < 2 {
+		return []ecosystem.Dependency{a.reference(p, ref)}
+	}
+	deps := make([]ecosystem.Dependency, 0, len(groups))
+	for _, group := range groups {
+		site := group.Sites[0]
+		declared := ref
+		declared.Requested, declared.Version, declared.Locked = site.Text, nugetversion.RequestedVersion(site.Text), msbuild.IsExactLock(site.Text)
+		dep := a.reference(p, declared)
+		dep.Condition = frameworkCondition(group.Frameworks)
+		dep.VersionOwner = site.File
+		if dep.Via == "" || dep.Via == ecosystem.ViaImport {
+			// Each framework's declaration is its own entry in the file.
+			dep.VersionRef = dep.Condition
+		}
+		deps = append(deps, dep)
+	}
+	return deps
+}
+
 // reference describes one PackageReference or GlobalPackageReference.
 func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReference) ecosystem.Dependency {
 	key := strings.ToLower(ref.Name)
@@ -470,6 +489,11 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "overrides the central version"})
 		}
 	}
+	if declaration.Property != "" {
+		// Every declaration taking its version from the property moves
+		// with it.
+		dep.Via, dep.VersionRef = ecosystem.ViaProperty, declaration.Property
+	}
 	if ref.PrivateAssets != "" && !ref.Global {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Private assets", Text: ref.PrivateAssets})
 	}
@@ -479,44 +503,34 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 	if declaration.Problem != "" {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Restore error", Text: declaration.Problem})
 	}
-	dep.Edit = a.editSupport(p, ref.Name, declaration)
+	dep.Edit = UpdateSupport(p, ref.Name)
 	return dep
 }
 
-// editSupport says whether UpdateVersion can change the reference's
-// version, by the rules PlanPackageMutation applies, without running
-// MSBuild unless Options.Runner allows it.
-func (a *Adapter) editSupport(p *msbuild.ParsedProject, name string, declaration msbuild.PackageDeclaration) ecosystem.EditSupport {
+// UpdateSupport says whether an update can change the version of p's
+// reference to name, by the rules PlanPackageMutation applies: a restore
+// error is refused, and so is a version no file writes literally.
+func UpdateSupport(p *msbuild.ParsedProject, name string) ecosystem.EditSupport {
+	declaration := p.Declarations[strings.ToLower(name)]
 	if err := declarationProblem(p, name); err != nil {
 		return ecosystem.EditSupport{Reason: err.Error()}
 	}
 	if declaration.Problem != "" {
 		return ecosystem.EditSupport{Reason: declaration.Problem}
 	}
-	if owner := p.SourceFileForPackage(name); !supportedMutationOwner(owner) {
-		return ecosystem.EditSupport{Reason: "the version is set in " + filepath.Base(owner) + "; guget edits only project and .props files"}
+	versions := p.Versions[strings.ToLower(name)]
+	if versions.Unwritten != "" {
+		return ecosystem.EditSupport{Reason: UnwrittenVersionError{Package: name, Project: p.FileName, Reason: versions.Unwritten}.Error()}
 	}
-	if p.RequiresEvaluation && a.opts.Runner == nil && !CanEditLiteralDeclaration(p, name) {
-		return ecosystem.EditSupport{Reason: errNeedsEvaluation.Error()}
+	if len(versions.Sites) == 0 {
+		return ecosystem.EditSupport{Reason: "no version is written for " + name + " in " + p.FileName + " or the files it imports"}
+	}
+	for _, site := range versions.Sites {
+		if !editableVersionFile(site.File) {
+			return ecosystem.EditSupport{Reason: "the version is set in " + filepath.Base(site.File) + "; guget edits versions in project, .props and .targets files"}
+		}
 	}
 	return ecosystem.EditSupport{Supported: true}
-}
-
-var errNeedsEvaluation = errors.New("static evaluation cannot establish which file sets the version, and finding it needs MSBuild evaluation, which this NuGet adapter does not run")
-
-// noRunner refuses every command, so a plan that would need MSBuild
-// evaluation fails instead of starting a process.
-type noRunner struct{}
-
-func (noRunner) Run(context.Context, string, ...string) ([]byte, error) {
-	return nil, errNeedsEvaluation
-}
-
-func (a *Adapter) runner() msbuild.ProcessRunner {
-	if a.opts.Runner == nil {
-		return noRunner{}
-	}
-	return a.opts.Runner
 }
 
 // onlySourceFor is the URL and name of the one source every project at
@@ -573,40 +587,13 @@ func (a *Adapter) parsedProject(project ecosystem.Project) (*msbuild.ParsedProje
 	return a.readAgain(project)
 }
 
-// PrepareUpdates evaluates with MSBuild, side by side, the projects whose
-// update of refs static evaluation cannot settle, so that UpdateVersion of
-// each under the same plan cache (ecosystem.WithPlanCache) waits for one
-// evaluation round instead of one per project. It reads the projects again,
-// as UpdateVersion does, and does nothing without a Runner or with fewer
-// than two projects to evaluate.
-func (a *Adapter) PrepareUpdates(ctx context.Context, refs []ecosystem.DependencyRef) {
-	if a.opts.Runner == nil {
-		return
-	}
-	unmodeled := msbuild.UnmodeledMSBuildImports() != ""
-	var projects []*msbuild.ParsedProject
-	for _, ref := range refs {
-		if ref.Dep < 0 || ref.Dep >= len(ref.Project.Dependencies) {
-			continue
-		}
-		parsed, err := a.readAgain(ref.Project)
-		if err != nil || !parsed.RequiresEvaluation {
-			continue
-		}
-		if unmodeled || !CanEditLiteralDeclaration(parsed, ref.Project.Dependencies[ref.Dep].Name) {
-			projects = appendProject(projects, parsed)
-		}
-	}
-	if len(projects) > 1 {
-		prepareEvaluations(ctx, projects, a.opts.Runner)
-	}
-}
-
 // UpdateVersion plans changing project.Dependencies[dep]'s version, with
 // the checks the TUI's update makes (PlanPackageMutation): restore errors,
 // supported owners, central floating versions. It reads the project again,
-// so the plan reflects the files as they are now. The editor keeps an exact
-// pin's brackets. It never runs MSBuild unless Options.Runner allows it.
+// so the plan reflects the files as they are now, and edits the text that
+// sets the version wherever it is written: the reference, the central
+// PackageVersion, or the property the version comes from. The editor keeps
+// an exact pin's brackets. It runs nothing.
 //
 // A file that holds the version for projects with different NuGet source
 // scopes (a Directory.Packages.props shared by projects with different
@@ -619,7 +606,7 @@ func (a *Adapter) PrepareUpdates(ctx context.Context, refs []ecosystem.Dependenc
 // the last Load, applying the update refuses with edit.ErrStale instead of
 // writing a version chosen from what is no longer there.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
-	change, err := a.editVersion(ctx, project, dep, version)
+	changes, err := a.editVersion(ctx, project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
@@ -627,7 +614,7 @@ func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, 
 	if problem := a.sharedOwnerProblem(ctx, project, d.Name, version); problem != "" {
 		return ecosystem.Update{}, errors.New(problem)
 	}
-	return ecosystem.Update{Changes: append([]edit.Change{change}, a.guards(project, d.Name)...)}, nil
+	return ecosystem.Update{Changes: append(changes, a.guards(project, d.Name)...)}, nil
 }
 
 // sharedOwnerProblem refuses version when a file the update writes is
@@ -712,35 +699,33 @@ func (a *Adapter) inputGuards(projects []*msbuild.ParsedProject) []edit.Change {
 	return out
 }
 
-// editVersion is UpdateVersion's manifest edit.
-func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, dep int, version string) (edit.Change, error) {
+// editVersion is UpdateVersion's manifest edits: one per file the
+// declaration's version is written in.
+func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, dep int, version string) ([]edit.Change, error) {
 	if dep < 0 || dep >= len(project.Dependencies) {
-		return edit.Change{}, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
+		return nil, fmt.Errorf("no dependency %d in %s", dep, project.Manifest)
 	}
 	d := project.Dependencies[dep]
 	if d.Role == ecosystem.RoleDownload {
-		return edit.Change{}, errors.New(d.Edit.Reason)
+		return nil, errors.New(d.Edit.Reason)
 	}
 	parsed, err := a.readAgain(project)
 	if err != nil {
-		return edit.Change{}, err
+		return nil, err
 	}
-	plan, _, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{{Project: parsed}}, MutationOptions{
-		Context:         ctx,
-		StaticOwnership: true,
-		Runner:          a.runner(),
-	})
+	target := MutationTarget{Project: parsed, Frameworks: declarationFrameworks(parsed, d)}
+	if d.Condition != "" && target.Frameworks == nil {
+		return nil, fmt.Errorf("%s no longer declares %s for %s; reload", parsed.FileName, d.Name, d.Condition)
+	}
+	plan, _, _, err := PlanPackageMutation("update", d.Name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
 	if err != nil {
-		return edit.Change{}, err
+		return nil, err
 	}
 	changes := plan.Changes()
-	switch len(changes) {
-	case 0:
-		return edit.Change{}, fmt.Errorf("%s is already at %s in %s", d.Name, version, filepath.Base(d.VersionOwner))
-	case 1:
-		return changes[0], nil
+	if len(changes) == 0 {
+		return nil, fmt.Errorf("%s is already at %s in %s", d.Name, version, filepath.Base(d.VersionOwner))
 	}
-	return edit.Change{}, fmt.Errorf("updating %s in %s changes %d files", d.Name, project.Manifest, len(changes))
+	return changes, nil
 }
 
 func findReference(project *msbuild.ParsedProject, name string) (msbuild.PackageReference, bool) {

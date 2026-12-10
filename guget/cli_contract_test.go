@@ -18,45 +18,17 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 )
 
-// fakeDotnet answers the dotnet invocations made by list and show: SDK
-// version, MSBuild evaluation, and the restored package graph. A nil map entry
-// fails that call, so tests never depend on an installed SDK.
-type fakeDotnet struct {
-	msbuild map[string]string // project path -> MSBuild JSON
-	graph   map[string]string // project path -> package-list JSON
-	calls   []string
-}
-
-func (f *fakeDotnet) Run(_ context.Context, name string, args ...string) ([]byte, error) {
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
-	switch {
-	case len(args) > 0 && args[0] == "--version":
-		return []byte("10.0.100\n"), nil
-	case len(args) > 1 && args[0] == "msbuild":
-		if data, ok := f.msbuild[args[1]]; ok {
-			return []byte(data), nil
-		}
-	case len(args) > 3 && args[0] == "package":
-		if data, ok := f.graph[args[3]]; ok {
-			return []byte(data), nil
-		}
-	}
-	return nil, errors.New("dotnet unavailable in test")
-}
-
 func runCLIWith(t *testing.T, runtime *cliRuntime, args ...string) (ExitCode, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	runtime.stdout, runtime.stderr = &stdout, &stderr
-	if runtime.runner == nil {
-		runtime.runner = &fakeDotnet{}
-	}
 	code := runtime.dispatch(context.Background(), args)
 	return code, stdout.String(), stderr.String()
 }
 
 func runHermetic(t *testing.T, args ...string) (ExitCode, string, string) {
 	t.Helper()
+	noDotnet(t)
 	return runCLIWith(t, &cliRuntime{refresh: hermeticRefresh()}, args...)
 }
 
@@ -249,16 +221,16 @@ func TestRenderTemplatesAndTables(t *testing.T) {
 }
 
 func TestInvalidFormatIsRejectedBeforeWorkspaceWork(t *testing.T) {
-	runner := &fakeDotnet{}
+	calls := noDotnet(t)
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	for _, format := range []string{"{{.pacakge}}", "{{.package", "yaml"} {
-		code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", missing, "--format", format)
+		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", missing, "--format", format)
 		if code != ExitUsage || stdout != "" || !strings.Contains(stderr, "--format") {
 			t.Fatalf("format=%q code=%d stdout=%q stderr=%q", format, code, stdout, stderr)
 		}
 	}
-	if len(runner.calls) != 0 {
-		t.Fatalf("format validation ran dotnet: %v", runner.calls)
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("format validation ran dotnet: %v", ran)
 	}
 	// A dry run's template fields are plan rows; the result document's fields
 	// are rejected there.
@@ -399,7 +371,7 @@ func TestExitCodeMapping(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		var stdout, stderr bytes.Buffer
-		runtime := &cliRuntime{stdout: &stdout, stderr: &stderr, newService: service, runner: &fakeDotnet{}}
+		runtime := &cliRuntime{stdout: &stdout, stderr: &stderr, newService: service}
 		code := runtime.dispatch(ctx, []string{"search", "Example", "--project", root, "--timeout", "1h"})
 		if code != ExitInterrupted || !strings.Contains(stderr.String(), "interrupted") {
 			t.Fatalf("code=%d stderr=%s", code, stderr.String())
@@ -438,12 +410,22 @@ func TestExitCodeMapping(t *testing.T) {
 			t.Fatalf("code=%d", code)
 		}
 	})
-	t.Run("evaluation unavailable", func(t *testing.T) {
-		evaluated := t.TempDir()
-		path := writeCLIProject(t, evaluated, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
-		code, _, stderr := runHermetic(t, "update", "Example", "--project", evaluated, "--file", path, "--version", "2.0.0")
-		if code != ExitWorkspace || !strings.Contains(stderr, "requires MSBuild evaluation") {
-			t.Fatalf("code=%d stderr=%s", code, stderr)
+	t.Run("SDK project needs no dotnet", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeCLIProject(t, dir, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+		code, _, stderr := runHermetic(t, "update", "Example", "--project", dir, "--file", path, "--version", "2.0.0")
+		if data, _ := os.ReadFile(path); code != ExitSuccess || !strings.Contains(string(data), `Version="2.0.0"`) {
+			t.Fatalf("code=%d stderr=%s project=%s", code, stderr, data)
+		}
+	})
+	t.Run("computed version", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeCLIProject(t, dir, "Computed", `<Project><PropertyGroup><ExampleVersion>$([System.String]::Copy('1.0.0'))</ExampleVersion></PropertyGroup><ItemGroup><PackageReference Include="Example" Version="$(ExampleVersion)" /></ItemGroup></Project>`)
+		before, _ := os.ReadFile(path)
+		code, _, stderr := runHermetic(t, "update", "Example", "--project", dir, "--file", path, "--version", "2.0.0")
+		after, _ := os.ReadFile(path)
+		if code != ExitRefused || !strings.Contains(stderr, "is not written in any file guget can edit") || !bytes.Equal(before, after) {
+			t.Fatalf("code=%d stderr=%s project=%s", code, stderr, after)
 		}
 	})
 }
@@ -463,17 +445,18 @@ func TestShowUnreferencedPackageIsEmptySuccess(t *testing.T) {
 
 func TestListRowsAreCompleteAndSortedInBothModes(t *testing.T) {
 	root := t.TempDir()
-	evaluatedProject := writeCLIProject(t, root, "Evaluated", `<Project><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="zeta" Version="1.0.0" /><PackageReference Include="Alpha" Version="2.0.0" /></ItemGroup></Project>`)
-	writeCLIProject(t, root, "Fallback", `<Project><PropertyGroup><TargetFrameworks>net9.0;net8.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="Alpha" Version="2.0.0" /></ItemGroup></Project>`)
-	evaluation := func(framework string) string {
-		return fmt.Sprintf(`{"Properties":{"TargetFramework":%q,"TargetFrameworks":"net8.0;net9.0"},"Items":{"PackageReference":[{"Identity":"zeta","Version":"1.0.0","DefiningProjectFullPath":%q},{"Identity":"Alpha","Version":"2.0.0","DefiningProjectFullPath":%q}]}}`, framework, evaluatedProject, evaluatedProject)
-	}
-	runner := &fakeDotnet{msbuild: map[string]string{evaluatedProject: evaluation("")}, graph: map[string]string{
-		evaluatedProject: `{"version":1,"projects":[{"path":"x","frameworks":[{"framework":"net8.0","topLevelPackages":[{"id":"Alpha","requestedVersion":"2.0.0","resolvedVersion":"2.0.0"},{"id":"zeta","requestedVersion":"1.0.0","resolvedVersion":"1.0.0"}]},{"framework":"net9.0","topLevelPackages":[{"id":"Alpha","requestedVersion":"2.0.0","resolvedVersion":"2.0.0"},{"id":"zeta","requestedVersion":"1.0.0","resolvedVersion":"1.0.0"}]}]}]}`,
-	}}
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--format", "jsonl")
-	if code != ExitPartial || !strings.Contains(stderr, "Fallback.csproj: MSBuild evaluation unavailable") {
+	restoredProject := writeCLIProject(t, root, "Restored", `<Project><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="zeta" Version="1.0.0" /><PackageReference Include="Alpha" Version="2.0.0" /></ItemGroup></Project>`)
+	writeCLIProject(t, root, "Unrestored", `<Project><PropertyGroup><TargetFrameworks>net9.0;net8.0</TargetFrameworks></PropertyGroup><ItemGroup><PackageReference Include="Alpha" Version="2.0.0" /></ItemGroup></Project>`)
+	refs := map[string]string{"Alpha": "2.0.0", "zeta": "1.0.0"}
+	libraries := map[string]map[string]string{"Alpha/2.0.0": nil, "zeta/1.0.0": nil}
+	writeAssetsFile(t, restoredProject, assetsTarget{"net8.0", refs, libraries}, assetsTarget{"net9.0", refs, libraries})
+	calls := noDotnet(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--format", "jsonl")
+	if code != ExitPartial || !strings.Contains(stderr, "Unrestored.csproj: resolved versions unavailable") || !strings.Contains(stderr, "Restore it with:") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("list ran dotnet: %v", ran)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	var got []string
@@ -490,12 +473,12 @@ func TestListRowsAreCompleteAndSortedInBothModes(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %s %v %v", row["package"], row["project"], row["targetFramework"], row["resolvedVersion"]))
 	}
 	want := []string{
-		"Alpha Evaluated.csproj net8.0 2.0.0",
-		"Alpha Evaluated.csproj net9.0 2.0.0",
-		"Alpha Fallback.csproj net8.0 <nil>",
-		"Alpha Fallback.csproj net9.0 <nil>",
-		"zeta Evaluated.csproj net8.0 1.0.0",
-		"zeta Evaluated.csproj net9.0 1.0.0",
+		"Alpha Restored.csproj net8.0 2.0.0",
+		"Alpha Restored.csproj net9.0 2.0.0",
+		"Alpha Unrestored.csproj net8.0 <nil>",
+		"Alpha Unrestored.csproj net9.0 <nil>",
+		"zeta Restored.csproj net8.0 1.0.0",
+		"zeta Restored.csproj net9.0 1.0.0",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -644,7 +627,6 @@ func TestUpdateSkipsAndRefusesExactPins(t *testing.T) {
 func TestAllScopeIgnoresUnrelatedProjects(t *testing.T) {
 	root := t.TempDir()
 	referencing := writeCLIProject(t, root, "App", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
-	// An SDK project needs MSBuild evaluation, which the fake runner refuses.
 	writeCLIProject(t, root, "Unrelated", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Other" Version="1.0.0" /></ItemGroup></Project>`)
 	for _, verb := range []string{"update", "remove"} {
 		args := []string{verb, "Example", "--all", "--project", root, "--dry-run", "--format", "json"}

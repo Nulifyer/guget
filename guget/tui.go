@@ -381,9 +381,6 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case writeResultMsg:
 		m.actionKey, m.actionTitle = m.saveKey, m.saveTitle
 		m.ctx.Saving = false
-		if msg.written > 0 || len(msg.moves) > 0 || msg.err != nil {
-			m.forgetPlans()
-		}
 		if msg.err == nil {
 			// Moves inside the declared spec wait for the project's
 			// restore; nothing runs a tool until r or R.

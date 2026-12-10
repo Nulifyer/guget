@@ -388,7 +388,6 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 		m.eco.moves = m.eco.moves.without(it.eco, it.name, refManifests(it.up.edited))
 	}
 	s.writing = true
-	m.forgetPlans()
 	m.ctx.Saving = true
 	m.savingSince = m.timeNow()
 	m.saveKey = key

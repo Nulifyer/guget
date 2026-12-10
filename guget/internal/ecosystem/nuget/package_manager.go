@@ -19,7 +19,6 @@ import (
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/set"
-	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // scope is one project's source configuration: its scope indexes in the
@@ -276,9 +275,8 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 // in. A ProjectReference is a Local node. Each package's Source is the one
 // source package source mapping lets the project get it from, as Load
 // gives a declaration's, so a privately mapped package is never labelled
-// with a public source. When the assets file is missing and Options.Runner
-// allows it, dotnet package list (which has no edges) is read instead; a
-// project neither can read is not restored (NotRestoredError).
+// with a public source. A project without the file is not restored
+// (NotRestoredError).
 func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	if err := ctx.Err(); err != nil {
 		return ecosystem.Graph{}, err
@@ -296,22 +294,10 @@ func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosyst
 		if !errors.Is(err, fs.ErrNotExist) {
 			return ecosystem.Graph{}, err
 		}
-		if a.opts.Runner != nil {
-			g, listErr := a.listedGraph(ctx, project)
-			if listErr == nil {
-				return g, nil
-			}
-			// dotnet that hung or was stopped says so; any other failure
-			// (no SDK, no restore) is the missing assets file's.
-			var timeout *toolrun.TimeoutError
-			if ctx.Err() != nil || errors.As(listErr, &timeout) {
-				return ecosystem.Graph{}, listErr
-			}
-		}
-		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s is not restored: %s does not exist", parsed.FileName, a.shownPath(project, path)), FromAssets: true}
+		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("%s is not restored: %s does not exist", parsed.FileName, a.shownPath(project, path))}
 	}
 	if stale := staleAssets(parsed, data); stale != "" {
-		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale), FromAssets: true}
+		return ecosystem.Graph{}, &NotRestoredError{Problems: fmt.Sprintf("the restore of %s is out of date: %s", parsed.FileName, stale)}
 	}
 	graph, err := assetsGraph(path, data)
 	if err != nil {
@@ -344,28 +330,6 @@ func (a *Adapter) fillGraphSources(project ecosystem.Project, graph *ecosystem.G
 		}
 		graph.Nodes[i].Source, _ = onlySourceFor(s.sources.Mapping, s.sources.Sources, []string{s.project.FilePath}, node.Name)
 	}
-}
-
-// listedGraph reads the restored graph with dotnet package list, which
-// lists each framework's packages without edges.
-func (a *Adapter) listedGraph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
-	uses, err := (NuGetGraphInspector{Runner: a.opts.Runner}).ResolveProject(ctx, project.Manifest, true)
-	if err != nil {
-		return ecosystem.Graph{}, err
-	}
-	graph := ecosystem.Graph{From: "dotnet package list"}
-	seen := make(map[string]int)
-	for _, use := range uses {
-		key := strings.ToLower(use.PackageID) + "@" + use.ResolvedVersion
-		if at, ok := seen[key]; ok {
-			graph.Nodes[at].Direct = graph.Nodes[at].Direct || use.Direct
-			continue
-		}
-		seen[key] = len(graph.Nodes)
-		graph.Nodes = append(graph.Nodes, ecosystem.GraphNode{Name: use.PackageID, Version: use.ResolvedVersion, Direct: use.Direct})
-	}
-	a.fillGraphSources(project, &graph)
-	return graph, nil
 }
 
 // Registries are the sources the project restores from, nuget.org first,
@@ -488,10 +452,7 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 		}
 		target.AddTarget = found
 	}
-	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{
-		Context: ctx,
-		Runner:  a.runner(),
-	})
+	plan, _, _, err := PlanPackageMutation("add", name, version, []MutationTarget{target}, MutationOptions{Context: ctx})
 	if err != nil {
 		return nil, err
 	}
@@ -525,20 +486,14 @@ func (a *Adapter) RemoveDependency(ctx context.Context, project ecosystem.Projec
 		// that imports it.
 		plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
 			Context:         ctx,
-			StaticOwnership: true,
 			RemoveInherited: true,
-			Runner:          a.runner(),
 		})
 		if err != nil {
 			return nil, err
 		}
 		return changesOf(plan, "removing "+d.Name)
 	}
-	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{
-		Context:         ctx,
-		StaticOwnership: true,
-		Runner:          a.runner(),
-	})
+	plan, _, _, err := PlanPackageMutation("remove", d.Name, "", []MutationTarget{{Project: parsed}}, MutationOptions{Context: ctx})
 	if err != nil {
 		return nil, err
 	}

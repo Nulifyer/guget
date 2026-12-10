@@ -80,8 +80,6 @@ func (m *App) startToolJob(title string, total int, command, target string) (*to
 	if parent == nil {
 		parent = context.Background()
 	}
-	// A command can change what an update's plan read.
-	m.forgetPlans()
 	action := m.actionFor(title)
 	action.Hold()
 	ctx, cancel := context.WithCancel(history.WithAction(parent, action))

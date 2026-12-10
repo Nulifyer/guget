@@ -1,7 +1,6 @@
 package projectedit
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -25,9 +24,6 @@ func TestConditionalSourceIsReadOnly(t *testing.T) {
 		`<Project><ItemGroup><PackageReference Condition="'$(TargetFramework)' == 'net8.0'" Include="Example" Version="1.0.0" /></ItemGroup></Project>`,
 	} {
 		path := writeProject(t, "App.csproj", content)
-		if _, err := PlanUpdatePackageVersion(path, "Example", "2.0.0"); err == nil {
-			t.Fatal("conditional update accepted")
-		}
 		if _, err := PlanRemovePackageReference(path, "Example"); err == nil {
 			t.Fatal("conditional removal accepted")
 		}
@@ -42,12 +38,5 @@ func TestChildVersionOverrideTakesPrecedenceOverVersionAttribute(t *testing.T) {
 	version, err := LiteralVersion(path, "Example")
 	if err != nil || version != "2.0.0" {
 		t.Fatalf("version=%q err=%v", version, err)
-	}
-	change, err := PlanUpdatePackageVersion(path, "Example", "3.0.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(change.After), `Version="1.0.0"`) || !strings.Contains(string(change.After), `<VersionOverride>3.0.0</VersionOverride>`) {
-		t.Fatalf("result=%s", change.After)
 	}
 }

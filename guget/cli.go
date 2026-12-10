@@ -303,9 +303,6 @@ type cliRuntime struct {
 	stderr     io.Writer
 	newService func(context.Context, nugetconfig.Source) (*feed.NugetService, error)
 	runCommand func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error
-	// runner runs dotnet for MSBuild evaluation and package graphs; nil runs
-	// the real SDK. Tests inject a fake.
-	runner msbuild.ProcessRunner
 	// refresh runs one lockfile update; nil runs the package manager.
 	// Tests inject a fake.
 	refresh func(context.Context, lockfileRefresh, io.Writer) error
@@ -931,15 +928,14 @@ const nugetTransitiveEditReason = "transitive packages are resolved, not directl
 
 // nugetAssetsGraphs are the restored graphs of the snapshot's projects, by
 // project file, read from the project.assets.json files the last restore
-// wrote, as T and why read them. A project whose assets file is missing or
-// out of date has none; its transitive rows come from dotnet package list,
-// without paths, as before.
-func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) map[string]ecosystem.Graph {
+// wrote, as T and why read them, and for each project without one, why:
+// its assets file is missing or out of date (nuget.NotRestoredError).
+func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) (map[string]ecosystem.Graph, map[string]error) {
+	graphs := make(map[string]ecosystem.Graph)
+	failures := make(map[string]error)
 	if len(snapshot.ParsedProjects) == 0 {
-		return nil
+		return graphs, failures
 	}
-	// Without a Runner the adapter reads the assets file only; dotnet
-	// package list stays the caller's fallback.
 	adapter := nuget.New(nuget.Options{})
 	adapter.UseParsed(snapshot.nugetSources(), snapshot.ParsedProjects...)
 	files := make([]string, len(snapshot.ParsedProjects))
@@ -947,16 +943,17 @@ func nugetAssetsGraphs(ctx context.Context, snapshot *workspaceSnapshot) map[str
 		files[i] = project.FilePath
 	}
 	loaded, _ := adapter.Load(snapshot.ProjectDir, files)
-	graphs := make(map[string]ecosystem.Graph)
 	for _, project := range loaded {
 		if project.Imported || ctx.Err() != nil {
 			continue
 		}
 		if g, err := adapter.Graph(ctx, project); err == nil {
 			graphs[project.Manifest] = g
+		} else {
+			failures[project.Manifest] = err
 		}
 	}
-	return graphs
+	return graphs, failures
 }
 
 // nugetTransitiveRows are the rows of the packages project gets only
@@ -995,125 +992,101 @@ func nugetTransitiveRows(project *msbuild.ParsedProject, g ecosystem.Graph, matc
 	return rows
 }
 
-// packageRows inspects each project with MSBuild and the restored package
-// graph, falling back to declared references when evaluation is unavailable.
-// partial reports that some requested data could not be produced.
+// packageRows lists each project's packages from its files: one row for
+// each package and target framework, as static evaluation reads them for
+// each evaluation restore makes (msbuild.ParsedProject.Uses), with the
+// version each one resolved to in the project.assets.json the last restore
+// wrote. A project that was never restored, or whose restore is out of
+// date, has no resolved versions. It runs no process. partial reports that
+// some requested data could not be produced.
 func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapshot, onlyPackage string, includeTransitive bool) (rows []cliPackageRow, warnings []string, partial bool) {
 	rows = make([]cliPackageRow, 0)
 	warnings = make([]string, 0)
 	paths := newPathDisplay(snapshot)
-	inspector := msbuild.MSBuildInspector{Runner: r.runner}
-	graph := nuget.NuGetGraphInspector{Runner: r.runner}
 	matches := func(id string) bool { return onlyPackage == "" || strings.EqualFold(id, onlyPackage) }
-	var assets map[string]ecosystem.Graph
-	if includeTransitive {
-		assets = nugetAssetsGraphs(ctx, snapshot)
-	}
+	graphs, graphErrs := nugetAssetsGraphs(ctx, snapshot)
 	for _, project := range snapshot.ParsedProjects {
 		if ctx.Err() != nil {
 			return rows, warnings, true
 		}
 		before := len(rows)
-		evaluated, evalErr := inspector.InspectProject(ctx, project.FilePath)
-		resolved, graphErr := graph.ResolveProject(ctx, project.FilePath, includeTransitive)
-		resolvedByKey := make(map[string]msbuild.PackageUse)
-		for _, use := range resolved {
-			resolvedByKey[packageUseKey(use.PackageID, use.TargetFramework, use.Direct)] = use
+		g, restored := graphs[project.FilePath]
+		frameworks := make([]string, 0, project.TargetFrameworks.Len())
+		for framework := range project.TargetFrameworks {
+			frameworks = append(frameworks, framework.String())
 		}
-		if evalErr == nil {
-			for _, use := range evaluated.PackageUses {
-				if !matches(use.PackageID) {
-					continue
+		sort.Strings(frameworks)
+		if len(frameworks) == 0 {
+			frameworks = []string{""}
+		}
+		resolvedIn := func(id, framework string) (string, bool) {
+			for _, node := range g.ForFramework(framework).Nodes {
+				if node.Direct && strings.EqualFold(node.Name, id) {
+					return node.Version, true
 				}
-				resolvedVersion := ""
-				if graphUse, ok := resolvedByKey[packageUseKey(use.PackageID, use.TargetFramework, true)]; ok {
-					resolvedVersion = graphUse.ResolvedVersion
+			}
+			return "", false
+		}
+		for _, use := range project.Uses {
+			if use.Implicit || !matches(use.ID) {
+				continue
+			}
+			uses := []string{use.Framework}
+			if use.Framework == "" {
+				// One evaluation for every framework of the project.
+				uses = frameworks
+			}
+			key := strings.ToLower(use.ID)
+			versionOwner := cmp.Or(use.VersionOwner, use.ReferenceOwner)
+			if versions := project.Versions[key]; len(versions.Sites) == 1 && versions.Unwritten == "" {
+				// The file an update writes: a property's, when the
+				// version comes from one.
+				versionOwner = versions.Sites[0].File
+			}
+			support := nuget.UpdateSupport(project, use.ID)
+			for _, framework := range uses {
+				row := newPackageRow(project, use.ID, framework)
+				row.RequestedExpression = stringPtr(use.Version)
+				resolved := ""
+				if restored {
+					version, found := resolvedIn(use.ID, framework)
+					if !found {
+						partial = true
+						warnings = append(warnings, fmt.Sprintf("%s: resolved version for %s (%s) is missing; restore metadata is incomplete", project.FileName, use.ID, framework))
+					}
+					resolved = version
 				}
-				if graphErr == nil && resolvedVersion == "" && !use.Implicit {
-					partial = true
-					warnings = append(warnings, fmt.Sprintf("%s: resolved version for %s (%s) is missing; restore metadata is incomplete", project.FileName, use.PackageID, use.TargetFramework))
-				}
-				row := newPackageRow(project, use.PackageID, use.TargetFramework)
-				row.RequestedExpression = stringPtr(use.EvaluatedExpression)
-				row.ResolvedVersion = stringPtr(resolvedVersion)
-				row.setOwners(paths.show(use.ReferenceOwner), paths.show(use.VersionOwner))
-				row.Direct, row.Implicit = true, use.Implicit
-				row.EditSupported, row.EditReason = use.Edit.Supported, stringPtr(use.Edit.Reason)
-				row.Locked = msbuild.IsExactLock(use.EvaluatedExpression)
-				row.Held = !row.Locked && nugetversion.Held(use.EvaluatedExpression)
+				row.ResolvedVersion = stringPtr(resolved)
+				row.setOwners(paths.show(use.ReferenceOwner), paths.show(versionOwner))
+				row.Direct = true
+				row.EditSupported, row.EditReason = support.Supported, stringPtr(support.Reason)
+				row.Locked = msbuild.IsExactLock(use.Version)
+				row.Held = !row.Locked && nugetversion.Held(use.Version)
 				row.Global, row.PrivateAssets = use.Global, stringPtr(use.PrivateAssets)
 				rows = append(rows, row)
 			}
-			for _, download := range evaluated.PackageDownloads {
-				if !matches(download.PackageID) {
-					continue
-				}
-				row := newPackageRow(project, download.PackageID, download.TargetFramework)
-				row.RequestedExpression = stringPtr(download.Version)
+		}
+		if restored {
+			rows = append(rows, restoredOnlyRows(project, g, frameworks, matches)...)
+		}
+		for _, download := range project.Downloads {
+			if !matches(download.Name) {
+				continue
+			}
+			for _, framework := range frameworks {
+				row := newPackageRow(project, download.Name, framework)
+				row.RequestedExpression = stringPtr(download.Requested)
 				row.setOwners(paths.show(download.Owner), paths.show(download.Owner))
 				row.EditReason = stringPtr(downloadEditReason)
-				row.Locked, row.Download = msbuild.IsExactLock(download.Version), true
+				row.Locked, row.Download = msbuild.IsExactLock(download.Requested), true
 				rows = append(rows, row)
 			}
-		} else {
-			frameworks := make([]string, 0, project.TargetFrameworks.Len())
-			for framework := range project.TargetFrameworks {
-				frameworks = append(frameworks, framework.String())
-			}
-			sort.Strings(frameworks)
-			if len(frameworks) == 0 {
-				frameworks = []string{""}
-			}
-			declared := 0
-			for ref := range project.Packages {
-				if !matches(ref.Name) {
-					continue
-				}
-				declared++
-				requested := ref.Requested
-				if requested == "" {
-					requested = ref.Version.String()
-				}
-				owner := paths.show(project.SourceFileForPackage(ref.Name))
-				referenceOwner := paths.show(project.ReferenceFileForPackage(ref.Name))
-				for _, framework := range frameworks {
-					row := newPackageRow(project, ref.Name, framework)
-					row.RequestedExpression = stringPtr(requested)
-					if graphUse, ok := resolvedByKey[packageUseKey(ref.Name, framework, true)]; ok {
-						row.ResolvedVersion = stringPtr(graphUse.ResolvedVersion)
-					}
-					row.setOwners(referenceOwner, owner)
-					row.Direct = true
-					row.EditReason = stringPtr("MSBuild evaluation unavailable")
-					row.Locked = ref.Locked
-					row.Held = !ref.Locked && nugetversion.Held(requested)
-					row.Global, row.PrivateAssets = ref.Global, stringPtr(ref.PrivateAssets)
-					rows = append(rows, row)
-				}
-			}
-			for _, download := range project.Downloads {
-				if !matches(download.Name) {
-					continue
-				}
-				for _, framework := range frameworks {
-					row := newPackageRow(project, download.Name, framework)
-					row.RequestedExpression = stringPtr(download.Requested)
-					row.setOwners(paths.show(download.Owner), paths.show(download.Owner))
-					row.EditReason = stringPtr(downloadEditReason)
-					row.Locked, row.Download = msbuild.IsExactLock(download.Requested), true
-					rows = append(rows, row)
-				}
-			}
-			if onlyPackage == "" || declared > 0 {
-				partial = true
-				warnings = append(warnings, fmt.Sprintf("%s: MSBuild evaluation unavailable; showing declared fallback: %v", project.FileName, evalErr))
-			}
 		}
-		if graphErr != nil && (len(rows) > before || includeTransitive && onlyPackage == "") {
+		if err := graphErrs[project.FilePath]; err != nil && (len(rows) > before || includeTransitive && onlyPackage == "") {
 			partial = true
-			warning := fmt.Sprintf("%s: resolved versions unavailable: %v", project.FileName, graphErr)
+			warning := fmt.Sprintf("%s: resolved versions unavailable: %v", project.FileName, err)
 			var notRestored *nuget.NotRestoredError
-			if errors.As(graphErr, &notRestored) {
+			if errors.As(err, &notRestored) {
 				if !strings.HasSuffix(warning, ".") {
 					warning += "."
 				}
@@ -1121,22 +1094,67 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 			}
 			warnings = append(warnings, warning)
 		}
-		if g, ok := assets[project.FilePath]; ok {
+		if restored && includeTransitive {
 			rows = append(rows, nugetTransitiveRows(project, g, matches)...)
-		} else if includeTransitive && graphErr == nil {
-			for _, use := range resolved {
-				if use.Direct || !matches(use.PackageID) {
-					continue
-				}
-				row := newPackageRow(project, use.PackageID, use.TargetFramework)
-				row.ResolvedVersion = stringPtr(use.ResolvedVersion)
-				row.EditReason = stringPtr(nugetTransitiveEditReason)
-				rows = append(rows, row)
-			}
 		}
 	}
 	sortPackageRows(rows)
 	return rows, warnings, partial
+}
+
+// restoredOnlyReason says why a reference only the restore records cannot
+// be edited.
+const restoredOnlyReason = "not declared in the project's files: something outside them, such as an MSBuild SDK package, adds it"
+
+// restoredOnlyRows are the packages the last restore of project, whose
+// restored graph is g, referenced directly that the project's files do not
+// declare, such as those an MSBuild SDK package's targets add: one
+// read-only row for each target framework, with the version requested and
+// the version restore resolved. Implicit SDK references are left out, as
+// they are for declared ones.
+func restoredOnlyRows(project *msbuild.ParsedProject, g ecosystem.Graph, frameworks []string, matches func(string) bool) []cliPackageRow {
+	restored, err := nuget.RestoredReferences(project)
+	if err != nil || len(restored) == 0 {
+		return nil
+	}
+	declared := make(map[string]bool)
+	for _, use := range project.Uses {
+		uses := []string{use.Framework}
+		if use.Framework == "" {
+			uses = frameworks
+		}
+		for _, framework := range uses {
+			declared[strings.ToLower(use.ID)+"\x00"+framework] = true
+		}
+	}
+	var rows []cliPackageRow
+	for _, framework := range frameworks {
+		for _, ref := range restored[framework] {
+			if ref.AutoReferenced || !matches(ref.Name) || declared[strings.ToLower(ref.Name)+"\x00"+framework] {
+				continue
+			}
+			requested := ref.Requested
+			// Restore records a bare version as its range "[1.0.0, )".
+			if minimum, ok := strings.CutSuffix(strings.TrimPrefix(requested, "["), ", )"); ok && strings.HasPrefix(requested, "[") {
+				requested = minimum
+			}
+			resolved := ""
+			for _, node := range g.ForFramework(framework).Nodes {
+				if node.Direct && !node.Local && strings.EqualFold(node.Name, ref.Name) {
+					resolved = node.Version
+				}
+			}
+			row := newPackageRow(project, ref.Name, framework)
+			row.RequestedExpression = stringPtr(requested)
+			row.ResolvedVersion = stringPtr(resolved)
+			row.Direct = true
+			row.EditReason = stringPtr(restoredOnlyReason)
+			row.Locked = msbuild.IsExactLock(requested)
+			row.Held = !row.Locked && nugetversion.Held(requested)
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }
 
 // sortPackageRows orders rows by package ID (case-folded), project path, and
@@ -1164,10 +1182,6 @@ func sortPackageRows(rows []cliPackageRow) {
 		}
 		return a.Package < b.Package
 	})
-}
-
-func packageUseKey(packageID, framework string, direct bool) string {
-	return strings.ToLower(packageID) + "\x00" + strings.ToLower(framework) + fmt.Sprintf("\x00%t", direct)
 }
 
 func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {

@@ -82,29 +82,28 @@ parent props or configuration files.
 For a controlled single-project change, use the CLI preview/apply steps in the
 [CLI guide](cli.md#preview-and-apply-an-update).
 
-## Saves are slow or refused after MSBuild customization
+## An update is refused, or changes more than one file
 
-In the TUI, a simple version change is normally written directly. Guget runs
-MSBuild evaluation for it instead, which takes about half a second per save,
-when MSBuild may import files Guget does not read:
+Guget edits a version where it is written and never runs MSBuild to decide
+where; see [how Guget edits versions](project-support.md#how-guget-edits-versions).
+Two results can surprise:
 
-- An environment variable whose name starts with `CustomBeforeMicrosoft` or
-  `CustomAfterMicrosoft`, such as `CustomAfterMicrosoftCommonTargets`.
-- Files in a user `ImportBefore` or `ImportAfter` directory under the MSBuild
-  user extensions path, such as
-  `~/.local/share/Microsoft/MSBuild/Current/Microsoft.Common.targets/ImportAfter`.
+- **More than one file changes.** A condition Guget cannot decide, such as
+  `'$(Configuration)' == 'Release'`, a conditional import, or a duplicate
+  declaration means restore may read either version, so Guget updates both.
+  The preview (`--dry-run`) lists every file. A version taken from a property
+  changes every package that reads the property; the status line and the
+  preview name them.
+- **The update is refused.** The version is computed, for example by a
+  property function or from a property no file defines, or it comes from a
+  property such as `$(TargetFramework)` that also decides how the project
+  builds. Write the version as text, or as a property defined in a file,
+  then update again.
 
-An update that changes several such projects at once, such as `u` on
-**All Projects**, evaluates them side by side, so it takes about as long as one.
-Until a save, a command such as a restore, or a reload, Guget keeps each
-evaluation, so pressing `u` again on an update MSBuild refused answers at once.
-
-The log panel (`l`) names the reason once per session. If such a file sets a
-package version itself, for example with `PackageReference Update`, the save is
-refused because the project file does not control the version MSBuild uses.
-Change the version in that file, or remove the variable or file if it is not
-meant to apply. The CLI always evaluates SDK projects with MSBuild before an
-edit.
+Guget does not read MSBuild files outside the workspace that a user's machine
+adds, such as an `ImportAfter` directory or a `CustomAfterMicrosoftCommonTargets`
+variable. If such a file sets a package's version, restore uses that version
+whatever the project's files say; change it there.
 
 ## Private source authentication fails
 
@@ -264,7 +263,7 @@ duration. `search` stops after 30 seconds by default. `list` with
 `--outdated`, `--vulnerable`, `--deprecated`, or `--metadata`, and `update`
 or `add` without `--version`, stop fetching package metadata after 30 seconds. Pass a longer
 `--timeout`, such as `--timeout 2m`, for a slow source. `--timeout` bounds the
-whole command, including workspace scanning and MSBuild evaluation.
+whole command, including workspace scanning.
 
 Exit code 124 differs from 130, which means the command was interrupted. After
 either code, check the project files before retrying a mutation.

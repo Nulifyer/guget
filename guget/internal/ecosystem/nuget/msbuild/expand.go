@@ -126,6 +126,9 @@ func (s scope) property(name string) value {
 	if s.eval.strict {
 		return value{}
 	}
+	if v, ok := s.eval.global(name); ok {
+		return value{Text: v, Known: true}
+	}
 	if p, ok := s.eval.props[strings.ToLower(name)]; ok {
 		if p.Known {
 			return value{Text: p.Text, Known: true}
@@ -276,8 +279,42 @@ func (s scope) callStatic(call string) value {
 			return value{}
 		}
 		return value{Text: combine(args...), Known: true}
+	case "msbuild::isosplatform":
+		// MSBuild asks the runtime about the machine it runs on, as guget
+		// does: a project that puts its restore output in a folder per
+		// operating system names this machine's.
+		if len(args) != 1 {
+			return value{}
+		}
+		return boolValue(strings.EqualFold(args[0], osPlatform()))
+	case "msbuild::isosunixlike":
+		if len(args) != 0 {
+			return value{}
+		}
+		return boolValue(runtime.GOOS != "windows")
 	}
 	return value{}
+}
+
+// osPlatform is the name MSBuild's IsOSPlatform gives this machine's
+// operating system (OSPlatform's names, which it compares ignoring case).
+func osPlatform() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "Windows"
+	case "darwin":
+		return "OSX"
+	case "freebsd":
+		return "FreeBSD"
+	}
+	return "Linux"
+}
+
+func boolValue(b bool) value {
+	if b {
+		return value{Text: "True", Known: true}
+	}
+	return value{Text: "False", Known: true}
 }
 
 func splitArguments(raw string) []string {

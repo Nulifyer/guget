@@ -74,9 +74,8 @@ is left there after you quit.
 
 `tool-timeout` limits each command Guget runs for you: `dotnet restore`, the
 package managers that restore projects or update lockfiles, such as
-`npm install` or `uv sync`, `libman restore`, and `dotnet list`, which
-reads a .NET project's dependency tree when it has no current
-`project.assets.json`, in the TUI and the CLI. A command that passes the limit is
+`npm install` or `uv sync`, and `libman restore`, in the TUI and the CLI.
+A command that passes the limit is
 stopped together with the processes it started (on Linux and macOS, those
 still in its process group), and the restore or update
 reports that it timed out. Raise it when restores on a slow machine, such as

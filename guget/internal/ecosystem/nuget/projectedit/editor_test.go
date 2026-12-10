@@ -149,10 +149,10 @@ func TestBuildPlanDeduplicatesSharedCentralVersion(t *testing.T) {
 
 func TestBuildPlanRefusesConflictOrStaleInput(t *testing.T) {
 	path := writeProject(t, "App.csproj", `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0"/></ItemGroup></Project>`)
-	if _, err := BuildPlan(Operation{Kind: UpdateVersion, Path: path, Package: "Example", Version: "2.0.0"}, Operation{Kind: UpdateVersion, Path: path, Package: "Example", Version: "3.0.0"}); err == nil {
+	if _, err := BuildPlan(Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"}, Operation{Kind: AddReference, Path: path, Package: "Other", Version: "3.0.0"}); err == nil {
 		t.Fatal("accepted conflicting edits")
 	}
-	plan, err := BuildPlan(Operation{Kind: UpdateVersion, Path: path, Package: "Example", Version: "2.0.0"})
+	plan, err := BuildPlan(Operation{Kind: AddReference, Path: path, Package: "Other", Version: "2.0.0"})
 	if err != nil {
 		t.Fatal(err)
 	}

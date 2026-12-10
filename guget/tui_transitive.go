@@ -44,12 +44,8 @@ type ecoTransitiveReport struct {
 // assessEcoTransitive assesses the packages of g that p does not declare,
 // through p's adapter and under its privacy rule, and plans a fix for each
 // vulnerable one. It asks registries and reads files; it runs no program
-// and changes nothing, and it never runs on the event loop. The plans
-// share one plan cache, so what an adapter must evaluate about p (NuGet's
-// MSBuild evaluation of the project file) it evaluates once per T, not
-// once per vulnerable package.
+// and changes nothing, and it never runs on the event loop.
 func assessEcoTransitive(ctx context.Context, p *ecoProject, g ecosystem.Graph) ecoTransitiveReport {
-	ctx = ecosystem.WithPlanCache(ctx)
 	set := newTransitiveSet(p, g, nil)
 	report := ecoTransitiveReport{assessed: len(set.project.project.Dependencies), vulnerable: map[int]bool{}}
 	if report.assessed == 0 {

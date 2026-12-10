@@ -76,10 +76,22 @@ func restoreRange(version string) string {
 }
 
 // noDotnet puts a dotnet first on PATH that fails every command, so a test
-// that must not run the SDK cannot reach the real one.
-func noDotnet(t *testing.T) {
+// that must not run the SDK cannot reach the real one. It returns the
+// commands that dotnet was asked to run, one line of arguments each.
+func noDotnet(t *testing.T) func() []string {
 	t.Helper()
-	fakeDotnetOnPath(t, "", "dotnet is not available in this test")
+	dir := fakeDotnetOnPath(t, "", "dotnet is not available in this test")
+	return func() []string {
+		data, err := os.ReadFile(filepath.Join(dir, "calls.txt"))
+		if err != nil {
+			return nil
+		}
+		text := strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n"))
+		if text == "" {
+			return nil
+		}
+		return strings.Split(text, "\n")
+	}
 }
 
 // fakeDotnetMSBuild puts a dotnet first on PATH that answers every command
@@ -91,20 +103,21 @@ func fakeDotnetMSBuild(t *testing.T, output string) {
 }
 
 // fakeDotnetOnPath puts a dotnet first on PATH that prints output, or
-// fails saying problem when it is set.
-func fakeDotnetOnPath(t *testing.T, output, problem string) {
+// fails saying problem when it is set. Every command it is given is
+// appended to calls.txt in the returned directory.
+func fakeDotnetOnPath(t *testing.T, output, problem string) string {
 	t.Helper()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "output.txt"), output)
 	switch {
 	case runtime.GOOS == "windows" && problem != "":
-		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@echo "+problem+" 1>&2\r\n@exit /b 1\r\n")
+		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@echo %*>>\"%~dp0calls.txt\"\r\n@echo "+problem+" 1>&2\r\n@exit /b 1\r\n")
 	case runtime.GOOS == "windows":
-		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@type \"%~dp0output.txt\"\r\n")
+		mustWriteFile(t, filepath.Join(dir, "dotnet.cmd"), "@echo %*>>\"%~dp0calls.txt\"\r\n@type \"%~dp0output.txt\"\r\n")
 	default:
-		script := "#!/bin/sh\ncat \"$(dirname \"$0\")/output.txt\"\n"
+		script := "#!/bin/sh\necho \"$*\" >>\"$(dirname \"$0\")/calls.txt\"\ncat \"$(dirname \"$0\")/output.txt\"\n"
 		if problem != "" {
-			script = "#!/bin/sh\necho '" + problem + "' >&2\nexit 1\n"
+			script = "#!/bin/sh\necho \"$*\" >>\"$(dirname \"$0\")/calls.txt\"\necho '" + problem + "' >&2\nexit 1\n"
 		}
 		mustWriteFile(t, filepath.Join(dir, "dotnet"), script)
 		if err := os.Chmod(filepath.Join(dir, "dotnet"), 0o755); err != nil {
@@ -112,4 +125,5 @@ func fakeDotnetOnPath(t *testing.T, output, problem string) {
 		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
 }

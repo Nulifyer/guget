@@ -117,12 +117,11 @@ func treeAction(t *testing.T, g *goldenApp) history.View {
 	return found[0]
 }
 
-// T plans a fix for each vulnerable transitive package, and each plan
-// places an added reference with MSBuild evaluation of the project. The
-// project's files do not change between plans, so T evaluates it once; the
-// evaluation is a step of T's one history entry, which ends with what T
-// found, and the log file has no ungrouped "Running dotnet" lines.
-func TestTransitiveTreeEvaluatesTheProjectOnceAndIsOneHistoryEntry(t *testing.T) {
+// T plans a fix for each vulnerable transitive package from the project's
+// files and its restore, and runs no dotnet. Its one history entry ends
+// with what T found, and the log file has no ungrouped "Running dotnet"
+// lines.
+func TestTransitiveTreeRunsNoDotnetAndIsOneHistoryEntry(t *testing.T) {
 	runs := fakeCountingDotnet(t)
 	g, file := newTransitiveHistoryApp(t, true)
 	g.press("T")
@@ -133,8 +132,8 @@ func TestTransitiveTreeEvaluatesTheProjectOnceAndIsOneHistoryEntry(t *testing.T)
 			t.Fatalf("the tree lacks %q:\n%s", want, content)
 		}
 	}
-	if n := countRuns(t, runs, "msbuild"); n != 1 {
-		t.Fatalf("dotnet msbuild ran %d times for 2 fix plans; want 1", n)
+	if data, _ := os.ReadFile(runs); len(data) != 0 {
+		t.Fatalf("T ran dotnet:\n%s", data)
 	}
 	a := treeAction(t, g)
 	if a.Title != "dependency tree App.csproj" || a.Running() || a.Outcome != history.Succeeded {
@@ -149,7 +148,7 @@ func TestTransitiveTreeEvaluatesTheProjectOnceAndIsOneHistoryEntry(t *testing.T)
 			notes = append(notes, item.Note.Text)
 		}
 	}
-	if len(steps) != 1 || !strings.HasPrefix(steps[0], "dotnet msbuild ") {
+	if len(steps) != 0 {
 		t.Fatalf("steps %q", steps)
 	}
 	if len(notes) != 1 || notes[0] != "2 vulnerable transitive · 2 transitive packages assessed" {

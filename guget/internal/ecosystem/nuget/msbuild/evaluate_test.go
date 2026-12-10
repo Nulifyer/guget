@@ -3,6 +3,7 @@ package msbuild
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -213,6 +214,28 @@ func TestUnknownCentralSwitchIsReported(t *testing.T) {
 	result := evaluate(t, root, "App/App.csproj")
 	if result.CentralPackageManagement || result.CentralPackageManagementKnown {
 		t.Fatalf("cpm=%v known=%v", result.CentralPackageManagement, result.CentralPackageManagementKnown)
+	}
+}
+
+// Under a central management switch static evaluation cannot decide, a
+// reference with no version of its own shows the central version, marked
+// conditional, and no NU1010 problem.
+func TestUndecidedCentralSwitchShowsTheCentralVersion(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"Directory.Packages.props": `<Project><PropertyGroup Condition="'$(UseCPM)' == 'true'"><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>` +
+			`<ItemGroup><PackageVersion Include="A" Version="1.0.0" /></ItemGroup></Project>`,
+		"App/App.csproj": sdkProject(`<PackageReference Include="A" /><PackageReference Include="B" />`),
+	})
+	result := evaluate(t, root, "App/App.csproj")
+	byID := map[string]Package{}
+	for _, pkg := range result.References {
+		byID[pkg.ID] = pkg
+	}
+	if a := byID["A"]; a.Version != "1.0.0" || !a.Conditional || a.VersionOwner != path(root, "Directory.Packages.props") {
+		t.Fatalf("A = %+v", a)
+	}
+	if b := byID["B"]; b.Version != "" || b.Problem != "" {
+		t.Fatalf("B = %+v", b)
 	}
 }
 
@@ -447,7 +470,7 @@ func TestParseCacheReusesOnlyIdenticalBytes(t *testing.T) {
 	if got := reference(t, first, "Shared").Version; got != "1.0.0" {
 		t.Fatalf("first version %q", got)
 	}
-	if again := run("A/A.csproj"); reference(t, again, "Shared") != reference(t, evaluate(t, root, "A/A.csproj"), "Shared") {
+	if again := run("A/A.csproj"); !reflect.DeepEqual(reference(t, again, "Shared"), reference(t, evaluate(t, root, "A/A.csproj"), "Shared")) {
 		t.Fatal("cached evaluation differs from an uncached one")
 	}
 	if err := os.WriteFile(props, []byte(`<Project><ItemGroup><PackageReference Include="Shared" Version="2.0.0"/></ItemGroup></Project>`), 0o644); err != nil {

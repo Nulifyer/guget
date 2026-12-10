@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -142,23 +143,11 @@ func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef
 // package manager's own lockfile move. They read the files, and some ask a
 // registry (LibMan for a version's file list, npm and Python for the
 // version their tool would pick), so the TUI runs it off the event loop.
-// It runs no command but an adapter's read-only evaluation (NuGet's MSBuild
-// evaluation), which adapters that can (ecosystem.UpdatePreparer) do for
-// all the declarations at once before any is planned.
+// It runs no command.
 func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	moveAt := make(map[string]int)
-	ctx = ecosystem.WithPlanCache(ctx)
-	prepare := map[ecosystem.UpdatePreparer][]ecosystem.DependencyRef{}
-	for _, ref := range up.edited {
-		if preparer, ok := ref.project.adapter.(ecosystem.UpdatePreparer); ok {
-			prepare[preparer] = append(prepare[preparer], ecosystem.DependencyRef{Project: ref.project.project, Dep: ref.index})
-		}
-	}
-	for preparer, refs := range prepare {
-		preparer.PrepareUpdates(ctx, refs)
-	}
 	for i, ref := range up.edited {
 		update, err := ref.project.adapter.UpdateVersion(ctx, ref.project.project, ref.index, up.versions[i])
 		if err != nil {
@@ -215,6 +204,44 @@ func touchedByUpdate(edited []ecoRef, projects []*ecoProject, mark func(*ecoProj
 		}
 	}
 	return touched
+}
+
+// sharedProperties says which other packages an update moves by editing a
+// property their versions are taken from too: "TestVersion also sets B,
+// C". Empty when no edited declaration takes its version from a property
+// another package uses.
+func (up *ecoUpdate) sharedProperties(projects []*ecoProject) string {
+	var notes []string
+	seen := make(map[string]bool)
+	for _, ref := range up.edited {
+		dep := ref.project.project.Dependencies[ref.index]
+		if dep.Via != ecosystem.ViaProperty || dep.VersionRef == "" {
+			continue
+		}
+		key := dep.VersionOwner + "\x00" + dep.VersionRef
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		var names []string
+		for _, p := range projects {
+			for _, other := range p.project.Dependencies {
+				if other.Via == dep.Via && other.VersionRef == dep.VersionRef && other.VersionOwner == dep.VersionOwner &&
+					!strings.EqualFold(other.Name, dep.Name) && !slices.Contains(names, other.Name) {
+					names = append(names, other.Name)
+				}
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		if len(names) > 3 {
+			names = append(names[:3], fmt.Sprintf("%d more", len(names)-3))
+		}
+		notes = append(notes, fmt.Sprintf("%s also sets %s", dep.VersionRef, strings.Join(names, ", ")))
+	}
+	return strings.Join(notes, "; ")
 }
 
 // crossedHold is a held declaration (ecosystem.Dependency.Held) an update

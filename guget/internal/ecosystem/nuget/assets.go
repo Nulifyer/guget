@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,4 +279,39 @@ func sameRange(a, b nugetversion.VersionRange) bool {
 	return bound(a.HasMin, a.Min, a.IncludeMin) == bound(b.HasMin, b.Min, b.IncludeMin) &&
 		bound(a.HasMax, a.Max, a.IncludeMax) == bound(b.HasMax, b.Max, b.IncludeMax) &&
 		a.IsFloating() == b.IsFloating()
+}
+
+// RestoredReference is a package reference the last restore recorded for
+// one target framework (project.assets.json's project section).
+type RestoredReference struct {
+	Name, Requested string
+	// AutoReferenced is an implicit reference the SDK adds.
+	AutoReferenced bool
+}
+
+// RestoredReferences are the package references the last restore of
+// project recorded, by target framework alias (TargetFramework value):
+// those its files declare, and those something outside them added, such
+// as an MSBuild SDK package's targets. A project never restored has none.
+func RestoredReferences(project *msbuild.ParsedProject) (map[string][]RestoredReference, error) {
+	data, err := os.ReadFile(AssetsFile(project))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var doc assetsDocument
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", AssetsFile(project), err)
+	}
+	out := make(map[string][]RestoredReference, len(doc.Project.Frameworks))
+	for key, f := range doc.Project.Frameworks {
+		alias := cmp.Or(f.TargetAlias, key)
+		for name, dep := range f.Dependencies {
+			out[alias] = append(out[alias], RestoredReference{Name: name, Requested: dep.Version, AutoReferenced: dep.AutoReferenced})
+		}
+		sort.Slice(out[alias], func(i, j int) bool { return strings.ToLower(out[alias][i].Name) < strings.ToLower(out[alias][j].Name) })
+	}
+	return out, nil
 }

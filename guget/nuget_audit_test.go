@@ -150,20 +150,19 @@ type auditListRow struct {
 	} `json:"advisories"`
 }
 
-// auditDotnet evaluates and restores each project as referencing Contoso.Lib
-// 1.0.0, so list output is complete unless vulnerability data is missing.
-func auditDotnet(projects ...string) *fakeDotnet {
-	runner := &fakeDotnet{msbuild: map[string]string{}, graph: map[string]string{}}
+// auditRestored writes each project's restore of Contoso.Lib 1.0.0, so
+// list output is complete unless vulnerability data is missing.
+func auditRestored(t *testing.T, projects ...string) {
+	t.Helper()
 	for _, project := range projects {
-		runner.msbuild[project] = fmt.Sprintf(`{"Properties":{"TargetFramework":"net8.0"},"Items":{"PackageReference":[{"Identity":"Contoso.Lib","Version":"1.0.0","DefiningProjectFullPath":%q}]}}`, project)
-		runner.graph[project] = `{"version":1,"projects":[{"path":"x","frameworks":[{"framework":"net8.0","topLevelPackages":[{"id":"Contoso.Lib","requestedVersion":"1.0.0","resolvedVersion":"1.0.0"}]}]}]}`
+		writeAssetsFile(t, project, assetsTarget{"net8.0", map[string]string{"Contoso.Lib": "1.0.0"}, map[string]map[string]string{"Contoso.Lib/1.0.0": nil}})
 	}
-	return runner
 }
 
-func runAuditList(t *testing.T, runner *fakeDotnet, root string, args ...string) (ExitCode, []auditListRow, []string, string) {
+func runAuditList(t *testing.T, root string, args ...string) (ExitCode, []auditListRow, []string, string) {
 	t.Helper()
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, append([]string{"list", "--project", root, "--format", "json"}, args...)...)
+	noDotnet(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, append([]string{"list", "--project", root, "--format", "json"}, args...)...)
 	var doc struct {
 		Packages []auditListRow `json:"packages"`
 		Warnings []string       `json:"warnings"`
@@ -197,12 +196,12 @@ func TestListVulnerabilitiesFollowNuGetAudit(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "nuget.config"), `<configuration><packageSources><clear/><add key="feed" value="`+server.url("feed")+`"/></packageSources>`+
 		`<auditSources><clear/><add key="audit" value="`+server.url("audit")+`"/></auditSources></configuration>`)
-	runner := auditDotnet(
+	auditRestored(t,
 		writeCLIProject(t, root, "App", auditProjectXML("", `<NuGetAuditSuppress Include="`+advisoryB+`" />`)),
 		writeCLIProject(t, root, "Strict", auditProjectXML("<NuGetAuditLevel>high</NuGetAuditLevel>", "")),
 		writeCLIProject(t, root, "Off", auditProjectXML("<NuGetAudit>false</NuGetAudit>", "")))
 
-	code, rows, warnings, stderr := runAuditList(t, runner, root, "--metadata")
+	code, rows, warnings, stderr := runAuditList(t, root, "--metadata")
 	if code != ExitSuccess {
 		t.Fatalf("code = %d, warnings = %v, stderr = %s", code, warnings, stderr)
 	}
@@ -233,7 +232,7 @@ func TestListVulnerabilitiesFollowNuGetAudit(t *testing.T) {
 		}
 	}
 
-	code, rows, _, _ = runAuditList(t, runner, root, "--vulnerable")
+	code, rows, _, _ = runAuditList(t, root, "--vulnerable")
 	var listed []string
 	for _, row := range rows {
 		listed = append(listed, strings.TrimSuffix(row.Project, ".csproj"))
@@ -256,9 +255,9 @@ func TestListVulnerabilitiesFromPackageSourcesWithoutAuditSources(t *testing.T) 
 	mustWriteFile(t, filepath.Join(root, "nuget.config"), `<configuration><packageSources><clear/>`+
 		`<add key="private" value="`+server.url("private")+`"/><add key="public" value="`+server.url("public")+`"/></packageSources>`+
 		`<packageSourceMapping><packageSource key="private"><package pattern="Contoso.*"/></packageSource><packageSource key="public"><package pattern="*"/></packageSource></packageSourceMapping></configuration>`)
-	runner := auditDotnet(writeCLIProject(t, root, "App", auditProjectXML("", "")))
+	auditRestored(t, writeCLIProject(t, root, "App", auditProjectXML("", "")))
 
-	code, rows, warnings, stderr := runAuditList(t, runner, root, "--vulnerable")
+	code, rows, warnings, stderr := runAuditList(t, root, "--vulnerable")
 	if code != ExitSuccess || len(rows) != 1 || advisoryURLs(rows[0]) != "GHSA-aaaa=high,GHSA-bbbb=moderate,GHSA-cccc=low" {
 		t.Fatalf("code %d rows %+v warnings %v stderr %s", code, rows, warnings, stderr)
 	}
@@ -279,9 +278,9 @@ func TestListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "nuget.config"), `<configuration><packageSources><clear/><add key="feed" value="`+server.url("feed")+`"/></packageSources>`+
 		`<auditSources><clear/><add key="empty" value="`+server.url("empty")+`"/><add key="broken" value="`+server.url("broken")+`"/></auditSources></configuration>`)
-	runner := auditDotnet(writeCLIProject(t, root, "App", auditProjectXML("", "")))
+	auditRestored(t, writeCLIProject(t, root, "App", auditProjectXML("", "")))
 
-	code, _, warnings, _ := runAuditList(t, runner, root, "--metadata")
+	code, _, warnings, _ := runAuditList(t, root, "--metadata")
 	joined := strings.Join(warnings, "\n")
 	if code != ExitPartial || !strings.Contains(joined, "audit source empty provides no vulnerability data") ||
 		!strings.Contains(joined, "vulnerability data from source broken unavailable") {
@@ -292,7 +291,7 @@ func TestListWarnsAboutMissingOrFailedVulnerabilityData(t *testing.T) {
 	// an incomplete result.
 	mustWriteFile(t, filepath.Join(root, "nuget.config"), `<configuration><packageSources><clear/><add key="feed" value="`+server.url("feed")+`"/></packageSources>`+
 		`<auditSources><clear/><add key="empty" value="`+server.url("empty")+`"/></auditSources></configuration>`)
-	code, _, warnings, _ = runAuditList(t, runner, root, "--metadata")
+	code, _, warnings, _ = runAuditList(t, root, "--metadata")
 	if code != ExitSuccess || !strings.Contains(strings.Join(warnings, "\n"), "audit source empty provides no vulnerability data") {
 		t.Fatalf("code %d, warnings %v; want success with a warning", code, warnings)
 	}

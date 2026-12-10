@@ -3,19 +3,17 @@
 package main
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 )
 
-// An SDK package-list process can succeed with an empty stale graph after a
-// failed restore. Evaluated direct references must still make the read partial.
-func TestCLIRecognizesSuccessfulButIncompleteRestoreGraph(t *testing.T) {
+// A failed restore still writes project.assets.json, without the package it
+// could not get. guget reads that file, not a dotnet process: the package
+// it declares is listed, and the list is partial.
+func TestCLIRecognizesAnIncompleteRestore(t *testing.T) {
 	sdk, err := exec.LookPath("dotnet")
 	if err != nil {
 		t.Skip("dotnet SDK unavailable")
@@ -37,12 +35,8 @@ func TestCLIRecognizesSuccessfulButIncompleteRestoreGraph(t *testing.T) {
 	if output, err := failed.CombinedOutput(); err == nil {
 		t.Fatalf("expected offline restore refusal: %s", output)
 	}
-	uses, err := (nuget.NuGetGraphInspector{}).ResolveProject(context.Background(), project, false)
-	if err != nil || len(uses) != 0 {
-		t.Skipf("SDK did not reproduce successful empty graph: uses=%+v err=%v", uses, err)
-	}
 	code, output, diagnostic := runCLIForTest(t, "list", "--project", root, "--format", "json")
-	if code != ExitPartial || !strings.Contains(output, "Guget.Nonexistent.Offline.Test.Package") || !strings.Contains(diagnostic, "restore metadata is incomplete") {
+	if code != ExitPartial || !strings.Contains(output, "Guget.Nonexistent.Offline.Test.Package") || !strings.Contains(diagnostic, "Guget.Nonexistent.Offline.Test.Package") {
 		t.Fatalf("code=%d output=%s diagnostic=%s", code, output, diagnostic)
 	}
 }

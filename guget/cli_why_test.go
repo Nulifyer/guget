@@ -101,8 +101,8 @@ func TestWhyNuGetShowsPathsFromTheAssetsFile(t *testing.T) {
 	writeAssetsFile(t, project,
 		assetsTarget{framework: "net8.0", refs: refs, libraries: libraries("1.0.0")},
 		assetsTarget{framework: "net9.0", refs: refs, libraries: libraries("2.0.0")})
-	runner := &fakeDotnet{}
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "why", "leaf", "--project", root, "--format", "json")
+	calls := noDotnet(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "why", "leaf", "--project", root, "--format", "json")
 	document := decodeWhy(t, stdout)
 	if code != ExitSuccess {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
@@ -127,17 +127,17 @@ func TestWhyNuGetShowsPathsFromTheAssetsFile(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("paths:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(runner.calls) != 0 {
-		t.Errorf("why ran dotnet: %q", runner.calls)
+	if ran := calls(); len(ran) != 0 {
+		t.Errorf("why ran dotnet: %q", ran)
 	}
 	// Paths the same in every framework name none.
-	code, stdout, _ = runCLIWith(t, &cliRuntime{runner: runner}, "why", "Top", "--project", root, "--format", "json")
+	code, stdout, _ = runCLIWith(t, &cliRuntime{}, "why", "Top", "--project", root, "--format", "json")
 	document = decodeWhy(t, stdout)
 	if code != ExitSuccess || len(document.Paths) != 1 || !document.Paths[0].Direct || document.Paths[0].TargetFramework != nil || whyChains(document) != "App.csproj: Top 1.0.0" {
 		t.Fatalf("code=%d paths=%+v", code, document.Paths)
 	}
 	// The table names the frameworks only where they differ.
-	code, stdout, _ = runCLIWith(t, &cliRuntime{runner: runner}, "why", "leaf", "--project", root)
+	code, stdout, _ = runCLIWith(t, &cliRuntime{}, "why", "leaf", "--project", root)
 	if code != ExitSuccess || !strings.Contains(stdout, "FRAMEWORK") || !strings.Contains(stdout, "net9.0") {
 		t.Fatalf("code=%d table:\n%s", code, stdout)
 	}

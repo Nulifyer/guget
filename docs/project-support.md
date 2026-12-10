@@ -51,15 +51,40 @@ MSBuild:
   under a condition Guget cannot decide is ignored, so Guget never hides a
   vulnerability that restore reports. Such a suppression never blocks an edit.
 
-When a condition, import, or switch that can decide where a package's version
-is declared depends on something Guget cannot see, such as `$(Configuration)`,
-edits are checked with MSBuild evaluation first. That covers conditions on
-imports, on the package's own items, and on the properties that locate the
-shared files or switch central package management. A condition on any other
-property or on another package's items, such as a Debug-only `Nullable` or
-analyzer, leaves the package's declaration as certain as before, so the TUI
-edits it without starting `dotnet`. The CLI still evaluates SDK projects with
-MSBuild before an edit.
+## How Guget edits versions
+
+Guget never runs `dotnet` or MSBuild to read or edit packages. Only restore
+runs `dotnet`. Guget does not check that the project still builds after an
+edit: restore and build do that.
+
+An update edits the version where it is written:
+
+- When a condition Guget cannot decide, such as `'$(Configuration)' ==
+  'Release'`, chooses between declarations, Guget updates every declaration
+  restore may read. The same holds for a conditional import, a `Choose`, a
+  duplicate declaration, and an `Update` item.
+- A declaration whose condition names a target framework, such as
+  `'$(TargetFramework)' == 'net8.0'`, gets the newest version that framework
+  can use. In the TUI it is a separate row.
+- A version taken from a property, such as `Version="$(XunitVersion)"`, is
+  edited where the property is defined, in the project or a `.props` or
+  `.targets` file. Guget names the other packages that read the same
+  property, since their version changes too.
+- `Directory.Build.targets` and other imported `.targets` files are edited
+  like `.props` files.
+
+Guget refuses an update, with the reason, only when the version is not
+written anywhere it can edit: a property function such as
+`$([System.String]::Copy('1.0.0'))`, a version built from parts such as
+`$(Major).0.0`, a property no file defines, or a property such as
+`$(TargetFramework)` that also decides how the project builds.
+
+`list` and `show` read the same evaluation, and the resolved versions from
+`obj/project.assets.json` (or wherever the project's
+`BaseIntermediateOutputPath` puts it). A project that was never restored shows
+no resolved versions, and the command says how to restore it. A package that
+something outside the project's files adds, such as an MSBuild SDK package
+like `MSTest.Sdk`, is listed from the restore, read-only.
 
 ## Change a project-owned version
 
@@ -81,9 +106,10 @@ Inspect the changed path, then apply with the same explicit workspace, package,
 version, and project scope. See the [CLI guide](cli.md#preview-and-apply-an-update).
 
 Attribute and child-element version forms are recognized. Literal
-`VersionOverride` values can also represent a project-specific version.
-Conditional or property-based declarations have more limited editing support;
-review previews and changed files carefully.
+`VersionOverride` values can also represent a project-specific version. For
+conditional and property-based declarations, the preview lists every file and
+property the update changes; see
+[how Guget edits versions](#how-guget-edits-versions).
 
 ## Central Package Management
 
@@ -218,8 +244,8 @@ the TUI for a single project. Use the shared-file location in the TUI only when
 you intend to change its consumers.
 
 Declarations in `Directory.Build.targets` are listed, including
-`PackageReference Update` items that change a project's version. They are
-read-only: Guget edits project and `.props` files only.
+`PackageReference Update` items that change a project's version. Guget edits
+their versions where they are written, as it does in `.props` files.
 
 After editing shared files outside the opened directory, press `Ctrl+R` to
 reload the TUI. Prefer a workspace containing the full shared scope when making
@@ -286,12 +312,14 @@ restores.
 | --- | --- |
 | SDK-style C#, F#, or VB project | Inspect references and edit supported literal versions. |
 | CPM reference or `VersionOverride` | Inspect reference/version locations and review shared effects. |
-| Imported props, conditions, properties, or duplicate declarations | Editing is limited and may be refused. Use explicit scope and review the preview. |
+| Imported props or targets, conditions, properties, or duplicate declarations | Every declaration restore may read is updated; a shared property names the packages that share it. Review the preview. |
+| Version computed by a property function, or from a property no file defines | Listed; updates are refused with the reason. |
+| Package an MSBuild SDK package adds | Listed from the restore; read-only. |
 | Transitive package | Inspect a restored graph with `--include-transitive`, `why`, or `T`; `update PACKAGE` plans its fix as a direct reference or a pinned central version. |
 | SDK-controlled implicit package | Treat it as SDK-controlled; avoid applying direct package edits to it. |
 | `GlobalPackageReference` | Version edits go to its file; removal is a shared-file edit. |
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
-| `Directory.Build.targets` declarations | Listed; read-only. |
+| `Directory.Build.targets` declarations | Listed and edited where written. |
 | `packages.lock.json` | Restore regenerates it after an edit, with `--force-evaluate` in locked mode; Guget has no direct lock-file editor. |
 | `packages.config`, `packages.<ProjectName>.config` | Detected as unsupported; Guget does not edit them. |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |

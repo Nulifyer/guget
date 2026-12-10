@@ -28,6 +28,7 @@ type metadata struct {
 	value
 	owner       string // file that set this value
 	conditional bool
+	origin      origin // where the value may be written
 }
 
 type item struct {
@@ -100,6 +101,7 @@ func (e *evaluator) evaluateItems() {
 			}
 		}
 	}
+	e.lists = lists
 	e.finish(lists)
 }
 
@@ -196,14 +198,14 @@ func (e *evaluator) elementMetadata(element *node, file string, conditional bool
 		if attr.Name.Space != "" || operationAttributes[name] {
 			continue
 		}
-		meta[name] = &metadata{value: s.expand(strings.TrimSpace(attr.Value)), owner: file, conditional: conditional}
+		meta[name] = &metadata{value: s.expand(strings.TrimSpace(attr.Value)), owner: file, conditional: conditional, origin: e.originOf(file, element, attr.Name.Local, attr.Value)}
 	}
 	for _, child := range element.children {
 		condition := s.evaluateCondition(child.attrValue("Condition"), filepath.Dir(e.projectPath))
 		if condition == isFalse {
 			continue
 		}
-		meta[strings.ToLower(child.name)] = &metadata{value: s.expand(strings.TrimSpace(child.propertyText())), owner: file, conditional: conditional || condition == unknown}
+		meta[strings.ToLower(child.name)] = &metadata{value: s.expand(strings.TrimSpace(child.propertyText())), owner: file, conditional: conditional || condition == unknown, origin: e.originOf(file, child, "", child.propertyText())}
 	}
 	return meta
 }
@@ -234,6 +236,10 @@ func (e *evaluator) updateItems(lists map[string][]*item, kind string, element *
 				continue
 			}
 			for name, m := range e.elementMetadata(element, file, conditional) {
+				if old, ok := existing.meta[name]; ok && m.conditional {
+					// The Update may not apply, leaving the old value.
+					m.origin = old.origin.union(m.origin)
+				}
 				existing.meta[name] = m
 			}
 			if conditional {
@@ -335,6 +341,46 @@ func firstWins(items []*item) (winners []*item, duplicates map[*item]bool, uncer
 	return winners, duplicates, uncertain
 }
 
+// versionOrigin is where the version of the package id may be written:
+// for every PackageReference of it, its VersionOverride, its Version, and,
+// unless one of those is certain, its central PackageVersion items when
+// central package management is or may be on. Every declaration counts, so
+// a package declared under several conditions, or more than once, has a
+// site in each.
+func (e *evaluator) versionOrigin(lists map[string][]*item, id string) origin {
+	var out origin
+	set := func(m *metadata) bool {
+		return m != nil && (strings.TrimSpace(m.Text) != "" || len(m.origin.sites) != 0 || m.origin.why != "")
+	}
+	central := false
+	for _, reference := range lists[typeReference] {
+		if !strings.EqualFold(reference.id, id) {
+			continue
+		}
+		decided := false
+		for _, name := range []string{"versionoverride", "version"} {
+			if m := reference.meta[name]; set(m) {
+				out = out.union(m.origin)
+				decided = decided || !m.conditional
+			}
+		}
+		implicit := strings.EqualFold(reference.metadata("IsImplicitlyDefined").Text, "true")
+		if !decided && !implicit && e.cpm != isFalse {
+			central = true
+		}
+	}
+	if central {
+		for _, version := range lists[typeVersion] {
+			if strings.EqualFold(version.id, id) {
+				if m := version.meta["version"]; set(m) {
+					out = out.union(m.origin)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func isFloating(version string) bool {
 	return strings.Contains(version, "*")
 }
@@ -370,6 +416,7 @@ func (e *evaluator) finish(lists map[string][]*item) {
 
 	references, referenceDuplicates, referenceUncertain := firstWins(lists[typeReference])
 	for _, reference := range references {
+		written := e.versionOrigin(lists, reference.id)
 		pkg := Package{
 			ID: reference.id, ReferenceOwner: reference.file, Global: reference.global,
 			Conditional: reference.conditional || referenceUncertain[reference], Duplicate: referenceDuplicates[reference],
@@ -399,11 +446,15 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			if result.CentralPackageManagement && !pkg.Implicit {
 				pkg.Problem = "NU1008: a PackageReference with central package management cannot set Version; use VersionOverride or a PackageVersion"
 			}
-		case result.CentralPackageManagement && !pkg.Implicit:
+		case (result.CentralPackageManagement || e.cpm == unknown) && !pkg.Implicit:
+			// Under an undecided switch the central version is the one
+			// restore reads when central management is on.
 			entry, ok := central[strings.ToLower(reference.id)]
 			if !ok {
 				pkg.VersionKnown = true
-				pkg.Problem = "NU1010: no PackageVersion is defined for this centrally managed package"
+				if result.CentralPackageManagement {
+					pkg.Problem = "NU1010: no PackageVersion is defined for this centrally managed package"
+				}
 				break
 			}
 			pkg.Version, pkg.VersionKnown, pkg.VersionOwner = entry.Version, entry.VersionKnown, entry.Owner
@@ -411,13 +462,14 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			if entry.Global {
 				pkg.VersionSource = VersionGlobal
 			}
-			pkg.Conditional = pkg.Conditional || entry.Conditional
+			pkg.Conditional = pkg.Conditional || entry.Conditional || e.cpm == unknown
 			if isFloating(entry.Version) && !(floatingEnabled.Known && strings.EqualFold(floatingEnabled.Text, "true")) {
 				pkg.Problem = "NU1011: floating central versions need CentralPackageFloatingVersionsEnabled=true"
 			}
 		default:
 			pkg.VersionKnown = true
 		}
+		pkg.Sites, pkg.Unwritten = written.sites, written.why
 		result.References = append(result.References, pkg)
 	}
 

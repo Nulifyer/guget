@@ -67,17 +67,26 @@ func TestWhyPathsMatchDotnetNuGetWhy(t *testing.T) {
 		path       string
 		frameworks []string
 	}{"App.csproj": {app, []string{"net10.0", "net10.0-windows"}}, "Lib.csproj": {lib, []string{"net10.0"}}}
-	for _, pkg := range []string{"Leaf.C", "Mid.B", "Top.A", "Lib"} {
+	packages := []string{"Leaf.C", "Mid.B", "Top.A", "Lib"}
+	// dotnet answers first: guget runs with no dotnet on PATH.
+	dotnetWhy := map[string]string{}
+	for _, pkg := range packages {
+		for name, project := range projects {
+			output, err := runDotnet(t, env, root, "nuget", "why", project.path, pkg)
+			if err != nil {
+				t.Fatalf("dotnet nuget why %s %s: %v\n%s", name, pkg, err, output)
+			}
+			dotnetWhy[name+" "+pkg] = output
+		}
+	}
+	for _, pkg := range packages {
 		code, stdout, stderr := runHermetic(t, "why", pkg, "--project", root, "--format", "json")
 		if code != ExitSuccess {
 			t.Fatalf("guget why %s: code=%d stderr=%s", pkg, code, stderr)
 		}
 		document := decodeWhy(t, stdout)
 		for name, project := range projects {
-			output, err := runDotnet(t, env, root, "nuget", "why", project.path, pkg)
-			if err != nil {
-				t.Fatalf("dotnet nuget why %s %s: %v\n%s", name, pkg, err, output)
-			}
+			output := dotnetWhy[name+" "+pkg]
 			want := dotnetWhyPaths(output, pkg, "Lib")
 			got := gugetWhyPaths(document, name, project.frameworks)
 			t.Logf("%s %s: %q", name, pkg, want)

@@ -186,6 +186,9 @@ type PackageDeclaration struct {
 	Global         bool
 	Conditional    bool
 	Duplicate      bool
+	// Property names the property whose definition holds the version, when
+	// the version is written in one place and that place is a property.
+	Property string
 	// Problem is a restore error for this reference, such as NU1008 for a
 	// Version on a centrally managed reference. Version edits are refused.
 	Problem string
@@ -241,8 +244,7 @@ type AddTarget struct {
 }
 
 type ParsedProject struct {
-	FileName           string
-	RequiresEvaluation bool // conditional declarations/imports cannot establish active ownership from XML alone
+	FileName string
 	// StaticGaps lists what static evaluation could not decide, such as an
 	// unresolved import or an undecidable condition. See Evaluation.Gaps.
 	StaticGaps             []string
@@ -263,6 +265,12 @@ type ParsedProject struct {
 
 	// Declarations holds reference and version owners by lowercase package ID.
 	Declarations map[string]PackageDeclaration
+	// Uses are the package references of each evaluation restore makes: one
+	// per target framework of a multi-targeted project, else one for all.
+	Uses []FrameworkUse
+	// Versions holds, by lowercase package ID, every place the package's
+	// version is written, which an update edits.
+	Versions map[string]PackageVersions
 	// CentralVersions holds the effective PackageVersion entries (first
 	// wins) by lowercase package ID when central package management is on.
 	CentralVersions map[string]CentralVersion
@@ -353,28 +361,44 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 		return path
 	}
 
-	result := &ParsedProject{
-		FileName:           filepath.Base(filePath),
-		FilePath:           filePath,
-		RequiresEvaluation: len(evaluation.Reasons) > 0,
-		StaticGaps:         evaluation.Gaps,
-		DiscoveryErrors:    evaluation.Errors,
-		TargetFrameworks:   set.New[nugetframework.TargetFramework](),
-		Packages:           set.New[PackageReference](),
-		PackageSources:     make(map[string]string),
-		InputRevisions:     make(map[string][sha256.Size]byte, len(evaluation.Inputs)),
-		Declarations:       make(map[string]PackageDeclaration),
-		CentralVersions:    make(map[string]CentralVersion),
-		ProjectReferences:  evaluation.ProjectReferences,
+	uses, inner, err := frameworkUses(evaluation, Options{Cache: cache})
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
 	}
-	for path, digest := range evaluation.Inputs {
-		if digest == AbsentInput {
-			result.AbsentInputs = append(result.AbsentInputs, path)
-		} else {
-			result.InputRevisions[path] = digest
+
+	result := &ParsedProject{
+		FileName:          filepath.Base(filePath),
+		FilePath:          filePath,
+		StaticGaps:        evaluation.Gaps,
+		DiscoveryErrors:   evaluation.Errors,
+		TargetFrameworks:  set.New[nugetframework.TargetFramework](),
+		Packages:          set.New[PackageReference](),
+		PackageSources:    make(map[string]string),
+		InputRevisions:    make(map[string][sha256.Size]byte, len(evaluation.Inputs)),
+		Declarations:      make(map[string]PackageDeclaration),
+		CentralVersions:   make(map[string]CentralVersion),
+		ProjectReferences: evaluation.ProjectReferences,
+	}
+	absent := make(map[string]bool)
+	for _, e := range append([]*Evaluation{evaluation}, inner...) {
+		for path, digest := range e.Inputs {
+			if _, read := result.InputRevisions[path]; read || absent[path] {
+				continue // the first evaluation's state of each path counts
+			}
+			if digest == AbsentInput {
+				absent[path] = true
+				result.AbsentInputs = append(result.AbsentInputs, path)
+			} else {
+				result.InputRevisions[path] = digest
+			}
+		}
+		if e != evaluation {
+			result.DiscoveryErrors = append(result.DiscoveryErrors, e.Errors...)
 		}
 	}
 	slices.Sort(result.AbsentInputs)
+	result.Uses = uses
+	result.Versions = packageVersions(uses, inner != nil)
 	for _, reason := range evaluation.Reasons {
 		logging.Debug("%s: static evaluation: %s", filePath, reason)
 	}
@@ -404,6 +428,39 @@ func parseCsprojCached(filePath string, cache *ParseCache) (*ParsedProject, erro
 			ReferenceOwner: owner(pkg.ReferenceOwner), VersionOwner: owner(pkg.VersionOwner), VersionSource: pkg.VersionSource,
 			Global: pkg.Global, Conditional: pkg.Conditional, Duplicate: pkg.Duplicate, Problem: pkg.Problem,
 		}
+	}
+	for _, use := range uses {
+		// A framework's own evaluation can declare a package the base
+		// evaluation, which has no TargetFramework of its own, did not.
+		key := strings.ToLower(use.ID)
+		if _, declared := result.Declarations[key]; declared || use.Implicit {
+			continue
+		}
+		result.Packages.Add(PackageReference{
+			Name: use.ID, Version: nugetversion.RequestedVersion(use.Version), Requested: use.Version,
+			Locked: IsExactLock(use.Version), PrivateAssets: use.PrivateAssets, Global: use.Global,
+		})
+		versionOwner := use.VersionOwner
+		if versionOwner == "" {
+			versionOwner = use.ReferenceOwner
+		}
+		result.PackageSources[key] = owner(versionOwner)
+		result.Declarations[key] = PackageDeclaration{
+			ReferenceOwner: owner(use.ReferenceOwner), VersionOwner: owner(use.VersionOwner), VersionSource: use.VersionSource,
+			Global: use.Global, Conditional: true, Problem: use.Problem,
+		}
+	}
+	for key, versions := range result.Versions {
+		// A version written in one place is owned by that place, which is a
+		// property's file when the version comes from a property.
+		if len(versions.Sites) != 1 || versions.Unwritten != "" {
+			continue
+		}
+		site := versions.Sites[0]
+		result.PackageSources[key] = owner(site.File)
+		declaration := result.Declarations[key]
+		declaration.Property = site.Property
+		result.Declarations[key] = declaration
 	}
 	if evaluation.CentralPackageManagement {
 		for _, entry := range evaluation.CentralVersions {
@@ -776,6 +833,10 @@ func ParsePropsAsProject(filePath string) (*ParsedProject, error) {
 		result.Packages.Add(ref)
 		result.PackageSources[strings.ToLower(raw.EffectiveName())] = absPath
 	}
+	// Where each version is written, for an update of the file's own
+	// declarations. A file static evaluation cannot read has none, and
+	// its updates are refused.
+	result.Versions, _ = fileVersions(absPath)
 
 	cachePackageOwnerIdentities(result)
 	return result, nil

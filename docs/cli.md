@@ -65,8 +65,13 @@ projects, and one row per declaration for the projects of
 [other ecosystems](#other-ecosystems). Rows are sorted by package ID ignoring
 case, then ecosystem, then project path, then framework. Listing
 distinguishes the requested version expression from the restored version.
-When restore metadata or MSBuild evaluation is missing, the affected values are
-`null`, a warning explains why, and the command exits 7. Inspect `warnings`
+Guget reads both without running `dotnet`: the requested version from the
+project files, and the restored version from the `project.assets.json` the
+last restore wrote. A project that was never restored, or whose restore is out
+of date, has `null` resolved versions; a warning explains why and gives the
+`guget restore` command, and the command exits 7. A package that an MSBuild
+SDK package adds, such as `MSTest.Sdk`, is listed from the restore with
+`editSupported: false`. Inspect `warnings`
 before relying on such a result.
 
 `show` of a package that no project references is not an error. It exits 0
@@ -1501,7 +1506,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | --- | --- |
 | `0` | Success, including no change needed, an empty search, an unreferenced `show` package, or an update inside the declared range without `--restore`, which changes nothing. |
 | `1` | Usage or invalid input: unknown flag, conflicting flags, invalid version string or template, unknown `--source` name, or a `--file` that is not a discovered project. |
-| `2` | Workspace or evaluation failure: bad `--project`, no projects, or `dotnet` and MSBuild unavailable or failing where an edit needs evaluation. |
+| `2` | Workspace failure: bad `--project`, no projects, or a project file Guget cannot read. |
 | `3` | Source, authentication, or metadata failure. |
 | `4` | Refused: an edit refused by ownership, pin, or version-selection policy; a package that more than one ecosystem declares, without `--ecosystem`; nothing to restore; or a command or `--ecosystem` that the [`ecosystems` setting](settings.md#ecosystems) turns off. |
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |

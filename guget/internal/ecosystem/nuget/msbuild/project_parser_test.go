@@ -675,19 +675,6 @@ func TestParseCsprojChildVersionMetadata(t *testing.T) {
 	}
 }
 
-func TestConditionalCPMPropertyRequiresEvaluation(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "App.csproj")
-	mustWriteFile(t, path, `<Project><PropertyGroup><ManagePackageVersionsCentrally Condition="false">true</ManagePackageVersionsCentrally></PropertyGroup></Project>`)
-	project, err := ParseCsproj(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !project.RequiresEvaluation {
-		t.Fatal("conditional property accepted without evaluated ownership")
-	}
-}
-
 func TestProjectInputRevisionsRejectDuplicateDifferentReads(t *testing.T) {
 	project := &ParsedProject{}
 	path := filepath.Join(t.TempDir(), "shared.props")

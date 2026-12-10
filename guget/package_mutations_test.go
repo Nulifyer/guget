@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -33,23 +32,21 @@ func TestMutationPlanReportsSkippedAndRefusedPins(t *testing.T) {
 	}
 }
 
-type failingRunner struct{}
-
-func (failingRunner) Run(context.Context, string, ...string) ([]byte, error) {
-	return nil, errors.New("dotnet unavailable")
-}
-
-func TestMutationPlanReportsEvaluationFailureSeparately(t *testing.T) {
+// An SDK-style project is planned from its files alone: no dotnet runs.
+func TestMutationPlanOfSDKProjectRunsNoDotnet(t *testing.T) {
+	calls := noDotnet(t)
 	root := t.TempDir()
-	path := writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
+	path := writeCLIProject(t, root, "Sdk", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
 	project, err := msbuild.ParseCsproj(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = nuget.PlanPackageMutation("update", "Example", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{Runner: failingRunner{}})
-	var evaluation nuget.EvaluationError
-	if !errors.As(err, &evaluation) || !strings.Contains(err.Error(), "requires MSBuild evaluation") {
-		t.Fatalf("err=%v", err)
+	plan, rows, _, err := nuget.PlanPackageMutation("update", "Example", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
+	if err != nil || plan.Len() != 1 || len(rows) != 1 || rows[0].Operation != "update version" {
+		t.Fatalf("plan len=%d rows=%+v err=%v", plan.Len(), rows, err)
+	}
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("planning ran dotnet: %q", ran)
 	}
 }
 
@@ -152,10 +149,10 @@ func TestCPMAddRefusesExistingDifferentCentralVersion(t *testing.T) {
 	}
 }
 
+// A package declared only in a file imported under a false condition is
+// not the project's, so there is nothing to update and nothing is written.
 func TestInactiveImportCannotBeMutated(t *testing.T) {
-	if _, err := exec.LookPath("dotnet"); err != nil {
-		t.Skip("dotnet SDK required for evaluated ownership")
-	}
+	calls := noDotnet(t)
 	root := t.TempDir()
 	props := filepath.Join(root, "Inactive.props")
 	before := `<Project><ItemGroup><PackageReference Include="Example" Version="1.0.0" /></ItemGroup></Project>`
@@ -165,15 +162,15 @@ func TestInactiveImportCannotBeMutated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !project.RequiresEvaluation {
-		t.Fatal("conditional import did not require evaluation")
-	}
 	if _, _, err := nuget.BuildMutationPlan("update", "Example", "2.0.0", []*msbuild.ParsedProject{project}); err == nil {
 		t.Fatal("inactive imported dependency was editable")
 	}
 	after, _ := os.ReadFile(props)
 	if string(after) != before {
 		t.Fatal("inactive file changed")
+	}
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("ran dotnet: %q", ran)
 	}
 }
 
@@ -209,16 +206,13 @@ func TestMutationPreviewUsesCanonicalOwnerPaths(t *testing.T) {
 	}
 }
 
-func TestMutationRefusesEvaluatedOwnerOutsideDeclaredScope(t *testing.T) {
-	if _, err := exec.LookPath("dotnet"); err != nil {
-		t.Skip("dotnet SDK required for evaluated ownership")
-	}
+// Static evaluation cannot decide whether Other.props is imported, so
+// restore may read either central version: the update writes both.
+func TestUpdateWritesEveryCentralVersionAnUndecidedImportMayHold(t *testing.T) {
+	calls := noDotnet(t)
 	root := t.TempDir()
 	first := filepath.Join(root, "Other.props")
 	second := filepath.Join(root, "Directory.Packages.props")
-	// Static evaluation cannot decide the import condition, so it prefers the
-	// unconditional central version. MSBuild imports Other.props, whose
-	// PackageVersion comes first and wins.
 	mustWriteFile(t, first, `<Project><ItemGroup><PackageVersion Include="Example" Version="2.0.0" /></ItemGroup></Project>`)
 	mustWriteFile(t, second, `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>`+
 		`<Import Project="Other.props" Condition="'$(MSBuildToolsVersion)' != ''" /><ItemGroup><PackageVersion Include="Example" Version="1.0.0" /></ItemGroup></Project>`)
@@ -227,17 +221,20 @@ func TestMutationRefusesEvaluatedOwnerOutsideDeclaredScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.SourceFileForPackage("Example") != second {
-		t.Fatalf("fixture must prefer the unconditional declaration statically, got %s", project.SourceFileForPackage("Example"))
+	plan, _, err := nuget.BuildMutationPlan("update", "Example", "3.0.0", []*msbuild.ParsedProject{project})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, _, err := nuget.BuildMutationPlan("update", "Example", "3.0.0", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "differs from declared discovery") {
-		t.Fatalf("err=%v", err)
+	if _, err := plan.Apply(); err != nil {
+		t.Fatal(err)
 	}
 	for _, file := range []string{first, second} {
-		data, _ := os.ReadFile(file)
-		if strings.Contains(string(data), `Version="3.0.0"`) {
-			t.Fatal("mutated outside known ownership scope")
+		if data, _ := os.ReadFile(file); !strings.Contains(string(data), `Version="3.0.0"`) {
+			t.Fatalf("%s not updated:\n%s", filepath.Base(file), data)
 		}
+	}
+	if ran := calls(); len(ran) != 0 {
+		t.Fatalf("ran dotnet: %q", ran)
 	}
 }
 

@@ -535,10 +535,9 @@ func TestTreeOfAnUnrestoredProjectNamesR(t *testing.T) {
 	m, _, _ := newManagedEcosystemApp(t)
 	m.depTree = newDepTreeOverlay(m, "Api (resolved packages)", true)
 	m.depTree.target = filepath.Join("api", "Api.csproj")
-	problem := "No assets file was found for `/w/api/obj/project.assets.json`. Please run restore before running this command."
+	problem := "Api.csproj is not restored: obj/project.assets.json does not exist"
 	m.handleEcoTreeReady(ecoTreeReadyMsg{requestID: m.depTree.requestID, err: &nuget.NotRestoredError{Problems: problem}})
-	if m.depTree.err == nil || !strings.HasPrefix(m.depTree.err.Error(), "Api.csproj is not restored, or its restore is out of date: press r to restore it, then T again.") ||
-		!strings.HasSuffix(m.depTree.err.Error(), problem) {
+	if m.depTree.err == nil || m.depTree.err.Error() != problem+". Press r to restore it, then T again." {
 		t.Fatalf("err = %v", m.depTree.err)
 	}
 	// An expected state is not shown as an error.

@@ -1,6 +1,7 @@
 package projectedit
 
 import (
+	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ type Kind int
 const (
 	AddReference Kind = iota
 	AddVersion
-	UpdateVersion
 	RemoveReference
 	RemoveGlobalReference
 )
@@ -50,8 +50,6 @@ func BuildPlan(operations ...Operation) (edit.Plan, error) {
 			change, err = PlanAddPackageReference(path, op.Package, op.Version)
 		case AddVersion:
 			change, err = PlanAddPackageVersion(path, op.Package, op.Version)
-		case UpdateVersion:
-			change, err = PlanUpdatePackageVersion(path, op.Package, op.Version)
 		case RemoveReference:
 			change, err = PlanRemovePackageReference(path, op.Package)
 		case RemoveGlobalReference:
@@ -136,4 +134,28 @@ func LiteralVersion(path, packageID string) (string, error) {
 		return "", fmt.Errorf("package %q in %s uses property expression %q and is read-only", packageID, path, expression)
 	}
 	return expression, nil
+}
+
+func packageElementVersionExpression(raw []byte, tag string) string {
+	var element struct {
+		VersionAttr         string `xml:"Version,attr"`
+		VersionOverrideAttr string `xml:"VersionOverride,attr"`
+		VersionChild        string `xml:"Version"`
+		OverrideChild       string `xml:"VersionOverride"`
+	}
+	if xml.Unmarshal(raw, &element) != nil {
+		return ""
+	}
+	if strings.EqualFold(tag, "PackageReference") {
+		for _, value := range []string{element.VersionOverrideAttr, element.OverrideChild, element.VersionAttr, element.VersionChild} {
+			if value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	if element.VersionAttr != "" {
+		return element.VersionAttr
+	}
+	return element.VersionChild
 }

@@ -2,8 +2,11 @@ package msbuild
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+var hostOS = map[bool]string{true: "windows", false: "unix"}[runtime.GOOS == "windows"]
 
 // AssetsFilePath follows the SDK: ProjectAssetsFile, then
 // MSBuildProjectExtensionsPath, then BaseIntermediateOutputPath, then the
@@ -22,6 +25,8 @@ func TestAssetsFilePathFollowsTheSDK(t *testing.T) {
 		{"UseArtifactsOutput", `<UseArtifactsOutput>true</UseArtifactsOutput>`, "artifacts/obj/App/project.assets.json"},
 		{"ArtifactsPath", `<ArtifactsPath>$(MSBuildThisFileDirectory)out</ArtifactsPath>`, "out/obj/App/project.assets.json"},
 		{"ArtifactsProjectName", `<UseArtifactsOutput>true</UseArtifactsOutput><ArtifactsProjectName>Renamed</ArtifactsProjectName>`, "artifacts/obj/Renamed/project.assets.json"},
+		// A restore folder per operating system, as Resgrid has it.
+		{"IsOSPlatform", `<HostOS>unix</HostOS><HostOS Condition="$([MSBuild]::IsOSPlatform('Windows'))">windows</HostOS><BaseIntermediateOutputPath>obj/$(HostOS)/</BaseIntermediateOutputPath>`, "src/App/obj/" + hostOS + "/project.assets.json"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := writeTree(t, map[string]string{

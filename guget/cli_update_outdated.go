@@ -429,7 +429,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		inv.failure = failure
 		message := logging.RedactCredentials(failure)
 		doc.Error = &message
-		inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns})
+		inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumnsFor(doc.Changes)})
 		return code
 	}
 	for _, p := range packages {
@@ -504,7 +504,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		if result != ExitSuccess && result != ExitPartial {
 			doc.Status = failureStatus(result)
 		}
-		if code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumns}); code != ExitSuccess {
+		if code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumnsFor(doc.Changes)}); code != ExitSuccess {
 			return code
 		}
 		return result
@@ -553,7 +553,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 		}
 	}
-	if code := inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumns}); code != ExitSuccess {
+	if code := inv.emitAfterWrite(cliResult{Document: doc, Items: []*planDocument{doc}, Rows: &doc.Changes, Columns: planColumnsFor(doc.Changes)}); code != ExitSuccess {
 		fmt.Fprintln(r.stderr, "guget: package changes were applied; result output failed, inspect files before retrying")
 		return code
 	}

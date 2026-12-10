@@ -1,4 +1,8 @@
-package msbuild
+// Package msbuildtest runs MSBuild's own evaluation (dotnet msbuild) of a
+// project, for the integration tests that compare guget's static
+// evaluation and its edits with MSBuild. guget itself never runs it: only
+// restore, which the user starts, runs dotnet.
+package msbuildtest
 
 type EditSupport struct {
 	Supported bool   `json:"supported"`

@@ -140,8 +140,8 @@ func TestVersionOverrideEditsMatchDotnet(t *testing.T) {
 			if got := parsed.SourceFileForPackage("Oracle.A"); got != wantOwner {
 				t.Fatalf("static version owner = %s, want %s", got, wantOwner)
 			}
-			if !nuget.CanEditLiteralDeclaration(parsed, "Oracle.A") {
-				t.Fatal("static evaluation should decide this VersionOverride edit")
+			if support := nuget.UpdateSupport(parsed, "Oracle.A"); !support.Supported {
+				t.Fatalf("guget cannot update this VersionOverride: %s", support.Reason)
 			}
 			if version, output, err := oracle.restoredVersion(t, repo, project, "Oracle.A"); err != nil || version != "2.0.0" {
 				t.Fatalf("restore before the edit resolved %q: %v\n%s", version, err, output)
@@ -149,9 +149,9 @@ func TestVersionOverrideEditsMatchDotnet(t *testing.T) {
 			cliRepo := oracle.workspace(t, test.files)
 			before := snapshotFiles(t, repo)
 			withoutDotnet(t, func() {
-				plan, _, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{StaticOwnership: true})
+				plan, _, _, err := nuget.PlanPackageMutation("update", "Oracle.A", "3.0.0", []nuget.MutationTarget{{Project: parsed}}, nuget.MutationOptions{})
 				if err != nil {
-					t.Fatalf("TUI plan without the SDK: %v", err)
+					t.Fatalf("TUI plan: %v", err)
 				}
 				if _, err := plan.ApplyContext(context.Background()); err != nil {
 					t.Fatal(err)
@@ -159,7 +159,7 @@ func TestVersionOverrideEditsMatchDotnet(t *testing.T) {
 			})
 			after := snapshotFiles(t, repo)
 			if code, output := gugetIn(t, cliRepo, "update", "Oracle.A", "--version", "3.0.0", "--file", filepath.Join(cliRepo, "App", "App.csproj")); code != ExitSuccess {
-				t.Fatalf("CLI update with MSBuild evaluation: %d\n%s", code, output)
+				t.Fatalf("CLI update: %d\n%s", code, output)
 			}
 			if cliAfter := snapshotFiles(t, cliRepo); !maps.Equal(cliAfter, after) {
 				t.Fatalf("CLI edit %v differs from the static edit %v", cliAfter, after)
@@ -233,48 +233,30 @@ func TestVersionOverrideEditsMatchDotnet(t *testing.T) {
 		}
 	})
 
-	t.Run("an undecidable override switch keeps MSBuild evaluation", func(t *testing.T) {
-		repo := oracle.workspace(t, map[string]string{
-			"Directory.Packages.props": cpm(`<PropertyGroup><CentralPackageVersionOverrideEnabled>$(OverridesFromSdk)</CentralPackageVersionOverrideEnabled></PropertyGroup>`),
-			"App/App.csproj":           oracleSDKProject(`<PackageReference Include="Oracle.A" VersionOverride="2.0.0" />`),
-		})
-		parsed, err := msbuild.ParseCsproj(filepath.Join(repo, "App", "App.csproj"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(strings.Join(parsed.StaticGaps, "\n"), "CentralPackageVersionOverrideEnabled") || nuget.CanEditLiteralDeclaration(parsed, "Oracle.A") {
-			t.Fatalf("gaps=%v; static evaluation must not decide this edit", parsed.StaticGaps)
-		}
-	})
-
-	t.Run("conditional VersionOverride keeps MSBuild evaluation", func(t *testing.T) {
-		files := map[string]string{
-			"Directory.Packages.props": cpm(""),
-			"App/App.csproj":           oracleSDKProject(`<PackageReference Include="Oracle.A" VersionOverride="2.0.0" Condition="'$(TargetFramework)' == 'net10.0'" />`),
-		}
-		repo := oracle.workspace(t, files)
-		project := filepath.Join(repo, "App", "App.csproj")
-		parsed := requireSameView(t, oracle, project)
-		if nuget.CanEditLiteralDeclaration(parsed, "Oracle.A") {
-			t.Fatal("a conditional VersionOverride bypassed MSBuild evaluation")
-		}
-		before := snapshotFiles(t, repo)
-		withoutDotnet(t, func() {
-			if code, output := gugetIn(t, repo, "update", "Oracle.A", "--version", "3.0.0", "--file", project); code == ExitSuccess || !strings.Contains(output, "MSBuild evaluation") {
-				t.Fatalf("guget update without the SDK must need MSBuild evaluation: %d\n%s", code, output)
+	// guget edits the VersionOverride written in the project, as restore
+	// reads it, when no file decides the switch or a condition decides it.
+	for _, test := range []struct{ name, central, reference string }{
+		{name: "an override switch no file defines", central: `<PropertyGroup><CentralPackageVersionOverrideEnabled>$(OverridesFromSdk)</CentralPackageVersionOverrideEnabled></PropertyGroup>`,
+			reference: `<PackageReference Include="Oracle.A" VersionOverride="2.0.0" />`},
+		{name: "a conditional VersionOverride", reference: `<PackageReference Include="Oracle.A" VersionOverride="2.0.0" Condition="'$(TargetFramework)' == 'net10.0'" />`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := oracle.workspace(t, map[string]string{
+				"Directory.Packages.props": cpm(test.central),
+				"App/App.csproj":           oracleSDKProject(test.reference),
+			})
+			project := filepath.Join(repo, "App", "App.csproj")
+			withoutDotnet(t, func() {
+				if code, output := gugetIn(t, repo, "update", "Oracle.A", "--version", "3.0.0", "--file", project); code != ExitSuccess {
+					t.Fatalf("guget update: %d\n%s", code, output)
+				}
+			})
+			if data, _ := os.ReadFile(project); !strings.Contains(string(data), `VersionOverride="3.0.0"`) {
+				t.Fatalf("project:\n%s", data)
+			}
+			if version, output, err := oracle.restoredVersion(t, repo, project, "Oracle.A"); err != nil || version != "3.0.0" {
+				t.Fatalf("restore after guget resolved %q: %v\n%s", version, err, output)
 			}
 		})
-		if !maps.Equal(snapshotFiles(t, repo), before) {
-			t.Fatal("update without evaluation changed files")
-		}
-		// With the SDK, MSBuild evaluation reports the ownership as conditional,
-		// and guget refuses without writing.
-		code, output := gugetIn(t, repo, "update", "Oracle.A", "--version", "3.0.0", "--file", project)
-		if code != ExitRefused || !strings.Contains(output, "conditional ownership") {
-			t.Fatalf("guget update with MSBuild evaluation: %d\n%s", code, output)
-		}
-		if !maps.Equal(snapshotFiles(t, repo), before) {
-			t.Fatal("refused update changed files")
-		}
-	})
+	}
 }

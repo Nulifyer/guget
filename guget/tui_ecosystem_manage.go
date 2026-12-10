@@ -97,12 +97,6 @@ func (m *App) ecoContext() context.Context {
 	return context.Background()
 }
 
-// forgetPlans drops what earlier plans learned (ecoState.plans) when the
-// files may change.
-func (m *App) forgetPlans() {
-	m.eco.plans = nil
-}
-
 // cachedEcoPackage is the cached registry data of key, or nil.
 func (m *App) cachedEcoPackage(key string) *ecosystem.PackageInfo {
 	if entry := m.eco.packages[key]; entry != nil {
@@ -365,6 +359,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	// What a (or v) wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
+	shared := up.sharedProperties(projects)
 	var id ecosystem.ID
 	if len(up.edited) > 0 {
 		id = up.edited[0].project.project.Ecosystem
@@ -401,6 +396,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 				}
 				if loading > 0 {
 					summary += fmt.Sprintf("; %d still loading", loading)
+				}
+				if shared != "" {
+					summary += "; " + shared
 				}
 				if again > 0 {
 					summary += fmt.Sprintf("; press %s again for %d more in the same file", key, again)
@@ -477,10 +475,7 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 	m.savingSince = m.timeNow()
 	m.saveKey, m.saveTitle = cmp.Or(m.editKey, m.actionKey), m.editTitle
 	m.editKey, m.editTitle = "", ""
-	if m.eco.plans == nil {
-		m.eco.plans = ecosystem.NewKeptPlanCache()
-	}
-	ctx := ecosystem.WithKeptPlanCache(m.ecoContext(), m.eco.plans)
+	ctx := m.ecoContext()
 	selection := m.changeReloadSelection(name)
 	if !m.shownLog(logging.LevelInfo, start) {
 		logging.Info("%s", start)
@@ -1099,18 +1094,9 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 		problem := logging.RedactCredentials(msg.err.Error())
 		var notRestored *nuget.NotRestoredError
 		if errors.As(msg.err, &notRestored) {
-			// dotnet's own words say to run restore; guget's key for it
-			// is r. Its text stays for what it says about the cause.
-			name := "The project"
-			if s.target != "" {
-				name = filepath.Base(s.target)
-			}
-			if notRestored.FromAssets {
-				// Guget's own words name the project and the cause.
-				problem += ". Press r to restore it, then T again."
-			} else {
-				problem = name + " is not restored, or its restore is out of date: press r to restore it, then T again. dotnet said: " + problem
-			}
+			// Guget's own words name the project and the cause; its key
+			// for restore is r.
+			problem += ". Press r to restore it, then T again."
 			// An expected state with a way forward, not an error.
 			s.notice = true
 		}

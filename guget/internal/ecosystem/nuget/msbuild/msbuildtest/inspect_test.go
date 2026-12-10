@@ -1,4 +1,4 @@
-package msbuild
+package msbuildtest
 
 import (
 	"context"

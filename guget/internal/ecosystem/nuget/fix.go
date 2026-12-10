@@ -99,13 +99,6 @@ func sharedCentralVersion(parsed *msbuild.ParsedProject, name, version string) e
 // pinCentral plans the central PackageVersion that pins name at version
 // for every project using central with transitive pinning on.
 func (a *Adapter) pinCentral(ctx context.Context, parsed *msbuild.ParsedProject, central, name, version string) ([]edit.Change, error) {
-	if parsed.RequiresEvaluation {
-		// As add does, MSBuild evaluation must agree that the central file
-		// is the one the project uses.
-		if _, err := evaluatedMutationProject(ctx, parsed, name, "add", a.runner()); err != nil {
-			return nil, err
-		}
-	}
 	addCentral, err := planCentralAdd(parsed, central, name, version)
 	if err != nil {
 		return nil, err

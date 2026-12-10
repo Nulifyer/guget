@@ -15,12 +15,10 @@
 //   - NuGet's item rules: GlobalPackageReference expansion at NuGet.targets
 //     (NuGet.targets:138-162) and first-wins duplicates (NU1504, NU1506).
 //
-// Anything it cannot determine is reported in Reasons, so callers can fall
-// back to MSBuild evaluation. It never starts a process or uses the network.
-// ParseCsproj turns its result into a ParsedProject.
-//
-// MSBuildInspector is the evaluated mode: it runs dotnet msbuild, so only
-// callers that need MSBuild's own answer use it.
+// Anything it cannot determine is reported in Reasons and Gaps. It never
+// starts a process or uses the network. ParseCsproj turns its result into a
+// ParsedProject, and records where each package's version is written
+// (Package.Sites), which an update edits.
 package msbuild
 
 import (
@@ -39,6 +37,10 @@ type Options struct {
 	// Cache, when set, shares parsed files between evaluations, such as the
 	// projects of one workspace scan that import the same props files.
 	Cache *ParseCache
+	// GlobalProperties are set for the whole evaluation, as dotnet's
+	// -property does and as NuGet sets TargetFramework for each framework
+	// of a multi-targeted project. Project files cannot change them.
+	GlobalProperties map[string]string
 }
 
 // ParseCache keeps parsed project files by path and content digest. Every
@@ -132,6 +134,14 @@ type Package struct {
 	// Problem describes a restore error for this reference, prefixed with its
 	// NuGet code, such as NU1008 for a Version on a centrally managed reference.
 	Problem string
+	// Sites are where the version is written: the literal text of the
+	// version, or of the property definitions it takes its value from. A
+	// condition static evaluation cannot decide, or a package declared more
+	// than once, gives several. Unwritten says why some possible version is
+	// not written anywhere, such as one computed by a property function, or
+	// a property no file defines; Sites then holds the rest.
+	Sites     []Site
+	Unwritten string
 }
 
 // CentralVersion is the effective PackageVersion for an ID (first wins).
@@ -214,6 +224,11 @@ type Evaluation struct {
 type property struct {
 	value
 	set bool
+	// assigned is set once any property element may have assigned the
+	// property, even under a condition static evaluation cannot decide.
+	assigned bool
+	// origin is where the value may be written.
+	origin origin
 }
 
 // Property returns a property's final value. Known is false when the value
@@ -259,12 +274,23 @@ type evaluator struct {
 	targetsDone bool
 	cpm         truth
 	strict      bool // only reserved properties are known (ImportPath)
+	globals     map[string]string
+	lists       map[string][]*item // the items after the item pass, by type
 }
 
 // Evaluate statically evaluates the project at projectPath. It returns an
 // error only when the project file itself cannot be read or parsed; problems
 // with imported files are reported in Errors.
 func Evaluate(projectPath string, options Options) (*Evaluation, error) {
+	e, err := runEvaluation(projectPath, options)
+	if err != nil {
+		return nil, err
+	}
+	return e.result, nil
+}
+
+// runEvaluation is Evaluate, returning the evaluator with its final items.
+func runEvaluation(projectPath string, options Options) (*evaluator, error) {
 	abs, err := filepath.Abs(projectPath)
 	if err != nil {
 		return nil, err
@@ -278,6 +304,10 @@ func Evaluate(projectPath string, options Options) (*Evaluation, error) {
 		files:       map[string]*node{},
 		cache:       options.Cache,
 		imported:    map[string]bool{abs: true},
+		globals:     map[string]string{},
+	}
+	for name, value := range options.GlobalProperties {
+		e.globals[strings.ToLower(name)] = value
 	}
 	if e.lookup == nil {
 		e.lookup = os.LookupEnv
@@ -289,7 +319,13 @@ func Evaluate(projectPath string, options Options) (*Evaluation, error) {
 	e.evaluateProject(root)
 	e.evaluateItems()
 	e.result.props = e.props
-	return e.result, nil
+	return e, nil
+}
+
+// global returns a global property's value.
+func (e *evaluator) global(name string) (string, bool) {
+	value, ok := e.globals[strings.ToLower(name)]
+	return value, ok
 }
 
 func (e *evaluator) lookupEnv(name string) (string, bool) {
@@ -507,17 +543,22 @@ func (e *evaluator) propertyGroup(file string, group *node, condition truth) {
 		if strings.TrimSpace(element.attrValue("Condition")) != "" {
 			e.reason("conditions in %s are evaluated statically", filepath.Base(file))
 		}
-		e.setProperty(file, element.name, element.propertyText(), own)
+		e.setProperty(file, element, own)
 	}
 }
 
-func (e *evaluator) setProperty(file, name, raw string, condition truth) {
+func (e *evaluator) setProperty(file string, element *node, condition truth) {
+	name, raw := element.name, element.propertyText()
 	if condition == isFalse {
 		return
 	}
 	if _, reserved := e.scope(file).reserved(name); reserved {
 		return
 	}
+	if _, global := e.global(name); global {
+		return // MSBuild keeps a global property's value
+	}
+	written := e.propertyOrigin(file, element)
 	expanded := e.scope(file).expand(raw)
 	key := strings.ToLower(name)
 	// A property that might not be assigned becomes unknown, and every use
@@ -547,14 +588,26 @@ func (e *evaluator) setProperty(file, name, raw string, condition truth) {
 			e.props[key] = p
 		}
 		p.Known = false
+		p.origin = e.eitherOrigin(p, written)
+		p.assigned = true
 		return
 	}
 	known := expanded.Known
 	if e.uncertain > 0 {
 		known = false
 		note("property %s is set in a conditional import", name)
+		written = e.eitherOrigin(e.props[key], written)
 	}
-	e.props[key] = &property{value: value{Text: expanded.Text, Known: known}, set: true}
+	e.props[key] = &property{value: value{Text: expanded.Text, Known: known}, set: true, assigned: true, origin: written}
+}
+
+// eitherOrigin is the origin of a property that keeps p's value or takes
+// written's. A property no file assigned before has only written's.
+func (e *evaluator) eitherOrigin(p *property, written origin) origin {
+	if p == nil || !p.assigned {
+		return written
+	}
+	return p.origin.union(written)
 }
 
 // OwnershipProperty reports whether MSBuild, NuGet or this evaluator reads

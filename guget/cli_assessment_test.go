@@ -17,7 +17,7 @@ import (
 // reports the same versions restored, plus a PackageDownload of Upgradable.
 // The feed has a compatible 1.1.0 and a net9.0-only 2.0.0 of Upgradable, a
 // vulnerable Risky 1.0.0, and a deprecated Old 1.0.0.
-func assessmentWorkspace(t *testing.T) (string, *fakeDotnet, *testFeeds) {
+func assessmentWorkspace(t *testing.T) (string, *testFeeds) {
 	t.Helper()
 	feeds := newTestFeeds(t)
 	feeds.add("feed", "Upgradable", testLeaf{Version: "1.0.0"}, testLeaf{Version: "1.1.0"}, testLeaf{Version: "2.0.0", Frameworks: []string{"net9.0"}}, testLeaf{Version: "3.0.0-beta"})
@@ -27,18 +27,16 @@ func assessmentWorkspace(t *testing.T) (string, *fakeDotnet, *testFeeds) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), feeds.config([]string{"feed"}, nil))
 	packages := map[string]string{"Upgradable": "1.0.0", "Current": "2.0.0", "Risky": "1.0.0", "Old": "1.0.0"}
-	var xml, items, top []string
+	var xml []string
+	libraries := map[string]map[string]string{}
 	for _, id := range []string{"Current", "Old", "Risky", "Upgradable"} {
 		xml = append(xml, fmt.Sprintf(`<PackageReference Include=%q Version=%q />`, id, packages[id]))
-		top = append(top, fmt.Sprintf(`{"id":%q,"requestedVersion":%q,"resolvedVersion":%q}`, id, packages[id], packages[id]))
+		libraries[id+"/"+packages[id]] = nil
 	}
-	project := writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`+strings.Join(xml, "")+`</ItemGroup></Project>`)
-	for _, id := range []string{"Current", "Old", "Risky", "Upgradable"} {
-		items = append(items, fmt.Sprintf(`{"Identity":%q,"Version":%q,"DefiningProjectFullPath":%q}`, id, packages[id], project))
-	}
-	evaluation := fmt.Sprintf(`{"Properties":{"TargetFramework":"net8.0"},"Items":{"PackageReference":[%s],"PackageDownload":[{"Identity":"Upgradable","Version":"[1.0.0]","DefiningProjectFullPath":%q}]}}`, strings.Join(items, ","), project)
-	graph := fmt.Sprintf(`{"version":1,"projects":[{"path":"x","frameworks":[{"framework":"net8.0","topLevelPackages":[%s]}]}]}`, strings.Join(top, ","))
-	return root, &fakeDotnet{msbuild: map[string]string{project: evaluation}, graph: map[string]string{project: graph}}, feeds
+	project := writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup>`+strings.Join(xml, "")+`<PackageDownload Include="Upgradable" Version="[1.0.0]" /></ItemGroup></Project>`)
+	writeAssetsFile(t, project, assetsTarget{framework: "net8.0", refs: packages, libraries: libraries})
+	noDotnet(t)
+	return root, feeds
 }
 
 func decodeList(t *testing.T, stdout string) listDocument {
@@ -72,8 +70,8 @@ func rowSummary(rows []cliPackageRow) string {
 }
 
 func TestListMetadataFillsAssessmentFields(t *testing.T) {
-	root, runner, _ := assessmentWorkspace(t)
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--metadata", "--format", "json")
+	root, _ := assessmentWorkspace(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--metadata", "--format", "json")
 	if code != ExitSuccess {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
@@ -106,7 +104,7 @@ func TestListMetadataFillsAssessmentFields(t *testing.T) {
 }
 
 func TestListFiltersCombineAsAnyOf(t *testing.T) {
-	root, runner, _ := assessmentWorkspace(t)
+	root, _ := assessmentWorkspace(t)
 	cases := []struct {
 		args []string
 		want string
@@ -120,7 +118,7 @@ func TestListFiltersCombineAsAnyOf(t *testing.T) {
 	for _, test := range cases {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			args := append([]string{"list", "--project", root, "--format", "json"}, test.args...)
-			code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, args...)
+			code, stdout, stderr := runCLIWith(t, &cliRuntime{}, args...)
 			if code != ExitSuccess {
 				t.Fatalf("code=%d stderr=%s", code, stderr)
 			}
@@ -134,16 +132,16 @@ func TestListFiltersCombineAsAnyOf(t *testing.T) {
 		})
 	}
 	// stable ignores frameworks: Upgradable's target becomes the net9.0 build.
-	code, stdout, _ := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--outdated", "--update-target", "stable", "--format", "{{.package}} {{.updateTarget}} {{.updateTargetCompatibility}}")
+	code, stdout, _ := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--outdated", "--update-target", "stable", "--format", "{{.package}} {{.updateTarget}} {{.updateTargetCompatibility}}")
 	if code != ExitSuccess || !strings.Contains(stdout, "Upgradable 2.0.0 incompatible") {
 		t.Fatalf("code=%d stdout=%s", code, stdout)
 	}
 }
 
 func TestListUpdateTargetSettingApplies(t *testing.T) {
-	root, runner, _ := assessmentWorkspace(t)
+	root, _ := assessmentWorkspace(t)
 	t.Setenv("GUGET_UPDATE_TARGET", "compatible")
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--outdated", "--format", "json")
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--outdated", "--format", "json")
 	document := decodeList(t, stdout)
 	if code != ExitSuccess || *document.UpdateTarget != "compatible" {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -157,19 +155,19 @@ func TestListUpdateTargetSettingApplies(t *testing.T) {
 
 func TestListMetadataFailuresExitCodes(t *testing.T) {
 	t.Run("every source failed", func(t *testing.T) {
-		root, runner, feeds := assessmentWorkspace(t)
+		root, feeds := assessmentWorkspace(t)
 		feeds.failing["feed"] = true
-		code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--outdated", "--format", "json")
+		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--outdated", "--format", "json")
 		if code != ExitSource || !strings.Contains(stderr, "every source failed") || decodeList(t, stdout).Status != "failed" {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
 	})
 	t.Run("some packages missing", func(t *testing.T) {
-		root, runner, feeds := assessmentWorkspace(t)
+		root, feeds := assessmentWorkspace(t)
 		feeds.mu.Lock()
 		delete(feeds.packages["feed"], "old")
 		feeds.mu.Unlock()
-		code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--deprecated", "--outdated", "--format", "json")
+		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--deprecated", "--outdated", "--format", "json")
 		document := decodeList(t, stdout)
 		if code != ExitPartial || document.Status != "partial" || !strings.Contains(stderr, "metadata for Old unavailable") {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
@@ -179,20 +177,20 @@ func TestListMetadataFailuresExitCodes(t *testing.T) {
 		}
 	})
 	t.Run("default metadata timeout", func(t *testing.T) {
-		root, runner, feeds := assessmentWorkspace(t)
+		root, feeds := assessmentWorkspace(t)
 		feeds.blocking["feed"] = true
 		saved := defaultMetadataTimeout
 		defaultMetadataTimeout = 50 * time.Millisecond
 		defer func() { defaultMetadataTimeout = saved }()
-		code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--outdated", "--format", "json")
+		code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--outdated", "--format", "json")
 		if code != ExitTimeout || !strings.Contains(stderr, "fetching package metadata") || decodeList(t, stdout).Status != "timed-out" {
 			t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
 		}
 	})
 	t.Run("--timeout bounds the metadata fetch", func(t *testing.T) {
-		root, runner, feeds := assessmentWorkspace(t)
+		root, feeds := assessmentWorkspace(t)
 		feeds.blocking["feed"] = true
-		code, _, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--timeout", "100ms", "--outdated")
+		code, _, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--timeout", "100ms", "--outdated")
 		if code != ExitTimeout || !strings.Contains(stderr, "timed out after 100ms") {
 			t.Fatalf("code=%d stderr=%s", code, stderr)
 		}
@@ -200,8 +198,8 @@ func TestListMetadataFailuresExitCodes(t *testing.T) {
 }
 
 func TestListWithoutMetadataStaysOffline(t *testing.T) {
-	root, runner, feeds := assessmentWorkspace(t)
-	code, stdout, stderr := runCLIWith(t, &cliRuntime{runner: runner}, "list", "--project", root, "--format", "json")
+	root, feeds := assessmentWorkspace(t)
+	code, stdout, stderr := runCLIWith(t, &cliRuntime{}, "list", "--project", root, "--format", "json")
 	document := decodeList(t, stdout)
 	if code != ExitSuccess || document.UpdateTarget != nil {
 		t.Fatalf("code=%d stderr=%s", code, stderr)

@@ -248,7 +248,7 @@ func TestGraphRefusesAnOutOfDateRestore(t *testing.T) {
 	a = New(Options{})
 	_, err := a.Graph(context.Background(), f.load(a, "App.csproj"))
 	var notRestored *NotRestoredError
-	if !errors.As(err, &notRestored) || !notRestored.FromAssets || err.Error() != "the restore of App.csproj is out of date: App.csproj references Top 2.0.0, but its last restore used [1.0.0, )" {
+	if !errors.As(err, &notRestored) || err.Error() != "the restore of App.csproj is out of date: App.csproj references Top 2.0.0, but its last restore used [1.0.0, )" {
 		t.Fatalf("err = %v", err)
 	}
 	// A reference the last restore did not see at all.

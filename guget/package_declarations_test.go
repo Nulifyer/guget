@@ -86,8 +86,6 @@ func TestCPMAddUsesExistingCentralVersionFromImportedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Static planning is enough for these checks; keep MSBuild out of it.
-	project.RequiresEvaluation = false
 	before := readFile(t, parent) + readFile(t, nested)
 	_, _, err = nuget.BuildMutationPlan("add", "Parent.Pkg", "2.0.0", []*msbuild.ParsedProject{project})
 	if err == nil || !strings.Contains(err.Error(), "guget update Parent.Pkg --version 2.0.0") || !strings.Contains(err.Error(), parent) {
@@ -144,11 +142,9 @@ func TestUpdateRefusesVersionOnCentrallyManagedReference(t *testing.T) {
 	if !strings.HasPrefix(project.Declarations["pkg"].Problem, "NU1008") {
 		t.Fatalf("declaration = %+v", project.Declarations["pkg"])
 	}
-	for _, options := range []nuget.MutationOptions{{}, {StaticOwnership: true}} {
-		_, _, _, err := nuget.PlanPackageMutation("update", "Pkg", "2.0.0", []nuget.MutationTarget{{Project: project}}, options)
-		if err == nil || !strings.Contains(err.Error(), "NU1008") || !strings.Contains(err.Error(), "VersionOverride") {
-			t.Fatalf("err = %v", err)
-		}
+	_, _, _, err = nuget.PlanPackageMutation("update", "Pkg", "2.0.0", []nuget.MutationTarget{{Project: project}}, nuget.MutationOptions{})
+	if err == nil || !strings.Contains(err.Error(), "NU1008") || !strings.Contains(err.Error(), "VersionOverride") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -201,8 +197,8 @@ func TestGlobalPackageReferenceIsReadAndEditedInItsFile(t *testing.T) {
 	if declaration.ReferenceOwner != central || declaration.VersionOwner != central || declaration.VersionSource != msbuild.VersionGlobal {
 		t.Fatalf("declaration = %+v", declaration)
 	}
-	if !nuget.CanEditLiteralDeclaration(project, "Analyzer") {
-		t.Fatal("a literal GlobalPackageReference should allow the TUI's literal edit")
+	if support := nuget.UpdateSupport(project, "Analyzer"); !support.Supported {
+		t.Fatalf("a literal GlobalPackageReference should be editable: %s", support.Reason)
 	}
 	if _, _, err := nuget.BuildMutationPlan("add", "Analyzer", "1.0.0", []*msbuild.ParsedProject{project}); err != nil {
 		t.Fatalf("add of a global package should be a no-op: %v", err)
@@ -274,7 +270,6 @@ func TestRemoveIgnoresProjectUpdateOfInheritedReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project.RequiresEvaluation = false
 	if _, _, err := nuget.BuildMutationPlan("remove", "Shared", "", []*msbuild.ParsedProject{project}); err == nil || !strings.Contains(err.Error(), "inherited") {
 		t.Fatalf("an Update in the project does not make the reference project-owned: err = %v", err)
 	}

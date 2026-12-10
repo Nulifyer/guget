@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,13 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
-	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
@@ -62,7 +63,7 @@ func TestWorkspaceScanRetriesSharedOwnerChangeBetweenProjectParses(t *testing.T)
 		})
 	}()
 	<-firstParsed
-	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := rewriteVersionOfA(owner, "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	close(resume)
@@ -107,7 +108,7 @@ func TestWorkspaceScanRetriesDiscoveredImportEditedAfterParsing(t *testing.T) {
 		if parses == 2 && err == nil {
 			// Both projects consumed 1.0.0. The import changes before the
 			// scan's closing read, so the consumed revision is stale.
-			err = projectedit.UpdatePackageVersion(owner, "A", "2.0.0")
+			err = rewriteVersionOfA(owner, "2.0.0")
 		}
 		return parsed, err
 	})
@@ -338,7 +339,7 @@ func TestWorkspaceSnapshotPublicationRejectsChangesAfterDiscovery(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := rewriteVersionOfA(owner, "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateWorkspaceSnapshot(snapshot); err == nil {
@@ -369,7 +370,7 @@ func TestDeferredSourceDiscoveryCannotMakeChangedWorkspaceCurrent(t *testing.T) 
 		done <- err
 	}()
 	<-entered
-	if err := projectedit.UpdatePackageVersion(owner, "A", "2.0.0"); err != nil {
+	if err := rewriteVersionOfA(owner, "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	unblock.Do(func() { close(release) })
@@ -408,4 +409,18 @@ func TestWorkspaceScanWithOtherEcosystemManifestScansOnce(t *testing.T) {
 			t.Fatalf("%s is not tracked: %v", path, snapshot.FileRevisions)
 		}
 	}
+}
+
+// rewriteVersionOfA writes version as A's in owner, as an editor saving the
+// file would.
+func rewriteVersionOfA(owner, version string) error {
+	data, err := os.ReadFile(owner)
+	if err != nil {
+		return err
+	}
+	after := regexp.MustCompile(`(Include="A"[^>]*?Version=")[^"]*"`).ReplaceAll(data, []byte("${1}"+version+`"`))
+	if bytes.Equal(after, data) {
+		return fmt.Errorf("no version of A in %s", owner)
+	}
+	return os.WriteFile(owner, after, 0o644)
 }

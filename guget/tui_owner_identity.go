@@ -25,6 +25,11 @@ func packageFrameworksForView(projects []*msbuild.ParsedProject, selected *msbui
 		}
 	}
 	for _, project := range projects {
+		if selected != nil && project.FilePath == selected.FilePath {
+			// The selected project counts as it is selected: a view of
+			// only the frameworks reading one declaration has only those.
+			continue
+		}
 		for ref := range project.Packages {
 			id := strings.ToLower(ref.Name)
 			if selected != nil {

@@ -1,15 +1,18 @@
-package msbuild
+package msbuildtest
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 )
 
@@ -36,6 +39,9 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 type MSBuildInspector struct {
 	Runner ProcessRunner
+	// Properties are global properties for every evaluation, such as
+	// Configuration=Release.
+	Properties map[string]string
 }
 
 type msbuildOutput struct {
@@ -75,7 +81,7 @@ func (i MSBuildInspector) InspectProject(ctx context.Context, projectPath string
 	// Static evaluation supplies the file that set each metadata value, which
 	// MSBuild's DefiningProjectFullPath does not report for Update items or
 	// GlobalPackageReference expansions. MSBuild remains the value authority.
-	declared, declaredErr := Evaluate(abs, Options{})
+	declared, declaredErr := msbuild.Evaluate(abs, msbuild.Options{})
 	if declaredErr != nil {
 		declared = nil
 	}
@@ -111,6 +117,9 @@ func (i MSBuildInspector) evaluate(ctx context.Context, projectPath, framework s
 	args := []string{"msbuild", projectPath,
 		"-getProperty:TargetFramework,TargetFrameworks,ManagePackageVersionsCentrally,_CentralPackageVersionsEnabled",
 		"-getItem:PackageReference,PackageVersion,GlobalPackageReference,PackageDownload",
+	}
+	for _, name := range slices.Sorted(maps.Keys(i.Properties)) {
+		args = append(args, "-property:"+name+"="+i.Properties[name])
 	}
 	if framework != "" {
 		args = append(args, "-property:TargetFramework="+framework)
@@ -161,12 +170,12 @@ func firstItems(items []msbuildItem) ([]msbuildItem, map[string]msbuildItem, map
 	return ordered, first, duplicates
 }
 
-func packageUses(projectPath, framework string, output msbuildOutput, declared *Evaluation) []PackageUse {
+func packageUses(projectPath, framework string, output msbuildOutput, declared *msbuild.Evaluation) []PackageUse {
 	_, central, _ := firstItems(output.Items["PackageVersion"])
 	_, globals, _ := firstItems(output.Items["GlobalPackageReference"])
 	references, _, duplicates := firstItems(output.Items["PackageReference"])
 	centralEnabled := strings.EqualFold(output.Properties["_CentralPackageVersionsEnabled"], "true")
-	staticUses := make(map[string]Package)
+	staticUses := make(map[string]msbuild.Package)
 	if declared != nil {
 		for _, pkg := range declared.References {
 			staticUses[strings.ToLower(pkg.ID)] = pkg

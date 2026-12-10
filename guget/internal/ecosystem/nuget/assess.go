@@ -202,6 +202,8 @@ func sharersOf(workspace []*msbuild.ParsedProject, p *msbuild.ParsedProject, pro
 		}
 		return out
 	}
+	// A declaration only some frameworks read is assessed for those.
+	p = withFrameworks(p, declarationFrameworks(p, dep))
 	if dep.Role == ecosystem.RoleDownload || sameFile(dep.VersionOwner, p.FilePath) {
 		return []*msbuild.ParsedProject{p}
 	}
