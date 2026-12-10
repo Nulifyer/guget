@@ -15,28 +15,35 @@ import (
 // The TUI's u edits the same text the CLI does, and runs no dotnet: not
 // for an SDK project, a restored one, conditions anywhere, or an import.
 
-// A condition on a property or item that has no say in a package's version,
-// such as Nullable or IsTestProject, changes nothing about the edit. Most
-// real repositories have such conditions.
-func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) {
-	const reference = `<ItemGroup><PackageReference Include="A" Version="1.0.0"/></ItemGroup>`
-	for _, test := range []struct {
-		name, body, props, targets string
-	}{
-		{name: "conditional group in the project",
-			body: `<PropertyGroup Condition="'$(Configuration)' == 'Release'"><Optimize>true</Optimize></PropertyGroup>` + reference},
-		{name: "conditional property in the project",
-			body: `<PropertyGroup><Nullable Condition="'$(Nullable)' == ''">enable</Nullable></PropertyGroup>` + reference},
-		{name: "conditional properties in Directory.Build.props", body: reference,
-			props: `<Project>
+// unrelatedConditionShapes have conditions on properties and items that
+// have no say in A's version, such as Nullable or IsTestProject. Most real
+// repositories have such conditions; they change nothing about the edit.
+// TestUpdateShapesMatchDotnet holds them to MSBuild too.
+var unrelatedConditionShapes = func() []updateShape {
+	edit := []shapeEdit{{"App.csproj", `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`}}
+	shape := func(name, body, props, targets string) updateShape {
+		files := map[string]string{"App.csproj": shapeProject(body)}
+		if props != "" {
+			files["Directory.Build.props"] = props
+		}
+		if targets != "" {
+			files["Directory.Build.targets"] = targets
+		}
+		return updateShape{name: name, files: files, edits: edit}
+	}
+	return []updateShape{
+		shape("conditional group in the project",
+			`<PropertyGroup Condition="'$(Configuration)' == 'Release'"><Optimize>true</Optimize></PropertyGroup>`+shapeReference, "", ""),
+		shape("conditional property in the project",
+			`<PropertyGroup><Nullable Condition="'$(Nullable)' == ''">enable</Nullable></PropertyGroup>`+shapeReference, "", ""),
+		shape("conditional properties in Directory.Build.props", shapeReference, `<Project>
   <PropertyGroup><IsTestProject Condition="$(MSBuildProjectName.EndsWith('Tests'))">true</IsTestProject></PropertyGroup>
   <PropertyGroup Condition="'$(IsTestProject)' != 'true'"><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'"><LangVersion>latest</LangVersion></PropertyGroup>
-</Project>`},
-		{name: "conditional property in Directory.Build.targets", body: reference,
-			targets: `<Project><PropertyGroup Condition="'$(OutputType)' == 'Exe'"><SelfContained>false</SelfContained></PropertyGroup></Project>`},
-		{name: "conditional analyzers in Directory.Build.props", body: reference,
-			props: `<Project>
+</Project>`, ""),
+		shape("conditional property in Directory.Build.targets", shapeReference, "",
+			`<Project><PropertyGroup Condition="'$(OutputType)' == 'Exe'"><SelfContained>false</SelfContained></PropertyGroup></Project>`),
+		shape("conditional analyzers in Directory.Build.props", shapeReference, `<Project>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageReference Include="StyleCop.Analyzers" Version="1.1.118"><PrivateAssets>all</PrivateAssets></PackageReference>
     <PackageReference Include="StyleCop.Analyzers" Version="1.1.118"/>
@@ -44,26 +51,23 @@ func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) 
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Analyzers'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)src/Analyzers/Analyzers.csproj" OutputItemType="Analyzer"/>
   </ItemGroup>
-</Project>`},
-		{name: "conditional items of other types and packages",
-			body: reference + `<ItemGroup><Compile Remove="Generated/**" Condition="'$(SkipGenerated)' == 'true'"/>
+</Project>`, ""),
+		shape("conditional items of other types and packages",
+			shapeReference+`<ItemGroup><Compile Remove="Generated/**" Condition="'$(SkipGenerated)' == 'true'"/>
   <PackageReference Include="B" Version="1.0.0" Condition="'$(TargetFramework)' == 'net48'"/>
   <PackageReference Include="C" Version="1.0.0"><PrivateAssets Condition="'$(IsTestProject)' == 'true'">all</PrivateAssets></PackageReference>
-</ItemGroup>`},
-		{name: "conditional property used by another package's version",
-			body: `<PropertyGroup Condition="'$(Configuration)' == 'Debug'"><BVersion>2.0.0</BVersion></PropertyGroup>` + reference +
-				`<ItemGroup><PackageReference Include="B" Version="$(BVersion)"/></ItemGroup>`},
-	} {
+</ItemGroup>`, "", ""),
+		shape("conditional property used by another package's version",
+			`<PropertyGroup Condition="'$(Configuration)' == 'Debug'"><BVersion>2.0.0</BVersion></PropertyGroup>`+shapeReference+
+				`<ItemGroup><PackageReference Include="B" Version="$(BVersion)"/></ItemGroup>`, "", ""),
+	}
+}()
+
+// u edits A where it is written with unrelated conditions around it.
+func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) {
+	for _, test := range unrelatedConditionShapes {
 		t.Run(test.name, func(t *testing.T) {
-			files := map[string]string{
-				"App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>` + test.body + `</Project>`,
-			}
-			if test.props != "" {
-				files["Directory.Build.props"] = test.props
-			}
-			if test.targets != "" {
-				files["Directory.Build.targets"] = test.targets
-			}
+			files := maps.Clone(test.files)
 			maps.Copy(files, restoredPackageImports("App.csproj"))
 			m, messages, root := newActionTestAppFiles(t, files, actionTestPackages())
 			path := filepath.Join(root, "App.csproj")
@@ -71,7 +75,7 @@ func TestQuickUpdateAllowsConditionsOnUnrelatedPropertiesAndItems(t *testing.T) 
 			selectProjectFile(t, m, path)
 			m.selectPackageByName("A")
 			updateWithoutSDK(t, m, messages, 'u')
-			want := strings.Replace(before, `Include="A" Version="1.0.0"`, `Include="A" Version="2.0.0"`, 1)
+			want := strings.Replace(before, test.edits[0].old, test.edits[0].new, 1)
 			if after := readFile(t, path); after != want {
 				t.Fatalf("unexpected source edit:\n%s", after)
 			}

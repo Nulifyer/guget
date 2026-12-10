@@ -27,6 +27,7 @@ func TestGoldenFixtureMatchesDotnet(t *testing.T) {
 		t.Skip("dotnet is not installed")
 	}
 	isolateGitIgnores(t)
+	isolateNuGetUser(t)
 	root := filepath.Join(t.TempDir(), "golden-nuget")
 	// Evaluation reads no source; the feed address is never asked.
 	writeGoldenNuGetWorkspace(t, root, "http://127.0.0.1:9/v3/index.json")
@@ -42,6 +43,79 @@ func TestGoldenFixtureMatchesDotnet(t *testing.T) {
 	if report.Uses == 0 || report.Edits == 0 {
 		t.Fatalf("the oracle compared nothing: %+v", report)
 	}
+}
+
+// The recorded evaluations TestGoldenFixtureMatchesRecordedMSBuild holds
+// static evaluation to are what the installed .NET SDK reports for the
+// fixture. With GUGET_GOLDEN_RECORD=1 this test writes them instead:
+//
+//	GUGET_GOLDEN_RECORD=1 go test -tags integration -run TestGoldenMSBuildRecordingsMatchDotnet .
+func TestGoldenMSBuildRecordingsMatchDotnet(t *testing.T) {
+	if _, err := exec.LookPath("dotnet"); err != nil {
+		t.Skip("dotnet is not installed")
+	}
+	isolateGitIgnores(t)
+	isolateNuGetUser(t)
+	root := filepath.Join(t.TempDir(), "golden-nuget")
+	// Evaluation reads no source; the feed address is never asked.
+	writeGoldenNuGetWorkspace(t, root, "http://127.0.0.1:9/v3/index.json")
+	for _, rel := range goldenSortedKeys(recordedProjects) {
+		name := recordedProjects[rel]
+		t.Run(name, func(t *testing.T) {
+			runner := &capturingRunner{}
+			if _, err := (msbuildtest.MSBuildInspector{Runner: runner}).InspectProject(context.Background(), filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+			if len(runner.msbuild) != 1 {
+				t.Fatalf("MSBuild ran %d times; the recordings hold one evaluation per project", len(runner.msbuild))
+			}
+			assertGolden(t, "nuget-cli-golden/msbuild/"+name+".json", trimMSBuildOutput(t, runner.msbuild[0], root), func(s string) string { return s })
+		})
+	}
+}
+
+// capturingRunner runs dotnet and keeps the output of each msbuild call.
+type capturingRunner struct {
+	msbuild [][]byte
+}
+
+func (r *capturingRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	out, err := msbuildtest.ExecRunner{}.Run(ctx, name, args...)
+	if err == nil && len(args) > 0 && args[0] == "msbuild" {
+		r.msbuild = append(r.msbuild, out)
+	}
+	return out, err
+}
+
+// trimMSBuildOutput keeps the item metadata the recordings hold, writes
+// the workspace root as <root> with / separators, and the SDK's
+// NuGet.targets as <sdk>/NuGet.targets.
+func trimMSBuildOutput(t *testing.T, raw []byte, root string) string {
+	t.Helper()
+	var output recordedMSBuild
+	if err := msbuildtest.DecodeCommandJSON(raw, &output); err != nil {
+		t.Fatalf("MSBuild output: %v\n%s", err, raw)
+	}
+	for kind, items := range output.Items {
+		for i := range items {
+			path := items[i].DefiningProjectFullPath
+			if strings.EqualFold(filepath.Base(path), "NuGet.targets") {
+				path = "<sdk>/NuGet.targets"
+			} else {
+				path = filepath.ToSlash(replaceRoot(path, root))
+			}
+			items[i].DefiningProjectFullPath = path
+		}
+		output.Items[kind] = items
+	}
+	var b strings.Builder
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(output); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // GUGET_ORACLE_REPOS lists repositories, separated like PATH, to hold to
@@ -189,7 +263,7 @@ func TestUpdateShapesMatchDotnet(t *testing.T) {
 		t.Skip("dotnet is not installed")
 	}
 	isolateNuGetUser(t)
-	for _, shape := range updateShapes {
+	for _, shape := range slices.Concat(updateShapes, unrelatedConditionShapes) {
 		t.Run(shape.name, func(t *testing.T) {
 			var names []string
 			for name, content := range shape.files {

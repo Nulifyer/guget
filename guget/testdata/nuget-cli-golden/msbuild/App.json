@@ -1,0 +1,65 @@
+{
+  "Properties": {
+    "ManagePackageVersionsCentrally": "",
+    "TargetFramework": "net8.0",
+    "TargetFrameworks": "",
+    "_CentralPackageVersionsEnabled": ""
+  },
+  "Items": {
+    "GlobalPackageReference": [],
+    "PackageDownload": [],
+    "PackageReference": [
+      {
+        "Identity": "Alpha.Needs",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Broken.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Fw.Pkg",
+        "Version": "2.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Missing.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Old.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Pending.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Pinned.Pkg",
+        "Version": "[1.0.0]",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Shared.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Vuln.Pkg",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      },
+      {
+        "Identity": "Zeta.Base",
+        "Version": "1.0.0",
+        "DefiningProjectFullPath": "<root>/src/App/App.csproj"
+      }
+    ],
+    "PackageVersion": []
+  }
+}
