@@ -312,14 +312,23 @@ func (a *Adapter) modSettings(projects []ecosystem.Project) map[string]modSettin
 }
 
 // goLimit is the go version a project accepts from a dependency's go line
-// without `go get` raising its own: the go line, or the toolchain line when
-// that names a newer release. "" when there is no go line, which leaves
-// every version allowed.
+// without needing a newer Go: the go line, or the toolchain line when that
+// names a newer release. "" when there is no go line, which leaves every
+// version allowed.
+//
+// A go line without a patch ("go 1.24") names the language version, which
+// go/version orders before the release 1.24.0. `go get` would raise such a
+// line to "go 1.24.0" for a module that says so, but every 1.24 toolchain
+// builds either, so the limit is the release: a dependency that says
+// "go 1.24.0" or "go 1.24" fits, and one that says "go 1.24.3" does not.
 func goLimit(goLine, toolchain string) string {
 	if goLine == "" || !version.IsValid("go"+goLine) {
 		return ""
 	}
 	limit := "go" + goLine
+	if version.Lang(limit) == limit && strings.Count(goLine, ".") == 1 {
+		limit += ".0"
+	}
 	// A toolchain name may carry a suffix ("go1.22.3+auto"); go/version
 	// reads what precedes it.
 	if version.IsValid(toolchain) && version.Compare(toolchain, limit) > 0 {

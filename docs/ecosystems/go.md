@@ -381,8 +381,10 @@ version:
   names a newer release. With `go 1.21` and `toolchain go1.22.3`, a module
   that needs `go 1.22` is offered; `go get` still raises your `go` line to
   `1.22`, which the toolchain you build with supports.
-- Versions compare as the go command compares them: `go 1.21` is older than
-  `go 1.21.0`, so with `go 1.21` a module that says `go 1.21.0` is held back.
+- A `go` line without a patch number, such as `go 1.21`, counts as
+  `go 1.21.0`: every Go 1.21 release builds a module that says `go 1.21.0`.
+  `go get` still rewrites your line to `go 1.21.0` when it selects one. A
+  module that says `go 1.21.3` is held back.
 - A version whose `go.mod` has no `go` line, or that Guget cannot read, is
   not held back. A project with no `go` line holds nothing back.
 - Guget reads the `go.mod` of the candidates from the newest down, and

@@ -203,8 +203,10 @@ func TestCompatibleWanted(t *testing.T) {
 		// files Assess read anyway are judged.
 		compat string
 	}{
-		{"go 1.21", "go 1.21\n", [3]string{"v1.1.0", "v1.1.0", "v1.0.0"},
-			"v1.3.0:incompatible v1.2.0:incompatible v1.1.0:compatible v1.0.0:unknown"},
+		// A bare go line is its language's first release: every 1.21
+		// toolchain builds a module that says go 1.21.0.
+		{"go 1.21", "go 1.21\n", [3]string{"v1.2.0", "v1.1.0", "v1.0.0"},
+			"v1.3.0:incompatible v1.2.0:compatible v1.1.0:unknown v1.0.0:unknown"},
 		{"go 1.21.0", "go 1.21.0\n", [3]string{"v1.2.0", "v1.1.0", "v1.0.0"},
 			"v1.3.0:incompatible v1.2.0:compatible v1.1.0:unknown v1.0.0:unknown"},
 		{"toolchain newer than go", "go 1.21\n\ntoolchain go1.23.4\n", [3]string{"v1.3.0", "v1.1.0", "v1.0.0"},
