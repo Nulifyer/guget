@@ -476,7 +476,13 @@ version every one of them can use, as in the TUI, and a note says so:
 `Npgsql: linked projects share 8.0.9` on stderr and in the `notes` field.
 When no one version fits them all, each gets its own, except that a
 referenced project that would end newer than one referencing it stays
-(NU1605). The TUI's `U` works
+(NU1605). An exact pin or a pinned range stays out of the group unless you
+pass `--include-pinned`; it then joins the group and keeps its form, so
+`[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`. A range with an upper
+bound that the group's version is past, such as `[1.0,2.0)` with the group at
+2.0.0, cannot keep its form there and stays out. A pin or range that stays
+out keeps the projects it references from moving past it, and a note says
+so: `Db: M.csproj stays at 1.0.0: S6.csproj pins Db to 1.*`. The TUI's `U` works
 differently: it assesses every reference in scope together, chooses one
 target, and refuses the update when a project already uses a newer version
 than that target.

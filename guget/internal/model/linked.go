@@ -19,11 +19,14 @@ import (
 // A member that stays where it is counts as much as one that moves: the
 // group's version is the newest all of them can use, whether or not it
 // moves anyone, so a second update after the first changes nothing.
-// A hold, or a declaration guget cannot edit, stays out of a group, and so
-// does a pin with pinsStay (a bulk update, which never crosses a pin or a
+// A declaration guget cannot edit stays out of a group, and so do a pin
+// and a hold with pinsStay (a bulk update, which never crosses a pin or a
 // hold). Without pinsStay a pin moves on purpose (u after its question),
-// and takes its group's version. Whatever stays where it is caps the
-// projects it references: none of them moves past the version it ends on.
+// and takes its group's version, and so does a hold that pick takes past
+// it (u past it, or a, after the question) when its form can follow: it
+// is rewritten in its own form. A hold that stays inside itself stays out
+// of the group. Whatever stays out caps the projects it references: none
+// of them moves past the version it ends on.
 func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
 	n := len(refs)
 	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
@@ -42,7 +45,17 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 		if d.Pinned {
 			return d.Edit.Supported && !pinsStay
 		}
-		return d.Edit.Supported && !d.Held && d.Role != ecosystem.RoleVendored
+		if d.Held && (pinsStay || own[i] == "") {
+			return false
+		}
+		if d.Held {
+			// Moved on purpose: past the hold, in a form that follows.
+			crosses, spec := HoldCrossing(d, refs[i].Project.Adapter.Versioning(), own[i])
+			if !crosses || spec == "" {
+				return false
+			}
+		}
+		return d.Edit.Supported && d.Role != ecosystem.RoleVendored
 	}
 	// references[i] are the indexes of the references whose projects
 	// refs[i]'s project builds against.

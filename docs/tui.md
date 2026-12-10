@@ -176,9 +176,11 @@ Npgsql: linked projects share 8.0.9`. A project with no such link keeps its
 own newest version. When no one version fits every linked project, each gets
 its own, except that a referenced project never ends on a newer version than
 a project that references it, which restore would refuse (NU1605); it stays
-where it is. A pinned or held reference stays out of the group, and a
-project it references does not move past the version it stays at, for the
-same reason. Latest stable and explicit
+where it is. A pinned or held reference that stays where it is stays out of
+the group, and a project it references does not move past the version it
+stays at, for the same reason. A pin or a hold that `u` or `a` moves on
+purpose, after its question, joins the group and takes its version in its
+own form: `[1.0.0]` becomes `[2.0.0]` and `1.*` becomes `2.*`. Latest stable and explicit
 picker choices can require newer frameworks; restore and test each affected
 project.
 When a project uses a version its frameworks cannot use, the detail panel adds

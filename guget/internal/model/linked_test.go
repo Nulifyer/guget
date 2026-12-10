@@ -91,3 +91,54 @@ func TestChooseUpdateKeepsLinkedProjectsAtTheirCommonVersion(t *testing.T) {
 		t.Fatalf("targets %v linked %v, want none", got, linked)
 	}
 }
+
+// A hold taken past itself on purpose (u past it, after its question)
+// joins its linked projects and takes their version, as a pin does: Api
+// holds Db at 1.*, with nothing newer inside, and references Lib, which
+// Web references too, so Api takes 2.0.0, the newest version all three
+// can use, not its own 3.0.0. A bulk update leaves the hold where it is
+// and keeps Lib below it.
+func TestAHoldMovedOnPurposeJoinsItsLinkedProjects(t *testing.T) {
+	v := nugetversion.Versioning{}
+	lists := map[string][]string{
+		"Lib": {"1.0.0", "2.0.0", "3.0.0~x"},
+		"Api": {"1.0.0", "2.0.0", "3.0.0"},
+		"Web": {"1.0.0", "2.0.0", "3.0.0"},
+	}
+	links := map[string][]string{"Api": {"Lib"}, "Web": {"Lib"}}
+	var refs []model.Ref
+	for _, name := range []string{"Lib", "Api", "Web"} {
+		d := dep("Db", "1.0.0", "1.0.0", "")
+		if name == "Api" {
+			d = dep("Db", "1.*", "1.0.0", "")
+			d.Held = true
+		}
+		d.VersionOwner = "/w/" + name + "/manifest"
+		p := project(nugetAdapter, name, d)
+		for _, other := range links[name] {
+			p.References = append(p.References, "/w/"+other+"/manifest")
+		}
+		p.Assessments = []ecosystem.Assessment{{Versions: versions(v, lists[name]...)}}
+		refs = append(refs, model.Ref{Project: p, Dep: 0})
+	}
+	pastHold := func(r model.Row) (string, bool) {
+		if target := r.UpdateTo(false); target != "" {
+			return target, false
+		}
+		return r.PastHold, false
+	}
+	choose := func(skipPins bool) map[string]string {
+		c := model.ChooseUpdate(refs, model.UpdateOptions{SkipPins: skipPins, Policy: updates.CompatibleStable}, pastHold)
+		got := map[string]string{}
+		for i, ref := range c.Edited {
+			got[ref.Project.Name] = c.Versions[i]
+		}
+		return got
+	}
+	if got := choose(false); got["Api"] != "2.0.0" || got["Lib"] != "2.0.0" || got["Web"] != "2.0.0" {
+		t.Fatalf("past the hold: targets %v", got)
+	}
+	if got := choose(true); got["Api"] != "" || got["Lib"] != "" || got["Web"] != "2.0.0" {
+		t.Fatalf("bulk: targets %v", got)
+	}
+}

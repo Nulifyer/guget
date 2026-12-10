@@ -152,13 +152,12 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 // linkedGroupChoices are the versions of linkedChoices' groups of linked
 // projects, nil when there is no group, and the group of each project in
 // one, by nuget.OwnerKey of its file. With pinsMove (--include-pinned) an
-// exact pin moves on purpose, and joins its group.
+// exact pin or a hold moves on purpose, and joins its group: a pin keeps
+// its brackets, and a hold its form. A hold whose form cannot reach its
+// group's version (a bounded range it is past) stays out, as without
+// pinsMove.
 func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageID string, policy UpdateTarget, pinsMove bool, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
-	type member struct {
-		project   *msbuild.ParsedProject
-		installed msbuild.PackageReference
-	}
-	var members []member
+	var members []linkMember
 	for _, project := range targets {
 		if !sameOwnerFile(project.SourceFileForPackage(packageID), project.FilePath) {
 			continue // a central or imported version: one declaration already
@@ -167,13 +166,58 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 			if !strings.EqualFold(ref.Name, packageID) {
 				continue
 			}
-			if ref.Locked && pinsMove || !ref.Locked && !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw)) {
-				members = append(members, member{project, ref})
+			if ref.Locked && pinsMove || !ref.Locked && (pinsMove || !nugetversion.Held(cmp.Or(ref.Requested, ref.Version.Raw))) {
+				members = append(members, linkMember{project, ref})
 			}
 		}
 	}
+	for {
+		chosen, linked, groups = linkedMemberChoices(snapshot, metadata, members, packageID, policy, own)
+		// A hold its group's version is past, in a form that cannot
+		// follow it, leaves the group.
+		kept := members[:0:0]
+		for _, m := range members {
+			requested := cmp.Or(m.installed.Requested, m.installed.Version.Raw)
+			if !m.installed.Locked && nugetversion.Held(requested) {
+				if version := chosen[nuget.OwnerKey(filepath.Clean(m.project.FilePath))]; version != "" {
+					hold := nugetversion.Versioning{}
+					inside, _ := hold.Matches(requested, version)
+					if _, ok := hold.Rewrite(requested, version); !inside && !ok {
+						continue
+					}
+				}
+			}
+			kept = append(kept, m)
+		}
+		if len(kept) == len(members) {
+			return chosen, linked, groups
+		}
+		members = kept
+	}
+}
+
+// linkMember is one declaration linkedGroupChoices may link.
+type linkMember struct {
+	project   *msbuild.ParsedProject
+	installed msbuild.PackageReference
+}
+
+// linkedMemberChoices is linkedGroupChoices for members, the declarations
+// that may link.
+func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, members []linkMember, packageID string, policy UpdateTarget, own versionSelector) (chosen map[string]string, linked []string, groups map[string]int) {
+	type member = linkMember
 	if len(members) < 2 {
 		return nil, nil, nil
+	}
+	members = slices.Clone(members)
+	// at is the version a member is at: a float at what restore
+	// resolves it to.
+	at := func(i int) nugetversion.SemVer {
+		var info *feed.PackageInfo
+		if metadata.packages != nil {
+			info = metadata.forProject(packageID, members[i].project.FilePath).Info
+		}
+		return rowVersion(members[i].installed, info)
 	}
 	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
@@ -233,6 +277,13 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		for k, i := range group {
 			paths[k] = members[i].project.FilePath
 			installed[k] = members[i].installed
+			if requested := cmp.Or(installed[k].Requested, installed[k].Version.Raw); !installed[k].Locked && nugetversion.Held(requested) {
+				// A hold that joins moves on purpose: it does not keep
+				// the group inside it.
+				if v := at(i); v.IsValid() {
+					installed[k].Requested, installed[k].Version = v.String(), v
+				}
+			}
 			for tf := range members[i].project.TargetFrameworks {
 				frameworks.Add(tf)
 			}
@@ -254,7 +305,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 			together := candidate.SemVer
 			for k, i := range group {
 				version := ""
-				if together.IsNewerThan(members[i].installed.Version) {
+				if together.IsNewerThan(at(i)) {
 					version = together.String()
 				}
 				chosen[nuget.OwnerKey(filepath.Clean(members[i].project.FilePath))] = version
@@ -269,7 +320,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 		final := make([]nugetversion.SemVer, len(group))
 		versions := slices.Clone(mine)
 		for k, i := range group {
-			final[k] = members[i].installed.Version
+			final[k] = at(i)
 			if versions[k] != "" {
 				final[k] = nugetversion.ParseSemVer(versions[k])
 			}
@@ -283,7 +334,7 @@ func linkedGroupChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targe
 					}
 					// Any version b could take below final[a] is one a could
 					// take too, so the group would share it: b stays.
-					versions[b], final[b] = "", members[group[b]].installed.Version
+					versions[b], final[b] = "", at(group[b])
 					changed = true
 				}
 			}

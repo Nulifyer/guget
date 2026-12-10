@@ -344,6 +344,47 @@ func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
 	}
 }
 
+// A hold moved on purpose joins its linked projects as a pin does, and
+// keeps its form: S6 holds Db at 1.* and references M, so update --all
+// --include-pinned and update Db --all --include-pinned give S6 2.*, the
+// version M and S8 share, and a second run changes nothing. Without
+// --include-pinned the hold stays, and M stays below it. A bounded range
+// cannot follow its group past its bound: it stays out, and M stays below
+// it.
+func TestMovedHoldTakesTheLinkedVersion(t *testing.T) {
+	cases := []struct {
+		hold, want string
+		args       []string
+	}{
+		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
+		{"1.*", "M 2.0.0, S6 2.*, S8 2.0.0, T8 4.0.0", []string{"update", "Db", "--all", "--include-pinned"}},
+		{"1.*", "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0", []string{"update", "--all"}},
+		{"[1.0.0,2.0.0)", "M 1.0.0, S6 [1.0.0,2.0.0), S8 2.0.0, T8 4.0.0", []string{"update", "--all", "--include-pinned"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.hold+" "+strings.Join(tc.args, " "), func(t *testing.T) {
+			root := linkedCLIRoot(t, linkedFilesAt(map[string]string{"S6": tc.hold}), linkedFeed())
+			for run := 1; run <= 2; run++ {
+				code, stdout, stderr := runHermetic(t, append(tc.args, "--project", root, "--format", "json")...)
+				if code != ExitSuccess {
+					t.Fatalf("run %d: code=%d\nstdout=%s\nstderr=%s", run, code, stdout, stderr)
+				}
+				if got := linkedVersionsOf(t, root); got != tc.want {
+					t.Fatalf("run %d: versions %s, want %s\nstderr=%s", run, got, tc.want, stderr)
+				}
+				notes := decodePlan(t, stdout).Notes
+				stays := "Db: M.csproj stays at 1.0.0: S6.csproj pins Db to " + tc.hold
+				if run == 1 && strings.HasPrefix(tc.want, "M 1.0.0") != slices.Contains(notes, stays) {
+					t.Fatalf("run %d: notes %q", run, notes)
+				}
+				if run == 2 && len(decodePlan(t, stdout).Changed) > 0 {
+					t.Fatalf("second run changed %q", decodePlan(t, stdout).Changed)
+				}
+			}
+		})
+	}
+}
+
 // A hold that u stays inside keeps the projects it references from
 // moving past it, as Ctrl+U does and as the row shows: S6 holds Db at
 // 1.*, with nothing newer inside, and references M, so u on All Projects
