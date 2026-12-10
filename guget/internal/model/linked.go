@@ -21,9 +21,9 @@ import (
 // moves anyone, so a second update after the first changes nothing.
 // A hold, or a declaration guget cannot edit, stays out of a group, and so
 // does a pin with pinsStay (a bulk update, which never crosses a pin or a
-// hold); with pinsStay each caps the projects it references: none of them
-// moves past the version it ends on. Without pinsStay a pin moves on
-// purpose (u after its question), and takes its group's version.
+// hold). Without pinsStay a pin moves on purpose (u after its question),
+// and takes its group's version. Whatever stays where it is caps the
+// projects it references: none of them moves past the version it ends on.
 func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay bool) refPlan {
 	n := len(refs)
 	p := refPlan{targets: make([]string, n), loading: make([]bool, n), shared: make([]bool, n), capped: make([]int, n), group: make([]int, n)}
@@ -74,9 +74,7 @@ func refTargets(refs []Ref, policy updates.Policy, pick UpdatePick, pinsStay boo
 	if linked {
 		linkGroups(refs, policy, pick, find, references, own, &p)
 	}
-	if pinsStay {
-		capByStayers(refs, policy, references, &p)
-	}
+	capByStayers(refs, policy, references, pinsStay, &p)
 	return p
 }
 
@@ -196,19 +194,25 @@ func linkGroups(refs []Ref, policy updates.Policy, pick UpdatePick, find func(in
 
 // capByStayers keeps each reference from moving past the version a
 // project referencing it ends on, when that project stays out of the
-// update's moves: a pin, a hold it would cross, a declaration guget
-// cannot edit, or one still loading. Restore would refuse the result
-// (NuGet's NU1605: the referencing project's own version is lower than
-// the one it gets through the reference). A capped reference stays where
-// it is, and so, in turn, may the ones it references.
-func capByStayers(refs []Ref, policy updates.Policy, references [][]int, p *refPlan) {
+// update's moves: a declaration guget cannot edit, one still loading, one
+// with nothing to move to (a hold u stays inside), and with pinsStay a pin
+// or a hold it would cross. Restore would refuse the result (NuGet's
+// NU1605: the referencing project's own version is lower than the one it
+// gets through the reference). A capped reference stays where it is, and
+// so, in turn, may the ones it references.
+func capByStayers(refs []Ref, policy updates.Policy, references [][]int, pinsStay bool, p *refPlan) {
 	v := refs[0].Project.Adapter.Versioning()
-	// moving is the version refs[i] moves to in a bulk update, or "".
+	// moving is the version refs[i] moves to, or "".
 	moving := func(i int) string {
 		d := refs[i].Dependency()
 		target := p.targets[i]
 		switch {
-		case target == "", !d.Edit.Supported, d.Pinned, d.Role == ecosystem.RoleVendored, p.loading[i]:
+		case target == "", !d.Edit.Supported, d.Role == ecosystem.RoleVendored, p.loading[i]:
+			return ""
+		case !pinsStay:
+			// Pins and holds move to their targets, after the question.
+			return target
+		case d.Pinned:
 			return ""
 		case d.Held:
 			if crosses, _ := HoldCrossing(d, v, target); crosses {

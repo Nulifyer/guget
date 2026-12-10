@@ -343,3 +343,31 @@ func TestShareNoteNeedsTwoLinkedProjects(t *testing.T) {
 		t.Fatalf("notes %q", notes)
 	}
 }
+
+// A hold that u stays inside keeps the projects it references from
+// moving past it, as Ctrl+U does and as the row shows: S6 holds Db at
+// 1.*, with nothing newer inside, and references M, so u on All Projects
+// moves S8 and T8 and leaves M at 1.0.0, saying why. Moving M to 2.0.0
+// would leave S6 below the version it gets through M (NU1605).
+func TestUKeepsAHoldsReferencesBelowIt(t *testing.T) {
+	m, messages, root := newActionTestAppFiles(t, linkedFilesAt(map[string]string{"S6": "1.*"}), linkedFeed())
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.selectPackageByName("Db")
+	if got := selectedRow(m).eco.RefUpdates; !slices.Equal(got, []string{"", "", "2.0.0", "4.0.0"}) {
+		t.Fatalf("row shows %q", got)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if m.confirmUpdate.active {
+		t.Fatalf("u asked:\n%s", text.Strip(m.confirmUpdate.Render()))
+	}
+	executeActionCmd(t, m, effect)
+	finishActionReload(t, m, messages)
+	if got := linkedVersionsOf(t, root); got != "M 1.0.0, S6 1.*, S8 2.0.0, T8 4.0.0" {
+		t.Fatalf("versions %s; status %q", got, m.ctx.StatusLine)
+	}
+	if all := m.ctx.StatusLine + "\n" + m.logPlainText(); !strings.Contains(all, "M.csproj stays at 1.0.0: S6.csproj pins") {
+		t.Fatalf("status %q\nlog:\n%s", m.ctx.StatusLine, m.logPlainText())
+	}
+}
