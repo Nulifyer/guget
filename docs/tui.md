@@ -985,6 +985,13 @@ forward, for example `▲ Not updated: read-only, "github:stevemao/left-pad"
 does not name a registry version; edit src/client/package.json to change it`.
 `t` and `n` still work, since they only read.
 
+A LibMan library copied into `wwwroot/lib`, or one `libman.json` names with
+no version, is the exception: `u` checks its files against cdnjs, jsDelivr,
+and unpkg, then asks, with Cancel selected, before it adds the library to
+`libman.json` as it is. `v` does the same at the version you pick. It works
+on one row at a time: Ctrl+U, Ctrl+A, and `U` skip these rows. See
+[bring a copied library under LibMan](ecosystems/libman.md#bring-a-copied-library-under-libman).
+
 `d` removes a read-only declaration when deleting its line needs no version:
 an npm, Cargo, or Python git, path, or URL dependency, or a range. For the
 others, such as a workspace link, a replaced Go module, or a vendored library,
@@ -1318,7 +1325,8 @@ versions, using the registry and credentials the project's configuration
 names, such as `.npmrc`, `GOPROXY`, Cargo's configuration, pip and uv index
 settings, or Maven `settings.xml` mirrors. It looks up each vendored library's
 folder name in the npm registry configured for the project, to learn whether
-a package has that name. To find a Maven or Gradle artifact's versions, Guget
+a package has that name. The folder name reaches cdnjs, jsDelivr, or unpkg
+only when you press `u` on its row. To find a Maven or Gradle artifact's versions, Guget
 asks the repositories the project declares, then Maven Central, or the Gradle
 Plugin Portal for a plugin. A POM that redefines the `central` repository
 replaces Maven Central.

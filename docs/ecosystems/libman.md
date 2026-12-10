@@ -57,6 +57,7 @@ names, with the filesystem provider last.
 | --- | --- | --- | --- |
 | `cdnjs` | `api.cdnjs.com` | cdnjs's search | `api.cdnjs.com` |
 | `jsdelivr` | `data.jsdelivr.com` | npm search at `registry.npmjs.org` | the npm registry `.npmrc` names |
+| `jsdelivr`, `gh/owner/repo` | the repository's tags, from `data.jsdelivr.com` | none | `data.jsdelivr.com` |
 | `unpkg` | the npm registry `.npmrc` names | npm search at `registry.npmjs.org` | the npm registry `.npmrc` names |
 | `filesystem` | none | none | none |
 
@@ -81,7 +82,18 @@ cdnjs, jsDelivr, and unpkg serve public packages, so their library names may
 reach public services. A vendored folder's name could be private. Guget asks
 only the npm registry your `.npmrc` names about it, and sends it to a public
 advisory service only after npm's public registry confirms a package by that
-name. Filesystem libraries are local files and are never sent anywhere. See
+name. It reaches cdnjs, jsDelivr, and unpkg only when you ask Guget to add
+that folder to `libman.json`: `u` on its row, or `guget add` naming it. See
+[bring a copied library under LibMan](#bring-a-copied-library-under-libman).
+Opening the project never sends it to them. Filesystem libraries are local
+files and are never sent anywhere.
+
+jsDelivr serves only public GitHub repositories, so a `gh/` library's name is
+public by the time LibMan can restore it. It is never sent to an advisory
+service, since none covers GitHub repositories. When jsDelivr cannot find the
+repository, because the name is wrong or the repository is private, it
+answers 404, or 500 with "Couldn't fetch versions". Guget reports either as
+"jsDelivr has no GitHub repository", not as a fault to retry. See
 [vulnerabilities and privacy](../tui.md#vulnerabilities-and-privacy) for the
 advisory rules.
 
@@ -149,8 +161,94 @@ whole file with two-space indentation and drop comments.
 
 Guget refuses to add a library already in `libman.json`, from any provider:
 LibMan allows one definition of each library and fails with `LIB019`
-otherwise. A project with only vendored libraries has no `libman.json` to
-add to; run `libman init` in its folder first.
+otherwise. To add a library to a project that has no `libman.json`, run
+`libman init` in its folder first. The exception is a library already copied
+into `wwwroot/lib`: `add` then adds that copy, as the next section describes,
+and creates `libman.json`.
+
+## Bring a copied library under LibMan
+
+The ASP.NET Core MVC and Razor Pages templates copy Bootstrap, jQuery,
+jQuery Validation, and jQuery Unobtrusive Validation into `wwwroot/lib` with
+no `libman.json`. Guget lists them as vendored and read-only. It can add each
+one to `libman.json` as it is, so that it becomes an ordinary library that
+`u` updates.
+
+In the TUI, select the vendored row and press `u`. The detail panel says
+what `u` will do before you press it. In the CLI, name the library and the
+project's `libman.json`, even when the file does not exist yet:
+
+```bash
+guget add jquery --ecosystem libman --project ./src --file Web/libman.json --dry-run
+```
+
+Guget then:
+
+1. Takes the folder's name as the library's name, and the version from the
+   license banner, such as `/*! jQuery v3.7.1 */`. When no file has a banner,
+   choose the version with `v` in the TUI, or pass `--version` to the CLI.
+2. Asks cdnjs, jsDelivr, and unpkg for the files of that library at that
+   version. The provider whose layout has every file in the folder wins. When
+   more than one does, the `defaultProvider` wins, then cdnjs, jsDelivr, and
+   unpkg in that order. The templates' `bootstrap/dist/css/...` is npm's
+   layout, which jsDelivr and unpkg serve and cdnjs does not.
+3. Checks that each file is the provider's, byte for byte. It compares the
+   hashes jsDelivr, unpkg, and cdnjs publish, and downloads a file only when
+   there is no hash or the hash does not match. A difference in line endings
+   alone (CRLF or LF) is ignored, and the result says which files had it.
+4. Asks before writing, with Cancel selected: "Add jquery 3.7.1 to
+   libman.json from jsdelivr? The files stay as they are." The CLI's
+   `--dry-run` shows the change without writing it.
+5. Adds an entry whose `files` names exactly the files in the folder, so a
+   later `libman restore` adds nothing and changes nothing:
+
+```json
+{
+  "version": "1.0",
+  "defaultProvider": "jsdelivr",
+  "libraries": [
+    {
+      "library": "jquery@3.7.1",
+      "destination": "wwwroot/lib/jquery",
+      "files": [
+        "LICENSE.txt",
+        "dist/jquery.js",
+        "dist/jquery.min.js",
+        "dist/jquery.min.map"
+      ]
+    }
+  ]
+}
+```
+
+When the project has no `libman.json`, Guget creates it as shown, with the
+chosen provider as `defaultProvider`. In an existing file, the entry follows
+the file's layout and the same rules as
+[add a library](#add-a-library), with `destination` always set to the
+folder.
+
+Guget refuses, and changes nothing, when:
+
+- No provider has a library of that name at that version. The folder may
+  have been renamed, or the library has another name on the CDNs: press `/`
+  to search for it.
+- The folder has files that no provider's version has, such as a hand-made
+  bundle or two libraries in one folder. Guget names the files.
+- A file differs from the provider's copy. Adding the library would let a
+  later restore overwrite the edit, so Guget names the edited files instead.
+- `libman.json` already defines a library of that name.
+
+Adopting contacts the CDNs with the folder's name, so Guget does it only for
+the row you choose: Ctrl+U, Ctrl+A, `U`, and `guget update` never adopt.
+
+## A library with no version
+
+A `libman.json` entry such as `"library": "jquery"` names no version.
+Guget reads the installed files' banner and shows that version. Press `u` to
+write it into the entry, as `"jquery@3.7.1"`, after the same check that the
+installed files are that version's, unedited. `guget add jquery` with the
+same `--file` does the same. When no installed file has a banner, choose the
+version with `v` or `--version`.
 
 ## Remove a library
 
@@ -201,6 +299,10 @@ for the latest version while it checks for updates, so `u` and `a` do not
 wait for it. If the provider cannot answer, Guget does not update the
 library.
 
+A jsDelivr GitHub library (`gh/owner/repo@tag`) updates the same way. Its
+versions are the repository's tags, as jsDelivr's data API lists them, and
+`u` and `a` move it to the newest tag that is not a prerelease.
+
 To choose another version, press `v` in the TUI or run
 `guget show jquery --versions --ecosystem libman`. Versions are listed
 newest first, following npm's version rules, with prereleases marked.
@@ -248,10 +350,9 @@ libraries and vendored libraries, each with its version and no children.
 
 - Filesystem libraries can be removed, but not searched, added, updated, or
   listed with versions.
-- jsDelivr GitHub libraries (`gh/owner/repo`) can be removed, and their
-  versions listed, but not updated.
-- A library with no version after its `@` cannot be updated.
-- Guget does not create `libman.json`.
+- jsDelivr GitHub libraries cannot be searched; add one with `libman install
+  gh/owner/repo@tag --provider jsdelivr`.
+- Guget creates `libman.json` only when it adds a copied library to it.
 
 ## Troubleshooting
 
@@ -276,9 +377,14 @@ not have, often because it moved. Change the entry to the file's new path
 and update again, or choose another version.
 
 **A vendored library shows `?`.** Its files have no banner Guget can read, or
-npm has no package with its folder's name. Add it to `libman.json` with the
-same destination to manage it: the folder is then a LibMan library, not a
-vendored one.
+npm has no package with its folder's name. Press `v` to choose its version
+and add it to `libman.json`. See
+[bring a copied library under LibMan](#bring-a-copied-library-under-libman).
+
+**Guget refuses to add a copied library.** The refusal names the files that
+stop it. Files that no provider has usually mean a renamed folder or a
+bundle; files that differ mean someone edited them. Either way, a
+`libman restore` would not give back what is in the folder.
 
 **unpkg or jsDelivr updates fail but `libman restore` works.** Guget asks the
 npm registry your `.npmrc` names, and LibMan asks `registry.npmjs.org`. Check
