@@ -1069,6 +1069,31 @@ type PrereleaseSearcher interface {
 	SearchPrerelease(ctx context.Context, project Project, query string, limit int, prerelease bool) ([]SearchResult, error)
 }
 
+// StreamingSearcher is a PackageManager whose search asks several sources
+// at once and can report each source's results as it answers, so a caller
+// can show a fast source's results before a slow one answers.
+type StreamingSearcher interface {
+	// SearchStream searches as SearchPrerelease does, and as Search does
+	// with prerelease false, keeping the same results. It calls report
+	// first with every source it asks pending, then once for each source
+	// as it answers or fails, one call at a time, and returns once each
+	// source has. A canceled ctx ends the sources still pending, which
+	// report their failure. A search that cannot start reports only its
+	// failure.
+	SearchStream(ctx context.Context, project Project, query string, limit int, prerelease bool, report func(SearchProgress))
+}
+
+// SearchProgress is one report of a StreamingSearcher's search.
+type SearchProgress struct {
+	// Source is the source that answered, with Results the packages it
+	// found or Err why it failed; zero in the first report.
+	Source  Registry
+	Results []SearchResult
+	Err     error
+	// Pending are the sources still searching.
+	Pending []Registry
+}
+
 // DeclaredDependency is one dependency a package version declares.
 type DeclaredDependency struct {
 	Name string `json:"name"`

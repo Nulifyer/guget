@@ -100,42 +100,26 @@ var _ ecosystem.PrereleaseSearcher = (*Adapter)(nil)
 // that package to the project. A package found on two sources is listed
 // for each.
 func (a *Adapter) SearchPrerelease(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool) ([]ecosystem.SearchResult, error) {
-	s, err := a.scopeOf(project)
+	var answers [][]ecosystem.SearchResult
+	var errs []error
+	err := a.searchEach(ctx, project, query, limit, prerelease, func(services []*feed.NugetService) {
+		answers, errs = make([][]ecosystem.SearchResult, len(services)), make([]error, len(services))
+	}, func(i int, results []ecosystem.SearchResult, err error) {
+		answers[i], errs[i] = results, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(s.services) == 0 {
-		return nil, errors.New("no HTTP NuGet source to search")
-	}
-	allows := func(service *feed.NugetService, id string) bool {
-		return len(nugetconfig.EligibleServices(s.sources.Mapping, []*feed.NugetService{service}, s.index, id)) > 0
-	}
-	services := SearchServices(s.services, query, allows)
-	answers := make([][]feed.SearchResult, len(services))
-	errs := make([]error, len(services))
-	var wg sync.WaitGroup
-	for i, service := range services {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			answers[i], errs[i] = service.SearchOptionsContext(ctx, query, limit, prerelease)
-		}()
-	}
-	wg.Wait()
 	var results []ecosystem.SearchResult
 	seen := make(map[string]bool)
-	for i, answer := range answers {
+	for _, answer := range answers {
 		for _, r := range answer {
-			key := strings.ToLower(r.ID) + "\x00" + services[i].SourceURL()
-			if seen[key] || !allows(services[i], r.ID) {
-				continue
+			// Two source keys can name one URL: list its package once.
+			key := strings.ToLower(r.Name) + "\x00" + r.Source
+			if !seen[key] {
+				seen[key] = true
+				results = append(results, r)
 			}
-			seen[key] = true
-			result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: services[i].SourceURL(), SourceName: services[i].SourceName()}
-			if r.TotalDownloads != nil {
-				result.Downloads = *r.TotalDownloads
-			}
-			results = append(results, result)
 		}
 	}
 	if len(results) == 0 {
@@ -147,6 +131,86 @@ func (a *Adapter) SearchPrerelease(ctx context.Context, project ecosystem.Projec
 		results = results[:limit]
 	}
 	return results, nil
+}
+
+var _ ecosystem.StreamingSearcher = (*Adapter)(nil)
+
+// SearchStream is SearchPrerelease reporting each source's results as it
+// answers (ecosystem.StreamingSearcher). Each report keeps at most limit
+// results of its source; nothing caps them all.
+func (a *Adapter) SearchStream(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool, report func(ecosystem.SearchProgress)) {
+	var asked []ecosystem.Registry
+	var answered []bool
+	pending := func() []ecosystem.Registry {
+		var out []ecosystem.Registry
+		for i, r := range asked {
+			if !answered[i] {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	err := a.searchEach(ctx, project, query, limit, prerelease, func(services []*feed.NugetService) {
+		for _, service := range services {
+			asked = append(asked, ecosystem.Registry{Name: service.SourceName(), URL: service.SourceURL(), Public: PublicSearchSource(service.SourceName(), service.SourceURL())})
+		}
+		answered = make([]bool, len(services))
+		report(ecosystem.SearchProgress{Pending: pending()})
+	}, func(i int, results []ecosystem.SearchResult, err error) {
+		answered[i] = true
+		report(ecosystem.SearchProgress{Source: asked[i], Results: results, Err: err, Pending: pending()})
+	})
+	if err != nil {
+		report(ecosystem.SearchProgress{Err: err})
+	}
+}
+
+// searchEach asks every source a search of query asks (SearchServices), all
+// at once. It calls asking with those sources, then answered, one call at
+// a time, as each answers: i is the source's place among them, and results
+// the packages it found that package source mapping lets it supply, each
+// once.
+func (a *Adapter) searchEach(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool, asking func([]*feed.NugetService), answered func(i int, results []ecosystem.SearchResult, err error)) error {
+	s, err := a.scopeOf(project)
+	if err != nil {
+		return err
+	}
+	if len(s.services) == 0 {
+		return errors.New("no HTTP NuGet source to search")
+	}
+	allows := func(service *feed.NugetService, id string) bool {
+		return len(nugetconfig.EligibleServices(s.sources.Mapping, []*feed.NugetService{service}, s.index, id)) > 0
+	}
+	services := SearchServices(s.services, query, allows)
+	asking(services)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i, service := range services {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answer, err := service.SearchOptionsContext(ctx, query, limit, prerelease)
+			var results []ecosystem.SearchResult
+			seen := make(map[string]bool)
+			for _, r := range answer {
+				key := strings.ToLower(r.ID)
+				if seen[key] || !allows(service, r.ID) {
+					continue
+				}
+				seen[key] = true
+				result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: service.SourceURL(), SourceName: service.SourceName()}
+				if r.TotalDownloads != nil {
+					result.Downloads = *r.TotalDownloads
+				}
+				results = append(results, result)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			answered(i, results, err)
+		}()
+	}
+	wg.Wait()
+	return nil
 }
 
 var _ ecosystem.SourceGate = (*Adapter)(nil)
