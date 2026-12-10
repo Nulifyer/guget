@@ -8,6 +8,8 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/cargo"
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 	ui "github.com/nulifyer/guget/internal/ui"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
@@ -292,5 +294,30 @@ func TestCtrlUSummaryKeepsSkipsBesideALongHint(t *testing.T) {
 	m.HandleEvent(ui.ResizeEvent{Width: 50, Height: 24})
 	if got, _, _ := m.shownSummary(run); got != "✓ Updated 24 packages · skipped 3; r restores" {
 		t.Errorf("50 columns: %q", got)
+	}
+}
+
+// A Blocker's Minimum is a NuGet ">=" bound or an npm peer range; a run
+// that moves the package to a version meeting it clears the Blocker.
+func TestBlockerMet(t *testing.T) {
+	for _, tc := range []struct {
+		v                ecosystem.Versioning
+		minimum, version string
+		want             bool
+	}{
+		{nugetversion.Versioning{}, ">=8.0.0", "8.0.0", true},
+		{nugetversion.Versioning{}, ">=8.0.0", "7.0.1", false},
+		{nugetversion.Versioning{}, ">8.0.0", "8.0.0", false},
+		{npm.Versioning{}, "4.0.18", "4.0.18", true},
+		{npm.Versioning{}, "4.0.18", "4.0.19", false},
+		{npm.Versioning{}, "^4.0.0", "4.1.0", true},
+		{npm.Versioning{}, "^3.2.0 || ^4.0.0", "3.2.4", true},
+		{npm.Versioning{}, ">=3 <5", "5.0.0", false},
+		{npm.Versioning{}, ">=3 <5", "4.2.0", true},
+		{npm.Versioning{}, ">=4.0.0", "4.0.0", true},
+	} {
+		if got := blockerMet(tc.v, tc.minimum, tc.version); got != tc.want {
+			t.Errorf("blockerMet(%q, %q) = %v, want %v", tc.minimum, tc.version, got, tc.want)
+		}
 	}
 }

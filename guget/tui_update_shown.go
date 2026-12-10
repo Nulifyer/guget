@@ -414,16 +414,26 @@ func (s *shownUpdate) clears(b model.Blocker, id ecosystem.ID) bool {
 			if ref.project.project.Manifest != b.Project {
 				continue
 			}
-			minimum, strict := strings.CutPrefix(b.Minimum, ">")
-			minimum, orEqual := strings.CutPrefix(minimum, "=")
-			strict = strict && !orEqual
-			c, ok := ref.project.adapter.Versioning().Compare(it.up.versions[i], minimum)
-			if ok && (c > 0 || (c == 0 && !strict)) {
+			if blockerMet(ref.project.adapter.Versioning(), b.Minimum, it.up.versions[i]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// blockerMet reports whether version meets a Blocker's Minimum: a ">=" or
+// ">" bound (NuGet), or a requirement in the ecosystem's syntax, such as an
+// npm peer range ("4.0.18", "^4.0.0", ">=3 <5").
+func blockerMet(v ecosystem.Versioning, minimum, version string) bool {
+	if bound, ok := strings.CutPrefix(minimum, ">"); ok {
+		bound, orEqual := strings.CutPrefix(bound, "=")
+		if c, ok := v.Compare(version, bound); ok {
+			return c > 0 || (c == 0 && orEqual)
+		}
+	}
+	m, ok := v.Matches(minimum, version)
+	return ok && m
 }
 
 // shownWrittenMsg is the end of the run's writing: what each package's

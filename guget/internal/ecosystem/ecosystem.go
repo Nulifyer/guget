@@ -589,7 +589,8 @@ type Info struct {
 // UpdateBlockers is an adapter that knows, from a version's declared
 // dependencies, which other packages a project must update before it can
 // take that version: NuGet compares a version's dependency group for each
-// target framework with the project's own requests. guget's update refuses
+// target framework with the project's own requests, and npm a version's
+// peerDependencies with the project's declarations. guget's update refuses
 // such a version until they are updated, and marks the row [deps].
 type UpdateBlockers interface {
 	// Blockers are the declarations of project that must move before
@@ -634,7 +635,9 @@ type Blocker struct {
 	// Dep is the declaration's index in the project's Dependencies.
 	Dep int
 	// Requested is what the declaration asks for now, and Minimum the
-	// lowest version the update needs, with ">=" or ">" before it.
+	// lowest version the update needs, with ">=" or ">" before it, or,
+	// without one, the requirement the declaration's version must meet in
+	// the ecosystem's syntax (an npm peer range such as "4.0.18").
 	Requested, Minimum string
 }
 

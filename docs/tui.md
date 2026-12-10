@@ -225,8 +225,9 @@ requested as a prerelease.
 An available version marked `[deps]` needs a dependency changed first. The
 detail panel's **Update requirements** lists the affected projects, required
 dependency versions, and their current requests. Update those dependencies,
-then press `u` again. The marker uses known direct dependency metadata; restore
-still validates the full dependency graph. Choosing a version with `v` or `a`
+then press `u` again. The marker reads the version's declared dependencies:
+NuGet dependency groups and npm `peerDependencies`. Restore still validates
+the full dependency graph. Choosing a version with `v` or `a`
 can override this check.
 
 A requested version marked `pin` is an explicit exact-version pin such as

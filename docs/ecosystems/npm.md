@@ -396,6 +396,23 @@ package name applies to every version and does not stop an update. Make the
 patch again for the new version with `pnpm patch`, or set
 `allowUnusedPatches: true`.
 
+A version whose `peerDependencies` ask for a version of a package the
+project declares, which that declaration's range cannot reach, waits for that
+package. `@vitest/coverage-v8` 4.0.18 asks for `vitest` 4.0.18 exactly, so in
+a project with `"vitest": "^3.2.4"` the row shows `[deps]`, `u` says
+`Update vitest first: ^3.2.4 -> 4.0.18 (package.json)`, and the detail panel
+lists it under **Update requirements**. npm refuses such a tree
+(`ERESOLVE`); pnpm, yarn, and bun install it with a warning, and the package
+then runs against a peer it does not support. Guget marks it under every
+tool. `Ctrl+U` moves `vitest` first when its own update reaches the peer
+range, and then `@vitest/coverage-v8`. A peer that `peerDependenciesMeta`
+marks optional does not count, nor a package the project lists only in
+`peerDependencies`, which its consumer provides. Neither does a declaration
+whose installed version, or a version its range allows, satisfies the peer.
+Guget reads peers from the package documents it already fetched and runs
+no package manager. `v` and `a` can still choose the version. The CLI's
+`guget update --outdated` does not check peers yet.
+
 Guget follows npm's version rules, which it checks against the node-semver
 that npm ships:
 
