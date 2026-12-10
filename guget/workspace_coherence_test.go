@@ -454,7 +454,7 @@ func scanSharingReads(t *testing.T, root string, after func(parses int)) (*works
 	t.Helper()
 	parses := 0
 	snapshot, err := scanWorkspaceAttempts(root, workspaceScanOptions{}, nil, func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
-		parse := msbuild.NewProjectParserReading(reads.readFile)
+		parse := msbuild.NewProjectParserReading(nil, reads.readFile)
 		return func(file string) (*msbuild.ParsedProject, error) {
 			parsed, err := parse(file)
 			parses++

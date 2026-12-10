@@ -50,7 +50,8 @@ type Options struct {
 // ParseCache keeps parsed project files by path and content digest. Every
 // evaluation still reads each file and records the bytes it consumed; the
 // cache only skips parsing identical bytes again. It is safe for concurrent
-// use. Parsed trees are never modified after parsing.
+// use, and may be kept between scans: it holds the latest tree of each
+// path. Parsed trees are never modified after parsing.
 type ParseCache struct {
 	mu    sync.Mutex
 	files map[string]cachedFile

@@ -93,6 +93,11 @@ func scanWorkspace(projectDir string) (*workspaceSnapshot, error) {
 	return scanWorkspaceWith(projectDir, workspaceScanOptions{})
 }
 
+// workspaceParses keeps the parsed project files of every scan, so a
+// reload parses only the files whose bytes changed. A tree is reused only
+// for the same path and identical bytes, and trees are never modified.
+var workspaceParses = msbuild.NewParseCache()
+
 // forEachProjectParse runs a scan's project parses. Tests that change files
 // between two parses replace it with a loop in order.
 var forEachProjectParse = parallel.For
@@ -109,7 +114,7 @@ func scanWorkspaceWith(projectDir string, opts workspaceScanOptions) (*workspace
 // walk of its own; an attempt after the first always walks.
 func scanWorkspaceReusingWalk(projectDir string, opts workspaceScanOptions, walk *workspaceTree) (*workspaceSnapshot, error) {
 	parserFor := func(reads *scanFileReads) func(string) (*msbuild.ParsedProject, error) {
-		return msbuild.NewProjectParserReading(reads.readFile)
+		return msbuild.NewProjectParserReading(workspaceParses, reads.readFile)
 	}
 	if walk != nil {
 		snapshot, err := scanWorkspaceAttempts(projectDir, opts, walk, parserFor)

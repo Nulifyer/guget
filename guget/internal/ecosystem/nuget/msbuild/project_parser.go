@@ -362,14 +362,18 @@ func ParseCsproj(filePath string) (*ParsedProject, error) {
 // projects share parsed imports whose bytes are identical; each parse still
 // reads and records every file it consumes.
 func NewProjectParser() func(string) (*ParsedProject, error) {
-	return NewProjectParserReading(nil)
+	return NewProjectParserReading(nil, nil)
 }
 
-// NewProjectParserReading is NewProjectParser with every file a parse
-// consumes read through read (see Options.ReadFile). A nil read reads the
-// file system.
-func NewProjectParserReading(read func(string) ([]byte, error)) func(string) (*ParsedProject, error) {
-	options := Options{Cache: NewParseCache(), ReadFile: read}
+// NewProjectParserReading is NewProjectParser sharing cache, which may
+// outlive it, with every file a parse consumes read through read (see
+// Options.ReadFile). A nil cache is a new one; a nil read reads the file
+// system.
+func NewProjectParserReading(cache *ParseCache, read func(string) ([]byte, error)) func(string) (*ParsedProject, error) {
+	if cache == nil {
+		cache = NewParseCache()
+	}
+	options := Options{Cache: cache, ReadFile: read}
 	return func(filePath string) (*ParsedProject, error) { return parseCsprojWith(filePath, options) }
 }
 
