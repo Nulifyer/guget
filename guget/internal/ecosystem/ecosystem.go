@@ -64,7 +64,8 @@ type Project struct {
 	Dependencies  []Dependency `json:"dependencies"`
 	// Platforms are what the project declares it runs on, in the
 	// ecosystem's own words: target frameworks ("net8.0"), a requires-python
-	// specifier, a rust-version, a go line. Empty when it declares none.
+	// specifier, a rust-version, a go line, a Java release ("17"). Empty
+	// when it declares none.
 	// Each PublishedVersion's Compat is judged against them.
 	Platforms []string `json:"platforms,omitempty"`
 	// Inputs are the absolute paths of every file whose change alters what

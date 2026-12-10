@@ -606,6 +606,7 @@ func TestPlatformLabel(t *testing.T) {
 		{ecosystem.Project{Ecosystem: ecosystem.Cargo, Platforms: []string{"1.70"}}, "rust 1.70"},
 		{ecosystem.Project{Ecosystem: ecosystem.Go, Platforms: []string{"go 1.20", "toolchain go1.21.0"}}, "go 1.20, toolchain go1.21.0"},
 		{ecosystem.Project{Ecosystem: ecosystem.NuGet, Platforms: []string{"net48", "net8.0"}}, "net48, net8.0"},
+		{ecosystem.Project{Ecosystem: ecosystem.Maven, Platforms: []string{"17"}}, "java 17"},
 		{ecosystem.Project{Ecosystem: ecosystem.Maven}, ""},
 	} {
 		if got := model.PlatformLabel(tc.project); got != tc.want {

@@ -547,6 +547,7 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 		project := ecosystem.Project{
 			Ecosystem: ecosystem.Maven, Manifest: path, Name: set.interpolate(p, p.artifactID), Tool: "maven",
 			WorkspaceRoot: aggregator[path], Dependencies: []ecosystem.Dependency{},
+			Platforms: javaPlatform(set.javaRelease(p)),
 		}
 		if project.Name == "" {
 			project.Name = filepath.Base(filepath.Dir(path))

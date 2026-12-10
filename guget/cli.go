@@ -773,8 +773,8 @@ type cliPackageRow struct {
 	// updateTarget is judged, named the same way in every ecosystem
 	// (model.PlatformLabel): NuGet's target frameworks ("net8.0", or every
 	// framework the reference applies to once assessed), "node >=18",
-	// "python >=3.8", "rust 1.70", "go 1.20". Null when the project
-	// declares none, or its ecosystem has no such check.
+	// "python >=3.8", "rust 1.70", "go 1.20", "java 17". Null when the
+	// project declares none, or its ecosystem has no such check.
 	Platform      *string `json:"platform"`
 	Direct        bool    `json:"direct"`
 	Implicit      bool    `json:"implicit"`

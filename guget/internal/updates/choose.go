@@ -124,7 +124,7 @@ type Limit string
 const (
 	// LimitPlatform: the newer versions need a newer platform than the
 	// scope declares (Skipped): target frameworks, engines.node,
-	// rust-version, requires-python, or Go's go line.
+	// rust-version, requires-python, Go's go line, or the Java release.
 	LimitPlatform Limit = "platform"
 	// LimitUnchecked: the newer versions' platform was not checked
 	// (Unchecked), so u does not offer them.

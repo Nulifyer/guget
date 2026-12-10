@@ -297,7 +297,7 @@ func (a *Adapter) loadGradle(root string, files []string, warnings *[]string) []
 			a.setLocks(gp.manifest, locks)
 			project := ecosystem.Project{
 				Ecosystem: ecosystem.Maven, Manifest: gp.manifest, Tool: "gradle", Lockfile: gp.lockfile,
-				Dependencies: []ecosystem.Dependency{},
+				Dependencies: []ecosystem.Dependency{}, Platforms: javaPlatform(gradleJavaRelease(b, gp)),
 			}
 			if project.Lockfile == "" && len(locks) > 0 {
 				project.Lockfile = locks[0]
