@@ -9,6 +9,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 )
 
@@ -53,6 +54,67 @@ type ecoUpdate struct {
 	// theirs stays lower (model.UpdateChoice.Capped): "M.csproj stays at
 	// 6.0.0: S6.csproj pins Npgsql to [6.0.0]".
 	capped []string
+	// behind warns that an update of one project leaves projects linked to
+	// it lower (behindNote), or is empty.
+	behind string
+}
+
+// behindNote is the warning for an update of the declarations in scope
+// that moves edited[i] to versions[i] and leaves declarations among all,
+// outside scope, in projects linked to theirs by project references,
+// lower: "S6.csproj and S8.csproj are linked and stay at 1.0.0; U updates
+// them too". The update goes ahead: moving one project is the user's
+// choice. It logs each such declaration, and which ones restore may refuse
+// as a downgrade. "" when there are none.
+func behindNote(name string, all, scope, edited []ecoRef, versions []string) string {
+	mall, owners := modelRefs(all)
+	index := make(map[ecoRef]int, len(all))
+	for i, r := range all {
+		index[r] = i
+	}
+	inScope := make(map[model.Ref]bool, len(scope))
+	for _, r := range scope {
+		if j, ok := index[r]; ok {
+			inScope[mall[j]] = true
+		}
+	}
+	var medited []model.Ref
+	var mversions []string
+	for i, r := range edited {
+		if j, ok := index[r]; ok && i < len(versions) {
+			medited = append(medited, mall[j])
+			mversions = append(mversions, versions[i])
+		}
+	}
+	var names, ats []string
+	for _, b := range model.LeftBehind(mall, medited, mversions) {
+		if inScope[b.Ref] {
+			continue // the update's own caps say why it stays
+		}
+		project := ecoProjectName(owners[b.Ref.Project])
+		names = append(names, project)
+		ats = append(ats, b.At)
+		if b.References {
+			logging.Warn("%s builds against a project updated alone and stays at %s %s; restore may refuse it as a downgrade until it moves too", project, name, b.At)
+		} else {
+			logging.Warn("%s is linked to a project updated alone and stays at %s %s", project, name, b.At)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	who := strings.Join(names, " and ")
+	if len(names) > 2 {
+		who = fmt.Sprintf("%s and %d more linked projects", names[0], len(names)-1)
+	}
+	verb := "are linked and stay"
+	if len(names) == 1 {
+		verb = "is linked and stays"
+	}
+	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
+		return fmt.Sprintf("%s %s at %s; U updates %s too", who, verb, ats[0], map[bool]string{true: "it", false: "them"}[len(names) == 1])
+	}
+	return fmt.Sprintf("%s %s lower; U updates %s too", who, verb, map[bool]string{true: "it", false: "them"}[len(names) == 1])
 }
 
 // planEcoUpdate plans moving each declaration in refs to the version pick

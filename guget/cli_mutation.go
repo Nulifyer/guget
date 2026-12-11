@@ -519,6 +519,14 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		doc.Warnings = append(doc.Warnings, redactAll(sharedWarnings)...)
 		r.emitWarnings(sharedWarnings)
 	}
+	if verb == "update" && !args.bools["all"] && r.collectMoves == nil {
+		// update --file moves the projects named, as asked, and warns
+		// about the ones linked to them it leaves lower.
+		if warning := behindLinkedWarning(snapshot, metadata, packageID, rows); warning != "" {
+			doc.Warnings = append(doc.Warnings, redactAll([]string{warning})...)
+			r.emitWarnings([]string{warning})
+		}
+	}
 	if r.collectMoves == nil && len(written) > 0 {
 		// A move that stops below a limit says what it passed over, as
 		// update without PACKAGE does for its moves (it says so for its

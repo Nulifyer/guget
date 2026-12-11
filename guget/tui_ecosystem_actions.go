@@ -159,6 +159,8 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {
 		key = strings.ToUpper(key)
+	} else {
+		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	written := up.written(version, useStable)
 	return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {

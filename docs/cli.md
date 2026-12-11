@@ -489,6 +489,13 @@ differently: it assesses every reference in scope together, chooses one
 target, and refuses the update when a project already uses a newer version
 than that target.
 
+With `--file`, the update moves the projects you name only, and a warning
+names the projects linked to them by `ProjectReference` that it leaves
+lower: `Db: S6.csproj and S8.csproj are linked and stay at 1.0.0; update Db
+--all updates them too`, on stderr and in the `warnings` field. Until they
+move, restore can refuse a project that builds against a newer version than
+its own (NU1605).
+
 An installed package can allow only some versions of another, such as
 `Auto 1.0.0 allows Sub < 2.0.0 only`. Restore checks that range in every
 project the move reaches through `ProjectReference`, so the update stops at

@@ -337,6 +337,8 @@ func (m *App) applyEcoVersion(row packageRow, version string, scope actionScope)
 	key := "u"
 	if scope == scopeAll {
 		key = "U"
+	} else {
+		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	return m.confirmPins(row.name, version, "v", up, func() ui.Effect {
 		// The history names the pick, not the key that applied it.
@@ -364,6 +366,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	// What a (or v) wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
+	if up.behind != "" {
+		unusable = strings.TrimPrefix(unusable+"; "+up.behind, "; ")
+	}
 	shared := up.sharedProperties(projects)
 	var id ecosystem.ID
 	if len(up.edited) > 0 {

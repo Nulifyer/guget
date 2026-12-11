@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -384,6 +385,81 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 		}
 	}
 	return chosen, linked, groups
+}
+
+// behindLinkedWarning is the warning of an update of packageID in some
+// projects only, whose plan rows are rows, when it leaves projects linked
+// to a moved one by ProjectReference lower than that one: "Db:
+// S6.csproj and S8.csproj are linked and stay at 1.0.0; update Db --all
+// updates them too". Moving some projects only is the user's choice, so
+// the update goes ahead; restore may refuse a project that builds against
+// a newer one (NU1605) until it moves too. "" when there is none.
+func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) string {
+	written := map[string]string{}
+	for _, row := range rows {
+		if row.Operation == "update version" && strings.EqualFold(row.Package, packageID) {
+			written[nuget.OwnerKey(filepath.Clean(row.Path))] = row.Version
+		}
+	}
+	if len(written) == 0 {
+		return ""
+	}
+	v := nugetversion.Versioning{}
+	type declared struct {
+		project *msbuild.ParsedProject
+		at      string
+		to      string // the version it moves to, or ""
+	}
+	var all []declared
+	for _, project := range snapshot.ParsedProjects {
+		for ref := range project.Packages {
+			if !strings.EqualFold(ref.Name, packageID) {
+				continue
+			}
+			var info *feed.PackageInfo
+			if metadata.packages != nil {
+				info = metadata.forProject(packageID, project.FilePath).Info
+			}
+			d := declared{project: project, at: rowVersion(ref, info).String()}
+			if to, ok := written[nuget.OwnerKey(filepath.Clean(project.SourceFileForPackage(packageID)))]; ok {
+				d.to = v.Floor(to)
+			}
+			all = append(all, d)
+			break
+		}
+	}
+	slices.SortFunc(all, func(a, b declared) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
+	references := nuget.ProjectReferences(snapshot.ParsedProjects)
+	var names, ats []string
+	for _, d := range all {
+		if d.to != "" || d.at == "" {
+			continue
+		}
+		for _, moved := range all {
+			if moved.to == "" || !slices.Contains(references[d.project.FilePath], moved.project.FilePath) && !slices.Contains(references[moved.project.FilePath], d.project.FilePath) {
+				continue
+			}
+			if c, ok := v.Compare(d.at, moved.to); ok && c < 0 {
+				names, ats = append(names, d.project.FileName), append(ats, d.at)
+				break
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	who, verb, them := strings.Join(names, " and "), "are linked and stay", "them"
+	if len(names) > 2 {
+		who = names[0] + " and " + strconv.Itoa(len(names)-1) + " more linked projects"
+	}
+	if len(names) == 1 {
+		verb, them = "is linked and stays", "it"
+	}
+	where := "lower"
+	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
+		where = "at " + ats[0]
+	}
+	return packageID + ": " + who + " " + verb + " " + where + "; update " + packageID + " --all updates " + them + " too"
 }
 
 func sameOwnerFile(a, b string) bool {
