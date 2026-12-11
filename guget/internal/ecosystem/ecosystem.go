@@ -399,8 +399,8 @@ type Detail struct {
 //
 // A caller that runs Followups marks the Assess before it with
 // WithFollowups, so the adapter need not wait for those details there.
-// Without the mark, Assess waits for them a little, as a caller with no
-// later step (the CLI) needs.
+// Without the mark, the caller has no later step (the CLI), and the adapter
+// need not look for them at all.
 type Followup interface {
 	Followups(ctx context.Context, projects []Project, assessments [][]Assessment, emit func(project, dep int, d Detail))
 }

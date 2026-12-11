@@ -116,7 +116,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					continue
 				}
 				served[r.i][r.j] = refProxy
-				res.Successor = a.client.successorWithin(ctx, refProxy, jb.path, refInfo.versions)
+				res.Successor = a.client.successorKnown(ctx, refProxy, jb.path, refInfo.versions)
 				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
 				unchecked := ""
 				if a.probeGoLines(ctx, p.wanted, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit) {

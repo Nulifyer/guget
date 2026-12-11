@@ -242,10 +242,13 @@ func TestAssess(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatal(warnings)
 	}
-	results := ecosystem.AssessAll(context.Background(), a, projects)
+	ctx := ecosystem.WithFollowups(context.Background())
+	results := ecosystem.AssessAll(ctx, a, projects)
 	if len(results) != 2 || len(results[0]) != len(projects[0].Dependencies) {
 		t.Fatalf("result shape %d", len(results))
 	}
+	// Successors come from Followups, as in the TUI.
+	a.Followups(ctx, projects, results, func(i, j int, d ecosystem.Detail) { results[i][j].Successor = d.Successor })
 	got := map[string]ecosystem.Assessment{}
 	current := map[string]string{}
 	for j, dep := range projects[0].Dependencies {

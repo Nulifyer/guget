@@ -535,10 +535,11 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 		if guard.gaveUp() {
 			markUnanswered(list, assessments, stall)
 		}
+		answered := followupCopy(follows, assessments)
 		if ctx.Err() == nil {
 			send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: assessments, installed: installed})
 		}
-		followUp(list, assessments)
+		followUp(list, answered)
 		return
 	}
 	out := make([][]ecosystem.Assessment, len(list))
@@ -581,10 +582,25 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	if guard.gaveUp() {
 		markUnanswered(list, out, stall)
 	}
+	answered := followupCopy(follows, out)
 	if ctx.Err() == nil {
 		send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: out})
 	}
-	followUp(list, out)
+	followUp(list, answered)
+}
+
+// followupCopy is a copy of assessments for Followups, taken before the
+// UI receives them: the UI changes its rows (handleEcosystemDetail, an
+// edit) while Followups still reads them. Nil when there is no Followup.
+func followupCopy(follows bool, assessments [][]ecosystem.Assessment) [][]ecosystem.Assessment {
+	if !follows {
+		return nil
+	}
+	out := make([][]ecosystem.Assessment, len(assessments))
+	for i, row := range assessments {
+		out[i] = slices.Clone(row)
+	}
+	return out
 }
 
 // lockfileRestorer reports whether r restores p with the adapter's

@@ -13,26 +13,11 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
 
-// A successor probe the proxy is slow to answer, as proxy.golang.org is the
-// first time it is asked for a path that does not exist, does not hold the
-// row: the row comes without it, and the next assessment has it.
-func TestSlowSuccessorProbeDoesNotHoldTheRow(t *testing.T) {
-	defer func(w time.Duration) { successorWait = w }(successorWait)
-	successorWait = 50 * time.Millisecond
-
-	release := make(chan struct{})
-	proxy := &fakeProxy{t: t, modules: proxyModules, hits: map[string]int{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/github.com/acme/lib/v2/@latest" {
-			select {
-			case <-release:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
+// A caller without Followups (the CLI) shows no successor, so Assess does
+// not ask the proxy for newer majors: proxy.golang.org can take half a
+// minute to say a path does not exist.
+func TestAssessWithoutFollowupsAsksNoNewerMajor(t *testing.T) {
+	proxy, srv := newFakeProxy(t, proxyModules)
 	var seen []string
 	osvSrv := fakeOSV(t, nil, nil, &seen)
 	dir := writeTree(t, map[string]string{"app/go.mod": "module example.com/app\n\ngo 1.22\n\nrequire github.com/acme/lib v1.2.0\n"})
@@ -45,28 +30,13 @@ func TestSlowSuccessorProbeDoesNotHoldTheRow(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatal(warnings)
 	}
-
-	start := time.Now()
-	first := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("first assessment took %s", elapsed)
+	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
+	if got.Err != "" || got.Successor != "" || latestFor("v1.2.0", got) == "" {
+		t.Fatalf("Err %q, Successor %q, Versions %+v; want the row without a successor", got.Err, got.Successor, got.Versions)
 	}
-	if first.Err != "" || first.Successor != "" {
-		t.Fatalf("first assessment: Err %q, Successor %q; want the row without a successor", first.Err, first.Successor)
-	}
-	if latestFor("v1.2.0", first) == "" {
-		t.Errorf("first assessment has no versions: %+v", first.Versions)
-	}
-
-	// The probe started then finishes once the proxy answers.
-	close(release)
-	successorWait = 5 * time.Second
-	second := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if want := "github.com/acme/lib/v3 v3.0.0"; second.Successor != want {
-		t.Errorf("second assessment Successor = %q, want %q", second.Successor, want)
-	}
-	if n := proxy.hit("/github.com/acme/lib/v2/@latest"); n != 1 {
-		t.Errorf("/v2/@latest asked %d times, want once", n)
+	time.Sleep(50 * time.Millisecond) // a stray background probe would have asked by now
+	if n := proxy.hit("/github.com/acme/lib/v2/@latest"); n != 0 {
+		t.Errorf("/v2/@latest asked %d times, want never", n)
 	}
 }
 
@@ -74,9 +44,6 @@ func TestSlowSuccessorProbeDoesNotHoldTheRow(t *testing.T) {
 // the successor probe at all, and Followups then delivers the successor
 // once the proxy answers.
 func TestFollowupsDeliverTheSuccessor(t *testing.T) {
-	defer func(w time.Duration) { successorWait = w }(successorWait)
-	successorWait = time.Hour // Assess must not wait when followed up
-
 	release := make(chan struct{})
 	proxy := &fakeProxy{t: t, modules: proxyModules, hits: map[string]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

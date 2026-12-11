@@ -39,14 +39,6 @@ const (
 	maxBody          = 8 << 20
 )
 
-// successorWait is how long an assessment waits for the successor probe.
-// proxy.golang.org answers a path it has looked up before in tens of
-// milliseconds, but its first lookup of a path that does not exist
-// (golang.org/x/net/v3) asks the origin and can take half a minute. A probe
-// still running then finishes in the background, so a later assessment has
-// its answer. Tests shorten it.
-var successorWait = time.Second
-
 // errNotFound is a proxy's 404 or 410: it has no such module or version.
 var errNotFound = errors.New("not found")
 
@@ -161,8 +153,14 @@ func (c *proxyClient) fetchModule(ctx context.Context, proxy, path string) (*mod
 		// version here, which it treats like a 404 and tries the next proxy.
 		return nil, describe(proxy, errNotFound)
 	}
-	// The successor probe runs while the rest of the assessment does.
-	c.startSuccessor(ctx, proxy, path, info.versions)
+	// For a caller that runs Followups, the successor probe runs while the
+	// rest of the assessment does. proxy.golang.org answers a path it has
+	// looked up before in tens of milliseconds, but its first lookup of a
+	// path that does not exist (golang.org/x/net/v3) asks the origin and can
+	// take half a minute. The CLI shows no successor, so it does not ask.
+	if ecosystem.FollowsUp(ctx) {
+		c.startSuccessor(ctx, proxy, path, info.versions)
+	}
 	if err := c.readModFile(ctx, proxy, path, latest, info); err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -272,30 +270,20 @@ func (c *proxyClient) startSuccessor(ctx context.Context, proxy, path string, ve
 	return done
 }
 
-// successorWithin is the successor probe's answer for path on proxy, or ""
-// when it has not answered within successorWait. When ctx is marked for
-// Followups, it does not wait: it gives an answer already known, and
-// Followups delivers the rest.
-func (c *proxyClient) successorWithin(ctx context.Context, proxy, path string, versions []string) string {
-	answer := c.startSuccessor(ctx, proxy, path, versions)
-	if ecosystem.FollowsUp(ctx) {
-		select {
-		case s := <-answer:
-			return s
-		default:
-		}
-		s, _ := c.successors.Peek(moduleKey(proxy, path))
-		return s
+// successorKnown is the successor probe's answer for path on proxy when it
+// has one already, without waiting: Followups delivers the rest. Without
+// the Followups mark on ctx it is always "", and nothing is asked.
+func (c *proxyClient) successorKnown(ctx context.Context, proxy, path string, versions []string) string {
+	if !ecosystem.FollowsUp(ctx) {
+		return ""
 	}
-	timer := time.NewTimer(successorWait)
-	defer timer.Stop()
 	select {
-	case s := <-answer:
+	case s := <-c.startSuccessor(ctx, proxy, path, versions):
 		return s
-	case <-timer.C:
-	case <-ctx.Done():
+	default:
 	}
-	return ""
+	s, _ := c.successors.Peek(moduleKey(proxy, path))
+	return s
 }
 
 // foundSoFar is what a running successor probe has found: value, and a
