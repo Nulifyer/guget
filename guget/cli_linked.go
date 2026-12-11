@@ -395,10 +395,13 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 // the update goes ahead; restore may refuse a project that builds against
 // a newer one (NU1605) until it moves too. "" when there is none.
 func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) string {
+	// The rows name files by their resolved path, the scan by the path it
+	// was given (a macOS temp folder's /var is /private/var), so both are
+	// keyed by the file's identity.
 	written := map[string]string{}
 	for _, row := range rows {
 		if row.Operation == "update version" && strings.EqualFold(row.Package, packageID) {
-			written[nuget.OwnerKey(filepath.Clean(row.Path))] = row.Version
+			written[nuget.OwnerKey(outputPathIdentity(row.Path))] = row.Version
 		}
 	}
 	if len(written) == 0 {
@@ -421,7 +424,7 @@ func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, pack
 				info = metadata.forProject(packageID, project.FilePath).Info
 			}
 			d := declared{project: project, at: rowVersion(ref, info).String()}
-			if to, ok := written[nuget.OwnerKey(filepath.Clean(project.SourceFileForPackage(packageID)))]; ok {
+			if to, ok := written[nuget.OwnerKey(outputPathIdentity(project.SourceFileForPackage(packageID)))]; ok {
 				d.to = v.Floor(to)
 			}
 			all = append(all, d)

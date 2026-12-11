@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,7 +80,14 @@ func TestUpdateFileWarnsAboutLinkedProjects(t *testing.T) {
 	} {
 		t.Run(strings.Join(c.files, ","), func(t *testing.T) {
 			root := linkedCLIRoot(t, linkedFiles(), linkedFeed())
-			args := []string{"update", "Db", "--latest", "--project", root, "--format", "json"}
+			// The workspace is opened through a symlink, as a macOS temp
+			// folder is (/var is /private/var): the plan names files by
+			// their resolved path, the scan by the path given.
+			workspace := filepath.Join(t.TempDir(), "ws")
+			if err := os.Symlink(root, workspace); err != nil {
+				workspace = root
+			}
+			args := []string{"update", "Db", "--latest", "--project", workspace, "--format", "json"}
 			for _, file := range c.files {
 				args = append(args, "--file", file)
 			}
