@@ -28,7 +28,8 @@ func (r *cliRuntime) runSelfUpdateWith(ctx context.Context, inv *cliInvocation, 
 	args := inv.args
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	release, err := updater.Latest(ctx)
+	prerelease := args.bools["prerelease"] || updater.OnPrereleaseTrack()
+	release, err := updater.Newest(ctx, prerelease)
 	if err != nil {
 		fmt.Fprintln(r.stderr, err)
 		if errors.Is(err, selfupdate.ErrDevelopment) {
@@ -37,11 +38,19 @@ func (r *cliRuntime) runSelfUpdateWith(ctx context.Context, inv *cliInvocation, 
 		return ExitSource
 	}
 	if !release.Available {
-		fmt.Fprintln(r.stdout, "Guget is already current; no newer stable release is available.")
+		if prerelease {
+			fmt.Fprintln(r.stdout, "Guget is already current; no newer release is available.")
+		} else {
+			fmt.Fprintln(r.stdout, "Guget is already current; no newer stable release is available.")
+		}
 		return ExitSuccess
 	}
 	if args.bools["check"] {
-		fmt.Fprintf(r.stdout, "guget %s available; run guget self-update to install.\n", release.Version)
+		command := "guget self-update"
+		if prerelease && !updater.OnPrereleaseTrack() {
+			command += " --prerelease"
+		}
+		fmt.Fprintf(r.stdout, "guget %s available; run %s to install.\n", release.Version, command)
 		return ExitSuccess
 	}
 	path, err := executable()

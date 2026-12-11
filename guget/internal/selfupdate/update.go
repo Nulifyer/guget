@@ -1,4 +1,7 @@
-// Package selfupdate discovers stable Guget releases and installs verified binaries.
+// Package selfupdate discovers Guget releases and installs verified
+// binaries. A stable build follows stable releases unless asked for
+// pre-releases; a pre-release build follows pre-releases until it reaches a
+// stable release.
 package selfupdate
 
 import (
@@ -28,18 +31,23 @@ const maxArchive = 64 << 20
 var ErrDevelopment = errors.New("self-update requires a release build; install a release using the instructions at https://github.com/nulifyer/guget#installation")
 var releasePattern = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$`)
 
-// Release is a validated stable release. Download locations stay private to this module.
+// Release is a validated release: a stable one, or with LatestPrerelease
+// possibly a pre-release. Download locations stay private to this module.
 type Release struct {
 	Version   string
 	Available bool
-	tag       string
-	assets    map[string]bool
+	// Prerelease is a release GitHub marks as a pre-release, or whose
+	// version has a pre-release part (2.0.0-rc.1).
+	Prerelease bool
+	tag        string
+	assets     map[string]bool
 }
 
 type Updater struct {
 	current      string
 	client       *http.Client
-	releaseURL   string
+	releaseURL   string // the latest stable release
+	releasesURL  string // the newest releases, pre-releases included
 	downloadBase string
 	skillBase    string // the repository's raw files, by tag
 	goos, goarch string
@@ -55,6 +63,7 @@ func New(current string, client *http.Client) *Updater {
 	}
 	return &Updater{current: current, client: client,
 		releaseURL:   "https://api.github.com/repos/nulifyer/guget/releases/latest",
+		releasesURL:  "https://api.github.com/repos/nulifyer/guget/releases?per_page=30",
 		downloadBase: "https://github.com/nulifyer/guget/releases/download/",
 		skillBase:    "https://raw.githubusercontent.com/nulifyer/guget/",
 		goos:         runtime.GOOS, goarch: runtime.GOARCH}
@@ -76,18 +85,91 @@ func parseVersion(raw string) ([3]uint64, bool, bool) {
 	return result, match[4] != "", true
 }
 
+// newer reports whether the stable version candidate is newer than current.
 func newer(candidate, current string) bool {
-	a, preA, okA := parseVersion(candidate)
-	b, preB, okB := parseVersion(current)
-	if !okA || !okB || preA {
-		return false
+	_, pre, ok := parseVersion(candidate)
+	return ok && !pre && newerAny(candidate, current)
+}
+
+// newerAny reports whether candidate, stable or a pre-release, is newer
+// than current, by semantic version precedence.
+func newerAny(candidate, current string) bool {
+	c, ok := compareVersions(candidate, current)
+	return ok && c > 0
+}
+
+// compareVersions orders two versions by semantic version precedence:
+// 1.3.0-rc.2 < 1.3.0-rc.10 < 1.3.0 < 1.3.1. Build metadata is ignored.
+func compareVersions(a, b string) (int, bool) {
+	na, _, okA := parseVersion(a)
+	nb, _, okB := parseVersion(b)
+	if !okA || !okB {
+		return 0, false
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] > b[i]
+	for i := range na {
+		if na[i] != nb[i] {
+			if na[i] > nb[i] {
+				return 1, true
+			}
+			return -1, true
 		}
 	}
-	return preB
+	pa, pb := prereleasePart(a), prereleasePart(b)
+	switch {
+	case pa == pb:
+		return 0, true
+	case pa == "":
+		return 1, true
+	case pb == "":
+		return -1, true
+	}
+	ia, ib := strings.Split(pa, "."), strings.Split(pb, ".")
+	for i := 0; i < len(ia) && i < len(ib); i++ {
+		if c := compareIdentifier(ia[i], ib[i]); c != 0 {
+			return c, true
+		}
+	}
+	switch {
+	case len(ia) > len(ib):
+		return 1, true
+	case len(ia) < len(ib):
+		return -1, true
+	}
+	return 0, true
+}
+
+func prereleasePart(version string) string {
+	match := releasePattern.FindStringSubmatch(version)
+	if match == nil {
+		return ""
+	}
+	return strings.TrimPrefix(match[4], "-")
+}
+
+// compareIdentifier orders one dot-separated pre-release identifier:
+// numeric ones by value and below alphanumeric ones, which order by text.
+func compareIdentifier(a, b string) int {
+	na, errA := strconv.ParseUint(a, 10, 64)
+	nb, errB := strconv.ParseUint(b, 10, 64)
+	switch {
+	case errA == nil && errB == nil:
+		return cmpUint(na, nb)
+	case errA == nil:
+		return -1
+	case errB == nil:
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+func cmpUint(a, b uint64) int {
+	switch {
+	case a > b:
+		return 1
+	case a < b:
+		return -1
+	}
+	return 0
 }
 
 func (u *Updater) get(ctx context.Context, url string, limit int64) ([]byte, error) {
@@ -126,14 +208,7 @@ func (u *Updater) Latest(ctx context.Context) (Release, error) {
 	if err != nil {
 		return Release{}, fmt.Errorf("check latest release: %w", err)
 	}
-	var doc struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-		Assets     []struct {
-			Name string `json:"name"`
-		} `json:"assets"`
-	}
+	var doc releaseDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Release{}, fmt.Errorf("read release: %w", err)
 	}
@@ -141,17 +216,82 @@ func (u *Updater) Latest(ctx context.Context) (Release, error) {
 	if !ok || pre || doc.Draft || doc.Prerelease {
 		return Release{}, errors.New("latest release is not a valid stable version")
 	}
-	r := Release{Version: strings.TrimPrefix(doc.Tag, "v"), Available: newer(doc.Tag, u.current), tag: doc.Tag, assets: map[string]bool{}}
+	return u.release(doc), nil
+}
+
+// releaseDoc is the part of a GitHub release guget reads.
+type releaseDoc struct {
+	Tag        string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
+func (u *Updater) release(doc releaseDoc) Release {
+	_, pre, _ := parseVersion(doc.Tag)
+	r := Release{Version: strings.TrimPrefix(doc.Tag, "v"), Prerelease: pre || doc.Prerelease, tag: doc.Tag, assets: map[string]bool{}}
+	r.Available = newerAny(doc.Tag, u.current)
 	for _, a := range doc.Assets {
 		r.assets[a.Name] = true
 	}
-	return r, nil
+	return r
+}
+
+// Newest is the release this build moves to: the highest version,
+// pre-releases included, when prerelease is set or this build is itself a
+// pre-release (it stays on that track until it reaches a stable release),
+// and otherwise the latest stable release.
+func (u *Updater) Newest(ctx context.Context, prerelease bool) (Release, error) {
+	if prerelease || u.OnPrereleaseTrack() {
+		return u.LatestPrerelease(ctx)
+	}
+	return u.Latest(ctx)
+}
+
+// OnPrereleaseTrack reports whether this build is a pre-release, which
+// follows pre-releases without being asked.
+func (u *Updater) OnPrereleaseTrack() bool {
+	_, pre, ok := parseVersion(u.current)
+	return ok && pre
+}
+
+// LatestPrerelease is the highest version among the newest releases,
+// pre-releases included. Like Latest, it always checks GitHub.
+func (u *Updater) LatestPrerelease(ctx context.Context) (Release, error) {
+	if _, _, ok := parseVersion(u.current); !ok {
+		return Release{}, ErrDevelopment
+	}
+	data, err := u.get(ctx, u.releasesURL, 4<<20)
+	if err != nil {
+		return Release{}, fmt.Errorf("check latest release: %w", err)
+	}
+	var docs []releaseDoc
+	if err := json.Unmarshal(data, &docs); err != nil {
+		return Release{}, fmt.Errorf("read releases: %w", err)
+	}
+	best := -1
+	for i, doc := range docs {
+		if _, _, ok := parseVersion(doc.Tag); !ok || doc.Draft {
+			continue
+		}
+		if best < 0 {
+			best = i
+		} else if c, _ := compareVersions(doc.Tag, docs[best].Tag); c > 0 {
+			best = i
+		}
+	}
+	if best < 0 {
+		return Release{}, errors.New("no release has a valid version")
+	}
+	return u.release(docs[best]), nil
 }
 
 // Install updates the executable actually being run, resolving any symlink first.
 // A staged file is flushed before replacement. Failed replacement leaves the old binary usable.
 func (u *Updater) Install(ctx context.Context, release Release, executable string) error {
-	if !release.Available || !newer(release.Version, u.current) {
+	if !release.Available || !newerAny(release.Version, u.current) {
 		return errors.New("release is not newer than the installed version")
 	}
 	if (u.goos != "linux" && u.goos != "darwin" && u.goos != "windows") || (u.goarch != "amd64" && u.goarch != "arm64") {

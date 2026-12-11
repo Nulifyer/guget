@@ -4,19 +4,26 @@
 #
 # Installs the latest stable guget release:
 #   irm https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.ps1 | iex
-# The newest release, pre-releases included:
+# The highest release, pre-releases included:
 #   $env:GUGET_PRERELEASE = '1'; irm .../install.ps1 | iex
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Prerelease
+# When the guget it replaces is a pre-release, the installer follows
+# pre-releases without being asked, until a stable release is the highest;
+# GUGET_PRERELEASE=0 (or -Stable) installs the latest stable release instead.
 #
 # The guget agent skill (skills/guget in the repository, at the installed
 # release's tag) is updated wherever a copy already exists in
 # ~\.agents\skills or ~\.claude\skills. When ~\.agents exists without one, the
 # installer asks before adding it. GUGET_SKILL=1 (or -Skill) adds it without
 # asking; GUGET_SKILL=0 (or -NoSkill) leaves skills alone.
-param([switch]$Prerelease, [switch]$Skill, [switch]$NoSkill)
+param([switch]$Prerelease, [switch]$Stable, [switch]$Skill, [switch]$NoSkill)
 $ErrorActionPreference = "Stop"
 
-if ($env:GUGET_PRERELEASE -and $env:GUGET_PRERELEASE -notin @('0', 'false')) { $Prerelease = $true }
+# 'auto' follows the guget being replaced: pre-releases when it is one.
+$Track = 'auto'
+if ($env:GUGET_PRERELEASE) { $Track = if ($env:GUGET_PRERELEASE -in @('0', 'false', 'no')) { 'stable' } else { 'prerelease' } }
+if ($Prerelease) { $Track = 'prerelease' }
+if ($Stable) { $Track = 'stable' }
 $SkillMode = 'ask'
 if ($env:GUGET_SKILL) { $SkillMode = if ($env:GUGET_SKILL -in @('0', 'false', 'no')) { 'no' } else { 'yes' } }
 if ($Skill) { $SkillMode = 'yes' }
@@ -55,17 +62,54 @@ $Arch = if (
     [System.Runtime.InteropServices.Architecture]::Arm64
 ) { "arm64" } else { "amd64" }
 
+# --- Release track ---
+# A pre-release guget (2.0.0-rc.1) in the installation directory stays on
+# pre-releases until it reaches a stable release, as guget self-update does.
+if ($Track -eq 'auto') {
+    $Track = 'stable'
+    $Existing = Join-Path $InstallDir 'guget.exe'
+    if (Test-Path -LiteralPath $Existing -PathType Leaf) {
+        $Current = try { ((& $Existing --version) -split ' ')[1] } catch { '' }
+        if ($Current -match '^v?\d+\.\d+\.\d+-') {
+            $Track = 'prerelease'
+            Write-Host "guget $Current is a pre-release, so this installs the highest release, pre-releases included (-Stable for the latest stable release)."
+        }
+    }
+}
+
+# Sort key of a tag by semantic version precedence: the numbers padded, a
+# stable release above its pre-releases, and pre-release identifiers padded
+# when numeric and placed above numbers when not. $null for other tags.
+function Get-GugetVersionKey([string]$Tag) {
+    if ($Tag -notmatch '^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$') { return $null }
+    $Key = '{0:D12}.{1:D12}.{2:D12}.' -f [long]$Matches[1], [long]$Matches[2], [long]$Matches[3]
+    if (-not $Matches[4]) { return $Key + '1' }
+    $Key += '0'
+    foreach ($Id in $Matches[4] -split '\.') {
+        if ($Id -match '^\d+$') { $Key += '.0{0:D12}' -f [long]$Id } else { $Key += '.1' + $Id }
+    }
+    return $Key
+}
+
 # --- Fetch the release tag ---
-# releases/latest is the newest stable release. The release list starts with
-# the newest release of any kind, pre-releases included.
-if ($Prerelease) {
-    Write-Host "Fetching the newest release, pre-releases included..."
-    $Releases = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases?per_page=1"
-    # Windows PowerShell 5.1 can pass the JSON array through as one object.
-    $Release = @($Releases | ForEach-Object { $_ })[0]
-} else {
-    Write-Host "Fetching latest release..."
-    $Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+# releases/latest is the latest stable release. With pre-releases, the
+# highest version among the newest releases wins, so a backport published
+# after a pre-release does not replace it.
+try {
+    if ($Track -eq 'prerelease') {
+        Write-Host "Fetching the highest release, pre-releases included..."
+        $Releases = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases?per_page=30"
+        # Windows PowerShell 5.1 can pass the JSON array through as one object.
+        $Release = @($Releases | ForEach-Object { $_ }) |
+            Where-Object { -not $_.draft -and (Get-GugetVersionKey $_.tag_name) } |
+            Sort-Object -Property @{ Expression = { Get-GugetVersionKey $_.tag_name } } -Descending -CaseSensitive |
+            Select-Object -First 1
+    } else {
+        Write-Host "Fetching latest release..."
+        $Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+    }
+} catch {
+    throw "Could not determine the release to install ($($_.Exception.Message)). GitHub's API allows 60 requests an hour without a token; try again later, or download a release from https://github.com/$Repo/releases"
 }
 if (-not $Release -or -not $Release.tag_name) {
     throw "Could not determine the release to install"

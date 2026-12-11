@@ -166,8 +166,11 @@ func init() {
 	})
 	registerCLIVerb(cliVerbSpec{
 		Name: "self-update", Order: 100, Group: verbGroupOther, Summary: "update the Guget executable (--check to inspect only)",
-		Description: "Replace this Guget executable with the latest stable release.",
-		Flags:       joinFlags([]cliFlagSpec{{Name: "check", Description: "report whether a newer release exists without installing it"}}, tailFlags()),
+		Description: "Replace this Guget executable with the latest stable release. A pre-release build, such as 2.0.0-rc.1, follows pre-releases until it reaches a stable release; --prerelease makes a stable build follow them too.",
+		Flags: joinFlags([]cliFlagSpec{
+			{Name: "check", Description: "report whether a newer release exists without installing it"},
+			{Name: "prerelease", Description: "move to the newest release, pre-releases included (a pre-release build does already)"},
+		}, tailFlags()),
 		Run: func(r *cliRuntime, ctx context.Context, inv *cliInvocation) ExitCode {
 			return r.runSelfUpdateWith(ctx, inv, selfupdate.New(version, nil), os.Executable)
 		},

@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.ps1 |
 
 ## Install a pre-release
 
-The installers pick the latest stable release. To install the newest release,
+The installers pick the latest stable release. To install the highest release,
 pre-releases included, pass `--prerelease`:
 
 ```bash
@@ -67,9 +67,15 @@ irm https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.ps1 |
 ```
 
 When no pre-release is newer than the latest stable release, both install that
-stable release. `guget self-update` only installs stable releases: run the
-installer again for the next pre-release. Once a stable release is newer than
-your pre-release, `self-update` offers it.
+stable release. "Highest" means the highest version, so a fix to an older
+release published after a pre-release does not replace it.
+
+A pre-release stays on pre-releases. `guget self-update`, the TUI's release
+notice, and the installers run over a pre-release installation all move to the
+next pre-release without being asked, until a stable release is the highest.
+From then on they follow stable releases again. To go back to the latest stable
+release earlier, run the installer with `--stable` (in PowerShell,
+`$env:GUGET_PRERELEASE = "0"`).
 
 ## Add the agent skill
 
@@ -151,11 +157,15 @@ destination. They also update existing copies of the
 
 ## Update Guget
 
-Check for a newer stable release:
+Check for a newer release:
 
 ```bash
 guget self-update --check
 ```
+
+A stable release checks for newer stable releases, and a pre-release for
+newer pre-releases too (see [Install a pre-release](#install-a-pre-release)).
+Add `--prerelease` to move a stable release to the next pre-release.
 
 Quit running TUI sessions, then install the update:
 

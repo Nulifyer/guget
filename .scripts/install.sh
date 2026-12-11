@@ -4,8 +4,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/nulifyer/guget/main/.scripts/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --prerelease
 #
-# --prerelease (or GUGET_PRERELEASE=1) installs the newest release, including
-# pre-releases. GUGET_INSTALL picks the installation directory.
+# --prerelease (or GUGET_PRERELEASE=1) installs the highest release version,
+# pre-releases included. When the guget it replaces is a pre-release, the
+# installer follows pre-releases without being asked, until a stable release
+# is the highest; --stable (or GUGET_PRERELEASE=0) installs the latest stable
+# release instead. GUGET_INSTALL picks the installation directory.
 #
 # The guget agent skill (skills/guget in the repository, at the installed
 # release's tag) is updated wherever a copy already exists in
@@ -22,20 +25,24 @@ SKILL="${GUGET_SKILL:-}"
 for arg in "$@"; do
   case "$arg" in
     --prerelease) PRERELEASE=1 ;;
+    --stable) PRERELEASE=0 ;;
     --skill) SKILL=1 ;;
     --no-skill) SKILL=0 ;;
     -h|--help)
-      echo "Usage: install.sh [--prerelease] [--skill | --no-skill]"
-      echo "  --prerelease  install the newest release, including pre-releases"
+      echo "Usage: install.sh [--prerelease | --stable] [--skill | --no-skill]"
+      echo "  --prerelease  install the highest release, pre-releases included"
+      echo "                (the default when the guget being replaced is a pre-release)"
+      echo "  --stable      install the latest stable release"
       echo "  --skill       add the guget agent skill to ~/.agents/skills without asking"
       echo "  --no-skill    do not add or update the guget agent skill"
       echo "  GUGET_INSTALL picks the installation directory."
       exit 0 ;;
-    *) echo "Unknown option: $arg (expected --prerelease, --skill, or --no-skill)"; exit 1 ;;
+    *) echo "Unknown option: $arg (expected --prerelease, --stable, --skill, or --no-skill)"; exit 1 ;;
   esac
 done
 case "$PRERELEASE" in
-  ""|0|false) PRERELEASE="" ;;
+  "") PRERELEASE=auto ;;
+  0|false|no) PRERELEASE="" ;;
   *) PRERELEASE=1 ;;
 esac
 case "$SKILL" in
@@ -60,26 +67,77 @@ case "$ARCH" in
   *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-# ── Fetch the release tag ─────────────────────────────────────────────────────
-# releases/latest is the newest stable release. The release list starts with
-# the newest release of any kind, pre-releases included.
-if [ -n "$PRERELEASE" ]; then
-  RELEASE_URL="https://api.github.com/repos/$REPO/releases?per_page=1"
-else
-  RELEASE_URL="https://api.github.com/repos/$REPO/releases/latest"
+# ── Installation directory ────────────────────────────────────────────────────
+if [ -z "$INSTALL_DIR" ]; then
+  if [ -w "/usr/local/bin" ]; then
+    INSTALL_DIR="/usr/local/bin"
+  else
+    INSTALL_DIR="$HOME/.local/bin"
+  fi
 fi
-if command -v curl &>/dev/null; then
-  VERSION=$(curl -fsSL "$RELEASE_URL" \
-    | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
-elif command -v wget &>/dev/null; then
-  VERSION=$(wget -qO- "$RELEASE_URL" \
-    | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
+
+# ── Release track ─────────────────────────────────────────────────────────────
+# A pre-release guget (2.0.0-rc.1) in the installation directory stays on
+# pre-releases until it reaches a stable release, as guget self-update does.
+if [ "$PRERELEASE" = auto ]; then
+  PRERELEASE=""
+  EXISTING="$INSTALL_DIR/guget"
+  if [ -x "$EXISTING" ]; then
+    CURRENT=$("$EXISTING" --version 2>/dev/null | awk '{print $2}' || true)
+    if printf '%s\n' "$CURRENT" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+-'; then
+      PRERELEASE=1
+      echo "guget $CURRENT is a pre-release, so this installs the highest release, pre-releases included (--stable for the latest stable release)."
+    fi
+  fi
+fi
+
+# ── Fetch the release tag ─────────────────────────────────────────────────────
+# releases/latest is the latest stable release. With pre-releases, the
+# highest version among the newest releases wins, so a backport published
+# after a pre-release does not replace it.
+fetch() {
+  if command -v curl &>/dev/null; then
+    curl -fsSL "$1"
+  elif command -v wget &>/dev/null; then
+    wget -qO- "$1"
+  else
+    echo "Error: curl or wget is required" >&2; return 1
+  fi
+}
+
+# highest_tag reads tags, one per line, and prints the highest by semantic
+# version precedence. Each tag becomes a sort key: the numbers padded, a
+# stable release above its pre-releases, and pre-release identifiers padded
+# when numeric and placed above numbers when not.
+highest_tag() {
+  awk '
+    /^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/ {
+      tag = $0; v = tag; sub(/^v/, "", v); sub(/\+.*/, "", v)
+      pre = ""; i = index(v, "-")
+      if (i) { pre = substr(v, i + 1); v = substr(v, 1, i - 1) }
+      split(v, n, ".")
+      key = sprintf("%012d.%012d.%012d.", n[1], n[2], n[3])
+      if (pre == "") key = key "1"
+      else {
+        key = key "0"
+        m = split(pre, ids, ".")
+        for (j = 1; j <= m; j++)
+          key = key "." (ids[j] ~ /^[0-9]+$/ ? sprintf("0%012d", ids[j]) : "1" ids[j])
+      }
+      print key " " tag
+    }' | LC_ALL=C sort | tail -n 1 | awk '{print $2}'
+}
+
+if [ -n "$PRERELEASE" ]; then
+  RELEASES=$(fetch "https://api.github.com/repos/$REPO/releases?per_page=30") || RELEASES=""
+  VERSION=$(printf '%s\n' "$RELEASES" | grep '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/' | highest_tag)
 else
-  echo "Error: curl or wget is required"; exit 1
+  RELEASE=$(fetch "https://api.github.com/repos/$REPO/releases/latest") || RELEASE=""
+  VERSION=$(printf '%s\n' "$RELEASE" | grep '"tag_name"' | head -n 1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
 fi
 
 if [ -z "$VERSION" ]; then
-  echo "Error: could not determine latest version"; exit 1
+  echo "Error: could not determine the release to install. GitHub's API allows 60 requests an hour without a token; try again later, or download a release from https://github.com/$REPO/releases"; exit 1
 fi
 
 TAG="$VERSION"           # e.g. "v0.1.0"  (used in the URL)
@@ -130,15 +188,6 @@ echo "Checksum verified."
 tar -xzf "$TMP/$FILENAME" -C "$TMP"
 
 # ── Install binary ────────────────────────────────────────────────────────────
-if [ -z "$INSTALL_DIR" ]; then
-  if [ -w "/usr/local/bin" ]; then
-    INSTALL_DIR="/usr/local/bin"
-  else
-    INSTALL_DIR="$HOME/.local/bin"
-    mkdir -p "$INSTALL_DIR"
-  fi
-fi
-
 mkdir -p "$INSTALL_DIR"
 install -m 755 "$TMP/guget" "$INSTALL_DIR/guget"
 

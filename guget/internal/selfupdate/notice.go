@@ -67,7 +67,7 @@ func (u *Updater) Notice(ctx context.Context, path string) string {
 	if c.Checked.IsZero() || age < 0 || age >= 24*time.Hour {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		r, err := u.Latest(ctx)
+		r, err := u.Newest(ctx, false)
 		c.Checked = time.Now()
 		if err != nil {
 			c.Version = ""
@@ -77,7 +77,11 @@ func (u *Updater) Notice(ctx context.Context, path string) string {
 		c.Version = r.Version
 		_ = saveCache(path, c)
 	}
-	if c.Version != c.Dismissed && newer(c.Version, u.current) {
+	isNewer := newer
+	if u.OnPrereleaseTrack() {
+		isNewer = newerAny
+	}
+	if c.Version != c.Dismissed && isNewer(c.Version, u.current) {
 		return c.Version
 	}
 	return ""
