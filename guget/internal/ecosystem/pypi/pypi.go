@@ -8,10 +8,12 @@ package pypi
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -80,6 +82,9 @@ type Adapter struct {
 	// flat holds the indexes that are one page of links (uv's flat
 	// indexes, PDM's find_links sources).
 	flat map[string]string
+	// ignoreCodes holds, by clean index URL, the statuses uv's
+	// ignore-error-codes reads as "not on this index".
+	ignoreCodes map[string][]int
 	// netrc is the last .netrc read, until it changes.
 	netrc *netrcCache
 	// uvCreds is the last uv credential store read, until it changes.
@@ -129,10 +134,10 @@ var (
 
 func New(opts Options) *Adapter {
 	a := &Adapter{
-		fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), index: opts.Index, osv: opts.OSV, env: opts.Env, home: opts.Home, sysdir: opts.SystemConfigDir, goos: opts.GOOS,
+		fetch: fetch.New(fetch.Options{HTTP: opts.HTTP, MaxInFlight: maxInFlight}), index: opts.Index, osv: opts.OSV, env: opts.Env, home: opts.Home, sysdir: opts.SystemConfigDir, goos: opts.GOOS,
 		auth: map[string]string{}, pages: fetch.NewCache[*projectPage](pageTTL), guesses: map[guessKey][]string{},
 		plans: map[string][]indexRef{}, meta: fetch.NewCache[[]byte](pageTTL),
-		indexAuth: map[string]indexAuth{}, refused: map[string]bool{}, flat: map[string]string{},
+		indexAuth: map[string]indexAuth{}, refused: map[string]bool{}, flat: map[string]string{}, ignoreCodes: map[string][]int{},
 		keyrings: fetch.NewCache[keyringAnswer](pageTTL), keyringCmd: opts.Keyring,
 		flatPages: fetch.NewCache[*simpleDoc](pageTTL), rules: map[string]projectRules{},
 	}
@@ -814,6 +819,11 @@ func (a *Adapter) setPlan(manifest string, refs []indexRef, rules projectRules) 
 			continue
 		}
 		clean := cleanIndex(r.url)
+		if len(r.ignoreCodes) > 0 {
+			a.ignoreCodes[clean] = r.ignoreCodes
+		} else {
+			delete(a.ignoreCodes, clean)
+		}
 		if !r.flat {
 			delete(a.flat, clean)
 			continue
@@ -826,6 +836,21 @@ func (a *Adapter) setPlan(manifest string, refs []indexRef, rules projectRules) 
 		a.flat[clean] = page
 	}
 	a.mu.Unlock()
+}
+
+// ignoresCode reports whether index's answer code means it does not have
+// the project: a code its uv ignore-error-codes lists, or a 403 from the
+// PyTorch index to a request without credentials. That index is files on
+// S3, which answers 403 Access Denied for a page that does not exist; uv
+// moves on from it for the same reason, and pip moves on from any index
+// that fails.
+func (a *Adapter) ignoresCode(index string, code int, sent bool) bool {
+	if code == http.StatusForbidden && !sent && fetch.Host(index) == "download.pytorch.org" {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Contains(a.ignoreCodes[index], code)
 }
 
 // flatPage is the URL of the page that lists every file of a flat index,

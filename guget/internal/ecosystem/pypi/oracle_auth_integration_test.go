@@ -183,7 +183,7 @@ func TestCredentialsMatchTheTools(t *testing.T) {
 					if r.Err != "" || got != pick {
 						t.Errorf("guget chose %q (%s); %s picks %q", got, r.Err, c.tool, pick)
 					}
-				} else if !strings.Contains(r.Err, "credentials missing or refused") {
+				} else if !strings.Contains(r.Err, "401 Unauthorized (the index wants ") {
 					t.Errorf("guget without credentials: %+v", r)
 				}
 				for _, s := range []string{"s3cret", fetch.BasicAuth("alice", "s3cret")} {

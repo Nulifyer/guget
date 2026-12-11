@@ -187,7 +187,7 @@ func TestKeyringCredentials(t *testing.T) {
 						t.Errorf("keyring calls %q, want %q first", calls, tc.want)
 					}
 				} else {
-					if !strings.Contains(got.Err, "credentials missing or refused") {
+					if !strings.Contains(got.Err, "401 Unauthorized (the index wants ") {
 						t.Errorf("Assess without credentials = %+v", got)
 					}
 					if corp.URL == "" || corp.Authenticated {

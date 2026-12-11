@@ -46,6 +46,9 @@ type namedIndex struct {
 	isDefault, explicit bool
 	// authenticate is a uv index's authenticate setting.
 	authenticate string
+	// ignoreCodes is a uv index's ignore-error-codes: statuses that mean
+	// the index does not have the package, so the search moves on.
+	ignoreCodes []int
 	// format is "flat" for a uv flat index or "find_links" for a PDM
 	// find-links source: one page listing every file.
 	format string

@@ -2,6 +2,7 @@ package pypi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,8 +26,13 @@ const (
 	// simpleAccept asks for the JSON simple API and accepts PEP 503 HTML,
 	// as pip and uv do.
 	simpleAccept = simpleJSON + ", application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.01"
-	// maxConcurrentFetches bounds simultaneous index requests.
+	// maxConcurrentFetches bounds simultaneous index requests of one
+	// Assess call.
 	maxConcurrentFetches = 8
+	// maxInFlight bounds the adapter's requests in flight at once, across
+	// concurrent Assess calls, metadata, and dependency trees, so that a
+	// large workspace does not run into an index's rate limit.
+	maxInFlight = 16
 	// pageTTL is how long a fetched project page answers later Assess calls.
 	pageTTL     = 15 * time.Minute
 	maxPageSize = 256 << 20
@@ -159,7 +165,7 @@ func (a *Adapter) flatProject(ctx context.Context, key pageKey, pageURL string) 
 	doc, err := a.flatPages.Get(ctx, fetch.Key(req), func(ctx context.Context, _ **simpleDoc) (*simpleDoc, error) {
 		resp, err := a.fetch.Do(ctx, req)
 		if err != nil {
-			return nil, a.pageError(err, key)
+			return nil, a.pageError(err, key, req)
 		}
 		d := parseSimpleHTML(resp.Body)
 		return &d, nil
@@ -199,24 +205,59 @@ func distName(filename string) string {
 	return ""
 }
 
-// pageError describes a failed page request.
-func (a *Adapter) pageError(err error, key pageKey) error {
+// pageError describes a failed page request. A refusal says whether req
+// carried credentials, and a rate limit says it is one, whatever status
+// the index chose for it.
+func (a *Adapter) pageError(err error, key pageKey, req fetch.Request) error {
 	host := displayIndex(key.index)
 	var fe *fetch.Error
-	switch code := fetch.StatusCode(err); {
-	case fetch.IsContext(err):
+	if fetch.IsContext(err) {
 		return err
+	}
+	if !errors.As(err, &fe) {
+		return fmt.Errorf("%s: %v", host, err)
+	}
+	sent, password := sentCredentials(req)
+	switch code := fe.StatusCode; {
+	case code != 0 && a.ignoresCode(key.index, code, sent):
+		return &notFound{key.name, host}
+	case fe.RateLimited:
+		return fmt.Errorf("%s: %s; the index is limiting requests, try again in a few minutes", host, fe.Detail())
 	case code == http.StatusNotFound:
 		return &notFound{key.name, host}
 	case code == http.StatusNotAcceptable:
 		return fmt.Errorf("index %s offers neither the JSON nor the HTML simple API", key.index)
-	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		errors.As(err, &fe)
-		return fmt.Errorf("%s: %s (credentials missing or refused)", host, fe.Reason)
-	case errors.As(err, &fe):
-		return fmt.Errorf("%s: %s", host, fe.Reason)
+	case code == http.StatusUnauthorized && !sent:
+		return fmt.Errorf("%s: %s (the index wants credentials, and none are set up for it)", host, fe.Reason)
+	case code == http.StatusUnauthorized && !password:
+		return fmt.Errorf("%s: %s (the index wants a password, and none was found for the username)", host, fe.Reason)
+	case code == http.StatusUnauthorized:
+		return fmt.Errorf("%s: %s (credentials refused)", host, fe.Reason)
+	case code == http.StatusForbidden && !sent:
+		return fmt.Errorf("%s: %s (access refused; no credentials were sent)", host, fe.Reason)
+	case code == http.StatusForbidden:
+		return fmt.Errorf("%s: %s (access refused for these credentials)", host, fe.Reason)
 	}
-	return fmt.Errorf("%s: %v", host, err)
+	return fmt.Errorf("%s: %s", host, fe.Detail())
+}
+
+// sentCredentials reports whether req carries credentials, and whether
+// they include a password or token rather than a bare username.
+func sentCredentials(req fetch.Request) (sent, password bool) {
+	if u, err := url.Parse(req.URL); err == nil && u.User != nil {
+		p, _ := u.User.Password()
+		return true, p != ""
+	}
+	if req.Auth == "" {
+		return false, false
+	}
+	if enc, ok := strings.CutPrefix(req.Auth, "Basic "); ok {
+		if raw, err := base64.StdEncoding.DecodeString(enc); err == nil {
+			_, p, _ := strings.Cut(string(raw), ":")
+			return true, p != ""
+		}
+	}
+	return true, true
 }
 
 func (a *Adapter) fetchPage(ctx context.Context, key pageKey, req fetch.Request) (*projectPage, error) {
@@ -226,7 +267,7 @@ func (a *Adapter) fetchPage(ctx context.Context, key pageKey, req fetch.Request)
 		resp, err = a.fetch.Do(ctx, req)
 	}
 	if err != nil {
-		return nil, a.pageError(err, key)
+		return nil, a.pageError(err, key, req)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	var doc simpleDoc
@@ -396,15 +437,17 @@ type lookupResult struct {
 // With merge, as pip, PDM, and uv's unsafe strategies search, the versions
 // of every private index that has the project are merged, the first index
 // to list a version giving its files. PyPI is asked only when no private
-// index has the project, so that a private name never reaches it; its
-// versions are then the only ones. A version PyPI also publishes under a
+// index has the project, so that a private name never reaches it; a public
+// mirror such as the PyTorch index does not count as private, so PyPI's
+// versions are merged with its. A version PyPI also publishes under a
 // private name is what the dependency-confusion warning is about.
 func (a *Adapter) lookup(ctx context.Context, name string, indexes []string, merge bool) lookupResult {
 	var hosts []string
 	var pages []*projectPage
 	from := ""
+	private := false
 	for _, index := range indexes {
-		if merge && len(pages) > 0 && publicIndex(index) {
+		if merge && private && publicIndex(index) {
 			continue
 		}
 		page, err := a.page(ctx, pageKey{index, name})
@@ -420,6 +463,7 @@ func (a *Adapter) lookup(ctx context.Context, name string, indexes []string, mer
 			from = index
 		}
 		pages = append(pages, page)
+		private = private || !publicMirror(index)
 	}
 	if len(pages) > 0 {
 		return lookupResult{mergePages(pages), from, nil}
@@ -858,6 +902,17 @@ func publicIndex(index string) bool {
 		return false
 	}
 	return strings.TrimSuffix(u.Path, "/") == "/simple"
+}
+
+// publicMirror reports whether index is a public index that republishes
+// PyPI projects, such as the PyTorch index. A name it has is no private
+// name, so PyPI may be asked about it too, and pip merges both.
+func publicMirror(index string) bool {
+	switch strings.ToLower(fetch.Host(index)) {
+	case "download.pytorch.org", "download-r2.pytorch.org":
+		return true
+	}
+	return false
 }
 
 // unchecked says why a dependency is not sent to OSV, or "" when it may be.

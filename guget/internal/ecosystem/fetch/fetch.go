@@ -5,6 +5,12 @@
 // failures with capped backoff, limits response sizes, and reports failures
 // as "host: reason" without credentials or the full URL.
 //
+// A rate limit is recognised however the server words it: a 429, or a 403
+// or 503 that carries Retry-After, an exhausted RateLimit-Remaining header,
+// or a body that says so. Once a host has limited one request, the client
+// holds every other request to that host until the wait is over, rather
+// than letting them run into the same limit.
+//
 // Cache adds a TTL cache in front of a fetch that shares one load among
 // concurrent callers and never keeps a failure, so the next caller asks
 // again.
@@ -29,6 +35,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,6 +50,9 @@ const (
 	DefaultMaxDelay      = 4 * time.Second
 	DefaultMaxRetryAfter = 10 * time.Second
 	DefaultMaxBody       = 32 << 20
+	// rateLimitDelay is the first wait after a rate limit that names no
+	// Retry-After; it doubles per retry, up to MaxRetryAfter.
+	rateLimitDelay = time.Second
 )
 
 // Options configures a Client. The zero value is usable.
@@ -83,6 +93,16 @@ type Client struct {
 	sem           chan struct{}
 	// wait sleeps between attempts; tests replace it.
 	wait func(ctx context.Context, d time.Duration) error
+
+	mu sync.Mutex
+	// holds are the hosts that rate-limited a request, with when the wait
+	// ends and the error that started it.
+	holds map[string]hold
+}
+
+type hold struct {
+	until time.Time
+	err   *Error
 }
 
 var defaultHTTP = &http.Client{}
@@ -176,7 +196,17 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 	if !r.Retry && !idempotent(method) {
 		attempts = 1
 	}
+	host := Host(r.URL)
+	waited := false
 	for attempt := 1; ; attempt++ {
+		// A request that has just waited out the limit itself goes ahead;
+		// the others wait for the host's limit to pass.
+		if !waited {
+			if err := c.awaitHold(ctx, host); err != nil {
+				return nil, err
+			}
+		}
+		waited = false
 		resp, err := c.once(ctx, method, r)
 		if err == nil {
 			return resp, nil
@@ -185,12 +215,21 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 			return nil, ctx.Err()
 		}
 		var fe *Error
-		if attempt >= attempts || !errors.As(err, &fe) || !fe.retryable {
+		if !errors.As(err, &fe) {
 			return nil, err
 		}
 		delay := c.backoff(attempt)
-		if fe.retryAfter >= 0 {
+		switch {
+		case fe.retryAfter >= 0:
 			delay = min(fe.retryAfter, c.maxRetryAfter)
+		case fe.RateLimited:
+			delay = min(max(delay, rateLimitDelay<<(attempt-1)), c.maxRetryAfter)
+		}
+		if fe.RateLimited {
+			c.holdHost(host, delay, fe)
+		}
+		if attempt >= attempts || !fe.retryable {
+			return nil, err
 		}
 		// A retry the caller's deadline would cut short only turns this
 		// request's error into a timeout of the whole operation.
@@ -200,7 +239,42 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 		if err := c.wait(ctx, delay); err != nil {
 			return nil, err
 		}
+		waited = fe.RateLimited
 	}
+}
+
+// holdHost holds requests to host for d after it rate-limited one.
+func (c *Client) holdHost(host string, d time.Duration, fe *Error) {
+	until := time.Now().Add(d)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.holds == nil {
+		c.holds = map[string]hold{}
+	}
+	if until.After(c.holds[host].until) {
+		c.holds[host] = hold{until: until, err: fe}
+	}
+}
+
+// awaitHold waits until host's rate limit has passed. When the caller's
+// deadline ends first, it returns the rate limit at once rather than
+// timing out on it.
+func (c *Client) awaitHold(ctx context.Context, host string) error {
+	c.mu.Lock()
+	h, ok := c.holds[host]
+	c.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	left := time.Until(h.until)
+	if left <= 0 {
+		return nil
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < left+c.timeout/2 {
+		e := *h.err
+		return &e
+	}
+	return c.wait(ctx, left)
 }
 
 func (c *Client) once(ctx context.Context, method string, r Request) (*Response, error) {
@@ -246,10 +320,14 @@ func (c *Client) once(ctx context.Context, method string, r Request) (*Response,
 	defer resp.Body.Close()
 	watchdog.Reset(c.timeout)
 	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotModified {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		// The start of the body may say why; it is read for that only and
+		// never shown, since an error page can echo the request.
+		start, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 60<<10))
+		limited := rateLimited(resp.StatusCode, resp.Header, start)
 		return nil, &Error{
-			Host: host, StatusCode: resp.StatusCode, Reason: statusText(resp),
-			retryable: retryableStatus(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After")),
+			Host: host, StatusCode: resp.StatusCode, Reason: statusText(resp), RateLimited: limited,
+			retryable: limited || retryableStatus(resp.StatusCode), retryAfter: retryAfter(resp.Header.Get("Retry-After")),
 		}
 	}
 	if r.Partial && resp.StatusCode != http.StatusPartialContent {
@@ -322,6 +400,9 @@ type Error struct {
 	// Reason is the status ("503 Service Unavailable") or what went wrong
 	// ("connection refused").
 	Reason string
+	// RateLimited marks an answer that limits how often guget may ask,
+	// whatever its status.
+	RateLimited bool
 
 	err        error
 	retryable  bool
@@ -330,9 +411,25 @@ type Error struct {
 
 func (e *Error) Error() string {
 	if e.Host == "" {
-		return e.Reason
+		return e.Detail()
 	}
-	return e.Host + ": " + e.Reason
+	return e.Host + ": " + e.Detail()
+}
+
+// Detail is the error without the host: the reason, marked "(rate
+// limited)" when the status alone does not say so.
+func (e *Error) Detail() string {
+	if e.RateLimited && e.StatusCode != http.StatusTooManyRequests {
+		return e.Reason + " (rate limited)"
+	}
+	return e.Reason
+}
+
+// IsRateLimited reports whether the server answered err's request with a
+// rate limit.
+func IsRateLimited(err error) bool {
+	var fe *Error
+	return errors.As(err, &fe) && fe.RateLimited
 }
 
 func (e *Error) Unwrap() error { return e.err }
@@ -382,6 +479,35 @@ func retryableStatus(code int) bool {
 		return false
 	}
 	return code >= 500 && code <= 599
+}
+
+// rateLimited reports whether an error answer is a rate limit. 429 always
+// is. Some servers and the proxies in front of them answer 403 or 503
+// instead; those count when they carry Retry-After (403 only), say no
+// requests remain, or say so in the body.
+func rateLimited(code int, h http.Header, body []byte) bool {
+	switch code {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden, http.StatusServiceUnavailable:
+	default:
+		return false
+	}
+	if code == http.StatusForbidden && h.Get("Retry-After") != "" {
+		return true
+	}
+	for _, name := range []string{"X-RateLimit-Remaining", "RateLimit-Remaining", "X-Rate-Limit-Remaining"} {
+		if strings.TrimSpace(h.Get(name)) == "0" {
+			return true
+		}
+	}
+	lower := strings.ToLower(string(body))
+	for _, sign := range []string{"rate limit", "rate-limit", "ratelimit", "too many requests", "throttl"} {
+		if strings.Contains(lower, sign) {
+			return true
+		}
+	}
+	return false
 }
 
 // transient reports whether a network error is worth another attempt: a

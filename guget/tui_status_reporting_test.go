@@ -329,6 +329,17 @@ func TestFailureTextLeadsWithWhatHappened(t *testing.T) {
 		{"registry.npmjs.org: no answer within 30s", "api.nuget.org did not answer"},
 		{"dial tcp: lookup api.nuget.org: no such host", "api.nuget.org could not be found (DNS)"},
 		{"tls: failed to verify certificate: x509: certificate signed by unknown authority", "api.nuget.org's certificate is not trusted"},
+		// A rate limit reads as one, whatever status carries it.
+		{"pypi.org: 429 Too Many Requests", "api.nuget.org is limiting requests (rate limited); try again in a few minutes"},
+		{"corp.test: 403 Forbidden (rate limited); the index is limiting requests, try again in a few minutes", "api.nuget.org is limiting requests (rate limited); try again in a few minutes"},
+		// A refusal says whether credentials went out.
+		{"pypi.org: 403 Forbidden (access refused; no credentials were sent)", "api.nuget.org refused access; no credentials were sent"},
+		{"corp.test: 401 Unauthorized (the index wants credentials, and none are set up for it)", "api.nuget.org wants credentials, and none were found for it"},
+		{"corp.test: 401 Unauthorized (credentials refused)", "api.nuget.org refused the credentials"},
+		{"registry.npmjs.org: 401 Unauthorized", "api.nuget.org refused the request as unauthorized (credentials missing or refused)"},
+		{"registry.npmjs.org: 403 Forbidden", "api.nuget.org refused access (403 Forbidden)"},
+		// A status code inside a version or address is not one.
+		{"no version of foo satisfies >=1.4013,<2.403.1", "no version of foo satisfies >=1.4013,<2.403.1"},
 	} {
 		if got := sourceProblem("api.nuget.org", test.problem); got != test.want {
 			t.Errorf("sourceProblem(%q) = %q, want %q", test.problem, got, test.want)

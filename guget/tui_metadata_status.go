@@ -435,6 +435,8 @@ func sourceProblem(host, problem string) string {
 		who = "the source"
 	}
 	switch {
+	case strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests") || hasStatus(lower, "429"):
+		return who + " is limiting requests (rate limited); try again in a few minutes"
 	case strings.Contains(lower, "proxyconnect") && strings.Contains(lower, "refused"):
 		return "the proxy refused the connection to " + who
 	case strings.Contains(lower, "proxyconnect"):
@@ -448,10 +450,40 @@ func sourceProblem(host, problem string) string {
 		return who + " did not answer"
 	case strings.Contains(lower, "x509") || strings.Contains(lower, "certificate"):
 		return who + "'s certificate is not trusted"
-	case strings.Contains(lower, "401") || strings.Contains(lower, "403") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "forbidden"):
+	case strings.Contains(lower, "credentials refused") || strings.Contains(lower, "for these credentials"):
 		return who + " refused the credentials"
+	case strings.Contains(lower, "no credentials were sent"):
+		return who + " refused access; no credentials were sent"
+	case strings.Contains(lower, "none are set up") || strings.Contains(lower, "none was found"):
+		return who + " wants credentials, and none were found for it"
+	case hasStatus(lower, "401") || strings.Contains(lower, "unauthorized"):
+		return who + " refused the request as unauthorized (credentials missing or refused)"
+	case hasStatus(lower, "403") || strings.Contains(lower, "forbidden"):
+		return who + " refused access (403 Forbidden)"
 	}
 	return problem
+}
+
+// hasStatus reports whether text names the HTTP status code as a word of
+// its own, so that "401" matches "401 Unauthorized" and not "1.4019".
+func hasStatus(text, code string) bool {
+	for i := 0; ; {
+		j := strings.Index(text[i:], code)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(code)
+		before := start == 0 || !isWordByte(text[start-1]) && text[start-1] != '.'
+		after := end == len(text) || !isWordByte(text[end]) && (text[end] != '.' || end+1 == len(text) || !isWordByte(text[end+1]))
+		if before && after {
+			return true
+		}
+		i = end
+	}
+}
+
+func isWordByte(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z'
 }
 
 // rowLookupHost is the host of the source a failed row was looked up at.

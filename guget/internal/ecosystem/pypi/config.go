@@ -47,6 +47,18 @@ func settingString(v any) string {
 	return ""
 }
 
+// intsOf reads an array of TOML integers.
+func intsOf(v any) []int {
+	items, _ := v.([]any)
+	var out []int
+	for _, item := range items {
+		if n, ok := item.(int64); ok {
+			out = append(out, int(n))
+		}
+	}
+	return out
+}
+
 func uvConfigFrom(m map[string]any) uvConfig {
 	var c uvConfig
 	for _, entry := range tablesOf(m["index"]) {
@@ -56,7 +68,8 @@ func uvConfigFrom(m map[string]any) uvConfig {
 		explicit, _ := entry["explicit"].(bool)
 		authenticate, _ := entry["authenticate"].(string)
 		format, _ := entry["format"].(string)
-		c.indexes = append(c.indexes, namedIndex{name: name, url: url, isDefault: def, explicit: explicit, authenticate: authenticate, format: format})
+		c.indexes = append(c.indexes, namedIndex{name: name, url: url, isDefault: def, explicit: explicit, authenticate: authenticate, format: format,
+			ignoreCodes: intsOf(entry["ignore-error-codes"])})
 	}
 	c.indexURL, _ = m["index-url"].(string)
 	c.extraURLs = stringsOf(m["extra-index-url"])
@@ -357,6 +370,9 @@ type indexRef struct {
 	// always is uv's authenticate = "always": ask the keyring even without
 	// a username.
 	always bool
+	// ignoreCodes are the statuses uv's ignore-error-codes reads as "not
+	// on this index".
+	ignoreCodes []int
 	// user and pass are credentials the tool's settings give for it
 	// outside its URL (a PDM source's username and password).
 	user, pass string
@@ -439,7 +455,7 @@ func (a *Adapter) uvPlan(s settings, cfgs []uvConfig, forPip bool) []indexRef {
 	def := firstRef(a.envRef("UV_DEFAULT_INDEX"), a.envRef("UV_INDEX_URL"))
 	for _, c := range all {
 		for _, idx := range c.indexes {
-			ref := indexRef{url: idx.url, name: idx.name, from: c.from, flat: idx.format == "flat", always: idx.authenticate == "always"}
+			ref := indexRef{url: idx.url, name: idx.name, from: c.from, flat: idx.format == "flat", always: idx.authenticate == "always", ignoreCodes: idx.ignoreCodes}
 			switch {
 			case idx.url == "":
 			case idx.explicit:
