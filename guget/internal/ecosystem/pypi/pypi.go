@@ -845,7 +845,7 @@ func (a *Adapter) setPlan(manifest string, refs []indexRef, rules projectRules) 
 // moves on from it for the same reason, and pip moves on from any index
 // that fails.
 func (a *Adapter) ignoresCode(index string, code int, sent bool) bool {
-	if code == http.StatusForbidden && !sent && fetch.Host(index) == "download.pytorch.org" {
+	if code == http.StatusForbidden && !sent && publicMirror(index) {
 		return true
 	}
 	a.mu.Lock()

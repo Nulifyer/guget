@@ -501,8 +501,11 @@ func rateLimited(code int, h http.Header, body []byte) bool {
 			return true
 		}
 	}
+	// Only phrases with a space count: a package name or URL path the page
+	// echoes has none, so a refusal of django-ratelimit or
+	// asyncio-throttle is not read as a rate limit.
 	lower := strings.ToLower(string(body))
-	for _, sign := range []string{"rate limit", "rate-limit", "ratelimit", "too many requests", "throttl"} {
+	for _, sign := range []string{"rate limit", "too many requests", "reduce your request rate", "rate exceeded", "been throttled", "was throttled", "were throttled", "is throttled"} {
 		if strings.Contains(lower, sign) {
 			return true
 		}

@@ -219,10 +219,12 @@ func (a *Adapter) pageError(err error, key pageKey, req fetch.Request) error {
 	}
 	sent, password := sentCredentials(req)
 	switch code := fe.StatusCode; {
+	case fe.RateLimited:
+		// Before the ignored codes: a throttled index has not said the
+		// project is missing, and "missing" would be cached.
+		return fmt.Errorf("%s: %s; the index is limiting requests, try again in a few minutes", host, fe.Detail())
 	case code != 0 && a.ignoresCode(key.index, code, sent):
 		return &notFound{key.name, host}
-	case fe.RateLimited:
-		return fmt.Errorf("%s: %s; the index is limiting requests, try again in a few minutes", host, fe.Detail())
 	case code == http.StatusNotFound:
 		return &notFound{key.name, host}
 	case code == http.StatusNotAcceptable:

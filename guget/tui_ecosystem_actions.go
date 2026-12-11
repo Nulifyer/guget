@@ -99,7 +99,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	case row.err != nil && scope != scopeAll:
 		// Lead with what failed and how to retry; the log keeps the error.
 		logging.Warn("Cannot update %s: %v", row.name, row.err)
-		return m.setStatus("✗ Cannot update "+row.name+": "+sourceProblem(rowLookupHost(row), row.err.Error())+"; ctrl+r retries · l for logs", true)
+		return m.setStatus("✗ Cannot update "+row.name+": "+sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error()))+"; ctrl+r retries · l for logs", true)
 	}
 	version := e.Update
 	// u past a hold: nothing newer is inside it, and u offers what it would

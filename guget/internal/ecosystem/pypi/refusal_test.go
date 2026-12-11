@@ -28,6 +28,8 @@ func TestIndexRefusalsSayWhatHappened(t *testing.T) {
 			"corp.test: 429 Too Many Requests; the index is limiting requests, try again in a few minutes"},
 		{"403 that is a rate limit", "https://corp.test/simple", 403, map[string]string{"Retry-After": "0"}, "Rate limit exceeded",
 			"corp.test: 403 Forbidden (rate limited); the index is limiting requests, try again in a few minutes"},
+		{"PyTorch index limiting requests", "https://download.pytorch.org/whl/cu121", 403, map[string]string{"Retry-After": "0"}, "",
+			"download.pytorch.org/whl/cu121: 403 Forbidden (rate limited); the index is limiting requests, try again in a few minutes"},
 		{"403 without credentials", "https://corp.test/simple", 403, nil, "Forbidden",
 			"corp.test: 403 Forbidden (access refused; no credentials were sent)"},
 		{"403 with credentials", "https://alice:s3cret@corp.test/simple", 403, nil, "Forbidden",
@@ -45,7 +47,7 @@ func TestIndexRefusalsSayWhatHappened(t *testing.T) {
 				w.WriteHeader(test.code)
 				w.Write([]byte(test.body))
 			})
-			doer := hostsDoer(t, map[string]http.Handler{"corp.test": index})
+			doer := hostsDoer(t, map[string]http.Handler{"corp.test": index, "download.pytorch.org": index})
 			dir := writeTree(t, map[string]string{"requirements.txt": "--index-url " + test.index + "\ncorp-utils>=1\n"})
 			a := New(Options{HTTP: doer, OSV: osv.New(osv.Options{HTTP: doer}), Env: noEnv, Home: filepath.Join(dir, "home"), GOOS: "linux"})
 			projects, _ := a.Load(dir, []string{filepath.Join(dir, "requirements.txt")})

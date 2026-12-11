@@ -27,6 +27,7 @@ func TestRateLimitsAreRecognisedAndRetried(t *testing.T) {
 		{"403 that says so", 403, nil, "<h1>Rate limit exceeded</h1>", true},
 		{"503 that says so", 503, nil, "Too Many Requests, slow down", true},
 		{"plain 403", 403, nil, "<h1>Forbidden</h1>", false},
+		{"403 that names a package", 403, nil, "Access to /simple/django-ratelimit/ and asyncio-throttle denied", false},
 		{"401 that mentions a limit", 401, nil, "rate limit", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
