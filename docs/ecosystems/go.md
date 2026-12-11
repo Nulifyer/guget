@@ -406,9 +406,9 @@ new path and change your imports to move to it.
 
 To find it, guget asks the proxy for the next major paths. The first time
 proxy.golang.org is asked for a path that does not exist, it can take many
-seconds to answer. Guget waits about a second for that answer and then shows
-the row without it. The lookup finishes in the background, and the note
-appears on the next load (Ctrl+R).
+seconds to answer, so the rows do not wait for it. The TUI adds the note to
+the detail panel when the answer comes. The CLI's `successor` field waits
+about a second for it, and is left out when it takes longer.
 
 A current version that is retracted shows the retraction's reason. A
 deprecated module shows its deprecation message.

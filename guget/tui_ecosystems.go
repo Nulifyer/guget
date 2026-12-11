@@ -230,6 +230,15 @@ type assessedDep struct {
 	a       ecosystem.Assessment
 }
 
+// ecosystemDetailMsg brings a detail an adapter learned after the load
+// (ecosystem.Followup) for one dependency, which already has its answer.
+type ecosystemDetailMsg struct {
+	generation, batch int
+	project           *ecoProject
+	dep               int
+	detail            ecosystem.Detail
+}
+
 type ecosystemAssessedMsg struct {
 	generation  int
 	batch       int
@@ -492,6 +501,23 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	// ctx, which a newer load ends, still decides whether results are sent.
 	guard := newStallGuard(ctx, stall)
 	defer guard.stop()
+	// An adapter that learns details later (ecosystem.Followup) sends
+	// them once the load ends, without holding it up or counting as it.
+	followup, follows := adapter.(ecosystem.Followup)
+	assessCtx := guard.ctx
+	if follows {
+		assessCtx = ecosystem.WithFollowups(assessCtx)
+	}
+	followUp := func(list []ecosystem.Project, assessments [][]ecosystem.Assessment) {
+		if !follows || ctx.Err() != nil {
+			return
+		}
+		followup.Followups(ctx, list, assessments, func(project, dep int, d ecosystem.Detail) {
+			if project >= 0 && project < len(projects) && ctx.Err() == nil {
+				send(ecosystemDetailMsg{generation: generation, batch: batchID, project: projects[project], dep: dep, detail: d})
+			}
+		})
+	}
 	adapter = progressAdapter{Adapter: adapter, progress: guard.progress}
 	list := make([]ecosystem.Project, len(projects))
 	behind := false
@@ -505,13 +531,14 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 		}
 	}
 	if behind {
-		assessments, installed := assessRequested(guard.ctx, adapter, list)
+		assessments, installed := assessRequested(assessCtx, adapter, list)
 		if guard.gaveUp() {
 			markUnanswered(list, assessments, stall)
 		}
 		if ctx.Err() == nil {
 			send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: assessments, installed: installed})
 		}
+		followUp(list, assessments)
 		return
 	}
 	out := make([][]ecosystem.Assessment, len(list))
@@ -530,7 +557,7 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 			send(ecosystemProgressMsg{generation: generation, batch: batchID, assessed: sending})
 		}
 	}
-	adapter.Assess(guard.ctx, list, func(project, dep int, a ecosystem.Assessment) {
+	adapter.Assess(assessCtx, list, func(project, dep int, a ecosystem.Assessment) {
 		if project < 0 || project >= len(out) || dep < 0 || dep >= len(out[project]) {
 			return
 		}
@@ -557,6 +584,7 @@ func assessEcoProjects(ctx context.Context, generation, batchID int, adapter eco
 	if ctx.Err() == nil {
 		send(ecosystemAssessedMsg{generation: generation, batch: batchID, projects: projects, assessments: out})
 	}
+	followUp(list, out)
 }
 
 // lockfileRestorer reports whether r restores p with the adapter's
@@ -992,6 +1020,26 @@ func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
 	}
 	m.refreshRowsKeepingSelection()
 	m.checkLoadEnd()
+}
+
+// handleEcosystemDetail adds a detail learned after the load to the
+// dependency's answer. An answer replaced since, by an edit or a reload,
+// is left alone: its own load brings its details.
+func (m *App) handleEcosystemDetail(msg ecosystemDetailMsg) {
+	projects, current := m.batchProjects(msg.batch, msg.generation, []*ecoProject{msg.project})
+	if !current {
+		return
+	}
+	p := projects[0]
+	if msg.dep < 0 || msg.dep >= len(p.assessments) || p.stale != nil && msg.dep < len(p.stale) && p.stale[msg.dep] {
+		return
+	}
+	a := &p.assessments[msg.dep]
+	if a.Err != "" || msg.detail.Successor == "" || a.Successor == msg.detail.Successor {
+		return
+	}
+	a.Successor = msg.detail.Successor
+	m.refreshRowsKeepingSelection()
 }
 
 func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {

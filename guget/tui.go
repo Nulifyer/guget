@@ -374,6 +374,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 	case ecosystemAssessedMsg:
 		m.handleEcosystemAssessed(msg)
 
+	case ecosystemDetailMsg:
+		m.handleEcosystemDetail(msg)
+
 	case ecoRegistriesMsg:
 		m.handleEcoRegistries(msg)
 

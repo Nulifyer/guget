@@ -380,6 +380,44 @@ type Adapter interface {
 	PackageURL(dep Dependency) string
 }
 
+// Detail is what a Followup learned about a dependency after Assess
+// answered for it. A field left empty keeps the assessment's own.
+type Detail struct {
+	// Successor replaces Assessment.Successor.
+	Successor string
+}
+
+// Followup is an Adapter that can learn some details after Assess has
+// answered: a lookup that adds to a row but is not needed to show it, and
+// that a slow registry can take long to answer, such as Go's newer major
+// versions under another module path. Followups runs after Assess, with
+// the same projects and the answers it gave (assessments[i][j] for
+// projects[i].Dependencies[j]). It calls emit for each dependency whose
+// detail it learned, when it differs from the answer's, and returns when
+// nothing more will come or ctx ends. emit is never called from two
+// goroutines at once.
+//
+// A caller that runs Followups marks the Assess before it with
+// WithFollowups, so the adapter need not wait for those details there.
+// Without the mark, Assess waits for them a little, as a caller with no
+// later step (the CLI) needs.
+type Followup interface {
+	Followups(ctx context.Context, projects []Project, assessments [][]Assessment, emit func(project, dep int, d Detail))
+}
+
+type followupsKey struct{}
+
+// WithFollowups marks ctx for an Assess whose caller runs Followups next.
+func WithFollowups(ctx context.Context) context.Context {
+	return context.WithValue(ctx, followupsKey{}, true)
+}
+
+// FollowsUp reports whether ctx was marked by WithFollowups.
+func FollowsUp(ctx context.Context) bool {
+	marked, _ := ctx.Value(followupsKey{}).(bool)
+	return marked
+}
+
 // EmitAll passes results to emit in order: results[i][j] as dependency j of
 // project i. Adapters that answer for every dependency at once use it to
 // implement Assess.
