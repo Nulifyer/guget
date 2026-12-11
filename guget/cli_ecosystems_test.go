@@ -259,4 +259,9 @@ func TestListSelectionsFollowTheRowModel(t *testing.T) {
 			t.Errorf("%v: warnings = %q", tc.args, doc.Warnings)
 		}
 	}
+	// A selection that keeps nothing is an empty list, not null.
+	code, stdout, stderr := runHermetic(t, "list", "--vulnerable", "--project", root, "--ecosystem", "npm", "--format", "json")
+	if code != ExitPartial || !strings.Contains(stdout, `"packages": []`) {
+		t.Errorf("an empty selection: code %d\n%s%s", code, stdout, stderr)
+	}
 }

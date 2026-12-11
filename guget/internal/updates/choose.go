@@ -529,10 +529,16 @@ type specCheck struct {
 
 func (c *chooser) specChecks(p Policy) specChecks {
 	s := specChecks{v: c.in.V}
+	fb, hasFallback := c.in.V.(PrereleaseFallback)
+	// A package that has listed nothing but prereleases offers them to
+	// any spec, an empty one included, under every policy: pip installs
+	// its newest prerelease rather than nothing.
+	if hasFallback && !c.anyFinal() {
+		s.fallback = true
+	}
 	if !p.ChecksCompatibility() {
 		return s
 	}
-	fb, hasFallback := c.in.V.(PrereleaseFallback)
 	check := func(spec string) specCheck {
 		check := specCheck{spec: spec}
 		if hasFallback && !c.finalMatches(spec) {
@@ -554,6 +560,16 @@ func (c *chooser) specChecks(p Policy) specChecks {
 		}
 	}
 	return s
+}
+
+// anyFinal reports whether any final release is listed.
+func (c *chooser) anyFinal() bool {
+	for _, v := range c.in.Versions {
+		if !v.Unlisted && !c.in.V.Prerelease(v.Version) {
+			return true
+		}
+	}
+	return false
 }
 
 // finalMatches reports whether a listed, usable final release satisfies

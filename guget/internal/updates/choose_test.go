@@ -225,6 +225,30 @@ func TestPrereleaseFallbackCapability(t *testing.T) {
 	}
 }
 
+// A Python package that has published only prereleases offers its newest
+// one under every policy, to a reference without a version spec too: pip
+// installs it rather than nothing. npm, without pip's fallback, offers no
+// prerelease to such a reference.
+func TestOnlyPrereleasesAreOfferedWithPipsFallback(t *testing.T) {
+	for _, policy := range []updates.Policy{updates.CompatibleStable, updates.Stable, updates.Compatible} {
+		for _, f := range []updates.Floor{{}, {Spec: ">=0.40b0"}, {Version: "0.40b0", Spec: "==0.40b0", Pinned: true}} {
+			o := updates.Choose(updates.Input{V: pypi.Versioning{}, Versions: versions(pypi.Versioning{}, "0.40b0", "0.66b0", "0.67b1"), Floors: []updates.Floor{f}}, policy)
+			if o.Latest != "0.67b1" || (!f.Pinned && o.Update != "0.67b1") {
+				t.Errorf("%s, floor %+v: Latest %q Update %q, want 0.67b1", policy, f, o.Latest, o.Update)
+			}
+		}
+	}
+	// One final release ends the fallback for a spec it satisfies.
+	o := updates.Choose(updates.Input{V: pypi.Versioning{}, Versions: versions(pypi.Versioning{}, "0.9", "1.0b1"), Floors: []updates.Floor{{}}}, updates.CompatibleStable)
+	if o.Latest != "0.9" || o.Update != "0.9" {
+		t.Errorf("with a final release: Latest %q Update %q, want 0.9", o.Latest, o.Update)
+	}
+	o = updates.Choose(updates.Input{V: npm.Versioning{}, Versions: versions(npm.Versioning{}, "1.0.0-beta.1"), Floors: []updates.Floor{{Spec: "*"}}}, updates.CompatibleStable)
+	if o.Latest != "" || o.Update != "" {
+		t.Errorf("npm: Latest %q Update %q, want none", o.Latest, o.Update)
+	}
+}
+
 func hold(version, spec string) updates.Floor {
 	return updates.Floor{Version: version, Spec: spec, Held: true}
 }

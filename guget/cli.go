@@ -1483,6 +1483,10 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	for _, artifact := range snapshot.Unsupported {
 		warnings = append(warnings, fmt.Sprintf("%s: %s", artifact.Path, artifact.Reason))
 	}
+	if rows == nil {
+		// A filter that leaves nothing is an empty list, not null.
+		rows = []cliPackageRow{}
+	}
 	doc.Packages, doc.Warnings = rows, redactAll(warnings)
 	if partial {
 		doc.Status = "partial"
