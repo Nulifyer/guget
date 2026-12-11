@@ -404,6 +404,12 @@ so changing the version cannot reach it. The detail panel names it, such as
 `example.com/lib/v3 v3.1.0 is published under a new module path`. Add the
 new path and change your imports to move to it.
 
+To find it, guget asks the proxy for the next major paths. The first time
+proxy.golang.org is asked for a path that does not exist, it can take many
+seconds to answer. Guget waits about a second for that answer and then shows
+the row without it. The lookup finishes in the background, and the note
+appears on the next load (Ctrl+R).
+
 A current version that is retracted shows the retraction's reason. A
 deprecated module shows its deprecation message.
 

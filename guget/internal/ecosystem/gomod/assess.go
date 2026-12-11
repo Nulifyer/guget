@@ -116,6 +116,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 					continue
 				}
 				served[r.i][r.j] = refProxy
+				res.Successor = a.client.successorWithin(ctx, refProxy, jb.path, refInfo.versions)
 				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
 				unchecked := ""
 				if a.probeGoLines(ctx, p.wanted, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit) {
@@ -394,12 +395,11 @@ func (a *Adapter) probeGoLines(ctx context.Context, start, proxy, path, current 
 // pseudo-version from @latest, or the one in use).
 type picks struct{ wanted, latest string }
 
-// assessFromInfo fills result's Successor and Deprecated from info, and
-// returns choose's picks for current.
+// assessFromInfo fills result's Deprecated from info, and returns choose's
+// picks for current.
 func assessFromInfo(result *ecosystem.Assessment, current string, info *moduleInfo, excluded map[string]bool, legacy bool) picks {
 	var p picks
 	p.wanted, p.latest = choose(current, info, excluded, legacy)
-	result.Successor = info.successor
 	if r := retraction(current, info); r != "" {
 		result.Deprecated = r
 	} else {

@@ -33,8 +33,18 @@ const (
 	// maxSuccessorProbes bounds how many majors past the current one guget
 	// looks for.
 	maxSuccessorProbes = 8
-	maxBody            = 8 << 20
+	// successorTimeout bounds a successor probe running in the background.
+	successorTimeout = time.Minute
+	maxBody          = 8 << 20
 )
+
+// successorWait is how long an assessment waits for the successor probe.
+// proxy.golang.org answers a path it has looked up before in tens of
+// milliseconds, but its first lookup of a path that does not exist
+// (golang.org/x/net/v3) asks the origin and can take half a minute. A probe
+// still running then finishes in the background, so a later assessment has
+// its answer. Tests shorten it.
+var successorWait = time.Second
 
 // errNotFound is a proxy's 404 or 410: it has no such module or version.
 var errNotFound = errors.New("not found")
@@ -46,8 +56,6 @@ type moduleInfo struct {
 	versions   []string
 	deprecated string
 	retracts   []*modfile.Retract
-	// successor is "path/vN version" of the newest higher major found.
-	successor string
 	// legacy is legacyLatest's answer for a module looked up in its
 	// repository: @latest is a +incompatible version although the module
 	// has compatible ones.
@@ -69,6 +77,9 @@ type proxyClient struct {
 	// files holds a version's .info and .mod documents, which never change
 	// once published, keyed by fetch.Key of their URL.
 	files *fetch.Cache[[]byte]
+	// successors holds each module's successor probe ("path/vN version",
+	// or ""), keyed like modules.
+	successors *fetch.Cache[string]
 	// pkgsite holds pkg.go.dev's answers, keyed by request URL.
 	pkgsite    *fetch.Cache[[]byte]
 	pkgsiteURL string
@@ -80,7 +91,8 @@ func newProxyClient(doer ecosystem.HTTPDoer, env *goEnv, run authExec, pkgsite s
 	}
 	return &proxyClient{fetch: fetch.New(fetch.Options{HTTP: doer, MaxBody: maxBody}), env: env, auth: newGoAuth(env, run),
 		modules: fetch.NewCache[*moduleInfo](cacheTTL), latest: fetch.NewCache[*moduleInfo](cacheTTL),
-		files: fetch.NewCache[[]byte](cacheTTL), pkgsite: fetch.NewCache[[]byte](cacheTTL),
+		files: fetch.NewCache[[]byte](cacheTTL), successors: fetch.NewCache[string](cacheTTL),
+		pkgsite:    fetch.NewCache[[]byte](cacheTTL),
 		pkgsiteURL: strings.TrimRight(pkgsite, "/")}
 }
 
@@ -140,11 +152,9 @@ func (c *proxyClient) fetchModule(ctx context.Context, proxy, path string) (*mod
 		// version here, which it treats like a 404 and tries the next proxy.
 		return nil, describe(proxy, errNotFound)
 	}
+	// The successor probe runs while the rest of the assessment does.
+	c.startSuccessor(ctx, proxy, path, info.versions)
 	if err := c.readModFile(ctx, proxy, path, latest, info); err != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	info.successor = c.successor(ctx, proxy, path, info.versions)
-	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	return info, nil
@@ -228,12 +238,46 @@ func (c *proxyClient) latestOf(ctx context.Context, proxy, path string) (string,
 	return info.versions[0], nil
 }
 
+// startSuccessor starts the successor probe of path on proxy, unless one
+// has run or is running, and returns a channel that gets its answer. The
+// probe outlives ctx's cancellation, up to successorTimeout, so that its
+// answer is kept for the next assessment.
+func (c *proxyClient) startSuccessor(ctx context.Context, proxy, path string, versions []string) <-chan string {
+	done := make(chan string, 1)
+	key := moduleKey(proxy, path)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), successorTimeout)
+		defer cancel()
+		s, _ := c.successors.Get(ctx, key, func(ctx context.Context, _ *string) (string, error) {
+			return c.successor(ctx, proxy, path, versions)
+		})
+		done <- s
+	}()
+	return done
+}
+
+// successorWithin is the successor probe's answer for path on proxy, or ""
+// when it has not answered within successorWait.
+func (c *proxyClient) successorWithin(ctx context.Context, proxy, path string, versions []string) string {
+	timer := time.NewTimer(successorWait)
+	defer timer.Stop()
+	select {
+	case s := <-c.startSuccessor(ctx, proxy, path, versions):
+		return s
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return ""
+}
+
 // successor looks for the module's next major versions, which live at other
-// paths (/v2, /v3; .v2 for gopkg.in), and names the newest one found.
-func (c *proxyClient) successor(ctx context.Context, proxy, path string, versions []string) string {
+// paths (/v2, /v3; .v2 for gopkg.in), and names the newest one found. A
+// probe that fails, rather than finding no such module, is an error, so
+// that its answer is not kept.
+func (c *proxyClient) successor(ctx context.Context, proxy, path string, versions []string) (string, error) {
 	prefix, major, ok := module.SplitPathVersion(path)
 	if !ok {
-		return ""
+		return "", nil
 	}
 	sep := "/v"
 	if strings.HasPrefix(path, "gopkg.in/") {
@@ -254,12 +298,15 @@ func (c *proxyClient) successor(ctx context.Context, proxy, path string, version
 	for next := n + 1; next <= n+maxSuccessorProbes; next++ {
 		candidate := prefix + sep + strconv.Itoa(next)
 		v, err := c.latestOf(ctx, proxy, candidate)
-		if err != nil || v == "" {
+		if err != nil {
+			return "", err
+		}
+		if v == "" {
 			break
 		}
 		found = candidate + " " + v
 	}
-	return found
+	return found, nil
 }
 
 // versionFile fetches one document of path at version from proxy: "info"
