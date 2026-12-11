@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -755,6 +756,17 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 	upper := graph.UpperBounded(infoFor)
 	limits := map[[3]string][]nuget.Need{}
 	references := nuget.ProjectReferences(projects)
+	// referenced[j] are the owner keys of the projects projects[j] builds
+	// against, keyed once for every move.
+	referenced := make([]map[string]bool, len(projects))
+	for j, project := range projects {
+		if refs := references[project.FilePath]; len(refs) > 0 {
+			referenced[j] = make(map[string]bool, len(refs))
+			for _, path := range refs {
+				referenced[j][nuget.OwnerKey(filepath.Clean(path))] = true
+			}
+		}
+	}
 	for i, move := range moves {
 		consumers := []*msbuild.ParsedProject{cmp.Or(move.view, move.project)}
 		for _, other := range nuget.AffectedProjects(projects, []*msbuild.ParsedProject{move.project}, move.name) {
@@ -776,10 +788,12 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 				break
 			}
 		}
-		for _, project := range projects {
-			if slices.ContainsFunc(references[project.FilePath], func(path string) bool {
-				return slices.ContainsFunc(consumers, func(c *msbuild.ParsedProject) bool { return sameOwnerFile(path, c.FilePath) })
-			}) {
+		consumerKeys := make([]string, len(consumers))
+		for k, c := range consumers {
+			consumerKeys[k] = nuget.OwnerKey(filepath.Clean(c.FilePath))
+		}
+		for j, project := range projects {
+			if referenced[j] != nil && slices.ContainsFunc(consumerKeys, func(key string) bool { return referenced[j][key] }) {
 				b.Referencing = append(b.Referencing, project.FilePath)
 			}
 		}
