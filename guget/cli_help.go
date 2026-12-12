@@ -431,7 +431,7 @@ func verbHelpWith(pen helpPen, spec *cliVerbSpec) string {
 	if spec.hasFlag("format") && spec.Row != nil {
 		d.topic(helpTopic{Title: "Templates", Text: "--format '" + example + "' prints one line per row, and a 'table ' prefix adds an aligned header row. Type \\t for a tab. Template fields are the JSON keys of one row; null prints as empty text. Funcs: json, join, lower, upper."})
 		rowKeys := func(dryRun bool) string {
-			keys := cliRowKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": dryRun}, values: map[string][]string{}}}))
+			keys := cliTemplateKeys(spec.Row(&cliInvocation{args: cliArgs{bools: map[string]bool{"dry-run": dryRun}, values: map[string][]string{}}}))
 			return strings.Join(keys, ", ")
 		}
 		applyKeys, dryRunKeys := rowKeys(false), rowKeys(true)

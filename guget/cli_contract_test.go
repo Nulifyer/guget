@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,33 @@ func TestRenderTemplatesAndTables(t *testing.T) {
 	jsonl := render("jsonl", false)
 	if lines := strings.Split(strings.TrimSpace(jsonl), "\n"); len(lines) != 2 || !strings.Contains(lines[1], `"resolvedVersion":null`) {
 		t.Fatalf("jsonl=%q", jsonl)
+	}
+}
+
+// A key a row leaves out when empty, such as paths, is a template field:
+// validation accepts it, and a row without it renders it as null.
+func TestTemplatesMayNameKeysSomeRowsLeaveOut(t *testing.T) {
+	keys := cliTemplateKeys(cliPackageRow{})
+	if !slices.Contains(keys, "paths") || !slices.Contains(keys, "approximate") || keys[0] != "ecosystem" {
+		t.Fatalf("package row keys = %v", keys)
+	}
+	if keys := cliTemplateKeys(planDocument{}); keys[0] != "schemaVersion" || !slices.Contains(keys, "notes") || !slices.Contains(keys, "fixes") {
+		t.Fatalf("plan document keys = %v", keys)
+	}
+	format, err := parseCLIFormat("{{.package}} {{json .paths}} {{.approximate}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := format.validateTemplateFields(keys); err != nil {
+		t.Fatal(err)
+	}
+	rows := []cliPackageRow{{Package: "qs", Paths: []string{"express 4.17.1 > qs 6.7.0"}, Approximate: true}, {Package: "express"}}
+	data, err := renderCLIResult(format, false, cliResult{Document: rows, Items: rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "qs [\"express 4.17.1 > qs 6.7.0\"] true\nexpress null \n"; string(data) != want {
+		t.Fatalf("rendered %q, want %q", data, want)
 	}
 }
 

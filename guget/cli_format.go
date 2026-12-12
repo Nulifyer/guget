@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -481,6 +482,41 @@ func cliRowKeys(row any) []string {
 	return keys
 }
 
+// cliTemplateKeys lists every JSON key of a row type in document order,
+// including keys the row leaves out when empty (omitempty), so a template
+// may name them; such a key is null on rows without it.
+func cliTemplateKeys(row any) []string {
+	t := reflect.TypeOf(row)
+	if t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return cliRowKeys(row)
+	}
+	keys := []string{}
+	var walk func(reflect.Type)
+	walk = func(t reflect.Type) {
+		for i := range t.NumField() {
+			field := t.Field(i)
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "-" || (!field.IsExported() && !field.Anonymous) {
+				continue
+			}
+			embedded := field.Type
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
+			}
+			if field.Anonymous && name == "" && embedded.Kind() == reflect.Struct {
+				walk(embedded)
+				continue
+			}
+			keys = append(keys, cmp.Or(name, field.Name))
+		}
+	}
+	walk(t)
+	return keys
+}
+
 func formatCell(value any) string {
 	switch v := value.(type) {
 	case nil, templateNull:
@@ -570,8 +606,18 @@ func writeTemplateRows(w io.Writer, format cliFormat, noHeaders bool, rows []map
 		}
 	}
 	for _, row := range rows {
+		data := templateData(row)
+		// A key the row leaves out when empty, such as paths, is null to
+		// the template, as validation accepted it.
+		if m, ok := data.(map[string]any); ok {
+			for _, chain := range format.fields {
+				if _, present := m[chain[0]]; !present {
+					m[chain[0]] = templateNull("")
+				}
+			}
+		}
 		var line bytes.Buffer
-		if err := format.template.Execute(&line, templateData(row)); err != nil {
+		if err := format.template.Execute(&line, data); err != nil {
 			return fmt.Errorf("render --format template: %v", err)
 		}
 		fmt.Fprintln(out, strings.TrimRight(line.String(), "\n"))

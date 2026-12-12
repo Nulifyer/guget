@@ -387,7 +387,7 @@ func (r *cliRuntime) prepareInvocation(spec *cliVerbSpec, argv []string) (*cliIn
 	}
 	if inv.format.isTemplate() && spec.Row != nil {
 		row := spec.Row(inv)
-		if err := inv.format.validateTemplateFields(cliRowKeys(row)); err != nil {
+		if err := inv.format.validateTemplateFields(cliTemplateKeys(row)); err != nil {
 			return nil, err
 		}
 		if err := inv.format.validateTemplateSample(row); err != nil {
