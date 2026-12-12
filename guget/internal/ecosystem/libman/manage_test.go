@@ -322,6 +322,29 @@ func TestRemoveDependencyRefuses(t *testing.T) {
 	}
 }
 
+// A vendored copy's refusal names the folder to delete, wherever its banner
+// file sits and whether or not it has one.
+func TestRemoveDependencyVendoredNamesItsFolder(t *testing.T) {
+	a := New(Options{})
+	p := project(t, a, map[string]string{
+		"Web.csproj": "<Project/>",
+		"wwwroot/lib/bootstrap/dist/js/bootstrap.js": "/*! Bootstrap v5.3.3 */",
+		"wwwroot/lib/plain/readme.txt":               "no banner",
+	})
+	dir := filepath.Dir(p.Manifest)
+	for _, name := range []string{"bootstrap", "plain"} {
+		i := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == name })
+		if i < 0 {
+			t.Fatalf("no vendored %s in %+v", name, p.Dependencies)
+		}
+		_, err := a.RemoveDependency(context.Background(), p, i)
+		want := " in " + filepath.Join(dir, "wwwroot", "lib", name) + " with no"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s remove = %v, want it to name %s", name, err, filepath.Join(dir, "wwwroot", "lib", name))
+		}
+	}
+}
+
 // LibMan reads libman.json with Json.NET, which accepts comments and
 // trailing commas; libman restore succeeds on such a file.
 func TestLoadAcceptsCommentsAndTrailingCommas(t *testing.T) {

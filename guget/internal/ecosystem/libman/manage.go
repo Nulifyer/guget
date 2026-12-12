@@ -438,7 +438,8 @@ func (a *Adapter) RemoveDependency(_ context.Context, project ecosystem.Project,
 	}
 	dep := project.Dependencies[index]
 	if dep.Kind != "library" {
-		return nil, fmt.Errorf("%s is a copy of files in %s with no libman.json entry; delete its folder to remove it", dep.Name, filepath.Dir(dep.VersionOwner))
+		folder := filepath.Join(filepath.Dir(project.Manifest), "wwwroot", "lib", dep.Name)
+		return nil, fmt.Errorf("%s is a copy of files in %s with no libman.json entry; delete its folder to remove it", dep.Name, folder)
 	}
 	// Load reads one dependency per libraries entry, in file order.
 	nth := 0
