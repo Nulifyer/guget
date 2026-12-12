@@ -43,6 +43,9 @@ type cliFormat struct {
 	// fields holds the field chains a template references outside range and
 	// with blocks, so table templates can derive their header row.
 	fields [][]string
+	// listKeys names the row keys whose JSON value is a list. A row that
+	// leaves one out gives the template an empty list, so range still works.
+	listKeys map[string]bool
 }
 
 func (f cliFormat) String() string {
@@ -517,6 +520,24 @@ func cliTemplateKeys(row any) []string {
 	return keys
 }
 
+// templateListKeys names the keys of a row type whose JSON value is a list.
+func templateListKeys(row any) map[string]bool {
+	if row == nil {
+		return nil
+	}
+	sample, ok := sampleJSON(reflect.TypeOf(row), 0).(map[string]any)
+	if !ok {
+		return nil
+	}
+	keys := make(map[string]bool)
+	for key, value := range sample {
+		if _, list := value.([]any); list {
+			keys[key] = true
+		}
+	}
+	return keys
+}
+
 func formatCell(value any) string {
 	switch v := value.(type) {
 	case nil, templateNull:
@@ -607,11 +628,17 @@ func writeTemplateRows(w io.Writer, format cliFormat, noHeaders bool, rows []map
 	}
 	for _, row := range rows {
 		data := templateData(row)
-		// A key the row leaves out when empty, such as paths, is null to
-		// the template, as validation accepted it.
+		// A key the row leaves out when empty, such as paths, is an empty
+		// list to the template when its JSON type is a list, and null
+		// otherwise, as validation accepted it.
 		if m, ok := data.(map[string]any); ok {
 			for _, chain := range format.fields {
-				if _, present := m[chain[0]]; !present {
+				if _, present := m[chain[0]]; present {
+					continue
+				}
+				if format.listKeys[chain[0]] {
+					m[chain[0]] = []any{}
+				} else {
 					m[chain[0]] = templateNull("")
 				}
 			}

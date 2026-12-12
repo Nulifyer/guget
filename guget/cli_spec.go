@@ -393,6 +393,7 @@ func (r *cliRuntime) prepareInvocation(spec *cliVerbSpec, argv []string) (*cliIn
 		if err := inv.format.validateTemplateSample(row); err != nil {
 			return nil, err
 		}
+		inv.format.listKeys = templateListKeys(row)
 	}
 	return inv, nil
 }

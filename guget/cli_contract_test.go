@@ -238,12 +238,27 @@ func TestTemplatesMayNameKeysSomeRowsLeaveOut(t *testing.T) {
 	if err := format.validateTemplateFields(keys); err != nil {
 		t.Fatal(err)
 	}
+	format.listKeys = templateListKeys(cliPackageRow{})
 	rows := []cliPackageRow{{Package: "qs", Paths: []string{"express 4.17.1 > qs 6.7.0"}, Approximate: true}, {Package: "express"}}
 	data, err := renderCLIResult(format, false, cliResult{Document: rows, Items: rows})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "qs [\"express 4.17.1 > qs 6.7.0\"] true\nexpress null \n"; string(data) != want {
+	// A list key the row leaves out is an empty list; any other key is null.
+	if want := "qs [\"express 4.17.1 > qs 6.7.0\"] true\nexpress [] \n"; string(data) != want {
+		t.Fatalf("rendered %q, want %q", data, want)
+	}
+	// Ranging over a list key works on rows that leave it out.
+	ranged, err := parseCLIFormat("{{.package}}{{range .paths}} [{{.}}]{{end}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranged.listKeys = templateListKeys(cliPackageRow{})
+	data, err = renderCLIResult(ranged, false, cliResult{Document: rows, Items: rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "qs [express 4.17.1 > qs 6.7.0]\nexpress\n"; string(data) != want {
 		t.Fatalf("rendered %q, want %q", data, want)
 	}
 }
