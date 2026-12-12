@@ -152,6 +152,29 @@ a suffix, such as `1.13.0-rc.1`, is published as a GitHub pre-release:
   `X.Y.Z` versions. The next stable release publishes the extension changes
   since the last stable tag.
 
+### Watch the workflows
+
+A release isn't done when the tag is pushed. Whoever pushes it, maintainer or
+agent, watches the workflows it starts until they finish:
+
+- the **Release** workflow for the tag, which verifies, builds, and publishes
+- the **CI** workflow for the same commit on `main`, which runs separately
+
+```bash
+gh run list --limit 5
+gh run watch RUN_ID --exit-status
+gh run view RUN_ID --log-failed
+```
+
+Agents report the result of each run, not only that the tag was pushed, and
+check that the release page shows the expected assets and pre-release flag. A
+CI failure on the released commit counts even when Release passed: read its
+log and report the cause.
+
+The **Integration** workflow runs only on its weekly schedule or by hand. When
+a release changes how sources are looked up, start it against the tag with
+`gh workflow run integration.yml --ref vVERSION` and watch it the same way.
+
 ## Update dependencies
 
 Update Go dependencies with `go get -u -t ./...`, followed by `go mod tidy`
