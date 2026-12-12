@@ -92,7 +92,7 @@ type depTreeCommandMsg struct {
 }
 
 // loadingLine is the overlay's line while the tree loads, as a restore's
-// running line: "⠸ gradle dependencies · tools/worker · 6s · esc to stop".
+// running line: "⠸ Loading dependency tree · tools/worker · 6s · esc to stop".
 func (s *depTreeOverlay) loadingLine(width int) string {
 	sep := styleMuted.Render(" · ")
 	what := "Loading dependency tree"

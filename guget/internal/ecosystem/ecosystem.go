@@ -1353,8 +1353,8 @@ type PackageManager interface {
 	// metadata.
 	Dependencies(ctx context.Context, project Project, name, version string) ([]DeclaredDependency, error)
 	// Graph reads project's resolved dependency graph from its lockfile, or
-	// runs the package manager's read-only graph command when the ecosystem
-	// keeps none in a file. It fails, saying why, when the project has no
+	// resolves it from the manifests when the ecosystem keeps none in a file.
+	// It runs no tool. It fails, saying why, when the project has no
 	// resolution to read.
 	Graph(ctx context.Context, project Project) (Graph, error)
 	// Registries lists the package sources project uses, public first.
