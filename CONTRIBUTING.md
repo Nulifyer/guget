@@ -86,9 +86,14 @@ Run from `vscode-guget/`:
 npm ci
 npm run build
 npx tsc --noEmit
+npm test
 npm run package
 npm audit
 ```
+
+`npm run test:host` runs the extension in a real VS Code. It runs `code` from
+PATH, or the executable `VSCODE_EXECUTABLE_PATH` names, and needs a display;
+on a headless Linux host, use `xvfb-run -a npm run test:host`.
 
 ## Windows icon and version information
 
@@ -142,12 +147,23 @@ can shift a column left. Serve a page with the fixed decoder through
 
 ## Release
 
-Maintainers tag releases with `.scripts/release.sh VERSION` (or
-`release.ps1`); the release workflow builds and publishes them. A version with
-a suffix, such as `1.13.0-rc.1`, is published as a GitHub pre-release:
+Releases are tagged from `main`:
 
-- `guget self-update`, the TUI's update notice, and the installers skip it.
-  Testers install it with `install.sh --prerelease` or `GUGET_PRERELEASE=1`.
+1. Work happens in a worktree.
+2. Merge the work into the local `main` checkout.
+3. Push `main`.
+4. From `main`, run `.scripts/release.sh VERSION` (or `release.ps1`). It tags
+   the current commit and pushes the tag. It does not check the branch or push
+   `main`, so do both first.
+
+The release workflow then builds and publishes the release. A version with a
+suffix, such as `2.1.0-rc.1`, is published as a GitHub pre-release:
+
+- On a stable installation, `guget self-update`, the TUI's update notice, and
+  the installers skip it. Testers install it with `install.sh --prerelease`,
+  `GUGET_PRERELEASE=1`, or `guget self-update --prerelease`. A pre-release
+  installation then moves to each newer pre-release on its own, until a stable
+  release is the highest.
 - The VS Code extension is not published, because the Marketplace accepts only
   `X.Y.Z` versions. The next stable release publishes the extension changes
   since the last stable tag.
@@ -178,9 +194,7 @@ a release changes how sources are looked up, start it against the tag with
 ## Update dependencies
 
 Update Go dependencies with `go get -u -t ./...`, followed by `go mod tidy`
-and the checks above. Preserve the effective `github.com/xo/terminfo` replacement
-at `v0.0.0-20220910002029-abceb7e1c41e`. Its original rationale was not recorded;
-review removing that pin separately from routine dependency updates.
+and the checks above.
 
 For extension dependencies, update `package.json` and `package-lock.json`
 together, then run the extension checks.

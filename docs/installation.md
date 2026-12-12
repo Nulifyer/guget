@@ -5,8 +5,8 @@ edits .NET project files itself; install the
 [.NET SDK](https://dotnet.microsoft.com/download) to restore .NET projects,
 the only thing Guget runs `dotnet` for. Guget reads the
 other ecosystems' manifests and lockfiles itself. It runs their package
-managers to restore projects, update lockfiles, and read a dependency
-graph that no file holds, so install the tools your projects use. The TUI needs
+managers only to restore projects and update lockfiles, so install the tools
+your projects use. The TUI needs
 a terminal of at least 70 columns by 12 rows.
 
 ## Install on Linux or macOS
@@ -165,7 +165,8 @@ guget self-update --check
 
 A stable release checks for newer stable releases, and a pre-release for
 newer pre-releases too (see [Install a pre-release](#install-a-pre-release)).
-Add `--prerelease` to move a stable release to the next pre-release.
+Add `--prerelease` to move a stable release to the newest release, pre-releases
+included.
 
 Quit running TUI sessions, then install the update:
 
@@ -181,7 +182,7 @@ warning.
 
 The installation directory must be writable. Development builds must install a
 release first. If a package manager owns your installation, update through that
-manager instead. `guget update PACKAGE` updates a NuGet reference, while
+manager instead. `guget update PACKAGE` updates a package in your projects, while
 `guget self-update` updates the Guget executable.
 
 The TUI shows a release notice when an update is available. Press `Ctrl+X` to

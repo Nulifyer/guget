@@ -56,12 +56,13 @@ next source instead. When a key appears twice, the later line wins.
 | `update-check` | `true` | `true` or `false` | `--no-update-check` sets `false` |
 | `verbosity` | `"warn"` | `none`, `error`, `warn`, `info`, `debug`, `trace` | `--verbose` |
 | `color` | `true` | `true` or `false` | `--no-color` sets `false` |
-| `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible`, `stable` | `--update-target` on `list` and `update` |
+| `update-target` | `"compatible-stable"` | `compatible-stable`, `compatible`, `stable` | `--update-target` on `list`, `add`, and `update` |
 | `ecosystems` | `"all"` | `all`, or a list of `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, and `maven` separated by commas | |
 | `tool-timeout` | `"10m"` | A duration of at least `1s`, such as `90s`, `10m`, or `1h30m`, or `0` for no limit | |
 
 `theme`, `sort`, `mouse`, `update-check`, `verbosity`, and `color` apply to the
-TUI. The CLI commands such as `list` and `update` ignore them. `update-target`
+TUI. The CLI commands such as `list` and `update` ignore them, except that
+command help uses `theme` and `color` on a terminal. `update-target`
 and `ecosystems` apply to both; see [update target](#update-target) and
 [ecosystems](#ecosystems).
 
@@ -145,7 +146,9 @@ For npm, Go, Cargo, Python, Maven/Gradle, and LibMan packages, each
 ecosystem's own check of what the project can run plays the part of
 framework compatibility. The declared range does not limit the update: an
 update past it rewrites the range in its own style, so `^4.18.0` becomes
-`^5.3.0`.
+`^5.3.0`. Under `compatible-stable` and `compatible`, a
+[pinned range](cli.md#pinned-ranges), such as `~1.2.3` or `~=1.4`, is the
+exception: the update stays inside it.
 
 | Value | `u`, `U`, and `update` without a selector write |
 | --- | --- |
@@ -177,6 +180,11 @@ Under `compatible-stable` and `compatible`:
 - The range still decides the prerelease rule under `compatible-stable`: a
   range written at a prerelease follows newer prereleases until a newer
   stable version is published.
+- Python follows pip: a requirement that no stable version satisfies takes
+  prereleases.
+
+A Python package that has published only prereleases is offered its newest
+prerelease under every value, `stable` included, because pip installs it.
 
 `a`, `A`, and `update --latest-stable` always write the latest version. Each
 ecosystem decides which versions count as prereleases and when it offers

@@ -26,10 +26,10 @@ for the files it reads.
 | :-: | --- | --- |
 | 🧩 | Editor integration | Launch from project files, the command palette, or the status bar. |
 | 🗂️ | Multi-project view | Browse your workspace and update a package across projects. |
-| 📦 | Package management | Search, add, update, and remove NuGet references. |
+| 📦 | Package management | Search, add, update, and remove packages in every supported ecosystem. |
 | ⬆️ | Version picker | Compare available versions and framework compatibility hints before choosing a release. |
 | 🛡️ | Vulnerability notices | See known vulnerabilities and deprecation notices when metadata is available. |
-| 🌐 | Public and private sources | Use configured NuGet sources and Package Source Mapping. |
+| 🌐 | Public and private sources | Use each ecosystem's configured sources, including NuGet Package Source Mapping. |
 | 🔗 | Shared versions | Work with Central Package Management and supported imported props files. |
 | 🌳 | Dependency trees | Inspect package dependencies and a project's full transitive graph. |
 | 📝 | Release notes | Browse GitHub releases and NuSpec notes. |

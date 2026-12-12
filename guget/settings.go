@@ -83,7 +83,7 @@ func settingKeys() []userconfig.Key {
 		},
 		{
 			Name: settingToolTimeout, Default: "10m", Validate: validToolTimeout,
-			Description: "time limit of each restore, lockfile update, or dependency graph command guget runs, such as 10m or 1h; 0 means no limit",
+			Description: "time limit of each restore or lockfile update command guget runs, such as 10m or 1h; 0 means no limit",
 		},
 	}
 }

@@ -8,8 +8,8 @@ Inside a Git repository, Guget also skips paths that Git ignores: rules from
 `.gitignore` files, `.git/info/exclude`, and your global excludes file. Files
 Git tracks are still found, even under an ignored directory. To search ignored
 directories too, pass `--include-ignored` to the TUI or to a command that
-reads the workspace: `list`, `show`, `sources`, `search`, `add`, `update`,
-`remove`, or `restore`. The built-in exclusions such as `bin` and `obj` still
+reads the workspace: `list`, `show`, `why`, `detect`, `sources`, `search`,
+`add`, `update`, `remove`, or `restore`. The built-in exclusions such as `bin` and `obj` still
 apply.
 
 ```bash

@@ -106,8 +106,8 @@ Package details load after the list opens and can change its order. Until you
 select a row, the selection stays on the top row. After that it follows the
 package you selected.
 
-Guget makes one package change at a time. A press that arrives while a save
-or reload runs does nothing.
+Guget makes one package change at a time. A change you press while a save
+or reload runs waits in the [queue](#queued-changes) and runs when it ends.
 
 The update target follows the [`update-target` setting](settings.md#update-target).
 The default, `compatible-stable`, is the newest stable version every affected
@@ -122,12 +122,16 @@ A reference on a prerelease, such as `11.0.0-preview.6`, follows these rules:
 - Under `compatible`, it is offered the newest version, prereleases included.
 
 No update goes below the version in use, and the Available column never shows
-an older version. When nothing newer qualifies, the status line says one of
+an older version. When `u` has nothing newer, the status line says one of
 these:
 
-- The package is already at the target.
-- An installed version is newer than the target.
-- No version qualifies, with `v to choose a version`.
+- `Polly is up to date`: it is at the target, or past it.
+- `Polly 99.0.0 is not listed by any source; v picks a version`.
+- `Nothing newer for Polly; v shows the versions this project can use`: only
+  `a` has a newer version, and the project cannot use it.
+- `Nothing newer that AutoFixture.AutoNSubstitute allows; a updates
+  NSubstitute to 6.2.0`: `a` has a newer version past a limit another
+  package sets, or past the range (`Nothing newer within …`).
 
 A pinned reference, such as `[13.0.1]`, moves only after you confirm, from a
 selected project and from All Projects alike, with `u`, `U`, `a`, `A`, or
@@ -199,8 +203,8 @@ A shared file such as `Directory.Packages.props` can hold the version for
 projects with different NuGet sources. Guget then refuses a version that the
 sources of some of those projects lack, and writes nothing. The status line
 names the file and the projects, for example `▲ Not updated: Polly 8.5.0 is not
-available from the NuGet sources of every project sharing
-Directory.Packages.props (App.csproj, Worker.csproj)`.
+available from the NuGet sources of Worker.csproj, which take its version from
+Directory.Packages.props (shared by App.csproj, Worker.csproj)`.
 
 The Available column shows the update target first. When the latest stable
 version (the `a` choice) differs, it follows in parentheses:
@@ -607,15 +611,11 @@ A .NET project's graph comes from the `project.assets.json` its last restore
 wrote, so it needs a restore first; `r` restores it. In a project with several
 target frameworks, a package only some of them resolve is marked with their
 names, and paths that differ between frameworks are listed under each. Other
-ecosystems read the graph from the lockfile, or from Gradle's `dependencies`
-task for a Gradle build without one; Guget builds Go's module graph from
-`go.mod` files and Maven's from POM files. When the selected package is also
-required by another package, the paths to it are listed above the tree. While
-a tool runs, the tree's loading line names it, the project, and how long it has
-run, for example `⠋ gradle -q --console=plain … · app · 3s · esc to stop`; a long
-command is shortened to its first words. A tool
-that runs past the [tool timeout](settings.md) is stopped, and the tree says
-so.
+ecosystems read the graph from the lockfile. Guget builds Go's module graph
+from `go.mod` files and Maven's from POM files, and estimates a Gradle build's
+from its build script when it has no `gradle.lockfile`; no tool runs. When the
+selected package is also required by another package, the paths to it are
+listed above the tree.
 
 Once the tree shows, `T` checks the project's transitive packages for
 vulnerabilities in the background, through the project's own registries, so a
@@ -678,6 +678,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `l` | Show the log panel, then the log full screen, then hide it. `Esc` returns from full screen to the panel. Hiding it gives the focus back to the panel that had it before. |
 | `s` | Show configured sources. |
 | `?` | Show keyboard help. |
+| `Ctrl+X` | Dismiss the Guget update notice for this release. |
 | `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or go back from a focused package detail to the package list, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
 | `q` / `Ctrl+C` | Quit, stopping any running command. While lockfile moves wait for `r`, `q` asks first; see [quit while moves wait](#quit-while-moves-wait). `q` also closes most overlays; `Ctrl+C` quits at once from any screen. |
 
@@ -775,11 +776,11 @@ change a setting.
 | Marker | Meaning |
 | --- | --- |
 | `⠋` (spinner) | Metadata is loading, or the package's update is being saved. |
-| `✗` | Metadata lookup failed, or the projects referencing the package use NuGet sources with no version of it in common. The detail panel says which: **No version for every project** lists those projects. |
+| `✗` | Metadata lookup failed, or the projects that share the package's version, such as through `Directory.Packages.props`, use NuGet sources with no version of it in common. The detail panel shows the error under **Lookup failed**, such as `no version is available from the sources of every project that references it`. |
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. |
 | `↑` | An update to the update target is available. |
 | `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel's **Update limit** says why. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
@@ -970,12 +971,13 @@ applies, in this order:
 | Marker | Meaning |
 | --- | --- |
 | `⠋` (spinner) | Package data is loading. |
-| `✗` | The registry could not answer for the package. The detail panel shows the error. |
 | `▲` | A known vulnerability affects the installed version. An informational advisory, such as an unmaintained crate, does not set it. |
-| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
-| `~` | The installed version is deprecated, yanked, or retracted. |
+| `✗` | The registry could not answer for the package. The detail panel shows the error. |
 | `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `a` writes it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
+| `~` | The installed version is deprecated, yanked, or retracted. |
+| `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel shows **Installed version not usable**. npm only warns about `engines.node`, so an npm row does not get `!`. |
+| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
 | `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
 | `✓` | Up to date. |
 
@@ -1311,25 +1313,22 @@ question. With no move waiting, `q` quits at once.
 
 ### Footer keys
 
-The footer shows the keys that work on the selection. When another
-ecosystem's project or row is selected, or the workspace has no .NET projects,
-it shows:
+The footer shows the keys of the focused panel, the same in every ecosystem:
 
 | Focus | Keys |
 | --- | --- |
 | Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
-| Packages | `u/U` update/all projects, `a/A` stable/all projects, `^u/^a` update shown, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
-| Detail | `tab` focus, `↑↓` scroll, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
+| Packages | `tab/↑↓` nav, `u/U` update/all projects, `a/A` stable/all projects, `^u/^a` update shown, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
+| Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all projects, `a/A` stable/all projects, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
 The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
 `r` restores the selection and `R` every project.
 
 While a command runs, `q quit` becomes `esc stop · q quit`.
 
-On a NuGet selection, the footer is the one described above for NuGet. The
-key hints take one row whatever the focus, so the panels do not resize. Hints
-that do not fit are left out, in this order: `o/O`, `n`, `t/T`, `T`, `^r`,
-the navigation keys, `/`, `d`, `v`, `^u/^a`, and `a/A`. `?` help, which lists
+The key hints take one row whatever the focus, so the panels do not resize.
+Hints that do not fit are left out, in this order: `o/O`, `n`, `t/T`, `T`,
+`^r`, the navigation keys and `enter`, `/`, `d`, `v`, `^u/^a`, and `a/A`. `?` help, which lists
 every key, and `esc` and `q` always stay.
 
 When a narrow Projects panel cannot show a project's whole name, it drops the

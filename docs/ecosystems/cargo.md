@@ -31,7 +31,8 @@ changes.
 
 `http.proxy` and `CARGO_HTTP_PROXY` send registry requests through a proxy:
 `host:port`, or a URL starting with `http://`, `https://`, `socks5://`, or
-`socks5h://`. An empty value turns proxies off. `http.cainfo` and
+`socks5h://`. An empty `http.proxy` in a config file turns proxies off; an
+empty `CARGO_HTTP_PROXY` is ignored. `http.cainfo` and
 `CARGO_HTTP_CAINFO` name a PEM file of certificate authorities. As in
 Cargo, they replace the system's authorities rather than adding to them.
 When Guget cannot use either setting, it warns, and requests to registries
@@ -58,8 +59,11 @@ for it, and an update changes the root's entry.
 
 `guget sources --ecosystem cargo` and the TUI's `s` panel list the sources
 a project uses. The first row is crates.io, or the source that replaces it.
-Then come the registries your configuration names, and any
-`registry-index` URL a dependency uses.
+Then come the registries your configuration names, the default registry,
+any registry a dependency names with `registry = "…"`, and any
+`registry-index` URL a dependency uses. A registry defined only by a
+`CARGO_REGISTRIES_<NAME>_INDEX` variable is listed only when a dependency
+names it.
 
 - **crates.io.** A dependency with no `registry` key comes from crates.io's
   sparse index, `https://index.crates.io/`.
@@ -89,6 +93,9 @@ names Cargo uses:
    `CARGO_REGISTRIES_<NAME>_INDEX` variable. A registry defined only by a
    variable is named in lower case with dashes: `CARGO_REGISTRIES_MY_REG_INDEX`
    is `my-reg`.
+
+On the command line, pass `--source NAME` to `guget search` or `guget add`,
+such as `--source corp` or `--source crates-io`.
 
 Guget asks only the registry you choose, with that registry's token. The
 crate name or query goes nowhere else.
@@ -124,8 +131,9 @@ providers:
   credential protocol to ask for a token.
 
 Guget runs a provider program (`cargo:token-from-stdout`, or any other
-program) only when it is set in `$CARGO_HOME/config.toml`, a file that
-file includes, or a `CARGO_*` environment variable. Opening a project must
+program) only when it is set in `$CARGO_HOME/config.toml` or
+`$CARGO_HOME/credentials.toml`, a file that config includes, or a `CARGO_*`
+environment variable. Opening a project must
 not run code from it, so a program named in a project's own
 `.cargo/config.toml`, directly or through `[credential-alias]`, is not run:
 the dependency's row names the file and says to move the setting.
@@ -133,8 +141,9 @@ the dependency's row names the file and says to move the setting.
 
 A provider that has no token for the registry passes it to the next one. A
 provider that fails stops the search, as in Cargo. Guget waits 30 seconds
-for a provider, never logs or shows what a provider prints, and keeps a
-token only as long as the provider allows.
+for a provider and keeps a token only as long as the provider allows. It
+never logs or shows a token or what `cargo:token-from-stdout` prints. When
+a provider reports an error with a message, Guget shows that message.
 
 Guget does not read the system keyrings that Cargo's built-in
 `cargo:libsecret`, `cargo:macos-keychain`, and `cargo:wincred` providers
@@ -413,8 +422,9 @@ Until then the TUI shows `1.0.200 on r` in the Available column. See
 
 When a project with dependencies has no `Cargo.lock`, Guget warns when it
 loads the project. Without a lockfile, installed versions are unknown and
-vulnerabilities are not checked. Guget does not create the lockfile; Cargo
-writes it on the next build.
+vulnerabilities are not checked. Guget does not write the lockfile itself.
+`r` or `guget restore` runs `cargo fetch`, which creates it, and so does the
+next build.
 
 ## Dependency trees
 

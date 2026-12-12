@@ -20,7 +20,7 @@ when you restore, to update a Gradle lockfile.
 | `gradle/libs.versions.toml` and other catalogs | `[versions]`, `[libraries]`, `[plugins]`, and `[bundles]`. |
 | `gradle.properties` | Properties a build script reads a version or a credential from, in the project's folder and the build's root. The build root's `systemProp.http.proxyHost` and related properties, for the proxy. |
 | `~/.gradle/gradle.properties` | Properties a build script reads a credential from, and proxy properties, which win over the build's. `GRADLE_USER_HOME` moves it. |
-| `~/.gradle/init.gradle`, `~/.gradle/init.d/*.gradle(.kts)` | Nothing. Guget warns that they exist, because they can change a build's repositories. |
+| `~/.gradle/init.gradle(.kts)`, `~/.gradle/init.d/*.gradle(.kts)` | Nothing. Guget warns that they exist, because they can change a build's repositories. `GRADLE_USER_HOME` moves them. |
 | `gradle.lockfile` | The installed version of each locked module. |
 | `buildscript-gradle.lockfile`, `settings-gradle.lockfile` | The installed version of each locked `classpath` dependency. |
 | `gradle/verification-metadata.xml` | The checksum kinds it holds, so a lockfile update also updates it. |
@@ -137,8 +137,9 @@ repositories {
 }
 ```
 
-`mavenLocal()` is never asked. An init script in `~/.gradle/init.gradle` or
-`~/.gradle/init.d/` runs before every build and can change its repositories.
+`mavenLocal()` is never asked. An init script, `init.gradle(.kts)` or a
+script in `init.d/` in the Gradle user home (`GRADLE_USER_HOME`, else
+`~/.gradle`), runs before every build and can change its repositories.
 Guget does not run or read init scripts, so it warns when one exists.
 
 ### Proxies
@@ -195,7 +196,9 @@ mirror that replaces the repository, as Maven does:
 
 Guget sends `<username>` and `<password>` as basic authentication, and each
 `<httpHeaders>` property as a header. `${env.NAME}` and `${user.home}` are
-replaced as Maven replaces them.
+replaced as Maven replaces them. When a server's `${env.NAME}` is not set,
+Guget warns, names the server, and asks the repository without credentials.
+For a proxy, it connects without that proxy.
 
 A server or proxy password encrypted with `mvn --encrypt-password`, written
 as `{...}`, is decrypted with the master password in
@@ -262,8 +265,8 @@ Package names are `groupId:artifactId`.
   (`/service/rest/v1/search`) and Artifactory (`/api/search/gavc`) have
   search APIs, but Guget does not use them yet, so look up a private
   artifact by its exact `group:artifact`.
-- A Gradle build that does not declare `mavenCentral()` has no search
-  service. Guget refuses free-text queries there and asks for the exact
+- A Gradle build that does not declare `mavenCentral()` or Central's URL
+  has no search service. Guget refuses free-text queries there and asks for the exact
   `group:artifact`.
 
 In the TUI, press `/` to search and add.
@@ -307,7 +310,10 @@ guget add org.junit.jupiter:junit-jupiter --version 5.11.4 --kind test --project
 
 - `<scope>` is left out for `compile`, Maven's default.
 - The version is written as a literal, even when the POM keeps other
-  versions in properties or a BOM manages the artifact.
+  versions in properties or a BOM manages the artifact. When the POM or one
+  of its parents in the workspace manages the artifact in
+  `<dependencyManagement>` at exactly that version, `<version>` is left
+  out, so the managed entry keeps owning it.
 - The new element follows the indentation of the existing dependencies, and
   the POM's indentation and line endings.
 - When the POM has no `<dependencies>`, Guget creates one where Maven's model
@@ -324,8 +330,8 @@ existing declaration instead.
 
 Since maven-dependency-plugin 3.11.0, Maven can add and remove a dependency
 with `mvn dependency:add` and `mvn dependency:remove`. Guget edits the POM
-itself, without running Maven, and does not yet follow those goals' options,
-such as `-Dalign=true`, which leaves out a version the POM already manages.
+itself, without running Maven. Like `-Dalign=true`, it leaves out a version
+the POM already manages at the same value.
 Guget's oracle tests check that Maven resolves the result: the added
 dependency appears in `mvn dependency:tree` with its scope.
 
@@ -425,8 +431,8 @@ stable version the project's Java release can use (see below).
 Versions follow Maven's `ComparableVersion` order, as Maven 3.9 compares
 them: `1.0-alpha-1` < `1.0-beta` < `1.0-M1` < `1.0-RC1` < `1.0-SNAPSHOT` <
 `1.0` = `1.0.0.Final` < `1.0-sp1` < `1.0.1`. Guget treats `alpha`, `beta`,
-milestones, release candidates, `SNAPSHOT`, `preview`, `ea`, and `dev` as
-prereleases. A stable version is offered only stable versions. A
+milestones, release candidates, `SNAPSHOT`, `preview`, `pre`, `ea`, `eap`,
+`dev`, `incubating`, and `nightly` as prereleases. A stable version is offered only stable versions. A
 prerelease is offered the newest prerelease only while no stable version is
 newer than it.
 
@@ -546,7 +552,9 @@ verifies signatures:
 ```
 
 A build that verifies dependencies but has no lockfile runs
-`./gradlew help --write-verification-metadata sha256`. Gradle marks the
+`./gradlew help --write-verification-metadata` with the checksum kinds the
+file already uses (`sha256` when it has none), plus `pgp` when it verifies
+signatures. Gradle marks the
 entries it adds with `origin="Generated by Gradle"`. Review them before you
 commit them, because Gradle records whatever checksums it downloaded.
 

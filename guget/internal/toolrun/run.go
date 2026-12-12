@@ -1,6 +1,6 @@
 // Package toolrun runs the external tools guget starts on the user's
-// request: dotnet restore, the package managers that update lockfiles,
-// libman restore, and dependency graph commands. Every run goes through Run,
+// request: dotnet restore, the package managers that update lockfiles, and
+// libman restore. Every run goes through Run,
 // so each one is logged the same way, ends within a time limit, and can be
 // stopped together with every process it started.
 package toolrun
@@ -129,8 +129,8 @@ func WithQuit(ctx, quitting context.Context) context.Context {
 type startKey struct{}
 
 // WithStart has every run under ctx call starting with its command as it
-// starts, so a caller that does not build the command line itself (an
-// adapter's graph command) can still say what runs.
+// starts, so a caller that does not build the command line itself (one
+// that hands the work to an adapter) can still say what runs.
 func WithStart(ctx context.Context, starting func(Command)) context.Context {
 	return context.WithValue(ctx, startKey{}, starting)
 }

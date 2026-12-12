@@ -67,14 +67,16 @@ Resize to at least 70 columns by 12 rows. In VS Code, widen the terminal editor
 or hide surrounding panels. Smaller dimensions show a resize message and disable
 package actions.
 
-## Updating another package does nothing yet
+## An update waits or is ignored
 
-Guget makes one package change at a time. While a save or reload runs, an
-update key does nothing and the status line keeps its text. The row being
+Guget makes one package change at a time. A change you press while a save or
+reload runs waits in a queue and runs when it ends; the status row shows it as
+`queued: NAME`. An update key pressed on the package being updated is
+ignored until its update ends and its versions load again. The row being
 updated shows the spinner from the key press until its save ends. The footer
 shows `reloading...` during a reload, and `saving...` for a save that takes
-longer than 80 ms, so a quick save can finish before you see it. Press the key
-again when the save or reload finishes.
+longer than 80 ms, so a quick save can finish before you see it. `Esc` clears
+the queue. See [queued changes](tui.md#queued-changes).
 
 Use `Ctrl+R` if an external edit has not appeared, especially after changes to
 parent props or configuration files.
@@ -114,8 +116,21 @@ guget sources --project ./src --format json
 ```
 
 Check the source's V3 service-index URL and the credentials or credential provider
-used for that source. A 401/403 response indicates an authentication or access
-problem. Search and restore can differ, so check both:
+used for that source. In the TUI, `u` on a package whose lookup failed, and the
+detail panel's **Lookup failed**, say what the source answered. The status
+line starts with `✗ Cannot update NAME:` and ends with
+`; ctrl+r retries · l for logs`:
+
+| Status line | Meaning |
+| --- | --- |
+| `HOST refused the request as unauthorized (credentials missing or refused)` | A 401: the source wants credentials, and got none or the wrong ones. |
+| `HOST refused access (403 Forbidden)` | A 403: the credentials, or the account they belong to, may not read this source. |
+| `HOST is limiting requests (rate limited); try again in a few minutes` | The source is throttling requests. Credentials are not the problem: wait, then press `Ctrl+R`. |
+
+Python indexes say more precisely what went wrong: `HOST wants credentials,
+and none were found for it`, `HOST refused the credentials`, and `HOST refused
+access; no credentials were sent`. Other ecosystems show the 401 and 403 lines
+above. Search and restore can differ, so check both:
 
 ```bash
 guget search Newtonsoft.Json --project ./src --source company --format json --timeout 30s

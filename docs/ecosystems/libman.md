@@ -16,6 +16,7 @@ Guget edits `libman.json` itself and leaves downloading the library files to
 | `libman.json` | `defaultProvider`, `defaultDestination`, and each library's `library`, `provider`, `destination`, `files`, and `fileMappings`. Comments and trailing commas are allowed, as LibMan allows them. |
 | `.csproj`, `.fsproj`, `.vbproj` | Marks a folder whose `wwwroot/lib` may hold copied libraries. |
 | `wwwroot/lib/*` | Each folder that no `libman.json` destination covers is a vendored library. |
+| `.npmrc` | The npm registry used for unpkg, jsDelivr, and vendored libraries. See [npm](npm.md). |
 
 A library's files go where LibMan puts them:
 
@@ -32,7 +33,6 @@ A library's files go where LibMan puts them:
 
 Every one of these folders belongs to the library, so none of them is listed
 as a vendored library.
-| `.npmrc` | The npm registry used for unpkg, jsDelivr, and vendored libraries. See [npm](npm.md). |
 
 Each library is a package of kind `library`. Its requested and installed
 version are the version after the `@` in `"library": "jquery@3.7.1"`, because
@@ -45,7 +45,8 @@ top of its files, such as `/*! jQuery v3.7.1 */`. It looks at `<name>.js`
 first, then other unminified JavaScript, then minified JavaScript, then CSS.
 A vendored library has the kind `vendored`, and a project with only vendored
 libraries has the tool `none`. Guget lists vendored libraries only when the
-workspace also has projects of an ecosystem other than NuGet.
+workspace also has projects of an ecosystem other than NuGet, or when you
+pass `--ecosystem libman`.
 
 ## Sources and privacy
 
@@ -92,7 +93,7 @@ jsDelivr serves only public GitHub repositories, so a `gh/` library's name is
 public by the time LibMan can restore it. It is never sent to an advisory
 service, since none covers GitHub repositories. When jsDelivr cannot find the
 repository, because the name is wrong or the repository is private, it
-answers 404, or 500 with "Couldn't fetch versions". Guget reports either as
+answers 404, or 500 or 502 with "Couldn't fetch versions". Guget reports each as
 "jsDelivr has no GitHub repository", not as a fault to retry. See
 [vulnerabilities and privacy](../tui.md#vulnerabilities-and-privacy) for the
 advisory rules.
@@ -197,7 +198,8 @@ Guget then:
    there is no hash or the hash does not match. A difference in line endings
    alone (CRLF or LF) is ignored, and the result says which files had it.
    A licence or notice file at the top of the folder (`LICENSE`,
-   `LICENSE.txt`, `LICENSE.md`, `COPYING`, `NOTICE`) that differs is left
+   `LICENCE`, `LICENSE-MIT`, `COPYING`, or `NOTICE`, alone or with `.txt`
+   or `.md`) that differs is left
    out of `files` instead, so LibMan never writes it and it stays as it is;
    the result says so. The templates ship jQuery's and Bootstrap's licence
    files changed: an added blank line, and an older copyright line.
@@ -243,6 +245,9 @@ Guget refuses, and changes nothing, when:
   the library would let a later restore overwrite the edit, so Guget names
   the edited files instead.
 - `libman.json` already defines a library of that name.
+- A provider that would decide the choice could not be asked: none
+  answered, or the one that would come first did not. Guget says
+  "couldn't ask every provider"; try again when it answers.
 
 Adopting contacts the CDNs with the folder's name, so Guget does it only for
 the row you choose: Ctrl+U, Ctrl+A, `U`, and `guget update` never adopt.
@@ -251,8 +256,9 @@ the row you choose: Ctrl+U, Ctrl+A, `U`, and `guget update` never adopt.
 
 A `libman.json` entry such as `"library": "jquery"` names no version.
 Guget reads the installed files' banner and shows that version. Press `u` to
-write it into the entry, as `"jquery@3.7.1"`, after the same check that the
-installed files are that version's, unedited. `guget add jquery` with the
+write it into the entry, as `"jquery@3.7.1"`, after checking that the
+installed files are that version's, unedited. Here licence files get no
+exception: any file that differs, a licence file included, stops it. `guget add jquery` with the
 same `--file` does the same. When no installed file has a banner, choose the
 version with `v` or `--version`.
 
@@ -282,7 +288,7 @@ The deleted files are part of the same change as the `libman.json` edit:
 everything it changed.
 
 A vendored library has no entry to remove. Guget refuses and asks you to
-delete its folder.
+delete its folder, `wwwroot/lib/<name>`.
 
 ## Update a library
 

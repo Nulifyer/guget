@@ -32,6 +32,15 @@ as the lowest major it allows (`"^10.2.0"` is 10). Otherwise, pinned or not,
 Guget follows pnpm 11 and later. On this page, "pnpm 11" means pnpm 11 and
 later.
 
+When no pnpm version is pinned, either pnpm may install the project. Guget
+then reads pnpm 11's files, with one exception: where pnpm 10's files would
+send a package or scope to a private registry and pnpm 11's would send it to
+a public one, the private registry wins, so a registry set only where pnpm
+10 looks (`npm_config_registry`, npm's global `npmrc`) is not skipped in
+favour of npmjs. pnpm 10's credentials fill any gaps, and the stricter
+release-age gate applies. `guget sources` marks such a registry "read as
+pnpm 10: no pnpm version is pinned".
+
 ## Files Guget reads
 
 | File | What Guget reads |
@@ -97,15 +106,19 @@ Guget reads each tool's own files, as the tool does:
   file `npm_config_globalconfig` or a `globalconfig=` line names, else the
   prefix `npm_config_prefix`, a `prefix=` line, or `PREFIX` sets, else the
   folder above the `bin` folder of the `node` on `PATH`.
-- **pnpm 11:** see [pnpm 11](#pnpm-11). pnpm 11 ignores `npm_config_*`
-  variables, npm's global `npmrc`, and the `.npmrc` of a workspace member.
-- **yarn 1:** the npm files, then `~/.yarnrc`, then each `.yarnrc` from the
+- **pnpm 11:** see [pnpm 11](#pnpm-11). pnpm 11 ignores npm's global
+  `npmrc`, the `.npmrc` of a workspace member, and every `npm_config_*`
+  variable except `npm_config_userconfig` and `npm_config_//<host>/:`
+  credentials.
+- **yarn 1:** `~/.npmrc` and the nearest `.npmrc` (not npm's global
+  `npmrc`), then `npm_config_registry`, then `~/.yarnrc`, then each `.yarnrc` from the
   filesystem root down to the project. A nearer file wins. Credentials stay
   in `.npmrc`.
 - **yarn 4:** `~/.yarnrc.yml`, then each `.yarnrc.yml` from the filesystem
   root down to the project, then `YARN_NPM_REGISTRY_SERVER` and the other
   `YARN_NPM_*` variables. Yarn 4 ignores `.npmrc`, and so does Guget.
-- **bun:** the npm files, then the global `.bunfig.toml`, then the nearest
+- **bun:** `~/.npmrc` and the nearest `.npmrc` (not npm's global `npmrc`),
+  then `npm_config_registry`, then the global `.bunfig.toml`, then the nearest
   `bunfig.toml`, then `BUN_CONFIG_REGISTRY`. `bunfig.toml` wins over
   `.npmrc`.
 
@@ -168,13 +181,13 @@ entry in `namedRegistries`, names a registry that a dependency can ask for:
 unknown prefix, such a dependency is not looked up anywhere.
 
 Credentials come from the auth files, from `pnpm_config_//<host>/:_authToken`
-variables, and from `_auth` in the global `config.yaml` or in
+variables (and, below them, `npm_config_//<host>/:_authToken`), and from `_auth` in the global `config.yaml` or in
 `pnpm_config__auth`. A token can belong to one scope on a registry, as in
 `//npm.pkg.github.com/:@org-a:_authToken=...`. The workspace root's
 `.npmrc` is committed with the project, so, as pnpm does, Guget does not
 replace `${NAME}` in its credentials or registry URLs: such a credential is
-ignored, and such a registry cannot be reached. Setting
-`PNPM_CONFIG_NPMRC_AUTH_FILE` to that file makes it trusted.
+ignored, and such a registry cannot be reached. Naming that file as the
+auth file, with any of the settings in step 1, makes it trusted.
 
 A `tokenHelper` in `~/.npmrc` or `auth.ini`, such as
 `//npm.corp.example/:tokenHelper=/usr/local/bin/corp-token`, is a program
@@ -270,7 +283,7 @@ and the version.
 | Tool | Writes | Settings it follows |
 | --- | --- | --- |
 | npm | `"^3.23.8"` | `save-prefix` and `save-exact` in `~/.npmrc` and the project's `.npmrc`; `npm_config_save_prefix` and `npm_config_save_exact`. |
-| pnpm | `"^3.23.8"` | `savePrefix` and `saveExact` in `pnpm-workspace.yaml` or pnpm's global `config.yaml`; `PNPM_CONFIG_SAVE_PREFIX` and `PNPM_CONFIG_SAVE_EXACT`. With `packageManager` set to pnpm 10 or older, also `save-prefix` and `save-exact` in `.npmrc`. |
+| pnpm | `"^3.23.8"` | `savePrefix` and `saveExact` in `pnpm-workspace.yaml` or pnpm's global `config.yaml`; `PNPM_CONFIG_SAVE_PREFIX` and `PNPM_CONFIG_SAVE_EXACT`. When the project pins pnpm 10 or older, also `save-prefix` and `save-exact` in `.npmrc`. |
 | yarn 1 | `"^3.23.8"` | `save-prefix` in `.yarnrc`; `save-exact` in `.yarnrc` or `.npmrc`. |
 | yarn 4 | `"^3.23.8"` | `defaultSemverRangePrefix` in `.yarnrc.yml`; `YARN_DEFAULT_SEMVER_RANGE_PREFIX`. A peer dependency is written as `"*"`, as `yarn add -P` writes it. |
 | bun | `"^3.23.8"` | `exact` under `[install]` in `bunfig.toml`; `save-exact` in `.npmrc`. |
@@ -411,7 +424,7 @@ marks optional does not count, nor a package the project lists only in
 `peerDependencies`, which its consumer provides. Neither does a declaration
 whose installed version, or a version its range allows, satisfies the peer.
 Guget reads peers from the package documents it already fetched and runs
-no package manager.
+no package manager. `v` and `a` can still choose the version.
 
 Your project's own settings can accept a peer that does not match, and then
 it holds nothing back:
@@ -432,8 +445,7 @@ have no setting that accepts a mismatched peer. Guget does not read pnpm
 `overrides` with a `:peer` suffix, yarn `packageExtensions`, or
 `.pnpmfile.cjs` when it checks peers.
 
- `v` and `a` can still choose the version. The CLI's
-`guget update --all` without a package does the same as `Ctrl+U`: it leaves a
+The CLI's `guget update --all` without a package does the same as `Ctrl+U`: it leaves a
 package unchanged, with a warning, when the run does not move its peer far
 enough.
 
@@ -482,11 +494,12 @@ that npm ships:
 `r` in the TUI, `guget restore`, and `--restore` on `add`, `update`, and
 `remove` restore the project the way its users do, once in the folder that
 holds the lockfile (a workspace's root): `npm install --no-audit --no-fund`,
-`pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile, and
-the same `npm install` for a project without one. The install fills `node_modules`, updates the
-lockfile to match the manifests, or creates it, and runs the packages'
-install scripts, so restore only a project you trust. Opening a project
-runs nothing. A Deno project has no restore.
+`pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile.
+A project without one gets the command of its package manager, as under
+[which package manager Guget follows](#which-package-manager-guget-follows).
+The install fills `node_modules`, updates the lockfile to match the
+manifests, or creates it, and runs the packages' install scripts, so
+restore only a project you trust. Opening a project runs nothing. A Deno project has no restore.
 
 Each tool runs only the install scripts the project allows: npm 12 those
 its `allowScripts` approves, pnpm those approved with `pnpm approve-builds`

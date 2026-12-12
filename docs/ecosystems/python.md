@@ -31,7 +31,7 @@ A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
 
 | File | What Guget reads |
 | --- | --- |
-| `pyproject.toml` | `[project]` `name`, `requires-python`, `dependencies`, and `optional-dependencies`; `[dependency-groups]`; `[build-system]` `requires`; `[tool.uv]` `dev-dependencies`, `sources`, `workspace`, `index`, `index-url`, `extra-index-url`, `index-strategy`, `keyring-provider`, `exclude-newer`, `exclude-newer-package`, and `add-bounds`; `[tool.poetry]` `dependencies` (with `python`), `group.<name>.dependencies`, `dev-dependencies`, and `source`; `[tool.pdm]` `dev-dependencies`, `source`, and `resolution.respect-source-order`; `[tool.setuptools.dynamic]` requirement files. |
+| `pyproject.toml` | `[project]` `name`, `requires-python`, `dependencies`, and `optional-dependencies`; `[dependency-groups]`; `[build-system]` `requires`; `[tool.uv]` `dev-dependencies`, `sources`, `workspace`, `index` (with each index's `ignore-error-codes`), `index-url`, `extra-index-url`, `index-strategy`, `keyring-provider`, `exclude-newer`, `exclude-newer-package`, and `add-bounds`; `[tool.poetry]` `dependencies` (with `python`), `group.<name>.dependencies`, `dev-dependencies`, and `source`; `[tool.pdm]` `dev-dependencies`, `source`, and `resolution.respect-source-order`; `[tool.setuptools.dynamic]` requirement files. |
 | `requirements*.txt`, `*requirements.txt`, and the same names ending in `.in` | Requirement lines, `-i`/`--index-url`, `--extra-index-url`, `-r`/`--requirement`, `-c`/`--constraint`, and `${VAR}` references. See [Included files and constraints](#included-files-and-constraints). |
 | Files named by `-r` and `-c` | Whatever their names, as part of the file that includes them. |
 | `uv.lock`, `poetry.lock`, `pdm.lock` | The installed version of each package, which index served it (uv and Poetry record this), and the dependency graph. |
@@ -107,7 +107,9 @@ tool:
   uv searches every index instead. An index marked `explicit = true` serves
   only the packages that name it in `[tool.uv.sources]`. An index with
   `format = "flat"` is a page of links to files, which Guget reads once and
-  filters by package name.
+  filters by package name. An index's `ignore-error-codes` lists the
+  statuses that mean the index does not have a package; Guget then moves on
+  to the next index, as uv does.
 - **Poetry** uses its primary `[[tool.poetry.source]]` entries, or PyPI when
   there are none, then its supplemental sources. An explicit source serves
   only the packages that name it with `source = "..."`.
@@ -194,11 +196,19 @@ because of Guget:
   looked up on that index alone.
 - When the project can install from a private index and PyPI, and the
   lockfile does not say which one served a declared package, Guget asks the
-  indexes in your tool's order and stops at the first that has it, as the
-  tool does.
+  indexes in your tool's order and stops at the first that has it, as uv's
+  default strategy and Poetry do. Where pip, PDM, or uv's `unsafe-*`
+  strategies search every index, Guget asks the private indexes first,
+  combines the ones that have the package, and asks PyPI only when none of
+  them does.
 - Search, and looking up a package the project does not declare yet, ask
   private indexes first. PyPI is asked only when no private index has the
   package.
+- The PyTorch index (`download.pytorch.org` and `download-r2.pytorch.org`)
+  is public, not private. A package it carries is still looked up on PyPI,
+  and the versions of both are combined. The index answers 403 for a
+  project it does not carry; when Guget sent no credentials, it reads that
+  as "not on this index" and moves on.
 - Advisories are checked only for a package known to come from PyPI: the
   lockfile says PyPI served it, or PyPI is the only index the project uses.
   It also needs a version from a lockfile or pin. Every other row says why
@@ -348,7 +358,9 @@ and Poetry choose versions:
   A requirement written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
   until a final release newer than it is published. Other requirements
   take prereleases only when no final release fits that Guget could offer.
-  `u` and `a` never offer a yanked version.
+  A package that has published only prereleases offers its newest
+  prerelease, as pip installs it, even when the requirement names no
+  version. `u` and `a` never offer a yanked version.
 - When the only final release that fits is yanked, `u` offers the
   prerelease, as uv and Poetry pick. pip finds nothing there, because it
   rules out prereleases before it drops yanked versions. Guget does not
@@ -495,7 +507,8 @@ when it installs. Guget says which command creates one.
   credential store.
 - When a tool searches every index, Guget combines the versions of private
   indexes but never adds PyPI's, so that a private package's name does not
-  reach PyPI. It asks PyPI only when no private index has the package. A
+  reach PyPI. It asks PyPI only when no private index has the package. The
+  PyTorch index is not private, so PyPI's versions are combined with its. A
   flat index's files are not combined with other indexes either.
 - Guget reads only the lower bound of `requires-python`. Poetry's upper
   bounds on `python` are ignored.
@@ -524,7 +537,15 @@ the index's host. If your tool reads the password from a keyring, check
 that `keyring get <service> <username>` prints it in the shell that runs
 Guget, and that uv's `keyring-provider` or pip's is not `disabled`. If the
 index is marked authenticated and still refuses access, the credentials are
-wrong or have expired.
+wrong or have expired. The error says which case it is: "none are set up
+for it" or "no credentials were sent" means Guget found none, and
+"credentials refused" or "access refused for these credentials" means the
+index rejected the ones it sent.
+
+**An index is limiting requests.** The index answered 429, or a 403 or 503
+that says it is rate-limiting. Guget waits and retries, holding its other
+requests to that host meanwhile, and names the limit in the error if it
+persists. Try again in a few minutes.
 
 **An update says a constraints file rules out the version.** A `-c` file
 caps the package below the version you chose. Change the constraint, or

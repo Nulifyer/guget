@@ -54,7 +54,10 @@ Guget uses one word for each action, in every ecosystem and in the TUI:
 | `sources` | Show the sources each ecosystem uses. | |
 | `config` | Show or change settings. | |
 | `detect` | Report the ecosystems in the workspace. | |
+| `completion SHELL` | Print a completion script for bash, zsh, or fish. | |
+| `self-update` | Update the Guget executable. | |
 | `version` | Print the Guget version. | |
+| `help [COMMAND]` | Show help for Guget or one command. | |
 
 An alias runs its command, with the same flags and help, so
 `guget outdated --project ./src` is `guget list --outdated --project ./src`.
@@ -335,8 +338,11 @@ ecosystem's sources:
   names the `--ecosystem` value that searches them.
 
 Another ecosystem's search uses the registries and credentials its projects
-use, once for each distinct set of registries. Go modules and PyPI have no
-search service, so for them the query is looked up as an exact package name.
+use, once for each distinct set of registries. PyPI has no search service, so
+the query is looked up as an exact package name. Go searches pkg.go.dev,
+except that a query matching `GOPRIVATE`, `GONOSUMDB`, or `GONOPROXY` is
+looked up as an exact module path through the configured proxies and never
+sent to pkg.go.dev.
 In npm, a query that is a package's exact name lists that package first, even
 when the registry's search ranks it lower or leaves it out; guget looks the
 name up on the registry the search went to. A private package's name is sent
@@ -432,7 +438,9 @@ Verify the result:
 guget show Newtonsoft.Json --project ./src --format json
 ```
 
-An invalid `--version` string exits 1 before Guget reads the workspace.
+An invalid `--version` string exits 1. With `--ecosystem nuget` Guget checks
+it before it reads the workspace; otherwise it checks it once it knows the
+ecosystem that declares the package.
 
 ### Let Guget choose the version
 
@@ -764,10 +772,12 @@ Plan rows, in `changes`, have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `operation` | `add reference`, `add central version`, `update version`, `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
+| `operation` | `add reference`, `add central version`, `update version`, `update property` (the version is in an MSBuild property), `remove reference`, `skip (pinned)`, or `unchanged` (nothing newer). Other ecosystems use `add reference`, `update version`, `remove reference`, `skip (pinned)`, and `unchanged`, with one row per file, `update lockfile` for an update the package manager makes in the lockfile alone (see [lockfiles follow a restore](#lockfiles-follow-a-restore)), and `delete file` for each installed file a LibMan remove deletes. |
 | `package` | Package ID. |
 | `version` | Version written, the current version for a skip or `unchanged`, or an empty string for a removal. |
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
+| `property` | For `update property`, the property that holds the version. Left out otherwise. |
+| `sharedWith` | For `update property`, the other packages of the project whose version that property also sets, separated by commas. Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see
@@ -897,6 +907,7 @@ order of the table above, and `elapsedMs`, the time the scan took:
 | `projects` | Number of its projects. |
 | `tools` | Its package managers, sorted. |
 | `features` | Commands that support it: `tui`, `list`, `show`, `search`, `sources`, `add`, `update`, `remove`, and `restore` for every ecosystem. |
+| `manifests` | File names of its manifests, as globs where a family of names is accepted, such as `*.csproj`. |
 
 Libraries copied into a .NET project's `wwwroot/lib` without a `libman.json`
 are listed as a LibMan project with the tool `none` only when the workspace
@@ -906,8 +917,8 @@ also has projects of another ecosystem than NuGet.
 
 Every command works on every ecosystem the [`ecosystems`
 setting](settings.md#ecosystems) turns on: NuGet, npm, LibMan, Go, Cargo,
-Python, and Maven/Gradle. `list`, `show`, `search`, `sources`, `add`, `update`,
-`remove`, and `restore` take `--ecosystem`. The pages for
+Python, and Maven/Gradle. `list`, `show`, `why`, `search`, `sources`, `add`,
+`update`, `remove`, and `restore` take `--ecosystem`. The pages for
 [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
 [Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md) say
@@ -978,13 +989,16 @@ rows too:
   when nothing newer qualifies. `--outdated` keeps rows that have one, as for
   NuGet.
 - `latestStable` and `latestVersion` are both the version the registry
-  recommends, such as npm's `latest` tag. `updateTargetLimit` says why
+  recommends, such as npm's `latest` tag. For a Python package that has
+  published only prereleases, both are its newest prerelease, as pip
+  installs it. `updateTargetLimit` says why
   `updateTarget` stops below it, as for NuGet, and the TUI's detail panel
   gives the same reason under **Newer version not offered**.
 - `updateTargetCompatibility` is `compatible` when the registry states the
   platform the version needs and the project's `platform` meets it (npm's
   `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's
-  `go` line), and `null` when the registry states none.
+  `go` line), `incompatible` under `stable` when it does not, and `null`
+  when the registry states none.
 - `deprecated` is `true` when the installed version is deprecated, yanked, or
   retracted. `deprecationReasons` holds the registry's message.
 - `advisories` lists the advisories that affect the installed version,
@@ -1000,7 +1014,11 @@ rows too:
   `vulnerable` true, and `--vulnerable` does not list a row for them alone.
   Withdrawn advisories are left out.
 - `metadataError` says why the registry could not answer. The version fields
-  then stay `null`.
+  then stay `null`. A registry that limits requests, with a 429 or with a 403
+  or 503 that says so, is named as a rate limit, such as
+  `403 Forbidden (rate limited)`. When the wait it asks for outlasts the time
+  limit, Guget reports the rate limit rather than a timeout, and the command
+  exits 7.
 - `advisoryError` says why advisories were not checked. `vulnerable` is then
   `null`.
 - `lockfileBehind` is `true` when `resolvedVersion` is older than the version
@@ -1099,9 +1117,8 @@ left alone, so `update` never lowers a version. Exact pins, such as Cargo's
 follow the TUI: `--all` and `update` without a package leave them where they
 are, the plan lists each file with the operation `skip (pinned)`, and
 `skipped` counts them, unless you pass `--include-pinned`. A pin in a
-manifest named with `--file` moves and keeps its form, as `u` moves one
-inside a project; only NuGet refuses a `--file` pin without
-`--include-pinned`. A [pinned range](#pinned-ranges), such as npm's
+manifest named with `--file` is refused with exit 4, as in NuGet, unless you
+pass `--include-pinned`, which moves it and keeps its form. A [pinned range](#pinned-ranges), such as npm's
 `~1.2.3` or Python's `~=1.4`, moves only inside itself; going past it with
 `--file` exits 4 in every ecosystem unless you pass `--include-pinned`.
 
@@ -1373,7 +1390,7 @@ that reads a workspace.
 ## Choose an output format
 
 Every command that produces rows accepts `--format`, `--output`, and
-`--no-headers`. That covers `list`, `show`, `sources`, `search`, `add`,
+`--no-headers`. That covers `list`, `show`, `why`, `sources`, `search`, `add`,
 `update`, `remove`, `restore`, `detect`, and `config show`. `--format` takes one of these values:
 
 | Format | Output |
@@ -1394,7 +1411,8 @@ output and files are tab-separated. Pass `--format` explicitly in scripts.
 
 A template uses Go [text/template](https://pkg.go.dev/text/template) syntax.
 Its fields are the JSON keys of one row, exactly as in `json` and `jsonl`
-output, so `{{.package}}` reads the `package` key. Type `\t` for a tab.
+output, so `{{.package}}` reads the `package` key. A key that some rows
+leave out, such as `paths`, is `null` on those rows. Type `\t` for a tab.
 
 ```bash
 guget list --project ./src --format '{{.package}} {{.requestedExpression}}'
@@ -1478,10 +1496,11 @@ The rows sit under a key named for the command:
 
 | Command | Rows | Other keys |
 | --- | --- | --- |
-| `list`, `show` | `packages` | `workspace`, `updateTarget`, `warnings` |
+| `list`, `show` | `packages` | `workspace`, `updateTarget`, `warnings`; `versions` with `show --versions` |
+| `why` | `paths` | `workspace`, `package`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
-| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one) |
+| `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
 | `restore` | `projects` | `workspace`, `warnings` |
 | `detect` | `projects` | `workspace`, `ecosystems`, `manifestNames`, `manifestPatterns`, `elapsedMs`, `warnings` |
 | `config show` | `settings` | `path`, `warnings` |
@@ -1555,7 +1574,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
   "schemaVersion": 1,
   "command": "update",
   "status": "refused",
-  "error": "edit refused: package \"Example\" is not installed in the selected scope",
+  "error": "Example is not declared by any project in the selected scope, nor in their resolved graphs",
   "workspace": "/path/to/src",
   "dryRun": false,
   "updateTarget": null,
@@ -1597,9 +1616,10 @@ accepts `--timeout` can also return 124.
 | --- | --- |
 | `list` | 2, 3, 4, 5, 7 |
 | `show` | 2, 4, 5, 7 |
+| `why` | 2, 4, 5, 7 |
 | `sources` | 2, 4, 5 |
 | `search` | 2, 3, 4, 5, 7 |
-| `add` | 2, 3, 4, 5, 6 |
+| `add` | 2, 3, 4, 5, 6, 7 |
 | `remove` | 2, 4, 5, 6 |
 | `update` | 2, 3, 4, 5, 6, 7 |
 | `restore` | 2, 4, 5, 6 |

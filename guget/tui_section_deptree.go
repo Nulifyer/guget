@@ -19,8 +19,8 @@ func newDepTreeOverlay(m *App, title string, loading bool) depTreeOverlay {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	// Every tool the tree starts (dotnet list, an adapter's graph command)
-	// ends within the tool-timeout setting.
+	// The trees are read from files, so nothing should run; any tool that
+	// does still ends within the tool-timeout setting.
 	ctx = toolrun.WithLimit(ctx, m.toolTimeout)
 	dt := depTreeOverlay{
 		ctx: ctx, cancel: cancel,
