@@ -518,9 +518,9 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 		dep.Via, dep.VersionRef = ecosystem.ViaCentral, ref.Name
 	case msbuild.VersionOverride:
 		if central, ok := p.CentralVersions[key]; ok {
-			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "overrides the central version " + central.Version + " in " + filepath.Base(central.Owner)})
+			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "instead of " + central.Version + " in " + filepath.Base(central.Owner)})
 		} else {
-			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "overrides the central version"})
+			dep.Notes = append(dep.Notes, ecosystem.Note{Label: "VersionOverride", Text: "instead of the central version"})
 		}
 	}
 	if declaration.Property != "" {
@@ -533,15 +533,15 @@ func (a *Adapter) reference(p *msbuild.ParsedProject, ref msbuild.PackageReferen
 	}
 	if only := onlyFrameworks(p, ref.Name); only != nil {
 		// Each framework's evaluation decided it: only these declare it.
-		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "declared for " + strings.Join(only, ", ") + " only"})
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: strings.Join(only, ", ") + " only"})
 	} else if declaration.Conditional {
-		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "declared under a condition static evaluation could not decide"})
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Condition", Text: "could not be evaluated"})
 	}
 	if declaration.Problem != "" {
 		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "Restore error", Text: declaration.Problem})
 	}
 	if sdk, ok := declarationSDK(p, ref.Name); ok {
-		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "SDK", Text: "added by the " + sdk.Name + " " + sdk.Version + " SDK, not by the project's files"})
+		dep.Notes = append(dep.Notes, ecosystem.Note{Label: "SDK", Text: "added by the " + sdk.Name + " " + sdk.Version + " SDK"})
 	}
 	dep.Edit = UpdateSupport(p, ref.Name)
 	return dep
@@ -596,7 +596,7 @@ func onlySourceFor(mapping *nugetconfig.PackageSourceMapping, sources []nugetcon
 
 // globalNote explains a GlobalPackageReference declared in file.
 func globalNote(file string) ecosystem.Note {
-	return ecosystem.Note{Label: "Global reference", Text: "Every project importing " + filepath.Base(file) + " gets it, with PrivateAssets=All."}
+	return ecosystem.Note{Label: "Global reference", Text: "every project importing " + filepath.Base(file)}
 }
 
 // source lets source mapping filter configured sources.

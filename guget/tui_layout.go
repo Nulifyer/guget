@@ -252,11 +252,9 @@ func (m *App) relayout() {
 		m.focus = focusLog
 	}
 	rightW := m.detailWidth()
-	// viewport height = panel content height - title(1) - divider(1)
-	innerH := m.panelContentHeight() - 2
 	oldDetailWidth := m.detail.vp.Width()
 	m.detail.vp.SetWidth(rightW - 4)
-	m.detail.vp.SetHeight(innerH)
+	m.setDetailHead(m.detail.head)
 	if m.detail.vp.Width() != oldDetailWidth {
 		offset := m.detail.vp.YOffset()
 		m.refreshDetail()
@@ -288,9 +286,9 @@ func (m *App) relayout() {
 }
 
 // narrowLayoutBelow is the width under which the package list gets the
-// room the detail panel would take: three panels leave the list too narrow
-// for its Available column.
-const narrowLayoutBelow = 100
+// room the detail panel would take: beside two other panels, either the
+// list or the detail is too narrow to read.
+const narrowLayoutBelow = 120
 
 // narrowLayout reports whether the terminal shows two panels at a time:
 // Projects and the package list, or, with the detail focused, the list
@@ -327,6 +325,26 @@ func (m *App) detailWidth() int {
 	return right
 }
 
+// minPackageW is the package list's width beside two other panels: room
+// for a name and both version columns.
+const minPackageW = 64
+
+// detailBaseWidth is the detail panel's width before [ and ] resize it.
+// Of the columns a wide terminal adds, the list gets three in four, for
+// whole names, versions, and sources, and the detail one, up to its
+// widest.
+func (m *App) detailBaseWidth() int {
+	extra := m.layoutWidth() - m.projects.baseWidth - minPackageW - m.detail.baseWidth
+	if extra <= 0 {
+		return m.detail.baseWidth
+	}
+	return min(m.detail.baseWidth+extra/4, maxDetailBaseWidth)
+}
+
+// maxDetailBaseWidth is where the detail stops growing by itself, until
+// the list is at its widest (panelWidths) too.
+const maxDetailBaseWidth = 64
+
 func (m *App) panelWidths() (left, mid, right int) {
 	if m.narrowLayout() {
 		return m.narrowPanelWidths(m.focus)
@@ -336,7 +354,7 @@ func (m *App) panelWidths() (left, mid, right int) {
 	// So the three panel widths must sum to exactly lw.
 
 	left = m.projects.baseWidth + m.projects.widthOffset
-	right = m.detail.baseWidth + m.detail.widthOffset
+	right = m.detailBaseWidth() + m.detail.widthOffset
 	if left < m.projects.minWidth {
 		left = m.projects.minWidth
 	}
@@ -353,10 +371,6 @@ func (m *App) panelWidths() (left, mid, right int) {
 	// Keep package names and requested versions readable on narrow terminals.
 	// Share the remaining columns between the side panels in their chosen ratio.
 	const minW = 10
-	minPackageW := 40
-	if lw >= 100 {
-		minPackageW = 64
-	}
 	if mid < minPackageW {
 		sideW := lw - minPackageW
 		left = max(minW, min(sideW-minW, sideW*left/max(1, left+right)))

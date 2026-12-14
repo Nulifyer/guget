@@ -21,8 +21,8 @@ import (
 // can use", where a's version is not usable; opening the workspace
 // no longer says "✓ reloaded from disk", which only Ctrl+R says; esc
 // no longer quits, so the key row ends "q quit"; the footer says u/U
-// update/all projects and a/A stable/all projects, and adds ^u/^a update
-// shown; help lists PgUp, PgDn, Home, End, Ctrl+U, and Ctrl+A; and help
+// update/all and a/A stable/all, and adds ^u/^a all
+// packages; help lists PgUp, PgDn, Home, End, Ctrl+U, and Ctrl+A; and help
 // puts each key's answer on one line with its notes beneath, under
 // headings without rules.
 func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {

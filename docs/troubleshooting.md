@@ -117,7 +117,7 @@ guget sources --project ./src --format json
 
 Check the source's V3 service-index URL and the credentials or credential provider
 used for that source. In the TUI, `u` on a package whose lookup failed, and the
-detail panel's **Lookup failed**, say what the source answered. The status
+detail panel's `lookup failed`, say what the source answered. The status
 line starts with `✗ Cannot update NAME:` and ends with
 `; ctrl+r retries · l for logs`:
 

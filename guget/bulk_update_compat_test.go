@@ -278,7 +278,7 @@ func TestAllProjectsRowShowsEachProjectsTarget(t *testing.T) {
 		t.Fatalf("Available %q", got)
 	}
 	detail := text.Strip(m.renderEcoDetail(row))
-	want := []string{"Update requirements", "For 3.0.0:", "Locked/Locked.csproj", "Web/Web.csproj", "For 2.0.0:", "cpm/A6/A6.csproj", "Project versions", "Updating"}
+	want := []string{"per project", "update first", "Locked/Locked.csproj  3.0.0", "Web/Web.csproj  3.0.0", "cpm/A6/A6.csproj  2.0.0", " → "}
 	at := 0
 	for _, w := range want {
 		i := strings.Index(detail[at:], w)

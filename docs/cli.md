@@ -993,7 +993,7 @@ rows too:
   published only prereleases, both are its newest prerelease, as pip
   installs it. `updateTargetLimit` says why
   `updateTarget` stops below it, as for NuGet, and the TUI's detail panel
-  gives the same reason under **Newer version not offered**.
+  gives the same reason.
 - `updateTargetCompatibility` is `compatible` when the registry states the
   platform the version needs and the project's `platform` meets it (npm's
   `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's

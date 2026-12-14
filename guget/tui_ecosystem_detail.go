@@ -2,402 +2,1100 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
+	"github.com/nulifyer/guget/internal/remediation"
 	style "github.com/nulifyer/guget/internal/ui/style"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
+// The detail panel shows values in columns rather than sentences: what
+// each key moves the package to, what is wrong with it, which files
+// change, and what the package is. What is as it should be has no row.
+
+// renderEcoDetail is the panel's scrolling content; detailHead is the
+// rows above it.
 func (m *App) renderEcoDetail(row packageRow) string {
 	e := row.eco
-	dep := e.Dep
-	p := e.project()
-	w := max(10, m.detail.vp.Width()-2)
-	var s strings.Builder
-
-	s.WriteString(hyperlink(p.adapter.PackageURL(dep), styleAccentBold.Render(dep.Name)) + "\n")
-	s.WriteString(styleSubtle.Render(m.ecoDetailWhere(e, w)) + "\n\n")
-	s.WriteString(m.renderUpdateNotes(e, w))
-	// A merged row whose projects each get their own target lists them
-	// first, with each target after →, so they show on a short panel.
-	targetsFirst := len(e.refs) > 1 && e.RefUpdates != nil
-	if targetsFirst {
-		s.WriteString(m.renderEcoDeclarations(e))
-	}
-
-	// What the registry says about the package, fetched once in the
-	// background, as NuGet's detail shows its description.
+	w := max(10, m.detail.vp.Width())
 	var info *ecosystem.PackageInfo
-	if dep.Role != ecosystem.RoleVendored {
-		m.ensureEcoPackage(p, dep)
+	if e.Dep.Role != ecosystem.RoleVendored {
+		// Fetched once in the background.
+		m.ensureEcoPackage(e.project(), e.Dep)
 		info = m.ecoPackageInfo(row)
 	}
-	if info != nil && info.Description != "" {
-		s.WriteString(styleSubtle.Render(wordWrap(info.Description, w)) + "\n\n")
-	}
-	if info != nil {
-		s.WriteString(renderEcoPackageInfo(*info, w))
-	}
-	if info != nil && info.Deprecated != "" && (e.Assessment == nil || e.Assessment.Deprecated == "") {
-		s.WriteString(styleYellow.Render("Package deprecated") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(info.Deprecated, w)) + "\n\n")
-	}
-
-	if row.loading {
-		s.WriteString(m.ctx.Spinner.View() + " " + styleAccent.Render("Loading package data...") + "\n\n")
-	}
-	if row.err != nil {
-		// The status row's words, not the Go error chain; the log has
-		// that.
-		problem := sentence(sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error())))
-		s.WriteString(styleRed.Render("Lookup failed") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(problem+" Ctrl+R retries; l shows the log.", w)) + "\n\n")
-	}
-	if e.Unchecked != "" {
-		s.WriteString(styleMuted.Render("Not checked") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(e.Unchecked, w)) + "\n\n")
-	}
-	if e.Unlisted != "" {
-		s.WriteString(styleYellow.Render("Not listed") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(e.Unlisted+" is not listed by any source, and every version listed is older, so Guget cannot say whether it is current. Check the version for a typo, or a source it comes from that is not configured.", w)) + "\n\n")
-	}
-	if reason := m.queuedReason(row); reason != "" {
-		s.WriteString(styleAccent.Render("Queued") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(reason, w)) + "\n\n")
-	}
-	if notice := m.pendingMoveNotice(row); notice != "" {
-		s.WriteString(styleYellow.Render("Lockfile behind: waits for r") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
-	} else if notice := m.lockBehindNotice(e); notice != "" {
-		s.WriteString(styleYellow.Render("Lockfile behind") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(notice, w)) + "\n\n")
-	}
-	if e.readOnly() {
-		s.WriteString(styleYellow.Render("Read-only") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(sentence(dep.Edit.Reason), w)) + "\n\n")
-		if offer := adoptOffer(row); offer != "" {
-			s.WriteString(styleMuted.Render("Adding it to the manifest") + "\n")
-			s.WriteString(styleSubtle.Render(wordWrap(offer, w)) + "\n\n")
-		}
-	}
-	if a := e.Assessment; a != nil && len(a.Advisories) > 0 {
-		in := ""
-		if e.LockBehind {
-			in = " in " + e.Current // the version the assessment describes
-		} else if dep.Resolved != "" {
-			in = " in " + dep.Resolved
-		}
-		// Informational advisories, such as an unmaintained crate, are
-		// listed apart as warnings, as cargo audit does, labelled by kind.
-		var vulns, warnings []ecosystem.Advisory
-		warningCol := 0
-		for _, adv := range a.Advisories {
-			if adv.Vulnerability() {
-				vulns = append(vulns, adv)
-			} else {
-				warnings = append(warnings, adv)
-				warningCol = max(warningCol, len(adv.Informational))
-			}
-		}
-		if len(vulns) > 0 {
-			s.WriteString(styleRedBold.Render("Vulnerabilities"+in) + "\n")
-			for _, adv := range vulns {
-				s.WriteString(renderEcoAdvisory(adv, w, 8))
-			}
-			s.WriteString("\n")
-		}
-		if len(warnings) > 0 {
-			s.WriteString(styleYellowBold.Render("Warnings"+in) + "\n")
-			for _, adv := range warnings {
-				s.WriteString(renderEcoAdvisory(adv, w, warningCol))
-			}
-			s.WriteString("\n")
-		}
-	}
-	if a := e.Assessment; a != nil && a.AdvisoryErr != "" && len(a.Advisories) == 0 {
-		heading := styleYellow // a failure: retrying may help
-		if ecosystem.Deliberate(a.AdvisoryErr) {
-			heading = styleMuted // left out on purpose, such as a private package
-		}
-		s.WriteString(heading.Render("Vulnerabilities not checked") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(sentence(logging.RedactCredentials(a.AdvisoryErr)), w)) + "\n\n")
-	}
-	if a := e.Assessment; a != nil && a.Successor != "" {
-		s.WriteString(stylePurple.Render("New major version") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(a.Successor+" is published under a new module path. Moving to it means changing imports, so Guget leaves it to you.", w)) + "\n\n")
-	}
-	if a := e.Assessment; a != nil && a.Deprecated != "" {
-		s.WriteString(styleYellow.Render("Deprecated") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(a.Deprecated, w)) + "\n\n")
-	}
-	if !e.readOnly() {
-		s.WriteString(renderDetailNotOffered(e.Row, w))
-	}
-	vendored := dep.Role == ecosystem.RoleVendored
-	// A merged row whose projects are at different versions lists each
-	// declaration under Project versions instead of the first one's here.
-	describeFirst := !(len(e.refs) > 1 && e.Diverged)
-	if describeFirst && dep.Via != "" && dep.VersionOwner != "" && !vendored {
-		s.WriteString(styleMuted.Render("Defined in") + "\n")
-		owner := m.relativePath(dep.VersionOwner)
-		if dep.VersionRef != "" {
-			owner += styleSubtle.Render(" · ") + styleCyan.Render(dep.VersionRef)
-		}
-		s.WriteString(styleCyan.Render(owner) + "\n")
-		if shared := m.sharedVersionCount(dep); shared > 1 {
-			s.WriteString(styleSubtle.Render(wordWrap(fmt.Sprintf("Shared by %d declarations; an update changes them all.", shared), w)) + "\n")
-		}
-		s.WriteString("\n")
-	}
-	if describeFirst {
-		s.WriteString(renderDetailNotes(e.Row, w))
-	}
-	switch {
-	case !describeFirst:
-	case vendored:
-		s.WriteString(styleMuted.Render("Found in") + "\n")
-		s.WriteString(styleSubtle.Render(m.relativePath(dep.VersionOwner)) + "\n\n")
-	case dep.Spec != "":
-		s.WriteString(styleMuted.Render("Requested") + "\n")
-		requested := dep.Spec
-		if dep.EffectiveSpec != "" && dep.EffectiveSpec != dep.Spec {
-			requested += " → " + dep.EffectiveSpec
-		}
-		s.WriteString(styleText.Render(requested) + "\n\n")
-	}
-	switch {
-	case !describeFirst:
-	case dep.Resolved != "" && (p.project.Lockfile != "" || vendored):
-		// Without a lockfile nothing is installed at a known version; the
-		// Requested block above is the whole story.
-		s.WriteString(styleMuted.Render("Installed") + "\n")
-		line := styleText.Render(dep.Resolved)
-		if p.project.Lockfile != "" && !vendored {
-			line += "  " + styleSubtle.Render(filepath.Base(p.project.Lockfile))
-		}
-		s.WriteString(line + "\n\n")
-	case p.project.Lockfile != "":
-		s.WriteString(styleMuted.Render("Installed") + "\n")
-		s.WriteString(styleSubtle.Render("not in "+filepath.Base(p.project.Lockfile)) + "\n\n")
-	}
-	if len(e.refs) > 1 && !targetsFirst {
-		s.WriteString(m.renderEcoDeclarations(e))
-	}
-	if dep.Edit.Supported && !e.readOnly() {
-		s.WriteString(styleMuted.Render("Updating") + "\n")
-		s.WriteString(styleSubtle.Render(wordWrap(m.ecoUpdateExplanation(e, p, dep), w)) + "\n\n")
-	}
-	s.WriteString(renderDetailAvailable(e.Row))
-	s.WriteString(renderDetailPlatforms(e.Row))
-	if model.FromRegistry(dep) && dep.Role != ecosystem.RoleVendored {
-		source := dep.Source
-		if a := e.Assessment; a != nil && a.Source != "" {
-			source = a.Source
-		}
-		if source != "" {
-			s.WriteString(styleMuted.Render("Source") + "\n")
-			s.WriteString(styleSubtle.Render(logging.RedactURL(source)) + "\n")
-		}
-	}
-	return s.String()
+	// The files come before the vulnerabilities, which can be many.
+	return strings.Join(joinBlocks(m.detailWhere(e, w), m.detailKeys(row, w), m.detailIssues(row, info, w),
+		m.detailFiles(row, w), detailAdvisories(e, w), detailAbout(e.Row, info, w)), "\n")
 }
 
-// lockBehindNotice says which lockfiles of the row's declarations still
-// have an older version than the manifest requests, what is installed until
-// they are updated, and how to update them. The row's status is that of
-// the requested version. Empty when no lockfile is behind.
-func (m *App) lockBehindNotice(e *ecoRow) string {
-	if !e.LockBehind {
+// detailHead is the rows above the scrolling content: the package's name,
+// linked to its page, and its source when it fits beside it.
+func detailHead(e *ecoRow, w int) []string {
+	name := styleAccentBold.Render(e.Name)
+	link := e.project().adapter.PackageURL(e.Dep)
+	if lines := breakName(e.Name, w); len(lines) > 1 {
+		for i, line := range lines {
+			lines[i] = hyperlinkBare(link, styleAccentBold.Render(line))
+		}
+		return lines
+	}
+	if linked := hyperlink(link, name); style.Width(linked) <= w {
+		name = linked
+	}
+	if source := detailSource(e); source != "" && style.Width(name)+1+style.Width(source) <= w {
+		return detailSides(name, styleMuted.Render(source), w)
+	}
+	return []string{name}
+}
+
+// detailSource is the row's source by the name the list shows, or "" for
+// a package without one.
+func detailSource(e *ecoRow) string {
+	if e.Source == "-" {
 		return ""
 	}
-	type behind struct {
-		project             *ecoProject
-		resolved, requested string
+	return logging.RedactURL(e.Source)
+}
+
+// detailWhere is the projects that declare the package, with a tag for a
+// pin or a read-only declaration, and the source when the head has no room
+// for it.
+func (m *App) detailWhere(e *ecoRow, w int) []string {
+	tag := ""
+	switch {
+	case e.readOnly():
+		tag = styleYellow.Render("read-only")
+	case allRefs(e, func(d ecosystem.Dependency) bool { return d.Pinned || d.Held }):
+		tag = styleTextBold.Render("pinned")
 	}
-	var all []behind
+	room := w
+	if tag != "" {
+		room = w - style.Width(tag) - 1
+	}
+	lines := detailSides(styleSubtle.Render(ecoDetailWhere(e, room)), tag, w)
+	if source := detailSource(e); source != "" {
+		head := detailHead(e, w)
+		if !strings.Contains(text.Strip(strings.Join(head, "\n")), " "+source) {
+			lines = append(lines, text.Wrap(styleMuted.Render(source), w)...)
+		}
+	}
+	return lines
+}
+
+func allRefs(e *ecoRow, is func(ecosystem.Dependency) bool) bool {
+	return !slices.ContainsFunc(e.Refs, func(r model.Ref) bool { return !is(r.Dependency()) })
+}
+
+// ecoDetailWhere names the projects that declare the package, or counts
+// them when the names do not fit in w, and adds what the package is for
+// when that is the same in each: "web · dev".
+func ecoDetailWhere(e *ecoRow, w int) string {
+	var projects []string
+	for _, ref := range e.refs {
+		if name := ecoProjectName(ref.project); !slices.Contains(projects, name) {
+			projects = append(projects, name)
+		}
+	}
+	where := strings.Join(projects, ", ")
+	if len(projects) > 1 && style.Width(where) > w {
+		where = plural(len(projects), "project")
+	}
+	role := e.Dep.Role
+	if tag := roleTag(role); tag != "" && allRefs(e, func(d ecosystem.Dependency) bool { return d.Role == role }) &&
+		style.Width(where+" · "+tag) <= w {
+		where += " · " + tag
+	}
+	return where
+}
+
+// detailKeys is a row for each version a key moves the package to: the
+// key, the version, how far it moves, how many of the known
+// vulnerabilities it fixes, and what is special about it. u and a share a
+// row when they go to the same version.
+func (m *App) detailKeys(row packageRow, w int) []string {
+	e := row.eco
+	if row.loading {
+		return []string{m.ctx.Spinner.View() + " " + styleAccent.Render("loading")}
+	}
+	var rows []detailRow
+	seen := map[string]bool{}
+	vulnerable := model.VulnerabilityCount(e.Advisories) > 0
+	add := func(keys, version, shown string, st style.Style, change ecosystem.Change, stable bool, notes ...string) {
+		seen[version] = true
+		cells := []string{styleAccentBold.Render(keys), st.Render(shown)}
+		size := ""
+		if change != ecosystem.ChangeUnknown {
+			size = change.String()
+		}
+		cells = append(cells, styleSubtle.Render(size))
+		if vulnerable {
+			cells = append(cells, fixesCell(e, version, stable))
+		}
+		for _, note := range notes {
+			if note != "" {
+				cells = append(cells, note)
+			}
+		}
+		rows = append(rows, detailRow{cells: trimCells(cells)})
+	}
+
+	u, change := e.Update, e.UpdateChange
+	if u == "" {
+		u, change = e.PastHold, e.PastHoldChange
+	}
+	stable := e.Stable
+	keyU, keyA := "u", "a"
+	if e.readOnly() {
+		keyU, keyA = "–", "–" // newer, but no key writes it
+	}
+	if u != "" {
+		keys, shown := keyU, shortVersion(u)
+		if e.RefUpdates != nil {
+			shown = "per project"
+			change = ecosystem.ChangeUnknown
+		}
+		if (stable == "" || stable == u) && e.RefUpdates == nil && !e.readOnly() {
+			keys = "u a"
+		}
+		add(keys, u, shown, styleYellow, change, false, m.pinNote(e, false))
+	}
+	if stable != "" && stable != u {
+		note := m.pinNote(e, true)
+		if e.StableUnusable() {
+			note = styleYellow.Render("! not " + unusableFor(e, stable))
+		}
+		add(keyA, stable, shortVersion(stable), styleYellow, e.Offer.LatestChange, true, note)
+	}
+	if !e.readOnly() && !e.Diverged && e.Current != "" && e.Assessment != nil && vulnerable {
+		v := e.Versioning()
+		if lowest := remediation.LowestFixing(v, e.Current, e.Advisories, e.Assessment.Versions); lowest != "" && !seen[lowest] {
+			add("v", lowest, shortVersion(lowest), styleText, ecosystem.UpdateType(v, e.Current, lowest), true, styleSubtle.Render("lowest"))
+		}
+	}
+	if len(rows) == 0 && row.statusIcon() == "✓" {
+		return []string{styleGreen.Render("✓") + " " + styleSubtle.Render("up to date")}
+	}
+	// The key, the version, its size, and the fixes stay; notes give way.
+	keep := 3
+	if vulnerable {
+		keep = 4
+	}
+	return detailTable(rows, w, keep)
+}
+
+// trimCells drops the empty cells at the end of a row.
+func trimCells(cells []string) []string {
+	for len(cells) > 0 && style.Width(cells[len(cells)-1]) == 0 {
+		cells = cells[:len(cells)-1]
+	}
+	return cells
+}
+
+// fixesCell says how many of the row's vulnerabilities version fixes:
+// "fixes 2/5", green when it is all of them. In a row whose projects each
+// get their own version, u's counts those that no project keeps.
+func fixesCell(e *ecoRow, version string, stable bool) string {
+	total, fixed := 0, 0
+	for _, adv := range e.Advisories {
+		if !adv.Vulnerability() {
+			continue
+		}
+		total++
+		stays := slices.ContainsFunc(e.Refs, func(ref model.Ref) bool {
+			a := ref.Assessment()
+			if a == nil || !slices.ContainsFunc(a.Advisories, adv.Same) {
+				return false
+			}
+			target := version
+			if i := slices.Index(e.Refs, ref); !stable && e.RefUpdates != nil {
+				target = e.RefUpdates[i]
+			}
+			return !remediation.Fixes(e.Versioning(), model.CurrentVersion(ref), target, adv, a.Versions)
+		})
+		if !stays {
+			fixed++
+		}
+	}
+	if total == 0 {
+		return ""
+	}
+	st := styleYellow
+	if fixed == total {
+		st = styleGreen
+	}
+	return st.Render(fmt.Sprintf("fixes %d/%d", fixed, total))
+}
+
+// pinNote is what u, or a with stable, does to a pin: it asks before it
+// moves one. A range with no form to keep is left to an edit by hand.
+func (m *App) pinNote(e *ecoRow, stable bool) string {
+	if e.readOnly() {
+		return ""
+	}
+	pins := m.ecoKeyPins(e, stable)
+	switch {
+	case len(pins) > 1:
+		return styleSubtle.Render("moves " + plural(len(pins), "pin"))
+	case len(pins) == 0:
+		return ""
+	case !pins[0].held:
+		return styleSubtle.Render("moves pin")
+	}
+	target := e.Stable
+	if !stable || target == "" {
+		target = e.PastHold
+	}
+	for _, ref := range e.Refs {
+		if crosses, spec := model.HoldCrossing(ref.Dependency(), e.Versioning(), target); crosses && spec == "" {
+			return styleYellow.Render("edit by hand")
+		}
+	}
+	return styleSubtle.Render("past pin")
+}
+
+// unusableFor names what cannot use version: the platforms of the row's
+// projects ("net8.0"), or the projects when only some of them cannot.
+func unusableFor(e *ecoRow, version string) string {
+	var projects, platforms []string
+	for i, ref := range e.Refs {
+		a := ref.Assessment()
+		if a == nil || !slices.ContainsFunc(a.Versions, func(pv ecosystem.PublishedVersion) bool {
+			return pv.Version == version && pv.Compat == ecosystem.Incompatible
+		}) {
+			continue
+		}
+		projects = append(projects, ecoProjectName(e.refs[i].project))
+		project := ref.Project.Project
+		if len(a.Platforms) > 0 {
+			project.Platforms = a.Platforms
+		}
+		if label := model.PlatformLabel(project); label != "" && !slices.Contains(platforms, label) {
+			platforms = append(platforms, label)
+		}
+	}
+	switch {
+	case len(projects) > 0 && len(projects) < len(e.Refs):
+		return strings.Join(projects, ", ")
+	case len(platforms) == 1:
+		return platforms[0]
+	}
+	return "usable"
+}
+
+// detailIssues is what is wrong with the row or in the way of its update,
+// each under its marker.
+func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) []string {
+	e := row.eco
+	var blocks [][]string
+	issue := func(marker string, st style.Style, head string, under ...string) {
+		lines := detailMarked(st.Render(glyph(marker)), st.Render(head), w)
+		for _, u := range under {
+			if u != "" {
+				lines = append(lines, detailIndent(u, 2, w)...)
+			}
+		}
+		blocks = append(blocks, lines)
+	}
+	subtle := func(s string) string { return styleSubtle.Render(s) }
+
+	if row.err != nil {
+		// The status row's words, not the Go error chain; the log has that.
+		problem := sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error()))
+		issue("✗", styleRed, "lookup failed", subtle(problem),
+			styleAccentBold.Render("^r")+subtle(" retry  ")+styleAccentBold.Render("l")+subtle(" log"))
+	}
+	if e.Unchecked != "" {
+		why, _, _ := strings.Cut(e.Unchecked, ", so Guget")
+		issue("?", styleMuted, "not checked", subtle(why))
+	}
+	if e.Unlisted != "" {
+		issue("?", styleYellow, e.Unlisted+" not listed", subtle("no source has it; every listed version is older"))
+	}
+	if key, why := m.queuedReason(row); key != "" {
+		issue("…", styleAccent, key+" queued", subtle(why), styleAccentBold.Render("esc")+subtle(" drop"))
+	}
+	if e.readOnly() {
+		// What u would add sends the package's name to public registries, so
+		// the adapter's whole explanation stays.
+		issue("-", styleYellow, e.Dep.Edit.Reason, subtle(adoptOffer(row)))
+	}
+	for _, installed := range e.Unusable {
+		head, why := installed.Version+" not usable", installedProblem(e, installed)
+		if strings.HasPrefix(why, "by ") {
+			head, why = head+" "+why, ""
+		}
+		issue("!", styleYellow, head, subtle(why))
+	}
+	for _, installed := range e.InstalledWarnings {
+		issue("!", styleYellow, installed.Version+" installs with a warning", subtle(installedProblem(e, installed)))
+	}
+	blocks = append(blocks, m.detailBlockers(e, w), m.detailLimits(e, w))
+	if e.StableUnusable() && e.StableReason != "" {
+		issue("!", styleYellow, strings.TrimSuffix(e.StableReason, "."))
+	}
+	if e.Withheld != "" {
+		issue("⇑", stylePurple, strings.TrimSuffix(e.WithheldReason, "."))
+	}
+	if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
+		issue("▲", styleRed, plural(n, "vulnerability")+" in the lockfile's version")
+	}
+	if a := e.Assessment; a != nil {
+		if a.AdvisoryErr != "" && len(a.Advisories) == 0 {
+			st := styleYellow // a failure: retrying may help
+			if ecosystem.Deliberate(a.AdvisoryErr) {
+				st = styleMuted // left out on purpose, such as a private package
+			}
+			issue("?", st, "vulnerabilities not checked", subtle(shortProblem(a.AdvisoryErr)))
+		}
+		if a.Successor != "" {
+			issue("⇑", stylePurple, a.Successor, subtle("new module path"))
+		}
+	}
+	deprecated, head := e.Deprecated, "deprecated"
+	if deprecated == "" && info != nil {
+		// The installed version is not; the package's newest one is.
+		deprecated, head = info.Deprecated, "package deprecated"
+	}
+	if deprecated != "" {
+		issue("~", styleYellow, head)
+		last := len(blocks) - 1
+		blocks[last] = append(blocks[last], detailDeprecation(deprecated, w)...)
+	}
+	return joinBlocks(blocks...)
+}
+
+// maxDeprecationLines is how much of a publisher's message the panel
+// shows; guget show has the rest.
+const maxDeprecationLines = 3
+
+// detailDeprecation is a deprecation message, cut when it is long but with
+// the package to use instead.
+func detailDeprecation(message string, w int) []string {
+	message = strings.Join(strings.Fields(message), " ")
+	lines := detailIndent(styleSubtle.Render(message), 2, w)
+	if len(lines) <= maxDeprecationLines+1 {
+		return lines
+	}
+	lines = cutLines(lines, maxDeprecationLines, w)
+	if i := strings.LastIndex(message, "; use "); i >= 0 {
+		lines = append(lines, detailIndent(styleText.Render(message[i+2:]), 2, w)...)
+	}
+	return lines
+}
+
+// installedProblem is why a project cannot use the version it has, and
+// which project when the row covers several.
+func installedProblem(e *ecoRow, installed model.Unusable) string {
+	why := strings.TrimSuffix(installed.Reason, ".")
+	for i, ref := range e.Refs {
+		if ref.Project.Manifest != installed.Project {
+			continue
+		}
+		if why == "" {
+			if label := model.PlatformLabel(ref.Project.Project); label != "" {
+				why = "by " + label
+			}
+		}
+		if len(e.Refs) > 1 {
+			why = strings.TrimSpace(ecoProjectName(e.refs[i].project) + "  " + why)
+		}
+		break
+	}
+	return why
+}
+
+// problemURL finds the URLs in an error, which the panel shortens to
+// their hosts; the log has them whole.
+var problemURL = regexp.MustCompile(`https?://([^/\s"]+)[^\s":;,]*`)
+
+// shortProblem is an advisory error without what its heading says already
+// and with hosts for URLs.
+func shortProblem(problem string) string {
+	problem = strings.TrimPrefix(problem, ecosystem.NotChecked)
+	problem = strings.TrimPrefix(problem, "vulnerabilities not checked: ")
+	return problemURL.ReplaceAllString(logging.RedactCredentials(problem), "$1")
+}
+
+// detailBlockers lists the packages whose own update comes first (the
+// [deps] tag): what is requested and what the update needs, under their
+// project when the row covers several.
+func (m *App) detailBlockers(e *ecoRow, w int) []string {
+	if len(e.Blockers) == 0 {
+		return nil
+	}
+	lines := detailMarked(styleYellow.Render("!"), styleYellow.Render("update first"), w)
+	several := len(e.Refs) > 1
+	last := ""
+	var rows []detailRow
+	flush := func() {
+		for _, line := range detailStack(rows, max(1, w-2)) {
+			lines = append(lines, "  "+line)
+		}
+		rows = nil
+	}
+	for _, b := range e.Blockers {
+		head := m.relativePath(b.Project)
+		if e.RefUpdates != nil {
+			head += "  " + blockerTarget(e, b.Project) // each project has its own
+		}
+		if (several || b.Project != e.Refs[0].Project.Manifest) && head != last {
+			flush()
+			lines = append(lines, detailIndent(styleSubtle.Render(head), 2, w)...)
+			last = head
+		}
+		if b.Minimum == "" && b.Limit != "" {
+			rows = append(rows, detailRow{cells: []string{styleText.Render(b.Name), styleSubtle.Render(b.Requested + " allows " + b.Limit)}})
+			continue
+		}
+		rows = append(rows, detailRow{cells: []string{styleText.Render(b.Name), styleSubtle.Render(b.Requested+" → ") + styleYellow.Render(b.Minimum)}})
+	}
+	flush()
+	return lines
+}
+
+// detailLimits lists the installed packages that keep u below a newer
+// version because they allow only older ones.
+func (m *App) detailLimits(e *ecoRow, w int) []string {
+	var lines []string
+	last := ""
+	for _, b := range e.Limits {
+		// A limit can come from a linked project the row does not list.
+		if (len(e.Refs) > 1 || b.Project != e.Refs[0].Project.Manifest) && b.Project != last {
+			lines = append(lines, text.Wrap(styleSubtle.Render(m.relativePath(b.Project)), w)...)
+			last = b.Project
+		}
+		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(b.Name+" "+b.Requested+" allows "+b.Limit), w)...)
+	}
+	return lines
+}
+
+// detailAdvisories lists the known vulnerabilities, highest severity
+// first, with the version that fixes each, and then the informational
+// advisories, such as an unmaintained crate, by kind.
+func detailAdvisories(e *ecoRow, w int) []string {
+	var vulns, warnings []ecosystem.Advisory
+	for _, adv := range e.Advisories {
+		if adv.Vulnerability() {
+			vulns = append(vulns, adv)
+		} else {
+			warnings = append(warnings, adv)
+		}
+	}
+	slices.SortStableFunc(vulns, func(a, b ecosystem.Advisory) int { return severityRank(b.Severity) - severityRank(a.Severity) })
+	in := ""
+	if e.LockBehind && !e.Diverged {
+		in = " in " + e.Current // not the version the lockfile has
+	}
+	var severities []string
+	counts := map[string]int{}
+	for _, adv := range vulns {
+		name := severityName(adv.Severity)
+		if counts[name] == 0 {
+			severities = append(severities, name)
+		}
+		counts[name]++
+	}
+	var block, warned []string
+	if len(vulns) > 0 {
+		var parts []string
+		for _, name := range severities {
+			if name == "" {
+				name = "unrated"
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", counts[strings.TrimSuffix(name, "unrated")], name))
+		}
+		head := strings.Join(parts, " ")
+		if len(severities) == 1 && severities[0] == "" || style.Width(head+in)+2 > w {
+			head = plural(len(vulns), "vulnerability")
+		}
+		rows := advisoryRows(e, vulns, len(severities) > 1, w)
+		block = append(advisoryHead("▲", styleRedBold, head+in, vulns, e, w), rows...)
+	}
+	if len(warnings) > 0 {
+		rows := advisoryRows(e, warnings, true, w)
+		warned = append(advisoryHead("!", styleYellowBold, plural(len(warnings), "warning")+in, warnings, e, w), rows...)
+	}
+	return joinBlocks(block, warned)
+}
+
+func advisoryHead(marker string, st style.Style, head string, advisories []ecosystem.Advisory, e *ecoRow, w int) []string {
+	head = st.Render(marker + " " + head)
+	right := ""
+	if slices.ContainsFunc(advisories, func(a ecosystem.Advisory) bool { return advisoryFix(e, a) != "" }) {
+		right = styleMuted.Render("fixed in")
+	}
+	return detailSides(head, right, w)
+}
+
+// advisoryTitleWidth is the width from which an advisory's row has room
+// for its title.
+const advisoryTitleWidth = 52
+
+// advisoryRows is a row per advisory: its ID, linked, and the version that
+// fixes it; a wider panel adds what kind it is and its title.
+func advisoryRows(e *ecoRow, advisories []ecosystem.Advisory, kinds bool, w int) []string {
+	indent := "  "
+	if w < 32 {
+		indent = ""
+	}
+	label := func(adv ecosystem.Advisory) string {
+		for _, s := range []string{adv.ID, advisoryLabel(adv.URL), adv.Title} {
+			if s != "" {
+				return s
+			}
+		}
+		return "–"
+	}
+	kind := func(adv ecosystem.Advisory) (string, style.Style) {
+		if !adv.Vulnerability() {
+			return adv.Informational, styleYellow
+		}
+		if name := severityName(adv.Severity); name != "" {
+			return name, severityStyle(adv.Severity)
+		}
+		return "–", styleSubtle
+	}
+	kindW, idW := 0, 0
+	for _, adv := range advisories {
+		name, _ := kind(adv)
+		kindW = max(kindW, style.Width(name))
+		idW = max(idW, style.Width(label(adv)))
+	}
+	// Vulnerabilities are in the order of their severities, which the
+	// heading counts, so a narrow panel can leave the words out. A
+	// warning's kind says more than its ID and always stays.
+	if !kinds || w < 40 && advisories[0].Vulnerability() {
+		kindW = 0
+	}
+	var out []string
+	for _, adv := range advisories {
+		fix := ""
+		if at := advisoryFix(e, adv); at != "" {
+			fix = styleGreen.Render(at)
+		} else if adv.Vulnerability() {
+			fix = styleMuted.Render("–")
+		}
+		left := indent
+		if kindW > 0 {
+			name, st := kind(adv)
+			left += st.Render(padRight(name, kindW)) + " "
+		}
+		room := w - style.Width(left) - style.Width(fix) - 1
+		id := styleText.Render(clipStyled(label(adv), max(4, room)))
+		linked := hyperlink(adv.URL, id)
+		if w < 32 || style.Width(linked) > room {
+			linked = hyperlinkBare(adv.URL, id)
+		}
+		left += linked
+		if title := adv.Title; w >= advisoryTitleWidth && title != "" && title != label(adv) {
+			left += strings.Repeat(" ", max(0, idW-style.Width(id))+2)
+			if room := w - style.Width(left) - style.Width(fix) - 2; room >= 10 {
+				left += styleSubtle.Render(clipStyled(text.Strip(title), room))
+			}
+		}
+		out = append(out, detailSides(left, fix, w)...)
+	}
+	return out
+}
+
+// advisoryFix is the lowest version that fixes adv for the row's current
+// one: the advisory's own, or for a registry that lists advisories per
+// version (NuGet) the lowest version without it.
+func advisoryFix(e *ecoRow, adv ecosystem.Advisory) string {
+	if adv.Fixed != "" {
+		return shortVersion(adv.Fixed)
+	}
+	for _, ref := range e.Refs {
+		if a := ref.Assessment(); a != nil && adv.Vulnerability() && slices.ContainsFunc(a.Advisories, adv.Same) {
+			return remediation.FixedInVersions(e.Versioning(), model.CurrentVersion(ref), []ecosystem.Advisory{adv}, a.Versions)
+		}
+	}
+	return ""
+}
+
+// severityName is severity as the panel writes it, or "" when the source
+// gives none.
+func severityName(severity string) string {
+	severity = strings.ToLower(severity)
+	if severity == "unknown" {
+		return ""
+	}
+	return severity
+}
+
+// detailFiles is a row for each file that declares or locks the package:
+// its version, what u writes there (or a, when u has nothing), and what
+// the lockfile waits for. On All Projects the declarations go by project,
+// and projects that share one entry are listed under its file.
+func (m *App) detailFiles(row packageRow, w int) []string {
+	e := row.eco
+	if e.Dep.Role == ecosystem.RoleVendored {
+		cells := []string{styleCyan.Render(m.relativePath(e.Dep.VersionOwner)), styleText.Render(e.Dep.Resolved)}
+		return detailStack([]detailRow{{cells: trimCells(cells)}}, w)
+	}
+	targets, lockOnly := m.detailTargets(e)
+	moves := m.rowMoves(row)
+	waits := func(ref ecoRef) string {
+		for _, move := range moves {
+			if slices.Contains(move.manifests, ref.project.project.Manifest) {
+				return move.version
+			}
+		}
+		return ""
+	}
+	several := len(e.refs) > 1
+
+	// Declarations of one shared entry are one group: projects that take
+	// the version from one file, and the project whose own file that is.
+	type group struct {
+		refs   []int
+		owner  string
+		shared bool
+	}
+	var groups []*group
+	index := map[string]*group{}
+	var owners []string
+	for i, ref := range e.refs {
+		dep := ref.project.project.Dependencies[ref.index]
+		owner := dep.VersionOwner
+		if owner == "" {
+			owner = ref.project.project.Manifest
+		}
+		key := owner + "\x00" + dep.VersionRef + "\x00" + dep.Spec
+		g := index[key]
+		if g != nil && targets[i] != "" && targets[g.refs[0]] != "" && targets[i] != targets[g.refs[0]] {
+			g = nil // two declarations in one file that move apart
+		}
+		if g == nil {
+			g = &group{owner: owner}
+			index[key] = g
+			groups = append(groups, g)
+		} else if targets[g.refs[0]] == "" {
+			targets[g.refs[0]], lockOnly[g.refs[0]] = targets[i], lockOnly[i]
+		}
+		g.refs = append(g.refs, i)
+		if owner != ref.project.project.Manifest {
+			g.shared = true
+			if !slices.Contains(owners, owner) {
+				owners = append(owners, owner)
+			}
+		}
+	}
+	ownerNames := m.shortPaths(owners)
+	// One lockfile with one version has its own row, which says it.
+	sameLock := !slices.ContainsFunc(e.refs, func(r ecoRef) bool { return r.project.project.Lockfile != e.refs[0].project.project.Lockfile }) &&
+		allRefs(e, func(d ecosystem.Dependency) bool { return d.Resolved == e.Dep.Resolved })
+	names := m.detailProjectNames(e)
+
+	var rows []detailRow
+	for _, g := range groups {
+		i := g.refs[0]
+		ref := e.refs[i]
+		dep := e.Refs[i].Dependency()
+		label := names[i]
+		if g.shared {
+			label = ownerNames[slices.Index(owners, g.owner)]
+		} else if !several {
+			label = filepath.Base(ref.project.project.Manifest)
+		}
+		versions := declaredVersion(dep, e.Versioning(), targets[i], lockOnly[i])
+		cells := []string{styleCyan.Render(label), versions}
+		if targets[i] != "" && e.RefUpdates != nil {
+			if change := ecosystem.UpdateType(e.Versioning(), model.CurrentVersion(e.Refs[i]), targets[i]); change != ecosystem.ChangeUnknown {
+				cells = append(cells, styleSubtle.Render(change.String()))
+			}
+		}
+		if several && dep.Kind == "GlobalPackageReference" {
+			cells = append(cells, styleMuted.Render("global"))
+		}
+		if several && (dep.Pinned || dep.Held) && !allRefs(e, func(d ecosystem.Dependency) bool { return d.Pinned || d.Held }) {
+			cells = append(cells, styleTextBold.Render("pinned"))
+		}
+		if several && slices.ContainsFunc(e.Blockers, func(b model.Blocker) bool { return b.Project == ref.project.project.Manifest }) {
+			cells = append(cells, styleYellow.Render(strings.TrimSpace(blockersTag)))
+		}
+		if several {
+			if cell := installedCell(e.Refs[i], waits(ref)); cell != "" && !sameLock {
+				cells = append(cells, cell)
+			}
+		}
+		if dep.Via != "" && dep.VersionRef != "" && dep.VersionRef != dep.Name {
+			cells = append(cells, styleMuted.Render(dep.VersionRef))
+		}
+		// On All Projects the project names say who shares it.
+		if uses := m.sharedUses(dep); uses != "" && (!several || strings.HasSuffix(uses, "uses")) {
+			cells = append(cells, styleSubtle.Render(uses))
+		}
+		r := detailRow{cells: cells}
+		if several && g.shared && (len(groups) > 1 || style.Width(strings.Join(names, ", ")) > w) {
+			var members []string
+			for _, j := range g.refs {
+				if !slices.Contains(members, names[j]) {
+					members = append(members, names[j])
+				}
+			}
+			r.under = []string{styleSubtle.Render(strings.Join(members, ", "))}
+		}
+		rows = append(rows, r)
+	}
+	rows = append(rows, m.detailLockfiles(row, targets, lockOnly, waits)...)
+	return detailStack(rows, w)
+}
+
+// detailTargets is the version u writes for each of the row's
+// declarations, or a when u has nothing, and whether only its lockfile
+// moves. A version the projects cannot use is not one of them.
+func (m *App) detailTargets(e *ecoRow) (targets []string, lockOnly []bool) {
+	targets, lockOnly = make([]string, len(e.refs)), make([]bool, len(e.refs))
+	if e.readOnly() {
+		return targets, lockOnly
+	}
+	stable := e.Update == "" && e.PastHold == ""
+	if stable && (e.Stable == "" || e.StableUnusable()) {
+		return targets, lockOnly
+	}
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(stable, !stable && e.Update == ""))
+	for n, ref := range up.edited {
+		i := slices.Index(e.refs, ref)
+		if i < 0 {
+			continue
+		}
+		targets[i] = up.versions[n]
+		if mover, ok := ref.project.adapter.(ecosystem.LockfileMover); ok {
+			lockOnly[i] = mover.MovesLockfileOnly(ref.project.project, ref.index, targets[i])
+		}
+	}
+	return targets, lockOnly
+}
+
+// declaredVersion is a declaration's request and what target makes of it:
+// "^1.2.0 → ^1.4.0". The request stays when only the lockfile moves.
+func declaredVersion(dep ecosystem.Dependency, v ecosystem.Versioning, target string, lockOnly bool) string {
+	spec := dep.Spec
+	if dep.EffectiveSpec != "" && dep.EffectiveSpec != spec {
+		spec = strings.TrimSpace(spec + " " + dep.EffectiveSpec)
+	}
+	if target == "" || lockOnly {
+		return styleText.Render(spec)
+	}
+	to, ok := v.Rewrite(dep.EffectiveSpec, target)
+	if crosses, held := model.HoldCrossing(dep, v, target); crosses {
+		to, ok = held, held != ""
+	}
+	if !ok || to == "" {
+		to = target
+	}
+	return styleSubtle.Render(spec+" → ") + styleText.Render(to)
+}
+
+// installedCell is the version a project's lockfile has when it is not
+// the one requested: "at 4.0.5", "lock 4.0.5" when the lockfile is behind,
+// or the move that waits for r.
+func installedCell(ref model.Ref, waits string) string {
+	dep := ref.Dependency()
+	if ref.Project.Lockfile == "" {
+		return ""
+	}
+	if a := ref.Assessment(); dep.Resolved == "" && a != nil {
+		dep.Resolved = a.Resolved
+	}
+	_, behind := model.LockBehind(dep, ref.Project.Adapter.Versioning())
+	switch {
+	case waits != "":
+		return styleSubtle.Render(dep.Resolved+" → ") + styleYellow.Render(waits+" on r")
+	case behind:
+		return styleYellow.Render(lockBehindTag + " " + dep.Resolved)
+	case dep.Resolved != "" && dep.Resolved != dep.Spec:
+		return styleSubtle.Render("at " + dep.Resolved)
+	}
+	return ""
+}
+
+// detailLockfiles is a row for the lockfile of the row's projects, with
+// the version in it and the key that updates it, or one row that counts
+// several.
+func (m *App) detailLockfiles(row packageRow, targets []string, lockOnly []bool, waits func(ecoRef) string) []detailRow {
+	e := row.eco
+	var locked []*ecoProject
+	var lockfiles []string
+	stale := false // something for r to do once the manifests are written
 	for i, ref := range e.refs {
 		p := ref.project
-		dep := p.project.Dependencies[ref.index]
-		if a := e.Refs[i].Assessment(); dep.Resolved == "" && a != nil {
-			dep.Resolved = a.Resolved
-		}
 		if p.project.Lockfile == "" {
 			continue
 		}
-		if _, ok := model.LockBehind(dep, p.adapter.Versioning()); ok {
-			all = append(all, behind{p, dep.Resolved, dep.EffectiveSpec})
+		dep := e.Refs[i].Dependency()
+		_, behind := model.LockBehind(dep, e.Versioning())
+		stale = stale || behind || targets[i] != "" || waits(ref) != ""
+		if !slices.Contains(locked, p) {
+			locked = append(locked, p)
+		}
+		if !slices.Contains(lockfiles, p.project.Lockfile) {
+			lockfiles = append(lockfiles, p.project.Lockfile)
 		}
 	}
-	if len(all) == 0 {
-		return ""
+	if len(lockfiles) == 0 {
+		return nil
 	}
-	var notice string
-	if len(all) == 1 {
-		b := all[0]
-		lockfile := filepath.Base(b.project.project.Lockfile)
-		if len(e.refs) > 1 {
-			lockfile = ecoProjectName(b.project) + "'s " + lockfile // which of the row's projects
+	then := ""
+	if stale {
+		then = restoreKey(locked, len(lockfiles))
+	}
+	if len(lockfiles) > 1 {
+		if then == "" {
+			return nil
 		}
-		notice = fmt.Sprintf("%s still has %s, older than the requested %s. %s", lockfile, b.resolved, b.requested, lockfileUpdateHint(b.project))
-		if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
-			notice += fmt.Sprintf(" Installed %s has %s until the lockfile is updated.", b.resolved, plural(n, "known vulnerability"))
+		return []detailRow{{cells: []string{styleCyan.Render(plural(len(lockfiles), "lockfile")), then}}}
+	}
+
+	name := styleCyan.Render(filepath.Base(lockfiles[0]))
+	if len(e.refs) > 1 && !allRefs(e, func(d ecosystem.Dependency) bool { return d.Resolved == e.Dep.Resolved }) {
+		if then == "" {
+			return nil // each project's row says what it has
 		}
-		return notice
+		return []detailRow{{cells: []string{name, then}}}
 	}
-	var projects []*ecoProject
-	var lockfiles []string
-	var lines []string
-	for _, b := range all {
-		projects = append(projects, b.project)
-		if !slices.Contains(lockfiles, b.project.project.Lockfile) {
-			lockfiles = append(lockfiles, b.project.project.Lockfile)
-		}
-		lines = append(lines, fmt.Sprintf("%s's %s still has %s, older than the requested %s.", ecoProjectName(b.project), filepath.Base(b.project.project.Lockfile), b.resolved, b.requested))
+	ref, dep := e.refs[0], e.Dep
+	if a := e.Assessment; dep.Resolved == "" && a != nil {
+		dep.Resolved = a.Resolved
 	}
-	if len(lines) <= 3 {
-		notice = strings.Join(lines, " ")
-	} else {
-		notice = fmt.Sprintf("%s still have older versions than their manifests request.", plural(len(lockfiles), "lockfile"))
+	_, behind := model.LockBehind(dep, e.Versioning())
+	cells := []string{name}
+	switch to := waits(ref); {
+	case to != "":
+		cells = append(cells, styleSubtle.Render(dep.Resolved+" → ")+styleYellow.Render(to+" on r"))
+	case lockOnly[0] && targets[0] != "":
+		cells = append(cells, styleSubtle.Render(dep.Resolved+" → ")+styleText.Render(targets[0]), then)
+	case dep.Resolved == "":
+		cells = append(cells, styleYellow.Render("not installed"), then)
+	case behind:
+		cells = append(cells, styleYellow.Render(dep.Resolved+" behind"), then)
+	default:
+		cells = append(cells, styleSubtle.Render(dep.Resolved), then)
 	}
-	notice += " " + sentence(lockfilesHint(projects, len(lockfiles)))
-	if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
-		notice += fmt.Sprintf(" The installed versions have %s until the lockfiles are updated.", plural(n, "known vulnerability"))
+	r := detailRow{cells: trimCells(cells)}
+	if code := projectCode(e); code != "" && then != "" {
+		// The package manager runs the project's own code to resolve.
+		r.under = []string{styleYellow.Render("! ") + styleSubtle.Render("runs "+m.relativePath(code))}
 	}
-	return notice
+	return []detailRow{r}
 }
 
-// ecoDetailWhere is the line under the package name: the ecosystem, the
-// projects that declare the package, their tool, and the kind of
-// declaration. A merged row names every project when the names fit on one
-// line of width w, and counts them otherwise; tools and kinds that differ
-// between its declarations are all listed.
-func (m *App) ecoDetailWhere(e *ecoRow, w int) string {
-	p := e.project()
-	ecosystemName := m.ecosystemName(p.project.Ecosystem)
-	var projects, tools, kinds []string
-	add := func(list *[]string, value string) {
-		if value != "" && !slices.Contains(*list, value) {
-			*list = append(*list, value)
+// restoreKey says what updates the lockfiles of projects, n of them, after
+// an edit: "then r", "then R" for several, or the tool's own install when
+// guget runs none for them.
+func restoreKey(projects []*ecoProject, n int) string {
+	if steps := restoreRefreshes(projects, nil, nil); len(steps) > 0 && len(steps) >= n {
+		key := "r"
+		if n > 1 {
+			key = "R"
+		}
+		return styleSubtle.Render("then ") + styleAccentBold.Render(key)
+	}
+	var tools []string
+	for _, p := range projects {
+		if !slices.Contains(tools, p.project.Tool) {
+			tools = append(tools, p.project.Tool)
+		}
+	}
+	return styleSubtle.Render("then " + joinAnd(tools) + " install")
+}
+
+// projectCode is the first file of the row's projects that their package
+// manager loads and runs to update a lockfile, such as .pnpmfile.cjs.
+func projectCode(e *ecoRow) string {
+	for _, ref := range e.refs {
+		if loads := ref.project.project.Loads; len(loads) > 0 {
+			return loads[0]
+		}
+	}
+	return ""
+}
+
+// detailProjectNames names each declaration's project. Two builds of one
+// project (pom.xml and build.gradle), or two folders with the same name,
+// are told apart by their manifests.
+func (m *App) detailProjectNames(e *ecoRow) []string {
+	manifests := make(map[string][]string)
+	names := make([]string, len(e.refs))
+	for i, ref := range e.refs {
+		names[i] = ecoProjectName(ref.project)
+		if manifest := ref.project.project.Manifest; !slices.Contains(manifests[names[i]], manifest) {
+			manifests[names[i]] = append(manifests[names[i]], manifest)
 		}
 	}
 	for i, ref := range e.refs {
-		add(&projects, ecoProjectName(ref.project))
-		if tool := ref.project.project.Tool; tool != "none" && !strings.EqualFold(tool, string(ref.project.project.Ecosystem)) && !strings.EqualFold(tool, ecosystemName) {
-			add(&tools, tool)
+		if len(manifests[names[i]]) > 1 {
+			names[i] = m.relativePath(ref.project.project.Manifest)
 		}
-		add(&kinds, e.Refs[i].Dependency().Kind)
 	}
-	where := []string{ecosystemName}
-	if named := strings.Join(projects, ", "); len(projects) == 1 || text.StringWidth(named) <= w {
-		where = append(where, named)
-	} else {
-		where = append(where, fmt.Sprintf("%d projects", len(projects)))
-	}
-	if len(tools) > 0 {
-		where = append(where, strings.Join(tools, ", "))
-	}
-	if len(kinds) > 0 {
-		where = append(where, strings.Join(kinds, ", "))
-	}
-	return strings.Join(where, " · ")
+	return names
 }
 
-// renderUpdateNotes says what an update of the row meets first: a pin u
-// asks before moving, an installed version the projects cannot use, and
-// the packages the update waits for (the [deps] tag).
-func (m *App) renderUpdateNotes(e *ecoRow, w int) string {
-	var s strings.Builder
-	if len(e.Unusable) > 0 {
-		// The row can still read as up to date; say what restore will meet.
-		var installs []string
-		for _, u := range e.Unusable {
-			reason := notUsableReason(e.Row, u.Version)
-			if u.Reason != "" {
-				reason = u.Reason
-			}
-			if len(e.refs) > 1 && u.Project != "" {
-				reason = strings.TrimSuffix(reason, ".") + " (" + filepath.Base(u.Project) + ")."
-			}
-			installs = append(installs, reason)
-		}
-		s.WriteString(styleYellow.Render("Installed version not usable") + "\n")
-		s.WriteString(detailText(strings.Join(installs, " ")+" v marks the versions that do.", w) + "\n\n")
+// sharedUses counts the projects whose version of dep is the same shared
+// entry, or the declarations when one project has several: "2 projects".
+// Empty when nothing shares it.
+func (m *App) sharedUses(dep ecosystem.Dependency) string {
+	if dep.VersionOwner == "" {
+		return ""
 	}
-	if len(e.InstalledWarnings) > 0 {
-		// The package manager installs it with a warning; the row keeps
-		// its status, and u passes such versions over.
-		var warnings []string
-		for _, u := range e.InstalledWarnings {
-			reason := u.Reason
-			if reason == "" {
-				reason = notUsableReason(e.Row, u.Version)
-			}
-			if len(e.refs) > 1 && u.Project != "" {
-				reason = strings.TrimSuffix(reason, ".") + " (" + filepath.Base(u.Project) + ")."
-			}
-			warnings = append(warnings, reason)
-		}
-		installs := "The package manager installs it anyway, with a warning."
-		if tool := e.project().project.Tool; tool != "" {
-			installs = tool + " installs it anyway, with a warning."
-		}
-		s.WriteString(styleYellow.Render("Installed with a warning") + "\n")
-		s.WriteString(detailText(strings.Join(warnings, " ")+" "+installs, w) + "\n\n")
-	}
-	if len(e.Blockers) > 0 {
-		s.WriteString(styleYellowBold.Render("Update requirements") + "\n")
-		// Each project's requirements are those of its own target.
-		last, lastTarget := "", ""
-		fixable, capped := false, false
-		for _, b := range e.Blockers {
-			if b.Project != last {
-				if target := blockerTarget(e, b.Project); target != lastTarget {
-					s.WriteString(styleText.Render("For "+target+":") + "\n")
-					lastTarget = target
-				}
-				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
-				last = b.Project
-			}
-			if b.Minimum == "" && b.Limit != "" {
-				s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Requested+" allows "+b.Limit+" only") + "\n")
-				capped = true
+	var projects, uses []string
+	for _, p := range m.eco.projects {
+		for _, other := range p.project.Dependencies {
+			if other.VersionOwner != dep.VersionOwner || other.VersionRef != dep.VersionRef || other.Via != dep.Via ||
+				dep.VersionRef == "" && !model.SamePackage(p.project.Ecosystem, other.Name, dep.Name) {
 				continue
 			}
-			s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Minimum) + "\n")
-			s.WriteString(styleMuted.Render("  requested "+b.Requested) + "\n")
-			fixable = true
-		}
-		if fixable {
-			s.WriteString(detailText("Update these dependencies first, then press u again.", w) + "\n")
-		}
-		if capped {
-			s.WriteString(detailText("No newer version of that package allows more yet.", w) + "\n")
-		}
-		s.WriteString(styleMuted.Render("v/a can override this check; restore and test afterward.") + "\n\n")
-	}
-	if len(e.Limits) > 0 {
-		s.WriteString(styleYellowBold.Render("Update limit") + "\n")
-		last := ""
-		for _, b := range e.Limits {
-			if b.Project != last {
-				s.WriteString(styleSubtle.Render(m.relativePath(b.Project)) + "\n")
-				last = b.Project
+			if !slices.Contains(projects, p.project.Manifest) {
+				projects = append(projects, p.project.Manifest)
 			}
-			s.WriteString(styleYellow.Render("  "+b.Name+" "+b.Requested+" allows "+b.Limit+" only") + "\n")
+			// A workspace member and its root may list the same project.
+			if use := p.project.Manifest + "\x00" + other.Name + "\x00" + other.Kind; !slices.Contains(uses, use) {
+				uses = append(uses, use)
+			}
 		}
-		stops := "No newer version of that package allows more yet, so u stays where it is."
-		if e.Update != "" {
-			stops = "No newer version of that package allows more yet, so u stops at " + e.Update + "."
-		}
-		s.WriteString(detailText(stops, w) + "\n")
-		s.WriteString(styleMuted.Render("v/a can go past it; restore and test afterward.") + "\n\n")
 	}
-	return s.String()
+	switch {
+	case len(uses) < 2:
+		return ""
+	case len(uses) > len(projects):
+		return plural(len(uses), "use")
+	}
+	return plural(len(projects), "project")
+}
+
+// detailAbout is what the package is: its license and authors, links,
+// description, the adapter's notes on the declaration, and the platforms
+// of the version u offers.
+func detailAbout(mr model.Row, info *ecosystem.PackageInfo, w int) []string {
+	var lines []string
+	// A merged row of several declarations shows no notes: they would
+	// describe only the first.
+	if len(mr.Refs) == 1 {
+		for _, note := range mr.Dep.Notes {
+			lines = append(lines, detailHanging(styleMuted.Render(note.Label)+"  "+styleSubtle.Render(note.Text), w)...)
+		}
+	}
+	if platforms := offeredPlatforms(mr); len(platforms) > 0 {
+		lines = append(lines, detailHanging(styleMuted.Render("frameworks")+"  "+styleSubtle.Render(strings.Join(platforms, " ")), w)...)
+	}
+	if info == nil {
+		return lines
+	}
+	var about []string
+	var who []string
+	if info.License != "" {
+		who = append(who, info.License)
+	}
+	if len(info.Authors) > 0 {
+		who = append(who, strings.Join(info.Authors, ", "))
+	}
+	if len(who) > 0 {
+		about = append(about, text.Wrap(styleSubtle.Render(strings.Join(who, " · ")), w)...)
+	}
+	about = append(about, detailLinks(*info, w)...)
+	if info.Description != "" {
+		about = append(about, detailDescription(info.Description, w)...)
+	}
+	return joinBlocks(lines, about)
+}
+
+// maxDescriptionLines is how much of a package's description the panel
+// shows: what it is, not its manual.
+const maxDescriptionLines = 3
+
+// detailDescription is the first paragraph of a description, cut when it
+// is long.
+func detailDescription(description string, w int) []string {
+	description = strings.TrimSpace(strings.ReplaceAll(description, "\r\n", "\n"))
+	description, _, _ = strings.Cut(description, "\n\n")
+	lines := text.Wrap(styleSubtle.Render(strings.Join(strings.Fields(description), " ")), w)
+	if len(lines) <= maxDescriptionLines {
+		return lines
+	}
+	return cutLines(lines, maxDescriptionLines, w)
+}
+
+// cutLines is the first n of lines, the last ending in an ellipsis.
+func cutLines(lines []string, n, w int) []string {
+	lines = lines[:n]
+	last := &lines[n-1]
+	*last = truncateStyled(*last, max(1, w-1)) + styleSubtle.Render("…")
+	return lines
+}
+
+// detailHanging wraps s to w with the lines after the first indented.
+func detailHanging(s string, w int) []string {
+	lines := text.Wrap(s, max(1, w))
+	if len(lines) == 1 || w <= 4 {
+		return lines
+	}
+	rest := detailIndent(strings.Join(lines[1:], " "), 2, w)
+	return append(lines[:1], rest...)
+}
+
+// linkNames are the hosts people know by a shorter name.
+var linkNames = map[string]string{"github.com": "github", "gitlab.com": "gitlab", "bitbucket.org": "bitbucket"}
+
+// detailLinks is the package's repository and homepage by their hosts, on
+// one row, or their URLs where the terminal shows no links.
+func detailLinks(info ecosystem.PackageInfo, w int) []string {
+	urls := []string{info.Repository}
+	if info.Homepage != info.Repository {
+		urls = append(urls, info.Homepage)
+	}
+	var links, lines []string
+	for i, link := range urls {
+		if link == "" {
+			continue
+		}
+		link = logging.RedactURL(link)
+		name := ""
+		if u, err := url.Parse(strings.TrimPrefix(link, "git+")); err == nil && u.Host != "" {
+			name = strings.TrimPrefix(u.Hostname(), "www.")
+			if short, ok := linkNames[name]; ok {
+				name = short
+			}
+		}
+		if !hyperlinkEnabled || name == "" {
+			lines = append(lines, styleSubtle.Render(clipStyled(link, w)))
+			continue
+		}
+		if i == 1 && len(links) == 1 && strings.Contains(text.Strip(links[0]), name) {
+			name = "homepage" // on the repository's host
+		}
+		links = append(links, hyperlink(link, styleSubtle.Render(name)))
+	}
+	if row := strings.Join(links, "  "); len(links) > 0 && style.Width(row) <= w {
+		return append([]string{row}, lines...)
+	}
+	for _, link := range links {
+		lines = append(lines, truncateStyled(link, w))
+	}
+	return lines
+}
+
+// offeredPlatforms are the platforms the offered version supports, when
+// the registry says (NuGet's target frameworks).
+func offeredPlatforms(mr model.Row) []string {
+	if mr.Assessment == nil || mr.Offer.Candidate == "" {
+		return nil
+	}
+	v := mr.Versioning()
+	for _, pv := range mr.Assessment.Versions {
+		if c, ok := v.Compare(pv.Version, mr.Offer.Candidate); ok && c == 0 && len(pv.Platforms) > 0 {
+			return pv.Platforms
+		}
+	}
+	return nil
 }
 
 // blockerTarget is the version u writes into the project whose manifest is
@@ -414,397 +1112,18 @@ func blockerTarget(e *ecoRow, project string) string {
 	return e.Update
 }
 
-// renderDetailPlatforms lists the platforms the offered version supports,
-// when the registry says (NuGet's target frameworks).
-func renderDetailPlatforms(mr model.Row) string {
-	if mr.Assessment == nil || mr.Offer.Candidate == "" {
-		return ""
-	}
-	v := mr.Versioning()
-	for _, pv := range mr.Assessment.Versions {
-		if c, ok := v.Compare(pv.Version, mr.Offer.Candidate); !ok || c != 0 || len(pv.Platforms) == 0 {
-			continue
-		}
-		var s strings.Builder
-		s.WriteString(styleMuted.Render("Frameworks") + "\n")
-		for _, platform := range pv.Platforms {
-			s.WriteString(styleSubtle.Render("  "+platform) + "\n")
-		}
-		return s.String() + "\n"
-	}
-	return ""
-}
-
-// renderEcoDeclarations lists the declarations of a row merged from several
-// projects. Two builds of one project (pom.xml and build.gradle), or two
-// folders with the same name, are told apart by their manifests.
-func (m *App) renderEcoDeclarations(e *ecoRow) string {
-	counts := make(map[string]int)
-	for _, ref := range e.refs {
-		counts[ecoProjectName(ref.project)]++
-	}
-	names := make([]string, len(e.refs))
-	for i, ref := range e.refs {
-		names[i] = ecoProjectName(ref.project)
-		if counts[names[i]] > 1 {
-			names[i] = m.relativePath(ref.project.project.Manifest)
-		}
-	}
-	return m.renderDeclarations(e.Row, names, func(ref model.Ref) string {
-		for _, b := range e.Blockers {
-			if b.Project == ref.Project.Manifest {
-				return styleYellow.Render(blockersTag)
-			}
-		}
-		return ""
-	})
-}
-
-// renderEcoAdvisory is one advisory in the detail: severity and ID, then
-// the title and the fixing version on lines of their own, indented under
-// the ID. An informational advisory shows its kind, such as unmaintained, in
-// place of the severity; col is the width of that first column. A narrow
-// panel puts the severity on its own line too, so nothing wraps back to the
-// left edge.
-func renderEcoAdvisory(adv ecosystem.Advisory, width, col int) string {
-	severity := strings.ToLower(adv.Severity)
-	if severity == "" || severity == "unknown" {
-		severity = "–"
-	}
-	sevStyle := severityStyle(adv.Severity)
-	if !adv.Vulnerability() {
-		severity, sevStyle = adv.Informational, styleYellow
-	}
-	id := adv.ID
-	if id == "" {
-		id = advisoryLabel(adv.URL)
-	}
-	if id == "" {
-		id = adv.Title
-	}
-	indent := strings.Repeat(" ", 2+col+1) // under the ID
-	var out strings.Builder
-	if width < 32 {
-		indent = "    "
-		out.WriteString("  " + sevStyle.Render(severity) + "\n")
-		out.WriteString(indent + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
-	} else {
-		out.WriteString("  " + sevStyle.Render(padRight(severity, col)) + " " + hyperlink(adv.URL, styleText.Render(truncate(id, max(4, width-len(indent))))) + "\n")
-	}
-	room := max(10, width-len(indent))
-	if adv.Title != "" && adv.Title != id {
-		for _, l := range strings.Split(wordWrap(adv.Title, room), "\n") {
-			out.WriteString(indent + styleSubtle.Render(l) + "\n")
-		}
-	}
-	if adv.Fixed != "" {
-		fixed := wordWrap("fixed in "+shortVersion(adv.Fixed), room)
-		for i, l := range strings.Split(fixed, "\n") {
-			if i == 0 && strings.HasPrefix(l, "fixed in ") {
-				out.WriteString(indent + styleSubtle.Render("fixed in ") + styleGreen.Render(strings.TrimPrefix(l, "fixed in ")) + "\n")
-				continue
-			}
-			out.WriteString(indent + styleGreen.Render(l) + "\n")
-		}
-	}
-	return out.String()
-}
-
-// sharedVersionCount counts the declarations whose version is the same
-// shared entry as dep's.
-func (m *App) sharedVersionCount(dep ecosystem.Dependency) int {
-	if dep.VersionRef == "" {
-		return 0
-	}
-	count := 0
-	seen := make(map[string]bool)
-	for _, p := range m.eco.projects {
-		for _, other := range p.project.Dependencies {
-			if other.VersionOwner != dep.VersionOwner || other.VersionRef != dep.VersionRef || other.Via != dep.Via {
-				continue
-			}
-			// A workspace member and its root may list the same project.
-			key := p.project.Manifest + "\x00" + other.Name + "\x00" + other.Kind
-			if !seen[key] {
-				seen[key] = true
-				count++
-			}
-		}
-	}
-	return count
-}
-
-// ecoUpdateExplanation says what u and a write, into which file, and what
-// r then runs to update the lockfile. An update the package manager makes in the
-// lockfile alone (npm update or cargo update inside the declared range)
-// names the lockfile and says the manifest keeps its range.
-func (m *App) ecoUpdateExplanation(e *ecoRow, p *ecoProject, dep ecosystem.Dependency) string {
-	owner := filepath.Base(dep.VersionOwner)
-	if owner == "." || owner == "" {
-		owner = filepath.Base(p.project.Manifest)
-	}
-	type keyWrite struct {
-		keys, version string
-		stable        bool
-	}
-	var keyWrites []keyWrite
-	// u past a hold, when nothing newer is inside it, asks first.
-	uTarget := e.Update
-	if uTarget == "" {
-		uTarget = e.PastHold
-	}
-	if uTarget != "" {
-		keys := "u"
-		if p.updateTarget == UpdateTargetStable || uTarget == e.Stable {
-			keys = "u or a" // both go to the same version
-		}
-		keyWrites = append(keyWrites, keyWrite{keys, uTarget, false})
-	}
-	// a's version is not offered when the projects' platforms cannot use
-	// it: v shows the versions they can.
-	unusable := e.StableUnusable() && e.Stable != uTarget
-	if e.Stable != "" && e.Stable != uTarget && !unusable {
-		keyWrites = append(keyWrites, keyWrite{"a", e.Stable, true})
-	}
-	var moves, writes []string
-	var moved []string              // the lockfiles the first lockfile-only key moves
-	rewriteStable := e.Update == "" // the key whose files the rewrite names
-	rewriting := false
-	for _, k := range keyWrites {
-		plan := m.ecoUpdateFiles(e, k.stable)
-		if plan.lockfileOnly {
-			if moved == nil {
-				moved = plan.lockfiles
-			}
-			moves = append(moves, k.keys+" to move "+lockfileNames(moved)+" to "+k.version+" with the next r")
-			continue
-		}
-		// Each declaration the key moves, at its own version: the
-		// projects of a merged row can ask for different versions.
-		if len(plan.rewrites) > 0 {
-			writes = append(writes, k.keys+" to rewrite "+rewriteWords(plan.rewrites))
-			if !rewriting {
-				rewriting, rewriteStable = true, k.stable
-			}
-		}
-	}
-	var text string
-	if len(moves) > 0 {
-		stays := owner + " stays " + dep.EffectiveSpec
-		if len(e.refs) > 1 {
-			stays = "the manifests stay as they are"
-		}
-		text = "Press " + strings.Join(moves, ", or ") + "; " + stays + "." + m.projectCodeNote(e)
-		if len(writes) == 0 {
-			return text
-		}
-		text += " "
-	}
-	// The files the first key that rewrites would edit: every project's on
-	// All Projects, so the text never says one file when two change.
-	plan := m.ecoUpdateFiles(e, rewriteStable)
-	files, pins := plan.files, plan.pins
-	if len(files) == 0 {
-		files = []string{owner}
-	}
-	// The edit changes manifests only; the lockfile follows when r
-	// restores (lockfileFollowUp).
-	// "Press" before a key, so a lone letter does not read as a word.
-	switch {
-	case len(writes) > 0 && len(files) == 1:
-		text += "Press " + strings.Join(writes, ", or ") + ". Only " + files[0] + " changes."
-	case len(writes) > 0:
-		text += "Press " + strings.Join(writes, ", or ") + " in " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
-	case unusable && len(files) == 1:
-		text += "v shows the versions " + e.usersWord() + " can use. Only " + files[0] + " changes."
-	case unusable:
-		text += "v shows the versions " + e.usersWord() + " can use, and edits " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
-	case len(files) > 1:
-		text += "The u and a keys edit " + plural(len(files), "file") + ": " + strings.Join(files, ", ") + "."
-	default:
-		text += "The u and a keys edit " + owner + " only."
-	}
-	if len(pins) > 0 {
-		what := "it moves the exact pin " + pins[0].spec
-		switch {
-		case len(pins) > 1 && pins[0].held:
-			what = "it moves " + plural(len(pins), "pin")
-		case len(pins) > 1:
-			what = "it moves " + plural(len(pins), "exact pin")
-		case pins[0].held:
-			what = e.Name + " is pinned at " + pins[0].spec
-		}
-		if pins[0].project != "" && len(pins) == 1 {
-			what += " in " + pins[0].project
-		}
-		text += " The key asks first, with Cancel focused, because " + what + "."
-	}
-	if follow := lockfileFollowUp(e); follow != "" {
-		text += follow + m.projectCodeNote(e)
-	}
-	return text
-}
-
-// projectCodeNote says which files of the row's projects their package
-// manager loads and runs to update a lockfile: " pnpm runs the project's
-// .pnpmfile.cjs to do it.", or "" when there are none. The tool needs them
-// to resolve, so guget cannot leave them out.
-func (m *App) projectCodeNote(e *ecoRow) string {
-	var files []string
-	tool := ""
-	for _, ref := range e.refs {
-		for _, path := range ref.project.project.Loads {
-			if name := m.relativePath(path); !slices.Contains(files, name) {
-				files = append(files, name)
-			}
-		}
-		if len(ref.project.project.Loads) > 0 && tool == "" {
-			tool = ref.project.project.Tool
-		}
-	}
-	if len(files) == 0 {
-		return ""
-	}
-	return " " + tool + " runs the project's " + joinAnd(files) + " to do it."
-}
-
-// lockfileFollowUp says how the lockfiles of a row's projects come along
-// after u or a rewrites their manifests: " Then r runs npm install to
-// update package-lock.json." for one, how the lockfiles are updated for
-// several, and nothing when no project has one.
-func lockfileFollowUp(e *ecoRow) string {
-	var locked []*ecoProject
-	var lockfiles []string
-	for _, ref := range e.refs {
-		p := ref.project
-		if p.project.Lockfile == "" || slices.Contains(locked, p) {
-			continue
-		}
-		locked = append(locked, p)
-		if !slices.Contains(lockfiles, p.project.Lockfile) {
-			lockfiles = append(lockfiles, p.project.Lockfile)
-		}
-	}
-	switch {
-	case len(lockfiles) == 0:
-		return ""
-	case len(lockfiles) == 1:
-		return " Then " + refreshHint(locked[0]) + " to update " + filepath.Base(lockfiles[0]) + "."
-	}
-	return " Then " + lockfilesHint(locked, len(lockfiles)) + "."
-}
-
-// lockfilesHint says how the lockfiles of projects (n of them) are brought
-// up to date: R when guget runs a command for each, the tools' own install
-// otherwise.
-func lockfilesHint(projects []*ecoProject, n int) string {
-	if steps := restoreRefreshes(projects, nil, nil); len(steps) > 0 && len(steps) >= n {
-		return "R updates the " + plural(n, "lockfile")
-	}
-	var tools []string
-	for _, p := range projects {
-		if !slices.Contains(tools, p.project.Tool) {
-			tools = append(tools, p.project.Tool)
-		}
-	}
-	return "run " + joinAnd(tools) + " install to update the " + plural(n, "lockfile")
-}
-
-// lockfileNames is one lockfile's name, or how many there are.
-func lockfileNames(lockfiles []string) string {
-	if len(lockfiles) == 1 {
-		return lockfiles[0]
-	}
-	return plural(len(lockfiles), "lockfile")
-}
-
-// ecoKeyPlan is what u or a on a row would change.
-type ecoKeyPlan struct {
-	// files are the manifests the key edits, each once, by base name or,
-	// when two share one, by path.
-	files []string
-	// pins are the exact pins the key asks before moving.
-	pins []pinnedDecl
-	// lockfileOnly is true when every declaration the key moves moves in
-	// its lockfile alone; lockfiles name those lockfiles.
-	lockfileOnly bool
-	lockfiles    []string
-	// rewrites are the requests the key rewrites, each distinct one once.
-	rewrites []specRewrite
-}
-
-// specRewrite is one request a key rewrites: from, the spec as written,
-// to the spec it becomes.
-type specRewrite struct{ from, to string }
-
-// rewriteWords says which requests a key rewrites: "^4.0.0 to ^4.13.23"
-// for one, the requests and their common new spec for a few, and how many
-// when there are more.
-func rewriteWords(rewrites []specRewrite) string {
-	if len(rewrites) == 1 {
-		return rewrites[0].from + " to " + rewrites[0].to
-	}
-	sameTo := true
-	froms := make([]string, len(rewrites))
-	for i, r := range rewrites {
-		froms[i] = r.from
-		sameTo = sameTo && r.to == rewrites[0].to
-	}
-	switch {
-	case sameTo && len(rewrites) <= 3:
-		return joinAnd(froms) + " to " + rewrites[0].to
-	case sameTo:
-		return fmt.Sprintf("%d requests to %s", len(rewrites), rewrites[0].to)
-	case len(rewrites) == 2:
-		return rewrites[0].from + " to " + rewrites[0].to + " and " + rewrites[1].from + " to " + rewrites[1].to
-	}
-	return fmt.Sprintf("%d requests", len(rewrites))
-}
-
-// ecoUpdateFiles is what u (useStable false) or a on e would change. It
-// reads no file and asks no registry: the adapters answer whether a move
-// is lockfile-only from what they loaded and assessed.
-func (m *App) ecoUpdateFiles(e *ecoRow, useStable bool) ecoKeyPlan {
-	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(useStable, !useStable && e.Update == "" && e.PastHold != ""))
-	var plan ecoKeyPlan
-	var paths, locks []string
-	seen := map[string]bool{}
-	plan.lockfileOnly = len(up.edited) > 0
+// ecoKeyPins are the pins u, or a with stable, moves on e, which it asks
+// about first. It reads no file and asks no registry.
+func (m *App) ecoKeyPins(e *ecoRow, stable bool) []pinnedDecl {
+	up := chooseEcoUpdate(e.refs, model.UpdateOptions{}, ecoKeyPick(stable, !stable && e.Update == "" && e.PastHold != ""))
+	var pins []pinnedDecl
 	for i, ref := range up.edited {
 		dep := ref.project.project.Dependencies[ref.index]
-		path := dep.VersionOwner
-		if path == "" {
-			path = ref.project.project.Manifest
-		}
-		if !seen[path] {
-			seen[path] = true
-			paths = append(paths, path)
-		}
 		if crosses, _ := model.HoldCrossing(dep, ref.project.adapter.Versioning(), up.versions[i]); dep.Pinned || crosses {
-			plan.pins = append(plan.pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec, held: !dep.Pinned})
-		}
-		if spec, ok := ref.project.adapter.Versioning().Rewrite(dep.EffectiveSpec, up.versions[i]); ok && spec != dep.EffectiveSpec {
-			if r := (specRewrite{dep.EffectiveSpec, spec}); !slices.Contains(plan.rewrites, r) {
-				plan.rewrites = append(plan.rewrites, r)
-			}
-		}
-		mover, ok := ref.project.adapter.(ecosystem.LockfileMover)
-		if ok && mover.MovesLockfileOnly(ref.project.project, ref.index, up.versions[i]) {
-			if lock := ref.project.project.Lockfile; !slices.Contains(locks, lock) {
-				locks = append(locks, lock)
-			}
-		} else {
-			plan.lockfileOnly = false
+			pins = append(pins, pinnedDecl{project: ecoProjectName(ref.project), spec: dep.EffectiveSpec, held: !dep.Pinned})
 		}
 	}
-	if len(plan.pins) == 1 && m.selectedEco() != nil {
-		plan.pins[0].project = ""
-	}
-	plan.files = m.shortPaths(paths)
-	if plan.lockfileOnly {
-		plan.lockfiles = m.shortPaths(locks)
-	}
-	return plan
+	return pins
 }
 
 // shortPaths names each path by its base name or, when two share one, by
@@ -822,18 +1141,6 @@ func (m *App) shortPaths(paths []string) []string {
 		}
 	}
 	return names
-}
-
-// sentence capitalizes reason and ends it with a period.
-func sentence(reason string) string {
-	if reason == "" {
-		return ""
-	}
-	reason = strings.ToUpper(reason[:1]) + reason[1:]
-	if !strings.HasSuffix(reason, ".") {
-		reason += "."
-	}
-	return reason
 }
 
 func severityStyle(severity string) style.Style {
@@ -855,41 +1162,9 @@ func refreshHint(p *ecoProject) string {
 	return "run " + p.project.Tool + " install"
 }
 
-// lockfileUpdateHint is a sentence saying how to bring p's lockfile up to
-// date.
-func lockfileUpdateHint(p *ecoProject) string {
-	if steps := restoreRefreshes([]*ecoProject{p}, nil, nil); len(steps) == 1 {
-		return "Press r to run " + steps[0].String() + "."
-	}
-	return "Run " + p.project.Tool + " install to update it."
-}
-
 func (m *App) relativePath(path string) string {
 	if rel, err := filepath.Rel(m.projectDir, path); err == nil && !strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(rel)
 	}
 	return path
-}
-
-// renderEcoPackageInfo is the authors, license, and links a registry gives
-// for a package.
-func renderEcoPackageInfo(info ecosystem.PackageInfo, w int) string {
-	var s strings.Builder
-	if len(info.Authors) > 0 {
-		s.WriteString(styleMuted.Render("Authors") + "\n")
-		s.WriteString(styleText.Render(wordWrap(strings.Join(info.Authors, ", "), w)) + "\n\n")
-	}
-	if info.License != "" {
-		s.WriteString(styleMuted.Render("License") + "\n")
-		s.WriteString(styleText.Render(truncate(info.License, w)) + "\n\n")
-	}
-	for _, link := range []struct{ label, url string }{{"Repository", info.Repository}, {"Homepage", info.Homepage}} {
-		if link.url == "" || (link.label == "Homepage" && link.url == info.Repository) {
-			continue
-		}
-		display := logging.RedactURL(link.url)
-		s.WriteString(styleMuted.Render(link.label) + "\n")
-		s.WriteString(hyperlink(display, styleSubtle.Render(truncate(display, w))) + "\n\n")
-	}
-	return s.String()
 }

@@ -152,11 +152,17 @@ func (m *App) busyWhat() string {
 	return "the running change"
 }
 
-// queuedReason is why the queued action on row waits, for the detail
-// panel, or "" when none is queued for it.
-func (m *App) queuedReason(row packageRow) string {
+// hasQueued reports whether an action is queued on row.
+func (m *App) hasQueued(row packageRow) bool {
+	key, _ := m.queuedReason(row)
+	return key != ""
+}
+
+// queuedReason is the key of the action queued on row and why it waits,
+// for the detail panel, or "" when none is queued for it.
+func (m *App) queuedReason(row packageRow) (key, why string) {
 	if row.eco == nil {
-		return ""
+		return "", ""
 	}
 	id := row.eco.project().project.Ecosystem
 	for _, a := range m.actionQueue {
@@ -164,11 +170,11 @@ func (m *App) queuedReason(row packageRow) string {
 			continue
 		}
 		if reason := m.manifestConflict(a.manifests); reason != "" {
-			return a.key + " is queued: " + reason + "; it runs when that ends, and esc drops it."
+			return a.key, reason
 		}
-		return a.key + " is queued until " + m.busyWhat() + " ends; esc drops it."
+		return a.key, "after " + m.busyWhat()
 	}
-	return ""
+	return "", ""
 }
 
 // queuedNames are the queue's labels, oldest first.

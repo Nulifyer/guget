@@ -153,7 +153,8 @@ func TestNarrowDetailsKeepFullPackageAndProjectVersions(t *testing.T) {
 			t.Fatalf("detail field will be clipped: %q", line)
 		}
 	}
-	joined := strings.ReplaceAll(text.Strip(content), "\n", "")
+	m.refreshDetail()
+	joined := strings.Join(strings.Fields(text.Strip(strings.Join(m.detail.head, "\n"))), "")
 	if !strings.Contains(joined, name) {
 		t.Fatalf("long package identity lost: %q", joined)
 	}
@@ -178,7 +179,7 @@ func TestCompactSearchFailureKeepsDialogBorderAndInput(t *testing.T) {
 func TestResizeReflowsLongPackageDetailsWithoutResettingScroll(t *testing.T) {
 	initTheme("auto-dark", false)
 	m := newComponentVisualApp(t)
-	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 24})
+	m.HandleEvent(ui.ResizeEvent{Width: 180, Height: 14})
 	name := "Microsoft.Extensions.DependencyInjection"
 	for i, row := range m.packages.rows {
 		if row.name == name {
@@ -203,7 +204,7 @@ func TestResizeReflowsLongPackageDetailsWithoutResettingScroll(t *testing.T) {
 	if m.detail.vp.YOffset() != 3 {
 		t.Fatal("fixture does not have scrollable detail content")
 	}
-	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 24})
+	m.HandleEvent(ui.ResizeEvent{Width: 80, Height: 14})
 	if m.detail.vp.YOffset() != 3 {
 		t.Fatal("resize reset detail scroll")
 	}
@@ -212,7 +213,7 @@ func TestResizeReflowsLongPackageDetailsWithoutResettingScroll(t *testing.T) {
 			t.Fatalf("resized content stayed at its old width: %q", line)
 		}
 	}
-	if !strings.Contains(strings.ReplaceAll(text.Strip(m.detail.vp.GetContent()), "\n", ""), name) {
+	if !strings.Contains(strings.Join(strings.Fields(text.Strip(strings.Join(m.detail.head, "\n"))), ""), name) {
 		t.Fatal("resize lost full package identity")
 	}
 }

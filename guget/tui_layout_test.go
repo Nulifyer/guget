@@ -196,8 +196,8 @@ func TestDetailWrapsLongErrorsAndUnicodeWithoutLosingText(t *testing.T) {
 	row := m.packages.rows[0]
 	row.err = errors.New(message)
 	rendered := m.renderDetail(row)
-	if style.Width(rendered) > 18 || !strings.Contains(strings.ReplaceAll(text.Strip(rendered), "\n", ""), "index.json") {
-		t.Fatal("detail error loses its tail")
+	if style.Width(rendered) > 18 || !strings.Contains(strings.Join(strings.Fields(text.Strip(rendered)), ""), "packages.example.test") {
+		t.Fatal("detail error loses its host")
 	}
 	rendered = wordWrap("漢字の長い説明とバージョン情報", 10)
 	if style.Width(rendered) > 10 || strings.ReplaceAll(text.Strip(rendered), "\n", "") != "漢字の長い説明とバージョン情報" {
@@ -220,7 +220,7 @@ func TestLogTailSurvivesOpeningAndFocusChanges(t *testing.T) {
 			for range 8 {
 				view := m.Render().Content
 				// Compact logs occupy the full body; taller layouts retain all panels.
-				// Below 100 columns two panels show beside the log.
+				// Below 120 columns two panels show beside the log.
 				borders := 3
 				if m.compactLogs() {
 					borders = 1

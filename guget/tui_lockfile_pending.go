@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,7 +13,7 @@ import (
 // restores the project: the row's lock tag says so, from the files. An
 // update inside the declared spec writes nothing at all: the package
 // manager's own move (npm update react --package-lock-only) waits in
-// m.eco.moves, the row and the detail panel say that nothing ran yet, and r
+// m.eco.moves, the row and the detail panel say "on r", and r
 // or R makes it as part of the project's restore, joined with the other
 // moves of its lockfile into as few tool runs as the tool allows. q asks
 // before quitting while moves wait, since nothing else keeps them.
@@ -73,48 +72,6 @@ func (m *App) pendingMoveCell(row packageRow) string {
 		}
 	}
 	return version + " on r"
-}
-
-// pendingMoveNotice is the detail panel's note for a row whose moves wait
-// for a restore, or "": what moves, that nothing ran yet, and the key and
-// command that make it.
-func (m *App) pendingMoveNotice(row packageRow) string {
-	moves := m.rowMoves(row)
-	if len(moves) == 0 {
-		return ""
-	}
-	key := "r"
-	if m.selectedEco() == nil && len(moves) > 1 {
-		key = "R"
-	}
-	if len(moves) == 1 {
-		move := moves[0]
-		lockfile := filepath.Base(move.lockfile)
-		text := fmt.Sprintf("Nothing ran yet. %s %s is inside the requested range, so only %s moves; the manifest stays as written.", row.name, move.version, lockfile)
-		var projects []*ecoProject
-		for _, p := range m.eco.projects {
-			if slices.Contains(move.manifests, p.project.Manifest) {
-				projects = append(projects, p)
-			}
-		}
-		if steps := restoreRefreshes(projects, nil, m.eco.moves); len(steps) == 1 {
-			return text + " Press " + key + " to restore the project with " + steps[0].String() + ", which makes the move."
-		}
-		return text + " Press " + key + " to restore the project, which makes the move."
-	}
-	return fmt.Sprintf("Nothing ran yet. %s moves inside the requested ranges wait in %s; the manifests stay as written. Press %s to restore the projects, which makes the moves.",
-		plural(len(moves), "lockfile"), joinAnd(lockfileBases(moves)), key)
-}
-
-// lockfileBases names each move's lockfile once, by base name.
-func lockfileBases(moves []pendingMove) []string {
-	var names []string
-	for _, move := range moves {
-		if name := filepath.Base(move.lockfile); !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 // pendingMovesNote is the footer's word for the moves that wait: "2 moves

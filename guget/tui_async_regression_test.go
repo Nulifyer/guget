@@ -32,7 +32,7 @@ func TestRegressionBackgroundMetadataPreservesDetailScroll(t *testing.T) {
 	packages[0].description = strings.Repeat("long description words ", 200)
 	m, messages, _ := newActionTestAppFeed(t, "", packages)
 	m.selectPackageByName("A")
-	m.relayout()
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 12})
 	// A's description arrives in the background once the detail is drawn.
 	m.refreshDetail()
 	deadline := time.After(5 * time.Second)
@@ -45,13 +45,13 @@ func TestRegressionBackgroundMetadataPreservesDetailScroll(t *testing.T) {
 		}
 	}
 	m.refreshDetail()
-	m.detail.vp.SetYOffset(10)
-	if m.detail.vp.YOffset() != 10 {
+	m.detail.vp.SetYOffset(3)
+	if m.detail.vp.YOffset() != 3 {
 		t.Fatal("bad fixture")
 	}
 	key := ecoPackageKey(m.selectedEco(), m.packages.rows[0].eco.Dep.Source, "B")
 	executeActionCmd(t, m, m.HandleEvent(ecoPackageMsg{key: key, info: ecosystem.PackageInfo{Name: "B"}}))
-	if m.detail.vp.YOffset() != 10 {
+	if m.detail.vp.YOffset() != 3 {
 		t.Fatalf("unrelated B metadata reset A detail scroll to %d", m.detail.vp.YOffset())
 	}
 }

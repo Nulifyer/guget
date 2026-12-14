@@ -414,7 +414,7 @@ project declares, which that declaration's range cannot reach, waits for that
 package. `@vitest/coverage-v8` 4.0.18 asks for `vitest` 4.0.18 exactly, so in
 a project with `"vitest": "^3.2.4"` the row shows `[deps]`, `u` says
 `Update vitest first: ^3.2.4 -> 4.0.18 (package.json)`, and the detail panel
-lists it under **Update requirements**. npm refuses such a tree
+lists it under `update first`. npm refuses such a tree
 (`ERESOLVE`); pnpm, yarn, and bun install it with a warning, and the package
 then runs against a peer it does not support. Guget marks it under every
 tool, because the peer range is the package's own statement of what it
@@ -480,8 +480,7 @@ that npm ships:
   use when another one fits. `u` passes over them, and `a` still offers
   them, labelled, with the reason in the detail panel. `v` marks them. An
   installed one keeps its status, because npm only warns about it
-  (`EBADENGINE`); the detail panel says so under "Installed with a
-  warning". A version with no `engines.node`
+  (`EBADENGINE`); the detail panel says `installs with a warning`. A version with no `engines.node`
   counts as compatible. Guget reads `engines` from the package document it
   already fetches, and never runs Node.js.
 - With `update-target` set to `stable`, `u` writes what `a` does. See

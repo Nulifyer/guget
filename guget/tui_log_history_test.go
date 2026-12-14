@@ -220,7 +220,7 @@ func TestLogKeyCyclesPanelFullScreenHiddenAndBracketsResize(t *testing.T) {
 	if !m.compactLogs() || m.focus != focusLog {
 		t.Fatal("l did not make the log full screen")
 	}
-	if !strings.Contains(text.Strip(m.Render().Content), "Logs") || strings.Contains(text.Strip(m.Render().Content), "Package Detail") {
+	if !strings.Contains(text.Strip(m.Render().Content), "Logs") || strings.Contains(text.Strip(m.Render().Content), "App.csproj  1.0.0 → 2.0.0") {
 		t.Fatal("the full-screen log still shows the panels")
 	}
 	press('l')

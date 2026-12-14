@@ -70,7 +70,7 @@ func TestUAdoptsACopiedLibraryAfterAQuestion(t *testing.T) {
 	fake := withFakeAdopter(m)
 	m.packages.cursor = rowNamed(t, m, "bootstrap")
 	m.refreshDetail()
-	if detail := text.Strip(m.detail.vp.View()); !strings.Contains(detail, "Adding it to the manifest") || !strings.Contains(detail, "u adds bootstrap 5.3.3 to libman.json") {
+	if detail := text.Strip(m.detail.vp.View()); !strings.Contains(detail, "read-only") || !strings.Contains(detail, "u adds bootstrap 5.3.3 to libman.json") {
 		t.Fatalf("detail:\n%s", detail)
 	}
 

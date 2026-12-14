@@ -10,7 +10,7 @@ import (
 func TestDetailNamesGlobalAndPrivateAssetReferences(t *testing.T) {
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" PrivateAssets="all"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`)
 	m.selectPackageByName("A")
-	if detail := text.Strip(m.renderEcoDetail(selectedRow(m))); !strings.Contains(detail, "Private assets\nall") {
+	if detail := text.Strip(m.renderEcoDetail(selectedRow(m))); !strings.Contains(detail, "Private assets  all") {
 		t.Fatalf("PrivateAssets is not shown:\n%s", detail)
 	}
 	m.selectPackageByName("B")
@@ -29,11 +29,8 @@ func TestDetailNamesGlobalAndPrivateAssetReferences(t *testing.T) {
 		m.rebuildPackageRows()
 		m.selectPackageByName("A")
 		detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(selectedRow(m)))), " ")
-		if !strings.Contains(detail, "Global reference Every project importing Directory.Packages.props gets it, with PrivateAssets=All.") || strings.Contains(detail, "Private assets") {
+		if !strings.Contains(detail, "Global reference every project importing Directory.Packages.props") || strings.Contains(detail, "Private assets") {
 			t.Fatalf("project %d: global reference is not explained: %s", cursor, detail)
-		}
-		if versions := text.Strip(m.renderEcoDeclarations(selectedRow(m).eco)); !strings.Contains(versions, "1.0.0 global") {
-			t.Fatalf("project %d: declarations hide the global reference: %s", cursor, versions)
 		}
 	}
 }

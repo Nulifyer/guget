@@ -103,15 +103,14 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	m.relayout()
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(hono))), " ")
 	for _, want := range []string{
-		"Lockfile behind",
-		"bun.lock still has 4.0.5, older than the requested ^4.13.23.",
-		"Installed 4.0.5 has 1 known vulnerability until the lockfile is updated.",
+		"bun.lock 4.0.5 behind then",
+		"▲ 1 vulnerability in the lockfile's version",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("detail lacks %q:\n%s", want, detail)
 		}
 	}
-	if strings.Contains(detail, "Vulnerabilities in") {
+	if strings.Contains(detail, "fixed in") {
 		t.Errorf("detail lists the installed version's advisories as the package's status:\n%s", detail)
 	}
 
@@ -124,7 +123,7 @@ func TestRowFollowsTheManifestWhileTheLockfileIsBehind(t *testing.T) {
 	if cell := text.Strip(renderPackageName(hono, 30, false)); strings.Contains(cell, lockBehindTag) || hono.statusIcon() != "✓" || hono.eco.InstalledAdvisories != nil {
 		t.Errorf("after the lockfile update: cell %q, icon %q, installed advisories %v", cell, hono.statusIcon(), hono.eco.InstalledAdvisories)
 	}
-	if detail := text.Strip(m.renderEcoDetail(hono)); strings.Contains(detail, "Lockfile behind") {
+	if detail := text.Strip(m.renderEcoDetail(hono)); strings.Contains(detail, "behind") {
 		t.Errorf("the notice outlived the lockfile update:\n%s", detail)
 	}
 }
@@ -142,7 +141,7 @@ func TestBehindRowKeepsTheRequestedVersionsAdvisories(t *testing.T) {
 	m, _ := newMixedEcosystemApp(t)
 	m.ctx.Width, m.ctx.Height = 140, 40
 	m.relayout()
-	if detail := text.Strip(m.renderEcoDetail(hono)); !strings.Contains(detail, "Vulnerabilities in 4.5.0") {
+	if detail := text.Strip(m.renderEcoDetail(hono)); !strings.Contains(detail, " in 4.5.0") {
 		t.Errorf("the list is not headed by the version it describes:\n%s", detail)
 	}
 }

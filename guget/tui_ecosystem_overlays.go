@@ -73,7 +73,7 @@ func (s *ecoVersionPicker) FooterKeys() []kv {
 	if s.addMode {
 		return []kv{{"↑↓", "nav"}, {"enter", "add"}, {"esc", "close"}}
 	}
-	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all projects"}, {"esc", "close"}}
+	return []kv{{"↑↓", "nav"}, {"enter", "select"}, {"u/U", "update/all"}, {"esc", "close"}}
 }
 
 // versionPickerPage is how far pgup and pgdn move in the version list.

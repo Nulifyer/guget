@@ -131,16 +131,12 @@ func TestUpperLimitStopsTheMoveBelowIt(t *testing.T) {
 				t.Fatalf("available %q, want %q", got, available)
 			}
 			detail := text.Strip(m.renderEcoDetail(row))
-			stops := "so u stops at 1.5.0"
-			if tc.u == "" {
-				stops = "so u stays where it is"
+			keys := "a 2.0.0 major"
+			if tc.u != "" {
+				keys = "u 1.5.0 minor a 2.0.0 major"
 			}
-			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") || !strings.Contains(detail, stops) {
-				t.Fatalf("detail: %s", detail)
-			}
-			// The version a writes is past the limit, not outside a range.
-			if strings.Contains(detail, "is outside") || !strings.Contains(strings.Join(strings.Fields(detail), " "), "2.0.0 is past the update limit above.") {
-				t.Fatalf("detail: %s", detail)
+			if !strings.Contains(detail, "! Auto 1.0.0 allows Sub < 2.0.0") || !strings.Contains(strings.Join(strings.Fields(detail), " "), keys) {
+				t.Fatalf("detail lacks %q or the limit: %s", keys, detail)
 			}
 			cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
 			if tc.u == "" {
@@ -237,7 +233,7 @@ func TestUpperLimitThroughAProjectReference(t *testing.T) {
 				t.Fatalf("available %q", got)
 			}
 			detail := text.Strip(m.renderEcoDetail(row))
-			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0 only") || !strings.Contains(detail, limiter) {
+			if !strings.Contains(detail, "Auto 1.0.0 allows Sub < 2.0.0") || !strings.Contains(detail, limiter) {
 				t.Fatalf("detail: %s", detail)
 			}
 			m.HandleEvent(ctrl('u'))

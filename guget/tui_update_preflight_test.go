@@ -32,7 +32,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 		t.Fatalf("candidate has no dependency warning before an update is attempted: %q", availableVersionText(row))
 	}
 	detail := text.Strip(m.renderEcoDetail(row))
-	for _, want := range []string{"Update requirements", "For 2.0.0:", "App.csproj", "B >=2.0.0", "requested 1.0.0", "dependencies first"} {
+	for _, want := range []string{"! update first", "B  1.0.0 → >=2.0.0"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("missing requirement %q: %s", want, detail)
 		}
@@ -53,7 +53,7 @@ func TestCompatibleQuickUpdatePreflightsDirectDependency(t *testing.T) {
 	finishActionReload(t, m, messages)
 	m.selectPackageByName("A")
 	row = selectedRow(m)
-	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "Update requirements") {
+	if strings.Contains(availableVersionText(row), "[deps]") || strings.Contains(text.Strip(m.renderEcoDetail(row)), "update first") {
 		t.Fatal("resolved requirement remained visible")
 	}
 	cmd := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))

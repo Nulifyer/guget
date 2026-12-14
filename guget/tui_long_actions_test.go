@@ -399,7 +399,7 @@ func TestSpinnerTurnsInEveryBusyState(t *testing.T) {
 	} {
 		t.Run(state.name, func(t *testing.T) {
 			m, _, _ := newActionTestApp(t, "")
-			m.HandleEvent(ui.ResizeEvent{Width: 100, Height: 30})
+			m.HandleEvent(ui.ResizeEvent{Width: 120, Height: 30})
 			state.prepare(m)
 			view := func() string {
 				if state.overlay {

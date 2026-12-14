@@ -48,7 +48,7 @@ var mainKeyBindings = []mainKeyBinding{
 		detail: []string{"g and G too"}},
 	{key: "end", aliases: []string{"G"}, section: "Navigation"},
 	{key: "enter", label: "enter", description: "focus the packages panel; on a package, its detail", section: "Navigation",
-		detail: []string{"under 100 columns, the detail replaces the Projects panel while focused"}},
+		detail: []string{"under 120 columns, the detail replaces the Projects panel while focused"}},
 	{key: "u", label: "u", description: "update to the update target", section: packageActions,
 		detail: []string{rowScope, "the cursor stays on the row"}},
 	{key: "U", label: "U", description: "the same, in all projects", section: packageActions,

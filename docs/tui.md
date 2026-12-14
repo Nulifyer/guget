@@ -24,7 +24,7 @@ and `Esc` goes back to the package list. With the detail focused, `u`, `U`,
 `a`, `A`, `Ctrl+U`, `Ctrl+A`, `d`, `t`, `v`, and `n` act on the package it
 shows, as they do in the list.
 
-**Below 100 columns the package list has priority.** Two panels show at a
+**Below 120 columns the package list has priority.** Two panels show at a
 time: the projects and the packages, or the packages and the package detail.
 `Enter` on a package, or `Tab` from the packages, shows the detail; `Esc`
 returns to the packages, and `Tab` moves on to the projects. Requested gives way before Available, and when
@@ -41,6 +41,45 @@ Use arrow keys to navigate. `j` and `k` also navigate lists. `PgUp` and
 `PgDn` move a page, and `Home` and `End`, or `g` and `G`, move to the first or
 last row of the Projects panel, the package list, and the version picker. The package detail
 panel shows metadata, versions, and notices for the selected package.
+
+## Read the package detail
+
+The right panel shows the selected package: its name, linked to its public
+page, and its source, then what each key does, what is in the way, the files
+that change, known vulnerabilities, and what the source says about it.
+
+```text
+vite ↗                                          npmjs
+─────────────────────────────────────────────────────
+bookshelf-web · dev
+
+u a  8.4.3  major  fixes 20/20
+v    6.4.4  major  fixes 20/20  lowest
+
+! update first
+  @vitejs/plugin-react  ^4.2.1 → >=5.2.0
+
+package.json  ^5.1.4 → ^8.4.3
+bun.lock      5.1.4  then r
+
+▲ 2 high 15 moderate 3 low                   fixed in
+  high     GHSA-c27g-q93r-2cwf ↗                5.4.9
+```
+
+- **Keys.** The version `u` and `a` write, how far it moves, and how many of
+  the known vulnerabilities it fixes. `v … lowest` is the lowest version that
+  fixes them all, when `u` and `a` go further. `! not net8.0` marks a version
+  the project cannot use, `moves pin` an exact pin (the key asks first),
+  `past pin` a version past a pinned range, `edit by hand` a range Guget
+  cannot rewrite, and `per project` a version that differs by project.
+- **Problems.** Only what needs attention, each with its marker.
+- **Files.** Each file that changes, with its request and what the key makes
+  of it. `then r` says the restore updates the lockfile, and `on r` that a
+  move waits for it. With All Projects selected, each project has its own
+  row, and a shared file lists the projects that use it.
+
+A wide terminal gives most of its extra room to the package list. `[` and `]`
+change the panel's width.
 
 ## Update a package
 
@@ -145,17 +184,15 @@ A range narrowed on purpose, such as NuGet's `1.2.*` or `[1.0,2.0)`, npm's
 [pinned ranges](cli.md#pinned-ranges) list every form. `u` stays inside it,
 with no question: `~5.4.2` becomes `~5.4.5`. Going past it asks the same
 question: `a`, `A`, `U`, or `v` to a version past it, and `u` when nothing
-newer is inside it. The Requested column tags the row `pin`, and the detail
-panel's **Pinned range** section names the version past it and the key that
-goes there. The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
+newer is inside it. The Requested column tags the row `pin`, and the detail panel shows the version past it with the key that
+goes there and `past pin`. The rewrite keeps the range's form: `~5.4.2` becomes `~7.0.2` and `1.2.*`
 becomes `2.1.*`. A range with an explicit upper bound, such as
-`>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: the key says to
-edit it by hand. `Ctrl+U` and `Ctrl+A` move a pinned range only inside it.
+`>=3.0.0 <3.3.0` or `[1.0,2.0)`, cannot move past itself: the detail panel says `edit by hand`. `Ctrl+U` and `Ctrl+A` move a pinned range only inside it.
 
 To see which setting is active, press `?`: the Settings section of the help
-names it and what it chooses. The footer reads `u/U update/all projects ·
-a/A stable/all projects` under every setting, with a project or All Projects
-selected: `U` and `A` apply the selected package in all projects.
+names it and what it chooses. The footer reads `u/U update/all ·
+a/A stable/all` under every setting, with a project or All Projects selected.
+"All" is all projects: `U` and `A` apply the selected package in all projects.
 
 When All Projects is selected, lowercase quick-update keys also operate across
 projects.
@@ -166,9 +203,8 @@ the app targets `net8.0`, one package can move to 7.0.20 in the test project
 and to 9.0.23 in the app. The row then shows an update while any project has
 one, and the Available column shows the spread of those versions, such as
 `7.0.20–9.0.23`, as Requested shows the versions in use. Once each project
-is at its own, it shows the newest. The detail panel lists each project's
-target after `→` under **Project versions**, at the top of the panel, and
-heads each project's **Update requirements** with that project's target. A version that
+is at its own, it shows the newest. The detail panel gives each project a row with its
+version and its target after `→`. A version that
 several projects share, such as one in `Directory.Packages.props`, gets the
 newest version every one of those projects can use.
 
@@ -195,7 +231,7 @@ names each one. Latest stable and explicit
 picker choices can require newer frameworks; restore and test each affected
 project.
 When a project uses a version its frameworks cannot use, the detail panel adds
-**Installed version not usable**. The row is marked `!` when no update is
+`! 3.0.0 not usable by net8.0`. The row is marked `!` when no update is
 available.
 The version picker opens on the update target.
 
@@ -218,8 +254,8 @@ version (the `a` choice) differs, it follows in parentheses:
 For example, `11.12.0 (12.2.0)` under `compatible-stable` means `u` goes to
 11.12.0 and `a` goes to 12.2.0, which a target framework cannot use. When the
 package is already at 11.12.0, its marker is `✓`, Available shows only
-`(12.2.0)`, since `u` has nothing to install, and the detail panel adds
-**Newer version not offered** to explain the parenthesized version.
+`(12.2.0)`, since `u` has nothing to install, and the detail panel marks the
+parenthesized version `! not net8.0`.
 `- (12.2.0)` means no version qualifies as the update target. A version older
 than the one in use is never shown: its place holds `-`, or the parentheses
 are left out. In a narrow
@@ -228,30 +264,27 @@ it in the detail panel.
 
 A long request, such as a version range or a prerelease, is cut with `...` in
 the Requested column when the panel cannot fit it beside Available. Select a
-project and the row: the detail panel shows it in full under **Requested**.
-With All Projects selected, **Project versions** lists every project's request.
+project and the row: the detail panel shows it in full beside its file.
+With All Projects selected, it lists every project's request.
 
-The detail panel's **Updating** says what `u` and `a` write and names every
-file that changes, for example `Press u to rewrite 12.0.1 to 13.0.4 in 2
-files: Shop.Api.csproj, Shop.Api.Tests.csproj.` When the update moves an
-exact pin, it adds that the key asks first, with Cancel focused. In another
-ecosystem it also says what `r` then runs to update the lockfile, for
-example `Press a to rewrite 1.0.190 to 2.0.0. Only Cargo.toml changes. Then
-r runs cargo update --workspace && cargo fetch to update Cargo.lock.` For
-pnpm it adds that pnpm runs the project's `.pnpmfile.cjs`. When the package
+The detail panel names every file an update changes, for example
+`Shop.Api.csproj  12.0.1 → 13.0.4`. `moves pin` beside a key says it moves an
+exact pin and asks first, with Cancel focused. In another ecosystem the
+lockfile has a row too: `then r` says the restore updates it. For pnpm it
+adds `! runs .pnpmfile.cjs` when the project has one. When the package
 manager moves the package inside its range in the lockfile alone (see
 [Update a package in another
-ecosystem](#update-a-package-in-another-ecosystem)), it names the lockfile
-and says the manifest keeps its range, for example `Press u to move
-Cargo.lock to 1.0.200 with the next r; Cargo.toml stays 1.0.190.`
+ecosystem](#update-a-package-in-another-ecosystem)), the
+manifest's row keeps its range and the lockfile's row has the arrow, for
+example `Cargo.lock  1.0.193 → 1.0.200  then r`.
 
 With All Projects selected, the update target never lowers any project's
 version, and prereleases count when the most recent version in use was
 requested as a prerelease.
 
 An available version marked `[deps]` needs a dependency changed first. The
-detail panel's **Update requirements** lists the affected projects, required
-dependency versions, and their current requests. Update those dependencies,
+detail panel lists them under `! update first`, each with its current
+request and the version the update needs. Update those dependencies,
 then press `u` again. The marker reads the version's declared dependencies:
 NuGet dependency groups and npm `peerDependencies`. Restore still validates
 the full dependency graph. Choosing a version with `v` or `a`
@@ -360,7 +393,7 @@ take milliseconds. A change you press during one waits in a queue: `u`, `a`,
 restore (`r` or `R`) of its project runs, because the restore could undo it,
 and while `Ctrl+U` or `Ctrl+A` runs. An edit of another project is written
 at once meanwhile. The row of a queued change turns with the spinner, and
-the detail panel's **Queued** says what it waits for. The status row shows
+the detail panel says what it waits for, as in `… u queued`. The status row shows
 the queue after the work it waits for, for example:
 
 ```text
@@ -456,12 +489,12 @@ the file to edit, and `l for logs`.
 
 A package from a [`GlobalPackageReference`](project-support.md#global-package-references)
 appears in every project that imports its file. The detail panel shows
-**Global reference** for it, and All Projects marks each project's version
+`Global reference` for it, and All Projects marks each project's version
 `global`. Updating it changes the shared file for all of those projects.
 Removing it from one project is refused, because the reference is not that
 project's own.
 
-For a reference with `PrivateAssets`, the detail panel shows **Private assets**
+For a reference with `PrivateAssets`, the detail panel shows `Private assets`
 and the value.
 
 `PackageDownload` items are not shown. They are restore-only, exact-version
@@ -786,14 +819,14 @@ change a setting.
 | Marker | Meaning |
 | --- | --- |
 | `⠋` (spinner) | Metadata is loading, or the package's update is being saved. |
-| `✗` | Metadata lookup failed, or the projects that share the package's version, such as through `Directory.Packages.props`, use NuGet sources with no version of it in common. The detail panel shows the error under **Lookup failed**, such as `no version is available from the sources of every project that references it`. |
+| `✗` | Metadata lookup failed, or the projects that share the package's version, such as through `Directory.Packages.props`, use NuGet sources with no version of it in common. The detail panel shows the error under `✗ lookup failed`, such as `no version is available from the sources of every project that references it`. |
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
-| `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel shows **Installed version not usable**, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows **Not listed**, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. |
+| `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel says `not usable by` and the framework, and `v` marks the versions that are usable. |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. |
 | `↑` | An update to the update target is available. |
-| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel's **Update limit** says why. |
-| `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel shows **Newer version not offered**. |
+| `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel names the limit, as in `! AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0`. |
+| `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel says what cannot use it. |
 
 A row shows one marker. The first that applies wins, in this order: `.`, `▲`,
 `✗`, `↑` or `⇑`, `~`, `!`, `?`, `✓`. So a deprecated package with an update shows
@@ -862,7 +895,7 @@ again, including the ones that failed.
 The log has one line for each source with the number of its packages that
 failed and the first error. `u` or `a` on such a package says the same, for
 example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
-for logs`, and the detail panel shows it under **Lookup failed** in the same
+for logs`, and the detail panel shows it under `✗ lookup failed` in the same
 words.
 
 ## Other ecosystems
@@ -986,8 +1019,8 @@ applies, in this order:
 | `⇑` | A newer version exists that the project's platform cannot use, that another installed package's upper limit keeps `u` below, or, for Go, a newer major version. `a` writes it. |
 | `↑` | A newer version the project can use exists. `u` writes it. |
 | `~` | The installed version is deprecated, yanked, or retracted. |
-| `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel shows **Installed version not usable**. npm only warns about `engines.node`, so an npm row does not get `!`. |
-| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows **Not checked** or **Not listed**. |
+| `!` | No update is available, and the project's platform, such as its `rust-version` or Python version, cannot use the installed version. The detail panel says so. npm only warns about `engines.node`, so an npm row does not get `!`. |
+| `?` | Nothing says whether the row is current: a vendored library whose files name no version, or whose folder names no npm package, or a version in use that no source lists while every listed version is older. The detail panel shows `not checked` or `not listed`. |
 | `-` | Nothing to compare: a link to another project in the workspace, or a declaration without its own version, such as one a BOM manages. |
 | `✓` | Up to date. |
 
@@ -999,20 +1032,17 @@ requested version, which the next restore installs. The package name is
 followed by the yellow `lock` tag until `r` restores the project, which
 updates the lockfile.
 
-The detail panel then starts with **Lockfile behind**: the version the
-lockfile still has, the command `r` runs, and, when that installed version
-has known vulnerabilities, how many it has until the lockfile is updated.
-An update inside the declared range that waits for `r` has its own
-**Lockfile behind: waits for r**; see
+The detail panel's files show the range beside the manifest and the installed
+version beside the lockfile, as in `package-lock.json  4.0.5 behind  then r`.
+When that installed version has known vulnerabilities, the panel says how many
+it has until the lockfile is updated. An update inside the declared range that
+waits for `r` shows `on r`; see
 [lockfiles follow a restore](#lockfiles-follow-a-restore).
-**Vulnerabilities in** names the requested version. The detail panel shows
-the range under **Requested**, and the lockfile's version under **Installed**
-when the project has a lockfile.
 
 ### Read-only rows
 
 Guget cannot edit some declarations. Their names are dim, the Requested
-column shows `ro`, and the detail panel shows **Read-only** and the reason.
+column shows `ro`, and the detail panel shows the reason.
 Examples are an npm `workspace:` link; a git, file, or URL dependency; a
 range with no single version to rewrite, such as `>=4.17.0 || ^3.0.0`; a Cargo path
 dependency; a Go module replaced with `replace`; a Gradle plugin applied from
@@ -1061,8 +1091,8 @@ module path.
 
 When the only newer version is one the project cannot use, `u` writes nothing
 and points to `v`, for example `Nothing newer for react; v shows the versions
-this project can use`. The detail panel then shows **Newer version not
-offered** and why, and its **Updating** section does not offer `a` either.
+this project can use`. The detail panel then marks `a`'s version with
+what cannot use it, as in `! not net6.0`, and its files show no change.
 `a` still writes that version when pressed; the status line then says what
 cannot use it, for example `▲ Updated Microsoft.EntityFrameworkCore to 11.0.1
 (1 file); net6.0 cannot use 11.0.1`.
@@ -1078,8 +1108,8 @@ those as `already newer`.
 
 A version that comes from a shared entry, such as a catalog, a property, or
 `[workspace.dependencies]`, is changed in that entry. That moves every
-declaration that uses it. The detail panel's **Defined in** names the file
-and entry, and says how many declarations share it.
+declaration that uses it. The detail panel names the
+file and entry, and how many declarations share it, as in `3 uses`.
 
 Guget leaves out versions the package manager would refuse:
 
@@ -1267,11 +1297,12 @@ serde 1.0.200 waits for r: only Cargo.lock moves, the manifest stays; nothing ra
 ```
 
 Until then the row has the yellow `lock` tag, and the Available column shows
-`1.0.200 on r` in yellow. The detail panel starts with **Lockfile behind:
-waits for r**:
+`1.0.200 on r` in yellow. The detail panel shows the same beside the
+lockfile:
 
 ```text
-Nothing ran yet. serde 1.0.200 is inside the requested range, so only Cargo.lock moves; the manifest stays as written. Press r to restore the project with cargo update -p serde@1.0.193 --precise 1.0.200 && cargo update --workspace && cargo fetch, which makes the move.
+Cargo.toml  1.0.190
+Cargo.lock  1.0.193 → 1.0.200 on r
 ```
 
 The footer's `r/R` hint adds how many moves wait: `· 1 move waits`, or
@@ -1328,8 +1359,8 @@ The footer shows the keys of the focused panel, the same in every ecosystem:
 | Focus | Keys |
 | --- | --- |
 | Projects | `tab/↑↓` nav, `enter` packages, `^r` reload, `r/R`, `T` deps, `/` add, `?` help, `q` quit |
-| Packages | `tab/↑↓` nav, `u/U` update/all projects, `a/A` stable/all projects, `^u/^a` update shown, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
-| Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all projects, `a/A` stable/all projects, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
+| Packages | `tab/↑↓` nav, `u/U` update/all, `a/A` stable/all, `^u/^a` all packages, `v` version, `d` remove, `o/O` sort/dir, `t/T` deps, `n` notes, `r/R`, `^r` reload, `/` add, `?` help, `q` quit |
+| Detail | `tab` focus, `esc` back, `↑↓` scroll, `u/U` update/all, `a/A` stable/all, `v` version, `n` notes, `^r` reload, `r/R`, `?` help, `q` quit |
 
 The `r/R` label is `restore/all` whatever is selected: in every ecosystem,
 `r` restores the selection and `R` every project.
@@ -1371,8 +1402,9 @@ are shown once, and withdrawn advisories are left out.
 RustSec also publishes informational advisories, for a crate that is
 unmaintained, unsound, or the subject of a notice. As in `cargo audit`, they
 are warnings, not vulnerabilities: they do not set the `▲` marker or count as
-vulnerabilities. The detail panel lists them under **Warnings**, labelled by
-kind, such as `unmaintained`, below any **Vulnerabilities**.
+vulnerabilities. The detail panel counts them apart, as
+`! 1 warning`, labelled by kind, such as `unmaintained`, below any
+vulnerabilities.
 
 Guget sends OSV a package's name and installed version only when it knows
 the package came from the ecosystem's public registry. A package from a
@@ -1392,7 +1424,7 @@ your NuGet sources. The package name in the detail panel links to the
 package's public page only for a package from the public registry.
 
 When Guget does not check a package's advisories, the detail panel shows
-**Vulnerabilities not checked** and the reason, such as `Not checked:
-registry.example.com is not PyPI`. The row's marker does not change, so a
+`? vulnerabilities not checked` and the reason, such as
+`registry.example.com is not PyPI`. The row's marker does not change, so a
 `✓` row can still be unchecked. An npm dependency without a lockfile has no
 installed version to check, and its detail panel says nothing about it.

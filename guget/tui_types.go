@@ -291,6 +291,9 @@ type packagePanel struct {
 type detailPanel struct {
 	sectionBase // baseWidth=50, minWidth=10
 	vp          viewport.Model
+	// head is the rows above vp: the package's name and source, which
+	// stay while the content scrolls.
+	head []string
 }
 
 type logPanel struct {

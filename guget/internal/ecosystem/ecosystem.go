@@ -330,6 +330,12 @@ type Advisory struct {
 // an informational notice.
 func (a Advisory) Vulnerability() bool { return a.Informational == "" }
 
+// Same reports whether a and b are the same advisory: by ID, by URL, or
+// for advisories with neither by title.
+func (a Advisory) Same(b Advisory) bool {
+	return a.ID != "" && a.ID == b.ID || a.URL != "" && a.URL == b.URL || a.ID == "" && a.URL == "" && a.Title != "" && a.Title == b.Title
+}
+
 // Adapter is one ecosystem's implementation.
 type Adapter interface {
 	ID() ID

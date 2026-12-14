@@ -204,8 +204,7 @@ func TestTUIUpdateInRangeWaitsForR(t *testing.T) {
 		t.Errorf("the row and the footer do not say the move waits:\n%s", frame)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(m.packages.rows[rowNamed(t, m, "serde")]))), " ")
-	for _, want := range []string{"Lockfile behind: waits for r", "Nothing ran yet. serde 1.0.200 is inside the requested range, so only Cargo.lock moves; the manifest stays as written.",
-		"Press r to restore the project with cargo update -p serde@1.0.193 --precise 1.0.200 && cargo update --workspace && cargo fetch, which makes the move."} {
+	for _, want := range []string{"Cargo.toml 1.0.190", "Cargo.lock 1.0.193 → 1.0.200 on r"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("the detail panel lacks %q:\n%s", want, detail)
 		}

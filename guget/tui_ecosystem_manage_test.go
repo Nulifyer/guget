@@ -407,7 +407,7 @@ func TestDetailShowsWhatTheRegistrySaysOnce(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	frame := text.Strip(m.Render().Content)
-	for _, want := range []string{"A library for user interfaces.", "Authors", "Meta", "License", "MIT", "Repository"} {
+	for _, want := range []string{"A library for user interfaces.", "MIT · Meta", "gitlab.example"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("detail lacks %q:\n%s", want, frame)
 		}

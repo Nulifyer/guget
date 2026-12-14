@@ -549,6 +549,12 @@ func resolvedDependency(ref Ref) ecosystem.Dependency {
 	return d
 }
 
+// CurrentVersion is the version ref's declaration is at: what a row of it
+// alone has as Current.
+func CurrentVersion(ref Ref) string {
+	return versionOf(resolvedDependency(ref), ref.Project.Adapter.Versioning()).current
+}
+
 func versionOf(dep ecosystem.Dependency, v ecosystem.Versioning) refVersion {
 	floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held, Constraints: dep.Constraints}
 	if dep.Role == ecosystem.RoleVendored {

@@ -186,7 +186,7 @@ func TestInformationalAdvisoryRowIsNotVulnerableInTheTUI(t *testing.T) {
 	m.ctx.Width, m.ctx.Height = 140, 40
 	m.relayout()
 	detail := text.Strip(m.renderEcoDetail(row))
-	if strings.Contains(detail, "Vulnerabilities") || !strings.Contains(detail, "Warnings in 0.2.14") ||
+	if strings.Contains(detail, "▲") || !strings.Contains(detail, "! 1 warning") ||
 		!strings.Contains(detail, "unmaintained RUSTSEC-2024-0375") {
 		t.Errorf("detail:\n%s", detail)
 	}

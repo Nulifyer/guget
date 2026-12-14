@@ -353,7 +353,7 @@ func (p *packagePanel) Draw(r ui.Rect) string {
 
 		// icon
 		icon := row.statusStyle().Render(row.statusIcon())
-		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.queuedReason(row) != "" || m.ctx.Saving && m.isUpdating(row)) {
+		if row.rule == nil && (row.model().Status() == model.StatusLoading || m.hasQueued(row) || m.ctx.Saving && m.isUpdating(row)) {
 			// A row still waiting for its data or its queued action turns
 			// with the footer's spinner, and so does a row whose update is
 			// being saved, from the key press on: an update that MSBuild
@@ -502,10 +502,17 @@ func (m *App) sortedPackageRows(rows []packageRow) []packageRow {
 
 func (m *App) refreshDetail() {
 	if m.packages.cursor >= len(m.packages.rows) || m.packages.rows[m.packages.cursor].rule != nil {
+		m.setDetailHead(nil)
 		m.detail.vp.SetContent("")
 		return
 	}
-	m.detail.vp.SetContent(m.renderDetail(m.packages.rows[m.packages.cursor]))
+	row := m.packages.rows[m.packages.cursor]
+	var head []string
+	if row.eco != nil {
+		head = detailHead(row.eco, max(10, m.detail.vp.Width()))
+	}
+	m.setDetailHead(head)
+	m.detail.vp.SetContent(m.renderDetail(row))
 	m.detail.vp.GotoTop()
 }
 

@@ -40,7 +40,7 @@ func TestRequestedShowsTheInstalledVersionWhenTheLockfileMovedPastIt(t *testing.
 }
 
 // A NuGet reference to a version the feed does not list, newer than every
-// version it does, is ? with "Not listed" in the detail, never ✓.
+// version it does, is ? with "not listed" in the detail, never ✓.
 func TestNuGetVersionNoSourceListsIsUnchecked(t *testing.T) {
 	m, _, _ := newActionTestApp(t, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="99.0.0" /><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Project>`)
 	m.packages.cursor = rowNamed(t, m, "A")
@@ -50,7 +50,7 @@ func TestNuGetVersionNoSourceListsIsUnchecked(t *testing.T) {
 	}
 	m.refreshDetail()
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(row))), " ")
-	if !strings.Contains(detail, "Not listed 99.0.0 is not listed by any source") {
+	if !strings.Contains(detail, "? 99.0.0 not listed") {
 		t.Fatalf("detail:\n%s", detail)
 	}
 	// u and a say the same, never "up to date".

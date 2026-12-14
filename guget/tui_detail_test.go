@@ -17,7 +17,10 @@ func detailTestProject(name, dir string, deps ...ecosystem.Dependency) *ecoProje
 		Ecosystem: ecosystem.NPM, Name: name, Tool: "npm",
 		Manifest: dir + "/package.json", Lockfile: dir + "/package-lock.json", Dependencies: deps,
 	}}
-	for range deps {
+	for i := range deps {
+		if deps[i].VersionOwner == "" { // as the adapters set it
+			deps[i].VersionOwner = p.project.Manifest
+		}
 		p.assessments = append(p.assessments, ecosystem.Assessment{Versions: npmVersions("4.13.23", "4.2.1", "4.0.5")})
 	}
 	return p
@@ -56,40 +59,19 @@ func TestMergedDivergedRowListsEachDeclaration(t *testing.T) {
 	if !row.eco.Diverged || len(row.eco.refs) != 2 {
 		t.Fatalf("row is not a diverged merge of two projects: diverged %v, refs %d", row.eco.Diverged, len(row.eco.refs))
 	}
-	detail := text.Strip(m.renderDetail(row))
-	lines := strings.Split(detail, "\n")
-	var block []string
-	for i, line := range lines {
-		if line == "Project versions" {
-			for _, l := range lines[i+1:] {
-				if strings.TrimSpace(l) == "" {
-					break
-				}
-				block = append(block, strings.Join(strings.Fields(l), " "))
-			}
-		}
-	}
-	// A line too long for the panel puts the project name on a row of its
-	// own, so compare words.
-	want := "web ^4.0.0 installed 4.0.5 api ^4.2.0 installed 4.2.1 (/w/package.json)"
-	if got := strings.Join(block, " "); got != want {
-		t.Fatalf("Project versions = %q, want %q\n%s", got, want, detail)
-	}
-	for _, firstOnly := range []string{"\nRequested\n", "\nInstalled\n", "\nDefined in\n", "\nProjects\n"} {
-		if strings.Contains(detail, firstOnly) {
-			t.Errorf("detail still describes one declaration under %q:\n%s", strings.TrimSpace(firstOnly), detail)
-		}
+	m.detail.vp.SetWidth(60)
+	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	if want := "web ^4.0.0 → ^4.13.23 at 4.0.5 package.json ^4.2.0 → ^4.13.23 at 4.2.1 api"; !strings.Contains(detail, want) {
+		t.Fatalf("detail lacks %q:\n%s", want, detail)
 	}
 
-	// At one version, the shared blocks still describe the declaration and
-	// the projects are listed with it.
+	// At one version, the projects still have a row each.
 	api.project.Dependencies[0] = behindDependency("hono", "^4.0.0", "4.0.5")
+	api.project.Dependencies[0].VersionOwner = api.project.Manifest
 	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
-	detail = text.Strip(m.renderDetail(row))
-	for _, want := range []string{"Requested\n^4.0.0", "Installed\n4.0.5", "Project versions\n"} {
-		if !strings.Contains(detail, want) {
-			t.Errorf("detail lacks %q:\n%s", want, detail)
-		}
+	detail = strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
+	if want := "web ^4.0.0 → ^4.13.23 at 4.0.5 api ^4.0.0 → ^4.13.23 at 4.0.5"; !strings.Contains(detail, want) {
+		t.Errorf("detail lacks %q:\n%s", want, detail)
 	}
 }
 
@@ -101,7 +83,7 @@ func TestDetailShowsAdapterNotes(t *testing.T) {
 	dep.Notes = []ecosystem.Note{{Label: "Override", Text: "overrides the version the workspace sets"}}
 	web := detailTestProject("web", "/w/web", dep)
 	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web}, false), "hono")
-	if detail := text.Strip(m.renderDetail(row)); !strings.Contains(detail, "Override\noverrides the version the workspace sets") {
+	if detail := text.Strip(m.renderDetail(row)); !strings.Contains(strings.Join(strings.Fields(detail), " "), "Override overrides the version the workspace sets") {
 		t.Fatalf("note is not shown:\n%s", detail)
 	}
 
@@ -135,39 +117,42 @@ func TestNuGetModelRowCarriesTheSkippedVersion(t *testing.T) {
 		t.Errorf("update %q (%v) from %q; want 2.0.0, major, from 1.0.0", o.Update, o.UpdateChange, mr.Current)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
-	if !strings.Contains(detail, "Newer version not offered 3.0.0 is not usable by every target framework of the affected projects. v shows the versions this project can use.") {
+	if !strings.Contains(detail, "a 3.0.0 major ! not net8.0") {
 		t.Errorf("detail does not explain the skipped version: %s", detail)
 	}
 }
 
 // The line under a merged row's name names every project that declares the
-// package, and every kind of declaration, not only the first project's; it
-// counts the projects when their names do not fit on one line.
+// package, or counts them when their names do not fit on one line, and says
+// what the package is for when that is the same in all of them.
 func TestMergedRowHeaderNamesEveryProject(t *testing.T) {
 	m := detailTestApp(t)
 	prod := behindDependency("hono", "^4.0.0", "4.0.5")
-	prod.Kind = "dependencies"
 	web := detailTestProject("web", "/w/web", prod)
 	dev := behindDependency("hono", "^4.0.0", "4.0.5")
-	dev.Kind = "devDependencies"
+	dev.Role = ecosystem.RoleDev
 	api := detailTestProject("api", "/w/api", dev)
 
 	row := ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
 	if len(row.eco.refs) != 2 {
 		t.Fatalf("row merges %d declarations, want 2", len(row.eco.refs))
 	}
-	if got, want := m.ecoDetailWhere(row.eco, 60), "npm · web, api · dependencies, devDependencies"; got != want {
-		t.Errorf("header = %q, want %q", got, want)
+	if got, want := ecoDetailWhere(row.eco, 60), "web, api"; got != want {
+		t.Errorf("where = %q, want %q", got, want)
 	}
-	if got, want := m.ecoDetailWhere(row.eco, 7), "npm · 2 projects · dependencies, devDependencies"; got != want {
-		t.Errorf("narrow header = %q, want %q", got, want)
+	if got, want := ecoDetailWhere(row.eco, 7), "2 projects"; got != want {
+		t.Errorf("narrow = %q, want %q", got, want)
+	}
+	web.project.Dependencies[0].Role = ecosystem.RoleDev
+	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
+	if got, want := ecoDetailWhere(row.eco, 60), "web, api · dev"; got != want {
+		t.Errorf("both dev = %q, want %q", got, want)
 	}
 }
 
-// On a merged row, the Updating text names every request u rewrites and
-// every lockfile that comes along, and Lockfile behind names the
-// declarations whose lockfile is behind, not the first project's.
-func TestMergedRowUpdatingAndLockfileBehindDescribeEveryDeclaration(t *testing.T) {
+// On a merged row, the files table has every request u rewrites, the
+// lockfile versions that are behind, and the lockfiles that come along.
+func TestMergedRowFilesDescribeEveryDeclaration(t *testing.T) {
 	m := detailTestApp(t)
 	declared := func(dir, spec string) ecosystem.Dependency {
 		dep := behindDependency("hono", spec, "4.0.5")
@@ -180,49 +165,15 @@ func TestMergedRowUpdatingAndLockfileBehindDescribeEveryDeclaration(t *testing.T
 	if len(row.eco.refs) != 2 || !row.eco.LockBehind {
 		t.Fatalf("row merges %d declarations, lockfile behind %v", len(row.eco.refs), row.eco.LockBehind)
 	}
+	m.detail.vp.SetWidth(70)
 	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
 	for _, want := range []string{
-		"Press u to rewrite ^4.0.0 and ^4.2.0 to ^4.13.23 in 2 files:",
-		"lockfiles.",
-		"api's package-lock.json still has 4.0.5, older than the requested ^4.2.0.",
+		"web ^4.0.0 → ^4.13.23 at 4.0.5",
+		"api ^4.2.0 → ^4.13.23 lock 4.0.5",
+		"2 lockfiles then",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("detail lacks %q:\n%s", want, detail)
-		}
-	}
-	for _, firstOnly := range []string{"rewrite ^4.0.0 to", "^4.0.0. Press r", "to update package-lock.json"} {
-		if strings.Contains(detail, firstOnly) {
-			t.Errorf("detail describes the first declaration only (%q):\n%s", firstOnly, detail)
-		}
-	}
-
-	// Both lockfiles behind: each is named, with one way to update them.
-	web = detailTestProject("web", "/w/web", declared("/w/web", "^4.1.0"))
-	row = ecoRowNamed(t, m.ecoRows([]*ecoProject{web, api}, true), "hono")
-	detail = strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
-	for _, want := range []string{
-		"web's package-lock.json still has 4.0.5, older than the requested ^4.1.0.",
-		"api's package-lock.json still has 4.0.5, older than the requested ^4.2.0.",
-	} {
-		if !strings.Contains(detail, want) {
-			t.Errorf("detail lacks %q:\n%s", want, detail)
-		}
-	}
-}
-
-func TestRewriteWords(t *testing.T) {
-	for _, test := range []struct {
-		rewrites []specRewrite
-		want     string
-	}{
-		{[]specRewrite{{"^1.0.0", "^2.0.0"}}, "^1.0.0 to ^2.0.0"},
-		{[]specRewrite{{"^1.0.0", "^2.0.0"}, {"~1.1.0", "^2.0.0"}}, "^1.0.0 and ~1.1.0 to ^2.0.0"},
-		{[]specRewrite{{"1.0.0", "2.0.0"}, {"^1.0.0", "^2.0.0"}}, "1.0.0 to 2.0.0 and ^1.0.0 to ^2.0.0"},
-		{[]specRewrite{{"1", "4"}, {"2", "4"}, {"3", "4"}, {"5", "4"}}, "4 requests to 4"},
-		{[]specRewrite{{"1", "4"}, {"2", "5"}, {"3", "4"}}, "3 requests"},
-	} {
-		if got := rewriteWords(test.rewrites); got != test.want {
-			t.Errorf("rewriteWords(%v) = %q, want %q", test.rewrites, got, test.want)
 		}
 	}
 }

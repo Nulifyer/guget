@@ -36,17 +36,17 @@ func TestInstalledVersionTheFrameworksCannotUseIsFlagged(t *testing.T) {
 		t.Fatalf("C, on a version the feed does not list: unusable=%+v", c.eco.Unusable)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(a))), " ")
-	if !strings.Contains(detail, "Installed version not usable 3.0.0 is not usable by every target framework of the affected projects. v marks the versions that do.") {
+	if !strings.Contains(detail, "! 3.0.0 not usable by net8.0") {
 		t.Fatalf("selected project detail: %s", detail)
 	}
-	if detail := text.Strip(m.renderEcoDetail(selected["B"])); strings.Contains(detail, "Installed version not usable") {
+	if detail := text.Strip(m.renderEcoDetail(selected["B"])); strings.Contains(detail, "not usable") {
 		t.Fatalf("B gained the note:\n%s", detail)
 	}
 
 	// All Projects marks the row too.
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
-	if a := rows()["A"]; a.statusIcon() != "!" || !strings.Contains(text.Strip(m.renderEcoDetail(a)), "Installed version not usable") {
+	if a := rows()["A"]; a.statusIcon() != "!" || !strings.Contains(text.Strip(m.renderEcoDetail(a)), "not usable") {
 		t.Fatalf("All Projects A: icon=%q", a.statusIcon())
 	}
 }
@@ -66,7 +66,7 @@ func TestInstalledVersionNpmOnlyWarnsAboutKeepsItsStatus(t *testing.T) {
 		t.Errorf("status icon %q: npm installs the version with a warning", icon)
 	}
 	detail := strings.Join(strings.Fields(text.Strip(m.renderDetail(row))), " ")
-	if want := "Installed with a warning " + reason + " npm installs it anyway, with a warning."; !strings.Contains(detail, want) {
+	if want := "! 2.0.0 installs with a warning " + strings.TrimSuffix(reason, "."); !strings.Contains(detail, want) {
 		t.Errorf("detail lacks %q:\n%s", want, detail)
 	}
 	if strings.Contains(detail, "not usable") {

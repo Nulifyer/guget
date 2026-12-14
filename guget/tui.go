@@ -998,15 +998,15 @@ func (m *App) resizeFocused(delta int) {
 	lw := m.layoutWidth()
 	switch m.focus {
 	case focusProjects:
-		maxW := lw - (m.detail.baseWidth + m.detail.widthOffset) - borders - minW
+		maxW := lw - (m.detailBaseWidth() + m.detail.widthOffset) - borders - minW
 		adjustOffset(&m.projects.widthOffset, delta, m.projects.baseWidth, minW, maxW)
 	case focusPackages:
 		maxW := lw - (m.projects.baseWidth + m.projects.widthOffset) - borders - minW
-		adjustOffset(&m.detail.widthOffset, -delta, m.detail.baseWidth, minW, maxW)
+		adjustOffset(&m.detail.widthOffset, -delta, m.detailBaseWidth(), minW, maxW)
 		m.refreshDetail()
 	case focusDetail:
 		maxW := lw - (m.projects.baseWidth + m.projects.widthOffset) - borders - minW
-		adjustOffset(&m.detail.widthOffset, delta, m.detail.baseWidth, minW, maxW)
+		adjustOffset(&m.detail.widthOffset, delta, m.detailBaseWidth(), minW, maxW)
 		m.refreshDetail()
 	case focusLog:
 		// ] makes the log taller, [ shorter, within the room the terminal

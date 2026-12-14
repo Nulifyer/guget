@@ -56,48 +56,42 @@ func TestLongRequestDoesNotHideAvailable(t *testing.T) {
 
 	m.selectPackageByName("A")
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(selectedRow(m)))), " ")
-	if !strings.Contains(detail, "Requested "+longRequest) {
+	if !strings.Contains(detail, longRequest) {
 		t.Fatalf("detail lacks the full request: %s", detail)
 	}
 }
 
-// In a narrow detail panel a long project file name or request used to wrap
-// to column 0, under the section heading. Both now stay inside the panel,
-// the request indented under its project.
-func TestProjectVersionsStayIndentedInANarrowPanel(t *testing.T) {
+// In a narrow detail panel a long project file name or request stays
+// inside the panel, the request indented under its file.
+func TestLongRequestsStayIndentedInANarrowPanel(t *testing.T) {
 	initTheme("auto-dark", false)
-	project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="` + longRequest + `"/><PackageReference Include="B" Version="1.0.0"/></ItemGroup></Project>`
+	project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="` + longRequest + `"/></ItemGroup></Project>`
 	m, _, _ := newActionTestAppFiles(t, map[string]string{"OtherWithALongerProjectName.csproj": project}, actionTestPackages())
 	m.projects.cursor = 0
 	m.rebuildPackageRows()
 	m.selectPackageByName("A")
 	for _, width := range []int{21, 31, 46} {
-		m.detail.vp.SetWidth(width)
-		block := strings.Split(strings.TrimRight(text.Strip(m.renderEcoDeclarations(selectedRow(m).eco)), "\n"), "\n")
-		if block[0] != "Project versions" || len(block) < 3 {
-			t.Fatalf("width %d: %q", width, block)
-		}
-		if !strings.HasPrefix(block[1], "OtherWithALonger") || strings.HasPrefix(block[1], " ") {
-			t.Fatalf("width %d: project row %q", width, block[1])
-		}
-		for _, line := range block[2:] {
-			if !strings.HasPrefix(line, "  ") {
-				t.Fatalf("width %d: request row at column 0: %q in %q", width, line, block)
-			}
-		}
-		for _, line := range block {
+		var block []string
+		for _, line := range m.detailFiles(selectedRow(m), width) {
+			block = append(block, text.Strip(line))
 			if text.StringWidth(line) > width {
 				t.Fatalf("width %d: row is %d cells: %q", width, text.StringWidth(line), line)
 			}
 		}
-		if joined := strings.ReplaceAll(strings.Join(block[2:], ""), " ", ""); joined != strings.ReplaceAll(longRequest, " ", "") {
-			t.Fatalf("width %d: request rows %q", width, block[2:])
+		name := 0
+		for name < len(block) && !strings.HasPrefix(block[name], " ") {
+			name++
 		}
-	}
-	// A short request still sits beside its project.
-	m.selectPackageByName("B")
-	m.detail.vp.SetWidth(46)
-	if block := text.Strip(m.renderEcoDeclarations(selectedRow(m).eco)); !strings.Contains(block, "  OtherWithALongerP... 1.0.0") {
-		t.Fatalf("short request layout: %q", block)
+		if got := strings.Join(block[:name], ""); got != "OtherWithALongerProjectName.csproj" {
+			t.Fatalf("width %d: file row %q", width, got)
+		}
+		for _, line := range block[name:] {
+			if !strings.HasPrefix(line, "  ") {
+				t.Fatalf("width %d: request row at column 0: %q in %q", width, line, block)
+			}
+		}
+		if joined := strings.ReplaceAll(strings.Join(block[name:], ""), " ", ""); !strings.Contains(joined, strings.ReplaceAll(longRequest, " ", "")) {
+			t.Fatalf("width %d: request rows %q", width, block[name:])
+		}
 	}
 }

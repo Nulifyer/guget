@@ -178,7 +178,7 @@ func TestConditionalReferenceIsJudgedByItsOwnFrameworks(t *testing.T) {
 			t.Fatalf("row %+v", row.eco)
 		}
 		dep := row.eco.refs[0].project.project.Dependencies[row.eco.refs[0].index]
-		if !slices.ContainsFunc(dep.Notes, func(n ecosystem.Note) bool { return n.Label == "Condition" && n.Text == "declared for net8.0 only" }) {
+		if !slices.ContainsFunc(dep.Notes, func(n ecosystem.Note) bool { return n.Label == "Condition" && n.Text == "net8.0 only" }) {
 			t.Fatalf("notes %+v", dep.Notes)
 		}
 		m.HandleEvent(ctrl('u'))

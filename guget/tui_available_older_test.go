@@ -33,7 +33,7 @@ func TestPreviewReferenceIsNotOfferedAnOlderStable(t *testing.T) {
 				t.Fatalf("blockers of a version that is not an update: %v", row.eco.Blockers)
 			}
 			detail := text.Strip(m.renderEcoDetail(row))
-			if strings.Contains(detail, "Newer version not offered") || strings.Contains(detail, "Press u") {
+			if strings.Contains(detail, "→") || !strings.Contains(detail, "✓ up to date") {
 				t.Fatalf("detail offers an older version:\n%s", detail)
 			}
 		})

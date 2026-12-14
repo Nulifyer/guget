@@ -3,69 +3,69 @@ package main
 import (
 	"strings"
 	"testing"
+
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
-// The detail panel's Updating text names every file u edits and, for a
-// pin, says the key asks first: on All Projects as in a project.
-func TestDetailUpdateTextNamesEveryFileAndThePin(t *testing.T) {
+// selectedDetail is the detail of the row named name, with its runs of
+// blanks collapsed.
+func selectedDetail(t *testing.T, m *App, name string) string {
+	t.Helper()
+	m.detail.vp.SetWidth(70)
+	return strings.Join(strings.Fields(text.Strip(m.renderDetail(m.packages.rows[rowNamed(t, m, name)]))), " ")
+}
+
+// The files table has every declaration u edits with its old and new
+// request and, for a pin, the key's row says that it moves: on All
+// Projects as in a project.
+func TestDetailFilesNameEveryDeclarationAndThePin(t *testing.T) {
 	m, root := newEcoFilesApp(t, map[string]string{
 		"a-pinned/Cargo.toml": "[package]\nname = \"pinned\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"=1.0.0\"\n",
 		"b-free/Cargo.toml":   "[package]\nname = \"free\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1.0.0\"\n",
 	}, map[string][]string{"serde": {"2.0.0", "1.5.0", "1.0.0"}})
-	explain := func(projectKey string) string {
+	detail := func(projectKey string) string {
 		m.selectProjectByKey(projectKey)
 		m.rebuildPackageRows()
-		row := m.packages.rows[rowNamed(t, m, "serde")]
-		p := row.eco.project()
-		got := m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])
-		return strings.Join(strings.Fields(got), " ")
+		return selectedDetail(t, m, "serde")
 	}
 
-	all := explain("")
-	for _, want := range []string{"in 2 files: a-pinned/Cargo.toml, b-free/Cargo.toml.", "asks first, with Cancel focused", "exact pin =1.0.0 in pinned"} {
+	all := detail("")
+	for _, want := range []string{"2.0.0 major moves pin", "pinned =1.0.0 → =2.0.0 pinned", "free 1.0.0 → 2.0.0"} {
 		if !strings.Contains(all, want) {
-			t.Errorf("All Projects text lacks %q:\n%s", want, all)
+			t.Errorf("All Projects detail lacks %q:\n%s", want, all)
 		}
 	}
-
-	pinned := explain(ecoProjectKey(ecoProjectAt(t, m, root, "a-pinned/Cargo.toml")))
-	if !strings.Contains(pinned, "Only Cargo.toml changes.") || !strings.Contains(pinned, "the exact pin =1.0.0.") {
-		t.Errorf("pinned project text:\n%s", pinned)
+	pinned := detail(ecoProjectKey(ecoProjectAt(t, m, root, "a-pinned/Cargo.toml")))
+	for _, want := range []string{"pinned pinned u a 2.0.0 major moves pin", "Cargo.toml =1.0.0 → =2.0.0"} {
+		if !strings.Contains(pinned, want) {
+			t.Errorf("pinned project detail lacks %q:\n%s", want, pinned)
+		}
 	}
-	free := explain(ecoProjectKey(ecoProjectAt(t, m, root, "b-free/Cargo.toml")))
-	if !strings.Contains(free, "Only Cargo.toml changes.") || strings.Contains(free, "asks first") {
-		t.Errorf("free project text:\n%s", free)
+	free := detail(ecoProjectKey(ecoProjectAt(t, m, root, "b-free/Cargo.toml")))
+	if !strings.Contains(free, "Cargo.toml 1.0.0 → 2.0.0") || strings.Contains(free, "pin") {
+		t.Errorf("free project detail:\n%s", free)
 	}
 }
 
-// An update the package manager makes in the lockfile alone says so: the
-// lockfile moves and the manifest keeps its requirement. u's target stays
-// inside the requirement here because serde 2.0.0 needs a newer Rust; the
-// move waits for r. The text does not offer a's 2.0.0, which this project's
-// Rust cannot build.
-func TestDetailUpdateTextSaysALockfileMoveKeepsTheManifest(t *testing.T) {
+// An update the package manager makes in the lockfile alone moves the
+// lockfile's version and keeps the manifest's request. u's target stays
+// inside the requirement here because serde 2.0.0 needs a newer Rust.
+func TestDetailFilesShowALockfileMoveKeepsTheManifest(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"Cargo.toml": moveManifest,
 		"Cargo.lock": moveLock,
 	}, map[string][]string{"serde": {"2.0.0~x", "1.0.200", "1.0.193", "1.0.190"}})
-	row := m.packages.rows[rowNamed(t, m, "serde")]
-	p := row.eco.project()
-	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
-	for _, want := range []string{
-		"Press u to move Cargo.lock to 1.0.200 with the next r; Cargo.toml stays 1.0.190.",
-	} {
+	got := selectedDetail(t, m, "serde")
+	for _, want := range []string{"u 1.0.200 patch", "a 2.0.0 major ! not", "Cargo.toml 1.0.190 Cargo.lock 1.0.193 → 1.0.200 then r"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("text lacks %q:\n%s", want, got)
+			t.Errorf("detail lacks %q:\n%s", want, got)
 		}
-	}
-	if strings.Contains(got, "u to rewrite") || strings.Contains(got, "a to rewrite") {
-		t.Errorf("text says u rewrites the manifest, or offers a's unusable version:\n%s", got)
 	}
 }
 
-// pnpm's install loads the project's .pnpmfile.cjs, and the Updating text
-// says so where it names the command r runs.
-func TestDetailUpdateTextNamesThePnpmfile(t *testing.T) {
+// pnpm's install loads the project's .pnpmfile.cjs, and the lockfile's row
+// says so.
+func TestDetailFilesNameThePnpmfile(t *testing.T) {
 	m, _ := newEcoFilesApp(t, map[string]string{
 		"web/package.json":   `{"name":"web","packageManager":"pnpm@9.0.0","dependencies":{"lodash":"^4.17.20"}}`,
 		"web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
@@ -73,10 +73,7 @@ func TestDetailUpdateTextNamesThePnpmfile(t *testing.T) {
 	}, map[string][]string{"lodash": {"5.0.0", "4.17.21", "4.17.20"}})
 	m.selectProjectByKey("")
 	m.rebuildPackageRows()
-	row := m.packages.rows[rowNamed(t, m, "lodash")]
-	p := row.eco.project()
-	got := strings.Join(strings.Fields(m.ecoUpdateExplanation(row.eco, p, p.project.Dependencies[row.eco.refs[0].index])), " ")
-	if !strings.Contains(got, "pnpm runs the project's web/.pnpmfile.cjs to do it.") {
-		t.Errorf("text does not name the pnpmfile:\n%s", got)
+	if got := selectedDetail(t, m, "lodash"); !strings.Contains(got, "runs web/.pnpmfile.cjs") {
+		t.Errorf("detail does not name the pnpmfile:\n%s", got)
 	}
 }

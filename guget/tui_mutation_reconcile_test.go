@@ -101,6 +101,7 @@ func TestUnrelatedFullReloadPreservesSelectedDetailScroll(t *testing.T) {
 	packages := actionTestPackages()
 	packages[0].description = strings.Repeat("package description ", 500)
 	m, messages, path := newActionTestAppFeed(t, "", packages)
+	m.HandleEvent(ui.ResizeEvent{Width: 140, Height: 12})
 	m.selectPackageByName("A")
 	m.refreshDetail()
 	deadline := time.After(5 * time.Second)
@@ -113,8 +114,8 @@ func TestUnrelatedFullReloadPreservesSelectedDetailScroll(t *testing.T) {
 		}
 	}
 	m.refreshDetail()
-	m.detail.vp.SetYOffset(5)
-	if m.detail.vp.YOffset() != 5 {
+	m.detail.vp.SetYOffset(3)
+	if m.detail.vp.YOffset() != 3 {
 		t.Fatal("fixture has insufficient detail content")
 	}
 	data, err := os.ReadFile(path)
@@ -124,7 +125,7 @@ func TestUnrelatedFullReloadPreservesSelectedDetailScroll(t *testing.T) {
 	mustWriteFile(t, path, strings.Replace(string(data), `Include="B" Version="1.0.0"`, `Include="B" Version="2.0.0"`, 1))
 	m.requestReload(reloadRequestedMsg{automatic: true, paths: []string{path}})
 	finishActionReload(t, m, messages)
-	if selectedActionPackage(m) != "A" || m.detail.vp.YOffset() != 5 {
+	if selectedActionPackage(m) != "A" || m.detail.vp.YOffset() != 3 {
 		t.Fatalf("selection=%s offset=%d", selectedActionPackage(m), m.detail.vp.YOffset())
 	}
 }

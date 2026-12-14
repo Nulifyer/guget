@@ -523,12 +523,9 @@ func FixedVersion(v ecosystem.Versioning, advisories []ecosystem.Advisory) (fixe
 // the registry then says nothing about the others either, or when no
 // such version is published.
 func FixedInVersions(v ecosystem.Versioning, current string, advisories []ecosystem.Advisory, versions []ecosystem.PublishedVersion) string {
-	same := func(a, b ecosystem.Advisory) bool {
-		return a.ID != "" && a.ID == b.ID || a.URL != "" && a.URL == b.URL || a.ID == "" && a.URL == "" && a.Title != "" && a.Title == b.Title
-	}
 	carries := func(pv ecosystem.PublishedVersion) bool {
 		for _, a := range advisories {
-			if a.Vulnerability() && slices.ContainsFunc(pv.Advisories, func(b ecosystem.Advisory) bool { return same(a, b) }) {
+			if a.Vulnerability() && slices.ContainsFunc(pv.Advisories, a.Same) {
 				return true
 			}
 		}

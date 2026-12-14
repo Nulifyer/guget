@@ -28,13 +28,13 @@ func TestDetailExplainsANewerVersionTheUpdateTargetSkips(t *testing.T) {
 	m := visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net9.0")
 	row := selectedRow(m)
 	detail := text.Strip(m.renderEcoDetail(row))
-	if row.statusIcon() != "✓" || !strings.Contains(detail, "Newer version not offered") || !strings.Contains(detail, "2.0.0 is not usable") {
+	if row.statusIcon() != "✓" || !strings.Contains(strings.Join(strings.Fields(detail), " "), "a 2.0.0 major ! not net8.0") {
 		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), detail)
 	}
 
 	// An update with a newer stable version beyond it (⇑) gets the same note.
 	m = visibilityApp(t, UpdateTargetCompatibleStable, "1.0.0", "2.0.0@net8.0", "3.0.0@net9.0")
-	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(text.Strip(m.renderEcoDetail(row)), "3.0.0 is not usable") {
+	if row := selectedRow(m); row.statusIcon() != "⇑" || !strings.Contains(strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(row))), " "), "a 3.0.0 major ! not net8.0") {
 		t.Fatalf("icon %s detail:\n%s", row.statusIcon(), text.Strip(m.renderEcoDetail(row)))
 	}
 
@@ -94,7 +94,7 @@ func TestPackagesFooterIsTheSameInAllProjects(t *testing.T) {
 		if !slices.Equal(single, all) {
 			t.Fatalf("%s: All Projects footer %v differs from a project's %v", policy, all, single)
 		}
-		for _, want := range []kv{{"u/U", "update/all projects"}, {"a/A", "stable/all projects"}, {"r/R", "restore/all"}} {
+		for _, want := range []kv{{"u/U", "update/all"}, {"a/A", "stable/all"}, {"r/R", "restore/all"}} {
 			if !slices.Contains(all, want) {
 				t.Fatalf("%s footer lacks %v: %v", policy, want, all)
 			}
@@ -190,23 +190,23 @@ func TestCtrlAQuestionSaysWhatWillNotRestore(t *testing.T) {
 }
 
 // When a's version is one the project's frameworks cannot use, nothing
-// steers to a: the status line, Newer version not offered, and Updating
-// point to v. When a writes it all the same, the status says which
+// steers to a: its row warns, the files keep their version, and the status
+// line points to v. When a writes it all the same, the status says which
 // framework cannot use it.
 func TestUnusableStableVersionPointsToV(t *testing.T) {
 	m, messages, path := newActionTestAppFeed(t, netProject("A", "1.0.0"), []goldenFeedPackage{testFeedPackage("A", "1.0.0", "2.0.0@net9.0")})
 	m.selectPackageByName("A")
 	detail := strings.Join(strings.Fields(text.Strip(m.renderEcoDetail(selectedRow(m)))), " ")
 	for _, want := range []string{
-		"2.0.0 is not usable by every target framework of the affected projects. v shows the versions this project can use.",
-		"Updating v shows the versions this project can use. Only App.csproj changes.",
+		"a 2.0.0 major ! not net8.0",
+		"App.csproj 1.0.0",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("detail lacks %q:\n%s", want, detail)
 		}
 	}
-	if strings.Contains(detail, "Press a") || strings.Contains(detail, "a to rewrite") {
-		t.Errorf("detail names a:\n%s", detail)
+	if strings.Contains(detail, "→") {
+		t.Errorf("the files show a version the project cannot use:\n%s", detail)
 	}
 	if m.updatePackage(false, scopeSelected) != nil || m.ctx.StatusLine != "Nothing newer for A; v shows the versions this project can use" {
 		t.Fatalf("u status %q", m.ctx.StatusLine)

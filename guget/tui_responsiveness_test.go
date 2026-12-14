@@ -516,16 +516,16 @@ func TestShortPickerKeepsSelectedRowVisible(t *testing.T) {
 
 func TestNarrowLayoutKeepsPackageNamesReadable(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
-	for _, width := range []int{100, 120, 140} {
+	for _, width := range []int{120, 140, 160, 200} {
 		m.ctx.Width = width
 		left, mid, right := m.panelWidths()
 		if mid < 40 || left < 10 || right < 10 || left+mid+right != width {
 			t.Fatalf("terminal=%d, panels=%d/%d/%d", width, left, mid, right)
 		}
 	}
-	// Below 100 columns two panels show: Projects and the list, or with
+	// Below 120 columns two panels show: Projects and the list, or with
 	// the detail focused, the list and the detail.
-	for _, width := range []int{80, 90, 99} {
+	for _, width := range []int{80, 99, 100, 119} {
 		m.ctx.Width = width
 		m.focus = focusPackages
 		left, mid, right := m.panelWidths()
@@ -554,7 +554,7 @@ func TestHelpDescriptionsWrapInsideViewport(t *testing.T) {
 
 // A window snapped to half a 1280-pixel screen is 77 columns: the panels
 // shrink to fit rather than ask for a larger terminal, and every line fits.
-// Below 100 columns the detail shows on demand.
+// Below 120 columns the detail shows on demand.
 func TestNarrowTerminalShowsThePanels(t *testing.T) {
 	m, _ := newMixedEcosystemApp(t)
 	for _, width := range []int{70, 77} {
@@ -594,17 +594,17 @@ func TestNarrowTerminalShowsAvailableAndDetailOnDemand(t *testing.T) {
 	m.focus = focusPackages
 	m.relayout()
 	frame := text.Strip(m.Render().Content)
-	if !strings.Contains(frame, "Available") || strings.Contains(frame, "Package Detail") || !strings.Contains(frame, "Projects") {
+	if !strings.Contains(frame, "Available") || strings.Contains(frame, "App.csproj  1.0.0 → 2.0.0") || !strings.Contains(frame, "Projects") {
 		t.Fatalf("packages focused:\n%s", frame)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	frame = text.Strip(m.Render().Content)
-	if m.focus != focusDetail || !strings.Contains(frame, "Package Detail") || strings.Contains(frame, "Projects") || !strings.Contains(frame, "Available") {
+	if m.focus != focusDetail || !strings.Contains(frame, "App.csproj  1.0.0 → 2.0.0") || strings.Contains(frame, "Projects") || !strings.Contains(frame, "Available") {
 		t.Fatalf("enter did not show the detail:\n%s", frame)
 	}
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyTab}))
 	frame = text.Strip(m.Render().Content)
-	if !strings.Contains(frame, "Projects") || strings.Contains(frame, "Package Detail") {
+	if !strings.Contains(frame, "Projects") || strings.Contains(frame, "App.csproj  1.0.0 → 2.0.0") {
 		t.Fatalf("tab from the detail:\n%s", frame)
 	}
 	// Esc leaves the detail for the package list, as it closes the other
@@ -613,7 +613,7 @@ func TestNarrowTerminalShowsAvailableAndDetailOnDemand(t *testing.T) {
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))
 	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEscape}))
 	frame = text.Strip(m.Render().Content)
-	if m.focus != focusPackages || !strings.Contains(frame, "Projects") || strings.Contains(frame, "Package Detail") {
+	if m.focus != focusPackages || !strings.Contains(frame, "Projects") || strings.Contains(frame, "App.csproj  1.0.0 → 2.0.0") {
 		t.Fatalf("esc from the detail: focus %v\n%s", m.focus, frame)
 	}
 }
@@ -636,7 +636,7 @@ func TestEscLeavesTheFullScreenLog(t *testing.T) {
 	if m.ctx.LogFull || !m.ctx.ShowLogs {
 		t.Fatalf("esc: full %v shown %v, want the log panel", m.ctx.LogFull, m.ctx.ShowLogs)
 	}
-	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "Package Detail") {
+	if frame := text.Strip(m.Render().Content); !strings.Contains(frame, "App.csproj  1.0.0 → 2.0.0") {
 		t.Fatalf("the panels did not come back:\n%s", frame)
 	}
 
