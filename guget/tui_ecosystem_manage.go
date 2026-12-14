@@ -65,9 +65,11 @@ type ecoTreeReadyMsg struct {
 	summary string
 }
 
-// ecoPackageKey names one package of one registry in the cache.
+// ecoPackageKey names one package of one registry in the cache, as one
+// project sees it: the project's sources decide the versions when source is
+// empty, and its platforms decide which of them it can use.
 func ecoPackageKey(p *ecoProject, source, name string) string {
-	return string(p.project.Ecosystem) + "\x00" + source + "\x00" + strings.ToLower(name)
+	return string(p.project.Ecosystem) + "\x00" + source + "\x00" + strings.ToLower(name) + "\x00" + p.project.Manifest
 }
 
 // ecoPackageWarning is the log line for a failed lookup of key's package:
@@ -75,8 +77,8 @@ func ecoPackageKey(p *ecoProject, source, name string) string {
 // The registry's error often starts with the package's name, which the
 // line already says.
 func ecoPackageWarning(key, problem string) string {
-	parts := strings.SplitN(key, "\x00", 3)
-	if len(parts) != 3 {
+	parts := strings.Split(key, "\x00")
+	if len(parts) != 4 {
 		return "package data for " + strings.ReplaceAll(key, "\x00", " ") + ": " + problem
 	}
 	eco, source, name := parts[0], parts[1], parts[2]
@@ -118,7 +120,7 @@ func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, from, name, key stri
 // ensureEcoPackage fetches a package's registry data for the detail panel
 // once, in the background.
 func (m *App) ensureEcoPackage(p *ecoProject, dep ecosystem.Dependency) {
-	if m.send == nil || dep.Source == "" {
+	if m.send == nil || !model.FromRegistry(dep) {
 		return
 	}
 	key := ecoPackageKey(p, dep.Source, dep.Name)
@@ -142,7 +144,7 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 	}
 	key := ecoPackageKey(p, source, name)
 	if from != "" {
-		key = ecoPackageKey(p, "from "+from+"\x00"+source, name)
+		key = ecoPackageKey(p, strings.TrimSpace("from "+from+" "+source), name)
 	}
 	if info := m.cachedEcoPackage(key); info != nil {
 		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p}, *info)
@@ -246,7 +248,7 @@ func (m *App) ecoPackageInfo(row packageRow) *ecosystem.PackageInfo {
 // ecoLookupRefusal explains why v, t, or n cannot ask a registry about the
 // row's package, or "".
 func ecoLookupRefusal(row packageRow) string {
-	if row.eco.Dep.Source == "" {
+	if !model.FromRegistry(row.eco.Dep) {
 		return row.name + " comes from no registry Guget can ask (a workspace package, a path, or a repository)"
 	}
 	return ""
