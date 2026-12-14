@@ -56,6 +56,23 @@ func (m *Mapping) SourcesFor(packageID string) []string {
 	return matched
 }
 
+// Names reports whether a pattern other than a bare "*" matches packageID:
+// the configuration names the package, or the family it belongs to.
+func (m *Mapping) Names(packageID string) bool {
+	if !m.configured() {
+		return false
+	}
+	id := strings.ToLower(strings.TrimSpace(packageID))
+	for _, entry := range m.entries {
+		for _, pattern := range entry.patterns {
+			if patternStrength(id, pattern) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Patterns returns the patterns mapped to a source name, as configured.
 func (m *Mapping) Patterns(source string) []string {
 	if m == nil {

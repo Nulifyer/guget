@@ -451,6 +451,12 @@ last row names them: `Still searching corp...`. Their results join the list
 as they arrive, and the selected result stays selected. Typing a new query
 stops the sources still searching the old one.
 
+An Azure DevOps feed with nuget.org as an upstream source shows what nuget.org
+finds at once, with a spinner in place of each version. The feed then confirms
+each package: the version shown is the newest one the feed serves, and a
+package it does not have leaves the list. See [Azure DevOps
+feeds](sources.md#azure-devops-feeds).
+
 NuGet results show the newest stable version. Press `Ctrl+T` in the search
 dialog to include prereleases; the title shows `+prerelease` while they are
 included. They are included from the start when the

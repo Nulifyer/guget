@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -385,11 +386,16 @@ func (g *ecoSearchGroup) streams(source string) (ecosystem.StreamingSearcher, bo
 	return searcher, ok
 }
 
+// resultKey identifies a package on one source of the project's ecosystem.
+func (p *ecoProject) resultKey(r ecosystem.SearchResult) string {
+	return string(p.project.Ecosystem) + "\x00" + strings.ToLower(r.Name) + "\x00" + r.Source
+}
+
 // merge appends found to results, each package once per source of the
 // ecosystem; seen holds the ones results has.
 func (g *ecoSearchGroup) merge(results []ecoSearchResult, found []ecosystem.SearchResult, seen map[string]bool) []ecoSearchResult {
 	for _, r := range found {
-		key := string(g.project.project.Ecosystem) + "\x00" + strings.ToLower(r.Name) + "\x00" + r.Source
+		key := g.project.resultKey(r)
 		if seen[key] {
 			continue
 		}
@@ -412,7 +418,7 @@ func sortExactFirst(results []ecoSearchResult, query string) {
 // ecoSearchProgress is what a streamed search found so far.
 type ecoSearchProgress struct {
 	// results are every result so far, exact name matches first, the rest
-	// in the order their sources answered.
+	// in the order they were found.
 	results []ecoSearchResult
 	// failures are the searches and sources that failed so far.
 	failures []error
@@ -425,15 +431,39 @@ type ecoSearchProgress struct {
 // ecoSearchStream is ecoSearchWith reporting as results arrive: a search
 // whose adapter reports each source as it answers
 // (ecosystem.StreamingSearcher) reports each, others report once they
-// end. report is called one call at a time; its last call is done. Every
-// report holds what the ones before it held, in the same order, followed
-// by what arrived, except that an exact name match moves first.
+// end. report is called one call at a time; its last call is done. A
+// report keeps the order of the ones before it, followed by what arrived,
+// except that an exact name match moves first; a result is gone when its
+// source turned out not to have the package.
 func ecoSearchStream(ctx context.Context, projects []*ecoProject, source, query string, limit int, prerelease bool, report func(ecoSearchProgress)) {
 	groups := ecoSearchGroups(projects)
 	var mu sync.Mutex
-	var results []ecoSearchResult
 	var failures []error
-	seen := map[string]bool{}
+	// answers are what each source of each group found so far, in the
+	// order they first answered; order is when a result was first found.
+	type answer struct {
+		group  *ecoSearchGroup
+		source string
+		found  []ecosystem.SearchResult
+	}
+	var answers []*answer
+	order := map[string]int{}
+	results := func() []ecoSearchResult {
+		var out []ecoSearchResult
+		seen := map[string]bool{}
+		for _, a := range answers {
+			out = a.group.merge(out, a.found, seen)
+		}
+		key := func(r ecoSearchResult) string { return r.project.resultKey(r.SearchResult) }
+		for _, r := range out {
+			if _, ok := order[key(r)]; !ok {
+				order[key(r)] = len(order)
+			}
+		}
+		slices.SortStableFunc(out, func(a, b ecoSearchResult) int { return cmp.Compare(order[key(a)], order[key(b)]) })
+		sortExactFirst(out, query)
+		return out
+	}
 	pending := map[*ecoSearchGroup][]ecosystem.Registry{}
 	publish := func(done bool) {
 		var names []string
@@ -445,20 +475,23 @@ func ecoSearchStream(ctx context.Context, projects []*ecoProject, source, query 
 				}
 			}
 		}
-		report(ecoSearchProgress{results: slices.Clone(results), failures: slices.Clone(failures), pending: names, done: done})
+		report(ecoSearchProgress{results: results(), failures: slices.Clone(failures), pending: names, done: done})
 	}
-	add := func(g *ecoSearchGroup, found []ecosystem.SearchResult, err error) {
+	add := func(g *ecoSearchGroup, source string, found []ecosystem.SearchResult, err error) {
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", ecoProjectName(g.project), err))
-			return
 		}
-		results = g.merge(results, found, seen)
-		sortExactFirst(results, query)
+		i := slices.IndexFunc(answers, func(a *answer) bool { return a.group == g && a.source == source })
+		if i < 0 {
+			i = len(answers)
+			answers = append(answers, &answer{group: g, source: source})
+		}
+		answers[i].found = found
 	}
 	var wg sync.WaitGroup
 	for _, g := range groups {
 		if g.err != nil {
-			add(g, nil, g.err)
+			add(g, "", nil, g.err)
 			continue
 		}
 		wg.Add(1)
@@ -470,7 +503,7 @@ func ecoSearchStream(ctx context.Context, projects []*ecoProject, source, query 
 					defer mu.Unlock()
 					pending[g] = p.Pending
 					if p.Source.URL != "" || p.Err != nil {
-						add(g, p.Results, p.Err)
+						add(g, p.Source.Name+"\x00"+p.Source.URL, p.Results, p.Err)
 					}
 					publish(false)
 				})
@@ -482,7 +515,7 @@ func ecoSearchStream(ctx context.Context, projects []*ecoProject, source, query 
 			found, err := g.search(ctx, source, query, limit, prerelease)
 			mu.Lock()
 			defer mu.Unlock()
-			add(g, found, err)
+			add(g, "", found, err)
 		}()
 	}
 	wg.Wait()

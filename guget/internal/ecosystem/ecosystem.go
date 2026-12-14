@@ -1163,6 +1163,10 @@ type SearchResult struct {
 	// NuGet source key); empty when it gives none.
 	SourceName string `json:"-"`
 	Deprecated string `json:"deprecated,omitempty"`
+	// Unconfirmed is set, in a SearchProgress of a source still pending,
+	// while the source has yet to say whether it has the package and at
+	// which version. Latest is then empty.
+	Unconfirmed bool `json:"-"`
 }
 
 // PrereleaseSearcher is a PackageManager whose search leaves prereleases
@@ -1178,18 +1182,20 @@ type PrereleaseSearcher interface {
 type StreamingSearcher interface {
 	// SearchStream searches as SearchPrerelease does, and as Search does
 	// with prerelease false, keeping the same results. It calls report
-	// first with every source it asks pending, then once for each source
-	// as it answers or fails, one call at a time, and returns once each
-	// source has. A canceled ctx ends the sources still pending, which
-	// report their failure. A search that cannot start reports only its
-	// failure.
+	// first with every source it asks pending, then for each source as it
+	// answers or fails, one call at a time, and returns once each source
+	// has. A source may report more than once: it stays pending until its
+	// last report, and each report replaces its results so far, confirming
+	// some, dropping others, or adding more. A canceled ctx ends the
+	// sources still pending, which report their failure. A search that
+	// cannot start reports only its failure.
 	SearchStream(ctx context.Context, project Project, query string, limit int, prerelease bool, report func(SearchProgress))
 }
 
 // SearchProgress is one report of a StreamingSearcher's search.
 type SearchProgress struct {
-	// Source is the source that answered, with Results the packages it
-	// found or Err why it failed; zero in the first report.
+	// Source is the source that answered, with Results every package it
+	// found so far or Err why it failed; zero in the first report.
 	Source  Registry
 	Results []SearchResult
 	Err     error

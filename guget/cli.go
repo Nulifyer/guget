@@ -1887,7 +1887,11 @@ func (r *cliRuntime) searchNuGet(ctx context.Context, inv *cliInvocation, snapsh
 			warnings = append(warnings, fmt.Sprintf("source %s unavailable: %v", source.Name, err))
 			continue
 		}
-		results, err := service.SearchOptionsContext(ctx, query, 50, prerelease)
+		results, err := service.SearchProgressContext(ctx, query, feed.SearchOptions{
+			Take:         50,
+			Prerelease:   prerelease,
+			PrivateQuery: snapshot.SourceMapping.Names(nugetconfig.WorkspaceScope, query),
+		}, nil)
 		if err != nil {
 			failed++
 			warnings = append(warnings, fmt.Sprintf("source %s search failed: %v", source.Name, err))

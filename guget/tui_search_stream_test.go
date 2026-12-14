@@ -206,3 +206,142 @@ func TestSearchShowsEachSourceAsItAnswers(t *testing.T) {
 		t.Fatalf("old search changed the new one: results %q query %q", searchNames(m), m.search.lastQuery)
 	}
 }
+
+// azureTransport answers for an Azure DevOps feed named corp whose upstream
+// is nuget.org, in place of http.DefaultTransport. nuget.org finds found,
+// "ID version"; the feed serves versions, by lowercase ID, once serve is
+// closed.
+type azureTransport struct {
+	found    []string
+	versions map[string]string
+	serve    chan struct{}
+	public   chan string // the queries nuget.org heard
+}
+
+func (a *azureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	code, body := http.StatusNotFound, ""
+	path := r.URL.Path
+	switch r.URL.Host {
+	case "pkgs.dev.azure.com":
+		if strings.HasSuffix(path, "/nuget/v3/index.json") {
+			code, body = http.StatusOK, `{"version":"3.0.0","resources":[{"@id":"https://pkgs.dev.azure.com/reg/","@type":"RegistrationsBaseUrl/3.6.0"}]}`
+			break
+		}
+		select {
+		case <-a.serve:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/reg/"), "/index.json")
+		if version, ok := a.versions[id]; ok {
+			code, body = http.StatusOK, `{"items":[{"items":[{"catalogEntry":{"id":"`+id+`","version":"`+version+`"}}]}]}`
+		}
+	case "feeds.dev.azure.com":
+		code, body = http.StatusOK, `{"upstreamSources":[{"protocol":"nuget","location":"https://api.nuget.org/v3/index.json","upstreamSourceType":"public"}]}`
+		if strings.HasSuffix(path, "/packages") {
+			body = `{"value":[]}`
+		}
+	case "api.nuget.org":
+		code, body = http.StatusOK, `{"version":"3.0.0","resources":[{"@id":"https://api.nuget.org/query","@type":"SearchQueryService/3.5.0"},{"@id":"https://api.nuget.org/reg/","@type":"RegistrationsBaseUrl/3.6.0"}]}`
+		if strings.HasPrefix(path, "/reg/") {
+			code, body = http.StatusNotFound, ""
+		}
+		if path == "/query" {
+			a.public <- r.URL.Query().Get("q")
+			var data []string
+			for _, item := range a.found {
+				id, version, _ := strings.Cut(item, " ")
+				data = append(data, `{"id":"`+id+`","version":"`+version+`"}`)
+			}
+			body = `{"data":[` + strings.Join(data, ",") + `]}`
+		}
+	}
+	return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// azureSearchApp opens a search in a project whose only source is the feed,
+// with the package source mapping given.
+func azureSearchApp(t *testing.T, a *azureTransport, mapping string) *App {
+	t.Helper()
+	isolateNuGetUser(t)
+	a.public = make(chan string, 8)
+	before := http.DefaultTransport
+	http.DefaultTransport = a
+	t.Cleanup(func() { http.DefaultTransport = before })
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/>`+
+		`<add key="corp" value="https://pkgs.dev.azure.com/acme/_packaging/corp/nuget/v3/index.json"/></packageSources>`+mapping+`</configuration>`)
+	writeCLIProject(t, root, "App", `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "name:asc", NoUpdateCheck: true})
+	m.openSearch()
+	m.search.ecoProjects, m.search.eco = m.eco.projects, ecosystem.NuGet
+	return m
+}
+
+// What nuget.org finds for an Azure feed shows at once, a spinner in place
+// of its version, until the feed says which version it serves. A package
+// the feed does not have leaves the list, and the cursor goes to the next.
+func TestSearchWaitsForTheAzureFeedsVersions(t *testing.T) {
+	a := &azureTransport{
+		found:    []string{"Widget.Json 3.0.0", "Widget.Blocked 7.0.0", "Widget.Xml 4.0.0"},
+		versions: map[string]string{"widget.json": "2.9.0", "widget.xml": "4.0.0"},
+		serve:    make(chan struct{}),
+	}
+	m := azureSearchApp(t, a, "")
+	m.search.lastQuery = "widget"
+	msg := nextSearchReport(t, m, m.search.doSearchCmd("widget"))
+	for len(m.search.ecoResults) == 0 {
+		msg = nextSearchReport(t, m, msg.next)
+	}
+	frame := text.Strip(m.search.Render())
+	spinner := text.Strip(m.ctx.Spinner.View())
+	for _, name := range []string{"Widget.Json", "Widget.Blocked", "Widget.Xml"} {
+		if !slices.ContainsFunc(strings.Split(frame, "\n"), func(line string) bool {
+			return strings.Contains(line, name) && strings.Contains(line, spinner)
+		}) {
+			t.Errorf("%s does not wait with a spinner:\n%s", name, frame)
+		}
+	}
+	if strings.Contains(frame, "3.0.0") || !strings.Contains(frame, "Still searching corp...") {
+		t.Errorf("frame before the feed answered:\n%s", frame)
+	}
+	m.search.HandleKey(ui.KeyPress(ui.Key{Code: ui.KeyDown}))
+
+	close(a.serve)
+	for msg.next != nil {
+		msg = nextSearchReport(t, m, msg.next)
+	}
+	if got := searchNames(m); !slices.Equal(got, []string{"Widget.Json", "Widget.Xml"}) {
+		t.Fatalf("results %q", got)
+	}
+	if got := m.search.ecoResults[m.search.cursor].Name; got != "Widget.Xml" {
+		t.Errorf("the cursor went to %s", got)
+	}
+	frame = text.Strip(m.search.Render())
+	if !strings.Contains(frame, "2.9.0") || strings.Contains(frame, "3.0.0") || strings.Contains(frame, "Still searching") {
+		t.Errorf("frame after the feed answered:\n%s", frame)
+	}
+}
+
+// A query the mapping names, "Acme.Secret" under Acme.*, is not sent to the
+// feed's public upstream; others are.
+func TestAzureSearchKeepsAMappedQueryFromTheUpstream(t *testing.T) {
+	a := &azureTransport{versions: map[string]string{"acme.secret": "1.0.0"}, serve: make(chan struct{})}
+	close(a.serve)
+	m := azureSearchApp(t, a, `<packageSourceMapping><packageSource key="corp"><package pattern="*"/><package pattern="Acme.*"/></packageSource></packageSourceMapping>`)
+	search := func(query string) {
+		m.search.lastQuery = query
+		msg := nextSearchReport(t, m, m.search.doSearchCmd(query))
+		for msg.next != nil {
+			msg = nextSearchReport(t, m, msg.next)
+		}
+	}
+	search("Acme.Secret")
+	if got := searchNames(m); !slices.Equal(got, []string{"Acme.Secret"}) || len(a.public) != 0 {
+		t.Errorf("results %q; nuget.org heard %d queries", got, len(a.public))
+	}
+	search("widget")
+	if len(a.public) != 1 {
+		t.Errorf("nuget.org heard %d queries for widget", len(a.public))
+	}
+}

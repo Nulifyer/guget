@@ -104,7 +104,7 @@ func (a *Adapter) SearchPrerelease(ctx context.Context, project ecosystem.Projec
 	var errs []error
 	err := a.searchEach(ctx, project, query, limit, prerelease, func(services []*feed.NugetService) {
 		answers, errs = make([][]ecosystem.SearchResult, len(services)), make([]error, len(services))
-	}, func(i int, results []ecosystem.SearchResult, err error) {
+	}, nil, func(i int, results []ecosystem.SearchResult, err error) {
 		answers[i], errs[i] = results, err
 	})
 	if err != nil {
@@ -156,6 +156,8 @@ func (a *Adapter) SearchStream(ctx context.Context, project ecosystem.Project, q
 		}
 		answered = make([]bool, len(services))
 		report(ecosystem.SearchProgress{Pending: pending()})
+	}, func(i int, results []ecosystem.SearchResult) {
+		report(ecosystem.SearchProgress{Source: asked[i], Results: results, Pending: pending()})
 	}, func(i int, results []ecosystem.SearchResult, err error) {
 		answered[i] = true
 		report(ecosystem.SearchProgress{Source: asked[i], Results: results, Err: err, Pending: pending()})
@@ -169,8 +171,9 @@ func (a *Adapter) SearchStream(ctx context.Context, project ecosystem.Project, q
 // at once. It calls asking with those sources, then answered, one call at
 // a time, as each answers: i is the source's place among them, and results
 // the packages it found that package source mapping lets it supply, each
-// once.
-func (a *Adapter) searchEach(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool, asking func([]*feed.NugetService), answered func(i int, results []ecosystem.SearchResult, err error)) error {
+// once. found, when not nil, hears what a source that has not answered yet
+// found so far (feed.NugetService.SearchProgressContext), in the same turn.
+func (a *Adapter) searchEach(ctx context.Context, project ecosystem.Project, query string, limit int, prerelease bool, asking func([]*feed.NugetService), found func(i int, results []ecosystem.SearchResult), answered func(i int, results []ecosystem.SearchResult, err error)) error {
 	s, err := a.scopeOf(project)
 	if err != nil {
 		return err
@@ -183,27 +186,41 @@ func (a *Adapter) searchEach(ctx context.Context, project ecosystem.Project, que
 	}
 	services := SearchServices(s.services, query, allows)
 	asking(services)
+	opts := feed.SearchOptions{Take: limit, Prerelease: prerelease, PrivateQuery: s.sources.Mapping.Names(s.index, query)}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for i, service := range services {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			answer, err := service.SearchOptionsContext(ctx, query, limit, prerelease)
-			var results []ecosystem.SearchResult
-			seen := make(map[string]bool)
-			for _, r := range answer {
-				key := strings.ToLower(r.ID)
-				if seen[key] || !allows(service, r.ID) {
-					continue
+			convert := func(answer []feed.SearchResult) []ecosystem.SearchResult {
+				var results []ecosystem.SearchResult
+				seen := make(map[string]bool)
+				for _, r := range answer {
+					key := strings.ToLower(r.ID)
+					if seen[key] || !allows(service, r.ID) {
+						continue
+					}
+					seen[key] = true
+					result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: service.SourceURL(), SourceName: service.SourceName(), Unconfirmed: r.Unconfirmed}
+					if r.TotalDownloads != nil {
+						result.Downloads = *r.TotalDownloads
+					}
+					results = append(results, result)
 				}
-				seen[key] = true
-				result := ecosystem.SearchResult{Name: r.ID, Description: r.Description, Latest: r.Version, Source: service.SourceURL(), SourceName: service.SourceName()}
-				if r.TotalDownloads != nil {
-					result.Downloads = *r.TotalDownloads
-				}
-				results = append(results, result)
+				return results
 			}
+			var progress func([]feed.SearchResult)
+			if found != nil {
+				progress = func(answer []feed.SearchResult) {
+					results := convert(answer)
+					mu.Lock()
+					defer mu.Unlock()
+					found(i, results)
+				}
+			}
+			answer, err := service.SearchProgressContext(ctx, query, opts, progress)
+			results := convert(answer)
 			mu.Lock()
 			defer mu.Unlock()
 			answered(i, results, err)

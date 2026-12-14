@@ -352,7 +352,9 @@ NuGet's search sends the query to every configured source, as `dotnet package
 search` does, with one exception: a query that package source mapping gives
 only to private sources, such as `Contoso.Secret` under a `Contoso.*` mapping,
 is a private package's ID and is not sent to nuget.org. The TUI's search
-follows the same rule.
+follows the same rule. An [Azure DevOps
+feed](sources.md#azure-devops-feeds)'s results show the versions the feed
+serves, also for packages found through its nuget.org upstream.
 
 `--source` takes a configured NuGet source name and can be repeated. Check names
 with `sources` first; an unknown name exits 1. A named source is always

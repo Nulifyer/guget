@@ -269,6 +269,19 @@ func (m *PackageSourceMapping) Allows(name, url, packageID string) bool {
 	return false
 }
 
+// Names reports whether the mapping of the scope at index names packageID
+// with a pattern more specific than "*"; the workspace scope asks whether
+// any project's does.
+func (m *PackageSourceMapping) Names(index int, packageID string) bool {
+	if m == nil {
+		return false
+	}
+	if index >= 0 && index < len(m.scopes) {
+		return m.scopes[index].mapping.Names(packageID)
+	}
+	return slices.ContainsFunc(m.scopes, func(s sourceScope) bool { return s.mapping.Names(packageID) })
+}
+
 // AllowsFor reports whether every project that uses path may get packageID
 // from the source: a project's own scope, or for an imported file the scope
 // of each importing project. A path no project uses gets the workspace view.

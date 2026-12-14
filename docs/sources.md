@@ -114,6 +114,25 @@ The provider prints a device code and a sign-in URL on stderr, as
 `--timeout` passes. Providers cache the token, so later commands need no
 prompt until it expires. In the TUI, providers never prompt.
 
+## Azure DevOps feeds
+
+An Azure DevOps feed can have nuget.org as an upstream source. The feed's own
+search is slow then, so Guget searches the feed's packages and nuget.org
+directly at the same time, and asks the feed about each package found:
+
+- The version shown is the newest one the feed serves, even when nuget.org has
+  a newer one.
+- A package the feed does not have is left out.
+- The download count, and the description when the feed has none, come from
+  nuget.org.
+
+nuget.org gets the query without the feed's credentials. A query that package
+source mapping names with a pattern other than `*`, such as `Contoso.Secret`
+under `Contoso.*`, is not sent to nuget.org. The feed looks it up as an exact
+package ID and searches the packages it already holds.
+
+The versions Guget lists and updates to come only from the configured feed.
+
 ## Use a proxy
 
 Guget uses the `http_proxy` setting in the `<config>` section of your user

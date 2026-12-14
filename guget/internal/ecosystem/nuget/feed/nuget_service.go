@@ -74,6 +74,9 @@ type SearchResult struct {
 	Verified       *bool           `json:"verified"`
 	Versions       []searchVersion `json:"versions"`
 	Source         string          `json:"-"` // set after search, not from JSON
+	// Unconfirmed is set while the source has yet to say whether it has
+	// the package, and which versions. Version is then empty.
+	Unconfirmed bool `json:"-"`
 }
 
 type searchVersion struct {
@@ -400,17 +403,13 @@ type NugetService struct {
 	sourceURL      string
 	sourceName     string
 	client         *http.Client
-	upstreamClient *http.Client // asks adoUpstreams, without the source's credentials
-	searchBase     string       // resolved from service index
-	regBase        string       // RegistrationsBaseUrl
-	flatBase       string       // PackageBaseAddress (flat container for .nupkg/.nuspec)
-	detailTemplate string       // PackageDetailsUriTemplate (e.g. "https://.../packages/{id}/{version}")
-	adoSearchBase  string       // Azure DevOps REST API base (faster alternative to SearchQueryService)
-	adoUpstreams   []string     // public NuGet upstream source URLs discovered from ADO feed config
-
-	// upstreamSearchBases caches the resolved SearchQueryService URL for each
-	// upstream source index, avoiding re-fetching the service index on every search.
-	upstreamSearchBases sync.Map // map[serviceIndexURL]string
+	proxy          nugetconfig.Proxy
+	searchBase     string         // resolved from service index
+	regBase        string         // RegistrationsBaseUrl
+	flatBase       string         // PackageBaseAddress (flat container for .nupkg/.nuspec)
+	detailTemplate string         // PackageDetailsUriTemplate (e.g. "https://.../packages/{id}/{version}")
+	adoSearchBase  string         // Azure DevOps REST API base (faster alternative to SearchQueryService)
+	adoUpstreams   []*adoUpstream // public NuGet upstream sources discovered from ADO feed config
 }
 
 // Endpoints are a source's resolved V3 endpoints, for a service that does
@@ -466,9 +465,9 @@ func DeduplicateADOUpstreams(services []*NugetService) {
 		}
 		filtered := svc.adoUpstreams[:0]
 		for _, u := range svc.adoUpstreams {
-			key := strings.ToLower(strings.TrimRight(u, "/"))
+			key := strings.ToLower(strings.TrimRight(u.service.sourceURL, "/"))
 			if configuredURLs[key] {
-				logging.Debug("[%s] skipping upstream %s (already a configured source)", svc.sourceName, u)
+				logging.Debug("[%s] skipping upstream %s (already a configured source)", svc.sourceName, u.service.sourceURL)
 				continue
 			}
 			filtered = append(filtered, u)
@@ -717,9 +716,7 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 		sourceURL:  source.URL,
 		sourceName: source.Name,
 		client:     newSourceHTTPClient(source, 15*time.Second),
-		// The feed's credentials are for the feed. Its upstreams are other
-		// servers, such as nuget.org, and public: they are asked without.
-		upstreamClient: &http.Client{Transport: sourceTransport(source.Proxy), Timeout: 15 * time.Second},
+		proxy:      source.Proxy,
 	}
 	if err := svc.resolveEndpointsContext(ctx, sourceKey(source)); err != nil {
 		return nil, err
@@ -790,7 +787,12 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context, key string) 
 			for _, us := range feedResp.UpstreamSources {
 				if strings.EqualFold(us.Protocol, "nuget") && strings.EqualFold(us.Type, "public") && us.Location != "" {
 					logging.Debug("[%s] discovered NuGet upstream: %s (%s)", s.sourceName, us.Name, us.Location)
-					s.adoUpstreams = append(s.adoUpstreams, us.Location)
+					upstream, err := newADOUpstream(us, s.proxy)
+					if err != nil {
+						logging.Debug("[%s] upstream %s cannot be searched: %v", s.sourceName, us.Name, err)
+						continue
+					}
+					s.adoUpstreams = append(s.adoUpstreams, upstream)
 				}
 			}
 		}
@@ -815,16 +817,39 @@ func (s *NugetService) SearchContext(ctx context.Context, query string, take int
 // is set; each result's Version is then the newest version, prerelease or
 // not, as the search service reports it.
 func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
+	return s.SearchProgressContext(ctx, query, SearchOptions{Take: take, Prerelease: prerelease}, nil)
+}
+
+// SearchOptions are the options of a search.
+type SearchOptions struct {
+	// Take is the most results each place asked gives.
+	Take int
+	// Prerelease includes prereleases, as in SearchOptionsContext.
+	Prerelease bool
+	// PrivateQuery says the query names a private package, so only the
+	// source itself may hear it, not a public upstream of it.
+	PrivateQuery bool
+}
+
+// SearchProgressContext searches the source and returns its results. A
+// source that finds packages before it knows their versions, an Azure
+// DevOps feed with upstream sources, calls report with everything found so
+// far whenever that changes, one call at a time, with the results it has
+// yet to confirm marked Unconfirmed. Each call replaces the one before: a
+// result the source turns out not to have is gone from the next. No result
+// returned is Unconfirmed. report may be nil.
+func (s *NugetService) SearchProgressContext(ctx context.Context, query string, opts SearchOptions, report func([]SearchResult)) ([]SearchResult, error) {
 	if s.deferred != nil {
 		ready, err := s.deferred.resolve(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return ready.SearchOptionsContext(ctx, query, take, prerelease)
+		return ready.SearchProgressContext(ctx, query, opts, report)
 	}
 	if s.adoSearchBase != "" {
-		return s.searchADOContext(ctx, query, take, prerelease)
+		return s.searchADO(ctx, query, opts, report)
 	}
+	take, prerelease := opts.Take, opts.Prerelease
 	logging.Debug("[%s] search query=%q take=%d prerelease=%v", s.sourceName, query, take, prerelease)
 	params := url.Values{}
 	params.Set("q", query)
@@ -840,65 +865,6 @@ func (s *NugetService) SearchOptionsContext(ctx context.Context, query string, t
 	}
 	logging.Debug("[%s] search returned %d results", s.sourceName, len(resp.Data))
 	return resp.Data, nil
-}
-
-func (s *NugetService) searchADOContext(ctx context.Context, query string, take int, prerelease bool) ([]SearchResult, error) {
-	logging.Debug("[%s] ADO REST API search query=%q take=%d upstreams=%d", s.sourceName, query, take, len(s.adoUpstreams))
-
-	type searchResult struct {
-		results []SearchResult
-		err     error
-		source  string
-	}
-
-	workers := 1 + len(s.adoUpstreams)
-	ch := make(chan searchResult, workers)
-
-	// 1. Search the ADO feed itself (cached/local packages).
-	go func() {
-		results, err := s.searchADOLocalContext(ctx, query, take)
-		ch <- searchResult{results, err, "ado"}
-	}()
-
-	// 2. Search each public upstream source directly.
-	for _, upstream := range s.adoUpstreams {
-		go func(loc string) {
-			results, err := s.searchUpstreamContext(ctx, loc, query, take, prerelease)
-			ch <- searchResult{results, err, loc}
-		}(upstream)
-	}
-
-	// Merge results, dedup by lowercase package ID.
-	seen := make(map[string]bool)
-	var merged []SearchResult
-	var lastErr error
-	for range workers {
-		var sr searchResult
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case sr = <-ch:
-		}
-		if sr.err != nil {
-			logging.Warn("[%s] search source %s failed: %v", s.sourceName, sr.source, sr.err)
-			lastErr = sr.err
-			continue
-		}
-		for _, r := range sr.results {
-			key := strings.ToLower(r.ID)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			merged = append(merged, r)
-		}
-	}
-
-	if len(merged) == 0 && lastErr != nil {
-		return nil, lastErr
-	}
-	logging.Debug("[%s] ADO search returned %d merged results", s.sourceName, len(merged))
-	return merged, nil
 }
 
 func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, take int) ([]SearchResult, error) {
@@ -934,82 +900,6 @@ func (s *NugetService) searchADOLocalContext(ctx context.Context, query string, 
 	}
 	logging.Debug("[%s] ADO local search returned %d results", s.sourceName, len(results))
 	return results, nil
-}
-
-func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexURL, query string, take int, prerelease bool) ([]SearchResult, error) {
-	logging.Debug("[upstream] searching %s for %q", serviceIndexURL, query)
-
-	searchBase, err := s.resolveUpstreamSearchBaseContext(ctx, serviceIndexURL)
-	if err != nil {
-		return nil, err
-	}
-
-	// Search the upstream.
-	params := url.Values{}
-	params.Set("q", query)
-	params.Set("take", strconv.Itoa(take))
-	params.Set("prerelease", strconv.FormatBool(prerelease))
-	params.Set("semVerLevel", "2.0.0")
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchBase+"?"+params.Encode(), nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := s.upstreamClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &httpStatusError{Code: resp.StatusCode, URL: searchBase}
-	}
-	var searchResp searchResponse
-	if err := json.NewDecoder(resp.Body).Decode(&searchResp); err != nil {
-		return nil, fmt.Errorf("decoding search response: %w", err)
-	}
-	logging.Debug("[upstream] %s returned %d results", serviceIndexURL, len(searchResp.Data))
-	return searchResp.Data, nil
-}
-
-func (s *NugetService) resolveUpstreamSearchBaseContext(ctx context.Context, serviceIndexURL string) (string, error) {
-	if v, ok := s.upstreamSearchBases.Load(serviceIndexURL); ok {
-		return v.(string), nil
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serviceIndexURL, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := s.upstreamClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", &httpStatusError{Code: resp.StatusCode, URL: serviceIndexURL}
-	}
-	var idx serviceIndex
-	if err := json.NewDecoder(resp.Body).Decode(&idx); err != nil {
-		return "", fmt.Errorf("decoding service index: %w", err)
-	}
-
-	var searchBase string
-	var searchVer nugetversion.SemVer
-	for _, r := range idx.Resources {
-		if strings.HasPrefix(r.Type, "SearchQueryService") {
-			if v := resourceTypeVersion(r.Type); searchBase == "" || v.IsNewerThan(searchVer) {
-				searchBase = r.ID
-				searchVer = v
-			}
-		}
-	}
-	if searchBase == "" {
-		return "", fmt.Errorf("SearchQueryService not found in %s", serviceIndexURL)
-	}
-
-	s.upstreamSearchBases.Store(serviceIndexURL, searchBase)
-	logging.Debug("[upstream] cached search base for %s → %s", serviceIndexURL, searchBase)
-	return searchBase, nil
 }
 
 // SearchExact looks up a package by its exact ID using the registration index

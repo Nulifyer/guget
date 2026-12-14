@@ -367,8 +367,8 @@ func searchReportCmd(ctx context.Context, reports <-chan ecoSearchProgress, name
 }
 
 // showResults shows a report of the current search. The result under the
-// cursor stays under it as more sources answer: a later report keeps every
-// result of the one before.
+// cursor stays under it as more sources answer. When its source turned out
+// not to have it, the cursor goes to the next result left, or the last.
 func (s *packageSearch) showResults(msg searchResultsMsg) {
 	s.err, s.pending = msg.err, msg.pending
 	s.loading = msg.err == nil && len(msg.ecoResults) == 0 && len(msg.pending) > 0
@@ -378,19 +378,31 @@ func (s *packageSearch) showResults(msg searchResultsMsg) {
 	}
 	cursor := 0
 	if s.cursor >= 0 && s.cursor < len(s.ecoResults) {
-		selected := s.ecoResults[s.cursor]
-		if i := slices.IndexFunc(msg.ecoResults, func(r ecoSearchResult) bool {
-			return r.project == selected.project && r.Name == selected.Name && r.Source == selected.Source
-		}); i >= 0 {
-			cursor = i
+		at := func(old ecoSearchResult) int {
+			return slices.IndexFunc(msg.ecoResults, func(r ecoSearchResult) bool { return sameResult(r, old) })
 		}
+		cursor = -1
+		for i := s.cursor; i < len(s.ecoResults) && cursor < 0; i++ {
+			cursor = at(s.ecoResults[i])
+		}
+		for i := s.cursor - 1; i >= 0 && cursor < 0; i-- {
+			cursor = at(s.ecoResults[i])
+		}
+		cursor = max(cursor, 0)
 	}
 	s.ecoResults, s.cursor = msg.ecoResults, cursor
 }
 
+// sameResult reports whether two results are one package on one source,
+// found for one project.
+func sameResult(a, b ecoSearchResult) bool {
+	return a.project == b.project && a.Name == b.Name && a.Source == b.Source
+}
+
 // renderEcoResults draws an ecosystem search's results as the NuGet ones
 // are drawn: name, source, and the latest version, marked against the
-// selected project's declaration.
+// selected project's declaration. A spinner stands for the version of a
+// result its source has yet to confirm.
 func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, innerW, colID, colSource, colVer, maxVisible int) ([]string, []mouseRegion) {
 	installed := map[string]string{}
 	var v ecosystem.Versioning
@@ -420,7 +432,7 @@ func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, 
 			source = model.SourceLabel(r.project.adapter, ecosystem.Dependency{Source: r.Source, SourceName: r.SourceName})
 		}
 		icon := " "
-		if current, ok := installed[strings.ToLower(r.Name)]; ok && v != nil {
+		if current, ok := installed[strings.ToLower(r.Name)]; ok && v != nil && !r.Unconfirmed {
 			c, comparable := v.Compare(r.Latest, current)
 			switch {
 			case comparable && c > 0:
@@ -433,8 +445,14 @@ func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, 
 		} else if r.Deprecated != "" {
 			icon = styleYellow.Render("~")
 		}
-		verText := truncate(r.Latest, colVer-2)
-		ver := icon + strings.Repeat(" ", max(0, colVer-2-style.Width(verText))) + styleSubtle.Render(verText)
+		verText := styleSubtle.Render(truncate(r.Latest, colVer-2))
+		switch {
+		case r.Unconfirmed:
+			verText = s.app.ctx.Spinner.View()
+		case r.Latest == "":
+			verText = styleMuted.Render("-")
+		}
+		ver := icon + strings.Repeat(" ", max(0, colVer-2-style.Width(verText))) + verText
 		line := prefix + padRight(idStyle.Render(truncate(r.Name, colID-1)), colID) + padRight(styleMuted.Render(truncate(source, colSource-2)), colSource) + ver
 		lines = append(lines, line)
 		// A click handled after the results changed chooses the result
@@ -448,7 +466,7 @@ func (s *packageSearch) renderEcoResults(lines []string, regions []mouseRegion, 
 					return nil
 				}
 				index := slices.IndexFunc(s.ecoResults, func(e ecoSearchResult) bool {
-					return e.project == clicked.project && e.Name == clicked.Name && e.Source == clicked.Source && e.Latest == clicked.Latest
+					return sameResult(e, clicked) && (clicked.Unconfirmed || e.Latest == clicked.Latest)
 				})
 				if index < 0 {
 					return nil
