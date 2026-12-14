@@ -185,6 +185,9 @@ type ecoState struct {
 	loadEnded   bool
 	reportLoad  bool
 	lastFailed  []string
+	// lastUnanswered are the sources that had failed while others
+	// answered at the last load's end.
+	lastUnanswered []string
 	// registryHosts are the hosts of each project's registries, by
 	// ecoProjectKey, for the loading line and failures.
 	registryHosts map[string][]string

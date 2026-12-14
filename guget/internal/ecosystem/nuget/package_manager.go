@@ -285,6 +285,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		Source:      sourceURL(s.sources.Sources, metadata.Source),
 		Versions:    []ecosystem.PublishedVersion{},
 		Unserved:    unservedVersions(metadata),
+		Unanswered:  unansweredSources(metadata),
 	}
 	if out.Homepage == out.Repository {
 		out.Homepage = ""

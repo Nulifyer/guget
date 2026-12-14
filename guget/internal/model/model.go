@@ -184,6 +184,10 @@ type Row struct {
 	// source lists, that another registry has and the source does not
 	// serve yet; its Version is empty when there is none.
 	Unserved ecosystem.UnservedVersion
+	// Unanswered are the sources that failed for some reference while
+	// another source answered, each once: a newer version only they have
+	// would not be known.
+	Unanswered []ecosystem.SourceProblem
 
 	State State
 	// Problem is the registry's error when State is Failed.
@@ -636,6 +640,13 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		}
 
 		a := ref.Assessment()
+		if a != nil && a.Err == "" {
+			for _, u := range a.Unanswered {
+				if !slices.ContainsFunc(r.Unanswered, func(o ecosystem.SourceProblem) bool { return o.Source == u.Source }) {
+					r.Unanswered = append(r.Unanswered, u)
+				}
+			}
+		}
 		switch {
 		case a == nil && FromRegistry(d):
 			r.State = Loading

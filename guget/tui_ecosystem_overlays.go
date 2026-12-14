@@ -167,6 +167,9 @@ func (s *ecoVersionPicker) Render() string {
 	if s.info.Deprecated != "" {
 		lines = append(lines, truncateStyled(styleYellow.Render("~ deprecated")+styleMuted.Render("  "+s.info.Deprecated), innerW))
 	}
+	if len(s.info.Unanswered) > 0 {
+		lines = append(lines, truncateStyled(styleYellow.Render("? "+unansweredHead(s.info.Unanswered))+styleMuted.Render("  versions may be missing"), innerW))
+	}
 	if s.app.overlayHeight() >= len(lines)+7 {
 		lines = append(lines, styleBorder.Render(strings.Repeat("─", innerW)))
 	}

@@ -119,6 +119,9 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		rest := " " + e.Unlisted + " is not listed by any source; v picks a version" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
 	}
+	if version == "" && scope != scopeAll && len(e.Unanswered) > 0 {
+		return m.errorStatus(unansweredNote(row.name, e.Unanswered))
+	}
 	if version == "" && scope != scopeAll {
 		rest := " is up to date" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(m.statusName(row.name, rest) + rest)
@@ -151,6 +154,9 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	}
 	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope), Joint: true}, ecoKeyPick(useStable, pastHold))
 	if len(up.edited) == 0 {
+		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {
+			return m.errorStatus(unansweredNote(row.name, sources))
+		}
 		return m.noticeStatus(up.nothingWritten(row.name, ""))
 	}
 	if refusal := up.holdRefusal(m.relativePath); refusal != "" {
@@ -163,9 +169,22 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	written := up.written(version, useStable)
-	return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
-		return m.applyEcoUpdate(up, row.name, written, key, false)
-	})
+	update := func() ui.Effect {
+		return m.confirmPinsAsked(row.name, written, key, up, asked, func() ui.Effect {
+			return m.applyEcoUpdate(up, row.name, written, key, false)
+		})
+	}
+	if sources := unansweredOf(up.edited); len(sources) > 0 {
+		// The target was chosen without these sources' versions.
+		m.confirmUpdate = newConfirmUpdate(m, row.name, written, nil, update)
+		m.confirmUpdate.key = key
+		m.confirmUpdate.title = unansweredHead(sources)
+		m.confirmUpdate.question = "Newer versions of " + row.name + " may be missing, and a restore may fail. Update anyway?"
+		m.confirmUpdate.button = "Update"
+		m.ctx.StatusLine = ""
+		return nil
+	}
+	return update()
 }
 
 // linkedShare starts what an update wrote when linked projects share a

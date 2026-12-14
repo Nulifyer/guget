@@ -240,6 +240,10 @@ type Assessment struct {
 	// Unserved are newer versions the source does not serve yet, newest
 	// first. They are not in Versions.
 	Unserved []UnservedVersion `json:"-"`
+	// Unanswered are the sources that failed while another one answered,
+	// so Versions may lack versions only they have. Without any answer Err
+	// is set instead.
+	Unanswered []SourceProblem `json:"-"`
 	// Recommended is the registry's own pointer to the version a new
 	// install gets, when the registry keeps one that may be older than the
 	// newest stable version (npm's latest dist-tag). A latest-version update
@@ -1080,6 +1084,12 @@ type PublishedVersion struct {
 	Advisories []Advisory `json:"advisories,omitempty"`
 }
 
+// SourceProblem is one of a project's sources that could not answer for a
+// package, by the name its configuration gives it, and the error.
+type SourceProblem struct {
+	Source, Err string
+}
+
 // UnservedVersion is a version that Registry has published and the source a
 // project uses does not serve yet, such as a release an Azure DevOps feed
 // has still to pick up from its nuget.org upstream. It is only shown: the
@@ -1161,6 +1171,8 @@ type PackageInfo struct {
 	Versions []PublishedVersion `json:"versions"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
+	// Unanswered are the sources that failed while another one answered.
+	Unanswered []SourceProblem `json:"-"`
 	// Deprecated is a deprecation of the whole package, such as npm's
 	// deprecation of every version or an archived Go module.
 	Deprecated string `json:"deprecated,omitempty"`

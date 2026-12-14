@@ -405,6 +405,7 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 	}
 	out.Versions = withCompat(base, info, targets)
 	out.Unserved = unservedVersions(metadata)
+	out.Unanswered = unansweredSources(metadata)
 	for i, v := range info.Versions {
 		for _, vulnerability := range v.Vulnerabilities {
 			if reports(vulnerability) {
@@ -449,6 +450,16 @@ func advisory(v feed.PackageVulnerability) ecosystem.Advisory {
 		Severity: v.SeverityLabel(),
 		URL:      v.AdvisoryURL,
 	}
+}
+
+// unansweredSources lists the sources that failed for a package another
+// source answered for.
+func unansweredSources(metadata feed.PackageMetadata) []ecosystem.SourceProblem {
+	var out []ecosystem.SourceProblem
+	for _, f := range metadata.Failures {
+		out = append(out, ecosystem.SourceProblem{Source: f.Source, Err: f.Err.Error()})
+	}
+	return out
 }
 
 // unservedVersions lists what an upstream has and the source does not.

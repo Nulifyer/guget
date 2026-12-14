@@ -10,10 +10,55 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 )
 
+// notAudited says what packages lack when advisory data failed.
+const notAudited = "not checked for vulnerabilities"
+
+// unansweredOf are the sources that failed for one of refs while another
+// source answered, each once (ecosystem.Assessment.Unanswered).
+func unansweredOf(refs []ecoRef) []ecosystem.SourceProblem {
+	var out []ecosystem.SourceProblem
+	for _, ref := range refs {
+		if ref.index >= len(ref.project.assessments) {
+			continue
+		}
+		a := ref.project.assessments[ref.index]
+		if a.Err != "" {
+			continue
+		}
+		for _, u := range a.Unanswered {
+			if !slices.ContainsFunc(out, func(o ecosystem.SourceProblem) bool { return o.Source == u.Source }) {
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+// unansweredHead is "corp did not answer", or "corp, tools failed" when
+// one of them answered with an error.
+func unansweredHead(sources []ecosystem.SourceProblem) string {
+	names, verb := make([]string, len(sources)), "did not answer"
+	for i, s := range sources {
+		names[i] = s.Source
+		if !isUnreachable(s.Err) {
+			verb = "failed"
+		}
+	}
+	return strings.Join(names, ", ") + " " + verb
+}
+
+// unansweredNote is the status row for a package with nothing to update
+// to, when a source that failed may have a newer version.
+func unansweredNote(name string, sources []ecosystem.SourceProblem) string {
+	return name + " may not be up to date: " + unansweredHead(sources) + "; ctrl+r retries · l for logs"
+}
+
 // sourceFailure is one package source that could not answer for some of
 // an ecosystem's packages after an assessment.
 type sourceFailure struct {
 	key, line string
+	// failed is set for a package source, rather than advisory data.
+	failed bool
 }
 
 // sourceFailures groups the packages of projects that a source could not
@@ -27,6 +72,7 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 		what     string
 		packages map[string]struct{}
 		reasons  []string
+		failed   bool
 	}
 	groups := map[string]*group{}
 	var order []string
@@ -34,7 +80,7 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 		key := string(id) + "\x00" + what + "\x00" + label
 		g := groups[key]
 		if g == nil {
-			g = &group{label: name(id) + " " + label, what: what, packages: map[string]struct{}{}}
+			g = &group{label: name(id) + " " + label, what: what, packages: map[string]struct{}{}, failed: what != notAudited}
 			groups[key] = g
 			order = append(order, key)
 		}
@@ -59,7 +105,13 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 			case a.Err != "":
 				add(p.project.Ecosystem, sourceLabel(a, dep), "not checked", dep.Name, a.Err)
 			case a.AdvisoryErr != "" && !strings.HasPrefix(a.AdvisoryErr, ecosystem.NotChecked):
-				add(p.project.Ecosystem, "vulnerability data", "not checked for vulnerabilities", dep.Name, a.AdvisoryErr)
+				add(p.project.Ecosystem, "vulnerability data", notAudited, dep.Name, a.AdvisoryErr)
+			}
+			if a.Err == "" {
+				// Another source answered, so these have versions.
+				for _, u := range a.Unanswered {
+					add(p.project.Ecosystem, u.Source, "may lack newer versions", dep.Name, u.Err)
+				}
 			}
 		}
 	}
@@ -70,7 +122,7 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 		if others := len(g.reasons) - 1; others > 0 {
 			line += fmt.Sprintf(" (and %s; the detail panel shows each package's)", plural(others, "other error"))
 		}
-		out = append(out, sourceFailure{key: key, line: line})
+		out = append(out, sourceFailure{key: key, line: line, failed: g.failed})
 	}
 	return out
 }
@@ -101,8 +153,9 @@ func firstLine(s string) string {
 	return s
 }
 
-// logSourceFailures logs, at warn level, one line per source that could
-// not answer for the packages of an ecosystem's projects, once per
+// logSourceFailures logs one line per source that could not answer for
+// the packages of an ecosystem's projects, as an error, or as a warning
+// when only advisories are missing, once per
 // failure: a source that fails the same way after a reload is not logged
 // again until it has answered or ctrl+r asked again.
 func (m *App) logSourceFailures(projects []*ecoProject) {
@@ -121,7 +174,11 @@ func (m *App) logSourceFailures(projects []*ecoProject) {
 			continue
 		}
 		m.eco.loggedFailures[f.key] = f.line
-		logging.Warn("%s", f.line)
+		if f.failed {
+			logging.Error("%s", f.line)
+		} else {
+			logging.Warn("%s", f.line)
+		}
 	}
 	for key := range m.eco.loggedFailures {
 		if strings.HasPrefix(key, string(id)+"\x00") && !current[key] {

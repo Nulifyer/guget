@@ -329,7 +329,7 @@ func TestSourceFailureNamesTheSourceOnce(t *testing.T) {
 	}
 }
 
-// Every ecosystem logs the sources that could not answer, at warn level,
+// Every ecosystem logs the sources that could not answer, as an error,
 // once until the source answers again.
 func TestUnreachableRegistryIsLoggedOncePerSource(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "golden-npm")
@@ -341,7 +341,7 @@ func TestUnreachableRegistryIsLoggedOncePerSource(t *testing.T) {
 	captureAppLog(t, g)
 	g.handle(ui.KeyPress(ui.Key{Code: 'r', Mod: ui.ModCtrl}))
 	host := strings.TrimPrefix(dead.URL, "http://")
-	line := regexp.MustCompile(`\[WARN\] [0-9:.]+ npm ` + regexp.QuoteMeta(host) + `: 4 packages not checked: .+`)
+	line := regexp.MustCompile(`\[ERROR\] [0-9:.]+ npm ` + regexp.QuoteMeta(host) + `: 4 packages not checked: .+`)
 	g.pumpUntil("the source failure", 15*time.Second, func() bool { return line.MatchString(g.logged()) })
 	logged := g.logged()
 	if n := len(line.FindAllString(logged, -1)); n != 1 {

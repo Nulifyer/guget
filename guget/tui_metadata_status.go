@@ -287,8 +287,10 @@ func (m *App) checkLoadEnd() {
 	known := m.eco.lastFailed
 	m.eco.lastFailed = failedNames
 	if len(failures) == 0 {
+		m.reportUnanswered(report)
 		return
 	}
+	m.eco.lastUnanswered = nil
 	if !report && !slices.ContainsFunc(failedNames, func(name string) bool { return !slices.Contains(known, name) }) {
 		return
 	}
@@ -331,6 +333,46 @@ func (m *App) checkLoadEnd() {
 		if unreachable {
 			text += ": sources unreachable"
 		}
+	}
+	m.setStatus(text+recovery, true)
+}
+
+// reportUnanswered says on the status row that a source failed while
+// others answered, so every package has versions but some may lack newer
+// ones: after a load the user asked for, or when it did not fail before.
+func (m *App) reportUnanswered(report bool) {
+	var sources []ecosystem.SourceProblem
+	var names []string
+	for _, p := range m.eco.projects {
+		for i, dep := range p.project.Dependencies {
+			found := unansweredOf([]ecoRef{{p, i}})
+			if len(found) > 0 && !slices.Contains(names, dep.Name) {
+				names = append(names, dep.Name)
+			}
+			for _, u := range found {
+				if !slices.ContainsFunc(sources, func(o ecosystem.SourceProblem) bool { return o.Source == u.Source }) {
+					sources = append(sources, u)
+				}
+			}
+		}
+	}
+	known := m.eco.lastUnanswered
+	m.eco.lastUnanswered = nil
+	for _, s := range sources {
+		m.eco.lastUnanswered = append(m.eco.lastUnanswered, s.Source)
+	}
+	if len(sources) == 0 || !report && !slices.ContainsFunc(m.eco.lastUnanswered, func(s string) bool { return !slices.Contains(known, s) }) {
+		return
+	}
+	const recovery = "; ctrl+r retries · l for logs"
+	text := "✗ " + unansweredHead(sources) + ": " + plural(len(names), "package") + " may lack newer versions"
+	if prior := m.ctx.StatusLine; prior != "" && !m.statusAt.Before(m.eco.loadStarted) && !strings.HasPrefix(prior, "✓ reloaded") {
+		// An action's result came in while the load ran; it stays, and
+		// the detail panel and the log say the rest.
+		return
+	}
+	if style.Width(text+recovery) > m.statusRoom() {
+		text = "✗ " + unansweredHead(sources)
 	}
 	m.setStatus(text+recovery, true)
 }

@@ -319,6 +319,16 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	if e.Unlisted != "" {
 		issue("?", styleYellow, e.Unlisted+" not listed", subtle("no source has it; every listed version is older"))
 	}
+	if len(e.Unanswered) > 0 {
+		under := []string{subtle("newer versions may be missing")}
+		for _, u := range e.Unanswered {
+			if !isUnreachable(u.Err) {
+				under = append(under, subtle(sourceProblem(u.Source, logging.RedactCredentials(u.Err))))
+			}
+		}
+		under = append(under, styleAccentBold.Render("^r")+subtle(" retry  ")+styleAccentBold.Render("l")+subtle(" log"))
+		issue("?", styleYellow, unansweredHead(e.Unanswered), under...)
+	}
 	if key, why := m.queuedReason(row); key != "" {
 		issue("…", styleAccent, key+" queued", subtle(why), styleAccentBold.Render("esc")+subtle(" drop"))
 	}

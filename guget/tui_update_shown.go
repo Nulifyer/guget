@@ -55,6 +55,9 @@ type shownUpdatePlan struct {
 	// limited are the rows whose every move another installed package
 	// caps with a limit no version of it lifts (Blocker.Limit).
 	limited int
+	// unanswered are the outdated rows left alone because one of their
+	// sources did not answer: the target was chosen without its versions.
+	unanswered int
 	// majors counts the rows whose move crosses a major version, and
 	// unusable those whose target a project's platforms cannot use, as
 	// their assessments already say; platforms are those projects'
@@ -92,6 +95,10 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 		if row.eco.readOnly() {
 			plan.readOnly++
+			continue
+		}
+		if len(row.eco.Unanswered) > 0 {
+			plan.unanswered++
 			continue
 		}
 		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true, Joint: true}, pick)
@@ -225,6 +232,9 @@ func (p shownUpdatePlan) skippedText() string {
 	if p.readOnly > 0 {
 		parts = append(parts, fmt.Sprintf("%d read-only", p.readOnly))
 	}
+	if p.unanswered > 0 {
+		parts = append(parts, fmt.Sprintf("%d not fully checked", p.unanswered))
+	}
 	if p.waiting > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s another package first", p.waiting, map[bool]string{true: "needs", false: "need"}[p.waiting == 1]))
 	}
@@ -303,6 +313,7 @@ type shownUpdate struct {
 	// others need another package first (settleShownItems).
 	heldBack                  []shownProblem
 	pinned, readOnly, loading int
+	unanswered                int
 	// touched are the projects whose manifests the run edited, and moves
 	// the moves it left waiting: the lockfiles behind, which r restores.
 	touched []*ecoProject
@@ -378,7 +389,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	m.appendLogEntry(logEntry{action: action})
 	m.actionStarted(action)
 	s := &shownUpdate{key: key, stable: plan.stable, action: action, since: m.timeNow(), total: len(plan.rows),
-		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading}
+		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading, unanswered: plan.unanswered}
 	m.shown = s
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
@@ -922,6 +933,9 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if s.readOnly > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d read-only", s.readOnly))
 	}
+	if s.unanswered > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d not fully checked", s.unanswered))
+	}
 	if s.loading > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d still loading", s.loading))
 	}
@@ -997,7 +1011,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	var skippedLong, skippedShort []string
 	if len(skipped) > 0 {
 		skippedLong = []string{"skipped " + strings.Join(skipped, ", ")}
-		skippedShort = []string{fmt.Sprintf("skipped %d", s.pinned+s.readOnly+s.loading)}
+		skippedShort = []string{fmt.Sprintf("skipped %d", s.pinned+s.readOnly+s.loading+s.unanswered)}
 	}
 	// The fewest words for the count, before what was skipped goes:
 	// "Updated 24 · skipped 3; R restores".

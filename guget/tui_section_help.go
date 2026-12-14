@@ -80,7 +80,7 @@ func (s *helpOverlay) refreshView() {
 		{key: "✓", text: "up to date under the update target"},
 		{key: "▲  ~", text: "an installed version is vulnerable / deprecated"},
 		{key: "!", text: "an installed version is not usable", detail: []string{"it does not support a target framework of its project"}},
-		{key: "?", text: "nothing says whether it is current", detail: []string{"no source lists the version in use"}},
+		{key: "?", text: "nothing says whether it is current", detail: []string{"no source lists the version in use, or a source did not answer"}},
 		{key: ".  ✗", text: "metadata is loading / lookup failed", detail: []string{"✗ also when no version is on every project's sources"}},
 		{key: "1.2.0 (2.0.0)", text: "the Available column", detail: []string{"the update target (u), then the latest stable version (a) when it differs"}},
 		{key: "[deps]", text: "update needs a dependency changed first", detail: []string{"or another package caps it"}},

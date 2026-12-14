@@ -325,7 +325,9 @@ Press `y`, or move to `Update` with the arrow keys or `Tab` and press
 `Enter`. Exact pins and read-only rows are skipped, and a pinned range moves
 only inside itself and counts as pinned when nothing newer is inside it: a
 pin moves only with `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
-too.
+too, and so is one that
+[a source did not answer for](#when-one-source-does-not-answer), counted as
+`not fully checked`.
 
 The run then plans every package at once. `Ctrl+U` and `Ctrl+A` settle the
 plan one project at a time, so every bulk update leaves a workspace that
@@ -768,9 +770,10 @@ the level and the outcome marks are coloured. A reload is one line that counts
 the projects and packages of every ecosystem and says why it happened. The
 reload a `Ctrl+U` or `Ctrl+A` run causes, and those up to 5 seconds after
 it, are one line, `reloaded (ctrl+u changes)`, with a count. When a
-package source cannot answer, one `WARN` line names the source, how many
-packages it could not check, and why; it is not repeated until the source
-answers again or you press `Ctrl+R`.
+package source cannot answer, one `ERROR` line names the source, how many
+packages it could not check, and why, also when another source answered for
+them; it is not repeated until the source answers again or you press `Ctrl+R`.
+Missing vulnerability data is a `WARN` line.
 
 A message repeated right after itself, such as the refusal of a held key, is
 one entry that ends with how many times it was logged, for example `(x26)`,
@@ -829,7 +832,7 @@ change a setting.
 | `▲` | A known vulnerability is reported for an installed version. |
 | `~` | The source marks an installed version deprecated. |
 | `!` | No update is available, and the source lists an installed version without support for a target framework of its project. The detail panel says `not usable by` and the framework, and `v` marks the versions that are usable. |
-| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. |
+| `?` | No source lists the version in use, and every version it lists is older, as for a mistyped `99.0.0`. The detail panel shows `? 99.0.0 not listed`, and `u` or `a` on it says `Polly 99.0.0 is not listed by any source; v picks a version`. An All Projects row whose projects' version lists share no version also shows `?`; `u` on it says `Cannot update Polly: its projects' sources share no version`. A package that looks current also shows `?` when [one of its sources did not answer](#when-one-source-does-not-answer). |
 | `↑` | An update to the update target is available. |
 | `⇑` | A newer stable version (`a`) is beyond the update target (`u`). For NuGet it is one some target framework cannot use; for npm or Cargo it is a newer major outside the requested range. In every ecosystem it can be one past a pinned range, which `u` stays inside. For NuGet it can also be one past the upper limit another installed package sets on it, such as AutoFixture.AutoNSubstitute 4.18.1 allowing NSubstitute below 6.0.0; `u` stops below the limit and the detail panel names the limit, as in `! AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0`. |
 | `✓` | No update is available under the update target. A newer version that a framework cannot use does not count; Available shows it in parentheses and the detail panel says what cannot use it. |
@@ -903,6 +906,28 @@ failed and the first error. `u` or `a` on such a package says the same, for
 example `✗ Cannot update C: api.nuget.org did not answer; ctrl+r retries · l
 for logs`, and the detail panel shows it under `✗ lookup failed` in the same
 words.
+
+### When one source does not answer
+
+A NuGet package can have several configured sources. When one fails and
+another answers, Guget shows the versions it got, but a newer one may be
+missing. The status row says so when the load ends:
+
+```text
+✗ corp did not answer: 12 packages may lack newer versions; ctrl+r retries · l for logs
+```
+
+Each of those packages shows `? corp did not answer` in the detail panel and
+in the version picker, and `?` instead of `✓` in the list. The name is the
+source's key in `NuGet.Config`. A source that answered with an error, such as
+a refused sign-in, shows as `corp failed` with the reason.
+
+`u`, `a`, `U`, and `A` ask before they update such a package, with `Cancel`
+focused, and `Ctrl+U` and `Ctrl+A` leave it alone. `v` writes the version you
+pick. `Ctrl+R` asks every source again.
+
+[Package Source Mapping](sources.md#restrict-packages-to-sources) keeps a
+source that is down from affecting packages it does not serve.
 
 ## Other ecosystems
 
