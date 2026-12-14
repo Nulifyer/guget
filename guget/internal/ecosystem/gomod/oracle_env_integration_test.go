@@ -101,7 +101,8 @@ func TestOracleCompatibleUpdate(t *testing.T) {
 		"v1.0.0": at(1, "1.19"),
 		"v1.1.0": at(2, "1.20"),
 		"v1.2.0": at(3, "1.21.0"),
-		"v1.3.0": at(4, "1.22"),
+		"v1.2.1": at(4, "1.21.3"),
+		"v1.3.0": at(5, "1.22"),
 	}})
 	g := newGoTool(t, srv.URL)
 	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(map[string]string{}),
@@ -115,11 +116,16 @@ func TestOracleCompatibleUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 			limit := "go" + f.Go.Version
+			// go get rewrites "go 1.21" to "go 1.21.0" for a module that says
+			// so, but every 1.21 release builds it, so guget offers it.
+			if f.Go.Version == "1.21" {
+				limit = "go1.21.0"
+			}
 			if f.Toolchain != nil && version.Compare(f.Toolchain.Name, limit) > 0 {
 				limit = f.Toolchain.Name
 			}
 			want := "v1.0.0"
-			for _, v := range []string{"v1.1.0", "v1.2.0", "v1.3.0"} {
+			for _, v := range []string{"v1.1.0", "v1.2.0", "v1.2.1", "v1.3.0"} {
 				work := copyDir(t, dir)
 				if out, err := g.run(work, []string{"GOFLAGS=-mod=mod -modcacherw"}, "get", path+"@"+v); err != nil {
 					t.Fatalf("go get %s: %v\n%s", v, err, out)
