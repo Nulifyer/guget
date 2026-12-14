@@ -162,7 +162,8 @@
             "nord",
             "tokyo-night",
             "everforest",
-            "gruvbox"
+            "gruvbox",
+            "karchy"
           ],
           "description": "Color theme passed to guget with --theme. When unset, guget uses its own theme setting."
         },

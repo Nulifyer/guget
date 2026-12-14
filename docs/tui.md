@@ -759,11 +759,21 @@ guget --project ./src --no-color
 
 Available themes include `auto`, `auto-light`, `auto-dark`, `dracula`,
 `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`,
-`catppuccin-latte`, `nord`, `tokyo-night`, `everforest`, and `gruvbox`.
+`catppuccin-latte`, `nord`, `tokyo-night`, `everforest`, `gruvbox`, and
+`karchy`.
 
 The `auto` theme uses the terminal's `COLORFGBG` setting when available and
 defaults to dark otherwise. Select `--theme auto-light` for a light terminal
 that does not provide that setting.
+
+The `karchy` theme uses the colors of the theme applied by
+[karchy](https://github.com/nulifyer/karchy), light or dark. Guget reads them
+when it starts, so restart it after you switch themes. On a computer without
+karchy, it uses the colors of karchy's `nulifyer` theme.
+
+Guget does not paint a background, so pick the theme that matches your
+terminal's. Where a theme's color would be too faint to read on that
+background, Guget makes it lighter or darker until it can be read.
 
 To keep a theme, sort order, or other preference without passing flags, save
 it in your [settings file](settings.md), for example with

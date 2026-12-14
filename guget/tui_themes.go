@@ -50,6 +50,10 @@ var (
 )
 
 type Theme struct {
+	// Background is the terminal background the palette is made for. guget
+	// never paints it; readable measures the other colors against it.
+	Background color.Color
+
 	Border color.Color
 	Muted  color.Color
 	Text   color.Color
@@ -65,12 +69,14 @@ type Theme struct {
 var validThemeNames = []string{
 	"auto", "auto-light", "auto-dark", "dracula",
 	"catppuccin-mocha", "catppuccin-macchiato", "catppuccin-frappe", "catppuccin-latte",
-	"nord", "tokyo-night", "everforest", "gruvbox",
+	"nord", "tokyo-night", "everforest", "gruvbox", "karchy",
 }
 
 var themes = map[string]Theme{
-	// "auto" is resolved at runtime in initTheme via HasDarkBackground
+	// "auto" and "karchy" are resolved at runtime in resolveTheme.
 	"auto-light": {
+		Background: style.Color("#ffffff"),
+
 		Border: style.Color("#d0d7de"),
 		Muted:  style.Color("#656d76"),
 		Text:   style.Color("#1f2328"),
@@ -83,6 +89,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#0d7680"),
 	},
 	"auto-dark": {
+		Background: style.Color("#0d1117"),
+
 		Border: style.Color("#30363d"),
 		Muted:  style.Color("#8b949e"),
 		Text:   style.Color("#e6edf3"),
@@ -95,6 +103,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#56d7c2"),
 	},
 	"dracula": {
+		Background: style.Color("#282a36"),
+
 		Border: style.Color("#44475a"),
 		Muted:  style.Color("#6272a4"),
 		Text:   style.Color("#f8f8f2"),
@@ -107,6 +117,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#8be9fd"),
 	},
 	"catppuccin-mocha": {
+		Background: style.Color("#1e1e2e"),
+
 		Border: style.Color("#313244"),
 		Muted:  style.Color("#585b70"),
 		Text:   style.Color("#cdd6f4"),
@@ -119,6 +131,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#94e2d5"),
 	},
 	"catppuccin-macchiato": {
+		Background: style.Color("#24273a"),
+
 		Border: style.Color("#5b6078"),
 		Muted:  style.Color("#6e738d"),
 		Text:   style.Color("#cad3f5"),
@@ -131,6 +145,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#8bd5ca"),
 	},
 	"catppuccin-frappe": {
+		Background: style.Color("#303446"),
+
 		Border: style.Color("#626880"),
 		Muted:  style.Color("#737994"),
 		Text:   style.Color("#c6d0f5"),
@@ -143,6 +159,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#81c8be"),
 	},
 	"catppuccin-latte": {
+		Background: style.Color("#eff1f5"),
+
 		Border: style.Color("#ccd0da"),
 		Muted:  style.Color("#9ca0b0"),
 		Text:   style.Color("#4c4f69"),
@@ -155,6 +173,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#179299"),
 	},
 	"nord": {
+		Background: style.Color("#2e3440"),
+
 		Border: style.Color("#3b4252"),
 		Muted:  style.Color("#4c566a"),
 		Text:   style.Color("#eceff4"),
@@ -167,6 +187,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#8fbcbb"),
 	},
 	"tokyo-night": {
+		Background: style.Color("#1a1b26"),
+
 		Border: style.Color("#292e42"),
 		Muted:  style.Color("#565f89"),
 		Text:   style.Color("#c0caf5"),
@@ -179,6 +201,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#7dcfff"),
 	},
 	"everforest": {
+		Background: style.Color("#2d353b"),
+
 		Border: style.Color("#475258"),
 		Muted:  style.Color("#7a8478"),
 		Text:   style.Color("#d3c6aa"),
@@ -191,6 +215,8 @@ var themes = map[string]Theme{
 		Cyan:   style.Color("#83c092"),
 	},
 	"gruvbox": {
+		Background: style.Color("#282828"),
+
 		Border: style.Color("#665c54"),
 		Muted:  style.Color("#a89984"),
 		Text:   style.Color("#ebdbb2"),
@@ -204,10 +230,33 @@ var themes = map[string]Theme{
 	},
 }
 
+const (
+	// minTextContrast is the WCAG AA ratio for text.
+	minTextContrast = 4.5
+	// minBorderContrast keeps a border visible without drawing the eye.
+	minBorderContrast = 1.5
+)
+
+// readable is t with each color that is too faint on the theme's background
+// made lighter or darker until it can be read. Many palettes keep a
+// color for comments that is fainter than that, and guget's muted and status
+// colors carry information.
+func (t Theme) readable() Theme {
+	for _, c := range []*color.Color{&t.Muted, &t.Subtle, &t.Accent, &t.Green, &t.Yellow, &t.Red, &t.Purple, &t.Cyan} {
+		*c = style.Readable(*c, t.Background, minTextContrast)
+	}
+	t.Border = style.Readable(t.Border, t.Background, minBorderContrast)
+	return t
+}
+
 // resolveTheme is the theme called name. "auto" follows the terminal's
-// background, and an unknown name falls back to auto-dark with a warning.
+// background, "karchy" the theme applied by karchy, and an unknown name falls
+// back to auto-dark with a warning.
 func resolveTheme(name string) Theme {
 	lower := strings.ToLower(name)
+	if lower == "karchy" {
+		return karchyTheme().readable()
+	}
 	if lower == "auto" {
 		if style.HasDarkBackground(os.Stdin, os.Stdout) {
 			lower = "auto-dark"
@@ -220,7 +269,7 @@ func resolveTheme(name string) Theme {
 		logging.Warn("Unknown theme %q, falling back to \"auto-dark\"", name)
 		t = themes["auto-dark"]
 	}
-	return t
+	return t.readable()
 }
 
 // initTheme applies the named theme to the package-level color and style vars.
