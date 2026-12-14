@@ -294,7 +294,7 @@ func TestUpdateTargetStableMatchesDotnet(t *testing.T) {
 		if output, err := runDotnet(t, env, repo, "package", "update", id, "--project", project); err != nil {
 			t.Fatalf("dotnet package update %s: %v\n%s", id, err, output)
 		}
-		want := declaredVersion(t, project, id)
+		want := writtenVersion(t, project, id)
 		mustWriteFile(t, project, appProject)
 		stdout.Reset()
 		stderr.Reset()
@@ -302,14 +302,14 @@ func TestUpdateTargetStableMatchesDotnet(t *testing.T) {
 		if code != ExitSuccess {
 			t.Fatalf("guget update %s: code=%d stderr=%s", id, code, stderr.String())
 		}
-		if got := declaredVersion(t, project, id); got != want {
+		if got := writtenVersion(t, project, id); got != want {
 			t.Fatalf("%s: guget update --latest wrote %q, dotnet package update wrote %q", id, got, want)
 		}
 	}
 }
 
-// declaredVersion reads the Version attribute of one PackageReference.
-func declaredVersion(t *testing.T, project, id string) string {
+// writtenVersion reads the Version attribute of one PackageReference.
+func writtenVersion(t *testing.T, project, id string) string {
 	t.Helper()
 	file, err := os.Open(project)
 	if err != nil {
