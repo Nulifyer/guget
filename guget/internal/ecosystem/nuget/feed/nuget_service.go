@@ -253,7 +253,8 @@ func (d *deprecationRaw) toDeprecation() *PackageDeprecation {
 var ErrPackageNotFound = errors.New("not found")
 
 // authTransport injects Basic Auth and, like NuGet restore, asks credential
-// providers when a feed answers 401 or 403.
+// providers when a feed answers 401 or 403. A host a feed redirects to gets
+// the credentials only when it asks for them.
 type authTransport struct {
 	base       http.RoundTripper
 	sourceURL  string
@@ -281,6 +282,14 @@ func newAuthTransport(source nugetconfig.Source) *authTransport {
 	}
 }
 
+// firstRequest is the request whose redirects led to req, or req itself.
+func firstRequest(req *http.Request) *http.Request {
+	for req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+	}
+	return req
+}
+
 func isAuthChallenge(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
@@ -302,6 +311,16 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	// Clone so we never mutate the caller's request.
 	req = req.Clone(req.Context())
+	if first := firstRequest(req); first.URL.Host != req.URL.Host {
+		// Redirected to another host, such as the storage behind a feed:
+		// like NuGet restore, send the credentials only when that host
+		// answers 401, and never from https to http.
+		resp, err := t.base.RoundTrip(req)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized || first.URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return resp, err
+		}
+		resp.Body.Close()
+	}
 	if user != "" || pass != "" {
 		logging.Trace("[%s] sending Basic Auth (username=%q, password=%d chars)", t.sourceName, user, len(pass))
 		req.SetBasicAuth(user, pass)

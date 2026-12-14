@@ -71,6 +71,10 @@ as `dotnet restore`, in this order:
    configuration file, including your user configuration.
 3. Credential providers, after the source answers 401 or 403.
 
+When a source redirects a request to another host, such as the storage behind
+a feed, that host gets the credentials only if it answers 401, as with
+`dotnet restore`.
+
 Keep tokens out of committed files by referencing environment variables from
 the configuration. NuGet expands `%NAME%` in every value on all platforms.
 `$NAME` is not expanded, and an undefined `%NAME%` stays as written:
