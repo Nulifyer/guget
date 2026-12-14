@@ -180,6 +180,10 @@ type Row struct {
 	// build flavour of a Maven artifact; WithheldReason is that reason.
 	// Empty when there is none.
 	Withheld, WithheldReason string
+	// Unserved is the newest version, newer than everything the row's
+	// source lists, that another registry has and the source does not
+	// serve yet; its Version is empty when there is none.
+	Unserved ecosystem.UnservedVersion
 
 	State State
 	// Problem is the registry's error when State is Failed.
@@ -756,6 +760,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		best = l
 	}
 	r.Withheld, r.WithheldReason = withheld(v, versions, best, r.Offer.Prerelease)
+	r.Unserved = unserved(&r, best)
 	if shownTarget != "" {
 		// After a's version, which still moves the projects behind it.
 		r.Target = shownTarget
@@ -923,6 +928,28 @@ func withheld(v ecosystem.Versioning, versions []ecosystem.PublishedVersion, bes
 		}
 	}
 	return "", ""
+}
+
+// unserved is the newest version newer than best that a reference's source
+// does not serve yet. A prerelease counts only when prereleases were
+// candidates.
+func unserved(r *Row, best string) ecosystem.UnservedVersion {
+	var newest ecosystem.UnservedVersion
+	if best == "" {
+		return newest
+	}
+	for _, ref := range r.Refs {
+		a := ref.Assessment()
+		if a == nil || a.Err != "" {
+			continue
+		}
+		for _, u := range a.Unserved {
+			if (r.Offer.Prerelease || !u.Prerelease) && ecosystem.Newer(r.Versioning(), u.Version, best) {
+				newest, best = u, u.Version
+			}
+		}
+	}
+	return newest
 }
 
 // unlisted is the newest version r is at when no source lists it and no

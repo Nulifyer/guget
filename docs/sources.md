@@ -131,7 +131,18 @@ source mapping names with a pattern other than `*`, such as `Contoso.Secret`
 under `Contoso.*`, is not sent to nuget.org. The feed looks it up as an exact
 package ID and searches the packages it already holds.
 
-The versions Guget lists and updates to come only from the configured feed.
+Guget updates only to versions the configured feed serves. A feed can take
+hours to pick up a new release from nuget.org, so the TUI also shows the
+versions nuget.org has published since the feed's newest one:
+
+- The detail panel says `2.0.0-rc.7 on nuget.org`, `not on corp yet`.
+- The version picker lists them as `nuget.org only`. They cannot be selected
+  until the feed serves them.
+
+Guget asks nuget.org about a package only when the feed says it took that
+package from nuget.org, or when nuget.org's own search found it. Names of
+packages published to the feed itself stay private. Press `Ctrl+R` to ask
+again.
 
 ## Use a proxy
 

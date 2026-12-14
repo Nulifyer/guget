@@ -258,7 +258,8 @@ func metadataKey(mapping *nugetconfig.PackageSourceMapping, packageID string, sc
 // answers are kept; one with a failed source is asked again next time.
 //
 // unaudited, when not nil, is told the fetched metadata before its audit
-// starts, when the audit has sources to ask.
+// and the look at the sources' upstreams start, when either has a server
+// to ask.
 func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetService, mapping *nugetconfig.PackageSourceMapping, packageID string, scopes []int, unaudited func(map[int]feed.PackageMetadata)) map[int]feed.PackageMetadata {
 	byScope := make(map[int]feed.PackageMetadata, len(scopes))
 	var missing []int
@@ -275,7 +276,7 @@ func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetServ
 		return byScope
 	}
 	fetched := feed.FetchScopedPackageMetadata(ctx, services, mapping, packageID, missing)
-	if unaudited != nil && audits(mapping, fetched) {
+	if unaudited != nil && (audits(mapping, fetched) || feed.HasUpstreams(services)) {
 		partial := make(map[int]feed.PackageMetadata, len(byScope)+len(fetched))
 		for scope, metadata := range byScope {
 			partial[scope] = metadata
@@ -285,7 +286,20 @@ func (a *Adapter) scopedMetadata(ctx context.Context, services []*feed.NugetServ
 		}
 		unaudited(partial)
 	}
-	fetched = feed.AuditScopedMetadata(ctx, mapping, fetched)
+	// An upstream's newer versions are asked for while the audit runs.
+	var upstream map[int]feed.PackageMetadata
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		upstream = feed.AddUnserved(ctx, services, mapping, packageID, fetched)
+	}()
+	audited := feed.AuditScopedMetadata(ctx, mapping, fetched)
+	<-done
+	fetched = make(map[int]feed.PackageMetadata, len(audited))
+	for scope, metadata := range audited {
+		metadata.Unserved = upstream[scope].Unserved
+		fetched[scope] = metadata
+	}
 	if ctx.Err() != nil {
 		return byScope
 	}
@@ -390,6 +404,7 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 		return false
 	}
 	out.Versions = withCompat(base, info, targets)
+	out.Unserved = unservedVersions(metadata)
 	for i, v := range info.Versions {
 		for _, vulnerability := range v.Vulnerabilities {
 			if reports(vulnerability) {
@@ -434,6 +449,15 @@ func advisory(v feed.PackageVulnerability) ecosystem.Advisory {
 		Severity: v.SeverityLabel(),
 		URL:      v.AdvisoryURL,
 	}
+}
+
+// unservedVersions lists what an upstream has and the source does not.
+func unservedVersions(metadata feed.PackageMetadata) []ecosystem.UnservedVersion {
+	var out []ecosystem.UnservedVersion
+	for _, v := range metadata.Unserved {
+		out = append(out, ecosystem.UnservedVersion{Version: v.SemVer.String(), Published: v.Published, Prerelease: v.SemVer.IsPreRelease(), Registry: v.Registry})
+	}
+	return out
 }
 
 // publishedVersions lists info's versions newest first, without Compat.

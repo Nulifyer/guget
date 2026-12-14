@@ -344,6 +344,13 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	if e.Withheld != "" {
 		issue("⇑", stylePurple, strings.TrimSuffix(e.WithheldReason, "."))
 	}
+	if u := e.Unserved; u.Version != "" {
+		why := "not on " + detailSource(e) + " yet"
+		if ago := timeAgo(u.Published); ago != "" {
+			why += " · published " + ago
+		}
+		issue("⇑", stylePurple, u.Version+" on "+u.Registry, subtle(why))
+	}
 	if n := model.VulnerabilityCount(e.InstalledAdvisories); n > 0 {
 		issue("▲", styleRed, plural(n, "vulnerability")+" in the lockfile's version")
 	}

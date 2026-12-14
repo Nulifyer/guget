@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -128,6 +129,25 @@ func (s *ecoVersionPicker) choose(scope actionScope) ui.Effect {
 	return m.applyEcoVersion(row, version, scope)
 }
 
+// rows are the lines of the list: an index into info.Versions, or ^i for
+// info.Unserved[i], which stands where it sorts but which the cursor passes
+// over, since it cannot be installed.
+func (s *ecoVersionPicker) rows() []int {
+	var rows []int
+	next := 0
+	for i, v := range s.info.Versions {
+		for next < len(s.info.Unserved) && ecosystem.Newer(s.versioning, s.info.Unserved[next].Version, v.Version) {
+			rows = append(rows, ^next)
+			next++
+		}
+		rows = append(rows, i)
+	}
+	for ; next < len(s.info.Unserved); next++ {
+		rows = append(rows, ^next)
+	}
+	return rows
+}
+
 func (s *ecoVersionPicker) Render() string {
 	w := s.Width()
 	innerW := w - 6
@@ -157,8 +177,9 @@ func (s *ecoVersionPicker) Render() string {
 		trailingLines = 1
 	}
 	maxVisible := max(1, min(16, s.app.overlayHeight()-rowStart-trailingLines-4))
-	start := max(0, s.cursor-maxVisible+1)
-	end := min(len(versions), start+maxVisible)
+	rows := s.rows()
+	start := max(0, slices.Index(rows, s.cursor)-maxVisible+1)
+	end := min(len(rows), start+maxVisible)
 	current := ""
 	if e := s.row.eco; e != nil {
 		current = e.Current
@@ -168,7 +189,22 @@ func (s *ecoVersionPicker) Render() string {
 	// them.
 	knowsCompat := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return v.Compat != ecosystem.CompatUnknown })
 	knowsAdvisories := slices.ContainsFunc(versions, func(v ecosystem.PublishedVersion) bool { return len(v.Advisories) > 0 })
-	for i := start; i < end; i++ {
+	withAgo := func(line string, published time.Time) string {
+		if ago := timeAgo(published); ago != "" {
+			agoRendered := styleSubtle.Render(ago)
+			if gap := innerW - style.Width(line) - style.Width(agoRendered); gap > 0 {
+				line += strings.Repeat(" ", gap) + agoRendered
+			}
+		}
+		return truncateStyled(line, innerW)
+	}
+	for at := start; at < end; at++ {
+		i := rows[at]
+		if i < 0 {
+			u := s.info.Unserved[^i]
+			lines = append(lines, withAgo(styleMuted.Render("  "+u.Version+"  "+u.Registry+" only"), u.Published))
+			continue
+		}
 		v := versions[i]
 		selected := i == s.cursor
 		usable := v.Compat != ecosystem.Incompatible
@@ -208,17 +244,10 @@ func (s *ecoVersionPicker) Render() string {
 				extras += styleGreen.Render(" ✓")
 			}
 		}
-		text := rowStyle.Render(prefix+v.Version) + extras
-		if ago := timeAgo(v.Published); ago != "" {
-			agoRendered := styleSubtle.Render(ago)
-			if gap := innerW - style.Width(text) - style.Width(agoRendered); gap > 0 {
-				text += strings.Repeat(" ", gap) + agoRendered
-			}
-		}
-		lines = append(lines, truncateStyled(text, innerW))
+		lines = append(lines, withAgo(rowStyle.Render(prefix+v.Version)+extras, v.Published))
 		index := i
 		regions = append(regions, mouseRegion{
-			rect:  mouseRect{x: overlayContentX, y: overlayContentY + rowStart + i - start, w: innerW, h: 1},
+			rect:  mouseRect{x: overlayContentX, y: overlayContentY + rowStart + at - start, w: innerW, h: 1},
 			click: func(ui.MouseEvent) ui.Effect { s.cursor = index; return nil },
 		})
 	}

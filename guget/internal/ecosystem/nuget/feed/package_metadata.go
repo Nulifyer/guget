@@ -36,6 +36,9 @@ type PackageMetadata struct {
 	// (VulnerabilityInfo) was unavailable, so Info can lack vulnerabilities
 	// they know of.
 	AuditFailures []SourceFailure
+	// Unserved are the newer versions a public upstream of the source has
+	// and the source does not list, newest first (AddUnserved).
+	Unserved []UnservedVersion
 }
 
 // FetchPackageMetadata asks every allowed source for packageID in parallel
@@ -168,6 +171,13 @@ func IntersectScopedMetadata(scopes []int, byScope map[int]PackageMetadata) Pack
 	if len(parts) == 0 {
 		return PackageMetadata{Err: ErrPackageNotFound, AuditFailures: auditFailures}
 	}
+	// The versions common to all lack one any of them lacks.
+	var unserved []UnservedVersion
+	for _, part := range parts {
+		if unserved == nil {
+			unserved = part.Unserved
+		}
+	}
 	if len(parts) == 1 {
 		parts[0].Failures = failures
 		parts[0].AuditFailures = auditFailures
@@ -229,7 +239,7 @@ func IntersectScopedMetadata(scopes []int, byScope map[int]PackageMetadata) Pack
 	if latest := nugetversion.ParseSemVer(merged.LatestVersion); !latest.IsValid() || !latest.Equal(newest.SemVer) {
 		merged.LatestVersion = newest.SemVer.String()
 	}
-	return PackageMetadata{Info: &merged, Source: chosen.Source, Failures: failures, AuditFailures: auditFailures}
+	return PackageMetadata{Info: &merged, Source: chosen.Source, Failures: failures, AuditFailures: auditFailures, Unserved: unserved}
 }
 
 // newestForMetadata returns the version SearchExact takes package-level

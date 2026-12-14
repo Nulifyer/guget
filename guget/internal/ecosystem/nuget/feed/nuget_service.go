@@ -99,6 +99,9 @@ type adoPackage struct {
 
 type adoVersion struct {
 	Version string `json:"version"`
+	// DirectUpstreamSourceID is the upstream source the feed took the
+	// version from; empty for one published to the feed itself.
+	DirectUpstreamSourceID string `json:"directUpstreamSourceId"`
 }
 
 // PackageVersion is an enriched version with semver + framework info.
@@ -390,6 +393,7 @@ type adoFeedResponse struct {
 }
 
 type adoUpstreamSource struct {
+	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
 	Location string `json:"location"`
