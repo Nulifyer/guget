@@ -400,12 +400,13 @@ type NugetService struct {
 	sourceURL      string
 	sourceName     string
 	client         *http.Client
-	searchBase     string   // resolved from service index
-	regBase        string   // RegistrationsBaseUrl
-	flatBase       string   // PackageBaseAddress (flat container for .nupkg/.nuspec)
-	detailTemplate string   // PackageDetailsUriTemplate (e.g. "https://.../packages/{id}/{version}")
-	adoSearchBase  string   // Azure DevOps REST API base (faster alternative to SearchQueryService)
-	adoUpstreams   []string // public NuGet upstream source URLs discovered from ADO feed config
+	upstreamClient *http.Client // asks adoUpstreams, without the source's credentials
+	searchBase     string       // resolved from service index
+	regBase        string       // RegistrationsBaseUrl
+	flatBase       string       // PackageBaseAddress (flat container for .nupkg/.nuspec)
+	detailTemplate string       // PackageDetailsUriTemplate (e.g. "https://.../packages/{id}/{version}")
+	adoSearchBase  string       // Azure DevOps REST API base (faster alternative to SearchQueryService)
+	adoUpstreams   []string     // public NuGet upstream source URLs discovered from ADO feed config
 
 	// upstreamSearchBases caches the resolved SearchQueryService URL for each
 	// upstream source index, avoiding re-fetching the service index on every search.
@@ -716,6 +717,9 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 		sourceURL:  source.URL,
 		sourceName: source.Name,
 		client:     newSourceHTTPClient(source, 15*time.Second),
+		// The feed's credentials are for the feed. Its upstreams are other
+		// servers, such as nuget.org, and public: they are asked without.
+		upstreamClient: &http.Client{Transport: sourceTransport(source.Proxy), Timeout: 15 * time.Second},
 	}
 	if err := svc.resolveEndpointsContext(ctx, sourceKey(source)); err != nil {
 		return nil, err
@@ -951,7 +955,7 @@ func (s *NugetService) searchUpstreamContext(ctx context.Context, serviceIndexUR
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.upstreamClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -976,7 +980,7 @@ func (s *NugetService) resolveUpstreamSearchBaseContext(ctx context.Context, ser
 	if err != nil {
 		return "", err
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.upstreamClient.Do(req)
 	if err != nil {
 		return "", err
 	}
