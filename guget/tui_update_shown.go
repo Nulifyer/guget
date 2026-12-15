@@ -311,7 +311,11 @@ type shownUpdate struct {
 	failed, refused []shownProblem
 	// heldBack name the packages updated in some projects only: the
 	// others need another package first (settleShownItems).
-	heldBack                  []shownProblem
+	heldBack []shownProblem
+	// linked are the projects outside the run that stay lower than one it
+	// moves and that they are linked to by project references: restore may
+	// refuse them.
+	linked                    []string
 	pinned, readOnly, loading int
 	unanswered                int
 	// touched are the projects whose manifests the run edited, and moves
@@ -328,6 +332,9 @@ type shownItem struct {
 	name string
 	eco  ecosystem.ID
 	up   ecoUpdate
+	// all and scope are the package's declarations in the workspace and in
+	// the run's scope, for what the run leaves behind.
+	all, scope []ecoRef
 	// ended is set once the package is counted in the summary.
 	ended bool
 }
@@ -408,13 +415,24 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 			s.refused = addProblem(s.refused, "already at its target", row.name)
 			continue
 		}
-		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up})
+		s.items = append(s.items, shownItem{name: row.name, eco: row.eco.project().project.Ecosystem, up: up, all: m.ecoScopeRefs(row.eco, scopeAll), scope: row.eco.refs})
 	}
 	// A move that needs another package updated first goes along when the
 	// run moves that one far enough in the same project; otherwise it
 	// waits, as u refuses it, and so do the moves that need it. Ctrl+A
 	// settles too, so every bulk update leaves a workspace that restores.
 	m.settleShownItems(s)
+	for _, it := range s.items {
+		names, _ := leftBehind(it.name, it.all, it.scope, it.up.edited, it.up.versions)
+		for _, name := range names {
+			if !slices.Contains(s.linked, name) {
+				s.linked = append(s.linked, name)
+			}
+		}
+	}
+	if len(s.linked) > 0 {
+		action.Note(logging.LevelWarn, "linked projects stay lower: "+strings.Join(s.linked, ", "))
+	}
 	if len(s.items) == 0 {
 		return nil // settleShown ends the run
 	}
@@ -916,6 +934,13 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if n := m.shownLockfilesBehind(s); n > 0 {
 		behind = append(behind, plural(n, "lockfile")+" behind")
 	}
+	switch len(s.linked) {
+	case 0:
+	case 1:
+		behind = append(behind, "linked "+s.linked[0]+" stays lower")
+	default:
+		behind = append(behind, fmt.Sprintf("%d linked projects stay lower", len(s.linked)))
+	}
 	parts = append(parts, behind...)
 	if len(s.failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed: %s", problemCount(s.failed), problemsText(s.failed)))
@@ -946,7 +971,7 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0 || len(s.heldBack) > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked) > 0:
 		glyph = "▲ "
 	}
 	text := glyph + strings.Join(parts, " · ")

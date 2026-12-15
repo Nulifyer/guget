@@ -355,6 +355,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// A move that stops below a limit says what it passed over, as the
 	// TUI's detail panel does.
 	warnings = append(warnings, cappedMoveNotes(snapshot, metadata, policy, nugetMoves)...)
+	if !all {
+		warnings = append(warnings, behindLinkedBulkWarnings(snapshot, metadata, targets, nugetMoves)...)
+	}
 	narrowed := map[string]bool{}
 	for _, move := range nugetMoves {
 		if move.held != nil {

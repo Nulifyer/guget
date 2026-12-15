@@ -67,6 +67,27 @@ type ecoUpdate struct {
 // choice. It logs each such declaration, and which ones restore may refuse
 // as a downgrade. "" when there are none.
 func behindNote(name string, all, scope, edited []ecoRef, versions []string) string {
+	names, ats := leftBehind(name, all, scope, edited, versions)
+	if len(names) == 0 {
+		return ""
+	}
+	who := strings.Join(names, " and ")
+	if len(names) > 2 {
+		who = fmt.Sprintf("%s and %d more linked projects", names[0], len(names)-1)
+	}
+	verb := "are linked and stay"
+	if len(names) == 1 {
+		verb = "is linked and stays"
+	}
+	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
+		return fmt.Sprintf("%s %s at %s; U updates %s too", who, verb, ats[0], map[bool]string{true: "it", false: "them"}[len(names) == 1])
+	}
+	return fmt.Sprintf("%s %s lower; U updates %s too", who, verb, map[bool]string{true: "it", false: "them"}[len(names) == 1])
+}
+
+// leftBehind are the projects behindNote names and the version each stays
+// at, and logs them.
+func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (names, ats []string) {
 	mall, owners := modelRefs(all)
 	index := make(map[ecoRef]int, len(all))
 	for i, r := range all {
@@ -86,8 +107,16 @@ func behindNote(name string, all, scope, edited []ecoRef, versions []string) str
 			mversions = append(mversions, versions[i])
 		}
 	}
-	var names, ats []string
+	// A project that takes the version from an entry the update writes
+	// moves with it.
+	written := map[string]bool{}
+	for _, r := range medited {
+		written[r.Dependency().VersionOwner] = true
+	}
 	for _, b := range model.LeftBehind(mall, medited, mversions) {
+		if owner := b.Ref.Dependency().VersionOwner; owner != "" && written[owner] {
+			continue
+		}
 		if inScope[b.Ref] {
 			continue // the update's own caps say why it stays
 		}
@@ -100,21 +129,7 @@ func behindNote(name string, all, scope, edited []ecoRef, versions []string) str
 			logging.Warn("%s is linked to a project updated alone and stays at %s %s", project, name, b.At)
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	who := strings.Join(names, " and ")
-	if len(names) > 2 {
-		who = fmt.Sprintf("%s and %d more linked projects", names[0], len(names)-1)
-	}
-	verb := "are linked and stay"
-	if len(names) == 1 {
-		verb = "is linked and stays"
-	}
-	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
-		return fmt.Sprintf("%s %s at %s; U updates %s too", who, verb, ats[0], map[bool]string{true: "it", false: "them"}[len(names) == 1])
-	}
-	return fmt.Sprintf("%s %s lower; U updates %s too", who, verb, map[bool]string{true: "it", false: "them"}[len(names) == 1])
+	return names, ats
 }
 
 // planEcoUpdate plans moving each declaration in refs to the version pick

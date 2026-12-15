@@ -395,6 +395,88 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 // the update goes ahead; restore may refuse a project that builds against
 // a newer one (NU1605) until it moves too. "" when there is none.
 func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) string {
+	left := behindLinked(snapshot, metadata, packageID, rows)
+	if len(left) == 0 {
+		return ""
+	}
+	names, ats := make([]string, len(left)), make([]string, len(left))
+	for i, l := range left {
+		names[i], ats[i] = l.project.FileName, l.at
+	}
+	where := "lower"
+	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
+		where = "at " + ats[0]
+	}
+	who, them := linkedStay(names)
+	return packageID + ": " + who + " " + where + "; update " + packageID + " --all updates " + them + " too"
+}
+
+// linkedStay is "S6.csproj and S8.csproj are linked and stay", and the
+// pronoun for them.
+func linkedStay(names []string) (who, them string) {
+	switch len(names) {
+	case 1:
+		return names[0] + " is linked and stays", "it"
+	case 2:
+		return names[0] + " and " + names[1] + " are linked and stay", "them"
+	}
+	return names[0] + " and " + strconv.Itoa(len(names)-1) + " more linked projects stay", "them"
+}
+
+// behindLinkedBulkWarnings is behindLinkedWarning for an update without
+// PACKAGE of the projects targets, whose moves are moves: a warning per
+// package, or one for all of them when several leave projects lower: "S6.csproj
+// is linked and stays lower for Db and Log; update --all updates it too".
+// A target that stays has its own note.
+func behindLinkedBulkWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, moves []nugetBulkMove) []string {
+	var order []string
+	rows := map[string][]nuget.PlanRow{}
+	for _, move := range moves {
+		if move.held != nil {
+			continue
+		}
+		if _, ok := rows[move.name]; !ok {
+			order = append(order, move.name)
+		}
+		rows[move.name] = append(rows[move.name], nuget.PlanRow{Operation: "update version", Package: move.name, Version: move.to, Path: move.project.SourceFileForPackage(move.name)})
+	}
+	var names, packages, warnings []string
+	for _, name := range order {
+		behind := false
+		for _, l := range behindLinked(snapshot, metadata, name, rows[name]) {
+			if slices.Contains(targets, l.project) {
+				continue
+			}
+			behind = true
+			if !slices.Contains(names, l.project.FileName) {
+				names = append(names, l.project.FileName)
+			}
+		}
+		if behind {
+			packages = append(packages, name)
+			warnings = append(warnings, behindLinkedWarning(snapshot, metadata, name, rows[name]))
+		}
+	}
+	if len(packages) < 2 {
+		return warnings
+	}
+	what := packages[0] + " and " + packages[1]
+	if len(packages) > 2 {
+		what = strconv.Itoa(len(packages)) + " packages"
+	}
+	who, them := linkedStay(names)
+	return []string{who + " lower for " + what + "; update --all updates " + them + " too"}
+}
+
+// behindProject is a project an update leaves lower than one it is linked
+// to, at version at.
+type behindProject struct {
+	project *msbuild.ParsedProject
+	at      string
+}
+
+// behindLinked are the projects behindLinkedWarning names, by file.
+func behindLinked(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) []behindProject {
 	// The rows name files by their resolved path, the scan by the path it
 	// was given (a macOS temp folder's /var is /private/var), so both are
 	// keyed by the file's identity.
@@ -405,7 +487,7 @@ func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, pack
 		}
 	}
 	if len(written) == 0 {
-		return ""
+		return nil
 	}
 	v := nugetversion.Versioning{}
 	type declared struct {
@@ -433,7 +515,7 @@ func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, pack
 	}
 	slices.SortFunc(all, func(a, b declared) int { return strings.Compare(a.project.FilePath, b.project.FilePath) })
 	references := nuget.ProjectReferences(snapshot.ParsedProjects)
-	var names, ats []string
+	var left []behindProject
 	for _, d := range all {
 		if d.to != "" || d.at == "" {
 			continue
@@ -443,26 +525,12 @@ func behindLinkedWarning(snapshot *workspaceSnapshot, metadata cliMetadata, pack
 				continue
 			}
 			if c, ok := v.Compare(d.at, moved.to); ok && c < 0 {
-				names, ats = append(names, d.project.FileName), append(ats, d.at)
+				left = append(left, behindProject{d.project, d.at})
 				break
 			}
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	who, verb, them := strings.Join(names, " and "), "are linked and stay", "them"
-	if len(names) > 2 {
-		who = names[0] + " and " + strconv.Itoa(len(names)-1) + " more linked projects"
-	}
-	if len(names) == 1 {
-		verb, them = "is linked and stays", "it"
-	}
-	where := "lower"
-	if len(slices.Compact(slices.Sorted(slices.Values(ats)))) == 1 {
-		where = "at " + ats[0]
-	}
-	return packageID + ": " + who + " " + verb + " " + where + "; update " + packageID + " --all updates " + them + " too"
+	return left
 }
 
 func sameOwnerFile(a, b string) bool {

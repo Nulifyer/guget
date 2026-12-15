@@ -227,7 +227,8 @@ only, as you asked, and the status line warns about the linked projects it
 leaves lower: `▲ Updated Db to 2.0.0; S6.csproj and S8.csproj are linked and
 stay at 1.0.0; U updates them too`. Until they move, restore can refuse a
 project that builds against a newer version than its own (NU1605); the log
-names each one. Latest stable and explicit
+names each one. `Ctrl+U` and `Ctrl+A` in one project's view say so in their
+summary: `2 linked projects stay lower`. Latest stable and explicit
 picker choices can require newer frameworks; restore and test each affected
 project.
 When a project uses a version its frameworks cannot use, the detail panel adds
