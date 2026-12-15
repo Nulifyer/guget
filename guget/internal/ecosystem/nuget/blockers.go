@@ -59,7 +59,7 @@ func (a *Adapter) Blockers(project ecosystem.Project, dep int, to ecosystem.Publ
 	}
 	var out []ecosystem.Blocker
 	if candidate != nil && len(candidate.DependencyGroups) > 0 {
-		out = blockersFor(project, p, d.Name, candidate.DependencyGroups)
+		out = blockersFor(workspace, project, p, d.Name, candidate.DependencyGroups)
 	}
 	return append(out, a.limitBlockers(project, d.Name, want, sharers, graph, gen, sources)...)
 }
@@ -471,10 +471,16 @@ func groupUpperLimit(group feed.DependencyGroup, packageID string, to nugetversi
 }
 
 // blockersFor applies Blockers' rule to p, whose declarations project
-// lists, for an update of packageID to a version with groups.
-func blockersFor(project ecosystem.Project, p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []ecosystem.Blocker {
+// lists, for an update of packageID to a version with groups. workspace
+// are the projects that may share a central pin with p.
+func blockersFor(workspace []*msbuild.ParsedProject, project ecosystem.Project, p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []ecosystem.Blocker {
 	var out []ecosystem.Blocker
 	for _, need := range Needs(p, packageID, groups) {
+		if need.Project != "" {
+			// A central pin: no declaration of project's.
+			out = append(out, ecosystem.Blocker{Dep: -1, Project: PinnedIn(workspace, need), Name: need.Name, Requested: need.Requested, Minimum: need.Minimum})
+			continue
+		}
 		at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
 			return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, need.Name)
 		})
@@ -495,13 +501,32 @@ type Need struct {
 	// caps the update and no version lifts the cap (Limits).
 	Limit string
 	// Project is the file of the project whose reference it is, for
-	// Limits and ProjectGraph.Limits.
+	// Limits and ProjectGraph.Limits. For Needs it is empty for a
+	// reference of the project's own, and the central file for a
+	// PackageVersion that pins a package the project only gets
+	// transitively.
 	Project string
+}
+
+// PinnedIn is where need, a central pin, can be moved: a project of
+// projects that references the package and takes its version from the same
+// entry, whose update moves the pin too, else the central file.
+func PinnedIn(projects []*msbuild.ParsedProject, need Need) string {
+	for _, p := range projects {
+		if ReferencesPackage(p, need.Name) && sameFile(PackageOwner(p, need.Name), need.Project) {
+			return p.FilePath
+		}
+	}
+	return need.Project
 }
 
 // Needs applies Blockers' rule to p, for an update of packageID to a
 // version whose dependency groups are groups: the direct references of p
-// the update needs newer first, by name.
+// the update needs newer first, by name. With
+// CentralPackageTransitivePinningEnabled, a central PackageVersion sets
+// the version of a package p only gets transitively too, and restore
+// refuses one below what the update needs (NU1109), so it counts as well
+// (Need.Project).
 func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyGroup) []Need {
 	ids := make(map[string]bool)
 	for _, group := range groups {
@@ -529,13 +554,17 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 	var out []Need
 	for _, id := range sorted {
 		refs := references[id]
-		if len(refs) != 1 {
+		var name, requested, pinnedIn string
+		switch pin, ok := p.CentralVersions[id]; {
+		case len(refs) == 1:
+			name, requested = refs[0].Name, refs[0].Requested
+			if requested == "" {
+				requested = refs[0].Version.String()
+			}
+		case len(refs) == 0 && p.CentralTransitivePinning && ok && pin.VersionKnown && !pin.Conditional && !pin.Global:
+			name, requested, pinnedIn = pin.ID, pin.Version, pin.Owner
+		default:
 			continue
-		}
-		reference := refs[0]
-		requested := reference.Requested
-		if requested == "" {
-			requested = reference.Version.String()
 		}
 		current, known := literalDependencyRequest(requested)
 		if !known {
@@ -553,7 +582,7 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 			var required nugetversion.SemVer
 			requiredInclusive, conflict := false, false
 			for _, group := range targetGroups {
-				minimum, inclusive, found := dependencyGroupMinimum(group, reference.Name)
+				minimum, inclusive, found := dependencyGroupMinimum(group, name)
 				if !found || current.IsNewerThan(minimum) || (!minimum.IsNewerThan(current) && inclusive) {
 					conflict = false
 					break
@@ -572,7 +601,7 @@ func Needs(p *msbuild.ParsedProject, packageID string, groups []feed.DependencyG
 			if !requiredInclusive {
 				operator = ">"
 			}
-			out = append(out, Need{Name: reference.Name, Requested: requested, Minimum: operator + required.String()})
+			out = append(out, Need{Name: name, Requested: requested, Minimum: operator + required.String(), Project: pinnedIn})
 			break // one blocker per dependency, whichever framework found it
 		}
 	}

@@ -815,7 +815,11 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 					continue
 				}
 				for _, need := range nuget.Needs(consumer, move.name, version.DependencyGroups) {
-					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: consumer.FilePath})
+					at := consumer.FilePath
+					if need.Project != "" {
+						at = nuget.PinnedIn(projects, need)
+					}
+					b.Needs = append(b.Needs, model.Blocker{Name: need.Name, Requested: need.Requested, Minimum: need.Minimum, Project: at})
 				}
 				break
 			}

@@ -508,6 +508,12 @@ its own (NU1605). Without PACKAGE, one warning covers every package:
 `S6.csproj is linked and stays lower for Db and Log; update --all updates it
 too`.
 
+An update of a package you name goes ahead even when its new version needs
+another package of the project newer, with a warning: `Design 2.0.0 needs
+Relational >=2.0.0, and Directory.Packages.props has 1.0.0; restore fails
+until it moves too`. With `--version`, Guget reads no metadata and cannot
+tell.
+
 An installed package can allow only some versions of another, such as
 `Auto 1.0.0 allows Sub < 2.0.0 only`. Restore checks that range in every
 project the move reaches through `ProjectReference`, so the update stops at
@@ -566,7 +572,12 @@ newer goes ahead when the same run moves that package far enough in that
 project. Otherwise it is left unchanged in that project only, with a warning
 such as `Core left unchanged in Locked.csproj: Update Cache first: [1.0.0] ->
 >=3.0.0 (Locked.csproj)`, and so are that project's packages that need its
-new version. A package left unchanged in a project also stays in the
+new version. With `CentralPackageTransitivePinningEnabled`, a `PackageVersion`
+sets the version of a package a project only gets transitively, and restore
+refuses one that is too old (NU1109), so it counts too: `Design left unchanged
+in App.csproj: Update Relational first: 1.0.0 -> >=2.0.0
+(Directory.Packages.props)`. When no project references that package, edit
+its `PackageVersion` by hand. A package left unchanged in a project also stays in the
 projects it references, where moving it would leave that project below the
 version it gets through the reference (NU1605): `Db left unchanged in
 M.csproj: S6.csproj references it and stays at Db 1.0.0`. With

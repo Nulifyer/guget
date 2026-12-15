@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -531,6 +532,45 @@ func behindLinked(snapshot *workspaceSnapshot, metadata cliMetadata, packageID s
 		}
 	}
 	return left
+}
+
+// needsWarnings are the warnings of an update of packageID whose plan rows
+// are rows, for each other package restore needs at a newer version than
+// the update leaves it at: "Design 10.0.16 needs Relational >=10.0.16, and
+// Directory.Packages.props has 9.0.0; restore fails until it moves too".
+// The user named the package, so the update goes ahead.
+func needsWarnings(snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, rows []nuget.PlanRow) []string {
+	if metadata.packages == nil {
+		return nil // --version: nothing was fetched
+	}
+	written := map[string]nugetversion.SemVer{}
+	for _, row := range rows {
+		if row.Operation == "update version" && strings.EqualFold(row.Package, packageID) {
+			written[nuget.OwnerKey(outputPathIdentity(row.Path))] = nugetversion.ParseSemVer(nugetversion.Versioning{}.Floor(row.Version))
+		}
+	}
+	var warnings []string
+	for _, project := range snapshot.ParsedProjects {
+		to, ok := written[nuget.OwnerKey(outputPathIdentity(project.SourceFileForPackage(packageID)))]
+		info := metadata.forProject(packageID, project.FilePath).Info
+		if !ok || info == nil || !nuget.ReferencesPackage(project, packageID) {
+			continue
+		}
+		for _, version := range info.Versions {
+			if !version.SemVer.Equal(to) {
+				continue
+			}
+			for _, need := range nuget.Needs(project, packageID, version.DependencyGroups) {
+				warning := fmt.Sprintf("%s %s needs %s %s, and %s has %s; restore fails until it moves too",
+					packageID, to.String(), need.Name, need.Minimum, filepath.Base(cmp.Or(need.Project, project.FilePath)), need.Requested)
+				if !slices.Contains(warnings, warning) {
+					warnings = append(warnings, warning)
+				}
+			}
+			break
+		}
+	}
+	return warnings
 }
 
 func sameOwnerFile(a, b string) bool {

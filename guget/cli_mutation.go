@@ -527,6 +527,12 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			r.emitWarnings([]string{warning})
 		}
 	}
+	if verb == "update" && r.collectMoves == nil {
+		if needs := needsWarnings(snapshot, metadata, packageID, rows); len(needs) > 0 {
+			doc.Warnings = append(doc.Warnings, redactAll(needs)...)
+			r.emitWarnings(needs)
+		}
+	}
 	if r.collectMoves == nil && len(written) > 0 {
 		// A move that stops below a limit says what it passed over, as
 		// update without PACKAGE does for its moves (it says so for its

@@ -335,7 +335,8 @@ plan one project at a time, so every bulk update leaves a workspace that
 restores: a NuGet package whose new version needs another package
 of the project newer (a `[deps]` row) goes along when the same run moves that
 package far enough in that project. When it does not, for example because
-that package is pinned, the package stays where it is in that project only,
+that package is pinned, or is a central version that pins a package the
+project only gets transitively, the package stays where it is in that project only,
 and so do that project's packages that need its new version. It also stays
 in the projects that project references, which restore would otherwise
 refuse (NU1605). The other projects still get it. The log names each package that stayed and the
