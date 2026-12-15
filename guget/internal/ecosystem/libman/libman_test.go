@@ -13,6 +13,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/npm"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 const scenarios = "../testdata/scenarios"
@@ -290,6 +291,42 @@ func TestAdvisoryNameMapsCdnjsAliases(t *testing.T) {
 	for _, c := range cases {
 		if got := advisoryName(c.dep, c.npmName); got != c.want {
 			t.Errorf("advisoryName(%s via %s) = %q, want %q", c.dep.Name, c.dep.Source, got, c.want)
+		}
+	}
+}
+
+// libman update takes the version the provider marks as current, and so do
+// u and a: codemirror published 6.65.7, which is CodeMirror 5, above its
+// latest tag.
+func TestUpdatesStopAtTheProvidersCurrentVersion(t *testing.T) {
+	cdnjs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"version":"6.0.2","versions":["6.0.1","6.0.2","6.65.7"]}`)
+	}))
+	defer cdnjs.Close()
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/codemirror" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"dist-tags":{"latest":"6.0.2"},"versions":{"6.0.1":{},"6.0.2":{},"6.65.7":{}}}`)
+	}))
+	defer registry.Close()
+	reg := npm.New(npm.Options{Home: t.TempDir(), Env: func(k string) string {
+		if k == "npm_config_registry" {
+			return registry.URL
+		}
+		return ""
+	}}).Registry()
+	a := New(Options{NPM: reg, CdnjsAPI: cdnjs.URL + "/"})
+	for _, provider := range []string{"cdnjs", "jsdelivr", "unpkg"} {
+		root := t.TempDir()
+		os.WriteFile(filepath.Join(root, "libman.json"), []byte(`{"defaultProvider":"`+provider+`","libraries":[{"library":"codemirror@6.0.1","destination":"lib"}]}`), 0o644)
+		p := load(t, a, root)["libman.json"]
+		r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})[0][0]
+		offer := updates.Choose(updates.Input{V: a.Versioning(), Versions: r.Versions, Recommended: r.Recommended, PastSpec: a.Info().UpdatePastSpec,
+			Floors: []updates.Floor{{Version: "6.0.1", Spec: p.Dependencies[0].EffectiveSpec}}}, updates.CompatibleStable)
+		if offer.Update != "6.0.2" || offer.LatestUpdate != "6.0.2" {
+			t.Errorf("%s: u %q, a %q, want 6.0.2 for both", provider, offer.Update, offer.LatestUpdate)
 		}
 	}
 }

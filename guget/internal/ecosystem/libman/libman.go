@@ -495,6 +495,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 						return
 					}
 					latest = doc.Version
+					result.Recommended = latest
 					result.Versions = sharedList(ProviderCdnjs+"\x00"+dep.Name, doc.Versions, nil)
 					*npmName = doc.npmName()
 				case ProviderJsDelivr, ProviderUnpkg, ProviderVendored:
@@ -540,6 +541,10 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 						return
 					}
 					latest = pkg.Latest
+					// Like libman update, u and a stop at the tag: a newer
+					// release the tag passes over may be another line of the
+					// package (codemirror 6.65.7 is CodeMirror 5).
+					result.Recommended = latest
 					result.Versions = sharedList("npm\x00"+pkg.Registry+"\x00"+dep.Name, pkg.Versions, pkg.Deprecated)
 					result.Deprecated = pkg.Deprecated[dep.Resolved]
 				}
