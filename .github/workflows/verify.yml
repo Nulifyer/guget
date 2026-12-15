@@ -60,6 +60,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # The integration tests run only in the Integration workflow; this
+      # keeps them compiling on every push.
+      - name: Vet integration tests
+        run: go vet -tags=integration ./...
+
       - name: Test
         run: go test -timeout=10m ./...
 
