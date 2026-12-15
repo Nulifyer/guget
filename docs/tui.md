@@ -969,9 +969,12 @@ Maven/Gradle. A rule names each ecosystem and counts its projects. A
 workspace root, such as an npm or pnpm workspace, a Cargo or uv workspace, a
 `go.work`, a Gradle build, or a Maven aggregator POM, is followed by its
 members, drawn as a tree. A project's second line shows its tool and number of
-packages, such as `npm · 10 packages`. A member shows its folder instead of
-the tool when the folder differs from its name. A LibMan project counts its
-packages and vendored libraries, such as `3 packages · 2 vendored`.
+packages, such as `npm · 10 packages`. A .NET project shows its target
+frameworks instead of the tool, such as `net8.0 · 7 packages`; when the panel is
+too narrow, the count shortens to `net8.0 · 7` and then goes. A member shows its
+folder instead of the tool when the folder differs from its name. A LibMan
+project counts its packages and vendored libraries, such as `3 packages · 2
+vendored`.
 
 With All Projects selected, the package list has one section per ecosystem.
 When more than one ecosystem has rows, each section starts with a rule that

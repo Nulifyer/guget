@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -71,10 +72,26 @@ func (m *App) selectProjectByKey(key string) {
 	m.clampProjectOffset()
 }
 
-func ecoProjectDescription(p *ecoProject) string {
+// ecoProjectDescription is a project's second line: its tool, or its target
+// frameworks, and its number of packages. When width cannot hold the line,
+// frameworks come first: the count loses its noun, then goes.
+func ecoProjectDescription(p *ecoProject, width int) string {
 	listPlatforms := p.adapter.Info().ListPlatforms
 	if listPlatforms && !p.project.Imported && len(p.project.Platforms) > 0 {
-		return strings.Join(p.project.Platforms, ", ")
+		// A package declared once per framework is one package.
+		names := map[string]struct{}{}
+		for _, dep := range p.project.Dependencies {
+			if dep.Role != ecosystem.RoleDownload {
+				names[strings.ToLower(dep.Name)] = struct{}{}
+			}
+		}
+		platforms := strings.Join(p.project.Platforms, ", ")
+		for _, count := range []string{plural(len(names), "package"), strconv.Itoa(len(names))} {
+			if line := platforms + " · " + count; style.Width(line) <= width {
+				return line
+			}
+		}
+		return platforms
 	}
 	deps := 0
 	libs, vendored := 0, 0

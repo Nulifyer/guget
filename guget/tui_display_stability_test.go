@@ -14,10 +14,10 @@ func TestProjectFrameworkLabelsStayStableAcrossRedraws(t *testing.T) {
 	m, _, _ := newActionTestAppFiles(t, map[string]string{
 		"SQLLinger.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>netstandard2.1;netstandard2.0</TargetFrameworks></PropertyGroup></Project>`,
 	}, actionTestPackages())
-	const want = "netstandard2.0, netstandard2.1"
+	const want = "netstandard2.0, netstandard2.1 · 0 packages"
 	var firstPanel string
 	for redraw := range 256 {
-		if got := m.projects.items[1].Description(); got != want {
+		if got := m.projects.items[1].Description(60); got != want {
 			t.Fatalf("redraw %d: framework label=%q, want %q", redraw, got, want)
 		}
 		// Narrow panels show only the first framework. This is where a change
@@ -69,5 +69,27 @@ func TestEmptyProjectListKeepsAllProjectsEntry(t *testing.T) {
 	m := NewApp(".", &workspaceSnapshot{}, nil, BuiltFlags{})
 	if items := m.projectItems(); len(items) != 1 || !items[0].isAll() {
 		t.Fatal("empty workspace lost All Projects entry")
+	}
+}
+
+// A .NET project shows its frameworks and how many packages it has, as
+// projects of other ecosystems show their tool and count; a narrow panel
+// keeps the frameworks.
+func TestNuGetProjectShowsItsPackageCount(t *testing.T) {
+	m, _, _ := newActionTestAppFiles(t, map[string]string{
+		"App.csproj": `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup><ItemGroup>` +
+			`<PackageReference Include="Acme.Core" Version="1.0.0"/>` +
+			`<PackageReference Include="Acme.Json" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'"/>` +
+			`<PackageReference Include="Acme.Json" Version="2.0.0" Condition="'$(TargetFramework)' == 'net9.0'"/>` +
+			`</ItemGroup></Project>`,
+	}, actionTestPackages())
+	for width, want := range map[int]string{
+		40: "net8.0, net9.0 · 2 packages",
+		20: "net8.0, net9.0 · 2",
+		16: "net8.0, net9.0",
+	} {
+		if got := m.projects.items[1].Description(width); got != want {
+			t.Errorf("in %d cells: %q, want %q", width, got, want)
+		}
 	}
 }

@@ -430,11 +430,12 @@ func (p projectItem) Title() string {
 	return glyph("◦") + " " + p.name
 }
 
-func (p projectItem) Description() string {
+// Description is the project's second line, made to fit width where it can.
+func (p projectItem) Description(width int) string {
 	if p.isAll() {
 		return "Combined view"
 	}
-	return ecoProjectDescription(p.eco)
+	return ecoProjectDescription(p.eco, width)
 }
 
 // packageRow is one line of the package list: a package (eco), or a rule

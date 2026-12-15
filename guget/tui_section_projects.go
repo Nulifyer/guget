@@ -46,7 +46,8 @@ func (p *projectPanel) Draw(r ui.Rect) string {
 
 		glyph, descIndent := projectTreeGlyphs(item)
 		title := glyph + projectTitle(item, innerW-3-style.Width(glyph))
-		desc := truncate(item.Description(), innerW-3-style.Width(descIndent))
+		descW := innerW - 3 - style.Width(descIndent)
+		desc := truncate(item.Description(descW), descW)
 
 		if selected {
 			lines = append(lines, " "+styleAccentBold.Render(title))
