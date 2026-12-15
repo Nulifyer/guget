@@ -596,7 +596,8 @@ func (a *Adapter) finishGradleDep(dep *ecosystem.Dependency, b *gradleBuild, gp 
 	}
 	if v, ok := lock[dep.Name]; ok {
 		dep.Resolved = v
-	} else if v := (Versioning{}).Floor(dep.EffectiveSpec); v != "" {
+	} else if v := (Versioning{}).Floor(dep.EffectiveSpec); v != "" && !prefixSpec(dep.EffectiveSpec) {
+		// A prefix's floor is no version the build resolved.
 		dep.Resolved = v
 	}
 	dep.Pinned = dep.Pinned || pinnedSpec(dep.EffectiveSpec)

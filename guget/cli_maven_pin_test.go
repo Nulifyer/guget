@@ -77,3 +77,45 @@ func TestUpdateTreatsMavenAndGradleFixedVersionsAsPins(t *testing.T) {
 		t.Errorf("%s: %s", script, data)
 	}
 }
+
+// Gradle's "3.12.+" is a hold like npm's "~3.12.0", with or without a
+// lockfile: --file refuses to pass it, --all counts it, and
+// --include-pinned moves it, keeping its form.
+func TestUpdateMovesAGradlePrefixWithIncludePinned(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GRADLE_USER_HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a.ID() != ecosystem.Maven {
+			return a
+		}
+		return &pinnedAdapter{Adapter: a, versions: []ecosystem.PublishedVersion{{Version: "4.1.0"}, {Version: "3.12.0"}}}
+	})
+	root := t.TempDir()
+	script := filepath.Join(root, "build.gradle")
+	const declared = "dependencies {\n    implementation 'com.example:lib:3.12.+'\n}\n"
+	for _, tc := range []struct {
+		args   []string
+		code   ExitCode
+		want   string // the version written
+		stderr string
+	}{
+		{[]string{"com.example:lib", "--file", "build.gradle"}, ExitRefused, "3.12.+", "--include-pinned"},
+		{[]string{"--all"}, ExitSuccess, "3.12.+", "1 outdated pinned range(s)"},
+		{[]string{"com.example:lib", "--file", "build.gradle", "--include-pinned"}, ExitSuccess, "4.1.+", ""},
+		{[]string{"com.example:lib", "--file", "build.gradle", "--include-pinned", "--latest-stable"}, ExitSuccess, "4.1.+", ""},
+		{[]string{"--all", "--include-pinned"}, ExitSuccess, "4.1.+", ""},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			mustWriteFile(t, script, declared)
+			code, _, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", root)...)
+			data, err := os.ReadFile(script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code != tc.code || !strings.Contains(string(data), "com.example:lib:"+tc.want+"'") || !strings.Contains(stderr, tc.stderr) {
+				t.Errorf("code %d, want %d; %s\nstderr %s", code, tc.code, data, stderr)
+			}
+		})
+	}
+}

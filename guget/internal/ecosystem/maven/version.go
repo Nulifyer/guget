@@ -404,7 +404,8 @@ func versionReason(spec string) string {
 // Versioning is Maven's version rules. Specs are exact versions, so the
 // floor of a plain version is itself and a rewrite is the new version. A
 // pin ("[1.2.3]", "1.2.3!!") is its version too, and a rewrite keeps its
-// form.
+// form. The floor of Gradle's prefix "1.2.+" is "1.2", the lowest version
+// it takes.
 type Versioning struct{}
 
 func (Versioning) Compare(a, b string) (int, bool) {
@@ -420,6 +421,9 @@ func (Versioning) Floor(spec string) string {
 	}
 	if v, ok := pinnedVersion(spec); ok {
 		return v
+	}
+	if prefixSpec(spec) {
+		return strings.TrimSuffix(strings.TrimSpace(spec), ".+")
 	}
 	return ""
 }
