@@ -28,6 +28,16 @@ ws=$work/bookshelf
 make_dotnet() {
   mkdir -p "$ws/src/Bookshelf.Api" "$ws/tests/Bookshelf.Api.Tests"
 
+  # Only nuget.org, so no source of the person recording is asked or shown.
+  cat >"$ws/NuGet.Config" <<'EOF'
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+EOF
+
   # Swashbuckle stays on 6.5.0 on purpose: the brackets pin it.
   cat >"$ws/Directory.Packages.props" <<'EOF'
 <Project>
