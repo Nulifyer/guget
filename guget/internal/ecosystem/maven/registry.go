@@ -88,16 +88,40 @@ func (a *Adapter) fetchMetadata(ctx context.Context, req fetch.Request, repo, gr
 // repoLabel names a repository in messages: its host.
 func repoLabel(repo string) string { return fetch.Host(repo) }
 
-// lookup asks each repository in turn for group:artifact and returns the
-// first listing found and the repository that answered. creds holds the
-// credential of each repository that has one.
-func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []string, creds map[string]*credential) ([]string, string, error) {
+// listing is what the repositories of a build list for one artifact.
+type listing struct {
+	versions []string
+	// repo is the first repository that has the artifact, and from the
+	// repository of each version only a later one lists.
+	repo string
+	from map[string]string
+	// unanswered are the later repositories that failed, whose versions
+	// may be missing.
+	unanswered []ecosystem.SourceProblem
+}
+
+// repoOf is the repository to read version's files from.
+func (l listing) repoOf(version string) string {
+	if repo, ok := l.from[version]; ok {
+		return repo
+	}
+	return l.repo
+}
+
+// lookup asks each repository in turn for group:artifact until one has it.
+// When that is a public repository, the other public ones are asked too and
+// their versions added, as Gradle merges the listings of every repository
+// for a dynamic version: KSP's early versions are in Google's repository
+// and the later ones in Maven Central. An artifact a private repository
+// has is asked for nowhere else, so that its name stays private. creds
+// holds the credential of each repository that has one.
+func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []string, creds map[string]*credential) (listing, error) {
 	var firstErr error
-	for _, repo := range repos {
+	for i, repo := range repos {
 		versions, found, err := a.metadata(ctx, repo, group, artifact, a.credIn(creds, repo))
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, "", ctx.Err()
+				return listing{}, ctx.Err()
 			}
 			if firstErr == nil {
 				firstErr = err
@@ -105,13 +129,54 @@ func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []st
 			continue
 		}
 		if found {
-			return versions, repo, nil
+			l := listing{versions: versions, repo: repo}
+			if a.public(repo) {
+				err = a.addPublic(ctx, &l, group, artifact, repos[i+1:], creds)
+			}
+			return l, err
 		}
 	}
 	if firstErr != nil {
-		return nil, "", firstErr
+		return listing{}, firstErr
 	}
-	return nil, "", &notFoundError{fmt.Sprintf("%s:%s not found in %s", group, artifact, repoList(repos))}
+	return listing{}, &notFoundError{fmt.Sprintf("%s:%s not found in %s", group, artifact, repoList(repos))}
+}
+
+// addPublic adds to l the versions the public repositories among repos
+// list for group:artifact. It fails only when ctx ends.
+func (a *Adapter) addPublic(ctx context.Context, l *listing, group, artifact string, repos []string, creds map[string]*credential) error {
+	var seen map[string]bool
+	for _, repo := range repos {
+		if !a.public(repo) {
+			continue
+		}
+		versions, found, err := a.metadata(ctx, repo, group, artifact, a.credIn(creds, repo))
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			l.unanswered = append(l.unanswered, ecosystem.SourceProblem{Source: repo, Err: err.Error()})
+			continue
+		case !found:
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]bool, len(l.versions))
+			for _, v := range l.versions {
+				seen[v] = true
+			}
+			l.from = map[string]string{}
+			l.versions = slices.Clone(l.versions) // the cache's
+		}
+		for _, v := range versions {
+			if !seen[v] {
+				seen[v] = true
+				l.versions = append(l.versions, v)
+				l.from[v] = repo
+			}
+		}
+	}
+	return nil
 }
 
 // public reports whether repo is one of the public repositories. Only
@@ -181,9 +246,8 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		repos           []string
 		creds           map[string]*credential
 		proxy           *proxyConfig
-		versions        []string
-		answered        string
-		err             error
+		listing
+		err error
 		// list is versions as Assess reports them, built on first use and
 		// shared by every dependency the job answers; flavoured holds the
 		// copies keepFlavour makes, by flavour.
@@ -247,7 +311,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		wg.Add(1)
 		go func(jb *job) {
 			defer wg.Done()
-			jb.versions, jb.answered, jb.err = a.lookup(withProxy(ctx, jb.proxy), jb.group, jb.artifact, jb.repos, jb.creds)
+			jb.listing, jb.err = a.lookup(withProxy(ctx, jb.proxy), jb.group, jb.artifact, jb.repos, jb.creds)
 		}(jb)
 	}
 	// The Java release of each project, which a Maven project whose
@@ -288,7 +352,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		wg.Add(1)
 		go func(k pomKey) {
 			defer wg.Done()
-			p, _, err := a.getPOM(withProxy(ctx, k.jb.proxy), []string{k.jb.answered}, k.jb.creds, k.jb.group, k.jb.artifact, k.version)
+			p, _, err := a.getPOM(withProxy(ctx, k.jb.proxy), []string{k.jb.repoOf(k.version)}, k.jb.creds, k.jb.group, k.jb.artifact, k.version)
 			if err != nil {
 				return
 			}
@@ -306,7 +370,7 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		if jb.list == nil {
 			jb.list = publishedVersions(jb.versions)
 			jb.flavoured = map[string][]ecosystem.PublishedVersion{}
-			jb.java = newJavaProbe(jb.answered, a.credIn(jb.creds, jb.answered), jb.group, jb.artifact)
+			jb.java = newJavaProbe(jb.listing, func(repo string) *credential { return a.credIn(jb.creds, repo) }, jb.group, jb.artifact)
 			jb.javaLists = map[javaListKey][]ecosystem.PublishedVersion{}
 		}
 		current := dep.Resolved
@@ -346,10 +410,12 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			result.AdvisoryErr = "vulnerabilities not checked: no repository answered"
 			continue
 		}
-		if u.job.answered != dep.Source {
-			result.Source = u.job.answered
+		answered := u.job.repoOf(dep.Resolved)
+		if answered != dep.Source {
+			result.Source = answered
 		}
-		a.noteAnswered(dep.Name, u.job.answered)
+		result.Unanswered = u.job.unanswered
+		a.noteAnswered(dep.Name, answered)
 		list := flavoured(u.job, dep)
 		if release := releases[u.i]; release != 0 && javaChecked(dep) && len(list) > 0 {
 			key := javaListKey{&list[0], release}
@@ -363,9 +429,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 		result.Versions = list
 		result.Deprecated = relocated[pomKey{u.job, dep.Resolved}]
 		switch {
-		case !a.public(u.job.answered):
+		case !a.public(answered):
 			// Coordinates from the project's own repository may be private.
-			result.AdvisoryErr = ecosystem.NotChecked + "found only in " + repoLabel(u.job.answered)
+			result.AdvisoryErr = ecosystem.NotChecked + "found only in " + repoLabel(answered)
 		case !strings.Contains(dep.Name, ":"):
 			result.AdvisoryErr = ecosystem.NotChecked + "Gradle plugins are not in the advisory database"
 		case !isPlainVersion(dep.Resolved):

@@ -170,8 +170,8 @@ func (a *Adapter) packageRepos(project ecosystem.Project, name string) (group, a
 }
 
 // Package lists the versions the repositories project uses publish for
-// name, newest first, from the first repository whose maven-metadata.xml
-// has it, as Assess and Maven do. Description, license, authors, and source
+// name, newest first, from the repositories Assess reads them from
+// (lookup). Description, license, authors, and source
 // repository come from the POM of the newest stable version and its
 // parents. A Gradle plugin id is looked up through its marker artifact.
 func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
@@ -181,16 +181,18 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		return ecosystem.PackageInfo{}, err
 	}
 	creds := a.credsFor(project)
-	versions, repo, err := a.lookup(ctx, group, artifact, repos, creds)
+	found, err := a.lookup(ctx, group, artifact, repos, creds)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return ecosystem.PackageInfo{}, &notFoundError{fmt.Sprintf("%s not found in %s", name, repoList(repos))}
 		}
 		return ecosystem.PackageInfo{}, err
 	}
-	a.noteAnswered(name, repo)
-	info := ecosystem.PackageInfo{Name: name, Source: repo, Versions: publishedVersions(versions)}
+	info := ecosystem.PackageInfo{Name: name, Versions: publishedVersions(found.versions)}
 	latest := latestOf(info.Versions)
+	repo := found.repoOf(latest)
+	info.Source = repo
+	a.noteAnswered(name, repo)
 	if latest == "" {
 		return info, nil
 	}

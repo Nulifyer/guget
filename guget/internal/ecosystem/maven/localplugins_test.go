@@ -113,7 +113,8 @@ dependencies {
 	})
 
 	// Only the versioned artifacts are looked up: no workspace plugin and
-	// nothing without a version reaches a repository.
+	// nothing without a version reaches a repository. The other public
+	// repositories the build declares are asked too.
 	out := ecosystem.AssessAll(context.Background(), a, projects)
 	for i, p := range projects {
 		for j, d := range p.Dependencies {
@@ -130,7 +131,7 @@ dependencies {
 	repos.mu.Unlock()
 	sort.Strings(hit)
 	// The resolved library's POM is read for a relocation.
-	want := []string{"google/com/android/application/com.android.application.gradle.plugin", "google/com/android/tools/build/gradle", "google/com/android/tools/build/gradle/8.2.2/gradle-8.2.2.pom"}
+	want := []string{"central/com/android/tools/build/gradle", "google/com/android/application/com.android.application.gradle.plugin", "google/com/android/tools/build/gradle", "google/com/android/tools/build/gradle/8.2.2/gradle-8.2.2.pom", "portal/com/android/application/com.android.application.gradle.plugin"}
 	if !slices.Equal(hit, want) {
 		t.Errorf("requested %v, want %v", hit, want)
 	}

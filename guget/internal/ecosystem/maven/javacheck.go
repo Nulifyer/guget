@@ -36,11 +36,11 @@ type javaNeed struct {
 	failed bool
 }
 
-// javaProbe is what Assess learns about one artifact's Java needs, from
-// the repository that answered for it.
+// javaProbe is what Assess learns about one artifact's Java needs, each
+// version's from the repository that lists it.
 type javaProbe struct {
-	repo  string
-	cred  *credential
+	from  listing
+	cred  func(repo string) *credential
 	group string
 	art   string
 
@@ -51,8 +51,8 @@ type javaProbe struct {
 	unchecked map[int]map[string]bool
 }
 
-func newJavaProbe(repo string, cred *credential, group, artifact string) *javaProbe {
-	return &javaProbe{repo: repo, cred: cred, group: group, art: artifact, needs: map[string]javaNeed{}, unchecked: map[int]map[string]bool{}}
+func newJavaProbe(from listing, cred func(repo string) *credential, group, artifact string) *javaProbe {
+	return &javaProbe{from: from, cred: cred, group: group, art: artifact, needs: map[string]javaNeed{}, unchecked: map[int]map[string]bool{}}
 }
 
 // javaChecked reports whether dep's versions are judged against the
@@ -80,11 +80,13 @@ func (p *javaProbe) need(ctx context.Context, a *Adapter, version string) javaNe
 		return n
 	}
 	g := gav{p.group, p.art, version}
-	java, err := a.moduleJava(ctx, p.repo, p.cred, g)
+	repo := p.from.repoOf(version)
+	cred := p.cred(repo)
+	java, err := a.moduleJava(ctx, repo, cred, g)
 	if err == nil && java == 0 {
 		// No .module, or none naming a Java version: the jar's classes
 		// say which Java they were compiled for.
-		java, err = a.jarJava(ctx, p.repo, p.cred, g)
+		java, err = a.jarJava(ctx, repo, cred, g)
 	}
 	n = javaNeed{java: java, failed: err != nil}
 	if ctx.Err() != nil {

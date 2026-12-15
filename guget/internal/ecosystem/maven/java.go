@@ -366,7 +366,7 @@ func (a *Adapter) remoteJavaRelease(ctx context.Context, project ecosystem.Proje
 	}
 	ctx = withProxy(ctx, a.proxyFor(project))
 	creds := a.credsFor(project)
-	_, answered, err := a.lookup(ctx, top.parent.groupID, top.parent.artifactID, repos, creds)
+	found, err := a.lookup(ctx, top.parent.groupID, top.parent.artifactID, repos, creds)
 	if err != nil {
 		return 0
 	}
@@ -376,6 +376,6 @@ func (a *Adapter) remoteJavaRelease(ctx context.Context, project ecosystem.Proje
 		set.files[f.path] = f
 		set.byCoord[f.group()+":"+f.artifactID] = f
 	}
-	a.addParents(ctx, set, []string{answered}, creds, top, maxRemotePOMs)
+	a.addParents(ctx, set, []string{found.repoOf(top.parent.version)}, creds, top, maxRemotePOMs)
 	return set.javaRelease(pr.chain[0])
 }

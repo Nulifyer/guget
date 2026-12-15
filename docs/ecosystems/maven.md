@@ -273,9 +273,14 @@ In the TUI, press `/` to search and add.
 
 ## List versions
 
-`v` in the TUI and `guget show <group:artifact> --versions` list every
-version the first repository that has the artifact publishes, newest first,
-in Maven's order. The newest stable version's POM supplies the description,
+`v` in the TUI and `guget show <group:artifact> --versions` list the
+artifact's versions, newest first, in Maven's order. Guget asks the
+repositories the build declares in turn until one has the artifact. When that
+is Maven Central, Google's repository, or the Gradle Plugin Portal, it also
+adds the versions the others of these three list, if the build declares them,
+as Gradle does for a dynamic version. KSP, for example, has its first
+versions in Google's repository and the later ones in Maven Central. An
+artifact found in one of your own repositories is asked for nowhere else. The newest stable version's POM supplies the description,
 license, authors, and source repository; a parent POM supplies the ones the
 POM inherits. A POM that declares a `<relocation>` marks the package as
 relocated, with the new coordinates.
