@@ -75,7 +75,12 @@ func TestUpdateMindsCentralTransitivePins(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := linkedCLIRoot(t, centralPinFiles(tc.pinning, tc.other), centralPinFeed())
-			code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", root, "--format", "json")...)
+			// Opened through a symlink, as a macOS temp folder is.
+			workspace := filepath.Join(t.TempDir(), "ws")
+			if err := os.Symlink(root, workspace); err != nil {
+				workspace = root
+			}
+			code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, tc.args...), "--project", workspace, "--format", "json")...)
 			if code != ExitSuccess {
 				t.Fatalf("code=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 			}

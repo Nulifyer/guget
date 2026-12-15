@@ -513,7 +513,7 @@ type Need struct {
 // entry, whose update moves the pin too, else the central file.
 func PinnedIn(projects []*msbuild.ParsedProject, need Need) string {
 	for _, p := range projects {
-		if ReferencesPackage(p, need.Name) && sameFile(PackageOwner(p, need.Name), need.Project) {
+		if ReferencesPackage(p, need.Name) && sameFile(p.SourceFileForPackage(need.Name), need.Project) {
 			return p.FilePath
 		}
 	}
