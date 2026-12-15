@@ -165,10 +165,15 @@ func (a *Adapter) authFor(ctx context.Context, info registryInfo) (string, error
 // marks the registry as requiring authentication.
 func (a *Adapter) indexConfigOf(ctx context.Context, info registryInfo) (indexConfig, error) {
 	req := fetch.Request{URL: info.index + "config.json", MaxBody: 1 << 20}
-	a.mu.Lock()
-	needsAuth := a.authRequired[info.index]
-	a.mu.Unlock()
-	if !needsAuth {
+	cfg, err := a.configs.Get(ctx, fetch.Key(req), func(ctx context.Context, _ *indexConfig) (indexConfig, error) {
+		// Checked and marked inside the shared load: the cache drops a
+		// failed one, so a caller arriving just after the 401 loads again.
+		a.mu.Lock()
+		needsAuth := a.authRequired[info.index]
+		a.mu.Unlock()
+		if needsAuth {
+			return indexConfig{}, errAuthRequired
+		}
 		cfg, err := a.fetchIndexConfig(ctx, info, req)
 		if fetch.StatusCode(err) != http.StatusUnauthorized || info.cratesIO || info.cred == nil {
 			return cfg, err
@@ -176,25 +181,36 @@ func (a *Adapter) indexConfigOf(ctx context.Context, info registryInfo) (indexCo
 		a.mu.Lock()
 		a.authRequired[info.index] = true
 		a.mu.Unlock()
+		return indexConfig{}, errAuthRequired
+	})
+	if !errors.Is(err, errAuthRequired) {
+		return cfg, err
 	}
 	auth, err := a.credential(ctx, info)
 	if err != nil {
 		return indexConfig{}, err
 	}
 	req.Auth = auth
-	cfg, err := a.fetchIndexConfig(ctx, info, req)
+	cfg, err = a.configs.Get(ctx, fetch.Key(req), func(ctx context.Context, _ *indexConfig) (indexConfig, error) {
+		return a.fetchIndexConfig(ctx, info, req)
+	})
 	cfg.AuthRequired = true
 	return cfg, err
 }
 
+// errAuthRequired is a config.json that is only served with a credential.
+var errAuthRequired = errors.New("the registry requires authentication")
+
 func (a *Adapter) fetchIndexConfig(ctx context.Context, info registryInfo, req fetch.Request) (indexConfig, error) {
-	return fetch.Get(ctx, a.clientOf(info), a.configs, req, func(resp *fetch.Response) (indexConfig, error) {
-		var cfg indexConfig
-		if err := json.Unmarshal(resp.Body, &cfg); err != nil {
-			return cfg, fmt.Errorf("couldn't read the index's config.json: %v", err)
-		}
-		return cfg, nil
-	})
+	var cfg indexConfig
+	resp, err := a.clientOf(info).Do(ctx, req)
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(resp.Body, &cfg); err != nil {
+		return cfg, fmt.Errorf("couldn't read the index's config.json: %v", err)
+	}
+	return cfg, nil
 }
 
 // credential is the credential for info's registry, which requires one.
