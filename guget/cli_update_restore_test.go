@@ -15,7 +15,8 @@ import (
 )
 
 // listedPyPI and listedLibMan are the real adapters with registries that
-// list the versions given for each package.
+// list the versions given for each package; "!" marks one the project's
+// platform cannot use.
 type listedPyPI struct {
 	*pypi.Adapter
 	versions map[string][]string
@@ -37,7 +38,16 @@ func (a *listedLibMan) Assess(_ context.Context, projects []ecosystem.Project, e
 func emitListed(a ecosystem.Adapter, versions map[string][]string, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
 	for i, p := range projects {
 		for j, dep := range p.Dependencies {
-			emit(i, j, ecosystem.Assessment{Versions: published(a.Versioning(), versions[dep.Name]...)})
+			var list []ecosystem.PublishedVersion
+			for _, version := range versions[dep.Name] {
+				version, unusable := strings.CutPrefix(version, "!")
+				pv := published(a.Versioning(), version)[0]
+				if unusable {
+					pv.Compat = ecosystem.Incompatible
+				}
+				list = append(list, pv)
+			}
+			emit(i, j, ecosystem.Assessment{Versions: list})
 		}
 	}
 }
@@ -253,5 +263,33 @@ func TestUpdateOfAFileRestoresNuGetReferences(t *testing.T) {
 				t.Errorf("restored %q", ran)
 			}
 		})
+	}
+}
+
+// With nothing newer the project can use, update PACKAGE says what moves it,
+// with --all as with --file, and for a held range both flags it takes.
+func TestUpdateWithNothingUsableSaysWhatMovesIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if a, ok := a.(*pypi.Adapter); ok {
+			return &listedPyPI{a, map[string][]string{"django": {"!6.1.4", "4.2.30"}, "flask": {"!3.0.3", "2.2.5"}}}
+		}
+		return a
+	})
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "site", "requirements.txt"), "django~=4.2.30\nflask==2.2.5\n")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"django", "--all", "--include-pinned"}, "--include-pinned --latest-stable updates django to 6.1.4"},
+		{[]string{"django", "--file", "site/requirements.txt"}, "--include-pinned --latest-stable updates django to 6.1.4"},
+		{[]string{"flask", "--all"}, "; --latest-stable updates flask to 3.0.3"},
+	} {
+		code, stdout, stderr := runHermetic(t, append([]string{"update", "--project", root, "--format", "json"}, c.args...)...)
+		if doc := decodePlan(t, stdout); code != ExitSuccess || len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0], c.want) {
+			t.Errorf("%v: code %d, warnings %q: %s", c.args, code, doc.Warnings, stderr)
+		}
 	}
 }

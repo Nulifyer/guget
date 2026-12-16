@@ -147,12 +147,20 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	if up.again > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d more declaration(s) of %s share a file this update writes; run the command again to update them", up.again, packageID))
 	}
-	if latest && len(up.edited) == 0 && up.skipped > 0 && !useStable && route.explicitFiles {
+	if latest && len(up.edited)+len(up.pins) == 0 && up.skipped > 0 && !useStable && r.collectMoves == nil {
 		// Say what a would do, as the TUI's status line does.
 		for _, ref := range refs {
 			row := newEcoPackageRow(ref.project, ref.index)
 			if row.eco.Update == "" && row.eco.Stable != "" {
-				warnings = append(warnings, fmt.Sprintf("nothing newer %s; --latest-stable updates %s to %s", row.eco.notOfferedWhy(), packageID, row.eco.Stable))
+				where := ""
+				if !route.explicitFiles {
+					where = ecoProjectName(ref.project) + ": "
+				}
+				flags := "--latest-stable"
+				if dep := ref.project.project.Dependencies[ref.index]; dep.Held || dep.Pinned {
+					flags = "--include-pinned " + flags
+				}
+				warnings = append(warnings, fmt.Sprintf("%snothing newer %s; %s updates %s to %s", where, row.eco.notOfferedWhy(), flags, packageID, row.eco.Stable))
 				break
 			}
 		}
