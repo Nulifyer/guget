@@ -16,10 +16,11 @@ type insertionPoint struct {
 	startEnd    int
 }
 
-// insertionPoints validates a single Project root and finds an unconditional,
-// top-level ItemGroup containing the same item kind. Token offsets also work
-// for compact XML, comments, namespaces, and inline closing tags.
-func insertionPoints(data []byte, elementTag string) (insertionPoint, *insertionPoint, error) {
+// insertionPoints validates a single Project root and finds a top-level
+// ItemGroup with the condition ("" for none) containing the same item kind.
+// Token offsets also work for compact XML, comments, namespaces, and inline
+// closing tags.
+func insertionPoints(data []byte, elementTag, condition string) (insertionPoint, *insertionPoint, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var root insertionPoint
 	var group *insertionPoint
@@ -47,12 +48,13 @@ func insertionPoints(data []byte, elementTag string) (insertionPoint, *insertion
 				root.selfClosing = bytes.HasSuffix(bytes.TrimSpace(data[before:root.startEnd]), []byte("/>"))
 			}
 			if depth == 2 {
-				eligible = token.Name.Local == "ItemGroup"
+				has := ""
 				for _, attr := range token.Attr {
-					if attr.Name.Local == "Condition" && strings.TrimSpace(attr.Value) != "" {
-						eligible = false
+					if attr.Name.Local == "Condition" {
+						has = attr.Value
 					}
 				}
+				eligible = token.Name.Local == "ItemGroup" && sameCondition(has, condition)
 				matching = false
 				candidate = insertionPoint{indent: lineIndent(data, before), prefix: tagPrefix(data[before:decoder.InputOffset()]), startEnd: int(decoder.InputOffset())}
 			}
@@ -83,6 +85,13 @@ func insertionPoints(data []byte, elementTag string) (insertionPoint, *insertion
 		return root, nil, fmt.Errorf("expected a complete Project root")
 	}
 	return root, group, nil
+}
+
+// sameCondition compares two conditions as MSBuild reads them: without
+// regard to case or spacing.
+func sameCondition(a, b string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return strings.EqualFold(squeeze(a), squeeze(b))
 }
 
 func lineIndent(data []byte, offset int) string {
@@ -116,8 +125,11 @@ func insertBefore(data []byte, offset int, content, closingIndent, newline strin
 	return append(result, data[offset:]...)
 }
 
-func addXMLElementData(data []byte, filePath, elementTag, pkgName, version string) ([]byte, error) {
-	root, group, err := insertionPoints(data, elementTag)
+// addXMLElementData inserts the element into an ItemGroup with condition
+// ("" for none), or a new one. Without a condition, a package the file
+// already has is left alone.
+func addXMLElementData(data []byte, filePath, elementTag, pkgName, version, condition string) ([]byte, error) {
+	root, group, err := insertionPoints(data, elementTag, condition)
 	if err != nil {
 		return nil, fmt.Errorf("validate %s: %w", filePath, err)
 	}
@@ -126,7 +138,7 @@ func addXMLElementData(data []byte, filePath, elementTag, pkgName, version strin
 		return nil, err
 	}
 	for _, element := range elements {
-		if strings.EqualFold(element.tag, elementTag) && strings.EqualFold(element.name, pkgName) {
+		if condition == "" && strings.EqualFold(element.tag, elementTag) && strings.EqualFold(element.name, pkgName) {
 			return append([]byte(nil), data...), nil
 		}
 	}
@@ -163,7 +175,11 @@ func addXMLElementData(data []byte, filePath, elementTag, pkgName, version strin
 		after = insertBefore(data, group.closeOffset, indent+item, group.indent, newline)
 	} else {
 		groupIndent := root.indent + "  "
-		block := groupIndent + "<" + prefix + "ItemGroup>" + newline + indent + item + newline + groupIndent + "</" + prefix + "ItemGroup>"
+		open := "ItemGroup"
+		if condition != "" {
+			open += ` Condition="` + conditionAttribute(condition) + `"`
+		}
+		block := groupIndent + "<" + prefix + open + ">" + newline + indent + item + newline + groupIndent + "</" + prefix + "ItemGroup>"
 		if root.selfClosing {
 			// Expand only the root's closing marker and preserve its attributes.
 			after = append([]byte(nil), data[:root.startEnd-2]...)
@@ -173,8 +189,14 @@ func addXMLElementData(data []byte, filePath, elementTag, pkgName, version strin
 			after = insertBefore(data, root.closeOffset, block, root.indent, newline)
 		}
 	}
-	if _, _, err := insertionPoints(after, elementTag); err != nil {
+	if _, _, err := insertionPoints(after, elementTag, condition); err != nil {
 		return nil, fmt.Errorf("validate resulting %s: %w", filePath, err)
 	}
 	return after, nil
+}
+
+// conditionAttribute is condition as a double-quoted attribute value, with
+// its single quotes as written: MSBuild conditions are full of them.
+func conditionAttribute(condition string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(condition)
 }

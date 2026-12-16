@@ -311,3 +311,100 @@ func TestUpdateNuGetTransitiveLabelsAMajorFix(t *testing.T) {
 		t.Fatalf("fix = %+v", fix)
 	}
 }
+
+// nugetMultiTargetWorkspace is Multi.csproj for net6.0 and net8.0, which
+// references Top at a version of its own in each and resolves Leaf 6.0.0
+// and 8.0.0 under them, both vulnerable and both fixed in a patch.
+func nugetMultiTargetWorkspace(t *testing.T, vulnerable8, cpm bool) (root, app string) {
+	t.Helper()
+	leaf := []goldenFeedVersion{
+		{version: "6.0.0", frameworks: []string{"netstandard2.0"}, vulnerable: 3},
+		{version: "6.0.2", frameworks: []string{"netstandard2.0"}},
+		{version: "8.0.0", frameworks: []string{"netstandard2.0"}},
+		{version: "8.0.1", frameworks: []string{"netstandard2.0"}},
+	}
+	if vulnerable8 {
+		leaf[2].vulnerable = 3
+	}
+	feed := newGoldenFeed(t, []goldenFeedPackage{
+		{id: "Top", versions: []goldenFeedVersion{
+			{version: "6.0.0", frameworks: []string{"net6.0"}, deps: map[string]string{"Leaf": "[6.0.0, )"}},
+			{version: "8.0.0", frameworks: []string{"net8.0"}, deps: map[string]string{"Leaf": "[8.0.0, )"}},
+		}},
+		{id: "Leaf", versions: leaf},
+	}, false)
+	root, _ = nugetFixWorkspace(t, feed.indexURL(), cpm, false)
+	project := `<Project>
+  <PropertyGroup>
+    <TargetFrameworks>net6.0;net8.0</TargetFrameworks>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageReference Include="Top" Version="6.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition=" '$(TargetFramework)'=='net8.0' ">
+    <PackageReference Include="Top" Version="8.0.0" />
+  </ItemGroup>
+</Project>
+`
+	if cpm {
+		project = strings.ReplaceAll(project, " Version=", " VersionOverride=")
+	}
+	app = writeCLIProject(t, root, "Multi", project)
+	writeAssetsFile(t, app,
+		assetsTarget{framework: "net6.0", refs: map[string]string{"Top": "6.0.0"},
+			libraries: map[string]map[string]string{"Top/6.0.0": {"Leaf": "[6.0.0, )"}, "Leaf/6.0.0": nil}},
+		assetsTarget{framework: "net8.0", refs: map[string]string{"Top": "8.0.0"},
+			libraries: map[string]map[string]string{"Top/8.0.0": {"Leaf": "[8.0.0, )"}, "Leaf/8.0.0": nil}})
+	return root, app
+}
+
+// A package that resolves to another version in each target framework is
+// fixed in each under that framework's condition: one version for all of
+// them would be a downgrade in one, which restore refuses (NU1605).
+func TestUpdateNuGetTransitiveWritesAVersionPerFramework(t *testing.T) {
+	root, app := nugetMultiTargetWorkspace(t, true, false)
+	code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.Changed) != 1 || len(doc.Changes) != 2 {
+		t.Fatalf("code=%d changed=%q changes=%+v stderr=%s", code, doc.Changed, doc.Changes, stderr)
+	}
+	want := `  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageReference Include="Top" Version="6.0.0" />
+    <PackageReference Include="Leaf" Version="6.0.2" />
+  </ItemGroup>
+  <ItemGroup Condition=" '$(TargetFramework)'=='net8.0' ">
+    <PackageReference Include="Top" Version="8.0.0" />
+    <PackageReference Include="Leaf" Version="8.0.1" />
+  </ItemGroup>
+`
+	if text := readText(t, app); !strings.Contains(text, want) {
+		t.Fatalf("Multi.csproj:\n%s", text)
+	}
+}
+
+// Only the framework that resolves a vulnerable version gets a reference.
+func TestUpdateNuGetTransitiveLeavesOtherFrameworksAlone(t *testing.T) {
+	root, app := nugetMultiTargetWorkspace(t, false, false)
+	code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if code != ExitSuccess || len(doc.Fixes) != 1 || doc.Fixes[0].Description != "override Leaf 6.0.0 → 6.0.2 for net6.0" {
+		t.Fatalf("code=%d fixes=%+v stderr=%s", code, doc.Fixes, stderr)
+	}
+	text := readText(t, app)
+	if strings.Count(text, `Include="Leaf"`) != 1 || !strings.Contains(text, `<PackageReference Include="Leaf" Version="6.0.2" />
+  </ItemGroup>
+  <ItemGroup Condition=" '$(TargetFramework)'=='net8.0' ">`) {
+		t.Fatalf("Multi.csproj:\n%s", text)
+	}
+}
+
+// Central package management has one version for every framework, so the
+// fix is refused there, as a whole, and nothing is written.
+func TestUpdateNuGetTransitiveRefusesFrameworksUnderCentralPackageManagement(t *testing.T) {
+	root, app := nugetMultiTargetWorkspace(t, true, true)
+	before := readText(t, app)
+	code, stdout, stderr := runHermetic(t, "update", "Leaf", "--project", root, "--file", app, "--format", "json")
+	if code != ExitRefused || readText(t, app) != before || !strings.Contains(stderr, "VersionOverride") {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+}

@@ -64,6 +64,9 @@ type Fix struct {
 	// which moves through UpdateVersion; a transitive parent moves through
 	// LockMove.
 	Direct bool `json:"direct"`
+	// Frameworks are the target frameworks an override applies to, when the
+	// package resolves to this version in only some of the project's.
+	Frameworks []string `json:"frameworks,omitempty"`
 	// Note says what else the fix needs or leaves, or is empty.
 	Note string `json:"note,omitempty"`
 }
@@ -228,6 +231,12 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 			to = Prefer(v, target.Version, candidates)
 		}
 		fix := Fix{Kind: ecosystem.FixOverride, Package: target.Name, From: target.Version, To: to, Major: ecosystem.UpdateType(v, target.Version, to) == ecosystem.ChangeMajor}
+		if len(target.Frameworks) < len(g.Frameworks()) {
+			// Elsewhere the package has another version, or none: one
+			// reference for every framework would move those too, or
+			// downgrade them.
+			fix.Frameworks = target.Frameworks
+		}
 		if len(blockers) > 0 {
 			var names []string
 			for _, p := range blockers {
@@ -596,6 +605,8 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 			var u ecosystem.Update
 			u, err = pm.UpdateVersion(ctx, project, dep, f.To)
 			s.Changes, s.Commands = u.Changes, u.Commands
+		case f.Kind == ecosystem.FixOverride && len(f.Frameworks) > 0:
+			s.Changes, err = OverrideFrameworks(ctx, pm, project, f.Package, []Fix{f})
 		case f.Kind == ecosystem.FixOverride:
 			s.Changes, err = pm.Override(ctx, project, f.Package, f.To)
 		}
@@ -608,6 +619,20 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 		steps = append(steps, s)
 	}
 	return steps
+}
+
+// OverrideFrameworks plans overrides of one package in project, each for its
+// own target frameworks, as one edit.
+func OverrideFrameworks(ctx context.Context, pm ecosystem.PackageManager, project ecosystem.Project, name string, fixes []Fix) ([]edit.Change, error) {
+	overrider, ok := pm.(ecosystem.FrameworkOverrider)
+	if !ok {
+		return nil, ecosystem.UnsupportedFix(name + " resolves to more than one version, which one override cannot keep apart")
+	}
+	versions := make([]ecosystem.FrameworkVersion, 0, len(fixes))
+	for _, f := range fixes {
+		versions = append(versions, ecosystem.FrameworkVersion{Frameworks: f.Frameworks, Version: f.To})
+	}
+	return overrider.OverrideFrameworks(ctx, project, name, versions)
 }
 
 // Options are what FixPlan needs beyond the package manager.
@@ -698,6 +723,9 @@ func Describe(f Fix) string {
 		text = fmt.Sprintf("override %s %s → %s", f.Package, f.From, f.To)
 	default:
 		text = fmt.Sprintf("%s %s %s → %s", f.Kind, f.Package, f.From, f.To)
+	}
+	if len(f.Frameworks) > 0 {
+		text += " for " + strings.Join(f.Frameworks, ", ")
 	}
 	if f.Major {
 		text += " (major)"

@@ -1456,6 +1456,22 @@ type NewestLockMover interface {
 	LockMovesToNewest(project Project) bool
 }
 
+// FrameworkVersion is the version an override gives a package in some of a
+// project's target frameworks.
+type FrameworkVersion struct {
+	Frameworks []string
+	Version    string
+}
+
+// A FrameworkOverrider is a PackageManager whose projects resolve their
+// packages once per target framework (NuGet), so one package can have a
+// version of its own in each. OverrideFrameworks is Override with a version
+// for each group of frameworks, leaving every other framework as it is, in
+// one edit.
+type FrameworkOverrider interface {
+	OverrideFrameworks(ctx context.Context, project Project, name string, versions []FrameworkVersion) ([]edit.Change, error)
+}
+
 // FixKind is one way to move a transitive package to another version.
 type FixKind string
 

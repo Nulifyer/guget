@@ -31,7 +31,7 @@ type packageElement struct {
 // scanPackageElements uses the XML tokenizer to find exact element byte ranges.
 // The editor can then preserve comments and formatting outside the target node.
 func scanPackageElements(data []byte) ([]packageElement, error) {
-	if _, _, err := insertionPoints(data, ""); err != nil {
+	if _, _, err := insertionPoints(data, "", ""); err != nil {
 		return nil, err
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(data))
@@ -223,6 +223,54 @@ func PlanAddPackageReference(filePath, pkgName, version string) (editplan.Change
 	return planAddXMLElement(filePath, "PackageReference", pkgName, version)
 }
 
+// FrameworkReference is a PackageReference only some target frameworks
+// read, by their TargetFramework values.
+type FrameworkReference struct {
+	Frameworks []string
+	Version    string
+}
+
+// condition is the MSBuild condition that holds for r's frameworks.
+func (r FrameworkReference) condition() string {
+	parts := make([]string, 0, len(r.Frameworks))
+	for _, framework := range r.Frameworks {
+		parts = append(parts, "'$(TargetFramework)' == '"+framework+"'")
+	}
+	return strings.Join(parts, " Or ")
+}
+
+// PlanAddFrameworkReferences adds a PackageReference of pkgName for each of
+// references, in an ItemGroup with that one's framework condition: the one
+// the file has, or a new one. The file must not reference pkgName yet.
+func PlanAddFrameworkReferences(filePath, pkgName string, references []FrameworkReference) (editplan.Change, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return editplan.Change{}, fmt.Errorf("read %s: %w", filePath, err)
+	}
+	elements, err := scanPackageElements(data)
+	if err != nil {
+		return editplan.Change{}, err
+	}
+	for _, element := range elements {
+		if strings.EqualFold(element.tag, "PackageReference") && strings.EqualFold(element.name, pkgName) {
+			return editplan.Change{}, fmt.Errorf("%s already references %s", filePath, pkgName)
+		}
+	}
+	after := data
+	for _, reference := range references {
+		if err := ValidateVersion(reference.Version); err != nil {
+			return editplan.Change{}, err
+		}
+		if len(reference.Frameworks) == 0 {
+			return editplan.Change{}, fmt.Errorf("no target framework given for %s %s", pkgName, reference.Version)
+		}
+		if after, err = addXMLElementData(after, filePath, "PackageReference", pkgName, reference.Version, reference.condition()); err != nil {
+			return editplan.Change{}, err
+		}
+	}
+	return newProjectChange(filePath, data, after)
+}
+
 // AddPackageVersion inserts a new <PackageVersion> element into a Directory.Packages.props file.
 func AddPackageVersion(filePath, pkgName, version string) error {
 	return addXMLElement(filePath, "PackageVersion", pkgName, version)
@@ -260,7 +308,7 @@ func planAddXMLElement(filePath, elementTag, pkgName, version string) (editplan.
 	if err != nil {
 		return editplan.Change{}, fmt.Errorf("read %s: %w", filePath, err)
 	}
-	after, err := addXMLElementData(data, filePath, elementTag, pkgName, version)
+	after, err := addXMLElementData(data, filePath, elementTag, pkgName, version, "")
 	if err != nil {
 		return editplan.Change{}, err
 	}
@@ -268,7 +316,7 @@ func planAddXMLElement(filePath, elementTag, pkgName, version string) (editplan.
 }
 
 func newProjectChange(filePath string, before, after []byte) (editplan.Change, error) {
-	if _, _, err := insertionPoints(after, ""); err != nil {
+	if _, _, err := insertionPoints(after, "", ""); err != nil {
 		return editplan.Change{}, fmt.Errorf("validate resulting %s: %w", filePath, err)
 	}
 	return editplan.NewChange(filePath, before, after)

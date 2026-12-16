@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/remediation"
 )
 
@@ -131,4 +132,21 @@ func (s *transitiveSet) fixPlan(ctx context.Context, dep int, version string) (s
 		opts.Versions = s.project.assessments[dep].Versions
 	}
 	return remediation.FixPlan(ctx, pm, s.owner.project, s.graph, s.nodes[dep], s.vulnerabilities(dep), opts)
+}
+
+// overrideFrameworks plans steps, overrides of one package that each apply
+// to some of the project's target frameworks, as one edit.
+func (s *transitiveSet) overrideFrameworks(ctx context.Context, steps []*remediation.Step) ([]edit.Change, error) {
+	if len(steps) == 1 {
+		return steps[0].Changes, nil
+	}
+	pm, err := packageManagerOf(s.owner.adapter)
+	if err != nil {
+		return nil, err
+	}
+	fixes := make([]remediation.Fix, 0, len(steps))
+	for _, step := range steps {
+		fixes = append(fixes, step.Fix)
+	}
+	return remediation.OverrideFrameworks(ctx, pm, s.owner.project, steps[0].Package, fixes)
 }

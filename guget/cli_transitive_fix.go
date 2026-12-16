@@ -108,9 +108,38 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	moved := map[string]bool{}
 	partial, applied := false, 0
 	var refusals []string
+	// apply adds the chosen fixes of one package in one project, made by
+	// fileChanges together. It reports false when another fix of this plan
+	// already writes one of the files.
+	apply := func(set *transitiveSet, steps []*remediation.Step, fileChanges []edit.Change) bool {
+		for _, c := range fileChanges {
+			if written[c.Path] {
+				return false
+			}
+		}
+		applied++
+		for _, c := range fileChanges {
+			written[c.Path] = true
+			changes = append(changes, c)
+			if c.ReadOnly {
+				continue
+			}
+			for _, s := range steps {
+				doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(s.Fix), Package: s.Package, Version: s.To, Path: c.Path})
+			}
+		}
+		if len(fileChanges) > 0 && !slices.Contains(touched, set.owner) {
+			touched = append(touched, set.owner)
+		}
+		return true
+	}
+	const clashes = "its fix writes a file another fix here writes; run the command again"
 	for _, set := range found {
+		name := ecoProjectName(set.owner)
+		// byFramework are the chosen fixes that each apply to some of the
+		// project's target frameworks: one edit writes them all.
+		var byFramework []*remediation.Step
 		for dep, d := range set.project.project.Dependencies {
-			name := ecoProjectName(set.owner)
 			if version == "" {
 				a := set.project.assessments[dep]
 				if len(set.vulnerabilities(dep)) == 0 {
@@ -152,24 +181,13 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				refusals = append(refusals, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, reason))
 				continue
 			}
-			clash := false
-			for _, c := range chosen.Changes {
-				clash = clash || written[c.Path]
-			}
-			if clash {
-				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, "its fix writes a file another fix here writes; run the command again"))
+			if len(chosen.Frameworks) > 0 {
+				byFramework = append(byFramework, chosen)
 				continue
 			}
-			applied++
-			for _, c := range chosen.Changes {
-				written[c.Path] = true
-				changes = append(changes, c)
-				if !c.ReadOnly {
-					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: c.Path})
-				}
-			}
-			if len(chosen.Changes) > 0 && !slices.Contains(touched, set.owner) {
-				touched = append(touched, set.owner)
+			if !apply(set, []*remediation.Step{chosen}, chosen.Changes) {
+				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, clashes))
+				continue
 			}
 			if len(chosen.Commands) > 0 {
 				key := ecosystem.CommandsKey(chosen.Commands)
@@ -180,6 +198,15 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
 				}
 			}
+		}
+		if len(byFramework) == 0 {
+			continue
+		}
+		fileChanges, err := set.overrideFrameworks(metaCtx, byFramework)
+		if err != nil {
+			refusals = append(refusals, fmt.Sprintf("%s in %s: %v", byFramework[0].Package, name, err))
+		} else if !apply(set, byFramework, fileChanges) {
+			warnings = append(warnings, fmt.Sprintf("%s in %s: %s", byFramework[0].Package, name, clashes))
 		}
 	}
 	if metadataTimedOut(ctx, metaCtx) {

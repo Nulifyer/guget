@@ -2,15 +2,19 @@ package nuget
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 // Fixes: NuGet restore takes the lowest version every requirement allows,
@@ -57,6 +61,9 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 	if _, ok := findReference(parsed, name); ok {
 		return nil, fmt.Errorf("%s already references %s; update its reference instead", parsed.FileName, name)
 	}
+	if problem := a.frameworkProblem(ctx, project, name, version, nil); problem != "" {
+		return nil, errors.New(problem)
+	}
 	central := ProjectCPMTarget(parsed)
 	if central != "" {
 		if err := sharedCentralVersion(parsed, name, version); err != nil {
@@ -78,6 +85,75 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 		return changes, nil
 	}
 	return a.pinCentral(ctx, parsed, central, name, version)
+}
+
+// OverrideFrameworks plans a PackageReference of name for each group of
+// target frameworks, under that group's condition, so each framework gets a
+// version its own packages accept: one version for all of them would
+// downgrade the package where a newer one is required (NU1605). Central
+// package management keeps one version for every framework, so it refuses
+// there.
+func (a *Adapter) OverrideFrameworks(ctx context.Context, project ecosystem.Project, name string, versions []ecosystem.FrameworkVersion) ([]edit.Change, error) {
+	if project.Imported {
+		return nil, fmt.Errorf("%s is imported by projects and gets no packages of its own; fix %s in a project", filepath.Base(project.Manifest), name)
+	}
+	parsed, err := a.readAgain(project)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := findReference(parsed, name); ok {
+		return nil, fmt.Errorf("%s already references %s; update its reference instead", parsed.FileName, name)
+	}
+	if central := ProjectCPMTarget(parsed); central != "" {
+		return nil, fmt.Errorf("%s needs a version of its own in some target frameworks of %s, and %s holds one for all; add a PackageReference with VersionOverride under a TargetFramework condition", name, parsed.FileName, filepath.Base(central))
+	}
+	references := make([]projectedit.FrameworkReference, 0, len(versions))
+	for _, v := range versions {
+		if problem := a.frameworkProblem(ctx, project, name, v.Version, v.Frameworks); problem != "" {
+			return nil, errors.New(problem)
+		}
+		if problem := a.versionSourceProblem(ctx, []*msbuild.ParsedProject{a.loaded(parsed)}, "", name, v.Version); problem != "" {
+			return nil, errors.New(problem)
+		}
+		references = append(references, projectedit.FrameworkReference{Frameworks: v.Frameworks, Version: v.Version})
+	}
+	change, err := projectedit.PlanAddFrameworkReferences(parsed.FilePath, name, references)
+	if err != nil {
+		return nil, err
+	}
+	return append([]edit.Change{change}, a.guards(project, name)...), nil
+}
+
+// frameworkProblem says why version of name cannot be referenced in
+// frameworks (the project's own when nil), or "": it supports none of one
+// of them, which fails restore (NU1202). Unknown metadata is no problem.
+func (a *Adapter) frameworkProblem(ctx context.Context, project ecosystem.Project, name, version string, frameworks []string) string {
+	s, err := a.scopeOf(project)
+	if err != nil {
+		return ""
+	}
+	targets := s.frameworks
+	if frameworks != nil {
+		targets = set.New[framework.TargetFramework]()
+		for _, f := range frameworks {
+			targets.Add(framework.ParseTargetFramework(f))
+		}
+	}
+	info := s.metadata(ctx, name).Info
+	if info == nil {
+		return ""
+	}
+	for _, v := range info.Versions {
+		if v.SemVer.String() == version && v.CompatibilityFor(targets) == framework.FrameworkIncompatible {
+			var names []string
+			for target := range targets {
+				names = append(names, target.String())
+			}
+			slices.Sort(names)
+			return fmt.Sprintf("%s %s does not support %s", name, version, strings.Join(names, ", "))
+		}
+	}
+	return ""
 }
 
 // sharedCentralVersion refuses a fix that would change the central
