@@ -120,7 +120,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			// the first target's registries; the others must publish it.
 			policy := cliUpdateTarget(args)
 			doc.UpdateTarget = stringPtr(string(policy))
-			offer := updates.Choose(updates.Input{V: p.adapter.Versioning(), Versions: info.Versions, PastSpec: p.adapter.Info().UpdatePastSpec}, policy)
+			offer := updates.Choose(updates.Input{V: p.adapter.Versioning(), Versions: info.Versions, Recommended: info.Recommended, PastSpec: p.adapter.Info().UpdatePastSpec}, policy)
 			if version = offer.Update; version == "" {
 				cancel()
 				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(p))

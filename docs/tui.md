@@ -1114,8 +1114,8 @@ What the project can use follows the ecosystem's own check: npm compares a
 version's `engines.node` with the project's, Cargo its `rust-version`, and
 Python its `Requires-Python` with the project's oldest Python. `u` and `a`
 rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `>=2.0`
-becomes `>=3.1.0`, and an exact version stays exact. Past the range, npm's
-`u` stops at the `latest` dist-tag, as `a` does. A pinned range, such as
+becomes `>=3.1.0`, and an exact version stays exact. For npm, `u` stops at
+the `latest` dist-tag, as `a` does. A pinned range, such as
 `~4.1.0`, `18.x`, `~=1.4`, or `>=2.0,<3`, holds `u` inside it: `~4.1.0`
 becomes `~4.1.2`, and going past it asks first, as for an exact pin (see
 [Update a package](#update-a-package)). A pip constraints file (`-c`) still

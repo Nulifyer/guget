@@ -63,11 +63,11 @@ func TestEcoRowsChooseVersions(t *testing.T) {
 		update, stable, icon string
 		change               ecosystem.Change // of u's version, when there is one
 	}{
-		// npm: the latest dist-tag caps a, not u. Old: Wanted followed
-		// npm-pick-manifest to the tag, 1.4.0.
-		{name: "npm u passes the latest tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"),
+		// npm: the latest dist-tag caps u and a, as npm-pick-manifest
+		// picks it inside the range.
+		{name: "npm u stops at the latest tag", adapter: npmAdapter, dep: dep("^1.0.0", "1.0.0"),
 			a:      ecosystem.Assessment{Versions: published(npm.Versioning{}, "2.0.0", "1.5.0", "1.4.0", "1.0.0"), Recommended: "1.4.0"},
-			update: "1.5.0", icon: "↑", change: ecosystem.ChangeMinor},
+			update: "1.4.0", icon: "↑", change: ecosystem.ChangeMinor},
 		// npm: u leaves the range for the newest version the project's
 		// engines.node allows, crossing a major. Old: 4.22.3, the newest
 		// in ^4.18.0.

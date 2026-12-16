@@ -228,7 +228,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	if cfg.gate.active() {
 		gate = &cfg.gate
 	}
-	info := ecosystem.PackageInfo{Name: name, Source: registry, Versions: []ecosystem.PublishedVersion{}}
+	info := ecosystem.PackageInfo{Name: name, Source: registry, Recommended: recommended(doc), Versions: []ecosystem.PublishedVersion{}}
 	now := timeNow()
 	allowed := gateFilter(doc, name, gate, now)
 	allDeprecated := len(doc.Versions) > 0

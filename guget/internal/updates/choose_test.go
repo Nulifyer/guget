@@ -343,3 +343,48 @@ func TestChooseStopsBelowACap(t *testing.T) {
 		t.Fatalf("Update %q Limit %q asked %d", o.Update, o.Limit, asked)
 	}
 }
+
+// With the registry's latest pointer, u follows npm-pick-manifest inside
+// the range: the pointer when the range allows it and the project can use
+// it, else the newest version the range allows, passing over deprecated
+// ones while another fits.
+func TestChooseFollowsTheLatestPointerInsideTheRange(t *testing.T) {
+	v := npm.Versioning{}
+	for _, tc := range []struct {
+		name        string
+		versions    []string
+		deprecated  []string
+		floors      []updates.Floor
+		recommended string
+		update      string
+	}{
+		{"a mistagged version past latest", []string{"6.0.1", "6.0.2", "6.65.7"}, []string{"6.65.7"}, []updates.Floor{floor("6.0.1", "^6.0.1")}, "6.0.2", "6.0.2"},
+		{"a newer version past latest", []string{"1.0.0", "1.2.0", "1.3.0"}, nil, []updates.Floor{floor("1.0.0", "^1.0.0")}, "1.2.0", "1.2.0"},
+		{"inside a hold", []string{"1.2.0", "1.2.1", "1.2.2", "2.0.0"}, nil, []updates.Floor{hold("1.2.0", "~1.2.0")}, "1.2.1", "1.2.1"},
+		{"a hold without latest", []string{"1.2.0", "1.2.1", "1.2.2", "2.0.0"}, []string{"1.2.2"}, []updates.Floor{hold("1.2.0", "~1.2.0")}, "2.0.0", "1.2.1"},
+		{"an exact pin", []string{"6.0.1", "6.0.2", "6.65.7"}, nil, []updates.Floor{pin("6.0.1", "6.0.1")}, "6.0.2", "6.0.2"},
+		{"an exact pin already past latest", []string{"1.0.0", "2.0.0", "2.0.1"}, nil, []updates.Floor{pin("2.0.0", "2.0.0")}, "1.0.0", "2.0.1"},
+		{"a range past latest", []string{"1.0.0", "2.0.0", "2.0.1"}, nil, []updates.Floor{floor("2.0.0", "^2.0.0")}, "1.0.0", "2.0.1"},
+		{"already past latest", []string{"1.2.0", "1.3.0", "1.4.0"}, nil, []updates.Floor{floor("1.3.0", "^1.0.0")}, "1.2.0", ""},
+		{"latest the project cannot use", []string{"1.0.0", "1.2.0~x", "1.3.0"}, nil, []updates.Floor{floor("1.0.0", "^1.0.0")}, "1.2.0", "1.3.0"},
+		{"latest held back by a release age", []string{"1.0.0", "1.1.0", "1.2.0!"}, nil, []updates.Floor{floor("1.0.0", "^1.0.0")}, "1.2.0", "1.1.0"},
+		{"latest past the range, unusable", []string{"6.0.1", "6.0.2", "6.65.7", "7.0.0~x"}, []string{"6.65.7"}, []updates.Floor{floor("6.0.1", "^6.0.1")}, "7.0.0", "6.0.2"},
+		{"every version deprecated", []string{"1.0.0", "1.1.0"}, []string{"1.0.0", "1.1.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, "1.1.0", "1.1.0"},
+		{"only older versions are not deprecated", []string{"1.0.0", "2.0.0", "2.1.0"}, []string{"2.0.0", "2.1.0"}, []updates.Floor{floor("2.0.0", "^2.0.0")}, "1.0.0", "2.1.0"},
+		{"the newest is deprecated", []string{"1.0.0", "1.1.0"}, []string{"1.1.0"}, []updates.Floor{floor("1.0.0", "^1.0.0")}, "1.0.0", ""},
+		{"a new reference", []string{"6.0.1", "6.0.2", "6.65.7"}, nil, nil, "6.0.2", "6.0.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := versions(v, tc.versions...)
+			for i := range list {
+				if slices.Contains(tc.deprecated, list[i].Version) {
+					list[i].Deprecated = "deprecated"
+				}
+			}
+			o := updates.Choose(updates.Input{V: v, Versions: list, Floors: tc.floors, PastSpec: true, Recommended: tc.recommended}, updates.CompatibleStable)
+			if o.Update != tc.update {
+				t.Fatalf("Update %q, want %q", o.Update, tc.update)
+			}
+		})
+	}
+}

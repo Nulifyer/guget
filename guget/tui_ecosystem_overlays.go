@@ -57,6 +57,9 @@ func (s *ecoVersionPicker) defaultCursor() int {
 	}
 	for _, usable := range []bool{true, false} {
 		for i, v := range s.info.Versions {
+			if s.info.Recommended != "" && ecosystem.Newer(s.versioning, v.Version, s.info.Recommended) {
+				continue // a new install stops at the registry's latest
+			}
 			if !v.Prerelease && v.Deprecated == "" && (!usable || v.Compat != ecosystem.Incompatible) {
 				return i
 			}

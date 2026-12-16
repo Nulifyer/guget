@@ -172,7 +172,7 @@ func (a *Adapter) PackageSource(ctx context.Context, project ecosystem.Project, 
 		}
 		info := ecosystem.PackageInfo{Name: name, Description: doc.Description, Authors: nameOrString(doc.Author),
 			Repository: repositoryURL(doc.Repository), Homepage: doc.Homepage, Source: a.cdnjsAPI,
-			Versions: publishedVersions(doc.Versions, nil, nil)}
+			Versions: publishedVersions(doc.Versions, nil, nil), Recommended: doc.Version}
 		if licenses := nameOrString(doc.License); len(licenses) > 0 {
 			info.License = strings.Join(licenses, " OR ")
 		}
@@ -185,14 +185,15 @@ func (a *Adapter) PackageSource(ctx context.Context, project ecosystem.Project, 
 		if err != nil {
 			return ecosystem.PackageInfo{}, err
 		}
-		deprecated := map[string]string{}
+		deprecated, recommended := map[string]string{}, ""
 		if a.npm != nil && !strings.HasPrefix(name, "gh/") {
-			// jsDelivr does not say which versions npm deprecated.
+			// jsDelivr does not say which versions npm deprecated, nor
+			// which one npm tags latest.
 			if pkg, err := a.npm.Lookup(ctx, filepath.Dir(project.Manifest), name); err == nil {
-				deprecated = pkg.Deprecated
+				deprecated, recommended = pkg.Deprecated, pkg.Latest
 			}
 		}
-		return ecosystem.PackageInfo{Name: name, Source: a.jsdelivrAPI, Versions: publishedVersions(doc.versionList(), deprecated, nil)}, nil
+		return ecosystem.PackageInfo{Name: name, Source: a.jsdelivrAPI, Recommended: recommended, Versions: publishedVersions(doc.versionList(), deprecated, nil)}, nil
 	case ProviderUnpkg, ProviderVendored:
 		if a.npm == nil {
 			return ecosystem.PackageInfo{}, errors.New("no npm registry configured")
@@ -201,7 +202,7 @@ func (a *Adapter) PackageSource(ctx context.Context, project ecosystem.Project, 
 		if err != nil {
 			return ecosystem.PackageInfo{}, err
 		}
-		return ecosystem.PackageInfo{Name: name, Source: pkg.Registry, Versions: publishedVersions(pkg.Versions, pkg.Deprecated, nil)}, nil
+		return ecosystem.PackageInfo{Name: name, Source: pkg.Registry, Recommended: pkg.Latest, Versions: publishedVersions(pkg.Versions, pkg.Deprecated, nil)}, nil
 	case ProviderFileSystem:
 		return ecosystem.PackageInfo{}, fmt.Errorf("%s comes from the filesystem provider, which copies local files and has no versions to list", name)
 	default:

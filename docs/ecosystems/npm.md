@@ -278,7 +278,8 @@ package you pick to the selected project.
 
 Guget writes what the project's tool writes for a bare add, such as
 `pnpm add zod` when 3.23.8 is the latest version: the tool's save prefix
-and the version.
+and the version. Without `--version`, the version is the `latest` tag's, or
+an older one when the project cannot use it.
 
 | Tool | Writes | Settings it follows |
 | --- | --- | --- |
@@ -456,8 +457,9 @@ that npm ships:
   ranges, so `01.2.3` and `1.2.3beta` work.
 - `u` offers the newest stable version the project's `engines.node` allows,
   past the range and across major versions, as `npm-check-updates` does,
-  and never past the `latest` tag unless the range itself allows the
-  version. When that version is inside the range and `package-lock.json`
+  and stops at the `latest` tag. It goes past the tag only when the range
+  does not allow the tagged version, or the project cannot use it. `u`
+  passes over deprecated versions while another one fits. When that version is inside the range and `package-lock.json`
   records the package, `u` is `npm update`'s own move, which waits for the
   next restore, and `package.json` keeps its range. A range written at a prerelease, such as
   `^2.0.0-beta.1`, takes newer prereleases until a newer stable version is
@@ -469,10 +471,10 @@ that npm ships:
   version than this, `a` writes that one.
 - `u` is not `npm outdated`'s `Wanted`, which stays inside the range: for
   `^4.18.0`, `Wanted` is the newest 4.x and `u` the newest version the
-  project can run. Inside the range, npm also prefers the `latest` tag and
-  passes over deprecated versions while another one fits; `u` does
-  neither. A package that publishes 1.3.0 but leaves `latest` on 1.2.0 gets
-  `Wanted` 1.2.0 from `npm outdated` for `^1.0.0`, and 1.3.0 from `u`.
+  project can run. Inside the range both choose the same way. A publisher
+  can leave `latest` on an older version than the newest: `codemirror`
+  6.65.7 is a deprecated copy of 5.65.7 published by mistake, and `latest`
+  is 6.0.2, so `^6.0.1` gets 6.0.2 from `npm update` and from `u`.
 - When `package.json` declares `engines.node`, a version whose own
   `engines.node` does not allow the oldest Node.js that range allows is not
   compatible: for `"engines": { "node": ">=18" }`, a version that needs

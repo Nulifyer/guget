@@ -1116,18 +1116,10 @@ func TestGraphMatchesTheTool(t *testing.T) {
 // ranges, and compares what updates.Choose offers from guget's assessment
 // with npm outdated.
 //
-// u leaves the range (Info.UpdatePastSpec), so its native notion is npm
-// outdated's latest: the latest tag, or a newer version the range itself
-// allows, which npm update could install. a is capped by the latest tag,
-// so it equals npm's latest.
-//
-// Inside the range, the choice that decides npm update's lockfile move is
-// compared with wanted. npm picks wanted the way npm install does: the
-// latest tag when the range allows it, a version that is not deprecated
-// over one that is. guget's in-range choice takes the newest version the
-// range allows instead, so wanted must be a listed version the range
-// matches, and the choice may pass it only for one of those two
-// preferences.
+// Held inside the range, u is npm's wanted: the latest tag when the range
+// allows it, else the newest version it allows, passing over deprecated
+// ones. Free to leave the range (Info.UpdatePastSpec), u is npm's latest,
+// or wanted when the range starts past it. a is npm's latest.
 func TestAssessMatchesNpmOutdated(t *testing.T) {
 	e := newToolEnv(t, "npm", startOracleRegistry(t))
 	pins := map[string][2]string{
@@ -1174,39 +1166,26 @@ func TestAssessMatchesNpmOutdated(t *testing.T) {
 			t.Errorf("%s: %s", dep.Name, got.Err)
 			continue
 		}
-		in := updates.Input{
-			V:           Versioning{},
-			Versions:    got.Versions,
-			Floors:      []updates.Floor{{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held}},
-			Recommended: got.Recommended,
+		floor := updates.Floor{Version: dep.Resolved, Spec: dep.EffectiveSpec, Pinned: dep.Pinned, Held: dep.Held}
+		choose := func(f updates.Floor) updates.Offer {
+			return updates.Choose(updates.Input{V: Versioning{}, Versions: got.Versions, Floors: []updates.Floor{f},
+				PastSpec: a.Info().UpdatePastSpec, Recommended: got.Recommended}, updates.CompatibleStable)
 		}
-		o := updates.Choose(in, updates.CompatibleStable) // inside the range
-		in.PastSpec = a.Info().UpdatePastSpec
-		u := updates.Choose(in, updates.CompatibleStable)
-		if o.Latest != want.Latest {
-			t.Errorf("%s %s: guget's latest %q, npm outdated latest %q", dep.Name, dep.Spec, o.Latest, want.Latest)
+		u := choose(floor)
+		inside := floor
+		inside.Held = true
+		if o := choose(inside); o.Candidate != want.Wanted {
+			t.Errorf("%s %s: inside the range guget offers %q, npm wants %q", dep.Name, dep.Spec, o.Candidate, want.Wanted)
 		}
-		if dep.Held {
-			// A range narrowed on purpose holds u inside it, where npm's
-			// wanted is: u chooses there as the in-range choice does.
-			if u.Candidate != o.Candidate {
-				t.Errorf("%s %s is pinned: u's target %q, the in-range choice %q (npm wants %q)", dep.Name, dep.Spec, u.Candidate, o.Candidate, want.Wanted)
-			}
-		} else if inRange, _ := (Versioning{}).Matches(dep.EffectiveSpec, u.Candidate); u.Candidate != want.Latest &&
-			(!inRange || !ecosystem.Newer(Versioning{}, u.Candidate, want.Latest)) {
-			t.Errorf("%s %s: u's target %q, npm outdated latest %q", dep.Name, dep.Spec, u.Candidate, want.Latest)
+		if u.Latest != want.Latest {
+			t.Errorf("%s %s: guget's latest %q, npm outdated latest %q", dep.Name, dep.Spec, u.Latest, want.Latest)
 		}
-		wanted := listed(got.Versions, want.Wanted)
-		if m, _ := (Versioning{}).Matches(dep.EffectiveSpec, want.Wanted); wanted == nil || wanted.Unlisted || !m {
-			t.Errorf("%s %s: npm wants %q, which guget does not list as a version the range matches", dep.Name, dep.Spec, want.Wanted)
-			continue
+		target := want.Latest
+		if dep.Held || ecosystem.Newer(Versioning{}, want.Wanted, want.Latest) {
+			target = want.Wanted
 		}
-		switch candidate := listed(got.Versions, o.Candidate); {
-		case candidate == nil || ecosystem.Newer(Versioning{}, want.Wanted, o.Candidate):
-			t.Errorf("%s %s: guget offers %q, older than npm's wanted %q", dep.Name, dep.Spec, o.Candidate, want.Wanted)
-		case o.Candidate != want.Wanted && want.Wanted != got.Recommended && candidate.Deprecated == "":
-			t.Errorf("%s %s: guget offers %q, npm wants %q, which is neither the latest tag nor avoiding a deprecation",
-				dep.Name, dep.Spec, o.Candidate, want.Wanted)
+		if u.Candidate != target {
+			t.Errorf("%s %s: u's target %q, want %q (npm wanted %q, latest %q)", dep.Name, dep.Spec, u.Candidate, target, want.Wanted, want.Latest)
 		}
 	}
 	t.Logf("%d dependencies agree with npm outdated", len(p.Dependencies))

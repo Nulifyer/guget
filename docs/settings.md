@@ -174,9 +174,10 @@ Under `compatible-stable` and `compatible`:
   path, and moving to it changes imports.
 - A pip constraints file (`-c`) still limits the update, because pip
   refuses any version it rules out.
-- Past the range, npm stops at the `latest` dist-tag, as `a` does. A newer
-  version the range itself allows still counts, as `npm update` could
-  install it.
+- npm stops at the `latest` dist-tag, as `a` does. A newer version counts
+  only when the range does not allow the tagged one, or the project cannot
+  use it, as `npm update` chooses. Deprecated versions are passed over
+  while another one fits.
 - The range still decides the prerelease rule under `compatible-stable`: a
   range written at a prerelease follows newer prereleases until a newer
   stable version is published.

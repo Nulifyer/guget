@@ -1169,6 +1169,9 @@ type PackageInfo struct {
 	// (yanked crates and unlisted versions are left out; deprecated and
 	// retracted ones stay, with Deprecated set).
 	Versions []PublishedVersion `json:"versions"`
+	// Recommended is the registry's own pointer to the version a new
+	// install gets, as Assessment.Recommended. Usually empty.
+	Recommended string `json:"-"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.

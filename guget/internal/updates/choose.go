@@ -47,8 +47,8 @@ type Input struct {
 	// PastSpec lets the compatible policies leave the spec
 	// (ecosystem.Info.UpdatePastSpec): u is the newest version the
 	// project's platforms can use, and an update past the spec rewrites it.
-	// The spec still decides the prerelease rule, and lets a version past
-	// Recommended count, as the package manager's own update would take it.
+	// The spec still decides the prerelease rule, and whether a version past
+	// Recommended counts (Recommended).
 	PastSpec bool
 	// CompatOf, when set, gives Versions[i]'s compatibility in place of its
 	// Compat field, for an ecosystem whose check is costly (NuGet's
@@ -66,9 +66,12 @@ type Input struct {
 	Capped func(version string) bool
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
-	// past it, nor does a compatible choice that leaves the spec
-	// (PastSpec) unless every spec allows the version. Empty when the
-	// registry keeps none.
+	// past it. With PastSpec a compatible choice follows npm's rule
+	// inside the specs: Recommended when they allow it and it is usable,
+	// else the newest version they allow. A version past Recommended
+	// therefore counts only when they allow it and not Recommended. A
+	// deprecated version is passed over while another one fits. Empty when
+	// the registry keeps none.
 	Recommended string
 }
 
@@ -187,9 +190,11 @@ type PrereleaseFallback interface {
 //     the choice without it).
 //     When the choice would be an update that Input.Capped reports, it
 //     is the newest version Capped does not report (Offer.Capped).
-//     With PastSpec, a version past Recommended qualifies only when those
-//     specs match it. With a PrereleaseFallback Versioning, a spec no
-//     listed, usable final release matches lets prereleases in.
+//     With PastSpec and a Recommended, a version past it qualifies only
+//     when those specs match it and Recommended is no choice inside them,
+//     and a deprecated version only when no other one does. With a
+//     PrereleaseFallback Versioning, a spec no listed, usable final
+//     release matches lets prereleases in.
 //  4. Under stable, spec and compatibility do not count, and no version past
 //     Recommended does.
 //  5. An update never moves a floor down.
@@ -316,6 +321,8 @@ type chooser struct {
 	// compatible policies; cappedAt caches its answers.
 	capping  bool
 	cappedAt map[string]bool
+	// live leaves out deprecated versions.
+	live bool
 }
 
 // pastCap reports whether a floor is at a version Input.Capped reports
@@ -454,15 +461,34 @@ func (c *chooser) change(to string) ecosystem.Change {
 }
 
 // walk is the policy's choice over the newest-first versions: the
-// candidate, its compatibility, and whether prereleases counted.
+// candidate, its compatibility, and whether prereleases counted. Where
+// Recommended guides a compatible choice, deprecated versions count only
+// when the others leave nothing at or above the versions in use and
+// nothing the specs allow.
 func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
-	checks := p.ChecksCompatibility()
 	specs := c.specChecks(p)
+	if p != Stable && c.in.PastSpec && c.valid(c.in.Recommended) {
+		c.live = true
+		candidate, compat, prerelease := c.walkSpecs(p, specs)
+		c.live = false
+		if candidate != "" && (!c.haveFloor || !c.newer(c.newest, candidate) || specs.limits() && specs.matches(candidate)) {
+			return candidate, compat, prerelease
+		}
+	}
+	return c.walkSpecs(p, specs)
+}
+
+func (c *chooser) walkSpecs(p Policy, specs specChecks) (string, ecosystem.Compatibility, bool) {
+	checks := p.ChecksCompatibility()
 	prerelease := p.AlwaysPrerelease() || c.followsPrerelease || specs.fallback
 	// A prerelease floor follows prereleases only until a qualifying
 	// stable version newer than it is listed.
 	untilStable := prerelease && !p.AlwaysPrerelease() && c.haveFloor
 	capped := (p == Stable || c.in.PastSpec) && c.valid(c.in.Recommended)
+	pastRecommended := func(version string) bool { return false }
+	if capped && p != Stable {
+		pastRecommended = c.pastRecommended(specs)
+	}
 
 	var candidate, newerStable string
 	var candidateCompat, newerStableCompat ecosystem.Compatibility
@@ -488,7 +514,10 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		if c.capping && c.capped(v.Version) {
 			continue
 		}
-		if capped && c.newer(v.Version, c.in.Recommended) && (p == Stable || !specs.inSpec(v.Version)) {
+		if c.live && v.Deprecated != "" {
+			continue
+		}
+		if capped && c.newer(v.Version, c.in.Recommended) && !pastRecommended(v.Version) {
 			continue
 		}
 		if !specs.allow(v.Version) {
@@ -505,6 +534,31 @@ func (c *chooser) walk(p Policy) (string, ecosystem.Compatibility, bool) {
 		return newerStable, newerStableCompat, false
 	}
 	return candidate, candidateCompat, prerelease
+}
+
+// pastRecommended is which versions past Recommended a compatible choice
+// may take: those the specs allow, when Recommended itself is no choice
+// inside them. With no spec to judge by (exact pins), it is a reference
+// already past Recommended that may go on.
+func (c *chooser) pastRecommended(specs specChecks) func(version string) bool {
+	past := false
+	if !specs.limits() {
+		past = c.haveFloor && c.newer(c.newest, c.in.Recommended)
+	} else {
+		past = !specs.matches(c.in.Recommended) || !c.usable(c.in.Recommended)
+	}
+	return func(version string) bool { return past && specs.matches(version) }
+}
+
+// usable reports whether version is listed, not deprecated, and one the
+// scope's platforms can use.
+func (c *chooser) usable(version string) bool {
+	for i, v := range c.in.Versions {
+		if c.equal(v.Version, version) {
+			return !v.Unlisted && v.Deprecated == "" && !c.compatOf(i).Disqualifies()
+		}
+	}
+	return false
 }
 
 // specChecks is the spec test of one policy, under the compatible
@@ -591,9 +645,15 @@ func (c *chooser) finalMatches(spec string) bool {
 // spec) accepts nothing.
 func (s specChecks) allow(version string) bool { return s.accept(s.specs, version) }
 
-// inSpec reports whether every spec the update may leave accepts version:
-// the package manager's own update inside them could take it.
-func (s specChecks) inSpec(version string) bool { return s.accept(s.loose, version) }
+// limits reports whether there is any spec.
+func (s specChecks) limits() bool { return len(s.specs)+len(s.loose) > 0 }
+
+// matches reports whether every spec accepts version, those the update may
+// leave included: the package manager's own update inside them could take
+// it.
+func (s specChecks) matches(version string) bool {
+	return s.accept(s.specs, version) && s.accept(s.loose, version)
+}
 
 func (s specChecks) accept(checks []specCheck, version string) bool {
 	for _, check := range checks {

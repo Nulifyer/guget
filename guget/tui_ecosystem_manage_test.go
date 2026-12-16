@@ -156,6 +156,11 @@ func TestAddSearchesTheSelectedProjectsRegistriesAndWritesItsManifest(t *testing
 	if got := m.ecoPicker.info.Versions[m.ecoPicker.cursor].Version; got != "1.3.0" {
 		t.Errorf("default version %s", got)
 	}
+	tagged := m.ecoPicker
+	tagged.info = ecosystem.PackageInfo{Recommended: "6.0.2", Versions: []ecosystem.PublishedVersion{{Version: "6.65.7"}, {Version: "6.0.2"}, {Version: "6.0.1"}}}
+	if got := tagged.info.Versions[tagged.defaultCursor()].Version; got != "6.0.2" {
+		t.Errorf("default version %s with latest on 6.0.2", got)
+	}
 	frame = text.Strip(m.Render().Content)
 	for _, want := range []string{"Select version", "2.0.0-beta.1 pre", "1.2.0 ~", "2 days ago", "[ Add ]"} {
 		if !strings.Contains(frame, want) {

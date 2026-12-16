@@ -207,8 +207,8 @@ func TestPackageListsVersionsNewestFirst(t *testing.T) {
 	for _, v := range info.Versions {
 		versions = append(versions, v.Version)
 	}
-	if strings.Join(versions, " ") != "2.0.0-beta.1 1.3.0 1.1.0 1.0.0" {
-		t.Errorf("versions = %v", versions)
+	if strings.Join(versions, " ") != "2.0.0-beta.1 1.3.0 1.1.0 1.0.0" || info.Recommended != "1.3.0" {
+		t.Errorf("versions = %v, recommended %q", versions, info.Recommended)
 	}
 	if !info.Versions[0].Prerelease || info.Versions[3].Deprecated != "use 1.3.0" || !info.Versions[1].Published.Equal(time.Date(2018, 4, 9, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("version details = %+v", info.Versions)

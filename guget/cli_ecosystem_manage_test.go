@@ -13,7 +13,8 @@ import (
 )
 
 // npmManager answers as an npm registry that publishes is-odd 1.0.0 and
-// 3.0.1 (3.0.0 deprecated), and left-pad 1.0.0 through 1.3.0.
+// 3.0.1 (3.0.0 deprecated), left-pad 1.0.0 through 1.3.0, and mistagged
+// 6.0.2 with a newer version its latest tag passes over.
 func npmManager(a ecosystem.Adapter) ecosystem.Adapter {
 	if a.ID() != ecosystem.NPM {
 		return a
@@ -28,6 +29,9 @@ func npmManager(a ecosystem.Adapter) ecosystem.Adapter {
 				{Version: "3.0.1"}, {Version: "3.0.0", Deprecated: "use 3.0.1"}, {Version: "1.0.0"},
 			}},
 			"left-pad": {Name: "left-pad", Versions: []ecosystem.PublishedVersion{{Version: "1.3.0"}, {Version: "1.0.0"}}},
+			"mistagged": {Name: "mistagged", Recommended: "6.0.2", Versions: []ecosystem.PublishedVersion{
+				{Version: "6.65.7"}, {Version: "6.0.2"}, {Version: "6.0.1"},
+			}},
 		},
 		registries: []ecosystem.Registry{
 			{URL: "https://registry.npmjs.org/", Scope: "all", Public: true},
@@ -214,6 +218,11 @@ func TestAddWithoutVersionChoosesFromTheRegistry(t *testing.T) {
 	plan := decodePlan(t, stdout)
 	if len(plan.Changes) != 1 || plan.Changes[0].Version != "3.0.1" || plan.UpdateTarget == nil {
 		t.Fatalf("plan = %+v", plan)
+	}
+	// As npm install does, it takes the latest tag's version.
+	_, stdout, stderr = runHermetic(t, "add", "mistagged", "--project", root, "--file", "web/package.json", "--dry-run", "--format", "json")
+	if plan := decodePlan(t, stdout); len(plan.Changes) != 1 || plan.Changes[0].Version != "6.0.2" {
+		t.Fatalf("plan = %+v: %s", plan, stderr)
 	}
 	code, _, stderr = runHermetic(t, "add", "not-published", "--project", root, "--file", "web/package.json", "--dry-run")
 	if code != ExitSource {
