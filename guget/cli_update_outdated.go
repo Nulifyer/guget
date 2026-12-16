@@ -290,6 +290,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// nothing newer inside is counted by when --include-pinned is not
 	// given.
 	pastHold := map[string]versionSelector{}
+	assessors := map[string]func(*msbuild.ParsedProject, msbuild.PackageReference) PackageAssessment{}
+	bounded := 0
 	// What each package's update says about linked projects, for the
 	// packages the run writes file by file: the others' nested updates
 	// say it themselves.
@@ -303,6 +305,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			}
 			own := latestVersionSelector(snapshot, metadata, infoFor, policy, args.bools["include-pinned"])
 			pastHold[key] = latestVersionSelector(snapshot, metadata, infoFor, policy, true)
+			assessors[key] = packageAssessor(snapshot, metadata, infoFor, policy)
 			var linked, capped []string
 			target, linked, capped = linkedVersions(snapshot, metadata, targets, c.ref.Name, policy, !args.bools["include-pinned"], own)
 			selectors[key] = target
@@ -313,13 +316,20 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		// update writes it, and never down.
 		views := nuget.DeclarationViews(c.project, c.ref)
 		var moves []nugetBulkMove
-		locked, stuck := false, false
+		locked, stuck, kept := false, false, false
 		for _, view := range views {
 			to, newer := target(view.Project, view.Ref)
 			if !newer && !args.bools["include-pinned"] && !view.Ref.Locked && nugetversion.Held(view.Ref.Requested) {
 				// Nothing newer inside the hold, and a version past it.
 				_, past := pastHold[key](view.Project, view.Ref)
 				stuck = stuck || past
+			}
+			if args.bools["include-pinned"] && !view.Ref.Locked && nugetversion.Held(view.Ref.Requested) {
+				// A version past a range the editor cannot move.
+				if past := assessors[key](view.Project, view.Ref).Unheld; past != nil {
+					_, rewritable := (nugetversion.Versioning{}).Rewrite(view.Ref.Requested, past.SemVer.String())
+					kept = kept || !rewritable
+				}
 			}
 			if !newer || len(views) > 1 && !nugetversion.ParseSemVer(to).IsNewerThan(view.Ref.Version) {
 				continue
@@ -339,6 +349,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			// other ecosystems' rows guget cannot edit.
 			readOnly++
 			continue
+		}
+		if kept {
+			bounded++
 		}
 		if locked {
 			pinned++
@@ -438,6 +451,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	if held > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated pinned range(s) left unchanged: nothing newer is inside them; pass --include-pinned to update them", held))
+	}
+	if bounded > 0 {
+		notes = append(notes, fmt.Sprintf("%d pinned range(s) kept: Guget cannot rewrite a range with an upper bound; edit them by hand to go past it", bounded))
 	}
 	if readOnly > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", readOnly))

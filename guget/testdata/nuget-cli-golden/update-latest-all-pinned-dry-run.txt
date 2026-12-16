@@ -1,5 +1,6 @@
 exit code: 0
 stderr:
+guget: warning: 1 pinned declaration(s) of Pinned.Pkg left unchanged; pass --include-pinned to update them
 stdout:
 {
   "schemaVersion": 1,
@@ -23,6 +24,8 @@ stdout:
   "rolledBack": [],
   "conflicting": [],
   "unrecovered": [],
-  "warnings": [],
+  "warnings": [
+    "1 pinned declaration(s) of Pinned.Pkg left unchanged; pass --include-pinned to update them"
+  ],
   "lockfilesBehind": []
 }

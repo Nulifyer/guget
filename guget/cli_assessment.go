@@ -420,25 +420,10 @@ func nugetRowMatches(filter model.Filter, row cliPackageRow) bool {
 // with the requested lower bound, as dotnet package update does. An
 // installed package whose dependency range caps the move, in a restore
 // it reaches, keeps it below the cap (capReader), read from metadata.
-func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget, pastHolds bool) func(*msbuild.ParsedProject, msbuild.PackageReference) (string, bool) {
-	var caps *capReader
+func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget, pastHolds bool) versionSelector {
+	assess := packageAssessor(snapshot, metadata, infoFor, policy)
 	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
-		info := infoFor(project)
-		if info == nil {
-			return "", false
-		}
-		frameworks := set.New[framework.TargetFramework]()
-		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[strings.ToLower(installed.Name)] {
-			frameworks.Add(framework)
-		}
-		for framework := range project.TargetFrameworks {
-			frameworks.Add(framework)
-		}
-		if caps == nil {
-			caps = newCapReader(snapshot, metadata)
-		}
-		capped := caps.capped(versionConsumers(snapshot, project, installed.Name), installed.Name)
-		assessment := assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped)
+		assessment := assess(project, installed)
 		target := assessment.Target
 		if pastHolds && assessment.Unheld != nil {
 			// --include-pinned: past a range narrowed on purpose, when
@@ -453,5 +438,29 @@ func latestVersionSelector(snapshot *workspaceSnapshot, metadata cliMetadata, in
 		}
 		// The editor keeps an exact pin's brackets.
 		return target.SemVer.String(), true
+	}
+}
+
+// packageAssessor assesses a project's reference as latestVersionSelector
+// describes. The assessment is empty when no metadata is known.
+func packageAssessor(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor func(*msbuild.ParsedProject) *feed.PackageInfo, policy UpdateTarget) func(*msbuild.ParsedProject, msbuild.PackageReference) PackageAssessment {
+	var caps *capReader
+	return func(project *msbuild.ParsedProject, installed msbuild.PackageReference) PackageAssessment {
+		info := infoFor(project)
+		if info == nil {
+			return PackageAssessment{}
+		}
+		frameworks := set.New[framework.TargetFramework]()
+		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[strings.ToLower(installed.Name)] {
+			frameworks.Add(framework)
+		}
+		for framework := range project.TargetFrameworks {
+			frameworks.Add(framework)
+		}
+		if caps == nil {
+			caps = newCapReader(snapshot, metadata)
+		}
+		capped := caps.capped(versionConsumers(snapshot, project, installed.Name), installed.Name)
+		return assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped)
 	}
 }

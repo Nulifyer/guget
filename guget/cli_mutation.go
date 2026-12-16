@@ -153,6 +153,19 @@ func (r *cliRuntime) runMutation(ctx context.Context, verb string, inv *cliInvoc
 	if code != ExitSuccess {
 		return code
 	}
+	if verb == "update" && r.collectMoves == nil {
+		skipped := 0
+		for _, row := range doc.Changes {
+			if row.Operation == nuget.PinnedSkipOperation {
+				skipped++
+			}
+		}
+		if skipped > 0 {
+			warning := fmt.Sprintf("%d pinned declaration(s) of %s left unchanged; pass --include-pinned to update them", skipped, args.positionals[0])
+			doc.Warnings = append(doc.Warnings, warning)
+			r.emitWarnings([]string{warning})
+		}
+	}
 	return r.applyMutation(ctx, inv, doc, verb, plan)
 }
 
@@ -477,6 +490,38 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				version := plannedVersionFor(planned, project, packageID)
 				return version, version != ""
 			}
+		}
+	}
+	if latest && r.definitionVersions == nil && r.collectMoves == nil {
+		// What a hold passes over, as the other ecosystems' update says.
+		choose := options.SelectVersion
+		pinsMove := args.bools["include-pinned"]
+		assess := packageAssessor(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+			return metadata.forProject(packageID, project.FilePath).Info
+		}, cliUpdateTarget(args))
+		options.SelectVersion = func(project *msbuild.ParsedProject, installed msbuild.PackageReference) (string, bool) {
+			version, ok := choose(project, installed)
+			if installed.Locked || !nugetversion.Held(installed.Requested) || ok && !pinsMove {
+				return version, ok
+			}
+			past := assess(project, installed).Unheld
+			if past == nil {
+				return version, ok
+			}
+			to := past.SemVer.String()
+			if !pinsMove {
+				// Nothing newer is inside the hold: the version is past
+				// it, which the plan skips with --all and refuses with
+				// --file.
+				return to, true
+			}
+			if _, rewritable := (nugetversion.Versioning{}).Rewrite(installed.Requested, to); !rewritable {
+				warning := fmt.Sprintf("%s stays inside %s, a range Guget cannot rewrite; edit %s by hand to go to %s", packageID, installed.Requested, filepath.Base(nuget.PackageOwner(project, packageID)), to)
+				if !slices.Contains(sharedWarnings, warning) {
+					sharedWarnings = append(sharedWarnings, warning)
+				}
+			}
+			return version, ok
 		}
 	}
 	// The moves the plan writes, for the notes of the ones a limit stops.

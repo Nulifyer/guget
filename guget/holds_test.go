@@ -387,6 +387,13 @@ func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
 	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || strings.Contains(got, "update version") || !strings.Contains(stderr, "1 outdated pinned range(s) left unchanged") {
 		t.Fatalf("update --all: code %d, plan %s: %s", code, got, stderr)
 	}
+	code, stdout, stderr = runHermetic(t, "update", "A", "--all", "--latest", "--project", root, "--dry-run", "--format", "json")
+	if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj skip (pinned) A 1.*" || !strings.Contains(stderr, "--include-pinned") {
+		t.Errorf("update A --all: code %d, plan %s: %s", code, got, stderr)
+	}
+	if code, _, stderr = runHermetic(t, "update", "A", "--file", "App.csproj", "--latest", "--project", root, "--dry-run", "--format", "json"); code != ExitRefused || !strings.Contains(stderr, "--include-pinned") {
+		t.Errorf("update A --file: code %d: %s", code, stderr)
+	}
 	for _, args := range [][]string{{"update", "--all"}, {"update", "A", "--file", "App.csproj"}} {
 		code, stdout, stderr = runHermetic(t, append(args, "--include-pinned", "--project", root, "--format", "json")...)
 		if code != ExitSuccess {
@@ -396,6 +403,22 @@ func TestCLINuGetHoldWithNothingNewerInside(t *testing.T) {
 			t.Fatalf("%v --include-pinned wrote:\n%s", args, data)
 		}
 		mustWriteFile(t, path, `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.*"/></ItemGroup></Project>`)
+	}
+}
+
+// A NuGet range with an upper bound has no form to move: --include-pinned
+// moves inside it and says what it passed over.
+func TestCLINuGetBoundedRangeSaysWhatItPassesOver(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{registrationPackage("A")}, false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "App.csproj"), `<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="A" Version="[1.0.0,2.0.0)"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+	for _, args := range [][]string{{"update", "A", "--all"}, {"update", "--all"}} {
+		code, stdout, stderr := runHermetic(t, append(args, "--include-pinned", "--project", root, "--dry-run", "--format", "json")...)
+		if got := planSummary(decodePlan(t, stdout)); code != ExitSuccess || got != "App.csproj update version A [1.5.0,2.0.0)" || !strings.Contains(stderr, "cannot rewrite") {
+			t.Errorf("%v: code %d, plan %s: %s", args, code, got, stderr)
+		}
 	}
 }
 
