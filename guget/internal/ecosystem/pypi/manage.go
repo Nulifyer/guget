@@ -150,6 +150,72 @@ func (a *Adapter) addKinds(project ecosystem.Project) []string {
 	return kinds
 }
 
+// NewSection accepts the name of a dependency group or "optional:<extra>"
+// that project does not have yet, as uv add --group and --optional, and
+// Poetry's and PDM's, create one.
+func (a *Adapter) NewSection(project ecosystem.Project, kind string) (string, error) {
+	if filepath.Base(project.Manifest) != "pyproject.toml" {
+		return "", errors.New("a requirements file lists dependencies only")
+	}
+	if prefix, extra, ok := strings.Cut(kind, ":"); ok && strings.EqualFold(prefix+":", optionalPrefix) {
+		kind = optionalPrefix + extra
+	} else if fixed := fixedSection(project.Tool, kind); fixed != "" {
+		return "", fmt.Errorf("for a new section, write a group's name or optional:<extra>; %q reads as %s", kind, fixed)
+	}
+	data, err := os.ReadFile(project.Manifest)
+	if err != nil {
+		return "", err
+	}
+	l, err := readLayout(data)
+	if err != nil {
+		return "", err
+	}
+	_, err = addTarget(l, project.Tool, kind)
+	return kind, err
+}
+
+// fixedSection is the section with a fixed name that kind reads as, though
+// it would make a valid group name: a misspelling of "dependencies",
+// another tool's word for a section ("devDependencies", "dev-dependencies"),
+// "optional" without its extra, or the name tool reserves for the project's
+// own dependencies. It is "" for any other name.
+func fixedSection(tool, kind string) string {
+	word := strings.NewReplacer("-", "", "_", "", ".", "").Replace(strings.ToLower(kind))
+	switch {
+	case word == "optional" || strings.HasPrefix(word, "optionaldep"):
+		return "optional:<extra>"
+	case strings.HasPrefix(word, "dev") && nearDependencies(word[len("dev"):]):
+		return "dev"
+	case nearDependencies(word), strings.Contains(word, "dependenc"),
+		tool == "poetry" && word == "main", tool == "pdm" && word == "default":
+		return "dependencies"
+	}
+	return ""
+}
+
+// nearDependencies reports whether word is "dependencies" but for at most
+// three letters added, left out, or changed, as "dependancy" is.
+func nearDependencies(word string) bool {
+	const want = "dependencies"
+	row := make([]int, len(want)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(word) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(want) {
+			change := diagonal
+			if word[i] != want[j] {
+				change++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(change, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(want)] <= 3
+}
+
 // AddDependency declares name at version the way the project's tool would:
 // uv add, poetry add, or pdm add for a pyproject.toml, and a name==version
 // line for a requirements file. kind is one of addKinds, a new dependency

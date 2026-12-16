@@ -197,21 +197,31 @@ func removedWith(refs []ecoRef, i int) bool {
 }
 
 // addKind is the section an add writes to: the requested one when the
-// project offers it, or the project's default. It fails naming the choices.
-func addKind(pm ecosystem.PackageManager, p *ecoProject, requested string) (string, error) {
+// project offers it or the add creates it (created), or the project's
+// default. It fails naming the choices. A project that offers none keeps
+// requested, and its AddDependency says why it takes no package.
+func addKind(pm ecosystem.PackageManager, p *ecoProject, requested string) (kind string, created bool, err error) {
 	kinds := ecosystem.PlaceKinds(pm.AddPlaces(p.project))
 	if len(kinds) == 0 {
-		return "", fmt.Errorf("%s offers no section to add a package to", ecoProjectName(p))
+		return requested, false, nil
 	}
 	if requested == "" {
-		return kinds[0], nil
+		return kinds[0], false, nil
 	}
 	for _, kind := range kinds {
 		if strings.EqualFold(kind, requested) {
-			return kind, nil
+			return kind, false, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no %q section; choose %s", ecoProjectName(p), requested, strings.Join(kinds, ", "))
+	why := ""
+	if creator, ok := pm.(ecosystem.SectionCreator); ok {
+		kind, err := creator.NewSection(p.project, requested)
+		if err == nil {
+			return kind, true, nil
+		}
+		why = " (" + err.Error() + ")"
+	}
+	return "", false, fmt.Errorf("%s has no %q section; choose %s%s", ecoProjectName(p), requested, strings.Join(kinds, ", "), why)
 }
 
 // addSources are the sources a new dependency of p can come from, the

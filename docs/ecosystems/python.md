@@ -257,7 +257,9 @@ guget add pysocks --version 1.7.1 --kind optional:socks --project ./src --file p
 
 `--kind` is `dependencies` (the default), `dev`, the name of a dependency
 group, or `optional:<extra>` for an extra. A requirements file takes
-`dependencies` only. A group or extra that does not exist yet is created.
+`dependencies` only. Guget creates a group or extra that does not exist yet
+and names it on stderr. It refuses a new name that reads as a fixed one, such
+as `dependancies` or `devDependencies`.
 
 Guget writes what the project's tool writes for the same command:
 

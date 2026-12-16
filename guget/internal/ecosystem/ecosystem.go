@@ -1570,6 +1570,18 @@ type AddAssessor interface {
 	AssessAdd(ctx context.Context, project Project, name, kind string, info PackageInfo) []PublishedVersion
 }
 
+// SectionCreator is a PackageManager whose users name sections of their
+// own, such as Python's dependency groups and extras, and whose
+// AddDependency creates the one it is given when the manifest has none.
+type SectionCreator interface {
+	PackageManager
+	// NewSection is kind, which AddPlaces does not list, as AddDependency
+	// takes it to create that section in project. It fails, saying why,
+	// for a name that cannot be one or that reads as a misspelling of a
+	// section with a fixed name.
+	NewSection(project Project, kind string) (string, error)
+}
+
 // PlacesIn is kinds, in order, as places in file.
 func PlacesIn(file string, kinds ...string) []AddPlace {
 	if len(kinds) == 0 {

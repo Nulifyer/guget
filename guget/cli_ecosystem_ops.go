@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -528,6 +529,26 @@ func ecoFileTargets(projects []*ecoProject, root string, files []string) (matche
 		}
 	}
 	return matched, rest
+}
+
+// readsFile is the project, outside NuGet, that reads raw, a --file value
+// that names no project, as part of itself: a requirements file another
+// one includes with -r or -c. Nil when there is none.
+func readsFile(projects []*ecoProject, root, raw string) *ecoProject {
+	path := raw
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	for _, p := range projects {
+		if p.project.Ecosystem != ecosystem.NuGet && !isProjectFile(filepath.Base(p.project.Manifest)) &&
+			slices.ContainsFunc(p.project.Inputs, func(input string) bool { return samePath(input, path) }) {
+			return p
+		}
+	}
+	return nil
 }
 
 // ecoDeclarations are the declarations of packageID in projects.

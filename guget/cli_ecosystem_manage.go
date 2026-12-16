@@ -76,6 +76,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	kinds := make([]string, len(targets))
 	managers := make([]ecosystem.PackageManager, len(targets))
 	source := ""
+	var newSections []string
 	for i, p := range targets {
 		chosen, err := chooseSource(p, args.value("source", ""))
 		if err != nil {
@@ -87,11 +88,14 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 		}
 		managers[i] = pm
-		kind, err := addKind(pm, p, args.value("kind", ""))
+		kind, created, err := addKind(pm, p, args.value("kind", ""))
 		if err != nil {
 			return mutationPlan{}, inv.fail(ExitUsage, "invalid --kind: %v", err)
 		}
 		kinds[i] = kind
+		if created {
+			newSections = append(newSections, fmt.Sprintf("%s: new section %s", ecoProjectName(p), kind))
+		}
 	}
 
 	metaCtx, cancel := metadataContext(ctx, inv)
@@ -169,6 +173,10 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		warnings = append(warnings, fmt.Sprintf("%d more target(s) share a file this add writes; run the command again to add %s to them", plan.again, name))
 	}
 	doc.Changes = append(doc.Changes, plan.rows...)
+	for _, note := range newSections {
+		doc.Notes = append(doc.Notes, note)
+		fmt.Fprintln(r.stderr, "guget: "+note)
+	}
 	pending := pendingChanges{}
 	for i, p := range targets {
 		pending.addName(p.project.Manifest, name, kinds[i])

@@ -204,6 +204,7 @@ func TestAddDependencyRefusals(t *testing.T) {
 		{"declared", pkg + "\n[dependencies]\nlog = \"0.4\"\n", "log", "0.4.20", "dependencies", "already declares log"},
 		{"declared renamed", pkg + "\n[dependencies]\nlogger = { package = \"log\", version = \"0.4\" }\n", "log", "0.4.20", "dependencies", "already declares log"},
 		{"virtual", "[workspace]\nmembers = []\n", "log", "0.4.20", "dependencies", "virtual workspace manifest"},
+		{"virtual without a kind", "[workspace]\nmembers = []\n", "log", "0.4.20", "", "virtual workspace manifest"},
 		{"kind", pkg, "log", "0.4.20", "devDependencies", "no \"devDependencies\" table"},
 		{"name", pkg, "9lives", "1.0.0", "dependencies", "not a crate name"},
 		{"version", pkg, "log", "^0.4", "dependencies", "not a version"},

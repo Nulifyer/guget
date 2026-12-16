@@ -724,8 +724,9 @@ One add writes to one ecosystem; `--file` values in several ecosystems exit 1.
 or `devDependencies` for npm, `dev-dependencies` or `build-dependencies` for
 Cargo, a dependency group for Python, `testImplementation` and the other
 configurations for Gradle. Without it, the package goes to the manifest's
-regular dependencies. A section the manifest cannot take exits 1, and the
-message lists the ones it can. LibMan has one section, `library`.
+regular dependencies. A new Python group, or `optional:<extra>`, is created.
+A section the manifest cannot take exits 1, and the message lists the ones it
+can. LibMan has one section, `library`.
 
 `--source` chooses where the package comes from, for the ecosystems whose
 manifest records it: a LibMan provider (`cdnjs`, `jsdelivr`, or `unpkg`) or a

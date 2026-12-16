@@ -496,6 +496,11 @@ func (r *cliRuntime) routeMutation(verb string, inv *cliInvocation, snapshot *wo
 	files, all := args.values["file"], args.bools["all"]
 	projects, loadWarnings := loadCLIEcoProjects(snapshot, scope, cliUpdateTarget(args))
 	matched, rest := ecoFileTargets(projects, workspace, files)
+	for _, raw := range rest {
+		if owner := readsFile(projects, workspace, raw); owner != nil {
+			return mutationRoute{}, inv.fail(ExitUsage, "%s is not a project of its own; %s includes it, so pass --file %s", raw, filepath.Base(owner.project.Manifest), relOrAbs(workspace, owner.project.Manifest))
+		}
+	}
 	warnings := append(scope.turnedOff(), loadWarnings...)
 	if verb == "add" {
 		return routeAdd(inv, projects, matched, rest, warnings)

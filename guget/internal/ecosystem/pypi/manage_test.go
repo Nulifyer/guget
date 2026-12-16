@@ -294,3 +294,51 @@ func TestAddPlaces(t *testing.T) {
 		})
 	}
 }
+
+// A dependency group or extra that does not exist is created, unless its
+// name reads as a section with a fixed one.
+func TestNewSection(t *testing.T) {
+	uv := map[string]string{"pyproject.toml": uvDemo + "dependencies = []\n", "uv.lock": ""}
+	poetry := map[string]string{"pyproject.toml": poetryLegacy}
+	cases := []struct {
+		name  string
+		files map[string]string
+		kind  string
+		want  string // the kind, or with a leading "!" a part of the refusal
+	}{
+		{"group", uv, "lint", "lint"},
+		{"group named like nothing fixed", uv, "deploy", "deploy"},
+		{"group with a word of its own", uv, "dev-tools", "dev-tools"},
+		{"extra", uv, "optional:socks", "optional:socks"},
+		{"extra in another case", uv, "Optional:socks", "optional:socks"},
+		{"poetry group", poetry, "lint", "lint"},
+		{"misspelt", uv, "dependancies", "!reads as dependencies"},
+		{"singular", uv, "dependency", "!reads as dependencies"},
+		{"npm's word", uv, "devDependencies", "!reads as dev"},
+		{"cargo's word", uv, "dev-dependencies", "!reads as dev"},
+		{"another tool's word", uv, "build-dependencies", "!reads as dependencies"},
+		{"extra without its name", uv, "optional", "!optional:<extra>"},
+		{"empty extra", uv, "optional:", "!not a valid extra name"},
+		{"not a name", uv, "lint tools", "!not a valid"},
+		{"poetry's own word", poetry, "main", "!reads as dependencies"},
+		{"poetry extra without [project]", poetry, "optional:socks", "!Poetry adds extras only"},
+		{"requirements", map[string]string{"requirements.txt": "rich\n"}, "lint", "!dependencies only"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := "pyproject.toml"
+			if _, ok := tc.files[manifest]; !ok {
+				manifest = "requirements.txt"
+			}
+			a, p := loadManaged(t, tc.files, manifest)
+			got, err := a.NewSection(p, tc.kind)
+			if refusal, refused := strings.CutPrefix(tc.want, "!"); refused {
+				if err == nil || !strings.Contains(err.Error(), refusal) {
+					t.Errorf("got %q, %v; want a refusal with %q", got, err, refusal)
+				}
+			} else if err != nil || got != tc.want {
+				t.Errorf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

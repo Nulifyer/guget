@@ -62,9 +62,6 @@ func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, 
 // the file when there is none. Cargo.lock is not changed; Restore
 // brings it up to date.
 func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Project, name, version, kind, source string) ([]edit.Change, error) {
-	if !slices.Contains(addKinds, kind) {
-		return nil, fmt.Errorf("Cargo has no %q table; use dependencies, dev-dependencies, or build-dependencies", kind)
-	}
 	if err := checkCrateName(name); err != nil {
 		return nil, err
 	}
@@ -86,6 +83,9 @@ func (a *Adapter) AddDependencySource(_ context.Context, project ecosystem.Proje
 	}
 	if !m.hasPackage {
 		return nil, fmt.Errorf("%s is a virtual workspace manifest with no [package]; add %s to one of the workspace's members", project.Manifest, name)
+	}
+	if !slices.Contains(addKinds, kind) {
+		return nil, fmt.Errorf("Cargo has no %q table; use dependencies, dev-dependencies, or build-dependencies", kind)
 	}
 	for _, e := range m.deps {
 		if e.kind == kind && e.target == "" && (e.key == name || e.crate() == name) {

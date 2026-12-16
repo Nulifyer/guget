@@ -93,6 +93,67 @@ func TestAddWritesAnotherEcosystemsManifest(t *testing.T) {
 	}
 }
 
+// publishedManager is a real PackageManager whose registry publishes one
+// version, 0.6.9, of every package.
+type publishedManager struct{ ecosystem.PackageManager }
+
+func (publishedManager) Package(_ context.Context, _ ecosystem.Project, name string) (ecosystem.PackageInfo, error) {
+	return ecosystem.PackageInfo{Name: name, Versions: []ecosystem.PublishedVersion{{Version: "0.6.9"}}}, nil
+}
+
+func (m publishedManager) NewSection(p ecosystem.Project, kind string) (string, error) {
+	if creator, ok := m.PackageManager.(ecosystem.SectionCreator); ok {
+		return creator.NewSection(p, kind)
+	}
+	return "", errors.New("no new sections")
+}
+
+// add creates a Python extra or group the manifest lacks and says so; a
+// project that takes no package says why.
+func TestAddCreatesASection(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		if pm, ok := a.(ecosystem.PackageManager); ok {
+			return publishedManager{pm}
+		}
+		return a
+	})
+	root := t.TempDir()
+	const pyproject = "[project]\nname = \"demo\"\nversion = \"1.0\"\ndependencies = [] # none\n"
+	mustWriteFile(t, filepath.Join(root, "py", "pyproject.toml"), pyproject)
+	mustWriteFile(t, filepath.Join(root, "req", "requirements.txt"), "-r dev.txt\nflask==3.0.0\n")
+	mustWriteFile(t, filepath.Join(root, "req", "dev.txt"), "pytest==8.0.0\n")
+	mustWriteFile(t, filepath.Join(root, "rs", "Cargo.toml"), "[workspace]\nmembers = [\"a\"]\n")
+	mustWriteFile(t, filepath.Join(root, "rs", "a", "Cargo.toml"), "[package]\nname = \"a\"\nversion = \"0.1.0\"\n")
+
+	for _, tt := range []struct {
+		pkg, file, kind string
+		code            ExitCode
+		want            string
+	}{
+		{"ruff", "py/pyproject.toml", "optional:style", ExitSuccess, "optional:style"},
+		{"ruff", "py/pyproject.toml", "lint", ExitSuccess, "lint"},
+		{"ruff", "py/pyproject.toml", "dependancies", ExitUsage, "choose dependencies, dev, lint, optional:style"},
+		{"ruff", "req/dev.txt", "", ExitUsage, "--file req/requirements.txt"},
+		{"ruff", "req/none.txt", "", ExitUsage, "not a discovered project"},
+		{"serde", "rs/Cargo.toml", "", ExitRefused, "virtual workspace"},
+	} {
+		args := []string{"add", tt.pkg, "--project", root, "--file", tt.file}
+		if tt.kind != "" {
+			args = append(args, "--kind", tt.kind)
+		}
+		code, _, stderr := runHermetic(t, args...)
+		if code != tt.code || !strings.Contains(stderr, tt.want) {
+			t.Errorf("%s %s: code %d, want %d with %q: %s", tt.file, tt.kind, code, tt.code, tt.want, stderr)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "py", "pyproject.toml"))
+	if got := string(data); !strings.HasPrefix(got, pyproject) || !strings.Contains(got, "style = [\n    \"ruff>=0.6.9\",\n]") || !strings.Contains(got, "[dependency-groups]\nlint = [") {
+		t.Errorf("pyproject.toml:\n%s", got)
+	}
+}
+
 func TestAddReportsAFailedRegistry(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
