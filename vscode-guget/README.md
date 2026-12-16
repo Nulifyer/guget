@@ -46,6 +46,9 @@ for the files it reads.
 4. Open the command palette and run **Guget: Manage Packages**. If the Guget
    CLI is not installed, the extension offers to install it.
 
+Guget works in trusted folders only. In Restricted Mode, run
+**Workspaces: Manage Workspace Trust** first.
+
 Guget opens in an editor terminal tab. Give the tab at least 70 columns and
 12 rows. Press `?` for help or read the [TUI guide](https://github.com/nulifyer/guget/blob/main/docs/tui.md).
 
@@ -81,7 +84,9 @@ Guget's own `update-check` setting. The check sends no workspace information.
 ## Choose the executable
 
 Set `guget.binaryPath` to an absolute executable file path to use a particular
-installed binary. An invalid configured path prevents launch until you correct or
+installed binary. VS Code reads it from your user or remote settings only, so a
+folder you open cannot choose the program. A path in workspace settings has no
+effect. An invalid configured path prevents launch until you correct or
 clear the setting. With an empty setting, the extension checks standard
 installation locations before searching PATH:
 
@@ -95,7 +100,7 @@ binary path explicitly. Restart VS Code after changing its inherited PATH.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `guget.binaryPath` | `""` | Absolute executable path; empty uses standard locations, then PATH. |
+| `guget.binaryPath` | `""` | Absolute executable path, in user or remote settings only; empty uses standard locations, then PATH. |
 | `guget.verbosity` | `"warn"` | Logging level: `none`, `error`, `warn`, `info`, `debug`, or `trace`. |
 | `guget.theme` | `"auto"` | TUI color theme, such as `dracula`, `nord`, or `gruvbox`. |
 | `guget.sortField` | `"status"` | Initial sort: `status`, `name`, `source`, `requested`, or `available`. `current` still works as an older name for `requested`. |

@@ -815,6 +815,18 @@ test("every contributed command is registered and every when-clause key is set",
   assert.equal(manifest.contributes.menus.commandPalette.some(item => item.command === "guget.installOrUpdate"), false);
 });
 
+test("a workspace cannot choose the program the extension runs", () => {
+  assert.equal(manifest.contributes.configuration.properties["guget.binaryPath"].scope, "machine");
+  assert.equal(manifest.capabilities.untrustedWorkspaces.supported, false);
+  assert.equal(manifest.capabilities.virtualWorkspaces.supported, false);
+});
+
+test("every Python requirements name guget reads activates the extension", () => {
+  for (const glob of ["requirements*.txt", "*requirements.txt", "requirements*.in", "*requirements.in"]) {
+    assert.ok(manifest.activationEvents.includes(`workspaceContains:**/${glob}`), glob);
+  }
+});
+
 test("guget.ecosystems lists exactly the ecosystem ids guget knows", () => {
   const setting = manifest.contributes.configuration.properties["guget.ecosystems"];
   assert.deepEqual(setting.default, []);
