@@ -8,12 +8,14 @@ import (
 
 // Merge combines changes planned from the same contents of one file into
 // one change per file, so that several package updates of one manifest
-// write together in one plan. Each change's edit is the bytes it replaces;
-// edits of different changes must not overlap or touch. A change that was
-// planned from other contents of its file, has another mode, deletes the
-// file, or overlaps an earlier change's edit is left out: conflicts holds
-// its index, and it can be planned again once the others are written. A
-// change that repeats an earlier one (Same) is dropped as written. Guards
+// write together in one plan. Each change's edit is the words it replaces,
+// a version counting as one word; edits of different changes must not
+// overlap or touch, unless they are the same edit, which is written once. A
+// change that was planned from other contents of its file, has another mode,
+// deletes the file, or overlaps an earlier change's edit is left out:
+// conflicts holds its index, and it can be planned again once the others
+// are written. A change that repeats an earlier one (Same) is dropped as
+// written. Guards
 // and changes of other files pass through in order; a merged change takes
 // the place of the first change of its file.
 func Merge(changes []Change) (merged []Change, conflicts []int) {
@@ -38,7 +40,7 @@ func Merge(changes []Change) (merged []Change, conflicts []int) {
 			firsts = append(firsts, p)
 			merged = append(merged, change)
 			if !change.Delete {
-				p.hunks = diffHunks(change.Before, change.After)
+				p.hunks = wordHunks(change.Before, change.After)
 			}
 			continue
 		}
@@ -50,7 +52,11 @@ func Merge(changes []Change) (merged []Change, conflicts []int) {
 			conflicts = append(conflicts, i)
 			continue
 		}
-		hunks := diffHunks(change.Before, change.After)
+		hunks := slices.DeleteFunc(wordHunks(change.Before, change.After), func(h hunk) bool {
+			return slices.ContainsFunc(p.hunks, func(o hunk) bool {
+				return o.start == h.start && o.end == h.end && bytes.Equal(o.with, h.with)
+			})
+		})
 		if slices.ContainsFunc(hunks, func(h hunk) bool { return overlaps(p.hunks, h) }) {
 			conflicts = append(conflicts, i)
 			continue
@@ -102,6 +108,36 @@ func applyHunks(before []byte, hunks []hunk) []byte {
 		at = h.end
 	}
 	return append(out, before[at:]...)
+}
+
+// wordHunks are diffHunks widened to whole words, so that two changes of one
+// version overlap whatever bytes they share: 7.0.0 to 7.6.0 and 7.0.0 to
+// 7.0.5 edit different bytes, and joining them would write 7.6.5.
+func wordHunks(before, after []byte) []hunk {
+	hunks := diffHunks(before, after)
+	var out []hunk
+	for i := 0; i < len(hunks); {
+		start, end := hunks[i].start, hunks[i].end
+		for start > 0 && wordByte(before[start-1]) {
+			start--
+		}
+		var inside []hunk
+		for ; i < len(hunks) && hunks[i].start <= end; i++ {
+			h := hunks[i]
+			inside = append(inside, hunk{start: h.start - start, end: h.end - start, with: h.with})
+			end = max(end, h.end)
+			for end < len(before) && wordByte(before[end]) {
+				end++
+			}
+		}
+		out = append(out, hunk{start: start, end: end, with: applyHunks(before[start:end], inside)})
+	}
+	return out
+}
+
+// wordByte reports whether c can be part of a version.
+func wordByte(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-' || c == '+' || c == '_' || c == '*'
 }
 
 // maxDiffEdits bounds the byte diff: a change that edits more bytes than

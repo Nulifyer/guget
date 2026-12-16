@@ -84,6 +84,21 @@ func TestMergeLeavesOutConflicts(t *testing.T) {
 	}
 }
 
+// Two changes of one version join only when they write the same one. Their
+// edits can differ in separate bytes, which joined would be a third version.
+func TestMergeReadsAVersionWhole(t *testing.T) {
+	before := "<v>7.0.0</v><w>1.0</w>"
+	path := mergeFile(t, before)
+	minor := replaceChange(t, path, before, "7.0.0", "7.6.0")
+	if merged, conflicts := Merge([]Change{minor, replaceChange(t, path, before, "7.0.0", "7.0.5")}); len(conflicts) != 1 || !merged[0].Same(minor) {
+		t.Errorf("merged %q, conflicts %v", merged[0].After, conflicts)
+	}
+	both := replaceChange(t, path, before, before, "<v>7.6.0</v><w>1.1</w>")
+	if merged, conflicts := Merge([]Change{minor, both}); len(conflicts) != 0 || !bytes.Equal(merged[0].After, both.After) {
+		t.Errorf("merged %q, conflicts %v", merged[0].After, conflicts)
+	}
+}
+
 // Merging non-overlapping replacements gives what applying them one after
 // another gives.
 func TestMergeMatchesSequentialEdits(t *testing.T) {
