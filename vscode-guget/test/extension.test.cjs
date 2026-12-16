@@ -984,7 +984,7 @@ test("cancelling an install stops it quietly", async () => {
 // ─── Updating guget with the extension ───
 
 // A guget at version from on PATH, whose self-update moves it to version to.
-function outdatedSession({ from = "1.12.0", to = "2.0.0", updateCheck = "true", selfUpdate, ...options } = {}) {
+function outdatedSession({ from = "2.0.0-rc.14", to = "2.0.0", updateCheck = "true", selfUpdate, ...options } = {}) {
   const s = session({ configured: "", version: "2.0.0", ...options });
   s.setPath(binary);
   const guget = { version: from };
@@ -1011,7 +1011,7 @@ test("an extension newer than guget updates it once, quietly, and rescans", asyn
   const shared = { storage: newStorage(), globalState: new Map() };
   const s = await activated(outdatedSession(shared));
   assert.deepEqual(s.spawnCalls.map(call => [call.command, call.args]), [[binary, ["self-update"]]]);
-  assert.deepEqual(s.infos, ["Updated guget 1.12.0 to 2.0.0."]);
+  assert.deepEqual(s.infos, ["Updated guget 2.0.0-rc.14 to 2.0.0."]);
   assert.equal(s.outputShown, 0, "the channel stays closed");
   assert.ok(s.output.join("").includes("Updated guget to 2.0.0."));
   assert.deepEqual(s.progress.map(options => options.location), [s.vscode.ProgressLocation.Window]);
@@ -1047,7 +1047,7 @@ test("every way to turn update checks off turns the automatic update off", async
   process.env.GUGET_NO_UPDATE_CHECK = "1";
   try {
     // A guget before 1.12 has no config command to report the variable.
-    const variable = await activated(outdatedSession({ from: "1.10.0", updateCheck: undefined }));
+    const variable = await activated(outdatedSession({ from: "1.10.0", version: "1.12.0", to: "1.12.0", updateCheck: undefined }));
     assert.equal(variable.spawnCalls.length, 0);
   } finally {
     delete process.env.GUGET_NO_UPDATE_CHECK;
@@ -1080,7 +1080,7 @@ test("a binary chosen with guget.binaryPath is updated only on request", async (
   const s = await activated(outdatedSession(shared));
   assert.equal(s.spawnCalls.length, 0);
   assert.equal(s.infos.length, 1);
-  assert.match(s.infos[0], /1\.12\.0.*2\.0\.0/);
+  assert.match(s.infos[0], /2\.0\.0-rc\.14 \(guget\.binaryPath\).*2\.0\.0/);
   assert.equal((await activated(outdatedSession(shared))).infos.length, 0, "offered once per extension version");
 
   const accepted = outdatedSession({ configured: binary });
@@ -1089,6 +1089,21 @@ test("a binary chosen with guget.binaryPath is updated only on request", async (
   assert.deepEqual(accepted.spawnCalls[0].args, ["self-update"]);
   // A development build the user chose is the user's business.
   assert.deepEqual((await activated(outdatedSession({ configured: binary, from: "dev" }))).warnings, []);
+});
+
+test("a new major version of guget is installed only on request", async () => {
+  const shared = { storage: newStorage(), from: "1.12.0" };
+  const s = await activated(outdatedSession(shared));
+  assert.equal(s.spawnCalls.length, 0);
+  assert.equal(s.infos.length, 1);
+  assert.match(s.infos[0], /1\.12\.0.*2\.0\.0/);
+  assert.doesNotMatch(s.infos[0], /binaryPath/);
+  assert.equal((await activated(outdatedSession(shared))).infos.length, 0, "offered once per extension version");
+
+  const accepted = outdatedSession({ from: "1.12.0" });
+  accepted.setAnswer((_kind, _message, items) => items.includes("Update") ? "Update" : undefined);
+  await activated(accepted);
+  assert.deepEqual(accepted.spawnCalls.map(call => call.args), [["self-update"]]);
 });
 
 test("windows starting together update guget once, and both rescan", async () => {

@@ -157,7 +157,7 @@ const suites = {
     const terminal = await launch;
     assert.deepEqual(terminal.creationOptions.shellArgs, ["-p", workspace, "--select", inWorkspace("package.json")]);
     await close(terminal);
-    assert.deepEqual(shown.map(item => item.message), ["Updated guget 1.12.0 to 2.0.0."]);
+    assert.deepEqual(shown.map(item => item.message), ["Updated guget 2.0.0-rc.14 to 2.0.0."]);
     assert.deepEqual(await calls("self-update"), ["self-update"]);
     return ["automatic update"];
   },

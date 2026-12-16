@@ -141,7 +141,7 @@ try {
     runSuite("auto-update", {
       files: { "package.json": "{}" }, extension: releasedExtension("2.0.0"),
       guget: {
-        version: "1.12.0",
+        version: "2.0.0-rc.14",
         projects: ["package.json"],
         selfUpdate: 'while [ ! -e "$HOME/gate" ]; do sleep 0.1; done; echo 2.0.0 > "$dir/version"; echo "Updated guget to 2.0.0."',
       },

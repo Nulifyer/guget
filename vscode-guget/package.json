@@ -249,7 +249,7 @@
         "guget.checkForUpdates": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run `guget self-update` when the extension has moved to a newer version than guget, once per extension version, and check for a newer guget release at most once a day, offering to update. Turn this off when a package manager or CI image owns your guget. Neither runs when guget's own `update-check` setting is off."
+          "markdownDescription": "Run `guget self-update` when the extension has moved to a newer version than guget, once per extension version, asking first for a new major version, and check for a newer guget release at most once a day, offering to update. Turn this off when a package manager or CI image owns your guget. Neither runs when guget's own `update-check` setting is off."
         }
       }
     }

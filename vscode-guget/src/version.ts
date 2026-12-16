@@ -36,6 +36,13 @@ export function compareVersions(a: string, b: string): number | undefined {
   return Math.sign(x.length - y.length);
 }
 
+// Whether going from release version a to b raises the major version.
+export function raisesMajor(a: string, b: string): boolean {
+  const left = VERSION.exec(a);
+  const right = VERSION.exec(b);
+  return !!left && !!right && Number(left[1]) < Number(right[1]);
+}
+
 // Numeric identifiers order by value and below alphanumeric ones.
 function compareIdentifiers(a: string, b: string): number {
   const numericA = /^\d+$/.test(a);

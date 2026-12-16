@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 import { configuredBinaryPath, execText, resolveGugetBinary } from "./gugetBinary";
 import { GugetSetup, openSessions } from "./install";
 import { createOnce } from "./storage";
-import { DEVELOPMENT_VERSION, compareVersions } from "./version";
+import { DEVELOPMENT_VERSION, compareVersions, raisesMajor } from "./version";
 
 // A session marker older than this belongs to a window that crashed and
 // whose process id now names something else.
@@ -18,7 +18,8 @@ const FOLLOW_INTERVAL_MS = 1000;
 
 // The extension and guget are released together with the same version. When
 // the extension has moved ahead of the guget it launches, AutoUpdate runs
-// `guget self-update`, once per extension version. guget never downgrades.
+// `guget self-update`, once per extension version, or asks first when that
+// raises the major version. guget never downgrades.
 //
 // The windows of one VS Code agree through files in the extension's global
 // storage: update-<version>.json, which the window that acts creates, and
@@ -69,7 +70,9 @@ export class AutoUpdate {
     if ((await execText(binary, ["config", "get", "update-check"], 10_000))?.trim() === "false") {
       return false;
     }
-    if (!chosen && await this.held()) {
+    // The user decides on a binary the user picked, and on a new major version.
+    const asks = chosen || (current !== undefined && raisesMajor(current, wanted));
+    if (!asks && await this.held()) {
       await this.waitForSessions();
       return false;
     }
@@ -80,10 +83,9 @@ export class AutoUpdate {
     try {
       if (current === undefined || order === undefined) {
         this.setup.reportNotUpdated(wanted, "it does not report a release version.");
-      } else if (chosen) {
-        // The user picked this binary, so the user decides. The offer does
-        // not hold up the claim.
-        void this.offer(binary, current, wanted);
+      } else if (asks) {
+        // The offer does not hold up the claim.
+        void this.offer(binary, current, wanted, chosen);
       } else {
         await this.setup.updateAutomatically(binary, current, wanted);
       }
@@ -122,9 +124,9 @@ export class AutoUpdate {
     this.watcher = undefined;
   }
 
-  private async offer(binary: string, current: string, wanted: string): Promise<void> {
+  private async offer(binary: string, current: string, wanted: string, chosen: boolean): Promise<void> {
     const action = await vscode.window.showInformationMessage(
-      `guget ${current} (guget.binaryPath) is older than this extension, ${wanted}.`,
+      `guget ${current}${chosen ? " (guget.binaryPath)" : ""} is older than this extension, ${wanted}. Update it?`,
       "Update",
       "Not Now"
     );
