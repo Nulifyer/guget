@@ -344,7 +344,7 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		// ran; leave such a file without a baseline so the watcher reloads.
 		recent := map[string]bool{}
 		for path, state := range states {
-			if state.ModTime >= started.Add(-time.Second).UnixNano() {
+			if writtenDuring(state.ModTime, started) {
 				delete(states, path)
 				recent[path] = true
 			}
@@ -360,6 +360,19 @@ func (m *App) startEcosystemLoad(snapshot *workspaceSnapshot) {
 		}
 		send(ecosystemsLoadedMsg{generation: generation, projects: arrangeEcoProjects(loaded), groups: groups, reassess: reassess, warnings: load.warnings, inputs: inputs, inputStates: states})
 	}()
+}
+
+// writtenDuring reports whether a file modified at modTime may have been
+// written after started. The margin is the clock step a file system stamps
+// files with: a few milliseconds, or a second or two where it keeps whole
+// seconds. A wider one would make every file of a fresh copy or checkout
+// look new, and the watcher reload for no change.
+func writtenDuring(modTime int64, started time.Time) bool {
+	margin := 50 * time.Millisecond
+	if modTime%int64(time.Second) == 0 {
+		margin = 2 * time.Second
+	}
+	return modTime >= started.Add(-margin).UnixNano()
 }
 
 // assessGroup is one adapter's projects of a load, to assess together.
