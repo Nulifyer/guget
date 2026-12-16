@@ -29,7 +29,7 @@ agents.
 | :-: | --- | --- |
 | 🧭 | Every ecosystem in one list | See the packages of NuGet, npm, pnpm, Yarn, Bun, LibMan, Go, Cargo, Python, and Maven/Gradle projects together, worst first. |
 | 🗂️ | Whole-repository updates | Update a package in every project that declares it, or update everything shown after one question. |
-| 🎯 | Versions your projects can use | Each update stops at the newest version the project's target frameworks, `engines.node`, `rust-version`, `requires-python`, or go line allow. |
+| 🎯 | Versions your projects can use | Each update stops at the newest version the project's target frameworks, `engines.node`, `rust-version`, `requires-python`, go line, or Java release allow. |
 | 📌 | Pins stay pinned | A pinned version, such as NuGet's `[6.5.0]` or npm's `~5.3.3`, stays where it is; moving past one asks first. |
 | 🛡️ | Vulnerability notices | See known vulnerabilities and deprecations for each installed version. |
 | 🔄 | Restore and lockfiles | Restore each project with its own package manager, such as `dotnet restore`, `bun install`, `uv sync`, or `go mod tidy`, which brings its lockfile up to date. |

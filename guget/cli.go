@@ -65,7 +65,7 @@ func init() {
 			{"Combining filters", "--outdated, --vulnerable, and --deprecated combine as any of: a row is listed when it has any selected problem."},
 			{"Outdated rows", "--outdated lists rows with an update target.\n" +
 				"  NuGet\tthe newest version the update-target policy allows for the project's frameworks\n" +
-				"  other ecosystems\tthe version u writes in the TUI: the newest the project's platform can use (engines.node, rust-version, requires-python), past the declared range if need be (Go stays on the module's major), or the latest under the stable policy"},
+				"  other ecosystems\tthe version u writes in the TUI: the newest the project's platform can use (engines.node, rust-version, requires-python, go line, Java release), past the declared range if need be (Go stays on the module's major), or the latest under the stable policy"},
 			{"Vulnerabilities", "Vulnerabilities follow NuGet audit: each NuGet project's NuGetAudit, NuGetAuditLevel, and NuGetAuditSuppress apply. The vulnerability data of the <auditSources> in NuGet.Config (or of the package sources when there are none) adds to what the sources' package metadata reports."},
 		},
 		Exits: []helpRow{

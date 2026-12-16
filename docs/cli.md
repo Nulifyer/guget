@@ -983,8 +983,8 @@ turned off. An other-ecosystem row describes one declaration:
 - `direct` is `false` only for a Go `// indirect` requirement.
 - `targetFramework` is `null` and `targetFrameworks` is `[]`, so
   `--framework` leaves these rows out. `platform` names what the project
-  declares instead: `engines.node`, `requires-python`, `rust-version`, or
-  the `go` and `toolchain` lines.
+  declares instead: `engines.node`, `requires-python`, `rust-version`, the
+  `go` and `toolchain` lines, or the Java release.
 - `locked` is `true` for the ecosystem's exact pin: Cargo `=1.2.3`, Python
   `===1.2.3`, Maven `[1.2.3]`, Gradle `strictly` or `1.2.3!!`.
 - `implicit`, `global`, and `download` are `false`, and `privateAssets` and
@@ -1018,7 +1018,7 @@ rows too:
 - `updateTargetCompatibility` is `compatible` when the registry states the
   platform the version needs and the project's `platform` meets it (npm's
   `engines.node`, Python's `Requires-Python`, Cargo's `rust-version`, Go's
-  `go` line), `incompatible` under `stable` when it does not, and `null`
+  `go` line, the Java version of a Maven artifact), `incompatible` under `stable` when it does not, and `null`
   when the registry states none.
 - `deprecated` is `true` when the installed version is deprecated, yanked, or
   retracted. `deprecationReasons` holds the registry's message.

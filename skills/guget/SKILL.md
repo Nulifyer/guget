@@ -90,7 +90,7 @@ NuGet projects need the .NET SDK only to restore: guget reads and edits project 
 
    | Value | NuGet target | Other ecosystems |
    |---|---|---|
-   | `compatible-stable` (default) | Newest stable version every target framework of the affected projects can use. | Newest stable version the project's platform can use (`engines.node`, `rust-version`, `requires-python`), past the declared range and across majors; the range keeps its style (`^4.18.0` becomes `^5.3.0`). A pip constraints file still limits it; Go stays on the module's major. |
+   | `compatible-stable` (default) | Newest stable version every target framework of the affected projects can use. | Newest stable version the project's platform can use (`engines.node`, `rust-version`, `requires-python`, the `go` line, the Java release), past the declared range and across majors; the range keeps its style (`^4.18.0` becomes `^5.3.0`). A pip constraints file still limits it; Go stays on the module's major. |
    | `compatible` | Same, prereleases included. | Same, prereleases included. |
    | `stable` | Newest stable version whatever its frameworks; what `dotnet package update` writes and `dotnet list package --outdated` reports. | The latest version, whatever the project's platform can use. |
 
