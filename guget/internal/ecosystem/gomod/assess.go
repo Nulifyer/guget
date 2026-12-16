@@ -20,8 +20,13 @@ import (
 )
 
 // maxCompatProbes bounds the .mod files guget reads per module looking for
-// a version whose go line the project allows (probeGoLines).
-const maxCompatProbes = 16
+// a version whose go line the project allows (probeGoLines): the newest
+// compatProbesInOrder versions one by one, then the rest by halves, which
+// finds one among 4096 versions.
+const (
+	maxCompatProbes     = 16
+	compatProbesInOrder = 4
+)
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
 	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
@@ -118,11 +123,19 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 				served[r.i][r.j] = refProxy
 				res.Successor = a.client.successorKnown(ctx, refProxy, jb.path, refInfo.versions)
 				a.pseudoUpgrade(ctx, &p, refProxy, jb.path, dep.Resolved, refInfo, excluded)
-				unchecked := ""
-				if a.probeGoLines(ctx, p.wanted, refProxy, jb.path, dep.Resolved, refInfo, excluded, ms.goLimit) {
-					unchecked = dep.Resolved
+				compat := a.goLineCompat(refProxy, jb.path, ms.goLimit, nil)
+				if current := dep.Resolved; compat != nil && semver.IsValid(current) && p.wanted != current {
+					newest, found := a.probeGoLines(ctx, refProxy, jb.path, candidates(p.wanted, current, refInfo, excluded), ms.goLimit)
+					if !found {
+						newest = current
+					}
+					if newest != p.wanted {
+						compat = a.goLineCompat(refProxy, jb.path, ms.goLimit, func(v string) bool {
+							return sameLine(v, current) && semver.Compare(v, newest) > 0
+						})
+					}
 				}
-				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, a.goLineCompat(refProxy, jb.path, ms.goLimit, unchecked), p.wanted, p.latest)
+				res.Versions = projectVersions(lists.base(refInfo), refInfo, excluded, compat, p.wanted, p.latest)
 				// a stops at what the go command upgrades to, which leaves
 				// +incompatible majors out of a module with a go.mod.
 				res.Recommended = p.latest
@@ -233,16 +246,17 @@ func projectVersions(base []ecosystem.PublishedVersion, info *moduleInfo, exclud
 // the go.mod files proxy already served: a go line newer than limit is
 // Incompatible, since `go get` would raise the project's own to it. A
 // version whose go.mod guget has not read stays CompatUnknown, or is
-// Unchecked when it is newer than unchecked (probeGoLines stopped short);
-// nothing is fetched for it. nil when limit is empty.
-func (a *Adapter) goLineCompat(proxy, path, limit, unchecked string) func(string) ecosystem.Compatibility {
+// Unchecked when passed reports that probeGoLines went past it; nothing is
+// fetched for it. passed may be nil, and the result is nil when limit is
+// empty.
+func (a *Adapter) goLineCompat(proxy, path, limit string, passed func(version string) bool) func(string) ecosystem.Compatibility {
 	if limit == "" {
 		return nil
 	}
 	return func(v string) ecosystem.Compatibility {
 		line, ok := a.client.cachedGoLine(proxy, path, v)
 		switch {
-		case !ok && unchecked != "" && semver.Compare(v, unchecked) > 0:
+		case !ok && passed != nil && passed(v):
 			return ecosystem.Unchecked
 		case !ok:
 			return ecosystem.CompatUnknown
@@ -352,46 +366,111 @@ func (a *Adapter) excludes(projects []ecosystem.Project) map[string]map[string]m
 // by: Go's counterpart of NuGet's framework compatibility. Since Go 1.21
 // `go get` raises the main module's go line to the highest go line of the
 // modules it selects (https://go.dev/doc/toolchain#get), so a version whose
-// go.mod asks for a newer go than limit is Incompatible. It reads the
-// versions choose would offer for a requirement on current, newest first
-// from start (p.wanted), until one's go line does not exceed limit. A
-// go.mod with no go line, or one guget cannot read, fits.
+// go.mod asks for a newer go than limit is Incompatible. list is the
+// candidates, newest first; it looks for the newest whose go line does not
+// exceed limit.
 //
-// It reads at most maxCompatProbes files, and reports whether it stopped
-// there with versions newer than current still unread. Those are then
-// Unchecked rather than CompatUnknown, so that u does not offer a version
-// it knows nothing about while every newer one it read needs a newer go.
-func (a *Adapter) probeGoLines(ctx context.Context, start, proxy, path, current string, info *moduleInfo, excluded map[string]bool, limit string) (exhausted bool) {
-	if limit == "" || !semver.IsValid(current) || start == "" || start == current {
-		return false
+// It reads the newest compatProbesInOrder one by one. A go.mod with no go
+// line, or one guget cannot read, fits there. When none of them fits it
+// searches the rest by halves, since a module's go line rises with its
+// versions, and takes only a version whose go.mod it read. A go line that
+// fell again would hide a newer version that fits, so the reads left then
+// go to the newest versions the search passed over.
+//
+// It reads at most maxCompatProbes files, and reports whether it found one.
+// The caller marks the versions newer than it that were not read Unchecked
+// rather than CompatUnknown (goLineCompat), so that u does not offer a
+// version it knows nothing about while the newer ones it read need a newer
+// go.
+func (a *Adapter) probeGoLines(ctx context.Context, proxy, path string, list []string, limit string) (newest string, found bool) {
+	reads := 0
+	read := make(map[int]bool)
+	probe := func(i int) (fits, known bool) {
+		reads++
+		read[i] = true
+		return a.goLineFits(ctx, proxy, path, list[i], limit)
 	}
-	skip := map[string]bool{}
-	for v := range excluded {
-		skip[v] = true
+	inOrder := min(compatProbesInOrder, len(list))
+	for i := range inOrder {
+		if fits, known := probe(i); fits || !known {
+			return list[i], true
+		}
 	}
-	next := start
-	for range maxCompatProbes {
-		if next == current {
-			return false
+	// at is the newest candidate read that fits; len(list) for none.
+	at := len(list)
+	for lo := inOrder; lo < at && reads < maxCompatProbes && ctx.Err() == nil; {
+		mid := (lo + at) / 2
+		if fits, _ := probe(mid); fits {
+			at = mid
+		} else {
+			lo = mid + 1
 		}
-		line, err := a.client.goLine(ctx, proxy, path, next)
-		if ctx.Err() != nil {
-			return false
-		}
-		if err != nil || line == "" || !version.IsValid(line) || version.Compare(line, limit) <= 0 {
-			return false
-		}
-		skip[next] = true
-		next, _ = choose(current, info, skip, false) // legacy changes only latest
 	}
-	return next != current
+	// The reads left need not wait for each other.
+	var passed []int
+	for i := inOrder; i < at && reads+len(passed) < maxCompatProbes; i++ {
+		if !read[i] {
+			passed = append(passed, i)
+		}
+	}
+	fits := make([]bool, len(passed))
+	var wg sync.WaitGroup
+	for n, i := range passed {
+		wg.Go(func() { fits[n], _ = a.goLineFits(ctx, proxy, path, list[i], limit) })
+	}
+	wg.Wait()
+	if n := slices.Index(fits, true); n >= 0 {
+		at = passed[n]
+	}
+	if at == len(list) {
+		return "", false
+	}
+	return list[at], true
+}
+
+// goLineFits reads v's go.mod and reports whether its go line does not
+// exceed limit; known is false when guget could not read it.
+func (a *Adapter) goLineFits(ctx context.Context, proxy, path, v, limit string) (fits, known bool) {
+	line, err := a.client.goLine(ctx, proxy, path, v)
+	if err != nil {
+		return false, false
+	}
+	return line == "" || !version.IsValid(line) || version.Compare(line, limit) <= 0, true
+}
+
+// sameLine reports whether a and b are versions u moves between: one major
+// version, and both +incompatible or neither.
+func sameLine(a, b string) bool {
+	return semver.Major(a) == semver.Major(b) && (semver.Build(a) == "+incompatible") == (semver.Build(b) == "+incompatible")
+}
+
+// candidates are the versions u could offer for a requirement on current,
+// newest first from wanted: those choose would pick for its major, each
+// once the newer ones are left out. Releases come before the prereleases a
+// prerelease current may move to.
+func candidates(wanted, current string, info *moduleInfo, excluded map[string]bool) []string {
+	list := []string{wanted}
+	var releases, prereleases []string
+	for _, v := range info.versions {
+		if v == wanted || excluded[v] || retracted(v, info) != nil || semver.Compare(v, current) <= 0 || !sameLine(v, current) {
+			continue
+		}
+		if semver.Prerelease(v) == "" {
+			releases = append(releases, v)
+		} else if semver.Prerelease(current) != "" {
+			prereleases = append(prereleases, v)
+		}
+	}
+	newestFirst := func(x, y string) int { return semver.Compare(y, x) }
+	slices.SortStableFunc(releases, newestFirst)
+	slices.SortStableFunc(prereleases, newestFirst)
+	return append(append(list, releases...), prereleases...)
 }
 
 // picks are Assess's own choices for one requirement (choose): wanted, the
 // best version in current's major, and latest, the best of the module
 // path. They are not part of the assessment: probeGoLines starts at
-// wanted, and projectVersions
-// adds either one to the version list when the list lacks it (a
+// wanted, and projectVersions adds either one to the version list when the list lacks it (a
 // pseudo-version from @latest, or the one in use).
 type picks struct{ wanted, latest string }
 

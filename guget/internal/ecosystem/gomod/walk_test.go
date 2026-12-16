@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
@@ -237,60 +239,101 @@ func TestCompatibleWanted(t *testing.T) {
 	}
 }
 
-// TestGoLineProbeLimit checks that u offers nothing when the newest
-// maxCompatProbes candidates all need a newer go: the versions guget did
-// not read are Unchecked, neither offered nor called Incompatible.
-func TestGoLineProbeLimit(t *testing.T) {
+// TestGoLineSearch checks that u offers the newest version that fits the go
+// line however many newer ones do not, in at most maxCompatProbes reads,
+// and that a newer version guget did not read is Unchecked, neither offered
+// nor called Incompatible.
+func TestGoLineSearch(t *testing.T) {
 	const path = "github.com/acme/busy"
-	lib := fakeModule{mods: map[string]string{}}
-	var probed []string
-	for minor := 0; minor <= maxCompatProbes+4; minor++ {
-		v := fmt.Sprintf("v1.%d.0", minor)
-		lib.list = append(lib.list, v)
-		goLine := "1.30"
-		if minor <= 4 {
-			goLine = "1.20" // fits, but more than maxCompatProbes versions down
-		}
-		lib.mods[v] = "module " + path + "\n\ngo " + goLine + "\n"
-		if minor > 4 {
-			probed = append(probed, v)
-		}
+	for _, tt := range []struct {
+		name     string
+		versions int
+		fits     func(minor int) bool
+		want     string // what u offers, or "" for nothing
+		reads    int    // exactly, or 0 for any number within the limit
+	}{
+		{"newest fits", 40, func(int) bool { return true }, "v1.39.0", 1},
+		{"third fits", 40, func(m int) bool { return m <= 37 }, "v1.37.0", 3},
+		{"far down", 60, func(m int) bool { return m <= 22 }, "v1.22.0", 0},
+		{"only the oldest newer one", 60, func(m int) bool { return m <= 1 }, "v1.1.0", 0},
+		{"none but the current one", 60, func(m int) bool { return m == 0 }, "", 0},
+		{"many versions", 3000, func(m int) bool { return m <= 1234 }, "v1.1234.0", 0},
+		// A go line that fell again: the halves land on 1.5.0, and the
+		// reads left find the newer 1.11.0.
+		{"go line that fell", 17, func(m int) bool { return m <= 5 || m == 11 }, "v1.11.0", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lib := fakeModule{mods: map[string]string{}}
+			for minor := range tt.versions {
+				v := fmt.Sprintf("v1.%d.0", minor)
+				lib.list = append(lib.list, v)
+				goLine := "1.30"
+				if tt.fits(minor) {
+					goLine = "1.20"
+				}
+				lib.mods[v] = "module " + path + "\n\ngo " + goLine + "\n"
+			}
+			newest := fmt.Sprintf("v1.%d.0", tt.versions-1)
+			proxy, srv := newFakeProxy(t, map[string]fakeModule{path: lib})
+			a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
+			project := managerProject(t, a, "module m\n\ngo 1.21\n\nrequire "+path+" v1.0.0\n")
+			r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
+			if r.Err != "" {
+				t.Fatal(r.Err)
+			}
+			offer := offerAt("v1.0.0", r)
+			if offer.Update != tt.want {
+				t.Errorf("u offers %q, want %q", offer.Update, tt.want)
+			}
+			if offer.Latest != newest {
+				t.Errorf("a offers %q, want %q", offer.Latest, newest)
+			}
+			proxy.mu.Lock()
+			defer proxy.mu.Unlock()
+			reads := 0
+			for minor, v := range lib.list {
+				n := proxy.hits["/"+path+"/@v/"+v+".mod"]
+				reads += n
+				at := slices.IndexFunc(r.Versions, func(pv ecosystem.PublishedVersion) bool { return pv.Version == v })
+				want := ecosystem.CompatUnknown
+				switch {
+				case n > 0 && tt.fits(minor):
+					want = ecosystem.Compatible
+				case n > 0:
+					want = ecosystem.Incompatible
+				case semver.Compare(v, firstOf(tt.want, "v1.0.0")) > 0:
+					want = ecosystem.Unchecked
+				}
+				// The proxy serves the newest go.mod for retractions too.
+				if got := r.Versions[at].Compat; got != want {
+					t.Errorf("%s (read %d times) is %s, want %s", v, n, got, want)
+				}
+			}
+			if reads > maxCompatProbes || tt.reads != 0 && reads != tt.reads {
+				t.Errorf("read %d go.mod files, want %d (at most %d)", reads, tt.reads, maxCompatProbes)
+			}
+		})
 	}
-	if len(probed) != maxCompatProbes {
-		t.Fatalf("%d versions above the fitting ones, want %d", len(probed), maxCompatProbes)
-	}
-	proxy, srv := newFakeProxy(t, map[string]fakeModule{path: lib})
+}
+
+// TestGoLinePrereleasePastSearch checks that a prerelease newer than the
+// version found is Unchecked, so that the compatible policy does not offer
+// it either.
+func TestGoLinePrereleasePastSearch(t *testing.T) {
+	const path = "github.com/acme/pre"
+	lib := fakeModule{list: []string{"v1.0.0", "v1.1.0", "v1.2.0", "v1.3.0-rc.1"}, mods: map[string]string{
+		"v1.1.0": "module " + path + "\n\ngo 1.20\n",
+		"v1.2.0": "module " + path + "\n\ngo 1.30\n",
+	}}
+	_, srv := newFakeProxy(t, map[string]fakeModule{path: lib})
 	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil), OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, a, "module m\n\ngo 1.21\n\nrequire "+path+" v1.0.0\n")
 	r := ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{project})[0][0]
-	if r.Err != "" {
-		t.Fatal(r.Err)
+	if r.Err != "" || r.Versions[0].Version != "v1.3.0-rc.1" || r.Versions[0].Compat != ecosystem.Unchecked {
+		t.Errorf("err %q, newest %+v", r.Err, r.Versions[0])
 	}
-	offer := offerAt("v1.0.0", r)
-	if offer.Candidate != "v1.0.0" || offer.Update != "" {
-		t.Errorf("u offers %q (candidate %q), want nothing", offer.Update, offer.Candidate)
-	}
-	if offer.Latest != fmt.Sprintf("v1.%d.0", maxCompatProbes+4) {
-		t.Errorf("a offers %q", offer.Latest)
-	}
-	for _, v := range r.Versions {
-		want := ecosystem.Unchecked
-		switch {
-		case slices.Contains(probed, v.Version):
-			want = ecosystem.Incompatible
-		case v.Version == "v1.0.0":
-			want = ecosystem.CompatUnknown
-		}
-		if v.Compat != want {
-			t.Errorf("%s is %s, want %s", v.Version, v.Compat, want)
-		}
-	}
-	proxy.mu.Lock()
-	defer proxy.mu.Unlock()
-	for _, v := range []string{"v1.4.0", "v1.1.0"} {
-		if n := proxy.hits["/"+path+"/@v/"+v+".mod"]; n != 0 {
-			t.Errorf("read %s's go.mod %d times, past the probe limit", v, n)
-		}
+	if got := offerAt("v1.0.0", r).Update; got != "v1.1.0" {
+		t.Errorf("u offers %q", got)
 	}
 }
 

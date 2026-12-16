@@ -398,12 +398,17 @@ version:
   module that says `go 1.21.3` is held back.
 - A version whose `go.mod` has no `go` line, or that Guget cannot read, is
   not held back. A project with no `go` line holds nothing back.
-- Guget reads the `go.mod` of the candidates from the newest down, and
-  stops at the first that fits. When none fits, `u` offers nothing, and `a`
-  still offers its version.
-- Guget reads at most 16 `go.mod` files for a module. When all 16 need a
-  newer Go, `u` offers nothing, even though an older candidate whose
-  `go.mod` Guget did not read might fit.
+- Guget reads the `go.mod` of the four newest candidates one by one and
+  stops at the first that fits. When none of them fits, it searches the
+  older ones by halves, because a module's `go` line rises with its
+  versions, and offers the newest version whose `go.mod` it read and that
+  fits.
+- Guget reads at most 16 `go.mod` files for a module, which is enough for a
+  module with 4,000 newer versions. If the module lowered its `go` line
+  again in some release, Guget can miss a newer version that fits; `v` lets
+  you pick it.
+- When no version fits, `u` offers nothing, and `a` still offers its
+  version.
 - For a `go.work` replacement, the limit comes from the `go.work`.
 
 `a` ignores the `go` line, so it still offers a version that needs a newer
