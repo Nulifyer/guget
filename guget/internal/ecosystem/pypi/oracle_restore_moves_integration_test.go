@@ -78,6 +78,47 @@ func TestRestoreWithMovesMatchesUV(t *testing.T) {
 	run(t, env, gugetDir, uv, "lock", "--locked")
 }
 
+// TestRefusedMoveFallsBackInUV checks what uv does with a move another
+// requirement rules out: it refuses the exact version and writes nothing,
+// and takes the fallback, which locks the run's manifest edit.
+func TestRefusedMoveFallsBackInUV(t *testing.T) {
+	uv := tool(t, "uv")
+	srv := httptest.NewServer(oracleIndex(t))
+	defer srv.Close()
+	home := t.TempDir()
+	env := toolEnv(t, home, srv.URL+"/simple/")
+	dir := filepath.Join(home, "demo")
+	tail := "\n[tool.uv]\npackage = false\nconstraint-dependencies = [\"rich<13.1\"]\n"
+	writeFile(t, filepath.Join(dir, "pyproject.toml"), uvHead+"dependencies = [\"rich>=13\"]\n"+tail)
+	run(t, env, dir, uv, "lock")
+	writeFile(t, filepath.Join(dir, "pyproject.toml"), uvHead+"dependencies = [\"rich>=13\", \"idna>=3\"]\n"+tail)
+	before := readFile(t, filepath.Join(dir, "uv.lock"))
+
+	a := oracleAdapter(srv, home, nil)
+	project := loadOne(t, a, filepath.Join(dir, "pyproject.toml"))
+	index := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "rich" })
+	up, err := a.UpdateVersion(context.Background(), project, index, "13.7.1")
+	if err != nil || len(up.Commands) != 1 {
+		t.Fatalf("update = %+v, %v; want a lockfile move", up, err)
+	}
+	steps := a.Restore(ecosystem.RestoreRequest{Projects: []ecosystem.Project{project}, Requested: []int{0}, Install: true})
+	step := ecosystem.WithMoves(a, steps[0], [][]ecosystem.Command{up.Commands})
+	if len(step.Commands) != 1 || len(step.Fallbacks[0]) != 1 {
+		t.Fatalf("step = %+v", step)
+	}
+	if out, err := runErr(env, dir, append([]string{uv}, step.Commands[0].Argv[1:]...)...); err == nil {
+		t.Fatalf("uv took a version the constraint rules out:\n%s", out)
+	}
+	if readFile(t, filepath.Join(dir, "uv.lock")) != before {
+		t.Error("the refused sync wrote uv.lock")
+	}
+	run(t, env, dir, append([]string{uv}, step.Fallbacks[0][0].Argv[1:]...)...)
+	lock := readFile(t, filepath.Join(dir, "uv.lock"))
+	if !strings.Contains(lock, "name = \"rich\"\nversion = \"13.0.0\"") || !strings.Contains(lock, "name = \"idna\"") {
+		t.Errorf("uv.lock:\n%s", lock)
+	}
+}
+
 // installed lists the .dist-info folders of dir's .venv.
 func installed(t *testing.T, dir string) []string {
 	t.Helper()
