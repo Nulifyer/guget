@@ -46,8 +46,9 @@ guget list --project ./src --format json
 ```
 
 Choose a directory above the intended projects. Guget scans its descendants and
-excludes common build-output directories. Inside a Git repository it also skips
-paths that Git ignores. If a project is missing because its directory is
+excludes common build-output and tool directories, such as `bin`, `obj`, and
+`build`, but finds a project there when a `.sln` or `.slnx` file lists it.
+Inside a Git repository it also skips paths that Git ignores. If a project is missing because its directory is
 ignored, pass `--include-ignored`. See
 [project support](project-support.md). Check that project XML is readable and
 complete, especially during an editor save.

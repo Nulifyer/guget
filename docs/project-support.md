@@ -1,8 +1,10 @@
 # Work with project files and shared versions
 
 Guget discovers `.csproj`, `.fsproj`, and `.vbproj` files beneath the selected
-workspace. Common build-output directories such as `bin` and `obj` are excluded.
-Choose a workspace that contains every project you intend to manage.
+workspace. Common build-output and tool directories such as `bin`, `obj`,
+`build`, and `packages` are excluded, except for a project there that a `.sln`
+or `.slnx` file in the workspace lists, such as `build/_build.csproj`. Choose a
+workspace that contains every project you intend to manage.
 
 Inside a Git repository, Guget also skips paths that Git ignores: rules from
 `.gitignore` files, `.git/info/exclude`, and your global excludes file. Files

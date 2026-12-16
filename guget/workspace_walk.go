@@ -105,7 +105,7 @@ func projectPackagesConfig(path string) bool {
 
 // walkWorkspace lists project files, watched inputs, and unsupported package
 // artifacts beneath root. Built-in exclusions apply to every directory below
-// root. Unless opts.IncludeIgnored is set, paths excluded by git ignore rules
+// root, except that a project a solution there lists is always found. Unless opts.IncludeIgnored is set, paths excluded by git ignore rules
 // are skipped too, following git's precedence: core.excludesFile, then
 // .git/info/exclude, then .gitignore files from the repository root down.
 // Tracked files are never treated as ignored.
@@ -122,6 +122,7 @@ func walkWorkspace(root string, opts workspaceScanOptions) (*workspaceTree, erro
 	if err := w.walkDir(root, repo, rules, false, false); err != nil {
 		return nil, err
 	}
+	w.addSolutionProjects(root, repo, rules)
 	slices.SortFunc(w.tree.Unsupported, func(a, b unsupportedPackageArtifact) int { return strings.Compare(a.Path, b.Path) })
 	return w.tree, nil
 }
