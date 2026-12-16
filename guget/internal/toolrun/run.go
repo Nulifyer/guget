@@ -94,8 +94,8 @@ type Options struct {
 	Stdout bool
 	// Stdin is the tool's input, only for an interactive sign-in the user
 	// asked for (restore --interactive). Nil gives the null device, so a
-	// prompt fails instead of waiting. An *os.File keeps the tool in the
-	// terminal's process group, so it can read the terminal.
+	// prompt fails instead of waiting. An *os.File, here or as Output,
+	// leaves the tool guget's terminal; any other run has none.
 	Stdin io.Reader
 }
 

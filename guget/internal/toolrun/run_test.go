@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,6 +60,9 @@ func fakeTool(mode string) int {
 	case "injob":
 		fmt.Printf("in job %v\n", inJob())
 		return 0
+	case "terminal":
+		fmt.Printf("shares the terminal %v\n", sharesTerminal())
+		return 0
 	case "title":
 		if !setTitle("npm install") {
 			return 1
@@ -77,6 +81,30 @@ func fakeTool(mode string) int {
 		time.Sleep(time.Hour)
 	}
 	return 2
+}
+
+// A tool has no terminal unless guget gives it its own: a program that
+// asks there would take the TUI's keys.
+func TestRunGivesTheTerminalOnlyToToolsHandedIt(t *testing.T) {
+	captureLog(t, logging.LevelNone)
+	result := Run(context.Background(), fake("terminal"), Options{Capture: true})
+	if got := strings.TrimSpace(string(result.Output)); result.Err != nil || got != "shares the terminal false" {
+		t.Errorf("captured: the tool says %q, err %v", got, result.Err)
+	}
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	result = Run(context.Background(), fake("terminal"), Options{Output: file})
+	out, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); result.Err != nil || got != "shares the terminal true" {
+		t.Errorf("direct: the tool says %q, err %v", got, result.Err)
+	}
 }
 
 func fake(mode string) Command {

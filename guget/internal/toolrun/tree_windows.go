@@ -17,6 +17,11 @@ import (
 // every process it starts is in the job and stopping terminates the whole
 // job. When the job cannot be made, taskkill /T stops the tree by parent
 // process instead.
+// Unless the tool is given guget's console directly, it gets a hidden one
+// of its own: a program that asks on the console (ssh, git) would otherwise
+// draw over the TUI and take its keys. There it waits unseen until the run
+// is stopped. No console at all (DETACHED_PROCESS) would make it fail at
+// once, but every console program the tool starts would open a window.
 type processTree struct {
 	cmd     *exec.Cmd
 	mu      sync.Mutex
@@ -24,13 +29,16 @@ type processTree struct {
 	stopped bool
 }
 
-func newProcessTree(cmd *exec.Cmd, _ bool) *processTree {
+func newProcessTree(cmd *exec.Cmd, noTerminal bool) *processTree {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	// The tool must not start a process before it is in the job: it runs
 	// once started resumes it.
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
+	if noTerminal {
+		cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	}
 	return &processTree{cmd: cmd}
 }
 

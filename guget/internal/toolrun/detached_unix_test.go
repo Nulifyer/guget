@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -31,6 +33,14 @@ func startDetached() int {
 	fmt.Printf("child %d\n", child.Process.Pid)
 	time.Sleep(time.Hour)
 	return 0
+}
+
+// sharesTerminal reports whether this process is in the session, and so on
+// the terminal, of the process that started it.
+func sharesTerminal() bool {
+	own, err := unix.Getsid(0)
+	parent, parentErr := unix.Getsid(os.Getppid())
+	return err == nil && parentErr == nil && own == parent
 }
 
 // A stopped run ends once the tool has exited, though a process the tool

@@ -10,10 +10,14 @@ import (
 )
 
 // processTree stops a tool and every process it started. On Unix the tool
-// runs in a process group of its own, so one signal reaches all of them:
-// SIGTERM first, so the tool can clean up, then SIGKILL after killGrace.
-// A process that left the group (setsid, as a daemon does) is not reached
-// and keeps running.
+// runs in a session, and so a process group, of its own: one signal
+// reaches all of them, SIGTERM first, so the tool can clean up, then
+// SIGKILL after killGrace. A process that left the group (setsid, as a
+// daemon does) is not reached and keeps running.
+// The new session has no terminal, so a program that asks on /dev/tty
+// rather than standard input (ssh, git, sudo) fails at once. In guget's
+// session it would draw over the TUI, take its keys, or stop for good as a
+// background process that reads the terminal.
 // A tool given guget's terminal directly stays in the terminal's group, so
 // it can still use the terminal and the user's Ctrl+C reaches it; stopping
 // it kills the tool alone.
@@ -25,11 +29,11 @@ type processTree struct {
 	killer  *time.Timer
 }
 
-func newProcessTree(cmd *exec.Cmd, ownGroup bool) *processTree {
-	if ownGroup {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+func newProcessTree(cmd *exec.Cmd, noTerminal bool) *processTree {
+	if noTerminal {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
-	return &processTree{cmd: cmd, group: ownGroup}
+	return &processTree{cmd: cmd, group: noTerminal}
 }
 
 func (t *processTree) started() {}

@@ -4,6 +4,8 @@ package toolrun
 
 import (
 	"context"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -20,6 +22,16 @@ func inJob() bool {
 	var result int32
 	r, _, _ := isProcessInJob.Call(uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&result)))
 	return r != 0 && result != 0
+}
+
+var getConsoleProcessList = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleProcessList")
+
+// sharesTerminal reports whether this process is on the console of the
+// process that started it.
+func sharesTerminal() bool {
+	pids := make([]uint32, 256)
+	n, _, _ := getConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)))
+	return int(n) <= len(pids) && slices.Contains(pids[:n], uint32(os.Getppid()))
 }
 
 // setTitle sets the console title, as npm does.
@@ -51,7 +63,7 @@ func TestRunPutsTheToolInItsJobBeforeItRuns(t *testing.T) {
 	}
 }
 
-// A tool that sets the console title leaves it as it was once it ends.
+// A tool on guget's console that sets its title leaves it as it was once it ends.
 func TestRunPutsBackTheConsoleTitle(t *testing.T) {
 	captureLog(t, logging.LevelNone)
 	before, ok := consoleTitle()
@@ -59,7 +71,7 @@ func TestRunPutsBackTheConsoleTitle(t *testing.T) {
 		t.Skip("no console")
 	}
 	t.Cleanup(func() { setTitle(before) })
-	result := Run(context.Background(), fake("title"), Options{})
+	result := Run(context.Background(), fake("title"), Options{Output: os.Stderr})
 	if result.Err != nil {
 		t.Fatalf("err %v", result.Err)
 	}
