@@ -73,6 +73,9 @@ type Input struct {
 	// deprecated version is passed over while another one fits. Empty when
 	// the registry keeps none.
 	Recommended string
+	// Prereleases counts prereleases for a choice with no Floors: a new
+	// declaration of a package that has published no final release.
+	Prereleases bool
 }
 
 // Offer is what a package's references are offered under one policy.
@@ -392,6 +395,7 @@ func newChooser(in Input) *chooser {
 		}
 		c.floors = append(c.floors, x)
 	}
+	c.followsPrerelease = in.Prereleases && len(in.Floors) == 0
 	for _, f := range c.floors {
 		if c.writtenAtPrerelease(f.Floor) && (!c.haveFloor || (f.known && c.equal(f.version, c.newest))) {
 			c.followsPrerelease = true

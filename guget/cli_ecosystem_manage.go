@@ -208,7 +208,10 @@ func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, inf
 			}
 		}
 		if limit != "" {
-			limits = append(limits, ecoProjectName(p)+": "+limit)
+			if len(targets) > 1 {
+				limit = ecoProjectName(p) + ": " + limit
+			}
+			limits = append(limits, limit)
 		}
 	}
 	what := ecoProjectName(targets[0])

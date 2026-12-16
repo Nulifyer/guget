@@ -223,6 +223,12 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		out.License = details.license()
 		out.Repository = firstOf(repositoryURL(name), httpsURL(details.RepoURL), firstOf(origins...))
 	}
+	if usable := slices.DeleteFunc(slices.Clone(out.Versions), func(pv ecosystem.PublishedVersion) bool { return pv.Deprecated != "" }); len(usable) > 0 &&
+		!slices.ContainsFunc(usable, func(pv ecosystem.PublishedVersion) bool { return !pv.Prerelease }) {
+		// go get takes a prerelease only of a module with no release: its
+		// newest one, or with no tags the newest commit's pseudo-version.
+		out.Recommended = usable[0].Version
+	}
 	return out, nil
 }
 
@@ -249,6 +255,9 @@ func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name
 		} else if !pv.Prerelease {
 			releases = append(releases, pv.Version)
 		}
+	}
+	if len(releases) == 0 && info.Recommended != "" {
+		releases = []string{info.Recommended}
 	}
 	limit := a.modSettings([]ecosystem.Project{project})[project.Manifest].goLimit
 	if proxy == "" || limit == "" || len(releases) == 0 {

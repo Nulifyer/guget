@@ -2,6 +2,7 @@ package model
 
 import (
 	"net/url"
+	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/updates"
@@ -181,10 +182,16 @@ func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) 
 // package, judged for that project.
 func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, policy updates.Policy) updates.Offer {
 	v := adapter.Versioning()
+	versions, recommended := commonVersions(v, assessments), recommendedOf(v, assessments)
 	return updates.Choose(updates.Input{
 		V:           v,
-		Versions:    commonVersions(v, assessments),
+		Versions:    versions,
 		PastSpec:    adapter.Info().UpdatePastSpec,
-		Recommended: recommendedOf(v, assessments),
+		Recommended: recommended,
+		// A package with no final release whose registry still names the
+		// version a new install gets, as go get and npm install take it.
+		Prereleases: recommended != "" && v.Prerelease(recommended) && !slices.ContainsFunc(versions, func(pv ecosystem.PublishedVersion) bool {
+			return !pv.Unlisted && !v.Prerelease(pv.Version)
+		}),
 	}, policy)
 }

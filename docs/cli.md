@@ -688,6 +688,8 @@ project's platform can use, judged by `engines.node`, `rust-version`,
 `requires-python`, the `go` line, or the Java release. Several `--file`
 targets get one version that suits them all. When nothing fits, `add` exits 4
 and names each target's limit and the version `--latest-stable` would write.
+A Go module without a release gets its newest prerelease, or, with no tags, the
+pseudo-version of its newest commit.
 
 The update target of a new reference respects
 [limits](#let-guget-choose-the-version) as `update` does: when a package

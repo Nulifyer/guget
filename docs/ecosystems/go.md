@@ -288,6 +288,12 @@ must be a full semantic version with its `v`, such as `v1.8.1`, a
 path: `v2.0.0` belongs to `example.com/lib/v2`, not `example.com/lib`. A new
 major version is a different module, so add the `/v2` path.
 
+Without `--version`, Guget adds the newest release your `go` line can use. A
+module with no release gives its newest prerelease, and one with no tags the
+pseudo-version of its newest commit, as `go get` does. `go get` raises your
+`go` line when that version needs a newer Go; Guget refuses instead and names
+the limit, and `--latest-stable` adds the version anyway.
+
 Guget writes a direct requirement where the go command keeps direct
 requirements. This is the line `go mod tidy` writes when your code imports
 the module:

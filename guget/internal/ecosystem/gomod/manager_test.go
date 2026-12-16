@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
@@ -303,5 +304,34 @@ func TestAssessAdd(t *testing.T) {
 	}
 	if reads > 2*maxCompatProbes {
 		t.Errorf("read %d go.mod files for two searches", reads)
+	}
+}
+
+// TestAddWithoutARelease checks that add takes what go get takes of a
+// module with no release: its newest prerelease, or with no tags its
+// newest commit's pseudo-version, when the project's go line fits it.
+func TestAddWithoutARelease(t *testing.T) {
+	const untagged, pre, pseudo = "github.com/acme/untagged", "github.com/acme/pre", "v0.0.0-20240102030405-0123456789ab"
+	mod := func(path string) string { return "module " + path + "\n\ngo 1.21\n" }
+	_, srv := newFakeProxy(t, map[string]fakeModule{
+		untagged: {latest: pseudo, mods: map[string]string{pseudo: mod(untagged)}},
+		pre:      {list: []string{"v0.1.0-rc.1", "v0.1.0-rc.2"}, mods: map[string]string{"v0.1.0-rc.1": mod(pre), "v0.1.0-rc.2": mod(pre)}},
+	})
+	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil)})
+	for _, tt := range []struct{ path, goLine, want, latest string }{
+		{untagged, "1.21", pseudo, pseudo},
+		{untagged, "1.20", "", pseudo},
+		{pre, "1.21", "v0.1.0-rc.2", "v0.1.0-rc.2"},
+	} {
+		project := managerProject(t, a, "module m\n\ngo "+tt.goLine+"\n")
+		info, err := a.Package(context.Background(), project, tt.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions := a.AssessAdd(context.Background(), project, tt.path, "", info)
+		got := model.ChooseAdd(a, []*ecosystem.Assessment{{Versions: versions, Recommended: info.Recommended}}, updates.CompatibleStable)
+		if got.Update != tt.want || got.Latest != tt.latest {
+			t.Errorf("%s under go %s: add takes %q of %q, want %q of %q", tt.path, tt.goLine, got.Update, got.Latest, tt.want, tt.latest)
+		}
 	}
 }
