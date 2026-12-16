@@ -75,6 +75,34 @@ func TestQuitAsksWhileLockfileMovesWait(t *testing.T) {
 	}
 }
 
+// q asks too while changes wait behind a running command, which quitting
+// drops.
+func TestQuitAsksWhileChangesAreQueued(t *testing.T) {
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 120, 40
+	held := func(*App) bool { return true }
+	m.actionQueue = []queuedAction{{key: "u", name: "vite", label: "vite", waits: held}, {key: "d", name: "react", label: "remove react", waits: held}}
+	if quits(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'q', Text: "q"}))) || !m.confirmQuit.active {
+		t.Fatal("q with changes queued did not ask")
+	}
+	frame := text.Strip(m.confirmQuit.Render())
+	for _, want := range []string{"2 queued changes", "vite", "remove react"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the question lacks %q:\n%s", want, frame)
+		}
+	}
+	if quits(m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnter}))) || m.confirmQuit.active {
+		t.Fatal("enter did not cancel")
+	}
+	if len(m.actionQueue) != 2 {
+		t.Fatal("cancel dropped the queue")
+	}
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'q', Text: "q"}))
+	if !quits(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y', Text: "y"}))) {
+		t.Fatal("y did not quit")
+	}
+}
+
 // A move stops waiting once the reload shows the lockfile has it, or the
 // package or its range is gone.
 func TestReloadDropsMovesThatNoLongerWait(t *testing.T) {

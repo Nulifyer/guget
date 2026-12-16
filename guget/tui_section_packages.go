@@ -534,5 +534,11 @@ func (m *App) spinnerTick() {
 }
 
 func (m *App) clampOffset() {
-	clampListScroll(m.packages.cursor, &m.packages.scroll, m.packageListHeight(), len(m.packages.rows), 1)
+	height := m.packageListHeight()
+	clampListScroll(m.packages.cursor, &m.packages.scroll, height, len(m.packages.rows), 1)
+	// The cursor skips a group's header, so going up to its first package
+	// shows the header too.
+	if top := m.packages.scroll; top > 0 && top == m.packages.cursor && height > 1 && m.packages.rows[top-1].rule != nil {
+		m.packages.scroll--
+	}
 }

@@ -364,7 +364,8 @@ func hyperlinkBare(url, text string) string {
 }
 
 // clampListScroll adjusts *scroll so that cursor is visible within a viewport
-// of the given height. extraPad adds bottom padding when cursor is at the end.
+// of the given height, with no more than extraPad empty lines below the last
+// row while rows above are hidden. extraPad adds bottom padding when cursor is at the end.
 func clampListScroll(cursor int, scroll *int, visible, total, extraPad int) {
 	if cursor < *scroll {
 		*scroll = cursor
@@ -376,6 +377,9 @@ func clampListScroll(cursor int, scroll *int, visible, total, extraPad int) {
 	if cursor+pad >= *scroll+visible {
 		*scroll = cursor + pad - visible + 1
 	}
+	// Rows above come back when the list grows past its end, as after a
+	// resize from a small window.
+	*scroll = max(0, min(*scroll, total+extraPad-visible))
 }
 
 func imax(a, b int) int {

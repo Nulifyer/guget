@@ -40,3 +40,16 @@ func TestSingleRowViewportKeepsLastItemVisible(t *testing.T) {
 		t.Fatalf("last selected item scrolled out of one-row viewport: offset=%d", scroll)
 	}
 }
+
+// A list that fits again after a resize shows its first rows.
+func TestListScrollsBackWhenItGrows(t *testing.T) {
+	scroll := 0
+	clampListScroll(4, &scroll, 3, 8, 1)
+	if scroll != 2 {
+		t.Fatalf("small: offset %d, want 2", scroll)
+	}
+	clampListScroll(4, &scroll, 20, 8, 1)
+	if scroll != 0 {
+		t.Fatalf("grown: offset %d, want 0", scroll)
+	}
+}

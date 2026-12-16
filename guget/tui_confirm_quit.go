@@ -8,7 +8,8 @@ import (
 	ui "github.com/nulifyer/guget/internal/ui"
 )
 
-// confirmQuit asks before q quits while lockfile moves wait for a restore
+// confirmQuit asks before q quits while changes wait in the queue
+// (tui_action_queue.go) or lockfile moves wait for a restore
 // (tui_lockfile_pending.go): nothing else keeps them, and the manifests do
 // not hold them, so quitting drops them. Cancel has the focus, so enter
 // alone keeps guget open; y, or moving to Quit and enter, quits. Ctrl+C
@@ -19,9 +20,10 @@ type confirmQuit struct {
 	focus int
 }
 
-// pressQuit is q: it quits, or asks first while moves wait for r.
+// pressQuit is q: it quits, or asks first while changes are queued or
+// moves wait for r.
 func (m *App) pressQuit() ui.Effect {
-	if len(m.eco.moves) == 0 {
+	if len(m.eco.moves) == 0 && len(m.actionQueue) == 0 {
 		return ui.Quit
 	}
 	m.confirmQuit = confirmQuit{sectionBase: sectionBase{app: m, baseWidth: 60, minWidth: 44, maxMargin: 4, active: true, requestID: m.nextRequestID()}}
@@ -57,10 +59,15 @@ func (s *confirmQuit) HandleKey(msg ui.KeyEvent) ui.Effect {
 	return nil
 }
 
-// quit logs the moves it drops, for --log-file, and quits.
+// quit logs what it drops, for --log-file, and quits.
 func (s *confirmQuit) quit() ui.Effect {
 	s.closeOverlay()
-	logging.Info("Quit with %s not made: %s", plural(len(s.app.eco.moves), "lockfile move"), s.app.pendingMovesText())
+	if queued := s.app.queuedNames(); len(queued) > 0 {
+		logging.Info("Quit with %s not made: %s", plural(len(queued), "queued change"), strings.Join(queued, ", "))
+	}
+	if n := len(s.app.eco.moves); n > 0 {
+		logging.Info("Quit with %s not made: %s", plural(n, "lockfile move"), s.app.pendingMovesText())
+	}
 	return ui.Quit
 }
 
@@ -68,17 +75,31 @@ func (s *confirmQuit) Render() string {
 	m := s.app
 	w := s.Width()
 	innerW := w - 6
-	n := len(m.eco.moves)
-	title := "Quit with " + plural(n, "lockfile move") + " not made?"
-	lines := []string{overlayTitleLine(title, innerW)}
-	for i, move := range m.eco.moves {
-		if i == 3 && n > 4 {
-			lines = append(lines, styleSubtle.Render(truncate(fmt.Sprintf("and %d more", n-3), innerW)))
+	var dropped, waiting []string
+	if queued := m.queuedNames(); len(queued) > 0 {
+		dropped = append(dropped, plural(len(queued), "queued change"))
+		waiting = queued
+	}
+	why := "Quitting drops them and stops the running command."
+	if n := len(m.eco.moves); n > 0 {
+		dropped = append(dropped, plural(n, "lockfile move"))
+		for _, move := range m.eco.moves {
+			waiting = append(waiting, move.name+" "+move.version+"  "+m.relativePath(move.lockfile))
+		}
+		why = "Nothing ran yet: r or R makes them as part of the restore. Quitting drops them; the manifests stay as written."
+		if len(dropped) > 1 {
+			why = "r or R makes the lockfile moves. Quitting drops them and the queued changes."
+		}
+	}
+	lines := []string{overlayTitleLine("Quit with "+strings.Join(dropped, ", ")+" not made?", innerW)}
+	for i, text := range waiting {
+		if i == 3 && len(waiting) > 4 {
+			lines = append(lines, styleSubtle.Render(truncate(fmt.Sprintf("and %d more", len(waiting)-3), innerW)))
 			break
 		}
-		lines = append(lines, styleText.Render(truncate(move.name+" "+move.version+"  "+m.relativePath(move.lockfile), innerW)))
+		lines = append(lines, styleText.Render(truncate(text, innerW)))
 	}
-	for _, text := range wrapLines("Nothing ran yet: r or R makes them as part of the restore. Quitting drops them; the manifests stay as written.", innerW) {
+	for _, text := range wrapLines(why, innerW) {
 		lines = append(lines, styleYellow.Render(text))
 	}
 	lines = append(lines, "")

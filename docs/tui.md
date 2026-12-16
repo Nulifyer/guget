@@ -723,7 +723,7 @@ Your terminal may also support a mouse-bypass modifier such as Shift.
 | `?` | Show keyboard help. |
 | `Ctrl+X` | Dismiss the Guget update notice for this release. |
 | `Esc` | Stop every running command and clear queued changes. With nothing running, leave the full-screen log, or go back from a focused package detail to the package list, else clear the status row. Closes an overlay; use `Esc` in search. `Esc` never quits. |
-| `q` / `Ctrl+C` | Quit, stopping any running command. While lockfile moves wait for `r`, `q` asks first; see [quit while moves wait](#quit-while-moves-wait). `q` also closes most overlays; `Ctrl+C` quits at once from any screen. |
+| `q` / `Ctrl+C` | Quit, stopping any running command. While queued changes wait for the running command, or lockfile moves wait for `r`, `q` asks first; see [quit while moves wait](#quit-while-moves-wait). `q` also closes most overlays; `Ctrl+C` quits at once from any screen. |
 
 Below 20 terminal rows, the log panel does not fit beside the package panels,
 so the first `l` shows the log full screen and the second, or `Esc`, hides it.
@@ -1385,8 +1385,9 @@ It lists up to three moves, then how many more. `Cancel` has the focus, so
 `Enter` alone keeps Guget open. `←`, `→`, and `Tab` move between `Cancel`
 and `Quit`, `y` quits, and `Esc`, `n`, or `q` cancels. Quitting drops the
 moves and logs them, for example `Quit with 1 lockfile move not made: react
-19.3.1 (web/package-lock.json)`. `Ctrl+C` quits at once, without the
-question. With no move waiting, `q` quits at once.
+19.3.1 (web/package-lock.json)`. `q` asks the same way while
+changes wait in the [queue](#queued-changes). `Ctrl+C` quits at once, without
+the question, and so does `q` when nothing waits.
 
 ### Footer keys
 
