@@ -109,10 +109,16 @@ func (m *App) cachedEcoPackage(key string) *ecosystem.PackageInfo {
 
 // fetchEcoPackageCmd asks p's registries about name.
 // from is a source the project's manifest can name, or empty for the
-// default.
-func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, from, name, key string, requestID int) ui.Effect {
+// default. forAdd judges each version for a new declaration in p.
+func fetchEcoPackageCmd(ctx context.Context, p *ecoProject, from, name, key string, requestID int, forAdd bool) ui.Effect {
 	return func() ui.Event {
-		info, err := packageFrom(ctx, p, from, name)
+		var info ecosystem.PackageInfo
+		var err error
+		if forAdd {
+			info, err = packageForAdd(ctx, p, from, name, "")
+		} else {
+			info, err = packageFrom(ctx, p, from, name)
+		}
 		return ecoPackageMsg{key: key, info: info, err: err, requestID: requestID}
 	}
 }
@@ -131,7 +137,7 @@ func (m *App) ensureEcoPackage(p *ecoProject, dep ecosystem.Dependency) {
 		m.eco.packages = map[string]*ecoPackageEntry{}
 	}
 	m.eco.packages[key] = &ecoPackageEntry{loading: true}
-	fetch, send := fetchEcoPackageCmd(m.ecoContext(), p, "", dep.Name, key, 0), m.send
+	fetch, send := fetchEcoPackageCmd(m.ecoContext(), p, "", dep.Name, key, 0, false), m.send
 	go func() { send(fetch()) }()
 }
 
@@ -146,6 +152,10 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 	if from != "" {
 		key = ecoPackageKey(p, strings.TrimSpace("from "+from+" "+source), name)
 	}
+	if _, judges := p.adapter.(ecosystem.AddAssessor); judges && action == "add" {
+		// What this project can use, which the package's plain data lacks.
+		key += " (add)"
+	}
 	if info := m.cachedEcoPackage(key); info != nil {
 		return m.continueEcoAction(ecoAwait{action: action, row: row, project: p}, *info)
 	}
@@ -153,7 +163,7 @@ func (m *App) awaitEcoPackage(action string, row packageRow, p *ecoProject, sour
 	if action != "add" {
 		m.noticeStatus("Loading " + name + " from its registry...")
 	}
-	return fetchEcoPackageCmd(m.ecoContext(), p, from, name, key, m.eco.awaiting.requestID)
+	return fetchEcoPackageCmd(m.ecoContext(), p, from, name, key, m.eco.awaiting.requestID, action == "add")
 }
 
 func (m *App) handleEcoPackage(msg ecoPackageMsg) ui.Effect {

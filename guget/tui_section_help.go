@@ -72,7 +72,7 @@ func (s *helpOverlay) refreshView() {
 	// target (u); what puts it beyond differs by ecosystem.
 	beyond := "one a target framework cannot use, or one past a pinned range"
 	if others {
-		beyond = "one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python), one past a pinned range, or for Go a newer major"
+		beyond = "one the project's platform cannot use (a target framework, engines.node, rust-version, requires-python, the go line, the Java release), one past a pinned range, or for Go a newer major"
 	}
 	packageList := []keyHelpRow{
 		{key: "↑", text: "update available; u applies it"},

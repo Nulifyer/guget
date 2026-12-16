@@ -60,7 +60,7 @@ func (s *ecoVersionPicker) defaultCursor() int {
 			if s.info.Recommended != "" && ecosystem.Newer(s.versioning, v.Version, s.info.Recommended) {
 				continue // a new install stops at the registry's latest
 			}
-			if !v.Prerelease && v.Deprecated == "" && (!usable || v.Compat != ecosystem.Incompatible) {
+			if !v.Prerelease && !v.Unlisted && v.Deprecated == "" && (!usable || !v.Compat.Disqualifies()) {
 				return i
 			}
 		}

@@ -228,6 +228,34 @@ func TestTUIUpdateInRangeWaitsForR(t *testing.T) {
 	}
 }
 
+// When Cargo refuses the move, r restores the rest and says the package
+// stayed.
+func TestTUIRestoreSaysWhichMoveWasRefused(t *testing.T) {
+	root, _ := cargoMoveWorkspace(t, "record")
+	t.Setenv("GUGET_FAKE_TOOL_REFUSE", "--precise")
+	m, _, _ := newActionTestApp(t, "")
+	m.ctx.Width, m.ctx.Height = 160, 40
+	m.projectDir = root
+	a := cargo.New(cargo.Options{Home: t.TempDir(), Env: func(string) string { return "" }})
+	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
+	p := &ecoProject{adapter: a, project: projects[0],
+		assessments: []ecosystem.Assessment{{Versions: serdeMoveVersions(a.Versioning())}}}
+	m.eco.projects = []*ecoProject{p}
+	m.refreshProjectItems()
+	m.selectProjectByKey(ecoProjectKey(p))
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	m.HandleEvent(m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u'}))())
+	refreshed, ok := firstEvent[lockfilesRefreshedMsg](t, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'r'})))
+	if !ok || refreshed.failed != 0 {
+		t.Fatalf("restore %+v; status %q", refreshed, m.ctx.StatusLine)
+	}
+	m.HandleEvent(refreshed)
+	if status := m.ctx.StatusLine; !strings.Contains(status, "serde stays at 1.0.193") {
+		t.Errorf("status = %q", status)
+	}
+}
+
 // firstEvent runs effect, and the effects of any batch it returns, until
 // one returns a T. Effects that wait on a timer are left running.
 func firstEvent[T ui.Event](t *testing.T, effect ui.Effect) (T, bool) {

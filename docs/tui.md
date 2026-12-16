@@ -666,8 +666,8 @@ vulnerabilities in the background, through the project's own registries, so a
 private package is never named to a public service. Each vulnerable one is
 marked `▲` in the tree and listed above it with its severity, the path that
 brings it in, and its fix plan, best first: a lockfile move, an update of the
-package that requires it, the same past its range (labelled `major`), then an
-override. Each fix moves the package as little as fixes it: the lowest fixed
+package that requires it, the same past its range, then an override. One that
+crosses a major version is labelled `major`. Each fix moves the package as little as fixes it: the lowest fixed
 version in its minor, then major, version (`override System.Text.Json 8.0.0 →
 8.0.5`), and a later major only when no other is fixed. The first fix the package manager can make is marked with the
 command that applies it, such as `guget update System.Text.Json --file
@@ -1112,8 +1112,10 @@ others, such as a workspace link, a replaced Go module, or a vendored library,
 | `Ctrl+U` / `Ctrl+A` | Every outdated package shown, as `u` / `a`, after one question. See [update every package shown](#update-every-package-shown). |
 
 What the project can use follows the ecosystem's own check: npm compares a
-version's `engines.node` with the project's, Cargo its `rust-version`, and
-Python its `Requires-Python` with the project's oldest Python. `u` and `a`
+version's `engines.node` with the project's, Cargo its `rust-version`, Python
+its `Requires-Python` with the project's oldest Python, Go the module's `go`
+line with the project's, and Maven and Gradle the Java release the artifact was
+built for with the project's. `u` and `a`
 rewrite the range in its own style: `^4.18.0` becomes `^5.3.0`, `>=2.0`
 becomes `>=3.1.0`, and an exact version stays exact. For npm, `u` stops at
 the `latest` dist-tag, as `a` does. A pinned range, such as

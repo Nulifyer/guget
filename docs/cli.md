@@ -1204,9 +1204,11 @@ The plan lists every way to move the package, best first:
    the project declares for that package whose requirement allows a fixed
    version.
 3. Update that package past its declared range, to its lowest such version.
-   These fixes are labelled `major` and may break code that uses the package.
 4. Override the version for the whole project. The override's note names the
    packages whose requirements it overrides.
+
+A fix that crosses a major version is labelled `major`: it may break code that
+uses the package.
 
 Each fix moves the package as little as fixes it, as `npm audit fix` without
 `--force` and Dependabot do: to the lowest version that fixes every known

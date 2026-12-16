@@ -57,9 +57,11 @@ async function isExecutable(filePath: string): Promise<boolean> {
 }
 
 function findOnPath(name: string): Promise<string | undefined> {
-  const cmd = process.platform === "win32" ? "where" : "which";
+  // Plain `where name` also looks in the current folder, which can be the
+  // workspace; $PATH: limits it to PATH.
+  const [cmd, pattern] = process.platform === "win32" ? ["where", `$PATH:${name}`] : ["which", name];
   return new Promise((resolve) => {
-    execFile(cmd, [name], (err, stdout) => {
+    execFile(cmd, [pattern], { windowsHide: true }, (err, stdout) => {
       if (err || !stdout.trim()) {
         resolve(undefined);
       } else {

@@ -117,6 +117,25 @@ func TestPlanBumpsTheParentInsideThenAcrossItsSpec(t *testing.T) {
 	}
 }
 
+// Past the declared spec is not across a major version: an exact spec, as
+// Maven's are, leaves every update past it.
+func TestPlanLabelsMajorByTheVersionsAlone(t *testing.T) {
+	reg := registry{
+		"qs": qsReleases,
+		"express": {
+			{version: "4.21.2", requires: map[string]string{"qs": "6.13.0"}},
+			{version: "4.17.1", requires: map[string]string{"qs": "6.7.0"}},
+		},
+	}
+	fixes, _ := remediation.Plan(remediation.Request{
+		Graph: expressGraph("6.7.0"), V: npm.Versioning{}, Node: 1, Fixed: "6.7.3", Supports: allFixes, Lookup: reg.lookup(),
+		Declared: func(string) string { return "4.17.1" },
+	})
+	if got, want := summary(fixes), "update express 4.17.1 → 4.21.2"; !strings.Contains(got, want) || strings.Contains(got, "(major)") {
+		t.Errorf("fixes = %q, want %q and no major label", got, want)
+	}
+}
+
 func TestPlanLeavesOutWhatThePackageManagerCannotDo(t *testing.T) {
 	reg := registry{"qs": qsReleases}
 	// Without a lock move, a version every parent allows still needs no

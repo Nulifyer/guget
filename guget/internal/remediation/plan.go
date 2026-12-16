@@ -56,9 +56,8 @@ type Fix struct {
 	Package string `json:"package"`
 	From    string `json:"from"`
 	To      string `json:"to"`
-	// Major is set for a parent bump past the parent's declared spec or
-	// across a major version, and for an override across one: it may
-	// break the code that uses the package.
+	// Major is set when the package that moves crosses a major version: it
+	// may break the code that uses the package.
 	Major bool `json:"major"`
 	// Direct is set for a parent bump of a package the project declares,
 	// which moves through UpdateVersion; a transitive parent moves through
@@ -343,7 +342,8 @@ func bumpParent(req Request, requires func(string, string) ([]ecosystem.Declared
 	}
 	if p.Direct {
 		if toPast := lowestFixing(past, fixes); toPast != "" {
-			major = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: toPast, Direct: true, Major: true}
+			major = &Fix{Kind: ecosystem.FixBumpParent, Package: p.Name, From: p.Version, To: toPast, Direct: true,
+				Major: ecosystem.UpdateType(v, p.Version, toPast) == ecosystem.ChangeMajor}
 		}
 	}
 	if inRange == nil && major == nil {

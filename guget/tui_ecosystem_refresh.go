@@ -133,6 +133,7 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh) ui.Effect {
 	m.refreshWrites = lockfileWritePaths(steps)
 	logging.Debug("%s started: %s", strings.ToUpper(steps[0].gerund()[:1])+steps[0].gerund()[1:], strings.Join(targets, ", "))
 	timeout, restoring := m.toolTimeout, m.eco.restoring
+	root, projects, moves := m.projectDir, slices.Clone(m.eco.projects), slices.Clone(m.eco.moves)
 	return func() ui.Event {
 		result := lockfilesRefreshedMsg{action: history.FromContext(ctx), planned: len(steps), allRestore: restoring}
 		result.ends = make([]stepEnd, len(steps))
@@ -189,6 +190,12 @@ func (m *App) runLockfileSteps(steps []lockfileRefresh) ui.Effect {
 				if short, full := step.noticeOf(run); short != "" {
 					result.notices = append(result.notices, step.lockfile+": "+short)
 					history.FromContext(ctx).Note(logging.LevelWarn, step.lockfile+": "+full)
+				}
+				if waited := moves.covering(step.manifests); len(waited) > 0 {
+					for _, missed := range missedMoves(ctx, root, projects, waited) {
+						result.notices = append(result.notices, step.lockfile+": "+missed.name+" stays at "+missed.at)
+						history.FromContext(ctx).Note(logging.LevelWarn, missed.String())
+					}
 				}
 			}
 			if result.stopped {

@@ -158,7 +158,7 @@ func updateRulesHelp(policy UpdateTarget) keyHelpSection {
 	}
 	rules.rows = []keyHelpRow{
 		{key: "update target", text: "the newest version the project can use", detail: []string{
-			"by its frameworks, engines.node, rust-version, or requires-python",
+			"by its frameworks, engines.node, rust-version, requires-python, go line, or Java release",
 		}},
 		{key: "range", text: "u goes past it and across majors", detail: []string{
 			"it keeps its style, with u and with a: ^1.2.3 becomes ^2.0.0",
