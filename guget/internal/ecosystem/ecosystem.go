@@ -539,6 +539,12 @@ func WithMoves(a Adapter, step RestoreStep, moves [][]Command) RestoreStep {
 	if len(moves) == 0 {
 		return step
 	}
+	out := withMoves(a, step, moves)
+	out.Fallbacks = fallbacks(a, step, out, moves)
+	return out
+}
+
+func withMoves(a Adapter, step RestoreStep, moves [][]Command) RestoreStep {
 	runs := BatchMoves(a, moves)
 	if m, ok := a.(RestoreMover); ok {
 		if folded, ok := m.RestoreMoves(step, runs); ok {
@@ -551,6 +557,58 @@ func WithMoves(a Adapter, step RestoreStep, moves [][]Command) RestoreStep {
 	}
 	step.Commands = append(commands, step.Commands...)
 	return step
+}
+
+// MoveRefuser is an Adapter whose lockfile moves ask the tool for one exact
+// version, which the tool refuses when another requirement of the project
+// rules that version out: uv lock --upgrade-package a==2, cargo update
+// --precise 2. A tool that picks the version itself (npm update, poetry
+// update) leaves the package where it is instead, and has nothing to fall
+// back to.
+type MoveRefuser interface {
+	// RefusedMove is what to run when the tool refused move, the Commands
+	// of one Update: the same move to the newest version, up to the one
+	// asked for, that everything else allows. Nil when the tool has no
+	// such command, and the move is left out. ok is false for a move of a
+	// tool that picks the version itself, whose failure is the step's.
+	RefusedMove(move []Command) (instead []Command, ok bool)
+}
+
+// fallbacks are the Fallbacks of step, which WithMoves made from base and
+// moves.
+func fallbacks(a Adapter, base, step RestoreStep, moves [][]Command) map[int][]Command {
+	refuser, ok := a.(MoveRefuser)
+	if !ok {
+		return nil
+	}
+	var softer [][]Command
+	for _, move := range moves {
+		instead, ok := refuser.RefusedMove(move)
+		if !ok {
+			return nil
+		}
+		if instead != nil {
+			softer = append(softer, instead)
+		}
+	}
+	out := map[int][]Command{}
+	if len(softer) == 0 {
+		// Each move is its own command, before the step's.
+		for i := range len(step.Commands) - len(base.Commands) {
+			out[i] = nil
+		}
+		return out
+	}
+	again := withMoves(a, base, softer)
+	if len(again.Commands) != len(step.Commands) {
+		return nil
+	}
+	for i, c := range step.Commands {
+		if CommandsKey([]Command{c}) != CommandsKey([]Command{again.Commands[i]}) {
+			out[i] = []Command{again.Commands[i]}
+		}
+	}
+	return out
 }
 
 // SeparateMoves runs each move on its own, once for moves with the same
@@ -886,6 +944,12 @@ type RestoreRequest struct {
 // restored files, up to date.
 type RestoreStep struct {
 	Commands []Command
+	// Fallbacks are, by index into Commands, what to run in place of a
+	// command that makes lockfile moves and that the tool refused, so that
+	// one impossible move keeps no other change of the run out of the
+	// lockfile (MoveRefuser). An empty one goes on without the moves. A
+	// command with no entry has none: its failure ends the step.
+	Fallbacks map[int][]Command `json:"-"`
 	// Label names what the commands bring up to date, for messages: the
 	// lockfile's base name ("Cargo.lock"), or for a Files step what is
 	// restored ("app's LibMan libraries", "App.csproj").

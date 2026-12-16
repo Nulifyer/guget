@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -53,8 +54,9 @@ func init() {
 		// and the command line. A run in the folder GUGET_FAKE_TOOL_FAIL
 		// names then fails; one in GUGET_FAKE_TOOL_HANG hangs. Any other
 		// sleeps for GUGET_FAKE_TOOL_SLEEP (a Go duration) when set, fails
-		// when it is run number GUGET_FAKE_TOOL_FAIL_FROM or later, and
-		// otherwise prints the file GUGET_FAKE_TOOL_OUTPUT names, a tool's
+		// when it is run number GUGET_FAKE_TOOL_FAIL_FROM or later or its
+		// line holds GUGET_FAKE_TOOL_REFUSE, and otherwise makes the
+		// lockfile moves Cargo and uv are given, prints the file GUGET_FAKE_TOOL_OUTPUT names, a tool's
 		// captured output, and succeeds.
 		dir, _ := os.Getwd()
 		line := dir + "\t" + strings.Join(append([]string{strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")}, os.Args[1:]...), " ") + "\n"
@@ -80,12 +82,39 @@ func init() {
 				os.Exit(1)
 			}
 		}
+		if refuse := os.Getenv("GUGET_FAKE_TOOL_REFUSE"); refuse != "" && strings.Contains(line, refuse) {
+			fmt.Fprintln(os.Stderr, "error: no solution found")
+			os.Exit(1)
+		}
+		fakeLockfileMoves(os.Args[1:])
 		if output := os.Getenv("GUGET_FAKE_TOOL_OUTPUT"); output != "" {
 			data, _ := os.ReadFile(output)
 			os.Stderr.Write(data)
 		}
 	}
 	os.Exit(0)
+}
+
+// fakeLockfileMoves writes the exact versions args ask for into the
+// lockfile in the working directory: cargo update -p name@old --precise
+// new, and uv's --upgrade-package name==new.
+func fakeLockfileMoves(args []string) {
+	for i, arg := range args {
+		file, name, version := "", "", ""
+		if arg == "--precise" && i > 0 && i+1 < len(args) {
+			file, version = "Cargo.lock", args[i+1]
+			name, _, _ = strings.Cut(args[i-1], "@")
+		} else if arg == "--upgrade-package" && i+1 < len(args) {
+			file = "uv.lock"
+			name, version, _ = strings.Cut(args[i+1], "==")
+		}
+		data, err := os.ReadFile(file)
+		if err != nil || version == "" {
+			continue
+		}
+		entry := regexp.MustCompile(`(name = "` + regexp.QuoteMeta(name) + `"\nversion = )"[^"]*"`)
+		os.WriteFile(file, entry.ReplaceAll(data, []byte(`${1}"`+version+`"`)), 0o644)
+	}
 }
 
 // installFakeTool puts the test binary on PATH as name, running mode.

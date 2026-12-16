@@ -461,7 +461,7 @@ waits for the next restore: `r` in the TUI, or `--restore` on the same
 
 | Tool | What the restore runs |
 | --- | --- |
-| uv | One command, with one `--upgrade-package` per move: `uv sync --upgrade-package NAME==VERSION`. |
+| uv | One command, with one `--upgrade-package` per move: `uv sync --upgrade-package NAME==VERSION`. When another requirement rules a version out, once more with `NAME<=VERSION`. |
 | Poetry | `poetry update NAME... --lock`, then `poetry lock` and `poetry install`. |
 | PDM | `pdm update NAME... --no-sync`, for packages in the default group, then `pdm install`. |
 

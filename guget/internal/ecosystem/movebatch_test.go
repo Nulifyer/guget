@@ -132,3 +132,41 @@ func TestWithMovesMakesTheMovesInTheRestore(t *testing.T) {
 		})
 	}
 }
+
+// Each command that makes a move the tool can refuse says what runs in its
+// place, and no other command does.
+func TestRestoreFallbacks(t *testing.T) {
+	move := func(dir string, argv ...string) []ecosystem.Command {
+		return []ecosystem.Command{{Dir: dir, Argv: argv}}
+	}
+	uvMoves := [][]ecosystem.Command{move("/py", "uv", "lock", "--upgrade-package", "rich==13.7.1"), move("/py", "uv", "lock", "--upgrade-package", "idna==3.7")}
+	cargoMoves := [][]ecosystem.Command{move("/rs", "cargo", "update", "-p", "a@1.0.0", "--precise", "1.1.0"), move("/rs", "cargo", "update", "-p", "b@1.0.0", "--precise", "1.2.0")}
+	for _, c := range []struct {
+		name    string
+		adapter ecosystem.Adapter
+		step    ecosystem.RestoreStep
+		moves   [][]ecosystem.Command
+		want    map[int]string
+	}{
+		{"uv sync", pypi.New(pypi.Options{}), ecosystem.RestoreStep{Installs: true, Commands: move("/py", "uv", "sync")}, uvMoves,
+			map[int]string{0: "/py: uv sync --upgrade-package rich<=13.7.1 --upgrade-package idna<=3.7"}},
+		{"uv lock", pypi.New(pypi.Options{}), ecosystem.RestoreStep{Commands: move("/py", "uv", "lock")}, uvMoves,
+			map[int]string{0: "/py: uv lock --upgrade-package rich<=13.7.1 --upgrade-package idna<=3.7"}},
+		{"cargo", cargo.New(cargo.Options{}), ecosystem.RestoreStep{Installs: true, Commands: move("/rs", "cargo", "fetch")}, cargoMoves,
+			map[int]string{0: "", 1: ""}},
+		{"poetry", pypi.New(pypi.Options{}), ecosystem.RestoreStep{Installs: true, Commands: move("/po", "poetry", "install")}, [][]ecosystem.Command{move("/po", "poetry", "update", "httpx", "--lock")}, nil},
+		{"no moves", pypi.New(pypi.Options{}), ecosystem.RestoreStep{Installs: true, Commands: move("/py", "uv", "sync")}, nil, nil},
+	} {
+		got := ecosystem.WithMoves(c.adapter, c.step, c.moves).Fallbacks
+		if len(got) != len(c.want) {
+			t.Errorf("%s: fallbacks %+v, want %v", c.name, got, c.want)
+			continue
+		}
+		for i, want := range c.want {
+			instead, ok := got[i]
+			if text := stepText(ecosystem.RestoreStep{Commands: instead}); !ok || text != want {
+				t.Errorf("%s: command %d falls back to %q (%v), want %q", c.name, i, text, ok, want)
+			}
+		}
+	}
+}

@@ -587,9 +587,11 @@ Guget plans and writes one package at a time, as `update PACKAGE` would, and
 the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;
 the command then exits 7. A failed write, a timeout, or an interrupt stops
-the run. With `--restore`, one restore of each edited ecosystem runs at the
-end, as `guget restore --all --ecosystem ID` would, and makes the moves inside
-declared ranges. Without `--restore` the run changes manifests only and runs
+the run. With `--restore`, one restore runs at the end, as `guget restore`
+would, and makes the moves inside declared ranges. After `--all` it restores
+every project of the edited ecosystems. After `--file` it restores the named
+projects, those that share their lockfile or a file the run changed, and for
+.NET every project the edit affects. Without `--restore` the run changes manifests only and runs
 no package manager; it prints one summary of the lockfiles left behind and
 the moves that did not run, described in
 [lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
@@ -1295,14 +1297,31 @@ restore, as the TUI's `r` does. npm runs one
 move. Cargo, Poetry, and PDM run the moves first (`cargo update -p
 NAME@INSTALLED --precise VERSION` per crate, `poetry update NAME... --lock`,
 `pdm update NAME... --no-sync`), then the restore. The lockfiles the restore
-changed are listed in `changed`, and `lockfilesBehind` is `[]`. A failed
-restore exits 6, and `restore` is `failed`, as for any restore.
+changed are listed in `changed`. A failed restore exits 6, and `restore` is
+`failed`, as for any restore.
+
+Another requirement of the project can rule out the version a move asks for.
+`click<8.1` beside `flask>=2.0` keeps flask below 2.3, for example. The other
+changes still reach the lockfile. When uv refuses the version, Guget runs
+`uv sync` again with `NAME<=VERSION`, which takes the newest version that
+fits. When Cargo refuses it, Guget leaves that crate out. Poetry, PDM, and npm
+leave the package where it is. A warning names the package:
+
+```text
+flask stays at 2.2.5 in uv.lock: the project's other requirements rule out 3.0.3
+```
+
+Its plan row then has the version the lockfile holds, with the operation
+`unchanged` when the package did not move at all. `update` without a package
+still exits 0. `update PACKAGE` exits 6. The package stays outdated in `list`,
+because Guget does not read the requirements of each newer Python or Cargo
+version.
 
 `guget update` without a package runs no tool without `--restore` either. It
 prints one summary for the run, dry run or not:
 
 ```text
-Guget changes manifests only and runs no package manager: 2 lockfiles are behind until you restore; pass --restore, or run guget restore --all later
+Guget changes manifests only and runs no package manager: 2 lockfiles are behind and 1 project without a lockfile needs a restore; pass --restore, or run guget restore --all later
 3 updates inside the declared range move only the lockfile and did not change: a 1.2, b 3.4, c 5.6; run the command again with --restore to make them
 ```
 
@@ -1311,7 +1330,8 @@ once at the end and makes the moves.
 
 The JSON document's `lockfilesBehind` lists the lockfiles the command leaves
 behind, one entry per project. It is always present, and `[]` when nothing
-is behind or with `--restore`. A .NET project is listed when it has a
+is behind. With `--restore` it lists only the projects whose restore failed
+after an `update` without a package. A .NET project is listed when it has a
 `packages.lock.json` and the command edits its project file or a file it takes
 the package's version from, such as `Directory.Packages.props`. Projects with
 nothing to restore, such as a Maven project, are left out. `guget update`

@@ -254,7 +254,20 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 				doc.Error = &message
 			}
 			// The moves are made: their lockfiles changed with the
-			// restore.
+			// restore. One the package manager could not make is what
+			// the command was asked for, so it fails.
+			var missed []missedMove
+			if code == ExitSuccess && len(plan.moves) > 0 {
+				missed = missedMoves(ctx, doc.Workspace, plan.projects, plan.moves)
+				noteMissed(doc, missed, plan.projects)
+			}
+			if len(missed) > 0 {
+				code = ExitRestore
+				inv.failure = missed[0].String()
+				message := inv.failure
+				doc.Error = &message
+				fmt.Fprintln(r.stderr, "guget: "+message)
+			}
 			for _, move := range plan.moves {
 				if code != ExitSuccess || slices.Contains(doc.Changed, move.lockfile) {
 					continue
@@ -265,7 +278,10 @@ func (r *cliRuntime) applyMutation(ctx context.Context, inv *cliInvocation, doc 
 		}
 	}
 	if len(doc.Changed) == 0 {
-		if len(plan.moves) > 0 && !args.bools["restore"] {
+		if len(plan.moves) > 0 && r.collectMoves != nil {
+			// An update without PACKAGE makes the moves at its end, or
+			// says once that they wait.
+		} else if len(plan.moves) > 0 && !args.bools["restore"] {
 			fmt.Fprintln(r.stderr, "no files changed: the update moves only lockfiles, which takes --restore")
 		} else {
 			fmt.Fprintln(r.stderr, "no changes needed")

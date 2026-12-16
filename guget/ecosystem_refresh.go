@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -107,6 +111,10 @@ func (ms pendingMoves) lockfiles() int {
 // which keeps no lockfile, its library files.
 type lockfileRefresh struct {
 	commands []ecosystem.Command
+	// fallbacks are ecosystem.RestoreStep.Fallbacks, and locks the
+	// lockfile a refused command leaves as it was.
+	fallbacks map[int][]ecosystem.Command
+	locks     string
 	// lockfile is what the commands bring up to date, for messages: the
 	// lockfile's base name, the project's name for an install, or
 	// "<project>'s LibMan libraries".
@@ -323,7 +331,7 @@ func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
 	if step.Files || step.Installs || path == "" {
 		path = p.project.Manifest
 	}
-	r := lockfileRefresh{commands: step.Commands, lockfile: step.Label, restores: step.Files || step.Installs,
+	r := lockfileRefresh{commands: step.Commands, fallbacks: step.Fallbacks, locks: p.project.Lockfile, lockfile: step.Label, restores: step.Files || step.Installs,
 		installs: step.Installs, scripts: step.Scripts, manifests: step.Manifests, path: path, notice: step.Notice}
 	if step.Installs {
 		r.writes = append(slices.Clone(p.project.Inputs), p.project.Lockfile)
@@ -334,7 +342,7 @@ func refreshOf(p *ecoProject, step ecosystem.RestoreStep) lockfileRefresh {
 
 // restoreStep is r as the CLI's restore plan describes it.
 func (r lockfileRefresh) restoreStep() ecosystem.RestoreStep {
-	return ecosystem.RestoreStep{Commands: r.commands, Label: r.lockfile, Manifests: r.manifests,
+	return ecosystem.RestoreStep{Commands: r.commands, Fallbacks: r.fallbacks, Label: r.lockfile, Manifests: r.manifests,
 		Files: r.restores && !r.installs, Installs: r.installs, Scripts: r.scripts, Notice: r.notice}
 }
 
@@ -366,16 +374,44 @@ type refreshRun struct {
 
 // runRefreshWith runs step's commands in order through toolrun, which logs
 // them and stops one past its time limit, and stops at the first failure.
-// The result is the last command's. A missing tool's error says it is not
-// installed or not on PATH.
+// A command that makes lockfile moves and that the tool refused does not
+// fail the step: its fallback runs instead (ecosystem.RestoreStep.
+// Fallbacks), so the rest of the run still reaches the lockfile. The result
+// is the last command's. A missing tool's error says it is not installed or
+// not on PATH.
 func runRefreshWith(ctx context.Context, step lockfileRefresh, o refreshRun) toolrun.Result {
 	label := strings.ToUpper(step.gerund()[:1]) + step.gerund()[1:] + " " + step.lockfile
-	var result toolrun.Result
-	for _, c := range step.commands {
-		if o.starting != nil {
-			o.starting(c)
+	run := func(commands []ecosystem.Command) (result toolrun.Result) {
+		for _, c := range commands {
+			if o.starting != nil {
+				o.starting(c)
+			}
+			result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, ShownEnv: c.ShownEnv}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
+			if result.Err != nil {
+				return result
+			}
 		}
-		result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, ShownEnv: c.ShownEnv}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
+		return result
+	}
+	var result toolrun.Result
+	for i, c := range step.commands {
+		before, _ := os.ReadFile(step.locks)
+		result = run([]ecosystem.Command{c})
+		var exit *exec.ExitError
+		if fallback, ok := step.fallbacks[i]; ok && errors.As(result.Err, &exit) && ctx.Err() == nil {
+			// A tool that wrote the lockfile made the moves and failed
+			// later, such as at a build.
+			if after, _ := os.ReadFile(step.locks); bytes.Equal(before, after) {
+				if o.output != nil {
+					next := "going on without it"
+					if len(fallback) > 0 {
+						next = "running " + lockfileRefresh{commands: fallback}.String()
+					}
+					fmt.Fprintf(o.output, "guget: %s failed; %s\n", lockfileRefresh{commands: []ecosystem.Command{c}}, next)
+				}
+				result = run(fallback)
+			}
+		}
 		if result.Err != nil {
 			return result
 		}

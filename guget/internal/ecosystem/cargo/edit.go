@@ -56,6 +56,12 @@ func lockfileMove(project ecosystem.Project, dep int, version string) ([]ecosyst
 	}}, true
 }
 
+var _ ecosystem.MoveRefuser = (*Adapter)(nil)
+
+// RefusedMove is nil: without --precise cargo update takes no ceiling, so
+// a crate that another requirement keeps below the version stays.
+func (a *Adapter) RefusedMove([]ecosystem.Command) ([]ecosystem.Command, bool) { return nil, true }
+
 var _ ecosystem.LockfileMover = (*Adapter)(nil)
 
 // MovesLockfileOnly reports whether UpdateVersion moves

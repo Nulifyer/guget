@@ -243,7 +243,7 @@ func mutationVerbSpec(verb string, order int) cliVerbSpec {
 			helpTopic{"Scope", "--all covers only projects that reference PACKAGE. When more than one ecosystem declares PACKAGE, choose one with --ecosystem."},
 			helpTopic{"Without PACKAGE", "update moves every outdated direct package of the targets (--file) or of the workspace (--all) to its update target, or with --latest-stable to the latest stable version: the packages guget list --outdated --direct reports.\n" +
 				"Exact pins are skipped, and a pinned range moves only inside itself and is skipped when nothing newer is inside it, unless --include-pinned is given.\n" +
-				"Each package is planned and written on its own; with --restore, one restore of the edited ecosystems runs at the end."},
+				"Each package is planned and written on its own; with --restore, one restore runs at the end: of every project of the edited ecosystems with --all, or of the --file targets and the projects their edits affect."},
 			helpTopic{"Exact pins", "--all skips exact pins, and one named with --file is refused (exit 4), unless --include-pinned is given, which moves it keeping its form.\n" +
 				"  NuGet, Maven\t[1.2.3]\n" +
 				"  Gradle\tstrictly or 1.2.3!!\n" +
@@ -400,6 +400,10 @@ type cliRuntime struct {
 	// lockfile warnings to the run's one summary.
 	collectMoves *pendingMoves
 	restoreMoves pendingMoves
+	// restored, when set, gathers the manifests of the projects each
+	// restore brought up to date, so the run knows them when another
+	// project's restore failed.
+	restored *[]string
 	// definitionVersions, set for one nested run of an update without
 	// PACKAGE, are the versions it settled for each definition of the
 	// package in a file that defines it more than once (one per target

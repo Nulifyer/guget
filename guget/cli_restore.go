@@ -271,8 +271,123 @@ func (r *cliRuntime) runRestorePlan(ctx context.Context, steps []cliRestoreStep,
 			continue
 		}
 		rows = append(rows, row)
+		if r.restored != nil {
+			*r.restored = append(*r.restored, s.Manifests...)
+		}
 	}
 	return rows, code
+}
+
+// missedMove is a lockfile move a restore did not make: the package
+// manager keeps the package at at, below the move's version, because
+// another requirement of the project rules that version out.
+type missedMove struct {
+	pendingMove
+	at string
+}
+
+// String says what stayed and why, for a warning.
+func (m missedMove) String() string {
+	return fmt.Sprintf("%s stays at %s in %s: the project's other requirements rule out %s", m.name, m.at, filepath.Base(m.lockfile), m.version)
+}
+
+// missedMoves are the moves that the lockfiles, as a successful restore
+// wrote them, do not hold: uv and Cargo refuse a version another
+// requirement rules out (ecosystem.MoveRefuser), and Poetry, PDM, and npm
+// leave the package where it is and succeed. A move whose package the
+// lockfile does not tell is taken as made.
+func missedMoves(ctx context.Context, root string, projects []*ecoProject, moves pendingMoves) []missedMove {
+	var covered []*ecoProject
+	for _, p := range projects {
+		if len(moves.covering([]string{p.project.Manifest})) > 0 {
+			covered = append(covered, p)
+		}
+	}
+	var missed []missedMove
+	loaded := asWritten(root, projects, covered)
+	for _, move := range moves {
+		at, made := "", false
+		for _, p := range loaded {
+			if !slices.Contains(move.manifests, p.project.Manifest) {
+				continue
+			}
+			for _, version := range lockedVersions(ctx, p, move.name) {
+				// The tool may know a version newer than the move's.
+				c, ok := p.adapter.Versioning().Compare(version, move.version)
+				made = made || version == move.version || ok && (c == 0 || c > 0 && !movesDown(projects, move))
+				at = cmp.Or(at, version)
+			}
+		}
+		if !made && at != "" {
+			missed = append(missed, missedMove{pendingMove: move, at: at})
+		}
+	}
+	return missed
+}
+
+// movesDown reports whether move takes a declaration below the version its
+// lockfile held when projects were read.
+func movesDown(projects []*ecoProject, move pendingMove) bool {
+	for _, p := range projects {
+		if !slices.Contains(move.manifests, p.project.Manifest) {
+			continue
+		}
+		for _, dep := range p.project.Dependencies {
+			if samePackage(move.eco, dep.Name, move.name) && ecosystem.Newer(p.adapter.Versioning(), dep.Resolved, move.version) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lockedVersions are the versions p's lockfile holds of package name:
+// those its declarations resolve to, or for a package it does not declare,
+// those in its graph.
+func lockedVersions(ctx context.Context, p *ecoProject, name string) []string {
+	var versions []string
+	for _, dep := range p.project.Dependencies {
+		if dep.Resolved != "" && samePackage(p.project.Ecosystem, dep.Name, name) {
+			versions = append(versions, dep.Resolved)
+		}
+	}
+	if grapher, ok := p.adapter.(ecosystem.PackageManager); ok && len(versions) == 0 {
+		if graph, err := grapher.Graph(ctx, p.project); err == nil {
+			for _, node := range graph.Nodes {
+				if !node.Local && samePackage(p.project.Ecosystem, node.Name, name) {
+					versions = append(versions, node.Version)
+				}
+			}
+		}
+	}
+	return versions
+}
+
+// noteMissed corrects doc after a restore that missed some moves: each
+// one's row gives the version the lockfile holds, as unchanged unless the
+// package came part of the way. It returns the warnings to print.
+func noteMissed(doc *planDocument, missed []missedMove, projects []*ecoProject) []string {
+	var warnings []string
+	for _, m := range missed {
+		if warning := m.String(); !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+		moved := slices.ContainsFunc(projects, func(p *ecoProject) bool {
+			return slices.Contains(m.manifests, p.project.Manifest) && slices.ContainsFunc(p.project.Dependencies, func(dep ecosystem.Dependency) bool {
+				return dep.Resolved != "" && dep.Resolved != m.at && samePackage(m.eco, dep.Name, m.name)
+			})
+		})
+		for i, row := range doc.Changes {
+			if row.Operation == lockfileMoveOperation && row.Path == m.lockfile && row.Version == m.version && samePackage(m.eco, row.Package, m.name) {
+				doc.Changes[i].Version = m.at
+				if !moved {
+					doc.Changes[i].Operation = nuget.UnchangedOperation
+				}
+			}
+		}
+	}
+	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
+	return warnings
 }
 
 // runInteractiveRestore runs an Interactive step's commands (NuGet's

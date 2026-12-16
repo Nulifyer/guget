@@ -655,9 +655,16 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if args.bools["restore"] {
 		doc.Restore = "skipped"
 		if len(edited) > 0 {
-			restoreArgs := append([]string{"--all"}, passFlags(args, "project", includeIgnoredFlag, "interactive")...)
+			restoreArgs := passFlags(args, "project", includeIgnoredFlag, "interactive")
 			for _, id := range slices.Sorted(maps.Keys(edited)) {
 				restoreArgs = append(restoreArgs, "--ecosystem", id)
+			}
+			if all {
+				restoreArgs = append(restoreArgs, "--all")
+			} else {
+				for _, file := range outdatedRestoreFiles(ecoTargets, rest, edited, doc.LockfilesBehind) {
+					restoreArgs = append(restoreArgs, "--file", file)
+				}
 			}
 			// The restore is told what the updates wrote, so NuGet also
 			// regenerates the locked-mode lock files they invalidated.
@@ -665,6 +672,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			restorer := *r
 			restorer.restoreChanged = doc.Changed
 			restorer.restoreMoves = moves
+			var restored []string
+			restorer.restored = &restored
 			code, failure := restorer.nestedRun(ctx, "restore", restoreArgs, restore)
 			doc.Restore = "succeeded"
 			if code != ExitSuccess {
@@ -673,18 +682,25 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 				message := logging.RedactCredentials(failure)
 				doc.Error = &message
 				result = code
-			} else {
-				// The restore brought the lockfiles along and made the
-				// moves.
-				for _, move := range moves {
-					if !slices.Contains(doc.Changed, move.lockfile) {
-						doc.Changed = append(doc.Changed, move.lockfile)
-					}
+			}
+			// Each restore that succeeded brought its lockfiles along
+			// and made the moves the project's requirements allow.
+			done := moves.covering(restored)
+			missed := missedMoves(ctx, doc.Workspace, projects, done)
+			r.emitWarnings(noteMissed(doc, missed, projects))
+			for _, move := range done {
+				stayed := slices.ContainsFunc(missed, func(m missedMove) bool {
+					return m.lockfile == move.lockfile && m.name == move.name && m.version == move.version
+				})
+				if !stayed && !slices.Contains(doc.Changed, move.lockfile) {
+					doc.Changed = append(doc.Changed, move.lockfile)
 				}
-				doc.LockfilesBehind = []lockfileBehindRow{}
-				if len(doc.Changed) > 0 && doc.Status == "unchanged" {
-					doc.Status = "changed"
-				}
+			}
+			doc.LockfilesBehind = slices.DeleteFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool {
+				return slices.Contains(restored, row.ProjectPath)
+			})
+			if len(doc.Changed) > 0 && doc.Status == "unchanged" {
+				doc.Status = "changed"
 			}
 		}
 	}
@@ -693,6 +709,38 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return code
 	}
 	return result
+}
+
+// outdatedRestoreFiles are the --file values of the restore that ends an
+// update without PACKAGE of some files: the targets guget can restore,
+// among the ecosystems the run edited, and the projects whose manifests or
+// lockfile an edit of them reached (behind). nugetFiles are the --file
+// values NuGet took; its own plan adds the projects an edit affects. With
+// nothing guget can restore, it is every target, and the restore says why
+// not.
+func outdatedRestoreFiles(targets []*ecoProject, nugetFiles []string, edited map[string]bool, behind []lockfileBehindRow) []string {
+	var files, refused []string
+	if edited[string(ecosystem.NuGet)] {
+		files = append(files, nugetFiles...)
+	}
+	for _, p := range targets {
+		switch {
+		case !edited[string(p.project.Ecosystem)]:
+		case ecoRefreshRefusal(p) != "":
+			refused = append(refused, p.project.Manifest)
+		default:
+			files = append(files, p.project.Manifest)
+		}
+	}
+	for _, row := range behind {
+		if !slices.Contains(files, row.ProjectPath) && !slices.Contains(refused, row.ProjectPath) {
+			files = append(files, row.ProjectPath)
+		}
+	}
+	if len(files) == 0 {
+		return refused
+	}
+	return files
 }
 
 // mergeLockfilesBehind adds rows, a nested update's lockfiles behind, to
@@ -723,19 +771,31 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 			moves = append(moves, move.Package+" "+move.Version)
 		}
 	}
-	// Workspace members share their workspace's lockfile.
+	// Workspace members share their workspace's lockfile. LibMan keeps
+	// none, and a project may not have one yet.
 	var lockfiles []string
+	without := 0
 	for _, row := range rows {
-		path := cmp.Or(row.Lockfile, row.ProjectPath)
-		if !slices.Contains(lockfiles, path) {
-			lockfiles = append(lockfiles, path)
+		if row.Lockfile == "" {
+			without++
+		} else if !slices.Contains(lockfiles, row.Lockfile) {
+			lockfiles = append(lockfiles, row.Lockfile)
 		}
 	}
-	verb := "is"
-	if len(lockfiles) > 1 {
-		verb = "are"
+	number := func(n int, one, many string) string {
+		if n == 1 {
+			return one
+		}
+		return many
 	}
-	notes := []string{fmt.Sprintf("Guget changes manifests only and runs no package manager: %s %s behind until you restore; pass --restore, or run guget restore --all later", plural(len(lockfiles), "lockfile"), verb)}
+	var waits []string
+	if n := len(lockfiles); n > 0 {
+		waits = append(waits, plural(n, "lockfile")+number(n, " is", " are")+" behind")
+	}
+	if without > 0 {
+		waits = append(waits, plural(without, "project")+" without a lockfile"+number(without, " needs", " need")+" a restore")
+	}
+	notes := []string{fmt.Sprintf("Guget changes manifests only and runs no package manager: %s; pass --restore, or run guget restore --all later", strings.Join(waits, " and "))}
 	if len(moves) > 0 {
 		notes = append(notes, fmt.Sprintf("%s inside the declared range move only the lockfile and did not change: %s; run the command again with --restore to make them", plural(len(moves), "update"), strings.Join(moves, ", ")))
 	}

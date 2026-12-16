@@ -248,6 +248,25 @@ func (a *Adapter) RestoreMoves(step ecosystem.RestoreStep, runs []ecosystem.Move
 	return step, true
 }
 
+var _ ecosystem.MoveRefuser = (*Adapter)(nil)
+
+// RefusedMove is move with its version as a ceiling, for uv alone: uv lock
+// --upgrade-package 'a<=2' takes the newest a up to 2 that the project's
+// other requirements allow, which may be the locked one. Poetry and PDM
+// pick the version themselves and refuse none.
+func (a *Adapter) RefusedMove(move []ecosystem.Command) ([]ecosystem.Command, bool) {
+	if len(move) != 1 || len(move[0].Argv) != 4 || move[0].Argv[0] != "uv" || move[0].Argv[2] != "--upgrade-package" {
+		return nil, false
+	}
+	name, version, ok := strings.Cut(move[0].Argv[3], "==")
+	if !ok {
+		return nil, false
+	}
+	c := move[0]
+	c.Argv = append(slices.Clone(c.Argv[:3]), name+"<="+version)
+	return []ecosystem.Command{c}, true
+}
+
 // lockedMove reports whether project.Dependencies[index] is locked at a
 // version other than version, inside its declared requirement, so that the
 // lockfile tool could move it alone; moves compares the locked version with
