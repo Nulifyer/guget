@@ -981,6 +981,195 @@ test("cancelling an install stops it quietly", async () => {
   assert.equal(s.spawnCalls.length, 2, "another install can start");
 });
 
+// ─── Updating guget with the extension ───
+
+// A guget at version from on PATH, whose self-update moves it to version to.
+function outdatedSession({ from = "1.12.0", to = "2.0.0", updateCheck = "true", selfUpdate, ...options } = {}) {
+  const s = session({ configured: "", version: "2.0.0", ...options });
+  s.setPath(binary);
+  const guget = { version: from };
+  s.setCli(args => {
+    if (args[0] === "--version") return guget.version ? { stdout: `guget ${guget.version}\n` } : { error: new Error("cannot run") };
+    if (args[0] === "config") return updateCheck ? { stdout: `${updateCheck}\n` } : { error: new Error("no config command") };
+    return { stdout: "Guget is already current; no newer stable release is available.\n" };
+  });
+  s.setSpawn(selfUpdate ?? (() => {
+    guget.version = to;
+    s.setDetect(manifestDetectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }]));
+    return { code: 0, stdout: `Updated guget to ${to}.\n` };
+  }));
+  return Object.assign(s, { guget });
+}
+
+async function activated(s) {
+  await s.activate();
+  await s.idle();
+  return s;
+}
+
+test("an extension newer than guget updates it once, quietly, and rescans", async () => {
+  const shared = { storage: newStorage(), globalState: new Map() };
+  const s = await activated(outdatedSession(shared));
+  assert.deepEqual(s.spawnCalls.map(call => [call.command, call.args]), [[binary, ["self-update"]]]);
+  assert.deepEqual(s.infos, ["Updated guget 1.12.0 to 2.0.0."]);
+  assert.equal(s.outputShown, 0, "the channel stays closed");
+  assert.ok(s.output.join("").includes("Updated guget to 2.0.0."));
+  assert.deepEqual(s.progress.map(options => options.location), [s.vscode.ProgressLocation.Window]);
+  assert.deepEqual(s.contextValues["guget:manifestNames"], ["package.json"]);
+  assert.equal(s.execCalls.some(call => call.args.includes("--check")), false, "no daily check right after it");
+
+  // A guget put back by hand stays, and the daily check works again.
+  const again = await activated(outdatedSession(shared));
+  assert.equal(again.spawnCalls.length, 0);
+  assert.equal(again.execCalls.some(call => call.args.includes("--check")), true);
+  // The next extension version updates it again.
+  const next = await activated(outdatedSession({ ...shared, version: "2.0.1", to: "2.0.1" }));
+  assert.equal(next.spawnCalls.length, 1);
+});
+
+for (const [from, version, updates] of [
+  ["2.0.0-rc.14", "2.0.0", true], ["1.9.0", "1.12.0", true], ["2.0.0-rc.9", "2.0.0-rc.14", true], ["2.0.0-beta", "2.0.0-rc.1", true],
+  ["2.0.0", "2.0.0", false], ["2.0.1", "2.0.0", false], ["2.1.0-rc.1", "2.0.0", false], ["2.0.0-rc.14", "2.0.0-rc.9", false],
+  ["10.0.0", "9.0.0", false], ["0.0.9", "0.1.0", false], ["dev", "0.1.0", false],
+]) {
+  test(`guget ${from} with extension ${version} ${updates ? "updates" : "stays"}`, async () => {
+    const s = await activated(outdatedSession({ from, version, to: version }));
+    assert.equal(s.spawnCalls.length, updates ? 1 : 0);
+    if (!updates) assert.deepEqual([s.infos, s.warnings, s.errors], [[], [], []]);
+  });
+}
+
+test("every way to turn update checks off turns the automatic update off", async () => {
+  const setting = await activated(outdatedSession({ settings: { checkForUpdates: { scope: "globalValue", value: false } } }));
+  assert.equal(setting.spawnCalls.length, 0);
+  const own = await activated(outdatedSession({ updateCheck: "false" }));
+  assert.equal(own.spawnCalls.length, 0);
+  process.env.GUGET_NO_UPDATE_CHECK = "1";
+  try {
+    // A guget before 1.12 has no config command to report the variable.
+    const variable = await activated(outdatedSession({ from: "1.10.0", updateCheck: undefined }));
+    assert.equal(variable.spawnCalls.length, 0);
+  } finally {
+    delete process.env.GUGET_NO_UPDATE_CHECK;
+  }
+  for (const s of [setting, own]) assert.deepEqual(s.warnings, []);
+});
+
+test("a failed automatic update gives one message for that extension version", async () => {
+  for (const [options, reason] of [
+    [{ selfUpdate: () => ({ code: 3, stderr: "check latest release: no such host\n" }) }, /no such host/],
+    [{ selfUpdate: () => ({ code: 5, stderr: "Self-update failed: permission denied\n" }) }, /permission denied/],
+    [{ selfUpdate: () => ({ code: 0, stdout: "Guget is already current.\n" }) }, /already current/],
+    [{ from: "dev" }, /release version/],
+    [{ from: null }, /release version/],
+  ]) {
+    const shared = { storage: newStorage(), globalState: new Map() };
+    const s = await activated(outdatedSession({ ...shared, ...options }));
+    if ("from" in options) assert.equal(s.spawnCalls.length, 0);
+    assert.deepEqual([s.warnings.length, s.errors.length, s.infos.length, s.outputShown], [1, 0, 0, 0]);
+    assert.match(s.warnings[0], /2\.0\.0/);
+    assert.match(s.warnings[0], reason);
+    const again = await activated(outdatedSession({ ...shared, ...options }));
+    assert.deepEqual([again.warnings.length, again.spawnCalls.length], [0, 0]);
+    assert.equal(again.execCalls.some(call => call.args.includes("--check")), true, "the daily check still runs");
+  }
+});
+
+test("a binary chosen with guget.binaryPath is updated only on request", async () => {
+  const shared = { storage: newStorage(), configured: binary };
+  const s = await activated(outdatedSession(shared));
+  assert.equal(s.spawnCalls.length, 0);
+  assert.equal(s.infos.length, 1);
+  assert.match(s.infos[0], /1\.12\.0.*2\.0\.0/);
+  assert.equal((await activated(outdatedSession(shared))).infos.length, 0, "offered once per extension version");
+
+  const accepted = outdatedSession({ configured: binary });
+  accepted.setAnswer((_kind, _message, items) => items.includes("Update") ? "Update" : undefined);
+  await activated(accepted);
+  assert.deepEqual(accepted.spawnCalls[0].args, ["self-update"]);
+  // A development build the user chose is the user's business.
+  assert.deepEqual((await activated(outdatedSession({ configured: binary, from: "dev" }))).warnings, []);
+});
+
+test("windows starting together update guget once, and both rescan", async () => {
+  const shared = { storage: newStorage() };
+  const gate = deferred();
+  const started = [];
+  const windows = [0, 1].map(() => {
+    const s = outdatedSession(shared);
+    s.setSpawn(async () => {
+      started.push(s);
+      await gate.promise;
+      for (const item of windows) item.guget.version = "2.0.0";
+      return { code: 0, stdout: "Updated guget to 2.0.0.\n" };
+    });
+    return s;
+  });
+  await Promise.all(windows.map(activated));
+  assert.equal(started.length, 1);
+  const other = windows.find(s => s !== started[0]);
+  const scans = other.detectCalls;
+  gate.resolve();
+  for (let i = 0; i < 50 && other.detectCalls === scans; i++) await other.idle();
+  assert.equal(started.length, 1);
+  assert.ok(other.detectCalls > scans, "the window that waited rescans");
+  assert.deepEqual(other.infos, []);
+});
+
+test("an open guget session holds the automatic update until it closes", async () => {
+  const s = outdatedSession();
+  const open = { name: "guget" };
+  s.vscode.window.terminals.push(open);
+  await activated(s);
+  assert.equal(s.spawnCalls.length, 0);
+  assert.deepEqual(s.warnings, [], "it does not ask to close the session");
+  await s.close(open);
+  await s.idle();
+  assert.equal(s.spawnCalls.length, 1);
+});
+
+test("a guget session in another window holds the automatic update", async () => {
+  const shared = { storage: newStorage() };
+  // That window runs a current guget, so it has no update of its own.
+  const other = await activated(outdatedSession({ ...shared, from: "2.0.0" }));
+  await other.commands.get("guget.manage")();
+  const s = await activated(outdatedSession(shared));
+  assert.equal(s.spawnCalls.length, 0);
+  await s.focus();
+  assert.equal(s.spawnCalls.length, 0);
+  // Closing it there is enough; this window need not be focused.
+  await other.close(other.terminals[0]);
+  for (let i = 0; i < 20 && s.spawnCalls.length === 0; i++) await s.idle();
+  assert.equal(s.spawnCalls.length, 1);
+});
+
+test("a session marker of a window that is gone holds nothing", async () => {
+  const storage = newStorage();
+  fs.mkdirSync(storage, { recursive: true });
+  fs.writeFileSync(path.join(storage, "session-999999999-old"), "");
+  const s = await activated(outdatedSession({ storage }));
+  for (let i = 0; i < 20 && s.spawnCalls.length === 0; i++) await s.idle();
+  assert.equal(s.spawnCalls.length, 1);
+  assert.equal(fs.existsSync(path.join(storage, "session-999999999-old")), false);
+});
+
+test("guget opens after an automatic update that is running, or at once on Cancel", async () => {
+  for (const cancel of [false, true]) {
+    const s = outdatedSession();
+    const gate = deferred();
+    s.setSpawn(async () => { await gate.promise; s.guget.version = "2.0.0"; return { code: 0 }; });
+    await activated(s);
+    const launch = s.commands.get("guget.manage")();
+    await s.idle();
+    assert.equal(s.terminals.length, 0);
+    if (cancel) s.cancels.at(-1)(); else gate.resolve();
+    await launch;
+    assert.equal(s.terminals.length, 1);
+    gate.resolve();
+    await s.idle();
+  }
+});
+
 // ─── guget.ecosystems ───
 
 test("guget.ecosystems reaches detect and the TUI as GUGET_ECOSYSTEMS", async () => {

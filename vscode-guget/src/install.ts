@@ -21,7 +21,7 @@ const OFFER_FILE_PREFIX = "offer-";
 
 // The terminals of this window's running guget sessions.
 export const TERMINAL_NAME = "guget";
-function openSessions(): vscode.Terminal[] {
+export function openSessions(): vscode.Terminal[] {
   return (vscode.window.terminals ?? []).filter(terminal => terminal.name === TERMINAL_NAME && !terminal.exitStatus);
 }
 
@@ -70,10 +70,12 @@ interface RunResult {
 }
 
 // Installs, updates, and checks guget. Output of commands it runs goes to the
-// "guget" output channel, which is shown while they run.
+// "guget" output channel, which is shown while commands the user started run.
 export class GugetSetup {
   private output: vscode.OutputChannel | undefined;
   private running: Promise<unknown> | undefined;
+  // The automatic update, while it runs.
+  private automatic: Promise<unknown> | undefined;
   private offeredInstall = false;
 
   constructor(
@@ -90,10 +92,16 @@ export class GugetSetup {
     return this.output;
   }
 
+  // Whether an install or update is running.
+  get busy(): boolean {
+    return this.running !== undefined;
+  }
+
   // Resolves the guget binary for an action the user started. When none is
   // found, offers to install it or choose its path, then returns the binary
   // so the action continues.
   async requireBinary(): Promise<string | undefined> {
+    await this.waitForAutomaticUpdate();
     const binary = await resolveGugetBinary();
     if (binary) {
       return binary;
@@ -262,6 +270,54 @@ export class GugetSetup {
     });
   }
 
+  // Updates guget without being asked, from version current to at least
+  // wanted. It reports the result once and leaves the output channel closed.
+  async updateAutomatically(binary: string, current: string, wanted: string): Promise<void> {
+    const work = this.exclusive(async () => {
+      const result = await this.runVisible("Updating guget", binary, ["self-update"], `${binary} self-update`, gugetEnvironment(), true);
+      const version = await this.version(binary);
+      if (result.code === 0 && version && version !== current) {
+        void vscode.window.showInformationMessage(`Updated guget ${current} to ${version}.`);
+        await this.onChanged();
+        return;
+      }
+      this.reportNotUpdated(wanted, firstLine(result.stderr) ?? firstLine(result.stdout));
+    });
+    this.automatic = work;
+    try {
+      await work;
+    } finally {
+      this.automatic = undefined;
+    }
+  }
+
+  // The one message about an automatic update that did not happen.
+  reportNotUpdated(wanted: string, reason: string | undefined) {
+    const message = `guget was not updated to ${wanted}${reason ? `: ${reason}` : "."}`;
+    this.channel().appendLine(message);
+    void vscode.window.showWarningMessage(message, "Show Output").then(action => {
+      if (action === "Show Output") {
+        this.channel().show(true);
+      }
+    });
+  }
+
+  // A launch waits for a running automatic update, so it opens the new guget.
+  // Cancelling the wait opens guget at once; the update goes on.
+  private async waitForAutomaticUpdate(): Promise<void> {
+    const automatic = this.automatic;
+    if (!automatic) {
+      return;
+    }
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Updating guget before it opens", cancellable: true },
+      (_progress, token) => Promise.race([
+        automatic.then(() => undefined, () => undefined),
+        new Promise<undefined>(resolve => { token.onCancellationRequested(() => resolve(undefined)); }),
+      ])
+    );
+  }
+
   // Checks for a newer guget release at most once a day, using guget's own
   // check, and offers to update. Network access happens in guget only; it
   // sends nothing about the workspace.
@@ -326,14 +382,20 @@ export class GugetSetup {
     });
   }
 
-  // Runs a command with its output in the guget output channel and a
-  // cancellable progress notification.
-  private runVisible(title: string, command: string, args: string[], display: string, env?: NodeJS.ProcessEnv): Promise<RunResult> {
+  // Runs a command with its output in the guget output channel. quiet leaves
+  // the channel closed and shows progress in the status bar only; otherwise a
+  // notification shows it and can cancel it.
+  private runVisible(
+    title: string, command: string, args: string[], display: string, env?: NodeJS.ProcessEnv, quiet = false,
+  ): Promise<RunResult> {
     const output = this.channel();
-    output.show(true);
+    if (!quiet) {
+      output.show(true);
+    }
     output.appendLine(`$ ${display}`);
+    const location = quiet ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification;
     return Promise.resolve(vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+      { location, title, cancellable: !quiet },
       (_progress, token) => new Promise<RunResult>(resolve => {
         let stdout = "";
         let stderr = "";

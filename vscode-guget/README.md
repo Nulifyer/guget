@@ -100,9 +100,25 @@ time.
 The command and its output appear in the **guget** output channel. Close open
 Guget sessions before updating; the extension offers to close them.
 
-Once a day, the extension runs `guget self-update --check` and offers to update
-when a newer release exists. Turn this off with `guget.checkForUpdates`, or with
-Guget's own `update-check` setting. The check sends no workspace information.
+### Automatic updates
+
+The extension and Guget are released together with the same version. When you
+start an extension that is newer than your Guget, it runs `guget self-update`
+for you and says so, for example "Updated guget 1.12.0 to 2.0.0." The output is
+in the **guget** output channel.
+
+- It tries once per extension version. If the update fails, you get one message.
+- It never installs an older Guget.
+- It waits until your Guget sessions in VS Code are closed, in every window.
+- If `guget.binaryPath` names the executable, the extension asks before it
+  updates it.
+
+Once a day, the extension also runs `guget self-update --check` and offers to
+update when a newer release exists. The check sends no workspace information.
+
+Set `guget.checkForUpdates` to `false` to turn off both. Do this when a package
+manager or a CI image provides your Guget. Guget's own `update-check` setting
+and `GUGET_NO_UPDATE_CHECK=1` also turn off both.
 
 ## Choose the executable
 
@@ -130,7 +146,7 @@ binary path explicitly. Restart VS Code after changing its inherited PATH.
 | `guget.sortDirection` | `"asc"` | Initial direction: `asc` or `desc`. |
 | `guget.additionalArgs` | `[]` | Extra TUI arguments, such as `["--no-mouse"]`. |
 | `guget.ecosystems` | `[]` | Ecosystems to manage, such as `["nuget"]` for .NET only: `nuget`, `npm`, `libman`, `go`, `cargo`, `pypi`, `maven`. Empty uses Guget's own `ecosystems` setting, which enables all. |
-| `guget.checkForUpdates` | `true` | Check for a newer Guget release once a day and offer to update. |
+| `guget.checkForUpdates` | `true` | Update a Guget older than the extension, and check for a newer release once a day. |
 
 The extension passes verbosity, theme, and sort to Guget only when you set them
 in VS Code. A non-empty `guget.ecosystems` is passed as `GUGET_ECOSYSTEMS` to

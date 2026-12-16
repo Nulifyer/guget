@@ -1,3 +1,7 @@
+// The version in this repository's package.json. Releases stamp the guget
+// version there, so an extension that still has it was built from source.
+export const DEVELOPMENT_VERSION = "0.1.0";
+
 const VERSION = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 // Orders two release versions by semantic version precedence, as guget does:

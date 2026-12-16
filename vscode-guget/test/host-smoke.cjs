@@ -143,6 +143,24 @@ const suites = {
     assert.equal(vscode.window.terminals.length, 0);
     return ["install offer"];
   },
+
+  async "auto-update"() {
+    // The stand-in's self-update waits for the gate, so nothing shows before
+    // this records it.
+    const shown = recordNotifications();
+    const gate = path.join(process.env.HOME, "gate");
+    await activate();
+    await until(async () => (await calls("self-update")).length > 0, "guget self-update");
+    // A launch waits for the update and then opens the new guget.
+    const launch = opened("guget.manageProject", vscode.Uri.file(inWorkspace("package.json")));
+    await fs.writeFile(gate, "");
+    const terminal = await launch;
+    assert.deepEqual(terminal.creationOptions.shellArgs, ["-p", workspace, "--select", inWorkspace("package.json")]);
+    await close(terminal);
+    assert.deepEqual(shown.map(item => item.message), ["Updated guget 1.12.0 to 2.0.0."]);
+    assert.deepEqual(await calls("self-update"), ["self-update"]);
+    return ["automatic update"];
+  },
 };
 
 exports.run = async function () {

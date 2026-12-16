@@ -32,6 +32,18 @@ function writeFiles(root, files) {
   }
 }
 
+// A copy of the extension with a release's version, which the automatic
+// update compares with guget's.
+function releasedExtension(version) {
+  const copy = path.join(temporary, `extension-${version}`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8"));
+  writeFiles(copy, { "package.json": JSON.stringify({ ...manifest, version }) });
+  for (const item of ["dist", "icon.svg", "icon.png", "test"]) {
+    fs.cpSync(path.join(repository, item), path.join(copy, item), { recursive: true });
+  }
+  return copy;
+}
+
 // Puts a stand-in guget where the extension looks for one. --version and
 // detect answer from the files beside it, self-update runs the shell text
 // given, and anything else runs like the TUI until it is stopped. It logs
@@ -126,6 +138,14 @@ try {
     });
     runSuite("lone-file", { files: { "App.csproj": csproj }, open: "App.csproj", settings: offline, guget: { version: "2.0.0", projects: ["App.csproj"] } });
     runSuite("install-offer", { files: { "readme.txt": "" }, settings: offline });
+    runSuite("auto-update", {
+      files: { "package.json": "{}" }, extension: releasedExtension("2.0.0"),
+      guget: {
+        version: "1.12.0",
+        projects: ["package.json"],
+        selfUpdate: 'while [ ! -e "$HOME/gate" ]; do sleep 0.1; done; echo 2.0.0 > "$dir/version"; echo "Updated guget to 2.0.0."',
+      },
+    });
   }
 } catch (error) {
   console.error(error.message);

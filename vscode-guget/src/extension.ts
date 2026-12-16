@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { AutoUpdate } from "./autoUpdate";
 import { enabledEcosystems, gugetEnvOverrides, gugetEnvironment, resolveGugetBinary } from "./gugetBinary";
 import { GugetSetup, TERMINAL_NAME } from "./install";
 import {
@@ -24,6 +25,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // The last scan published.
   let workspace: WorkspaceScan | undefined;
   const setup = new GugetSetup(context, () => refreshProjects());
+  const autoUpdate = new AutoUpdate(context, setup, () => refreshProjects());
 
   const setManifestContext = (manifests: ManifestContext) => Promise.all([
     vscode.commands.executeCommand("setContext", "guget:manifestNames", manifests.names),
@@ -121,7 +123,15 @@ export async function activate(context: vscode.ExtensionContext) {
       if (event.affectsConfiguration("guget.ecosystems") || event.affectsConfiguration("guget.binaryPath")) {
         void refreshProjects();
       }
-    })
+    }),
+    // An automatic update waits for guget sessions here and in other windows.
+    vscode.window.onDidCloseTerminal(async terminal => {
+      if (terminal.name === TERMINAL_NAME) {
+        await autoUpdate.sessionsChanged();
+        await autoUpdate.retry();
+      }
+    }),
+    vscode.window.onDidChangeWindowState(state => state.focused ? autoUpdate.retry() : undefined)
   );
 
   // guget.manage — command palette / keybinding / status bar
@@ -159,6 +169,7 @@ export async function activate(context: vscode.ExtensionContext) {
   async function launch(binary: string, folder: string, select?: string) {
     const themed = vscode.workspace.getConfiguration("guget").get<string>("theme") === "karchy";
     launchGuget(context, binary, folder, select, themed && await isGuget1(binary));
+    await autoUpdate.sessionsChanged();
   }
 
   async function isGuget1(binary: string): Promise<boolean> {
@@ -190,8 +201,13 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Register event handlers before starting discovery so activation cannot miss a save.
   await refreshProjects();
-  // The release check runs in the background; it never delays activation.
-  void setup.checkForUpdates(workspace?.binary).catch(error => console.warn("guget: update check failed", error));
+  // Updates run in the background; they never delay activation. The daily
+  // check has nothing to add right after an update or an offer.
+  void (async () => {
+    if (!await autoUpdate.run()) {
+      await setup.checkForUpdates(workspace?.binary);
+    }
+  })().catch(error => console.warn("guget: update check failed", error));
 }
 
 export function deactivate() {}
