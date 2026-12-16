@@ -78,6 +78,8 @@ type Adapter struct {
 	// and metadataGen.
 	limitMu sync.Mutex
 	limits  *limitMemo
+	// sharersMemo is guarded by limitMu too.
+	sharersMemo sharerMemo
 }
 
 // New returns a NuGet adapter.

@@ -35,7 +35,7 @@ type capReader struct {
 	answers map[[3]string]bool
 	// upper is graph.UpperBounded, nil until read: the packages anything
 	// bounds from above at all.
-	upper map[string]bool
+	upper *nuget.UpperBounds
 }
 
 // beyondAll is past every upper bound a dependency can give: a version
@@ -90,7 +90,7 @@ func (c *capReader) cappedIn(consumer *msbuild.ParsedProject, id, version string
 	if c.upper == nil {
 		c.upper = c.graph.UpperBounded(c.infoFor)
 	}
-	if !c.upper[id] {
+	if !c.upper.Has(id) {
 		return false
 	}
 	bound := [2]string{id, consumer.FilePath}
@@ -257,7 +257,7 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 	where := map[string][]string{}
 	for _, move := range moves {
 		id := strings.ToLower(move.name)
-		if move.held != nil || !upper[id] {
+		if move.held != nil || !upper.Has(id) {
 			continue
 		}
 		project := cmp.Or(move.view, move.project)

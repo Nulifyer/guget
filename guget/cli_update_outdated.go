@@ -825,7 +825,7 @@ func settleNuGetBulk(projects []*msbuild.ParsedProject, metadata cliMetadata, mo
 			}
 			// The installed packages whose own dependencies cap the move,
 			// in every restore it reaches.
-			if !upper[strings.ToLower(move.name)] {
+			if !upper.Has(strings.ToLower(move.name)) {
 				continue
 			}
 			key := [3]string{consumer.FilePath, strings.ToLower(move.name), move.to}

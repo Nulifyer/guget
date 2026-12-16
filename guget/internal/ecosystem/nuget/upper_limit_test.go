@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
@@ -100,6 +101,13 @@ func TestLimitsFollowProjectReferences(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("capped by %q, want %q", got, tc.want)
 			}
+			// The adapter reads only the references that bound Sub, and
+			// finds the same limits.
+			graph := NewProjectGraph(projects, nil)
+			remembered := New(Options{}).graphLimits(graph, 0, mover, "Sub", to, infoFor)
+			if all := graph.Limits(mover, "Sub", to, infoFor); !reflect.DeepEqual(remembered, all) {
+				t.Fatalf("remembered limits %+v, want %+v", remembered, all)
+			}
 		})
 	}
 }
@@ -143,5 +151,40 @@ func TestRememberedLimitsFollowTheMetadata(t *testing.T) {
 	}
 	if got := a.graphLimits(graph, 1, p, "Other", to, infoFor); len(got) != 0 {
 		t.Fatalf("Other has no upper bound: %+v", got)
+	}
+}
+
+// A project limited to some of its target frameworks, for a declaration
+// only those read, has limits of its own: they are not remembered for the
+// whole project.
+func TestRememberedLimitsTellFrameworksApart(t *testing.T) {
+	auto := &feed.PackageInfo{Versions: []feed.PackageVersion{{
+		SemVer: nugetversion.ParseSemVer("1.0.0"),
+		DependencyGroups: []feed.DependencyGroup{
+			{TargetFramework: "net6.0", Dependencies: []feed.PackageDependency{{ID: "Sub", Range: "[1.0.0, 2.0.0)"}}},
+			{TargetFramework: "net8.0", Dependencies: []feed.PackageDependency{{ID: "Sub", Range: "1.0.0"}}},
+		},
+	}}}
+	infoFor := func(_ *msbuild.ParsedProject, id string) *feed.PackageInfo {
+		if id == "Auto" {
+			return auto
+		}
+		return nil
+	}
+	p := &msbuild.ParsedProject{
+		FilePath:         "/w/P/P.csproj",
+		TargetFrameworks: set.Set[framework.TargetFramework]{framework.ParseTargetFramework("net6.0"): {}, framework.ParseTargetFramework("net8.0"): {}},
+		Packages:         set.Set[msbuild.PackageReference]{{Name: "Auto", Version: nugetversion.ParseSemVer("1.0.0"), Requested: "1.0.0"}: {}},
+	}
+	graph := NewProjectGraph([]*msbuild.ParsedProject{p}, nil)
+	a := New(Options{})
+	to := nugetversion.ParseSemVer("2.0.0")
+	for _, tc := range []struct {
+		frameworks []string
+		want       int
+	}{{[]string{"net6.0"}, 1}, {[]string{"net8.0"}, 0}, {nil, 1}} {
+		if got := a.graphLimits(graph, 0, withFrameworks(p, tc.frameworks), "Sub", to, infoFor); len(got) != tc.want {
+			t.Errorf("%v: limits %+v, want %d", tc.frameworks, got, tc.want)
+		}
 	}
 }

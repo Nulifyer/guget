@@ -159,6 +159,8 @@ type ecoState struct {
 	// the package moves on and the next one comes under the cursor.
 	keepRow   bool
 	keepRowAt int
+	// progress spaces out the list's rebuilds while assessments arrive.
+	progress progressRows
 	// selectName is the package an add asked to select, until the rows
 	// list it.
 	selectName string
@@ -1008,11 +1010,50 @@ func ecoProjectKey(p *ecoProject) string {
 	return string(p.project.Ecosystem) + ":" + p.project.Manifest
 }
 
-func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
+// progressRows spaces out the rebuilds of the package list while a load's
+// answers arrive. Building the rows of a large workspace takes long enough
+// that one per progress message would leave the event loop no time for
+// keys.
+type progressRows struct {
+	// cost is how long the last rebuild took, and done when it ended.
+	cost time.Duration
+	done time.Time
+	// waiting is set while a progressRowsMsg is on its way.
+	waiting bool
+}
+
+// progressRowsMsg rebuilds the rows with the answers that arrived since
+// the last rebuild.
+type progressRowsMsg struct{}
+
+// progressShare is how many times its own length a rebuild is followed by
+// time for everything else.
+const progressShare = 4
+
+// wait is how long after now the next rebuild may start: no time when they
+// are quick, or the last one is long enough ago.
+func (r progressRows) wait(now time.Time) time.Duration {
+	return max(0, r.cost*progressShare-now.Sub(r.done))
+}
+
+// showProgress rebuilds the rows for the answers so far, unless the end of
+// the load has already done it.
+func (m *App) showProgress() {
+	if !m.eco.progress.waiting {
+		return
+	}
+	m.eco.progress.waiting = false
+	start := time.Now()
+	m.refreshRowsKeepingSelection()
+	m.eco.progress.done = time.Now()
+	m.eco.progress.cost = m.eco.progress.done.Sub(start)
+}
+
+func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) ui.Effect {
 	for _, d := range msg.assessed {
 		projects, current := m.batchProjects(msg.batch, msg.generation, []*ecoProject{d.project})
 		if !current {
-			return
+			return nil
 		}
 		p := projects[0]
 		n := len(p.project.Dependencies)
@@ -1037,8 +1078,16 @@ func (m *App) handleEcosystemProgress(msg ecosystemProgressMsg) {
 			m.arrived(p, d.dep)
 		}
 	}
-	m.refreshRowsKeepingSelection()
 	m.checkLoadEnd()
+	if m.eco.progress.waiting {
+		return nil
+	}
+	m.eco.progress.waiting = true
+	if wait := m.eco.progress.wait(time.Now()); wait > 0 {
+		return ui.Tick(wait, func(time.Time) ui.Event { return progressRowsMsg{} })
+	}
+	m.showProgress()
+	return nil
 }
 
 // handleEcosystemDetail adds a detail learned after the load to the
@@ -1091,6 +1140,7 @@ func (m *App) handleEcosystemAssessed(msg ecosystemAssessedMsg) {
 		}
 	}
 	m.logSourceFailures(msg.projects)
+	m.eco.progress.waiting = false
 	m.refreshRowsKeepingSelection()
 	m.checkLoadEnd()
 	for _, p := range m.eco.projects {

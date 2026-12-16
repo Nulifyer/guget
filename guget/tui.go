@@ -369,7 +369,10 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		cmds = append(cmds, m.handleEcosystemsLoaded(msg))
 
 	case ecosystemProgressMsg:
-		m.handleEcosystemProgress(msg)
+		cmds = append(cmds, m.handleEcosystemProgress(msg))
+
+	case progressRowsMsg:
+		m.showProgress()
 
 	case ecosystemAssessedMsg:
 		m.handleEcosystemAssessed(msg)
