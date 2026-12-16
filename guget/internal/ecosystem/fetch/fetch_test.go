@@ -281,8 +281,11 @@ func TestTimeoutCatchesStallsNotSlowDownloads(t *testing.T) {
 		t.Errorf("stalled request took %v", time.Since(started))
 	}
 
-	// A retry that the deadline would cut short is not started.
-	ctx, cancel = context.WithTimeout(context.Background(), 70*time.Millisecond)
+	// A retry that the deadline would cut short is not started. The deadline
+	// leaves a busy machine time to report the attempt's timeout first, and
+	// less than the half timeout a retry needs.
+	c = New(Options{HTTP: stall.Client(), Timeout: 400 * time.Millisecond, BaseDelay: time.Millisecond})
+	ctx, cancel = context.WithTimeout(context.Background(), 590*time.Millisecond)
 	defer cancel()
 	if _, err := c.Do(ctx, Request{URL: stall.URL}); err == nil || IsContext(err) {
 		t.Errorf("near the deadline: %v, want the attempt's own error", err)
