@@ -43,8 +43,9 @@ for the files it reads.
 2. Install this extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nulifyer.guget).
 3. Open a folder with projects, such as `.csproj`, `package.json`, `go.mod`,
    `Cargo.toml`, `pyproject.toml`, or `pom.xml` files.
-4. Open the command palette and run **Guget: Manage Packages**. If the Guget
-   CLI is not installed, the extension offers to install it.
+4. If the Guget CLI is not installed, the extension offers to install it. Choose
+   **Install guget**.
+5. Open the command palette and run **Guget: Manage Packages**.
 
 Guget works in trusted folders only. In Restricted Mode, run
 **Workspaces: Manage Workspace Trust** first.
@@ -81,8 +82,14 @@ workspace, choose the folder you want to manage.
 
 ## Install and update Guget
 
-When no Guget executable is found, the extension offers to install it. You can
-also run **Guget: Install/Update guget** from the command palette at any time.
+When no Guget executable is found and the workspace has a project Guget can
+manage, the extension offers to install it. It asks at most once per VS Code
+session. **Not Now** stops the offer for 7 days, and **Don't Ask Again** stops
+it for good. It never installs anything until you click **Install guget**. The
+offer does not appear when `guget.binaryPath` is set.
+
+You can also run **Guget: Install/Update guget** from the command palette at any
+time.
 
 - With no Guget installed, it runs the official installer from
   [docs/installation.md](https://github.com/nulifyer/guget/blob/main/docs/installation.md):

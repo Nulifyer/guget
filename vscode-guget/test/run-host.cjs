@@ -125,6 +125,7 @@ try {
       settings: offline,
     });
     runSuite("lone-file", { files: { "App.csproj": csproj }, open: "App.csproj", settings: offline, guget: { version: "2.0.0", projects: ["App.csproj"] } });
+    runSuite("install-offer", { files: { "readme.txt": "" }, settings: offline });
   }
 } catch (error) {
   console.error(error.message);

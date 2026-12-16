@@ -260,6 +260,8 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
 // A findFiles stand-in that answers the .NET search with scan and finds no
 // other manifest.
 const dotnetOnly = scan => glob => glob.includes("csproj") ? scan() : Promise.resolve([]);
+// One whose workspace holds only the given manifest.
+const onlyManifest = name => async glob => glob.includes(name) ? [{ fsPath: path.join(path.sep, "work", name) }] : [];
 
 for (const firstClosed of [0, 1]) {
   for (const removeClosedTabFirst of [true, false]) {
@@ -358,7 +360,8 @@ for (const [name, configured, entry] of [
     assert.equal(s.terminals.length, 0);
     assert.equal(s.pathCalls, 0);
     assert.equal(s.warnings.length, 1);
-    assert.equal(s.errors.length, 1);
+    assert.equal(s.errors.length, 0);
+    assert.equal(s.infos.length, 0);
   });
 }
 
@@ -706,6 +709,16 @@ test("a workspace below a folder named build or vendor still rescans", async () 
   }
 });
 
+test("the karchy theme is left out for a guget that does not know it", async () => {
+  for (const [version, args] of [["1.12.0", []], ["2.0.0-rc.14", ["-t", "karchy"]], ["2.0.0", ["-t", "karchy"]]]) {
+    const s = session({ settings: { theme: { scope: "globalValue", value: "karchy" } } });
+    s.setCli(() => ({ stdout: `guget ${version}\n` }));
+    await s.activate();
+    await s.commands.get("guget.manage")();
+    assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", path.dirname(project.fsPath), ...args], version);
+  }
+});
+
 // ─── Installing and updating guget ───
 
 const installer = process.platform === "win32" ? "powershell.exe" : "bash";
@@ -853,6 +866,119 @@ test("Don't Check Again turns off the release check", async () => {
   await s.activate();
   await s.idle();
   assert.deepEqual(s.configUpdates, [{ key: "checkForUpdates", value: false, target: s.vscode.ConfigurationTarget.Global }]);
+});
+
+// ─── Offering to install guget ───
+
+const OFFER = ["Install guget", "Not Now", "Don't Ask Again"];
+function offerSession(name, options = {}) {
+  const s = session({ configured: "", ...options });
+  s.setScan(onlyManifest(name));
+  const offers = [];
+  let choice = options.choice;
+  s.setAnswer((kind, _message, items) => {
+    if (kind === "info" && items.includes("Not Now")) { offers.push(items); return choice; }
+  });
+  return Object.assign(s, { offers });
+}
+
+for (const name of ["package.json", "go.mod", "Cargo.toml", "pyproject.toml", "pom.xml", "libman.json", "csproj"]) {
+  test(`without guget, a workspace with ${name} gets one install offer and the command`, async () => {
+    const s = offerSession(name);
+    await s.activate();
+    await s.create();
+    await s.idle();
+    assert.deepEqual(s.offers, [OFFER]);
+    assert.equal(s.contextValues["guget:hasManifests"], true, "Manage Packages is in the palette");
+    assert.deepEqual(s.contextValues["guget:manifestNames"], [], "only .NET files have buttons");
+    assert.deepEqual(s.contextValues["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
+    assert.equal(s.spawnCalls.length, 0, "nothing installs without the click");
+  });
+}
+
+test("a workspace without manifests gets no install offer", async () => {
+  const s = offerSession("no such manifest");
+  await s.activate();
+  await s.idle();
+  assert.equal(s.offers.length, 0);
+  assert.equal(s.contextValues["guget:hasManifests"], false);
+});
+
+test("accepting the install offer installs guget and shows everything without a reload", async () => {
+  const s = offerSession("package.json", { choice: "Install guget" });
+  s.setSpawn(command => { if (command === installer) s.setPath(binary); return { code: 0 }; });
+  s.setDetect(manifestDetectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }]));
+  await s.activate();
+  await s.idle();
+  assert.equal(s.spawnCalls.length, 1);
+  assert.equal(s.spawnCalls[0].command, installer);
+  assert.deepEqual(s.contextValues["guget:manifestNames"], ["package.json"]);
+  assert.equal(s.status.visible, true);
+  assert.equal(s.terminals.length, 0);
+});
+
+test("the install offer keeps to the user's answer", async () => {
+  // ids stands for the main processes of VS Code sessions.
+  const ids = { one: 101, two: 102, three: 103 };
+  const stores = new Map();
+  const offersIn = async (globalState, id, options = {}) => {
+    if (!stores.has(globalState)) stores.set(globalState, newStorage());
+    const s = offerSession("package.json", { globalState, storage: stores.get(globalState), ppid: ids[id], ...options });
+    await s.activate();
+    await s.idle();
+    return s.offers.length;
+  };
+  const ignored = new Map();
+  assert.equal(await offersIn(ignored, "one"), 1);
+  assert.equal(await offersIn(ignored, "one"), 0, "another window of the same session");
+  assert.equal(await offersIn(ignored, "two"), 1);
+  const together = new Map();
+  const counts = await Promise.all([offersIn(together, "one"), offersIn(together, "one")]);
+  assert.equal(counts[0] + counts[1], 1, "windows restored at the same time");
+
+  const later = new Map();
+  assert.equal(await offersIn(later, "one", { choice: "Not Now" }), 1);
+  assert.equal(await offersIn(later, "two"), 0, "quiet for a week");
+  later.set("guget.installOfferDeclined", Date.now() - 7 * DAY - 1000);
+  assert.equal(await offersIn(later, "three"), 1);
+
+  const never = new Map();
+  assert.equal(await offersIn(never, "one", { choice: "Don't Ask Again" }), 1);
+  assert.equal(await offersIn(never, "two"), 0);
+
+  assert.equal(await offersIn(new Map(), "one", { configured: path.join(path.sep, "missing", "guget") }), 0, "guget.binaryPath is set");
+  assert.equal(await offersIn(new Map(), "one", { settings: { ecosystems: { scope: "globalValue", value: ["go"] } } }), 0,
+    "npm is turned off");
+});
+
+test("a guget 1.x in a workspace without .NET projects is updated before it opens", async () => {
+  const s = session();
+  s.setScan(onlyManifest("package.json"));
+  s.setCli(args => args[0] === "--version" ? { stdout: "guget 1.12.0\n" } : { error: new Error("no") });
+  await s.activate();
+  assert.equal(s.contextValues["guget:hasManifests"], true);
+  await s.commands.get("guget.manage")();
+  assert.equal(s.terminals.length, 0);
+  s.setAnswer((_kind, _message, items) => items.includes("Update guget") ? "Update guget" : undefined);
+  s.setSpawn(() => {
+    s.setDetect(manifestDetectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }]));
+    return { code: 0, stdout: "Updated guget to 2.0.0.\n" };
+  });
+  await s.commands.get("guget.manage")();
+  assert.deepEqual(s.spawnCalls[0].args, ["self-update"]);
+  assert.equal(s.terminals.length, 1);
+});
+
+test("cancelling an install stops it quietly", async () => {
+  const s = session({ configured: "" });
+  await s.activate();
+  const errors = s.errors.length;
+  s.setSpawn(async () => { s.cancels.at(-1)(); return { code: null }; });
+  await s.commands.get("guget.installOrUpdate")();
+  assert.equal(s.errors.length, errors);
+  assert.equal(s.spawnCalls[0].detached, process.platform !== "win32", "the installer's children stop with it");
+  await s.commands.get("guget.installOrUpdate")();
+  assert.equal(s.spawnCalls.length, 2, "another install can start");
 });
 
 // ─── guget.ecosystems ───

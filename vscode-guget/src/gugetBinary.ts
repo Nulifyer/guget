@@ -5,23 +5,14 @@ import * as path from "path";
 
 const BINARY_NAME = process.platform === "win32" ? "guget.exe" : "guget";
 
-// quiet skips the warning about an invalid configured path, for background
-// work such as workspace detection; launching still reports it.
-export async function resolveGugetBinary(options: { quiet?: boolean } = {}): Promise<string | undefined> {
+// Finds guget without reporting anything. An invalid guget.binaryPath finds
+// none, so a launch never falls back to another guget.
+export async function resolveGugetBinary(): Promise<string | undefined> {
   // 1. Explicit setting takes priority
   const configured = configuredBinaryPath();
 
   if (configured) {
-    if (path.isAbsolute(configured) && await isExecutable(configured)) {
-      return configured;
-    }
-    if (options.quiet) {
-      return undefined;
-    }
-    vscode.window.showWarningMessage(
-      `guget.binaryPath "${configured}" must be an absolute path to an executable file. Correct or clear this setting to launch guget.`
-    );
-    return undefined;
+    return path.isAbsolute(configured) && await isExecutable(configured) ? configured : undefined;
   }
 
   // 2. Well-known install locations (match .scripts/install.ps1 and .scripts/install.sh)
@@ -108,4 +99,13 @@ export function gugetEnvOverrides(): Record<string, string> | undefined {
 export function gugetEnvironment(): NodeJS.ProcessEnv | undefined {
   const overrides = gugetEnvOverrides();
   return overrides ? { ...process.env, ...overrides } : undefined;
+}
+
+// Runs binary with args and returns its stdout, or undefined when it fails.
+export function execText(binary: string, args: string[], timeout: number): Promise<string | undefined> {
+  return new Promise(resolve => {
+    execFile(binary, args, { timeout, windowsHide: true, env: gugetEnvironment() ?? process.env }, (error, stdout) => {
+      resolve(error ? undefined : String(stdout));
+    });
+  });
 }

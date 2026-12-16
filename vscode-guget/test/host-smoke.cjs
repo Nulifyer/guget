@@ -57,6 +57,19 @@ async function opensAt(file, folder, select = file) {
   }
 }
 
+// Records the notifications the extension shows. The test shares the
+// extension's vscode module.
+function recordNotifications(answer = () => undefined) {
+  const shown = [];
+  for (const name of ["showInformationMessage", "showWarningMessage", "showErrorMessage"]) {
+    vscode.window[name] = async (message, ...items) => {
+      shown.push({ message, items });
+      return answer(message, items);
+    };
+  }
+  return shown;
+}
+
 const suites = {
   async lifecycle() {
     await activate();
@@ -111,6 +124,24 @@ const suites = {
     // Running the command activates the extension, as the button does.
     await opensAt("App.csproj", ".");
     return ["project without a folder"];
+  },
+
+  async "install-offer"() {
+    const shown = recordNotifications();
+    await activate();
+    assert.equal(shown.length, 0, "a folder without manifests gets no offer");
+    await fs.writeFile(inWorkspace("package.json"), "{}");
+    await until(() => shown.length > 0, "the install offer");
+    assert.deepEqual(shown[0].items, ["Install guget", "Not Now", "Don't Ask Again"]);
+    await fs.writeFile(inWorkspace("go.mod"), "module m\n");
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(shown.length, 1, "the offer shows once");
+    // The command leads to the install as well.
+    await vscode.commands.executeCommand("guget.manage");
+    assert.equal(shown.length, 2);
+    assert.ok(shown[1].items.includes("Install guget"));
+    assert.equal(vscode.window.terminals.length, 0);
+    return ["install offer"];
   },
 };
 

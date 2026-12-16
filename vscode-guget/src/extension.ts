@@ -1,11 +1,12 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { enabledEcosystems, gugetEnvOverrides, gugetEnvironment, resolveGugetBinary } from "./gugetBinary";
-import { GugetSetup } from "./install";
+import { GugetSetup, TERMINAL_NAME } from "./install";
 import {
   Detection, EXCLUDE_GLOB, FALLBACK_MANIFESTS, MANIFEST_GLOB, ManifestContext, detectEcosystems, displayName,
   isExcludedPath, listsManifest, manifestContext, manifestGlob, mergeDetections, nugetEnabled, tuiManifestContext, withFeature,
 } from "./detect";
+import { compareVersions } from "./version";
 import { containingFolder, findWorkspaceRoot } from "./workspaceRoot";
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -66,6 +67,7 @@ export async function activate(context: vscode.ExtensionContext) {
         // An empty array is truthy in when clauses; this is the boolean form.
         await vscode.commands.executeCommand("setContext", "guget:hasTui", found.tui.length > 0);
         await setManifestContext(found.manifests);
+        await vscode.commands.executeCommand("setContext", "guget:hasManifests", found.hasManifests);
         // Until this is set, the menus show on .NET projects by extension, so
         // a project file opened without a folder has its button.
         await vscode.commands.executeCommand("setContext", "guget:scanned", true);
@@ -81,6 +83,9 @@ export async function activate(context: vscode.ExtensionContext) {
           statusBarItem.show();
         } else {
           statusBarItem.hide();
+        }
+        if (!found.binary && found.hasManifests) {
+          void setup.offerInstall().catch(error => console.warn("guget: install offer failed", error));
         }
         return;
       }
@@ -128,9 +133,10 @@ export async function activate(context: vscode.ExtensionContext) {
       }
       // Offers to install guget when it is missing, then continues.
       const binary = await setup.requireBinary();
-      if (binary) {
-        launchGuget(context, binary, targetFolder);
+      if (!binary || !await offerNewerGuget(binary)) {
+        return;
       }
+      await launch(binary, targetFolder);
     })
   );
 
@@ -146,9 +152,37 @@ export async function activate(context: vscode.ExtensionContext) {
         return;
       }
       const target = await projectTarget(binary, uri.fsPath, workspace);
-      launchGuget(context, binary, target.folder, target.select);
+      await launch(binary, target.folder, target.select);
     })
   );
+
+  async function launch(binary: string, folder: string, select?: string) {
+    const themed = vscode.workspace.getConfiguration("guget").get<string>("theme") === "karchy";
+    launchGuget(context, binary, folder, select, themed && await isGuget1(binary));
+  }
+
+  async function isGuget1(binary: string): Promise<boolean> {
+    return compareVersions(await setup.version(binary) ?? "", "2.0.0-0") === -1;
+  }
+
+  // guget 1.x opens .NET projects only. For a workspace with none, offers to
+  // update it first. Reports whether to go on and launch.
+  async function offerNewerGuget(binary: string): Promise<boolean> {
+    if (!workspace || workspace.binary !== binary || workspace.detection || !workspace.hasManifests || workspace.tui.length > 0 ||
+      !await isGuget1(binary)) {
+      return true;
+    }
+    const action = await vscode.window.showInformationMessage(
+      "This guget opens .NET projects only. Update it to manage this workspace's packages.",
+      "Update guget"
+    );
+    if (action !== "Update guget") {
+      return false;
+    }
+    // The update rescans.
+    await setup.update(binary);
+    return workspace.detection !== undefined;
+  }
 
   context.subscriptions.push(
     vscode.commands.registerCommand("guget.installOrUpdate", () => setup.installOrUpdate())
@@ -172,6 +206,9 @@ interface WorkspaceScan {
   tui: string[];
   // The manifests whose menus open guget.
   manifests: ManifestContext;
+  // Whether the workspace has a project of any enabled ecosystem, with or
+  // without a guget that can open it.
+  hasManifests: boolean;
   // The guget binary used, if one resolved, and its answer. A guget without
   // the detect command gives none.
   binary?: string;
@@ -187,7 +224,7 @@ function workspaceFolderPaths(): string[] {
 // onBinary is called when a guget resolves, before it answers.
 async function scanWorkspace(onBinary: () => void): Promise<WorkspaceScan> {
   const folders = workspaceFolderPaths();
-  const binary = folders.length > 0 ? await resolveGugetBinary({ quiet: true }) : undefined;
+  const binary = folders.length > 0 ? await resolveGugetBinary() : undefined;
   const enabled = enabledEcosystems();
   if (binary) {
     onBinary();
@@ -200,6 +237,7 @@ async function scanWorkspace(onBinary: () => void): Promise<WorkspaceScan> {
         all: detection.ecosystems.map(e => e.ecosystem),
         tui,
         manifests: tuiManifestContext(detection, enabled),
+        hasManifests: tui.length > 0,
         binary,
         detection,
       };
@@ -207,12 +245,15 @@ async function scanWorkspace(onBinary: () => void): Promise<WorkspaceScan> {
   }
   // Without detect, guget opens .NET projects only, unless NuGet is off.
   const nuget = nugetEnabled(undefined, enabled);
+  const others = (enabled ?? Object.keys(FALLBACK_MANIFESTS)).filter(id => id !== "nuget");
   const hasDotnet = nuget && await hasFile(FALLBACK_MANIFESTS.nuget);
+  const hasOthers = !hasDotnet && await hasFile(others.flatMap(id => FALLBACK_MANIFESTS[id] ?? []));
   const found = hasDotnet ? ["nuget"] : [];
   return {
     all: found,
     tui: found,
     manifests: manifestContext(nuget ? FALLBACK_MANIFESTS.nuget : []),
+    hasManifests: hasDotnet || hasOthers,
     binary,
   };
 }
@@ -250,8 +291,10 @@ async function projectTarget(
 // ─────────────────────────────────────────────
 
 // select is the manifest of the project to select, for a guget that
-// accepts --select.
-function launchGuget(context: vscode.ExtensionContext, binaryPath: string, targetFolder: string, select?: string) {
+// accepts --select. guget1 is whether it is known to be a 1.x release.
+function launchGuget(
+  context: vscode.ExtensionContext, binaryPath: string, targetFolder: string, select?: string, guget1 = false,
+) {
   const config = vscode.workspace.getConfiguration("guget");
   const additionalArgs = config.get<string[]>("additionalArgs", []);
 
@@ -264,8 +307,10 @@ function launchGuget(context: vscode.ExtensionContext, binaryPath: string, targe
   if (isExplicitlySet(config, "verbosity")) {
     args.push("-v", config.get<string>("verbosity", "warn"));
   }
-  if (isExplicitlySet(config, "theme")) {
-    args.push("-t", config.get<string>("theme", "auto"));
+  const theme = config.get<string>("theme", "auto");
+  // guget 1.x exits on the karchy theme, which 2.0 added.
+  if (isExplicitlySet(config, "theme") && !(guget1 && theme === "karchy")) {
+    args.push("-t", theme);
   }
   if (isExplicitlySet(config, "sortField") || isExplicitlySet(config, "sortDirection")) {
     // guget releases before "requested" accept only the older name "current"
@@ -278,7 +323,7 @@ function launchGuget(context: vscode.ExtensionContext, binaryPath: string, targe
   args.push(...additionalArgs);
 
   const terminal = vscode.window.createTerminal({
-    name: "guget",
+    name: TERMINAL_NAME,
     shellPath: binaryPath,
     shellArgs: args,
     cwd: targetFolder,

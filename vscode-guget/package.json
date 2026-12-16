@@ -117,7 +117,7 @@
       "commandPalette": [
         {
           "command": "guget.manage",
-          "when": "guget:hasDotnetProjects || guget:hasTui"
+          "when": "guget:hasManifests"
         },
         {
           "command": "guget.manageProject",
