@@ -4,6 +4,7 @@ import (
 	"net/url"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 // LockBehind reports whether dep's lockfile resolves an older version than
@@ -172,4 +173,18 @@ func recommendedOf(v ecosystem.Versioning, assessments []*ecosystem.Assessment) 
 		}
 	}
 	return out
+}
+
+// ChooseAdd is the version of a package policy picks for a new declaration
+// in projects of one ecosystem, as NewRow picks an update for one they
+// have: each assessment is what one project's registries list for the
+// package, judged for that project.
+func ChooseAdd(adapter ecosystem.Adapter, assessments []*ecosystem.Assessment, policy updates.Policy) updates.Offer {
+	v := adapter.Versioning()
+	return updates.Choose(updates.Input{
+		V:           v,
+		Versions:    commonVersions(v, assessments),
+		PastSpec:    adapter.Info().UpdatePastSpec,
+		Recommended: recommendedOf(v, assessments),
+	}, policy)
 }

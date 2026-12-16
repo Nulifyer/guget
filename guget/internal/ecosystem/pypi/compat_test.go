@@ -101,6 +101,20 @@ func TestRequiresPython(t *testing.T) {
 			if g := strings.Join(incompatible, " "); g != tc.incompatible {
 				t.Errorf("incompatible = %q, want %q", g, tc.incompatible)
 			}
+			// What add chooses from is judged the same way.
+			info, err := a.Package(context.Background(), projects[0], "lib")
+			if err != nil {
+				t.Fatal(err)
+			}
+			incompatible = nil
+			for _, v := range info.Versions {
+				if v.Compat == ecosystem.Incompatible {
+					incompatible = append(incompatible, v.Version)
+				}
+			}
+			if g := strings.Join(incompatible, " "); g != tc.incompatible {
+				t.Errorf("Package: incompatible = %q, want %q", g, tc.incompatible)
+			}
 		})
 	}
 }

@@ -265,6 +265,20 @@ func packageFrom(ctx context.Context, p *ecoProject, source, name string) (ecosy
 	return pm.Package(ctx, p.project, name)
 }
 
+// packageForAdd is packageFrom for a new declaration of name in kind in p,
+// with every version judged for p as u judges an update
+// (ecosystem.AddAssessor).
+func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string) (ecosystem.PackageInfo, error) {
+	info, err := packageFrom(ctx, p, source, name)
+	if err != nil {
+		return info, err
+	}
+	if assessor, ok := p.adapter.(ecosystem.AddAssessor); ok {
+		info.Versions = assessor.AssessAdd(ctx, p.project, name, kind, info)
+	}
+	return info, nil
+}
+
 // versionPublished reports whether info lists version, compared by the
 // ecosystem's rules.
 func versionPublished(info ecosystem.PackageInfo, v ecosystem.Versioning, version string) bool {

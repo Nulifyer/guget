@@ -2,6 +2,7 @@ package gomod
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/updates"
 )
 
 var managerModules = map[string]fakeModule{
@@ -257,5 +259,49 @@ func TestAssessPseudoUpgrade(t *testing.T) {
 	current := project.Dependencies[0].Resolved
 	if o := offerAt(current, res); res.Err != "" || o.Latest != "v1.0.1-0.20240301000000-bbbbbbbbbbbb" || o.Candidate != o.Latest {
 		t.Errorf("a pseudo-version that no tag reaches is offered @latest, as go list -m -u does: %+v", res)
+	}
+}
+
+// TestAssessAdd checks what add chooses from: versions judged by the go
+// line, without reading every go.mod, retracted versions left out, and
+// +incompatible ones left out of a module that has a go.mod.
+func TestAssessAdd(t *testing.T) {
+	const path = "github.com/acme/grown"
+	lib := fakeModule{list: []string{"v2.0.0+incompatible"}, mods: map[string]string{}}
+	for minor := range 60 {
+		v, goLine := fmt.Sprintf("v1.%d.0", minor), "1.20"
+		if minor > 23 {
+			goLine = "1.30"
+		}
+		lib.list = append(lib.list, v)
+		lib.mods[v] = "module " + path + "\n\ngo " + goLine + "\n"
+	}
+	lib.mods["v1.59.0"] += "\nretract v1.23.0 // broken\n"
+	proxy, srv := newFakeProxy(t, map[string]fakeModule{path: lib})
+	a := New(Options{HTTP: srv.Client(), Proxy: srv.URL, Env: envOf(nil)})
+	for _, tt := range []struct{ gomod, want string }{
+		{"module m\n\ngo 1.21\n", "v1.22.0"},
+		{"module m\n\ngo 1.30\n", "v1.59.0"},
+		{"module m\n", "v1.59.0"},
+		{"module m\n\ngo 1.16\n", ""},
+	} {
+		project := managerProject(t, a, tt.gomod)
+		info, err := a.Package(context.Background(), project, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := updates.Choose(updates.Input{V: a.Versioning(), Versions: a.AssessAdd(context.Background(), project, path, "", info)}, updates.CompatibleStable)
+		if got.Update != tt.want {
+			t.Errorf("%q: add takes %q, want %q", tt.gomod, got.Update, tt.want)
+		}
+	}
+	proxy.mu.Lock()
+	defer proxy.mu.Unlock()
+	reads := 0
+	for _, v := range lib.list {
+		reads += proxy.hits["/"+path+"/@v/"+v+".mod"]
+	}
+	if reads > 2*maxCompatProbes {
+		t.Errorf("read %d go.mod files for two searches", reads)
 	}
 }

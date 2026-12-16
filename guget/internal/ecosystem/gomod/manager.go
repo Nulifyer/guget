@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -223,6 +224,44 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		out.Repository = firstOf(repositoryURL(name), httpsURL(details.RepoURL), firstOf(origins...))
 	}
 	return out, nil
+}
+
+// AssessAdd judges info's versions as Assess does for a requirement the
+// project has: by the go lines of as few go.mod files (probeGoLines), from
+// the newest release down. Retracted versions are Unlisted, and so are
+// +incompatible ones where `go get` leaves them out.
+func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name, _ string, info ecosystem.PackageInfo) []ecosystem.PublishedVersion {
+	proxy, module, err := a.lookup(ctx, project, name)
+	if err != nil {
+		return info.Versions
+	}
+	legacy := module.legacy
+	if proxy != "" {
+		legacy = a.legacyLatest(ctx, proxy, name, module)
+	}
+	compatible := slices.ContainsFunc(module.versions, func(v string) bool { return semver.Build(v) != "+incompatible" })
+	out := slices.Clone(info.Versions)
+	var releases []string
+	for i := range out {
+		pv := &out[i]
+		if retracted(pv.Version, module) != nil || semver.Build(pv.Version) == "+incompatible" && compatible && !legacy {
+			pv.Unlisted = true
+		} else if !pv.Prerelease {
+			releases = append(releases, pv.Version)
+		}
+	}
+	limit := a.modSettings([]ecosystem.Project{project})[project.Manifest].goLimit
+	if proxy == "" || limit == "" || len(releases) == 0 {
+		return out
+	}
+	newest, found := a.probeGoLines(ctx, proxy, name, releases, limit)
+	compat := a.goLineCompat(proxy, name, limit, func(v string) bool {
+		return newest != releases[0] && (!found || semver.Compare(v, newest) > 0)
+	})
+	for i := range out {
+		out[i].Compat = compat(out[i].Version)
+	}
+	return out
 }
 
 // httpsURL is u when it is an https URL without credentials, else "".

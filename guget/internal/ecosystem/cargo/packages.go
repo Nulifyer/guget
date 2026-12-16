@@ -250,7 +250,8 @@ func latestOf(versions []indexVersion) string {
 
 // Package lists name's versions from the index of the registry project gets
 // it from, newest first and without yanked ones, which cargo never picks
-// for a new requirement. For a crates.io crate, the description, links,
+// for a new requirement, each judged against the workspace's rust-version
+// as cargo add judges it. For a crates.io crate, the description, links,
 // license, and publication dates come from crates.io's web API; a private
 // registry's crate gets a description when the registry's web API finds it,
 // and its name is never sent to crates.io.
@@ -259,11 +260,12 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	if err != nil {
 		return ecosystem.PackageInfo{}, err
 	}
-	return a.packageIn(ctx, source, name)
+	return a.packageIn(ctx, project, source, name)
 }
 
-// packageIn describes name as the registry whose Source is source lists it.
-func (a *Adapter) packageIn(ctx context.Context, source, name string) (ecosystem.PackageInfo, error) {
+// packageIn describes name for project as the registry whose Source is
+// source lists it.
+func (a *Adapter) packageIn(ctx context.Context, project ecosystem.Project, source, name string) (ecosystem.PackageInfo, error) {
 	info := a.registryFor(source)
 	if info.index == "" {
 		return ecosystem.PackageInfo{}, errors.New(info.err)
@@ -283,6 +285,11 @@ func (a *Adapter) packageIn(ctx context.Context, source, name string) (ecosystem
 			continue
 		}
 		out.Versions = append(out.Versions, ecosystem.PublishedVersion{Version: iv.raw, Published: iv.pubtime, Prerelease: len(iv.v.pre) > 0})
+	}
+	if rust := a.rustVersionsOf(project); len(rust) > 0 {
+		// cargo add refuses rather than fall back to a version that does
+		// not fit.
+		out.Versions = withRustCompat(out.Versions, versions, rust, func(string) bool { return false })
 	}
 
 	base, err := a.apiBase(ctx, info)

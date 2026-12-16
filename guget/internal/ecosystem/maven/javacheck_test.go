@@ -391,3 +391,27 @@ func TestAssessJavaFromRepositoryParent(t *testing.T) {
 		}
 	}
 }
+
+// TestAssessAddChecksJava checks that the versions add chooses from are
+// judged against the project's Java release, except for a kind that runs
+// on the build's JDK.
+func TestAssessAddChecksJava(t *testing.T) {
+	repo := &javaRepo{t: t, hits: map[string]int{},
+		artifacts: map[string][][2]any{"com.example:lib": versionsNeeding("1.0", 8, "1.1", 11, "2.0", 17)},
+	}
+	a := newJavaAdapter(t, repo)
+	root := writeTree(t, map[string]string{
+		"pom.xml": `<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><properties><maven.compiler.release>11</maven.compiler.release></properties></project>`,
+	})
+	project := loadTree(t, a, root)[0]
+	info, err := a.Package(context.Background(), project, "com.example:lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ kind, want string }{{"compile", "1.1"}, {"import", "2.0"}} {
+		o := updates.Choose(updates.Input{V: Versioning{}, Versions: a.AssessAdd(context.Background(), project, "com.example:lib", tt.kind, info), PastSpec: true}, updates.CompatibleStable)
+		if o.Update != tt.want {
+			t.Errorf("%s: add takes %q, want %s", tt.kind, o.Update, tt.want)
+		}
+	}
+}

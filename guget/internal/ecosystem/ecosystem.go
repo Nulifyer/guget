@@ -1554,6 +1554,22 @@ type AddPlace struct {
 	Description string
 }
 
+// AddAssessor is a PackageManager whose Package does not judge versions
+// against the project's Platforms, because telling takes requests of its
+// own: the go.mod of a Go module version, the Java metadata of a Maven
+// artifact. Other adapters' Package sets Compat from the registry's one
+// answer.
+type AddAssessor interface {
+	PackageManager
+	// AssessAdd is info.Versions, as Package listed them for name, flagged
+	// for a new declaration of name in kind (an AddPlace's Kind, or empty
+	// for the default) as Assess flags them for one project has: Compat
+	// against its Platforms, and Unlisted for those the package manager
+	// would not pick. It asks the registries Package asked, for as few
+	// versions as Assess does.
+	AssessAdd(ctx context.Context, project Project, name, kind string, info PackageInfo) []PublishedVersion
+}
+
 // PlacesIn is kinds, in order, as places in file.
 func PlacesIn(file string, kinds ...string) []AddPlace {
 	if len(kinds) == 0 {

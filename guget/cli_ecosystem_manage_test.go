@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,5 +228,77 @@ func TestAddWithoutVersionChoosesFromTheRegistry(t *testing.T) {
 	code, _, stderr = runHermetic(t, "add", "not-published", "--project", root, "--file", "web/package.json", "--dry-run")
 	if code != ExitSource {
 		t.Fatalf("unknown package: code %d: %s", code, stderr)
+	}
+}
+
+// limitedManager is npmManager whose "limited" needs more of each project
+// than it has: web takes 1.x, and old nothing.
+type limitedManager struct{ *fakeManager }
+
+func (f limitedManager) AssessAdd(_ context.Context, project ecosystem.Project, _, _ string, info ecosystem.PackageInfo) []ecosystem.PublishedVersion {
+	fits := map[string][]string{"web": {"1.0.0", "1.5.0"}, "api": {"1.0.0", "2.0.0"}}[project.Name]
+	out := slices.Clone(info.Versions)
+	for i := range out {
+		out[i].Compat = ecosystem.Incompatible
+		if slices.Contains(fits, out[i].Version) {
+			out[i].Compat = ecosystem.Compatible
+		}
+	}
+	return out
+}
+
+// add without --version picks what update would: the newest version every
+// target's platform can use, or a refusal that names the limits.
+func TestAddWithoutVersionSuitsEveryTarget(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	useFakeManagers(t, func(a ecosystem.Adapter) ecosystem.Adapter {
+		fake, ok := npmManager(a).(*fakeManager)
+		if !ok {
+			return a
+		}
+		fake.packages["limited"] = ecosystem.PackageInfo{Name: "limited", Versions: []ecosystem.PublishedVersion{{Version: "2.0.0"}, {Version: "1.5.0"}, {Version: "1.0.0"}}}
+		return limitedManager{fake}
+	})
+	root := t.TempDir()
+	for name, node := range map[string]string{"web": ">=18", "api": ">=20", "old": ">=10"} {
+		mustWriteFile(t, filepath.Join(root, name, "package.json"), `{"name": "`+name+`", "engines": {"node": "`+node+`"}, "dependencies": {}}`)
+	}
+	for _, tt := range []struct {
+		targets []string
+		flag    string
+		want    string // the version, or parts of the refusal
+	}{
+		{[]string{"web"}, "", "1.5.0"},
+		{[]string{"api"}, "", "2.0.0"},
+		{[]string{"web", "api"}, "", "1.0.0"},
+		{[]string{"old"}, "", "old|node >=10|--latest-stable|2.0.0"},
+		{[]string{"web", "old"}, "", "every target|node >=18|node >=10|--latest-stable"},
+		{[]string{"old"}, "--latest-stable", "2.0.0"},
+	} {
+		args := []string{"add", "limited", "--project", root, "--dry-run", "--format", "json"}
+		for _, target := range tt.targets {
+			args = append(args, "--file", target+"/package.json")
+		}
+		if tt.flag != "" {
+			args = append(args, tt.flag)
+		}
+		code, stdout, stderr := runHermetic(t, args...)
+		if !strings.Contains(tt.want, "|") {
+			if code != ExitSuccess {
+				t.Errorf("%v %s: code %d: %s", tt.targets, tt.flag, code, stderr)
+			} else if plan := decodePlan(t, stdout); len(plan.Changes) != len(tt.targets) || plan.Changes[0].Version != tt.want {
+				t.Errorf("%v %s: changes %+v, want %s", tt.targets, tt.flag, plan.Changes, tt.want)
+			}
+			continue
+		}
+		if code != ExitRefused {
+			t.Errorf("%v: code %d, want a refusal", tt.targets, code)
+		}
+		for part := range strings.SplitSeq(tt.want, "|") {
+			if !strings.Contains(stderr, part) {
+				t.Errorf("%v: %q does not say %q", tt.targets, stderr, part)
+			}
+		}
 	}
 }

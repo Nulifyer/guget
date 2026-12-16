@@ -259,6 +259,40 @@ func (p *javaProbe) probe(ctx context.Context, a *Adapter, list []ecosystem.Publ
 	}
 }
 
+// AssessAdd judges info's versions against the project's Java release as
+// Assess does for a dependency the project has, reading the metadata of as
+// few versions (probe). A kind whose Java needs are not the release's, such
+// as an annotation processor or a BOM, is left unjudged (javaChecked).
+func (a *Adapter) AssessAdd(ctx context.Context, project ecosystem.Project, name, kind string, info ecosystem.PackageInfo) []ecosystem.PublishedVersion {
+	dep := ecosystem.Dependency{Name: name, Kind: kind, Role: mavenRole(kind)}
+	if project.Tool == "gradle" {
+		dep.Role = gradleRole(kind)
+	}
+	if !javaChecked(dep) || len(info.Versions) == 0 {
+		return info.Versions
+	}
+	ctx = withProxy(ctx, a.proxyFor(project))
+	release := projectJava(project)
+	if release == 0 {
+		release = a.remoteJavaRelease(ctx, project)
+	}
+	if release == 0 {
+		return info.Versions
+	}
+	group, artifact, repos, err := a.packageRepos(project, name)
+	if err != nil {
+		return info.Versions
+	}
+	creds := a.credsFor(project)
+	found, err := a.lookup(ctx, group, artifact, repos, creds)
+	if err != nil {
+		return info.Versions
+	}
+	java := newJavaProbe(found, func(repo string) *credential { return a.credIn(creds, repo) }, group, artifact)
+	java.probe(ctx, a, info.Versions, dep, release)
+	return java.withJava(info.Versions, release)
+}
+
 // withJava is list with each version's Compat judged against release, as
 // far as the probes read: Incompatible, with the reason, for a version
 // that needs a newer Java; Compatible for one that names a Java it fits;

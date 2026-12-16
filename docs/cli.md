@@ -681,6 +681,12 @@ version, and `--update-target` and `--latest-compatible` work as for
 The document's `updateTarget` names the policy. When no source supplies the
 package, `add` exits 3; when no version qualifies, it exits 4.
 
+In other ecosystems `add` picks the version `update` would: the newest one the
+project's platform can use, judged by `engines.node`, `rust-version`,
+`requires-python`, the `go` line, or the Java release. Several `--file`
+targets get one version that suits them all. When nothing fits, `add` exits 4
+and names each target's limit and the version `--latest-stable` would write.
+
 The update target of a new reference respects
 [limits](#let-guget-choose-the-version) as `update` does: when a package
 already installed, in the target or in a project its restore reaches, allows

@@ -111,5 +111,5 @@ func (a *Adapter) PackageSource(ctx context.Context, project ecosystem.Project, 
 	if err != nil {
 		return ecosystem.PackageInfo{}, err
 	}
-	return a.packageIn(ctx, s, name)
+	return a.packageIn(ctx, project, s, name)
 }

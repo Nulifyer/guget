@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/updates"
 )
 
@@ -93,41 +94,51 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		kinds[i] = kind
 	}
 
-	// The version must exist where each target installs from: once per
-	// distinct set of registries, in the chosen source.
 	metaCtx, cancel := metadataContext(ctx, inv)
-	checked := map[string]bool{}
+	defer cancel()
+	infos := make([]ecosystem.PackageInfo, len(targets))
+	fetched := map[string]int{}
 	for i, p := range targets {
 		key := registriesKey(p.project.Ecosystem, managers[i].Registries(p.project)) + "\x00" + source
-		if checked[key] {
+		if at, ok := fetched[key]; ok && version != "" {
+			infos[i] = infos[at]
 			continue
 		}
-		checked[key] = true
-		info, err := packageFrom(metaCtx, p, source, name)
-		if err != nil {
-			timedOut := metadataTimedOut(ctx, metaCtx)
-			cancel()
-			switch {
-			case ctx.Err() != nil:
-				return mutationPlan{}, ExitInterrupted
-			case timedOut:
-				return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
-			}
+		fetched[key] = i
+		var err error
+		if version == "" {
+			infos[i], err = packageForAdd(metaCtx, p, source, name, kinds[i])
+		} else {
+			infos[i], err = packageFrom(metaCtx, p, source, name)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return mutationPlan{}, ExitInterrupted
+		case metadataTimedOut(ctx, metaCtx):
+			return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+		case err != nil:
 			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
 		}
-		if version == "" {
-			// Without --version: the update target of a new reference in
-			// the first target's registries; the others must publish it.
-			policy := cliUpdateTarget(args)
-			doc.UpdateTarget = stringPtr(string(policy))
-			offer := updates.Choose(updates.Input{V: p.adapter.Versioning(), Versions: info.Versions, Recommended: info.Recommended, PastSpec: p.adapter.Info().UpdatePastSpec}, policy)
-			if version = offer.Update; version == "" {
-				cancel()
-				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(p))
-			}
+	}
+	if version == "" {
+		// Without --version: what update would move a declaration to in
+		// every target.
+		policy := cliUpdateTarget(args)
+		doc.UpdateTarget = stringPtr(string(policy))
+		assessments := make([]*ecosystem.Assessment, len(infos))
+		for i, info := range infos {
+			assessments[i] = &ecosystem.Assessment{Versions: info.Versions, Recommended: info.Recommended}
 		}
+		offer := model.ChooseAdd(first.adapter, assessments, policy)
+		if version = offer.Update; version == "" {
+			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", noAddVersion(name, policy, targets, infos, offer))
+		}
+	}
+	// The version must exist where each target installs from.
+	deprecated := false
+	for i, p := range targets {
+		info := infos[i]
 		if !versionPublished(info, p.adapter.Versioning(), version) {
-			cancel()
 			newest := ""
 			if len(info.Versions) > 0 {
 				newest = "; the newest is " + info.Versions[0].Version
@@ -139,13 +150,13 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 			return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s %s is not published in %s%s", name, version, where, newest)
 		}
 		for _, published := range info.Versions {
-			if c, ok := p.adapter.Versioning().Compare(published.Version, version); (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
+			if c, ok := p.adapter.Versioning().Compare(published.Version, version); !deprecated && (ok && c == 0 || published.Version == version) && published.Deprecated != "" {
 				warnings = append(warnings, fmt.Sprintf("%s %s is deprecated: %s", name, version, published.Deprecated))
+				deprecated = true
 				break
 			}
 		}
 	}
-	cancel()
 
 	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source)
 	if err != nil {
@@ -163,6 +174,43 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		pending.addName(p.project.Manifest, name, kinds[i])
 	}
 	return r.finishEcoEdit(inv, doc, plan, projects, warnings, pending), ExitSuccess
+}
+
+// noAddVersion says why policy picked no version of name to add to targets,
+// with the limit that stops it and what gets past it. infos is what each
+// target's registries list, judged for it.
+func noAddVersion(name string, policy updates.Policy, targets []*ecoProject, infos []ecosystem.PackageInfo, offer updates.Offer) string {
+	if offer.NoCommonVersion && len(targets) > 1 {
+		return fmt.Sprintf("the targets' registries share no version of %s; add it to one --file at a time", name)
+	}
+	if offer.Latest == "" || !offer.LatestCompat.Disqualifies() {
+		return fmt.Sprintf("no version of %s qualifies under the %s update target in the registries %s uses; pass --version", name, policy, ecoProjectName(targets[0]))
+	}
+	var limits []string
+	for i, p := range targets {
+		limit := model.PlatformLabel(p.project)
+		if limit == "" {
+			// The limit comes from elsewhere, such as a parent POM or
+			// another member of the workspace.
+			for _, pv := range infos[i].Versions {
+				if pv.Compat == ecosystem.Incompatible && pv.Reason != "" {
+					limit = strings.TrimSuffix(pv.Reason, ".")
+					break
+				}
+			}
+		}
+		if limit != "" {
+			limits = append(limits, ecoProjectName(p)+": "+limit)
+		}
+	}
+	what := ecoProjectName(targets[0])
+	if len(targets) > 1 {
+		what = "every target"
+	}
+	if len(limits) > 0 {
+		what += " (" + strings.Join(limits, "; ") + ")"
+	}
+	return fmt.Sprintf("found no version of %s that %s can use; --latest-stable adds %s anyway, or pass --version", name, what, offer.Latest)
 }
 
 // adoptable is the dependency of p named name that its adapter can adopt

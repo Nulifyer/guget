@@ -120,7 +120,8 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 // the project pins or has installed one, which then stays, marked. Under
 // a release-age limit (uv's exclude-newer, pip's uploaded-prior-to) it
 // leaves out the versions the tool would not install yet.
-// Pre-releases are marked. Times are PEP 700 upload times, the earliest
+// Pre-releases are marked, and each version is judged against the project's
+// requires-python as Assess judges it. Times are PEP 700 upload times, the earliest
 // file of each version. The description, authors, license, and links come
 // from PyPI's JSON API for a package on PyPI, and from the latest
 // version's core metadata (PEP 658) on any other index.
@@ -168,10 +169,14 @@ func (a *Adapter) packageInfo(ctx context.Context, project ecosystem.Project, na
 			}
 		}
 		pinned := a.pinnedVersions(project, name)
+		compat := func(Version) ecosystem.Compatibility { return ecosystem.CompatUnknown }
+		if python := a.rulesFor(project).python; python != nil {
+			compat = pythonCompat(page, *python)
+		}
 		for i := len(page.versions) - 1; i >= 0; i-- {
 			v := page.versions[i]
 			key := v.String()
-			pv := ecosystem.PublishedVersion{Version: v.raw, Published: uploaded[key], Prerelease: v.IsPrerelease()}
+			pv := ecosystem.PublishedVersion{Version: v.raw, Published: uploaded[key], Prerelease: v.IsPrerelease(), Compat: compat(v)}
 			if reason, yanked := page.yanked[key]; yanked {
 				if !pinned[key] {
 					continue
