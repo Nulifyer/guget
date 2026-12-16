@@ -18,9 +18,10 @@ func TestWrittenDuring(t *testing.T) {
 		{"within a clock step", -5 * time.Millisecond, true},
 		{"copied just before", -200 * time.Millisecond, false},
 		{"whole seconds, this second", -500 * time.Millisecond, true},
+		{"stamped by another clock", 5 * time.Hour, false},
 		{"whole seconds, long ago", -5500 * time.Millisecond, false},
 	} {
-		if got := writtenDuring(started.Add(test.offset).UnixNano(), started); got != test.want {
+		if got := writtenDuring(started.Add(test.offset).UnixNano(), started, started.Add(time.Second)); got != test.want {
 			t.Errorf("%s: %v, want %v", test.name, got, test.want)
 		}
 	}
