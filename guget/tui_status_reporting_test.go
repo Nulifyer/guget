@@ -350,6 +350,7 @@ func TestFailureTextLeadsWithWhatHappened(t *testing.T) {
 		want string
 	}{
 		{[]string{"npm error code EPERM", "npm error syscall open", "npm error Error: EPERM: operation not permitted, open 'package-lock.json'"}, "EPERM: operation not permitted, open 'package-lock.json'"},
+		{[]string{"npm error code EBUSY", "npm error syscall rename", `npm error path C:\w\node_modules\react`, `npm error dest C:\w\node_modules\.react-iwx`, "npm error errno -4082", "npm error EBUSY: resource busy or locked, rename"}, "EBUSY: resource busy or locked, rename"},
 		{[]string{"    Updating crates.io index", "error: failed to get `regex` as a dependency of package `indexer v0.1.0`"}, "failed to get `regex` as a dependency of package `indexer v0.1.0`"},
 		{[]string{"go: github.com/spf13/cobra@v1.10.2: no such host"}, "go: github.com/spf13/cobra@v1.10.2: no such host"},
 		{nil, "exit status 1"},
@@ -804,5 +805,27 @@ func TestRestoreSummaryKeepsTheSkippedScriptsNotice(t *testing.T) {
 	}
 	if got, _ := b.summary(now, 60); !strings.HasSuffix(got, "… in 12s · install scripts skipped; l for logs") || style.Width(got) > 60 {
 		t.Errorf("narrower summary %q", got)
+	}
+}
+
+// The status row keeps a project's name as written, names files within the
+// workspace by their relative path, and gives platforms of one ecosystem
+// only.
+func TestStatusTextNamesProjectsAndPlatforms(t *testing.T) {
+	msg := lockfilesRefreshedMsg{runs: 1, restores: 1, failed: 1, failedNames: []string{"mix-web " + timedOutText(20*time.Second)}}
+	if got := upperFirst(lockfileFailurePart(msg, true)); !strings.HasSuffix(got, ": mix-web") || !strings.Contains(got, "20s") {
+		t.Errorf("timed out restore: %q", got)
+	}
+
+	root := t.TempDir()
+	m := &App{projectDir: root}
+	err := fmt.Errorf("incomplete workspace discovery: project %s could not be parsed: EOF", filepath.Join(root, "src", "App.csproj"))
+	if got := m.reloadProblem(err); got != "project "+filepath.Join("src", "App.csproj")+" could not be parsed: EOF" {
+		t.Errorf("reload problem: %q", got)
+	}
+
+	plan := shownUpdatePlan{unusable: 3, platforms: []string{"go 1.21", ">=3.9"}, mixed: true}
+	if got := plan.riskText(); strings.Contains(got, "1.21") {
+		t.Errorf("mixed platforms: %q", got)
 	}
 }

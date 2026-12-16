@@ -413,7 +413,10 @@ func lockfileOutcome(msg lockfilesRefreshedMsg, status string, isErr bool) jobOu
 func lockfileFailurePart(msg lockfilesRefreshedMsg, names bool) string {
 	if msg.runs == 1 && len(msg.failedNames) == 1 {
 		name := msg.failedNames[0]
-		if strings.Contains(name, " timed out ") {
+		if target, after, ok := strings.Cut(name, " timed out "); ok {
+			if msg.restoring() {
+				return "Restore timed out " + after + ": " + target
+			}
 			return name
 		}
 		if msg.restoring() {
@@ -534,7 +537,7 @@ func toolErrorLine(tail []string, err error) string {
 		}
 		message := strings.TrimLeft(line[at+len("error"):], ": ")
 		// npm's header lines name a field, not the problem.
-		if field, _, _ := strings.Cut(message, " "); slices.Contains([]string{"code", "syscall", "path", "errno"}, field) {
+		if field, _, _ := strings.Cut(message, " "); slices.Contains([]string{"code", "syscall", "path", "dest", "errno"}, field) {
 			continue
 		}
 		if message = strings.TrimSpace(message); message != "" {

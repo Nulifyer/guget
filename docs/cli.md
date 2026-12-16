@@ -1383,9 +1383,10 @@ minutes unless the `tool-timeout` setting gives another; see
 with the processes it started, and counts as failed. On Linux and macOS a
 process that left the command's process group, as a daemon does, keeps
 running. The tools get no input,
-so a tool that waits for an answer fails instead of hanging; only `dotnet
-restore --interactive`, which `--interactive` asks for, reads the terminal to
-sign in.
+so a tool that reads an answer from it fails instead of hanging; only `dotnet
+restore --interactive`, which `--interactive` asks for, gets the terminal's
+input to sign in. A program that opens the terminal itself, as `ssh` does for
+a passphrase, can still ask there.
 
 ### NuGet turned off
 

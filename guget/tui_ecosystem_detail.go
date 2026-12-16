@@ -910,7 +910,8 @@ func (m *App) detailLockfiles(row packageRow, targets []string, lockOnly []bool,
 // an edit: "then r", "then R" for several, or the tool's own install when
 // guget runs none for them.
 func restoreKey(projects []*ecoProject, n int) string {
-	if steps := restoreRefreshes(projects, nil, nil); len(steps) > 0 && len(steps) >= n {
+	dotnet := len(projects) > 0 && projects[0].project.Ecosystem == ecosystem.NuGet
+	if steps := restoreRefreshes(projects, nil, nil); dotnet || len(steps) > 0 && len(steps) >= n {
 		key := "r"
 		if n > 1 {
 			key = "R"

@@ -152,6 +152,16 @@ func (m *App) awaitingWorkspace() bool {
 	return m.eco.loading && len(m.eco.projects) == 0
 }
 
+// reloadProblem is err for the status row: with the paths inside the
+// workspace relative to it, so the file's name and the reason fit.
+func (m *App) reloadProblem(err error) string {
+	text := strings.TrimPrefix(err.Error(), "incomplete workspace discovery: ")
+	if m.projectDir == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, strings.TrimSuffix(m.projectDir, string(filepath.Separator))+string(filepath.Separator), "")
+}
+
 func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.generation != m.workspaceGeneration {
 		return
@@ -161,7 +171,7 @@ func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
 		m.lastWalk = nil
-		m.setStatus("▲ Reload failed; fix files and Ctrl+R: "+msg.err.Error(), true)
+		m.setStatus("▲ Reload failed; fix files and Ctrl+R: "+m.reloadProblem(msg.err), true)
 		m.maybeStartQueuedReload()
 		return
 	}

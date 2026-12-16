@@ -595,7 +595,7 @@ When the last command ends, the status line has one summary of everything
 ```text
 ✓ Restored 5 projects in 14s
 ✗ Restore failed: Api.Tests.csproj · 2 of 3 restores failed (web, app) · restored 2 projects · l for logs
-✗ web timed out after 20s (tool-timeout setting) · restored 2 projects · l for logs
+✗ Restore timed out after 20s (tool-timeout setting): web · restored 2 projects · l for logs
 ```
 
 A failure leads the summary, before what worked, and a command that ran out
@@ -642,8 +642,9 @@ way, the status line says, for example, `✗ Restoring web timed out after
 setting, and the command's last output. To allow longer, run
 `guget config set tool-timeout 30m`. A command that fails adds the error line of its output, for example
 `✗ Restoring app failed (failed to get regex as a dependency); l for
-logs`. The commands get no input, so a tool that asks a question fails
-instead of waiting for an answer you cannot give.
+logs`. The commands get no input and no terminal, so a tool that asks a
+question fails instead of waiting for an answer you cannot give. On Windows a
+tool that asks on the console waits unseen instead: `Esc` stops it.
 
 ## Browse dependencies and release notes
 

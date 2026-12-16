@@ -64,6 +64,11 @@ type shownUpdatePlan struct {
 	// platforms ("net8.0").
 	majors, unusable int
 	platforms        []string
+	// platformsOf is the ecosystem the platforms belong to, and mixed is
+	// set when they belong to several: a Go version and a Python range
+	// side by side say nothing.
+	platformsOf ecosystem.ID
+	mixed       bool
 }
 
 type ecoCount struct {
@@ -144,6 +149,9 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		}
 		if compat == ecosystem.Incompatible {
 			plan.unusable++
+			eco := row.eco.project().project.Ecosystem
+			plan.mixed = plan.mixed || plan.platformsOf != "" && plan.platformsOf != eco
+			plan.platformsOf = eco
 			for _, ref := range row.eco.refs {
 				for _, platform := range ref.project.project.Platforms {
 					if !slices.Contains(plan.platforms, platform) {
@@ -199,7 +207,7 @@ func (p shownUpdatePlan) riskText() string {
 			verb = "does not support"
 		}
 		what := "what their projects declare"
-		if len(p.platforms) > 0 && len(p.platforms) <= 2 {
+		if !p.mixed && len(p.platforms) > 0 && len(p.platforms) <= 2 {
 			what = strings.Join(p.platforms, ", ")
 		}
 		parts = append(parts, fmt.Sprintf("%d %s %s", p.unusable, verb, what))
@@ -1251,9 +1259,11 @@ func (s *confirmShown) Render() string {
 	}
 	lines := []string{
 		overlayTitleLine(plan.question(), innerW),
-		styleSubtle.Render(truncate(m.countsText(plan.counts), innerW)),
-		styleSubtle.Render(truncate(target+", "+where, innerW)),
 	}
+	for _, line := range strings.Split(wordWrap(m.countsText(plan.counts), innerW), "\n") {
+		lines = append(lines, styleSubtle.Render(line))
+	}
+	lines = append(lines, styleSubtle.Render(truncate(target+", "+where, innerW)))
 	for _, line := range wrapParts(plan.riskText(), innerW) {
 		// Wrapped, not cut: the compatibility count follows the majors.
 		lines = append(lines, styleYellow.Render(line))
