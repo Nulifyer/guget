@@ -152,7 +152,7 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	if !m.canMutate() {
 		return nil
 	}
-	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope), Joint: true}, ecoKeyPick(useStable, pastHold))
+	up := chooseEcoUpdate(refs, model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
 	if len(up.edited) == 0 {
 		if sources := unansweredOf(refs); len(sources) > 0 && up.pinned == 0 {
 			return m.errorStatus(unansweredNote(row.name, sources))
@@ -261,7 +261,7 @@ func (m *App) updatePinsQuestion(row packageRow, useStable bool, scope actionSco
 	if version == "" || (!useStable && e.Update == "" && !pastHold && scope != scopeAll) || (!useStable && len(e.Blockers) > 0) {
 		return "", nil
 	}
-	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope), Joint: true}, ecoKeyPick(useStable, pastHold))
+	up := chooseEcoUpdate(m.ecoScopeRefs(e, scope), model.UpdateOptions{SkipPins: m.updateSkipsPins(scope)}, ecoKeyPick(useStable, pastHold))
 	if up.holdRefusal(m.relativePath) != "" {
 		return "", nil
 	}

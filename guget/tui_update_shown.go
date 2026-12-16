@@ -106,7 +106,7 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 			plan.unanswered++
 			continue
 		}
-		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true, Joint: true}, pick)
+		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
 		if len(up.edited) == 0 {
 			if up.pinned > 0 {
 				plan.pinned++
@@ -411,7 +411,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	}
 	pick := shownPick(plan.stable)
 	for _, row := range plan.rows {
-		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true, Joint: true}, pick)
+		up := chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, pick)
 		for _, note := range up.capped {
 			action.Note(logging.LevelWarn, row.name+": "+note)
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,14 +21,19 @@ type catalogAdapter struct {
 
 func (catalogAdapter) UpdateVersion(_ context.Context, p ecosystem.Project, i int, version string) (ecosystem.Update, error) {
 	dep := p.Dependencies[i]
-	change, err := edit.NewChange(dep.VersionOwner, []byte(dep.Spec), []byte(version))
+	before, err := os.ReadFile(dep.VersionOwner)
+	if err != nil {
+		return ecosystem.Update{}, err
+	}
+	after := strings.Replace(string(before), "\n"+dep.VersionRef+": "+dep.Spec, "\n"+dep.VersionRef+": "+version, 1)
+	change, err := edit.NewChange(dep.VersionOwner, before, []byte(after))
 	return ecosystem.Update{Changes: []edit.Change{change}}, err
 }
 
 func TestSharedCatalogEditIsPendingForEveryModule(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	catalog := filepath.Join(t.TempDir(), "libs.versions.toml")
-	mustWriteFile(t, catalog, "1.0.0")
+	mustWriteFile(t, catalog, "\na: 1.0.0\n")
 	adapter := catalogAdapter{versioningAdapter{v: npm.ExactVersioning{}}}
 	module := func(name string) *ecoProject {
 		dep := ecosystem.Dependency{Name: "g:a", Spec: "1.0.0", EffectiveSpec: "1.0.0", Resolved: "1.0.0", Source: "https://repo1.maven.org/maven2/",
@@ -50,10 +56,11 @@ func TestSharedCatalogEditIsPendingForEveryModule(t *testing.T) {
 	}
 }
 
-func TestTwoCatalogEntriesInOneFileUpdateOneAtATime(t *testing.T) {
+// Two entries of one shared file move in one press.
+func TestTwoCatalogEntriesInOneFileUpdateTogether(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	catalog := filepath.Join(t.TempDir(), "pnpm-workspace.yaml")
-	mustWriteFile(t, catalog, "1.0.0")
+	mustWriteFile(t, catalog, "\nreact: 1.0.0\nlegacy/react: 1.0.0\n")
 	adapter := catalogAdapter{versioningAdapter{v: npm.ExactVersioning{}}}
 	module := func(name, entry string) *ecoProject {
 		dep := ecosystem.Dependency{Name: "react", Spec: "1.0.0", EffectiveSpec: "1.0.0", Resolved: "1.0.0", Source: "https://registry.npmjs.org/",
@@ -76,7 +83,27 @@ func TestTwoCatalogEntriesInOneFileUpdateOneAtATime(t *testing.T) {
 	if !ok || result.err != nil || result.written != 1 {
 		t.Fatalf("result = %+v", result)
 	}
-	if !strings.Contains(result.summary, "press A again for 1 more") {
+	if strings.Contains(result.summary, "again") {
 		t.Errorf("summary = %q", result.summary)
+	}
+	if got, err := os.ReadFile(catalog); err != nil || string(got) != "\nreact: 2.0.0\nlegacy/react: 2.0.0\n" {
+		t.Errorf("catalog %q, %v", got, err)
+	}
+}
+
+// Declarations whose edits cannot be written together are not half written:
+// the first is, and the other is counted for another run.
+func TestUpdateLeavesConflictingEditsForAnotherRun(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "versions")
+	mustWriteFile(t, file, "\nshared: 1.0.0\n")
+	dep := ecosystem.Dependency{Name: "react", Spec: "1.0.0", VersionOwner: file, VersionRef: "shared"}
+	p := &ecoProject{adapter: catalogAdapter{}, project: ecosystem.Project{Manifest: file, Dependencies: []ecosystem.Dependency{dep, dep}}}
+	up := ecoUpdate{edited: []ecoRef{{p, 0}, {p, 1}}, versions: []string{"1.6.0", "1.0.5"}}
+	if err := up.makeChanges(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writes := up.writes()
+	if up.again != 1 || len(up.edited) != 1 || len(up.versions) != 1 || len(writes) != 1 || string(writes[0].After) != "\nshared: 1.6.0\n" {
+		t.Errorf("again %d, edited %v to %v, writes %+v", up.again, up.edited, up.versions, writes)
 	}
 }

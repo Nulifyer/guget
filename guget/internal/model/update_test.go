@@ -61,8 +61,8 @@ func TestChooseUpdate(t *testing.T) {
 		t.Errorf("without SkipPins: edited %v, pinned %d, skipped %d", c.Edited, c.Pinned, c.Skipped)
 	}
 
-	// Two declarations sharing one entry move once; a second entry in the
-	// same file waits for the next run.
+	// Two declarations sharing one entry move once, and a second entry in
+	// the same file moves with them.
 	a := project(npmAdapter, "a", with(dep("react", "^18.2.0", "18.2.0", npmjs), func(d *ecosystem.Dependency) {
 		d.Via, d.VersionRef, d.VersionOwner = ecosystem.ViaCatalog, "default", "/w/pnpm-workspace.yaml"
 	}))
@@ -72,8 +72,22 @@ func TestChooseUpdate(t *testing.T) {
 		p.Assessments = []ecosystem.Assessment{{Versions: versions(npmAdapter.v, "18.3.1", "18.2.0")}}
 	}
 	c = model.ChooseUpdate([]model.Ref{{Project: a}, {Project: b}, {Project: other}}, model.UpdateOptions{}, pick)
-	if len(c.Edited) != 1 || c.Again != 1 {
-		t.Errorf("edited %d, again %d", len(c.Edited), c.Again)
+	if len(c.Edited) != 2 || c.Edited[0].Project != a || c.Edited[1].Project != other || c.Again != 0 {
+		t.Errorf("edited %v, again %d", c.Edited, c.Again)
+	}
+
+	// Two lines of one file in one project both move; a project that lists
+	// the same file over adds nothing.
+	line := func(d *ecosystem.Dependency) { d.VersionOwner = "/w/package.json" }
+	twice := project(npmAdapter, "twice", with(dep("react", "18.2.0", "18.2.0", npmjs), line), with(dep("react", "18.2.0", "18.2.0", npmjs), line))
+	over := project(npmAdapter, "over", twice.Dependencies...)
+	for _, p := range []*model.Project{twice, over} {
+		one := ecosystem.Assessment{Versions: versions(npmAdapter.v, "18.3.1", "18.2.0")}
+		p.Assessments = []ecosystem.Assessment{one, one}
+	}
+	c = model.ChooseUpdate([]model.Ref{{Project: twice}, {Project: twice, Dep: 1}, {Project: over}, {Project: over, Dep: 1}}, model.UpdateOptions{}, pick)
+	if len(c.Edited) != 2 || c.Edited[0].Project != twice || c.Edited[1].Dep != 1 || c.Edited[1].Project != twice || c.Again != 0 {
+		t.Errorf("edited %v, again %d", c.Edited, c.Again)
 	}
 }
 

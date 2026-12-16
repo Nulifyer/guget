@@ -374,7 +374,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		m.updating = &updatingPackage{name: name, ecosystem: up.edited[0].project.project.Ecosystem, manifests: refManifests(up.edited)}
 	}
 	projects := m.eco.projects
-	skipped, loading, again, pinned, readOnly, capped := up.skipped, up.loading, up.again, up.pinned, up.readOnly, up.capped
+	skipped, loading, pinned, readOnly, capped := up.skipped, up.loading, up.pinned, up.readOnly, up.capped
 	// What a (or v) wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
@@ -398,7 +398,8 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// inside the declared spec waits for r: nothing runs a tool.
 		touched := touchedByUpdate(up.changeRefs, projects, nil)
 		hint := ecoLockfileHint(touched)
-		w := ecoWrite{changes: up.changes, moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
+		again := up.again
+		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
 			w.selects = name
 		}

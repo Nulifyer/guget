@@ -145,3 +145,27 @@ func TestUpdateOfOnePackageThatNeedsAnotherFirst(t *testing.T) {
 		t.Errorf("code %d, changes %+v: %s", code, doc.Changes, stderr)
 	}
 }
+
+// A package declared on several lines of one file moves on all of them in
+// one run: the pins in the manifest, and the range in the lockfile.
+func TestUpdateWritesEveryLineOfAFile(t *testing.T) {
+	for _, args := range [][]string{{"idna"}, nil} {
+		root := flaskProject(t, "==8.0.4")
+		manifest := filepath.Join(root, "pyproject.toml")
+		mustWriteFile(t, manifest, "[project]\nname = \"app\"\nversion = \"1.0\"\ndependencies = []\n\n[project.optional-dependencies]\na = [\"idna==3.0\"]\nb = [\"idna>=3.0\"]\nall = [\"idna==3.0\"]\n")
+		mustWriteFile(t, filepath.Join(root, "uv.lock"), "version = 1\n\n[[package]]\nname = \"idna\"\nversion = \"3.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n")
+		code, stdout, stderr := runHermetic(t, append(append([]string{"update"}, args...), "--all", "--include-pinned", "--project", root, "--format", "json")...)
+		doc := decodePlan(t, stdout)
+		var rows []string
+		for _, row := range doc.Changes {
+			rows = append(rows, row.Operation+" "+row.Package+" "+row.Version)
+		}
+		if want := []string{"update version idna 3.7", "update lockfile idna 3.7"}; code != ExitSuccess || !slices.Equal(rows, want) || strings.Contains(stderr, "share a file") {
+			t.Errorf("%v: code %d, changes %q: %s", args, code, rows, stderr)
+		}
+		data, err := os.ReadFile(manifest)
+		if err != nil || strings.Count(string(data), "idna==3.7") != 2 || !strings.Contains(string(data), "idna>=3.0") {
+			t.Errorf("%v: %v\n%s", args, err, data)
+		}
+	}
+}

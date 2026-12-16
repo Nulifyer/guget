@@ -37,8 +37,8 @@ type ecoUpdate struct {
 	// where their own would differ (model.UpdateChoice.Linked).
 	targets, linked []string
 	// skipped declarations are already at or past their target; loading
-	// ones have no assessment yet; again ones share a file another change
-	// already writes and need another run; readOnly ones cannot be edited.
+	// ones have no assessment yet; again ones cannot be written together
+	// with another change of their file and need another run; readOnly ones cannot be edited.
 	skipped, loading, again, readOnly int
 	// pinned are exact pins a bulk TUI update left behind their target.
 	pinned int
@@ -135,13 +135,11 @@ func leftBehind(name string, all, scope, edited []ecoRef, versions []string) (na
 // planEcoUpdate plans moving each declaration in refs to the version pick
 // returns for its row: empty leaves it alone, and loading reports that its
 // assessment has not arrived. Each declaration moves to its own target, so
-// one project's target is never written into another. A file is written by
-// one change only; a second entry in it (two named catalogs in one
-// pnpm-workspace.yaml) is counted in again, to be taken from the file as
-// written on the next run.
+// one project's target is never written into another.
 func planEcoUpdate(ctx context.Context, refs []ecoRef, pick model.UpdatePick) (ecoUpdate, error) {
 	up := chooseEcoUpdate(refs, model.UpdateOptions{}, pick)
-	return up, up.makeChanges(ctx)
+	err := up.makeChanges(ctx)
+	return up, err
 }
 
 // chooseEcoUpdate is the first half of planEcoUpdate: model.ChooseUpdate
@@ -337,7 +335,53 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
 			version: up.versions[i], lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: update.Commands})
 	}
+	up.leaveConflicts(func(ref ecoRef) []ecoRef {
+		refs := []ecoRef{ref}
+		for _, j := range joint[slices.Index(up.edited, ref)] {
+			refs = append(refs, up.edited[j])
+		}
+		return refs
+	})
 	return nil
+}
+
+// leaveConflicts leaves out, and counts in again, the declarations with a
+// planned change that cannot be written together with an earlier one of its
+// file. with are the declarations planned together with ref, itself
+// included.
+func (up *ecoUpdate) leaveConflicts(with func(ref ecoRef) []ecoRef) {
+	_, conflicts := edit.Merge(up.changes)
+	if len(conflicts) == 0 {
+		return
+	}
+	out := map[ecoRef]bool{}
+	for _, i := range conflicts {
+		for _, ref := range with(up.changeRefs[i]) {
+			out[ref] = true
+		}
+	}
+	up.again += len(out)
+	all := *up
+	up.edited, up.versions = nil, nil
+	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
+	for i, ref := range all.edited {
+		if !out[ref] {
+			up.edited, up.versions = append(up.edited, ref), append(up.versions, all.versions[i])
+		}
+	}
+	for i, ref := range all.changeRefs {
+		if !out[ref] {
+			up.changes, up.changeRefs = append(up.changes, all.changes[i]), append(up.changeRefs, ref)
+			up.changeVersions = append(up.changeVersions, all.changeVersions[i])
+		}
+	}
+}
+
+// writes are the planned changes as one transaction takes them: one for
+// each file, with every edit of it.
+func (up *ecoUpdate) writes() []edit.Change {
+	merged, _ := edit.Merge(up.changes)
+	return merged
 }
 
 // touchedByUpdate returns the projects whose lockfiles an update changes:

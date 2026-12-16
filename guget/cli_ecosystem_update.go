@@ -178,7 +178,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	for i, change := range up.changes {
 		dep := up.changeRefs[i].project.project.Dependencies[up.changeRefs[i].index]
-		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path})
+		row := nuget.PlanRow{Operation: "update version", Package: dep.Name, Version: up.changeVersions[i], Path: change.Path}
+		// Two lines of one file moving to one version are one row.
+		if !slices.Contains(doc.Changes, row) {
+			doc.Changes = append(doc.Changes, row)
+		}
 	}
 	// A move inside the declared spec changes the lockfile alone; list it
 	// once per lockfile and version.
@@ -215,7 +219,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	doc.Skipped = up.skipped + len(up.pins)
 	pending := pendingChanges{}
 	touched := touchedByUpdate(up.changeRefs, projects, pending.add)
-	plan, notes := r.ecoMutationPlan(doc, args, up.changes, up.moves, touched, projects, pending, partial)
+	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, pending, partial)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)

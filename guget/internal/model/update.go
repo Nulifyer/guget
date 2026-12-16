@@ -25,11 +25,6 @@ type UpdateOptions struct {
 	Exact bool
 	// Policy is the update-target policy for projects that name none.
 	Policy updates.Policy
-	// Joint writes every declaration of a project that shares one file,
-	// each with its own version, when the adapter can write them in one
-	// change (ecosystem.JointUpdater): a package defined once per group of
-	// target frameworks. Otherwise the second of them is counted in Again.
-	Joint bool
 	// Downgrade lets the pick name a version older than a declaration's
 	// own: one the user chose (v, --version). Otherwise a declaration is
 	// never moved down; it stays where it is.
@@ -60,8 +55,8 @@ type UpdateChoice struct {
 	UnchangedVersions []string
 	// Loading declarations have no assessment yet.
 	Loading int
-	// Again declarations share a file another move already writes (two
-	// named catalogs in one pnpm-workspace.yaml) and need another run.
+	// Again declarations share a file another move already writes, and
+	// cannot be written with it (together): they need another run.
 	Again int
 	// ReadOnly declarations cannot be edited; ReadOnlyReason is the
 	// adapter's reason for the first one.
@@ -85,11 +80,12 @@ type UpdateChoice struct {
 // ChooseUpdate picks each declaration's target with pick, from the
 // declaration's own row, so one project's target is never written into
 // another, except that projects linked by project references share the
-// newest version they all can use (refTargets). A file is written by one move only: a second entry in it is
-// counted in Again, to be taken from the file as written on the next run.
+// newest version they all can use (refTargets). Every entry of a file
+// moves, each once: a declaration that shares an entry with an earlier one
+// moves with it.
 func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice {
 	var c UpdateChoice
-	owners := make(map[string]Ref)
+	owners := make(map[string][]Ref)
 	plan := refTargets(refs, opts.Policy, pick, opts.SkipPins)
 	targets, loads, shared := plan.targets, plan.loading, plan.shared
 	for i, by := range plan.capped {
@@ -151,18 +147,15 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 			c.UnchangedVersions = append(c.UnchangedVersions, row.At())
 			continue
 		}
-		if first, written := owners[dep.VersionOwner]; written {
-			if !SameEntry(dep, first.Dependency()) {
-				if !opts.Joint || !jointly(first, ref) {
-					c.Again++
-					continue
-				}
-			} else {
-				continue
-			}
-		} else {
-			owners[dep.VersionOwner] = ref
+		written := owners[dep.VersionOwner]
+		if slices.ContainsFunc(written, func(w Ref) bool { return sameEntry(w, ref) }) {
+			continue
 		}
+		if slices.ContainsFunc(written, func(w Ref) bool { return !together(w, ref) }) {
+			c.Again++
+			continue
+		}
+		owners[dep.VersionOwner] = append(written, ref)
 		if !slices.Contains(c.Targets, target) {
 			c.Targets = append(c.Targets, target)
 		}
@@ -175,12 +168,16 @@ func ChooseUpdate(refs []Ref, opts UpdateOptions, pick UpdatePick) UpdateChoice 
 	return c
 }
 
-// jointly reports whether a and b, two declarations written in one file,
-// can be written in one change: definitions of one package in one project
-// for different target frameworks, by an ecosystem.JointUpdater.
-func jointly(a, b Ref) bool {
-	_, ok := a.Project.Adapter.(ecosystem.JointUpdater)
-	return ok && a.Project == b.Project && a.Dependency().Condition != "" && b.Dependency().Condition != "" &&
+// together reports whether a and b, two entries of one file, can be
+// written in one update. An edit of one line joins the edits of others
+// (edit.Merge). An ecosystem.JointUpdater's edits of one entry can reach
+// others, so it writes only definitions of one package in one project for
+// different target frameworks, and writes those in one change.
+func together(a, b Ref) bool {
+	if _, joint := a.Project.Adapter.(ecosystem.JointUpdater); !joint {
+		return true
+	}
+	return a.Project == b.Project && a.Dependency().Condition != "" && b.Dependency().Condition != "" &&
 		SamePackage(a.Project.Ecosystem, a.Dependency().Name, b.Dependency().Name)
 }
 
@@ -201,17 +198,21 @@ func (r *Row) At() string {
 	return r.Dep.Spec
 }
 
-// SameEntry reports whether two declarations take their version from the
-// same place: one shared entry, or the same line.
-func SameEntry(a, b ecosystem.Dependency) bool {
-	if a.VersionOwner != b.VersionOwner {
-		return false
+// sameEntry reports whether a and b, two declarations written in one file,
+// take their version from the same place: one shared entry, or the same
+// line.
+func sameEntry(a, b Ref) bool {
+	da, db := a.Dependency(), b.Dependency()
+	if da.VersionRef != "" || db.VersionRef != "" {
+		return da.Via == db.Via && da.VersionRef == db.VersionRef
 	}
-	if a.VersionRef != "" || b.VersionRef != "" {
-		return a.Via == b.Via && a.VersionRef == b.VersionRef
+	if _, joint := a.Project.Adapter.(ecosystem.JointUpdater); joint {
+		return true
 	}
-	// A file listed twice, as a workspace member and through its root.
-	return true
+	// One project lists each line once: two npm dependency groups, two
+	// Python extras. Another project lists the same file's lines over, as
+	// two requirements files that include a third do.
+	return a.Project != b.Project
 }
 
 // SamePackage reports whether two names of id's ecosystem are one
