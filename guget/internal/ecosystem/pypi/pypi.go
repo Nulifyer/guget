@@ -101,6 +101,11 @@ type Adapter struct {
 	// rules holds, by manifest, how each loaded project's tool picks
 	// versions.
 	rules map[string]projectRules
+	// limits holds, by manifest, what may keep a project's updates from
+	// resolving (Blockers).
+	limits map[string]*projectLimits
+	// loaded holds, by manifest, the projects the last Loads found.
+	loaded map[string]ecosystem.Project
 	// meta holds package metadata documents by request.
 	meta *fetch.Cache[[]byte]
 }
@@ -139,7 +144,7 @@ func New(opts Options) *Adapter {
 		plans: map[string][]indexRef{}, meta: fetch.NewCache[[]byte](pageTTL),
 		indexAuth: map[string]indexAuth{}, refused: map[string]bool{}, flat: map[string]string{}, ignoreCodes: map[string][]int{},
 		keyrings: fetch.NewCache[keyringAnswer](pageTTL), keyringCmd: opts.Keyring,
-		flatPages: fetch.NewCache[*simpleDoc](pageTTL), rules: map[string]projectRules{},
+		flatPages: fetch.NewCache[*simpleDoc](pageTTL), rules: map[string]projectRules{}, limits: map[string]*projectLimits{}, loaded: map[string]ecosystem.Project{},
 	}
 	a.pages.Keep = isNotFound
 	if a.index == "" {
@@ -541,6 +546,11 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		project.Inputs = uniquePaths(append(inputs, a.configInputs(project.Tool)...))
 		projects = append(projects, project)
 	}
+	a.mu.Lock()
+	for _, project := range projects {
+		a.loaded[project.Manifest] = project
+	}
+	a.mu.Unlock()
 	return projects, warnings
 }
 
@@ -563,7 +573,7 @@ type depContext struct {
 type guessKey struct{ manifest, name, source string }
 
 func (a *Adapter) dependency(d decl, owner string, ctx depContext) ecosystem.Dependency {
-	dep := ecosystem.Dependency{Name: d.name, Kind: d.kind, Spec: d.spec, EffectiveSpec: d.spec, VersionOwner: owner}
+	dep := ecosystem.Dependency{Name: d.name, Kind: d.kind, Spec: d.spec, EffectiveSpec: d.spec, VersionOwner: owner, Condition: d.marker}
 	reason, local, index := d.reason, d.local, ""
 	// A git, path, or URL requirement cannot be rewritten, but its line can
 	// be deleted.

@@ -27,7 +27,8 @@ type decl struct {
 	// pinned is a requirements-file ==X line's version, which pip-compile
 	// output uses as a lock.
 	pinned string
-	// marker is a requirements line's environment marker.
+	// marker is when the requirement applies: its environment marker, or
+	// Poetry's markers, python, and platform keys.
 	marker string
 	// loc is where the declaration sits in a pyproject.toml: the path of
 	// its array element, or of its Poetry key.
@@ -366,6 +367,16 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 			}
 		}
 		d.source = keys["source"]
+		var conditions []string
+		for _, key := range []string{"markers", "python", "platform"} {
+			if value := keys[key]; value != "" {
+				if key != "markers" {
+					value = key + " " + value
+				}
+				conditions = append(conditions, value)
+			}
+		}
+		d.marker = strings.Join(conditions, " and ")
 		switch {
 		case multiple:
 			// Constraints chosen by marker: the union describes what may
@@ -424,7 +435,7 @@ func pyprojectDecls(scalars []toml.Value, hasProjectDeps bool) ([]decl, []string
 // offset body, or -1 when it cannot be located.
 func pep508Decl(text, kind string, body int) (decl, error) {
 	r, err := parseRequirement(text)
-	d := decl{name: r.name, kind: kind, spec: r.spec, url: r.url}
+	d := decl{name: r.name, kind: kind, spec: r.spec, url: r.url, marker: r.marker}
 	if err != nil {
 		d.reason = fmt.Sprintf("%q is not a requirement guget understands", text)
 		return d, err

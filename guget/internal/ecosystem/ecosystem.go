@@ -398,6 +398,9 @@ type Adapter interface {
 type Detail struct {
 	// Successor replaces Assessment.Successor.
 	Successor string
+	// Limits says that what the adapter's Blockers and Limits answer for
+	// any dependency of its project may have changed; one per project will do.
+	Limits bool
 }
 
 // Followup is an Adapter that can learn some details after Assess has
@@ -423,6 +426,21 @@ type followupsKey struct{}
 // WithFollowups marks ctx for an Assess whose caller runs Followups next.
 func WithFollowups(ctx context.Context) context.Context {
 	return context.WithValue(ctx, followupsKey{}, true)
+}
+
+type advisoriesKey struct{}
+
+// WithAdvisoriesOnly marks ctx for an Assess whose caller uses only the
+// advisories: a second pass over the versions still installed. The adapter
+// need not look for more, and what an earlier pass learned stands.
+func WithAdvisoriesOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, advisoriesKey{}, true)
+}
+
+// AdvisoriesOnly reports whether ctx was marked by WithAdvisoriesOnly.
+func AdvisoriesOnly(ctx context.Context) bool {
+	marked, _ := ctx.Value(advisoriesKey{}).(bool)
+	return marked
 }
 
 // FollowsUp reports whether ctx was marked by WithFollowups.
@@ -742,7 +760,8 @@ type UnusablePlatforms interface {
 // dependencies, which other packages a project must update before it can
 // take that version: NuGet compares a version's dependency group for each
 // target framework with the project's own requests, and npm a version's
-// peerDependencies with the project's declarations. It also knows the
+// peerDependencies with the project's declarations, and Python a version's
+// requirements, in a project whose tool resolves it as a whole. It also knows the
 // installed packages whose own dependencies cap the version: NuGet's
 // AutoFixture.AutoNSubstitute 4.18.1 allows NSubstitute < 6.0.0 only. guget's update refuses
 // such a version until they are updated, and marks the row [deps].
@@ -756,7 +775,8 @@ type UpdateBlockers interface {
 
 // UpdateLimiter is an UpdateBlockers adapter that tells apart the
 // blockers no version lifts: another installed package's dependency
-// range allows only older versions (Blocker.Limit). u then takes the
+// range allows only older versions, or the version needs one the project's
+// own requirement on another package rules out (Blocker.Limit). u then takes the
 // newest version below the limit, as it stays inside a hold, rather than
 // waiting for a move that cannot come.
 type UpdateLimiter interface {

@@ -64,6 +64,11 @@ func blockerConflict(b model.Blocker) string {
 	if b.Stays {
 		return fmt.Sprintf("%s references it and stays at %s %s", filepath.Base(b.Project), b.Name, b.Requested)
 	}
+	if b.OwnPin() {
+		// The package's own declaration, in this project or another that
+		// resolves with it.
+		return fmt.Sprintf("%s pins %s to %s", filepath.Join(filepath.Base(filepath.Dir(b.Project)), filepath.Base(b.Project)), b.Name, b.Requested)
+	}
 	if b.Minimum == "" && b.Limit != "" {
 		return fmt.Sprintf("%s %s allows %s only (%s)", b.Name, b.Requested, b.Limit, filepath.Base(b.Project))
 	}

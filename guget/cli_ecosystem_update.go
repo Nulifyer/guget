@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,6 +131,16 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	if refusal := up.holdRefusal(rel); refusal != "" {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s", refusal)
+	}
+	if latest && !useStable && r.collectMoves == nil {
+		// A run of several updates has settled this (settleEcoBulk).
+		moving, projectOf := modelRefs(up.edited)
+		ws := &model.Workspace{Projects: slices.Collect(maps.Keys(projectOf))}
+		for _, need := range model.SettleBulk(model.BulkMovesOf(ws, moving, up.versions)) {
+			if need != nil {
+				return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %s; or pass --version to write the version anyway", blockerConflict(*need))
+			}
+		}
 	}
 	if !latest {
 		pickWarnings, ok := assessToolPicks(ctx, inv, packageID, up)

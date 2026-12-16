@@ -428,6 +428,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		var notes []string
 		ecoHeld, notes = settleEcoBulk(ecoMoves)
 		warnings = append(warnings, notes...)
+		warnings = append(warnings, ecoLimitNotes(listed, ecoMoves, ecoHeld)...)
 	}
 	ecoNarrowed := map[string]bool{}
 	for i, l := range ecoMoves {
@@ -991,6 +992,50 @@ func settleEcoBulk(moves []ecoListed) ([]*model.Blocker, []string) {
 		notes = append(notes, fmt.Sprintf("%s (%s) left unchanged in %s: %s", moves[i].row.Package, moves[i].row.Ecosystem, moves[i].row.Project, blockerConflict(*need)))
 	}
 	return held, notes
+}
+
+// ecoLimitNotes say, for each declaration of listed that another package
+// keeps below the version the update target would take (model.Row.Limits),
+// which version was passed over and why, as cappedMoveNotes do for NuGet.
+// moves are the rows the run moves, and held what holds each back.
+func ecoLimitNotes(listed, moves []ecoListed, held []*model.Blocker) []string {
+	// The projects of a workspace often share a limit: one line names them.
+	type note struct {
+		format   string // with the projects as its one argument
+		projects []string
+	}
+	var notes []*note
+	for _, l := range listed {
+		if !l.row.Direct || !l.row.EditSupported || l.model == nil || l.model.Offer.Capped == "" || len(l.model.Limits) == 0 {
+			continue
+		}
+		at := slices.IndexFunc(moves, func(m ecoListed) bool { return m.model == l.model })
+		if at >= 0 && held[at] != nil {
+			continue // the run says what holds it back
+		}
+		verbatim := func(s string) string { return strings.ReplaceAll(s, "%", "%%") }
+		what, reason := verbatim(l.row.Package+" ("+l.row.Ecosystem+")"), verbatim(blockerConflict(l.model.Limits[0]))
+		format := what + " left unchanged in %s: " + reason
+		if at >= 0 && l.model.Update != "" {
+			format = what + " stops at " + verbatim(l.model.Update) + " in %s, not " + verbatim(l.model.Offer.Capped) + ": " + reason
+		}
+		n := slices.IndexFunc(notes, func(n *note) bool { return n.format == format })
+		if n < 0 {
+			notes, n = append(notes, &note{format: format}), len(notes)
+		}
+		if !slices.Contains(notes[n].projects, l.row.Project) {
+			notes[n].projects = append(notes[n].projects, l.row.Project)
+		}
+	}
+	out := make([]string, len(notes))
+	for i, n := range notes {
+		where := strings.Join(n.projects, ", ")
+		if len(n.projects) > 3 {
+			where = fmt.Sprintf("%d projects", len(n.projects))
+		}
+		out[i] = fmt.Sprintf(n.format, where)
+	}
+	return out
 }
 
 // plannedDefinition is the version an update without PACKAGE settled for

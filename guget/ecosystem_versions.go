@@ -54,7 +54,7 @@ func assessRequested(ctx context.Context, adapter ecosystem.Adapter, projects []
 		installed[i] = make([][]ecosystem.Advisory, len(project.Dependencies))
 	}
 	at := 0
-	for _, result := range ecosystem.AssessAll(ctx, adapter, behindProjects) {
+	for _, result := range ecosystem.AssessAll(ecosystem.WithAdvisoriesOnly(ctx), adapter, behindProjects) {
 		for _, a := range result {
 			i, j := behindAt[at][0], behindAt[at][1]
 			at++

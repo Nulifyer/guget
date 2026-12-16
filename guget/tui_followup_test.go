@@ -17,6 +17,7 @@ type followingAdapter struct {
 	ecosystem.Adapter
 	marked  atomic.Bool
 	release chan struct{}
+	detail  ecosystem.Detail
 }
 
 func (f *followingAdapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, a ecosystem.Assessment)) {
@@ -36,15 +37,31 @@ func (f *followingAdapter) Followups(ctx context.Context, projects []ecosystem.P
 	}
 	for i, p := range projects {
 		for j := range p.Dependencies {
-			emit(i, j, ecosystem.Detail{Successor: "left-pad-next 3.0.0"})
+			emit(i, j, f.detail)
 		}
 	}
 }
 
-// A detail an adapter learns after the load reaches the row without a
-// reload, and the load does not wait for it: the footer's count ends
-// with the answers, and the detail arrives later.
-func TestDetailLearnedAfterTheLoadReachesTheRow(t *testing.T) {
+// limitingAdapter is a followingAdapter that limits every package below
+// 2.0.0 once the test releases its detail.
+type limitingAdapter struct{ *followingAdapter }
+
+func (l limitingAdapter) Limits(p ecosystem.Project, _ int, to ecosystem.PublishedVersion) []ecosystem.Blocker {
+	select {
+	case <-l.release:
+		if to.Version == "2.0.0" {
+			return []ecosystem.Blocker{{Dep: -1, Project: p.Manifest, Name: "other", Requested: "1.0.0", Limit: "left-pad <2.0.0"}}
+		}
+	default:
+	}
+	return nil
+}
+
+// loadFollowing loads a project that declares left-pad ^1.0.0 with npm's
+// adapter wrapped as wrap makes it, and returns pump, which runs the app
+// until done.
+func loadFollowing(t *testing.T, following *followingAdapter, wrap func(*followingAdapter) ecosystem.Adapter) (*App, func(what string, done func() bool)) {
+	t.Helper()
 	m, messages, project := newActionTestApp(t, "")
 	root := filepath.Dir(project)
 	manifest := filepath.Join(root, "web", "package.json")
@@ -53,11 +70,10 @@ func TestDetailLearnedAfterTheLoadReachesTheRow(t *testing.T) {
 	if err := os.Chtimes(manifest, old, old); err != nil {
 		t.Fatal(err)
 	}
-	following := &followingAdapter{release: make(chan struct{})}
 	for i, adapter := range m.eco.adapters {
 		if adapter.ID() == ecosystem.NPM {
 			following.Adapter = adapter
-			m.eco.adapters[i] = following
+			m.eco.adapters[i] = wrap(following)
 		}
 	}
 	if following.Adapter == nil {
@@ -76,19 +92,27 @@ func TestDetailLearnedAfterTheLoadReachesTheRow(t *testing.T) {
 			}
 		}
 	}
-	successor := func() string {
-		if p := m.npmProject(); p != nil && len(p.assessments) == 1 {
-			return p.assessments[0].Successor
-		}
-		return ""
-	}
-
 	m.HandleEvent(reloadRequestedMsg{reason: "disk changes detected"})
 	pump("the load", func() bool {
 		p := m.npmProject()
 		return !m.ctx.Reloading && !m.eco.loading && p != nil && len(p.assessments) == 1 && p.stale == nil &&
 			m.ctx.LoadingDone >= m.ctx.LoadingTotal
 	})
+	return m, pump
+}
+
+// A detail an adapter learns after the load reaches the row without a
+// reload, and the load does not wait for it: the footer's count ends
+// with the answers, and the detail arrives later.
+func TestDetailLearnedAfterTheLoadReachesTheRow(t *testing.T) {
+	following := &followingAdapter{release: make(chan struct{}), detail: ecosystem.Detail{Successor: "left-pad-next 3.0.0"}}
+	m, pump := loadFollowing(t, following, func(f *followingAdapter) ecosystem.Adapter { return f })
+	successor := func() string {
+		if p := m.npmProject(); p != nil && len(p.assessments) == 1 {
+			return p.assessments[0].Successor
+		}
+		return ""
+	}
 	if !following.marked.Load() {
 		t.Error("Assess ran without the Followups mark")
 	}
@@ -103,5 +127,23 @@ func TestDetailLearnedAfterTheLoadReachesTheRow(t *testing.T) {
 	m.selectPackageByName("left-pad")
 	if row := selectedRow(m); row.eco == nil || row.eco.Assessment == nil || row.eco.Assessment.Successor != "left-pad-next 3.0.0" {
 		t.Fatalf("the row does not show the detail: %+v", row.eco)
+	}
+}
+
+// What limits an update may be learned after the load too: the row stops
+// offering the version it rules out.
+func TestLimitLearnedAfterTheLoadReachesTheRow(t *testing.T) {
+	following := &followingAdapter{release: make(chan struct{}), detail: ecosystem.Detail{Limits: true}}
+	m, pump := loadFollowing(t, following, func(f *followingAdapter) ecosystem.Adapter { return limitingAdapter{f} })
+	m.selectProjectByKey(ecoProjectKey(m.npmProject()))
+	m.rebuildPackageRows()
+	m.selectPackageByName("left-pad")
+	if row := selectedRow(m); row.eco == nil || row.eco.Update != "2.0.0" {
+		t.Fatalf("before: %+v", row.eco)
+	}
+	close(following.release)
+	pump("the limit", func() bool { row := selectedRow(m); return row.eco != nil && row.eco.Update != "2.0.0" })
+	if row := selectedRow(m); len(row.eco.Limits) != 1 || row.eco.Offer.Capped != "2.0.0" {
+		t.Errorf("after: limits %+v, capped %q", row.eco.Limits, row.eco.Offer.Capped)
 	}
 }

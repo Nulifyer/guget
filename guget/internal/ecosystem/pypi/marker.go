@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -218,4 +219,77 @@ func (p *markerParser) comparison() (string, bool) {
 		return "in", true
 	}
 	return "", false
+}
+
+// truth is whether a marker holds in every environment of a project.
+type truth int
+
+const (
+	maybe truth = iota // in some of them, or not known
+	yes
+	no
+)
+
+// holds reports whether marker holds in every environment of a project
+// whose lowest supported Python is python (nil when it states none). Only
+// comparisons of the Python version are judged; any other may go either
+// way. An empty marker always holds.
+func holds(marker string, python *Version) truth {
+	marker = strings.TrimSpace(marker)
+	if marker == "" {
+		return yes
+	}
+	p := &markerParser{s: marker}
+	node, ok := p.or()
+	if p.skip(); !ok || p.i != len(p.s) {
+		return maybe
+	}
+	return node.holds(python)
+}
+
+func (n *markerNode) holds(python *Version) truth {
+	switch n.op {
+	case "and", "or":
+		// One no settles an "and", one yes an "or".
+		settles, result := no, yes
+		if n.op == "or" {
+			settles, result = yes, no
+		}
+		for _, c := range n.children {
+			switch t := c.holds(python); t {
+			case settles:
+				return settles
+			case maybe:
+				result = maybe
+			}
+		}
+		return result
+	}
+	op, value, short := n.cmp, n.rhs, n.lhs == "python_version"
+	switch {
+	case n.lhs == "python_version" || n.lhs == "python_full_version":
+	case n.rhs == "python_version" || n.rhs == "python_full_version":
+		value, short = n.lhs, n.rhs == "python_version"
+		op = map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
+	default:
+		return maybe
+	}
+	bound, err := ParseVersion(value)
+	if python == nil || err != nil {
+		return maybe
+	}
+	lowest := *python
+	if short {
+		// python_version is the major and minor version alone.
+		release := append(append([]int{}, lowest.release...), 0)[:2]
+		lowest, _ = ParseVersion(strconv.Itoa(release[0]) + "." + strconv.Itoa(release[1]))
+	}
+	c := CompareVersions(lowest, bound)
+	switch {
+	case op == ">=" && c >= 0, op == ">" && c > 0, op == "!=" && c > 0:
+		return yes
+	case op == "<" && c >= 0, op == "<=" && c > 0, op == "==" && c > 0:
+		return no
+	}
+	return maybe
 }

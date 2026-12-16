@@ -203,8 +203,10 @@ func TestAssessKeepsPrivateNamesPrivate(t *testing.T) {
 	if out[2].AdvisoryErr != "not checked: this project also installs from corp.test" || latestFor(out[2]) != "1.0" || out[2].Source != DefaultIndex {
 		t.Errorf("unlocked = %+v", out[2])
 	}
-	if public.count("corp-utils") != 0 {
-		t.Error("the private package was looked up on PyPI")
+	for asked := range public.hits {
+		if strings.Contains(asked, "corp-utils") {
+			t.Errorf("PyPI was asked for %s", asked)
+		}
 	}
 	if private.count("unlocked") != 1 || private.count("requests") != 0 {
 		t.Errorf("private index hits: unlocked %d, requests %d", private.count("unlocked"), private.count("requests"))

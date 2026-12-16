@@ -1118,10 +1118,13 @@ func (m *App) handleEcosystemDetail(msg ecosystemDetailMsg) {
 		return
 	}
 	a := &p.assessments[msg.dep]
-	if a.Err != "" || msg.detail.Successor == "" || a.Successor == msg.detail.Successor {
+	named := msg.detail.Successor != "" && a.Successor != msg.detail.Successor
+	if a.Err != "" || !named && !msg.detail.Limits {
 		return
 	}
-	a.Successor = msg.detail.Successor
+	if named {
+		a.Successor = msg.detail.Successor
+	}
 	m.refreshRowsKeepingSelection()
 }
 

@@ -116,6 +116,11 @@ type Blocker struct {
 	Stays bool
 }
 
+// OwnPin reports whether the limit is another declaration of the package
+// that would move: its own range, in this project or one that resolves
+// with it.
+func (b Blocker) OwnPin() bool { return b.Limit != "" && b.Limit == b.Name+" "+b.Requested }
+
 // Row is one package in a list: one dependency of a project, or in All
 // Projects every declaration of the package by name.
 type Row struct {

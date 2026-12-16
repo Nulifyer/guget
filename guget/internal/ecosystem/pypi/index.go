@@ -511,7 +511,13 @@ func mergePages(pages []*projectPage) *projectPage {
 }
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
-	ecosystem.EmitAll(a.assessAll(ctx, projects), emit)
+	out := a.assessAll(ctx, projects)
+	if !ecosystem.FollowsUp(ctx) && !ecosystem.AdvisoriesOnly(ctx) {
+		wait, cancel := context.WithTimeout(ctx, limitsWait)
+		a.learnLimits(wait, projects, out)
+		cancel()
+	}
+	ecosystem.EmitAll(out, emit)
 }
 
 // assessAll is Assess's answers for every dependency at once: result[i][j]

@@ -583,6 +583,10 @@ version it gets through the reference (NU1605): `Db left unchanged in
 M.csproj: S6.csproj references it and stays at Db 1.0.0`. With
 `--latest-stable` nothing is held back.
 
+npm packages with peer dependencies, and Python projects with a uv, Poetry, or
+PDM lockfile, are settled the same way. See
+[What the rest of the project allows](ecosystems/python.md#what-the-rest-of-the-project-allows).
+
 Guget plans and writes one package at a time, as `update PACKAGE` would, and
 the result document holds every change. When one package fails, for example
 because its edit is refused, a warning names it and the others still go on;

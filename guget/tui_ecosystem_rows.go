@@ -149,6 +149,9 @@ func (r *ecoRow) notOfferedWhy() string {
 		// Another installed package allows nothing newer.
 		var names []string
 		for _, b := range r.Limits {
+			if b.OwnPin() {
+				return "within " + b.Requested
+			}
 			if !slices.Contains(names, b.Name) {
 				names = append(names, b.Name)
 			}

@@ -395,14 +395,50 @@ and Poetry choose versions:
   `guget list --metadata`, `updateTargetCompatibility` is `compatible` when
   the update target's `Requires-Python` admits that Python, and `null` when
   the version states none or the project gives no Python.
+- In a project with a uv, Poetry, or PDM lockfile, `u` also leaves out
+  versions the rest of the project rules out. See
+  [What the rest of the project allows](#what-the-rest-of-the-project-allows).
 - `a` offers the newest final release that is not yanked, and ignores the
-  requirement and the project's Python. A requirement written at a
+  requirement, the project's Python, and the rest of the project. A requirement written at a
   prerelease follows prereleases as for `u`. When `u` offers a newer
   version than that, `a` writes the same version as `u`.
 - With `update-target` set to `stable`, `u` writes what `a` does. See
   [update target](../settings.md#update-target).
 - An installed version that was yanked is marked deprecated, with the
   reason.
+
+### What the rest of the project allows
+
+uv, Poetry, and PDM resolve everything a project declares together, and
+refuse an update that no set of versions fits. Guget reads what the newer
+versions and the locked packages require, and checks an update against them
+before it offers it:
+
+| The update | What `u` does |
+| --- | --- |
+| needs a version of another package that your own range rules out: flask 3.0.3 needs `click>=8.1.3`, and the project has `click>=8.0,<8.1` | offers the newest flask that the range allows, or nothing |
+| goes past what a locked package allows, and no newer version of that package allows more: sphinx-rtd-theme needs `docutils<0.22` | offers the newest docutils it allows, or nothing |
+| goes past a range that the project, or another member of the uv workspace, pins the same package to: `ruff~=0.13.1` in one member and `ruff>=0.13` in another | offers the newest ruff inside the range, or nothing |
+| needs a package moved that can move: the project has `click==8.0.4` | marks the row `[deps]` and names the package to update first |
+
+`Ctrl+U` and `guget update --all` move both packages in the last case, and
+`--all` prints a line for each update they leave out:
+
+```text
+flask (pypi) left unchanged in app: click >=8.0,<8.1 allows flask <2.3.3 only (pyproject.toml)
+```
+
+`guget update flask` alone exits 4 and names the package to update first.
+`a`, `--latest-stable`, and `--version` write the version anyway.
+
+Guget leaves out only what is certain. A requirement for some platforms or
+extras, a package that `override-dependencies`, `dependency-metadata`, or
+PDM's `resolution.overrides` replaces, a project with uv `conflicts`, and a
+package whose index does not give its requirements never hold an update
+back. Nor does a conflict that runs through several packages. The tool then
+decides during the restore, and Guget reports what it refused. pip
+requirements files are not checked, because pip resolves them only when it
+installs.
 
 A project can refuse releases newer than a date, and Guget leaves those
 versions out of what `u` and `a` offer and out of the version list, as the
@@ -523,6 +559,8 @@ when it installs. Guget says which command creates one.
 - PDM and pip have no add command for Guget to match. Guget writes their
   `pyproject.toml` the way uv does, without uv's name normalization.
 - A lockfile is not checked against the manifest until you update it.
+- Guget checks the 16 newest versions of a package against the rest of the
+  project. When none of them fits, it offers none.
 
 ## Troubleshooting
 

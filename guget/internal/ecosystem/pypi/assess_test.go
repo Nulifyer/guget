@@ -40,6 +40,10 @@ func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("User-Agent") != ecosystem.UserAgent {
 		f.t.Errorf("User-Agent = %q", r.Header.Get("User-Agent"))
 	}
+	if strings.HasPrefix(r.URL.Path, "/pypi/") {
+		http.NotFound(w, r) // it has no JSON API
+		return
+	}
 	if r.Header.Get("Accept") != simpleAccept {
 		f.t.Errorf("Accept = %q", r.Header.Get("Accept"))
 	}

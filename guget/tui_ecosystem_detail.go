@@ -489,7 +489,11 @@ func (m *App) detailLimits(e *ecoRow, w int) []string {
 			lines = append(lines, text.Wrap(styleSubtle.Render(m.relativePath(b.Project)), w)...)
 			last = b.Project
 		}
-		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(b.Name+" "+b.Requested+" allows "+b.Limit), w)...)
+		limit := b.Name + " " + b.Requested + " allows " + b.Limit
+		if b.OwnPin() {
+			limit = "pinned to " + b.Requested
+		}
+		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(limit), w)...)
 	}
 	return lines
 }
