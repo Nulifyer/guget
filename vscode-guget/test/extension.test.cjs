@@ -1,13 +1,22 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 
 const bundlePath = path.resolve(__dirname, "../dist/extension.js");
 const bundle = fs.readFileSync(bundlePath, "utf8");
 const binary = process.execPath;
 const project = { fsPath: path.join(path.sep, "work", "App.csproj") };
+
+// The tests that need this variable set it.
+delete process.env.GUGET_NO_UPDATE_CHECK;
+
+// The extension's global storage is real files: windows agree through them.
+const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "guget-storage-"));
+after(() => fs.rmSync(storageRoot, { recursive: true, force: true }));
+const newStorage = () => path.join(fs.mkdtempSync(path.join(storageRoot, "s-")), "nulifyer.guget");
 
 function deferred() {
   let resolve;
@@ -18,7 +27,7 @@ function deferred() {
 
 // Mock public VS Code and filesystem APIs around the real built extension.
 // This checks command/lifecycle logic, not native terminal or editor rendering.
-function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname(project.fsPath) } }], settings = {}, globalState = new Map() } = {}) {
+function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname(project.fsPath) } }], settings = {}, globalState = new Map(), version = "0.1.0", storage = newStorage(), ppid = process.ppid } = {}) {
   const commands = new Map();
   const terminals = [];
   const closedTabs = [];
@@ -27,7 +36,7 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
   const warnings = [];
   const errors = [];
   const scanWarnings = [];
-  const listeners = { create: [], delete: [], folders: [], close: [], config: [] };
+  const listeners = { create: [], delete: [], folders: [], close: [], config: [], focus: [] };
   const infos = [];
   const configUpdates = [];
   const output = [];
@@ -43,6 +52,9 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
   let spawnResult = () => ({ code: 0, stdout: "" });
   let openDialog = async () => undefined;
   const subscriptions = [];
+  const progress = [];
+  const cancels = [];
+  const state = { outputShown: 0 };
   const files = new Map([[binary, { file: true, executable: true }]]);
   let scan = async () => [project];
   let scanCalls = 0;
@@ -76,7 +88,7 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     TabInputTerminal,
     StatusBarAlignment: { Left: 1 },
     TerminalLocation: { Editor: 1 },
-    ProgressLocation: { Notification: 15 },
+    ProgressLocation: { Window: 10, Notification: 15 },
     ConfigurationTarget: { Global: 1 },
     Uri: { file: fsPath => ({ fsPath }), parse: value => ({ value }) },
     workspace: {
@@ -105,8 +117,14 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     },
     window: {
       createStatusBarItem: () => status,
-      createTerminal(options) { const terminal = { options, show() {} }; terminals.push(terminal); return terminal; },
+      createTerminal(options) {
+        const terminal = { name: options.name, options, show() {} };
+        terminals.push(terminal);
+        vscode.window.terminals.push(terminal);
+        return terminal;
+      },
       onDidCloseTerminal: on("close"),
+      onDidChangeWindowState: on("focus"),
       tabGroups: { all: [{ tabs: [] }], close: tab => { closedTabs.push(tab); } },
       showErrorMessage: async (message, ...items) => { errors.push(message); return answer("error", message, items); },
       showWarningMessage: async (message, ...items) => { warnings.push(message); return answer("warning", message, items); },
@@ -115,15 +133,23 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
       showOpenDialog: options => openDialog(options),
       terminals: [],
       createOutputChannel: () => ({
-        append: text => output.push(text), appendLine: text => output.push(text + "\n"), show() {}, dispose() {},
+        append: text => output.push(text), appendLine: text => output.push(text + "\n"), show() { state.outputShown++; }, dispose() {},
       }),
-      withProgress: (_options, task) => task({ report() {} }, { onCancellationRequested() {} }),
+      withProgress: (options, task) => {
+        progress.push(options);
+        return task({ report() {} }, { onCancellationRequested: callback => { cancels.push(callback); } });
+      },
     },
     env: { openExternal() {} },
   };
+  const stored = filePath => filePath.startsWith(storageRoot);
   const fakeFs = {
     constants: fs.constants,
+    mkdir: (...args) => fs.promises.mkdir(...args),
+    writeFile: (...args) => fs.promises.writeFile(...args),
+    unlink: (...args) => fs.promises.unlink(...args),
     async stat(filePath) {
+      if (stored(filePath)) return fs.promises.stat(filePath);
       const item = files.get(filePath);
       if (!item) throw new Error("ENOENT");
       return { isFile: () => item.file };
@@ -132,9 +158,11 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
       if (!files.get(filePath)?.executable) throw new Error("EACCES");
     },
     async readdir(dir) {
+      if (stored(dir)) return fs.promises.readdir(dir);
       return [...files.keys()].filter(file => path.dirname(file) === dir).map(file => path.basename(file));
     },
     async readFile(filePath) {
+      if (stored(filePath)) return fs.promises.readFile(filePath, "utf8");
       const item = files.get(filePath);
       if (item?.content === undefined) throw new Error("ENOENT");
       return item.content;
@@ -160,19 +188,19 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
           return;
         }
         execCalls.push({ command, args, env: options?.env });
-        const result = cli(args);
+        const result = cli(args, command);
         callback(result.error ?? null, result.stdout ?? "");
       },
       spawn(command, args, options) {
-        spawnCalls.push({ command, args, env: options?.env });
+        spawnCalls.push({ command, args, env: options?.env, detached: options?.detached });
         const handlers = {};
         const stream = name => ({ on(event, callback) { if (event === "data") handlers[name] = callback; } });
         const child = {
           stdout: stream("stdout"), stderr: stream("stderr"), kill() {},
           on(event, callback) { handlers[event] = callback; },
         };
-        setImmediate(() => {
-          const result = spawnResult(command, args);
+        setImmediate(async () => {
+          const result = await spawnResult(command, args);
           if (result.stdout) handlers.stdout?.(Buffer.from(result.stdout));
           if (result.stderr) handlers.stderr?.(Buffer.from(result.stderr));
           handlers.close?.(result.code);
@@ -182,10 +210,12 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     };
     return require(name);
   }
-  vm.runInThisContext("(function(require,module,exports,console){" + bundle + "\n})", { filename: bundlePath })(
-    localRequire, module, module.exports, { warn: (...args) => scanWarnings.push(args) }
+  vm.runInThisContext("(function(require,module,exports,console,process){" + bundle + "\n})", { filename: bundlePath })(
+    localRequire, module, module.exports, { warn: (...args) => scanWarnings.push(args) },
+    // Node does not allow replacing process.ppid itself.
+    new Proxy(process, { get: (target, key) => key === "ppid" ? ppid : Reflect.get(target, key) }),
   );
-  const state = {
+  const memento = {
     get: (key, fallback) => globalState.has(key) ? globalState.get(key) : fallback,
     update: async (key, value) => { globalState.set(key, value); },
   };
@@ -198,20 +228,38 @@ function session({ configured = binary, folders = [{ uri: { fsPath: path.dirname
     setOpenDialog: fn => { openDialog = fn; },
     configChanged: keys => emit("config", { affectsConfiguration: key => keys.includes(key) }),
     // Lets background work started by activation, such as the release check, finish.
-    idle: async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); },
+    // Storage is real files, so this waits for real time as well.
+    idle: async () => {
+      for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setTimeout(resolve, 120));
+    },
     get scanCalls() { return scanCalls; },
     get detectCalls() { return detectCalls; },
     setDetect: value => { detect = value; },
+    get detect() { return detect; },
     get pathCalls() { return pathCalls; },
-    activate: () => module.exports.activate({ extensionPath: path.dirname(bundlePath), subscriptions, globalState: state }),
+    activate: () => module.exports.activate({
+      extensionPath: path.dirname(bundlePath), subscriptions, globalState: memento,
+      globalStorageUri: { fsPath: storage }, extension: { packageJSON: { version } },
+    }),
+    storage, progress, cancels,
+    get outputShown() { return state.outputShown; },
+    focus: () => emit("focus", { focused: true }),
     dispose: () => subscriptions.forEach(item => item.dispose()),
     setScan: callback => { scan = callback; },
     setConfigured: value => { configuration = value; },
     setPath: value => { pathOutput = value; },
     create: uri => emit("create", uri), delete: uri => emit("delete", uri), foldersChanged: () => emit("folders"),
-    close: terminal => emit("close", terminal),
+    close: terminal => {
+      vscode.window.terminals = vscode.window.terminals.filter(item => item !== terminal);
+      return emit("close", terminal);
+    },
   };
 }
+
+// A findFiles stand-in that answers the .NET search with scan and finds no
+// other manifest.
+const dotnetOnly = scan => glob => glob.includes("csproj") ? scan() : Promise.resolve([]);
 
 for (const firstClosed of [0, 1]) {
   for (const removeClosedTabFirst of [true, false]) {
@@ -235,7 +283,7 @@ test("stale delete scan cannot hide a newly created project, and event bursts co
   await s.activate();
   const pending = deferred();
   let calls = 0;
-  s.setScan(() => ++calls === 1 ? pending.promise : Promise.resolve([project]));
+  s.setScan(dotnetOnly(() => ++calls === 1 ? pending.promise : Promise.resolve([project])));
   const deletion = s.delete();
   const creation = s.create();
   const folderChange = s.foldersChanged();
@@ -261,7 +309,7 @@ test("events during activation invalidate its initial scan", async () => {
   const s = session();
   const initial = deferred();
   let calls = 0;
-  s.setScan(() => ++calls === 1 ? initial.promise : Promise.resolve([project]));
+  s.setScan(dotnetOnly(() => ++calls === 1 ? initial.promise : Promise.resolve([project])));
   const activation = s.activate();
   const creation = s.create();
   initial.resolve([]);
@@ -454,8 +502,8 @@ test("manifest changes under installed or built package directories do not resca
 test("the fallback project search excludes installed and built package directories", async () => {
   const s = session();
   await s.activate();
-  assert.equal(s.findArgs.length, 1);
-  assert.equal(s.findArgs[0][1], "**/{node_modules,vendor,target,.venv,build}/**");
+  assert.ok(s.findArgs.length > 0);
+  assert.ok(s.findArgs.every(args => args[1] === "**/{node_modules,vendor,target,.venv,build}/**"));
 });
 
 // Detect output from a guget that reports manifests and accepts --select.
@@ -478,12 +526,14 @@ test("menus show for every known manifest until detect narrows them", async () =
     { ecosystem: "pypi", project: "api", projectPath: "api/requirements-dev.txt" },
     { ecosystem: "npm", project: "x", projectPath: "web/node_modules/x/package.json" },
   ]));
-  const activation = s.activate();
+  let before;
+  const answer = s.detect;
+  s.setDetect(args => { before ??= { ...s.contextValues }; return answer; });
+  await s.activate();
   // The static fallback is in place before detect answers.
-  assert.ok(s.contextValues["guget:manifestNames"].includes("Cargo.toml"));
-  assert.ok(s.contextValues["guget:manifestNames"].includes("go.mod"));
-  assert.deepEqual(s.contextValues["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
-  await activation;
+  assert.ok(before["guget:manifestNames"].includes("Cargo.toml"));
+  assert.ok(before["guget:manifestNames"].includes("go.mod"));
+  assert.deepEqual(before["guget:manifestExtensions"], [".csproj", ".fsproj", ".vbproj"]);
   // Detect's manifests of the TUI ecosystems, plus the projects found by
   // name, which covers globs such as requirements*.txt.
   assert.deepEqual(s.contextValues["guget:manifestNames"],
@@ -506,6 +556,22 @@ test("a guget release without manifest lists keeps the static manifests of its T
 });
 
 const work = path.join(path.sep, "work");
+const inWork = file => path.join(work, ...file.split("/"));
+// A session in the folder /work holding layout, { path: content }, with a
+// guget whose detect lists projects when opened at the given folder.
+function workspaceSession(layout, projects, options = {}) {
+  const s = session({ folders: [{ uri: { fsPath: work } }], ...options });
+  for (const [file, content] of Object.entries(layout)) {
+    s.files.set(inWork(file), { file: true, content });
+  }
+  const list = typeof projects === "function" ? projects : () => projects;
+  s.setDetect(args => manifestDetectOutput(
+    [{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }],
+    list(args[2]).map(projectPath => ({ projectPath })),
+  ));
+  return s;
+}
+
 for (const [name, layout, manifest, root] of [
   ["an npm workspace member", {
     "web/package.json": JSON.stringify({ name: "root", workspaces: ["packages/*"] }),
@@ -519,52 +585,125 @@ for (const [name, layout, manifest, root] of [
     "rust/Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
     "rust/crates/cli/Cargo.toml": "[package]\nname = \"cli\"\n",
   }, "rust/crates/cli/Cargo.toml", "rust"],
+  ["a Cargo member of a loosely written workspace", {
+    "rust/Cargo.toml": "[ workspace ]\nmembers = [\"cli\"]\n",
+    "rust/cli/Cargo.toml": "[package]\nname = \"cli\"\n",
+  }, "rust/cli/Cargo.toml", "rust"],
+  ["a uv member", {
+    "py/pyproject.toml": "[project]\nname = \"root\"\n[tool.uv.workspace]\nmembers = [\"libs/*\"]\n",
+    "py/libs/a/pyproject.toml": "[project]\nname = \"a\"\n",
+  }, "py/libs/a/pyproject.toml", "py"],
   ["a Go module under go.work", { "go/go.work": "go 1.22\n", "go/svc/go.mod": "module svc\n" }, "go/svc/go.mod", "go"],
   ["a Gradle subproject", { "jvm/settings.gradle.kts": "", "jvm/app/build.gradle.kts": "" }, "jvm/app/build.gradle.kts", "jvm"],
   ["a Maven module", {
     "mvn/pom.xml": "<project><modules><module>core</module></modules></project>",
     "mvn/core/pom.xml": "<project/>",
   }, "mvn/core/pom.xml", "mvn"],
+  ["a nested Maven module", {
+    "mvn/pom.xml": "<project><modules><module>a</module></modules></project>",
+    "mvn/a/pom.xml": "<project><modules><module>b</module></modules></project>",
+    "mvn/a/b/pom.xml": "<project/>",
+  }, "mvn/a/b/pom.xml", "mvn"],
   ["a project under a solution", { "dotnet/App.sln": "", "dotnet/src/Api/Api.csproj": "<Project/>" }, "dotnet/src/Api/Api.csproj", "dotnet"],
+  ["an npm member below a solution", {
+    "package.json": JSON.stringify({ workspaces: ["src/web"] }),
+    "src/App.slnx": "",
+    "src/web/package.json": JSON.stringify({ name: "web" }),
+  }, "src/web/package.json", ""],
+  ["a .NET project inside an npm workspace", {
+    "App.sln": "",
+    "web/package.json": JSON.stringify({ workspaces: ["*"] }),
+    "web/Host/Host.csproj": "<Project/>",
+  }, "web/Host/Host.csproj", ""],
   ["a project without a workspace root", {
     "web/package.json": JSON.stringify({ name: "plain" }),
     "web/Cargo.toml": "[package]\n",
   }, "web/package.json", ""],
 ]) {
   test(`${name} opens at its workspace root and is selected`, async () => {
-    const s = session({ folders: [{ uri: { fsPath: work } }] });
-    for (const [file, content] of Object.entries(layout)) {
-      s.files.set(path.join(work, ...file.split("/")), { file: true, content });
-    }
-    s.setDetect(manifestDetectOutput([{ ecosystem: "npm", projects: 1, tools: ["npm"], features: ["tui"], manifests: ["package.json"] }]));
+    const s = workspaceSession(layout, Object.keys(layout));
     await s.activate();
-    const file = path.join(work, ...manifest.split("/"));
-    await s.commands.get("guget.manageProject")({ fsPath: file });
+    await s.commands.get("guget.manageProject")({ fsPath: inWork(manifest) });
     const dir = root ? path.join(work, root) : work;
-    assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", dir, "--select", file]);
+    assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", dir, "--select", inWork(manifest)]);
     assert.equal(s.terminals[0].options.cwd, dir);
+    assert.equal(s.detectCalls, 1, "the scan already listed the project");
   });
 }
 
+const nuke = { "App.slnx": "", "src/App/App.csproj": "<Project/>", "build/_build.csproj": "<Project/>" };
+
+test("a project guget skips from its workspace root opens in its own folder", async () => {
+  // As a git-ignored one does, or NUKE's build/_build.csproj before 2.0.
+  const s = workspaceSession(nuke, ["src/App/App.csproj"]);
+  await s.activate();
+  await s.commands.get("guget.manageProject")({ fsPath: inWork("build/_build.csproj") });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", inWork("build"), "--select", inWork("build/_build.csproj")]);
+});
+
+test("a project guget lists in a build folder opens at its solution", async () => {
+  const s = workspaceSession(nuke, ["src/App/App.csproj", "build/_build.csproj"]);
+  await s.activate();
+  await s.commands.get("guget.manageProject")({ fsPath: inWork("build/_build.csproj") });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", work, "--select", inWork("build/_build.csproj")]);
+});
+
+test("a workspace root inside a skipped folder is asked about its own projects", async () => {
+  const s = workspaceSession({ "packages/App.sln": "", "packages/App/App.csproj": "<Project/>" },
+    folder => folder === inWork("packages") ? ["App/App.csproj"] : []);
+  await s.activate();
+  await s.commands.get("guget.manageProject")({ fsPath: inWork("packages/App/App.csproj") });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", inWork("packages"), "--select", inWork("packages/App/App.csproj")]);
+});
+
+test("a workspace file opens at its folder though no project has that name", async () => {
+  const s = workspaceSession({ "go/go.work": "go 1.22\n" }, ["go/svc/go.mod"]);
+  await s.activate();
+  await s.commands.get("guget.manageProject")({ fsPath: inWork("go/go.work") });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", inWork("go"), "--select", inWork("go/go.work")]);
+});
+
 test("a manifest outside every workspace folder opens at its nearest workspace root", async () => {
-  const s = session({ folders: [{ uri: { fsPath: work } }] });
   const elsewhere = path.join(path.sep, "elsewhere", "repo");
+  const s = workspaceSession({}, folder => folder === elsewhere ? ["mod/go.mod"] : []);
   s.files.set(path.join(elsewhere, "go.work"), { file: true, content: "go 1.22\n" });
-  s.setDetect(manifestDetectOutput([]));
   await s.activate();
   const file = path.join(elsewhere, "mod", "go.mod");
   await s.commands.get("guget.manageProject")({ fsPath: file });
   assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", elsewhere, "--select", file]);
 });
 
+test("a project file opened without a folder opens guget and selects it", async () => {
+  const s = workspaceSession({}, ["App.csproj"], { folders: undefined });
+  s.vscode.workspace.workspaceFolders = undefined;
+  await s.activate();
+  const file = path.join(path.sep, "lone", "App.csproj");
+  await s.commands.get("guget.manageProject")({ fsPath: file });
+  assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", path.dirname(file), "--select", file]);
+  assert.ok(s.contextValues["guget:manifestExtensions"].includes(".csproj"), "the button stays after activation");
+});
+
 test("a guget without --select opens a member in its own folder", async () => {
   const s = session({ folders: [{ uri: { fsPath: work } }] });
-  s.files.set(path.join(work, "web", "package.json"), { file: true, content: JSON.stringify({ workspaces: ["packages/*"] }) });
+  s.files.set(inWork("web/package.json"), { file: true, content: JSON.stringify({ workspaces: ["packages/*"] }) });
   s.setDetect(detectOutput([{ ecosystem: "npm", projects: 2, tools: ["npm"], features: ["tui"] }]));
   await s.activate();
-  const file = path.join(work, "web", "packages", "core", "package.json");
+  const file = inWork("web/packages/core/package.json");
   await s.commands.get("guget.manageProject")({ fsPath: file });
   assert.deepEqual(s.terminals[0].options.shellArgs, ["-p", path.dirname(file)]);
+});
+
+test("a workspace below a folder named build or vendor still rescans", async () => {
+  for (const parent of ["build", "vendor", "node_modules"]) {
+    const folder = path.join(path.sep, "src", parent, "repo");
+    const s = session({ folders: [{ uri: { fsPath: folder } }] });
+    s.setDetect(manifestDetectOutput([]));
+    await s.activate();
+    await s.create({ fsPath: path.join(folder, "App.csproj") });
+    assert.equal(s.detectCalls, 2, parent);
+    await s.create({ fsPath: path.join(folder, "node_modules", "ms", "package.json") });
+    assert.equal(s.detectCalls, 2, `${parent}: installed packages`);
+  }
 });
 
 // ─── Installing and updating guget ───
@@ -574,6 +713,7 @@ const installer = process.platform === "win32" ? "powershell.exe" : "bash";
 test("a missing guget offers to install it, then continues the launch", async () => {
   const s = session({ configured: "" });
   await s.activate();
+  await s.idle();
   const offered = [];
   s.setAnswer((kind, message, items) => { offered.push(items); return items.includes("Install guget") ? "Install guget" : undefined; });
   // The installer puts guget on PATH.
@@ -782,8 +922,9 @@ test("a guget that turns NuGet off hides .NET menus even without the VS Code set
 
 test("without detect, guget.ecosystems without nuget skips the .NET fallback", async () => {
   const s = session({ settings: { ecosystems: { scope: "globalValue", value: ["go"] } } });
+  s.setScan(dotnetOnly(async () => [project]));
   await s.activate();
-  assert.equal(s.scanCalls, 0);
+  assert.equal(s.findArgs.some(([glob]) => glob.includes("csproj")), false);
   assert.equal(s.contextValues["guget:hasDotnetProjects"], false);
   assert.deepEqual(s.contextValues["guget:manifestExtensions"], []);
   assert.equal(s.status.visible, false);
@@ -819,6 +960,14 @@ test("a workspace cannot choose the program the extension runs", () => {
   assert.equal(manifest.contributes.configuration.properties["guget.binaryPath"].scope, "machine");
   assert.equal(manifest.capabilities.untrustedWorkspaces.supported, false);
   assert.equal(manifest.capabilities.virtualWorkspaces.supported, false);
+});
+
+test("project buttons show before activation on .NET files, and never in node_modules", () => {
+  for (const menu of ["explorer/context", "editor/title"]) {
+    const [{ when }] = manifest.contributes.menus[menu];
+    assert.match(when, /!guget:scanned && resourceExtname =~ \/\^\\\.\(csproj\|fsproj\|vbproj\)\$\//);
+    assert.match(when, /!\(resourcePath =~ .*node_modules/);
+  }
 });
 
 test("every Python requirements name guget reads activates the extension", () => {

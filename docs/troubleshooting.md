@@ -59,8 +59,10 @@ For CLI changes, `--file` is relative to `--project`:
 guget update Newtonsoft.Json --version 13.0.4 --project ./src --file App/App.csproj --dry-run --format json
 ```
 
-Opening a project from the VS Code context menu selects its directory, which can
-contain additional projects. Select the intended project inside the TUI.
+The VS Code context menu opens a project's workspace root, such as the folder of
+its solution, or the VS Code folder when it has none. Guget then selects the
+project. See
+[the folder each kind of project opens at](../vscode-guget/README.md#open-a-project-directory).
 
 ## The TUI asks for a larger terminal
 

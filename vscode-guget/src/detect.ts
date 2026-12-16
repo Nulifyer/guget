@@ -1,5 +1,6 @@
 import { execFile } from "child_process";
 import * as path from "path";
+import { samePath } from "./workspaceRoot";
 
 // What `guget detect --format json` reports for one ecosystem.
 export interface DetectedEcosystem {
@@ -16,6 +17,8 @@ export interface Detection {
   ecosystems: DetectedEcosystem[];
   // The base names of the manifests of the projects found.
   projectFiles: string[];
+  // The absolute paths of those manifests.
+  projectPaths: string[];
   // Whether this guget reports manifest names, which came with --select.
   reportsManifests: boolean;
   // The manifest names and globs of every ecosystem this guget opens,
@@ -38,6 +41,19 @@ export const FALLBACK_MANIFESTS: Record<string, string[]> = {
   ],
 };
 
+// Manifests that describe a workspace rather than a project, so detect never
+// lists them as projects. Opening guget from one shows All Projects.
+const WORKSPACE_MANIFESTS = [
+  "pnpm-workspace.yaml", "go.work", "settings.gradle", "settings.gradle.kts", "libs.versions.toml", "gradle.properties", "gradle.lockfile",
+];
+
+// Reports whether guget, opened on the folder detection describes, can show
+// what manifest declares.
+export function listsManifest(detection: Detection, manifest: string): boolean {
+  return WORKSPACE_MANIFESTS.includes(path.basename(manifest)) ||
+    detection.projectPaths.some(project => samePath(project, manifest));
+}
+
 // Directories of installed or built packages. Their manifests never change
 // what the workspace declares.
 export const EXCLUDED_DIRS = ["node_modules", "vendor", "target", ".venv", "build"];
@@ -47,11 +63,17 @@ export const EXCLUDE_GLOB = `**/{${EXCLUDED_DIRS.join(",")}}/**`;
 
 // The manifests that can change what detect reports. Watchers use it to
 // rescan; events under EXCLUDED_DIRS are ignored by the caller.
-export const MANIFEST_GLOB = `**/{${[...new Set(Object.values(FALLBACK_MANIFESTS).flat())].join(",")}}`;
+export const MANIFEST_GLOB = manifestGlob(Object.values(FALLBACK_MANIFESTS).flat());
 
-// Reports whether fsPath lies under one of EXCLUDED_DIRS.
-export function isExcludedPath(fsPath: string): boolean {
-  return fsPath.split(/[\\/]/).slice(0, -1).some(segment => EXCLUDED_DIRS.includes(segment));
+// A findFiles pattern for manifest names and globs at any depth.
+export function manifestGlob(manifests: string[]): string {
+  return `**/{${[...new Set(manifests)].join(",")}}`;
+}
+
+// Reports whether relativePath, a path inside a workspace folder, lies under
+// one of EXCLUDED_DIRS. The folder's own location does not count.
+export function isExcludedPath(relativePath: string): boolean {
+  return relativePath.split(/[\\/]/).slice(0, -1).some(segment => EXCLUDED_DIRS.includes(segment));
 }
 
 // The values of the guget:manifestNames and guget:manifestExtensions context
@@ -128,7 +150,7 @@ export function detectEcosystems(binary: string, folder: string, env?: NodeJS.Pr
           resolve(undefined);
           return;
         }
-        resolve(parseDetection(stdout));
+        resolve(parseDetection(stdout, folder));
       }
     );
   });
@@ -137,7 +159,7 @@ export function detectEcosystems(binary: string, folder: string, env?: NodeJS.Pr
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-export function parseDetection(stdout: string): Detection | undefined {
+export function parseDetection(stdout: string, folder: string): Detection | undefined {
   try {
     const doc = JSON.parse(stdout);
     if (doc?.command !== "detect" || !Array.isArray(doc.ecosystems)) {
@@ -153,13 +175,18 @@ export function parseDetection(stdout: string): Detection | undefined {
         manifests: strings(e.manifests),
       }));
     const projects: any[] = Array.isArray(doc.projects) ? doc.projects : [];
-    const projectFiles = projects
-      .filter(p => typeof p?.projectPath === "string" && !isExcludedPath(p.projectPath))
-      .map(p => path.basename(p.projectPath));
+    const relativePaths = strings(projects.map(p => p?.projectPath));
+    const projectFiles = relativePaths.filter(p => !isExcludedPath(p)).map(p => path.basename(p));
     const supportedManifests = Array.isArray(doc.manifestNames) || Array.isArray(doc.manifestPatterns)
       ? [...strings(doc.manifestNames), ...strings(doc.manifestPatterns)]
       : undefined;
-    return { ecosystems, projectFiles: [...new Set(projectFiles)], reportsManifests: Array.isArray(doc.manifestNames), supportedManifests };
+    return {
+      ecosystems,
+      projectFiles: [...new Set(projectFiles)],
+      projectPaths: relativePaths.map(p => path.resolve(folder, p)),
+      reportsManifests: Array.isArray(doc.manifestNames),
+      supportedManifests,
+    };
   } catch {
     return undefined;
   }
@@ -189,6 +216,7 @@ export function mergeDetections(detections: Detection[]): Detection {
   return {
     ecosystems: [...byId.values()],
     projectFiles: [...projectFiles],
+    projectPaths: detections.flatMap(detection => detection.projectPaths),
     reportsManifests: detections.length > 0 && detections.every(d => d.reportsManifests),
     supportedManifests: detections.length > 0 ? supported : undefined,
   };

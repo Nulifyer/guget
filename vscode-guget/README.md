@@ -55,10 +55,26 @@ Guget opens in an editor terminal tab. Give the tab at least 70 columns and
 ## Open a project directory
 
 Right-click a project file in Explorer, or use its editor title button, and
-choose **Guget: Manage Packages**. Guget opens at the project's workspace root,
-such as the folder of its solution, npm workspace, Cargo workspace, `go.work`,
-or Gradle build, and selects the project. A project outside any workspace opens
-in its own directory. Older Guget releases open the project's directory.
+choose **Guget: Manage Packages**. Guget opens at the root of the project's own
+kind of workspace and selects the project:
+
+| Project | Opens at |
+| --- | --- |
+| .NET, LibMan | The nearest folder with a `.sln` or `.slnx` file. |
+| npm, pnpm, Yarn, Bun | The nearest npm or pnpm workspace. |
+| Go | The nearest folder with `go.work`. |
+| Cargo | The nearest `[workspace]`. |
+| Python | The nearest uv workspace. |
+| Maven | The highest `pom.xml` with `<modules>`. |
+| Gradle | The nearest folder with a settings file. |
+
+The search stops at the VS Code workspace folder, which is also where a project
+without such a root opens. Guget skips some folders below the one it opens, such
+as git-ignored ones. A project in one of them opens in its own folder instead.
+Guget 1.x always opens the project's own folder.
+
+A `.csproj`, `.fsproj`, or `.vbproj` opened without a folder has the editor
+title button too.
 
 The status-bar **guget** item opens the workspace flow. In a multi-root
 workspace, choose the folder you want to manage.

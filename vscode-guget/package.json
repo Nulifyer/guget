@@ -127,14 +127,14 @@
       "explorer/context": [
         {
           "command": "guget.manageProject",
-          "when": "resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions",
+          "when": "!(resourcePath =~ /[\\\\/]node_modules[\\\\/]/) && (resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions || (!guget:scanned && resourceExtname =~ /^\\.(csproj|fsproj|vbproj)$/))",
           "group": "navigation"
         }
       ],
       "editor/title": [
         {
           "command": "guget.manageProject",
-          "when": "resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions",
+          "when": "!(resourcePath =~ /[\\\\/]node_modules[\\\\/]/) && (resourceFilename in guget:manifestNames || resourceExtname in guget:manifestExtensions || (!guget:scanned && resourceExtname =~ /^\\.(csproj|fsproj|vbproj)$/))",
           "group": "navigation"
         }
       ]
