@@ -87,9 +87,8 @@ fi
 
 echo ""
 sep
-git -c color.ui=always log "${RANGE:-HEAD}" --no-decorate \
-    --pretty=tformat:"    %C(cyan)%h%C(reset)  %s  %C(brightblack)(%an, %ar)%C(reset)" \
-    | head -20
+git --no-pager -c color.ui=always log -n 20 "${RANGE:-HEAD}" --no-decorate \
+    --pretty=tformat:"    %C(cyan)%h%C(reset)  %s  %C(brightblack)(%an, %ar)%C(reset)"
 sep
 
 COUNT=$(git rev-list --count "${RANGE:-HEAD}" 2>/dev/null || echo "?")
