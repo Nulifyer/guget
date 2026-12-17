@@ -104,14 +104,14 @@ Guget sessions before updating; the extension offers to close them.
 
 The extension and Guget are released together with the same version. When you
 start an extension that is newer than your Guget, it runs `guget self-update`
-for you and says so, for example "Updated guget 2.0.0 to 2.1.0." The output is
+for you and says so, for example "Updated guget 1.12.0 to 2.0.0." The output is
 in the **guget** output channel.
 
 - It tries once per extension version. If the update fails, you get one message.
 - It never installs an older Guget.
 - It waits until your Guget sessions in VS Code are closed, in every window.
-- It asks first when the update raises the major version, such as 1.12.0 to
-  2.0.0, or when `guget.binaryPath` names the executable.
+- If `guget.binaryPath` names the executable, the extension asks before it
+  updates it.
 
 Once a day, the extension also runs `guget self-update --check` and offers to
 update when a newer release exists. The check sends no workspace information.
