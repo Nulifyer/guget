@@ -171,8 +171,8 @@ func TestMouseWheelUsesPanelUnderPointerWithoutChangingFocus(t *testing.T) {
 	if app.focus != focusProjects {
 		t.Fatalf("focus = %v, want unchanged focusProjects", app.focus)
 	}
-	if app.packages.cursor != 3 {
-		t.Fatalf("package cursor = %d, want 3", app.packages.cursor)
+	if app.packages.cursor != 1 {
+		t.Fatalf("package cursor = %d, want 1", app.packages.cursor)
 	}
 }
 

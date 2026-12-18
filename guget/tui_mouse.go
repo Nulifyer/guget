@@ -344,9 +344,9 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 		case focusPackages:
 			switch event.Button {
 			case ui.MouseWheelUp:
-				m.movePackageCursor(-3)
+				m.movePackageCursor(-1)
 			case ui.MouseWheelDown:
-				m.movePackageCursor(3)
+				m.movePackageCursor(1)
 			}
 		case focusDetail:
 			var cmd ui.Effect
