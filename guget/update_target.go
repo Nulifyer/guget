@@ -218,6 +218,9 @@ func nugetUpdateInput(info *feed.PackageInfo, refs []msbuild.PackageReference, f
 	in.CompatOf = func(i int) ecosystem.Compatibility {
 		return nugetCompatibility(info.CompatibilityAt(i, frameworks))
 	}
+	in.DroppedFor = func(i int) []string {
+		return info.DroppedTargets(i, frameworks)
+	}
 	var installed []nugetversion.SemVer
 	for _, ref := range refs {
 		f := updates.Floor{Spec: ref.Requested, Pinned: ref.Locked, Held: !ref.Locked && nugetversion.Held(ref.Requested)}

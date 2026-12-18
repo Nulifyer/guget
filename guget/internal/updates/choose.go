@@ -59,6 +59,9 @@ type Input struct {
 	// framework reduction): Choose asks only for the versions it looks at,
 	// once each.
 	CompatOf func(i int) ecosystem.Compatibility
+	// DroppedFor, when set, gives Versions[i].DroppedFor in place of the
+	// field, as CompatOf does Compat.
+	DroppedFor func(i int) []string
 	// Capped, when set, reports that another installed package caps
 	// version: its dependency range has an upper bound that version
 	// passes and no version of it lifts (NuGet's NU1608 and NU1107).
@@ -206,7 +209,8 @@ type PrereleaseFallback interface {
 //     When the choice would be an update that Input.Capped or
 //     Input.Companion reports, it is the newest version neither reports
 //     (Offer.Capped). When every floor is at a Dropped version already,
-//     Dropped versions qualify.
+//     a Dropped version qualifies if it dropped no platform that every
+//     floor's version has not dropped already (DroppedFor).
 //     With PastSpec and a Recommended, a version past it qualifies only
 //     when those specs match it and Recommended is no choice inside them,
 //     and a deprecated version only when no other one does. With a
@@ -338,8 +342,10 @@ type chooser struct {
 	// answers.
 	capping, companions   bool
 	cappedAt, companionAt map[string]bool
-	// dropped remembers onDropped, nil until asked.
-	dropped *bool
+	// dropped remembers droppedAlready, nil until asked: whether every
+	// floor is at a Dropped version, and the platforms all of them
+	// dropped.
+	dropped *droppedFloors
 	// live leaves out deprecated versions.
 	live bool
 }
@@ -355,24 +361,52 @@ func (c *chooser) pastCap() bool {
 	return false
 }
 
-// onDropped reports whether every floor is at a Dropped version already:
-// passing over the newer ones then keeps nothing working.
-func (c *chooser) onDropped() bool {
-	if c.dropped == nil {
-		on := c.allDropped()
-		c.dropped = &on
-	}
-	return *c.dropped
+type droppedFloors struct {
+	all  bool
+	gone []string
 }
 
-func (c *chooser) allDropped() bool {
-	for _, f := range c.floors {
-		i := slices.IndexFunc(c.in.Versions, func(v ecosystem.PublishedVersion) bool { return f.known && c.equal(v.Version, f.version) })
-		if i < 0 || c.compatOf(i) != ecosystem.Dropped {
+// droppedAlready reports whether Versions[i], a Dropped version, drops
+// nothing the floors still have: every floor is at a Dropped version
+// already, and each platform i dropped, every floor's version dropped too.
+// Passing over it then keeps nothing working.
+func (c *chooser) droppedAlready(i int) bool {
+	if c.dropped == nil {
+		c.dropped = c.droppedFloors()
+	}
+	if !c.dropped.all {
+		return false
+	}
+	for _, p := range c.droppedFor(i) {
+		if !slices.Contains(c.dropped.gone, p) {
 			return false
 		}
 	}
-	return len(c.floors) > 0
+	return true
+}
+
+func (c *chooser) droppedFloors() *droppedFloors {
+	var gone []string
+	for n, f := range c.floors {
+		i := slices.IndexFunc(c.in.Versions, func(v ecosystem.PublishedVersion) bool { return f.known && c.equal(v.Version, f.version) })
+		if i < 0 || c.compatOf(i) != ecosystem.Dropped {
+			return &droppedFloors{}
+		}
+		if n == 0 {
+			gone = slices.Clone(c.droppedFor(i))
+		} else {
+			own := c.droppedFor(i)
+			gone = slices.DeleteFunc(gone, func(p string) bool { return !slices.Contains(own, p) })
+		}
+	}
+	return &droppedFloors{all: len(c.floors) > 0, gone: gone}
+}
+
+func (c *chooser) droppedFor(i int) []string {
+	if c.in.DroppedFor != nil {
+		return c.in.DroppedFor(i)
+	}
+	return c.in.Versions[i].DroppedFor
 }
 
 // capped is Input.Capped, asked once per version.
@@ -576,7 +610,7 @@ func (c *chooser) walkSpecs(p Policy, specs specChecks) (string, ecosystem.Compa
 			continue
 		}
 		compat := c.compatOf(i)
-		if checks && compat.Disqualifies() && !(compat == ecosystem.Dropped && c.onDropped()) {
+		if checks && compat.Disqualifies() && !(compat == ecosystem.Dropped && c.droppedAlready(i)) {
 			continue
 		}
 		if c.leftOut(v.Version) {

@@ -520,8 +520,11 @@ func withCompat(base []ecosystem.PublishedVersion, info *feed.PackageInfo, targe
 	versions := slices.Clone(base)
 	for i := range versions {
 		versions[i].Compat = Compatibility(info.CompatibilityAt(i, targets))
-		if versions[i].Compat == ecosystem.Dropped && !versions[i].Unlisted {
-			versions[i].Reason = "no " + strings.Join(info.DroppedTargets(i, targets), " or ") + " build"
+		if versions[i].Compat == ecosystem.Dropped {
+			versions[i].DroppedFor = info.DroppedTargets(i, targets)
+			if !versions[i].Unlisted {
+				versions[i].Reason = "no " + strings.Join(versions[i].DroppedFor, " or ") + " build"
+			}
 		}
 	}
 	return versions

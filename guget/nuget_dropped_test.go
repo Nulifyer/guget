@@ -18,13 +18,16 @@ import (
 // net10.0 only since 11.0.0, and the others, which need C of their own
 // version, directly or through others.
 var (
+	built6  = []string{"net6.0", "net8.0", "netstandard2.0"}
 	built8  = []string{"net8.0", "netstandard2.0"}
 	built10 = []string{"net10.0", "netstandard2.0"}
 	builtNS = []string{"netstandard2.0"}
 
 	droppedC = goldenFeedPackage{id: "C", versions: []goldenFeedVersion{feedVersion("9.0.0", built8), feedVersion("10.0.0", built8), feedVersion("11.0.0", built10)}}
-	needsC   = feedLine("B", "C")
-	needsB   = feedLine("A", "B")
+	// droppedC6 is C that built for net6.0 up to 8.0.0 too.
+	droppedC6 = goldenFeedPackage{id: "C", versions: append([]goldenFeedVersion{feedVersion("8.0.0", built6)}, droppedC.versions...)}
+	needsC    = feedLine("B", "C")
+	needsB    = feedLine("A", "B")
 )
 
 func feedVersion(version string, frameworks []string, deps ...string) goldenFeedVersion {
@@ -125,6 +128,14 @@ func TestUpdatePassesOverDroppedVersions(t *testing.T) {
 		{"a target it builds for", one("net10.0", "C"), []goldenFeedPackage{droppedC}, "app: C 11.0.0"},
 		{"one of two targets", one("net8.0;net10.0", "B", "C"), []goldenFeedPackage{needsC, droppedC}, "app: B 10.0.0, C 10.0.0"},
 		{"already on a dropped version", one("net8.0", "C 11.0.0"), []goldenFeedPackage{{id: "C", versions: append(slices.Clone(droppedC.versions), feedVersion("11.0.1", built10))}}, "app: C 11.0.1"},
+		{"already dropped for one target only", one("net6.0;net8.0", "C"), []goldenFeedPackage{droppedC6}, "app: C 10.0.0"},
+		{"already dropped for the only target", one("net6.0", "C"), []goldenFeedPackage{droppedC6}, "app: C 11.0.0"},
+		{"already dropped for one target, a chain", one("net6.0;net8.0", "B", "C"), []goldenFeedPackage{needsC, droppedC6}, "app: B 10.0.0, C 10.0.0"},
+		{"already dropped for one of the projects sharing a file", map[string]string{
+			"shared.props":       "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"C\" Version=\"9.0.0\" />\n  </ItemGroup>\n</Project>\n",
+			"six/six.csproj":     "<Project><PropertyGroup><TargetFramework>net6.0</TargetFramework></PropertyGroup><Import Project=\"../shared.props\" /></Project>",
+			"eight/eight.csproj": "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project=\"../shared.props\" /></Project>",
+		}, []goldenFeedPackage{droppedC6}, "shared: C 10.0.0"},
 		{"a chain", one("net8.0", "A", "B", "C"), []goldenFeedPackage{needsB, needsC, droppedC}, "app: A 10.0.0, B 10.0.0, C 10.0.0"},
 		{"a cycle", one("net8.0", "X", "Y", "C"), []goldenFeedPackage{feedLine("X", "Y"), feedLine("Y", "X", "C"), droppedC}, "app: C 10.0.0, X 10.0.0, Y 10.0.0"},
 		{"a cycle nothing holds", one("net10.0", "X", "Y", "C"), []goldenFeedPackage{feedLine("X", "Y"), feedLine("Y", "X", "C"), droppedC}, "app: C 11.0.0, X 11.0.0, Y 11.0.0"},

@@ -161,6 +161,10 @@ Standard build is the one it has always given you.
 `stable` target still take the version, and restore accepts it. A project
 already on such a version is not moved back, and it keeps getting updates: from
 Microsoft.Extensions.Logging 11.0.0, a `net8.0` project is offered 11.0.1.
+Those updates stop at a version that also lacks a build for a framework the
+installed one has. A `net6.0` and a `net8.0` project that share
+Microsoft.Extensions.Logging.Abstractions 9.0.0, which has no `net6.0` build,
+are offered 10.0.16, not 11.0.1, which has no `net8.0` build.
 Advice on fixing a vulnerability can name such a version too.
 
 When a package stays back this way, the packages that need its newer version

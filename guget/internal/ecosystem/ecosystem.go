@@ -1192,6 +1192,10 @@ type PublishedVersion struct {
 	// engines.node range the project's own does not meet. The detail
 	// panel shows it for a version u or a passes over. Empty otherwise.
 	Reason string `json:"reason,omitempty"`
+	// DroppedFor are the platforms a Dropped version dropped, sorted: a
+	// floor already on a version that dropped them all loses nothing more
+	// by moving to it. Empty when the adapter does not say.
+	DroppedFor []string `json:"-"`
 	// WarnOnly is set on an Incompatible version that the package manager
 	// installs anyway, with a warning: npm only warns (EBADENGINE) about an
 	// engines.node range the Node.js in use does not meet. u still passes

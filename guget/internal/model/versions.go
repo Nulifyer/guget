@@ -116,12 +116,22 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 				pv.Reason = match.Reason
 			}
 			pv.Compat = compat
+			if pv.Compat == ecosystem.Dropped && len(match.DroppedFor) > 0 {
+				pv.DroppedFor = unionSorted(pv.DroppedFor, match.DroppedFor)
+			}
 		}
 		if keep {
 			out = append(out, pv)
 		}
 	}
 	return out
+}
+
+// unionSorted is a and b's members, sorted, in a new slice.
+func unionSorted(a, b []string) []string {
+	out := slices.Concat(a, b)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func sameList(a, b []ecosystem.PublishedVersion) bool {

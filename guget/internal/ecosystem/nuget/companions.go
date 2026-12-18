@@ -126,8 +126,10 @@ type ceiling struct {
 	targets set.Set[framework.TargetFramework]
 	// installed is the oldest version a member is at.
 	installed nugetversion.SemVer
-	// lifted: every member is on a Dropped version already.
-	lifted bool
+	// gone are the target frameworks every member's version dropped
+	// already, none unless every member is on a Dropped version. A Dropped
+	// version that dropped nothing else may be offered.
+	gone []string
 	// at is the index in info.Versions of the newest version u may offer,
 	// or -1 for none above installed.
 	at   int
@@ -142,7 +144,8 @@ func (c *ceiling) version() nugetversion.SemVer {
 }
 
 // next is the newest version u may offer at or after index i, skipping
-// Dropped ones unless dropped is set; -1 when none is above installed.
+// Dropped ones unless dropped is set or they dropped nothing but gone; -1
+// when none is above installed.
 func (c *ceiling) next(i int, dropped, prereleases bool) int {
 	for ; i < len(c.info.Versions); i++ {
 		v := &c.info.Versions[i]
@@ -156,7 +159,7 @@ func (c *ceiling) next(i int, dropped, prereleases bool) int {
 		case framework.FrameworkCompatible, framework.FrameworkFallback:
 			return i
 		case framework.FrameworkDropped:
-			if dropped {
+			if dropped || subset(c.info.DroppedTargets(i, c.targets), c.gone) {
 				return i
 			}
 		}
@@ -211,15 +214,9 @@ func (g *ProjectGraph) Ceilings(prereleases bool, infoFor func(*msbuild.ParsedPr
 			continue
 		}
 		seen[n] = true
-		n.lifted = !slices.ContainsFunc(n.members, func(m member) bool {
-			i := n.info.IndexOf(m.at)
-			return i < 0 || n.info.CompatibilityAt(i, n.targets) != framework.FrameworkDropped
-		})
+		n.gone = n.droppedAlready()
 		newest := n.next(0, true, prereleases)
-		n.at = newest
-		if !n.lifted {
-			n.at = n.next(0, false, prereleases)
-		}
+		n.at = n.next(0, false, prereleases)
 		if n.at != newest {
 			c.hold(n)
 		}
@@ -229,13 +226,42 @@ func (g *ProjectGraph) Ceilings(prereleases bool, infoFor func(*msbuild.ParsedPr
 		changed = false
 		for _, n := range order {
 			for n.at >= 0 && c.blocks(n) {
-				n.at = n.next(n.at+1, n.lifted, prereleases)
+				n.at = n.next(n.at+1, false, prereleases)
 				c.hold(n)
 				changed = true
 			}
 		}
 	}
 	return c
+}
+
+// droppedAlready are the target frameworks every member's version dropped,
+// none when a member is on a version that is not Dropped.
+func (n *ceiling) droppedAlready() []string {
+	var gone []string
+	for k, m := range n.members {
+		i := n.info.IndexOf(m.at)
+		if i < 0 || n.info.CompatibilityAt(i, n.targets) != framework.FrameworkDropped {
+			return nil
+		}
+		own := n.info.DroppedTargets(i, n.targets)
+		if k == 0 {
+			gone = own
+		} else {
+			gone = slices.DeleteFunc(gone, func(t string) bool { return !slices.Contains(own, t) })
+		}
+	}
+	return gone
+}
+
+// subset reports whether every member of a is in b.
+func subset(a, b []string) bool {
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Ceilings) hold(n *ceiling) {
