@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -47,4 +48,22 @@ func packageFrameworksForView(projects []*msbuild.ParsedProject, selected *msbui
 		}
 	}
 	return targets
+}
+
+// frameworksFor is packageFrameworksForView of project in the snapshot,
+// worked out once for each of its projects: a command asks for every
+// package of every project. Callers only read it.
+func (s *workspaceSnapshot) frameworksFor(project *msbuild.ParsedProject) map[string]set.Set[framework.TargetFramework] {
+	view, ok := s.packageFrameworks[project]
+	if ok {
+		return view
+	}
+	view = packageFrameworksForView(s.ParsedProjects, project)
+	if slices.Contains(s.ParsedProjects, project) {
+		if s.packageFrameworks == nil {
+			s.packageFrameworks = map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework]{}
+		}
+		s.packageFrameworks[project] = view
+	}
+	return view
 }

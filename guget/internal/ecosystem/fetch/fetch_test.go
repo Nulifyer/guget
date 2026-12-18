@@ -355,7 +355,7 @@ func TestErrorsNeverCarryCredentials(t *testing.T) {
 func TestBadURLErrorIsRedacted(t *testing.T) {
 	c := New(Options{})
 	_, err := c.Do(context.Background(), Request{URL: "http://alice:s3cr3t@bad host/%zz?token=x"})
-	if err == nil || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "alice") {
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "token=x") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -448,10 +448,10 @@ func TestRedact(t *testing.T) {
 		"https://token@proxy.example":                              "https://proxy.example",
 		"https://proxy.golang.org":                                 "https://proxy.golang.org",
 		"https://a:b@bad host/%zz":                                 "https://bad host/%zz",
-		"https://a:b@bad host/%zz?token=x&q=1":                     "https://bad host/%zz?token=REDACTED&q=1",
-		"https://idx.example/simple/?token=abc&page=2":             "https://idx.example/simple/?token=REDACTED&page=2",
-		"https://h.example/f?access_token=1&API_KEY=2&sig=3&x=4":   "https://h.example/f?access_token=REDACTED&API_KEY=REDACTED&sig=REDACTED&x=4",
-		"https://h.example/f?X-Amz-Signature=abc&X-Amz-Credential": "https://h.example/f?X-Amz-Signature=REDACTED&X-Amz-Credential",
+		"https://a:b@bad host/%zz?token=x&q=1":                     "https://bad host/%zz?token=***&q=1",
+		"https://idx.example/simple/?token=abc&page=2":             "https://idx.example/simple/?token=***&page=2",
+		"https://h.example/f?access_token=1&API_KEY=2&sig=3&x=4":   "https://h.example/f?access_token=***&API_KEY=***&sig=***&x=4",
+		"https://h.example/f?X-Amz-Signature=abc&X-Amz-Credential": "https://h.example/f?X-Amz-Signature=***&X-Amz-Credential",
 		"not a url": "not a url",
 	} {
 		if got := Redact(in); got != want {

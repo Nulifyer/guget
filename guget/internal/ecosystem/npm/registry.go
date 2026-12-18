@@ -3,6 +3,7 @@ package npm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -246,18 +247,40 @@ func docRequest(registry, auth, name string, full bool) fetch.Request {
 // packument fetches the document for name from registry once per registry
 // and credential, however many callers ask concurrently. A document is
 // reused for docTTL; a failure is not kept, so the next caller asks again.
+//
+// A failure reads as every ecosystem words it, naming the registry's host
+// and not the package, which the caller names: "host: 500 Internal Server
+// Error", "host: 401 Unauthorized (credentials missing)", "host:
+// unreadable answer for name".
 func (c *registryClient) packument(ctx context.Context, cfg *registryConfig, registry, name string, full bool) (*packument, error) {
-	doc, err := fetch.Get(ctx, c.fetch, c.docs, docRequest(registry, cfg.authFor(registry, name), name, full), func(resp *fetch.Response) (*packument, error) {
+	auth := cfg.authFor(registry, name)
+	doc, err := fetch.Get(ctx, c.fetch, c.docs, docRequest(registry, auth, name, full), func(resp *fetch.Response) (*packument, error) {
 		var doc packument
 		if err := json.Unmarshal(resp.Body, &doc); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: unreadable answer for %s", fetch.Host(registry), name)
 		}
 		return &doc, nil
 	})
-	if err != nil && !fetch.IsContext(err) {
-		return nil, fmt.Errorf("%s: %w", name, err)
+	if err != nil {
+		return nil, accessProblem(err, auth != "")
 	}
-	return doc, err
+	return doc, nil
+}
+
+// accessProblem is a 401 or 403 as every ecosystem words it: "host: 401
+// Unauthorized (credentials missing)" when none were sent, "(credentials
+// refused)" when they were. Other errors are returned as they are.
+func accessProblem(err error, sent bool) error {
+	var fe *fetch.Error
+	if !errors.As(err, &fe) || fe.StatusCode != http.StatusUnauthorized && fe.StatusCode != http.StatusForbidden {
+		return err
+	}
+	noted := *fe
+	noted.Reason += " (credentials missing)"
+	if sent {
+		noted.Reason = fe.Reason + " (credentials refused)"
+	}
+	return &noted
 }
 
 // resetConfig forgets the configuration read from .npmrc, .yarnrc,
@@ -301,16 +324,24 @@ func (c *registryClient) advisories(ctx context.Context, registry, auth string, 
 		Header: http.Header{"Content-Type": {"application/json"}},
 	})
 	if err != nil {
-		if fetch.IsContext(err) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("advisories: %w", err)
+		return nil, accessProblem(err, auth != "") // the context's error, or "host: reason"
 	}
 	var out map[string][]bulkAdvisory
 	if err := json.Unmarshal(resp.Body, &out); err != nil {
-		return nil, fmt.Errorf("advisories: %w", err)
+		return nil, fmt.Errorf("%s: unreadable advisories answer", fetch.Host(registry))
 	}
 	return out, nil
+}
+
+// noAdvisoryEndpoint reports whether a registry answered the bulk advisory
+// request as one that does not offer it, as Verdaccio, GitHub Packages,
+// and most private registries do, rather than failing at it.
+func noAdvisoryEndpoint(err error) bool {
+	switch fetch.StatusCode(err) {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	}
+	return false
 }
 
 // maxConcurrentFetches bounds simultaneous registry requests.
@@ -513,8 +544,11 @@ func gateFilter(doc *packument, name string, gate *releaseGate, now time.Time) f
 // Packages, most private registries), only packages from npm's public
 // registry are asked about through OSV instead: package names are private
 // information, and a private registry's names must not leave the network.
-// Every other package of that registry gets a NotChecked AdvisoryErr, as do
-// dependencies with no registry or no locked version.
+// Every other package of that registry is left unchecked: with a NotChecked
+// AdvisoryErr when the registry has no such endpoint, a deliberate skip as
+// for dependencies with no registry or no locked version, and with the
+// failure itself when the registry failed to answer, which leaves the
+// result incomplete.
 func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Project, out [][]ecosystem.Assessment) {
 	type registryBatch struct {
 		auth     string
@@ -573,7 +607,10 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		var queries []osv.Query
 		for _, r := range refs {
 			if !shareable[r] {
-				out[r.i][r.j].AdvisoryErr = fmt.Sprintf("%s%s gave no advisories (%v), and a package from a private registry is not sent to a public advisory service", ecosystem.NotChecked, registry, err)
+				out[r.i][r.j].AdvisoryErr = err.Error()
+				if noAdvisoryEndpoint(err) {
+					out[r.i][r.j].AdvisoryErr = ecosystem.NotChecked + fetch.Host(registry) + " has no advisory endpoint, and its packages are not sent to a public advisory service"
+				}
 				continue
 			}
 			dep := projects[r.i].Dependencies[r.j]
@@ -592,7 +629,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 		}
 		for k, r := range public {
 			if osvErr != nil {
-				out[r.i][r.j].AdvisoryErr = fmt.Sprintf("%v; OSV: %v", err, osvErr)
+				out[r.i][r.j].AdvisoryErr = fmt.Sprintf("%v; %v", err, osvErr)
 				continue
 			}
 			out[r.i][r.j].Advisories = results[k]
@@ -748,7 +785,7 @@ func (r *Registry) Audit(ctx context.Context, dir string, versions map[string][]
 	}
 	results, osvErr := r.osv.Advisories(ctx, queries, Versioning{}.Compare)
 	if osvErr != nil {
-		return nil, fmt.Errorf("%v; OSV: %v", err, osvErr)
+		return nil, fmt.Errorf("%v; %v", err, osvErr)
 	}
 	byKey := map[string][]ecosystem.Advisory{}
 	for k, q := range queries {

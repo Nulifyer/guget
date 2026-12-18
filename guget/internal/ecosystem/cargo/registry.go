@@ -185,7 +185,7 @@ func (a *Adapter) crate(ctx context.Context, info registryInfo, name string) ([]
 	}
 	auth, err := a.authFor(ctx, info)
 	if err != nil {
-		return nil, err
+		return nil, credentialProblem(err, info)
 	}
 	req := fetch.Request{URL: info.index + path, Auth: auth, MaxBody: maxIndexFile}
 	file, err := a.crates.Get(ctx, fetch.Key(req), func(ctx context.Context, stale *crateFile) (crateFile, error) {
@@ -196,35 +196,66 @@ func (a *Adapter) crate(ctx context.Context, info registryInfo, name string) ([]
 
 var errNotFound = errors.New("not found")
 
+// credentialProblem words a failure to get a registry's credential as every
+// ecosystem words a refused request: the host, then "credentials missing"
+// and, when a credential provider was set up, what it said.
+func credentialProblem(err error, info registryInfo) error {
+	var ce *credentialError
+	if !errors.As(err, &ce) {
+		return err
+	}
+	host := fetch.Host(info.index)
+	if info.cred == nil || !info.cred.configured {
+		return fmt.Errorf("%s: 401 Unauthorized (credentials missing; no Cargo credential provider is set up)", host)
+	}
+	detail := ce.msg
+	if _, after, ok := strings.Cut(detail, " requires authentication, and "); ok {
+		detail = after
+	}
+	return fmt.Errorf("%s: 401 Unauthorized (credentials missing; %s)", host, detail)
+}
+
+// accessProblem is a 401 or 403 as every ecosystem words it: "host: 401
+// Unauthorized (credentials missing)" when none were sent, "(credentials
+// refused)" when they were. Other errors are returned as they are.
+func accessProblem(err error, sent bool) error {
+	var fe *fetch.Error
+	if !errors.As(err, &fe) || fe.StatusCode != http.StatusUnauthorized && fe.StatusCode != http.StatusForbidden {
+		return err
+	}
+	noted := *fe
+	noted.Reason += " (credentials missing)"
+	if sent {
+		noted.Reason = fe.Reason + " (credentials refused)"
+	}
+	return &noted
+}
+
 func (a *Adapter) fetchCrate(ctx context.Context, client *fetch.Client, req fetch.Request, name string, stale *crateFile) (crateFile, error) {
 	if stale != nil && stale.etag != "" {
 		req.Header = http.Header{"If-None-Match": {stale.etag}}
 	}
+	host := fetch.Host(req.URL)
 	resp, err := client.Do(ctx, req)
 	if err != nil {
 		switch code := fetch.StatusCode(err); {
 		case fetch.IsContext(err):
 			return crateFile{}, err
 		case code == http.StatusNotFound || code == http.StatusGone || code == http.StatusUnavailableForLegalReasons:
-			return crateFile{}, fmt.Errorf("no crate named %s in the registry: %w", name, errNotFound)
-		case code == http.StatusUnauthorized && req.Auth == "":
-			return crateFile{}, fmt.Errorf("the registry refused access to %s (%s); Cargo sends a token only to a registry whose config.json sets auth-required", name, reason(err))
-		case code == http.StatusUnauthorized || code == http.StatusForbidden:
-			return crateFile{}, fmt.Errorf("the registry refused access to %s (%s)", name, reason(err))
-		case code != 0:
-			return crateFile{}, fmt.Errorf("the registry answered %s for %s", reason(err), name)
+			return crateFile{}, fmt.Errorf("no crate named %s on %s: %w", name, host, errNotFound)
 		}
-		return crateFile{}, fmt.Errorf("couldn't reach the registry index for %s: %s", name, reason(err))
+		// Already "host: reason".
+		return crateFile{}, accessProblem(err, req.Auth != "")
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		if stale == nil {
-			return crateFile{}, fmt.Errorf("the registry answered %d for %s", resp.StatusCode, name)
+			return crateFile{}, fmt.Errorf("%s: unreadable answer for %s (%d without a cached copy)", host, name, resp.StatusCode)
 		}
 		return *stale, nil
 	}
 	versions, err := parseIndexFile(bytes.NewReader(resp.Body))
 	if err != nil {
-		return crateFile{}, fmt.Errorf("couldn't read the index file for %s: %v", name, err)
+		return crateFile{}, fmt.Errorf("%s: unreadable answer for %s", host, name)
 	}
 	return crateFile{versions: versions, etag: resp.Header.Get("ETag")}, nil
 }
@@ -238,8 +269,14 @@ func reason(err error) string {
 	return err.Error()
 }
 
+// errUnreadable is an index file with no line guget can read: a login
+// page or a captive portal's HTML in place of the crate's file.
+var errUnreadable = errors.New("no readable index entries")
+
 // parseIndexFile reads a sparse index file: one JSON object per line.
-// Lines guget cannot read are skipped, as Cargo skips them.
+// Lines guget cannot read are skipped, as Cargo skips them, but a file
+// with no readable line is not an index file (errUnreadable): a registry
+// lists a crate it has with at least one version.
 func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 	var out []indexVersion
 	scanner := bufio.NewScanner(r)
@@ -274,7 +311,13 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 		}
 		out = append(out, iv)
 	}
-	return out, scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, errUnreadable
+	}
+	return out, nil
 }
 
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
@@ -530,7 +573,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 	for n, row := range rows {
 		result := &out[row.i][row.j]
 		if err != nil {
-			result.AdvisoryErr = "couldn't check advisories: " + shortErr(ctx, err)
+			result.AdvisoryErr = shortErr(ctx, err)
 			continue
 		}
 		if list := found[rowQuery[n]]; list != nil {

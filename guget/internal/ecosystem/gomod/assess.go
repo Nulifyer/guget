@@ -56,7 +56,9 @@ func (a *Adapter) assessAll(ctx context.Context, projects []ecosystem.Project) [
 			}
 			r := a.env.route(dep.Name)
 			if len(r.proxies) == 0 && !a.needsDirect(r, nil) {
-				out[i][j].Err = r.reason
+				// A setting keeps guget from the module: a skip, not a
+				// failure.
+				out[i][j].Err = ecosystem.NotChecked + r.reason
 				continue
 			}
 			if jobs[dep.Name] == nil {
@@ -655,7 +657,7 @@ func (a *Adapter) assessAdvisories(ctx context.Context, projects []ecosystem.Pro
 	for at, rs := range refs {
 		for _, r := range rs {
 			if err != nil {
-				out[r.i][r.j].AdvisoryErr = "advisories: " + err.Error()
+				out[r.i][r.j].AdvisoryErr = err.Error()
 				continue
 			}
 			advisories := make([]ecosystem.Advisory, len(found[at]))

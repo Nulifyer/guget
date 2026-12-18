@@ -493,7 +493,7 @@ func (a *Adapter) loadMaven(root string, files []string, warnings *[]string) []e
 		seen[path] = true
 		p, err := set.load(path)
 		if err != nil {
-			*warnings = append(*warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+			*warnings = append(*warnings, ecosystem.UnreadableWarning(path, err))
 			continue
 		}
 		order = append(order, path)

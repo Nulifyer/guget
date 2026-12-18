@@ -426,7 +426,7 @@ func TestRunUnderAnActionRecordsAStep(t *testing.T) {
 	if first.Outcome != history.Succeeded || first.Dir != ok.Dir || !strings.HasPrefix(first.Command, os.Args[0]) || first.LastOutput.IsZero() || len(first.Tail) != 0 {
 		t.Fatalf("first step %+v", first)
 	}
-	if second.Outcome != history.Failed || second.Exit != "exit 3" || len(second.Tail) != TailLines || second.Tail[TailLines-1] != "token=[REDACTED] on stderr" {
+	if second.Outcome != history.Failed || second.Exit != "exit 3" || len(second.Tail) != TailLines || second.Tail[TailLines-1] != "token=*** on stderr" {
 		t.Fatalf("second step %+v", second)
 	}
 	if !action.Running() {

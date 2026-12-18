@@ -33,14 +33,14 @@ func TestProxyWalk(t *testing.T) {
 		goodAsked     bool
 	}{
 		{name: "404 falls through", goproxy: emptySrv.URL + "," + goodSrv.URL, wantSource: goodSrv.URL, goodAsked: true},
-		{name: "403 stops at a comma", goproxy: brokenSrv.URL + "," + goodSrv.URL, wantErr: host(brokenSrv.URL) + ": 403 Forbidden"},
+		{name: "403 stops at a comma", goproxy: brokenSrv.URL + "," + goodSrv.URL, wantErr: host(brokenSrv.URL) + ": 403 Forbidden (credentials missing)"},
 		{name: "403 falls through a pipe", goproxy: brokenSrv.URL + "|" + goodSrv.URL, wantSource: goodSrv.URL, goodAsked: true},
 		{name: "first answers", goproxy: goodSrv.URL + "," + emptySrv.URL, goodAsked: true},
 		{name: "all 404", goproxy: emptySrv.URL + "|" + emptySrv.URL, wantErr: "not found on " + host(emptySrv.URL) + ", " + host(emptySrv.URL)},
 		{name: "404 then direct", goproxy: emptySrv.URL + ",direct," + goodSrv.URL,
 			wantErr: "not found on " + host(emptySrv.URL) + "; GOPROXY then falls back to direct, which guget does not fetch"},
 		{name: "403 piped to direct", goproxy: brokenSrv.URL + "|direct",
-			wantErr: host(brokenSrv.URL) + ": 403 Forbidden; GOPROXY then falls back to direct, which guget does not fetch"},
+			wantErr: host(brokenSrv.URL) + ": 403 Forbidden (credentials missing); GOPROXY then falls back to direct, which guget does not fetch"},
 		{name: "404 then off", goproxy: emptySrv.URL + ",off", wantErr: "not found on " + host(emptySrv.URL) + ", and GOPROXY then says off"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

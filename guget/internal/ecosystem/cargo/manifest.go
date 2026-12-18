@@ -1,12 +1,12 @@
 package cargo
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/toml"
 )
 
@@ -278,5 +278,5 @@ func childDirs(dir string) []string {
 }
 
 func describeErr(path string, err error) string {
-	return fmt.Sprintf("couldn't read %s: %v", path, err)
+	return ecosystem.UnreadableWarning(path, err)
 }

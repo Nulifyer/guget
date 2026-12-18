@@ -69,8 +69,6 @@ func Restore(c Config) { logState.Store(&c) }
 var (
 	logSecretsMu      sync.RWMutex
 	logSecrets        = make(map[string]struct{})
-	urlUserInfo       = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
-	sensitiveKV       = regexp.MustCompile(`(?i)(password|passwd|token|api[_-]?key|sig)=([^&\s]+)`)
 	authorizationLine = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)[^\r\n]+`)
 )
 
@@ -85,15 +83,14 @@ func RegisterSecret(secret string) {
 	logSecretsMu.Unlock()
 }
 
-// RedactMessage hides URL userinfo, sensitive query values, Authorization
-// values and registered secrets in message.
+// RedactMessage hides what RedactCredentials hides, plus Authorization
+// values and registered secrets, in a log message.
 func RedactMessage(message string) string {
-	message = urlUserInfo.ReplaceAllString(message, `${1}[REDACTED]@`)
-	message = sensitiveKV.ReplaceAllString(message, `${1}=[REDACTED]`)
-	message = authorizationLine.ReplaceAllString(message, `${1}[REDACTED]`)
+	message = RedactCredentials(message)
+	message = authorizationLine.ReplaceAllString(message, `${1}`+redactedSecret)
 	logSecretsMu.RLock()
 	for secret := range logSecrets {
-		message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		message = strings.ReplaceAll(message, secret, redactedSecret)
 	}
 	logSecretsMu.RUnlock()
 	return message

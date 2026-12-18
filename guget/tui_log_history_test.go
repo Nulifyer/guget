@@ -302,9 +302,9 @@ func TestSourceFailuresAreOneLinePerSource(t *testing.T) {
 		lines = append(lines, f.line)
 	}
 	want := []string{
-		`npm registry.npmjs.org: 2 packages not checked: Get "https://registry.npmjs.org/react": dial tcp: connect: connection refused (and 1 other error; the detail panel shows each package's)`,
-		"npm vulnerability data: 1 package not checked for vulnerabilities: advisory service unavailable",
-		"npm corp: 1 package not checked: 401 Unauthorized",
+		"npm registry.npmjs.org: 2 packages not checked: refused the connection",
+		"npm: vulnerabilities not checked for 1 package: advisory service unavailable",
+		"npm corp: 1 package not checked: refused the request as unauthorized (credentials missing or refused)",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
@@ -324,7 +324,7 @@ func TestSourceFailureNamesTheSourceOnce(t *testing.T) {
 		{Err: "10.255.255.1:4873: no answer within 30s"},
 	}
 	got := sourceFailures([]*ecoProject{p}, func(ecosystem.ID) string { return "npm" })
-	if want := "npm 10.255.255.1:4873: 2 packages not checked: no answer within 30s"; len(got) != 1 || got[0].line != want {
+	if want := "npm 10.255.255.1:4873: 2 packages not checked: did not answer within 30s"; len(got) != 1 || got[0].line != want {
 		t.Fatalf("got %+v, want %q", got, want)
 	}
 }

@@ -1,0 +1,432 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	ui "github.com/nulifyer/guget/internal/ui"
+	"github.com/nulifyer/guget/internal/ui/text"
+)
+
+// The packages of these tests: C built for net8.0 up to 10.0.0 and for
+// net10.0 only since 11.0.0, and the others, which need C of their own
+// version, directly or through others.
+var (
+	built8  = []string{"net8.0", "netstandard2.0"}
+	built10 = []string{"net10.0", "netstandard2.0"}
+	builtNS = []string{"netstandard2.0"}
+
+	droppedC = goldenFeedPackage{id: "C", versions: []goldenFeedVersion{feedVersion("9.0.0", built8), feedVersion("10.0.0", built8), feedVersion("11.0.0", built10)}}
+	needsC   = feedLine("B", "C")
+	needsB   = feedLine("A", "B")
+)
+
+func feedVersion(version string, frameworks []string, deps ...string) goldenFeedVersion {
+	v := goldenFeedVersion{version: version, frameworks: frameworks}
+	for i := 0; i < len(deps); i += 2 {
+		if v.deps == nil {
+			v.deps = map[string]string{}
+		}
+		v.deps[deps[i]] = deps[i+1]
+	}
+	return v
+}
+
+// feedLine is id at 9.0.0, 10.0.0 and 11.0.0, each needing needs at its own
+// version.
+func feedLine(id string, needs ...string) goldenFeedPackage {
+	p := goldenFeedPackage{id: id}
+	for _, version := range []string{"9.0.0", "10.0.0", "11.0.0"} {
+		var deps []string
+		for _, need := range needs {
+			deps = append(deps, need, version)
+		}
+		p.versions = append(p.versions, feedVersion(version, builtNS, deps...))
+	}
+	return p
+}
+
+// droppedProject is a project for frameworks; a ref is "Id" at 9.0.0 or
+// "Id 10.0.0", and a link the name of a project beside it.
+func droppedProject(frameworks string, refs []string, links ...string) string {
+	s := "<Project>\n  <PropertyGroup><TargetFrameworks>" + frameworks + "</TargetFrameworks></PropertyGroup>\n  <ItemGroup>\n"
+	for _, ref := range refs {
+		id, version, ok := strings.Cut(ref, " ")
+		if !ok {
+			version = "9.0.0"
+		}
+		s += `    <PackageReference Include="` + id + `" Version="` + version + "\" />\n"
+	}
+	for _, link := range links {
+		s += `    <ProjectReference Include="../` + link + "/" + link + ".csproj\" />\n"
+	}
+	return s + "  </ItemGroup>\n</Project>\n"
+}
+
+var writtenReference = regexp.MustCompile(`Package(?:Reference|Version) Include="([^"]+)" Version="([^"]+)"`)
+
+// writtenVersions is what files under root declare: "app: A 10.0.0, C 10.0.0 | lib: ...".
+func writtenVersions(t *testing.T, root string, files map[string]string) string {
+	t.Helper()
+	var out []string
+	for name := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refs []string
+		for _, m := range writtenReference.FindAllStringSubmatch(string(data), -1) {
+			refs = append(refs, m[1]+" "+m[2])
+		}
+		if len(refs) > 0 {
+			slices.Sort(refs)
+			out = append(out, strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))+": "+strings.Join(refs, ", "))
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, " | ")
+}
+
+// pressShown presses key, Ctrl+U or Ctrl+A, and confirms it.
+func pressShown(t *testing.T, m *App, messages chan ui.Event, key rune) {
+	t.Helper()
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	m.focus = focusPackages
+	executeActionCmd(t, m, m.HandleEvent(ctrl(key)))
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'y'})))
+	finishActionReload(t, m, messages)
+}
+
+// Every update the target policy chooses leaves projects that restore: a
+// version that dropped a project's framework is passed over, and so is one
+// that needs the passed-over version, through any number of packages, in
+// any project the update reaches. update --all and Ctrl+U write the same.
+func TestUpdatePassesOverDroppedVersions(t *testing.T) {
+	one := func(frameworks string, refs ...string) map[string]string {
+		return map[string]string{"app/app.csproj": droppedProject(frameworks, refs)}
+	}
+	capsB := goldenFeedPackage{id: "U", versions: []goldenFeedVersion{feedVersion("1.0.0", builtNS, "B", "[9.0.0, 11.5.0)")}}
+	past := needsC
+	past.versions = append(slices.Clone(past.versions), feedVersion("12.0.0", builtNS, "C", "11.0.0"))
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		feed  []goldenFeedPackage
+		want  string
+	}{
+		{"the dropped version itself", one("net8.0", "C"), []goldenFeedPackage{droppedC}, "app: C 10.0.0"},
+		{"a target it builds for", one("net10.0", "C"), []goldenFeedPackage{droppedC}, "app: C 11.0.0"},
+		{"one of two targets", one("net8.0;net10.0", "B", "C"), []goldenFeedPackage{needsC, droppedC}, "app: B 10.0.0, C 10.0.0"},
+		{"already on a dropped version", one("net8.0", "C 11.0.0"), []goldenFeedPackage{{id: "C", versions: append(slices.Clone(droppedC.versions), feedVersion("11.0.1", built10))}}, "app: C 11.0.1"},
+		{"a chain", one("net8.0", "A", "B", "C"), []goldenFeedPackage{needsB, needsC, droppedC}, "app: A 10.0.0, B 10.0.0, C 10.0.0"},
+		{"a cycle", one("net8.0", "X", "Y", "C"), []goldenFeedPackage{feedLine("X", "Y"), feedLine("Y", "X", "C"), droppedC}, "app: C 10.0.0, X 10.0.0, Y 10.0.0"},
+		{"a cycle nothing holds", one("net10.0", "X", "Y", "C"), []goldenFeedPackage{feedLine("X", "Y"), feedLine("Y", "X", "C"), droppedC}, "app: C 11.0.0, X 11.0.0, Y 11.0.0"},
+		{"through a package no project declares", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, needsC, droppedC}, "app: A 10.0.0, C 10.0.0"},
+		{"through two of them", one("net8.0", "Z", "C"), []goldenFeedPackage{feedLine("Z", "A"), needsB, needsC, droppedC}, "app: C 10.0.0, Z 10.0.0"},
+		{"through one that cannot be read", one("net8.0", "A", "C"), []goldenFeedPackage{needsB, droppedC}, "app: A 11.0.0, C 10.0.0"},
+		{"beside an upper bound", one("net8.0", "U 1.0.0", "B", "C"), []goldenFeedPackage{capsB, past, droppedC}, "app: B 10.0.0, C 10.0.0, U 1.0.0"},
+		{"an upper bound alone", one("net10.0", "U 1.0.0", "B", "C"), []goldenFeedPackage{capsB, past, droppedC}, "app: B 11.0.0, C 11.0.0, U 1.0.0"},
+		{"in a library", map[string]string{
+			"app/app.csproj": droppedProject("net8.0", []string{"C"}, "lib"),
+			"lib/lib.csproj": droppedProject("netstandard2.0", []string{"A", "B"}),
+		}, []goldenFeedPackage{needsB, needsC, droppedC}, "app: C 10.0.0 | lib: A 10.0.0, B 10.0.0"},
+		{"in a library, unread", map[string]string{
+			"app/app.csproj": droppedProject("net8.0", []string{"C"}, "lib"),
+			"lib/lib.csproj": droppedProject("netstandard2.0", []string{"A"}),
+		}, []goldenFeedPackage{needsB, needsC, droppedC}, "app: C 10.0.0 | lib: A 10.0.0"},
+		{"linked projects share one version", map[string]string{
+			"tool/tool.csproj": droppedProject("net10.0", []string{"C"}, "lib8", "lib2"),
+			"lib8/lib8.csproj": droppedProject("net8.0", []string{"C"}),
+			"lib2/lib2.csproj": droppedProject("netstandard2.0", []string{"B"}),
+		}, []goldenFeedPackage{needsC, droppedC}, "lib2: B 10.0.0 | lib8: C 10.0.0 | tool: C 10.0.0"},
+		{"one central version", map[string]string{
+			"Directory.Packages.props": "<Project>\n  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>\n  <ItemGroup>\n    <PackageVersion Include=\"B\" Version=\"9.0.0\" />\n    <PackageVersion Include=\"C\" Version=\"9.0.0\" />\n  </ItemGroup>\n</Project>\n",
+			"new/new.csproj":           "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"B\" /><PackageReference Include=\"C\" /></ItemGroup></Project>",
+			"old/old.csproj":           "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"C\" /></ItemGroup></Project>",
+		}, []goldenFeedPackage{needsC, droppedC}, "Directory.Packages: B 10.0.0, C 10.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := linkedCLIRoot(t, tc.files, tc.feed)
+			code, stdout, stderr := runHermetic(t, "update", "--all", "--project", root)
+			want := ExitSuccess
+			if strings.Contains(tc.name, "cannot be read") {
+				want = ExitPartial // written without the check, and said so
+			}
+			if got := writtenVersions(t, root, tc.files); code != want || got != tc.want {
+				t.Errorf("update --all: exit %d, wrote %s, want %s\n%s%s", code, got, tc.want, stdout, stderr)
+			}
+			m, messages, root := newActionTestAppFiles(t, tc.files, tc.feed)
+			pressShown(t, m, messages, 'u')
+			if got := writtenVersions(t, root, tc.files); got != tc.want {
+				t.Errorf("ctrl+u: wrote %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// The latest stable version ignores all of it: --latest-stable, a, and
+// Ctrl+A write the newest, dropped or not, and say so.
+func TestLatestStableTakesDroppedVersions(t *testing.T) {
+	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"B", "C"})}
+	feed := []goldenFeedPackage{needsC, droppedC}
+	root := linkedCLIRoot(t, files, feed)
+	runHermetic(t, "update", "--all", "--latest-stable", "--project", root)
+	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 11.0.0" {
+		t.Errorf("--latest-stable wrote %s", got)
+	}
+	m, messages, root := newActionTestAppFiles(t, files, feed)
+	m.selectProjectByKey("")
+	m.rebuildPackageRows()
+	if risk := m.planShownUpdate(true).riskText(); !strings.Contains(risk, "1 has no net8.0 build") || strings.Contains(risk, "support") {
+		t.Errorf("ctrl+a asks with %q", risk)
+	}
+	pressShown(t, m, messages, 'a')
+	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 11.0.0" {
+		t.Errorf("ctrl+a wrote %s", got)
+	}
+
+	m, messages, root = newActionTestAppFiles(t, files, feed)
+	m.selectPackageByName("B")
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"})))
+	finishActionReload(t, m, messages)
+	if got := writtenVersions(t, root, files); got != "app: B 11.0.0, C 9.0.0" {
+		t.Errorf("a wrote %s", got)
+	}
+	m.selectPackageByName("C")
+	executeActionCmd(t, m, m.HandleEvent(ui.KeyPress(ui.Key{Code: 'a', Text: "a"})))
+	if !strings.Contains(m.ctx.StatusLine+m.lastWriteNotice, "11.0.0 has no net8.0 build") {
+		t.Errorf("a says %q", m.ctx.StatusLine)
+	}
+}
+
+// Nothing is read for the list: only an update about to be written asks
+// for a package no project declares, once, and a dry run does too, so it
+// shows what the update writes.
+func TestDependenciesAreReadOnlyForAnUpdate(t *testing.T) {
+	isolateNuGetUser(t)
+	feed := newGoldenFeed(t, []goldenFeedPackage{needsB, needsC, droppedC}, false)
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "app.csproj"), droppedProject("net8.0", []string{"A", "C"}))
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.indexURL()+`"/></packageSources></configuration>`)
+
+	_, stdout, _ := runHermetic(t, "list", "--outdated", "--project", root)
+	if !strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 0 {
+		t.Errorf("list read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
+	}
+	_, stdout, stderr := runHermetic(t, "update", "--all", "--dry-run", "--project", root)
+	if strings.Contains(stdout, "11.0.0") || feed.registrationReadsOf("B") != 1 {
+		t.Errorf("the dry run read B %d times:\n%s", feed.registrationReadsOf("B"), stdout)
+	}
+	if want := "A stops at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0 (app.csproj)"; !strings.Contains(stderr, want) {
+		t.Errorf("the dry run does not say %q:\n%s", want, stderr)
+	}
+	before := feed.registrationReadsOf("B")
+	_, _, stderr = runHermetic(t, "update", "A", "--all", "--project", root)
+	if feed.registrationReadsOf("B") != before+1 || !strings.Contains(stderr, "kept at 10.0.0") {
+		t.Errorf("update A read B %d times:\n%s", feed.registrationReadsOf("B")-before, stderr)
+	}
+	if got := writtenVersions(t, root, map[string]string{"app.csproj": ""}); got != "app: A 10.0.0, C 9.0.0" {
+		t.Errorf("update A wrote %s", got)
+	}
+
+	// A target that holds nothing back reads nothing.
+	mustWriteFile(t, filepath.Join(root, "app.csproj"), droppedProject("net10.0", []string{"A", "C"}))
+	before = feed.registrationReadsOf("B")
+	runHermetic(t, "update", "--all", "--project", root)
+	if n := feed.registrationReadsOf("B") - before; n != 0 {
+		t.Errorf("an update with nothing held back read B %d times", n)
+	}
+}
+
+// u reads what the list did not and then chooses again; esc meanwhile
+// drops it.
+func TestUpdateKeyChecksDependenciesFirst(t *testing.T) {
+	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A", "C"})}
+	feed := []goldenFeedPackage{needsB, needsC, droppedC}
+	m, messages, root := newActionTestAppFiles(t, files, feed)
+	m.selectPackageByName("A")
+	if to := m.packages.rows[m.packages.cursor].eco.Update; to != "11.0.0" {
+		t.Fatalf("the list offers A %s", to)
+	}
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if footer := m.renderFooter(); !m.readingUpdate || !strings.Contains(footer, "checking dependencies of A") || strings.Contains(footer, "queued") {
+		t.Fatalf("u does not check first: %q", footer)
+	}
+	executeActionCmd(t, m, effect)
+	finishActionReload(t, m, messages)
+	if got := writtenVersions(t, root, files); got != "app: A 10.0.0, C 9.0.0" {
+		t.Errorf("u wrote %s", got)
+	}
+
+	m, _, root = newActionTestAppFiles(t, files, feed)
+	m.selectPackageByName("A")
+	effect = m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	m.clearActionQueue()
+	executeActionCmd(t, m, effect)
+	if got := writtenVersions(t, root, files); got != "app: A 9.0.0, C 9.0.0" || m.readingUpdate {
+		t.Errorf("a dropped u wrote %s", got)
+	}
+}
+
+// add and the version picker's default follow the same rule, and the
+// picker shows no check mark beside a dropped version.
+func TestAddPassesOverDroppedVersions(t *testing.T) {
+	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"C"})}
+	feed := []goldenFeedPackage{needsB, needsC, droppedC}
+	for _, id := range []string{"A", "B"} {
+		root := linkedCLIRoot(t, files, feed)
+		code, _, stderr := runHermetic(t, "add", id, "--file", filepath.Join(root, "app", "app.csproj"), "--project", root)
+		if got := writtenVersions(t, root, files); code != ExitSuccess || got != "app: "+id+" 10.0.0, C 9.0.0" {
+			t.Errorf("add %s: exit %d, wrote %s\n%s", id, code, got, stderr)
+		}
+		if !strings.Contains(stderr, "kept at 10.0.0") {
+			t.Errorf("add %s does not say why:\n%s", id, stderr)
+		}
+		m, _, _ := newActionTestAppFiles(t, files, feed)
+		info, err := packageForAdd(t.Context(), m.eco.projects[0], "", id, "")
+		if err != nil || info.AddVersion != "10.0.0" {
+			t.Errorf("the picker starts at %s of %s: %v", info.AddVersion, id, err)
+		}
+	}
+}
+
+// What the panels say about a dropped version: no status of its own, the
+// frameworks it dropped and no others, and never "not supported".
+func TestDroppedVersionWording(t *testing.T) {
+	detail := func(t *testing.T, frameworks, refs, selected string) (*App, string) {
+		m, _, _ := newActionTestAppFiles(t, map[string]string{"app/app.csproj": droppedProject(frameworks, strings.Split(refs, ","))}, []goldenFeedPackage{needsC, droppedC})
+		m.selectPackageByName(selected)
+		m.refreshDetail()
+		return m, strings.Join(strings.Fields(text.Strip(strings.Join(m.detailIssues(m.packages.rows[m.packages.cursor], nil, 80), " "))), " ")
+	}
+	for _, tc := range []struct{ frameworks, refs, selected, want string }{
+		{"net8.0", "C 10.0.0", "C", "11.0.0 has no net8.0 build"},
+		{"net8.0;net10.0", "C 10.0.0", "C", "11.0.0 has no net8.0 build"},
+		{"net8.0", "C 11.0.0", "C", "11.0.0 has no net8.0 build"},
+		{"net8.0", "B,C 10.0.0", "B", "11.0.0 needs C >=11.0.0, kept at 10.0.0"},
+	} {
+		m, got := detail(t, tc.frameworks, tc.refs, tc.selected)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s, %s: the panel says %q, want %q", tc.frameworks, tc.refs, got, tc.want)
+		}
+		for _, never := range []string{"net10.0", "usable", "support", "update first"} {
+			if strings.Contains(got, never) {
+				t.Errorf("%s, %s: the panel says %q: %q", tc.frameworks, tc.refs, never, got)
+			}
+		}
+		if tc.refs == "C 10.0.0" || tc.refs == "C 11.0.0" {
+			if row := m.packages.rows[m.packages.cursor]; row.statusIcon() != "✓" {
+				t.Errorf("%s at %s shows %s", tc.frameworks, tc.refs, row.statusIcon())
+			}
+		}
+	}
+	m, _ := detail(t, "net8.0", "C 10.0.0", "C")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if want := "Nothing newer for C; 11.0.0 has no net8.0 build"; !strings.Contains(m.ctx.StatusLine, want) {
+		t.Errorf("u says %q, want %q", m.ctx.StatusLine, want)
+	}
+	m, _ = detail(t, "net8.0", "B 10.0.0,C 10.0.0", "B")
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	if want := "Nothing newer that fits C 10.0.0; a updates B to 11.0.0"; !strings.Contains(m.ctx.StatusLine, want) {
+		t.Errorf("u says %q, want %q", m.ctx.StatusLine, want)
+	}
+
+	root := linkedCLIRoot(t, map[string]string{"app.csproj": droppedProject("net8.0", []string{"C 11.0.0"})}, []goldenFeedPackage{{id: "C", versions: append(slices.Clone(droppedC.versions), feedVersion("11.0.1", built10))}})
+	_, stdout, _ := runHermetic(t, "list", "--metadata", "--format", "json", "--project", root)
+	if want := fmt.Sprintf(`"updateTargetCompatibility":%q`, ecosystem.Dropped); !strings.Contains(strings.ReplaceAll(stdout, " ", ""), want) {
+		t.Errorf("list does not say %s:\n%s", want, stdout)
+	}
+}
+
+// When a package the check needs cannot be read, the update goes ahead
+// without it and says so: a warning and exit 7 on the CLI, a ▲ status
+// and a log line in the TUI. The next u reads it again.
+func TestUnreadDependenciesAreReported(t *testing.T) {
+	broken := needsC
+	broken.fail = "broken"
+	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A", "C"})}
+	feed := []goldenFeedPackage{needsB, broken, droppedC}
+
+	root := linkedCLIRoot(t, files, feed)
+	code, _, stderr := runHermetic(t, "update", "--all", "--dry-run", "--project", root)
+	if code != ExitPartial || !strings.Contains(stderr, "could not read B") || !strings.Contains(stderr, "NU1605") {
+		t.Errorf("exit %d:\n%s", code, stderr)
+	}
+	code, _, stderr = runHermetic(t, "add", "A", "--file", filepath.Join(root, "app", "app.csproj"), "--project", root, "--dry-run")
+	if code != ExitPartial || !strings.Contains(stderr, "could not read B") {
+		t.Errorf("add: exit %d:\n%s", code, stderr)
+	}
+
+	m, messages, root := newActionTestAppFiles(t, files, feed)
+	m.selectPackageByName("A")
+	effect := m.HandleEvent(ui.KeyPress(ui.Key{Code: 'u', Text: "u"}))
+	executeActionCmd(t, m, effect)
+	finishActionReload(t, m, messages)
+	status := m.ctx.StatusLine + m.lastWriteNotice
+	if !strings.Contains(status, "▲") || !strings.Contains(status, "needs not checked: B") {
+		t.Errorf("u says %q", status)
+	}
+	if got := writtenVersions(t, root, files); got != "app: A 11.0.0, C 9.0.0" {
+		t.Errorf("u wrote %s", got)
+	}
+}
+
+// A reference the rule keeps where it is says why, as one it lowers
+// does, with and without a package named.
+func TestUpdateSaysWhyAReferenceStays(t *testing.T) {
+	files := map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A 10.0.0", "C 10.0.0"})}
+	feed := []goldenFeedPackage{needsB, needsC, droppedC}
+	want := "A stays at 10.0.0 in app.csproj, not 11.0.0: it needs C >=11.0.0, kept at 10.0.0"
+	for _, argv := range [][]string{{"update", "--all", "--dry-run"}, {"update", "A", "--all", "--dry-run"}} {
+		root := linkedCLIRoot(t, files, feed)
+		code, _, stderr := runHermetic(t, append(argv, "--project", root)...)
+		if code != ExitSuccess || !strings.Contains(stderr, want) {
+			t.Errorf("%v: exit %d:\n%s", argv, code, stderr)
+		}
+	}
+}
+
+// update --all with packages it could not check is partial, not "no
+// outdated packages".
+func TestBulkUpdateWithUncheckedPackagesIsPartial(t *testing.T) {
+	broken := needsB
+	broken.fail = "broken"
+	root := linkedCLIRoot(t, map[string]string{"app/app.csproj": droppedProject("net8.0", []string{"A"})}, []goldenFeedPackage{broken})
+	for _, dry := range []bool{true, false} {
+		argv := []string{"update", "--all", "--project", root, "--format", "json"}
+		if dry {
+			argv = append(argv, "--dry-run")
+		}
+		code, stdout, stderr := runHermetic(t, argv...)
+		if doc := decodePlan(t, stdout); code != ExitPartial || doc.Status != "partial" || strings.Contains(stderr, "no outdated packages") {
+			t.Errorf("dry run %v: exit %d, status %q:\n%s", dry, code, doc.Status, stderr)
+		}
+	}
+}
+
+// update --all leaves a package alone when one of its sources failed, as
+// Ctrl+U does: a newer version may be missing. The others still move.
+func TestBulkUpdateSkipsPackagesWithAFailedSource(t *testing.T) {
+	isolateNuGetUser(t)
+	good := newGoldenFeed(t, []goldenFeedPackage{needsB, droppedC}, false)
+	broken := needsB
+	broken.fail = "broken"
+	bad := newGoldenFeed(t, []goldenFeedPackage{broken}, false)
+	root := t.TempDir()
+	files := map[string]string{"app/app.csproj": droppedProject("net10.0", []string{"A", "C"})}
+	for name, content := range files {
+		mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), content)
+	}
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="good" value="`+good.indexURL()+`"/><add key="bad" value="`+bad.indexURL()+`"/></packageSources></configuration>`)
+	code, _, stderr := runHermetic(t, "update", "--all", "--project", root)
+	if got := writtenVersions(t, root, files); code != ExitPartial || got != "app: A 9.0.0, C 11.0.0" || !strings.Contains(stderr, "A left unchanged: a source failed") {
+		t.Errorf("exit %d, wrote %s:\n%s", code, got, stderr)
+	}
+}

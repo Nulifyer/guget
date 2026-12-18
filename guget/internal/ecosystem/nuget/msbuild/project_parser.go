@@ -247,6 +247,10 @@ type AddTarget struct {
 
 type ParsedProject struct {
 	FileName string
+	// FrameworksUnknown says why static evaluation found no target
+	// framework Guget can use, such as "$(MyFrameworks) is not set"; it is
+	// "" when TargetFrameworks has one. See Evaluation.FrameworksUnknown.
+	FrameworksUnknown string
 	// StaticGaps lists what static evaluation could not decide, such as an
 	// unresolved import or an undecidable condition. See Evaluation.Gaps.
 	StaticGaps []string
@@ -380,7 +384,7 @@ func NewProjectParserReading(cache *ParseCache, read func(string) ([]byte, error
 func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	evaluation, err := Evaluate(filePath, options)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
+		return nil, fmt.Errorf("%s: %w", filePath, err)
 	}
 	absFilePath := evaluation.ProjectPath
 	// Owners inside the project keep the caller's spelling of its path.
@@ -393,7 +397,7 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 
 	uses, inner, err := frameworkUses(evaluation, options)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
+		return nil, fmt.Errorf("%s: %w", filePath, err)
 	}
 
 	result := &ParsedProject{
@@ -435,6 +439,13 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	}
 	for _, framework := range evaluation.TargetFrameworks() {
 		result.TargetFrameworks.Add(nugetframework.ParseTargetFramework(framework))
+	}
+	usable := false
+	for framework := range result.TargetFrameworks {
+		usable = usable || !framework.IsUnsupported()
+	}
+	if !usable {
+		result.FrameworksUnknown = evaluation.FrameworksUnknown()
 	}
 
 	for _, pkg := range evaluation.References {
@@ -522,7 +533,8 @@ func parseCsprojWith(filePath string, options Options) (*ParsedProject, error) {
 	}
 
 	if len(result.DiscoveryErrors) > 0 {
-		return nil, fmt.Errorf("incomplete package discovery for %s: %w", filePath, errors.Join(result.DiscoveryErrors...))
+		// The cause comes first, so it survives a short status row.
+		return nil, fmt.Errorf("%s: %w", filePath, errors.Join(result.DiscoveryErrors...))
 	}
 	cachePackageOwnerIdentities(result)
 	return result, nil

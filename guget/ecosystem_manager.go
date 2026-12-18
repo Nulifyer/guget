@@ -286,6 +286,9 @@ func packageForAdd(ctx context.Context, p *ecoProject, source, name, kind string
 	if assessor, ok := p.adapter.(ecosystem.AddAssessor); ok {
 		info.Versions = assessor.AssessAdd(ctx, p.project, name, kind, info)
 	}
+	if chooser, ok := p.adapter.(ecosystem.AddChooser); ok {
+		info.AddVersion, info.AddUnread = chooser.AddVersion(ctx, p.project, name, info)
+	}
 	return info, nil
 }
 
@@ -348,7 +351,7 @@ func ecoSearchWith(ctx context.Context, projects []*ecoProject, source, query st
 	for _, g := range groups {
 		searched++
 		if g.err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", ecoProjectName(g.project), g.err))
+			failures = append(failures, g.err) // it names the registry's host; the project adds nothing
 			continue
 		}
 		results = g.merge(results, g.results, seen)

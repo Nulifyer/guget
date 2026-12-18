@@ -303,11 +303,11 @@ func AssessedPlatforms(assessments []Assessment) []string {
 	return nil
 }
 
-// NotChecked prefixes an AdvisoryErr that reports a deliberate skip rather
-// than a failure.
+// NotChecked prefixes an AdvisoryErr, or an Assessment's Err, that reports
+// a deliberate skip rather than a failure.
 const NotChecked = "not checked: "
 
-// Deliberate reports whether an AdvisoryErr is a deliberate skip.
+// Deliberate reports whether an AdvisoryErr or Err is a deliberate skip.
 func Deliberate(advisoryErr string) bool { return strings.HasPrefix(advisoryErr, NotChecked) }
 
 // Advisory is one known advisory affecting the resolved version: a
@@ -786,6 +786,47 @@ type UpdateLimiter interface {
 	Limits(project Project, dep int, to PublishedVersion) []Blocker
 }
 
+// CompanionLimiter is an UpdateBlockers adapter that can also tell the
+// declarations u itself keeps below what another update needs, because
+// their newer versions are Dropped for the project. The compatible policies
+// then leave that update out as well, rather than write a version restore
+// refuses next to the one they keep; a and a picked version go ahead.
+type CompanionLimiter interface {
+	// Companions are the declarations that moving
+	// project.Dependencies[dep] to to needs above their Blocker.Ceiling,
+	// directly or through its dependencies, as far as the metadata already
+	// read says. prereleases is whether the policy offers them.
+	Companions(project Project, dep int, to PublishedVersion, prereleases bool) []Blocker
+}
+
+// PlannedMove is an update about to be chosen for writing.
+type PlannedMove struct {
+	Project Project
+	Dep     int
+	To      string
+}
+
+// UpdateReader is a CompanionLimiter that can read what Companions does
+// not know yet about moves: the dependencies of the versions about to be
+// written. Callers do so just before an update, as reading them for every
+// package shown would ask the sources for many more packages.
+type UpdateReader interface {
+	// Unread reports whether ReadForUpdate has anything to read for
+	// moves. It reads nothing itself.
+	Unread(moves []PlannedMove, prereleases bool) bool
+	// ReadForUpdate reads it, and returns the packages it could not
+	// read. Those are left out, and asked for again by the next
+	// ReadForUpdate. The moves may be chosen anew after it.
+	ReadForUpdate(ctx context.Context, moves []PlannedMove, prereleases bool) []ReadFailure
+}
+
+// ReadFailure is a package an UpdateReader or AddChooser could not read,
+// and why.
+type ReadFailure struct {
+	Name string
+	Err  error
+}
+
 // RemoveRefusals is an adapter that can tell from what Load read, without
 // reading files again, that RemoveDependency refuses a declaration, so the
 // TUI says why before it asks to confirm the removal: NuGet refuses a
@@ -817,6 +858,9 @@ type Blocker struct {
 	// It says what it allows, such as "NSubstitute < 6.0.0"; Minimum is
 	// then empty, and nothing the run moves clears it.
 	Limit string
+	// Ceiling is set when u stops the declaration at a version below
+	// Minimum (CompanionLimiter): it is that version.
+	Ceiling string
 }
 
 // Refresher is an adapter that keeps registry sessions between loads, such
@@ -1142,7 +1186,7 @@ type PublishedVersion struct {
 	Unlisted bool `json:"unlisted,omitempty"`
 	// Compat is whether the version runs on the asking project's Platforms.
 	Compat Compatibility `json:"compat,omitempty"`
-	// Reason says why the version is Unlisted or Incompatible for the
+	// Reason says why the version is Unlisted, Incompatible or Dropped for the
 	// asking project, as a sentence that names the version, when the
 	// adapter knows: another build flavour of a Maven artifact, an npm
 	// engines.node range the project's own does not meet. The detail
@@ -1210,16 +1254,27 @@ const (
 	// does not count as compatible, so the compatible policies pass it
 	// over.
 	Unchecked
+	// Dropped is a version the project can install, but whose package
+	// stopped building for the project's platform: NuGet then falls back to
+	// its .NET Standard build. The compatible policies pass it over, unless
+	// the project is on such a version already.
+	Dropped
 )
 
 // Disqualifies reports whether the compatible policies pass over a version
-// with compatibility c: Incompatible or Unchecked.
+// with compatibility c: Incompatible, Unchecked, or Dropped.
 func (c Compatibility) Disqualifies() bool {
-	return c == Incompatible || c == Unchecked
+	return c == Incompatible || c == Unchecked || c == Dropped
 }
+
+// NotOffered reports whether a version with compatibility c is kept from
+// the project by its platforms: Incompatible or Dropped.
+func (c Compatibility) NotOffered() bool { return c == Incompatible || c == Dropped }
 
 func (c Compatibility) String() string {
 	switch c {
+	case Dropped:
+		return "dropped"
 	case Compatible:
 		return "compatible"
 	case Fallback:
@@ -1256,6 +1311,12 @@ type PackageInfo struct {
 	// Recommended is the registry's own pointer to the version a new
 	// install gets, as Assessment.Recommended. Usually empty.
 	Recommended string `json:"-"`
+	// AddVersion is the version a new declaration gets unless the user
+	// picks another, when the adapter works one out (AddChooser).
+	AddVersion string `json:"-"`
+	// AddUnread are the packages AddChooser could not read to choose
+	// AddVersion.
+	AddUnread []ReadFailure `json:"-"`
 	// Unserved are newer versions Source does not serve yet, newest first.
 	Unserved []UnservedVersion `json:"-"`
 	// Unanswered are the sources that failed while another one answered.
@@ -1636,6 +1697,17 @@ type AddPlace struct {
 	// Description says more about the place when Kind alone does not ("the
 	// socks extra"); usually empty.
 	Description string
+}
+
+// AddChooser is a PackageManager that works out which version a new
+// declaration should get where that depends on the project's other
+// declarations, not on the version alone.
+type AddChooser interface {
+	// AddVersion is the newest final release in info, as Package listed
+	// them for name, that project can use beside what it declares, or "".
+	// It may ask the registries about the package's dependencies; those it
+	// could not read are returned, and the version is chosen without them.
+	AddVersion(ctx context.Context, project Project, name string, info PackageInfo) (string, []ReadFailure)
 }
 
 // AddAssessor is a PackageManager whose Package does not judge versions

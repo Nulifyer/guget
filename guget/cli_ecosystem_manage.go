@@ -102,6 +102,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	defer cancel()
 	infos := make([]ecosystem.PackageInfo, len(targets))
 	fetched := map[string]int{}
+	var unanswered []string
 	for i, p := range targets {
 		key := registriesKey(p.project.Ecosystem, managers[i].Registries(p.project)) + "\x00" + source
 		if at, ok := fetched[key]; ok && version != "" {
@@ -119,11 +120,17 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		case ctx.Err() != nil:
 			return mutationPlan{}, ExitInterrupted
 		case metadataTimedOut(ctx, metaCtx):
-			return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return mutationPlan{}, metadataTimeout(inv, metaCtx, registryHosts(managers[i].Registries(p.project))...)
 		case err != nil:
 			return mutationPlan{}, inv.fail(ExitSource, "no registry supplied metadata for %s: %s", name, logging.RedactCredentials(err.Error()))
 		}
+		// A source failed while another answered: the version is chosen
+		// from what answered, and the result is partial.
+		if warning := unansweredWarning(name, infos[i].Unanswered); warning != "" && !slices.Contains(unanswered, warning) {
+			unanswered = append(unanswered, warning)
+		}
 	}
+	warnings = append(warnings, unanswered...)
 	if version == "" {
 		// Without --version: what update would move a declaration to in
 		// every target.
@@ -181,7 +188,9 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 	for i, p := range targets {
 		pending.addName(p.project.Manifest, name, kinds[i])
 	}
-	return r.finishEcoEdit(inv, doc, plan, projects, warnings, pending), ExitSuccess
+	done := r.finishEcoEdit(inv, doc, plan, projects, warnings, pending)
+	done.partial = done.partial || len(unanswered) > 0
+	return done, ExitSuccess
 }
 
 // noAddVersion says why policy picked no version of name to add to targets,

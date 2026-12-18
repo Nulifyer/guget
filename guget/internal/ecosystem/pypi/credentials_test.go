@@ -199,7 +199,7 @@ func TestCredentialSources(t *testing.T) {
 						t.Errorf("registry %+v is not authenticated", corp)
 					}
 				} else {
-					if !strings.Contains(got.Err, "(the index wants credentials, and none are set up for it)") {
+					if !strings.Contains(got.Err, "(credentials missing)") {
 						t.Errorf("Assess without credentials = %+v", got)
 					}
 					if pkgErr == nil {

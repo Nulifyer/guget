@@ -245,6 +245,12 @@ names `sum.golang.org` or `GOPROXY` starts with `proxy.golang.org`, and
 path through your proxies only, and refuses a query that is not one. Results
 whose path matches those settings are left out.
 
+The versions search lists come from pkg.go.dev, which follows the public
+proxy. When `GOPROXY` does not start with `proxy.golang.org`, a company
+proxy may serve other versions. Search then adds a note:
+`versions from pkg.go.dev, not GOPROXY (HOST)`. Use `show MODULE --versions`
+for the versions your proxy serves.
+
 In the TUI, press `/` to look up a module and add it.
 
 ## List a module's versions

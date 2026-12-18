@@ -71,7 +71,7 @@ func (a *Adapter) apiBase(ctx context.Context, info registryInfo) (string, error
 		if fetch.IsContext(err) || errors.As(err, &ce) {
 			return "", err
 		}
-		return "", fmt.Errorf("couldn't read the config.json of %s: %s", info.label, reason(err))
+		return "", fmt.Errorf("%s: config.json unreadable: %s", info.label, reason(err))
 	}
 	if cfg.API == "" {
 		return "", nil

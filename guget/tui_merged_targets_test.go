@@ -528,7 +528,7 @@ func TestMissingToolIsNamedOnce(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	err := errors.New("npm is not installed or not on PATH")
 	msg := lockfilesRefreshedMsg{runs: 1, restores: 1, allRestore: true, failed: 1, only: "shop-client", err: err, reason: err.Error()}
-	if got, _ := m.lockfileRefreshStatus(msg); got != "✗ Could not restore shop-client: npm is not installed or not on PATH" {
+	if got, _ := m.lockfileRefreshStatus(msg); got != "✗ Restoring shop-client failed: npm is not installed or not on PATH" {
 		t.Errorf("status %q", got)
 	}
 }

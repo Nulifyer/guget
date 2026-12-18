@@ -155,6 +155,13 @@ type App struct {
 	// actionQueue are the package actions pressed while another change
 	// ran, oldest first.
 	actionQueue []queuedAction
+	// readingUpdate is set while an update's dependencies are read before
+	// it is written (readForUpdate), and readGaveUp once a read ran out of
+	// time, so that its update goes ahead without it.
+	readingUpdate, readGaveUp bool
+	// unreadNote says what the last read could not read, for the status
+	// of the update that goes ahead without it (takeUnreadNote).
+	unreadNote string
 	// updating is the package whose update (u, a, U, A, v) runs: from its
 	// save through its lockfile command and the reload, until its row has
 	// loaded again. A press of an update key on it meanwhile is dropped.
@@ -388,6 +395,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 
 	case workspaceReloadedMsg:
 		m.handleWorkspaceReloaded(msg)
+
+	case updateReadMsg:
+		m.updateRead(msg)
 
 	case shownWrittenMsg:
 		cmds = append(cmds, m.handleShownWritten(msg))
@@ -742,7 +752,7 @@ const flashFor = 3 * time.Second
 // busyLine reports whether the status row shows what runs rather than
 // the status: a command, a save, or a reload.
 func (m *App) busyLine() bool {
-	return len(m.toolJobs()) > 0 || m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading
+	return len(m.toolJobs()) > 0 || m.ctx.Restoring || m.eco.refreshing > 0 || m.ctx.Saving || m.ctx.Reloading || m.readingUpdate
 }
 
 // flashText is the status set while a busy line ran, while it lasts.

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -13,9 +14,11 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/parallel"
+	"github.com/nulifyer/guget/internal/set"
 )
 
 type workspaceSnapshot struct {
@@ -27,8 +30,14 @@ type workspaceSnapshot struct {
 	Sources        []nugetconfig.Source
 	SourceMapping  *nugetconfig.PackageSourceMapping
 	NugetServices  []*feed.NugetService
-	Unsupported    []unsupportedPackageArtifact
-	SolutionFiles  []string
+	// caps is the capReader for the metadata capsFor, kept between uses.
+	caps    *capReader
+	capsFor uintptr
+	// packageFrameworks are packageFrameworksForView's answers for the
+	// parsed projects, kept once asked (frameworksFor).
+	packageFrameworks map[*msbuild.ParsedProject]map[string]set.Set[framework.TargetFramework]
+	Unsupported       []unsupportedPackageArtifact
+	SolutionFiles     []string
 	// EcosystemFiles are the other ecosystems' manifests the walk found.
 	EcosystemFiles []string
 	// UnreadProjectFiles are .NET project files left unparsed because the
@@ -153,7 +162,7 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *w
 		if tree == nil {
 			tree, err = walkWorkspace(fullProjectPath, opts)
 			if err != nil {
-				return nil, fmt.Errorf("finding projects: %w", err)
+				return nil, plainPathError(err, true)
 			}
 		}
 		reads := newScanFileReads()
@@ -162,7 +171,7 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *w
 		// unconsumed and scans the workspace a second time.
 		before, err := reads.states(tree.WatchedFiles, mergeWorkspaceInputPaths(inputs, tree.EcosystemFiles))
 		if err != nil {
-			return nil, fmt.Errorf("reading workspace input revisions: %w", err)
+			return nil, plainPathError(err, false)
 		}
 		snapshot, consumed, err := scanWorkspaceOnce(fullProjectPath, tree, parserFor(reads), reads, before, opts)
 		if errors.Is(err, errWorkspaceInputsChanged) {
@@ -179,7 +188,7 @@ func scanWorkspaceAttempts(projectDir string, opts workspaceScanOptions, walk *w
 		inputs = mergeWorkspaceInputPaths(inputs, consumed.absentPaths())
 		after, err := readWatchedFileStates(tree.WatchedFiles, inputs)
 		if err != nil {
-			return nil, fmt.Errorf("validating workspace input revisions: %w", err)
+			return nil, plainPathError(err, false)
 		}
 		if consistentWorkspaceInputRevisions(before, after, consumed) {
 			snapshot.FileRevisions = after
@@ -306,6 +315,35 @@ func sameWorkspaceInputRevisions(before, after map[string]watchedFileState) bool
 
 var errWorkspaceInputsChanged = msbuild.ErrInputsChanged
 
+// projectReadError is a project file the scan could not read, which stops
+// the scan: Guget lists no workspace it read only part of.
+type projectReadError struct {
+	Path string
+	Err  error
+}
+
+// Error is "cannot read PATH: REASON", the cause first and the path once.
+func (e *projectReadError) Error() string { return "cannot read " + e.Path + ": " + e.Reason() }
+
+// Reason is why the project could not be read, without its path.
+func (e *projectReadError) Reason() string { return ecosystem.ReadProblem(e.Path, e.Err) }
+
+func (e *projectReadError) Unwrap() error { return e.Err }
+
+// plainPathError words a file system error of the scan for people:
+// "cannot read PATH: permission denied", or "PATH: no such folder" for a
+// workspace folder that is not there (root).
+func plainPathError(err error, root bool) error {
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		return err
+	}
+	if root && errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s: no such folder", pathErr.Path)
+	}
+	return &projectReadError{Path: pathErr.Path, Err: err}
+}
+
 // scanWorkspaceOnce parses the projects of tree. reads, when set, is the
 // attempt's reads that the props views and the source configuration read
 // through too.
@@ -340,7 +378,7 @@ func scanWorkspaceOnce(fullProjectPath string, tree *workspaceTree, parse func(s
 	for i, file := range projectFiles {
 		project, err := parsedAll[i], parseErrs[i]
 		if err != nil {
-			return nil, nil, fmt.Errorf("incomplete workspace discovery: project %s could not be parsed: %w", file, err)
+			return nil, nil, &projectReadError{Path: file, Err: err}
 		}
 		if err := validateConsumedInputRevisions(project, revisions, consumed); err != nil {
 			return nil, nil, err

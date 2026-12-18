@@ -750,8 +750,13 @@ func NewNugetServiceContext(ctx context.Context, source nugetconfig.Source) (*Nu
 func (s *NugetService) resolveEndpointsContext(ctx context.Context, key string) error {
 	idx, err := readServiceIndex(ctx, s, key)
 	if err != nil {
-		if errors.Is(err, errXMLResponse) {
+		var syntax *json.SyntaxError
+		var mistyped *json.UnmarshalTypeError
+		switch {
+		case errors.Is(err, errXMLResponse):
 			return errNuGetV2Feed
+		case errors.As(err, &syntax) || errors.As(err, &mistyped) || errors.Is(err, io.ErrUnexpectedEOF):
+			return fmt.Errorf("%w: %v", errNotServiceIndex, err)
 		}
 		return fmt.Errorf("fetching service index: %w", err)
 	}
@@ -784,7 +789,7 @@ func (s *NugetService) resolveEndpointsContext(ctx context.Context, key string) 
 		if len(idx.Resources) == 0 {
 			return errNuGetV2Feed
 		}
-		return fmt.Errorf("RegistrationsBaseUrl not found in service index")
+		return fmt.Errorf("%w: it lists no RegistrationsBaseUrl", errNotServiceIndex)
 	}
 	// Ensure trailing slash so callers can simply append path segments.
 	if !strings.HasSuffix(s.regBase, "/") {
@@ -862,6 +867,27 @@ type SearchOptions struct {
 // result the source turns out not to have is gone from the next. No result
 // returned is Unconfirmed. report may be nil.
 func (s *NugetService) SearchProgressContext(ctx context.Context, query string, opts SearchOptions, report func([]SearchResult)) ([]SearchResult, error) {
+	results, err := s.searchProgress(ctx, query, opts, report)
+	if err != nil && ctx.Err() == nil {
+		var named *SourceError
+		if !errors.As(err, &named) {
+			err = &SourceError{Source: s.sourceName, Err: err}
+		}
+	}
+	return results, err
+}
+
+// SourceError is a source's failure, naming the source by its NuGet.Config
+// key. Its text is the failure's own.
+type SourceError struct {
+	Source string
+	Err    error
+}
+
+func (e *SourceError) Error() string { return e.Err.Error() }
+func (e *SourceError) Unwrap() error { return e.Err }
+
+func (s *NugetService) searchProgress(ctx context.Context, query string, opts SearchOptions, report func([]SearchResult)) ([]SearchResult, error) {
 	if s.deferred != nil {
 		ready, err := s.deferred.resolve(ctx)
 		if err != nil {
@@ -1129,15 +1155,49 @@ var errXMLResponse = errors.New("the response is XML, not JSON")
 // errNuGetV2Feed explains a source that answers like a NuGet V2 feed.
 var errNuGetV2Feed = errors.New("this looks like a NuGet V2 feed, which Guget does not support; use the source's NuGet V3 service index (a URL ending in index.json)")
 
+// errNotServiceIndex reports a source URL whose answer is not a NuGet V3
+// service index, such as an HTML page or another JSON document.
+var errNotServiceIndex = errors.New("not a NuGet V3 service index")
+
 // httpStatusError is returned by getJSONContext for non-200 responses so callers can
 // inspect the status code and decide whether to treat it as a hard failure.
 type httpStatusError struct {
 	Code int
 	URL  string
+	// Credentials says, for a 401 or 403, whether the request carried
+	// credentials: credentialsSent or credentialsNone; empty otherwise.
+	Credentials string
 }
 
+const (
+	credentialsSent = "credentials refused"
+	credentialsNone = "the source wants credentials, and none are set up for it"
+)
+
 func (e *httpStatusError) Error() string {
-	return fmt.Sprintf("HTTP %d for %s", e.Code, e.URL)
+	text := fmt.Sprintf("HTTP %d %s for %s", e.Code, http.StatusText(e.Code), e.URL)
+	if e.Credentials != "" {
+		text += " (" + e.Credentials + ")"
+	}
+	return text
+}
+
+// sentCredentials says, for a 401 or 403 answer, whether the source got
+// credentials: from NuGet.Config, or from a credential provider.
+func (s *NugetService) sentCredentials(status int) string {
+	if !isAuthChallenge(status) {
+		return ""
+	}
+	at, _ := s.client.Transport.(*authTransport)
+	if at == nil {
+		return ""
+	}
+	at.mu.Lock()
+	defer at.mu.Unlock()
+	if at.password == "" && (at.username == "" || at.username == "nobody") {
+		return credentialsNone
+	}
+	return credentialsSent
 }
 
 // isTransientHTTP returns true for HTTP status codes that are worth retrying.
@@ -1155,6 +1215,9 @@ func isTransientHTTP(code int) bool {
 
 func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) error {
 	logging.Trace("[%s] GET %s", s.sourceName, u)
+	run := runOf(ctx)
+	run.begin(s.sourceName)
+	defer run.end(ctx, s.sourceName)
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -1191,7 +1254,7 @@ func (s *NugetService) getJSONContext(ctx context.Context, u string, dst any) er
 	defer resp.Body.Close()
 	logging.Trace("[%s] GET %s → %d (%s)", s.sourceName, u, resp.StatusCode, time.Since(start))
 	if resp.StatusCode != http.StatusOK {
-		return &httpStatusError{Code: resp.StatusCode, URL: u}
+		return &httpStatusError{Code: resp.StatusCode, URL: u, Credentials: s.sentCredentials(resp.StatusCode)}
 	}
 	decStart := time.Now()
 	body := bufio.NewReader(resp.Body)

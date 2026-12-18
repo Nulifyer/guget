@@ -1,6 +1,10 @@
 package updates
 
-import "github.com/nulifyer/guget/internal/ecosystem"
+import (
+	"slices"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
 
 // Floor is one reference's place in the version line: what one declaration
 // of the package is at.
@@ -64,6 +68,13 @@ type Input struct {
 	// for the versions it walks and the floors' own. A floor already at a
 	// capped version lifts the cap: nothing is kept working by it.
 	Capped func(version string) bool
+	// Companion, when set, reports that version needs another reference of
+	// the project's above the newest version u offers for that one, because
+	// its newer versions dropped the project's platform
+	// (ecosystem.CompanionLimiter). Under the compatible policies such a
+	// version does not qualify, as with Capped. The stable choice ignores
+	// it: a moves the other reference too.
+	Companion func(version string) bool
 	// Recommended is the registry's own latest pointer
 	// (ecosystem.Assessment.Recommended). The stable choice never goes
 	// past it. With PastSpec a compatible choice follows npm's rule
@@ -122,9 +133,9 @@ type Offer struct {
 	// nothing back.
 	Unheld       string
 	UnheldChange ecosystem.Change
-	// Capped is what u would take if no installed package capped it
-	// (Input.Capped), when the cap keeps Update below it; Limit is then
-	// LimitDependency. Empty otherwise.
+	// Capped is what u would take if no other package kept it out
+	// (Input.Capped, Input.Companion), when one keeps Update below it;
+	// Limit is then LimitDependency. Empty otherwise.
 	Capped string
 	// LatestCapped is the newest version Latest's walk takes when the
 	// versions Input.Capped reports are left out, when the cap keeps
@@ -165,7 +176,8 @@ const (
 	LimitRange Limit = "range"
 	// LimitDependency: another installed package's dependency range
 	// allows only older versions, and no version of it allows more
-	// (Input.Capped).
+	// (Input.Capped), or the newer versions need that package above the
+	// version u stops it at (Input.Companion).
 	LimitDependency Limit = "dependency"
 )
 
@@ -191,8 +203,10 @@ type PrereleaseFallback interface {
 //     it, and, unless PastSpec, every non-pinned floor's spec does too; a
 //     held floor's spec limits them even with PastSpec (Offer.Unheld is
 //     the choice without it).
-//     When the choice would be an update that Input.Capped reports, it
-//     is the newest version Capped does not report (Offer.Capped).
+//     When the choice would be an update that Input.Capped or
+//     Input.Companion reports, it is the newest version neither reports
+//     (Offer.Capped). When every floor is at a Dropped version already,
+//     Dropped versions qualify.
 //     With PastSpec and a Recommended, a version past it qualifies only
 //     when those specs match it and Recommended is no choice inside them,
 //     and a deprecated version only when no other one does. With a
@@ -217,11 +231,12 @@ func Choose(in Input, p Policy) Offer {
 		o.Candidate, o.Compat, o.Prerelease = o.Latest, o.LatestCompat, latestPrerelease
 	} else {
 		o.Candidate, o.Compat, o.Prerelease = c.walk(p)
-		if in.Capped != nil && o.Candidate != "" && c.isUpdate(o.Candidate) && c.capped(o.Candidate) && !c.pastCap() {
-			// The newest version below the cap, as u inside a hold.
-			o.Capped = o.Candidate
-			c.capping = true
-			o.Candidate, o.Compat, o.Prerelease = c.walk(p)
+		if o.Candidate != "" && c.isUpdate(o.Candidate) && (c.capped(o.Candidate) || c.companion(o.Candidate)) {
+			if c.capping, c.companions = !c.pastCap(), !c.pastCompanion(); c.leftOut(o.Candidate) {
+				// The newest version below the cap, as u inside a hold.
+				o.Capped = o.Candidate
+				o.Candidate, o.Compat, o.Prerelease = c.walk(p)
+			}
 		}
 	}
 	if o.Candidate != "" && c.isUpdate(o.Candidate) {
@@ -239,17 +254,15 @@ func Choose(in Input, p Policy) Offer {
 	if o.Latest != "" && c.isUpdate(o.Latest) {
 		o.LatestUpdate = o.Latest
 		o.LatestChange = c.change(o.LatestUpdate)
-		if in.Capped != nil && c.capped(o.Latest) && !c.pastCap() {
-			capping := c.capping
-			c.capping = true
+		if c.capped(o.Latest) && !c.pastCap() {
+			c.capping, c.companions = true, false
 			under, _, _ := c.walk(Stable)
-			c.capping = capping
 			if under != "" && c.isUpdate(under) {
 				o.LatestCapped = under
 			}
 		}
 	}
-	if p != Stable && o.Latest != "" && o.LatestCompat == ecosystem.Incompatible &&
+	if p != Stable && o.Latest != "" && o.LatestCompat.NotOffered() &&
 		(o.Candidate == "" || c.newer(o.Latest, o.Candidate)) &&
 		(!c.haveFloor || c.newer(o.Latest, c.oldest)) {
 		o.Skipped = o.Latest
@@ -320,10 +333,13 @@ type chooser struct {
 	// looseHolds treats held floors as any other spec PastSpec may leave,
 	// for Offer.Unheld.
 	looseHolds bool
-	// capping leaves out the versions Input.Capped reports, under the
-	// compatible policies; cappedAt caches its answers.
-	capping  bool
-	cappedAt map[string]bool
+	// capping leaves out the versions Input.Capped reports, and companions
+	// those Input.Companion reports; cappedAt and companionAt cache their
+	// answers.
+	capping, companions   bool
+	cappedAt, companionAt map[string]bool
+	// dropped remembers onDropped, nil until asked.
+	dropped *bool
 	// live leaves out deprecated versions.
 	live bool
 }
@@ -339,17 +355,65 @@ func (c *chooser) pastCap() bool {
 	return false
 }
 
+// onDropped reports whether every floor is at a Dropped version already:
+// passing over the newer ones then keeps nothing working.
+func (c *chooser) onDropped() bool {
+	if c.dropped == nil {
+		on := c.allDropped()
+		c.dropped = &on
+	}
+	return *c.dropped
+}
+
+func (c *chooser) allDropped() bool {
+	for _, f := range c.floors {
+		i := slices.IndexFunc(c.in.Versions, func(v ecosystem.PublishedVersion) bool { return f.known && c.equal(v.Version, f.version) })
+		if i < 0 || c.compatOf(i) != ecosystem.Dropped {
+			return false
+		}
+	}
+	return len(c.floors) > 0
+}
+
 // capped is Input.Capped, asked once per version.
 func (c *chooser) capped(version string) bool {
-	if at, ok := c.cappedAt[version]; ok {
-		return at
+	return askOnce(&c.cappedAt, c.in.Capped, version)
+}
+
+// companion is Input.Companion, asked once per version.
+func (c *chooser) companion(version string) bool {
+	return askOnce(&c.companionAt, c.in.Companion, version)
+}
+
+func askOnce(answers *map[string]bool, ask func(string) bool, version string) bool {
+	if ask == nil {
+		return false
 	}
-	if c.cappedAt == nil {
-		c.cappedAt = map[string]bool{}
+	at, ok := (*answers)[version]
+	if !ok {
+		at = ask(version)
+		if *answers == nil {
+			*answers = map[string]bool{}
+		}
+		(*answers)[version] = at
 	}
-	at := c.in.Capped(version)
-	c.cappedAt[version] = at
 	return at
+}
+
+// pastCompanion reports whether every floor is at a version
+// Input.Companion reports already.
+func (c *chooser) pastCompanion() bool {
+	for _, f := range c.floors {
+		if !f.known || !c.companion(f.version) {
+			return false
+		}
+	}
+	return len(c.floors) > 0
+}
+
+// leftOut reports whether a cap or a companion in force leaves version out.
+func (c *chooser) leftOut(version string) bool {
+	return c.capping && c.capped(version) || c.companions && c.companion(version)
 }
 
 // held reports whether a floor's hold limits the compatible policies: a
@@ -512,10 +576,10 @@ func (c *chooser) walkSpecs(p Policy, specs specChecks) (string, ecosystem.Compa
 			continue
 		}
 		compat := c.compatOf(i)
-		if checks && compat.Disqualifies() {
+		if checks && compat.Disqualifies() && !(compat == ecosystem.Dropped && c.onDropped()) {
 			continue
 		}
-		if c.capping && c.capped(v.Version) {
+		if c.leftOut(v.Version) {
 			continue
 		}
 		if c.live && v.Deprecated != "" {

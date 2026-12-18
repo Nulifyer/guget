@@ -92,8 +92,8 @@ and version-picker default, and the CLI's `updateTarget` field,
 
 | Value | Update target |
 | --- | --- |
-| `compatible-stable` | The newest stable version that every target framework of the affected projects can use. |
-| `compatible` | The newest version, prereleases included, that every target framework of the affected projects can use. |
+| `compatible-stable` | The newest stable version that every target framework of the affected projects can use and that [did not drop its .NET build](#versions-without-a-build-for-your-net). |
+| `compatible` | The same, prereleases included. |
 | `stable` | The newest stable version, whatever frameworks it supports. This is what `dotnet package update` writes. |
 
 A reference on a prerelease is one whose requested version, or the lower bound
@@ -132,6 +132,53 @@ source mapping allow. See
 [package sources](sources.md#how-guget-finds-configuration). An update never
 lowers a version: when nothing newer qualifies, the package is up to date. Under `compatible-stable` and
 `compatible`, a newer version that some framework cannot use is not an update.
+
+#### Versions without a build for your .NET
+
+Some packages stop building for a .NET version while restore still accepts
+them, because they also have a .NET Standard build. Microsoft.Data.SqlClient
+8.0.0 has builds for .NET 10 and .NET Standard 2.0, and 7.1.2 was the last
+stable version with one for .NET 8. Restore gives a `net8.0` project the .NET
+Standard build of 8.0.0, which the package may not support or test there.
+
+Under `compatible-stable` and `compatible`, Guget passes over such a version.
+A version counts as one when, for a .NET or .NET Core target framework:
+
+- it has no .NET build the framework can use, but has one for a newer .NET, and
+- the last stable version before that change did have one.
+
+| Target frameworks | Microsoft.Data.SqlClient offered |
+| --- | --- |
+| `net10.0;net48` | 8.0.0 |
+| `net8.0` | 7.1.2 |
+| `net8.0;net10.0` | 7.1.2 |
+| `net6.0` | 5.2.3 |
+
+A package that never had a build for your .NET is not held back: its .NET
+Standard build is the one it has always given you.
+
+`a`, the version picker, `update --latest-stable`, `update --version`, and the
+`stable` target still take the version, and restore accepts it. A project
+already on such a version is not moved back, and it keeps getting updates: from
+Microsoft.Extensions.Logging 11.0.0, a `net8.0` project is offered 11.0.1.
+Advice on fixing a vulnerability can name such a version too.
+
+When a package stays back this way, the packages that need its newer version
+stay back with it, since restore would otherwise fail with NU1605. On `net8.0`,
+Microsoft.Extensions.Http.Polly stops at 10.0.16 because 11.0.1 needs
+Microsoft.Extensions.Http 11.0.1, which Guget keeps at 10.0.16.
+
+This need can be several packages deep. Guget reads those packages' metadata
+only right before it writes an update or an add, dry runs included. `list` and
+the TUI's Available column can therefore show a newer version than the one
+written. The update then names the package that held it back.
+
+Guget checks only the frameworks of the projects that reference the package:
+
+- A `netstandard2.0` library is offered the newest version, even when a
+  `net8.0` project uses the library.
+- Packages that come in only through other packages are not checked.
+
 
 Set it for good, or for one command:
 

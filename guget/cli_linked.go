@@ -126,13 +126,13 @@ func linkedChoices(snapshot *workspaceSnapshot, metadata cliMetadata, targets []
 			return true
 		}
 		frameworks := set.New[framework.TargetFramework]()
-		for tf := range packageFrameworksForView(snapshot.ParsedProjects, d.project)[strings.ToLower(packageID)] {
+		for tf := range snapshot.frameworksFor(d.project)[strings.ToLower(packageID)] {
 			frameworks.Add(tf)
 		}
 		for tf := range d.project.TargetFrameworks {
 			frameworks.Add(tf)
 		}
-		compat := listed.CompatibilityFor(frameworks)
+		compat := compatibilityOf(info, listed, frameworks)
 		return compat == framework.FrameworkCompatible || compat == framework.FrameworkFallback
 	}
 	for changed := true; changed; {
@@ -342,8 +342,8 @@ func linkedMemberChoices(snapshot *workspaceSnapshot, metadata cliMetadata, memb
 		for k, i := range group {
 			projects[k] = members[i].project
 		}
-		capped := caps.capped(projects, packageID)
-		if candidate := assessPackageCapped(info, installed, frameworks, policy, capped).Candidate; candidate != nil {
+		limits := caps.limitsOn(projects, packageID, policy)
+		if candidate := assessPackageCapped(info, installed, frameworks, policy, limits).Candidate; candidate != nil {
 			together := candidate.SemVer
 			for k, i := range group {
 				version := ""

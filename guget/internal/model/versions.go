@@ -63,7 +63,8 @@ func registryHost(source string) string {
 // commonVersions is the version list Choose works over for a row's
 // assessments, newest first: the one list, or for several the versions
 // every list has, Unlisted when any list says so, with the worst
-// compatibility of any project and the first Reason any list gives.
+// compatibility of any project and the first Reason any list gives; a
+// Dropped version's reason goes with that level only.
 // Missing and failed assessments are left out.
 func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment) []ecosystem.PublishedVersion {
 	var lists [][]ecosystem.PublishedVersion
@@ -107,10 +108,14 @@ func commonVersions(v ecosystem.Versioning, assessments []*ecosystem.Assessment)
 				break
 			}
 			pv.Unlisted = pv.Unlisted || match.Unlisted
-			pv.Compat = worseCompat(pv.Compat, match.Compat)
-			if pv.Reason == "" {
+			compat := worseCompat(pv.Compat, match.Compat)
+			switch {
+			case compat != pv.Compat && pv.Compat == ecosystem.Dropped:
+				pv.Reason = match.Reason // the worse level's own
+			case pv.Reason == "" && (match.Compat != ecosystem.Dropped || compat == ecosystem.Dropped):
 				pv.Reason = match.Reason
 			}
+			pv.Compat = compat
 		}
 		if keep {
 			out = append(out, pv)
@@ -145,8 +150,10 @@ func worseCompat(a, b ecosystem.Compatibility) ecosystem.Compatibility {
 	rank := func(c ecosystem.Compatibility) int {
 		switch c {
 		case ecosystem.Incompatible:
-			return 4
+			return 5
 		case ecosystem.Unchecked:
+			return 4
+		case ecosystem.Dropped:
 			return 3
 		case ecosystem.Fallback:
 			return 2

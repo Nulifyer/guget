@@ -193,12 +193,12 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		parsed[path] = nil
 		data, err := os.ReadFile(path)
 		if err != nil {
-			warn("couldn't read %s: %v", path, err)
+			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
 		p, err := parsePyproject(path, data)
 		if err != nil {
-			warn("couldn't read %s: %v", path, err)
+			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
 		p.dir = filepath.Dir(path)
@@ -216,12 +216,12 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		locks[path] = nil
 		data, err := os.ReadFile(path)
 		if err != nil {
-			warn("couldn't read %s: %v", path, err)
+			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
 		l, err := parseTOMLLock(path, data)
 		if err != nil {
-			warn("couldn't read %s: %v", path, err)
+			warn("%s", ecosystem.UnreadableWarning(path, err))
 			return nil
 		}
 		locks[path] = l
@@ -378,7 +378,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				ownedReqs[file] = true
 				data, err := os.ReadFile(file)
 				if err != nil {
-					warn("couldn't read %s: %v", file, err)
+					warn("%s", ecosystem.UnreadableWarning(file, err))
 					continue
 				}
 				f := parseRequirements(data, a.env)
@@ -443,7 +443,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			warn("couldn't read %s: %v", path, err)
+			warn("%s", ecosystem.UnreadableWarning(path, err))
 			continue
 		}
 		tree := a.readRequirementsTree(path, data)
@@ -462,7 +462,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			if txt := strings.TrimSuffix(path, ".in") + ".txt"; fileExists(txt) {
 				compiled, err := os.ReadFile(txt)
 				if err != nil {
-					warn("couldn't read %s: %v", txt, err)
+					warn("%s", ecosystem.UnreadableWarning(txt, err))
 				} else {
 					out := parseRequirements(compiled, a.env)
 					project.Lockfile, project.Tool = txt, "pip-tools"

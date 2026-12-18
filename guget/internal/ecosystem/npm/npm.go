@@ -81,7 +81,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		m, err := readManifest(path)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+			warnings = append(warnings, ecosystem.UnreadableWarning(path, err))
 		}
 		manifests[path] = m
 		return m
@@ -114,7 +114,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	for dir, file := range pnpmFiles {
 		data, err := os.ReadFile(file)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", file, err))
+			warnings = append(warnings, ecosystem.UnreadableWarning(file, err))
 			continue
 		}
 		doc := parseYAMLite(data)
@@ -317,7 +317,7 @@ func openLock(path string, warnings []string) (lockfile, []string) {
 	}
 	lock, err := readLockfile(path)
 	if err != nil {
-		return nil, append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		return nil, append(warnings, ecosystem.UnreadableWarning(path, err))
 	}
 	return lock, warnings
 }
@@ -392,7 +392,7 @@ func yarnrcAt(cache map[string]*yamlNode, path string, warnings []string) (*yaml
 	case err == nil:
 		doc = parseYAMLite(data)
 	case !os.IsNotExist(err):
-		warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		warnings = append(warnings, ecosystem.UnreadableWarning(path, err))
 	}
 	cache[path] = doc
 	return doc, warnings

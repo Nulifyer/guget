@@ -7,41 +7,20 @@ import (
 	"encoding/hex"
 	"net/url"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/logging"
 )
 
-// redacted replaces a secret in a URL.
-const redacted = "REDACTED"
+// redacted replaces a secret in a message.
+const redacted = logging.Redacted
 
-// sensitiveParams are substrings of query parameter names whose values are
-// treated as secrets: ?token=, ?access_token=, ?api_key=, ?sig=, ?password=.
-var sensitiveParams = []string{"token", "key", "secret", "pass", "pwd", "auth", "sig", "cred", "session"}
+func sensitiveParam(name string) bool { return logging.SensitiveParam(name) }
 
-func sensitiveParam(name string) bool {
-	name = strings.ToLower(name)
-	for _, s := range sensitiveParams {
-		if strings.Contains(name, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// Redact returns raw without credentials: user:pass@ is dropped and the
-// value of every query parameter whose name looks like a secret is replaced.
-// A string that does not parse as a URL is still stripped of user info.
-func Redact(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		// Not an absolute URL: return it as written, minus secrets.
-		return redactQuery(stripUserInfo(raw))
-	}
-	u.User = nil
-	u.RawQuery = redactRawQuery(u.RawQuery)
-	if u.RawQuery == "" {
-		u.ForceQuery = false
-	}
-	return u.String()
-}
+// Redact returns raw without credentials: user:pass@ is dropped, since a
+// registry's user name is often a token, and the value of every query
+// parameter whose name looks like a secret becomes *** as everywhere in
+// Guget (logging.RedactURL).
+func Redact(raw string) string { return logging.RedactURL(stripUserInfo(raw)) }
 
 // stripUserInfo drops what lies between "://" and the last @ of the
 // authority, for strings url.Parse rejects.
@@ -59,39 +38,6 @@ func stripUserInfo(raw string) string {
 		return raw[:scheme+3] + rest[at+1:]
 	}
 	return raw
-}
-
-// redactQuery replaces sensitive values in the query part of a URL string
-// url.Parse rejects.
-func redactQuery(s string) string {
-	i := strings.IndexByte(s, '?')
-	if i < 0 {
-		return s
-	}
-	query, fragment := s[i+1:], ""
-	if j := strings.IndexByte(query, '#'); j >= 0 {
-		query, fragment = query[:j], query[j:]
-	}
-	return s[:i+1] + redactRawQuery(query) + fragment
-}
-
-// redactRawQuery replaces sensitive values in a raw query string, keeping
-// parameter order and encoding.
-func redactRawQuery(query string) string {
-	if query == "" {
-		return ""
-	}
-	parts := strings.Split(query, "&")
-	for i, part := range parts {
-		name, _, hasValue := strings.Cut(part, "=")
-		if decoded, err := url.QueryUnescape(name); err == nil {
-			name = decoded
-		}
-		if hasValue && sensitiveParam(name) {
-			parts[i] = part[:strings.IndexByte(part, '=')+1] + redacted
-		}
-	}
-	return strings.Join(parts, "&")
 }
 
 // Host is the host[:port] of raw for messages, or raw redacted when it has

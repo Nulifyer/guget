@@ -133,10 +133,14 @@ func fetchVulnerabilityData(ctx context.Context, vs nugetconfig.VulnerabilitySou
 		return &vulnerabilityData{none: true}, nil
 	}
 	client := &NugetService{sourceURL: source.URL, sourceName: source.Name, client: newSourceHTTPClient(source, 30*time.Second)}
-	index, err := readServiceIndex(ctx, client, sourceKey(source))
+	// The index is the one the metadata service reads, with its timeout,
+	// so a silent source costs one timeout whichever reader asks first.
+	indexClient := &NugetService{sourceURL: source.URL, sourceName: source.Name, client: newSourceHTTPClient(source, serviceIndexTimeout)}
+	index, err := readServiceIndex(ctx, indexClient, sourceKey(source))
 	if err != nil {
+		// The caller reports the failure, once for the source (NU1900).
 		if ctx.Err() == nil {
-			logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+			logging.Debug("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 		}
 		return nil, fmt.Errorf("fetching service index: %w", err)
 	}
@@ -160,7 +164,7 @@ func fetchVulnerabilityData(ctx context.Context, vs nugetconfig.VulnerabilitySou
 	var pages []vulnerabilityIndexEntry
 	if err := client.getJSONContext(ctx, indexURL, &pages); err != nil {
 		if ctx.Err() == nil {
-			logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+			logging.Debug("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 		}
 		return nil, fmt.Errorf("fetching vulnerability index: %w", err)
 	}
@@ -173,7 +177,7 @@ func fetchVulnerabilityData(ctx context.Context, vs nugetconfig.VulnerabilitySou
 		var raw json.RawMessage
 		if err := client.getJSONContext(ctx, page.ID, &raw); err != nil {
 			if ctx.Err() == nil {
-				logging.Warn("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
+				logging.Debug("Vulnerability data from source [%s] unavailable: %v (NU1900)", source.Name, err)
 			}
 			return nil, fmt.Errorf("fetching vulnerability page %s: %w", page.Name, err)
 		}

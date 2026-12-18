@@ -2,6 +2,8 @@ package maven
 
 import (
 	"context"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -43,18 +45,20 @@ func (a *Adapter) metadata(ctx context.Context, repo, group, artifact string, cr
 	}
 	ctx = cred.apply(ctx, &req)
 	r, err := a.meta.Get(ctx, cacheKey(req), func(ctx context.Context, _ *metaResult) (metaResult, error) {
-		return a.fetchMetadata(ctx, req, repo, group, artifact)
+		return a.fetchMetadata(ctx, req, repo, group, artifact, cred != nil)
 	})
 	return r.versions, r.found, err
 }
 
 type mavenMetadata struct {
+	XMLName  xml.Name
 	Versions []string `xml:"versioning>versions>version"`
 }
 
 // parseMetadata reads the versions a maven-metadata.xml lists. The Plugin
 // Portal declares encoding='US-ASCII'; Latin-1 and Windows-1252 are read
-// too.
+// too. A document whose root is not <metadata>, such as a login page's
+// HTML, is not one.
 func parseMetadata(data []byte) ([]string, error) {
 	text, _, err := toUTF8(data)
 	if err != nil {
@@ -64,25 +68,46 @@ func parseMetadata(data []byte) ([]string, error) {
 	if err := newXMLDecoder(text).Decode(&meta); err != nil {
 		return nil, err
 	}
+	if meta.XMLName.Local != "metadata" {
+		return nil, fmt.Errorf("root element <%s>, not <metadata>", meta.XMLName.Local)
+	}
 	for i, v := range meta.Versions {
 		meta.Versions[i] = strings.TrimSpace(v)
 	}
 	return meta.Versions, nil
 }
 
-func (a *Adapter) fetchMetadata(ctx context.Context, req fetch.Request, repo, group, artifact string) (metaResult, error) {
+// fetchMetadata asks repo for group:artifact's maven-metadata.xml. sent
+// says whether the request carries the repository's credentials.
+func (a *Adapter) fetchMetadata(ctx context.Context, req fetch.Request, repo, group, artifact string, sent bool) (metaResult, error) {
 	resp, err := a.fetch.Do(ctx, req)
 	switch {
 	case fetch.IsNotFound(err):
 		return metaResult{}, nil
 	case err != nil:
-		return metaResult{}, err // the context's error, or "host: reason"
+		return metaResult{}, accessProblem(err, sent) // the context's error, or "host: reason"
 	}
 	versions, err := parseMetadata(resp.Body)
 	if err != nil {
-		return metaResult{}, fmt.Errorf("%s: malformed maven-metadata.xml for %s:%s", repoLabel(repo), group, artifact)
+		return metaResult{}, fmt.Errorf("%s: unreadable answer for %s:%s", repoLabel(repo), group, artifact)
 	}
 	return metaResult{versions: versions, found: true}, nil
+}
+
+// accessProblem is a 401 or 403 as every ecosystem words it: "host: 401
+// Unauthorized (credentials missing)" when none were sent, "(credentials
+// refused)" when they were. Other errors are returned as they are.
+func accessProblem(err error, sent bool) error {
+	var fe *fetch.Error
+	if !errors.As(err, &fe) || fe.StatusCode != http.StatusUnauthorized && fe.StatusCode != http.StatusForbidden {
+		return err
+	}
+	noted := *fe
+	noted.Reason += " (credentials missing)"
+	if sent {
+		noted.Reason = fe.Reason + " (credentials refused)"
+	}
+	return &noted
 }
 
 // repoLabel names a repository in messages: its host.
@@ -95,8 +120,8 @@ type listing struct {
 	// repository of each version only a later one lists.
 	repo string
 	from map[string]string
-	// unanswered are the later repositories that failed, whose versions
-	// may be missing.
+	// unanswered are the other repositories that failed, whose versions
+	// may be missing: those asked before repo, and later public ones.
 	unanswered []ecosystem.SourceProblem
 }
 
@@ -114,9 +139,12 @@ func (l listing) repoOf(version string) string {
 // for a dynamic version: KSP's early versions are in Google's repository
 // and the later ones in Maven Central. An artifact a private repository
 // has is asked for nowhere else, so that its name stays private. creds
-// holds the credential of each repository that has one.
+// holds the credential of each repository that has one. A repository that
+// fails before one that answers is kept in unanswered: Maven would have
+// taken its versions had it answered.
 func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []string, creds map[string]*credential) (listing, error) {
 	var firstErr error
+	var failed []ecosystem.SourceProblem
 	for i, repo := range repos {
 		versions, found, err := a.metadata(ctx, repo, group, artifact, a.credIn(creds, repo))
 		if err != nil {
@@ -126,10 +154,11 @@ func (a *Adapter) lookup(ctx context.Context, group, artifact string, repos []st
 			if firstErr == nil {
 				firstErr = err
 			}
+			failed = append(failed, ecosystem.SourceProblem{Source: repo, Err: err.Error()})
 			continue
 		}
 		if found {
-			l := listing{versions: versions, repo: repo}
+			l := listing{versions: versions, repo: repo, unanswered: failed}
 			if a.public(repo) {
 				err = a.addPublic(ctx, &l, group, artifact, repos[i+1:], creds)
 			}

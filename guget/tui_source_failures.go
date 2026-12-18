@@ -10,9 +10,6 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 )
 
-// notAudited says what packages lack when advisory data failed.
-const notAudited = "not checked for vulnerabilities"
-
 // unansweredOf are the sources that failed for one of refs while another
 // source answered, each once (ecosystem.Assessment.Unanswered).
 func unansweredOf(refs []ecoRef) []ecosystem.SourceProblem {
@@ -62,35 +59,47 @@ type sourceFailure struct {
 }
 
 // sourceFailures groups the packages of projects that a source could not
-// check, one entry per source of each ecosystem: the source, how many
-// packages it left unchecked, and the first reason. Advisories that could
-// not be checked, though the registry answered, are grouped the same way
-// under "vulnerability data". A deliberate skip is not a failure.
+// check, one entry per source of each ecosystem: the source by its key or
+// host, how many packages it left unchecked, may have left without newer
+// versions, or left with vulnerabilities not checked, and the first reason
+// in sourceProblem's words, each worded reason once:
+//
+//	NuGet company: 1 package not checked, 1 package may lack newer versions: did not answer within 30s
+//
+// A deliberate skip is not a failure.
 func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []sourceFailure {
+	const (
+		notChecked = iota
+		mayLack
+		notAudited
+	)
 	type group struct {
+		eco      ecosystem.ID
 		label    string
-		what     string
-		packages map[string]struct{}
+		packages [3]map[string]struct{}
 		reasons  []string
-		failed   bool
 	}
 	groups := map[string]*group{}
 	var order []string
-	add := func(id ecosystem.ID, label, what, pkg, reason string) {
-		key := string(id) + "\x00" + what + "\x00" + label
+	add := func(id ecosystem.ID, label string, kind int, pkg, reason string) {
+		reason = firstLine(logging.RedactCredentials(reason))
+		if named, _, ok := sourceNamed(reason); ok {
+			label = named
+		} else if label == "" {
+			label = leadingHost(strings.TrimPrefix(reason, pkg+": "))
+		}
+		key := string(id) + "\x00" + label
 		g := groups[key]
 		if g == nil {
-			g = &group{label: name(id) + " " + label, what: what, packages: map[string]struct{}{}, failed: what != notAudited}
+			g = &group{eco: id, label: label}
 			groups[key] = g
 			order = append(order, key)
 		}
-		g.packages[strings.ToLower(pkg)] = struct{}{}
-		reason = firstLine(logging.RedactCredentials(reason))
-		// The line names the source already: "10.255.255.1:4873: no answer
-		// within 30s" says it once.
-		if rest, ok := strings.CutPrefix(reason, label+": "); ok && rest != "" {
-			reason = rest
+		if g.packages[kind] == nil {
+			g.packages[kind] = map[string]struct{}{}
 		}
+		g.packages[kind][strings.ToLower(pkg)] = struct{}{}
+		reason = logReason(label, pkg, reason)
 		if !slices.Contains(g.reasons, reason) {
 			g.reasons = append(g.reasons, reason)
 		}
@@ -103,14 +112,16 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 			dep := p.project.Dependencies[i]
 			switch {
 			case a.Err != "":
-				add(p.project.Ecosystem, sourceLabel(a, dep), "not checked", dep.Name, a.Err)
-			case a.AdvisoryErr != "" && !strings.HasPrefix(a.AdvisoryErr, ecosystem.NotChecked):
-				add(p.project.Ecosystem, "vulnerability data", notAudited, dep.Name, a.AdvisoryErr)
+				if _, skipped := deliberateSkip(a.Err); !skipped {
+					add(p.project.Ecosystem, sourceLabel(a, dep), notChecked, dep.Name, a.Err)
+				}
+			case a.AdvisoryErr != "" && !ecosystem.Deliberate(a.AdvisoryErr):
+				add(p.project.Ecosystem, "", notAudited, dep.Name, a.AdvisoryErr)
 			}
 			if a.Err == "" {
 				// Another source answered, so these have versions.
 				for _, u := range a.Unanswered {
-					add(p.project.Ecosystem, u.Source, "may lack newer versions", dep.Name, u.Err)
+					add(p.project.Ecosystem, u.Source, mayLack, dep.Name, u.Err)
 				}
 			}
 		}
@@ -118,17 +129,68 @@ func sourceFailures(projects []*ecoProject, name func(ecosystem.ID) string) []so
 	out := make([]sourceFailure, 0, len(order))
 	for _, key := range order {
 		g := groups[key]
-		line := fmt.Sprintf("%s: %s %s: %s", g.label, plural(len(g.packages), "package"), g.what, g.reasons[0])
-		if others := len(g.reasons) - 1; others > 0 {
-			line += fmt.Sprintf(" (and %s; the detail panel shows each package's)", plural(others, "other error"))
+		var counts []string
+		for kind, what := range []string{"not checked", "may lack newer versions", ""} {
+			if n := len(g.packages[kind]); n > 0 {
+				if kind == notAudited {
+					counts = append(counts, "vulnerabilities not checked for "+plural(n, "package"))
+				} else {
+					counts = append(counts, plural(n, "package")+" "+what)
+				}
+			}
 		}
-		out = append(out, sourceFailure{key: key, line: line, failed: g.failed})
+		head := name(g.eco)
+		if g.label != "" {
+			head += " " + g.label
+		}
+		line := fmt.Sprintf("%s: %s: %s", head, strings.Join(counts, ", "), g.reasons[0])
+		if others := len(g.reasons) - 1; others > 0 {
+			line += fmt.Sprintf(" (and %s)", plural(others, "other error"))
+		}
+		failed := len(g.packages[notChecked]) > 0 || len(g.packages[mayLack]) > 0
+		out = append(out, sourceFailure{key: key, line: line, failed: failed})
 	}
 	return out
 }
 
+// logReason is a failure's reason for the log: sourceProblem's words less
+// the source's name, which the line leads with, and how long a silent
+// source was given: "did not answer within 30s". A reason sourceProblem
+// cannot read is kept, less the package's name and the source's.
+func logReason(label, pkg, reason string) string {
+	if rest, ok := strings.CutPrefix(reason, pkg+": "); ok && rest != "" {
+		reason = rest
+	}
+	who := label
+	if who == "" {
+		who = "the source"
+	}
+	worded := describeProblem(who, pkg, reason)
+	if worded == reason {
+		// The line names the source already: "10.255.255.1:4873: …" says
+		// it once.
+		if _, rest, ok := sourceNamed(reason); ok {
+			reason = rest
+		}
+		if rest, ok := strings.CutPrefix(reason, label+": "); ok && rest != "" {
+			reason = rest
+		}
+		return reason
+	}
+	if named, _, ok := sourceNamed(reason); ok {
+		who = named
+	}
+	worded = strings.TrimPrefix(worded, who+" ")
+	if isSilent(reason) {
+		if d := silentFor(reason); d != "" {
+			worded += " within " + d
+		}
+	}
+	return worded
+}
+
 // sourceLabel names the source of a failed assessment: the name the
-// project's configuration gives it, or its host.
+// project's configuration gives it, or its host; "" when neither is known.
 func sourceLabel(a ecosystem.Assessment, dep ecosystem.Dependency) string {
 	if a.SourceName != "" {
 		return a.SourceName
@@ -137,11 +199,11 @@ func sourceLabel(a ecosystem.Assessment, dep ecosystem.Dependency) string {
 	if source == "" {
 		source = dep.Source
 	}
+	if source == "" && dep.SourceName != "" {
+		return dep.SourceName
+	}
 	if u, err := url.Parse(source); err == nil && u.Host != "" {
 		return u.Host
-	}
-	if source == "" {
-		return "registry"
 	}
 	return source
 }

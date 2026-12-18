@@ -275,13 +275,40 @@ func (m *App) openEcoVersions(row packageRow) ui.Effect {
 
 func (m *App) openEcoVersionPicker(row packageRow, info ecosystem.PackageInfo) ui.Effect {
 	if len(info.Versions) == 0 {
-		return m.refusalStatus("No version picker", row.name+": the registry lists no versions")
+		if hasUnlistedVersions(row.eco) {
+			return m.refusalStatus("No version picker", row.name+": only unlisted versions")
+		}
+		return m.refusalStatus("No version picker", row.name+": the "+registryWord(row.eco.project().project.Ecosystem)+" lists no versions")
 	}
 	m.ctx.StatusLine = ""
 	m.ecoPicker = newEcoVersionPicker(m, info, row.eco.project())
 	m.ecoPicker.row = row
 	m.ecoPicker.cursor = m.ecoPicker.defaultCursor()
 	return nil
+}
+
+// hasUnlistedVersions reports whether the row's assessments name a version
+// that its package manager would not install: unlisted or yanked.
+func hasUnlistedVersions(e *ecoRow) bool {
+	for _, ref := range e.refs {
+		if ref.index < len(ref.project.assessments) && slices.ContainsFunc(ref.project.assessments[ref.index].Versions, func(v ecosystem.PublishedVersion) bool { return v.Unlisted }) {
+			return true
+		}
+	}
+	return false
+}
+
+// registryWord is the ecosystem's own word for where packages come from.
+func registryWord(id ecosystem.ID) string {
+	switch id {
+	case ecosystem.NuGet:
+		return "source"
+	case ecosystem.PyPI:
+		return "index"
+	case ecosystem.Maven:
+		return "repository"
+	}
+	return "registry"
 }
 
 // ecoScopeRefs are the declarations an update of row changes: the row's
@@ -378,8 +405,10 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	// What a (or v) wrote that a project's platforms cannot use: the
 	// status says so, as the detail did before.
 	unusable := up.unusableNote()
-	if up.behind != "" {
-		unusable = strings.TrimPrefix(unusable+"; "+up.behind, "; ")
+	for _, note := range []string{up.behind, up.unread} {
+		if note != "" {
+			unusable = strings.TrimPrefix(unusable+"; "+note, "; ")
+		}
 	}
 	shared := up.sharedProperties(projects)
 	var id ecosystem.ID

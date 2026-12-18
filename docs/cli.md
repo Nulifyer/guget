@@ -184,7 +184,8 @@ reference. Version rows have these fields:
 | `prerelease` | `true` for a version the ecosystem treats as a prerelease. |
 | `source` | Source or registry that lists the version. |
 
-A source that cannot answer adds a warning and the command exits 7.
+A source that cannot answer adds a warning and the command exits 7. When no
+source supplies a version of the package, it exits 3.
 
 ### Find outdated, vulnerable, and deprecated packages
 
@@ -299,8 +300,8 @@ These fields are `null`, or `[]` for arrays, until metadata is fetched:
 | Field | Meaning |
 | --- | --- |
 | `updateTarget` | Version an update would write under the update target, or `null` when the row is up to date. It is judged against the version in use: the restored one when the project is restored. For projects [linked by `ProjectReference`](#let-guget-choose-the-version) it is the version they share, judged the same way. |
-| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
-| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
+| `updateTargetCompatibility` | `compatible`, `fallback` (usable through AssetTargetFallback, restore warns NU1701), `dropped` (usable, but the package [stopped building for the project's .NET](settings.md#versions-without-a-build-for-your-net); only under `stable`, or when the project is already on such a version), `incompatible` (only under `stable`), `unknown` (Guget does not know the project's target framework, so it cannot check; only under `stable`), or `null` without an update target. Other ecosystems fill it when the registry says which platform the version needs, and leave it `null` when it does not. |
+| `updateTargetLimit` | Why `updateTarget` is older than `latestStable`, or why there is none while `latestStable` is newer: `platform` (the newer versions need a newer `platform`, or have no build for the project's .NET), `unchecked` (their platform was not checked), `hold` (a [pinned range](#pinned-ranges) keeps the update inside it), `dependency` (another installed package allows only older versions, or the newer versions need a package that the update target keeps back), `constraints` (a pip constraints file rules them out), or `range` (Go stays on the module's major version). `null` when nothing holds the update back, and under the `stable` update target. The same in every ecosystem. |
 | `latestStable` | Newest listed stable version, ignoring frameworks. |
 | `latestVersion` | Newest listed version, including prereleases. |
 | `vulnerable` | `true` when the row's version has known vulnerabilities. Informational advisories do not count. |
@@ -523,6 +524,14 @@ only (T.csproj)`. This holds for `update PACKAGE`, with `--all` or `--file`,
 and for `update` without a package. `--latest-stable` and `--version` go past
 the limit.
 
+The same holds when the new version needs a package that the update target
+keeps at a [version with a build for the project's
+.NET](settings.md#versions-without-a-build-for-your-net):
+`Microsoft.Extensions.Http.Polly stops at 10.0.16 in App.csproj, not 11.0.1: it
+needs Microsoft.Extensions.Http >=11.0.1, kept at 10.0.16 (App.csproj)`. Guget
+follows the dependencies of the versions it is about to write for this, so
+`update` can write an older version than `list` shows as `updateTarget`.
+
 A version written to a shared file, such as `Directory.Packages.props` or an
 imported props file, applies to every project that takes the package's
 version from that file, selected or not. When those projects use different
@@ -547,6 +556,15 @@ pass `--timeout`. When no source supplies the package, the command exits 3.
 When a source fails but another answers, Guget chooses from the versions it
 has, warns, and exits 7 after the edit.
 
+When the update target passes over a version because it needs a package that
+is kept back, `update` and `add` read the dependencies of the versions they
+are about to write. When a source cannot supply one of them, the command
+writes without that check, warns `could not read Polly.Core to check what the
+versions to write need: …; restore may fail (NU1605)`, and exits 7. A
+reference that a limit keeps from moving at all says so too: `Polly stays at
+8.5.0 in App.csproj, not 8.6.0: it needs Polly.Core >=8.6.0, kept at 8.5.0
+(App.csproj)`.
+
 ### Update every outdated package
 
 Leave out the package to update everything that is outdated:
@@ -564,7 +582,10 @@ outdated when `list --outdated --direct` would list it. `--ecosystem` limits
 the run to some ecosystems. Exact pins are skipped with a warning unless you
 pass `--include-pinned`, a [pinned range](#pinned-ranges) moves only inside
 itself and is skipped and counted when nothing newer is inside it, and
-read-only declarations are skipped with a warning.
+read-only declarations are skipped with a warning. A package that a source
+failed for is left unchanged, as with the TUI's `Ctrl+U`, because a newer
+version may be missing: the other packages still update, a warning names the
+skipped ones, and the command exits 7.
 
 The plan is settled one project at a time, as the TUI's `Ctrl+U` settles it:
 a NuGet package whose new version needs another package of the project
@@ -1653,7 +1674,7 @@ guget update Example --project ./src --file App/App.csproj --version 2.0.0 --for
 | `5` | File write or rollback failure, or an unusable `--output`. Inspect changed files before retrying. |
 | `6` | Restore failure. An edit may already be present. |
 | `7` | Partial result: some requested data could not be produced. Inspect warnings before using it. |
-| `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration. |
+| `124` | A time limit expired: `--timeout`, or the 30-second default for `search` and for fetching package metadata. Guget prints `guget: timed out after` and the duration, and for metadata the sources it was still waiting for. |
 | `130` | Interrupted. Check the current state before retrying a mutation. |
 
 Warnings about permanent conditions do not change the exit code. Examples are a
@@ -1681,20 +1702,34 @@ accepts `--timeout` can also return 124.
 
 ## Use the CLI in CI and agents
 
-Fail a pipeline when a package has a known vulnerability. Exit 7 still
-produces a listing, so check the rows rather than only the exit code:
+Fail a pipeline when a package has a known vulnerability, or when Guget
+could not check one. `--vulnerable` lists only packages found vulnerable.
+A package whose vulnerabilities were not checked is left out, so an empty
+list alone does not mean a clean result. Fail on exit 7 and on any warning
+too:
 
 ```bash
 status=0
 guget list --project ./src --vulnerable --format json > vulnerable.json || status=$?
-if [ "$status" -ne 0 ] && [ "$status" -ne 7 ]; then
+if [ "$status" -ne 0 ]; then
+  jq -r '.warnings[]?' vulnerable.json 2>/dev/null
   exit "$status"
+fi
+if jq -e '.warnings | length > 0' vulnerable.json > /dev/null; then
+  jq -r '.warnings[]' vulnerable.json
+  exit 1
 fi
 if jq -e '.packages | length > 0' vulnerable.json > /dev/null; then
   jq -r '.packages[] | "\(.project) \(.package) \(.resolvedVersion): \([.advisories[] | select(.informational == null) | .severity] | join(","))"' vulnerable.json
   exit 1
 fi
 ```
+
+Exit 7 means a source or the advisory service failed. A warning that
+starts with `vulnerabilities not checked:` counts the packages Guget did
+not check, including private packages it never sends to a public advisory
+service. Each row's `advisoryError` or `metadataError` in
+`list --metadata --format json` says why.
 
 Preview every available update, then apply them:
 

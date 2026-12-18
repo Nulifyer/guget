@@ -1,7 +1,5 @@
 package model
 
-import "github.com/nulifyer/guget/internal/ecosystem"
-
 // Status is a row's one status, by a single precedence for every
 // ecosystem. The constants are in that order: a row has the first status
 // whose condition it meets.
@@ -79,7 +77,7 @@ func (r *Row) Status() Status {
 		return StatusLatest
 	case r.Update != "":
 		return StatusUpdate
-	case r.Stable != "" && r.Offer.LatestCompat != ecosystem.Incompatible:
+	case r.Stable != "" && !r.Offer.LatestCompat.NotOffered():
 		// Only a has a version: outside the spec. One the platforms
 		// cannot use is not offered.
 		return StatusLatest

@@ -117,7 +117,9 @@ credential providers for a token, in Cargo's order:
    asked first.
 
 With neither set, Cargo sends no token to a registry that requires one,
-and neither does Guget: the dependency's row says which setting to add. A
+and neither does Guget. The dependency's row says `HOST: 401 Unauthorized
+(credentials missing; no Cargo credential provider is set up)`: add one of
+the settings above. A
 provider can be a name from `[credential-alias]`. Guget runs these
 providers:
 
@@ -158,6 +160,22 @@ Guget sends the token only to that registry's index and web API. `sources`
 shows whether Guget has a token for the registry, never the token itself.
 A token counts when a configured `cargo:token` finds one, or when another
 provider already returned one. `sources` never runs a provider.
+
+### When a registry fails
+
+A crate whose registry fails reads as failed, never as a crate with no
+versions. The row names the registry's host and the reason, as in every
+ecosystem:
+
+| Row | Meaning |
+| --- | --- |
+| `HOST: 401 Unauthorized (credentials missing)` | The registry wants a token, and Guget sent none. |
+| `HOST: 401 Unauthorized (credentials refused)` | The registry refused the token Guget sent. |
+| `HOST: unreadable answer for NAME` | The registry answered with something other than index lines, such as a login page or a captive portal. |
+| `HOST: 500 Internal Server Error` | The registry failed. Try again later. |
+| `no crate named NAME on HOST` | The registry does not have the crate. |
+
+`list` and `update --all` warn about each failure and exit 7.
 
 ### Keep private crates private
 

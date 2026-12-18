@@ -456,7 +456,7 @@ func TestKeyringProviderNotRead(t *testing.T) {
 		t.Errorf("warnings = %q", warnings)
 	}
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if !strings.Contains(got.Err, "requires authentication") || !strings.Contains(got.Err, "guget does not read "+keyring) {
+	if !strings.Contains(got.Err, "credentials missing") || !strings.Contains(got.Err, "guget does not read "+keyring) {
 		t.Errorf("assessment = %+v", got)
 	}
 	if index.hits[indexPath("corp-lib")] != 0 {

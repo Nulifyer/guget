@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/logging"
 	ui "github.com/nulifyer/guget/internal/ui"
 )
@@ -152,26 +154,86 @@ func (m *App) awaitingWorkspace() bool {
 	return m.eco.loading && len(m.eco.projects) == 0
 }
 
-// reloadProblem is err for the status row: with the paths inside the
-// workspace relative to it, so the file's name and the reason fit.
+// reloadProblem is err for the status row: a project Guget cannot read
+// as "PATH: REASON", and every path inside the workspace relative to it, so
+// the file's name and the reason fit.
 func (m *App) reloadProblem(err error) string {
-	text := strings.TrimPrefix(err.Error(), "incomplete workspace discovery: ")
+	text := err.Error()
+	var unreadable *projectReadError
+	if errors.As(err, &unreadable) {
+		text = unreadable.Path + ": " + unreadable.Reason()
+	}
+	return m.workspaceRelative(text)
+}
+
+// workspaceRelative writes the paths inside the workspace in text relative
+// to it.
+func (m *App) workspaceRelative(text string) string {
 	if m.projectDir == "" {
 		return text
 	}
 	return strings.ReplaceAll(text, strings.TrimSuffix(m.projectDir, string(filepath.Separator))+string(filepath.Separator), "")
 }
 
+// loadFailedStatus is the status row for a scan that failed: on the first
+// load the problem alone, on a later one after "Reload failed", and then
+// the way out.
+func (m *App) loadFailedStatus(err error, first bool) string {
+	problem := m.reloadProblem(err)
+	if first {
+		var unreadable *projectReadError
+		if errors.As(err, &unreadable) {
+			return "▲ Cannot read " + problem + "; fix and Ctrl+R"
+		}
+		return "▲ Not loaded: " + problem + "; fix and Ctrl+R"
+	}
+	return "▲ Reload failed: " + problem + "; fix and Ctrl+R"
+}
+
+// unreadableStatus is the status row for the files the projects' load
+// could not read (ecosystem.UnreadableWarning), or "" when it read them all.
+func (m *App) unreadableStatus(warnings []string) string {
+	var files []string
+	var first string
+	for _, warning := range warnings {
+		path, reason, ok := ecosystem.UnreadableFile(warning)
+		if !ok {
+			continue
+		}
+		if first == "" {
+			first = m.workspaceRelative(path) + ": " + m.workspaceRelative(reason)
+		}
+		files = append(files, path)
+	}
+	switch len(files) {
+	case 0:
+		return ""
+	case 1:
+		return "▲ Cannot read " + first
+	}
+	return fmt.Sprintf("▲ Cannot read %d files (l for logs): %s", len(files), first)
+}
+
+// noteUnreadableFiles puts the files the projects' load could not read on
+// the status row, unless the row already shows a failure. Their packages
+// are missing from the list, so an empty list is not the whole story.
+func (m *App) noteUnreadableFiles(warnings []string) {
+	if status := m.unreadableStatus(warnings); status != "" && !m.ctx.StatusIsErr {
+		m.setStatus(status, true)
+	}
+}
+
 func (m *App) handleWorkspaceReloaded(msg workspaceReloadedMsg) {
 	if msg.generation != m.workspaceGeneration {
 		return
 	}
+	first := m.firstScan
 	m.firstScan = false
 	if msg.err != nil {
 		m.ctx.Reloading = false
 		m.workspaceStale = true
 		m.lastWalk = nil
-		m.setStatus("▲ Reload failed; fix files and Ctrl+R: "+m.reloadProblem(msg.err), true)
+		m.setStatus(m.loadFailedStatus(msg.err, first), true)
 		m.maybeStartQueuedReload()
 		return
 	}

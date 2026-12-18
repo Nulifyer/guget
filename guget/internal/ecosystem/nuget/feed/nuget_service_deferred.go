@@ -99,7 +99,8 @@ func (d *deferredNugetService) initialize(ctx context.Context, attempt *nugetSer
 	close(attempt.done)
 	d.mu.Unlock()
 	if err != nil && ctx.Err() == nil {
-		logging.Warn("Failed to initialise NuGet source [%s]: %v", d.source.Name, err)
+		// The caller reports the failure, once for the source.
+		logging.Debug("Failed to initialise NuGet source [%s]: %v", d.source.Name, err)
 	}
 }
 
@@ -115,4 +116,17 @@ func (d *deferredNugetService) ready() *NugetService {
 		}
 	}
 	return nil
+}
+
+// NewFailedNugetService returns a service for a source whose service index
+// could not be read: every request answers err at once. It keeps the
+// source in view, so a package it may serve is reported as failed there
+// rather than as not found.
+func NewFailedNugetService(source nugetconfig.Source, err error) *NugetService {
+	attempt := &nugetServiceAttempt{done: make(chan struct{}), ctx: context.Background(), err: err}
+	close(attempt.done)
+	return &NugetService{
+		sourceURL: source.URL, sourceName: source.Name,
+		deferred: &deferredNugetService{source: source, attempt: attempt},
+	}
 }

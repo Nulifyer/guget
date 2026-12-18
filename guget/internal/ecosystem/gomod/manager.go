@@ -90,6 +90,26 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	return out, nil
 }
 
+// SearchNote is the line search output adds when GOPROXY's first entry is
+// not the public proxy: search's versions are pkg.go.dev's, which follows the
+// public proxy, so a company proxy may serve other versions. Empty when
+// GOPROXY starts with the public proxy. The proxy is named by host, never
+// with its credentials.
+func (a *Adapter) SearchNote(ecosystem.Project) string {
+	specs, err := parseProxyList(a.env.proxyList())
+	if err != nil || len(specs) == 0 {
+		return ""
+	}
+	switch first := specs[0]; {
+	case first.url == "off", isPublicProxy(first.url):
+		return ""
+	case first.url == "direct":
+		return "versions from pkg.go.dev, not GOPROXY (direct)"
+	default:
+		return "versions from pkg.go.dev, not GOPROXY (" + proxyHost(first.url) + ")"
+	}
+}
+
 // exactSearch looks path up as a module path through the proxies that serve
 // it. A path no proxy has gives no result.
 func (a *Adapter) exactSearch(ctx context.Context, project ecosystem.Project, path string) ([]ecosystem.SearchResult, error) {

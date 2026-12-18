@@ -435,7 +435,7 @@ func TestSilentSourceIsGivenUpAndReported(t *testing.T) {
 	if !strings.Contains(waiting, "⠋ loading package data 2/3 · waiting for 127.0.0.1:") {
 		t.Errorf("the loading line did not say what it waits for: %q", waiting)
 	}
-	if !g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "✗ 1 of 3 packages could not be checked: source unreachable (127.0.0.1:") ||
+	if !g.m.ctx.StatusIsErr || !strings.HasPrefix(g.m.ctx.StatusLine, "✗ 1 of 3 packages could not be checked: no answer (local)") ||
 		!strings.HasSuffix(g.m.ctx.StatusLine, "; ctrl+r retries · l for logs") {
 		t.Fatalf("status %q", g.m.ctx.StatusLine)
 	}
@@ -490,7 +490,7 @@ func TestLoadFailuresEndOnAnErrorStatus(t *testing.T) {
 	}
 	m.eco.loadEnded, m.eco.reportLoad = true, true
 	m.checkLoadEnd()
-	if want := "✗ 2 of 2 packages could not be checked: source unreachable (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
+	if want := "✗ 2 of 2 packages could not be checked: no answer (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
 		t.Fatalf("status %q, want %q", m.ctx.StatusLine, want)
 	}
 }
@@ -515,7 +515,7 @@ func TestLoadFailuresJoinAResultFromDuringTheLoad(t *testing.T) {
 	clock.advance(time.Second)
 	m.eco.loadStarted = m.timeNow()
 	fail()
-	if want := "✗ 2 of 2 packages could not be checked: source unreachable (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
+	if want := "✗ 2 of 2 packages could not be checked: no answer (api.nuget.org); ctrl+r retries · l for logs"; m.ctx.StatusLine != want {
 		t.Fatalf("a status from before the load: %q, want %q", m.ctx.StatusLine, want)
 	}
 
@@ -819,9 +819,16 @@ func TestStatusTextNamesProjectsAndPlatforms(t *testing.T) {
 
 	root := t.TempDir()
 	m := &App{projectDir: root}
-	err := fmt.Errorf("incomplete workspace discovery: project %s could not be parsed: EOF", filepath.Join(root, "src", "App.csproj"))
-	if got := m.reloadProblem(err); got != "project "+filepath.Join("src", "App.csproj")+" could not be parsed: EOF" {
-		t.Errorf("reload problem: %q", got)
+	project := filepath.Join(root, "src", "App.csproj")
+	err := &projectReadError{Path: project, Err: fmt.Errorf("%s: missing import %s", project, filepath.Join(root, "missing", "Common.props"))}
+	if got, want := m.reloadProblem(err), filepath.Join("src", "App.csproj")+": missing import "+filepath.Join("missing", "Common.props"); got != want {
+		t.Errorf("reload problem: %q, want %q", got, want)
+	}
+	if got := m.loadFailedStatus(err, true); !strings.HasPrefix(got, "▲ Cannot read "+filepath.Join("src", "App.csproj")+": missing import") || strings.Contains(got, "Reload") {
+		t.Errorf("first load: %q", got)
+	}
+	if got := m.loadFailedStatus(err, false); !strings.HasPrefix(got, "▲ Reload failed: "+filepath.Join("src", "App.csproj")+": missing import") {
+		t.Errorf("reload: %q", got)
 	}
 
 	plan := shownUpdatePlan{unusable: 3, platforms: []string{"go 1.21", ">=3.9"}, mixed: true}

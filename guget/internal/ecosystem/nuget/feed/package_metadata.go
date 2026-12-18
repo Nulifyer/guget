@@ -313,17 +313,12 @@ func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty erro
 		}
 	}
 	if len(found) == 0 {
-		switch len(failures) {
-		case 0:
+		if len(failures) == 0 {
 			return PackageMetadata{Err: notFound}
-		case 1:
-			return PackageMetadata{Failures: failures, Err: failures[0].Err}
 		}
-		parts := make([]string, len(failures))
-		for i, failure := range failures {
-			parts[i] = failure.Source + ": " + failure.Err.Error()
-		}
-		return PackageMetadata{Failures: failures, Err: fmt.Errorf("every source failed: %s", strings.Join(parts, "; "))}
+		// The sources that answered did not have it, so it may be on one
+		// that failed: the failure is the answer, naming the source.
+		return PackageMetadata{Failures: failures, Err: failedSourcesError(failures)}
 	}
 
 	info, source := mergePackageInfos(found, foundSources)
@@ -332,6 +327,20 @@ func fetchMetadataFrom(ctx context.Context, eligible []*NugetService, empty erro
 		EnrichFromNugetOrg(info, nugetOrg)
 	}
 	return PackageMetadata{Info: info, Source: source, Failures: failures}
+}
+
+// failedSourcesError is "source company failed: …", or "sources company,
+// tools failed: …" with the first failure, for a package no source that
+// answered has.
+func failedSourcesError(failures []SourceFailure) error {
+	if len(failures) == 1 {
+		return fmt.Errorf("source %s failed: %w", failures[0].Source, failures[0].Err)
+	}
+	names := make([]string, len(failures))
+	for i, failure := range failures {
+		names[i] = failure.Source
+	}
+	return fmt.Errorf("sources %s failed: %w", strings.Join(names, ", "), failures[0].Err)
 }
 
 // mergePackageInfos merges one package's metadata from several sources,

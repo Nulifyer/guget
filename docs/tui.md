@@ -95,6 +95,8 @@ NuGet deprecates individual versions, so each one carries its own `~`. The
 `~ deprecated` line under the package name appears when the newest stable
 version is deprecated, and names the suggested replacement. Compatibility
 indicators are guidance; restore and your project tests validate the result.
+A version marked `no net8.0 build` restores, but the package [stopped building
+for that .NET](settings.md#versions-without-a-build-for-your-net).
 
 Compatibility follows NuGet's framework rules, judged from the frameworks the
 source lists for each version. A .NET Framework-only package counts as
@@ -145,12 +147,23 @@ Package details load after the list opens and can change its order. Until you
 select a row, the selection stays on the top row. After that it follows the
 package you selected.
 
+Before `u`, `U`, or `Ctrl+U` writes a NuGet package, the footer can show
+`checking dependencies of Polly...` while Guget reads what the new version
+needs. The version written can then be older than the one in the Available
+column, and the status line or the log names the package that held it back.
+When a source cannot supply one of those packages, the update goes ahead
+without it: the status line starts with `▲` and says `needs not checked:
+Polly.Core`, the log says why, and restore may fail with NU1605. The next
+press reads it again.
+
 Guget makes one package change at a time. A change you press while a save
 or reload runs waits in the [queue](#queued-changes) and runs when it ends.
 
 The update target follows the [`update-target` setting](settings.md#update-target).
 The default, `compatible-stable`, is the newest stable version every affected
-framework can use. `a` and `A` always choose what `dotnet package update`
+framework can use. It passes over a version that [has no build for the
+project's .NET](settings.md#versions-without-a-build-for-your-net) when an older
+one does. `a` and `A` always choose what `dotnet package update`
 would, the `stable` setting.
 
 A reference on a prerelease, such as `11.0.0-preview.6`, follows these rules:
@@ -168,6 +181,8 @@ these:
 - `Polly 99.0.0 is not listed by any source; v picks a version`.
 - `Nothing newer for Polly; v shows the versions this project can use`: only
   `a` has a newer version, and the project cannot use it.
+- `Nothing newer for Microsoft.Data.SqlClient; 8.0.0 has no net8.0 build`:
+  the version `a` would write has no build for the project's .NET.
 - `Nothing newer that AutoFixture.AutoNSubstitute allows; a updates
   NSubstitute to 6.2.0`: `a` has a newer version past a limit another
   package sets, or past the range (`Nothing newer within …`).
@@ -248,7 +263,7 @@ version (the `a` choice) differs, it follows in parentheses:
 
 | Setting | Available shows |
 | --- | --- |
-| `compatible-stable` | Newest compatible stable version, then the newest stable one if a framework cannot use it. |
+| `compatible-stable` | Newest compatible stable version, then the newest stable one if a framework cannot use it or it has no build for the project's .NET. |
 | `compatible` | Newest compatible version, prereleases included, then the newest stable one if different. |
 | `stable` | Newest stable version only. |
 
@@ -328,7 +343,8 @@ only inside itself and counts as pinned when nothing newer is inside it: a
 pin moves only with `u`, `a`, `U`, or `A`, which ask first. A package still loading is skipped
 too, and so is one that
 [a source did not answer for](#when-one-source-does-not-answer), counted as
-`not fully checked`.
+`not fully checked`, and the summary starts with `▲`. `guget update --all`
+skips it too, and exits 7.
 
 The run then plans every package at once. `Ctrl+U` and `Ctrl+A` settle the
 plan one project at a time, so every bulk update leaves a workspace that
@@ -887,7 +903,7 @@ applies inside that time. When the load ends with packages Guget could not
 check, the status line says why and what to do:
 
 ```text
-✗ 30 of 30 packages could not be checked: sources unreachable (registry.npmjs.org, crates.io); ctrl+r retries · l for logs
+✗ 30 of 30 packages could not be checked: no answer (registry.npmjs.org, crates.io); ctrl+r retries · l for logs
 ```
 
 When an action's result came in while the load ran, the load's failure
@@ -1301,10 +1317,9 @@ While commands run, the footer names the running command and the manifest,
 and `Esc` stops them; see
 [while a restore runs](#while-a-restore-runs). Then the status line shows
 `✓ Restored web`, `✓ Restored 3 projects`, `✓ Restored Web's LibMan
-libraries`, or a failure such as `✗ Restoring web failed; l for logs`.
-When the tool is missing, it says `✗ Could not restore` with the project,
-followed by `npm is not installed or not on PATH`, for example. The log
-panel has the command's output. A successful restore reloads the workspace.
+libraries`, or a failure with the tool's error line, such as `✗ Restoring
+web failed: npm is not installed or not on PATH`. The log panel has the
+command's output. A successful restore reloads the workspace.
 During a save, `r` refuses with `Not restored: wait for the save to finish,
 then press r again`.
 

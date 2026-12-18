@@ -100,27 +100,32 @@ func (a PackageAssessment) Deprecated() bool { return len(a.Deprecations) > 0 }
 // prerelease rule follows the references at the newest installed version.
 // It does no I/O.
 func assessPackage(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget) PackageAssessment {
-	return assessPackageCapped(info, refs, frameworks, policy, nil)
+	return assessPackageCapped(info, refs, frameworks, policy, moveLimits{})
 }
+
+// moveLimits are the versions other packages keep an update from:
+// updates.Input.Capped and Companion. Nil functions limit nothing.
+type moveLimits struct{ capped, companion func(version string) bool }
 
 // assessPackageCapped is assessPackage for an update that another
 // installed package may cap: capped reports the versions it caps
-// (updates.Input.Capped, capReader), and Target stops below them, with
-// Limit "dependency".
-func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget, capped func(string) bool) PackageAssessment {
+// (updates.Input.Capped, capReader), and those that need another package
+// above the version the update target keeps it at (updates.Input.Companion),
+// and Target stops below both, with Limit "dependency".
+func assessPackageCapped(info *feed.PackageInfo, refs []msbuild.PackageReference, frameworks set.Set[framework.TargetFramework], policy UpdateTarget, limits moveLimits) PackageAssessment {
 	policy = updateTargetOrDefault(string(policy))
 	a := PackageAssessment{Policy: policy}
 	if info == nil {
 		return a
 	}
 	in, installed := nugetUpdateInput(info, refs, frameworks)
-	in.Capped = capped
+	in.Capped, in.Companion = limits.capped, limits.companion
 	o := updates.Choose(in, policy)
 	// With no versions nothing is chosen, and Prerelease stays false.
 	a.Prerelease = o.Prerelease
 	a.Candidate = listedVersion(info, o.Candidate)
 	if a.Candidate != nil {
-		a.CandidateCompatibility = a.Candidate.CompatibilityFor(frameworks)
+		a.CandidateCompatibility = compatibilityOf(info, a.Candidate, frameworks)
 		if o.Update != "" {
 			a.Target = a.Candidate
 		}
@@ -211,7 +216,7 @@ func nugetUpdateInput(info *feed.PackageInfo, refs []msbuild.PackageReference, f
 	// Framework reduction is the costly part; Choose asks only for the
 	// versions it looks at.
 	in.CompatOf = func(i int) ecosystem.Compatibility {
-		return nugetCompatibility(info.Versions[i].CompatibilityFor(frameworks))
+		return nugetCompatibility(info.CompatibilityAt(i, frameworks))
 	}
 	var installed []nugetversion.SemVer
 	for _, ref := range refs {
@@ -236,6 +241,8 @@ func nugetCompatibility(c framework.FrameworkCompatibility) ecosystem.Compatibil
 		return ecosystem.Compatible
 	case framework.FrameworkFallback:
 		return ecosystem.Fallback
+	case framework.FrameworkDropped:
+		return ecosystem.Dropped
 	case framework.FrameworkUnknown:
 		return ecosystem.Unchecked
 	}
@@ -249,6 +256,8 @@ func compatibilityLabel(c framework.FrameworkCompatibility) string {
 		return "compatible"
 	case framework.FrameworkFallback:
 		return "fallback"
+	case framework.FrameworkDropped:
+		return "dropped"
 	case framework.FrameworkUnknown:
 		return "unknown"
 	}
@@ -269,4 +278,14 @@ func rowVersion(ref msbuild.PackageReference, pkg *feed.PackageInfo) nugetversio
 		return resolved
 	}
 	return ref.Version
+}
+
+// compatibilityOf is the compatibility of v, an entry of info.Versions.
+func compatibilityOf(info *feed.PackageInfo, v *feed.PackageVersion, frameworks set.Set[framework.TargetFramework]) framework.FrameworkCompatibility {
+	for i := range info.Versions {
+		if &info.Versions[i] == v {
+			return info.CompatibilityAt(i, frameworks)
+		}
+	}
+	return v.CompatibilityFor(frameworks)
 }

@@ -224,6 +224,11 @@ A package's name reaches only the registry that installs it:
 - Advisories come from the registry's own advisory endpoint. When the
   registry has none, only packages from the public registry are sent to
   OSV. A private package's row says it was not checked.
+- When the registry's advisory endpoint fails, such as with `500` or
+  `401`, a private package's vulnerabilities are not checked. That is a
+  failure, not a choice: `list` warns
+  `npm: vulnerabilities not checked: HOST: 500 Internal Server Error` and
+  exits 7.
 - Only a package from `registry.npmjs.org` gets an npmjs.com link.
 - A search for `@corp/...` goes only to the registry configured for
   `@corp`.

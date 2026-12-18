@@ -109,6 +109,8 @@ func (r *cliRuntime) runWhy(ctx context.Context, inv *cliInvocation) ExitCode {
 	warnings = append(warnings, ecoWarnings...)
 	unread = append(unread, ecoUnread...)
 	unreadWarnings, partial := unreadThatMatter(unread, doc.Paths)
+	// A manifest Guget cannot read may hold the package too.
+	partial = partial || len(unreadableWarnings(loadWarnings)) > 0
 	warnings = append(warnings, unreadWarnings...)
 	if len(doc.Paths) == 0 {
 		warnings = append(warnings, fmt.Sprintf("%s is not installed in any project the workspace's graphs cover", packageID))

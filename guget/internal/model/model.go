@@ -107,6 +107,9 @@ type Blocker struct {
 	// move, when it caps the update and no version of Name is known to
 	// allow more (ecosystem.Blocker.Limit); Minimum is then empty.
 	Limit string
+	// Ceiling is the version u stops Name at, when Minimum is above it
+	// (ecosystem.Blocker.Ceiling): updating Name first with u cannot help.
+	Ceiling string
 	// Project is the manifest of the project whose declaration must move.
 	Project string
 	// Stays reports a project that builds against the one moving and
@@ -215,6 +218,10 @@ type Row struct {
 	// not meet but the package manager only warns about
 	// (PublishedVersion.WarnOnly): they keep the row's status.
 	InstalledWarnings []Unusable
+	// InstalledDropped are installed versions that stopped building for
+	// their project's platform (ecosystem.Dropped), which restore accepts:
+	// they keep the row's status.
+	InstalledDropped []Unusable
 	// Blockers are the packages Update waits for (the [deps] tag), from
 	// an adapter that implements ecosystem.UpdateBlockers, for every
 	// project whose version of the package the update changes.
@@ -222,8 +229,9 @@ type Row struct {
 	// Limits are what keeps Update below the version it would be without
 	// them (Offer.Capped): another installed package allows only older
 	// versions, and no version of it allows more (Blocker.Limit), from an
-	// adapter that implements ecosystem.UpdateLimiter. u takes the newest
-	// version they allow.
+	// adapter that implements ecosystem.UpdateLimiter, or u itself stops
+	// another package below what the version needs (Blocker.Ceiling), from
+	// an ecosystem.CompanionLimiter. u takes the newest version they allow.
 	Limits []Blocker
 	// StableLimits are the limits on the latest stable version, when they
 	// keep it out (Offer.LatestCapped): a bulk update to the latest stable
@@ -253,14 +261,20 @@ func (r *Row) Vulnerable() bool { return VulnerabilityCount(r.Advisories) > 0 }
 // counts as an update: a latest version that only passes the spec does,
 // one the project's platforms cannot use does not unless u also has one.
 func (r *Row) OffersUpdate() bool {
-	return r.Update != "" || (r.Stable != "" && r.Offer.LatestCompat != ecosystem.Incompatible)
+	return r.Update != "" || (r.Stable != "" && !r.Offer.LatestCompat.NotOffered())
 }
 
 // StableUnusable reports whether a's version is one the project's
 // platforms cannot use: the TUI then points to v, which shows the versions
 // they can, instead of naming a.
 func (r *Row) StableUnusable() bool {
-	return r.Stable != "" && r.Offer.LatestCompat == ecosystem.Incompatible
+	return r.Stable != "" && r.Offer.LatestCompat.NotOffered()
+}
+
+// StableDropped reports whether a's version stopped building for the
+// project's platform (ecosystem.Dropped); StableReason says so.
+func (r *Row) StableDropped() bool {
+	return r.Stable != "" && r.Offer.LatestCompat == ecosystem.Dropped
 }
 
 // UpdateTo is what u writes, or with stable what a writes: empty when that
@@ -495,6 +509,38 @@ func cappedBy(refs []Ref) func(string) bool {
 	}
 }
 
+// companionBy is updates.Input.Companion for refs, as cappedBy, by the
+// adapter's ecosystem.CompanionLimiter.
+func companionBy(refs []Ref, policy updates.Policy) func(string) bool {
+	cl, ok := refs[0].Project.Adapter.(ecosystem.CompanionLimiter)
+	if !ok {
+		return nil
+	}
+	return func(version string) bool {
+		return slices.ContainsFunc(refs, func(ref Ref) bool {
+			return len(cl.Companions(ref.Project.Project, ref.Dep, ecosystem.PublishedVersion{Version: version}, policy.AlwaysPrerelease())) > 0
+		})
+	}
+}
+
+// companionsOf are the packages u keeps below what moving refs to version
+// needs.
+func companionsOf(refs []Ref, version string, policy updates.Policy) []Blocker {
+	cl, ok := refs[0].Project.Adapter.(ecosystem.CompanionLimiter)
+	if !ok {
+		return nil
+	}
+	var out []Blocker
+	for _, ref := range refs {
+		for _, b := range cl.Companions(ref.Project.Project, ref.Dep, ecosystem.PublishedVersion{Version: version}, policy.AlwaysPrerelease()) {
+			if need, ok := blockerOf(ref, b); ok && !slices.Contains(out, need) {
+				out = append(out, need)
+			}
+		}
+	}
+	return out
+}
+
 // limitsOf are the limits on moving refs to version (Row.Limits).
 func limitsOf(refs []Ref, version string) []Blocker {
 	ul, ok := refs[0].Project.Adapter.(ecosystem.UpdateLimiter)
@@ -517,7 +563,7 @@ func limitsOf(refs []Ref, version string) []Blocker {
 // the update reaches by that project's manifest. Projects sharing a
 // version entry may report the same declaration; callers keep one.
 func blockerOf(c Ref, b ecosystem.Blocker) (Blocker, bool) {
-	out := Blocker{Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Project: c.Project.Manifest}
+	out := Blocker{Requested: b.Requested, Minimum: b.Minimum, Limit: b.Limit, Ceiling: b.Ceiling, Project: c.Project.Manifest}
 	switch {
 	case b.Project != "" && b.Name != "":
 		out.Name, out.Project = b.Name, b.Project
@@ -666,6 +712,9 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 			if host := registryHost(a.Source); host != "" {
 				r.Unchecked = "No package on " + host + " is named " + d.Name + ", so Guget cannot check it."
 			}
+		case ecosystem.Deliberate(a.Err):
+			// A setting keeps guget from it: not checked, not failed.
+			r.Unchecked = strings.TrimPrefix(a.Err, ecosystem.NotChecked)
 		case a.Err != "":
 			if r.Problem == "" {
 				r.Problem = a.Err
@@ -677,9 +726,11 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 				r.Deprecated = a.Deprecated
 			}
 			if rv.current != "" {
-				if pv, ok := findVersion(v, a.Versions, rv.current); ok && pv.Compat == ecosystem.Incompatible {
+				if pv, ok := findVersion(v, a.Versions, rv.current); ok && pv.Compat.NotOffered() {
 					installed := Unusable{Version: rv.current, Project: ref.Project.Manifest, Reason: pv.Reason}
-					if pv.WarnOnly {
+					if pv.Compat == ecosystem.Dropped {
+						r.InstalledDropped = append(r.InstalledDropped, installed)
+					} else if pv.WarnOnly {
 						r.InstalledWarnings = append(r.InstalledWarnings, installed)
 					} else {
 						r.Unusable = append(r.Unusable, installed)
@@ -717,9 +768,10 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 		PastSpec:    adapter.Info().UpdatePastSpec,
 		Recommended: recommendedOf(v, assessed),
 		Capped:      cappedBy(refs),
+		Companion:   companionBy(refs, policy),
 	}, policy)
 	if r.Offer.Capped != "" {
-		r.Limits = limitsOf(refs, r.Offer.Capped)
+		r.Limits = append(limitsOf(refs, r.Offer.Capped), companionsOf(refs, r.Offer.Capped, policy)...)
 	}
 	if r.Offer.LatestCapped != "" {
 		r.StableLimits = limitsOf(refs, r.Offer.LatestUpdate)
@@ -766,7 +818,7 @@ func newRow(refs []Ref, policy updates.Policy, split bool) Row {
 	// stable policy u already writes it.
 	if l := r.Offer.LatestUpdate; l != "" && best != "" && ecosystem.Newer(v, l, best) {
 		r.Stable = l
-		if pv, ok := findVersion(v, versions, l); ok && pv.Compat == ecosystem.Incompatible {
+		if pv, ok := findVersion(v, versions, l); ok && pv.Compat.NotOffered() {
 			r.StableReason = pv.Reason
 		}
 	}

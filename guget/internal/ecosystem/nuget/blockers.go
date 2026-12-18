@@ -95,26 +95,40 @@ func (a *Adapter) Limits(project ecosystem.Project, dep int, to ecosystem.Publis
 // the project's own by its index, another project's by its manifest and
 // name. gen is the metadataGen the caller read with graph.
 func (a *Adapter) limitBlockers(project ecosystem.Project, packageID string, want nugetversion.SemVer, sharers []*msbuild.ParsedProject, graph *ProjectGraph, gen uint64, sources nugetconfig.Workspace) []ecosystem.Blocker {
-	infoFor := func(owner *msbuild.ParsedProject, id string) *feed.PackageInfo {
+	if graph == nil {
+		return nil
+	}
+	infoFor := a.cachedInfo(sources)
+	return referenceBlockers(project, sharers, func(sharer *msbuild.ParsedProject) []Need {
+		return a.graphLimits(graph, gen, sharer, packageID, want, infoFor)
+	})
+}
+
+// cachedInfo is the infoFor of ProjectGraph.Limits over the metadata
+// already read.
+func (a *Adapter) cachedInfo(sources nugetconfig.Workspace) func(*msbuild.ParsedProject, string) *feed.PackageInfo {
+	return func(owner *msbuild.ParsedProject, id string) *feed.PackageInfo {
 		metadata, ok := a.cachedMetadata(sources.Mapping, id, sources.Mapping.ScopesForPaths(owner.FilePath))
 		if !ok {
 			return nil
 		}
 		return metadata.Info
 	}
-	if graph == nil {
-		return nil
-	}
+}
+
+// referenceBlockers are the needs of every sharer as blockers of project,
+// each reference once.
+func referenceBlockers(project ecosystem.Project, sharers []*msbuild.ParsedProject, needs func(*msbuild.ParsedProject) []Need) []ecosystem.Blocker {
 	var out []ecosystem.Blocker
 	seen := map[string]bool{}
 	for _, sharer := range sharers {
-		for _, limit := range a.graphLimits(graph, gen, sharer, packageID, want, infoFor) {
+		for _, limit := range needs(sharer) {
 			key := OwnerKey(filepath.Clean(limit.Project)) + "\x00" + strings.ToLower(limit.Name)
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			b := ecosystem.Blocker{Dep: -1, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Project: limit.Project, Name: limit.Name}
+			b := ecosystem.Blocker{Dep: -1, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Ceiling: limit.Ceiling, Project: limit.Project, Name: limit.Name}
 			if sameFile(limit.Project, project.Manifest) {
 				at := slices.IndexFunc(project.Dependencies, func(d ecosystem.Dependency) bool {
 					return d.Role != ecosystem.RoleDownload && strings.EqualFold(d.Name, limit.Name)
@@ -144,6 +158,10 @@ type limitMemo struct {
 	// upper is graph.UpperBounded, nil until read. A package not in it is
 	// capped nowhere.
 	upper *UpperBounds
+	// ceilings is graph.Ceilings, without prereleases and with, each nil
+	// until read; companions is each answer of Companions.
+	ceilings   [2]*Ceilings
+	companions map[companionAsked][]ecosystem.Blocker
 }
 
 // sharerMemo remembers sharersOf for one graph's workspace: it reads only
@@ -279,6 +297,15 @@ func upperBoundedBy(v *feed.PackageVersion) []string {
 // no version is (an upper bound caps every version past one it caps).
 var pastEveryBound = nugetversion.ParseSemVer("2147483647.0.0")
 
+// limitMemoLocked is a.limits for graph and the metadata generation gen,
+// started afresh when either changed. The caller holds limitMu.
+func (a *Adapter) limitMemoLocked(graph *ProjectGraph, gen uint64) *limitMemo {
+	if a.limits == nil || a.limits.graph != graph || a.limits.gen != gen {
+		a.limits = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}, companions: map[companionAsked][]ecosystem.Blocker{}}
+	}
+	return a.limits
+}
+
 // graphLimits is graph.Limits(sharer, packageID, want, infoFor),
 // remembered while graph and the metadata generation gen stay current.
 func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.ParsedProject, packageID string, want nugetversion.SemVer, infoFor func(*msbuild.ParsedProject, string) *feed.PackageInfo) []Need {
@@ -286,11 +313,7 @@ func (a *Adapter) graphLimits(graph *ProjectGraph, gen uint64, sharer *msbuild.P
 		return nil
 	}
 	a.limitMu.Lock()
-	memo := a.limits
-	if memo == nil || memo.graph != graph || memo.gen != gen {
-		memo = &limitMemo{graph: graph, gen: gen, bounded: map[[2]string]bool{}, needs: map[[3]string][]Need{}}
-		a.limits = memo
-	}
+	memo := a.limitMemoLocked(graph, gen)
 	upper := memo.upper
 	a.limitMu.Unlock()
 	if upper == nil {
@@ -602,6 +625,9 @@ type Need struct {
 	// Limit is what Name allows of the package that would move, when it
 	// caps the update and no version lifts the cap (Limits).
 	Limit string
+	// Ceiling is the version the compatible update targets stop Name at,
+	// when Minimum is above it (Ceilings.Limits).
+	Ceiling string
 	// Project is the file of the project whose reference it is, for
 	// Limits and ProjectGraph.Limits. For Needs it is empty for a
 	// reference of the project's own, and the central file for a

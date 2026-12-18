@@ -718,6 +718,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	first := len(m.eco.projects) == 0
 	if len(msg.projects) == 0 && first && m.eco.filter == "" {
 		m.resetPending(nil, false, false)
+		m.noteUnreadableFiles(msg.warnings)
 		m.logReloaded()
 		return nil // nothing to show or clear
 	}
@@ -751,6 +752,7 @@ func (m *App) handleEcosystemsLoaded(msg ecosystemsLoadedMsg) ui.Effect {
 	}
 	m.refreshProjectItems()
 	m.refreshRowsKeepingSelection()
+	m.noteUnreadableFiles(msg.warnings)
 	m.logReloaded()
 	if msg.groups != nil || len(msg.projects) == 0 {
 		m.carryOnLoad(prior, m.startAssessments(msg.groups, msg.reassess))

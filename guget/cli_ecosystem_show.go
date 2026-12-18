@@ -93,7 +93,7 @@ type versionRow struct {
 // NuGet's from its sources, the other ecosystems' through their adapters,
 // once for each distinct set of registries. failed counts the lookups that
 // failed, each with a warning; asked counts every lookup.
-func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceSnapshot, rows []cliPackageRow, projects []*ecoProject, onlyPackage string) (versions []versionRow, warnings []string, asked, failed int) {
+func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceSnapshot, rows []cliPackageRow, projects []*ecoProject, onlyPackage string) (versions []versionRow, warnings []string, asked, failed int, incomplete bool) {
 	versions = []versionRow{}
 	var nugetProjects []string
 	for _, row := range rows {
@@ -166,6 +166,9 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 			warnings = append(warnings, fmt.Sprintf("%s: versions of %s unavailable: %s", ecoProjectName(p), onlyPackage, logging.RedactCredentials(err.Error())))
 			continue
 		}
+		if warning := unansweredWarning(onlyPackage, info.Unanswered); warning != "" {
+			warnings, incomplete = append(warnings, warning), true
+		}
 		source := info.Source
 		for _, v := range info.Versions {
 			row := versionRow{Ecosystem: string(p.project.Ecosystem), Version: v.Version, Prerelease: v.Prerelease, Source: model.SourceLabel(p.adapter, ecosystem.Dependency{Source: source})}
@@ -181,5 +184,5 @@ func (r *cliRuntime) publishedVersions(ctx context.Context, snapshot *workspaceS
 			add(row)
 		}
 	}
-	return versions, warnings, asked, failed
+	return versions, warnings, asked, failed, incomplete
 }

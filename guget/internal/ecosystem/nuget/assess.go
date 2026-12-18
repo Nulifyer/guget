@@ -44,6 +44,9 @@ import (
 // framework pair (framework.CompatibilityFor), so the cost is one cache
 // lookup per version, target framework and declared package framework.
 func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit func(project, dep int, assessment ecosystem.Assessment)) {
+	// One load reads a failing source's service index once: its metadata
+	// and its vulnerability data then fail at once (feed.Run).
+	ctx, _ = feed.WithRun(ctx)
 	var emitMu sync.Mutex
 	send := func(project, dep int, assessment ecosystem.Assessment) {
 		emitMu.Lock()
@@ -153,6 +156,11 @@ func (a *Adapter) Assess(ctx context.Context, projects []ecosystem.Project, emit
 	}
 	close(jobs)
 	wg.Wait()
+	if ctx.Err() == nil {
+		// The rows ask for the references u keeps back next, on the event
+		// loop; work them out here.
+		a.companionState(false)
+	}
 }
 
 // workspaceFor is the workspace the projects belong to and its source
@@ -238,7 +246,7 @@ func (a *Adapter) servicesFor(sources []nugetconfig.Source) []*feed.NugetService
 	defer a.mu.Unlock()
 	if a.services == nil || a.servicesKey != key {
 		a.services, a.servicesKey = metadataServices(sources), key
-		a.metadata = nil
+		a.metadata, a.dependencies, a.dependenciesAsked = nil, nil, nil
 		a.metadataGen++
 	}
 	return a.services
@@ -336,7 +344,11 @@ func (a *Adapter) cachedMetadata(mapping *nugetconfig.PackageSourceMapping, pack
 	defer a.mu.Unlock()
 	byScope := make(map[int]feed.PackageMetadata, len(scopes))
 	for _, scope := range scopes {
-		metadata, ok := a.metadata[metadataKey(mapping, packageID, scope)]
+		key := metadataKey(mapping, packageID, scope)
+		metadata, ok := a.metadata[key]
+		if !ok {
+			metadata, ok = a.dependencies[key]
+		}
 		if !ok {
 			return feed.PackageMetadata{}, false
 		}
@@ -377,6 +389,16 @@ func assessment(metadata feed.PackageMetadata, sharers []*msbuild.ParsedProject,
 			err = feed.ErrPackageNotFound
 		}
 		out.Err = err.Error()
+		// The sources that failed, so the failure names them rather than
+		// whichever source a project lists first.
+		var names []string
+		for _, failure := range metadata.Failures {
+			names = append(names, failure.Source)
+		}
+		if len(names) > 0 {
+			out.Source = sourceURL(sources, names[0])
+			out.SourceName = strings.Join(names, ", ")
+		}
 		return out
 	}
 	out.Source = sourceURL(sources, metadata.Source)
@@ -497,7 +519,10 @@ func publishedVersions(info *feed.PackageInfo) []ecosystem.PublishedVersion {
 func withCompat(base []ecosystem.PublishedVersion, info *feed.PackageInfo, targets set.Set[framework.TargetFramework]) []ecosystem.PublishedVersion {
 	versions := slices.Clone(base)
 	for i := range versions {
-		versions[i].Compat = Compatibility(info.Versions[i].CompatibilityFor(targets))
+		versions[i].Compat = Compatibility(info.CompatibilityAt(i, targets))
+		if versions[i].Compat == ecosystem.Dropped && !versions[i].Unlisted {
+			versions[i].Reason = "no " + strings.Join(info.DroppedTargets(i, targets), " or ") + " build"
+		}
 	}
 	return versions
 }
@@ -509,6 +534,8 @@ func Compatibility(c framework.FrameworkCompatibility) ecosystem.Compatibility {
 		return ecosystem.Compatible
 	case framework.FrameworkFallback:
 		return ecosystem.Fallback
+	case framework.FrameworkDropped:
+		return ecosystem.Dropped
 	case framework.FrameworkUnknown:
 		return ecosystem.Unchecked
 	}
@@ -552,7 +579,7 @@ func auditProblem(failures []feed.SourceFailure) string {
 		if errors.Is(failure.Err, feed.ErrNoVulnerabilityData) {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("vulnerability data from source %s unavailable: %v", failure.Source, failure.Err))
+		parts = append(parts, fmt.Sprintf("source %s failed: %v", failure.Source, failure.Err))
 	}
 	return strings.Join(parts, "; ")
 }

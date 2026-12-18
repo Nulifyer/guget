@@ -73,7 +73,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 			return mutationPlan{}, ExitInterrupted
 		}
 		if timedOut {
-			return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return mutationPlan{}, metadataTimeout(inv, metaCtx, ecoWaiting(ecoProjectsIn(refs))...)
 		}
 		failed, reason := 0, ""
 		for _, ref := range refs {

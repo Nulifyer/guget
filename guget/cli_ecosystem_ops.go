@@ -382,7 +382,7 @@ func ecoListRowOf(r *model.Row, ref model.Ref, project string, assessed bool) ec
 // stable), as for NuGet; null when the adapter knows nothing either way.
 func ecoCompatibilityLabel(c ecosystem.Compatibility) *string {
 	switch c {
-	case ecosystem.Compatible, ecosystem.Fallback, ecosystem.Incompatible:
+	case ecosystem.Compatible, ecosystem.Fallback, ecosystem.Incompatible, ecosystem.Dropped:
 		return stringPtr(c.String())
 	}
 	return nil
@@ -390,8 +390,10 @@ func ecoCompatibilityLabel(c ecosystem.Compatibility) *string {
 
 // ecoAssessmentProblems summarizes what the registries could not answer for
 // rows: one warning per distinct failure, so a partial result always says
-// why. partial is false when the only gaps are deliberate, such as a private
-// package kept from a public advisory service.
+// why. A source that failed while another answered (Assessment.Unanswered)
+// is one too: the versions may lack its own. partial is false when the only
+// gaps are deliberate, such as a private package kept from a public
+// advisory service.
 func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnings []string, partial bool) {
 	type problem struct {
 		ecosystem, reason string
@@ -408,13 +410,21 @@ func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnin
 		problems = append(problems, p)
 		return p
 	}
+	unanswered := unansweredByDeclaration(projects)
 	unchecked := 0
 	for _, row := range rows {
 		if row.Ecosystem == string(ecosystem.NuGet) {
 			continue
 		}
+		for _, u := range unanswered[declarationKey(row.ProjectPath, row.Package)] {
+			p := find(row.Ecosystem, "metadata may be incomplete: "+logging.RedactCredentials(u.Err))
+			if !slices.Contains(p.packages, row.Package) {
+				p.packages = append(p.packages, row.Package)
+			}
+			partial = true
+		}
 		switch {
-		case row.MetadataError != nil:
+		case row.MetadataError != nil && !ecosystem.Deliberate(*row.MetadataError):
 			reason := strings.TrimPrefix(*row.MetadataError, row.Package+": ")
 			p := find(row.Ecosystem, "metadata unavailable: "+reason)
 			if !slices.Contains(p.packages, row.Package) {
@@ -455,6 +465,79 @@ func ecoAssessmentProblems(projects []*ecoProject, rows []cliPackageRow) (warnin
 		warnings = append(warnings, fmt.Sprintf("libman: %d vendored client librar%s not checked: no npm package has the folder's name", unchecked, map[bool]string{true: "y", false: "ies"}[unchecked == 1]))
 	}
 	return warnings, partial
+}
+
+// declarationKey names one declaration of a package in a project's
+// manifest, as list rows carry them.
+func declarationKey(manifest, name string) string {
+	return manifest + "\x00" + strings.ToLower(name)
+}
+
+// unansweredByDeclaration are the sources that failed for each declaration
+// of projects while another source answered, by declarationKey.
+func unansweredByDeclaration(projects []*ecoProject) map[string][]ecosystem.SourceProblem {
+	out := map[string][]ecosystem.SourceProblem{}
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if i >= len(p.assessments) {
+				break
+			}
+			key := declarationKey(p.project.Manifest, dep.Name)
+			for _, u := range p.assessments[i].Unanswered {
+				if !slices.ContainsFunc(out[key], func(o ecosystem.SourceProblem) bool { return o.Source == u.Source }) {
+					out[key] = append(out[key], u)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// unansweredWarning is the warning for a package whose versions came from
+// one source while others failed (PackageInfo.Unanswered), worded as NuGet
+// words it: "metadata for NAME may be incomplete: host: reason". Empty when
+// no source failed. A command that prints it exits 7.
+func unansweredWarning(name string, sources []ecosystem.SourceProblem) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	reasons := make([]string, len(sources))
+	for i, u := range sources {
+		reasons[i] = logging.RedactCredentials(u.Err)
+	}
+	return fmt.Sprintf("metadata for %s may be incomplete: %s", name, strings.Join(reasons, "; "))
+}
+
+// vulnerabilitiesNotChecked is the warning list --vulnerable adds for the
+// rows, of every ecosystem, whose vulnerabilities were not checked, for any
+// reason: a deliberate skip (a private package, no lockfile) as well as a
+// failure. A listing that leaves them out is not a clean one, so it says
+// how many there are; each row's advisoryError or metadataError says why.
+// Empty when every package was checked. It does not change the exit code:
+// failures already make the result partial.
+func vulnerabilitiesNotChecked(rows []cliPackageRow) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Vulnerable != nil || row.MetadataError == nil && row.AdvisoryError == nil {
+			continue
+		}
+		key := row.Ecosystem + "\x00" + strings.ToLower(row.Package)
+		if !seen[key] {
+			seen[key] = true
+			names = append(names, row.Package)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	n := len(names)
+	more := ""
+	if n > 3 {
+		more = fmt.Sprintf(" and %d more", n-3)
+		names = names[:3]
+	}
+	return fmt.Sprintf("vulnerabilities not checked: %d package%s (%s%s)", n, map[bool]string{true: "", false: "s"}[n == 1], strings.Join(names, ", "), more)
 }
 
 // sortListRows orders rows by package, then ecosystem, then project, and

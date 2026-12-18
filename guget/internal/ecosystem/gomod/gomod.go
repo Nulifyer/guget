@@ -121,7 +121,7 @@ type workspace struct {
 func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []string) {
 	var warnings []string
 	warn := func(path string, err error) {
-		warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		warnings = append(warnings, ecosystem.UnreadableWarning(path, err))
 	}
 	abs := func(p string) string {
 		if !filepath.IsAbs(p) {

@@ -169,7 +169,7 @@ func (m *App) detailKeys(row packageRow, w int) []string {
 	}
 	if stable != "" && stable != u {
 		note := m.pinNote(e, true)
-		if e.StableUnusable() {
+		if e.StableUnusable() && !e.StableDropped() {
 			note = styleYellow.Render("! not " + unusableFor(e, stable))
 		}
 		add(keyA, stable, shortVersion(stable), styleYellow, e.Offer.LatestChange, true, note)
@@ -268,7 +268,7 @@ func unusableFor(e *ecoRow, version string) string {
 	for i, ref := range e.Refs {
 		a := ref.Assessment()
 		if a == nil || !slices.ContainsFunc(a.Versions, func(pv ecosystem.PublishedVersion) bool {
-			return pv.Version == version && pv.Compat == ecosystem.Incompatible
+			return pv.Version == version && pv.Compat.NotOffered()
 		}) {
 			continue
 		}
@@ -307,14 +307,28 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	subtle := func(s string) string { return styleSubtle.Render(s) }
 
 	if row.err != nil {
-		// The status row's words, not the Go error chain; the log has that.
-		problem := sourceProblem(rowLookupHost(row), logging.RedactCredentials(row.err.Error()))
-		issue("✗", styleRed, "lookup failed", subtle(problem),
-			styleAccentBold.Render("^r")+subtle(" retry  ")+styleAccentBold.Render("l")+subtle(" log"))
+		raw := logging.RedactCredentials(row.err.Error())
+		if note, skipped := deliberateSkip(raw); skipped {
+			// Left out on purpose: retrying changes nothing.
+			issue("?", styleMuted, "not checked", subtle(note))
+		} else {
+			// The status row's words, not the Go error chain; the log has that.
+			issue("✗", styleRed, "lookup failed", subtle(shortProblem(describeProblem(rowLookupHost(row), row.name, raw))),
+				styleAccentBold.Render("^r")+subtle(" retry  ")+styleAccentBold.Render("l")+subtle(" log"))
+		}
 	}
 	if e.Unchecked != "" {
 		why, _, _ := strings.Cut(e.Unchecked, ", so Guget")
+		if note, skipped := deliberateSkip(e.Unchecked); skipped {
+			why = note // the setting, and how to lift it
+		}
 		issue("?", styleMuted, "not checked", subtle(why))
+	}
+	if e.Offer.LatestCompat == ecosystem.Unchecked && e.frameworkUnknown() {
+		issue("?", styleMuted, frameworkUnknownToken, subtle("versions not checked against it"))
+	}
+	if e.State != model.Loading && e.Stable == "" && e.Update == "" && onlyUnlisted(e) {
+		issue("?", styleMuted, "only unlisted versions", "")
 	}
 	if e.Unlisted != "" {
 		issue("?", styleYellow, e.Unlisted+" not listed", subtle("no source has it; every listed version is older"))
@@ -323,7 +337,7 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 		under := []string{subtle("newer versions may be missing")}
 		for _, u := range e.Unanswered {
 			if !isUnreachable(u.Err) {
-				under = append(under, subtle(sourceProblem(u.Source, logging.RedactCredentials(u.Err))))
+				under = append(under, subtle(describeProblem(u.Source, row.name, logging.RedactCredentials(u.Err))))
 			}
 		}
 		under = append(under, styleAccentBold.Render("^r")+subtle(" retry  ")+styleAccentBold.Render("l")+subtle(" log"))
@@ -347,8 +361,15 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 	for _, installed := range e.InstalledWarnings {
 		issue("!", styleYellow, installed.Version+" installs with a warning", subtle(installedProblem(e, installed)))
 	}
+	for i, installed := range e.InstalledDropped {
+		if i == 0 || installed.Version != e.InstalledDropped[i-1].Version || installed.Reason != e.InstalledDropped[i-1].Reason {
+			issue("!", styleYellow, installed.Version+" has "+installed.Reason)
+		}
+	}
 	blocks = append(blocks, m.detailBlockers(e, w), m.detailLimits(e, w))
-	if e.StableUnusable() && e.StableReason != "" {
+	if e.StableDropped() && e.StableReason != "" {
+		issue("!", styleYellow, e.Stable+" has "+e.StableReason)
+	} else if e.StableUnusable() && e.StableReason != "" {
 		issue("!", styleYellow, strings.TrimSuffix(e.StableReason, "."))
 	}
 	if e.Withheld != "" {
@@ -370,7 +391,12 @@ func (m *App) detailIssues(row packageRow, info *ecosystem.PackageInfo, w int) [
 			if ecosystem.Deliberate(a.AdvisoryErr) {
 				st = styleMuted // left out on purpose, such as a private package
 			}
-			issue("?", st, "vulnerabilities not checked", subtle(shortProblem(a.AdvisoryErr)))
+			why := shortProblem(a.AdvisoryErr)
+			if !ecosystem.Deliberate(a.AdvisoryErr) {
+				// A failure, in the status row's words.
+				why = shortProblem(describeProblem("", row.name, logging.RedactCredentials(a.AdvisoryErr)))
+			}
+			issue("?", st, "vulnerabilities not checked", subtle(why))
 		}
 		if a.Successor != "" {
 			issue("⇑", stylePurple, a.Successor, subtle("new module path"))
@@ -479,7 +505,8 @@ func (m *App) detailBlockers(e *ecoRow, w int) []string {
 }
 
 // detailLimits lists the installed packages that keep u below a newer
-// version because they allow only older ones.
+// version because they allow only older ones, or because u keeps them below
+// what it needs.
 func (m *App) detailLimits(e *ecoRow, w int) []string {
 	var lines []string
 	last := ""
@@ -492,6 +519,9 @@ func (m *App) detailLimits(e *ecoRow, w int) []string {
 		limit := b.Name + " " + b.Requested + " allows " + b.Limit
 		if b.OwnPin() {
 			limit = "pinned to " + b.Requested
+		}
+		if b.Ceiling != "" {
+			limit = e.Offer.Capped + " needs " + b.Name + " " + b.Minimum + ", kept at " + b.Ceiling
 		}
 		lines = append(lines, detailMarked(styleYellow.Render("!"), styleYellow.Render(limit), w)...)
 	}
@@ -1189,4 +1219,22 @@ func (m *App) relativePath(path string) string {
 		return filepath.ToSlash(rel)
 	}
 	return path
+}
+
+// onlyUnlisted reports whether every version the row's sources list for it
+// is unlisted: there is one, and none other.
+func onlyUnlisted(e *ecoRow) bool {
+	found := false
+	for _, ref := range e.refs {
+		if ref.index >= len(ref.project.assessments) {
+			continue
+		}
+		for _, v := range ref.project.assessments[ref.index].Versions {
+			if !v.Unlisted {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }

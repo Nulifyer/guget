@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/projectedit"
 	"github.com/nulifyer/guget/internal/logging"
+	"github.com/nulifyer/guget/internal/toolrun"
 )
 
 // The CLI's restore, and --restore after add, update, and remove, plan
@@ -413,8 +417,9 @@ func (r *cliRuntime) runInteractiveRestore(ctx context.Context, commands []ecosy
 			argv = append(argv, "--interactive")
 		}
 		lines = append(lines, strings.Join(argv, " "))
-		if err := runCommand(ctx, argv[0], argv[1:], stdin, r.stderr, r.stderr); err != nil {
-			return strings.Join(lines, " && "), err
+		tail := &outputTail{to: r.stderr}
+		if err := runCommand(ctx, argv[0], argv[1:], stdin, tail, tail); err != nil {
+			return strings.Join(lines, " && "), toolLineError(tail.lines(), err)
 		}
 	}
 	return strings.Join(lines, " && "), nil
@@ -428,5 +433,65 @@ func (r *cliRuntime) runRefresh(ctx context.Context, step lockfileRefresh) error
 	if r.refresh != nil {
 		return r.refresh(ctx, step, r.stderr)
 	}
-	return runRefreshWith(ctx, step, refreshRun{output: r.stderr}).Err
+	result := runRefreshWith(ctx, step, refreshRun{output: r.stderr})
+	return toolLineError(result.Tail, result.Err)
+}
+
+// toolFailure is a tool that exited with an error, told by the line of its
+// output that says why, as the TUI's status row tells it (toolErrorLine).
+type toolFailure struct {
+	line string
+	err  error
+}
+
+func (e *toolFailure) Error() string { return e.line }
+func (e *toolFailure) Unwrap() error { return e.err }
+
+// toolLineError is err, or for a tool that exited with an error the line of
+// tail that says why. A missing tool, a timeout, or a stop keep their own
+// message.
+func toolLineError(tail []string, err error) error {
+	var exit *exec.ExitError
+	if err == nil || !errors.As(err, &exit) {
+		return err
+	}
+	if line := toolErrorLine(tail, err); line != "" && line != err.Error() {
+		return &toolFailure{line: line, err: err}
+	}
+	return err
+}
+
+// outputTail passes a tool's output on to to and keeps its last lines.
+type outputTail struct {
+	to      io.Writer
+	partial []byte
+	kept    []string
+}
+
+func (t *outputTail) Write(p []byte) (int, error) {
+	t.partial = append(t.partial, p...)
+	for {
+		i := bytes.IndexByte(t.partial, '\n')
+		if i < 0 {
+			break
+		}
+		t.keep(string(t.partial[:i]))
+		t.partial = t.partial[i+1:]
+	}
+	return t.to.Write(p)
+}
+
+func (t *outputTail) keep(line string) {
+	t.kept = append(t.kept, strings.TrimRight(line, "\r"))
+	if len(t.kept) > toolrun.TailLines {
+		t.kept = t.kept[len(t.kept)-toolrun.TailLines:]
+	}
+}
+
+// lines are the last lines written, an unfinished last one included.
+func (t *outputTail) lines() []string {
+	if len(t.partial) > 0 {
+		return append(slices.Clone(t.kept), strings.TrimRight(string(t.partial), "\r"))
+	}
+	return t.kept
 }

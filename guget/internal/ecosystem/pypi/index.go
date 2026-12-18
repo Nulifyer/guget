@@ -229,16 +229,14 @@ func (a *Adapter) pageError(err error, key pageKey, req fetch.Request) error {
 		return &notFound{key.name, host}
 	case code == http.StatusNotAcceptable:
 		return fmt.Errorf("index %s offers neither the JSON nor the HTML simple API", key.index)
-	case code == http.StatusUnauthorized && !sent:
-		return fmt.Errorf("%s: %s (the index wants credentials, and none are set up for it)", host, fe.Reason)
+	// A refusal reads as in every ecosystem: "credentials missing" when
+	// none were sent, "credentials refused" when they were.
+	case (code == http.StatusUnauthorized || code == http.StatusForbidden) && !sent:
+		return fmt.Errorf("%s: %s (credentials missing)", host, fe.Reason)
 	case code == http.StatusUnauthorized && !password:
-		return fmt.Errorf("%s: %s (the index wants a password, and none was found for the username)", host, fe.Reason)
-	case code == http.StatusUnauthorized:
+		return fmt.Errorf("%s: %s (credentials missing; no password for the username)", host, fe.Reason)
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		return fmt.Errorf("%s: %s (credentials refused)", host, fe.Reason)
-	case code == http.StatusForbidden && !sent:
-		return fmt.Errorf("%s: %s (access refused; no credentials were sent)", host, fe.Reason)
-	case code == http.StatusForbidden:
-		return fmt.Errorf("%s: %s (access refused for these credentials)", host, fe.Reason)
 	}
 	return fmt.Errorf("%s: %s", host, fe.Detail())
 }

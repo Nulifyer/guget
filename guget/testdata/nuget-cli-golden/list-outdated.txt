@@ -1,6 +1,6 @@
 exit code: 7
 stderr:
-guget: warning: metadata for Broken.Pkg unavailable: invalid character 'h' in literal true (expecting 'r')
+guget: warning: metadata for Broken.Pkg unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r')
 guget: warning: metadata for Missing.Pkg unavailable: package "Missing.Pkg" not found
 stdout:
 {
@@ -454,7 +454,7 @@ stdout:
     }
   ],
   "warnings": [
-    "metadata for Broken.Pkg unavailable: invalid character 'h' in literal true (expecting 'r')",
+    "metadata for Broken.Pkg unavailable: source golden failed: invalid character 'h' in literal true (expecting 'r')",
     "metadata for Missing.Pkg unavailable: package \"Missing.Pkg\" not found"
   ]
 }

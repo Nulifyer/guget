@@ -123,7 +123,7 @@ func (l *gradleLoader) script(path string) *script {
 	data, err := os.ReadFile(path)
 	var s *script
 	if err != nil {
-		*l.warnings = append(*l.warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		*l.warnings = append(*l.warnings, ecosystem.UnreadableWarning(path, err))
 	} else {
 		s = lexScript(path, data)
 	}
@@ -139,7 +139,7 @@ func (l *gradleLoader) properties(path string) *propsFile {
 	if data, err := os.ReadFile(path); err == nil {
 		p = parseProperties(path, data)
 	} else if !os.IsNotExist(err) {
-		*l.warnings = append(*l.warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+		*l.warnings = append(*l.warnings, ecosystem.UnreadableWarning(path, err))
 	}
 	l.props[path] = p
 	return p
@@ -506,7 +506,7 @@ func (a *Adapter) loadCatalogs(dir string, named map[string]string, warnings *[]
 	for name, path := range paths {
 		c, err := loadCatalog(name, path)
 		if err != nil {
-			*warnings = append(*warnings, fmt.Sprintf("couldn't read %s: %v", path, err))
+			*warnings = append(*warnings, ecosystem.UnreadableWarning(path, err))
 			continue
 		}
 		out[name] = c

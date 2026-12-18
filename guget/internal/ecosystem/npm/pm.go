@@ -112,13 +112,13 @@ func (a *Adapter) Search(ctx context.Context, project ecosystem.Project, query s
 	})
 	if err != nil {
 		if fetch.IsContext(err) || isPublicRegistry(registry) {
-			return nil, fmt.Errorf("search %s: %w", registry, err)
+			return nil, accessProblem(err, auth != "") // "host: reason"
 		}
-		return a.exactSearch(ctx, cfg, registry, query, err)
+		return a.exactSearch(ctx, cfg, registry, query)
 	}
 	var body searchResponse
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
-		return nil, fmt.Errorf("search %s: %w", registry, err)
+		return nil, fmt.Errorf("%s: unreadable search answer", fetch.Host(registry))
 	}
 	out := []ecosystem.SearchResult{}
 	for _, obj := range body.Objects {
@@ -156,7 +156,7 @@ func (a *Adapter) exactFirst(ctx context.Context, cfg *registryConfig, registry,
 	if registry != cfg.registryFor(query) {
 		return out
 	}
-	found, err := a.exactSearch(ctx, cfg, registry, query, nil)
+	found, err := a.exactSearch(ctx, cfg, registry, query)
 	if err != nil || len(found) == 0 {
 		return out
 	}
@@ -189,7 +189,9 @@ func searchRegistry(cfg *registryConfig, query string) string {
 
 // exactSearch answers a search on a registry without the search endpoint
 // by looking query up as a package name. It finds that package or nothing.
-func (a *Adapter) exactSearch(ctx context.Context, cfg *registryConfig, registry, query string, searchErr error) ([]ecosystem.SearchResult, error) {
+// A failed lookup is the error: it names the registry's host and says why,
+// as a refused search would.
+func (a *Adapter) exactSearch(ctx context.Context, cfg *registryConfig, registry, query string) ([]ecosystem.SearchResult, error) {
 	if registry != cfg.registryFor(query) {
 		// "@corp" alone names a scope, not a package.
 		return []ecosystem.SearchResult{}, nil
@@ -199,7 +201,7 @@ func (a *Adapter) exactSearch(ctx context.Context, cfg *registryConfig, registry
 	case fetch.IsNotFound(err):
 		return []ecosystem.SearchResult{}, nil
 	case err != nil:
-		return nil, fmt.Errorf("%s has no search (%v), and looking up %s failed: %w", registry, searchErr, query, err)
+		return nil, err
 	}
 	result := ecosystem.SearchResult{Name: query, Latest: doc.DistTags["latest"], Source: registry}
 	if meta, ok := doc.Versions[result.Latest]; ok {
@@ -220,7 +222,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 	doc, err := a.client.packument(ctx, cfg, registry, name, true)
 	if err != nil {
 		if fetch.IsNotFound(err) {
-			return ecosystem.PackageInfo{}, fmt.Errorf("%s has no package %s", registry, name)
+			return ecosystem.PackageInfo{}, fmt.Errorf("%s has no package %s", fetch.Host(registry), name)
 		}
 		return ecosystem.PackageInfo{}, err
 	}
@@ -275,13 +277,13 @@ func (a *Adapter) Dependencies(ctx context.Context, project ecosystem.Project, n
 	doc, err := a.client.packument(ctx, cfg, registry, name, false)
 	if err != nil {
 		if fetch.IsNotFound(err) {
-			return nil, fmt.Errorf("%s has no package %s", registry, name)
+			return nil, fmt.Errorf("%s has no package %s", fetch.Host(registry), name)
 		}
 		return nil, err
 	}
 	meta, ok := doc.Versions[version]
 	if !ok {
-		return nil, fmt.Errorf("%s has no version %s of %s", registry, version, name)
+		return nil, fmt.Errorf("%s has no version %s of %s", fetch.Host(registry), version, name)
 	}
 	out := []ecosystem.DeclaredDependency{}
 	add := func(kind string, deps map[string]string, skip map[string]string, condition func(string) string) {

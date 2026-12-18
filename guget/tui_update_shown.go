@@ -58,12 +58,20 @@ type shownUpdatePlan struct {
 	// unanswered are the outdated rows left alone because one of their
 	// sources did not answer: the target was chosen without its versions.
 	unanswered int
+	// unread says what was not read to check what the updates need
+	// (readFailureNote), or is empty.
+	unread string
 	// majors counts the rows whose move crosses a major version, and
 	// unusable those whose target a project's platforms cannot use, as
 	// their assessments already say; platforms are those projects'
 	// platforms ("net8.0").
 	majors, unusable int
 	platforms        []string
+	// dropped counts the rows whose target stopped building for a project's
+	// platform (ecosystem.Dropped), and droppedWhy is their one reason, or
+	// "" when they differ.
+	dropped    int
+	droppedWhy string
 	// platformsOf is the ecosystem the platforms belong to, and mixed is
 	// set when they belong to several: a Go version and a Python range
 	// side by side say nothing.
@@ -147,6 +155,14 @@ func (m *App) planShownUpdate(stable bool) shownUpdatePlan {
 		if change == ecosystem.ChangeMajor {
 			plan.majors++
 		}
+		if stable && compat == ecosystem.Dropped && row.eco.StableReason != "" {
+			plan.dropped++
+			if plan.dropped == 1 {
+				plan.droppedWhy = row.eco.StableReason
+			} else if plan.droppedWhy != row.eco.StableReason {
+				plan.droppedWhy = ""
+			}
+		}
 		if compat == ecosystem.Incompatible {
 			plan.unusable++
 			eco := row.eco.project().project.Ecosystem
@@ -211,6 +227,16 @@ func (p shownUpdatePlan) riskText() string {
 			what = strings.Join(p.platforms, ", ")
 		}
 		parts = append(parts, fmt.Sprintf("%d %s %s", p.unusable, verb, what))
+	}
+	if p.dropped > 0 {
+		verb, why := "have", p.droppedWhy
+		if p.dropped == 1 {
+			verb = "has"
+		}
+		if why == "" {
+			why = "no build for what their projects target"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s %s", p.dropped, verb, why))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -280,6 +306,17 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 		return m.noticeStatus(key + ": wait for the running change to finish, then press it again")
 	}
 	plan := m.planShownUpdate(stable)
+	if !stable {
+		ups := make([]ecoUpdate, len(plan.rows))
+		for i, row := range plan.rows {
+			ups[i] = chooseEcoUpdate(row.eco.refs, model.UpdateOptions{SkipPins: true}, shownPick(false))
+		}
+		again := queuedAction{key: key, name: key, item: m.selectedItemKey(), run: func(m *App) ui.Effect { return m.pressUpdateShown(false) }}
+		if effect, ok := m.readForUpdate(ups, again); ok {
+			return effect
+		}
+		plan.unread = m.takeUnreadNote()
+	}
 	if len(plan.rows) == 0 {
 		what := "the update target"
 		if stable {
@@ -288,6 +325,11 @@ func (m *App) pressUpdateShown(stable bool) ui.Effect {
 		text := "Nothing shown to update to " + what
 		if skipped := plan.skippedText(); skipped != "" {
 			text += "; skipped: " + skipped
+		}
+		if plan.unanswered > 0 {
+			// A source did not answer: the run left packages it could not
+			// check, which is not "nothing to do".
+			text = "▲ " + text
 		}
 		return m.noticeStatus(text)
 	}
@@ -326,6 +368,7 @@ type shownUpdate struct {
 	linked                    []string
 	pinned, readOnly, loading int
 	unanswered                int
+	unread                    string
 	// touched are the projects whose manifests the run edited, and moves
 	// the moves it left waiting: the lockfiles behind, which r restores.
 	touched []*ecoProject
@@ -404,7 +447,7 @@ func (m *App) startShownUpdate(plan shownUpdatePlan) ui.Effect {
 	m.appendLogEntry(logEntry{action: action})
 	m.actionStarted(action)
 	s := &shownUpdate{key: key, stable: plan.stable, action: action, since: m.timeNow(), total: len(plan.rows),
-		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading, unanswered: plan.unanswered}
+		updated: map[ecosystem.ID]int{}, pinned: plan.pinned, readOnly: plan.readOnly, loading: plan.loading, unanswered: plan.unanswered, unread: plan.unread}
 	m.shown = s
 	if skipped := plan.skippedText(); skipped != "" {
 		action.Note(logging.LevelInfo, "skipped: "+skipped)
@@ -975,11 +1018,15 @@ func (m *App) shownSummary(s *shownUpdate) (fit, full string, isErr bool) {
 	if len(skipped) > 0 {
 		parts = append(parts, "skipped "+strings.Join(skipped, ", "))
 	}
+	if s.unread != "" && updated > 0 {
+		parts = append(parts, s.unread)
+	}
 	glyph := "✓ "
 	switch {
 	case len(s.failed) > 0:
 		glyph, isErr = "✗ ", true
-	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked) > 0:
+	case len(s.refused) > 0 || len(s.heldBack) > 0 || len(s.linked) > 0 || s.unanswered > 0 || s.unread != "" && updated > 0:
+		// Something was left, or written without a check: not a plain ✓.
 		glyph = "▲ "
 	}
 	text := glyph + strings.Join(parts, " · ")

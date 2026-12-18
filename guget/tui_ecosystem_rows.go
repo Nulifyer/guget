@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/model"
 	style "github.com/nulifyer/guget/internal/ui/style"
 )
@@ -152,19 +153,58 @@ func (r *ecoRow) notOfferedWhy() string {
 			if b.OwnPin() {
 				return "within " + b.Requested
 			}
+			if b.Ceiling != "" {
+				return "that fits " + b.Name + " " + b.Ceiling
+			}
 			if !slices.Contains(names, b.Name) {
 				names = append(names, b.Name)
 			}
 		}
 		return "that " + strings.Join(names, " and ") + " allows"
 	}
-	if r.Dep.Held && !r.Dep.Pinned && r.Offer.LatestCompat != ecosystem.Incompatible {
+	if r.Offer.LatestCompat == ecosystem.Unchecked && r.frameworkUnknown() {
+		// Nothing was judged against the project's platforms.
+		return "that Guget could check: " + frameworkUnknownToken
+	}
+	if r.StableDropped() && r.StableReason != "" {
+		return "with a " + strings.TrimPrefix(r.StableReason, "no ")
+	}
+	if r.Dep.Held && !r.Dep.Pinned && !r.Offer.LatestCompat.NotOffered() {
 		return "within " + r.Dep.EffectiveSpec
 	}
-	if r.Offer.LatestCompat == ecosystem.Incompatible || r.project().adapter.Info().UpdatePastSpec {
+	if r.Offer.LatestCompat.NotOffered() || r.project().adapter.Info().UpdatePastSpec {
 		return "that " + r.usersWord() + " can use"
 	}
 	return "within " + r.Dep.EffectiveSpec
+}
+
+// frameworkUnknownToken marks a .NET project whose target framework static
+// evaluation could not read, so no version was checked against it.
+const frameworkUnknownToken = "framework unknown"
+
+// frameworkUnknown reports whether a NuGet project of the row has no target
+// framework Guget can use.
+func (r *ecoRow) frameworkUnknown() bool {
+	for _, ref := range r.refs {
+		if ref.project.frameworkUnknown() {
+			return true
+		}
+	}
+	return false
+}
+
+// frameworkUnknown reports whether p is a NuGet project with no target
+// framework Guget can use: none, or only unevaluated values.
+func (p *ecoProject) frameworkUnknown() bool {
+	if p == nil || p.project.Ecosystem != ecosystem.NuGet {
+		return false
+	}
+	for _, platform := range p.project.Platforms {
+		if !framework.ParseTargetFramework(platform).IsUnsupported() {
+			return false
+		}
+	}
+	return true
 }
 
 // usersWord names the row's projects: "this project", or "these projects"

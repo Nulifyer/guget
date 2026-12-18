@@ -53,6 +53,23 @@ ignored, pass `--include-ignored`. See
 [project support](project-support.md). Check that project XML is readable and
 complete, especially during an editor save.
 
+A .NET project file Guget cannot read stops the scan. Guget names the file and
+the cause first, and exits with code 2:
+
+```text
+guget: cannot read b/B.csproj: missing import missing/Common.props
+```
+
+Create the missing file, or make the import optional with
+`Condition="Exists('...')"`. In the TUI the status row says the same; fix the
+file and press Ctrl+R.
+
+A `package.json`, `go.mod`, `Cargo.toml`, or `pom.xml` Guget cannot read is
+left out with a `cannot read` warning. `list` then exits with code 7, or with
+code 2 when it read no other project. The TUI names the file on the status row.
+
+A folder that does not exist gives `guget: src: no such folder`, exit code 2.
+
 For CLI changes, `--file` is relative to `--project`:
 
 ```bash
@@ -119,19 +136,43 @@ guget sources --project ./src --format json
 ```
 
 Check the source's V3 service-index URL and the credentials or credential provider
-used for that source. In the TUI, `u` on a package whose lookup failed, and the
-detail panel's `lookup failed`, say what the source answered. The status
-line starts with `✗ Cannot update NAME:` and ends with
-`; ctrl+r retries · l for logs`:
+used for that source. Guget names a NuGet source by its key in `NuGet.Config`,
+here `company`, and says what it answered in the same words in the CLI and the
+TUI.
 
-| Status line | Meaning |
-| --- | --- |
-| `HOST refused the request as unauthorized (credentials missing or refused)` | A 401: the source wants credentials, and got none or the wrong ones. |
-| `HOST refused access (403 Forbidden)` | A 403: the credentials, or the account they belong to, may not read this source. |
-| `HOST is limiting requests (rate limited); try again in a few minutes` | The source is throttling requests. Credentials are not the problem: wait, then press `Ctrl+R`. |
+A CLI command warns once for each failed source. The warning says what the
+failure left out and what to do next. A package that only that source may supply
+gets a line of its own:
 
-Python indexes say more precisely what went wrong: `HOST wants credentials,
-and none were found for it`, `HOST refused the credentials`, and `HOST refused
+```text
+guget: warning: source company wants credentials, and none were found for it: 2 packages may lack newer versions, vulnerabilities not checked; add credentials for it to NuGet.Config, or install a credential provider
+guget: warning: metadata for Acme.Widgets unavailable: source company failed
+```
+
+With `--format json`, that package's row has the same words in
+`metadataError`, and a row whose vulnerability data the source should have
+supplied has them in `advisoryError`.
+
+In the TUI, `u` on a package whose lookup failed, and the detail panel's
+`lookup failed`, say the same. The status line starts with
+`✗ Cannot update NAME:` and ends with `; ctrl+r retries · l for logs`. The log
+has one line for the source, such as
+`NuGet company: 1 package not checked: did not answer within 30s`.
+
+| Words | Meaning | CLI next step |
+| --- | --- | --- |
+| `company wants credentials, and none were found for it` | A 401 or 403, and Guget sent no credentials. | `add credentials for it to NuGet.Config, or install a credential provider` |
+| `company refused the credentials` | A 401 or 403 to the credentials from `NuGet.Config` or a credential provider. | `check its credentials in NuGet.Config, or sign in again` |
+| `company could not be found (DNS)` | The host name in the source URL does not resolve. | `check its URL in NuGet.Config` |
+| `company is not a NuGet V3 service index` | The URL answers with something else, such as a web page or a NuGet V2 feed. | `check that its URL in NuGet.Config is a NuGet V3 service index` |
+| `company answered with a server error (500)` | The server failed. | `try again later` |
+| `company did not answer` | No answer within the 15 seconds Guget gives a request. | None. |
+| `HOST refused the request as unauthorized (credentials missing or refused)` | A 401 from a registry of another ecosystem. | None. |
+| `HOST refused access (403 Forbidden)` | A 403 from a registry of another ecosystem. | None. |
+| `HOST is limiting requests (rate limited); try again in a few minutes` | The source is throttling requests. Credentials are not the problem: wait, then press `Ctrl+R`. | None. |
+
+Python indexes are worded the same way: `HOST wants credentials, and none
+were found for it`, `HOST refused the credentials`, and `HOST refused
 access; no credentials were sent`. Other ecosystems show the 401 and 403 lines
 above. Search and restore can differ, so check both:
 
@@ -159,6 +200,45 @@ If Guget sends no credentials or the wrong ones, check how they reach it:
 Keep credentials out of committed files and shared logs. See
 [private sources](sources.md#use-a-private-source).
 
+## Authentication fails in npm, Python, Cargo, Go, or Maven/Gradle
+
+Guget finds credentials where each package manager finds them. List the
+sources and check that the private one shows credentials:
+
+```bash
+guget sources --project ./src --ecosystem npm --format json
+```
+
+| Ecosystem | Where credentials go |
+| --- | --- |
+| npm | `.npmrc`: `//HOST/PATH/:_authToken=${TOKEN}`, or `_auth`, or `username` with `_password`. Yarn 4 uses `.yarnrc.yml`. See [npm sources](ecosystems/npm.md#sources-and-authentication). |
+| Python | The project tool's index settings: `UV_INDEX_<NAME>_USERNAME` and `_PASSWORD`, Poetry's `http-basic`, PDM's `[pypi.<name>]`, or `.netrc` and the keyring. See [Python sources](ecosystems/python.md#sources-and-authentication). |
+| Cargo | A credential provider: `cargo:token` with `CARGO_REGISTRIES_<NAME>_TOKEN`, or `cargo:token-from-stdout`. See [registry authentication](ecosystems/cargo.md#registry-authentication). |
+| Go | `GOAUTH`, or `.netrc` when `GOAUTH` is not set. See [proxy credentials](ecosystems/go.md#proxy-credentials). |
+| Maven/Gradle | A `<server>` in `settings.xml` whose `<id>` is the repository's, or the repository's `credentials` block in Gradle. See [Maven/Gradle credentials](ecosystems/maven.md#credentials). |
+
+Every ecosystem words a failed lookup the same way: the host, then the
+reason. The row's `lookup failed` line in the TUI, and `metadataError` in
+`list --format json`, read:
+
+| Message | Meaning |
+| --- | --- |
+| `HOST: 401 Unauthorized (credentials missing)` | The source wants credentials, and Guget found none for it. |
+| `HOST: 401 Unauthorized (credentials refused)` | Guget sent credentials, and the source refused them. Check that they are current. |
+| `HOST: 403 Forbidden (credentials refused)` | The credentials, or their account, may not read this package. |
+| `HOST: unreadable answer for NAME` | The source answered with something else, such as a login page or a captive portal. Check the URL and any proxy. |
+
+When a source fails while another one answers, Guget uses the versions it
+has, and warns that they may be incomplete:
+
+```text
+maven: metadata may be incomplete: repo.corp.example: 401 Unauthorized (credentials missing) (org.slf4j:slf4j-api)
+```
+
+`list` then exits 7. When a private registry's advisory check fails,
+`list` warns `vulnerabilities not checked` with the host and reason, and
+exits 7 too.
+
 ## Sources exist but search returns no results
 
 Local and UNC sources are `restore-only`; they cannot supply search metadata.
@@ -169,6 +249,10 @@ to unrelated sources. See [source mapping](sources.md#restrict-packages-to-sourc
 Empty results can also mean that no matching package was found. Check the JSON
 `warnings` and exit status to distinguish a successful empty search from source
 failure or incomplete results.
+
+When one source fails and others answer, the TUI search lists their results
+with a last row naming the failed source, such as `✗ company failed`. The log
+says why, for example `NuGet search: company did not answer`.
 
 PyPI has no search service. For Python, Guget looks the query up as an
 exact package name, so `search djang` finds nothing while `search django`
@@ -222,6 +306,21 @@ guget restore --project ./src --file App/App.csproj
 guget list --project ./src --format json
 ```
 
+A restore for other target frameworks than the project has now, such as
+`net8.0` after the project moved to `net9.0`, is out of date too. Restore the
+project again.
+
+Other warnings that make a listing partial:
+
+- `cannot read FILE: REASON`: a manifest Guget could not read is left out. Fix
+  the file.
+- `framework unknown: $(Name) is not set`: Guget cannot tell which versions
+  the project can use. Define the property, or set `TargetFramework` in a file
+  Guget reads.
+- `vulnerabilities not checked: no lockfile`: an npm or Python project has no
+  lockfile that pins its versions. Run the `guget restore` command the warning
+  names to create one.
+
 A missing restored version remains unknown. Do not treat the requested version
 expression as proof of the version resolved by restore. JSONL and text formats
 do not include the full JSON warnings document.
@@ -234,7 +333,10 @@ Inspect the package before repeating an add, update, or remove:
 guget show Newtonsoft.Json --project ./src --format json
 ```
 
-A restore failure does not undo a successful reference change. Correct the source,
+A restore failure does not undo a successful reference change. The `ERROR`
+column and the JSON `error` field quote the tool's own error line, such as
+`NU1101: Unable to find package Nope`. The tool's full output is above it on
+stderr, and in the TUI log (`l`). Correct the source,
 SDK, compatibility, or lock-file problem, then rerun restore. For a shared CPM
 change, restore every affected project. An edit with `--restore` already
 includes the projects that read the changed file and the projects that

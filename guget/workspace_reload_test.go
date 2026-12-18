@@ -193,7 +193,7 @@ func TestScanWorkspaceRefusesIncompleteDiscovery(t *testing.T) {
 		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	code, _, diagnostic := runCLIForTest(t, "update", "Example", "--all", "--version", "2.0.0", "--project", root)
-	if code != ExitWorkspace || !strings.Contains(diagnostic, "incomplete workspace discovery") {
+	if code != ExitWorkspace || !strings.Contains(diagnostic, "cannot read") || strings.Count(diagnostic, "Bad.csproj") != 1 {
 		t.Fatalf("code=%d diagnostic=%s", code, diagnostic)
 	}
 	data, _ := os.ReadFile(good)

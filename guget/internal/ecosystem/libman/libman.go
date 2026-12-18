@@ -179,7 +179,7 @@ func (a *Adapter) Load(_ string, files []string) ([]ecosystem.Project, []string)
 		dir := filepath.Dir(file)
 		project, dests, err := loadManifest(file)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("couldn't read %s: %v", file, err))
+			warnings = append(warnings, ecosystem.UnreadableWarning(file, err))
 			continue
 		}
 		byDir[dir] = project

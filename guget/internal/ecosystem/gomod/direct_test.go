@@ -321,7 +321,7 @@ func TestDirectFallback(t *testing.T) {
 	}
 	off := New(Options{Env: envOf(map[string]string{"GOPRIVATE": "corp.example"}), HTTP: failingDoer{t}, OSV: osv.New(osv.Options{HTTP: failingDoer{t}})})
 	project := managerProject(t, off, mod)
-	if r := ecosystem.AssessAll(context.Background(), off, []ecosystem.Project{project})[0][0]; r.Err != "private module (GOPRIVATE); guget does not fetch it" {
+	if r := ecosystem.AssessAll(context.Background(), off, []ecosystem.Project{project})[0][0]; r.Err != "not checked: private module (GOPRIVATE); guget does not fetch it" {
 		t.Errorf("without the opt-in: %+v", r)
 	}
 }

@@ -218,14 +218,18 @@ func frameworkAlias(doc assetsDocument, key string) string {
 }
 
 // staleAssets says why the assets file no longer matches what the project
-// declares, or "": a package the project references unconditionally that
-// the last restore did not record, or recorded at another version. A
-// conditional reference is not judged, since static evaluation cannot
-// always say which frameworks have it.
+// declares, or "": a target framework the last restore did not resolve, or
+// resolved but the project no longer targets; or a package the project
+// references unconditionally that the last restore did not record, or
+// recorded at another version. A conditional reference is not judged,
+// since static evaluation cannot always say which frameworks have it.
 func staleAssets(project *msbuild.ParsedProject, data []byte) string {
 	var doc assetsDocument
 	if json.Unmarshal(data, &doc) != nil {
 		return ""
+	}
+	if stale := staleFrameworks(project, doc); stale != "" {
+		return stale
 	}
 	recorded := make(map[string][]string)
 	for _, f := range doc.Project.Frameworks {
@@ -263,6 +267,51 @@ func staleAssets(project *msbuild.ParsedProject, data []byte) string {
 		}
 		if !same {
 			return fmt.Sprintf("%s references %s %s, but its last restore used %s", project.FileName, ref.Name, requested, versions[0])
+		}
+	}
+	return ""
+}
+
+// staleFrameworks says which target framework the project and its last
+// restore disagree on, or "". A project whose frameworks static evaluation
+// could not read is not judged.
+func staleFrameworks(project *msbuild.ParsedProject, doc assetsDocument) string {
+	if project.TargetFrameworks.Len() == 0 || len(doc.Project.Frameworks) == 0 {
+		return ""
+	}
+	type restoredFramework struct {
+		name       string
+		key, alias framework.TargetFramework
+	}
+	var restored []restoredFramework
+	for key, f := range doc.Project.Frameworks {
+		name := cmp.Or(f.TargetAlias, key)
+		restored = append(restored, restoredFramework{name: name, key: framework.ParseTargetFramework(key), alias: framework.ParseTargetFramework(name)})
+	}
+	sort.Slice(restored, func(i, j int) bool { return restored[i].name < restored[j].name })
+	var targets []framework.TargetFramework
+	for target := range project.TargetFrameworks {
+		if target.IsUnsupported() {
+			return ""
+		}
+		targets = append(targets, target)
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].String() < targets[j].String() })
+	same := func(target framework.TargetFramework, r restoredFramework) bool {
+		return framework.SameFramework(target, r.alias) || framework.SameFramework(target, r.key)
+	}
+	names := make([]string, len(restored))
+	for i, r := range restored {
+		names[i] = r.name
+	}
+	for _, target := range targets {
+		if !slices.ContainsFunc(restored, func(r restoredFramework) bool { return same(target, r) }) {
+			return fmt.Sprintf("%s targets %s, but its last restore was for %s", project.FileName, target, strings.Join(names, ", "))
+		}
+	}
+	for _, r := range restored {
+		if !slices.ContainsFunc(targets, func(target framework.TargetFramework) bool { return same(target, r) }) {
+			return fmt.Sprintf("%s no longer targets %s, but its last restore was for it", project.FileName, r.name)
 		}
 	}
 	return ""

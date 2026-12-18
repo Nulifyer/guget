@@ -237,6 +237,9 @@ type Evaluation struct {
 
 	props      map[string]*property
 	frameworks []string
+	// frameworkTexts are the TargetFramework and TargetFrameworks values
+	// as written, when they use a property: FrameworksUnknown names it.
+	frameworkTexts []string
 }
 
 type property struct {
@@ -687,6 +690,9 @@ func (e *evaluator) setProperty(file string, element *node, condition truth) {
 		note = e.gap
 	}
 	if key == "targetframework" || key == "targetframeworks" {
+		if strings.Contains(raw, "$(") {
+			e.result.frameworkTexts = append(e.result.frameworkTexts, raw)
+		}
 		for _, framework := range splitList(expanded.Text) {
 			if !strings.Contains(framework, "$(") {
 				e.result.frameworks = appendUnique(e.result.frameworks, framework)
@@ -806,13 +812,13 @@ func (e *evaluator) importFile(path, importer string, kind ImportKind, condition
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
 		e.absent(path)
 		if condition == isTrue {
-			e.result.Errors = append(e.result.Errors, fmt.Errorf("import %s: file not found", path))
+			e.result.Errors = append(e.result.Errors, fmt.Errorf("missing import %s", path))
 		}
 		return
 	}
 	root, err := e.load(path)
 	if err != nil {
-		e.result.Errors = append(e.result.Errors, fmt.Errorf("import %s: %w", path, err))
+		e.result.Errors = append(e.result.Errors, fmt.Errorf("cannot read import %s: %w", path, err))
 		return
 	}
 	e.imported[path] = true

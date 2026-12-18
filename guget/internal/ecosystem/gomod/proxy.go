@@ -554,6 +554,12 @@ func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
 	if fetch.IsNotFound(err) {
 		return nil, errNotFound
 	}
+	if errors.As(err, &fe) && (fe.StatusCode == http.StatusUnauthorized || fe.StatusCode == http.StatusForbidden) {
+		// As every ecosystem words a refusal: whether credentials went.
+		noted := *fe
+		noted.Reason += map[bool]string{false: " (credentials missing)", true: " (credentials refused)"}[req.Auth != ""]
+		return nil, &noted
+	}
 	if err != nil {
 		return nil, err
 	}

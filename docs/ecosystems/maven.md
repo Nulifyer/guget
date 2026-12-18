@@ -160,6 +160,27 @@ Guget sends repository requests through the proxy Maven or Gradle would use:
 Without a configured proxy, Guget uses the `HTTPS_PROXY`, `HTTP_PROXY`, and
 `NO_PROXY` environment variables.
 
+### When a repository fails
+
+When a repository fails, Guget asks the next one, as Maven and Gradle do.
+If a later repository has the package, Guget uses its versions. The failed
+repository may have had others, so the result is incomplete: the TUI marks
+the package with `?` and names the repository, and `list`, `show --versions`,
+`add`, and `update --all` warn and exit 7:
+
+```text
+maven: metadata may be incomplete: repo.corp.example: 401 Unauthorized (credentials missing) (org.slf4j:slf4j-api)
+```
+
+A repository that answers with a web page, such as a login page or a
+captive portal, has not answered. Guget reports
+`HOST: unreadable answer for GROUP:ARTIFACT`, and does not read the page
+as a package with no versions.
+
+A `401` or `403` says `(credentials missing)` when Guget sent none for the
+repository, and `(credentials refused)` when the repository refused them.
+See [credentials](#credentials).
+
 ### Credentials
 
 Guget logs in to a private repository with the credentials Maven or Gradle

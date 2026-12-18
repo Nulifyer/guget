@@ -59,7 +59,9 @@ func (m *App) pressUpdate(useStable bool, scope actionScope, repeat bool) ui.Eff
 // blockerConflict is u's refusal of an update that must wait for b's
 // package: "Update B first: 1.0.0 -> >=2.0.0 (App.csproj)". For a
 // project that references the one moving and stays (Blocker.Stays), it is
-// "S6.csproj references it and stays at Db 1.0.0".
+// "S6.csproj references it and stays at Db 1.0.0". For a package u itself
+// keeps back (Blocker.Ceiling), it is "it needs B >=2.0.0, kept at 1.0.0
+// (App.csproj)": updating B first with u would not help.
 func blockerConflict(b model.Blocker) string {
 	if b.Stays {
 		return fmt.Sprintf("%s references it and stays at %s %s", filepath.Base(b.Project), b.Name, b.Requested)
@@ -68,6 +70,9 @@ func blockerConflict(b model.Blocker) string {
 		// The package's own declaration, in this project or another that
 		// resolves with it.
 		return fmt.Sprintf("%s pins %s to %s", filepath.Join(filepath.Base(filepath.Dir(b.Project)), filepath.Base(b.Project)), b.Name, b.Requested)
+	}
+	if b.Ceiling != "" {
+		return fmt.Sprintf("it needs %s %s, kept at %s (%s)", b.Name, b.Minimum, b.Ceiling, filepath.Base(b.Project))
 	}
 	if b.Minimum == "" && b.Limit != "" {
 		return fmt.Sprintf("%s %s allows %s only (%s)", b.Name, b.Requested, b.Limit, filepath.Base(b.Project))

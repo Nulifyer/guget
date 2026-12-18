@@ -212,7 +212,7 @@ func TestAssess(t *testing.T) {
 	check("app/build-dependencies/cc", "1.1.0", "1.1.0", "", "")
 	check("app/dependencies/core", "", "", "", "")
 	check("app/dependencies/mygit", "", "", "", "")
-	check("skipped/dependencies/once_cell", "", "", "", "no crate named once_cell in the registry")
+	check("skipped/dependencies/once_cell", "", "", "", "no crate named once_cell on 127.0.0.1")
 	if note := got["skipped/dependencies/once_cell"].AdvisoryErr; note != "not checked: no Cargo.lock pins a version" {
 		t.Errorf("unlocked once_cell AdvisoryErr = %q", note)
 	}
@@ -265,7 +265,7 @@ func TestAssessAdvisoryFailure(t *testing.T) {
 			}
 			// The versions stand; only the advisories are unknown.
 			r := result[i][j]
-			if r.Err != "" || len(r.Versions) == 0 || !strings.Contains(r.AdvisoryErr, "couldn't check advisories") {
+			if r.Err != "" || len(r.Versions) == 0 || !strings.Contains(r.AdvisoryErr, "503 Service Unavailable") {
 				t.Errorf("%s %s: err %q versions %v advisoryErr %q", p.Name, d.Name, r.Err, r.Versions, r.AdvisoryErr)
 			}
 		}

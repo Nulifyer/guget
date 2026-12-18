@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -180,24 +182,58 @@ func (u *Updater) get(ctx context.Context, url string, limit int64) ([]byte, err
 	req.Header.Set("User-Agent", "guget-self-update")
 	resp, err := u.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, u.unreachable(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("download returned HTTP %d: %w", resp.StatusCode, errNotFound)
+		return nil, fmt.Errorf("%s answered HTTP %d: %w", githubHost, resp.StatusCode, errNotFound)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s answered HTTP %d", githubHost, resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, u.unreachable(err)
 	}
 	if int64(len(data)) > limit {
 		return nil, errors.New("download exceeds size limit")
 	}
 	return data, nil
 }
+
+// githubHost is where releases come from, as messages name it.
+const githubHost = "github.com"
+
+// unreachable words a failed request plainly: "no answer from github.com
+// within 30s" for a timeout, else "cannot reach github.com: REASON" with the
+// reason alone, not the URL.
+func (u *Updater) unreachable(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+		if u.client.Timeout > 0 {
+			return plainError{fmt.Sprintf("no answer from %s within %s", githubHost, u.client.Timeout), err}
+		}
+		return plainError{"no answer from " + githubHost + " in time", err}
+	}
+	reason := err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		reason = urlErr.Err
+	}
+	return plainError{"cannot reach " + githubHost + ": " + reason.Error(), err}
+}
+
+// plainError is err told in plain words; errors.Is still finds err.
+type plainError struct {
+	text string
+	err  error
+}
+
+func (e plainError) Error() string { return e.text }
+func (e plainError) Unwrap() error { return e.err }
 
 // Latest always checks GitHub, independently of the TUI notification cache.
 func (u *Updater) Latest(ctx context.Context) (Release, error) {
@@ -206,11 +242,11 @@ func (u *Updater) Latest(ctx context.Context) (Release, error) {
 	}
 	data, err := u.get(ctx, u.releaseURL, 1<<20)
 	if err != nil {
-		return Release{}, fmt.Errorf("check latest release: %w", err)
+		return Release{}, err
 	}
 	var doc releaseDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return Release{}, fmt.Errorf("read release: %w", err)
+		return Release{}, fmt.Errorf("cannot read the latest release from %s: %w", githubHost, err)
 	}
 	_, pre, ok := parseVersion(doc.Tag)
 	if !ok || pre || doc.Draft || doc.Prerelease {
@@ -265,11 +301,11 @@ func (u *Updater) LatestPrerelease(ctx context.Context) (Release, error) {
 	}
 	data, err := u.get(ctx, u.releasesURL, 4<<20)
 	if err != nil {
-		return Release{}, fmt.Errorf("check latest release: %w", err)
+		return Release{}, err
 	}
 	var docs []releaseDoc
 	if err := json.Unmarshal(data, &docs); err != nil {
-		return Release{}, fmt.Errorf("read releases: %w", err)
+		return Release{}, fmt.Errorf("cannot read the releases from %s: %w", githubHost, err)
 	}
 	best := -1
 	for i, doc := range docs {

@@ -378,6 +378,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				users = append(users, owner.Consumers...)
 			}
 			metadata = r.withLimits(metaCtx, snapshot, users, []string{packageID}, metadata)
+			metadata = r.withCompanions(metaCtx, snapshot, metadata, cliUpdateTarget(args), func(metadata cliMetadata) []companionMove {
+				return plannedCompanionMoves(snapshot, metadata, targets, []string{packageID}, cliUpdateTarget(args), args.bools["include-pinned"])
+			})
 		}
 		if chooseForAdd {
 			// The installed packages that may cap the version add picks.
@@ -386,6 +389,20 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 				users = append(users, owner.Consumers...)
 			}
 			metadata = r.withAddLimits(metaCtx, snapshot, users, packageID, metadata)
+			metadata = r.withCompanions(metaCtx, snapshot, metadata, cliUpdateTarget(args), func(metadata cliMetadata) []companionMove {
+				projects, frameworks := addConsumers(targets, owners)
+				info := addVersions(metadata, packageID, projects)
+				limits := newCapReader(snapshot, metadata).limitsOn(projects, packageID, cliUpdateTarget(args))
+				target := assessPackageCapped(info, nil, frameworks, cliUpdateTarget(args), limits).Target
+				if target == nil {
+					return nil
+				}
+				var moves []companionMove
+				for _, project := range projects {
+					moves = append(moves, companionMove{project, packageID, target.SemVer.String()})
+				}
+				return moves
+			})
 		}
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
@@ -393,7 +410,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			return mutationPlan{}, ExitInterrupted
 		}
 		if timedOut {
-			return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return mutationPlan{}, metadataTimeout(inv, metaCtx)
 		}
 		doc.Warnings = redactAll(metadata.warnings)
 		r.emitWarnings(metadata.warnings)
@@ -541,7 +558,7 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		}
 	}
 	// The moves the plan writes, for the notes of the ones a limit stops.
-	var written []nugetBulkMove
+	var written, stays []nugetBulkMove
 	if latest && options.SelectVersion != nil {
 		selectVersion := options.SelectVersion
 		owners := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
@@ -560,6 +577,8 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 					}
 				}
 				written = append(written, move)
+			} else if owner != nil && project == owner {
+				stays = append(stays, nugetBulkMove{project: owner, view: project, name: installed.Name, to: installed.Version.String()})
 			}
 			return version, ok
 		}
@@ -594,11 +613,11 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			r.emitWarnings(needs)
 		}
 	}
-	if r.collectMoves == nil && len(written) > 0 {
+	if r.collectMoves == nil && len(written)+len(stays) > 0 {
 		// A move that stops below a limit says what it passed over, as
 		// update without PACKAGE does for its moves (it says so for its
 		// nested updates itself).
-		if notes := cappedMoveNotes(snapshot, metadata, cliUpdateTarget(args), written); len(notes) > 0 {
+		if notes := cappedMoveNotes(snapshot, metadata, cliUpdateTarget(args), written, stays); len(notes) > 0 {
 			doc.Warnings = append(doc.Warnings, redactAll(notes)...)
 			r.emitWarnings(notes)
 		}

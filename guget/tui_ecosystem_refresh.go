@@ -295,7 +295,7 @@ func (m *App) lockfileRefreshStatus(msg lockfilesRefreshedMsg) (string, bool) {
 	head := strings.TrimSuffix(status, "; l for logs")
 	reason := m.relativeText(msg.reason)
 	if strings.Contains(head, reason) {
-		// "Could not restore web: npm is not installed or not on PATH"
+		// "Restoring web failed: npm is not installed or not on PATH"
 		// says it already.
 		return status, true
 	}
@@ -341,7 +341,7 @@ func lockfileRefreshSummary(msg lockfilesRefreshedMsg) (string, bool) {
 	case msg.timedOut != "":
 		return fmt.Sprintf("✗ %d of %d failed (%s timed out after %s, the tool-timeout setting); l for logs", msg.failed, msg.runs, msg.timedOut, toolrun.FormatDuration(msg.timeout)), true
 	case msg.err != nil && msg.runs == 1 && strings.Contains(msg.err.Error(), "not installed"):
-		return "✗ Could not " + verb + " " + msg.only + ": " + msg.err.Error(), true
+		return "✗ " + gerund + " " + msg.only + " failed: " + msg.err.Error(), true
 	case msg.err != nil && msg.runs == 1:
 		return "✗ " + gerund + " " + msg.only + " failed; l for logs", true
 	case msg.err != nil && msg.restores == 0:

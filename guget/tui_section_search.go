@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -352,18 +355,66 @@ func searchReportCmd(ctx context.Context, reports <-chan ecoSearchProgress, name
 			msg.next = searchReportCmd(ctx, reports, name, msg)
 			return msg
 		}
+		var failed []string
 		if ctx.Err() == nil {
 			// A canceled search's sources fail for that alone.
 			for _, err := range p.failures {
-				logging.Warn("search %s failed: %v", name, logging.RedactCredentials(err.Error()))
+				source, problem := searchFailure(err)
+				if source != "" && !slices.Contains(failed, source) {
+					failed = append(failed, source)
+				}
+				logging.Warn("%s search: %s", name, problem)
 			}
 		}
-		if len(p.results) == 0 && len(p.failures) > 0 {
+		switch {
+		case len(p.results) == 0 && len(p.failures) > 0:
 			msg.err = fmt.Errorf("%s", logging.RedactCredentials(p.failures[0].Error()))
 			msg.ecoResults = nil
+		case len(failed) > 0:
+			// The others' results stand; a row says which sources failed.
+			msg.err = &searchSourcesFailed{sources: failed}
 		}
 		return msg
 	}
+}
+
+// searchSourcesFailed reports sources that failed in a search other
+// sources answered: the results show, with a row naming the failed ones.
+type searchSourcesFailed struct{ sources []string }
+
+func (e *searchSourcesFailed) Error() string { return strings.Join(e.sources, ", ") + " failed" }
+
+// partialSearch is the failure of a search whose results still show.
+func partialSearch(err error) (*searchSourcesFailed, bool) {
+	failed, ok := err.(*searchSourcesFailed)
+	return failed, ok
+}
+
+func isPartialSearch(err error) bool {
+	_, ok := partialSearch(err)
+	return ok
+}
+
+// searchFailure names the source a search failure came from, by its
+// configured key or its host, and words the failure for the log: "company
+// did not answer". source is "" when the failure does not say.
+func searchFailure(err error) (source, problem string) {
+	var named *feed.SourceError
+	var registry *fetch.Error
+	inner := err
+	switch {
+	case errors.As(err, &named):
+		source, inner = named.Source, named.Err
+	case errors.As(err, &registry):
+		source, inner = registry.Host, registry
+	default:
+		return "", logging.RedactCredentials(err.Error())
+	}
+	raw := logging.RedactCredentials(inner.Error())
+	if worded := sourceProblem(source, raw); worded != raw {
+		return source, worded
+	}
+	return source, source + " failed: " + raw
 }
 
 // showResults shows a report of the current search. The result under the
@@ -371,8 +422,9 @@ func searchReportCmd(ctx context.Context, reports <-chan ecoSearchProgress, name
 // not to have it, the cursor goes to the next result left, or the last.
 func (s *packageSearch) showResults(msg searchResultsMsg) {
 	s.err, s.pending = msg.err, msg.pending
+	_, partial := partialSearch(msg.err)
 	s.loading = msg.err == nil && len(msg.ecoResults) == 0 && len(msg.pending) > 0
-	if msg.err != nil {
+	if msg.err != nil && !partial {
 		s.cursor = 0
 		return
 	}
@@ -568,7 +620,7 @@ func (s *packageSearch) Render() string {
 			s.app.ctx.Spinner.View()+" "+
 				styleSubtle.Render(truncate(searching, max(1, innerW-2))))
 
-	case s.err != nil:
+	case s.err != nil && !isPartialSearch(s.err):
 		errorLines := text.Wrap("✗ "+s.err.Error(), innerW)
 		if len(errorLines) > maxVisible {
 			errorLines = errorLines[:maxVisible]
@@ -592,6 +644,11 @@ func (s *packageSearch) Render() string {
 		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, max(1, maxVisible-1))
 		lines = append(lines, s.app.ctx.Spinner.View()+" "+
 			styleSubtle.Render(truncate("Still searching "+strings.Join(s.pending, ", ")+"...", max(1, innerW-2))))
+
+	case isPartialSearch(s.err):
+		// The sources that failed get the last row.
+		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, max(1, maxVisible-1))
+		lines = append(lines, styleRed.Render(truncate("✗ "+s.err.Error(), max(1, innerW-2))))
 
 	default:
 		lines, regions = s.renderEcoResults(lines, regions, innerW, colID, colSource, colVer, maxVisible)

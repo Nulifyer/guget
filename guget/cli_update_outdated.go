@@ -31,48 +31,30 @@ import (
 // the frameworks of all of them. Under the compatible policies it is never
 // one an installed package's dependency range forbids in a restore the new
 // reference reaches (nuget.ProjectGraph.Limits): it is the newest version
-// the range allows, and note says what it passed over and why.
+// the range allows, or none that needs a package the update target keeps
+// back, and note says what it passed over and why.
 func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata cliMetadata, packageID string, targets []*msbuild.ParsedProject, owners []nuget.SharedOwner, policy UpdateTarget) (version, note string, code ExitCode) {
-	projects := append([]*msbuild.ParsedProject(nil), targets...)
-	for _, owner := range owners {
-		for _, consumer := range owner.Consumers {
-			if !slices.Contains(projects, consumer) {
-				projects = append(projects, consumer)
-			}
-		}
-	}
-	paths := make([]string, len(projects))
-	answered := false
-	frameworks := set.New[framework.TargetFramework]()
-	for i, project := range projects {
-		paths[i] = project.FilePath
-		if metadata.forProject(packageID, project.FilePath).Info != nil {
-			answered = true
-		}
-		for framework := range project.TargetFrameworks {
-			frameworks.Add(framework)
-		}
-	}
-	if !answered {
+	projects, frameworks := addConsumers(targets, owners)
+	if !slices.ContainsFunc(projects, func(project *msbuild.ParsedProject) bool {
+		return metadata.forProject(packageID, project.FilePath).Info != nil
+	}) {
 		return "", "", inv.fail(ExitSource, "no source supplied metadata for %s", packageID)
 	}
-	combined := feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)])
-	if combined.Info == nil {
+	info := addVersions(metadata, packageID, projects)
+	if info == nil {
 		return "", "", inv.fail(ExitRefused, "edit refused: no version of %s is available from the NuGet sources of every project it would be added for (%s); pass --version", packageID, projectNames(projects))
 	}
 	caps := newCapReader(snapshot, metadata)
-	assessment := assessPackageCapped(combined.Info, nil, frameworks, policy, caps.capped(projects, packageID))
+	assessment := assessPackageCapped(info, nil, frameworks, policy, caps.limitsOn(projects, packageID, policy))
 	target := assessment.Target
 	// What the update target would be without the limit, and why it stops.
 	reason, passed := "", ""
 	if caps != nil && assessment.Limit == updates.LimitDependency {
-		if uncapped := assessPackage(combined.Info, nil, frameworks, policy).Target; uncapped != nil {
+		if uncapped := assessPackage(info, nil, frameworks, policy).Target; uncapped != nil {
 			passed = uncapped.SemVer.String()
 			for _, project := range projects {
-				for _, limit := range caps.graph.Limits(project, packageID, uncapped.SemVer, caps.infoFor) {
-					if limit.Minimum == "" && limit.Limit != "" && reason == "" {
-						reason = blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Limit: limit.Limit, Project: limit.Project})
-					}
+				if reason = caps.limitReason(caps.graph, project, packageID, uncapped.SemVer, policy); reason != "" {
+					break
 				}
 			}
 		}
@@ -87,6 +69,37 @@ func chooseAddVersion(inv *cliInvocation, snapshot *workspaceSnapshot, metadata 
 		note = fmt.Sprintf("%s stops at %s, not %s: %s", packageID, target.SemVer.String(), passed, reason)
 	}
 	return target.SemVer.String(), note, ExitSuccess
+}
+
+// addConsumers are the projects a new reference in targets reaches: those,
+// and every project taking its version from the same file (owners), with
+// the frameworks of all of them.
+func addConsumers(targets []*msbuild.ParsedProject, owners []nuget.SharedOwner) ([]*msbuild.ParsedProject, set.Set[framework.TargetFramework]) {
+	projects := slices.Clone(targets)
+	for _, owner := range owners {
+		for _, consumer := range owner.Consumers {
+			if !slices.Contains(projects, consumer) {
+				projects = append(projects, consumer)
+			}
+		}
+	}
+	frameworks := set.New[framework.TargetFramework]()
+	for _, project := range projects {
+		for framework := range project.TargetFrameworks {
+			frameworks.Add(framework)
+		}
+	}
+	return projects, frameworks
+}
+
+// addVersions are the versions of packageID every one of projects gets from
+// its own sources; nil when there are none.
+func addVersions(metadata cliMetadata, packageID string, projects []*msbuild.ParsedProject) *feed.PackageInfo {
+	paths := make([]string, len(projects))
+	for i, project := range projects {
+		paths[i] = project.FilePath
+	}
+	return feed.IntersectScopedMetadata(metadata.mapping.ScopesForPaths(paths...), metadata.packages[strings.ToLower(packageID)]).Info
 }
 
 func projectNames(projects []*msbuild.ParsedProject) string {
@@ -187,6 +200,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return code
 	}
 	projects, warnings := loadCLIEcoProjects(snapshot, scope, policy)
+	// A manifest Guget cannot read is not updated: the run is partial.
+	unreadable := len(unreadableWarnings(warnings)) > 0
 	matched, rest := ecoFileTargets(projects, doc.Workspace, args.values["file"])
 	var ecoTargets []*ecoProject
 	if all {
@@ -252,6 +267,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// The installed packages that may cap an update, for this run and
 	// the updates it runs.
 	metadata = r.withLimits(metaCtx, snapshot, targets, ids, metadata)
+	metadata = r.withCompanions(metaCtx, snapshot, metadata, policy, func(metadata cliMetadata) []companionMove {
+		return plannedCompanionMoves(snapshot, metadata, targets, ids, policy, args.bools["include-pinned"])
+	})
 	ecoDone.Wait()
 	timedOut := metadataTimedOut(ctx, metaCtx)
 	cancel()
@@ -259,13 +277,13 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		return ExitInterrupted
 	}
 	if timedOut {
-		return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+		return metadataTimeout(inv, metaCtx)
 	}
 	warnings = append(warnings, metadata.warnings...)
 	// The packages an SDK adds are missing until the SDK is fetched. They
 	// are read-only, so the update is not partial for them; still say so.
 	warnings = append(warnings, nuget.SDKGapWarnings(snapshot.ParsedProjects)...)
-	partial := metadata.failed > 0 || metadata.incomplete
+	partial := metadata.failed > 0 || metadata.incomplete || unreadable
 
 	var packages []*outdatedPackage
 	byKey := map[string]*outdatedPackage{}
@@ -283,6 +301,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 	var nugetMoves []nugetBulkMove
+	// stays are the references nothing moves, for the notes of those a
+	// limit keeps where they are.
+	var stays []nugetBulkMove
 	// Each package's targets as its update picks them, linked projects
 	// sharing one version.
 	selectors := map[string]versionSelector{}
@@ -296,7 +317,19 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	// packages the run writes file by file: the others' nested updates
 	// say it themselves.
 	linkNotes := map[string][]string{}
+	// unanswered are the packages left alone because a source failed for
+	// them, so a newer version may be missing: as Ctrl+U skips them.
+	var unanswered []string
+	skipUnanswered := func(name string) {
+		if !slices.ContainsFunc(unanswered, func(n string) bool { return strings.EqualFold(n, name) }) {
+			unanswered = append(unanswered, name)
+		}
+	}
 	for _, c := range candidates {
+		if len(metadata.forProject(c.ref.Name, c.project.FilePath).Failures) > 0 {
+			skipUnanswered(c.ref.Name)
+			continue
+		}
 		key := strings.ToLower(c.ref.Name)
 		target, ok := selectors[key]
 		if !ok {
@@ -357,6 +390,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 			pinned++
 		} else if stuck && len(moves) == 0 {
 			held++
+		} else if len(moves) == 0 && len(views) == 1 {
+			stays = append(stays, nugetBulkMove{project: c.project, view: views[0].Project, name: c.ref.Name, to: views[0].Ref.Version.String()})
 		}
 		nugetMoves = append(nugetMoves, moves...)
 	}
@@ -367,7 +402,7 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	}
 	// A move that stops below a limit says what it passed over, as the
 	// TUI's detail panel does.
-	warnings = append(warnings, cappedMoveNotes(snapshot, metadata, policy, nugetMoves)...)
+	warnings = append(warnings, cappedMoveNotes(snapshot, metadata, policy, nugetMoves, stays)...)
 	if !all {
 		warnings = append(warnings, behindLinkedBulkWarnings(snapshot, metadata, targets, nugetMoves)...)
 	}
@@ -408,6 +443,10 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		if !row.EditSupported {
 			readOnly++
+			continue
+		}
+		if l.model != nil && len(l.model.Unanswered) > 0 {
+			skipUnanswered(row.Package)
 			continue
 		}
 		if !args.bools["include-pinned"] && l.stays(stable) {
@@ -459,13 +498,25 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	if readOnly > 0 {
 		notes = append(notes, fmt.Sprintf("%d outdated read-only declaration(s) left unchanged: Guget cannot edit their version", readOnly))
 	}
+	if len(unanswered) > 0 {
+		notes = append(notes, fmt.Sprintf("%s left unchanged: a source failed for %s, so a newer version may be missing", strings.Join(unanswered, ", "), map[bool]string{true: "it", false: "them"}[len(unanswered) == 1]))
+		partial = true
+	}
 	doc.Warnings = append(doc.Warnings, notes...)
 	r.emitWarnings(notes)
 	if len(packages) == 0 {
-		fmt.Fprintln(r.stderr, "no outdated packages")
+		if partial {
+			// Not "none": some packages could not be checked.
+			fmt.Fprintln(r.stderr, "nothing to update among the packages checked; see the warnings for the others")
+		} else {
+			fmt.Fprintln(r.stderr, "no outdated packages")
+		}
 	}
 
 	if metadata.limits != nil {
+		if reader := newCapReader(snapshot, metadata); reader != nil {
+			metadata.limits.ceilings = reader.ceilings
+		}
 		r.limitMetadata = metadata.limits
 		defer func() { r.limitMetadata = nil }()
 	}
@@ -639,6 +690,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		}
 		if result != ExitSuccess && result != ExitPartial {
 			doc.Status = failureStatus(result)
+		} else if result == ExitPartial && len(doc.Changed) == 0 && !slices.ContainsFunc(doc.Changes, plannedChange) {
+			doc.Status = "partial"
 		}
 		if code := inv.emit(cliResult{Document: doc, Items: doc.Changes, Columns: planColumnsFor(doc.Changes)}); code != ExitSuccess {
 			return code
@@ -650,6 +703,8 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		doc.Status = failureStatus(result)
 	case len(doc.Changed) > 0:
 		doc.Status = "changed"
+	case result == ExitPartial:
+		doc.Status = "partial" // nothing changed, and some packages were not checked
 	default:
 		doc.Status = "unchanged"
 	}
@@ -1073,4 +1128,9 @@ func frameworkKey(frameworks []string) string {
 	}
 	slices.Sort(lower)
 	return strings.Join(lower, ";")
+}
+
+// plannedChange reports whether a dry run's row would change a file.
+func plannedChange(row nuget.PlanRow) bool {
+	return row.Operation != "unchanged" && !strings.HasPrefix(row.Operation, "skip")
 }

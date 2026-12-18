@@ -269,7 +269,7 @@ func TestAssess(t *testing.T) {
 		"gopkg.in/yaml.v2":           {"v2.4.0", "v2.4.0", "", "gopkg.in/yaml.v3 v3.0.1", ""},
 		"github.com/BurntSushi/toml": {"v1.4.0", "v1.4.0", "", "", ""},
 		"github.com/gone/away":       {Err: "not found on proxy.golang.org; GOPROXY then falls back to direct, which guget does not fetch"},
-		"corp.example/secret":        {Err: "private module (GOPRIVATE); guget does not fetch it"},
+		"corp.example/secret":        {Err: "not checked: private module (GOPRIVATE); guget does not fetch it"},
 		"example.com/local":          {},
 	}
 	for name, w := range want {
@@ -472,7 +472,7 @@ func TestAssessErrors(t *testing.T) {
 		projects, _ := a.Load(dir, []string{filepath.Join(dir, "go.mod")})
 		res := ecosystem.AssessAll(context.Background(), a, projects)
 		// The versions still stand.
-		if r := res[0][0]; !strings.HasPrefix(r.AdvisoryErr, "advisories: ") || r.Err != "" || wantedFor(projects[0].Dependencies[0].Resolved, r) != "v1.0.0" {
+		if r := res[0][0]; !strings.Contains(r.AdvisoryErr, "503") || strings.HasPrefix(r.AdvisoryErr, "advisories: ") || r.Err != "" || wantedFor(projects[0].Dependencies[0].Resolved, r) != "v1.0.0" {
 			t.Errorf("got %+v", r)
 		}
 	})

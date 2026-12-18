@@ -282,9 +282,42 @@ func (r route) first() string {
 	return ""
 }
 
+// The reasons route gives for a module guget does not look up on purpose.
+const (
+	privateReason     = "private module ("
+	notFetchedReason  = "); guget does not fetch it"
+	notSentReason     = "); guget does not send it to the public proxy"
+	noProxyReason     = "GOPROXY names no module proxy; guget asks module proxies only"
+	proxyOffReason    = "GOPROXY=off; guget asks module proxies only"
+	directOptInSuffix = "=1 looks it up"
+)
+
+// SkipNote words a lookup error that is one of route's deliberate skips
+// for a status line: the setting that keeps guget from the module, and
+// the opt-in that lifts it, as "GOPRIVATE · GUGET_GO_LIST=1 looks it up".
+// ok is false for any other error, which is a failure.
+func SkipNote(problem string) (note string, ok bool) {
+	optIn := DirectEnv + directOptInSuffix
+	if i := strings.Index(problem, privateReason); i >= 0 {
+		rest := problem[i+len(privateReason):]
+		for _, end := range []string{notFetchedReason, notSentReason} {
+			if setting, tail, found := strings.Cut(rest, end); found && tail == "" && !strings.ContainsAny(setting, " ;") {
+				return setting + " · " + optIn, true
+			}
+		}
+	}
+	switch {
+	case strings.HasSuffix(problem, noProxyReason):
+		return "GOPROXY names no proxy · " + optIn, true
+	case strings.HasSuffix(problem, proxyOffReason):
+		return "GOPROXY=off", true
+	}
+	return "", false
+}
+
 func (e *goEnv) route(path string) route {
 	if pattern, setting := e.noProxyPatterns(); pattern != "" && module.MatchPrefixPatterns(pattern, path) {
-		return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not fetch it", direct: true}
+		return route{source: SourceDirect, reason: privateReason + setting + notFetchedReason, direct: true}
 	}
 	specs, err := parseProxyList(e.proxyList())
 	if err != nil {
@@ -301,16 +334,16 @@ func (e *goEnv) route(path string) route {
 			}
 		}
 		if len(kept) < len(specs) && (len(kept) == 0 || !kept[0].isProxy()) {
-			return route{source: SourceDirect, reason: "private module (" + setting + "); guget does not send it to the public proxy",
+			return route{source: SourceDirect, reason: privateReason + setting + notSentReason,
 				direct: len(kept) > 0 && kept[0].url == "direct"}
 		}
 		specs = kept
 	}
 	switch specs[0].url {
 	case "off":
-		return route{source: SourceOff, reason: "GOPROXY=off; guget asks module proxies only"}
+		return route{source: SourceOff, reason: proxyOffReason}
 	case "direct":
-		return route{source: SourceDirect, reason: "GOPROXY names no module proxy; guget asks module proxies only", direct: true}
+		return route{source: SourceDirect, reason: noProxyReason, direct: true}
 	}
 	return route{proxies: specs, source: redact(specs[0].url), direct: true}
 }

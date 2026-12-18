@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"net/url"
 	"os"
 	"path"
@@ -54,7 +55,7 @@ func readPDMConfig(path string, warn func(string, ...any)) (pdmConfig, bool) {
 	}
 	var doc map[string]any
 	if err := toml.Decode(data, &doc); err != nil {
-		warn("couldn't read %s: %v", path, err)
+		warn("%s", ecosystem.UnreadableWarning(path, err))
 		return pdmConfig{}, false
 	}
 	cfg := pdmConfig{path: path, settings: map[string]string{}}

@@ -201,7 +201,7 @@ func TestActionRedactsWhatItRecords(t *testing.T) {
 	if strings.Contains(text, "hunter22") {
 		t.Fatalf("secret in the history:\n%s", text)
 	}
-	if !strings.Contains(text, "▲ password=[REDACTED]") {
+	if !strings.Contains(text, "▲ password=***") {
 		t.Fatalf("warn note:\n%s", text)
 	}
 }

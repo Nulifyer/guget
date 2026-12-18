@@ -74,6 +74,13 @@ type Adapter struct {
 	// (limitMemo) are dropped when the metadata they read changes.
 	metadataGen uint64
 
+	// dependencies is like metadata for packages no project references,
+	// read only to follow an update's dependencies (ReadForUpdate), so
+	// without an audit. dependenciesAsked are the keys asked for, answered
+	// or not.
+	dependencies      map[string]feed.PackageMetadata
+	dependenciesAsked map[string]bool
+
 	// limitMu guards limits, the limits worked out for the current graph
 	// and metadataGen.
 	limitMu sync.Mutex
@@ -91,6 +98,9 @@ var (
 	_ ecosystem.PackageManager    = (*Adapter)(nil)
 	_ ecosystem.UpdateBlockers    = (*Adapter)(nil)
 	_ ecosystem.UpdateLimiter     = (*Adapter)(nil)
+	_ ecosystem.CompanionLimiter  = (*Adapter)(nil)
+	_ ecosystem.UpdateReader      = (*Adapter)(nil)
+	_ ecosystem.AddChooser        = (*Adapter)(nil)
 	_ ecosystem.UnusablePlatforms = (*Adapter)(nil)
 	_ ecosystem.RemoveRefusals    = (*Adapter)(nil)
 	_ ecosystem.Refresher         = (*Adapter)(nil)
@@ -123,6 +133,7 @@ func (a *Adapter) Refresh() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.services, a.servicesKey, a.metadata = nil, "", nil
+	a.dependencies, a.dependenciesAsked = nil, nil
 	a.metadataGen++
 	feed.ForgetServiceIndexes()
 }

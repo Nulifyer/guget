@@ -3,7 +3,10 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -36,6 +39,9 @@ type capReader struct {
 	// upper is graph.UpperBounded, nil until read: the packages anything
 	// bounds from above at all.
 	upper *nuget.UpperBounds
+	// ceilings is graph.Ceilings, without prereleases and with, each nil
+	// until read.
+	ceilings *[2]*nuget.Ceilings
 }
 
 // beyondAll is past every upper bound a dependency can give: a version
@@ -50,7 +56,15 @@ func newCapReader(snapshot *workspaceSnapshot, metadata cliMetadata) *capReader 
 	if metadata.limits != nil {
 		limits = *metadata.limits
 	}
-	return &capReader{graph: nuget.NewProjectGraph(snapshot.ParsedProjects, nil), limits: limits, info: map[[2]string]*feed.PackageInfo{}, bounded: map[[2]string]bool{}, answers: map[[3]string]bool{}}
+	// One command asks for a reader once a package: the same snapshot and
+	// metadata give the same one.
+	key := reflect.ValueOf(limits.packages).Pointer()
+	if c := snapshot.caps; c != nil && snapshot.capsFor == key {
+		return c
+	}
+	c := &capReader{graph: nuget.NewProjectGraph(snapshot.ParsedProjects, nil), limits: limits, info: map[[2]string]*feed.PackageInfo{}, bounded: map[[2]string]bool{}, answers: map[[3]string]bool{}, ceilings: cmp.Or(limits.ceilings, new([2]*nuget.Ceilings))}
+	snapshot.caps, snapshot.capsFor = c, key
+	return c
 }
 
 // infoFor is id's metadata from the sources project may use.
@@ -83,6 +97,56 @@ func (c *capReader) capped(consumers []*msbuild.ParsedProject, packageID string)
 		}
 		return false
 	}
+}
+
+// limitsOn are what keeps an update of packageID in consumers under policy
+// below a version: capped, and the references the update target keeps below
+// what the version needs (updates.Input.Companion). None for a nil reader.
+func (c *capReader) limitsOn(consumers []*msbuild.ParsedProject, packageID string, policy UpdateTarget) moveLimits {
+	limits := moveLimits{capped: c.capped(consumers, packageID)}
+	if limits.capped == nil || !policy.ChecksCompatibility() {
+		return limits
+	}
+	ceilings := c.ceilingsFor(policy)
+	if slices.ContainsFunc(consumers, func(p *msbuild.ParsedProject) bool { return ceilings.Reached(p, packageID) }) {
+		limits.companion = func(version string) bool {
+			to := nugetversion.ParseSemVer(version)
+			return slices.ContainsFunc(consumers, func(p *msbuild.ParsedProject) bool { return len(ceilings.Limits(p, packageID, to)) > 0 })
+		}
+	}
+	return limits
+}
+
+// ceilingsFor is the graph's Ceilings under a compatible policy.
+func (c *capReader) ceilingsFor(policy UpdateTarget) *nuget.Ceilings {
+	at := 0
+	if policy.AlwaysPrerelease() {
+		at = 1
+	}
+	if c.ceilings[at] == nil {
+		c.ceilings[at] = c.graph.Ceilings(policy.AlwaysPrerelease(), c.infoFor)
+	}
+	return c.ceilings[at]
+}
+
+// limitReason says what keeps an update of packageID in consumer below to
+// under policy, or "": an installed package's range read from graph, or a
+// reference the update target keeps below what to needs.
+func (c *capReader) limitReason(graph *nuget.ProjectGraph, consumer *msbuild.ParsedProject, packageID string, to nugetversion.SemVer, policy UpdateTarget) string {
+	var found []nuget.Need
+	for _, limit := range graph.Limits(consumer, packageID, to, c.infoFor) {
+		if limit.Minimum == "" && limit.Limit != "" {
+			found = append(found, limit)
+		}
+	}
+	if policy.ChecksCompatibility() {
+		found = append(found, c.ceilingsFor(policy).Limits(consumer, packageID, to)...)
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	limit := found[0]
+	return blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Minimum: limit.Minimum, Limit: limit.Limit, Ceiling: limit.Ceiling, Project: limit.Project})
 }
 
 // cappedIn is capped for one consumer, id lower-cased.
@@ -232,14 +296,142 @@ func (r *cliRuntime) fetchLimits(ctx context.Context, snapshot *workspaceSnapsho
 	return metadata
 }
 
+// companionMove is a version the compatible update target chose for id in
+// project, before it is written.
+type companionMove struct {
+	project *msbuild.ParsedProject
+	id, to  string
+}
+
+// withCompanions is metadata with what it takes to follow the dependencies
+// of the versions planned chooses from it, in restores with a reference the
+// update target keeps back (nuget.Ceilings): read a level at a time, until
+// the versions chosen, which what is read may lower, need nothing more.
+// Only an update about to be written asks for it, as it asks the sources
+// for packages no project references. A package that fails is left out.
+func (r *cliRuntime) withCompanions(ctx context.Context, snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, planned func(cliMetadata) []companionMove) cliMetadata {
+	if !policy.ChecksCompatibility() || r.limitMetadata != nil {
+		return metadata // a nested update writes what its run settled
+	}
+	if r.companionsAsked == nil {
+		r.companionsAsked = map[[2]string]bool{}
+	}
+	for ctx.Err() == nil {
+		reader := newCapReader(snapshot, metadata)
+		if reader == nil || !reader.ceilingsFor(policy).Any() {
+			return metadata
+		}
+		requests := map[string]*metadataRequest{}
+		for _, move := range planned(metadata) {
+			for _, consumer := range versionConsumers(snapshot, move.project, move.id) {
+				for id, roots := range reader.ceilingsFor(policy).Unread(consumer, move.id, nugetversion.ParseSemVer(move.to)) {
+					for _, root := range roots {
+						key := [2]string{id, root.FilePath}
+						if r.companionsAsked[key] {
+							continue
+						}
+						r.companionsAsked[key] = true
+						if requests[id] == nil {
+							requests[id] = &metadataRequest{ID: id, Unaudited: true}
+						}
+						requests[id].Projects = append(requests[id].Projects, root.FilePath)
+					}
+				}
+			}
+		}
+		if len(requests) == 0 {
+			return metadata
+		}
+		var sorted []metadataRequest
+		for _, id := range slices.Sorted(maps.Keys(requests)) {
+			sorted = append(sorted, *requests[id])
+		}
+		limits := metadata
+		if metadata.limits != nil {
+			limits = *metadata.limits
+		}
+		limits.packages = maps.Clone(limits.packages)
+		fetched := r.fetchCLIMetadata(ctx, snapshot, sorted)
+		for id, byScope := range fetched.packages {
+			merged := maps.Clone(byScope)
+			maps.Copy(merged, limits.packages[id])
+			limits.packages[id] = merged
+		}
+		metadata.limits = &limits
+		if ctx.Err() != nil {
+			continue // the caller reports the time limit
+		}
+		// The update goes ahead without what no source supplied, so
+		// say so, and the run is not complete.
+		for _, request := range sorted {
+			if err := unreadError(fetched.packages[strings.ToLower(request.ID)]); err != nil {
+				name := newCapReader(snapshot, metadata).ceilingsFor(policy).Name(request.ID)
+				warning := fmt.Sprintf("could not read %s to check what the versions to write need: %v; restore may fail (NU1605)", name, err)
+				metadata.warnings = append(metadata.warnings, warning)
+				metadata.incomplete = true
+			}
+		}
+	}
+	return metadata
+}
+
+// unreadError is why no source supplied a package read for its
+// dependencies in one of its scopes, or nil when every scope has it.
+func unreadError(byScope map[int]feed.PackageMetadata) error {
+	if len(byScope) == 0 {
+		return errors.New("no source supplied it")
+	}
+	for _, scope := range slices.Sorted(maps.Keys(byScope)) {
+		if metadata := byScope[scope]; metadata.Info == nil {
+			return cmp.Or(metadata.Err, errors.New("no source supplied it"))
+		}
+	}
+	return nil
+}
+
+// plannedCompanionMoves are the versions an update of packageIDs in targets
+// chooses under policy, where a restore it reaches has a reference the
+// update target keeps back.
+func plannedCompanionMoves(snapshot *workspaceSnapshot, metadata cliMetadata, targets []*msbuild.ParsedProject, packageIDs []string, policy UpdateTarget, includePinned bool) []companionMove {
+	reader := newCapReader(snapshot, metadata)
+	if reader == nil {
+		return nil
+	}
+	var out []companionMove
+	for _, id := range packageIDs {
+		var choose versionSelector
+		for _, project := range targets {
+			for ref := range project.Packages {
+				if !strings.EqualFold(ref.Name, id) || reader.limitsOn(versionConsumers(snapshot, project, id), id, policy).companion == nil {
+					continue
+				}
+				if choose == nil {
+					own := latestVersionSelector(snapshot, metadata, func(project *msbuild.ParsedProject) *feed.PackageInfo {
+						return metadata.forProject(id, project.FilePath).Info
+					}, policy, includePinned)
+					choose, _, _ = linkedVersions(snapshot, metadata, targets, id, policy, !includePinned, own)
+				}
+				for _, view := range nuget.DeclarationViews(project, ref) {
+					if to, newer := choose(view.Project, view.Ref); newer {
+						out = append(out, companionMove{view.Project, id, to})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // cappedMoveNotes say, for each move of update --all that an installed
 // package's dependency range keeps below the version the update target
 // would take, which version was passed over and why, once per package
 // and reason: "NSubstitute stops at 5.3.0 in SSO.Test.csproj and 23
 // other projects, not 6.2.0: AutoFixture.AutoNSubstitute 4.18.1 allows
-// NSubstitute < 6.0.0 only (Common.csproj)". Moves held back are left
-// to settleNuGetBulk's notes.
-func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, moves []nugetBulkMove) []string {
+// NSubstitute < 6.0.0 only (Common.csproj)". stays are references at
+// their own version, to that version, which a limit keeps from moving at
+// all: "Lib.Top stays at 1.0.0 in App.csproj, not 2.0.0: …". Moves held
+// back are left to settleNuGetBulk's notes.
+func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget, moves, stays []nugetBulkMove) []string {
 	reader := newCapReader(snapshot, metadata)
 	if reader == nil {
 		return nil
@@ -255,12 +447,20 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 	}
 	var order []string
 	where := map[string][]string{}
-	for _, move := range moves {
+	for i, move := range append(slices.Clone(moves), stays...) {
+		verb := "stops at"
+		if i >= len(moves) {
+			verb = "stays at"
+		}
 		id := strings.ToLower(move.name)
-		if move.held != nil || !upper.Has(id) {
+		if move.held != nil {
 			continue
 		}
 		project := cmp.Or(move.view, move.project)
+		consumers := versionConsumers(snapshot, project, move.name)
+		if !upper.Has(id) && reader.limitsOn(consumers, move.name, policy).companion == nil {
+			continue
+		}
 		var installed msbuild.PackageReference
 		found := false
 		for ref := range project.Packages {
@@ -274,7 +474,7 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 			continue
 		}
 		frameworks := set.New[framework.TargetFramework]()
-		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[id] {
+		for framework := range snapshot.frameworksFor(project)[id] {
 			frameworks.Add(framework)
 		}
 		for framework := range project.TargetFrameworks {
@@ -285,22 +485,15 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 			continue
 		}
 		reason := ""
-		for _, consumer := range versionConsumers(snapshot, project, move.name) {
-			consumer = cmp.Or(afterOf[consumer.FilePath], consumer)
-			for _, limit := range afterGraph.Limits(consumer, move.name, uncapped.SemVer, reader.infoFor) {
-				if limit.Minimum == "" && limit.Limit != "" {
-					reason = blockerConflict(model.Blocker{Name: limit.Name, Requested: limit.Requested, Limit: limit.Limit, Project: limit.Project})
-					break
-				}
-			}
-			if reason != "" {
+		for _, consumer := range consumers {
+			if reason = reader.limitReason(afterGraph, cmp.Or(afterOf[consumer.FilePath], consumer), move.name, uncapped.SemVer, policy); reason != "" {
 				break
 			}
 		}
 		if reason == "" {
 			continue
 		}
-		key := move.name + "\x00" + move.to + "\x00" + uncapped.SemVer.String() + "\x00" + reason
+		key := move.name + "\x00" + verb + "\x00" + move.to + "\x00" + uncapped.SemVer.String() + "\x00" + reason
 		if _, ok := where[key]; !ok {
 			order = append(order, key)
 		}
@@ -310,12 +503,12 @@ func cappedMoveNotes(snapshot *workspaceSnapshot, metadata cliMetadata, policy U
 	}
 	var notes []string
 	for _, key := range order {
-		parts := strings.SplitN(key, "\x00", 4)
+		parts := strings.SplitN(key, "\x00", 5)
 		at := where[key][0]
 		if more := len(where[key]) - 1; more > 0 {
 			at += fmt.Sprintf(" and %d other %s", more, map[bool]string{true: "project", false: "projects"}[more == 1])
 		}
-		notes = append(notes, fmt.Sprintf("%s stops at %s in %s, not %s: %s", parts[0], parts[1], at, parts[2], parts[3]))
+		notes = append(notes, fmt.Sprintf("%s %s %s in %s, not %s: %s", parts[0], parts[1], parts[2], at, parts[3], parts[4]))
 	}
 	return notes
 }

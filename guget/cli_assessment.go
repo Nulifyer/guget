@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,12 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/set"
 )
@@ -56,16 +59,88 @@ type cliMetadata struct {
 	// are read from instead (capReader): fetched apart, so a package
 	// that fails there makes no warning.
 	limits *cliMetadata
+	// ceilings are the references the update target keeps back, set in
+	// limits once an update without PACKAGE has chosen its versions: its
+	// nested updates choose by the same ones (capReader.ceilings).
+	ceilings *[2]*nuget.Ceilings
 }
 
 // metadataContext bounds the metadata phase with the default timeout unless
 // the user gave --timeout, which already bounds the whole command, or
 // --interactive, whose sign-in may take longer.
+//
+// The context carries a feed.Run, so each NuGet source's service index is
+// read once in the command, a failure included, and metadataTimeout can
+// name the sources still waited for.
 func metadataContext(ctx context.Context, inv *cliInvocation) (context.Context, context.CancelFunc) {
+	ctx, _ = feed.WithRun(ctx)
 	if inv.args.value("timeout", "") != "" || feed.InteractiveCredentials() {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, defaultMetadataTimeout)
+}
+
+// metadataTimeout fails the command for a default-timeout expiry of the
+// metadata phase, naming the sources it was still waiting for: the NuGet
+// sources the phase's run saw cut off, then waiting, given by the caller,
+// such as other ecosystems' registries.
+func metadataTimeout(inv *cliInvocation, phase context.Context, waiting ...string) ExitCode {
+	var names []string
+	if run := feed.RunOf(phase); run != nil {
+		names = run.Waiting()
+	}
+	for _, name := range waiting {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	message := fmt.Sprintf("timed out after %s fetching package metadata", defaultMetadataTimeout)
+	if len(names) > 0 {
+		message += "; still waiting for " + strings.Join(names, ", ")
+	}
+	return inv.fail(ExitTimeout, "%s; pass --timeout to allow longer", message)
+}
+
+// ecoWaiting names the registries whose lookups for projects' packages
+// the metadata phase's end cut off: by configured name or host.
+func ecoWaiting(projects []*ecoProject) []string {
+	var names []string
+	for _, p := range projects {
+		for i, dep := range p.project.Dependencies {
+			if i >= len(p.assessments) || !model.FromRegistry(dep) {
+				continue
+			}
+			a := p.assessments[i]
+			lower := strings.ToLower(a.Err)
+			if !strings.Contains(lower, "canceled") && !strings.Contains(lower, "cancelled") && !strings.Contains(lower, "deadline exceeded") {
+				continue
+			}
+			// A NuGet source by its NuGet.Config key; another registry
+			// by its host, as an npm scope would not say where.
+			name := registryHostOf(a.Source)
+			if name == "" {
+				name = registryHostOf(dep.Source)
+			}
+			if p.project.Ecosystem == ecosystem.NuGet || name == "" {
+				name = cmp.Or(a.SourceName, dep.SourceName, name)
+			}
+			if name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// registryHosts are the hosts of registries, for a timeout message.
+func registryHosts(registries []ecosystem.Registry) []string {
+	var hosts []string
+	for _, r := range registries {
+		if host := cmp.Or(registryHostOf(r.URL), r.Name); host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
 }
 
 // metadataTimedOut reports a default-timeout expiry of the metadata phase.
@@ -78,6 +153,9 @@ func metadataTimedOut(parent, phase context.Context) bool {
 type metadataRequest struct {
 	ID       string
 	Projects []string // project file paths
+	// Unaudited skips the sources' vulnerability data, for a package read
+	// only for its dependencies.
+	Unaudited bool
 }
 
 // forProject returns packageID's metadata from the sources the project's
@@ -112,13 +190,17 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		}()
 	}
 	wg.Wait()
+	// A source that failed stays in view: a package it may serve is then
+	// reported as failed there, not as not found, and each failure is
+	// reported once, by sources below.
 	var services []*feed.NugetService
+	sources := newSourceReport()
 	for i, service := range created {
 		if errs[i] != nil {
 			if ctx.Err() == nil {
-				result.warnings = append(result.warnings, fmt.Sprintf("source %s unavailable: %v", httpSources[i].Name, errs[i]))
+				sources.failed(httpSources[i].Name, errs[i])
 			}
-			continue
+			service = feed.NewFailedNugetService(httpSources[i], errs[i])
 		}
 		services = append(services, service)
 	}
@@ -136,7 +218,9 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 			defer wg.Done()
 			for request := range jobs {
 				byScope := feed.FetchScopedPackageMetadata(ctx, services, snapshot.SourceMapping, request.ID, scopesOf[strings.ToLower(request.ID)])
-				byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
+				if !request.Unaudited {
+					byScope = feed.AuditScopedMetadata(ctx, snapshot.SourceMapping, byScope)
+				}
 				mu.Lock()
 				result.packages[strings.ToLower(request.ID)] = byScope
 				mu.Unlock()
@@ -152,6 +236,7 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 		return result
 	}
 
+	var packageWarnings []string
 	sorted := append([]metadataRequest(nil), requests...)
 	sort.Slice(sorted, func(i, j int) bool { return strings.ToLower(sorted[i].ID) < strings.ToLower(sorted[j].ID) })
 	for _, request := range sorted {
@@ -172,12 +257,21 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 			case metadata.Err != nil:
 				failed = true
 				sourceFailed = sourceFailed && (len(metadata.Failures) > 0 || len(services) == 0)
-				warn("metadata for %s unavailable: %v", id, metadata.Err)
+				switch {
+				case len(metadata.Failures) > 0 && sources.covers(metadata.Failures):
+					// The sources' own lines say why, once.
+					warn("metadata for %s unavailable: %s failed", id, failureSources(metadata.Failures))
+				case len(metadata.Failures) > 0:
+					// The source answered others; this package failed.
+					warn("metadata for %s unavailable: %s", id, nugetSourceProblem(metadata.Failures[0].Source, metadata.Failures[0].Err))
+				default:
+					warn("metadata for %s unavailable: %v", id, metadata.Err)
+				}
 			case len(metadata.Failures) > 0:
 				sourceFailed = false
 				result.incomplete = true
 				for _, failure := range metadata.Failures {
-					warn("metadata for %s may be incomplete: source %s failed: %v", id, failure.Source, failure.Err)
+					sources.mayLack(failure.Source, id)
 				}
 			default:
 				sourceFailed = false
@@ -189,11 +283,12 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 				result.sourceFailed++
 			}
 		}
-		result.warnings = append(result.warnings, warnings...)
+		packageWarnings = append(packageWarnings, warnings...)
 	}
 	// Vulnerability data is downloaded once per source, so its failure is
-	// reported once. An audit source without data is NuGet's warning NU1905;
-	// a failed download (NU1900) leaves vulnerabilities unchecked.
+	// reported once, with the source's other failures. An audit source
+	// without data is NuGet's warning NU1905; a failed download (NU1900)
+	// leaves vulnerabilities unchecked.
 	reported := make(map[string]bool)
 	for _, request := range sorted {
 		byScope := result.packages[strings.ToLower(request.ID)]
@@ -204,15 +299,134 @@ func (r *cliRuntime) fetchCLIMetadata(ctx context.Context, snapshot *workspaceSn
 				}
 				reported[failure.Source] = true
 				if errors.Is(failure.Err, feed.ErrNoVulnerabilityData) {
-					result.warnings = append(result.warnings, fmt.Sprintf("audit source %s provides no vulnerability data", failure.Source))
+					packageWarnings = append(packageWarnings, fmt.Sprintf("audit source %s provides no vulnerability data", failure.Source))
 					continue
 				}
 				result.incomplete = true
-				result.warnings = append(result.warnings, fmt.Sprintf("vulnerability data from source %s unavailable, so some vulnerabilities are not checked: %v", failure.Source, failure.Err))
+				sources.unaudited(failure.Source, failure.Err)
 			}
 		}
 	}
+	result.warnings = append(sources.lines(), packageWarnings...)
 	return result
+}
+
+// failureSources is "source company", or "sources company, tools".
+func failureSources(failures []feed.SourceFailure) string {
+	var names []string
+	for _, failure := range failures {
+		if !slices.Contains(names, failure.Source) {
+			names = append(names, failure.Source)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return "source " + names[0]
+	}
+	return "sources " + strings.Join(names, ", ")
+}
+
+// sourceReport gathers what each failed NuGet source cost a command, so
+// the command warns once for each source: what happened, in the TUI's
+// words (sourceProblem), what it left incomplete, and the next step:
+//
+//	source company did not answer: 2 packages may lack newer versions, vulnerabilities not checked
+//	source company wants credentials, and none were found for it; add credentials for it to NuGet.Config, or install a credential provider
+type sourceReport struct {
+	order   []string
+	sources map[string]*sourceReportEntry
+}
+
+type sourceReportEntry struct {
+	err       error
+	whole     bool     // it failed for every package (failed)
+	lacking   []string // packages that may lack newer versions
+	unaudited bool     // its vulnerability data was not read
+}
+
+func newSourceReport() *sourceReport {
+	return &sourceReport{sources: map[string]*sourceReportEntry{}}
+}
+
+func (r *sourceReport) entry(name string, err error) *sourceReportEntry {
+	e := r.sources[name]
+	if e == nil {
+		e = &sourceReportEntry{err: err}
+		r.sources[name] = e
+		r.order = append(r.order, name)
+	}
+	if e.err == nil {
+		e.err = err
+	}
+	return e
+}
+
+// failed records a source that failed for the whole command, as one whose
+// service index could not be read does.
+func (r *sourceReport) failed(name string, err error) { r.entry(name, err).whole = true }
+
+// covers reports whether every one of failures is a source that failed for
+// the whole command.
+func (r *sourceReport) covers(failures []feed.SourceFailure) bool {
+	for _, failure := range failures {
+		if e := r.sources[failure.Source]; e == nil || !e.whole {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *sourceReport) mayLack(name, packageID string) {
+	e := r.entry(name, nil)
+	if !slices.Contains(e.lacking, strings.ToLower(packageID)) {
+		e.lacking = append(e.lacking, strings.ToLower(packageID))
+	}
+}
+
+func (r *sourceReport) unaudited(name string, err error) {
+	r.entry(name, err).unaudited = true
+}
+
+// lines are the warnings, one for each source, in the order they failed.
+func (r *sourceReport) lines() []string {
+	var out []string
+	for _, name := range r.order {
+		e := r.sources[name]
+		line := "source " + name + " failed"
+		raw := ""
+		if e.err != nil {
+			raw = e.err.Error()
+			line = nugetSourceProblem(name, e.err)
+		}
+		var costs []string
+		if n := len(e.lacking); n > 0 {
+			costs = append(costs, plural(n, "package")+" may lack newer versions")
+		}
+		if e.unaudited {
+			costs = append(costs, "vulnerabilities not checked")
+		}
+		if len(costs) > 0 {
+			line += ": " + strings.Join(costs, ", ")
+		}
+		if hint := sourceHint(raw); hint != "" {
+			line += "; " + hint
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// nugetSourceProblem is a NuGet source's failure in the TUI's words:
+// "source company did not answer", or "source company failed: …" with the
+// error itself when sourceProblem cannot read it.
+func nugetSourceProblem(name string, err error) string {
+	raw := err.Error()
+	if worded := sourceProblem(name, raw); worded != raw {
+		return "source " + worded
+	}
+	return "source " + name + " failed: " + raw
 }
 
 // allSourcesFailed reports that no package got metadata because sources
@@ -229,7 +443,11 @@ func assessableRow(row cliPackageRow) bool { return !row.Download }
 // against every target framework of the projects sharing its version owner,
 // since an update changes them all; a transitive row against its own
 // framework. The version in use is the restored version when known.
-func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget) {
+// A row without metadata gets metadataError, and one whose vulnerability
+// data failed advisoryError. The warnings name the versions in use that
+// no source lists, as the TUI's "? 9.9.9 not listed" does.
+func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata cliMetadata, policy UpdateTarget) []string {
+	var warnings []string
 	projects := make(map[string]*msbuild.ParsedProject, len(snapshot.ParsedProjects))
 	for _, project := range snapshot.ParsedProjects {
 		projects[project.FilePath] = project
@@ -281,9 +499,16 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 		if !assessableRow(*row) {
 			continue
 		}
-		info := metadata.forProject(row.Package, row.ProjectPath).Info
+		fetched := metadata.forProject(row.Package, row.ProjectPath)
+		info := fetched.Info
 		if info == nil {
+			if fetched.Err != nil {
+				row.MetadataError = stringPtr(logging.RedactCredentials(rowMetadataProblem(fetched)))
+			}
 			continue
+		}
+		if problem := rowAuditProblem(fetched.AuditFailures); problem != "" {
+			row.AdvisoryError = stringPtr(logging.RedactCredentials(problem))
 		}
 		frameworks := set.New[framework.TargetFramework]()
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
@@ -317,13 +542,13 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 				}
 			}
 		}
-		var capped func(string) bool
+		var limits moveLimits
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
 			// An installed package whose dependency range caps the move
 			// keeps the target below it, as update --all writes it.
-			capped = caps.capped(versionConsumers(snapshot, project, row.Package), row.Package)
+			limits = caps.limitsOn(versionConsumers(snapshot, project, row.Package), row.Package, policy)
 		}
-		assessment := assessPackageCapped(info, []msbuild.PackageReference{ref}, frameworks, policy, capped)
+		assessment := assessPackageCapped(info, []msbuild.PackageReference{ref}, frameworks, policy, limits)
 		if project := projects[row.ProjectPath]; project != nil && row.Direct {
 			if version, linked := linkedFor(row.Package)[nuget.OwnerKey(filepath.Clean(project.FilePath))]; linked {
 				assessment.Target = nil
@@ -331,7 +556,7 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 					assessment.Target = listedVersion(info, version)
 				}
 				if assessment.Target != nil {
-					assessment.CandidateCompatibility = assessment.Target.CompatibilityFor(frameworks)
+					assessment.CandidateCompatibility = compatibilityOf(info, assessment.Target, frameworks)
 				}
 			}
 		}
@@ -351,7 +576,50 @@ func assessListRows(rows []cliPackageRow, snapshot *workspaceSnapshot, metadata 
 			assessment.Advisories = reportedAdvisories(assessment.Advisories, []*msbuild.ParsedProject{project})
 		}
 		setAssessmentFields(row, assessment)
+		if notListed(info, ref.Version) {
+			warning := fmt.Sprintf("%s %s is not listed by any source", row.Package, ref.Version.String())
+			if !slices.Contains(warnings, warning) {
+				warnings = append(warnings, warning)
+			}
+		}
 	}
+	return warnings
+}
+
+// notListed reports a version in use that no source lists while every
+// version they list is older, as a mistyped 9.9.9 is: guget can say
+// nothing about it (model's Row.Unlisted).
+func notListed(info *feed.PackageInfo, inUse nugetversion.SemVer) bool {
+	if !inUse.IsValid() || len(info.Versions) == 0 {
+		return false
+	}
+	for _, v := range info.Versions {
+		if !inUse.IsNewerThan(v.SemVer) {
+			return false
+		}
+	}
+	return true
+}
+
+// rowMetadataProblem is metadataError for a row without metadata: the
+// failed source in the TUI's words, or the error.
+func rowMetadataProblem(metadata feed.PackageMetadata) string {
+	if len(metadata.Failures) > 0 {
+		return nugetSourceProblem(metadata.Failures[0].Source, metadata.Failures[0].Err)
+	}
+	return metadata.Err.Error()
+}
+
+// rowAuditProblem is advisoryError for a row whose sources' vulnerability
+// data failed, or "": an audit source without data is not a failure.
+func rowAuditProblem(failures []feed.SourceFailure) string {
+	var parts []string
+	for _, failure := range failures {
+		if !errors.Is(failure.Err, feed.ErrNoVulnerabilityData) {
+			parts = append(parts, nugetSourceProblem(failure.Source, failure.Err))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // restoredView is a copy of project with its reference to packageID at
@@ -451,7 +719,7 @@ func packageAssessor(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor 
 			return PackageAssessment{}
 		}
 		frameworks := set.New[framework.TargetFramework]()
-		for framework := range packageFrameworksForView(snapshot.ParsedProjects, project)[strings.ToLower(installed.Name)] {
+		for framework := range snapshot.frameworksFor(project)[strings.ToLower(installed.Name)] {
 			frameworks.Add(framework)
 		}
 		for framework := range project.TargetFrameworks {
@@ -460,7 +728,7 @@ func packageAssessor(snapshot *workspaceSnapshot, metadata cliMetadata, infoFor 
 		if caps == nil {
 			caps = newCapReader(snapshot, metadata)
 		}
-		capped := caps.capped(versionConsumers(snapshot, project, installed.Name), installed.Name)
-		return assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, capped)
+		limits := caps.limitsOn(versionConsumers(snapshot, project, installed.Name), installed.Name, policy)
+		return assessPackageCapped(info, []msbuild.PackageReference{installed}, frameworks, policy, limits)
 	}
 }

@@ -15,6 +15,7 @@ package osv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -210,10 +211,10 @@ func (c *Client) queryBatch(ctx context.Context, queries []Query, chunk []int, t
 		return nil, describe(err)
 	}
 	if err := json.Unmarshal(answer.Body, &resp); err != nil {
-		return nil, fmt.Errorf("osv: unreadable batch answer: %w", err)
+		return nil, fmt.Errorf("%s: unreadable answer", fetch.Host(c.api))
 	}
 	if len(resp.Results) != len(chunk) {
-		return nil, fmt.Errorf("osv: %d results for %d queries", len(resp.Results), len(chunk))
+		return nil, fmt.Errorf("%s: %d results for %d queries", fetch.Host(c.api), len(resp.Results), len(chunk))
 	}
 	return resp.Results, nil
 }
@@ -259,9 +260,11 @@ feed:
 	return out
 }
 
-// describe names OSV in a failure that is not the caller's cancellation.
+// describe names OSV in a failure that is not the caller's cancellation. A
+// failed request already reads "host: reason", as in every ecosystem.
 func describe(err error) error {
-	if fetch.IsContext(err) {
+	var fe *fetch.Error
+	if fetch.IsContext(err) || errors.As(err, &fe) {
 		return err
 	}
 	return fmt.Errorf("osv: %w", err)

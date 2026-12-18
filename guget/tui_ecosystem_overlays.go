@@ -44,6 +44,8 @@ func (s *ecoVersionPicker) defaultCursor() int {
 		// The offered candidate comes before the current version: an
 		// installed version the project cannot use is not the default.
 		want = []string{e.Update, e.Stable, e.Offer.Candidate, e.Current}
+	} else if s.addMode {
+		want = []string{s.info.AddVersion}
 	}
 	for _, version := range want {
 		if version == "" {
@@ -214,6 +216,9 @@ func (s *ecoVersionPicker) Render() string {
 		v := versions[i]
 		selected := i == s.cursor
 		usable := v.Compat != ecosystem.Incompatible
+		// Where the registry says which versions fit, green means declared
+		// support; a version that declares nothing is not marked as one.
+		declared := v.Compat == ecosystem.Compatible || v.Compat == ecosystem.Fallback
 		rowStyle, prefix := styleGreen, "  "
 		switch {
 		case selected:
@@ -222,10 +227,14 @@ func (s *ecoVersionPicker) Render() string {
 			rowStyle = advisoryStyle(v.Advisories)
 		case !usable:
 			rowStyle = styleRed
+		case v.Compat == ecosystem.Dropped:
+			rowStyle = styleText
 		case v.Deprecated != "":
 			rowStyle = styleMuted
 		case v.Prerelease:
 			rowStyle = styleYellow
+		case knowsCompat && !declared:
+			rowStyle = styleText
 		}
 		extras := ""
 		if len(v.Advisories) > 0 {
@@ -246,8 +255,12 @@ func (s *ecoVersionPicker) Render() string {
 			switch {
 			case !usable:
 				extras += styleRed.Render(" ✗")
-			case v.Compat != ecosystem.Unchecked:
+			case v.Compat == ecosystem.Dropped:
+				extras += styleSubtle.Render(" " + v.Reason)
+			case declared:
 				extras += styleGreen.Render(" ✓")
+			default:
+				extras += styleMuted.Render(" ?")
 			}
 		}
 		lines = append(lines, withAgo(rowStyle.Render(prefix+v.Version)+extras, v.Published))

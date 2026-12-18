@@ -68,3 +68,37 @@ func TestRedactURLHidesEveryUserinfoCharacter(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactHidesSecretParametersAndKeepsTheRest(t *testing.T) {
+	for raw, want := range map[string]string{
+		"http://127.0.0.1:8080/500/?token=QTOKENX/":           "http://127.0.0.1:8080/500/?token=***",
+		"https://pypi.example/simple/?api_key=PIPQK&page=2":   "https://pypi.example/simple/?api_key=***&page=2",
+		"https://alice:pw@h.example/?token=QTOKENX/":          "https://alice:***@h.example/?token=***",
+		"https://h.example/f?X-Amz-Credential=a%2Fb&x=1#frag": "https://h.example/f?X-Amz-Credential=***&x=1#frag",
+		"https://h.example/f?token=":                          "https://h.example/f?token=",
+		"https://h.example/f?page=2":                          "https://h.example/f?page=2",
+		"https://h.example/f?token=***":                       "https://h.example/f?token=***",
+		"https://h.example/a=b/token=c":                       "https://h.example/a=b/token=c",
+	} {
+		if got := RedactURL(raw); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	for text, want := range map[string]string{
+		`t: http://alice:pw@127.0.0.1:9/?token=QTOKENX/ has no search`: `t: http://alice:***@127.0.0.1:9/?token=*** has no search`,
+		`GET http://h.test/500/?token=QTOKENX/): 500`:                  `GET http://h.test/500/?token=***): 500`,
+		`Get "https://h.test/?api_key=K&x=1": EOF`:                     `Get "https://h.test/?api_key=***&x=1": EOF`,
+		"token=abc on stderr":                                          "token=*** on stderr",
+		"Password=hunter2; Server=db":                                  "Password=***; Server=db",
+		"--api-key=K1 --verbose":                                       "--api-key=*** --verbose",
+		`{"source": "https://h.test/?token=a\"b"}`:                     `{"source": "https://h.test/?token=***\"b"}`,
+		"TargetFramework=net8.0":                                       "TargetFramework=net8.0",
+	} {
+		if got := RedactCredentials(text); got != want {
+			t.Errorf("RedactCredentials(%q) = %q, want %q", text, got, want)
+		}
+		if got := RedactMessage(text); got != want {
+			t.Errorf("RedactMessage(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

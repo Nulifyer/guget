@@ -57,6 +57,9 @@ type ecoUpdate struct {
 	// behind warns that an update of one project leaves projects linked to
 	// it lower (behindNote), or is empty.
 	behind string
+	// unread says what was not read to check what the update needs
+	// (readFailureNote), or is empty.
+	unread string
 }
 
 // behindNote is the warning for an update of the declarations in scope
@@ -489,11 +492,13 @@ func (up *ecoUpdate) holdRefusal(rel func(string) string) string {
 
 // unusableNote says which platforms of the projects up writes cannot use
 // what it writes, after a or a version picked with v: "net6.0 cannot use
-// 11.0.1", or "" when every one can or guget cannot tell. An adapter that
+// 11.0.1", or "" when every one can or guget cannot tell. A version that
+// stopped building for one is named too, "11.0.1 has no net8.0 build",
+// unless the project is on such a version already. An adapter that
 // names platforms (NuGet's target frameworks) names them; otherwise the
 // project's manifest stands for them.
 func (up ecoUpdate) unusableNote() string {
-	var who, versions []string
+	var who, versions, dropped []string
 	for i, ref := range up.edited {
 		p := ref.project
 		if ref.index >= len(p.assessments) || i >= len(up.versions) {
@@ -502,6 +507,14 @@ func (up ecoUpdate) unusableNote() string {
 		version := up.versions[i]
 		v := p.adapter.Versioning()
 		for _, pv := range p.assessments[ref.index].Versions {
+			if c, ok := v.Compare(pv.Version, version); ok && c == 0 && pv.Compat == ecosystem.Dropped && pv.Reason != "" {
+				if len(newEcoPackageRow(p, ref.index).eco.InstalledDropped) == 0 {
+					if note := version + " has " + pv.Reason; !slices.Contains(dropped, note) {
+						dropped = append(dropped, note)
+					}
+				}
+				break
+			}
 			if c, ok := v.Compare(pv.Version, version); !ok || c != 0 || pv.Compat != ecosystem.Incompatible || pv.WarnOnly {
 				continue
 			}
@@ -522,11 +535,10 @@ func (up ecoUpdate) unusableNote() string {
 			break
 		}
 	}
-	if len(who) == 0 {
-		return ""
-	}
 	if len(versions) == 1 {
-		return joinAnd(who) + " cannot use " + versions[0]
+		dropped = append([]string{joinAnd(who) + " cannot use " + versions[0]}, dropped...)
+	} else if len(versions) > 1 {
+		dropped = append([]string{joinAnd(who) + " cannot use the versions written"}, dropped...)
 	}
-	return joinAnd(who) + " cannot use the versions written"
+	return strings.Join(dropped, "; ")
 }

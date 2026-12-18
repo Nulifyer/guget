@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/gomod"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/toolrun"
 	style "github.com/nulifyer/guget/internal/ui/style"
@@ -112,7 +114,13 @@ func markUnansweredOne(dep ecosystem.Dependency, a *ecosystem.Assessment, limit 
 	if !canceled && (a.Err != "" || len(a.Versions) > 0) {
 		return
 	}
-	host := registryHostOf(a.Source)
+	host := a.SourceName
+	if host == "" {
+		host = registryHostOf(a.Source)
+	}
+	if host == "" {
+		host = dep.SourceName
+	}
 	if host == "" {
 		host = registryHostOf(dep.Source)
 	}
@@ -295,10 +303,11 @@ func (m *App) checkLoadEnd() {
 		return
 	}
 	hosts := make([]string, len(failures))
-	unreachable := true
+	unreachable, silent := true, true
 	for i, f := range failures {
 		hosts[i] = f.host
 		unreachable = unreachable && isUnreachable(f.problem)
+		silent = silent && isSilent(f.problem)
 	}
 	listed := hosts
 	if len(listed) > 2 {
@@ -309,6 +318,9 @@ func (m *App) checkLoadEnd() {
 	const recovery = "; ctrl+r retries · l for logs"
 	var text string
 	switch {
+	case silent:
+		// The source may have taken the connection; it sent nothing.
+		text = head + ": no answer (" + where + ")"
 	case unreachable && len(hosts) > 1:
 		text = head + ": sources unreachable (" + where + ")"
 	case unreachable:
@@ -330,7 +342,10 @@ func (m *App) checkLoadEnd() {
 	if style.Width(text+recovery) > m.layoutWidth()-6 {
 		// The recovery matters more than the hosts, which the log names.
 		text = head
-		if unreachable {
+		switch {
+		case silent:
+			text += ": no answer"
+		case unreachable:
 			text += ": sources unreachable"
 		}
 	}
@@ -394,6 +409,9 @@ func (m *App) failedLookups() ([]failedLookup, []string, int) {
 				continue
 			}
 			a := p.assessments[i]
+			if _, skipped := deliberateSkip(a.Err); skipped {
+				continue // left out on purpose, not a failure
+			}
 			host := m.lookupHost(p, i)
 			at := slices.IndexFunc(failures, func(f failedLookup) bool { return f.host == host })
 			if at < 0 {
@@ -411,16 +429,18 @@ func (m *App) failedLookups() ([]failedLookup, []string, int) {
 	return failures, names, len(all)
 }
 
-// lookupHost is the host of the source dependency i of p was looked up
-// at: the assessment's, the declaration's, or the project's first
+// lookupHost names the source dependency i of p was looked up at: by the
+// key its configuration gives it (a NuGet.Config key), else by its host,
+// from the assessment, then the declaration, then the project's first
 // registry; the ecosystem's name when none is known.
 func (m *App) lookupHost(p *ecoProject, i int) string {
 	if i < len(p.assessments) {
-		if host := registryHostOf(p.assessments[i].Source); host != "" {
+		if host := sourceNameOrHost(p.assessments[i].SourceName, p.assessments[i].Source); host != "" {
 			return host
 		}
 	}
-	if host := registryHostOf(p.project.Dependencies[i].Source); host != "" {
+	dep := p.project.Dependencies[i]
+	if host := sourceNameOrHost(dep.SourceName, dep.Source); host != "" {
 		return host
 	}
 	if hosts := m.eco.registryHosts[ecoProjectKey(p)]; len(hosts) > 0 {
@@ -454,56 +474,254 @@ func (m *App) unansweredSources(manifests []string) []string {
 }
 
 // isUnreachable reports whether a lookup error says the source could not
-// be reached at all, rather than answered with an error.
+// be reached, or did not answer, rather than answered with an error.
 func isUnreachable(problem string) bool {
-	lower := strings.ToLower(problem)
-	for _, sign := range []string{"no answer", "no response", "connection refused", "no such host", "timeout", "timed out",
-		"deadline exceeded", "proxyconnect", "dial tcp", "connection reset", "network is unreachable", "unreachable", "eof"} {
-		if strings.Contains(lower, sign) {
-			return true
-		}
+	switch classifyProblem(problem) {
+	case problemSilent, problemRefused, problemDNS, problemProxy, problemProxyRefused, problemNetwork:
+		return true
 	}
 	return false
 }
 
+// isSilent reports whether a lookup error says the source took the
+// connection, or may have, and sent no answer in time.
+func isSilent(problem string) bool { return classifyProblem(problem) == problemSilent }
+
+// problemKind is what a source lookup error says happened.
+type problemKind int
+
+const (
+	problemOther problemKind = iota
+	problemRateLimited
+	problemProxyRefused
+	problemProxy
+	problemRefused
+	problemDNS
+	problemNetwork
+	problemServer
+	problemSilent
+	problemCertificate
+	problemCredentialsRefused
+	problemNoCredentialsSent
+	problemNoCredentials
+	problemUnauthorized
+	problemForbidden
+	problemNotIndex
+)
+
+// classifyProblem reads a lookup error, as the registry clients word it.
+func classifyProblem(problem string) problemKind {
+	lower := strings.ToLower(problem)
+	has := func(signs ...string) bool {
+		for _, sign := range signs {
+			if strings.Contains(lower, sign) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("rate limit", "too many requests") || hasStatus(lower, "429"):
+		return problemRateLimited
+	case has("proxyconnect") && has("refused"):
+		return problemProxyRefused
+	case has("proxyconnect"):
+		return problemProxy
+	case has("connection refused"):
+		return problemRefused
+	case has("no such host"):
+		return problemDNS
+	case has("network is unreachable", "no route to host", "connection reset", "host is unreachable"):
+		return problemNetwork
+	case serverStatus(lower) != "":
+		return problemServer
+	case has("no answer", "no response", "timeout", "timed out", "deadline exceeded"):
+		return problemSilent
+	case has("x509", "certificate"):
+		return problemCertificate
+	case has("credentials refused", "for these credentials"):
+		return problemCredentialsRefused
+	case has("no credentials were sent"):
+		return problemNoCredentialsSent
+	case has("none are set up", "none was found", "credentials missing"):
+		return problemNoCredentials
+	case hasStatus(lower, "401") || has("unauthorized"):
+		return problemUnauthorized
+	case hasStatus(lower, "403") || has("forbidden"):
+		return problemForbidden
+	case has("not a nuget v3 service index", "nuget v2 feed"):
+		return problemNotIndex
+	case has("eof"):
+		return problemNetwork
+	}
+	return problemOther
+}
+
+// serverStatus is the 5xx status a lookup error names, as "500" or "Bad
+// Gateway", or "".
+func serverStatus(lower string) string {
+	for _, code := range []string{"500", "502", "503", "504"} {
+		if hasStatus(lower, code) {
+			return code
+		}
+	}
+	// A proxy that cannot reach the source answers CONNECT with a bare
+	// "Bad Gateway" or "Gateway Timeout"; other names need their code.
+	for _, name := range []string{"internal server error", "bad gateway", "gateway timeout"} {
+		if strings.Contains(lower, name) {
+			return name
+		}
+	}
+	return ""
+}
+
 // sourceProblem words a registry lookup error for the status row, leading
 // with what happened at which source rather than with Go's error chain:
-// "api.nuget.org refused the connection through the proxy". The log keeps
-// the error itself.
-func sourceProblem(host, problem string) string {
-	lower := strings.ToLower(problem)
-	who := host
+// "api.nuget.org refused the connection through the proxy". who names the
+// source; when it is empty, the error's own "source company failed: " or
+// leading host is read for it. The log keeps the error itself.
+func sourceProblem(who, problem string) string {
+	if named, rest, ok := sourceNamed(problem); ok {
+		who, problem = named, rest
+	} else if who == "" {
+		who = leadingHost(problem)
+	}
 	if who == "" {
 		who = "the source"
 	}
-	switch {
-	case strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests") || hasStatus(lower, "429"):
+	switch classifyProblem(problem) {
+	case problemRateLimited:
 		return who + " is limiting requests (rate limited); try again in a few minutes"
-	case strings.Contains(lower, "proxyconnect") && strings.Contains(lower, "refused"):
+	case problemProxyRefused:
 		return "the proxy refused the connection to " + who
-	case strings.Contains(lower, "proxyconnect"):
+	case problemProxy:
 		return "could not reach " + who + " through the proxy"
-	case strings.Contains(lower, "connection refused"):
+	case problemRefused:
 		return who + " refused the connection"
-	case strings.Contains(lower, "no such host"):
+	case problemDNS:
 		return who + " could not be found (DNS)"
-	case strings.Contains(lower, "no answer") || strings.Contains(lower, "no response") || strings.Contains(lower, "timeout") ||
-		strings.Contains(lower, "timed out") || strings.Contains(lower, "deadline exceeded"):
+	case problemNetwork:
+		return "could not reach " + who
+	case problemServer:
+		status := serverStatus(strings.ToLower(problem))
+		if len(status) != 3 {
+			status = http.StatusText(statusCode(status))
+		}
+		return who + " answered with a server error (" + status + ")"
+	case problemSilent:
 		return who + " did not answer"
-	case strings.Contains(lower, "x509") || strings.Contains(lower, "certificate"):
+	case problemCertificate:
 		return who + "'s certificate is not trusted"
-	case strings.Contains(lower, "credentials refused") || strings.Contains(lower, "for these credentials"):
+	case problemCredentialsRefused:
 		return who + " refused the credentials"
-	case strings.Contains(lower, "no credentials were sent"):
+	case problemNoCredentialsSent:
 		return who + " refused access; no credentials were sent"
-	case strings.Contains(lower, "none are set up") || strings.Contains(lower, "none was found"):
+	case problemNoCredentials:
 		return who + " wants credentials, and none were found for it"
-	case hasStatus(lower, "401") || strings.Contains(lower, "unauthorized"):
+	case problemUnauthorized:
 		return who + " refused the request as unauthorized (credentials missing or refused)"
-	case hasStatus(lower, "403") || strings.Contains(lower, "forbidden"):
+	case problemForbidden:
 		return who + " refused access (403 Forbidden)"
+	case problemNotIndex:
+		return who + " is not a NuGet V3 service index"
 	}
 	return problem
+}
+
+// statusCode is the code of a status name serverStatus gives.
+func statusCode(name string) int {
+	for _, code := range []int{500, 502, 503, 504} {
+		if strings.EqualFold(http.StatusText(code), name) {
+			return code
+		}
+	}
+	return 0
+}
+
+// describeProblem is sourceProblem for a package's lookup or advisory
+// error: who failed and how, without the package's own name, which the
+// registry clients often lead with. An error sourceProblem cannot read is
+// kept, less that name.
+func describeProblem(who, name, problem string) string {
+	if name != "" && len(problem) > len(name)+2 && strings.EqualFold(problem[:len(name)], name) && problem[len(name):len(name)+2] == ": " {
+		problem = problem[len(name)+2:]
+	}
+	return sourceProblem(who, problem)
+}
+
+// sourceNamed reads the source a NuGet failure names: "source company
+// failed: …" or "sources company, tools failed: …".
+func sourceNamed(problem string) (name, rest string, ok bool) {
+	for _, lead := range []string{"source ", "sources "} {
+		if after, found := strings.CutPrefix(problem, lead); found {
+			if name, rest, found := strings.Cut(after, " failed: "); found && name != "" {
+				return name, rest, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// leadingHost is the last host among the labels an error leads with, as
+// "api.osv.dev" in "advisories: osv: api.osv.dev: proxyconnect tcp: …";
+// "" when it leads with none.
+func leadingHost(problem string) string {
+	host := ""
+	for {
+		label, rest, found := strings.Cut(problem, ": ")
+		if !found || label == "" || strings.ContainsAny(label, " \t\"") {
+			return host
+		}
+		if strings.ContainsAny(label, ".:") || label == "localhost" {
+			host = label
+		}
+		problem = rest
+	}
+}
+
+// sourceHint is the next step for a NuGet source failure, for the CLI's
+// warning, or "" when there is no step to suggest.
+func sourceHint(problem string) string {
+	if _, rest, ok := sourceNamed(problem); ok {
+		problem = rest
+	}
+	switch classifyProblem(problem) {
+	case problemNoCredentials, problemNoCredentialsSent, problemUnauthorized:
+		return "add credentials for it to NuGet.Config, or install a credential provider"
+	case problemCredentialsRefused, problemForbidden:
+		return "check its credentials in NuGet.Config, or sign in again"
+	case problemDNS:
+		return "check its URL in NuGet.Config"
+	case problemNotIndex:
+		return "check that its URL in NuGet.Config is a NuGet V3 service index"
+	case problemServer:
+		return "try again later"
+	}
+	return ""
+}
+
+// deliberateSkip is the note for a lookup the adapter left out on purpose,
+// such as a Go module GOPRIVATE names: "GOPRIVATE · GUGET_GO_LIST=1 looks
+// it up". ok is false for a failure.
+func deliberateSkip(problem string) (note string, ok bool) {
+	if ecosystem.Deliberate(problem) {
+		return strings.TrimPrefix(problem, ecosystem.NotChecked), true
+	}
+	return gomod.SkipNote(problem)
+}
+
+// silentFor is how long a source that did not answer was given, from its
+// error: "30s" from "no answer within 30s", "20s" from "no response for
+// 20s"; "" when the error does not say.
+func silentFor(problem string) string {
+	for _, lead := range []string{"no answer within ", "no response for "} {
+		if _, after, found := strings.Cut(problem, lead); found {
+			if field := strings.Fields(after); len(field) > 0 {
+				return strings.TrimRight(field[0], ".;,)")
+			}
+		}
+	}
+	return ""
 }
 
 // hasStatus reports whether text names the HTTP status code as a word of
@@ -528,7 +746,8 @@ func isWordByte(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z'
 }
 
-// rowLookupHost is the host of the source a failed row was looked up at.
+// rowLookupHost names the source a failed row was looked up at, by its
+// configured key or its host (lookupHost).
 func rowLookupHost(row packageRow) string {
 	if row.eco == nil {
 		return ""
@@ -538,12 +757,22 @@ func rowLookupHost(row packageRow) string {
 		if p == nil || ref.index >= len(p.assessments) {
 			continue
 		}
-		if host := registryHostOf(p.assessments[ref.index].Source); host != "" {
+		a, dep := p.assessments[ref.index], p.project.Dependencies[ref.index]
+		if host := sourceNameOrHost(a.SourceName, a.Source); host != "" {
 			return host
 		}
-		if host := registryHostOf(p.project.Dependencies[ref.index].Source); host != "" {
+		if host := sourceNameOrHost(dep.SourceName, dep.Source); host != "" {
 			return host
 		}
 	}
 	return ""
+}
+
+// sourceNameOrHost is name, the source's configured key, or else the
+// host of its URL.
+func sourceNameOrHost(name, source string) string {
+	if name != "" {
+		return name
+	}
+	return registryHostOf(source)
 }

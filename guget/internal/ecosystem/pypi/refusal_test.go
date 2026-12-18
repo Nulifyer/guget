@@ -31,11 +31,11 @@ func TestIndexRefusalsSayWhatHappened(t *testing.T) {
 		{"PyTorch index limiting requests", "https://download.pytorch.org/whl/cu121", 403, map[string]string{"Retry-After": "0"}, "",
 			"download.pytorch.org/whl/cu121: 403 Forbidden (rate limited); the index is limiting requests, try again in a few minutes"},
 		{"403 without credentials", "https://corp.test/simple", 403, nil, "Forbidden",
-			"corp.test: 403 Forbidden (access refused; no credentials were sent)"},
+			"corp.test: 403 Forbidden (credentials missing)"},
 		{"403 with credentials", "https://alice:s3cret@corp.test/simple", 403, nil, "Forbidden",
-			"corp.test: 403 Forbidden (access refused for these credentials)"},
+			"corp.test: 403 Forbidden (credentials refused)"},
 		{"401 without credentials", "https://corp.test/simple", 401, nil, "",
-			"corp.test: 401 Unauthorized (the index wants credentials, and none are set up for it)"},
+			"corp.test: 401 Unauthorized (credentials missing)"},
 		{"401 with credentials", "https://alice:s3cret@corp.test/simple", 401, nil, "",
 			"corp.test: 401 Unauthorized (credentials refused)"},
 	} {
@@ -100,7 +100,7 @@ func TestIndexesThatRefuseMissingProjects(t *testing.T) {
 			uvIndex("https://corp.test/whl/cu121", "ignore-error-codes = [403]\n"), "", "2.5.1"},
 		{"uv without ignore-error-codes", "corp.test", "pyproject.toml",
 			uvIndex("https://corp.test/whl/cu121", ""),
-			"corp.test/whl/cu121: 403 Forbidden (access refused; no credentials were sent)", "2.5.1"},
+			"corp.test/whl/cu121: 403 Forbidden (credentials missing)", "2.5.1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			torch := &jsonPages{pages: map[string]string{"torch": pageOf("torch", "2.5.1")}}

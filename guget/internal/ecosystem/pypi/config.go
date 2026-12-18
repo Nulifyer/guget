@@ -3,6 +3,7 @@ package pypi
 import (
 	"bufio"
 	"bytes"
+	"github.com/nulifyer/guget/internal/ecosystem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,7 +215,7 @@ func readUVToml(path string, warn func(string, ...any)) (uvConfig, bool) {
 	}
 	var doc map[string]any
 	if err := toml.Decode(data, &doc); err != nil {
-		warn("couldn't read %s: %v", path, err)
+		warn("%s", ecosystem.UnreadableWarning(path, err))
 		return uvConfig{}, false
 	}
 	c := uvConfigFrom(doc)

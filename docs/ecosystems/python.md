@@ -577,10 +577,9 @@ the index's host. If your tool reads the password from a keyring, check
 that `keyring get <service> <username>` prints it in the shell that runs
 Guget, and that uv's `keyring-provider` or pip's is not `disabled`. If the
 index is marked authenticated and still refuses access, the credentials are
-wrong or have expired. The error says which case it is: "none are set up
-for it" or "no credentials were sent" means Guget found none, and
-"credentials refused" or "access refused for these credentials" means the
-index rejected the ones it sent.
+wrong or have expired. The error says which case it is: "credentials
+missing" means Guget found none, or a username without a password, and
+"credentials refused" means the index rejected the ones it sent.
 
 **An index is limiting requests.** The index answered 429, or a 403 or 503
 that says it is rate-limiting. Guget waits and retries, holding its other

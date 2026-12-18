@@ -76,7 +76,7 @@ func TestUnansweredSourceShows(t *testing.T) {
 			errs = append(errs, f.line)
 		}
 	}
-	if len(errs) != 1 || !strings.HasPrefix(errs[0], "NuGet corp: 2 packages may lack newer versions: ") || !strings.Contains(errs[0], "connection refused") {
+	if len(errs) != 1 || !strings.HasPrefix(errs[0], "NuGet corp: ") || !strings.Contains(errs[0], "2 packages may lack newer versions") || !strings.Contains(errs[0], "refused the connection") {
 		t.Errorf("errors in the log: %q", errs)
 	}
 	m.eco.lastUnanswered, m.ctx.StatusLine = nil, ""

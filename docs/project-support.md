@@ -86,16 +86,22 @@ written anywhere it can edit: a property function such as
 `list` and `show` read the same evaluation, and the resolved versions from
 `obj/project.assets.json` (or wherever the project's
 `BaseIntermediateOutputPath` puts it). A project that was never restored shows
-no resolved versions, and the command says how to restore it. A package that
+no resolved versions, and the command says how to restore it. So does a project
+whose last restore is out of date: it references a package or version the
+restore did not record, or it targets other frameworks than the restore did. A package that
 an MSBuild SDK package adds, such as `MSTest.Sdk` or a company build SDK named
 in `global.json`'s `msbuild-sdks`, is read from that SDK's `Sdk.props` and
 `Sdk.targets` in the NuGet package folder and listed read-only, naming the
 SDK. Guget reads those files and never runs them. When the SDK package is not
 in the package folder yet, the project gets a warning that says to restore it.
 
-A project whose target framework Guget does not know, such as one set by an
-SDK Guget cannot read, gets no compatibility check: its update target is
-`unknown` and bulk updates leave it alone. An old-style project's
+A project whose target framework Guget does not know gets no compatibility
+check. This happens when `TargetFramework` uses a property no file sets, such
+as `$(MyFrameworks)`, when the file that sets it is a missing optional import,
+or when the project sets no `TargetFramework` at all. `list` warns with the
+cause, such as `A.csproj: framework unknown: $(MyFrameworks) is not set`, and
+exits with code 7. In JSON its `updateTargetLimit` is `unchecked`. In the TUI,
+`u` answers `framework unknown`. Bulk updates leave it alone. An old-style project's
 `TargetFrameworkVersion`, such as `v4.6.1`, is read as `net461`.
 
 ## Change a project-owned version

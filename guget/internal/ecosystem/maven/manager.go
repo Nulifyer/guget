@@ -188,7 +188,7 @@ func (a *Adapter) Package(ctx context.Context, project ecosystem.Project, name s
 		}
 		return ecosystem.PackageInfo{}, err
 	}
-	info := ecosystem.PackageInfo{Name: name, Versions: publishedVersions(found.versions)}
+	info := ecosystem.PackageInfo{Name: name, Versions: publishedVersions(found.versions), Unanswered: found.unanswered}
 	latest := latestOf(info.Versions)
 	repo := found.repoOf(latest)
 	info.Source = repo

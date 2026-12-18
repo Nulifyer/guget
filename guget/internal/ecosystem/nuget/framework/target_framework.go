@@ -463,6 +463,10 @@ const (
 	// about a package that declares frameworks. It is not compatible:
 	// guget offers no update it cannot check.
 	FrameworkUnknown
+	// FrameworkDropped: restore succeeds with .NET Standard assets, but the
+	// version builds for a newer version of the target's own framework, and
+	// an older version of the package built for the target itself.
+	FrameworkDropped
 )
 
 func (c FrameworkCompatibility) String() string {
@@ -471,6 +475,8 @@ func (c FrameworkCompatibility) String() string {
 		return "compatible"
 	case FrameworkFallback:
 		return "compatible through AssetTargetFallback"
+	case FrameworkDropped:
+		return "restores, but no longer built for the project's target framework"
 	case FrameworkUnknown:
 		return "unknown: the project's target framework is not known"
 	}
@@ -536,6 +542,26 @@ func (tf TargetFramework) CompatibilityWith(packageFrameworks []TargetFramework)
 		}
 	}
 	return FrameworkIncompatible
+}
+
+// BuildsFor reports whether frameworks hold one of target's own framework
+// that target can use (own), and one newer than target (newer).
+func BuildsFor(frameworks []TargetFramework, target TargetFramework) (own, newer bool) {
+	target = target.restoreFramework()
+	if !strings.EqualFold(target.Framework, fwNetCoreApp) {
+		return false, false
+	}
+	for _, f := range frameworks {
+		if !strings.EqualFold(f.Framework, target.Framework) {
+			continue
+		}
+		if target.IsCompatibleWith(f) {
+			own = true
+		} else if f.Version.compare(target.Version) > 0 {
+			newer = true
+		}
+	}
+	return own, newer
 }
 
 // CompatibilityFor is the single compatibility decision for a package version

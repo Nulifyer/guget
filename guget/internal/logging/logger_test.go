@@ -23,7 +23,7 @@ func TestLoggingRedactsCredentialsAndSensitiveQueryValues(t *testing.T) {
 			t.Fatalf("log leaked %q: %s", secret, got)
 		}
 	}
-	if !strings.Contains(got, "[REDACTED]") {
+	if !strings.Contains(got, "user:***@") || !strings.Contains(got, "token=*** failed: ***") {
 		t.Fatalf("log did not show redaction marker: %s", got)
 	}
 }

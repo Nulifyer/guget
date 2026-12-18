@@ -80,10 +80,10 @@ func (m *App) settleUpdating() {
 }
 
 // actionBusy reports whether every package action must wait, briefly: a
-// save, a reload, or the projects' load runs. A lockfile command or a
+// save, a reload, the projects' load, or the read before an update runs. A lockfile command or a
 // restore holds only the actions on its projects (manifestConflict).
 func (m *App) actionBusy() bool {
-	return m.ctx.Saving || m.ctx.Reloading || m.eco.loading
+	return m.ctx.Saving || m.ctx.Reloading || m.eco.loading || m.readingUpdate
 }
 
 // rowManifests are the projects an action on row in scope changes.
@@ -146,6 +146,8 @@ func (m *App) busyWhat() string {
 		return "the save"
 	case m.ctx.Reloading || m.eco.loading:
 		return "the workspace reload"
+	case m.readingUpdate:
+		return "the dependency check"
 	case m.eco.refreshing > 0:
 		return m.refreshWait()
 	}
@@ -180,7 +182,11 @@ func (m *App) queuedReason(row packageRow) (key, why string) {
 // queuedNames are the queue's labels, oldest first.
 func (m *App) queuedNames() []string {
 	var names []string
-	for _, a := range m.actionQueue {
+	queue := m.actionQueue
+	if m.readingUpdate && len(queue) > 0 {
+		queue = queue[1:] // the update being checked, which the running line names
+	}
+	for _, a := range queue {
 		names = append(names, a.label)
 	}
 	return names
@@ -203,6 +209,7 @@ func (m *App) clearActionQueue() int {
 func (m *App) runQueuedActions() ui.Effect {
 	var effects []ui.Effect
 	var held []string // the projects of the actions that wait
+	ran := false
 	for i := 0; i < len(m.actionQueue) && !m.actionBusy() && !m.anyOverlayActive(); {
 		if m.workspaceStale {
 			n := len(m.actionQueue)
@@ -221,6 +228,10 @@ func (m *App) runQueuedActions() ui.Effect {
 		}
 		m.actionQueue = slices.Delete(slices.Clone(m.actionQueue), i, i+1)
 		effects = append(effects, next.run(m))
+		ran = true
+	}
+	if ran {
+		m.refreshDetail() // its "queued" line is gone
 	}
 	return ui.Batch(effects...)
 }
@@ -289,32 +300,12 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		m.heldUpdate = true
 		return nil
 	}
-	a := queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
-	var asked []pinnedDecl
-	askedVersion := ""
-	a.run = func(m *App) ui.Effect {
-		found, ok := m.queuedRow(a)
-		if !ok {
-			return m.queuedGone(a)
-		}
-		answered := asked
-		if v, _ := m.updatePinsQuestion(found, useStable, scope); askedVersion != "" && v != "" && v != askedVersion {
-			// The workspace changed under the question: it named another
-			// version, so the update asks again.
-			answered = nil
-		}
-		return m.updateEcoPackageAsked(found, useStable, scope, answered)
-	}
-	a.waits = func(m *App) bool {
-		// The reload before it is reading the package's versions again.
-		found, ok := m.queuedRow(a)
-		return ok && found.loading && scope != scopeAll
-	}
+	a, asked, askedVersion := m.updateAction(row, key, useStable, scope)
 	if version, pins := m.updatePinsQuestion(row, useStable, scope); len(pins) > 0 && !m.anyOverlayActive() {
 		// A pin moves only after a question. Ask it now, while the press
 		// is fresh, not later over the result of what runs; the confirmed
 		// update then waits its turn.
-		asked, askedVersion = pins, version
+		*asked, *askedVersion = pins, version
 		question := slices.Clone(pins)
 		if len(question) == 1 && m.selectedEco() != nil {
 			question[0].project = "" // the selected project needs no name
@@ -326,6 +317,34 @@ func (m *App) queueUpdate(row packageRow, useStable bool, scope actionScope) ui.
 		return nil
 	}
 	return m.queueAction(a)
+}
+
+// updateAction is u, a, U, or A on row as a queued action. asked and
+// askedVersion are the pins a question asked when the key was pressed
+// covered, and the version it named.
+func (m *App) updateAction(row packageRow, key string, useStable bool, scope actionScope) (a queuedAction, asked *[]pinnedDecl, askedVersion *string) {
+	a = queuedAction{key: key, name: row.name, item: m.selectedItemKey(), ecosystem: row.eco.project().project.Ecosystem, manifests: m.rowManifests(row, scope)}
+	asked, askedVersion = new([]pinnedDecl), new(string)
+	pressed := a
+	a.run = func(m *App) ui.Effect {
+		found, ok := m.queuedRow(pressed)
+		if !ok {
+			return m.queuedGone(pressed)
+		}
+		answered := *asked
+		if v, _ := m.updatePinsQuestion(found, useStable, scope); *askedVersion != "" && v != "" && v != *askedVersion {
+			// The workspace changed under the question: it named another
+			// version, so the update asks again.
+			answered = nil
+		}
+		return m.updateEcoPackageAsked(found, useStable, scope, answered)
+	}
+	a.waits = func(m *App) bool {
+		// The reload before it is reading the package's versions again.
+		found, ok := m.queuedRow(pressed)
+		return ok && found.loading && scope != scopeAll
+	}
+	return a, asked, askedVersion
 }
 
 // queueRemoveConfirm queues d on row: its confirmation opens once nothing

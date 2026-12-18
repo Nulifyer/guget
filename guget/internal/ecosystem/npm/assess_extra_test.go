@@ -132,7 +132,9 @@ func TestPublicRegistryFallsBackToOSV(t *testing.T) {
 			t.Errorf("status %d: minimist = %+v", status, minimist)
 		}
 		secret := depResult(t, p, results, "@acme/secret")
-		if secret.Err != "" || !ecosystem.Deliberate(secret.AdvisoryErr) || latestFor(secret) != "1.2.8" || len(secret.Advisories) != 0 {
+		// A registry without the endpoint is a deliberate skip; one that
+		// failed at it leaves the package's vulnerabilities not checked.
+		if secret.Err != "" || secret.AdvisoryErr == "" || ecosystem.Deliberate(secret.AdvisoryErr) != (status != 0) || latestFor(secret) != "1.2.8" || len(secret.Advisories) != 0 {
 			t.Errorf("status %d: @acme/secret = %+v; want AdvisoryErr and versions intact", status, secret)
 		}
 		if got := asked(); len(got) != 1 || got[0] != "npm:minimist@1.2.5" {

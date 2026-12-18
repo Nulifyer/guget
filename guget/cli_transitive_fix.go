@@ -210,7 +210,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		}
 	}
 	if metadataTimedOut(ctx, metaCtx) {
-		return mutationPlan{}, inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+		return mutationPlan{}, metadataTimeout(inv, metaCtx)
 	}
 	if ctx.Err() != nil {
 		return mutationPlan{}, ExitInterrupted

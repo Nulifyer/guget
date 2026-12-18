@@ -105,6 +105,12 @@ The interactive restore command can prompt for authentication. Successful restor
 does not establish that Guget's metadata lookup can access the source. For 401/403
 errors, see [authentication troubleshooting](troubleshooting.md#private-source-authentication-fails).
 
+When a source fails, Guget names it by its key, warns once for it, and keeps
+the other sources' answers. A command or a TUI load asks a source whose service
+index failed only once, so a source that does not answer costs one 15-second
+request limit. A package that only the failed source may supply is reported as
+`source company failed`, not as not found.
+
 Credential providers, such as the Azure Artifacts Credential Provider, run
 without prompting. When a provider needs you to sign in, pass `--interactive`
 to `list`, `show`, `search`, `add`, or `update`:

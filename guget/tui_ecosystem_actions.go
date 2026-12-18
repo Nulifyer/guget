@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"github.com/nulifyer/guget/internal/logging"
 	"slices"
@@ -96,6 +97,12 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	case e.State == model.NoCommonVersion:
 		// A retry cannot help: the projects' configurations disagree.
 		return m.errorStatus("Cannot update " + row.name + ": its projects' sources share no version")
+	case e.State == model.Unchecked && e.Update == "" && e.Stable == "" && scope != scopeAll:
+		// A setting keeps guget from it: say which, not "up to date".
+		if note, skipped := deliberateSkip(e.Unchecked); skipped {
+			return m.noticeStatus(row.name + " not checked: " + note)
+		}
+		return m.noticeStatus(cmp.Or(e.Unchecked, row.name+" not checked"))
 	case row.err != nil && scope != scopeAll:
 		// Lead with what failed and how to retry; the log keeps the error.
 		logging.Warn("Cannot update %s: %v", row.name, row.err)
@@ -130,6 +137,10 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 		// a's version would not work here: point to the versions that do,
 		// not to a.
 		head := "Nothing newer for "
+		if e.StableDropped() && e.StableReason != "" && len(e.Limits) == 0 {
+			rest := "; " + e.Stable + " has " + e.StableReason + m.moreUpdatesNote(row.name, useStable)
+			return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
+		}
 		rest := "; v shows the versions " + e.usersWord() + " can use" + m.moreUpdatesNote(row.name, useStable)
 		return m.noticeStatus(head + m.statusName(row.name, head+rest) + rest)
 	}
@@ -165,7 +176,19 @@ func (m *App) updateEcoPackageAsked(row packageRow, useStable bool, scope action
 	key := map[bool]string{false: "u", true: "a"}[useStable]
 	if scope == scopeAll {
 		key = strings.ToUpper(key)
-	} else {
+	}
+	if !useStable {
+		again, answered, askedVersion := m.updateAction(row, key, useStable, scope)
+		*answered, *askedVersion = asked, up.written(version, useStable)
+		if effect, ok := m.readForUpdate([]ecoUpdate{up}, again); ok {
+			return effect
+		}
+		up.unread = m.takeUnreadNote()
+		for _, note := range limitStops(row.name, up, false) {
+			logging.Info("%s", note)
+		}
+	}
+	if scope != scopeAll {
 		up.behind = behindNote(row.name, m.ecoScopeRefs(e, scopeAll), refs, up.edited, up.versions)
 	}
 	written := up.written(version, useStable)

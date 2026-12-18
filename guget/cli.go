@@ -414,6 +414,10 @@ type cliRuntime struct {
 	// the run's metadata of every package that may cap an update
 	// (capReader), so the nested updates need not fetch it again.
 	limitMetadata *cliMetadata
+	// companionsAsked are the packages withCompanions asked for, by
+	// lower-cased ID and project, answered or not: a nested update does
+	// not ask again.
+	companionsAsked map[[2]string]bool
 }
 
 // runTool runs a tool for the CLI through toolrun: logged, stopped with
@@ -1174,6 +1178,10 @@ func (r *cliRuntime) packageRows(ctx context.Context, snapshot *workspaceSnapsho
 		if restored {
 			rows = append(rows, restoredOnlyRows(project, g, frameworks, matches)...)
 		}
+		if project.FrameworksUnknown != "" && len(rows) > before {
+			partial = true
+			warnings = append(warnings, frameworkUnknownWarning(project))
+		}
 		for _, download := range project.Downloads {
 			if !matches(download.Name) {
 				continue
@@ -1353,6 +1361,17 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		var ecoWarnings []string
 		ecoProjects, ecoWarnings = loadCLIEcoProjects(snapshot, scope, policy)
 		warnings = append(warnings, ecoWarnings...)
+		// A manifest Guget cannot read leaves its packages out: the
+		// listing is incomplete, or fails when nothing else was read.
+		if unreadable := unreadableWarnings(ecoWarnings); len(unreadable) > 0 {
+			if len(snapshot.ParsedProjects) == 0 && len(ecoProjects) == 0 {
+				rest := slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return w == unreadable[0] })
+				doc.Warnings = redactAll(rest)
+				r.emitWarnings(rest)
+				return inv.fail(ExitWorkspace, "%s", unreadable[0])
+			}
+			partial = true
+		}
 		warnings = append(warnings, missingEcosystemWarnings(scope, snapshot, ecoProjects)...)
 	}
 	// The other ecosystems' transitive packages come from each project's
@@ -1370,6 +1389,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		}
 	}
 	assess := filter.Active() || args.bools["metadata"]
+	var assessed []cliPackageRow // NuGet's rows before the filter
 	if assess {
 		doc.UpdateTarget = stringPtr(string(policy))
 		metaCtx, cancel := metadataContext(ctx, inv)
@@ -1411,7 +1431,7 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			return ExitInterrupted
 		}
 		if timedOut {
-			return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return metadataTimeout(inv, metaCtx, ecoWaiting(append(slices.Clone(ecoProjects), transitive...))...)
 		}
 		warnings = append(warnings, metadata.warnings...)
 		if metadata.allSourcesFailed() && len(ecoProjects) == 0 {
@@ -1420,7 +1440,8 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 			return inv.fail(ExitSource, "every source failed to supply package metadata")
 		}
 		partial = partial || metadata.failed > 0 || metadata.incomplete
-		assessListRows(rows, snapshot, metadata, policy)
+		warnings = append(warnings, assessListRows(rows, snapshot, metadata, policy)...)
+		assessed = slices.Clone(rows)
 		if filter.Active() {
 			filtered := rows[:0]
 			for _, row := range rows {
@@ -1446,6 +1467,18 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		problems, ecoPartial := ecoAssessmentProblems(ecoProjects, listedRows(listed))
 		warnings = append(warnings, problems...)
 		partial = partial || ecoPartial
+		// A project without a lockfile has no version to check, as a
+		// NuGet project never restored has none.
+		if unlocked := noLockfileWarnings(doc.Workspace, listedRows(listed)); len(unlocked) > 0 {
+			warnings, partial = append(warnings, unlocked...), true
+		}
+		if filter.Vulnerable {
+			// A listing of vulnerable packages that left some unchecked
+			// is not a clean one: count them, filtered out or not.
+			if unchecked := vulnerabilitiesNotChecked(append(assessed, listedRows(listed)...)); unchecked != "" {
+				warnings = append(warnings, unchecked)
+			}
+		}
 	}
 	for _, l := range listed {
 		if l.matches(filter) {
@@ -1471,18 +1504,25 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 	}
 	if verb == "show" && args.bools["versions"] {
 		metaCtx, cancel := metadataContext(ctx, inv)
-		versions, versionWarnings, _, failed := r.publishedVersions(metaCtx, snapshot, rows, ecoProjects, only)
+		versions, versionWarnings, asked, failed, incomplete := r.publishedVersions(metaCtx, snapshot, rows, ecoProjects, only)
 		timedOut := metadataTimedOut(ctx, metaCtx)
 		cancel()
 		if ctx.Err() != nil {
 			return ExitInterrupted
 		}
 		if timedOut {
-			return inv.fail(ExitTimeout, "timed out after %s fetching package metadata; pass --timeout to allow longer", defaultMetadataTimeout)
+			return metadataTimeout(inv, metaCtx)
 		}
 		doc.Versions = versions
 		warnings = append(warnings, versionWarnings...)
-		partial = partial || failed > 0
+		partial = partial || failed > 0 || incomplete
+		if asked > 0 && failed == asked {
+			// No source supplied a version, as list and update exit 3
+			// when no source supplies metadata.
+			doc.Versions, doc.Warnings = []versionRow{}, redactAll(warnings)
+			r.emitWarnings(warnings)
+			return inv.fail(ExitSource, "no source supplied versions of %s", only)
+		}
 	}
 	for _, artifact := range snapshot.Unsupported {
 		warnings = append(warnings, fmt.Sprintf("%s: %s", artifact.Path, artifact.Reason))
@@ -1512,6 +1552,44 @@ func (r *cliRuntime) runList(ctx context.Context, inv *cliInvocation) ExitCode {
 		return ExitPartial
 	}
 	return code
+}
+
+// frameworkUnknownWarning says that Guget could not tell which target
+// framework project builds for, and why.
+func frameworkUnknownWarning(project *msbuild.ParsedProject) string {
+	return fmt.Sprintf("%s: framework unknown: %s; Guget cannot check which versions it can use", project.FileName, project.FrameworksUnknown)
+}
+
+// noLockfileAdvisory is the advisoryError of a package whose project has no
+// lockfile to pin the version vulnerabilities are checked for.
+const noLockfileAdvisory = ecosystem.NotChecked + "no lockfile pins a version"
+
+// noLockfileWarnings says, once per project, that the vulnerabilities of
+// rows were not checked because the project has no lockfile, and how to
+// make one.
+func noLockfileWarnings(root string, rows []cliPackageRow) []string {
+	var warnings []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.AdvisoryError == nil || *row.AdvisoryError != noLockfileAdvisory || seen[row.ProjectPath] {
+			continue
+		}
+		seen[row.ProjectPath] = true
+		warnings = append(warnings, fmt.Sprintf("%s: vulnerabilities not checked: no lockfile. Restore it with: %s", row.Project, restoreCommand(root, row.ProjectPath)))
+	}
+	return warnings
+}
+
+// unreadableWarnings are the warnings about files an adapter could not
+// read (ecosystem.UnreadableWarning).
+func unreadableWarnings(warnings []string) []string {
+	var out []string
+	for _, warning := range warnings {
+		if _, _, ok := ecosystem.UnreadableFile(warning); ok {
+			out = append(out, warning)
+		}
+	}
+	return out
 }
 
 func redactAll(values []string) []string {
@@ -1798,6 +1876,19 @@ func (r *cliRuntime) runSearch(ctx context.Context, inv *cliInvocation) ExitCode
 		for _, err := range failures {
 			warnings = append(warnings, fmt.Sprintf("%s search failed: %v", id, err))
 		}
+		// Where the versions come from, when that is not the registry the
+		// projects install from (Go's search reads pkg.go.dev).
+		var notes []string
+		for _, p := range projects {
+			if noter, ok := p.adapter.(interface {
+				SearchNote(ecosystem.Project) string
+			}); ok {
+				if note := noter.SearchNote(p.project); note != "" && !slices.Contains(notes, note) {
+					notes = append(notes, note)
+				}
+			}
+		}
+		warnings = append(warnings, notes...)
 		for _, result := range results {
 			row := searchRow{
 				Ecosystem: string(id), Package: result.Name, Version: result.Latest, Description: result.Description, Authors: []string{},

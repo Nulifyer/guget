@@ -198,7 +198,7 @@ func TestTokenFromStdoutFailures(t *testing.T) {
 			projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 			got := ecosystem.AssessAll(context.Background(), a, projects)[0]
 			for _, g := range got {
-				if !strings.Contains(g.Err, want) || !strings.Contains(g.Err, "requires authentication") {
+				if !strings.Contains(g.Err, want) || !strings.Contains(g.Err, "401 Unauthorized (credentials missing") {
 					t.Errorf("error = %q, want %q", g.Err, want)
 				}
 				if strings.Contains(g.Err, "secret") {
@@ -278,7 +278,7 @@ func TestAuthRequiredNeedsConfiguredProvider(t *testing.T) {
 	root, _, _ := loadCorp(t, a, "[registries.corp]\nindex = \"sparse+"+srv.URL+"/\"\n")
 	projects, _ := a.Load(root, []string{filepath.Join(root, "Cargo.toml")})
 	got := ecosystem.AssessAll(context.Background(), a, projects)[0][0]
-	if !strings.Contains(got.Err, "global-credential-providers") || strings.Contains(got.Err, "s3cret") {
+	if !strings.Contains(got.Err, "credentials missing; no Cargo credential provider") || strings.Contains(got.Err, "s3cret") {
 		t.Errorf("assessment = %+v", got)
 	}
 	if index.hits[indexPath("corp-a")] != 0 {

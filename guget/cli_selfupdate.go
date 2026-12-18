@@ -31,7 +31,7 @@ func (r *cliRuntime) runSelfUpdateWith(ctx context.Context, inv *cliInvocation, 
 	prerelease := args.bools["prerelease"] || updater.OnPrereleaseTrack()
 	release, err := updater.Newest(ctx, prerelease)
 	if err != nil {
-		fmt.Fprintln(r.stderr, err)
+		fmt.Fprintf(r.stderr, "guget: %v\n", err)
 		if errors.Is(err, selfupdate.ErrDevelopment) {
 			return ExitRefused
 		}
@@ -58,7 +58,7 @@ func (r *cliRuntime) runSelfUpdateWith(ctx context.Context, inv *cliInvocation, 
 		err = updater.Install(ctx, release, path)
 	}
 	if err != nil {
-		fmt.Fprintf(r.stderr, "Self-update failed: %v\n", err)
+		fmt.Fprintf(r.stderr, "guget: self-update failed: %v\n", err)
 		return ExitWrite
 	}
 	fmt.Fprintf(r.stdout, "Updated guget to %s.\n", release.Version)
