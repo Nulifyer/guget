@@ -44,7 +44,7 @@ Judgment calls:
 - **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`) set on purpose. `update --all` skips, `--file` refuses. `--include-pinned` only when user asked to move them.
 - **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest `--all`.
 - **Refusals.** Exit 4 = guget declined unsafe edit. Report; no hand-editing around it unless user asks.
-- **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable.
+- **Partial.** Exit 7 = some sources/files failed, warnings say which; rest usable. `update --all` leaves package with failed source unchanged.
 - **Credentials, settings.** `--interactive` lets credential providers prompt: only when user authorized and terminal attached. Change `guget config` only when asked.
 
 ## Exit codes
