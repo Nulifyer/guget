@@ -131,9 +131,12 @@ PowerShell installed.
 
 `skills/guget` is the agent skill the installers and `guget self-update` copy
 into `~/.agents/skills` and `~/.claude/skills`. They fetch it from the release
-tag, so the skill a user gets always matches their binary. When a change alters
-a verb, flag, output field, exit code, or supported ecosystem, update
-`skills/guget/SKILL.md` in the same change.
+tag, so the skill a user gets always matches their binary. The skill only gets
+an agent started: the workflow, the judgment calls, and the common commands.
+`guget help` documents the rest, so keep flag and field detail there. When a
+change alters something the skill names, or a default an agent relies on, such
+as when guget writes, refuses, or restores, update `skills/guget/SKILL.md` in
+the same change.
 
 ## Record the demo
 

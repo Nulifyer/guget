@@ -1,4 +1,4 @@
 interface:
   display_name: "Guget"
-  short_description: "Inspect and upgrade NuGet, npm, Go, Cargo, Python, and Maven dependencies with guget"
+  short_description: "Inspect and upgrade NuGet, npm, Go, Cargo, and more with guget"
   default_prompt: "Use $guget for the requested dependency inspection or changes, and verify the resulting package state."
