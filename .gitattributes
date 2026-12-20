@@ -5,6 +5,9 @@
 # (except .scripts/install.ps1: it runs through `irm | iex`, so it stays ASCII without a BOM).
 *.ps1 text eol=crlf
 
+# npm lockfiles recorded byte for byte; one keeps npm's CRLF output.
+guget/internal/ecosystem/npm/arbor/testdata/** -text
+
 # Use language-aware hunk headers when reviewing source and documentation.
 *.go diff=golang
 *.md diff=markdown
