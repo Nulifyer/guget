@@ -162,6 +162,13 @@ type indexVersion struct {
 	// rustVersion is the Rust version the version needs, nil when the
 	// index does not say.
 	rustVersion *rustVersion
+	// cksum is the .crate file's SHA-256, which Cargo.lock records.
+	cksum string
+	// features are the version's features, features2 merged in.
+	features map[string][]string
+	links    string
+	// schema is the entry's index format (v), 1 when unset.
+	schema int
 }
 
 // indexDep is one dependency of a version, as the index lists it.
@@ -172,7 +179,12 @@ type indexDep struct {
 	Target   string `json:"target"`
 	Kind     string `json:"kind"`
 	// Package is the crate's real name when the dependency renames it.
-	Package string `json:"package"`
+	Package         string   `json:"package"`
+	Features        []string `json:"features"`
+	DefaultFeatures *bool    `json:"default_features"`
+	// Registry is the index of the registry the dependency comes from,
+	// when it is not the one listing it.
+	Registry *string `json:"registry"`
 }
 
 // crate returns the versions the registry lists for name, from the cache
@@ -293,7 +305,12 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 			Pubtime string     `json:"pubtime"`
 			Deps    []indexDep `json:"deps"`
 			// RustVersion is the version's package.rust-version.
-			RustVersion string `json:"rust_version"`
+			RustVersion string              `json:"rust_version"`
+			Cksum       string              `json:"cksum"`
+			Features    map[string][]string `json:"features"`
+			Features2   map[string][]string `json:"features2"`
+			Links       string              `json:"links"`
+			V           int                 `json:"v"`
 		}
 		if json.Unmarshal(line, &entry) != nil {
 			continue
@@ -302,7 +319,17 @@ func parseIndexFile(r io.Reader) ([]indexVersion, error) {
 		if err != nil {
 			continue
 		}
-		iv := indexVersion{name: entry.Name, raw: entry.Vers, v: v, yanked: entry.Yanked, deps: entry.Deps}
+		iv := indexVersion{name: entry.Name, raw: entry.Vers, v: v, yanked: entry.Yanked, deps: entry.Deps,
+			cksum: entry.Cksum, features: entry.Features, links: entry.Links, schema: entry.V}
+		if iv.schema == 0 {
+			iv.schema = 1
+		}
+		for name, values := range entry.Features2 {
+			if iv.features == nil {
+				iv.features = map[string][]string{}
+			}
+			iv.features[name] = append(iv.features[name], values...)
+		}
 		if rv, ok := parseRustVersion(entry.RustVersion); ok {
 			iv.rustVersion = &rv
 		}

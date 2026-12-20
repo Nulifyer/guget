@@ -52,6 +52,10 @@ func TestUpdateVersionMovesTheLockfileInRange(t *testing.T) {
 		if c := u.Commands[0]; c.Dir != root || !slices.Equal(c.Argv, tt.argv) {
 			t.Errorf("%s %s = %v in %s, want %v in %s", tt.name, tt.version, c.Argv, c.Dir, tt.argv, root)
 		}
+		// guget writes Cargo.lock itself: cargo update's move.
+		if want := []ecosystem.LockMove{{Name: tt.name, Version: tt.version, Refresh: true}}; !slices.Equal(u.Lock, want) {
+			t.Errorf("%s %s Lock = %+v, want %+v", tt.name, tt.version, u.Lock, want)
+		}
 	}
 
 	edits := []struct {
@@ -73,12 +77,16 @@ func TestUpdateVersionMovesTheLockfileInRange(t *testing.T) {
 		if c := u.Changes[0]; c.Path != filepath.Join(root, tt.owner) || !strings.Contains(string(c.After), tt.want) {
 			t.Errorf("%s %s edits %s:\n%s\nwant %q", tt.name, tt.version, c.Path, c.After, tt.want)
 		}
+		// A manifest edit pins the version it writes.
+		if want := []ecosystem.LockMove{{Name: tt.name, Version: tt.version}}; !slices.Equal(u.Lock, want) {
+			t.Errorf("%s %s Lock = %+v, want %+v", tt.name, tt.version, u.Lock, want)
+		}
 	}
 
 	// Without a lockfile there is nothing to move: the manifest is edited.
 	unlocked := app
 	unlocked.Lockfile = ""
-	if u := update(unlocked, "dependencies", "anyhow", "1.0", "1.0.80"); len(u.Commands) != 0 || len(u.Changes) != 1 {
-		t.Errorf("without Cargo.lock: %d edits, %v; want one edit", len(u.Changes), u.Commands)
+	if u := update(unlocked, "dependencies", "anyhow", "1.0", "1.0.80"); len(u.Commands) != 0 || len(u.Changes) != 1 || len(u.Lock) != 0 {
+		t.Errorf("without Cargo.lock: %d edits, %v, Lock %+v; want one edit", len(u.Changes), u.Commands, u.Lock)
 	}
 }

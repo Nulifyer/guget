@@ -1,0 +1,606 @@
+package cargo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+var _ ecosystem.LockWriter = (*Adapter)(nil)
+
+// WritesLock reports whether guget writes lockfile itself: Cargo.lock.
+func (a *Adapter) WritesLock(lockfile string) bool { return filepath.Base(lockfile) == "Cargo.lock" }
+
+// WriteLock writes an existing Cargo.lock after changes, with moves made
+// as cargo update -p name@locked --precise version makes them (a Refresh
+// move) and as Cargo's next build resolves an edited manifest (a pin).
+// It never creates one: a lockfile that is not there is left to Cargo.
+func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
+	if !a.WritesLock(lockfile) {
+		return edit.Change{}, nil, false, filepath.Base(lockfile) + " is written by its tool", nil
+	}
+	before, err := os.ReadFile(lockfile)
+	if errors.Is(err, os.ErrNotExist) {
+		return edit.Change{}, nil, false, "", nil
+	}
+	if err != nil {
+		return edit.Change{}, nil, false, "", err
+	}
+	read := func(path string) ([]byte, error) {
+		for i := len(changes) - 1; i >= 0; i-- {
+			if filepath.Clean(changes[i].Path) == filepath.Clean(path) && !changes[i].Delete {
+				return changes[i].After, nil
+			}
+		}
+		return os.ReadFile(path)
+	}
+	after, held, err := a.writeCargoLock(ctx, lockfile, read, moves)
+	var refused *errLockRefused
+	var format *errLockFormat
+	switch {
+	case errors.As(err, &refused):
+		return edit.Change{}, nil, false, refused.why, nil
+	case errors.As(err, &format):
+		return edit.Change{}, nil, false, format.why, nil
+	case errors.Is(err, errBacktrack):
+		return edit.Change{}, nil, false, "the resolution needs Cargo's backtracking", nil
+	case err != nil:
+		return edit.Change{}, nil, false, "", err
+	}
+	if string(after) == string(before) {
+		return edit.Change{}, held, true, "", nil
+	}
+	change, err := edit.NewChange(lockfile, before, after)
+	if err != nil {
+		return edit.Change{}, nil, false, "", err
+	}
+	return change, held, true, "", nil
+}
+
+// writeCargoLock is Cargo.lock after the manifests read returns and
+// moves. Each Refresh move is one cargo update -p name@locked --precise
+// version, run in order on the lockfile the previous one left; without
+// one, it is Cargo's own resolution of the edited manifests, which keeps
+// every locked version it can (cargo update --workspace).
+func (a *Adapter) writeCargoLock(ctx context.Context, lockfile string, read readFunc, moves []ecosystem.LockMove) ([]byte, []string, error) {
+	lockData, err := read(lockfile)
+	if err != nil {
+		return nil, nil, err
+	}
+	doc, err := parseLock(lockData)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Dir(lockfile)
+	w, err := a.newLockWriter(ctx, dir, read)
+	if err != nil {
+		return nil, nil, err
+	}
+	prev, err := w.previous(doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	ran := false
+	for _, m := range moves {
+		if !m.Refresh {
+			continue
+		}
+		ran = true
+		if prev, err = w.precise(ctx, prev, m.Name, m.Version); err != nil {
+			return nil, nil, err
+		}
+	}
+	if !ran {
+		if prev, err = w.run(ctx, prev, nil, nil, w.restore); err != nil {
+			return nil, nil, err
+		}
+	}
+	out, err := w.encode(doc, lockData, prev)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, w.held(prev, moves), nil
+}
+
+// lockWriter holds what one write needs: the workspace's members as
+// summaries, the registries their packages come from, and every index
+// file fetched.
+type lockWriter struct {
+	a       *Adapter
+	dir     string
+	members []*pkgSummary
+	byDir   map[string]*pkgSummary
+	// infos is how to reach each registry source.
+	infos map[string]registryInfo
+	mu    sync.Mutex
+	files map[string][]indexVersion // by source and crate name
+	// own is how cargo update --precise weighs rust-version, restore how
+	// the restore's cargo update --workspace weighs it after a manifest
+	// edit (restoreEnv).
+	own, restore rustWeight
+	// lowest is the lowest member rust-version, which picks the lockfile
+	// format Cargo writes.
+	lowest *rustVersion
+}
+
+func (a *Adapter) newLockWriter(ctx context.Context, dir string, read readFunc) (*lockWriter, error) {
+	ws, err := loadLockWorkspace(dir, read)
+	if err != nil {
+		return nil, err
+	}
+	if t := ws.root.table("patch"); len(t) > 0 {
+		return nil, refuse("the workspace has a [patch] table")
+	}
+	if t := ws.root.table("replace"); len(t) > 0 {
+		return nil, refuse("the workspace has a [replace] table")
+	}
+	cfg := a.cargoConfig(dir)
+	if cfg.lockBlocker != "" {
+		return nil, refuse("%s", cfg.lockBlocker)
+	}
+	if why := a.publishAgeSet(); why != "" {
+		return nil, refuse("%s", why)
+	}
+	for name, src := range cfg.Sources {
+		if src.ReplaceWith != "" && name != "crates-io" {
+			return nil, refuse("source %s is replaced", name)
+		}
+	}
+	w := &lockWriter{a: a, dir: dir, byDir: map[string]*pkgSummary{}, infos: map[string]registryInfo{}, files: map[string][]indexVersion{}}
+	sourceOf := func(registry string) (string, error) {
+		if registry == "" || registry == "crates-io" {
+			return cratesIOSource, nil
+		}
+		index := a.registryIndexOf(cfg, registry)
+		if !strings.HasPrefix(index, "sparse+") || !strings.HasSuffix(index, "/") {
+			return "", refuse("registry %s is not a sparse index guget names as Cargo does", registry)
+		}
+		return index, nil
+	}
+	for _, m := range ws.members {
+		s, err := memberSummary(m, ws.root, sourceOf)
+		if err != nil {
+			return nil, err
+		}
+		if w.byDir[s.source] != nil {
+			return nil, refuse("two members in %s", s.source)
+		}
+		w.byDir[s.source] = s
+		w.members = append(w.members, s)
+		if s.rust != nil && (w.lowest == nil || compareRust(*s.rust, *w.lowest) < 0) {
+			rv := *s.rust
+			w.lowest = &rv
+		}
+	}
+	setting := cfg.incompatibleRustVersions
+	var rust []rustVersion
+	for _, s := range w.members {
+		if s.rust != nil {
+			rust = append(rust, *s.rust)
+		}
+	}
+	root := lockRootManifest(ws.root)
+	honors := setting == "fallback" || setting != "allow" && honorsRustVersion(root)
+	if honors {
+		if len(rust) > 0 {
+			w.own.rust = rust
+		} else {
+			// Cargo weighs the toolchain's own Rust: 1.84 at least for
+			// resolver 3 or the setting, 1.85 for edition 2024.
+			floor := rustVersion{1, 84, 0}
+			if setting != "fallback" && !honorsFromResolver(root) {
+				floor = rustVersion{1, 85, 0}
+			}
+			w.own.floor = &floor
+		}
+		w.restore = w.own
+	} else if setting == "" && len(rust) > 0 {
+		// A restore asks Cargo to weigh rust-version where the resolver
+		// would not (restoreEnv); a manifest edit's resolution does too.
+		w.restore.rust = rust
+	}
+	return w, nil
+}
+
+// rustWeight is how a resolution weighs rust-version: by the rust-version
+// of every member that declares one, or, with floor set, by the
+// toolchain's own Rust, which guget does not know, only that it is at
+// least floor. Neither set: not at all.
+type rustWeight struct {
+	rust  []rustVersion
+	floor *rustVersion
+}
+
+// lockRootManifest reads root as Load's manifest, for the resolver
+// version it chooses.
+func lockRootManifest(root *rawManifest) *manifest {
+	m := &manifest{hasPackage: root.hasPackage(), hasWorkspace: root.hasWorkspace()}
+	m.resolver, _ = root.table("package")["resolver"].(string)
+	m.wsResolver, _ = root.table("workspace")["resolver"].(string)
+	switch e := root.table("package")["edition"].(type) {
+	case string:
+		m.edition = e
+	case map[string]any:
+		m.editionFromWorkspace = e["workspace"] == true
+	}
+	m.wsEdition, _ = root.table("workspace", "package")["edition"].(string)
+	return m
+}
+
+// honorsFromResolver reports whether the workspace names resolver 3
+// itself, which takes Cargo 1.84; resolver 3 from edition 2024 takes 1.85.
+func honorsFromResolver(m *manifest) bool {
+	return m.wsResolver == "3" || m.resolver == "3"
+}
+
+func compareRust(a, b rustVersion) int {
+	return compareVersions(version{major: a.major, minor: a.minor, patch: a.patch}, version{major: b.major, minor: b.minor, patch: b.patch})
+}
+
+// publishAgeSet says why a configured min-publish-age stops the write:
+// Cargo then skips versions newer than the age, as of when it runs.
+func (a *Adapter) publishAgeSet() string {
+	if a.env("CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE") != "" {
+		return "a min-publish-age is set"
+	}
+	for _, kv := range a.environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(key, "CARGO_REGISTRIES_") && strings.HasSuffix(key, "_MIN_PUBLISH_AGE") {
+			return "a min-publish-age is set"
+		}
+	}
+	return ""
+}
+
+// lockPrev is a resolve as Cargo.lock records it: packages and their
+// dependencies.
+type lockPrev struct {
+	pkgs []*prevPkg
+}
+
+type prevPkg struct {
+	name, version, source, checksum string
+	v                               version
+	build                           string
+	deps                            []*prevPkg
+	// member is the workspace member a path package is.
+	member *pkgSummary
+}
+
+func (p *prevPkg) id() string { return p.source + " " + p.name + " " + p.version }
+
+// previous reads doc's packages as the resolver's package IDs: a path
+// package is the member of that name.
+func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
+	prev := &lockPrev{}
+	for _, e := range doc.packages {
+		v, build, err := splitBuild(e.version)
+		if err != nil {
+			return nil, refuse("Cargo.lock lists %s %s", e.name, e.version)
+		}
+		p := &prevPkg{name: e.name, version: e.version, source: e.source, checksum: e.checksum, v: v, build: build}
+		switch {
+		case e.source == "":
+			for _, m := range w.members {
+				if m.name == e.name {
+					if p.member != nil {
+						return nil, refuse("two members are named %s", e.name)
+					}
+					p.member = m
+				}
+			}
+			if p.member == nil {
+				return nil, refuse("Cargo.lock lists %s, which is not a workspace member", e.name)
+			}
+			p.source = p.member.source
+		case strings.HasPrefix(e.source, "git+"):
+			return nil, refuse("%s is a git dependency", e.name)
+		case e.source == cratesIOSource || strings.HasPrefix(e.source, "sparse+"):
+		default:
+			return nil, refuse("%s comes from %s", e.name, e.source)
+		}
+		prev.pkgs = append(prev.pkgs, p)
+	}
+	for i, e := range doc.packages {
+		for _, j := range e.deps {
+			prev.pkgs[i].deps = append(prev.pkgs[i].deps, prev.pkgs[j])
+		}
+	}
+	return prev, nil
+}
+
+// precise is cargo update -p name@locked --precise version on prev.
+func (w *lockWriter) precise(ctx context.Context, prev *lockPrev, name, to string) (*lockPrev, error) {
+	toV, toBuild, err := splitBuild(to)
+	if err != nil {
+		return nil, refuse("%q is not a version", to)
+	}
+	var locked []*prevPkg
+	for _, p := range prev.pkgs {
+		if p.name == name && p.member == nil {
+			locked = append(locked, p)
+		}
+	}
+	var cur *prevPkg
+	switch len(locked) {
+	case 0:
+		return nil, refuse("Cargo.lock does not lock %s", name)
+	case 1:
+		cur = locked[0]
+	default:
+		probe := &pkgSummary{name: name, v: toV, build: toBuild}
+		for _, p := range locked {
+			if (&pkgSummary{name: name, v: p.v}).slot() == probe.slot() {
+				cur = p
+			}
+		}
+		if cur == nil {
+			return nil, refuse("Cargo.lock locks %s more than once", name)
+		}
+	}
+	if cur.version == to {
+		return prev, nil
+	}
+	return w.run(ctx, prev, cur, &preciseMove{source: cur.source, name: name, current: cur.version, to: to, toV: toV, toBuild: toBuild}, w.own)
+}
+
+// preciseMove is --precise: requirements on name from source that match
+// current take exactly to.
+type preciseMove struct {
+	source, name, current, to string
+	toV                       version
+	toBuild                   string
+}
+
+// run is one resolution with prev as the previous lockfile: every
+// package of it kept but avoid (the package cargo update names).
+func (w *lockWriter) run(ctx context.Context, prev *lockPrev, avoid *prevPkg, move *preciseMove, rust rustWeight) (*lockPrev, error) {
+	keep := func(p *prevPkg) bool { return p != avoid }
+	q := w.newQueryer(prev, keep, move)
+	q.rust = rust
+	if err := w.prefetch(ctx, prev); err != nil {
+		return nil, err
+	}
+	for pass := 0; ; pass++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		q.missing = map[string]bool{}
+		res, err := resolve(q, q.members)
+		if len(q.missing) == 0 {
+			if err != nil {
+				return nil, err
+			}
+			return w.result(prev, res)
+		}
+		if pass > 64 {
+			return nil, refuse("the resolution did not settle")
+		}
+		if err := w.fetch(ctx, q.missing); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// result is the resolution as a resolve, with checksums from the index,
+// which must match those the previous lockfile recorded.
+func (w *lockWriter) result(prev *lockPrev, res *resolution) (*lockPrev, error) {
+	old := map[string]*prevPkg{}
+	for _, p := range prev.pkgs {
+		old[p.id()] = p
+	}
+	out := &lockPrev{}
+	by := map[*pkgSummary]*prevPkg{}
+	for _, s := range res.order {
+		p := &prevPkg{name: s.name, version: s.version, source: s.source, checksum: s.checksum, v: s.v, build: s.build}
+		if s.member {
+			p.member = s
+		} else if s.checksum == "" {
+			return nil, refuse("the index gives %s %s no checksum", s.name, s.version)
+		}
+		if o := old[p.id()]; o != nil && o.member == nil && o.checksum != p.checksum {
+			return nil, fmt.Errorf("checksum for %s %s changed between lock files", s.name, s.version)
+		}
+		by[s] = p
+		out.pkgs = append(out.pkgs, p)
+	}
+	for s, p := range by {
+		for _, c := range res.edges[s] {
+			p.deps = append(p.deps, by[c])
+		}
+	}
+	return out, nil
+}
+
+// encode writes res as Cargo writes it: in the lockfile's own format
+// when that leaves it as it was, else in the format the members'
+// rust-version allows, if newer.
+func (w *lockWriter) encode(doc *lockDoc, orig []byte, res *lockPrev) ([]byte, error) {
+	outs := map[*prevPkg]*lockOut{}
+	var list []*lockOut
+	for _, p := range res.pkgs {
+		o := &lockOut{name: p.name, version: p.version, source: p.source, checksum: p.checksum, v: p.v, build: p.build}
+		if p.member != nil {
+			o.source, o.checksum = "", ""
+		}
+		outs[p] = o
+		list = append(list, o)
+	}
+	for _, p := range res.pkgs {
+		for _, d := range p.deps {
+			outs[p].deps = append(outs[p].deps, outs[d])
+		}
+	}
+	out, err := encodeLock(doc.format, doc.comments, list)
+	if err != nil {
+		return nil, err
+	}
+	if sameLines(out, orig) {
+		return orig, nil
+	}
+	format := 4
+	if w.lowest != nil {
+		switch rv := *w.lowest; {
+		case compareRust(rv, rustVersion{1, 83, 0}) >= 0:
+		case compareRust(rv, rustVersion{1, 53, 0}) >= 0:
+			format = 3
+		case compareRust(rv, rustVersion{1, 41, 0}) >= 0:
+			format = 2
+		default:
+			return nil, refuse("rust-version %s takes Cargo.lock version 1", rv)
+		}
+	}
+	if doc.format < format {
+		return encodeLock(format, doc.comments, list)
+	}
+	return out, nil
+}
+
+// sameLines compares two files line by line, as Rust's str::lines reads
+// them: a final newline and carriage returns do not count.
+func sameLines(a, b []byte) bool {
+	split := func(s []byte) []string {
+		lines := strings.Split(strings.TrimSuffix(string(s), "\n"), "\n")
+		for i := range lines {
+			lines[i] = strings.TrimSuffix(lines[i], "\r")
+		}
+		return lines
+	}
+	x, y := split(a), split(b)
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// held lists pins the resolve did not reach: a member's requirement
+// now asks for the version, so Cargo locks it or newer in its series.
+func (w *lockWriter) held(res *lockPrev, moves []ecosystem.LockMove) []string {
+	var out []string
+	for _, m := range moves {
+		if m.Refresh {
+			continue
+		}
+		want, _, err := splitBuild(m.Version)
+		if err != nil {
+			continue
+		}
+		probe := (&pkgSummary{name: m.Name, v: want}).slot()
+		for _, p := range res.pkgs {
+			if p.name != m.Name || p.member != nil || (&pkgSummary{name: m.Name, v: p.v}).slot() != probe {
+				continue
+			}
+			if compareVersions(p.v, want) < 0 {
+				out = append(out, fmt.Sprintf("%s stays at %s: another requirement holds it", m.Name, p.version))
+			}
+		}
+	}
+	return out
+}
+
+// registry returns how to reach a lockfile source.
+func (w *lockWriter) registry(source string) (registryInfo, error) {
+	w.mu.Lock()
+	info, ok := w.infos[source]
+	w.mu.Unlock()
+	if ok {
+		return info, nil
+	}
+	var src string
+	switch {
+	case source == cratesIOSource:
+		src = w.a.sourceFor(w.dir, &depEntry{})
+	case strings.HasPrefix(source, "sparse+"):
+		src = w.a.sourceFor(w.dir, &depEntry{registryIndex: source})
+	default:
+		return registryInfo{}, refuse("%s is not a registry guget reads", source)
+	}
+	info = w.a.registryFor(src)
+	if info.index == "" {
+		return registryInfo{}, refuse("%s", info.err)
+	}
+	w.mu.Lock()
+	w.infos[source] = info
+	w.mu.Unlock()
+	return info, nil
+}
+
+func fileKey(source, name string) string { return source + "\x00" + strings.ToLower(name) }
+
+// prefetch asks for the index file of every registry package the
+// previous lockfile names and every registry dependency of a member, at
+// once.
+func (w *lockWriter) prefetch(ctx context.Context, prev *lockPrev) error {
+	want := map[string]bool{}
+	for _, p := range prev.pkgs {
+		if p.member == nil {
+			want[fileKey(p.source, p.name)] = true
+		}
+	}
+	for _, m := range w.members {
+		for _, d := range m.deps {
+			if !strings.HasPrefix(d.source, "path+") {
+				want[fileKey(d.source, d.pkgName)] = true
+			}
+		}
+	}
+	return w.fetch(ctx, want)
+}
+
+// fetch asks for the index files named, eight at a time, skipping those
+// already here.
+func (w *lockWriter) fetch(ctx context.Context, keys map[string]bool) error {
+	var todo []string
+	w.mu.Lock()
+	for k := range keys {
+		if _, ok := w.files[k]; !ok {
+			todo = append(todo, k)
+		}
+	}
+	w.mu.Unlock()
+	sort.Strings(todo)
+	var wg sync.WaitGroup
+	var first error
+	var errMu sync.Mutex
+	sem := make(chan struct{}, maxConcurrentFetches)
+	for _, key := range todo {
+		source, name, _ := strings.Cut(key, "\x00")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			info, err := w.registry(source)
+			var versions []indexVersion
+			if err == nil {
+				versions, err = w.a.crate(ctx, info, name)
+			}
+			if err != nil {
+				errMu.Lock()
+				if first == nil {
+					first = err
+				}
+				errMu.Unlock()
+				return
+			}
+			w.mu.Lock()
+			w.files[key] = versions
+			w.mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return first
+}

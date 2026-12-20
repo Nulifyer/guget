@@ -22,9 +22,10 @@ import (
 
 const moveManifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = \"1.0.190\"\n"
 
-const moveLock = `version = 3
-
-[[package]]
+// moveLock has no version line and no checksums: Cargo reads it as
+// Cargo.lock version 1, which guget leaves to cargo, so the move stays
+// cargo's own (Update.Commands).
+const moveLock = `[[package]]
 name = "app"
 version = "0.1.0"
 dependencies = [

@@ -19,6 +19,8 @@ import (
 type registryConfig struct {
 	Index string `toml:"index"`
 	Token string `toml:"token"`
+	// MinPublishAge holds back versions published more recently.
+	MinPublishAge string `toml:"min-publish-age"`
 	// CredentialProvider is a string ("cargo:token") or an array of the
 	// program and its arguments.
 	CredentialProvider any `toml:"credential-provider"`
@@ -38,7 +40,11 @@ type configFile struct {
 	Registry   struct {
 		Default                   string   `toml:"default"`
 		GlobalCredentialProviders []string `toml:"global-credential-providers"`
+		GlobalMinPublishAge       string   `toml:"global-min-publish-age"`
 	} `toml:"registry"`
+	// Patch and Paths change where Cargo takes packages from.
+	Patch map[string]any `toml:"patch"`
+	Paths []string       `toml:"paths"`
 	// CredentialAlias values are strings or arrays, as credential-provider.
 	CredentialAlias map[string]any `toml:"credential-alias"`
 	HTTP            struct {
@@ -91,6 +97,9 @@ type cargoConfig struct {
 	cainfo string
 	// incompatibleRustVersions is resolver.incompatible-rust-versions.
 	incompatibleRustVersions string
+	// lockBlocker is a setting that stops guget writing Cargo.lock: a
+	// [patch] or paths override, a min-publish-age.
+	lockBlocker string
 	// origin records the file each registry, source, and registry.default
 	// came from, for Registries; keys are "registries.NAME",
 	// "source.NAME", and "registry.default".
@@ -364,6 +373,19 @@ func (c *cargoConfig) apply(f configFile, path string, user bool) {
 	}
 	if f.Resolver.IncompatibleRustVersions != "" {
 		c.incompatibleRustVersions = f.Resolver.IncompatibleRustVersions
+	}
+	switch {
+	case len(f.Patch) > 0:
+		c.lockBlocker = path + " has a [patch] table"
+	case len(f.Paths) > 0:
+		c.lockBlocker = path + " sets paths overrides"
+	case f.Registry.GlobalMinPublishAge != "":
+		c.lockBlocker = "a min-publish-age is set"
+	}
+	for _, r := range f.Registries {
+		if r.MinPublishAge != "" {
+			c.lockBlocker = "a min-publish-age is set"
+		}
 	}
 }
 

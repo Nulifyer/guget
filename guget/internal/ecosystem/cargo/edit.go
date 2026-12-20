@@ -17,15 +17,33 @@ import (
 // declared requirement, with a Cargo.lock that resolves the crate, it is
 // cargo update's own move (lockfileMove), which changes only Cargo.lock.
 // Otherwise it is a manifest edit (editVersion).
+//
+// With a Cargo.lock, the update also names what moves in it (Update.Lock),
+// which guget writes itself (WriteLock): cargo update's move, or the
+// version a manifest edit writes. The cargo command stays the fallback
+// for a lockfile guget leaves to Cargo.
 func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, dep int, version string) (ecosystem.Update, error) {
 	if commands, ok := lockfileMove(project, dep, version); ok {
-		return ecosystem.Update{Commands: commands}, nil
+		u := ecosystem.Update{Commands: commands}
+		if nativeLock(project) {
+			u.Lock = []ecosystem.LockMove{{Name: project.Dependencies[dep].Name, Version: version, Refresh: true}}
+		}
+		return u, nil
 	}
 	change, err := a.editVersion(project, dep, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	u := ecosystem.Update{Changes: []edit.Change{change}}
+	if nativeLock(project) {
+		u.Lock = []ecosystem.LockMove{{Name: project.Dependencies[dep].Name, Version: version}}
+	}
+	return u, nil
+}
+
+// nativeLock reports whether guget writes project's lockfile itself.
+func nativeLock(project ecosystem.Project) bool {
+	return project.Lockfile != "" && filepath.Base(project.Lockfile) == "Cargo.lock"
 }
 
 // lockfileMove is "cargo update -p name@resolved --precise version", run in
