@@ -1,0 +1,527 @@
+package pypi
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/toml"
+)
+
+// uvLockFile is the part of uv.lock guget writes: one project, its
+// packages from one index, no forks. parseUVLock refuses anything else,
+// and renderUVLock writes it back as uv does.
+type uvLockFile struct {
+	version, revision int
+	requiresPython    string
+	packages          []*uvLockEntry
+}
+
+// uvLockEntry is one [[package]] of uv.lock.
+type uvLockEntry struct {
+	name, version string
+	// source is the registry URL, or the path of a local project, which
+	// sourceKind ("registry", "virtual", "editable") says.
+	sourceKind, source string
+	deps               []uvLockDepEntry
+	optional           []uvLockGroup // [package.optional-dependencies]
+	dev                []uvLockGroup // [package.dev-dependencies]
+	sdist              *uvLockDist
+	wheels             []uvLockDist
+	// meta is [package.metadata], for a local project.
+	meta *uvLockMeta
+}
+
+type uvLockDepEntry struct {
+	name   string
+	extras []string
+	marker string
+}
+
+type uvLockGroup struct {
+	name string
+	deps []uvLockDepEntry
+}
+
+type uvLockDist struct {
+	url, hash string
+	size      int64 // -1 when unknown
+	uploaded  string
+}
+
+// uvLockMeta is a local project's [package.metadata]: its requirements as
+// declared.
+type uvLockMeta struct {
+	requiresDist  []uvLockReq
+	providesExtra []string
+	hasProvides   bool
+	requiresDev   []uvLockReqGroup
+}
+
+type uvLockReq struct {
+	name      string
+	extras    []string
+	marker    string
+	specifier string
+}
+
+type uvLockReqGroup struct {
+	name string
+	reqs []uvLockReq
+}
+
+// errUVLockForm is a uv.lock guget does not write.
+var errUVLockForm = errors.New("uv.lock has entries guget does not write")
+
+// parseUVLock reads uv.lock into the form renderUVLock writes. Keys and
+// tables it does not know fail with why.
+func parseUVLock(data []byte) (*uvLockFile, string, error) {
+	var doc map[string]any
+	if err := toml.Decode(data, &doc); err != nil {
+		return nil, "", err
+	}
+	f := &uvLockFile{}
+	for k, v := range doc {
+		switch k {
+		case "version":
+			f.version = intOf(v)
+		case "revision":
+			f.revision = intOf(v)
+		case "requires-python":
+			f.requiresPython, _ = v.(string)
+		case "package":
+		case "resolution-markers":
+			return nil, "uv.lock forks the resolution by environment", nil
+		case "manifest":
+			return nil, "uv.lock has a [manifest] (workspace, constraints or overrides)", nil
+		case "options":
+			return nil, "uv.lock has resolver [options]", nil
+		case "supported-markers", "required-markers", "conflicts":
+			return nil, "uv.lock limits the environments it resolves", nil
+		default:
+			return nil, "uv.lock has a " + k + " entry guget does not write", nil
+		}
+	}
+	if f.version != 1 {
+		return nil, "uv.lock version " + strconv.Itoa(f.version) + " is not one guget writes", nil
+	}
+	pkgs, _ := doc["package"].([]any)
+	for _, raw := range pkgs {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return nil, errUVLockForm.Error(), nil
+		}
+		e, why := parseUVLockEntry(m)
+		if why != "" {
+			return nil, why, nil
+		}
+		f.packages = append(f.packages, e)
+	}
+	return f, "", nil
+}
+
+func intOf(v any) int {
+	switch n := v.(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	}
+	return -1
+}
+
+func parseUVLockEntry(m map[string]any) (*uvLockEntry, string) {
+	e := &uvLockEntry{}
+	bad := errUVLockForm.Error()
+	for k, v := range m {
+		switch k {
+		case "name":
+			e.name, _ = v.(string)
+		case "version":
+			e.version, _ = v.(string)
+		case "source":
+			src, ok := v.(map[string]any)
+			if !ok || len(src) != 1 {
+				return nil, bad
+			}
+			for kind, val := range src {
+				s, ok := val.(string)
+				if !ok {
+					return nil, bad
+				}
+				switch kind {
+				case "registry", "virtual", "editable":
+					e.sourceKind, e.source = kind, s
+				case "git", "url", "path", "directory":
+					return nil, e.name + " comes from a " + kind + " source"
+				default:
+					return nil, bad
+				}
+			}
+		case "dependencies":
+			deps, ok := parseUVLockDeps(v)
+			if !ok {
+				return nil, bad
+			}
+			e.deps = deps
+		case "optional-dependencies", "dev-dependencies":
+			groups, ok := parseUVLockGroups(v)
+			if !ok {
+				return nil, bad
+			}
+			if k == "dev-dependencies" {
+				e.dev = groups
+			} else {
+				e.optional = groups
+			}
+		case "sdist":
+			d, ok := parseUVLockDist(v)
+			if !ok {
+				return nil, bad
+			}
+			e.sdist = &d
+		case "wheels":
+			list, ok := v.([]any)
+			if !ok {
+				return nil, bad
+			}
+			for _, w := range list {
+				d, ok := parseUVLockDist(w)
+				if !ok {
+					return nil, bad
+				}
+				e.wheels = append(e.wheels, d)
+			}
+		case "metadata":
+			meta, ok := parseUVLockMeta(v)
+			if !ok {
+				return nil, bad
+			}
+			e.meta = meta
+		default:
+			return nil, bad
+		}
+	}
+	if e.name == "" || e.sourceKind == "" {
+		return nil, bad
+	}
+	return e, ""
+}
+
+func stringList(v any) ([]string, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	var out []string
+	for _, x := range list {
+		s, ok := x.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+func parseUVLockDeps(v any) ([]uvLockDepEntry, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	var out []uvLockDepEntry
+	for _, x := range list {
+		m, ok := x.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		var d uvLockDepEntry
+		for k, v := range m {
+			switch k {
+			case "name":
+				d.name, ok = v.(string)
+			case "extra":
+				d.extras, ok = stringList(v)
+			case "marker":
+				d.marker, ok = v.(string)
+			default:
+				// version and source name one of several versions.
+				return nil, false
+			}
+			if !ok {
+				return nil, false
+			}
+		}
+		out = append(out, d)
+	}
+	return out, true
+}
+
+func parseUVLockGroups(v any) ([]uvLockGroup, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	var out []uvLockGroup
+	for name, raw := range m {
+		deps, ok := parseUVLockDeps(raw)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, uvLockGroup{name, deps})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out, true
+}
+
+func parseUVLockDist(v any) (uvLockDist, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return uvLockDist{}, false
+	}
+	d := uvLockDist{size: -1}
+	for k, v := range m {
+		switch k {
+		case "url":
+			d.url, ok = v.(string)
+		case "hash":
+			d.hash, ok = v.(string)
+		case "size":
+			n, isInt := v.(int64)
+			d.size, ok = n, isInt
+		case "upload-time":
+			d.uploaded, ok = v.(string)
+		default:
+			return uvLockDist{}, false
+		}
+		if !ok {
+			return uvLockDist{}, false
+		}
+	}
+	return d, d.url != ""
+}
+
+func parseUVLockReqs(v any) ([]uvLockReq, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	var out []uvLockReq
+	for _, x := range list {
+		m, ok := x.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		var r uvLockReq
+		for k, v := range m {
+			switch k {
+			case "name":
+				r.name, ok = v.(string)
+			case "extras":
+				r.extras, ok = stringList(v)
+			case "marker":
+				r.marker, ok = v.(string)
+			case "specifier":
+				r.specifier, ok = v.(string)
+			default:
+				return nil, false
+			}
+			if !ok {
+				return nil, false
+			}
+		}
+		out = append(out, r)
+	}
+	return out, true
+}
+
+func parseUVLockMeta(v any) (*uvLockMeta, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	meta := &uvLockMeta{}
+	for k, v := range m {
+		switch k {
+		case "requires-dist":
+			meta.requiresDist, ok = parseUVLockReqs(v)
+		case "provides-extras":
+			meta.providesExtra, ok = stringList(v)
+			meta.hasProvides = true
+		case "requires-dev":
+			groups, isMap := v.(map[string]any)
+			if !isMap {
+				return nil, false
+			}
+			for name, raw := range groups {
+				reqs, ok := parseUVLockReqs(raw)
+				if !ok {
+					return nil, false
+				}
+				meta.requiresDev = append(meta.requiresDev, uvLockReqGroup{name, reqs})
+			}
+			sort.Slice(meta.requiresDev, func(i, j int) bool { return meta.requiresDev[i].name < meta.requiresDev[j].name })
+		default:
+			return nil, false
+		}
+		if !ok {
+			return nil, false
+		}
+	}
+	return meta, true
+}
+
+// renderUVLock writes f as uv does.
+func renderUVLock(f *uvLockFile) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "version = %d\nrevision = %d\nrequires-python = %s\n", f.version, f.revision, tomlString(f.requiresPython))
+	for _, p := range f.packages {
+		b.WriteString("\n[[package]]\n")
+		fmt.Fprintf(&b, "name = %s\n", tomlString(p.name))
+		if p.version != "" {
+			fmt.Fprintf(&b, "version = %s\n", tomlString(p.version))
+		}
+		fmt.Fprintf(&b, "source = { %s = %s }\n", p.sourceKind, tomlString(p.source))
+		if len(p.deps) > 0 {
+			b.WriteString("dependencies = [\n")
+			for _, d := range p.deps {
+				b.WriteString("    " + renderUVLockDep(d) + ",\n")
+			}
+			b.WriteString("]\n")
+		}
+		if p.sdist != nil {
+			b.WriteString("sdist = " + renderUVLockDist(*p.sdist) + "\n")
+		}
+		if len(p.wheels) > 0 {
+			b.WriteString("wheels = [\n")
+			for _, w := range p.wheels {
+				b.WriteString("    " + renderUVLockDist(w) + ",\n")
+			}
+			b.WriteString("]\n")
+		}
+		for _, section := range []struct {
+			table  string
+			groups []uvLockGroup
+		}{{"optional-dependencies", p.optional}, {"dev-dependencies", p.dev}} {
+			if len(section.groups) == 0 {
+				continue
+			}
+			b.WriteString("\n[package." + section.table + "]\n")
+			for _, g := range section.groups {
+				b.WriteString(tomlKey(g.name) + " = [\n")
+				for _, d := range g.deps {
+					b.WriteString("    " + renderUVLockDep(d) + ",\n")
+				}
+				b.WriteString("]\n")
+			}
+		}
+		if m := p.meta; m != nil && (len(m.requiresDist) > 0 || m.hasProvides || len(m.requiresDev) > 0) {
+			b.WriteString("\n[package.metadata]\n")
+			if len(m.requiresDist) > 0 {
+				b.WriteString("requires-dist = " + renderUVLockReqs(m.requiresDist) + "\n")
+			}
+			if m.hasProvides {
+				b.WriteString("provides-extras = " + inlineStrings(m.providesExtra) + "\n")
+			}
+			if len(m.requiresDev) > 0 {
+				b.WriteString("\n[package.metadata.requires-dev]\n")
+				for _, g := range m.requiresDev {
+					b.WriteString(tomlKey(g.name) + " = " + renderUVLockReqs(g.reqs) + "\n")
+				}
+			}
+		}
+	}
+	return b.String()
+}
+
+func renderUVLockDep(d uvLockDepEntry) string {
+	s := "{ name = " + tomlString(d.name)
+	if len(d.extras) > 0 {
+		s += ", extra = " + inlineStrings(d.extras)
+	}
+	if d.marker != "" {
+		s += ", marker = " + tomlString(d.marker)
+	}
+	return s + " }"
+}
+
+func renderUVLockDist(d uvLockDist) string {
+	s := "{ url = " + tomlString(d.url)
+	if d.hash != "" {
+		s += ", hash = " + tomlString(d.hash)
+	}
+	if d.size >= 0 {
+		s += ", size = " + strconv.FormatInt(d.size, 10)
+	}
+	if d.uploaded != "" {
+		s += ", upload-time = " + tomlString(d.uploaded)
+	}
+	return s + " }"
+}
+
+func renderUVLockReq(r uvLockReq) string {
+	s := "{ name = " + tomlString(r.name)
+	if len(r.extras) > 0 {
+		s += ", extras = " + inlineStrings(r.extras)
+	}
+	if r.marker != "" {
+		s += ", marker = " + tomlString(r.marker)
+	}
+	if r.specifier != "" {
+		s += ", specifier = " + tomlString(r.specifier)
+	}
+	return s + " }"
+}
+
+// renderUVLockReqs is one inline line for a single requirement, else one
+// requirement a line.
+func renderUVLockReqs(reqs []uvLockReq) string {
+	switch len(reqs) {
+	case 0:
+		return "[]"
+	case 1:
+		return "[" + renderUVLockReq(reqs[0]) + "]"
+	}
+	var b strings.Builder
+	b.WriteString("[\n")
+	for _, r := range reqs {
+		b.WriteString("    " + renderUVLockReq(r) + ",\n")
+	}
+	b.WriteString("]")
+	return b.String()
+}
+
+func inlineStrings(list []string) string {
+	parts := make([]string, len(list))
+	for i, s := range list {
+		parts[i] = tomlString(s)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// tomlString is s as a TOML basic string. Lockfile values guget writes
+// hold no quote, backslash, or control character (plainTOML).
+func tomlString(s string) string { return `"` + s + `"` }
+
+// tomlKey is a bare key when s allows one, else a quoted key.
+func tomlKey(s string) string {
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return tomlString(s)
+		}
+	}
+	return s
+}
+
+// plainTOML reports whether s is written the same as a basic string by
+// every TOML writer: no quote, backslash, or control character.
+func plainTOML(s string) bool {
+	for _, c := range s {
+		if c == '"' || c == '\\' || c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}

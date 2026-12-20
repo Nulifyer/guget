@@ -150,15 +150,28 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 // inside the declared requirement is the tool's own one-package update
 // (lockfileMove), which changes only the lockfile. Every other update is a
 // manifest edit (editVersion). It asks no index.
+//
+// When guget writes the project's lockfile itself (uv.lock), the update
+// also names what moves in it (Update.Lock): the tool's own move, or the
+// version a manifest edit writes. The tool's command stays the fallback
+// for a lockfile guget leaves to the tool.
 func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	if commands, ok := a.lockfileMove(project, index, version); ok {
-		return ecosystem.Update{Commands: commands}, nil
+		u := ecosystem.Update{Commands: commands}
+		if nativeLock(project) {
+			u.Lock = []ecosystem.LockMove{{Name: project.Dependencies[index].Name, Version: version, Refresh: true}}
+		}
+		return u, nil
 	}
 	change, err := a.editVersion(project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	u := ecosystem.Update{Changes: []edit.Change{change}}
+	if d := project.Dependencies[index]; nativeLock(project) && d.Via == "" {
+		u.Lock = []ecosystem.LockMove{{Name: d.Name, Version: version}}
+	}
+	return u, nil
 }
 
 // lockfileMove is the lockfile tool's update of one package, run in the

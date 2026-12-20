@@ -1,0 +1,62 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "rich" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rich", specifier = ">=13.7.0" }]
+
+[[package]]
+name = "markdown-it-py"
+version = "3.0.0"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "mdurl" },
+]
+wheels = [
+    { url = "http://index.test/files/markdown_it_py-3.0.0-py3-none-any.whl", hash = "sha256:125e8c0e1040c4c1c762cfd6486a0e8ca3fe5fbad28cf831a5b2084bcba14905", size = 932, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "mdurl"
+version = "0.1.2"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:4e2e7baf49894838eaaa77fa6bda14fed7b2b0d03a6fd35309d0c9c95ff44cca", size = 795, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "pygments"
+version = "2.17.2"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/Pygments-2.17.2-py3-none-any.whl", hash = "sha256:b3e93e46cda4ea9a34d679a9fc8c879aa1e2f7a8ec22cd581cae1ebe8a231adc", size = 882, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "rich"
+version = "13.7.1"
+source = { registry = "http://index.test/simple/" }
+dependencies = [
+    { name = "markdown-it-py" },
+    { name = "pygments" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
+]
+wheels = [
+    { url = "http://index.test/files/rich-13.7.1-py3-none-any.whl", hash = "sha256:84c4a51c1004ba29925111c6428b315c6e85c6d3b611332898f55be7687924c9", size = 873, upload-time = "2024-01-01T12:00:00Z" },
+]
+
+[[package]]
+name = "typing-extensions"
+version = "4.10.0"
+source = { registry = "http://index.test/simple/" }
+wheels = [
+    { url = "http://index.test/files/typing_extensions-4.10.0-py3-none-any.whl", hash = "sha256:9d0a447b2fe82da090672f5d48656ae4ea06cf10d33d9d6c1a38a30ddcef01a6", size = 888, upload-time = "2024-01-01T12:00:00Z" },
+]

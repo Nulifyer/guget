@@ -1,0 +1,249 @@
+package pypi
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// lockScenario is one lockfile change the oracle records with the real
+// tool and the writer replays: the tool locks manifest against stage 0 of
+// the index, then, against stage 1, locks after (the manifest edit) with
+// the moves (uv lock --upgrade-package name==version for a Refresh move).
+type lockScenario struct {
+	name     string
+	stages   []map[string][]lockRelease
+	manifest string
+	after    string // "" keeps manifest
+	moves    []ecosystem.LockMove
+	// refuse is the writer's why, for a change it leaves to the tool.
+	refuse string
+}
+
+const lockDemo = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\n"
+
+// lockBase is the package set most scenarios start from.
+func lockBase() map[string][]lockRelease {
+	return map[string][]lockRelease{
+		"requests": {
+			{version: "2.30.0", requires: []string{"idna>=2.5", "urllib3<3,>=1.21.1", "certifi>=2017.4.17", `PySocks!=1.5.7,>=1.5.6; extra == "socks"`}, sdist: true, python: ">=3.7", day: 1},
+			{version: "2.31.0", requires: []string{"idna>=2.5", "urllib3<3,>=1.21.1", "certifi>=2017.4.17", `PySocks!=1.5.7,>=1.5.6; extra == "socks"`}, sdist: true, python: ">=3.7", day: 30, micro: 123456},
+		},
+		"idna":               {{version: "3.6", sdist: true, day: 2}, {version: "3.7", python: ">=3.5", day: 40, micro: 100000}},
+		"urllib3":            {{version: "2.2.1", python: ">=3.8", wheels: []string{"py3-none-any"}, sdist: true, day: 5, micro: 120000}},
+		"certifi":            {{version: "2024.2.2", day: 6, micro: 1000}},
+		"PySocks":            {{version: "1.7.1", wheels: []string{"py27-none-any", "py3-none-any"}, sdist: true}},
+		"rich":               {{version: "13.7.0", requires: []string{"markdown-it-py>=2.2.0", "pygments<3.0.0,>=2.13.0", `typing-extensions<5.0,>=4.0.0; python_version < "3.11"`}}, {version: "13.7.1", requires: []string{"markdown-it-py>=2.2.0", "pygments<3.0.0,>=2.13.0", `typing-extensions<5.0,>=4.0.0; python_version < "3.11"`}}},
+		"markdown-it-py":     {{version: "3.0.0", requires: []string{"mdurl~=0.1", `pytest; extra == "testing"`}}},
+		"mdurl":              {{version: "0.1.2"}},
+		"Pygments":           {{version: "2.17.2", requires: []string{`colorama>=0.4.6; extra == "windows-terminal"`}}},
+		"typing_extensions":  {{version: "4.10.0", python: ">=3.8"}},
+		"click":              {{version: "8.1.7", requires: []string{`colorama; platform_system == "Windows"`, `importlib-metadata; python_version < "3.8"`}}},
+		"colorama":           {{version: "0.4.6", wheels: []string{"py2.py3-none-any"}, sdist: true}},
+		"importlib-metadata": {{version: "7.0.1"}},
+		"pytest":             {{version: "8.0.0", requires: []string{"iniconfig", "packaging", "pluggy<2.0,>=1.3.0", `exceptiongroup>=1.0.0rc8; python_version < "3.11"`, `tomli>=1.0.0; python_version < "3.11"`, `colorama; sys_platform == "win32"`}}},
+		"iniconfig":          {{version: "2.0.0"}},
+		"packaging":          {{version: "23.2"}, {version: "24.0"}},
+		"pluggy":             {{version: "1.4.0"}},
+		"exceptiongroup":     {{version: "1.2.0"}},
+		"tomli":              {{version: "2.0.1"}},
+		"markupsafe":         {{version: "2.1.5", wheels: []string{"cp38-cp38-manylinux_2_17_x86_64", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "cp310-cp310-manylinux_2_17_x86_64", "cp310-cp310-macosx_10_9_universal2", "cp312-cp312-musllinux_1_1_aarch64", "cp313-cp313t-win_amd64", "pp310-pypy310_pp73-manylinux_2_17_x86_64", "pp38-pypy38_pp73-win_amd64"}, sdist: true, python: ">=3.7"}},
+	}
+}
+
+// stage1 is stage 0 with new releases.
+func stage1(base map[string][]lockRelease, add map[string][]lockRelease) map[string][]lockRelease {
+	out := map[string][]lockRelease{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range add {
+		out[k] = append(append([]lockRelease(nil), out[k]...), v...)
+	}
+	return out
+}
+
+func uvScenarios() []lockScenario {
+	b := lockBase()
+	newer := stage1(b, map[string][]lockRelease{
+		"requests":           {{version: "2.32.0", requires: []string{"idna>=2.5", "urllib3<3,>=1.21.1", "certifi>=2017.4.17", "charset-normalizer<4,>=2", `PySocks!=1.5.7,>=1.5.6; extra == "socks"`}, sdist: true, python: ">=3.8", day: 60}},
+		"idna":               {{version: "3.8", day: 70}},
+		"urllib3":            {{version: "2.2.2", python: ">=3.8", sdist: true, day: 71}},
+		"certifi":            {{version: "2024.6.2", day: 72}},
+		"rich":               {{version: "14.0.0", requires: []string{"markdown-it-py>=2.2.0", "pygments<3.0.0,>=2.13.0"}}},
+		"packaging":          {{version: "24.1"}},
+		"charset-normalizer": {{version: "3.3.2", wheels: []string{"py3-none-any", "cp39-cp39-win_amd64", "cp37-cp37m-win_amd64"}}},
+	})
+	deps := func(list ...string) string {
+		if len(list) == 0 {
+			return lockDemo + "dependencies = []\n"
+		}
+		return lockDemo + "dependencies = [\n    \"" + strings.Join(list, "\",\n    \"") + "\",\n]\n"
+	}
+	two := []map[string][]lockRelease{b, newer}
+	return []lockScenario{
+		{name: "move inside range", stages: two, manifest: deps("requests>=2", "rich>=13"),
+			moves: []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
+		{name: "move to an older version than newest", stages: two, manifest: deps("idna>=3"),
+			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.7", Refresh: true}}},
+		{name: "transitive move", stages: two, manifest: deps("requests>=2"),
+			moves: []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}}},
+		{name: "two moves", stages: two, manifest: deps("requests>=2", "rich>=13"),
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}, {Name: "rich", Version: "13.7.1", Refresh: true}}},
+		{name: "manifest edit past range", stages: two, manifest: deps("requests>=2", "rich>=13,<14"), after: deps("requests>=2", "rich>=14,<15"),
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},
+		{name: "manifest edit the lock already meets", stages: two, manifest: deps("rich>=13.7.0"), after: deps("rich>=13.7.1"),
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "13.7.1"}}},
+		{name: "add a dependency", stages: two, manifest: deps("rich>=13"), after: deps("click>=8", "rich>=13"),
+			moves: []ecosystem.LockMove{{Name: "click", Version: "8.1.7"}}},
+		{name: "add with extras", stages: two, manifest: deps("rich>=13"), after: deps("requests[socks]>=2", "rich>=13"),
+			moves: []ecosystem.LockMove{{Name: "requests", Version: "2.32.0"}}},
+		{name: "remove a dependency", stages: two, manifest: deps("click>=8", "requests>=2", "rich>=13"), after: deps("click>=8", "rich>=13")},
+		{name: "remove the last dependency", stages: two, manifest: deps("rich>=13"), after: deps()},
+		{name: "groups and extras", stages: two,
+			manifest: lockDemo + "dependencies = [\"rich>=13\"]\n\n[project.optional-dependencies]\nweb = [\"requests>=2\"]\ncli = [\"click\", \"colorama; os_name == 'nt'\"]\n\n[dependency-groups]\ndev = [\"pytest>=8\"]\nlint = [\"packaging\"]\n",
+			moves:    []ecosystem.LockMove{{Name: "packaging", Version: "24.1", Refresh: true}}},
+		{name: "legacy dev-dependencies", stages: two,
+			manifest: lockDemo + "dependencies = [\"rich>=13\"]\n\n[tool.uv]\ndev-dependencies = [\"pytest>=8\"]\n",
+			moves:    []ecosystem.LockMove{{Name: "packaging", Version: "24.1", Refresh: true}}},
+		{name: "markers", stages: two,
+			manifest: deps("click", "colorama ; platform_system == 'Windows'", "tomli; python_version < '3.11'", "exceptiongroup; python_version <= '3.10' and sys_platform != 'win32'", "iniconfig; python_version >= '3.8'", "pluggy ; implementation_name == 'cpython'"),
+			moves:    []ecosystem.LockMove{{Name: "click", Version: "8.1.7", Refresh: true}}},
+		{name: "wheel tags", stages: two, manifest: deps("markupsafe", "requests"),
+			moves: []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
+		{name: "editable project", stages: two,
+			manifest: deps("requests>=2") + "\n[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n",
+			moves:    []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
+		{name: "newest needs a newer python", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
+			"idna": {{version: "3.8", day: 70}, {version: "3.9", python: ">=3.10", day: 80}},
+		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}},
+			refuse: "needs a split resolution: idna 3.9 needs a newer Python"},
+		{name: "locked below a release for a newer python", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
+			"idna":    {{version: "3.9", python: ">=3.10", day: 80}},
+			"certifi": {{version: "2024.6.2", day: 72}},
+		})}, manifest: deps("requests"), moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
+		{name: "newest is yanked or a pre-release", stages: []map[string][]lockRelease{b, stage1(b, map[string][]lockRelease{
+			"idna": {{version: "3.8", day: 70}, {version: "3.9", yanked: true, day: 80}, {version: "4.0b1", day: 81}},
+		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
+		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'"),
+			refuse: "idna has a marker guget does not resolve as uv does"},
+		{name: "move that conflicts", stages: two, manifest: deps("requests>=2", "urllib3<2.2.2"),
+			moves:  []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}},
+			refuse: "needs a full resolution: no version of urllib3 fits"},
+	}
+}
+
+// lockGolden is where a scenario's recording lives.
+func lockGolden(tool, name string) string {
+	return filepath.Join("testdata", "lockwrite", tool, strings.ReplaceAll(name, " ", "-"))
+}
+
+// indexPlaceholder stands for the index's address in recordings.
+const indexPlaceholder = "http://index.test/"
+
+// TestUVLockScenarios replays each recorded uv lock: the writer, given the
+// first lockfile, the edit, and the moves, must write what uv wrote byte
+// for byte, or refuse what the scenario says it refuses.
+func TestUVLockScenarios(t *testing.T) {
+	for _, sc := range uvScenarios() {
+		t.Run(sc.name, func(t *testing.T) { replayLockScenario(t, "uv", "uv.lock", sc) })
+	}
+}
+
+func replayLockScenario(t *testing.T, tool, lockName string, sc lockScenario) {
+	golden := lockGolden(tool, sc.name)
+	lock0, err := os.ReadFile(filepath.Join(golden, "lock0"))
+	if err != nil {
+		t.Skipf("not recorded: %v", err)
+	}
+	want, wantErr := os.ReadFile(filepath.Join(golden, "lock1"))
+	toolErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
+	x := &lockIndex{stages: sc.stages[len(sc.stages)-1:]}
+	base := serveLockIndex(t, x)
+	dir := filepath.Join(t.TempDir(), "demo")
+	manifest := filepath.Join(dir, "pyproject.toml")
+	putFile(t, manifest, sc.manifest)
+	lockfile := filepath.Join(dir, lockName)
+	putFile(t, lockfile, strings.ReplaceAll(string(lock0), indexPlaceholder, base))
+	a := New(Options{Index: base + "simple/", Env: func(string) string { return "" },
+		Home: filepath.Join(dir, "..", "home"), SystemConfigDir: filepath.Join(dir, "..", "etc"), GOOS: "linux"})
+	projects, warnings := a.Load(dir, []string{manifest})
+	if len(warnings) > 0 || len(projects) != 1 {
+		t.Fatalf("load: %v %d", warnings, len(projects))
+	}
+	var changes []edit.Change
+	if sc.after != "" {
+		c, err := edit.NewChange(manifest, []byte(sc.manifest), []byte(sc.after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes = append(changes, c)
+	}
+	change, held, ok, why, err := a.WriteLock(context.Background(), lockfile, changes, sc.moves)
+	if sc.refuse != "" {
+		if ok || why != sc.refuse {
+			t.Fatalf("ok=%v why=%q err=%v, want refusal %q", ok, why, err, sc.refuse)
+		}
+		return
+	}
+	if err != nil || !ok {
+		t.Fatalf("ok=%v why=%q err=%v (uv: %s)", ok, why, err, toolErr)
+	}
+	if errors.Is(wantErr, os.ErrNotExist) {
+		t.Fatalf("uv refused but guget wrote: %s", toolErr)
+	}
+	got := lock0
+	if change.Path != "" {
+		got = []byte(strings.ReplaceAll(string(change.After), base, indexPlaceholder))
+	}
+	if string(got) != string(want) {
+		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
+	}
+}
+
+// lineDiff shows the first lines where want and got part.
+func lineDiff(want, got string) string {
+	w, g := strings.Split(want, "\n"), strings.Split(got, "\n")
+	for i := 0; i < len(w) || i < len(g); i++ {
+		var a, b string
+		if i < len(w) {
+			a = w[i]
+		}
+		if i < len(g) {
+			b = g[i]
+		}
+		if a != b {
+			lo := max(0, i-3)
+			var out strings.Builder
+			for j := lo; j < i+4; j++ {
+				if j < len(w) {
+					out.WriteString("want " + w[j] + "\n")
+				}
+			}
+			for j := lo; j < i+4; j++ {
+				if j < len(g) {
+					out.WriteString("got  " + g[j] + "\n")
+				}
+			}
+			return "line " + strconv.Itoa(i+1) + ":\n" + out.String()
+		}
+	}
+	return "equal"
+}
+
+func putFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

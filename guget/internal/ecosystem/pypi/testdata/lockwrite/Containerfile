@@ -1,0 +1,2 @@
+FROM docker.io/library/python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
+RUN pip install --no-cache-dir --disable-pip-version-check uv==0.14.0 poetry==2.5.3 pdm==2.29.8 pip-tools==7.7.0

@@ -1,0 +1,77 @@
+package pypi
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+var _ ecosystem.LockWriter = (*Adapter)(nil)
+
+// A lockFormat writes one kind of lockfile after an edit: its content
+// once the manifests read as read returns them (the edit's files, else
+// the disk), with moves made, as the format's tool would write it. held
+// lists moves it could not make, "name stays at version: why". ok is
+// false, with why, when the writer does not cover this lockfile or this
+// change of it; the lockfile is then left to the tool's restore. A writer
+// never guesses: what it does not write as the tool does, it refuses.
+type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) (after []byte, held []string, ok bool, why string, err error)
+
+// lockFormats are the writers by lockfile name.
+var lockFormats = map[string]lockFormat{
+	"uv.lock": writeUVLock,
+}
+
+// WritesLock reports whether guget writes lockfile itself.
+func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile) }
+
+func writesLock(lockfile string) bool { return lockFormats[filepath.Base(lockfile)] != nil }
+
+// nativeLock reports whether guget writes project's lockfile itself.
+func nativeLock(project ecosystem.Project) bool {
+	return project.Lockfile != "" && writesLock(project.Lockfile)
+}
+
+// WriteLock writes an existing lockfile after changes, with moves made
+// (lockFormats). It never creates one: a lockfile that is not there is
+// left to the tool.
+func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
+	write := lockFormats[filepath.Base(lockfile)]
+	if write == nil {
+		return edit.Change{}, nil, false, filepath.Base(lockfile) + " is written by its tool", nil
+	}
+	before, err := os.ReadFile(lockfile)
+	if errors.Is(err, os.ErrNotExist) {
+		return edit.Change{}, nil, false, "", nil
+	}
+	if err != nil {
+		return edit.Change{}, nil, false, "", err
+	}
+	read := func(path string) ([]byte, error) {
+		for i := len(changes) - 1; i >= 0; i-- {
+			if filepath.Clean(changes[i].Path) == filepath.Clean(path) && !changes[i].Delete {
+				return changes[i].After, nil
+			}
+		}
+		if filepath.Clean(path) == filepath.Clean(lockfile) {
+			return before, nil
+		}
+		return os.ReadFile(path)
+	}
+	after, held, ok, why, err := write(ctx, a, lockfile, read, moves)
+	if err != nil || !ok {
+		return edit.Change{}, nil, ok, why, err
+	}
+	if string(after) == string(before) {
+		return edit.Change{}, held, true, "", nil
+	}
+	change, err := edit.NewChange(lockfile, before, after)
+	if err != nil {
+		return edit.Change{}, nil, false, "", err
+	}
+	return change, held, true, "", nil
+}

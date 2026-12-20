@@ -68,6 +68,11 @@ type distFile struct {
 	// requiresPython is the file's Requires-Python (PEP 503's
 	// data-requires-python), or empty.
 	requiresPython string
+	// hashes are the file's digests by algorithm (PEP 691, or PEP 503's
+	// URL fragment).
+	hashes map[string]string
+	// size is the file's size in bytes (PEP 700), or -1.
+	size int64
 }
 
 // simpleDoc is a PEP 691 project page with PEP 700 versions and PEP 792
@@ -85,13 +90,15 @@ type simpleDoc struct {
 // simpleFile is one file of a PEP 691 page. core-metadata is PEP 714's
 // name for PEP 658's dist-info-metadata, which older indexes still send.
 type simpleFile struct {
-	Filename         string          `json:"filename"`
-	URL              string          `json:"url"`
-	Yanked           json.RawMessage `json:"yanked"`
-	CoreMetadata     json.RawMessage `json:"core-metadata"`
-	DistInfoMetadata json.RawMessage `json:"dist-info-metadata"`
-	UploadTime       string          `json:"upload-time"`
-	RequiresPython   string          `json:"requires-python"`
+	Filename         string            `json:"filename"`
+	URL              string            `json:"url"`
+	Yanked           json.RawMessage   `json:"yanked"`
+	CoreMetadata     json.RawMessage   `json:"core-metadata"`
+	DistInfoMetadata json.RawMessage   `json:"dist-info-metadata"`
+	UploadTime       string            `json:"upload-time"`
+	RequiresPython   string            `json:"requires-python"`
+	Hashes           map[string]string `json:"hashes"`
+	Size             *int64            `json:"size"`
 }
 
 // hasMetadata reads a core-metadata field: true, or a hash dictionary.
@@ -306,7 +313,10 @@ func buildPage(name, base string, doc *simpleDoc) *projectPage {
 			byVersion[key] = v
 		}
 		df := distFile{filename: f.Filename, version: key, coreMetadata: hasMetadata(f.CoreMetadata) || hasMetadata(f.DistInfoMetadata),
-			requiresPython: strings.TrimSpace(f.RequiresPython)}
+			requiresPython: strings.TrimSpace(f.RequiresPython), hashes: f.Hashes, size: -1}
+		if f.Size != nil {
+			df.size = *f.Size
+		}
 		if ref, err := url.Parse(f.URL); err == nil && baseURL != nil && f.URL != "" {
 			u := baseURL.ResolveReference(ref)
 			u.Fragment, u.RawFragment = "", ""

@@ -1,0 +1,3 @@
+Using CPython 3.12.16 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because your project depends on urllib3<2.2.2 and urllib3==2.2.2, we can conclude that your project's requirements are unsatisfiable.

@@ -35,6 +35,11 @@ func parseSimpleHTML(body []byte) simpleDoc {
 				text = strings.TrimSpace(html.UnescapeString(s[end : end+close]))
 			}
 			f := simpleFile{Filename: text, URL: href, RequiresPython: attrs["data-requires-python"]}
+			if _, frag, ok := strings.Cut(href, "#"); ok {
+				if algo, digest, ok := strings.Cut(frag, "="); ok && algo != "" && digest != "" {
+					f.Hashes = map[string]string{strings.ToLower(algo): digest}
+				}
+			}
 			if f.Filename == "" {
 				f.Filename = fileNameOf(href)
 			}
