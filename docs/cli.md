@@ -205,7 +205,9 @@ package as TSV, and `--format json` gives the same rows under `nodes`. Each row
 has `id`, `ecosystem`, `kind` (`project`, `direct`, `local` for a workspace
 project that one graph references, or `package`), `name`, `version` (`null`
 for a project), `projects` (the projects whose graphs have it), and
-`requires` (the ids of what it requires). A project whose graph cannot be
+`requires` (the ids of what it requires). JSON rows add `frameworks` for a
+package that a multi-targeting project resolves in only some of its target
+frameworks. A project whose graph cannot be
 read is named in a warning, and the command exits 7. A package that no graph
 has gives an empty `nodes` array and a warning.
 

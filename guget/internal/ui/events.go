@@ -122,8 +122,8 @@ type Mouse struct {
 	X, Y   int
 	Button MouseButton
 	// Shift is held: a vertical wheel then scrolls sideways where the
-	// receiver supports that.
-	Shift bool
+	// receiver supports that. Ctrl and Alt are the other modifiers held.
+	Shift, Ctrl, Alt bool
 }
 type MouseEvent interface{ Mouse() Mouse }
 type MouseClick Mouse

@@ -677,28 +677,36 @@ node. With projects of several ecosystems, each ecosystem is drawn in a band
 of its own under a rule with its name, and the line under the drawing names
 the cursor's ecosystem.
 
-A graph that fits the screen opens whole. A larger one opens on the selected
-package with what is two steps from it each way: what requires it on the
-left and what it requires on the right. The cursor's lines are heavy, and the
-line under the drawing names the package and counts what requires it and what
-it requires. Names are drawn whole; pan to see what is off the screen.
+The graph opens whole, with the cursor on the selected package. One of more
+than 1,500 packages opens on the selected package with what is two steps
+from it each way: what requires it on the left and what it requires on the
+right. The cursor's lines are heavy, and the line under the drawing names the
+package and counts what requires it and what it requires. A package that a
+multi-targeting project resolves in only some of its target frameworks is
+marked with them, such as `net8.0 only`. Names are drawn whole; pan to see
+what is off the screen.
 
 | Key | In the graph |
 | --- | --- |
 | `↑↓←→`, `hjkl` | Move to the next package; left and right follow the lines |
 | `Enter` | Focus on the package: it and what is the shown number of steps from it |
-| `+`, `-` | Show more or fewer steps around the focused package, with no limit |
+| `+`, `-` | Show more or fewer steps around the focused package, with no limit; `+` stops once all that is linked to it shows |
+| `w` | Show the whole graph |
 | `Shift`, `Ctrl` or `Alt`+arrows, `HJKL` | Pan the drawing without moving the cursor |
 | `PgUp`, `PgDn`, `Home`, `End` | Pan a screen up or down, or to the left or right edge |
 | `c` | Center the drawing on the cursor |
-| `/` | Find a package by name |
+| `/` | Find a package by name; finding again goes on to the next match |
 | `n`, `N` | Go to the next or previous vulnerable package |
 | `Esc` | Go back to the previous view; in the first view, close |
-| `q` | Close |
+| `q`, `[×]` | Close |
+
+A jump with `/` or `n` to a package outside the view opens a focus on it,
+which the next jump replaces, so one `Esc` goes back past all of them.
 
 With the mouse, drag to pan, the way a map pans. Click a package to select
 it, and click it again to focus on it. The wheel scrolls up and down;
-`Shift`+wheel or a sideways wheel scrolls left and right.
+`Shift`, `Ctrl` or `Alt`+wheel, or a sideways wheel, scrolls left and right.
+Some terminals keep `Shift`+wheel for themselves.
 
 A .NET project's graph comes from the `project.assets.json` its last restore
 wrote, so it needs a restore first; `r` restores it. Other ecosystems read the

@@ -79,3 +79,38 @@ func TestGraphEstimateFailsWhenNothingCanBeLookedUp(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A package whose requirers ask for versions no one version satisfies has
+// none, rather than the newest; a package dropped late takes what only it
+// required with it.
+func TestGraphEstimateConflictsAndLateDrops(t *testing.T) {
+	index := map[string][]release{
+		"a":      {{version: "1.0", requires: []string{"shared<2"}}},
+		"b":      {{version: "1.0", requires: []string{"shared>=2,<3"}}},
+		"shared": {{version: "1.0"}, {version: "2.0"}, {version: "3.0"}},
+		"top":    {{version: "1.0"}, {version: "2.0", requires: []string{"mid"}}},
+		"mid":    {{version: "1.0", requires: []string{"leaf"}}},
+		"leaf":   {{version: "1.0"}},
+		"pin":    {{version: "1.0", requires: []string{"deep"}}},
+		"deep":   {{version: "1.0", requires: []string{"top<2"}}},
+	}
+	a, p, _ := assessed(t, context.Background(), newWheelIndex(t, index), http.NotFoundHandler(), map[string]string{
+		"requirements.txt": "a\nb\ntop\npin\n",
+	}, "requirements.txt")
+	g, err := a.Graph(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := flatGraph(g)
+	got := strings.Join(nodes, ",")
+	for _, want := range []string{"*top 1.0", "deep 1.0"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("nodes %q lack %q", nodes, want)
+		}
+	}
+	for _, gone := range []string{"mid", "leaf", "shared 3.0", "shared 2.0", "shared 1.0"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("nodes %q have %q", nodes, gone)
+		}
+	}
+}

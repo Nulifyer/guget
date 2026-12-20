@@ -67,6 +67,9 @@ type graphRow struct {
 	Projects []string `json:"projects"`
 	// Requires are the ids of the nodes this one requires.
 	Requires []int `json:"requires"`
+	// Frameworks are the target frameworks that resolve the node, when a
+	// multi-targeting project resolves it in only some.
+	Frameworks []string `json:"frameworks,omitempty"`
 }
 
 type graphDocument struct {
@@ -203,7 +206,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		}
 		for _, orig := range view.Orig {
 			n := src.nodes[orig]
-			row := graphRow{ID: orig, Ecosystem: string(n.ecosystem), Kind: n.kind, Name: n.name, Projects: []string{}, Requires: requires[orig]}
+			row := graphRow{ID: orig, Ecosystem: string(n.ecosystem), Kind: n.kind, Name: n.name, Projects: []string{}, Requires: requires[orig], Frameworks: n.frameworks}
 			if row.Requires == nil {
 				row.Requires = []int{}
 			}

@@ -268,7 +268,7 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 		{Name: "Microsoft.Extensions.DependencyInjection.Abstractions", Version: "8.0.5", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
 		{Name: "Microsoft.Extensions.Configuration.Abstractions", Version: "9.0.1"},
 	}}
-	gv := newGraphView(projectGraphModel(graph, ecosystem.NuGet), -1, m.graphWidth())
+	gv := newGraphView(projectGraphModel(graph, ecosystem.NuGet), -1)
 	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, graph: gv})
 	// Names are drawn whole: what does not fit is a pan away.
 	frame := text.Strip(m.depTree.Render())

@@ -1071,7 +1071,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		selected = row.eco.Dep.Name
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
-	root, width := m.projectDir, m.graphWidth()
+	root := m.projectDir
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1089,7 +1089,7 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if selected != "" {
 			start = src.find(selected)
 		}
-		gv := newGraphView(src, start, width)
+		gv := newGraphView(src, start)
 		gv.base, gv.root = ecoProjectName(p), root
 		if g.Approximate {
 			gv.base += " · approximate"
@@ -1138,7 +1138,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 	for i, p := range projects {
 		files[i] = filepath.ToSlash(m.relativePath(p.project.Manifest))
 	}
-	root, width := m.projectDir, m.graphWidth()
+	root := m.projectDir
 	return func() ui.Event {
 		gps := make([]graphProject, len(projects))
 		var wg sync.WaitGroup
@@ -1170,7 +1170,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 				}
 			}
 		}
-		gv := newGraphView(src, start, width)
+		gv := newGraphView(src, start)
 		gv.base, gv.root = "All Projects", root
 		for _, gp := range gps {
 			if gp.unread {
@@ -1225,10 +1225,6 @@ func (m *App) selectedPackageRow() (packageRow, bool) {
 	}
 	return packageRow{}, false
 }
-
-// graphWidth is the width T's drawing takes: the screen's, less the
-// overlay's frame.
-func (m *App) graphWidth() int { return max(20, m.ctx.Width-4-6) }
 
 // noPackagesMsg is T's answer for a graph without packages.
 func noPackagesMsg(requestID int) ecoTreeReadyMsg {

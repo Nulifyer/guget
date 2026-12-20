@@ -188,7 +188,7 @@ func Focus(g *Graph, node, hops, limit int) *View {
 	walk := func(adj [][]int) (dist map[int]int, beyond int, capped bool) {
 		dist = map[int]int{node: 0}
 		frontier := []int{node}
-		for d := 1; d <= hops; d++ {
+		for d := 1; d <= hops && len(frontier) > 0; d++ {
 			var next []int
 			for _, a := range frontier {
 				for _, b := range adj[a] {

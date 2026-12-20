@@ -330,7 +330,7 @@ func decodeInput(event term.InputMsg) Event {
 	case term.MouseMsg:
 		buttons := map[term.MouseButton]MouseButton{term.MouseButtonLeft: MouseLeft, term.MouseButtonMiddle: MouseMiddle, term.MouseButtonRight: MouseRight, term.MouseButtonWheelUp: MouseWheelUp, term.MouseButtonWheelDown: MouseWheelDown, term.MouseButtonWheelLeft: MouseWheelLeft, term.MouseButtonWheelRight: MouseWheelRight}
 		button, ok := buttons[e.Button]
-		m := Mouse{e.X - 1, e.Y - 1, button, e.Shift}
+		m := Mouse{X: e.X - 1, Y: e.Y - 1, Button: button, Shift: e.Shift, Ctrl: e.Ctrl, Alt: e.Alt}
 		switch e.Action {
 		case term.MouseActionRelease:
 			return MouseRelease(m)

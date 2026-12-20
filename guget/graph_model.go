@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -34,11 +35,25 @@ type graphModelNode struct {
 	// in are the workspace graph's projects that have the node: the
 	// indexes of their project nodes. Nil in one project's graph.
 	in []int
+	// frameworks are the target frameworks that resolve the node, when
+	// a multi-targeting project resolves it in only some of its own; nil
+	// when every project that has it resolves it in all.
+	frameworks []string
+}
+
+// partialFrameworks are the target frameworks that resolve n, when
+// they are not all of the graph's (all); nil otherwise.
+func partialFrameworks(all []string, n ecosystem.GraphNode) []string {
+	if len(n.Frameworks) == 0 || len(n.Frameworks) >= len(all) {
+		return nil
+	}
+	return slices.Sorted(slices.Values(n.Frameworks))
 }
 
 // projectGraphModel is one project's resolved graph.
 func projectGraphModel(g ecosystem.Graph, id ecosystem.ID) graphModel {
 	var src graphModel
+	all := g.Frameworks()
 	for i, n := range g.Nodes {
 		kind := graphKindPackage
 		switch {
@@ -47,7 +62,7 @@ func projectGraphModel(g ecosystem.Graph, id ecosystem.ID) graphModel {
 		case n.Direct:
 			kind = graphKindDirect
 		}
-		src.add(graphModelNode{name: n.Name, version: n.ShownVersion(), ecosystem: id, kind: kind}, n.Direct)
+		src.add(graphModelNode{name: n.Name, version: n.ShownVersion(), ecosystem: id, kind: kind, frameworks: partialFrameworks(all, n)}, n.Direct)
 		for _, e := range n.Requires {
 			if e.Node >= 0 && e.Node < len(g.Nodes) && e.Node != i {
 				src.draw.Edges = append(src.draw.Edges, [2]int{i, e.Node})
@@ -109,6 +124,7 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 			continue
 		}
 		g := project.graph
+		all := g.Frameworks()
 		at := make([]int, len(g.Nodes))
 		for i, n := range g.Nodes {
 			at[i] = -1
@@ -138,6 +154,24 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 		}
 		for i, n := range g.Nodes {
 			node := &src.nodes[at[i]]
+			if node.kind != graphKindProject {
+				// A package some project resolves in all its frameworks
+				// is not limited to some.
+				partial := partialFrameworks(all, n)
+				switch {
+				case len(node.in) == 0:
+					node.frameworks = partial
+				case partial == nil:
+					node.frameworks = nil
+				case node.frameworks != nil:
+					for _, f := range partial {
+						if !slices.Contains(node.frameworks, f) {
+							node.frameworks = append(node.frameworks, f)
+						}
+					}
+					slices.Sort(node.frameworks)
+				}
+			}
 			if len(node.in) == 0 || node.in[len(node.in)-1] != p {
 				node.in = append(node.in, p)
 			}

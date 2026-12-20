@@ -31,13 +31,13 @@ func chainGraph(n int) ecosystem.Graph {
 
 // projectGraphView is T's view of one project's graph g, the cursor on
 // selected when g has it.
-func projectGraphView(g ecosystem.Graph, selected string, width int) *graphView {
+func projectGraphView(g ecosystem.Graph, selected string) *graphView {
 	src := projectGraphModel(g, ecosystem.NuGet)
 	start := -1
 	if selected != "" {
 		start = src.find(selected)
 	}
-	return newGraphView(src, start, width)
+	return newGraphView(src, start)
 }
 
 func (gv *graphView) name(i int) string { return gv.nodes[i].name }
@@ -51,18 +51,22 @@ func fixText(gv *graphView, width int) string {
 	return text.Strip(strings.Join(lines, "\n"))
 }
 
-func TestGraphViewOpensWholeWhenItFits(t *testing.T) {
-	gv := projectGraphView(chainGraph(3), "", 200)
+func TestGraphViewOpensWhole(t *testing.T) {
+	gv := projectGraphView(chainGraph(3), "")
 	if f := gv.top(); f.node != -1 {
 		t.Fatalf("opened %+v, want the whole graph", f)
 	}
 	if gv.name(gv.cursor) != "app" {
 		t.Errorf("cursor on %s, want the direct package", gv.name(gv.cursor))
 	}
+	// Wider than any screen, it still opens whole: the drawing pans.
+	if gv := projectGraphView(chainGraph(60), "lib-10"); gv.top().node != -1 || gv.layout().W < 300 {
+		t.Errorf("chain of 60 opened %+v, %d wide", gv.top(), gv.layout().W)
+	}
 }
 
-func TestGraphViewOpensAFocusWhenTooWide(t *testing.T) {
-	gv := projectGraphView(chainGraph(30), "lib-10", 60)
+func TestGraphViewOpensAFocusWhenVeryLarge(t *testing.T) {
+	gv := projectGraphView(chainGraph(graphWholeMax), "lib-10")
 	f := gv.top()
 	if f.node < 0 || gv.name(f.node) != "lib-10" || f.hops != graphDefaultHops {
 		t.Fatalf("opened %+v, want lib-10 with %d hops", f, graphDefaultHops)
@@ -74,7 +78,7 @@ func TestGraphViewOpensAFocusWhenTooWide(t *testing.T) {
 }
 
 func TestGraphViewKeys(t *testing.T) {
-	gv := projectGraphView(chainGraph(3), "", 200)
+	gv := projectGraphView(chainGraph(6), "")
 	gv.layout()
 	press := func(key string) {
 		k := ui.Key{Text: key}
@@ -119,7 +123,7 @@ func TestGraphViewKeys(t *testing.T) {
 func TestGraphMouseDragsClicksAndScrolls(t *testing.T) {
 	app := newMouseTestApp()
 	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
-	s.gv = projectGraphView(chainGraph(30), "lib-10", 40)
+	s.gv = projectGraphView(chainGraph(30), "lib-10")
 	gv := s.gv
 	lay := gv.layout()
 	gv.areaW, gv.areaH = 20, 3
@@ -157,6 +161,11 @@ func TestGraphMouseDragsClicksAndScrolls(t *testing.T) {
 	if gv.x0 != 10+graphWheelCols || gv.y0 != 10 {
 		t.Errorf("shift+wheel moved to %d,%d", gv.x0, gv.y0)
 	}
+	s.graphMouse(ui.MouseWheel(ui.Mouse{Button: ui.MouseWheelUp, Ctrl: true}))
+	if gv.x0 != 10 || gv.y0 != 10 {
+		t.Errorf("ctrl+wheel moved to %d,%d", gv.x0, gv.y0)
+	}
+	s.graphMouse(ui.MouseWheel(ui.Mouse{Button: ui.MouseWheelRight}))
 	s.graphMouse(ui.MouseWheel(ui.Mouse{Button: ui.MouseWheelLeft}))
 	if gv.x0 != 10 {
 		t.Errorf("wheel left moved x to %d", gv.x0)
@@ -227,7 +236,7 @@ func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 			t.Errorf("no edge %v in %v", want, src.draw.Edges)
 		}
 	}
-	gv := newGraphView(src, stj, 200)
+	gv := newGraphView(src, stj)
 	gv.layout()
 	if c := gv.caption(200, ""); !strings.Contains(text.Strip(c), "in 2 projects") {
 		t.Errorf("caption %q", text.Strip(c))
@@ -251,7 +260,7 @@ func TestWorkspaceGraphBandsEcosystems(t *testing.T) {
 		{name: "web", id: ecosystem.NPM, ecosystemName: "npm", graph: web},
 		{name: "api", id: ecosystem.Cargo, ecosystemName: "Cargo", graph: api},
 	})
-	gv := newGraphView(src, 0, 200)
+	gv := newGraphView(src, 0)
 	lay := gv.layout()
 	var rows []string
 	for _, cells := range lay.Render(0, 0, lay.W, lay.H, -1, graphGlyphs()) {
@@ -271,7 +280,7 @@ func TestWorkspaceGraphBandsEcosystems(t *testing.T) {
 // drawing.
 func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	initTheme("auto-dark", false)
-	gv := projectGraphView(chainGraph(3), "", 200)
+	gv := projectGraphView(chainGraph(3), "")
 	gv.layout()
 	finding := ecoTransitiveFinding{name: "shared", version: "2.0.0", severity: "high", paths: []string{"app 1.0.0 > lib-0 1.0.0 > shared 2.0.0"}}
 	gv.setVulnerable(map[int]bool{4: true}, map[int][]graphFix{4: {{file: "app/app.csproj", finding: finding}}})
@@ -293,7 +302,7 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 func TestGraphEscGoesBackThenCloses(t *testing.T) {
 	app := newMouseTestApp()
 	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
-	s.gv = projectGraphView(chainGraph(3), "", 200)
+	s.gv = projectGraphView(chainGraph(30), "lib-10")
 	s.gv.layout()
 	esc := ui.KeyPress(ui.Key{Code: ui.KeyEscape})
 	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
@@ -315,7 +324,7 @@ func TestGraphEscGoesBackThenCloses(t *testing.T) {
 
 // Shift, ctrl, or alt with an arrow pans without moving the cursor.
 func TestGraphModifiedArrowsPan(t *testing.T) {
-	gv := projectGraphView(chainGraph(30), "lib-10", 200)
+	gv := projectGraphView(chainGraph(30), "lib-10")
 	gv.layout()
 	gv.areaW, gv.areaH = 20, 3
 	cursor := gv.cursor
@@ -336,12 +345,13 @@ func TestGraphModifiedArrowsPan(t *testing.T) {
 func TestLargeGraphViewIsLaidOutOffTheEventLoop(t *testing.T) {
 	app := newMouseTestApp()
 	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
-	s.gv = projectGraphView(chainGraph(graphSyncLayout+50), "lib-5", 60)
-	old := s.gv.layout()
-	if f := s.gv.top(); f.node < 0 {
-		t.Fatalf("opened %+v, want a focus", f)
-	}
+	s.gv = projectGraphView(chainGraph(graphSyncLayout+50), "lib-5")
+	whole := s.gv.layout()
 	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+	old := s.gv.layout()
+	if f := s.gv.top(); f.node < 0 || old.View().Len() > graphSyncLayout {
+		t.Fatalf("enter opened %+v, %d packages", f, old.View().Len())
+	}
 	s.gv.stack[len(s.gv.stack)-1].hops = graphSyncLayout
 	effect := s.startLayout()
 	if effect == nil || !s.gv.laying || s.gv.layout() != old {
@@ -351,8 +361,94 @@ func TestLargeGraphViewIsLaidOutOffTheEventLoop(t *testing.T) {
 	if !ok {
 		t.Fatal("the effect did not lay the view out")
 	}
+	s.gv.follow = false
 	s.handleGraphLayout(msg)
 	if s.gv.laying || s.gv.layout() == old || s.gv.layout().View().Len() <= graphSyncLayout {
 		t.Errorf("laying %v, %d packages", s.gv.laying, s.gv.layout().View().Len())
+	}
+	// The new drawing brings the cursor into view, as the key did on the
+	// old one.
+	if !s.gv.follow {
+		t.Error("the new drawing does not follow the cursor")
+	}
+	// Going back shows the kept drawing, laid out once.
+	s.gv.back()
+	if s.gv.layout() != whole {
+		t.Error("back laid the view out again")
+	}
+}
+
+// + stops at the edge of the graph: more hops would show nothing more.
+func TestGraphHopsStopAtTheEdge(t *testing.T) {
+	gv := projectGraphView(chainGraph(3), "lib-1")
+	gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+	for range 6 {
+		gv.handleKey("+", ui.Key{Code: '+', Text: "+"})
+		gv.layout()
+	}
+	if f := gv.top(); f.hops > 4 || gv.note == "" {
+		t.Errorf("hops %d, note %q", f.hops, gv.note)
+	}
+}
+
+// / and n jumps replace the focus the last jump opened, so Esc goes back
+// past them at once; / again goes on to the next match.
+func TestGraphJumpsDoNotStack(t *testing.T) {
+	g := chainGraph(graphWholeMax)
+	g.Nodes = append(g.Nodes, ecosystem.GraphNode{Name: "shared", Version: "2.0.0"})
+	gv := projectGraphView(g, "lib-10")
+	gv.layout()
+	find := func(q string) {
+		gv.handleKey("/", ui.Key{Code: '/'})
+		gv.query = q
+		gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+		gv.layout()
+	}
+	find("lib-900")
+	find("lib-1200")
+	if len(gv.stack) != 2 || gv.name(gv.top().node) != "lib-1200" {
+		t.Fatalf("stack %+v", gv.stack)
+	}
+	find("shared")
+	first := gv.cursor
+	find("shared")
+	if gv.cursor == first || gv.name(gv.cursor) != "shared" {
+		t.Errorf("find again stayed on node %d", first)
+	}
+}
+
+// [×] closes T whatever the history; the footer names both ways out.
+func TestGraphCloseButtonCloses(t *testing.T) {
+	app := newMouseTestApp()
+	s := &app.depTree
+	s.app, s.active, s.basePct = app, true, 100
+	s.gv = projectGraphView(chainGraph(30), "lib-10")
+	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+	s.renderGraph()
+	keys := fmt.Sprint(s.graphFooterKeys())
+	if !strings.Contains(keys, "back") || !strings.Contains(keys, "close") {
+		t.Errorf("footer %s", keys)
+	}
+	s.mouseRegions[0].click(ui.MouseClick(ui.Mouse{Button: ui.MouseLeft}))
+	if s.active {
+		t.Error("[×] did not close T")
+	}
+}
+
+// A package a multi-targeting project resolves in only some of its
+// frameworks is marked with them.
+func TestGraphNamesPartialFrameworks(t *testing.T) {
+	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "App.Lib", Version: "1.0.0", Direct: true, Frameworks: []string{"net48", "net8.0"}, Requires: []ecosystem.Edge{{Node: 1}}},
+		{Name: "System.Memory", Version: "4.5.5", Frameworks: []string{"net48"}},
+	}}
+	gv := projectGraphView(g, "System.Memory")
+	gv.layout()
+	if c := text.Strip(gv.caption(200, "")); !strings.Contains(c, "net48 only") {
+		t.Errorf("caption %q", c)
+	}
+	gv.cursor = 0
+	if c := text.Strip(gv.caption(200, "")); strings.Contains(c, "only") {
+		t.Errorf("caption %q", c)
 	}
 }

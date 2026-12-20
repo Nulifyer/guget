@@ -344,6 +344,16 @@ func TestGroupsAreDrawnInBandsOfTheirOwn(t *testing.T) {
 			t.Errorf("drawing lacks %q:\n%s", want, drawn)
 		}
 	}
+	// Sideways moves stay in the cursor's band.
+	for i, nd := range g.Nodes {
+		if to := l.Move(i, 1, 0); g.Nodes[to].Group != nd.Group {
+			t.Errorf("right from %s went to %s in another band", nd.Name, g.Nodes[to].Name)
+		}
+	}
+	// Hops past the edge of the graph end the walk.
+	if v := Focus(g, web, 1<<40, 0); v.Len() != 4 || v.Before != 0 || v.After != 0 {
+		t.Errorf("focus on web: %d packages, %d before, %d after", v.Len(), v.Before, v.After)
+	}
 	if one := New(Whole(&Graph{Nodes: g.Nodes[:1], Groups: g.Groups}), Options{}); len(one.Bands) != 0 {
 		t.Errorf("one group drew bands: %+v", one.Bands)
 	}

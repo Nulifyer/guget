@@ -487,7 +487,9 @@ func (l *Layout) Move(cursor, dx, dy int) int {
 	for j := k + dx; j >= 0 && j < len(l.layers); j += dx {
 		var real []int
 		for _, c := range l.layers[j] {
-			if !l.isDummy(c) {
+			// A band's packages are a graph of their own: the cursor
+			// leaves one only up or down.
+			if !l.isDummy(c) && (!l.banded || l.group[c] == l.group[cursor]) {
 				real = append(real, c)
 			}
 		}

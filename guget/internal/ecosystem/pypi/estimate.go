@@ -190,14 +190,26 @@ func (a *Adapter) estimateGraph(ctx context.Context, project ecosystem.Project) 
 				next[key] = true
 			}
 		}
-		// A package that lost every requirer is no longer installed.
-		for key := range specs {
-			if !direct[key] && len(specs[key]) == 0 {
+		// A package that lost every requirer is no longer installed, nor
+		// is what only it required.
+		for removed := true; removed; {
+			removed = false
+			for key := range specs {
+				if direct[key] || len(specs[key]) > 0 {
+					continue
+				}
 				delete(specs, key)
 				delete(chosen, key)
 				delete(requires, key)
 				delete(failed, key)
 				delete(next, key)
+				for target := range specs {
+					if _, had := specs[target][key]; had {
+						delete(specs[target], key)
+						next[target] = true
+					}
+				}
+				removed = true
 			}
 		}
 		pending = slices.Sorted(func(yield func(string) bool) {
@@ -290,7 +302,8 @@ func applicable(requires []requirement, extras map[string]bool, python *Version)
 // estimateChoice is the newest version of page that every spec allows,
 // leaving out yanked versions, those the project's Python cannot install,
 // and those its release-age limit leaves out. When no version fits every
-// spec, the project's own requirement decides, as pip's would win.
+// spec, the project's own requirement decides, as pip's would win; a
+// package the project does not require then has none.
 //
 // limits are the constraints files' specifiers on the package, which
 // narrow every choice.
@@ -320,6 +333,9 @@ func estimateChoice(page *projectPage, name string, specs map[string]string, lim
 	}
 	if v, ok := try(func(string) bool { return true }); ok {
 		return v, true
+	}
+	if _, own := specs[""]; !own {
+		return Version{}, false
 	}
 	return try(func(from string) bool { return from == "" })
 }
