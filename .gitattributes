@@ -15,6 +15,9 @@ guget/internal/ecosystem/cargo/testdata/lockfiles/** -text
 # go.sum files go mod tidy recorded byte for byte; one keeps a CRLF go.sum.
 guget/internal/ecosystem/gomod/testdata/gosum/** -text
 
+# pnpm lockfiles recorded byte for byte.
+guget/internal/ecosystem/npm/pnpmlock/testdata/** -text
+
 # Use language-aware hunk headers when reviewing source and documentation.
 *.go diff=golang
 *.md diff=markdown

@@ -1,0 +1,631 @@
+// Package pnpmlock writes pnpm-lock.yaml (lockfile version 9.0, as pnpm 10
+// and 11 write it) after an edit, as pnpm install --lockfile-only would:
+// the parts the edit leaves alone stay as they are, and what it changes
+// is resolved as pnpm resolves it. What it does not reproduce exactly
+// (peer dependencies it would have to resolve, settings it does not
+// model) it refuses with ErrUnsupported.
+package pnpmlock
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// ErrUnsupported marks a change the writer does not write as pnpm would;
+// the error says why.
+var ErrUnsupported = errors.New("pnpm-lock.yaml is left to pnpm")
+
+func unsupported(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrUnsupported}, args...)...)
+}
+
+// Project is one project of the workspace: its directory relative to the
+// lockfile ("." for the root) and its package.json.
+type Project struct {
+	Dir      string
+	Manifest []byte
+}
+
+// Input is a lockfile and the workspace as it is after an edit.
+type Input struct {
+	Lockfile []byte
+	Projects []Project
+	// Catalogs are the workspace's catalogs: name ("default" for the
+	// catalog key) to package to spec.
+	Catalogs map[string]map[string]string
+	// Overrides are the overrides pnpm reads, in their order.
+	Overrides []Override
+	// Pins move a project's own dependency on a name to a version its
+	// spec allows, as pnpm add name@version does.
+	Pins map[string]string
+	// Major is the pnpm major that writes the lockfile.
+	Major int
+}
+
+// Override is one overrides entry: a selector ("name", "parent>name")
+// and the spec it sets.
+type Override struct {
+	Key, Spec string
+}
+
+// Result is the lockfile written.
+type Result struct {
+	Lockfile []byte
+	Changed  bool
+	Held     []string
+}
+
+const directWeight = 1000
+
+type selector struct {
+	kind   string
+	weight int
+}
+
+// prefs are the preferred versions of one package name: selector to its
+// kind and weight, in the order they were added.
+type prefs struct {
+	keys []string
+	sel  map[string]selector
+}
+
+func (p *prefs) add(key string, s selector) {
+	if p.sel == nil {
+		p.sel = map[string]selector{}
+	}
+	if _, ok := p.sel[key]; ok {
+		return
+	}
+	p.keys = append(p.keys, key)
+	p.sel[key] = s
+}
+
+func (p *prefs) clone() *prefs {
+	if p == nil {
+		return &prefs{}
+	}
+	return &prefs{keys: slices.Clone(p.keys), sel: maps.Clone(p.sel)}
+}
+
+// scope is the preferred versions a level of the tree passes to the
+// level below: its parent's, with versions added.
+type scope struct {
+	parent *scope
+	adds   map[string]map[string]selector // name -> version -> selector
+	order  map[string][]string
+}
+
+func (s *scope) with(name, version string, sel selector) {
+	if s.adds == nil {
+		s.adds = map[string]map[string]selector{}
+		s.order = map[string][]string{}
+	}
+	if s.adds[name] == nil {
+		s.adds[name] = map[string]selector{}
+	}
+	if _, ok := s.adds[name][version]; ok {
+		return
+	}
+	s.adds[name][version] = sel
+	s.order[name] = append(s.order[name], version)
+}
+
+// manifest is the part of a package.json the writer reads.
+type manifest struct {
+	Name                 string            `json:"name"`
+	Version              string            `json:"version"`
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	DependenciesMeta     json.RawMessage   `json:"dependenciesMeta"`
+	PublishConfig        struct {
+		Directory string `json:"directory"`
+	} `json:"publishConfig"`
+}
+
+var sections = []string{"dependencies", "devDependencies", "optionalDependencies"}
+
+func (m *manifest) section(name string) map[string]string {
+	switch name {
+	case "dependencies":
+		return m.Dependencies
+	case "devDependencies":
+		return m.DevDependencies
+	}
+	return m.OptionalDependencies
+}
+
+// gnode is a package in the new tree.
+type gnode struct {
+	depPath, name, version string
+	old                    *Node // its snapshot in the lockfile read, if any
+	pkg                    *Node // its packages entry, when new
+	// children are the dependencies it was given, once decided.
+	children []child
+	decided  bool
+	// how its children were decided, to compare with other ways of
+	// reaching it: kept from the lockfile, or resolved.
+	fresh bool
+}
+
+type child struct {
+	alias, depPath string
+	optional       bool
+}
+
+// edge is a dependency as one package (or project) declares it.
+type edge struct {
+	alias, spec string
+	optional    bool
+}
+
+type builder struct {
+	ctx  context.Context
+	reg  Registry
+	in   Input
+	lf   *Node
+	snap *Node // snapshots read
+	pkgs *Node // packages read
+
+	static map[string]*prefs
+
+	mu         sync.Mutex
+	packuments map[string]*packumentResult
+	manifests  map[string]*manifestResult
+
+	nodes map[string]*gnode
+	// updated are the names pnpm resolves again wherever it meets them:
+	// the names it resolved afresh (direct[i] for project i's own).
+	updated map[string]bool
+	direct  []map[string]bool
+}
+
+type packumentResult struct {
+	once sync.Once
+	doc  *Packument
+	err  error
+}
+
+type manifestResult struct {
+	once sync.Once
+	m    *Manifest
+	err  error
+}
+
+// Build writes the lockfile in.Lockfile again for the projects as they are
+// now, resolving what changed with reg.
+func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
+	if in.Major < 10 {
+		return nil, unsupported("pnpm %d is not covered (only pnpm 10 and 11)", in.Major)
+	}
+	lf, err := Parse(in.Lockfile)
+	if err != nil {
+		return nil, unsupported("%v", err)
+	}
+	if v := lf.Get("lockfileVersion"); v == nil || v.Kind != Str || v.S != "9.0" {
+		text := "unknown"
+		if v != nil {
+			text = v.S
+		}
+		return nil, unsupported("lockfile version %s (pnpm 10 and 11 write 9.0)", text)
+	}
+	if numericKey(lf) {
+		return nil, unsupported("it has a key pnpm orders as a number")
+	}
+	check := lf.Clone()
+	Sort(check)
+	again, err := Write(check)
+	if err != nil || string(again) != string(in.Lockfile) {
+		return nil, unsupported("it is not laid out as pnpm 10 and 11 write it")
+	}
+	for _, k := range lf.Keys {
+		switch k {
+		case "lockfileVersion", "settings", "importers", "packages", "snapshots", "catalogs", "overrides":
+		default:
+			return nil, unsupported("it has %s", k)
+		}
+	}
+	settings := lf.Get("settings")
+	for i, k := range settings.KeyList() {
+		v := settings.Vals[i]
+		switch {
+		case k == "autoInstallPeers" && v.Kind == Bool && v.S == "true":
+		case k == "excludeLinksFromLockfile" && v.Kind == Bool && v.S == "false":
+		default:
+			return nil, unsupported("it has the setting %s", k)
+		}
+	}
+	if settings.Len() != 2 {
+		return nil, unsupported("its settings are not pnpm's defaults")
+	}
+	b := &builder{
+		ctx: ctx, reg: reg, in: in, lf: lf,
+		snap: lf.Get("snapshots"), pkgs: lf.Get("packages"),
+		packuments: map[string]*packumentResult{}, manifests: map[string]*manifestResult{},
+	}
+	if b.snap == nil {
+		b.snap = NewMap()
+	}
+	if b.pkgs == nil {
+		b.pkgs = NewMap()
+	}
+	out, err := b.build()
+	if err != nil {
+		return nil, err
+	}
+	data, err := Write(out)
+	if errors.Is(err, errUnwritable) {
+		return nil, unsupported("a new entry has a value pnpm would escape")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lockfile)}, nil
+}
+
+// project is a workspace project read for the build.
+type project struct {
+	id  string
+	m   *manifest
+	old *Node // its importer in the lockfile read
+}
+
+func (b *builder) build() (*Node, error) {
+	importers := b.lf.Get("importers")
+	var projects []*project
+	seen := map[string]bool{}
+	for _, p := range b.in.Projects {
+		m := &manifest{}
+		if err := json.Unmarshal(p.Manifest, m); err != nil {
+			return nil, fmt.Errorf("%s/package.json: %w", p.Dir, err)
+		}
+		old := importers.Get(p.Dir)
+		if old == nil {
+			return nil, unsupported("the lockfile has no importer %s", p.Dir)
+		}
+		for i, k := range old.KeyList() {
+			if !slices.Contains(sections, k) || old.Vals[i].Kind != Map {
+				return nil, unsupported("importer %s has %s", p.Dir, k)
+			}
+		}
+		if len(m.DependenciesMeta) > 0 && string(m.DependenciesMeta) != "{}" && string(m.DependenciesMeta) != "null" {
+			return nil, unsupported("%s sets dependenciesMeta", p.Dir)
+		}
+		if m.PublishConfig.Directory != "" {
+			return nil, unsupported("%s sets publishConfig.directory", p.Dir)
+		}
+		for name := range m.PeerDependencies {
+			if !(has(m.Dependencies, name) || has(m.DevDependencies, name) || has(m.OptionalDependencies, name)) {
+				return nil, unsupported("%s declares %s only as a peer", p.Dir, name)
+			}
+		}
+		projects = append(projects, &project{id: p.Dir, m: m, old: old})
+		seen[p.Dir] = true
+	}
+	for _, id := range importers.KeyList() {
+		if !seen[id] {
+			return nil, unsupported("the lockfile's importer %s is not a workspace project", id)
+		}
+	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].id < projects[j].id })
+
+	b.static = b.staticPrefs(projects)
+
+	// The fixed point: pnpm resolves again, wherever it meets them, the
+	// names it resolved afresh; which those are depends on what it
+	// resolves.
+	var updated map[string]bool
+	var keyNames []string
+	for round := 0; ; round++ {
+		if round > 8 {
+			return nil, unsupported("its resolution does not settle")
+		}
+		b.nodes = map[string]*gnode{}
+		direct, next, picked, err := b.round(projects, updated, keyNames)
+		if err != nil {
+			return nil, err
+		}
+		names := slices.Sorted(maps.Keys(picked))
+		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
+			return b.lockfile(projects, direct)
+		}
+		updated, keyNames = next, names
+	}
+}
+
+func has(m map[string]string, k string) bool { _, ok := m[k]; return ok }
+
+// staticPrefs are pnpm's preferred versions before it resolves anything:
+// every project's specs, weighted as direct dependencies, then each
+// version the lockfile has.
+func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
+	out := map[string]*prefs{}
+	get := func(name string) *prefs {
+		if out[name] == nil {
+			out[name] = &prefs{}
+		}
+		return out[name]
+	}
+	for _, p := range projects {
+		all := map[string]string{}
+		maps.Copy(all, p.m.DevDependencies)
+		maps.Copy(all, p.m.Dependencies)
+		maps.Copy(all, p.m.OptionalDependencies)
+		for _, name := range slices.Sorted(maps.Keys(all)) {
+			spec := all[name]
+			kind, _ := selectorKind(spec)
+			if kind == "" {
+				continue
+			}
+			p := get(name)
+			if p.sel == nil {
+				p.sel = map[string]selector{}
+			}
+			if _, ok := p.sel[spec]; !ok {
+				p.keys = append(p.keys, spec)
+			}
+			p.sel[spec] = selector{kind, directWeight}
+		}
+	}
+	for _, dp := range b.snap.Keys {
+		name, version, _ := splitDepPath(dp)
+		if name == "" {
+			continue
+		}
+		get(name).add(version, selector{kindVersion, 1})
+	}
+	return out
+}
+
+// prefsFor is the preferred versions of name in sc.
+func (b *builder) prefsFor(name string, sc *scope) *prefs {
+	p := b.static[name].clone()
+	var chain []*scope
+	for s := sc; s != nil; s = s.parent {
+		chain = append(chain, s)
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		s := chain[i]
+		for _, v := range s.order[name] {
+			p.add(v, s.adds[name][v])
+		}
+	}
+	return p
+}
+
+// prefsKey is a text form of the preferred versions of names in sc, to
+// tell apart scopes that pick differently.
+func (b *builder) prefsKey(names []string, sc *scope) string {
+	var sb strings.Builder
+	for _, n := range names {
+		p := b.prefsFor(n, sc)
+		sb.WriteString(n)
+		sb.WriteByte('{')
+		for _, k := range p.keys {
+			fmt.Fprintf(&sb, "%s=%s/%d,", k, p.sel[k].kind, p.sel[k].weight)
+		}
+		sb.WriteByte('}')
+	}
+	return sb.String()
+}
+
+// splitDepPath splits "name@version(peers)" into its parts.
+func splitDepPath(dp string) (name, version, suffix string) {
+	at := strings.Index(dp[min(1, len(dp)):], "@")
+	if at < 0 {
+		return "", "", ""
+	}
+	at++
+	name, version = dp[:at], dp[at+1:]
+	if i := strings.IndexByte(version, '('); i >= 0 {
+		version, suffix = version[:i], version[i:]
+	}
+	return name, version, suffix
+}
+
+// refDepPath is the dependency path a reference names for alias.
+func refDepPath(ref, alias string) string {
+	if strings.HasPrefix(ref, "link:") {
+		return ""
+	}
+	if strings.HasPrefix(ref, "@") {
+		return ref
+	}
+	at := strings.IndexByte(ref, '@')
+	if at < 0 {
+		return alias + "@" + ref
+	}
+	colon, paren := strings.IndexByte(ref, ':'), strings.IndexByte(ref, '(')
+	if (colon < 0 || at < colon) && (paren < 0 || at < paren) {
+		return ref
+	}
+	return alias + "@" + ref
+}
+
+// depPathRef is the reference to depPath that a dependency named alias
+// records.
+func depPathRef(depPath, alias string) string {
+	name, version, suffix := splitDepPath(depPath)
+	if name == alias {
+		return version + suffix
+	}
+	return depPath
+}
+
+func (b *builder) packument(name string) (*Packument, error) {
+	b.mu.Lock()
+	r := b.packuments[name]
+	if r == nil {
+		r = &packumentResult{}
+		b.packuments[name] = r
+	}
+	b.mu.Unlock()
+	r.once.Do(func() { r.doc, r.err = b.reg.Packument(b.ctx, name) })
+	return r.doc, r.err
+}
+
+func (b *builder) manifest(name, version string) (*Manifest, error) {
+	key := name + "@" + version
+	b.mu.Lock()
+	r := b.manifests[key]
+	if r == nil {
+		r = &manifestResult{}
+		b.manifests[key] = r
+	}
+	b.mu.Unlock()
+	r.once.Do(func() { r.m, r.err = b.reg.Manifest(b.ctx, name, version) })
+	return r.m, r.err
+}
+
+// prefetch asks the registry for the documents of names at once.
+func (b *builder) prefetch(names []string) {
+	var wg sync.WaitGroup
+	for _, n := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.packument(n)
+		}()
+	}
+	wg.Wait()
+}
+
+func (b *builder) prefetchManifests(ids [][2]string) {
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.manifest(id[0], id[1])
+		}()
+	}
+	wg.Wait()
+}
+
+// pick is the version pnpm picks for spec of name, preferring p.
+func (b *builder) pick(name, spec string, p *prefs) (string, error) {
+	kind, normalized := selectorKind(spec)
+	if kind == "" {
+		return "", unsupported("%s@%s is not a registry spec", name, spec)
+	}
+	doc, err := b.packument(name)
+	if err != nil {
+		return "", fetchError(name, err)
+	}
+	var versions []string
+	deprecated := map[string]bool{}
+	for _, v := range doc.Versions {
+		if v.Hidden {
+			continue
+		}
+		versions = append(versions, v.Version)
+		deprecated[v.Version] = v.Deprecated
+	}
+	exists := func(v string) bool { _, ok := deprecated[v]; return ok }
+	latest := doc.DistTags["latest"]
+	if latest != "" && !exists(latest) {
+		for _, v := range doc.Versions {
+			if v.Version == latest && v.Hidden {
+				return "", unsupported("the release-age gate holds back %s's latest version", name)
+			}
+		}
+	}
+	switch kind {
+	case kindVersion:
+		if !exists(normalized) {
+			return "", unsupported("%s has no version %s", name, normalized)
+		}
+		return normalized, nil
+	case kindTag:
+		v := doc.DistTags[spec]
+		if v == "" || !exists(v) {
+			return "", unsupported("%s has no %s version", name, spec)
+		}
+		return v, nil
+	}
+	if p != nil && len(p.keys) > 0 {
+		for _, group := range b.prioritize(doc, versions, exists, normalized, p) {
+			if slices.Contains(group, latest) && satisfies(latest, normalized) {
+				return latest, nil
+			}
+			if v := maxSatisfying(group, normalized); v != "" {
+				return v, nil
+			}
+		}
+	}
+	if latest != "" && exists(latest) && (normalized == "*" || satisfies(latest, normalized)) {
+		return latest, nil
+	}
+	best := maxSatisfying(versions, normalized)
+	if best != "" && deprecated[best] && len(versions) > 1 {
+		var live []string
+		for _, v := range versions {
+			if !deprecated[v] {
+				live = append(live, v)
+			}
+		}
+		if v := maxSatisfying(live, normalized); v != "" {
+			return v, nil
+		}
+	}
+	if best == "" {
+		return "", unsupported("no version of %s satisfies %s", name, spec)
+	}
+	return best, nil
+}
+
+// prioritize groups the preferred versions of name by weight, heaviest
+// first.
+func (b *builder) prioritize(doc *Packument, versions []string, exists func(string) bool, rng string, p *prefs) [][]string {
+	weight := map[string]int{}
+	var order []string
+	add := func(v string, w int) {
+		if _, ok := weight[v]; !ok {
+			order = append(order, v)
+		}
+		weight[v] += w
+	}
+	for _, key := range p.keys {
+		s := p.sel[key]
+		if key == rng {
+			continue
+		}
+		switch s.kind {
+		case kindTag:
+			add(doc.DistTags[key], s.weight)
+		case kindRange:
+			for _, v := range versions {
+				if satisfies(v, key) {
+					add(v, s.weight)
+				}
+			}
+		case kindVersion:
+			if exists(key) {
+				add(key, s.weight)
+			}
+		}
+	}
+	byWeight := map[int][]string{}
+	var weights []int
+	for _, v := range order {
+		w := weight[v]
+		if _, ok := byWeight[w]; !ok {
+			weights = append(weights, w)
+		}
+		byWeight[w] = append(byWeight[w], v)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(weights)))
+	groups := make([][]string, len(weights))
+	for i, w := range weights {
+		groups[i] = byWeight[w]
+	}
+	return groups
+}

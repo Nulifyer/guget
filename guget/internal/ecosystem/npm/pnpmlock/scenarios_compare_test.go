@@ -1,0 +1,156 @@
+package pnpmlock
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// input is the writer's input for files: every package.json a project,
+// the catalogs and overrides of pnpm-workspace.yaml.
+func input(t *testing.T, lock []byte, files map[string]string, pins map[string]string, major int) Input {
+	t.Helper()
+	in := Input{Lockfile: lock, Pins: pins, Major: major, Catalogs: map[string]map[string]string{}}
+	var dirs []string
+	for p := range files {
+		if path.Base(p) == "package.json" {
+			dirs = append(dirs, path.Dir(p))
+		}
+	}
+	sort.Strings(dirs)
+	for _, d := range dirs {
+		name := "package.json"
+		if d != "." {
+			name = d + "/package.json"
+		}
+		in.Projects = append(in.Projects, Project{Dir: d, Manifest: []byte(files[name])})
+	}
+	if ws, ok := files["pnpm-workspace.yaml"]; ok {
+		doc, err := Parse([]byte(ws))
+		if err != nil {
+			t.Fatalf("pnpm-workspace.yaml: %v", err)
+		}
+		if c := doc.Get("catalog"); c != nil {
+			in.Catalogs["default"] = scalars(c)
+		}
+		if cs := doc.Get("catalogs"); cs != nil {
+			for i, name := range cs.Keys {
+				in.Catalogs[name] = scalars(cs.Vals[i])
+			}
+		}
+		if ov := doc.Get("overrides"); ov != nil {
+			for i, k := range ov.Keys {
+				in.Overrides = append(in.Overrides, Override{Key: k, Spec: ov.Vals[i].S})
+			}
+		}
+	}
+	return in
+}
+
+func scalars(n *Node) map[string]string {
+	out := map[string]string{}
+	for i, k := range n.Keys {
+		out[k] = n.Vals[i].S
+	}
+	return out
+}
+
+func majorsOf(sc scenario) []int {
+	if sc.majors != nil {
+		return sc.majors
+	}
+	return []int{10, 11}
+}
+
+func TestScenariosUnchanged(t *testing.T) {
+	for _, sc := range scenarios {
+		for _, major := range majorsOf(sc) {
+			t.Run(sc.name+"/"+strconv.Itoa(major), func(t *testing.T) {
+				m := strconv.Itoa(major)
+				lock, err := os.ReadFile(filepath.Join("testdata", "scenarios", sc.name, "lock0."+m+".yaml"))
+				if err != nil {
+					t.Skipf("not recorded: %v", err)
+				}
+				reg := newFakeRegistry("http://registry.test/", sc.registry...)
+				res, err := Build(context.Background(), reg, input(t, lock, sc.files, nil, major))
+				if errors.Is(err, ErrUnsupported) {
+					t.Skipf("refused: %v", err)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.Changed {
+					t.Errorf("unchanged project changed:\n%s", firstDiff(string(lock), string(res.Lockfile)))
+				}
+			})
+		}
+	}
+}
+
+func TestScenariosMatchPnpm(t *testing.T) {
+	for _, sc := range scenarios {
+		for _, major := range majorsOf(sc) {
+			t.Run(sc.name+"/"+strconv.Itoa(major), func(t *testing.T) {
+				dir := filepath.Join("testdata", "scenarios", sc.name)
+				m := strconv.Itoa(major)
+				lock, err := os.ReadFile(filepath.Join(dir, "lock0."+m+".yaml"))
+				if err != nil {
+					t.Skipf("not recorded: %v", err)
+				}
+				reg := newFakeRegistry("http://registry.test/", sc.registry...)
+				reg.stage = 1
+				files := map[string]string{}
+				if data, err := os.ReadFile(filepath.Join(dir, "files1."+m+".json")); err == nil {
+					if err := json.Unmarshal(data, &files); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					for k, v := range sc.files {
+						files[k] = v
+					}
+					for k, v := range sc.after {
+						if v == "" {
+							delete(files, k)
+						} else {
+							files[k] = v
+						}
+					}
+				}
+				res, err := Build(context.Background(), reg, input(t, lock, files, sc.pins, major))
+				wantErr, _ := os.ReadFile(filepath.Join(dir, "error."+m+".txt"))
+				if len(wantErr) > 0 {
+					if err == nil {
+						t.Errorf("pnpm failed, the writer wrote a lockfile; pnpm said:\n%s", wantErr)
+					}
+					return
+				}
+				want, _ := os.ReadFile(filepath.Join(dir, "lock1."+m+".yaml"))
+				if slices.Contains(sc.refused, major) {
+					if !errors.Is(err, ErrUnsupported) {
+						t.Errorf("want a refusal, got err %v", err)
+					} else {
+						t.Logf("refused: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(res.Lockfile) != string(want) {
+					t.Errorf("differs from pnpm %d:\n%s", major, firstDiff(string(want), string(res.Lockfile)))
+				}
+				if strings.Contains(string(want), "\r") {
+					t.Error("recorded lockfile has carriage returns")
+				}
+			})
+		}
+	}
+}

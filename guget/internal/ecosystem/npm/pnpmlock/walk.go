@@ -1,0 +1,448 @@
+package pnpmlock
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// How a package is reached, which decides where its dependencies come
+// from: the lockfile (kept), or the registry (fresh); a package moved off
+// the version the lockfile had (moved) prefers its old dependencies.
+type reach int
+
+const (
+	reachKept reach = iota
+	reachFresh
+	reachMoved
+)
+
+// directDep is a project's own dependency, resolved.
+type directDep struct {
+	section, alias, specifier, ref string
+	depPath                        string // "" for a link
+	reach                          reach
+	prev                           string // moved: the dependency path the lockfile had
+}
+
+// walkState is one round of the walk.
+type walkState struct {
+	projects []*project
+	updated  map[string]bool // last round's names resolved afresh
+	next     map[string]bool // this round's
+	picked   map[string]bool // names this round picked a version for
+	keyNames []string        // last round's picked names, which tell scopes apart
+	seen     map[string]bool
+}
+
+// round walks every project's tree once. updated are the names pnpm
+// resolves again wherever it meets them, as the last round found them;
+// keyNames the names whose preferred versions tell scopes apart.
+func (b *builder) round(projects []*project, updated map[string]bool, keyNames []string) ([][]directDep, map[string]bool, map[string]bool, error) {
+	ws := &walkState{projects: projects, updated: updated, next: map[string]bool{}, picked: map[string]bool{},
+		keyNames: keyNames, seen: map[string]bool{}}
+	b.direct = make([]map[string]bool, len(projects))
+	all := make([][]directDep, len(projects))
+	// Every project's own dependencies first, as pnpm resolves them all
+	// before any dependency of theirs.
+	var names []string
+	for _, p := range projects {
+		for _, s := range sections {
+			for name := range p.m.section(s) {
+				names = append(names, name)
+			}
+		}
+	}
+	b.prefetch(names)
+	for i, p := range projects {
+		deps, err := b.directDeps(p, ws)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		all[i] = deps
+		b.direct[i] = map[string]bool{}
+		for _, d := range deps {
+			if d.reach != reachKept {
+				b.direct[i][d.alias] = true
+				ws.next[d.alias] = true
+			}
+		}
+	}
+	for i := range projects {
+		sc := &scope{}
+		for _, d := range all[i] {
+			if d.depPath == "" {
+				continue
+			}
+			name, version, _ := splitDepPath(d.depPath)
+			sc.with(name, version, selector{kindVersion, directWeight})
+		}
+		for _, d := range all[i] {
+			if d.depPath == "" {
+				continue
+			}
+			var prev string
+			if d.reach == reachMoved {
+				prev = d.prev
+			}
+			if err := b.visit(ws, d.depPath, d.reach, prev, sc, 0, i); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
+	return all, ws.next, ws.picked, nil
+}
+
+// directDeps resolves project p's own dependencies.
+func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
+	locked := map[string]string{}
+	lockedSection := map[string]string{}
+	lockedSpec := map[string]string{}
+	for _, s := range sections {
+		sec := p.old.Get(s)
+		for i, alias := range sec.KeyList() {
+			e := sec.Vals[i]
+			locked[alias] = e.Str("version")
+			lockedSection[alias] = s
+			lockedSpec[alias] = e.Str("specifier")
+		}
+	}
+	var out []directDep
+	declared := map[string]string{}
+	for _, s := range sections {
+		sec := p.m.section(s)
+		for _, alias := range slices.Sorted(maps.Keys(sec)) {
+			if other, ok := declared[alias]; ok {
+				return nil, unsupported("%s declares %s in both %s and %s", p.id, alias, other, s)
+			}
+			declared[alias] = s
+			spec := sec[alias]
+			d := directDep{section: s, alias: alias, specifier: spec}
+			ref := locked[alias]
+			eff, err := b.effectiveSpec(alias, spec)
+			if err != nil {
+				return nil, err
+			}
+			if kind, _ := selectorKind(eff); kind == "" {
+				// A link, a tarball, git, an alias: kept as it was, or left
+				// to pnpm.
+				if ref == "" || lockedSpec[alias] != spec || lockedSection[alias] != s {
+					return nil, unsupported("%s's dependency %s@%s is not a registry spec", p.id, alias, spec)
+				}
+				d.ref = ref
+				d.depPath = refDepPath(ref, alias)
+				if d.depPath != "" {
+					if n, _, _ := splitDepPath(d.depPath); n != alias {
+						return nil, unsupported("%s's dependency %s is an alias", p.id, alias)
+					}
+				}
+				out = append(out, d)
+				continue
+			}
+			wanted := eff
+			if v := b.in.Pins[alias]; v != "" && satisfies(v, eff) {
+				wanted = v
+			}
+			lockedDP := ""
+			if ref != "" {
+				lockedDP = refDepPath(ref, alias)
+			}
+			if lockedDP != "" && b.refSatisfies(lockedDP, alias, wanted) {
+				if n, _, suffix := splitDepPath(lockedDP); n != alias || suffix != "" {
+					if suffix != "" && lockedSpec[alias] == spec && lockedSection[alias] == s {
+						// Unchanged, with its peers resolved: kept.
+						d.ref, d.depPath = ref, lockedDP
+						out = append(out, d)
+						continue
+					}
+					return nil, unsupported("%s's dependency %s has peer dependencies resolved", p.id, alias)
+				}
+				d.ref, d.depPath = ref, lockedDP
+				out = append(out, d)
+				continue
+			}
+			v, err := b.pick(alias, wanted, b.static[alias])
+			if err != nil {
+				return nil, err
+			}
+			ws.picked[alias] = true
+			d.depPath = alias + "@" + v
+			d.ref = v
+			d.reach = reachFresh
+			if lockedDP != "" {
+				d.reach, d.prev = reachMoved, lockedDP
+			}
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// effectiveSpec is the spec pnpm resolves for a project's dependency:
+// its catalog entry for a catalog: spec.
+func (b *builder) effectiveSpec(alias, spec string) (string, error) {
+	if !strings.HasPrefix(spec, "catalog:") {
+		return spec, nil
+	}
+	name := strings.TrimPrefix(spec, "catalog:")
+	if name == "" {
+		name = "default"
+	}
+	entry, ok := b.in.Catalogs[name][alias]
+	if !ok {
+		return "", unsupported("catalog %s has no %s", name, alias)
+	}
+	return entry, nil
+}
+
+// refSatisfies is pnpm's test of whether the lockfile's version of a
+// dependency still serves the spec it wants.
+func (b *builder) refSatisfies(depPath, alias, wanted string) bool {
+	_, version, _ := splitDepPath(depPath)
+	if kind, _ := selectorKind(wanted); kind != kindRange && kind != kindVersion {
+		for _, im := range b.lf.Get("importers").Vals {
+			for _, s := range sections {
+				if e := im.Path(s, alias); e != nil && e.Str("specifier") == wanted {
+					return true
+				}
+			}
+		}
+	}
+	return satisfies(version, wanted)
+}
+
+// visit decides the dependencies of the package at depPath, reached as
+// how in scope sc at depth (a project's own dependency is depth 0) under
+// project imp, then visits them.
+func (b *builder) visit(ws *walkState, depPath string, how reach, prev string, sc *scope, depth, imp int) error {
+	key := fmt.Sprintf("%s|%d|%s|%s", depPath, how, prev, b.prefsKey(ws.keyNames, sc))
+	if ws.seen[key] {
+		return nil
+	}
+	ws.seen[key] = true
+	n := b.nodes[depPath]
+	if n == nil {
+		name, version, _ := splitDepPath(depPath)
+		n = &gnode{depPath: depPath, name: name, version: version, old: b.snap.Get(depPath)}
+		b.nodes[depPath] = n
+	}
+	var kids []child
+	var reaches []reach
+	var prevs []string
+	var err error
+	switch how {
+	case reachKept:
+		kids, reaches, prevs, err = b.keptChildren(ws, n, sc, depth, imp)
+	default:
+		var prevDeps map[string]string
+		if how == reachMoved {
+			if old := b.snap.Get(prev); old != nil {
+				prevDeps = snapshotRefs(old)
+			}
+		}
+		n.fresh = true
+		kids, reaches, prevs, err = b.freshChildren(ws, n, prevDeps, sc, depth, imp)
+	}
+	if err != nil {
+		return err
+	}
+	if n.decided {
+		if !slices.Equal(n.children, kids) {
+			return unsupported("pnpm resolves %s's dependencies differently depending on which path reaches it first", depPath)
+		}
+	} else {
+		n.children, n.decided = kids, true
+	}
+	inner := &scope{parent: sc}
+	for _, c := range kids {
+		name, version, _ := splitDepPath(c.depPath)
+		inner.with(name, version, selector{kindVersion, 1})
+	}
+	for i, c := range kids {
+		if c.depPath == depPath {
+			continue
+		}
+		if err := b.visit(ws, c.depPath, reaches[i], prevs[i], inner, depth+1, imp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// snapshotRefs are a snapshot's dependencies, alias to reference.
+func snapshotRefs(s *Node) map[string]string {
+	out := map[string]string{}
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		m := s.Get(sec)
+		for i, k := range m.KeyList() {
+			out[k] = m.Vals[i].S
+		}
+	}
+	return out
+}
+
+// keptChildren are the dependencies of a package the lockfile keeps:
+// those it records, except names pnpm resolves again.
+func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp int) ([]child, []reach, []string, error) {
+	if n.old == nil {
+		return nil, nil, nil, unsupported("the lockfile has no snapshot %s", n.depPath)
+	}
+	var kids []child
+	var reaches []reach
+	var prevs []string
+	var m *Manifest
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		deps := n.old.Get(sec)
+		for i, alias := range deps.KeyList() {
+			ref := deps.Vals[i].S
+			dp := refDepPath(ref, alias)
+			if dp == "" {
+				return nil, nil, nil, unsupported("%s links %s", n.depPath, alias)
+			}
+			c := child{alias: alias, depPath: dp, optional: sec == "optionalDependencies"}
+			how := reachKept
+			prev := ""
+			if b.isUpdated(ws, alias) {
+				if m == nil {
+					var err error
+					m, err = b.manifest(n.name, n.version)
+					if err != nil {
+						return nil, nil, nil, fetchError(n.name, err)
+					}
+				}
+				spec, ok := m.Dependencies[alias]
+				if !ok {
+					spec, ok = m.OptionalDependencies[alias]
+				}
+				if !ok {
+					return nil, nil, nil, unsupported("%s's manifest does not list %s", n.depPath, alias)
+				}
+				name, version, suffix := splitDepPath(dp)
+				if name != alias || suffix != "" {
+					return nil, nil, nil, unsupported("%s's dependency %s would be resolved again", n.depPath, alias)
+				}
+				v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				ws.picked[alias] = true
+				if v != version {
+					if !b.seesUpdate(alias, depth+1, imp) {
+						return nil, nil, nil, unsupported("pnpm moves %s under %s depending on the order it resolves packages", alias, n.depPath)
+					}
+					ws.next[alias] = true
+					prev = dp
+					dp = alias + "@" + v
+					c.depPath = dp
+					how = reachMoved
+				}
+			}
+			kids = append(kids, c)
+			reaches = append(reaches, how)
+			prevs = append(prevs, prev)
+		}
+	}
+	return kids, reaches, prevs, nil
+}
+
+func (b *builder) isUpdated(ws *walkState, alias string) bool {
+	if ws.updated[alias] {
+		return true
+	}
+	for _, d := range b.direct {
+		if d[alias] {
+			return true
+		}
+	}
+	return false
+}
+
+// seesUpdate reports whether a dependency named alias at depth under
+// project imp is resolved again in every order pnpm may run in: pnpm
+// decides a project's grandchildren after it knows which of its own
+// dependencies moved, and everything deeper after every project's.
+func (b *builder) seesUpdate(alias string, depth, imp int) bool {
+	if b.direct[imp][alias] {
+		return true
+	}
+	if depth < 2 {
+		return false
+	}
+	for _, d := range b.direct {
+		if d[alias] {
+			return true
+		}
+	}
+	return false
+}
+
+// freshChildren are the dependencies of a package pnpm resolves from its
+// manifest.
+func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]string, sc *scope, depth, imp int) ([]child, []reach, []string, error) {
+	m, err := b.manifest(n.name, n.version)
+	if err != nil {
+		return nil, nil, nil, fetchError(n.name, err)
+	}
+	if m.Unsupported != "" {
+		return nil, nil, nil, unsupported("%s: %s", n.depPath, m.Unsupported)
+	}
+	if len(m.PeerDependencies) > 0 || len(m.PeerMeta) > 0 {
+		return nil, nil, nil, unsupported("%s has peer dependencies", n.depPath)
+	}
+	if m.Bundled {
+		return nil, nil, nil, unsupported("%s bundles dependencies", n.depPath)
+	}
+	wanted := map[string]string{}
+	maps.Copy(wanted, m.OptionalDependencies)
+	maps.Copy(wanted, m.Dependencies)
+	names := slices.Sorted(maps.Keys(wanted))
+	b.prefetch(names)
+	var kids []child
+	var reaches []reach
+	var prevs []string
+	for _, alias := range names {
+		spec := wanted[alias]
+		c := child{alias: alias, optional: has(m.OptionalDependencies, alias)}
+		kind, _ := selectorKind(spec)
+		if kind == "" {
+			return nil, nil, nil, unsupported("%s depends on %s@%s, not a registry spec", n.depPath, alias, spec)
+		}
+		if ref := prevDeps[alias]; ref != "" && kind == kindRange {
+			dp := refDepPath(ref, alias)
+			if name, version, suffix := splitDepPath(dp); name == alias && suffix == "" && satisfies(version, spec) {
+				c.depPath = dp
+				how, prev := reachKept, ""
+				if b.isUpdated(ws, alias) {
+					v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					ws.picked[alias] = true
+					if v != version {
+						if !b.seesUpdate(alias, depth+1, imp) {
+							return nil, nil, nil, unsupported("pnpm moves %s under %s depending on the order it resolves packages", alias, n.depPath)
+						}
+						ws.next[alias] = true
+						how, prev, c.depPath = reachMoved, dp, alias+"@"+v
+					}
+				}
+				kids = append(kids, c)
+				reaches = append(reaches, how)
+				prevs = append(prevs, prev)
+				continue
+			}
+		}
+		v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ws.picked[alias] = true
+		ws.next[alias] = true
+		c.depPath = alias + "@" + v
+		kids = append(kids, c)
+		reaches = append(reaches, reachFresh)
+		prevs = append(prevs, "")
+	}
+	return kids, reaches, prevs, nil
+}
