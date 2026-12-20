@@ -1,0 +1,20 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "dbg": "^1.1.0",
+        "sc": "^2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "dbg": ["dbg@1.1.0", "http://registry.test/dbg/-/dbg-1.1.0.tgz", { "dependencies": { "ms": "^1.0.0" }, "peerDependencies": { "sc": "^1.0.0" }, "optionalPeers": ["sc"] }, "sha512-K92Wss539RMjWAdXWPUMf64s1A1N2ESEhLJOn+DNJf5CblP1WzOcXrh7YqiHU1g+VO9A+9m/bpV1Vo30xlYv8g=="],
+
+    "ms": ["ms@1.0.0", "http://registry.test/ms/-/ms-1.0.0.tgz", {}, "sha512-sHsmy3L8Z5trej1apJawZp7LFp9AxKFEN7KTopXmm4MOwxqV3hnZCmcTqZn3aQAI2bDcAEys3X1ppKLM8vLL4w=="],
+
+    "sc": ["sc@2.0.0", "http://registry.test/sc/-/sc-2.0.0.tgz", {}, "sha512-1NKoWQV/X/Fqu8suzU10uwtLHrCOHmpCQIR5CK/QVxFsLc8bIC4QeYQnY0/XAUtx3pHiyNnsA2CtXu0xQyBxvQ=="],
+  }
+}

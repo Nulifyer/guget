@@ -1,0 +1,24 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "devDependencies": {
+        "tool": "^1.1.0",
+      },
+      "optionalDependencies": {
+        "opt": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "helper": ["helper@1.0.0", "http://registry.test/helper/-/helper-1.0.0.tgz", {}, "sha512-gVK68XpRNvv9YKcAjwAF9ki9856+KWH0PxWLqk+i7B2Uzh432COdI3BrTiZGwv4NcmUIsVJYGjMlhQtkylv5zg=="],
+
+    "opt": ["opt@1.0.0", "http://registry.test/opt/-/opt-1.0.0.tgz", {}, "sha512-5kt/Ju44pKJcXFf7HWPr8pzJ83N+nl5SQrTciVqQFQhWUqytVCW2Si6Kd3dEi0qbmt7nQxiseuqeG3/ROWBt5g=="],
+
+    "shared": ["shared@1.0.0", "http://registry.test/shared/-/shared-1.0.0.tgz", {}, "sha512-ToN++hY7BaUzhf36HeXiR4GJcG0VqeaPoQmIVh+BZmPqsrmFNv4AmWHXow4zNFn0BatYSEqejKS62TZq555Q2Q=="],
+
+    "tool": ["tool@1.1.0", "http://registry.test/tool/-/tool-1.1.0.tgz", { "dependencies": { "helper": "^1.0.0", "shared": "^1.0.0" } }, "sha512-ouP7LNQsOJcMssR2Bbv7wYmh7LZuC56K0yjTYKYJS0nmUw/lT2nFcJ7uIWJLSNtrJdx9NDJGYQK/ql4ILDbvxg=="],
+  }
+}

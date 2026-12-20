@@ -1,0 +1,181 @@
+//go:build integration
+
+package bunlock
+
+import (
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// bunImages are the bun releases the scenarios are recorded with. The
+// first writes testdata/<scenario>; each other one must write the same
+// bytes.
+var bunImages = []string{"docker.io/oven/bun:1.4.5-alpine", "docker.io/oven/bun:1.3.14-alpine"}
+
+// TestRecordScenariosWithBun runs real bun (in containers, through
+// podman) on each scenario against a fake registry, and records the
+// bun.lock it writes under testdata. Set GUGET_ORACLE_RECORD=1 to record;
+// the unit tests compare the builder with what was recorded.
+func TestRecordScenariosWithBun(t *testing.T) {
+	if os.Getenv("GUGET_ORACLE_RECORD") == "" {
+		t.Skip("set GUGET_ORACLE_RECORD=1 to record bun's lockfiles")
+	}
+	if _, err := exec.LookPath("podman"); err != nil {
+		t.Skip("podman is not installed")
+	}
+	only := os.Getenv("GUGET_ORACLE_ONLY")
+	for _, sc := range scenarios {
+		if only != "" && !strings.Contains(sc.name, only) {
+			continue
+		}
+		t.Run(sc.name, func(t *testing.T) { recordScenario(t, sc) })
+	}
+}
+
+func serveRegistry(t *testing.T, reg *fakeRegistry) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + ln.Addr().String() + "/"
+	reg.base = base
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, err := url.PathUnescape(strings.TrimPrefix(r.URL.EscapedPath(), "/"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		doc := reg.document(name)
+		if doc == nil {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := jsonMarshal(doc)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(data)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return base
+}
+
+func writeProject(t *testing.T, dir, pkg string, workspaces map[string]string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for ws, data := range workspaces {
+		if err := os.MkdirAll(filepath.Join(dir, ws), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ws, "package.json"), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func runBun(t *testing.T, image, dir, registry string) (string, bool) {
+	t.Helper()
+	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w",
+		"-e", "BUN_CONFIG_REGISTRY=" + registry, "-e", "BUN_INSTALL_CACHE_DIR=/tmp/bun-cache",
+		"-e", "NO_COLOR=1", image, "bun", "install", "--lockfile-only", "--no-progress"}
+	out, err := exec.Command("podman", argv...).CombinedOutput()
+	return string(out), err == nil
+}
+
+// record runs the scenario's two stages, the first with image0 and the
+// second with image1, and returns the two lockfiles (the second empty,
+// with bun's output, when bun failed).
+func record(t *testing.T, sc scenario, image0, image1 string) (lock0, lock1, failed string) {
+	reg := newFakeRegistry("", sc.registry...)
+	registry := serveRegistry(t, reg)
+	dir := t.TempDir()
+	writeProject(t, dir, sc.pkg, sc.workspaces)
+	out, ok := runBun(t, image0, dir, registry)
+	if !ok {
+		t.Fatalf("%s: bun install at stage 0:\n%s", image0, out)
+	}
+	read := func() string {
+		data, err := os.ReadFile(filepath.Join(dir, "bun.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The registry's address changes from run to run.
+		return strings.ReplaceAll(string(data), registry, "http://registry.test/")
+	}
+	lock0 = read()
+	reg.stage = 1
+	after := sc.after
+	if after == "" {
+		after = sc.pkg
+	}
+	writeProject(t, dir, after, sc.afterWorkspace)
+	out, ok = runBun(t, image1, dir, registry)
+	if !ok {
+		return lock0, "", out
+	}
+	return lock0, read(), ""
+}
+
+func recordScenario(t *testing.T, sc scenario) {
+	golden := filepath.Join("testdata", sc.name)
+	os.RemoveAll(golden)
+	if err := os.MkdirAll(golden, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		if err := os.WriteFile(filepath.Join(golden, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var first [3]string
+	for i, image := range bunImages {
+		lock0, lock1, failed := record(t, sc, image, image)
+		if i == 0 {
+			first = [3]string{lock0, lock1, failed}
+			write("lock0.txt", lock0)
+			if failed != "" {
+				write("error.txt", failed)
+			} else {
+				write("lock1.txt", lock1)
+			}
+			continue
+		}
+		// Another release: record only what differs.
+		tag := image[strings.LastIndex(image, ":")+1:]
+		if lock0 != first[0] {
+			write("lock0."+tag+".txt", lock0)
+			t.Logf("%s writes stage 0 differently", tag)
+		}
+		if lock1 != first[1] || (failed == "") != (first[2] == "") {
+			if failed != "" {
+				write("error."+tag+".txt", failed)
+			} else {
+				write("lock1."+tag+".txt", lock1)
+			}
+			t.Logf("%s writes stage 1 differently", tag)
+		}
+		// An older release's lockfile, then the newest release: a
+		// project that upgraded bun.
+		if lock0 != first[0] {
+			_, cross, failed := record(t, sc, image, bunImages[0])
+			if failed != "" {
+				write("error.cross-"+tag+".txt", failed)
+			} else {
+				write("lock1.cross-"+tag+".txt", cross)
+			}
+		}
+	}
+}

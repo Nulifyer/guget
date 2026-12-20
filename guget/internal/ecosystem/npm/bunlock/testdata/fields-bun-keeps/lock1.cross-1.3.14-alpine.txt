@@ -1,0 +1,34 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "@scope/pkg": "^1.0.0",
+        "a": "^1.0.0",
+        "cli": "^1.0.0",
+        "dirbin": "^1.0.0",
+        "named": "~1.0.0",
+        "one": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@scope/pkg": ["@scope/pkg@1.0.0", "http://registry.test/@scope/pkg/-/pkg-1.0.0.tgz", { "dependencies": { "dep": "^1.0.0" } }, "sha512-YYlZPz5uvGDdzO+UZnDfq5BkBgIXsIjbvndnOS2wSUVt2FIqb0IkRJza2d9t1cIvlSTKnGDkpIxWw0wUIZxboA=="],
+
+    "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", {}, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "cli": ["cli@1.0.0", "http://registry.test/cli/-/cli-1.0.0.tgz", { "dependencies": { "dep": "^1.0.0" }, "optionalDependencies": { "fsevents": "^2.0.0" }, "hasInstallScript": true, "bin": { "cli": "./bin/cli.js", "cli2": "bin/two.js" } }, "sha512-gg2GDCaNmrG+u/4LM5ynlFnsBvcTr/4tnr1zDyHTFHkYxLpt/q/BzXbGW0hNc+OfGe0WnfjTrpEvBnhv0IXtTA=="],
+
+    "dep": ["dep@1.0.0", "http://registry.test/dep/-/dep-1.0.0.tgz", {}, "sha512-j0NZlGIvWQ+2HgcVVBWBX0J3J6uj9Kmo/DsYMsAjBiu8iOPjLSCoG8YpArzzo878S95oOx1R4BrFwDvzKrG/xQ=="],
+
+    "dirbin": ["dirbin@1.0.0", "http://registry.test/dirbin/-/dirbin-1.0.0.tgz", { "binDir": "./bin" }, "sha1-0c9EQPJxthShpccOs1CHb+u1pU0="],
+
+    "fsevents": ["fsevents@2.3.0", "http://registry.test/fsevents/-/fsevents-2.3.0.tgz", { "os": "darwin" }, "sha512-dkIPbb6B5Ug/3TFNhjSxUY4OA3CFU1/u6nkNYI657IJwbDY10L1/Hh2FG6CkpRGPduYfB1a1vJ5sS48bn8upBw=="],
+
+    "named": ["named@1.0.0", "http://registry.test/named/-/named-1.0.0.tgz", { "os": "!win32", "libc": "musl", "bin": { "named": "x.js" } }, "sha512-MZWBrOPU9XsE9HhJog0i5hP3jLSPeGG+wY+cNomv6MAgegUPMsBRzXyJ5fz5sof6YsWBqjka2Q+Fm0Kv3hZe6A=="],
+
+    "one": ["one@1.0.0", "http://registry.test/one/-/one-1.0.0.tgz", { "os": "darwin", "cpu": [ "x64", "arm64", ], "bin": "./one.js" }, "sha512-/oCwDAJ5/RQbOSG1bWXftgPZB5rUfUQHiY0F2xKNNNGIcQF94iXe2ds2iYwTc8S1jNaiYj6BHScuP0ijgqjvmQ=="],
+  }
+}

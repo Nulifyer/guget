@@ -1,0 +1,476 @@
+// Package bunlock writes bun.lock as bun install does after a manifest
+// edit: it loads the lockfile into bun's package graph, resolves the
+// dependencies the manifests changed the way bun's resolver picks
+// versions, hoists the graph into node_modules folders as bun's tree
+// builder does, and prints it back in bun's text format. It asks a
+// Registry for package documents and runs no bun.
+//
+// It covers registry packages and workspaces. A lockfile or a change it
+// does not write exactly as bun does is refused with ErrUnsupported.
+package bunlock
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
+)
+
+// ErrUnsupported marks a lockfile or a change the writer leaves to bun.
+var ErrUnsupported = errors.New("unsupported")
+
+func unsupported(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnsupported, fmt.Sprintf(format, args...))
+}
+
+// Behavior is a dependency's kind, bun's bits.
+type Behavior uint8
+
+const (
+	Prod      Behavior = 1 << 1
+	Optional  Behavior = 1 << 2
+	Dev       Behavior = 1 << 3
+	Peer      Behavior = 1 << 4
+	Workspace Behavior = 1 << 5
+)
+
+func (b Behavior) isOptionalPeer() bool { return b&Peer != 0 && b&Optional != 0 }
+
+// cmpBehavior is bun's order for hoisting a package's dependencies:
+// workspaces, then dev, optional, prod, peer.
+func cmpBehavior(l, r Behavior) int {
+	if l == r {
+		return 0
+	}
+	for _, bit := range []Behavior{Workspace, Dev, Optional, Prod, Peer} {
+		if (l&bit != 0) != (r&bit != 0) {
+			if l&bit != 0 {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// Dep is one declared dependency: its name, its range as written, and its
+// kind.
+type Dep struct {
+	Name, Range string
+	Behavior    Behavior
+}
+
+// Bin is a package's bin as bun stores it: one file (File), one named
+// file (Names/Paths of length 1), a map, or a directory (Dir).
+type Bin struct {
+	File  string
+	Dir   string
+	Names []string
+	Paths []string
+	// Map distinguishes a one-entry map ({ "a": "x" }) written with the
+	// map form from a named file; bun writes both alike on one line.
+	set bool
+}
+
+func (b Bin) none() bool { return !b.set }
+
+// Info is a package's entry details, what bun's line keeps of its
+// manifest.
+type Info struct {
+	Deps             []Dep
+	OS, CPU          uint16
+	Libc             uint8
+	HasInstallScript bool
+	Bin              Bin
+}
+
+// Package is one entry of the packages object: a registry package at a
+// version, or a workspace link.
+type Package struct {
+	Name string
+	// Version is the npm version, or the workspace path for a workspace.
+	Version   string
+	Workspace bool
+	// URL is the tarball URL, "" for one under the npm registry.
+	URL       string
+	Integrity string
+	Info      Info
+}
+
+func (p *Package) id() string {
+	if p.Workspace {
+		return p.Name + "@workspace:" + p.Version
+	}
+	return p.Name + "@" + p.Version
+}
+
+// WorkspaceEntry is one project of the workspaces object.
+type WorkspaceEntry struct {
+	Path    string // "" for the root
+	Name    string
+	Version string
+	Deps    []Dep
+}
+
+// Lockfile is a parsed bun.lock.
+type Lockfile struct {
+	Version       int
+	ConfigVersion int
+	Workspaces    []*WorkspaceEntry
+	// Keys are the packages object's keys in order, with the package
+	// each holds.
+	Keys     []string
+	Packages map[string]*Package
+}
+
+// stripTrailingCommas removes commas that directly precede a closing
+// brace or bracket, outside strings, so bun.lock decodes as JSON.
+func stripTrailingCommas(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	inString, escaped := false, false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			out = append(out, c)
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out = append(out, c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(data) && (data[j] == ' ' || data[j] == '\n' || data[j] == '\r' || data[j] == '\t') {
+				j++
+			}
+			if j < len(data) && (data[j] == '}' || data[j] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// plain reports whether s needs no escape in JSON and is ASCII, so bun
+// writes it as it is.
+func plain(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+var groupKeys = []struct {
+	key string
+	b   Behavior
+}{
+	{"dependencies", Prod},
+	{"devDependencies", Dev},
+	{"optionalDependencies", Optional},
+	{"peerDependencies", Peer},
+}
+
+// Parse reads a bun.lock.
+func Parse(data []byte) (*Lockfile, error) {
+	v, err := arbor.Parse(stripTrailingCommas(data))
+	if err != nil {
+		return nil, fmt.Errorf("bun.lock: %w", err)
+	}
+	doc, ok := v.(*arbor.Object)
+	if !ok {
+		return nil, errors.New("bun.lock is not an object")
+	}
+	l := &Lockfile{Packages: map[string]*Package{}}
+	for _, key := range doc.Keys() {
+		switch key {
+		case "lockfileVersion", "configVersion", "workspaces", "packages":
+		default:
+			return nil, unsupported("bun.lock has %s", key)
+		}
+	}
+	l.Version, err = intField(doc, "lockfileVersion")
+	if err != nil {
+		return nil, err
+	}
+	if !doc.Has("configVersion") {
+		return nil, unsupported("bun.lock has no configVersion (bun 1.2 or older)")
+	}
+	l.ConfigVersion, err = intField(doc, "configVersion")
+	if err != nil {
+		return nil, err
+	}
+	ws := doc.Obj("workspaces")
+	if ws == nil {
+		return nil, errors.New("bun.lock has no workspaces")
+	}
+	for _, path := range ws.Keys() {
+		w, err := parseWorkspace(path, ws.Obj(path))
+		if err != nil {
+			return nil, err
+		}
+		l.Workspaces = append(l.Workspaces, w)
+	}
+	pkgs := doc.Obj("packages")
+	if pkgs == nil {
+		return nil, errors.New("bun.lock has no packages")
+	}
+	for _, key := range pkgs.Keys() {
+		arr, ok := pkgs.Get(key).([]any)
+		if !ok {
+			return nil, fmt.Errorf("bun.lock: package %s is not an array", key)
+		}
+		p, err := parsePackage(key, arr)
+		if err != nil {
+			return nil, err
+		}
+		l.Keys = append(l.Keys, key)
+		l.Packages[key] = p
+	}
+	return l, nil
+}
+
+func intField(o *arbor.Object, key string) (int, error) {
+	n, err := strconv.Atoi(fmt.Sprint(o.Get(key)))
+	if err != nil {
+		return 0, fmt.Errorf("bun.lock: %s is not a number", key)
+	}
+	return n, nil
+}
+
+func parseWorkspace(path string, o *arbor.Object) (*WorkspaceEntry, error) {
+	if o == nil {
+		return nil, fmt.Errorf("bun.lock: workspace %q is not an object", path)
+	}
+	w := &WorkspaceEntry{Path: path}
+	var optionalPeers []string
+	for _, key := range o.Keys() {
+		switch key {
+		case "name":
+			w.Name = o.String(key)
+		case "version":
+			w.Version = o.String(key)
+		case "dependencies", "devDependencies", "optionalDependencies", "peerDependencies":
+			deps, err := stringMap(o.Obj(key))
+			if err != nil {
+				return nil, fmt.Errorf("bun.lock: workspace %q %s: %w", path, key, err)
+			}
+			b := groupBehavior(key)
+			for _, d := range deps {
+				w.Deps = append(w.Deps, Dep{Name: d[0], Range: d[1], Behavior: b})
+			}
+		case "optionalPeers":
+			names, err := stringList(o.Get(key))
+			if err != nil {
+				return nil, err
+			}
+			optionalPeers = names
+		default:
+			return nil, unsupported("workspace %q has %s", path, key)
+		}
+	}
+	markOptionalPeers(w.Deps, optionalPeers)
+	return w, nil
+}
+
+func groupBehavior(key string) Behavior {
+	for _, g := range groupKeys {
+		if g.key == key {
+			return g.b
+		}
+	}
+	return 0
+}
+
+func markOptionalPeers(deps []Dep, names []string) {
+	for i := range deps {
+		if deps[i].Behavior&Peer != 0 && slices.Contains(names, deps[i].Name) {
+			deps[i].Behavior |= Optional
+		}
+	}
+}
+
+func stringMap(o *arbor.Object) ([][2]string, error) {
+	if o == nil {
+		return nil, errors.New("not an object")
+	}
+	var out [][2]string
+	for _, k := range o.Keys() {
+		s, ok := o.Get(k).(string)
+		if !ok {
+			return nil, fmt.Errorf("%s is not a string", k)
+		}
+		out = append(out, [2]string{k, s})
+	}
+	return out, nil
+}
+
+func stringList(v any) ([]string, error) {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("bun.lock: a list is not an array")
+	}
+	var out []string
+	for _, e := range arr {
+		s, ok := e.(string)
+		if !ok {
+			return nil, errors.New("bun.lock: a list holds a non-string")
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// splitID splits "name@resolution", the name possibly scoped.
+func splitID(id string) (name, res string, ok bool) {
+	at := strings.Index(id[min(1, len(id)):], "@")
+	if at < 0 {
+		return "", "", false
+	}
+	at++
+	return id[:at], id[at+1:], true
+}
+
+func parsePackage(key string, arr []any) (*Package, error) {
+	if len(arr) == 0 {
+		return nil, fmt.Errorf("bun.lock: package %s is empty", key)
+	}
+	id, _ := arr[0].(string)
+	name, res, ok := splitID(id)
+	if !ok {
+		return nil, fmt.Errorf("bun.lock: package %s has no name@version", key)
+	}
+	p := &Package{Name: name}
+	if path, ok := strings.CutPrefix(res, "workspace:"); ok {
+		if len(arr) != 1 {
+			return nil, unsupported("workspace package %s has more than its path", key)
+		}
+		p.Workspace, p.Version = true, path
+		return p, nil
+	}
+	for _, prefix := range []string{"file:", "link:", "git+", "github:", "root:", "http:", "https:"} {
+		if strings.HasPrefix(res, prefix) {
+			return nil, unsupported("%s is not from a registry (%s)", key, id)
+		}
+	}
+	if len(arr) != 4 {
+		return nil, unsupported("%s is not from a registry (%s)", key, id)
+	}
+	p.Version = res
+	url, ok1 := arr[1].(string)
+	info, ok2 := arr[2].(*arbor.Object)
+	integrity, ok3 := arr[3].(string)
+	if !ok1 || !ok2 || !ok3 {
+		return nil, fmt.Errorf("bun.lock: package %s is malformed", key)
+	}
+	p.URL, p.Integrity = url, integrity
+	var err error
+	if p.Info, err = parseInfo(key, info); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func parseInfo(key string, o *arbor.Object) (Info, error) {
+	var info Info
+	var optionalPeers []string
+	info.OS, info.CPU = osAll, cpuAll
+	for _, k := range o.Keys() {
+		switch k {
+		case "dependencies", "optionalDependencies", "peerDependencies":
+			deps, err := stringMap(o.Obj(k))
+			if err != nil {
+				return info, fmt.Errorf("bun.lock: %s %s: %w", key, k, err)
+			}
+			for _, d := range deps {
+				info.Deps = append(info.Deps, Dep{Name: d[0], Range: d[1], Behavior: groupBehavior(k)})
+			}
+		case "optionalPeers":
+			names, err := stringList(o.Get(k))
+			if err != nil {
+				return info, err
+			}
+			optionalPeers = names
+		case "os":
+			m, err := parseNegatable(o.Get(k), osNames)
+			if err != nil {
+				return info, fmt.Errorf("bun.lock: %s os: %w", key, err)
+			}
+			info.OS = m
+		case "cpu":
+			m, err := parseNegatable(o.Get(k), cpuNames)
+			if err != nil {
+				return info, fmt.Errorf("bun.lock: %s cpu: %w", key, err)
+			}
+			info.CPU = m
+		case "libc":
+			s := o.String(k)
+			for i, n := range libcNames {
+				if n == s {
+					info.Libc = uint8(1) << (libcBits[i])
+				}
+			}
+			if info.Libc == 0 {
+				return info, fmt.Errorf("bun.lock: %s libc %q", key, s)
+			}
+		case "hasInstallScript":
+			info.HasInstallScript = o.Bool(k)
+		case "bin":
+			b, err := parseBin(o.Get(k))
+			if err != nil {
+				return info, fmt.Errorf("bun.lock: %s bin: %w", key, err)
+			}
+			info.Bin = b
+		case "binDir":
+			s, ok := o.Get(k).(string)
+			if !ok {
+				return info, fmt.Errorf("bun.lock: %s binDir is not a string", key)
+			}
+			info.Bin = Bin{Dir: s, set: true}
+		case "bundled":
+			return info, unsupported("%s is bundled in its dependent", key)
+		default:
+			return info, unsupported("%s has %s", key, k)
+		}
+	}
+	markOptionalPeers(info.Deps, optionalPeers)
+	slices.SortStableFunc(info.Deps, func(a, b Dep) int { return strings.Compare(a.Name, b.Name) })
+	return info, nil
+}
+
+func parseBin(v any) (Bin, error) {
+	switch x := v.(type) {
+	case string:
+		return Bin{File: x, set: true}, nil
+	case *arbor.Object:
+		b := Bin{set: true}
+		for _, k := range x.Keys() {
+			s, ok := x.Get(k).(string)
+			if !ok {
+				return b, errors.New("a value is not a string")
+			}
+			b.Names = append(b.Names, k)
+			b.Paths = append(b.Paths, s)
+		}
+		if len(b.Names) == 0 {
+			return b, errors.New("empty")
+		}
+		return b, nil
+	}
+	return Bin{}, errors.New("not a string or an object")
+}

@@ -1,0 +1,14 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "a": "~1.0.1",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.0.1", "http://registry.test/a/-/a-1.0.1.tgz", {}, "sha512-BzjZnKqbV0ZnIqqlkRam0Yp3F8O4t/Udg+8lMu9j9mI+4AnPrtaArnktKLgVXIjUxd3UHw85DOBVn9RkCoGvnw=="],
+  }
+}

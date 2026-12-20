@@ -1,0 +1,910 @@
+package bunlock
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
+)
+
+// npmRegistry is the registry bun writes as "" in a package's entry.
+const npmRegistry = "https://registry.npmjs.org"
+
+// Input is a bun.lock and the manifests it should follow.
+type Input struct {
+	Lock []byte
+	// Root is the package.json beside the lockfile.
+	Root []byte
+	// Members are the package.json of each workspace the lockfile lists,
+	// by its path (Members).
+	Members map[string][]byte
+	// Pins are the versions the edit meant to reach, for Held.
+	Pins map[string]string
+	// Release is the bun release to write as, "1.3" or "1.4"; empty
+	// takes it from package.json's packageManager or the lockfile.
+	Release string
+}
+
+// release is a bun line whose resolver and writer the builder follows.
+type release int
+
+const (
+	// bun13 is bun 1.3: no dedupe of new packages, no redirect of edges
+	// shared with a moved direct dependency, latest even when deprecated,
+	// and no hasInstallScript or libc in a package's entry.
+	bun13 release = iota
+	// bun14 is bun 1.4.
+	bun14
+)
+
+// Result is the lockfile bun would write.
+type Result struct {
+	Lockfile []byte
+	Changed  bool
+	// Held lists pins the lockfile does not reach, "name stays at
+	// version: why".
+	Held []string
+}
+
+// Members lists the workspace paths a bun.lock records.
+func Members(lock []byte) ([]string, error) {
+	l, err := Parse(lock)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, w := range l.Workspaces {
+		if w.Path != "" {
+			out = append(out, w.Path)
+		}
+	}
+	return out, nil
+}
+
+// node is one package of bun's graph: the root, a workspace, or a
+// registry package at a version.
+type node struct {
+	pkg    *Package // nil for the root
+	ws     *WorkspaceEntry
+	deps   []Dep
+	res    []*node
+	loaded bool
+	semver npmsemver.Version
+}
+
+func (n *node) name() string {
+	if n.pkg == nil {
+		return ""
+	}
+	return n.pkg.Name
+}
+
+type graph struct {
+	root    *node
+	byID    map[string]*node
+	byName  map[string][]*node // registry packages, highest version first
+	members map[string]*node   // by workspace path
+	reg     Registry
+	docs    map[string]*Packument
+	rel     release
+	// appended counts the packages resolved in this build.
+	appended []*node
+}
+
+func (g *graph) index(n *node) {
+	g.byID[n.pkg.id()] = n
+	if n.pkg.Workspace {
+		return
+	}
+	list := g.byName[n.pkg.Name]
+	at := len(list)
+	for i, o := range list {
+		if npmsemver.Compare(n.semver, o.semver) > 0 {
+			at = i
+			break
+		}
+	}
+	g.byName[n.pkg.Name] = slices.Insert(list, at, n)
+}
+
+// lookup resolves name from the package at key as Node does: key's own
+// node_modules, then each parent's.
+func lookup(keys map[string]*node, key, name string) *node {
+	for {
+		path := name
+		if key != "" {
+			path = key + "/" + name
+		}
+		if n, ok := keys[path]; ok {
+			return n
+		}
+		if key == "" {
+			return nil
+		}
+		key = parentKey(key)
+	}
+}
+
+// parentKey drops a key's last package name, which may be scoped.
+func parentKey(key string) string {
+	i := strings.LastIndex(key, "/")
+	if i < 0 {
+		return ""
+	}
+	parent := key[:i]
+	if strings.HasPrefix(key[strings.LastIndex(parent, "/")+1:], "@") {
+		// key[...] is "@scope/name": drop both parts.
+		j := strings.LastIndex(parent, "/")
+		if j < 0 {
+			return ""
+		}
+		return parent[:j]
+	}
+	return parent
+}
+
+// load builds the graph a bun.lock describes.
+func load(l *Lockfile) (*graph, error) {
+	g := &graph{byID: map[string]*node{}, byName: map[string][]*node{}, members: map[string]*node{}, docs: map[string]*Packument{}}
+	keys := map[string]*node{}
+	wsByPath := map[string]*WorkspaceEntry{}
+	for _, w := range l.Workspaces {
+		wsByPath[w.Path] = w
+	}
+	if wsByPath[""] == nil {
+		return nil, fmt.Errorf("bun.lock has no root workspace")
+	}
+	for _, key := range l.Keys {
+		p := l.Packages[key]
+		n := g.byID[p.id()]
+		if n == nil {
+			n = &node{pkg: p, loaded: true}
+			if p.Workspace {
+				w := wsByPath[p.Version]
+				if w == nil || w.Name != p.Name {
+					return nil, fmt.Errorf("bun.lock: workspace %s is not listed", p.Version)
+				}
+				n.ws = w
+				n.deps = w.Deps
+				g.members[p.Version] = n
+			} else {
+				v, err := npmsemver.Parse(p.Version)
+				if err != nil {
+					return nil, unsupported("%s has version %q", key, p.Version)
+				}
+				n.semver = v
+				n.deps = p.Info.Deps
+			}
+			g.index(n)
+		}
+		keys[key] = n
+	}
+	for path := range wsByPath {
+		if path != "" && g.members[path] == nil {
+			return nil, unsupported("workspace %s has no package entry", path)
+		}
+	}
+	g.root = &node{ws: wsByPath[""], deps: wsByPath[""].Deps, loaded: true}
+	for _, w := range l.Workspaces {
+		if w.Path != "" {
+			g.root.deps = append(g.root.deps, Dep{Name: w.Name, Range: "workspace:" + w.Path, Behavior: Workspace})
+		}
+	}
+	resolveFrom := func(n *node, key string) error {
+		res := make([]*node, len(n.deps))
+		for i, d := range n.deps {
+			if d.Behavior.isOptionalPeer() && n.pkg != nil && !n.pkg.Workspace {
+				// bun binds an optional peer only to a package of the
+				// name already in the tree (checkOptionalPeers).
+				continue
+			}
+			if d.Behavior&Peer != 0 {
+				return unsupported("%s has a peer dependency on %s", n.label(), d.Name)
+			}
+			if d.Behavior&Workspace != 0 {
+				res[i] = g.members[strings.TrimPrefix(d.Range, "workspace:")]
+				continue
+			}
+			res[i] = lookup(keys, key, d.Name)
+			if res[i] == nil && d.Behavior&Optional == 0 {
+				return unsupported("bun.lock does not resolve %s's dependency on %s", n.label(), d.Name)
+			}
+		}
+		if n.res == nil {
+			n.res = res
+			return nil
+		}
+		if !slices.Equal(n.res, res) {
+			return unsupported("%s resolves its dependencies differently at %s", n.label(), key)
+		}
+		return nil
+	}
+	if err := resolveFrom(g.root, ""); err != nil {
+		return nil, err
+	}
+	for _, key := range l.Keys {
+		if err := resolveFrom(keys[key], key); err != nil {
+			return nil, err
+		}
+	}
+	return g, nil
+}
+
+func (n *node) label() string {
+	if n.pkg == nil {
+		return "the root"
+	}
+	return n.pkg.id()
+}
+
+// manifestDeps reads a package.json's dependencies as bun lists them.
+func manifestDeps(o *arbor.Object, what string) ([]Dep, error) {
+	var deps []Dep
+	seen := map[string]bool{}
+	for _, g := range groupKeys {
+		obj := o.Obj(g.key)
+		if o.Has(g.key) && obj == nil {
+			return nil, unsupported("%s %s is not an object", what, g.key)
+		}
+		if obj == nil {
+			continue
+		}
+		for _, k := range obj.Keys() {
+			s, ok := obj.Get(k).(string)
+			if !ok {
+				return nil, unsupported("%s %s.%s is not a string", what, g.key, k)
+			}
+			if seen[k] {
+				return nil, unsupported("%s lists %s in two groups", what, k)
+			}
+			seen[k] = true
+			deps = append(deps, Dep{Name: k, Range: s, Behavior: g.b})
+		}
+	}
+	if meta := o.Obj("peerDependenciesMeta"); meta != nil && meta.Len() > 0 {
+		return nil, unsupported("%s has peerDependenciesMeta", what)
+	}
+	for _, k := range []string{"overrides", "resolutions", "patchedDependencies", "catalog", "catalogs", "trustedDependencies", "bundleDependencies", "bundledDependencies"} {
+		if o.Has(k) {
+			return nil, unsupported("%s has %s", what, k)
+		}
+	}
+	if w := o.Obj("workspaces"); w != nil && (w.Has("catalog") || w.Has("catalogs")) {
+		return nil, unsupported("%s has workspace catalogs", what)
+	}
+	return deps, nil
+}
+
+// parseRange reads a range bun resolves from the registry; ok is false
+// for anything else (a tag, a path, a URL, an alias).
+func parseRange(s string) (npmsemver.Range, bool) {
+	if s == "" || strings.TrimSpace(s) != s || strings.ContainsAny(s, ":/") {
+		return npmsemver.Range{}, false
+	}
+	r, err := npmsemver.ParseRange(s)
+	return r, err == nil
+}
+
+func exactVersion(s string) (npmsemver.Version, bool) {
+	v, err := npmsemver.Parse(strings.TrimPrefix(strings.TrimPrefix(s, "="), "v"))
+	return v, err == nil && !strings.ContainsAny(s, " <>^~*xX|")
+}
+
+func (g *graph) packument(ctx context.Context, name string) (*Packument, error) {
+	if doc, ok := g.docs[name]; ok {
+		return doc, nil
+	}
+	doc, err := g.reg.Packument(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	g.docs[name] = doc
+	return doc, nil
+}
+
+// pick is bun's findBestVersion: an exact version, else latest when it
+// satisfies and is not deprecated, else the highest satisfying release
+// (a pre-release only for a range that names one), a deprecated one only
+// when nothing else satisfies.
+func pick(doc *Packument, rng string, rel release) (*Manifest, error) {
+	r, _ := parseRange(rng)
+	if v, ok := exactVersion(rng); ok {
+		for _, m := range doc.Versions {
+			if mv, err := npmsemver.Parse(m.Version); err == nil && npmsemver.Compare(mv, v) == 0 {
+				if m.Hidden {
+					return nil, unsupported("a release-age gate holds back %s", m.Version)
+				}
+				return m, nil
+			}
+		}
+		return nil, nil
+	}
+	pre := strings.Contains(rng, "-")
+	type cand struct {
+		m *Manifest
+		v npmsemver.Version
+	}
+	var cands []cand
+	for _, m := range doc.Versions {
+		mv, err := npmsemver.Parse(m.Version)
+		if err != nil {
+			continue
+		}
+		if mv.IsPrerelease() && !pre {
+			continue
+		}
+		if !r.Satisfies(mv) {
+			continue
+		}
+		if m.Hidden {
+			return nil, unsupported("a release-age gate holds back %s", m.Version)
+		}
+		cands = append(cands, cand{m, mv})
+	}
+	if pre {
+		return nil, unsupported("range %s names a pre-release", rng)
+	}
+	if latest := doc.find(doc.Latest); latest != nil && (!latest.Deprecated || rel == bun13) {
+		if lv, err := npmsemver.Parse(latest.Version); err == nil && r.Satisfies(lv) && !lv.IsPrerelease() {
+			return latest, nil
+		}
+	}
+	slices.SortFunc(cands, func(a, b cand) int { return npmsemver.Compare(b.v, a.v) })
+	for _, c := range cands {
+		if !c.m.Deprecated || rel == bun13 {
+			return c.m, nil
+		}
+	}
+	if len(cands) > 0 {
+		return cands[0].m, nil
+	}
+	return nil, nil
+}
+
+// resolve finds the package bun binds dependency d to: a package already
+// in the graph that satisfies its range (the highest; one resolved in
+// this build only from a major at or above the registry's pick), else
+// the registry's pick.
+func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) {
+	if !plain(d.Name) || !plain(d.Range) {
+		return nil, unsupported("%s needs escaping", d.Name)
+	}
+	r, ok := parseRange(d.Range)
+	if !ok {
+		return nil, unsupported("%s's range %q is not a version range", d.Name, d.Range)
+	}
+	if g.members[d.Name] != nil || g.memberNamed(d.Name) {
+		return nil, unsupported("%s is also a workspace", d.Name)
+	}
+	doc, err := g.packument(ctx, d.Name)
+	if err != nil {
+		if d.Behavior&Optional != 0 {
+			return nil, unsupported("optional %s: %v", d.Name, err)
+		}
+		return nil, err
+	}
+	m, err := pick(doc, d.Range, g.rel)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil {
+		if d.Behavior&Optional != 0 {
+			return nil, unsupported("no version of optional %s matches %s", d.Name, d.Range)
+		}
+		return nil, fmt.Errorf("no version of %s matches %s", d.Name, d.Range)
+	}
+	mv, _ := npmsemver.Parse(m.Version)
+	for _, c := range g.byName[d.Name] {
+		if npmsemver.Compare(c.semver, mv) == 0 {
+			return c, nil
+		}
+		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) && (c.loaded || c.semver.Major >= mv.Major || g.rel == bun13) {
+			return c, nil
+		}
+	}
+	if m.Bundled {
+		return nil, unsupported("%s@%s bundles dependencies", d.Name, m.Version)
+	}
+	for _, dep := range m.Info.Deps {
+		if dep.Behavior&Peer != 0 && !dep.Behavior.isOptionalPeer() {
+			return nil, unsupported("%s@%s has a peer dependency on %s", d.Name, m.Version, dep.Name)
+		}
+	}
+	url := m.Tarball
+	if under(url, npmRegistry) {
+		url = ""
+	}
+	info := m.Info
+	if g.rel == bun13 {
+		info.HasInstallScript, info.Libc = false, 0
+	}
+	p := &Package{Name: d.Name, Version: m.Version, URL: url, Integrity: m.Integrity, Info: info}
+	n := &node{pkg: p, deps: info.Deps, semver: mv}
+	n.res = make([]*node, len(n.deps))
+	g.index(n)
+	g.appended = append(g.appended, n)
+	return n, nil
+}
+
+func (g *graph) memberNamed(name string) bool {
+	for _, m := range g.members {
+		if m.pkg.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func under(url, registry string) bool {
+	return strings.HasPrefix(url, registry) && (len(url) == len(registry) || url[len(registry)] == '/')
+}
+
+// project is a workspace's new manifest: its dependencies and names.
+type project struct {
+	ws   *WorkspaceEntry
+	n    *node
+	deps []Dep
+}
+
+// cachedRegistry asks for each document once across builds, and fetches
+// a batch of documents in parallel ahead of the resolver, which asks for
+// them one at a time.
+type cachedRegistry struct {
+	reg  Registry
+	mu   sync.Mutex
+	docs map[string]*Packument
+}
+
+func (c *cachedRegistry) Packument(ctx context.Context, name string) (*Packument, error) {
+	c.mu.Lock()
+	doc, ok := c.docs[name]
+	c.mu.Unlock()
+	if ok {
+		return doc, nil
+	}
+	doc, err := c.reg.Packument(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.docs[name] = doc
+	c.mu.Unlock()
+	return doc, nil
+}
+
+// prefetchers is how many documents a prefetch asks for at once.
+const prefetchers = 16
+
+// prefetch fetches the documents of names not fetched yet, in parallel.
+// A failure is left for the resolver's own request to report.
+func (c *cachedRegistry) prefetch(ctx context.Context, names []string) {
+	var todo []string
+	seen := map[string]bool{}
+	c.mu.Lock()
+	for _, name := range names {
+		if _, ok := c.docs[name]; !ok && !seen[name] {
+			seen[name] = true
+			todo = append(todo, name)
+		}
+	}
+	c.mu.Unlock()
+	if len(todo) < 2 {
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, prefetchers)
+	for _, name := range todo {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_, _ = c.Packument(ctx, name)
+		}()
+	}
+	wg.Wait()
+}
+
+// prefetch fetches the documents the resolver is about to ask for: deps
+// it resolves from a registry, never a workspace's name.
+func (g *graph) prefetch(ctx context.Context, deps []Dep) {
+	c, ok := g.reg.(*cachedRegistry)
+	if !ok {
+		return
+	}
+	var names []string
+	for _, d := range deps {
+		if _, ok := g.docs[d.Name]; ok || d.Behavior&Workspace != 0 || !plain(d.Name) {
+			continue
+		}
+		if _, ok := parseRange(d.Range); !ok || g.members[d.Name] != nil || g.memberNamed(d.Name) {
+			continue
+		}
+		names = append(names, d.Name)
+	}
+	c.prefetch(ctx, names)
+}
+
+// Build writes in.Lock as bun install writes it after the manifests
+// changed to in.Root and in.Members. It writes as the bun release that
+// package.json's packageManager names; without one, a lockfile of
+// version 2 or later is bun 1.4's, and a version 1 lockfile, which bun
+// 1.3 and 1.4 both write, is written only when both would write the same.
+func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
+	l, err := Parse(in.Lock)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.checkPlain(); err != nil {
+		return nil, err
+	}
+	if string(l.Write()) != string(in.Lock) {
+		return nil, unsupported("bun.lock is not as bun writes it")
+	}
+	if l.Version < 1 || l.Version > 2 {
+		return nil, unsupported("bun.lock is lockfile version %d", l.Version)
+	}
+	rels, err := releases(in, l)
+	if err != nil {
+		return nil, err
+	}
+	cache := &cachedRegistry{reg: reg, docs: map[string]*Packument{}}
+	var first *Result
+	for _, rel := range rels {
+		res, err := build(ctx, cache, in, rel)
+		if err != nil {
+			return nil, err
+		}
+		if first == nil {
+			first = res
+			continue
+		}
+		if string(res.Lockfile) != string(first.Lockfile) {
+			return nil, unsupported("bun 1.3 and 1.4 write this change differently; set packageManager to say which bun")
+		}
+	}
+	return first, nil
+}
+
+// releases are the bun lines to write as (releases above).
+func releases(in Input, l *Lockfile) ([]release, error) {
+	name := in.Release
+	if name == "" {
+		root, err := arbor.ParseObject(in.Root)
+		if err != nil {
+			return nil, fmt.Errorf("package.json: %w", err)
+		}
+		if pm, ok := strings.CutPrefix(root.String("packageManager"), "bun@"); ok {
+			v, err := npmsemver.Parse(strings.SplitN(pm, "+", 2)[0])
+			if err != nil {
+				return nil, unsupported("packageManager names bun %s", pm)
+			}
+			name = fmt.Sprintf("%d.%d", v.Major, v.Minor)
+			if name != "1.3" && name != "1.4" {
+				return nil, unsupported("packageManager names bun %s; guget writes bun.lock as bun 1.3 and 1.4 do", pm)
+			}
+		}
+	}
+	switch {
+	case name == "1.3" && l.Version >= 2:
+		return nil, unsupported("bun 1.3 does not write lockfile version %d", l.Version)
+	case name == "1.3":
+		return []release{bun13}, nil
+	case name == "1.4" || l.Version >= 2:
+		return []release{bun14}, nil
+	}
+	return []release{bun14, bun13}, nil
+}
+
+func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, error) {
+	l, err := Parse(in.Lock)
+	if err != nil {
+		return nil, err
+	}
+	g, err := load(l)
+	if err != nil {
+		return nil, err
+	}
+	g.reg, g.rel = reg, rel
+
+	// The projects as their manifests now read.
+	var projects []*project
+	rootPkg, err := arbor.ParseObject(in.Root)
+	if err != nil {
+		return nil, fmt.Errorf("package.json: %w", err)
+	}
+	rootDeps, err := manifestDeps(rootPkg, "package.json")
+	if err != nil {
+		return nil, err
+	}
+	// bun keeps the root's name as the lockfile has it, even when
+	// package.json renames it.
+	projects = append(projects, &project{ws: g.root.ws, n: g.root, deps: rootDeps})
+	for _, w := range l.Workspaces {
+		if w.Path == "" {
+			continue
+		}
+		data, ok := in.Members[w.Path]
+		if !ok {
+			return nil, unsupported("workspace %s has no package.json", w.Path)
+		}
+		o, err := arbor.ParseObject(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s/package.json: %w", w.Path, err)
+		}
+		if o.String("name") != w.Name || o.String("version") != w.Version {
+			return nil, unsupported("workspace %s's name or version changed", w.Path)
+		}
+		if o.Has("bin") || o.Has("directories") {
+			return nil, unsupported("workspace %s has a bin", w.Path)
+		}
+		deps, err := manifestDeps(o, w.Path+"/package.json")
+		if err != nil {
+			return nil, err
+		}
+		projects = append(projects, &project{ws: w, n: g.members[w.Path], deps: deps})
+	}
+
+	// The differ: a dependency whose name, kind, and range are unchanged
+	// keeps its package; the rest resolve again.
+	type before struct {
+		d Dep
+		n *node
+	}
+	type moved struct{ old, new *node }
+	var pairs []moved
+	var queue []*node
+	changed := false
+	var direct []Dep
+	for _, p := range projects {
+		old := map[string]Dep{}
+		oldRes := map[string]*node{}
+		for i, d := range p.n.deps {
+			old[d.Name], oldRes[d.Name] = d, p.n.res[i]
+		}
+		for _, d := range p.deps {
+			was, ok := old[d.Name]
+			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || outOfRange(oldRes[d.Name], d) {
+				direct = append(direct, d)
+			}
+		}
+	}
+	g.prefetch(ctx, direct)
+	for _, p := range projects {
+		old := map[string]before{}
+		var workspaceDeps []Dep
+		var workspaceRes []*node
+		for i, d := range p.n.deps {
+			if d.Behavior&Workspace != 0 {
+				workspaceDeps = append(workspaceDeps, d)
+				workspaceRes = append(workspaceRes, p.n.res[i])
+				continue
+			}
+			old[d.Name] = before{d, p.n.res[i]}
+		}
+		var deps []Dep
+		var res []*node
+		for _, d := range p.deps {
+			was, ok := old[d.Name]
+			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && !outOfRange(was.n, d) {
+				deps = append(deps, d)
+				res = append(res, was.n)
+				continue
+			}
+			changed = true
+			if strings.HasPrefix(d.Range, "workspace:") {
+				return nil, unsupported("%s's dependency on %s changed to a workspace", p.n.label(), d.Name)
+			}
+			n, err := g.resolve(ctx, p.n, d)
+			if err != nil {
+				return nil, err
+			}
+			if ok && was.d.Behavior == d.Behavior && was.n != nil && was.n != n && was.n.pkg.Name == n.pkg.Name && !n.pkg.Workspace {
+				pairs = append(pairs, moved{was.n, n})
+			}
+			if !n.loaded && n.res != nil && slices.Contains(g.appended, n) {
+				queue = append(queue, n)
+			}
+			deps = append(deps, d)
+			res = append(res, n)
+		}
+		if len(deps) != len(p.n.deps)-len(workspaceDeps) {
+			changed = true
+		}
+		p.n.deps = append(workspaceDeps, deps...)
+		p.n.res = append(workspaceRes, res...)
+		p.ws.Deps = deps
+	}
+	if !changed {
+		return &Result{Lockfile: in.Lock, Held: held(g, in.Pins)}, nil
+	}
+
+	// The new packages' own dependencies, breadth first.
+	done := map[*node]bool{}
+	fetched := 0
+	for len(queue) > 0 {
+		if fetched == 0 {
+			// Ahead of each wave, the documents its dependencies need.
+			var deps []Dep
+			for _, q := range queue {
+				for _, d := range q.deps {
+					if !d.Behavior.isOptionalPeer() {
+						deps = append(deps, d)
+					}
+				}
+			}
+			g.prefetch(ctx, deps)
+			fetched = len(queue)
+		}
+		fetched--
+		n := queue[0]
+		queue = queue[1:]
+		if done[n] {
+			continue
+		}
+		done[n] = true
+		for i, d := range n.deps {
+			if d.Behavior.isOptionalPeer() {
+				continue
+			}
+			r, err := g.resolve(ctx, n, d)
+			if err != nil {
+				return nil, err
+			}
+			n.res[i] = r
+			if !r.loaded && !done[r] {
+				queue = append(queue, r)
+			}
+		}
+	}
+
+	// Edges on the package a direct dependency moved off follow it where
+	// their range allows (bun's redirect of moved direct dependencies).
+	if len(pairs) > 0 && rel == bun14 {
+		newOf := map[*node]*node{}
+		for _, p := range pairs {
+			if newOf[p.old] == nil {
+				newOf[p.old] = p.new
+			}
+		}
+		for _, n := range g.all() {
+			for i, d := range n.deps {
+				to := newOf[n.res[i]]
+				if to == nil || d.Behavior&Workspace != 0 {
+					continue
+				}
+				if r, ok := parseRange(d.Range); ok && r.Satisfies(to.semver) {
+					n.res[i] = to
+				}
+			}
+		}
+	}
+	if err := g.checkDedupe(); err != nil {
+		return nil, err
+	}
+
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}}
+	if err := g.hoist(out); err != nil {
+		return nil, err
+	}
+	if err := checkOptionalPeers(out); err != nil {
+		return nil, err
+	}
+	data := out.Write()
+	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins)}, nil
+}
+
+// outOfRange reports whether a kept dependency's package no longer
+// satisfies its range, which bun resolves again.
+func outOfRange(n *node, d Dep) bool {
+	if n == nil || n.pkg == nil || n.pkg.Workspace || d.Behavior&(Optional|Peer) != 0 || n.semver.IsPrerelease() {
+		return false
+	}
+	r, ok := parseRange(d.Range)
+	return ok && !r.Satisfies(n.semver)
+}
+
+// all lists every node in the graph: the root, then the packages.
+func (g *graph) all() []*node {
+	out := []*node{g.root}
+	seen := map[*node]bool{g.root: true}
+	for _, n := range g.byID {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// checkDedupe refuses a graph where bun's dedupe of new packages could
+// move one: a dependency of a package resolved in this build that more
+// than one version of its name satisfies, or a name resolved in this
+// build at more than one version.
+func (g *graph) checkDedupe() error {
+	count := map[string]int{}
+	for _, n := range g.appended {
+		count[n.pkg.Name]++
+		if count[n.pkg.Name] > 1 {
+			return unsupported("bun dedupes the new versions of %s", n.pkg.Name)
+		}
+	}
+	for _, n := range g.appended {
+		for i, d := range n.deps {
+			if n.res[i] == nil {
+				continue
+			}
+			r, ok := parseRange(d.Range)
+			if !ok {
+				continue
+			}
+			sat := 0
+			for _, c := range g.byName[d.Name] {
+				if !c.semver.IsPrerelease() && r.Satisfies(c.semver) {
+					sat++
+				}
+			}
+			if sat > 1 {
+				return unsupported("bun dedupes %s's dependency on %s", n.pkg.id(), d.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// checkOptionalPeers refuses a lockfile where a package's optional peer
+// names a package or workspace the lockfile has: bun binds the peer to
+// that copy as it builds the tree, which can give it a copy of its own.
+// An optional peer with no such package is never installed and changes
+// nothing.
+func checkOptionalPeers(l *Lockfile) error {
+	names := map[string]bool{}
+	for _, w := range l.Workspaces {
+		names[w.Name] = true
+	}
+	for _, p := range l.Packages {
+		names[p.Name] = true
+	}
+	for _, key := range l.Keys {
+		p := l.Packages[key]
+		for _, d := range p.Info.Deps {
+			if d.Behavior.isOptionalPeer() && names[d.Name] {
+				return unsupported("%s's optional peer %s is in the lockfile", p.id(), d.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// held lists pins whose name a project's dependency does not resolve to.
+func held(g *graph, pins map[string]string) []string {
+	var out []string
+	for _, n := range append([]*node{g.root}, g.memberList()...) {
+		for i, d := range n.deps {
+			want, ok := pins[d.Name]
+			if !ok || n.res[i] == nil || n.res[i].pkg.Workspace || n.res[i].pkg.Version == want {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s stays at %s: bun resolves %s to it", d.Name, n.res[i].pkg.Version, d.Range))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func (g *graph) memberList() []*node {
+	var paths []string
+	for p := range g.members {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	var out []*node
+	for _, p := range paths {
+		out = append(out, g.members[p])
+	}
+	return out
+}

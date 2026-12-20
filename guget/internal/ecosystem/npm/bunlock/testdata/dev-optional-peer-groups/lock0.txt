@@ -1,0 +1,22 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "devDependencies": {
+        "tool": "^1.0.0",
+      },
+      "optionalDependencies": {
+        "opt": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "opt": ["opt@1.0.0", "http://registry.test/opt/-/opt-1.0.0.tgz", {}, "sha512-5kt/Ju44pKJcXFf7HWPr8pzJ83N+nl5SQrTciVqQFQhWUqytVCW2Si6Kd3dEi0qbmt7nQxiseuqeG3/ROWBt5g=="],
+
+    "shared": ["shared@1.0.0", "http://registry.test/shared/-/shared-1.0.0.tgz", {}, "sha512-ToN++hY7BaUzhf36HeXiR4GJcG0VqeaPoQmIVh+BZmPqsrmFNv4AmWHXow4zNFn0BatYSEqejKS62TZq555Q2Q=="],
+
+    "tool": ["tool@1.0.0", "http://registry.test/tool/-/tool-1.0.0.tgz", { "dependencies": { "shared": "^1.0.0" } }, "sha512-IMbHKrLOx8BBnU5Sxjg2Uuh7WfGuxBas9eUf//mf5oCzY1a+6q1hP9trMolE1fgen2Utq7Gp6vF1QODJEQ0MHQ=="],
+  }
+}
