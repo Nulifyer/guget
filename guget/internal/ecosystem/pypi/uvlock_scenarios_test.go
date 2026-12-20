@@ -116,6 +116,10 @@ func uvScenarios() []lockScenario {
 		{name: "markers", stages: two,
 			manifest: deps("click", "colorama ; platform_system == 'Windows'", "tomli; python_version < '3.11'", "exceptiongroup; python_version <= '3.10' and sys_platform != 'win32'", "iniconfig; python_version >= '3.8'", "pluggy ; implementation_name == 'cpython'"),
 			moves:    []ecosystem.LockMove{{Name: "click", Version: "8.1.7", Refresh: true}}},
+		{name: "parenthesized markers", stages: []map[string][]lockRelease{stage1(b, map[string][]lockRelease{
+			"server": {{version: "1.0", requires: []string{"click>=7.0", `colorama>=0.4; (sys_platform == 'win32') and extra == 'standard'`, `uvloop!=0.15.0,>=0.14.0; (sys_platform != "win32" and (sys_platform != "cygwin" and platform_python_implementation != "PyPy")) and extra == "standard"`, `tomli; python_version < "3.11"`}}},
+			"uvloop": {{version: "0.21.0"}},
+		})}, manifest: deps("server[standard]")},
 		{name: "wheel tags", stages: two, manifest: deps("markupsafe", "requests"),
 			moves: []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
 		{name: "editable project", stages: two,

@@ -57,21 +57,25 @@ func uvMarker(marker string, python *Version) (out string, applies, ok bool) {
 	if p.skip(); !parsed || p.i != len(p.s) {
 		return "", false, false
 	}
+	// An "and" of comparisons, however parenthesized.
 	var atoms []*markerNode
-	switch node.op {
-	case "":
-		atoms = []*markerNode{node}
-	case "and":
-		for _, c := range node.children {
-			if c.op != "" {
-				return "", false, false
+	var flatten func(n *markerNode) bool
+	flatten = func(n *markerNode) bool {
+		switch n.op {
+		case "":
+			atoms = append(atoms, n)
+			return true
+		case "and":
+			for _, c := range n.children {
+				if !flatten(c) {
+					return false
+				}
 			}
-			atoms = append(atoms, c)
+			return true
 		}
-	default:
-		return "", false, false
+		return false
 	}
-	if strings.Contains(marker, "(") {
+	if !flatten(node) {
 		return "", false, false
 	}
 	var terms []uvTerm
@@ -87,16 +91,30 @@ func uvMarker(marker string, python *Version) (out string, applies, ok bool) {
 		if !keep {
 			continue
 		}
-		if seen[t.variable] {
+		// Several != of one string variable are kept, ordered by value;
+		// any other repeat is not.
+		if seen[t.variable] && (t.op != "!=" || t.variable == "python_full_version") {
 			return "", false, false
 		}
 		seen[t.variable] = true
 		terms = append(terms, t)
 	}
+	for i, t := range terms {
+		for _, u := range terms[i+1:] {
+			if t.variable == u.variable && (t.op != "!=" || u.op != "!=" || t.value == u.value) {
+				return "", false, false
+			}
+		}
+	}
 	if seen["os_name"] && seen["sys_platform"] || seen["implementation_name"] && seen["platform_python_implementation"] {
 		return "", false, false
 	}
-	sort.SliceStable(terms, func(i, j int) bool { return uvMarkerVars[terms[i].variable] < uvMarkerVars[terms[j].variable] })
+	sort.SliceStable(terms, func(i, j int) bool {
+		if a, b := uvMarkerVars[terms[i].variable], uvMarkerVars[terms[j].variable]; a != b {
+			return a < b
+		}
+		return terms[i].value < terms[j].value
+	})
 	parts := make([]string, len(terms))
 	for i, t := range terms {
 		parts[i] = t.String()
