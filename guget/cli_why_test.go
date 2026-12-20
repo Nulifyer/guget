@@ -58,8 +58,10 @@ func TestWhyShowsPathsFromTheLockfile(t *testing.T) {
 		t.Fatalf("rows = %+v", document.Paths)
 	}
 
-	// A Python project without a lockfile has no graph: a warning says so
-	// and the result is partial.
+	// A Python project without a lockfile gets guget's estimate; when its
+	// index cannot answer there is no graph: a warning says so and the
+	// result is partial.
+	unreachablePyPI(t)
 	mustWriteFile(t, filepath.Join(root, "tool", "pyproject.toml"), "[project]\nname = \"tool\"\nversion = \"0.1.0\"\ndependencies = [\"leaf>=1\"]\n")
 	code, stdout, stderr = runHermetic(t, "why", "leaf", "--project", root, "--format", "json")
 	document = decodeWhy(t, stdout)

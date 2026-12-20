@@ -529,8 +529,20 @@ its kind, once for each extra. Its other environment markers, such as
 Lockfiles cover every platform, so the tree can include packages that your
 machine does not install.
 
-A project without a lockfile has no tree: pip resolves requirements only
-when it installs. Guget says which command creates one.
+A project without a lockfile, such as a plain `requirements.txt`, gets
+Guget's estimate, and the title of `T` ends in `approximate`. Guget resolves
+the requirements itself from the index metadata, without running pip. Each
+package gets the newest version that every requirement on it allows,
+within the constraints files, the project's `requires-python`, and its
+release-age limit. Guget then follows that version's requirements. An
+extra is followed only when something asks for it. A requirement whose
+marker depends on the platform is followed, so the tree covers every
+platform, as a lockfile does. pip backtracks where Guget does not, and your
+machine's Python and platform can change what pip installs. A lockfile, or a
+requirements file compiled with `pip-compile` or `uv pip compile`, gives the
+exact tree. Guget asks each project's own indexes, a private one first, so a
+private package is never named to PyPI. When no declared package can be
+looked up, the project has no tree, and the warning says why.
 
 ## Limits
 

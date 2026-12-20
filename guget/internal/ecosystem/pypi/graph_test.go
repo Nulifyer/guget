@@ -307,23 +307,8 @@ werkzeug==3.0.1
 	}
 }
 
-func TestGraphRefusesWithoutALockfile(t *testing.T) {
-	cases := []struct {
-		name, manifest, content, want string
-	}{
-		{"requirements", "requirements.txt", "requests\n", "pip-compile or uv pip compile"},
-		{"pip pyproject", "pyproject.toml", "[project]\nname = \"p\"\ndependencies = [\"requests\"]\n", "pip keeps no lockfile"},
-		{"uv", "pyproject.toml", "[project]\nname = \"p\"\ndependencies = [\"requests\"]\n[tool.uv]\n", "run uv lock"},
-		{"poetry", "pyproject.toml", "[tool.poetry]\nname = \"p\"\n[tool.poetry.dependencies]\nrequests = \"^2\"\n", "run poetry lock"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadGraph(t, map[string]string{tc.manifest: tc.content}, tc.manifest)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("err = %v, want it to mention %q", err, tc.want)
-			}
-		})
-	}
+// A lockfile that does not list the project is refused.
+func TestGraphRefusesAStaleLockfile(t *testing.T) {
 	_, err := loadGraph(t, map[string]string{"pyproject.toml": "[project]\nname = \"p\"\n", "uv.lock": "version = 1\n"}, "pyproject.toml")
 	if err == nil || !strings.Contains(err.Error(), "run uv lock to bring it up to date") {
 		t.Errorf("stale uv.lock: %v", err)

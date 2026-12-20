@@ -128,7 +128,7 @@ var verbEcosystemHelp = map[string][]ecosystemHelpRow{
 		{"LibMan", "libraries have no dependencies: a library is always direct."},
 		{"Go", "paths from the module graph, built from go.mod files. Like go mod why -m."},
 		{"Cargo", "paths from Cargo.lock. Like cargo tree --invert."},
-		{"Python", "paths from uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt. Without a lockfile there is no path. Like uv tree --invert."},
+		{"Python", "paths from uv.lock, poetry.lock, pdm.lock, or a compiled requirements.txt; without a lockfile, from guget's estimate, resolved from the index metadata. Like uv tree --invert."},
 		{"Maven/Gradle", "paths from gradle.lockfile, or a graph guget builds from POM files and, for Gradle without a lockfile, estimates from the build script. Like mvn dependency:tree -Dincludes=."},
 	},
 	"search": {

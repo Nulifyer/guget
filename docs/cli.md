@@ -107,8 +107,9 @@ wrote, as `T` and `why` do; a project whose file is missing or out of date
 gets a warning that says to restore it. Other ecosystems take them
 from the lockfile, or from the graph Guget builds itself: Go's module graph
 from `go.mod` files, Maven's from POM files, and, for a Gradle project
-without `gradle.lockfile`, an estimate from the build script and the
-published metadata, whose rows have `approximate: true`. Guget runs no
+without `gradle.lockfile` or a Python project without a lockfile, an estimate
+from the build script or requirements and the published metadata, whose rows
+have `approximate: true`. Guget runs no
 package manager for them. A project whose graph cannot be read adds a
 warning and the command exits 7, as an unrestored .NET project does.
 
@@ -142,9 +143,11 @@ A declared package is a path of one. Each project shows at most 10 paths;
 a warning says when there are more. The paths come from the same resolved
 graph `T` shows in the TUI: the lockfile, or the graph Guget builds from Go's
 `go.mod` files, Maven's POM files, or a Gradle build script without a
-lockfile, which is an estimate. A project whose graph cannot be read, such as a Python
-project without a lockfile, is named in a warning, its declarations still
-appear as paths of one, and the command exits 7.
+lockfile, which is an estimate, as is the graph of a Python project without a
+lockfile, which Guget resolves from the index metadata. A project whose graph
+cannot be read, such as a Python project whose index cannot be reached, is
+named in a warning, its declarations still appear as paths of one, and the
+command exits 7.
 
 NuGet's paths come from the `project.assets.json` restore writes, where
 `dotnet nuget why` reads them: in `obj/`, or wherever the project's
@@ -160,8 +163,9 @@ Each JSON row has `ecosystem`, `project`, `projectPath`, `package`, `version`,
 `targetFramework` (NuGet only), `direct`, `path` (a list of `name` and
 `version`, root first), `chain` (the path as text), `from` (the lockfile, or
 what Guget built the graph from, such as `go.mod files`, `POM files`, or
-`build.gradle and POM files`), and `approximate` (`true` when the graph is
-Guget's estimate of a Gradle project without `gradle.lockfile`). A package
+`build.gradle and POM files`, or `requirements.txt and package metadata`), and
+`approximate` (`true` when the graph is Guget's estimate: a Gradle project
+without `gradle.lockfile`, or a Python project without a lockfile). A package
 no project installs gives an empty `paths` array and a warning.
 
 ### Draw the package graph
@@ -325,7 +329,7 @@ Package rows have these fields:
 | `platform` | What the project declares it runs on, the limit `updateTarget` is judged against, named the same way in every ecosystem: the target framework (once metadata is fetched, every framework the reference applies to, such as `net48, net8.0`), `node >=18`, `python >=3.8`, `rust 1.70`, `go 1.20`, or `java 17` (once metadata is fetched, for a Maven project whose release a parent POM in a repository sets). `null` when the project declares none or Guget cannot read it, and for LibMan, which has no such check. |
 | `direct` | `true` for direct references, `false` for transitive packages. |
 | `paths` | For a transitive row, up to three chains from a declared package, as text. Left out otherwise. |
-| `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it. Left out otherwise. |
+| `approximate` | `true` on a transitive row from a graph Guget estimated: a Gradle project without `gradle.lockfile`, whose build scripts can change it, or a Python project without a lockfile, which pip resolves when it installs. Left out otherwise. |
 | `implicit` | `true` for references added by the SDK. |
 | `editSupported` | `true` when Guget can edit this reference. |
 | `editReason` | Why the row is read-only, or `null`. |

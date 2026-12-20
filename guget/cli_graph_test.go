@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,10 +99,21 @@ func TestGraphOfOneProjectAndAroundAPackage(t *testing.T) {
 // partial.
 func TestGraphNamesAnUnreadProject(t *testing.T) {
 	root := graphWorkspace(t)
+	unreachablePyPI(t)
 	mustWriteFile(t, filepath.Join(root, "tool", "pyproject.toml"), "[project]\nname = \"tool\"\nversion = \"0.1.0\"\ndependencies = [\"leaf>=1\"]\n")
 	code, stdout, stderr := runHermetic(t, "graph", "--project", root, "--format", "json")
 	doc := decodeGraph(t, stdout)
 	if code != ExitPartial || !strings.Contains(stderr, "tool: no graph") || len(doc.Warnings) == 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
+}
+
+// unreachablePyPI points Python projects at an index that has nothing, so
+// an estimated graph fails without asking the real PyPI.
+func unreachablePyPI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("PIP_INDEX_URL", srv.URL+"/simple/")
 }

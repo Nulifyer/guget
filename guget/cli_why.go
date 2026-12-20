@@ -62,7 +62,7 @@ type whyRow struct {
 	From *string `json:"from"`
 	// Approximate is true when Guget estimated the graph the path comes
 	// from: a Gradle project without gradle.lockfile, whose build scripts
-	// can change it.
+	// can change it, or a Python project without a lockfile.
 	Approximate bool `json:"approximate"`
 }
 

@@ -147,7 +147,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 		}
 		if gps[0].graph.Approximate {
 			base += " · approximate"
-			warnings = append(warnings, base+": guget estimated this graph from the build scripts and the published metadata")
+			warnings = append(warnings, fmt.Sprintf("%s: guget estimated this graph from %s; the package manager can resolve differently", gps[0].name, gps[0].graph.From))
 		}
 	} else {
 		src, _ = workspaceGraphModel(gps)

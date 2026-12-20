@@ -18,11 +18,10 @@ import (
 // poetry.lock, pdm.lock, or a pip-tools (or uv pip compile) output file. It
 // covers every extra and dependency group the lockfile resolved, on every
 // platform, since a lockfile does not record which apply to one machine. A
-// project without a lockfile is refused: pip resolves a requirements file
-// or a plain pyproject.toml only when it installs.
-func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
+// project without a lockfile gets guget's estimate (estimateGraph).
+func (a *Adapter) Graph(ctx context.Context, project ecosystem.Project) (ecosystem.Graph, error) {
 	if project.Lockfile == "" {
-		return ecosystem.Graph{}, noLockError(project)
+		return a.estimateGraph(ctx, project)
 	}
 	data, err := os.ReadFile(project.Lockfile)
 	if err != nil {
@@ -44,27 +43,6 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 	}
 	a.graphSources(project, b.nodes)
 	return ecosystem.Graph{Nodes: b.nodes, From: filepath.Base(project.Lockfile)}, nil
-}
-
-// noLockError says why a project without a lockfile has no graph, and what
-// creates one.
-func noLockError(project ecosystem.Project) error {
-	file := filepath.Base(project.Manifest)
-	switch project.Tool {
-	case "uv":
-		if file != "pyproject.toml" {
-			return fmt.Errorf("%s has no compiled requirements file; run uv pip compile on it to resolve its dependencies", file)
-		}
-		return fmt.Errorf("%s has no uv.lock; run uv lock to resolve its dependencies", file)
-	case "poetry":
-		return fmt.Errorf("%s has no poetry.lock; run poetry lock to resolve its dependencies", file)
-	case "pdm":
-		return fmt.Errorf("%s has no pdm.lock; run pdm lock to resolve its dependencies", file)
-	}
-	if file == "pyproject.toml" {
-		return fmt.Errorf("pip keeps no lockfile for %s, so there is no resolved tree to read; a uv, Poetry, or PDM lockfile would give one", file)
-	}
-	return fmt.Errorf("%s is resolved by pip only when it installs, so there is no resolved tree to read; compile it from a .in file with pip-compile or uv pip compile to get one", file)
 }
 
 // graphBuilder collects nodes by a package's identity.
