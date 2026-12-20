@@ -1,0 +1,40 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.0.0",
+        "c": "^2.0.0"
+      }
+    },
+    "node_modules/a": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/a/-/a-1.0.0.tgz",
+      "integrity": "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg==",
+      "license": "MIT",
+      "dependencies": {
+        "b": "^1.0.0"
+      }
+    },
+    "node_modules/b": {
+      "version": "1.2.0",
+      "resolved": "http://registry.test/b/-/b-1.2.0.tgz",
+      "integrity": "sha512-L61xDTn+rHbNlkmhpkLLXQzXfcpJv3tbFP6LYxY3WPaSbw4/fX2OX5AgW3ahxmN4Lb6eNlNpbrXMfaGfLeIJRg==",
+      "license": "MIT"
+    },
+    "node_modules/c": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/c/-/c-2.0.0.tgz",
+      "integrity": "sha512-zoLrwooEMsIpVm74BZmT0i+FYOOtZRNgQVLT8v+l54sbpV50VGx07grk8sQIWi7GixuZUvS3hajti9pPikkr/Q==",
+      "license": "MIT",
+      "dependencies": {
+        "b": "^1.1.0"
+      }
+    }
+  }
+}

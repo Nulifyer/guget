@@ -1,0 +1,71 @@
+{
+  "name": "rand",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "rand",
+      "version": "1.0.0",
+      "dependencies": {
+        "p00": "2.x",
+        "p01": "^2.0.0",
+        "p09": "^3.0.0"
+      },
+      "devDependencies": {
+        "p05": "^1.0.0"
+      }
+    },
+    "node_modules/p00": {
+      "version": "2.1.0",
+      "resolved": "http://registry.test/p00/-/p00-2.1.0.tgz",
+      "integrity": "sha512-8NMf/tu/mOA14NmSQzyM1w59xaHGHMEktJg4AiUXEdrq1OJ6/BspUshn6lHCrc6hLukmMbd9EBv4ECuJcL/CJA==",
+      "license": "MIT",
+      "optionalDependencies": {
+        "p13": "*"
+      }
+    },
+    "node_modules/p01": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/p01/-/p01-2.0.0.tgz",
+      "integrity": "sha512-PmkMHfXlunvSn1j3arDGgj+9sCvCibPakuagQ7Tm3gkQ1r+l2lrBLyUmoBVeVBSXpY3IbyueLGYvs8MiX8KQOg==",
+      "license": "MIT"
+    },
+    "node_modules/p05": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p05/-/p05-1.0.0.tgz",
+      "integrity": "sha512-0SU/hU4+rWC8qb386M9QxvnByliuKIQhKubUYKHOJvz2FKua6MI8XcmSH7b7ryVAX+3IGcpHEH5OIVVq6ImFUQ==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "p10": "^2.0.0"
+      },
+      "optionalDependencies": {
+        "p13": "*"
+      }
+    },
+    "node_modules/p09": {
+      "version": "3.0.0",
+      "resolved": "http://registry.test/p09/-/p09-3.0.0.tgz",
+      "integrity": "sha512-l7vz7cL822r0I9oK75dgygme67GCTBRDqPcrQjJwgs6wkqt3bl56btba84uaR0gRqs+loBvFGxnAp/me+Qa2gA==",
+      "license": "MIT",
+      "optionalDependencies": {
+        "p13": "*"
+      }
+    },
+    "node_modules/p10": {
+      "version": "2.1.0",
+      "resolved": "http://registry.test/p10/-/p10-2.1.0.tgz",
+      "integrity": "sha512-EQG3/RHeDEjsynGCIAXKdovF85sxNSKxuAZTxSYtJrl3UN49hir6aDaa/DNW3v4nsgkOVIJKcVt5GWVRQyydyw==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/p13": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p13/-/p13-1.1.0.tgz",
+      "integrity": "sha512-EoNc8+kCYfjq2F6YORJBRc3Sh9RiHzGN7SayKcoX+pABwq3Ko3dXQa2ztiZPV7TY3uXhR6Qh7sCXPkQRLn3+EA==",
+      "license": "MIT",
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,19 @@
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error
+npm error While resolving: app@1.0.0
+npm error Found: host@2.0.0
+npm error node_modules/host
+npm error   host@"^2.0.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peer host@"^1.0.0" from plugin@1.0.0
+npm error node_modules/plugin
+npm error   plugin@"^1.0.0" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /tmp/npm-cache/_logs/2026-12-20T18_01_23_943Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /tmp/npm-cache/_logs/2026-12-20T18_01_23_943Z-debug-0.log

@@ -1,0 +1,67 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "lib": "^1.0.0"
+      },
+      "devDependencies": {
+        "tool": "^1.0.0"
+      }
+    },
+    "node_modules/helper": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/helper/-/helper-1.0.0.tgz",
+      "integrity": "sha512-gVK68XpRNvv9YKcAjwAF9ki9856+KWH0PxWLqk+i7B2Uzh432COdI3BrTiZGwv4NcmUIsVJYGjMlhQtkylv5zg==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/lib": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/lib/-/lib-1.0.0.tgz",
+      "integrity": "sha512-q/B3W0vfhFe64id5ZMtHbi95/RAAzR3Z/w7/la01NC+NaA6sMDhm716+IliJ61r/vWnSbq1Hib7FaSZyJavpyQ==",
+      "license": "MIT",
+      "dependencies": {
+        "shared": "^1.0.0"
+      },
+      "optionalDependencies": {
+        "native-linux": "1.0.0"
+      }
+    },
+    "node_modules/native-linux": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/native-linux/-/native-linux-1.0.0.tgz",
+      "integrity": "sha512-V+P7pr4UlsvMaiMV8TioLIJNybuKs5Y8LVbnDdaztpGsCmnWBRbgEITuaEISaME27fVOixuos8Ix6yhsndbY/Q==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "MIT",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/shared": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/shared/-/shared-1.1.0.tgz",
+      "integrity": "sha512-MTZ0D/xgfTj27gNGTjFinglPDrQL37fu+hI0kpXCPB3I/KMPbr6PLnFlvtpYd2KZ1FC3GAlSBORdzq+c9WwtmA==",
+      "license": "MIT"
+    },
+    "node_modules/tool": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/tool/-/tool-1.1.0.tgz",
+      "integrity": "sha512-ouP7LNQsOJcMssR2Bbv7wYmh7LZuC56K0yjTYKYJS0nmUw/lT2nFcJ7uIWJLSNtrJdx9NDJGYQK/ql4ILDbvxg==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "helper": "^1.0.0",
+        "shared": "^1.1.0"
+      }
+    }
+  }
+}

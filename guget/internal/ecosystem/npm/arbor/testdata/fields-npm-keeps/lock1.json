@@ -1,0 +1,38 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "@scope/thing": "^3.0.0",
+        "cli": "^1.0.0"
+      }
+    },
+    "node_modules/@scope/thing": {
+      "version": "3.2.0",
+      "resolved": "http://registry.test/@scope/thing/-/thing-3.2.0.tgz",
+      "integrity": "sha512-riEyrYpNLUlgpaWZlezkIv1v2rLfwYf411WpFY3iTGoULlWYgzEta8bVEz+bi6smoW9oad4WhCYeqn+aftSEXw==",
+      "license": "MIT"
+    },
+    "node_modules/cli": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/cli/-/cli-1.0.0.tgz",
+      "integrity": "sha512-gg2GDCaNmrG+u/4LM5ynlFnsBvcTr/4tnr1zDyHTFHkYxLpt/q/BzXbGW0hNc+OfGe0WnfjTrpEvBnhv0IXtTA==",
+      "hasInstallScript": true,
+      "license": "ISC",
+      "bin": {
+        "cli": "bin/cli.js"
+      },
+      "engines": {
+        "node": ">=18"
+      },
+      "funding": {
+        "url": "https://example.com/fund"
+      }
+    }
+  }
+}

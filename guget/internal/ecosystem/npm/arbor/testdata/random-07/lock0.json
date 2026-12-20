@@ -1,0 +1,114 @@
+{
+  "name": "rand",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "rand",
+      "version": "1.0.0",
+      "dependencies": {
+        "p00": "1.x",
+        "p01": "1.x",
+        "p06": "^1.0.0"
+      },
+      "devDependencies": {
+        "p03": "^2.2.0"
+      }
+    },
+    "node_modules/p00": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p00/-/p00-1.1.0.tgz",
+      "integrity": "sha512-m/kKajKZEza4bvWZIw+1zr+PRh2pHqrp204aurkowrMDKqdqjpuDhKy2qvwskpoP9UNKxLfnG82/GlGzr7B5mg==",
+      "license": "MIT",
+      "dependencies": {
+        "p11": "~1.0.0",
+        "p17": "^2.1.0"
+      }
+    },
+    "node_modules/p01": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p01/-/p01-1.0.0.tgz",
+      "integrity": "sha512-/UUGzxopI4OI3xxDi2SczmQTv1+gylFGnXpc/rcXkFHwIs8zohwmZ2+KaIGhM+PUfJ59pP9ktwCdvd+8SQLXjA==",
+      "license": "MIT",
+      "dependencies": {
+        "p09": "~1.1.0",
+        "p13": "~1.1.0",
+        "p15": "^1.0.0"
+      }
+    },
+    "node_modules/p03": {
+      "version": "2.2.0",
+      "resolved": "http://registry.test/p03/-/p03-2.2.0.tgz",
+      "integrity": "sha512-w29XUFhglb9wiZN0W5vUhRsgzj2iFOYorQjwe5+zWksGb2swNqRrX7beyLxfR/8IFKYCk3q7kzDB3uO+Y65q4g==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "p15": "^1.0.0"
+      }
+    },
+    "node_modules/p06": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p06/-/p06-1.0.0.tgz",
+      "integrity": "sha512-tlrxOY0B8JkhEE0xv/489w4avuDojSyL9a30EVYgFfsk1r7P6y1OBKkr3rqNCTvAwiBktvQIHoe3dA/8OpGwFw==",
+      "license": "MIT",
+      "dependencies": {
+        "p08": "2.x"
+      }
+    },
+    "node_modules/p08": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/p08/-/p08-2.0.0.tgz",
+      "integrity": "sha512-g7ulwDI0bqumxUCKvbLi/j+9lSu84IzCzjE2UeT8BYpaj9zGT/V2vm8wRJAXMAwwmfcoOljgl4L1hyCbGvzCTA==",
+      "license": "MIT",
+      "dependencies": {
+        "p10": "~1.1.0"
+      }
+    },
+    "node_modules/p09": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p09/-/p09-1.1.0.tgz",
+      "integrity": "sha512-zWYXlpiqhllNFS1u4TH4MSy4zQa2PBqiukpJzVKfp7y61qm7wRpQe32+nOvyZfZ2CCGqEu/O1TP9pNI1qRcEyA==",
+      "license": "MIT"
+    },
+    "node_modules/p10": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p10/-/p10-1.1.0.tgz",
+      "integrity": "sha512-XQWamZL68P/sqy+cEQpfqKleqR1FHDG0eiCvZSVbRgIWm6OjUD5HFAzxFbE02B8BM1HbuP4wQNZfTtTx9+M86Q==",
+      "license": "MIT",
+      "dependencies": {
+        "p11": "^1.1.0"
+      }
+    },
+    "node_modules/p10/node_modules/p11": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p11/-/p11-1.1.0.tgz",
+      "integrity": "sha512-h+amAiyZbuSrRBhqGbeLl70FyhksEcggb0vOtlQymse30dA53KgTaFcSK8U6UTsPyZfH8geX3l/nNqNCY4lpMA==",
+      "license": "MIT"
+    },
+    "node_modules/p11": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p11/-/p11-1.0.0.tgz",
+      "integrity": "sha512-5SgJv18LcNBXdaS8QOlA+SRKsc9TMYsWU/JO2nq9lmYXMo7J4LVnjr1UjgNzTMi5rQXuT4QQ+Yy9xi6BMl0LNg==",
+      "license": "MIT"
+    },
+    "node_modules/p13": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/p13/-/p13-1.1.0.tgz",
+      "integrity": "sha512-EoNc8+kCYfjq2F6YORJBRc3Sh9RiHzGN7SayKcoX+pABwq3Ko3dXQa2ztiZPV7TY3uXhR6Qh7sCXPkQRLn3+EA==",
+      "license": "MIT"
+    },
+    "node_modules/p15": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p15/-/p15-1.0.0.tgz",
+      "integrity": "sha512-DPdO6FO6DmN6jDXgAPZu55gJ8aNCFayxNI3VR6HHIng0v6IYliDuTSaslSgBpoH3GW+PjcKFqQB7HXYi9vNwww==",
+      "license": "MIT"
+    },
+    "node_modules/p17": {
+      "version": "2.1.0",
+      "resolved": "http://registry.test/p17/-/p17-2.1.0.tgz",
+      "integrity": "sha512-cFLpND4N2Yqym6Qs6go74a2Jydyg6xRM91tufDyzPfdTkXqaFNCVrdCo5zp+iBUkHujJgO7wzPG0UoRbDJm2lg==",
+      "license": "MIT"
+    }
+  }
+}

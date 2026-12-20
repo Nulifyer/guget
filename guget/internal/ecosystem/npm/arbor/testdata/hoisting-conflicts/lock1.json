@@ -1,0 +1,64 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "p": "^1.0.0",
+        "q": "^1.0.0",
+        "s": "^1.0.0"
+      }
+    },
+    "node_modules/p": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/p/-/p-1.0.0.tgz",
+      "integrity": "sha512-YFsQWX8a7NMbqaCG/gA1QSWT+QbAf/R5yxeZ7vMD/V5OQPfbk8LLmgPiDKB77y6j3dSrfeKpqUlZZKx10QnDpg==",
+      "license": "MIT",
+      "dependencies": {
+        "q": "^1.0.0",
+        "r": "^1.0.0"
+      }
+    },
+    "node_modules/q": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/q/-/q-1.0.0.tgz",
+      "integrity": "sha512-7q/1qMWfQOsCYXzXuKRn9qXEWGnStFz4JkJ5BT9nKoewl5PudNg2Y/6Fxhj/FNeWnX+Cr2oW4RxnX/rkEQ99tg==",
+      "license": "MIT"
+    },
+    "node_modules/r": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/r/-/r-1.0.0.tgz",
+      "integrity": "sha512-0jTRzV18dKNZ+YZ/je0aG/u76LlZ6kG8Yf4GGOm4hbs3d6lC8vM+yQBAi9b0/oW8K8QNx6hhCWd3qUEosUq2Zg==",
+      "license": "MIT",
+      "dependencies": {
+        "q": "^2.0.0"
+      }
+    },
+    "node_modules/r/node_modules/q": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/q/-/q-2.0.0.tgz",
+      "integrity": "sha512-VTUe7D0ksB01x0R+M0ES6KLelUM1vDlWzo/1fWKwPzxBV9sp9LekXdgpiKwBO0Gn6JUtlhjy2e08ddSlhzVsdQ==",
+      "license": "MIT"
+    },
+    "node_modules/s": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/s/-/s-1.0.0.tgz",
+      "integrity": "sha512-lAye40kx/sFbYBpP9AXqg/6w4m1mPLkAFIIWscedZ0G79fch4o4nW0Jh2gt2tNVz+kCNnE6zeWWx+TUbCfNo0w==",
+      "license": "MIT",
+      "dependencies": {
+        "q": "^2.0.0",
+        "r": "^1.0.0"
+      }
+    },
+    "node_modules/s/node_modules/q": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/q/-/q-2.0.0.tgz",
+      "integrity": "sha512-VTUe7D0ksB01x0R+M0ES6KLelUM1vDlWzo/1fWKwPzxBV9sp9LekXdgpiKwBO0Gn6JUtlhjy2e08ddSlhzVsdQ==",
+      "license": "MIT"
+    }
+  }
+}

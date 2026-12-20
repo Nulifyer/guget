@@ -1,0 +1,29 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "real": "^1.0.0",
+        "real2": "npm:real@^2.0.0"
+      }
+    },
+    "node_modules/real": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/real/-/real-1.0.0.tgz",
+      "integrity": "sha512-lvtbON5VmsvXcfOmM84wGD6pw79htfklkNo0MpV5esarSnI3jqxQENoluwnjhZElyn3sss+R160qGHL8fnP54Q==",
+      "license": "MIT"
+    },
+    "node_modules/real2": {
+      "name": "real",
+      "version": "2.0.0",
+      "resolved": "http://registry.test/real/-/real-2.0.0.tgz",
+      "integrity": "sha512-pbdFTYeKA/Alus6Y5xOwIxsF2fFq4K+9iTg2nIfxosw5iR9BmgLmAmzhc9TwAcUcRyxtphXyPCSIaYDTk/RphA==",
+      "license": "MIT"
+    }
+  }
+}

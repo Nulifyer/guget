@@ -1,0 +1,265 @@
+package arbor
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+)
+
+func init() {
+	scenarios = append(scenarios, moreScenarios...)
+	for seed := range 40 {
+		scenarios = append(scenarios, randomScenario(uint64(seed)))
+	}
+}
+
+var moreScenarios = []scenario{
+	{
+		name: "peer-meets-root-dependency",
+		registry: []fakePackage{
+			pkg("host", v("1.0.0", 0), v("1.2.0", 0), v("1.3.0", 0), v("2.0.0", 0)),
+			pkg("plugin", v("1.0.0", 0).peers("host", "^1.2.0")),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"host":"~1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"host":"^1.0.0","plugin":"^1.0.0"}}`,
+	},
+	{
+		name: "peer-conflict-on-major-bump",
+		registry: []fakePackage{
+			pkg("host", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("plugin", v("1.0.0", 0).peers("host", "^1.0.0")),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"host":"^1.0.0","plugin":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"host":"^2.0.0","plugin":"^1.0.0"}}`,
+	},
+	{
+		name: "peer-conflict-error",
+		registry: []fakePackage{
+			pkg("host", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("plugin", v("1.0.0", 0).peers("host", "^1.0.0")),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"host":"^2.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"host":"^2.0.0","plugin":"^1.0.0"}}`,
+	},
+	{
+		name: "peer-of-a-transitive-dependency",
+		registry: []fakePackage{
+			pkg("host", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("plugin", v("1.0.0", 0).peers("host", "^1.0.0")),
+			pkg("framework", v("1.0.0", 0).with("plugin", "^1.0.0"), v("1.1.0", 1).with("plugin", "^1.0.0", "extra", "^1.0.0")),
+			pkg("extra", v("1.0.0", 0).peers("host", "*")),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","dependencies":{"framework":"^1.0.0","host":"^2.0.0"}}`,
+		update: []string{"framework"},
+	},
+	{
+		name: "optional-peer",
+		registry: []fakePackage{
+			pkg("host", v("1.0.0", 0), v("2.0.0", 0)),
+			{name: "plugin", versions: []fakeVersion{{v: "1.0.0", peer: map[string]string{"host": "^1.0.0", "other": "^1.0.0"}, peerOptional: []string{"other"}}}},
+			pkg("other", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"plugin":"^1.0.0"}}`,
+	},
+	{
+		name: "update-transitive-name",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("deep", "^1.0.0")),
+			pkg("b", v("1.0.0", 0).with("deep", "~1.0.0")),
+			pkg("deep", v("1.0.0", 0), v("1.0.5", 1), v("1.3.0", 1)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0"}}`,
+		update: []string{"deep"},
+	},
+	{
+		name: "replace-keeps-children",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0", "c", "^1.0.0"), v("1.1.0", 1).with("b", "^1.0.0", "c", "^2.0.0")),
+			pkg("b", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("c", v("1.0.0", 0), v("2.0.0", 0)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^2.0.0","c":"^2.0.0"}}`,
+		update: []string{"a"},
+	},
+	{
+		name: "nested-copies-dedupe",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("shared", "^2.0.0")),
+			pkg("b", v("1.0.0", 0).with("shared", "^2.0.0")),
+			pkg("shared", v("1.0.0", 0), v("2.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0","shared":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0","shared":"^2.0.0"}}`,
+	},
+	{
+		name: "cycle",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0"), v("1.1.0", 1).with("b", "^1.1.0")),
+			pkg("b", v("1.0.0", 0).with("a", "^1.0.0"), v("1.1.0", 1).with("a", "^1.0.0")),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+		update: []string{"a"},
+	},
+	{
+		name: "dev-optional",
+		registry: []fakePackage{
+			pkg("x", v("1.0.0", 0).with("both", "^1.0.0")),
+			pkg("y", v("1.0.0", 0).optional("both", "^1.0.0")),
+			pkg("both", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","devDependencies":{"x":"^1.0.0"},"optionalDependencies":{"y":"^1.0.0"}}`,
+		update: []string{"both"},
+	},
+	{
+		name: "dependency-and-dev-dependency",
+		registry: []fakePackage{
+			pkg("x", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.0.0"},"devDependencies":{"x":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.1.0"},"devDependencies":{"x":"^1.1.0"}}`,
+	},
+	{
+		name: "missing-optional-dependency",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).optional("gone", "^1.0.0", "here", "^1.0.0")),
+			pkg("here", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+	},
+	{
+		name:            "lockfile-version-2",
+		lockfileVersion: 2,
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0", "c", "^1.0.0"), v("2.0.0", 0).with("b", "^2.0.0")),
+			pkg("b", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("c", v("1.0.0", 0).with("b", "^1.0.0").peers("p", "^1.0.0")),
+			pkg("p", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"devDependencies":{"alias":"npm:b@^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^2.0.0","c":"^1.0.0"},"devDependencies":{"alias":"npm:b@^1.0.0"}}`,
+	},
+	{
+		name: "overrides",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("2.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"},"overrides":{"b":"1.1.0"}}`,
+	},
+	{
+		name: "formatting-follows-package-json",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:    "{\r\n\t\"name\": \"app\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"dependencies\": {\r\n\t\t\"a\": \"^1.0.0\"\r\n\t}\r\n}\r\n",
+		update: []string{"a"},
+	},
+}
+
+// randomScenario is a registry of interlinked packages, a project on some
+// of them, then new releases and a change: ranges moved, a dependency
+// added and one removed, or an npm update of a few names.
+func randomScenario(seed uint64) scenario {
+	r := rand.New(rand.NewPCG(seed, 99))
+	n := 14 + int(seed%3)*4
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("p%02d", i)
+	}
+	type ver struct{ major, minor, stage int }
+	vers := make([][]ver, n)
+	for i := range names {
+		for major := 1; major <= 1+r.IntN(3); major++ {
+			for minor := 0; minor <= r.IntN(3); minor++ {
+				stage := 0
+				if r.IntN(4) == 0 && len(vers[i]) > 0 {
+					stage = 1
+				}
+				vers[i] = append(vers[i], ver{major, minor, stage})
+			}
+		}
+	}
+	rangeFor := func(t ver) string {
+		switch r.IntN(4) {
+		case 0:
+			return fmt.Sprintf("~%d.%d.0", t.major, t.minor)
+		case 1:
+			return fmt.Sprintf("%d.x", t.major)
+		}
+		return fmt.Sprintf("^%d.%d.0", t.major, t.minor)
+	}
+	// target is a version of package j published by stage.
+	target := func(j, stage int) ver {
+		var ok []ver
+		for _, x := range vers[j] {
+			if x.stage <= stage {
+				ok = append(ok, x)
+			}
+		}
+		return ok[r.IntN(len(ok))]
+	}
+	var reg []fakePackage
+	for i, name := range names {
+		var versions []fakeVersion
+		for _, x := range vers[i] {
+			fv := fakeVersion{v: fmt.Sprintf("%d.%d.0", x.major, x.minor), stage: x.stage}
+			deps := map[string]string{}
+			for k := 0; k < r.IntN(4); k++ {
+				j := i + 1 + r.IntN(n)
+				if j >= n {
+					continue
+				}
+				deps[names[j]] = rangeFor(target(j, x.stage))
+			}
+			if len(deps) > 0 {
+				fv.deps = deps
+			}
+			if r.IntN(6) == 0 && i+1 < n {
+				fv.opt = map[string]string{names[n-1]: "*"}
+			}
+			// From seed 12 on, some packages peer on a later one.
+			if seed >= 12 && r.IntN(5) == 0 && i+2 < n {
+				j := i + 2 + r.IntN(n-i-2)
+				fv.peer = map[string]string{names[j]: rangeFor(target(j, x.stage))}
+				if r.IntN(3) == 0 {
+					fv.peerOptional = []string{names[j]}
+				}
+			}
+			versions = append(versions, fv)
+		}
+		reg = append(reg, fakePackage{name: name, versions: versions})
+	}
+	rootDeps := func(pick []int, stage int, bump bool) string {
+		var deps, dev []string
+		for k, i := range pick {
+			t := target(i, 0)
+			spec := rangeFor(t)
+			if bump && k%2 == 0 {
+				top := vers[i][len(vers[i])-1]
+				spec = fmt.Sprintf("^%d.0.0", top.major)
+			}
+			entry := fmt.Sprintf("%q:%q", names[i], spec)
+			if k%3 == 2 {
+				dev = append(dev, entry)
+			} else {
+				deps = append(deps, entry)
+			}
+		}
+		return fmt.Sprintf(`{"name":"rand","version":"1.0.0","dependencies":{%s},"devDependencies":{%s}}`, strings.Join(deps, ","), strings.Join(dev, ","))
+	}
+	pick := []int{0, 1, 2 + r.IntN(4), 6 + r.IntN(4)}
+	sc := scenario{name: fmt.Sprintf("random-%02d", seed), registry: reg}
+	sc.pkg = rootDeps(pick, 0, false)
+	switch seed % 3 {
+	case 0:
+		sc.update = []string{names[pick[0]], names[5+int(seed)%6]}
+	case 1:
+		sc.after = rootDeps(append(pick[1:], 10+int(seed)%4), 1, true)
+	default:
+		sc.after = rootDeps(pick, 1, true)
+	}
+	return sc
+}

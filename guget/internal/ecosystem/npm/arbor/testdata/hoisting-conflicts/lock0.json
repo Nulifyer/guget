@@ -1,0 +1,21 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "q": "^1.0.0"
+      }
+    },
+    "node_modules/q": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/q/-/q-1.0.0.tgz",
+      "integrity": "sha512-7q/1qMWfQOsCYXzXuKRn9qXEWGnStFz4JkJ5BT9nKoewl5PudNg2Y/6Fxhj/FNeWnX+Cr2oW4RxnX/rkEQ99tg==",
+      "license": "MIT"
+    }
+  }
+}
