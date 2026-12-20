@@ -296,6 +296,11 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	if h := gv.fixHeight(120, 40); h != 2 {
 		t.Errorf("fix rows %d", h)
 	}
+	// Away from a vulnerable package, the drawing has the room.
+	gv.cursor = 0
+	if h := gv.fixHeight(120, 40); h != 0 {
+		t.Errorf("fix rows %d off the vulnerable package", h)
+	}
 }
 
 // Esc goes back through the views, then closes; the hops have no limit.

@@ -272,7 +272,7 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, graph: gv})
 	// Names are drawn whole: what does not fit is a pan away.
 	frame := text.Strip(m.depTree.Render())
-	if !strings.Contains(frame, "Microsoft.Extensions.DependencyInjection.Abstractions 8.0.5") || !strings.Contains(m.depTree.gv.offView(), "→") {
+	if !strings.Contains(frame, "Microsoft.Extensions.DependencyInjection.Abstractions 8.0.5") || m.depTree.gv.lay.W <= m.depTree.gv.areaW {
 		t.Fatalf("narrow graph:\n%s", frame)
 	}
 	for _, line := range strings.Split(frame, "\n") {

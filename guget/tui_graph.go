@@ -327,19 +327,14 @@ func (gv *graphView) fixLines(node, width int) []string {
 	return lines
 }
 
-// fixHeight is how many rows the fix plans take under the drawing: the
-// longest plan, at most a third of the overlay; none without a plan.
+// fixHeight is how many rows the cursor's fix plans take under the
+// drawing, at most a third of the overlay; none when it has none, so the
+// drawing has the room.
 func (gv *graphView) fixHeight(width, overlayH int) int {
 	if gv.vulnerable == 0 {
 		return 0
 	}
-	h := 1
-	for node := range gv.src.Nodes {
-		if gv.src.Nodes[node].Alert {
-			h = max(h, len(gv.fixLines(node, width)))
-		}
-	}
-	return min(h, max(1, overlayH/3))
+	return min(len(gv.fixLines(gv.cursor, width)), max(1, overlayH/3))
 }
 
 func (gv *graphView) viewCursor() int {
@@ -614,33 +609,12 @@ func (gv *graphView) caption(width int, checking string) string {
 	if gv.laying {
 		parts = append(parts, styleMuted.Render("laying out…"))
 	}
-	if more := gv.offView(); more != "" {
-		parts = append(parts, styleYellow.Render("more "+more))
-	}
 	if checking != "" {
 		parts = append(parts, checking)
 	} else if gv.vulnerable > 0 {
 		parts = append(parts, styleRed.Render(fmt.Sprintf("%d vulnerable", gv.vulnerable)))
 	}
 	return truncateStyled(strings.Join(parts, sep), width)
-}
-
-// offView is how far the drawing runs past the window: "←4 →30 ↓12".
-func (gv *graphView) offView() string {
-	var out []string
-	if gv.x0 > 0 {
-		out = append(out, fmt.Sprintf("←%d", gv.x0))
-	}
-	if r := gv.lay.W - gv.x0 - gv.areaW; r > 0 {
-		out = append(out, fmt.Sprintf("→%d", r))
-	}
-	if gv.y0 > 0 {
-		out = append(out, fmt.Sprintf("↑%d", gv.y0))
-	}
-	if r := gv.lay.H - gv.y0 - gv.areaH; r > 0 {
-		out = append(out, fmt.Sprintf("↓%d", r))
-	}
-	return strings.Join(out, " ")
 }
 
 // headLine is the column headings over the window: "required by",
