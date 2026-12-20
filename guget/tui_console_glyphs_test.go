@@ -85,7 +85,8 @@ func TestEveryDrawnGlyphHasALegacyConsoleFallback(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	history, _ := filepath.Glob(filepath.Join("internal", "history", "*.go"))
 	spinner, _ := filepath.Glob(filepath.Join("internal", "ui", "*", "*.go"))
-	files = append(append(files, history...), spinner...)
+	graph, _ := filepath.Glob(filepath.Join("internal", "graphdraw", "*.go"))
+	files = append(append(append(files, history...), spinner...), graph...)
 	seen := map[rune]string{}
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {

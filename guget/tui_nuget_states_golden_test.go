@@ -45,6 +45,26 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 			g.press(keys...)
 		}
 	}
+	// vulnerableWeb opens Web.csproj's Long.Version with a restored graph
+	// in which Shared.Pkg brings the vulnerable Vuln.Pkg, then presses keys.
+	vulnerableWeb := func(keys ...string) func(*testing.T, *goldenApp) {
+		return func(t *testing.T, g *goldenApp) {
+			// The override adds a reference, which MSBuild evaluation of
+			// Web.csproj must place.
+			fakeDotnetMSBuild(t, `{"Properties":{"TargetFramework":"net8.0","TargetFrameworks":""},"Items":{}}`)
+			writeAssetsFile(t, filepath.Join(g.root, "src", "Web", "Web.csproj"), assetsTarget{
+				framework: "net8.0",
+				refs:      map[string]string{"Contoso.Extensions.DependencyInjection.Abstractions": "8.0.0", "Long.Version": "10.0.0-preview.7.25380.108", "Shared.Pkg": "1.1.0"},
+				libraries: map[string]map[string]string{
+					"Contoso.Extensions.DependencyInjection.Abstractions/8.0.0": nil,
+					"Long.Version/10.0.0-preview.7.25380.108":                   nil,
+					"Shared.Pkg/1.1.0": {"Vuln.Pkg": "1.0.0"},
+					"Vuln.Pkg/1.0.0":   nil,
+				},
+			})
+			in("Web.csproj", "Long.Version", keys...)(t, g)
+		}
+	}
 	frames := []frame{
 		// Rows and their detail panels.
 		{name: "loading-140x40", width: 140, height: 40, hang: true, steps: inApp("Pending.Pkg")},
@@ -79,26 +99,20 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "transitive-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
 			noDotnet(t)
 			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
+			inApp("Alpha.Needs", "T", "t")(t, g)
+		}},
+		// T draws the graph first: columns from left to right, the
+		// cursor's lines lit.
+		{name: "transitive-graph-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
+			noDotnet(t)
+			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
 			inApp("Alpha.Needs", "T")(t, g)
 		}},
 		// A vulnerable transitive package is marked in the tree and listed
 		// above it with its fix plan, which guget update makes.
-		{name: "transitive-vulnerable-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
-			// The override adds a reference, which MSBuild evaluation of
-			// Web.csproj must place.
-			fakeDotnetMSBuild(t, `{"Properties":{"TargetFramework":"net8.0","TargetFrameworks":""},"Items":{}}`)
-			writeAssetsFile(t, filepath.Join(g.root, "src", "Web", "Web.csproj"), assetsTarget{
-				framework: "net8.0",
-				refs:      map[string]string{"Contoso.Extensions.DependencyInjection.Abstractions": "8.0.0", "Long.Version": "10.0.0-preview.7.25380.108", "Shared.Pkg": "1.1.0"},
-				libraries: map[string]map[string]string{
-					"Contoso.Extensions.DependencyInjection.Abstractions/8.0.0": nil,
-					"Long.Version/10.0.0-preview.7.25380.108":                   nil,
-					"Shared.Pkg/1.1.0": {"Vuln.Pkg": "1.0.0"},
-					"Vuln.Pkg/1.0.0":   nil,
-				},
-			})
-			in("Web.csproj", "Long.Version", "T")(t, g)
-		}},
+		{name: "transitive-vulnerable-tree-140x40", width: 140, height: 40, steps: vulnerableWeb("T", "t")},
+		// The graph marks the vulnerable package and counts it.
+		{name: "transitive-vulnerable-graph-140x40", width: 140, height: 40, steps: vulnerableWeb("T")},
 		{name: "search-results-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden")},
 		{name: "search-add-version-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter")},
 		{name: "location-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter", "enter")},

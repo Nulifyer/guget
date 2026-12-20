@@ -29,6 +29,9 @@ type mouseRegion struct {
 	rect  mouseRect
 	click mouseHandler
 	wheel mouseHandler
+	// drag, when set, takes a left press in the region and then every
+	// drag and the release, wherever the pointer goes, until the release.
+	drag mouseHandler
 }
 
 // mouseLayout is an immutable snapshot captured by View. The terminal runtime invokes
@@ -227,6 +230,17 @@ func (l mouseLayout) packageIndexAt(x, y, total int) (int, bool) {
 }
 
 func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
+	switch input.event.(type) {
+	case ui.MouseDrag, ui.MouseRelease:
+		capture := m.mouseCapture
+		if _, released := input.event.(ui.MouseRelease); released {
+			m.mouseCapture = nil
+		}
+		if capture != nil {
+			return capture(input.event)
+		}
+		return nil
+	}
 	m.rememberFocusOutsideLog()
 	if input.layout.captured {
 		if input.layout.width != m.ctx.Width || input.layout.height != m.ctx.Height {
@@ -261,6 +275,10 @@ func (m *App) handleMouse(input mouseInputMsg) ui.Effect {
 		}
 		switch input.event.(type) {
 		case ui.MouseClick:
+			if event.Button == ui.MouseLeft && region.drag != nil {
+				m.mouseCapture = region.drag
+				return region.drag(input.event)
+			}
 			if event.Button == ui.MouseLeft && region.click != nil {
 				return region.click(input.event)
 			}

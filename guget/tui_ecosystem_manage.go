@@ -63,6 +63,10 @@ type ecoTreeReadyMsg struct {
 	// summary ends T's history entry when its work is done: what the
 	// assessment found.
 	summary string
+	// graph is T's drawn graph, ready to show; vulnerable are its nodes
+	// the assessment found vulnerable.
+	graph      *graphView
+	vulnerable map[int]bool
 }
 
 // ecoPackageKey names one package of one registry in the cache, as one
@@ -1075,6 +1079,8 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
 	root := m.projectDir
+	// The drawing takes the screen's width, less the overlay's frame.
+	graphWidth := max(20, m.ctx.Width-4-6)
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1126,9 +1132,14 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 				return nil
 			}
 			report.root = root
-			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }, summary: transitiveSummary(report)}
+			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }, summary: transitiveSummary(report), vulnerable: report.vulnerable}
 		}
-		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess}
+		gv := newGraphView(g, p.project.Ecosystem, selected, graphWidth)
+		gv.base = ecoProjectName(p)
+		if g.Approximate {
+			gv.base += " · approximate"
+		}
+		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess, graph: gv}
 	}
 }
 
@@ -1167,6 +1178,13 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	}
 	if msg.title != "" {
 		s.title = msg.title
+	}
+	if msg.graph != nil && s.gv == nil {
+		s.gv = msg.graph
+		s.setTextMode(false)
+	}
+	if msg.vulnerable != nil && s.gv != nil {
+		s.gv.setVulnerable(msg.vulnerable)
 	}
 	if msg.render != nil {
 		render := msg.render

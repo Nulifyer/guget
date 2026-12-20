@@ -328,16 +328,24 @@ func decodeInput(event term.InputMsg) Event {
 	case term.PasteMsg:
 		return PasteEvent{e.Text}
 	case term.MouseMsg:
-		if e.Action != term.MouseActionPress {
-			return nil
-		}
-		buttons := map[term.MouseButton]MouseButton{term.MouseButtonLeft: MouseLeft, term.MouseButtonMiddle: MouseMiddle, term.MouseButtonRight: MouseRight, term.MouseButtonWheelUp: MouseWheelUp, term.MouseButtonWheelDown: MouseWheelDown}
+		buttons := map[term.MouseButton]MouseButton{term.MouseButtonLeft: MouseLeft, term.MouseButtonMiddle: MouseMiddle, term.MouseButtonRight: MouseRight, term.MouseButtonWheelUp: MouseWheelUp, term.MouseButtonWheelDown: MouseWheelDown, term.MouseButtonWheelLeft: MouseWheelLeft, term.MouseButtonWheelRight: MouseWheelRight}
 		button, ok := buttons[e.Button]
+		m := Mouse{e.X - 1, e.Y - 1, button, e.Shift}
+		switch e.Action {
+		case term.MouseActionRelease:
+			return MouseRelease(m)
+		case term.MouseActionMotion:
+			// Motion is reported only with a button held (mode 1002).
+			if !ok {
+				return nil
+			}
+			return MouseDrag(m)
+		}
 		if !ok {
 			return nil
 		}
-		m := Mouse{e.X - 1, e.Y - 1, button}
-		if button == MouseWheelUp || button == MouseWheelDown {
+		switch button {
+		case MouseWheelUp, MouseWheelDown, MouseWheelLeft, MouseWheelRight:
 			return MouseWheel(m)
 		}
 		return MouseClick(m)

@@ -59,6 +59,9 @@ type App struct {
 	scanOptions workspaceScanOptions
 	send        func(ui.Event)
 	mouse       bool
+	// mouseCapture takes drags and the release after a press in a
+	// region that drags (mouseRegion.drag).
+	mouseCapture mouseHandler
 
 	// updateTarget is the update-target policy for rows and quick updates.
 	updateTarget UpdateTarget

@@ -344,6 +344,7 @@ var legacyConsoleGlyphs = map[string]string{
 	"▸": ">", // the focused button, left
 	"◂": "<", // the focused button, right
 	"⏱": "°", // a command that ran out of time, in the log; "!" marks an unusable installed version
+	"↺": "*", // a package on a cycle, in T's graph
 }
 
 // glyph is g, or its legacy console replacement there.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/nulifyer/guget/internal/ui/term"
 )
 
 func TestMouseUsesVisibleFrameWhenInputAndCommitAreBothReady(t *testing.T) {
@@ -147,5 +149,23 @@ func TestFramePacerDrawsIdleChangesAtOnceAndCoalescesBursts(t *testing.T) {
 	}
 	if draw, wait := p.next(at(47)); draw || wait != 0 {
 		t.Fatalf("drawn change drew again: draw=%v wait=%v", draw, wait)
+	}
+}
+
+func TestDecodeInputMouseDragReleaseAndSidewaysWheel(t *testing.T) {
+	cases := []struct {
+		in   term.MouseMsg
+		want Event
+	}{
+		{term.MouseMsg{X: 3, Y: 4, Button: term.MouseButtonLeft, Action: term.MouseActionMotion}, MouseDrag(Mouse{X: 2, Y: 3, Button: MouseLeft})},
+		{term.MouseMsg{X: 3, Y: 4, Button: term.MouseButtonLeft, Action: term.MouseActionRelease}, MouseRelease(Mouse{X: 2, Y: 3, Button: MouseLeft})},
+		{term.MouseMsg{X: 3, Y: 4, Button: term.MouseButtonWheelLeft}, MouseWheel(Mouse{X: 2, Y: 3, Button: MouseWheelLeft})},
+		{term.MouseMsg{X: 3, Y: 4, Button: term.MouseButtonWheelDown, Shift: true}, MouseWheel(Mouse{X: 2, Y: 3, Button: MouseWheelDown, Shift: true})},
+		{term.MouseMsg{X: 3, Y: 4, Button: term.MouseButtonNone, Action: term.MouseActionMotion}, nil},
+	}
+	for _, c := range cases {
+		if got := decodeInput(c.in); got != c.want {
+			t.Errorf("decodeInput(%+v) = %#v, want %#v", c.in, got, c.want)
+		}
 	}
 }

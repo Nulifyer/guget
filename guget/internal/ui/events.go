@@ -114,11 +114,16 @@ const (
 	MouseRight
 	MouseWheelUp
 	MouseWheelDown
+	MouseWheelLeft
+	MouseWheelRight
 )
 
 type Mouse struct {
 	X, Y   int
 	Button MouseButton
+	// Shift is held: a vertical wheel then scrolls sideways where the
+	// receiver supports that.
+	Shift bool
 }
 type MouseEvent interface{ Mouse() Mouse }
 type MouseClick Mouse
@@ -128,6 +133,17 @@ func (m MouseClick) Mouse() Mouse { return Mouse(m) }
 type MouseWheel Mouse
 
 func (m MouseWheel) Mouse() Mouse { return Mouse(m) }
+
+// MouseDrag is the pointer moving with Button held, after a MouseClick.
+type MouseDrag Mouse
+
+func (m MouseDrag) Mouse() Mouse { return Mouse(m) }
+
+// MouseRelease is a button let go; Button is 0 when the terminal does not
+// say which.
+type MouseRelease Mouse
+
+func (m MouseRelease) Mouse() Mouse { return Mouse(m) }
 
 type MouseMode int
 

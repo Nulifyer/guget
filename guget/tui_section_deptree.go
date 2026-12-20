@@ -60,6 +60,11 @@ func (m *App) depTreeOverlaySize() (w, h int) {
 }
 
 func (s *depTreeOverlay) refreshContent() {
+	if s.app != nil {
+		w, h := s.app.depTreeOverlaySize()
+		s.vp.SetWidth(w - 6)
+		s.vp.SetHeight(max(1, h-2))
+	}
 	if s.ecoRender != nil {
 		s.content = s.ecoRender()
 	}
@@ -118,11 +123,34 @@ func (s *depTreeOverlay) loadingLine(width int) string {
 }
 
 func (s *depTreeOverlay) FooterKeys() []kv {
+	if s.showGraph() {
+		return s.graphFooterKeys()
+	}
+	if s.gv != nil && s.textMode {
+		return []kv{{"↑↓", "scroll"}, {"t", "graph"}, {"esc", "close"}}
+	}
 	return []kv{{"↑↓", "scroll"}, {"esc", "close"}}
 }
 
 func (s *depTreeOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
-	switch msg.String() {
+	key := msg.String()
+	if s.showGraph() {
+		if s.gv.handleKey(key, msg.Key()) {
+			return nil
+		}
+		switch key {
+		case "t":
+			s.setTextMode(true)
+		case "esc", "q":
+			s.closeOverlay()
+		}
+		return nil
+	}
+	if s.gv != nil && s.textMode && key == "t" {
+		s.setTextMode(false)
+		return nil
+	}
+	switch key {
 	case "[":
 		if s.Resize(-4) {
 			s.app.relayout()
@@ -146,6 +174,9 @@ func (s *depTreeOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 }
 
 func (s *depTreeOverlay) Render() string {
+	if s.showGraph() {
+		return s.renderGraph()
+	}
 	overlayW, overlayH := s.app.depTreeOverlaySize()
 	innerW := overlayW - 6
 
