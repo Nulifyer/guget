@@ -242,21 +242,19 @@ func TestTransitiveTreeShowsTheFixPlan(t *testing.T) {
 	g.selectProject("web")
 	g.selectPackage("express")
 	g.press("T")
-	// The graph marks the vulnerable package; t shows the text tree with
-	// the fix plan.
+	// The graph marks the vulnerable package; n goes to it and shows its
+	// fix plan.
 	if frame := text.Strip(g.frame()); !strings.Contains(frame, "qs 6.7.0 ▲") || !strings.Contains(frame, "1 vulnerable") {
 		t.Errorf("graph does not mark qs:\n%s", frame)
 	}
-	g.press("t")
+	g.press("n")
 	frame := text.Strip(g.frame())
 	for _, want := range []string{
-		"▲ 1 vulnerable transitive · 1 transitive package assessed",
-		"qs 6.7.0 high",
+		"▲ qs 6.7.0 high",
 		"via express 4.17.1 > qs 6.7.0",
 		"1. update express 4.17.1 → 4.21.2  ← guget update qs",
 		"2. update express 4.17.1 → 5.1.0 (major)",
 		"3. override qs 6.7.0 → 6.7.3",
-		"└─ ▲ qs 6.7.0",
 	} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("no %q in\n%s", want, frame)

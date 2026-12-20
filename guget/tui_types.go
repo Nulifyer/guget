@@ -349,10 +349,8 @@ type depTreeOverlay struct {
 	// action is T's history entry, its commands' steps, while T's work
 	// runs; closing the overlay first ends it as stopped.
 	action *history.Action
-	// gv is T's drawn graph; textMode shows the text tree with its fix
-	// plans instead.
-	gv       *graphView
-	textMode bool
+	// gv is T's drawn graph.
+	gv *graphView
 }
 
 type releaseNotesTab int

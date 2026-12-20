@@ -126,17 +126,20 @@ func TestTransitiveTreeRunsNoDotnetAndIsOneHistoryEntry(t *testing.T) {
 	g, file := newTransitiveHistoryApp(t, true)
 	g.press("T")
 	g.pumpUntil("the assessment", 20*time.Second, func() bool { return !g.m.depTree.pending && g.m.depTree.action == nil })
-	content := g.m.depTree.content
-	for _, want := range []string{"2 vulnerable transitive", "Vuln.One", "Vuln.Two", "guget update Vuln.One --file App/App.csproj"} {
+	content := fixText(g.m.depTree.gv, 130)
+	if gv := g.m.depTree.gv; gv.vulnerable != 2 {
+		t.Fatalf("%d vulnerable", gv.vulnerable)
+	}
+	for _, want := range []string{"Vuln.One", "Vuln.Two", "guget update Vuln.One --file App/App.csproj"} {
 		if !strings.Contains(content, want) {
-			t.Fatalf("the tree lacks %q:\n%s", want, content)
+			t.Fatalf("the fix plans lack %q:\n%s", want, content)
 		}
 	}
 	if data, _ := os.ReadFile(runs); len(data) != 0 {
 		t.Fatalf("T ran dotnet:\n%s", data)
 	}
 	a := treeAction(t, g)
-	if a.Title != "dependency tree App.csproj" || a.Running() || a.Outcome != history.Succeeded {
+	if a.Title != "dependency graph App.csproj" || a.Running() || a.Outcome != history.Succeeded {
 		t.Fatalf("action %+v", a)
 	}
 	var steps, notes []string
@@ -155,7 +158,7 @@ func TestTransitiveTreeRunsNoDotnetAndIsOneHistoryEntry(t *testing.T) {
 		t.Fatalf("notes %q", notes)
 	}
 	log := file.String()
-	if strings.Contains(log, "Running dotnet") || !strings.Contains(log, "T      dependency tree App.csproj") {
+	if strings.Contains(log, "Running dotnet") || !strings.Contains(log, "T      dependency graph App.csproj") {
 		t.Fatalf("the log file does not group T's commands under it:\n%s", log)
 	}
 }

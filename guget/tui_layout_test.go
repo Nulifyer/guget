@@ -263,24 +263,28 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 	m, _, _ := newActionTestApp(t, "")
 	m.ctx.Width, m.ctx.Height = 80, 20
 	m.relayout()
-	m.depTree = newDepTreeOverlay(m, "Company.Application.Integration.Tests (resolved packages)", true)
+	m.depTree = newDepTreeOverlay(m, "Company.Application.Integration.Tests", true)
 	graph := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
 		{Name: "Microsoft.Extensions.DependencyInjection.Abstractions", Version: "8.0.5", Direct: true, Requires: []ecosystem.Edge{{Node: 1}}},
 		{Name: "Microsoft.Extensions.Configuration.Abstractions", Version: "9.0.1"},
 	}}
-	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, render: func(width int) string { return renderEcoGraph(graph, width) }})
+	gv := newGraphView(projectGraphModel(graph, ecosystem.NuGet), -1, m.graphWidth())
+	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, graph: gv})
+	frame := text.Strip(m.depTree.Render())
 	for _, version := range []string{"8.0.5", "9.0.1"} {
-		if !strings.Contains(m.depTree.vp.GetContent(), version) {
-			t.Fatalf("dependency tree hides version %s", version)
+		if !strings.Contains(frame, version) {
+			t.Fatalf("dependency graph hides version %s:\n%s", version, frame)
 		}
 	}
-	if style.Width(m.depTree.vp.GetContent()) > m.depTree.vp.Width() {
-		t.Fatal("dependency tree exceeds viewport width")
+	for _, line := range strings.Split(frame, "\n") {
+		if style.Width(line) > m.ctx.Width {
+			t.Fatalf("dependency graph exceeds the screen:\n%s", frame)
+		}
 	}
 	m.HandleEvent(ui.ResizeEvent{Width: 160, Height: 40})
 	m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
-	if !strings.Contains(m.depTree.vp.GetContent(), "Microsoft.Extensions.DependencyInjection.Abstractions") {
-		t.Fatal("expanded dependency tree retains truncated names")
+	if frame := text.Strip(m.depTree.Render()); !strings.Contains(frame, "Microsoft.Extensions.DependencyInjection.Abstractions") {
+		t.Fatalf("expanded dependency graph retains truncated names:\n%s", frame)
 	}
 }
 

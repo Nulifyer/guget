@@ -619,8 +619,7 @@ and in the BOMs they import. Guget follows at most 24 POMs for one version.
   requires what, so the modules have no children.
 - Gradle without a lockfile: Guget estimates the runtime classpath's tree
   itself, without running Gradle or the build's scripts, and marks it
-  approximate: `T`'s title ends in `approximate` and a note above the tree
-  says so, and in JSON a `why` row has `approximate: true`, as does a
+  approximate: `T`'s title ends in `approximate`, and in JSON a `why` row has `approximate: true`, as does a
   transitive `list` row. Guget starts from what the project's build script
   declares for the runtime classpath (`implementation`, `api`,
   `runtimeOnly`, and an Android module's `release` ones), catalog entries

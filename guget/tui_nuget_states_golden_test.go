@@ -94,25 +94,24 @@ func TestNuGetStateFramesGolden(t *testing.T) {
 		{name: "release-notes-nuspec-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "n", "2")},
 		{name: "sources-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "s")},
 		{name: "dependency-tree-140x40", width: 140, height: 40, steps: inApp("Alpha.Needs", "t")},
-		// T reads the restored graph from obj/project.assets.json: the
-		// tree follows what each package requires.
-		{name: "transitive-tree-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
-			noDotnet(t)
-			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
-			inApp("Alpha.Needs", "T", "t")(t, g)
-		}},
-		// T draws the graph first: columns from left to right, the
-		// cursor's lines lit.
+		// T reads the restored graph from obj/project.assets.json and
+		// draws it: columns from left to right, the cursor's lines lit.
 		{name: "transitive-graph-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
 			noDotnet(t)
 			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
 			inApp("Alpha.Needs", "T")(t, g)
 		}},
-		// A vulnerable transitive package is marked in the tree and listed
-		// above it with its fix plan, which guget update makes.
-		{name: "transitive-vulnerable-tree-140x40", width: 140, height: 40, steps: vulnerableWeb("T", "t")},
+		// On All Projects the projects are the roots; a project whose
+		// graph cannot be read is counted.
+		{name: "all-projects-graph-140x40", width: 140, height: 40, steps: func(t *testing.T, g *goldenApp) {
+			noDotnet(t)
+			writeAssetsFile(t, filepath.Join(g.root, "src", "App", "App.csproj"), goldenAppAssets())
+			in("All Projects", "Shared.Pkg", "T")(t, g)
+		}},
 		// The graph marks the vulnerable package and counts it.
 		{name: "transitive-vulnerable-graph-140x40", width: 140, height: 40, steps: vulnerableWeb("T")},
+		// n goes to it and shows its fix plan, which guget update makes.
+		{name: "transitive-vulnerable-plan-140x40", width: 140, height: 40, steps: vulnerableWeb("T", "n")},
 		{name: "search-results-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden")},
 		{name: "search-add-version-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter")},
 		{name: "location-picker-140x40", width: 140, height: 40, steps: inApp("Vuln.Pkg", "/", "text:Golden", "enter", "enter")},

@@ -122,77 +122,66 @@ func transitiveTally(r ecoTransitiveReport) string {
 	return tally
 }
 
-// renderEcoTransitive is the vulnerable transitive packages above T's tree:
-// a tally, then each package with the path that brings it in and its fix
-// plan, best first. The fix guget update PACKAGE applies is marked; a fix
-// the package manager cannot make says why.
+// transitiveFindingLines are one vulnerable transitive package as T shows
+// it under the graph: the package and its severity, the path that brings
+// it in, and its fix plan, best first. The fix guget update PACKAGE applies
+// is marked; a fix the package manager cannot make says why.
 //
 // file is the project's manifest as the fix command names it, relative to
 // the workspace: the command runs as printed from the workspace's folder.
-func renderEcoTransitive(r ecoTransitiveReport, file string, width int) string {
-	vulnerable := len(r.findings) + r.unplanned
-	tally := transitiveTally(r)
-	if vulnerable == 0 {
-		return styleMuted.Render(tally+"; none is vulnerable") + "\n"
+// root is the workspace folder, for the files a shared fix names.
+func transitiveFindingLines(f ecoTransitiveFinding, file, root string, width int) []string {
+	var lines []string
+	head := styleRed.Render(glyph(statusGlyphs[model.StatusVulnerable].icon)+" ") + styleText.Render(f.name) + " " + styleSubtle.Render(f.version)
+	if f.severity != "" {
+		head += " " + severityStyle(f.severity).Render(strings.ToLower(f.severity))
 	}
-	lines := []string{
-		clipStyled(styleRed.Render(statusGlyphs[model.StatusVulnerable].icon+" ")+styleAccentBold.Render(fmt.Sprintf("%d vulnerable transitive", vulnerable))+styleMuted.Render(" · "+tally), max(1, width)),
+	if f.advisories > 1 {
+		head += styleMuted.Render(fmt.Sprintf(" (%d advisories)", f.advisories))
 	}
-	for _, f := range r.findings {
-		head := "  " + styleText.Render(f.name) + " " + styleSubtle.Render(f.version)
-		if f.severity != "" {
-			head += " " + severityStyle(f.severity).Render(strings.ToLower(f.severity))
-		}
-		if f.advisories > 1 {
-			head += styleMuted.Render(fmt.Sprintf(" (%d advisories)", f.advisories))
-		}
-		lines = append(lines, clipStyled(head, max(1, width)))
-		if len(f.paths) > 0 {
-			lines = append(lines, clipStyled(styleMuted.Render("    via "+f.paths[0]), max(1, width)))
-		}
-		chosen := remediation.Usable(f.steps)
-		for k := range f.steps {
-			s := &f.steps[k]
-			line := fmt.Sprintf("    %d. %s", k+1, remediation.Describe(s.Fix))
-			switch {
-			case s == chosen:
-				// The fix the CLI's update makes, as a command that runs
-				// as printed; on its own lines, wrapped, when it does not
-				// fit beside the step.
-				command := fixCommand(f.name, file)
-				if one := styleText.Render(line) + styleGreen.Render("  ← "+command); style.Width(one) <= width {
-					lines = append(lines, one)
-				} else {
-					lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
-					lines = append(lines, wrapHanging(styleGreen, 7, 9, "← "+command, max(1, width))...)
-				}
-			case s.Shared != nil:
-				// The version is shared, so the fix is an update where
-				// it is declared, which u or v on that row makes.
-				text := fmt.Sprintf("%d. update %s to %s", k+1, s.Shared.Package, s.Shared.To)
-				if s.Major {
-					text += " (major)"
-				}
-				text += " in " + workspaceRelative(r.root, s.Shared.File) + " (u or v on its row)"
-				lines = append(lines, wrapHanging(styleText, 4, 7, text, max(1, width))...)
-			case s.Refused != "":
-				// Why a fix cannot be made is wrapped, never cut.
-				lines = append(lines, wrapHanging(styleMuted, 4, 7, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
-			default:
+	lines = append(lines, clipStyled(head, max(1, width)))
+	if len(f.paths) > 0 {
+		lines = append(lines, clipStyled(styleMuted.Render("  via "+f.paths[0]), max(1, width)))
+	}
+	chosen := remediation.Usable(f.steps)
+	for k := range f.steps {
+		s := &f.steps[k]
+		line := fmt.Sprintf("  %d. %s", k+1, remediation.Describe(s.Fix))
+		switch {
+		case s == chosen:
+			// The fix the CLI's update makes, as a command that runs as
+			// printed; on its own lines, wrapped, when it does not fit
+			// beside the step.
+			command := fixCommand(f.name, file)
+			if one := styleText.Render(line) + styleGreen.Render("  ← "+command); style.Width(one) <= width {
+				lines = append(lines, one)
+			} else {
 				lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
+				lines = append(lines, wrapHanging(styleGreen, 5, 7, "← "+command, max(1, width))...)
 			}
-			if s.Note != "" {
-				lines = append(lines, wrapHanging(styleMuted, 7, 7, s.Note, max(1, width))...)
+		case s.Shared != nil:
+			// The version is shared, so the fix is an update where it is
+			// declared, which u or v on that row makes.
+			text := fmt.Sprintf("%d. update %s to %s", k+1, s.Shared.Package, s.Shared.To)
+			if s.Major {
+				text += " (major)"
 			}
+			text += " in " + workspaceRelative(root, s.Shared.File) + " (u or v on its row)"
+			lines = append(lines, wrapHanging(styleText, 2, 5, text, max(1, width))...)
+		case s.Refused != "":
+			// Why a fix cannot be made is wrapped, never cut.
+			lines = append(lines, wrapHanging(styleMuted, 2, 5, strings.TrimLeft(line, " ")+": "+s.Refused, max(1, width))...)
+		default:
+			lines = append(lines, clipStyled(styleText.Render(line), max(1, width)))
 		}
-		for _, note := range f.notes {
-			lines = append(lines, wrapHanging(styleMuted, 4, 4, note, max(1, width))...)
+		if s.Note != "" {
+			lines = append(lines, wrapHanging(styleMuted, 5, 5, s.Note, max(1, width))...)
 		}
 	}
-	if r.unplanned > 0 {
-		lines = append(lines, styleMuted.Render(fmt.Sprintf("  … %d more; guget list --include-transitive --vulnerable lists them", r.unplanned)))
+	for _, note := range f.notes {
+		lines = append(lines, wrapHanging(styleMuted, 2, 2, note, max(1, width))...)
 	}
-	return strings.Join(lines, "\n") + "\n"
+	return lines
 }
 
 // workspaceRelative is path relative to root, with forward slashes, when

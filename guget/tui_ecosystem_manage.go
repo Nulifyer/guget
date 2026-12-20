@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -17,7 +17,6 @@ import (
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
 	"github.com/nulifyer/guget/internal/releasenotes"
-	"github.com/nulifyer/guget/internal/remediation"
 	ui "github.com/nulifyer/guget/internal/ui"
 	text "github.com/nulifyer/guget/internal/ui/text"
 )
@@ -50,23 +49,24 @@ type ecoPackageMsg struct {
 	requestID int
 }
 
-// ecoTreeReadyMsg carries an ecosystem's dependency list (t) or resolved
-// graph (T), as the function that draws it at the overlay's width.
+// ecoTreeReadyMsg carries an ecosystem's dependency list (t), as the
+// function that draws it at the overlay's width, or T's graph.
 type ecoTreeReadyMsg struct {
 	requestID int
 	title     string
 	render    func(width int) string
 	err       error
 	// next, when set, is more work for the same overlay: T assesses the
-	// transitive packages after it shows the tree.
+	// transitive packages after it shows the graph.
 	next ui.Effect
 	// summary ends T's history entry when its work is done: what the
 	// assessment found.
 	summary string
 	// graph is T's drawn graph, ready to show; vulnerable are its nodes
-	// the assessment found vulnerable.
+	// the assessment found vulnerable, and fixes their fix plans.
 	graph      *graphView
 	vulnerable map[int]bool
+	fixes      map[int][]graphFix
 }
 
 // ecoPackageKey names one package of one registry in the cache, as one
@@ -1053,34 +1053,25 @@ func (m *App) openEcoDeps(row packageRow) ui.Effect {
 	}
 }
 
-// openEcoGraph shows the selected project's resolved graph (T). When the
-// package under the cursor is one of the project's and something else in
-// the graph requires it too, the paths to it come first. Once the tree is
-// shown, the transitive packages are assessed in the background: the
-// vulnerable ones are marked in the tree and listed above it with their
-// fix plans.
+// openEcoGraph shows the selected project's resolved graph (T), with the
+// cursor on the package under the list's cursor when the graph has it.
+// Once the graph is shown, its transitive packages are assessed in the
+// background: the vulnerable ones are marked, and the cursor's fix plan
+// shows under the drawing.
 //
-// T is one entry of the history, "T  dependency tree App.csproj", with
+// T is one entry of the history, "T  dependency graph App.csproj", with
 // the steps of its work as its steps, and what it found as its note.
 func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 	m.ctx.StatusLine = ""
-	m.depTree = newDepTreeOverlay(m, ecoProjectName(p)+" (resolved packages)", true)
+	m.depTree = newDepTreeOverlay(m, ecoProjectName(p), true)
 	m.depTree.target = m.workspacePath(p.project.Manifest)
-	action := m.actionFor("dependency tree " + ecoProjectName(p))
-	action.Hold()
-	m.depTree.action = action
-	m.depTree.ctx = history.WithAction(m.depTree.ctx, action)
-	requestID, ctx := m.depTree.requestID, m.depTree.ctx
+	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph "+ecoProjectName(p))
 	selected := ""
-	if m.packages.cursor < len(m.packages.rows) {
-		if row := m.packages.rows[m.packages.cursor]; row.eco != nil && row.eco.project() == p {
-			selected = row.eco.Dep.Name
-		}
+	if row, ok := m.selectedPackageRow(); ok && row.eco.project() == p {
+		selected = row.eco.Dep.Name
 	}
 	file := filepath.ToSlash(m.relativePath(p.project.Manifest))
-	root := m.projectDir
-	// The drawing takes the screen's width, less the overlay's frame.
-	graphWidth := max(20, m.ctx.Width-4-6)
+	root, width := m.projectDir, m.graphWidth()
 	return func() ui.Event {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -1090,61 +1081,159 @@ func (m *App) openEcoGraph(p *ecoProject) ui.Effect {
 		if err != nil {
 			return ecoTreeReadyMsg{requestID: requestID, err: err}
 		}
-		title := ecoProjectName(p) + " (resolved packages"
-		if g.From != "" {
-			title += ", from " + g.From
+		if len(g.Nodes) == 0 {
+			return noPackagesMsg(requestID)
 		}
+		src := projectGraphModel(g, p.project.Ecosystem)
+		start := -1
+		if selected != "" {
+			start = src.find(selected)
+		}
+		gv := newGraphView(src, start, width)
+		gv.base, gv.root = ecoProjectName(p), root
 		if g.Approximate {
-			title += ", approximate"
-		}
-		title += ")"
-		why := ecoGraphWhy(g, p.project.Ecosystem, selected)
-		body := func(width int, vulnerable map[int]bool) string {
-			var sb strings.Builder
-			if g.Approximate {
-				for _, line := range text.Wrap(approximateTreeNote, max(1, width)) {
-					sb.WriteString(styleMuted.Render(line) + "\n")
-				}
-				sb.WriteString("\n")
-			}
-			if why != nil {
-				sb.WriteString(renderEcoWhy(selected, why, width) + "\n")
-			}
-			sb.WriteString(renderEcoGraphMarked(g, width, vulnerable))
-			return sb.String()
-		}
-		// While the check runs, the tree is redrawn on every spinner
-		// tick for the spinner's sake; the tree itself is drawn once per
-		// width.
-		pendingWidth, pendingBody := -1, ""
-		draw := func(width int, report *ecoTransitiveReport) string {
-			if report == nil {
-				if width != pendingWidth {
-					pendingWidth, pendingBody = width, body(width, nil)
-				}
-				return m.transitiveCheckingLine() + "\n\n" + pendingBody
-			}
-			return renderEcoTransitive(*report, file, width) + "\n" + body(width, report.vulnerable)
+			gv.base += " · approximate"
 		}
 		assess := func() ui.Event {
 			report := assessEcoTransitive(ctx, p, g)
 			if ctx.Err() != nil {
 				return nil
 			}
-			report.root = root
-			return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, &report) }, summary: transitiveSummary(report), vulnerable: report.vulnerable}
+			fixes := map[int][]graphFix{}
+			for _, f := range report.findings {
+				fixes[f.node] = append(fixes[f.node], graphFix{file: file, finding: f})
+			}
+			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(report), vulnerable: report.vulnerable, fixes: fixes}
 		}
-		gv := newGraphView(g, p.project.Ecosystem, selected, graphWidth)
-		gv.base = ecoProjectName(p)
-		if g.Approximate {
-			gv.base += " · approximate"
-		}
-		return ecoTreeReadyMsg{requestID: requestID, title: title, render: func(width int) string { return draw(width, nil) }, next: assess, graph: gv}
+		return ecoTreeReadyMsg{requestID: requestID, next: assess, graph: gv}
 	}
 }
 
-// approximateTreeNote heads a tree guget estimated (Graph.Approximate).
-const approximateTreeNote = "Approximate: guget estimated this tree from the build scripts and the published metadata. Gradle's plugins and build logic can add or change packages. With dependency locking, T shows the locked versions from gradle.lockfile."
+// openWorkspaceGraph shows the graph of every project in the Projects
+// panel (T on All Projects): the projects are its roots, each requiring
+// the packages it declares, and a package at one version is one node, so
+// a package several projects share shows which. The cursor starts on the
+// package under the list's cursor. The projects' transitive packages are
+// then assessed, one project after another.
+func (m *App) openWorkspaceGraph() ui.Effect {
+	var projects []*ecoProject
+	for _, item := range m.projects.items {
+		// A file other projects import (Directory.Packages.props) has
+		// no graph of its own.
+		if item.eco != nil && !item.eco.project.Imported {
+			projects = append(projects, item.eco)
+		}
+	}
+	if len(projects) == 0 {
+		return m.refusalStatus("No graph", "this workspace has no projects")
+	}
+	m.ctx.StatusLine = ""
+	m.depTree = newDepTreeOverlay(m, "All Projects", true)
+	requestID, ctx := m.depTree.requestID, m.startGraphAction("dependency graph All Projects")
+	selProject, selected := -1, ""
+	if row, ok := m.selectedPackageRow(); ok {
+		selProject, selected = slices.Index(projects, row.eco.project()), row.eco.Dep.Name
+	}
+	files := make([]string, len(projects))
+	for i, p := range projects {
+		files[i] = filepath.ToSlash(m.relativePath(p.project.Manifest))
+	}
+	root, width := m.projectDir, m.graphWidth()
+	return func() ui.Event {
+		gps := make([]graphProject, len(projects))
+		var wg sync.WaitGroup
+		for i, p := range projects {
+			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, unread: true}
+			pm, err := packageManagerOf(p.adapter)
+			if err != nil {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if g, err := pm.Graph(ctx, p.project); err == nil {
+					gps[i].graph, gps[i].unread = g, false
+				}
+			}()
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return nil
+		}
+		src, at := workspaceGraphModel(gps)
+		start := -1
+		if selProject >= 0 && at[selProject] != nil {
+			for i, n := range gps[selProject].graph.Nodes {
+				if samePackage(gps[selProject].id, n.Name, selected) {
+					start = at[selProject][i]
+					break
+				}
+			}
+		}
+		gv := newGraphView(src, start, width)
+		gv.base, gv.root = "All Projects", root
+		for _, gp := range gps {
+			if gp.unread {
+				gv.unread = append(gv.unread, gp.name)
+			}
+		}
+		assess := func() ui.Event {
+			var total ecoTransitiveReport
+			vulnerable, fixes := map[int]bool{}, map[int][]graphFix{}
+			for i, p := range projects {
+				if gps[i].unread {
+					continue
+				}
+				report := assessEcoTransitive(ctx, p, gps[i].graph)
+				if ctx.Err() != nil {
+					return nil
+				}
+				total.assessed += report.assessed
+				total.failed += report.failed
+				total.unplanned += report.unplanned
+				total.findings = append(total.findings, report.findings...)
+				for node := range report.vulnerable {
+					vulnerable[at[i][node]] = true
+				}
+				for _, f := range report.findings {
+					node := at[i][f.node]
+					fixes[node] = append(fixes[node], graphFix{project: gps[i].name, file: files[i], finding: f})
+				}
+			}
+			return ecoTreeReadyMsg{requestID: requestID, summary: transitiveSummary(total), vulnerable: vulnerable, fixes: fixes}
+		}
+		return ecoTreeReadyMsg{requestID: requestID, next: assess, graph: gv}
+	}
+}
+
+// startGraphAction starts T's history entry, held while its work runs,
+// and returns the context its work runs under.
+func (m *App) startGraphAction(name string) context.Context {
+	action := m.actionFor(name)
+	action.Hold()
+	m.depTree.action = action
+	m.depTree.ctx = history.WithAction(m.depTree.ctx, action)
+	return m.depTree.ctx
+}
+
+// selectedPackageRow is the package under the list's cursor, if any.
+func (m *App) selectedPackageRow() (packageRow, bool) {
+	if m.packages.cursor < len(m.packages.rows) {
+		if row := m.packages.rows[m.packages.cursor]; row.eco != nil {
+			return row, true
+		}
+	}
+	return packageRow{}, false
+}
+
+// graphWidth is the width T's drawing takes: the screen's, less the
+// overlay's frame.
+func (m *App) graphWidth() int { return max(20, m.ctx.Width-4-6) }
+
+// noPackagesMsg is T's answer for a graph without packages.
+func noPackagesMsg(requestID int) ecoTreeReadyMsg {
+	return ecoTreeReadyMsg{requestID: requestID, summary: "no packages", render: func(int) string { return styleMuted.Render("(no packages)") }}
+}
 
 func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s := &m.depTree
@@ -1180,18 +1269,20 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 		s.title = msg.title
 	}
 	if msg.graph != nil && s.gv == nil {
+		// The drawing takes the screen's width.
 		s.gv = msg.graph
-		s.setTextMode(false)
+		s.basePct = 100
+		s.app.relayout()
 	}
 	if msg.vulnerable != nil && s.gv != nil {
-		s.gv.setVulnerable(msg.vulnerable)
+		s.gv.setVulnerable(msg.vulnerable, msg.fixes)
 	}
 	if msg.render != nil {
 		render := msg.render
 		s.ecoRender = func() string { return render(s.vp.Width()) }
 		s.content = s.ecoRender()
 	}
-	s.vp.SetContent(s.buildContent())
+	s.refreshContent()
 	if msg.err != nil {
 		return nil
 	}
@@ -1270,240 +1361,6 @@ func (m *App) renderEcoDeps(deps []ecosystem.DeclaredDependency, width int) stri
 		sb.WriteString("\n")
 	}
 	return sb.String()
-}
-
-// ecoGraphWhyLimit is how many paths to the selected package T shows above
-// the tree.
-const ecoGraphWhyLimit = 8
-
-// ecoWhyPaths are the paths remediation.Why found to one package: one
-// group for most graphs, or for a NuGet project with several target
-// frameworks, one per set of frameworks with the same paths.
-type ecoWhyPaths struct {
-	groups []ecoWhyGroup
-}
-
-// ecoWhyGroup are the paths in graph, and whether the limit left some
-// out; frameworks names the target frameworks they are in when the
-// frameworks' paths differ.
-type ecoWhyGroup struct {
-	graph      ecosystem.Graph
-	frameworks []string
-	paths      []remediation.Path
-	more       bool
-}
-
-// ecoGraphWhy is the paths in g from the packages the project declares to
-// name, or nil when they would add nothing to the tree: no package was
-// selected, or the only path is the declaration itself.
-func ecoGraphWhy(g ecosystem.Graph, id ecosystem.ID, name string) *ecoWhyPaths {
-	if name == "" {
-		return nil
-	}
-	match := func(node ecosystem.GraphNode) bool { return samePackage(id, node.Name, name) }
-	views := []whyView{{graph: g}}
-	if frameworks := g.Frameworks(); len(frameworks) > 0 {
-		views = whyViews(g, frameworks, match)
-	}
-	why := &ecoWhyPaths{}
-	useful := false
-	for _, view := range views {
-		paths, more := remediation.Why(view.graph, match, ecoGraphWhyLimit)
-		if len(paths) == 0 {
-			continue
-		}
-		useful = useful || len(paths) > 1 || len(paths[0]) > 1
-		why.groups = append(why.groups, ecoWhyGroup{graph: view.graph, frameworks: view.frameworks, paths: paths, more: more})
-	}
-	if !useful {
-		return nil
-	}
-	return why
-}
-
-// renderEcoWhy lists the paths to name, root first, one per line, under
-// the target frameworks they are in when the frameworks' paths differ.
-func renderEcoWhy(name string, why *ecoWhyPaths, width int) string {
-	lines := []string{styleAccentBold.Render("Why " + name + " is installed")}
-	for _, group := range why.groups {
-		indent := "  "
-		if len(group.frameworks) > 0 {
-			lines = append(lines, clipStyled("  "+styleMuted.Render("["+strings.Join(group.frameworks, ", ")+"]"), max(1, width)))
-			indent = "    "
-		}
-		for _, path := range group.paths {
-			var parts []string
-			for k, node := range path {
-				n := group.graph.Nodes[node]
-				version := ""
-				if v := n.ShownVersion(); v != "" {
-					version = " " + styleSubtle.Render(v)
-				}
-				part := styleText.Render(n.Name) + version
-				if k == len(path)-1 {
-					part = styleAccent.Render(n.Name) + version
-				}
-				parts = append(parts, part)
-			}
-			lines = append(lines, clipStyled(indent+strings.Join(parts, styleBorder.Render(" → ")), max(1, width)))
-		}
-		if group.more {
-			lines = append(lines, styleMuted.Render(fmt.Sprintf("%s… more than %d paths; the shortest are shown", indent, ecoGraphWhyLimit)))
-		}
-	}
-	return strings.Join(lines, "\n") + "\n"
-}
-
-// Limits that keep a large graph's tree readable and cheap to draw.
-const (
-	ecoGraphMaxDepth = 16
-	ecoGraphMaxLines = 3000
-)
-
-// renderEcoGraph draws a resolved graph as a tree from the packages the
-// project declares. A package already drawn is marked, not repeated, so
-// cycles and shared subtrees stay finite.
-func renderEcoGraph(g ecosystem.Graph, width int) string {
-	return renderEcoGraphMarked(g, width, nil)
-}
-
-// renderEcoGraphMarked is renderEcoGraph with the nodes in vulnerable
-// marked as vulnerable.
-func renderEcoGraphMarked(g ecosystem.Graph, width int, vulnerable map[int]bool) string {
-	if len(g.Nodes) == 0 {
-		return styleMuted.Render("(no packages)")
-	}
-	required := make([]bool, len(g.Nodes))
-	var roots []int
-	direct := 0
-	for i, node := range g.Nodes {
-		if node.Direct {
-			roots = append(roots, i)
-			direct++
-		}
-		for _, r := range node.Requires {
-			if r.Node >= 0 && r.Node < len(required) {
-				required[r.Node] = true
-			}
-		}
-	}
-	if len(roots) == 0 {
-		for i := range g.Nodes {
-			if !required[i] {
-				roots = append(roots, i)
-			}
-		}
-	}
-	byName := func(list []int) []int {
-		out := append([]int(nil), list...)
-		sort.SliceStable(out, func(a, b int) bool {
-			return strings.ToLower(g.Nodes[out[a]].Name) < strings.ToLower(g.Nodes[out[b]].Name)
-		})
-		return out
-	}
-	edgeNodes := func(edges []ecosystem.Edge) []int {
-		out := make([]int, len(edges))
-		for k, e := range edges {
-			out[k] = e.Node
-		}
-		return out
-	}
-	mark := func(i int) string {
-		if vulnerable[i] {
-			return styleRed.Render(statusGlyphs[model.StatusVulnerable].icon + " ")
-		}
-		return ""
-	}
-	// A node only some of a multi-targeting project's frameworks resolve
-	// names them.
-	frameworks := len(g.Frameworks())
-	in := func(i int) string {
-		if f := g.Nodes[i].Frameworks; len(f) > 0 && len(f) < frameworks {
-			return " [" + strings.Join(f, ", ") + "]"
-		}
-		return ""
-	}
-	var lines []string
-	lines = append(lines, styleMuted.Render(fmt.Sprintf("%s, %d direct", plural(len(g.Nodes), "package"), direct)), "")
-	drawn := make([]bool, len(g.Nodes))
-	truncated := false
-	var walk func(i int, prefix string, last bool, depth int)
-	walk = func(i int, prefix string, last bool, depth int) {
-		if len(lines) >= ecoGraphMaxLines {
-			truncated = true
-			return
-		}
-		node := g.Nodes[i]
-		branch, next := "├─ ", "│  "
-		if last {
-			branch, next = "└─ ", "   "
-		}
-		if depth == 0 {
-			branch, next = "", ""
-		}
-		children := byName(edgeNodes(node.Requires))
-		if drawn[i] && len(children) > 0 {
-			lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, in(i)+" (above)", width))
-			return
-		}
-		drawn[i] = true
-		lines = append(lines, ecoGraphLine(styleBorder.Render(prefix+branch)+mark(i), node, in(i), width))
-		if depth >= ecoGraphMaxDepth {
-			return
-		}
-		for k, child := range children {
-			if child >= 0 && child < len(g.Nodes) {
-				walk(child, prefix+next, k == len(children)-1, depth+1)
-			}
-		}
-	}
-	for _, root := range byName(roots) {
-		walk(root, "", true, 0)
-	}
-	// A graph without edges (one that names the transitive packages but not
-	// who requires them) leaves them out of the tree.
-	var rest []int
-	for i := range g.Nodes {
-		if !drawn[i] {
-			rest = append(rest, i)
-		}
-	}
-	if len(rest) > 0 && !truncated {
-		lines = append(lines, "", styleMuted.Render("Transitive"))
-		for _, i := range byName(rest) {
-			if len(lines) >= ecoGraphMaxLines {
-				truncated = true
-				break
-			}
-			lines = append(lines, ecoGraphLine(mark(i), g.Nodes[i], in(i), width))
-		}
-	}
-	if truncated {
-		lines = append(lines, styleMuted.Render(fmt.Sprintf("… more than %d lines; the rest is left out", ecoGraphMaxLines)))
-	}
-	return strings.Join(lines, "\n")
-}
-
-// ecoGraphLine is one package of the tree after its styled branch prefix.
-// A long name is cut before the version is, so a narrow overlay still
-// shows which version was resolved.
-func ecoGraphLine(prefix string, node ecosystem.GraphNode, suffix string, width int) string {
-	name, version := node.Name, node.ShownVersion()
-	gap := 0
-	if version != "" {
-		gap = 1
-	}
-	if room := width - text.StringWidth(prefix) - gap - text.StringWidth(version) - text.StringWidth(suffix); room < text.StringWidth(name) {
-		name = truncate(name, max(1, room))
-	}
-	line := prefix + styleText.Render(name)
-	if version != "" {
-		line += " " + styleSubtle.Render(version)
-	}
-	if suffix != "" {
-		line += styleMuted.Render(suffix)
-	}
-	return clipStyled(line, max(1, width))
 }
 
 // --- n: release notes ---

@@ -943,10 +943,7 @@ func (m *App) handleKey(msg ui.KeyEvent) ui.Effect {
 		if eco := m.selectedEco(); eco != nil {
 			return m.openEcoGraph(eco)
 		}
-		if len(m.eco.projects) == 0 {
-			return m.refusalStatus("No tree", "this workspace has no projects")
-		}
-		return m.errorStatus("▲ Select a project first")
+		return m.openWorkspaceGraph()
 
 	case "/":
 		choices, first := m.searchEcosystems()

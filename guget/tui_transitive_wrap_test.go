@@ -24,7 +24,7 @@ func TestTransitiveReportWrapsReasonsAndMarksCuts(t *testing.T) {
 		notes: []string{note},
 	}}}
 	const width = 50
-	out := text.Strip(renderEcoTransitive(r, "src/app/package.json", width))
+	out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "src/app/package.json", "", width), "\n") + "\n")
 	for i, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if w := text.StringWidth(line); w > width {
 			t.Errorf("line %d is %d wide: %q", i, w, line)
@@ -54,10 +54,10 @@ func TestTransitiveFixCommandRunsAsPrinted(t *testing.T) {
 			Changes: []edit.Change{{Path: app}}}},
 	}}}
 	const want = "← guget update Leaf --file App/App.csproj"
-	if out := text.Strip(renderEcoTransitive(r, "App/App.csproj", 140)); !strings.Contains(out, "1.2.0  "+want) {
+	if out := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "App/App.csproj", "", 140), "\n")); !strings.Contains(out, "1.2.0  "+want) {
 		t.Fatalf("140 columns:\n%s", out)
 	}
-	narrow := text.Strip(renderEcoTransitive(r, "src/a/long/folder/App.csproj", 40))
+	narrow := text.Strip(strings.Join(transitiveFindingLines(r.findings[0], "src/a/long/folder/App.csproj", "", 40), "\n"))
 	for i, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
 		if w := text.StringWidth(line); w > 40 {
 			t.Errorf("line %d is %d wide: %q", i, w, line)
@@ -92,7 +92,7 @@ func TestTransitiveFixOfASharedCentralVersionNamesTheUpdate(t *testing.T) {
 	g := newGoldenApp(t, root, 140, 40)
 	g.selectProject("App.csproj")
 	g.press("T")
-	out := text.Strip(g.m.depTree.content)
+	out := fixText(g.m.depTree.gv, 130)
 	if want := "1. update Leaf to 1.2.0 in Directory.Packages.props (u or v on its row)"; !strings.Contains(out, want) {
 		t.Fatalf("T lacks %q:\n%s", want, out)
 	}

@@ -20,6 +20,7 @@ guget list --project W --outdated --format json       # updateTarget filled
 guget list --project W --vulnerable --include-transitive --format json
 guget show PKG --project W --versions --format json   # published versions
 guget why PKG --project W --format json               # paths to a transitive package
+guget graph [PKG] --project W --format json          # nodes + requires; which projects share a package
 guget add PKG --project W --file F --dry-run --format json
 guget update PKG --project W --all --dry-run --format json
 guget update --project W --all --dry-run --format json   # every outdated package

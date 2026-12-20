@@ -454,7 +454,12 @@ and whether it is optional.
 crate the project reaches, of every kind and for every target, as `cargo
 metadata` reports them. `cargo tree` shows less, because by default it
 leaves out other platforms' crates. For a virtual workspace root, the tree
-starts at every member, and the members are its direct dependencies.
+starts at every member, and the members are its direct dependencies. A path
+crate, such as a workspace member, is a project of the workspace, not a
+registry package: it is shown without a version, never looked up or
+checked for vulnerabilities, and `--include-transitive` leaves it out. On
+All Projects, `T` draws a member another project depends on as that
+member's own project.
 
 ## Limits
 

@@ -664,25 +664,55 @@ tool that asks on the console waits unseen instead: `Esc` stops it.
 
 ## Browse dependencies and release notes
 
-Select a package and press `t` for its declared dependency tree. To see a full
-transitive graph, first select an individual project, then press `T`. This shows
-the project's graph, rather than only the selected package's dependencies.
-A .NET project's graph comes from the `project.assets.json` its last restore
-wrote, so it needs a restore first; `r` restores it. In a project with several
-target frameworks, a package only some of them resolve is marked with their
-names, and paths that differ between frameworks are listed under each. Other
-ecosystems read the graph from the lockfile. Guget builds Go's module graph
-from `go.mod` files and Maven's from POM files, and estimates a Gradle build's
-from its build script when it has no `gradle.lockfile`; no tool runs. When the
-selected package is also required by another package, the paths to it are
-listed above the tree.
+Select a package and press `t` for its declared dependency tree. Press `T`
+for the package graph: the selected project's resolved graph or, on All
+Projects, every project's graph in one drawing. In one project's graph,
+columns run from left to right, from the packages the project declares to
+what they require, and each package appears once. On All Projects the
+projects are the first column. A package at one version is one node, so the
+lines into it show which projects use it, and the line under the drawing
+says how many (`in 3 projects`). A project that another project references,
+such as a NuGet `ProjectReference` or a Cargo path crate, is that project's
+node.
 
-Once the tree shows, `T` checks the project's transitive packages for
-vulnerabilities in the background, through the project's own registries, so a
-private package is never named to a public service. Each vulnerable one is
-marked `▲` in the tree and listed above it with its severity, the path that
-brings it in, and its fix plan, best first: a lockfile move, an update of the
-package that requires it, the same past its range, then an override. One that
+A graph that fits the screen opens whole. A larger one opens on the selected
+package with what is two steps from it each way: what requires it on the
+left and what it requires on the right. The cursor's lines are heavy, and the
+line under the drawing names the package and counts what requires it and what
+it requires.
+
+| Key | In the graph |
+| --- | --- |
+| `↑↓←→`, `hjkl` | Move to the next package; left and right follow the lines |
+| `Enter` | Focus on the package: it and what is the shown number of steps from it |
+| `+`, `-` | Show more or fewer steps around the focused package |
+| `Backspace` | Go back to the previous view |
+| `Shift`+arrows, `HJKL`, `PgUp`, `PgDn`, `Home`, `End` | Pan the drawing |
+| `c` | Center the drawing on the cursor |
+| `/` | Find a package by name |
+| `n`, `N` | Go to the next or previous vulnerable package |
+| `Esc`, `q` | Close |
+
+With the mouse, drag to pan, the way a map pans. Click a package to select
+it, and click it again to focus on it. The wheel scrolls up and down;
+`Shift`+wheel or a sideways wheel scrolls left and right.
+
+A .NET project's graph comes from the `project.assets.json` its last restore
+wrote, so it needs a restore first; `r` restores it. Other ecosystems read the
+graph from the lockfile. Guget builds Go's module graph from `go.mod` files
+and Maven's from POM files. It estimates a Gradle build's graph from its
+build script when it has no `gradle.lockfile`, and the title then ends in
+`approximate`. No tool runs. On All Projects, a project whose graph cannot be
+read is drawn without packages, and the line under the drawing counts it
+(`2 unread`).
+
+Once the graph shows, `T` checks the transitive packages for vulnerabilities
+in the background, through each project's own registries, so a private
+package is never named to a public service. Each vulnerable one is marked `▲`.
+With the cursor on it, its severity, the path that brings it in, and its fix
+plan show under the drawing, best first: a lockfile move, an update of the
+package that requires it, the same past its range, then an override. On All
+Projects, each project that has the package gets its own plan. One that
 crosses a major version is labelled `major`. Each fix moves the package as little as fixes it: the lowest fixed
 version in its minor, then major, version (`override System.Text.Json 8.0.0 →
 8.0.5`), and a later major only when no other is fixed. The first fix the package manager can make is marked with the
@@ -695,7 +725,8 @@ names the update to make there instead: `update AutoMapper to 17.0.0 (major)
 in Directory.Packages.props (u or v on its row)`. Planning the fixes reads the project files
 and the restore, and runs no `dotnet`. See [fix a
 vulnerable transitive package](cli.md#fix-a-vulnerable-transitive-package)
-for what each ecosystem supports.
+for what each ecosystem supports. `guget graph` draws the same graph on the
+command line; see [draw the package graph](cli.md#draw-the-package-graph).
 
 Press `n` for release notes. Use `1` for GitHub releases and `2` for NuSpec notes,
 when available. Other ecosystems show GitHub releases of the repository their
@@ -756,7 +787,7 @@ A key that runs commands, such as `R` or `r`, is one entry: the time it started,
 it took, and how it ended. The commands it ran are listed under it, each with
 its folder, duration and outcome, and a command that failed shows its last
 lines of output, up to 40, under it. Paths inside the workspace are written
-relative to it. `T` is one entry too, `T  dependency tree Shop.Api.csproj`,
+relative to it. `T` is one entry too, `T  dependency graph Shop.Api.csproj`,
 with the commands it ran under it and what it found; on a project that is
 not restored it ends with the one line that says to press `r`, not with
 dotnet's output.
@@ -1236,7 +1267,7 @@ the results.
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
-| `T` | Shows the selected project's resolved dependency graph as a tree, read from its lockfile or built by Guget itself: Go's from `go.mod` files, Maven's from POM files. A Gradle project without `gradle.lockfile` gets Guget's estimate from its build script and the published metadata; the title ends in `approximate` and a note above the tree says what it may miss. A package already shown is marked `(above)` instead of repeated, so cycles stay finite. |
+| `T` | Draws the package graph: the selected project's resolved graph, read from its lockfile or built by Guget itself (Go's from `go.mod` files, Maven's from POM files), or on All Projects every project's, with the projects as the first column. A Gradle project without `gradle.lockfile` gets Guget's estimate from its build script and the published metadata, and the title ends in `approximate`. A line that would close a cycle is not drawn; the packages on it are marked `↺`. See [browse dependencies](#browse-dependencies-and-release-notes) for its keys. |
 | `n` | Shows the GitHub releases of the package's repository. A package whose repository is not on GitHub reports where its repository or registry page is instead. |
 | `s` | Lists every ecosystem's sources: the name, the URL with any credentials removed, the scope it serves, where it is configured, and `[auth]` when Guget found credentials for it. |
 

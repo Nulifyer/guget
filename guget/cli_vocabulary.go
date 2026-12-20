@@ -215,7 +215,7 @@ var tuiActions = []tuiAction{
 	{Keys: "r/R", Label: "restore/all", Verb: "restore", Means: "restore the selected project / every project with its package manager, as the restore help table says"},
 	{Keys: "/", Label: "add", Verb: "add", Means: "search the sources and add a package"},
 	{Keys: "s", Label: "sources", Verb: "sources", Means: "show every source"},
-	{Keys: "T", Label: "deps", Verb: "why", Means: "show the project's transitive packages"},
+	{Keys: "T", Label: "deps", Verb: "graph", Means: "show the package graph: the selected project's, or every project's on All Projects"},
 }
 
 // tuiActionKey is the footer entry of the action with these keys.

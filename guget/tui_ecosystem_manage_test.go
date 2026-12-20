@@ -315,17 +315,14 @@ func TestDependencyTreesAskTheAdapter(t *testing.T) {
 	press(m, ui.KeyEscape)
 
 	follow(t, m, press(m, 'T'))
-	if !m.depTree.active || m.depTree.title != "clientapp (resolved packages, from package-lock.json)" {
-		t.Fatalf("T: title %q err %v", m.depTree.title, m.depTree.err)
+	if !m.depTree.active || m.depTree.gv == nil {
+		t.Fatalf("T: no graph, err %v", m.depTree.err)
 	}
-	content := text.Strip(m.depTree.content)
-	for _, want := range []string{"4 packages, 2 direct", "react 18.2.0", "└─ loose-envify 1.4.0", "js-tokens 4.0.0", "vite 5.0.0"} {
-		if !strings.Contains(content, want) {
-			t.Errorf("T content lacks %q:\n%s", want, content)
+	frame := text.Strip(m.depTree.Render())
+	for _, want := range []string{"clientapp · 4 packages", "react 18.2.0", "loose-envify 1.4.0", "js-tokens 4.0.0", "vite 5.0.0", "↺", "1 closing cycles"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("T lacks %q:\n%s", want, frame)
 		}
-	}
-	if strings.Count(content, "loose-envify") != 2 || !strings.Contains(content, "(above)") {
-		t.Errorf("the cycle is not cut:\n%s", content)
 	}
 }
 
@@ -494,28 +491,21 @@ func TestReleaseNotesReadAnAdaptersOwnNotes(t *testing.T) {
 	}
 }
 
-// T on a package that another package requires too shows the paths to it,
-// from remediation.Why, above the tree.
-func TestGraphShowsWhyTheSelectedPackageIsInstalled(t *testing.T) {
+// T opens on the package under the list's cursor, so what requires it is
+// beside it.
+func TestGraphOpensOnTheSelectedPackage(t *testing.T) {
 	m, _, fake := newManagedEcosystemApp(t)
 	fake.graph.Nodes[3].Requires = []ecosystem.Edge{{Node: 0}} // vite requires react
 	selectEcoProject(t, m, ecosystem.NPM)
 	m.focus = focusPackages
 	m.packages.cursor = rowNamed(t, m, "react")
 	follow(t, m, press(m, 'T'))
-	content := text.Strip(m.depTree.content)
-	for _, want := range []string{"Why react is installed\n  react 18.2.0\n  vite 5.0.0 → react 18.2.0\n", "4 packages, 2 direct"} {
-		if !strings.Contains(content, want) {
-			t.Errorf("T content lacks %q:\n%s", want, content)
-		}
+	gv := m.depTree.gv
+	if gv == nil || gv.name(gv.cursor) != "react" {
+		t.Fatalf("T opened on %v", gv)
 	}
-	press(m, ui.KeyEscape)
-
-	// A package only the project declares gets the tree alone.
-	m.packages.cursor = rowNamed(t, m, "vite")
-	follow(t, m, press(m, 'T'))
-	if content := text.Strip(m.depTree.content); strings.Contains(content, "Why vite") {
-		t.Errorf("a path of one package is shown:\n%s", content)
+	if frame := text.Strip(m.depTree.Render()); !strings.Contains(frame, "react 18.2.0 · required by 1 · requires 1") {
+		t.Errorf("caption:\n%s", frame)
 	}
 }
 
@@ -582,47 +572,18 @@ func TestTreeOfAnUnrestoredProjectNamesR(t *testing.T) {
 	}
 }
 
-// A NuGet graph whose target frameworks reach a package along different
-// paths lists the paths under each framework; one whose frameworks agree
-// names none.
-func TestEcoGraphWhyGroupsPathsByFramework(t *testing.T) {
-	both := []string{"net8.0", "net9.0"}
-	g := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
-		{Name: "Top", Version: "1.0.0", Direct: true, Frameworks: both, Requires: []ecosystem.Edge{{Node: 1, Frameworks: []string{"net8.0"}}, {Node: 2, Frameworks: []string{"net9.0"}}}},
-		{Name: "Leaf", Version: "1.0.0", Frameworks: []string{"net8.0"}},
-		{Name: "Leaf", Version: "2.0.0", Frameworks: []string{"net9.0"}},
-		{Name: "Other", Version: "1.0.0", Direct: true, Frameworks: both, Requires: []ecosystem.Edge{{Node: 4}}},
-		{Name: "Same", Version: "1.0.0", Frameworks: both},
-	}}
-	why := ecoGraphWhy(g, ecosystem.NuGet, "Leaf")
-	if why == nil {
-		t.Fatal("no paths")
-	}
-	want := "Why Leaf is installed\n  [net8.0]\n    Top 1.0.0 → Leaf 1.0.0\n  [net9.0]\n    Top 1.0.0 → Leaf 2.0.0\n"
-	if got := text.Strip(renderEcoWhy("Leaf", why, 80)); got != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
-	}
-	why = ecoGraphWhy(g, ecosystem.NuGet, "Same")
-	if why == nil || len(why.groups) != 1 || why.groups[0].frameworks != nil {
-		t.Fatalf("Same: %+v", why)
-	}
-	if got := text.Strip(renderEcoWhy("Same", why, 80)); got != "Why Same is installed\n  Other 1.0.0 → Same 1.0.0\n" {
-		t.Fatalf("Same:\n%s", got)
-	}
-}
-
-// A tree guget estimated says so in its title and above the tree.
-func TestApproximateTreeSaysSo(t *testing.T) {
+// A graph guget estimated says so in its title.
+func TestApproximateGraphSaysSo(t *testing.T) {
 	m, _, fake := newManagedEcosystemApp(t)
 	fake.graph.From, fake.graph.Approximate = "build.gradle and POM files", true
 	selectEcoProject(t, m, ecosystem.NPM)
 	m.focus = focusPackages
 	follow(t, m, press(m, 'T'))
-	if !m.depTree.active || m.depTree.title != "clientapp (resolved packages, from build.gradle and POM files, approximate)" {
-		t.Fatalf("T: title %q err %v", m.depTree.title, m.depTree.err)
+	if !m.depTree.active || m.depTree.gv == nil {
+		t.Fatalf("T: no graph, err %v", m.depTree.err)
 	}
-	content := text.Strip(m.depTree.content)
-	if !strings.Contains(content, "Approximate: guget estimated this tree") || !strings.Contains(content, "react 18.2.0") {
-		t.Errorf("T content:\n%s", content)
+	frame := text.Strip(m.depTree.Render())
+	if !strings.Contains(frame, "clientapp · approximate") || !strings.Contains(frame, "react 18.2.0") {
+		t.Errorf("T:\n%s", frame)
 	}
 }

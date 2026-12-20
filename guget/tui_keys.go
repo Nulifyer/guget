@@ -90,8 +90,9 @@ var mainKeyBindings = []mainKeyBinding{
 		}},
 	{key: "R", label: "R", description: "run dotnet restore on all projects", section: "Project actions",
 		others: "restore every project with its package manager", othersDetail: []string{"the same commands, whatever e shows"}},
-	{key: "T", label: "T", description: "show full transitive dependency tree", section: "Project actions",
-		others: "show the selected project's resolved dependency graph"},
+	{key: "T", label: "T", description: "show the project's package graph", section: "Project actions",
+		detail: []string{"on All Projects, every project's, with the projects as roots"},
+		others: "show the project's package graph", othersDetail: []string{"on All Projects, every project's, with the projects as roots"}},
 	{key: "/", label: "/", description: "search NuGet and add a package", section: "Project actions",
 		others: "search the project's registries and add a package",
 		othersDetail: []string{

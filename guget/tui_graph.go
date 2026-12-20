@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/graphdraw"
 	"github.com/nulifyer/guget/internal/model"
 	ui "github.com/nulifyer/guget/internal/ui"
@@ -47,10 +46,11 @@ type graphLayoutKey struct {
 // graphView is T's drawn graph and where the user is in it.
 type graphView struct {
 	// base heads the title: the project, and "approximate" for a graph
-	// guget estimated.
+	// guget estimated; "All Projects" for the workspace's graph.
 	base       string
 	src        *graphdraw.Graph
-	names      []string
+	nodes      []graphModelNode
+	projects   int
 	requiredBy []int
 	requires   []int
 	stack      []graphFocus
@@ -78,48 +78,37 @@ type graphView struct {
 	// note is a short exception for the caption, such as a find with no
 	// match.
 	note string
-	// vulnerable counts the packages the check found vulnerable.
+	// unread names the projects of a workspace graph whose graphs could
+	// not be read.
+	unread []string
+	// vulnerable counts the packages the check found vulnerable; fixes
+	// are their fix plans, by node, one per project that has the package.
 	vulnerable int
+	fixes      map[int][]graphFix
+	// root is the workspace folder, for the files a fix names.
+	root string
 }
 
-// newGraphView prepares g for T: the cursor starts on selected when the
-// graph has it, else on the direct package that requires the most; the
-// whole graph opens when it fits width, else a focus on the cursor.
-func newGraphView(g ecosystem.Graph, id ecosystem.ID, selected string, width int) *graphView {
-	gv := &graphView{src: &graphdraw.Graph{}, follow: true}
-	for _, n := range g.Nodes {
-		gv.src.Nodes = append(gv.src.Nodes, graphdraw.Node{Name: n.Name, Version: n.ShownVersion(), Direct: n.Direct})
-		gv.names = append(gv.names, n.Name)
-	}
-	for i, n := range g.Nodes {
-		for _, e := range n.Requires {
-			if e.Node >= 0 && e.Node < len(g.Nodes) {
-				gv.src.Edges = append(gv.src.Edges, [2]int{i, e.Node})
-			}
-		}
-	}
+// graphFix is one vulnerable package's fix plan in one project.
+type graphFix struct {
+	// project names the project in a workspace graph; empty in one
+	// project's.
+	project string
+	// file is the project's manifest relative to the workspace.
+	file    string
+	finding ecoTransitiveFinding
+}
+
+// newGraphView prepares src for T with the cursor on start: the whole
+// graph opens when it fits width, else a focus on the cursor.
+func newGraphView(src graphModel, start, width int) *graphView {
+	gv := &graphView{src: &src.draw, nodes: src.nodes, projects: src.projects, follow: true}
 	gv.requiredBy, gv.requires = gv.src.Degrees()
-	start := -1
-	if selected != "" {
-		for i, n := range g.Nodes {
-			if samePackage(id, n.Name, selected) {
-				start = i
-				break
-			}
-		}
-	}
-	if start < 0 {
-		for i, n := range g.Nodes {
-			if n.Direct && (start < 0 || gv.requires[i] > gv.requires[start]) {
-				start = i
-			}
-		}
-	}
-	if start < 0 && len(g.Nodes) > 0 {
-		start = 0
+	if start < 0 || start >= len(src.nodes) {
+		start = src.start()
 	}
 	gv.cursor = start
-	if len(g.Nodes) <= graphWholeMax {
+	if len(src.nodes) <= graphWholeMax {
 		gv.stack = []graphFocus{{node: -1}}
 		lay := gv.layout(width)
 		if (lay.W <= width && lay.H <= graphWholeRows) || start < 0 {
@@ -153,8 +142,9 @@ func (gv *graphView) layout(width int) *graphdraw.Layout {
 	return gv.lay
 }
 
-// setVulnerable marks the graph's vulnerable packages.
-func (gv *graphView) setVulnerable(nodes map[int]bool) {
+// setVulnerable marks the graph's vulnerable packages and keeps their fix
+// plans.
+func (gv *graphView) setVulnerable(nodes map[int]bool, fixes map[int][]graphFix) {
 	gv.vulnerable = 0
 	for i := range gv.src.Nodes {
 		gv.src.Nodes[i].Alert = nodes[i]
@@ -162,7 +152,95 @@ func (gv *graphView) setVulnerable(nodes map[int]bool) {
 			gv.vulnerable++
 		}
 	}
+	gv.fixes = fixes
 	gv.version++
+}
+
+// nextVulnerable moves the cursor to the next vulnerable package after it,
+// or before it when back; one outside the view opens as a focus.
+func (gv *graphView) nextVulnerable(back bool) bool {
+	n := len(gv.src.Nodes)
+	if gv.vulnerable == 0 || n == 0 {
+		return false
+	}
+	step := 1
+	if back {
+		step = n - 1
+	}
+	for i, at := 0, gv.cursor; i < n; i++ {
+		at = (at + step + n) % n
+		if gv.src.Nodes[at].Alert {
+			gv.goTo(at)
+			return true
+		}
+	}
+	return false
+}
+
+// goTo puts the cursor on node, opening a focus on it when the view does
+// not have it.
+func (gv *graphView) goTo(node int) {
+	if gv.lay != nil && gv.lay.View().Index(node) >= 0 {
+		gv.cursor = node
+		gv.follow = true
+		return
+	}
+	hops := graphDefaultHops
+	if f := gv.top(); f.node >= 0 {
+		hops = f.hops
+	}
+	gv.focus(node, hops)
+}
+
+// fixLines are the fix plans of the cursor's package at width.
+func (gv *graphView) fixLines(node, width int) []string {
+	// Projects whose plans read the same share one, under their names.
+	type plan struct {
+		projects []string
+		lines    []string
+	}
+	var plans []plan
+	for _, fix := range gv.fixes[node] {
+		lines := transitiveFindingLines(fix.finding, fix.file, gv.root, width)
+		key := strings.Join(lines, "\n")
+		shared := false
+		for i := range plans {
+			if strings.Join(plans[i].lines, "\n") == key {
+				plans[i].projects = append(plans[i].projects, fix.project)
+				shared = true
+				break
+			}
+		}
+		if !shared {
+			plans = append(plans, plan{projects: []string{fix.project}, lines: lines})
+		}
+	}
+	var lines []string
+	for _, p := range plans {
+		if names := strings.Join(p.projects, ", "); names != "" {
+			lines = append(lines, clipStyled(styleAccentBold.Render(names), max(1, width)))
+		}
+		lines = append(lines, p.lines...)
+	}
+	if len(lines) == 0 && node >= 0 && node < len(gv.src.Nodes) && gv.src.Nodes[node].Alert {
+		lines = append(lines, styleMuted.Render(fmt.Sprintf("not planned: T plans the first %d", ecoTransitivePlanLimit)))
+	}
+	return lines
+}
+
+// fixHeight is how many rows the fix plans take under the drawing: the
+// longest plan, at most a third of the overlay; none without a plan.
+func (gv *graphView) fixHeight(width, overlayH int) int {
+	if gv.vulnerable == 0 {
+		return 0
+	}
+	h := 1
+	for node := range gv.src.Nodes {
+		if gv.src.Nodes[node].Alert {
+			h = max(h, len(gv.fixLines(node, width)))
+		}
+	}
+	return min(h, max(1, overlayH/3))
 }
 
 func (gv *graphView) viewCursor() int {
@@ -267,8 +345,8 @@ func (gv *graphView) find(query string) bool {
 		return false
 	}
 	best, rank := -1, 3
-	for i, name := range gv.names {
-		n := strings.ToLower(name)
+	for i, node := range gv.nodes {
+		n := strings.ToLower(node.name)
 		r := 3
 		switch {
 		case n == q:
@@ -285,16 +363,7 @@ func (gv *graphView) find(query string) bool {
 	if best < 0 {
 		return false
 	}
-	if gv.lay != nil && gv.lay.View().Index(best) >= 0 {
-		gv.cursor = best
-		gv.follow = true
-		return true
-	}
-	hops := graphDefaultHops
-	if f := gv.top(); f.node >= 0 {
-		hops = f.hops
-	}
-	gv.focus(best, hops)
+	gv.goTo(best)
 	return true
 }
 
@@ -356,15 +425,26 @@ func renderCells(row []graphdraw.Cell) string {
 
 // graphTitle is the overlay's title with what the view shows.
 func (gv *graphView) graphTitle() string {
-	base := gv.base
-	v := gv.lay.View()
-	if f := gv.top(); f.node >= 0 {
-		name, _ := gv.shortLabel(f.node)
-		hops := fmt.Sprintf("%d hops", f.hops)
-		if f.hops == 1 {
-			hops = "1 hop"
+	f, name := gv.top(), ""
+	if f.node >= 0 {
+		name = gv.nodes[f.node].name
+	}
+	return graphTitleFor(gv.base, gv.lay.View(), gv.projects, name, f.hops)
+}
+
+// graphTitleFor is a drawing's title: base, then what v shows, "App ·
+// Serilog · 2 hops · 14 of 120" for a focus on a package, "All Projects ·
+// 3 projects · 120 packages" for a whole graph.
+func graphTitleFor(base string, v *graphdraw.View, projects int, focus string, hops int) string {
+	if v.Focus >= 0 {
+		word := fmt.Sprintf("%d hops", hops)
+		if hops == 1 {
+			word = "1 hop"
 		}
-		return fmt.Sprintf("%s · %s · %s · %d of %d", base, name, hops, v.Len(), v.Total)
+		return fmt.Sprintf("%s · %s · %s · %d of %d", base, focus, word, v.Len(), v.Total)
+	}
+	if projects > 0 {
+		return fmt.Sprintf("%s · %s · %s", base, plural(projects, "project"), plural(v.Total-projects, "package"))
 	}
 	return fmt.Sprintf("%s · %s", base, plural(v.Total, "package"))
 }
@@ -390,12 +470,20 @@ func (gv *graphView) caption(width int, checking string) string {
 		if gv.src.Nodes[gv.cursor].Alert {
 			head += " " + styleRed.Render(glyph(statusGlyphs[model.StatusVulnerable].icon)+" vulnerable")
 		}
-		parts = append(parts, head,
-			styleAccent.Render(fmt.Sprintf("required by %d", gv.requiredBy[gv.cursor])),
-			styleCyan.Render(fmt.Sprintf("requires %d", gv.requires[gv.cursor])))
+		parts = append(parts, head)
+		if node := gv.nodes[gv.cursor]; gv.projects > 0 && node.kind != graphKindProject {
+			parts = append(parts, styleText.Render(fmt.Sprintf("in %s", plural(len(node.in), "project"))))
+		}
+		if gv.requiredBy[gv.cursor] > 0 {
+			parts = append(parts, styleAccent.Render(fmt.Sprintf("required by %d", gv.requiredBy[gv.cursor])))
+		}
+		parts = append(parts, styleCyan.Render(fmt.Sprintf("requires %d", gv.requires[gv.cursor])))
 	}
 	if gv.note != "" {
 		parts = append(parts, styleYellow.Render(gv.note))
+	}
+	if len(gv.unread) > 0 {
+		parts = append(parts, styleYellow.Render(fmt.Sprintf("%d unread", len(gv.unread))))
 	}
 	v := gv.lay.View()
 	if v.Hidden > 0 {
@@ -528,6 +616,10 @@ func (gv *graphView) handleKey(key string, k ui.Key) bool {
 		gv.back()
 	case "c":
 		gv.centre()
+	case "n":
+		gv.nextVulnerable(false)
+	case "N":
+		gv.nextVulnerable(true)
 	case "/":
 		gv.finding, gv.query = true, ""
 	default:
@@ -541,7 +633,7 @@ func (gv *graphView) handleKey(key string, k ui.Key) bool {
 // wheel scrolls (sideways with shift, or a sideways wheel).
 func (s *depTreeOverlay) graphMouse(event ui.MouseEvent) ui.Effect {
 	gv := s.gv
-	if !s.active || gv == nil || gv.lay == nil || s.textMode {
+	if !s.active || gv == nil || gv.lay == nil {
 		return nil
 	}
 	m := event.Mouse()
@@ -593,7 +685,11 @@ func (s *depTreeOverlay) renderGraph() string {
 	gv := s.gv
 	overlayW, overlayH := s.app.depTreeOverlaySize()
 	innerW := overlayW - 6
+	fixH := gv.fixHeight(innerW, overlayH)
 	areaH := max(1, overlayH-5)
+	if fixH > 0 {
+		areaH = max(1, areaH-fixH-1)
+	}
 	lay := gv.layout(innerW)
 	gv.areaW, gv.areaH = innerW, areaH
 	gv.clamp(innerW, areaH)
@@ -613,6 +709,17 @@ func (s *depTreeOverlay) renderGraph() string {
 		styleBorder.Render(strings.Repeat("─", innerW)),
 		gv.caption(innerW, checking),
 	)
+	if fixH > 0 {
+		fix := gv.fixLines(gv.cursor, innerW)
+		if len(fix) > fixH {
+			fix = append(fix[:fixH-1], styleMuted.Render(fmt.Sprintf("… %d more lines", len(fix)-fixH+1)))
+		}
+		lines = append(lines, "")
+		lines = append(lines, fix...)
+		for range fixH - len(fix) {
+			lines = append(lines, "")
+		}
+	}
 	box := styleOverlay.Width(overlayW).Render(strings.Join(lines, "\n"))
 	left := imax(0, (s.app.ctx.Width-style.Width(box))/2)
 	top := imax(0, (s.app.overlayHeight()-style.Height(box))/2)
@@ -629,23 +736,14 @@ func (s *depTreeOverlay) graphFooterKeys() []kv {
 	if s.gv.finding {
 		return []kv{{"enter", "find"}, {"esc", "cancel"}}
 	}
-	return []kv{{"↑↓←→", "move"}, {"enter", "focus"}, {"+ -", "hops"}, {"bksp", "back"}, {"HJKL", "pan"}, {"/", "find"}, {"t", "tree"}, {"esc", "close"}}
+	keys := []kv{{"↑↓←→", "move"}, {"enter", "focus"}, {"+ -", "hops"}, {"bksp", "back"}, {"HJKL", "pan"}, {"/", "find"}}
+	if s.gv.vulnerable > 0 {
+		keys = append(keys, kv{"n", "next vulnerable"})
+	}
+	return append(keys, kv{"esc", "close"})
 }
 
 // showGraph is whether the overlay draws the graph rather than text.
 func (s *depTreeOverlay) showGraph() bool {
-	return s.gv != nil && !s.textMode && !s.loading && s.err == nil
-}
-
-// setTextMode switches T between the drawn graph and the text tree with
-// its fix plans; the graph takes the screen's width.
-func (s *depTreeOverlay) setTextMode(text bool) {
-	s.textMode = text
-	if text {
-		s.basePct = 80
-	} else {
-		s.basePct = 100
-	}
-	s.app.relayout()
-	s.refreshContent()
+	return s.gv != nil && !s.loading && s.err == nil
 }

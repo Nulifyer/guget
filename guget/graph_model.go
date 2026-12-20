@@ -1,0 +1,178 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/graphdraw"
+)
+
+// The kinds of a graph's nodes, as guget graph names them.
+const (
+	graphKindProject = "project"
+	graphKindDirect  = "direct"
+	graphKindPackage = "package"
+	graphKindLocal   = "local"
+)
+
+// graphModel is a graph as T and guget graph draw it: graphdraw's nodes
+// and edges, and what guget knows of each node.
+type graphModel struct {
+	draw  graphdraw.Graph
+	nodes []graphModelNode
+	// projects counts the project nodes of a workspace graph, which come
+	// first; zero for one project's graph, whose roots are its direct
+	// packages.
+	projects int
+}
+
+type graphModelNode struct {
+	name      string
+	version   string
+	ecosystem ecosystem.ID
+	kind      string
+	// in are the workspace graph's projects that have the node: the
+	// indexes of their project nodes. Nil in one project's graph.
+	in []int
+}
+
+// projectGraphModel is one project's resolved graph.
+func projectGraphModel(g ecosystem.Graph, id ecosystem.ID) graphModel {
+	var src graphModel
+	for i, n := range g.Nodes {
+		kind := graphKindPackage
+		switch {
+		case n.Local:
+			kind = graphKindLocal
+		case n.Direct:
+			kind = graphKindDirect
+		}
+		src.add(graphModelNode{name: n.Name, version: n.ShownVersion(), ecosystem: id, kind: kind}, n.Direct)
+		for _, e := range n.Requires {
+			if e.Node >= 0 && e.Node < len(g.Nodes) && e.Node != i {
+				src.draw.Edges = append(src.draw.Edges, [2]int{i, e.Node})
+			}
+		}
+	}
+	return src
+}
+
+// graphProject is one project of a workspace graph: its name and graph,
+// and whether the graph could be read.
+type graphProject struct {
+	name   string
+	id     ecosystem.ID
+	graph  ecosystem.Graph
+	unread bool
+}
+
+// workspaceGraphModel joins the projects' graphs into one: each project
+// is a node that requires the packages it declares, and a package at one
+// version is one node whatever the projects that have it, so a package
+// several projects use shows which. A workspace project one graph names
+// (a NuGet ProjectReference, a Cargo workspace member) is that project's
+// node. nodes[p][i] is the joined node of node i of project p's graph.
+func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
+	var src graphModel
+	for p, project := range projects {
+		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}}, true)
+	}
+	src.projects = len(projects)
+	byKey := map[string]int{}
+	edges := map[[2]int]bool{}
+	link := func(a, b int) {
+		if a != b && !edges[[2]int{a, b}] {
+			edges[[2]int{a, b}] = true
+			src.draw.Edges = append(src.draw.Edges, [2]int{a, b})
+		}
+	}
+	nodes := make([][]int, len(projects))
+	for p, project := range projects {
+		if project.unread {
+			continue
+		}
+		g := project.graph
+		at := make([]int, len(g.Nodes))
+		for i, n := range g.Nodes {
+			at[i] = -1
+			if n.Local {
+				for q, other := range projects {
+					if other.id == project.id && samePackage(project.id, n.Name, other.name) {
+						at[i] = q
+						break
+					}
+				}
+			}
+			if at[i] >= 0 {
+				continue
+			}
+			kind, version := graphKindPackage, n.ShownVersion()
+			if n.Local {
+				kind = graphKindLocal
+			}
+			key := string(project.id) + "\x00" + kind + "\x00" + strings.ToLower(n.Name) + "\x00" + version
+			k, ok := byKey[key]
+			if !ok {
+				k = src.add(graphModelNode{name: n.Name, version: version, ecosystem: project.id, kind: kind}, false)
+				byKey[key] = k
+			}
+			at[i] = k
+		}
+		for i, n := range g.Nodes {
+			node := &src.nodes[at[i]]
+			if len(node.in) == 0 || node.in[len(node.in)-1] != p {
+				node.in = append(node.in, p)
+			}
+			if n.Direct {
+				link(p, at[i])
+			}
+			for _, e := range n.Requires {
+				if e.Node >= 0 && e.Node < len(g.Nodes) {
+					link(at[i], at[e.Node])
+				}
+			}
+		}
+		nodes[p] = at
+	}
+	return src, nodes
+}
+
+func (src *graphModel) add(n graphModelNode, bold bool) int {
+	src.nodes = append(src.nodes, n)
+	src.draw.Nodes = append(src.draw.Nodes, graphdraw.Node{Name: n.name, Version: n.version, Direct: bold})
+	return len(src.nodes) - 1
+}
+
+// find is the first node named name, or -1.
+func (src *graphModel) find(name string) int {
+	for i, n := range src.nodes {
+		if n.kind != graphKindProject && samePackage(n.ecosystem, n.name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+// start is the node a view of the graph opens on: in one project's graph
+// the direct package that requires the most, in a workspace graph the
+// project that does; -1 for an empty graph.
+func (src *graphModel) start() int {
+	requires := make([]int, len(src.nodes))
+	for _, e := range src.draw.Edges {
+		requires[e[0]]++
+	}
+	best := -1
+	for i, n := range src.nodes {
+		root := n.kind == graphKindDirect
+		if src.projects > 0 {
+			root = n.kind == graphKindProject
+		}
+		if root && (best < 0 || requires[i] > requires[best]) {
+			best = i
+		}
+	}
+	if best < 0 && len(src.nodes) > 0 {
+		best = 0
+	}
+	return best
+}

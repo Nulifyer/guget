@@ -24,7 +24,8 @@ import (
 // update/all and a/A stable/all, and adds ^u/^a all
 // packages; help lists PgUp, PgDn, Home, End, Ctrl+U, and Ctrl+A; and help
 // puts each key's answer on one line with its notes beneath, under
-// headings without rules.
+// headings without rules; and T shows the package graph, from All
+// Projects every project's.
 func TestNuGetOnlyFramesMatchRecordedRelease(t *testing.T) {
 	record := os.Getenv("GUGET_GOLDEN_RECORD") != ""
 	// Styles are package state; pin them so the frames do not depend on

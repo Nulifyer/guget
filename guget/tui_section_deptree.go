@@ -126,9 +126,6 @@ func (s *depTreeOverlay) FooterKeys() []kv {
 	if s.showGraph() {
 		return s.graphFooterKeys()
 	}
-	if s.gv != nil && s.textMode {
-		return []kv{{"↑↓", "scroll"}, {"t", "graph"}, {"esc", "close"}}
-	}
 	return []kv{{"↑↓", "scroll"}, {"esc", "close"}}
 }
 
@@ -139,15 +136,9 @@ func (s *depTreeOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 			return nil
 		}
 		switch key {
-		case "t":
-			s.setTextMode(true)
 		case "esc", "q":
 			s.closeOverlay()
 		}
-		return nil
-	}
-	if s.gv != nil && s.textMode && key == "t" {
-		s.setTextMode(false)
 		return nil
 	}
 	switch key {

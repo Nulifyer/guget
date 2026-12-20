@@ -46,6 +46,7 @@ Guget uses one word for each action, in every ecosystem and in the TUI:
 | `list` | List the packages of every project. | `ls`; `outdated` is `list --outdated`; `audit` is `list --vulnerable` |
 | `show PACKAGE` | Show one package across projects. | `info` |
 | `why PACKAGE` | Show the paths from direct packages to a package. | |
+| `graph [PACKAGE]` | Draw the package graph: what requires what. | |
 | `search QUERY` | Search the workspace's sources. | |
 | `add PACKAGE` | Add a package to projects or manifests. | |
 | `update [PACKAGE]` | Update one package, or every outdated package. | `upgrade` |
@@ -84,7 +85,7 @@ of date, has `null` resolved versions; a warning explains why and gives the
 SDK package adds, such as `MSTest.Sdk`, is read from that SDK's files in the
 NuGet package folder and listed with `editSupported: false`; when the SDK
 package is not there yet, a warning says to restore. Only `restore` runs
-`dotnet`: `list`, `show`, `why`, `add`, `update`, `remove`, and their dry
+`dotnet`: `list`, `show`, `why`, `graph`, `add`, `update`, `remove`, and their dry
 runs read and edit files themselves. Inspect `warnings` before relying on
 such a result.
 
@@ -162,6 +163,46 @@ what Guget built the graph from, such as `go.mod files`, `POM files`, or
 `build.gradle and POM files`), and `approximate` (`true` when the graph is
 Guget's estimate of a Gradle project without `gradle.lockfile`). A package
 no project installs gives an empty `paths` array and a warning.
+
+### Draw the package graph
+
+`graph` draws the resolved graph `T` shows in the TUI. Columns run from left
+to right, and lines go from each package to the packages it requires. With
+several projects, the graph starts at the projects. A package at one version
+is one node, so you can see which projects share it. With `--file`, or in a
+workspace of one project, the graph starts at the packages the project
+declares.
+
+```bash
+guget graph --project ./src
+guget graph serde_json --hops 1 --project ./src
+guget graph --file web/package.json --format json
+```
+
+```text
+All Projects · serde_json · 1 hop · 10 of 356
+  required by                                      requires
+  axum 0.8.9 ━━━━━━━━━┓                        ┏━▶ itoa 1.0.19
+  juiced-rust-tests ━━┫                        ┣━▶ memchr 2.8.3
+  juiced-service ━━━━━╋━▶›serde_json 1.0.154 ━━╋━▶ serde 1.0.229
+  reqwest 0.12.28 ━━━━┛                        ┣━▶ serde_core 1.0.229
+                                               ┗━▶ zmij 1.0.23
+```
+
+With `PACKAGE`, the drawing is that package and what is `--hops` steps from it
+each way (2 by default, at most 6): what requires it on the left and what it
+requires on the right, with its own lines heavy. Names are shortened to fit
+`--width` columns, by default the terminal's width; `--width 0` does not
+shorten them.
+
+The drawing is the output in a terminal. Files and pipes get one row per
+package as TSV, and `--format json` gives the same rows under `nodes`. Each row
+has `id`, `ecosystem`, `kind` (`project`, `direct`, `local` for a workspace
+project that one graph references, or `package`), `name`, `version` (`null`
+for a project), `projects` (the projects whose graphs have it), and
+`requires` (the ids of what it requires). A project whose graph cannot be
+read is named in a warning, and the command exits 7. A package that no graph
+has gives an empty `nodes` array and a warning.
 
 ### Show the published versions of a package
 
@@ -968,7 +1009,7 @@ also has projects of another ecosystem than NuGet.
 
 Every command works on every ecosystem the [`ecosystems`
 setting](settings.md#ecosystems) turns on: NuGet, npm, LibMan, Go, Cargo,
-Python, and Maven/Gradle. `list`, `show`, `why`, `search`, `sources`, `add`,
+Python, and Maven/Gradle. `list`, `show`, `why`, `graph`, `search`, `sources`, `add`,
 `update`, `remove`, and `restore` take `--ecosystem`. The pages for
 [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
 [Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
@@ -1462,7 +1503,7 @@ that reads a workspace.
 ## Choose an output format
 
 Every command that produces rows accepts `--format`, `--output`, and
-`--no-headers`. That covers `list`, `show`, `why`, `sources`, `search`, `add`,
+`--no-headers`. That covers `list`, `show`, `why`, `graph`, `sources`, `search`, `add`,
 `update`, `remove`, `restore`, `detect`, and `config show`. `--format` takes one of these values:
 
 | Format | Output |
@@ -1570,6 +1611,7 @@ The rows sit under a key named for the command:
 | --- | --- | --- |
 | `list`, `show` | `packages` | `workspace`, `updateTarget`, `warnings`; `versions` with `show --versions` |
 | `why` | `paths` | `workspace`, `package`, `warnings` |
+| `graph` | `nodes` | `workspace`, `package`, `hops`, `warnings` |
 | `sources` | `sources` | `workspace`, `warnings` |
 | `search` | `results` | `workspace`, `query`, `warnings` |
 | `add`, `update`, `remove` | `changes` | `workspace`, `dryRun`, `updateTarget`, `skipped`, `changed`, `restore`, `rolledBack`, `conflicting`, `unrecovered`, `warnings`, `lockfilesBehind`, `notes` (when there is one), `fixes` (for a [transitive fix](#fix-a-vulnerable-transitive-package)) |
@@ -1689,6 +1731,7 @@ accepts `--timeout` can also return 124.
 | `list` | 2, 3, 4, 5, 7 |
 | `show` | 2, 4, 5, 7 |
 | `why` | 2, 4, 5, 7 |
+| `graph` | 2, 4, 5, 7 |
 | `sources` | 2, 4, 5 |
 | `search` | 2, 3, 4, 5, 7 |
 | `add` | 2, 3, 4, 5, 6, 7 |

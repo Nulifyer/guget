@@ -143,7 +143,9 @@ func (a *Adapter) Graph(_ context.Context, project ecosystem.Project) (ecosystem
 	dir := filepath.Dir(project.Manifest)
 	for n, i := range order {
 		p := lock.Package[i]
-		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Source: a.lockSource(dir, p.Source)}
+		// A crate without a source is a path crate: a workspace member
+		// or a local folder, not a registry package.
+		node := ecosystem.GraphNode{Name: p.Name, Version: p.Version, Direct: direct[i], Local: p.Source == "", Source: a.lockSource(dir, p.Source)}
 		for _, j := range edges[i] {
 			if k, ok := at[j]; ok {
 				// Cargo.lock lists dependencies by name and version only,

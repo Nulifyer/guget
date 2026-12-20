@@ -266,7 +266,7 @@ func New(v *View, opt Options) *Layout {
 	if fit <= 0 {
 		fit = math.MaxInt
 	}
-	for _, step := range []struct{ limit, sp int }{{48, 2}, {40, 2}, {32, 2}, {28, 2}, {26, 2}, {24, 2}, {24, 1}, {22, 1}, {20, 1}, {18, 1}, {16, 1}, {14, 1}, {12, 1}} {
+	for _, step := range []struct{ limit, sp int }{{64, 2}, {48, 2}, {40, 2}, {32, 2}, {28, 2}, {26, 2}, {24, 2}, {24, 1}, {22, 1}, {20, 1}, {18, 1}, {16, 1}, {14, 1}, {12, 1}} {
 		l.setText(step.limit)
 		l.sp = step.sp
 		l.colw = make([]int, nl)
