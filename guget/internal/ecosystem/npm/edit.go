@@ -46,7 +46,7 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 
 // nativeLock reports whether guget writes project's lockfile itself.
 func nativeLock(project ecosystem.Project) bool {
-	return project.Tool == "npm" && project.Lockfile != "" && writesLock(project.Lockfile)
+	return project.Lockfile != "" && writesLock(project.Lockfile)
 }
 
 // lockfileMove is "npm update name --package-lock-only --ignore-scripts

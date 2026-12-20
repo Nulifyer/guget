@@ -119,6 +119,10 @@ func TestWriteLockLeavesWhatItCannotWrite(t *testing.T) {
 	if _, _, ok, why, _ := a.WriteLock(context.Background(), filepath.Join(t.TempDir(), "yarn.lock"), nil, nil); ok || why == "" {
 		t.Errorf("yarn.lock: ok %v, why %q", ok, why)
 	}
+	// A lockfile that is not there is never created.
+	if c, _, ok, why, err := a.WriteLock(context.Background(), filepath.Join(t.TempDir(), "package-lock.json"), nil, nil); ok || why != "" || err != nil || c.Path != "" {
+		t.Errorf("missing lockfile: ok %v, why %q, err %v, change %q", ok, why, err, c.Path)
+	}
 	lockfile := lockProject(t, srv.URL, "^1.0.0", 3)
 	_, _, _, _, err := a.WriteLock(context.Background(), lockfile, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.9.0", Refresh: true}})
 	if err == nil {

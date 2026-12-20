@@ -18,31 +18,45 @@ import (
 
 var _ ecosystem.LockWriter = (*Adapter)(nil)
 
-// WritesLock reports whether guget writes lockfile itself: npm's
-// package-lock.json and npm-shrinkwrap.json.
+// WritesLock reports whether guget writes lockfile itself: a lockfile
+// whose format has a writer in lockFormats.
 func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile) }
 
-func writesLock(lockfile string) bool {
-	switch filepath.Base(lockfile) {
-	case "package-lock.json", "npm-shrinkwrap.json":
-		return true
-	}
-	return false
+func writesLock(lockfile string) bool { return lockFormats[filepath.Base(lockfile)] != nil }
+
+// A lockFormat writes one kind of lockfile after an edit: its content
+// once the manifests read as read returns them (the edit's files, else
+// the disk), with moves made, as the format's tool would write it. held
+// lists moves it could not make, "name stays at version: why". ok is
+// false, with why, when the writer does not cover this lockfile or this
+// change of it; the lockfile is then left to the tool's restore, as it was
+// before. A writer never guesses: what it does not write as the tool does,
+// it refuses.
+type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) (after []byte, held []string, ok bool, why string, err error)
+
+// lockFormats are the writers by lockfile name. Each format's file adds
+// its own in an init function.
+var lockFormats = map[string]lockFormat{
+	"package-lock.json":   writePackageLock,
+	"npm-shrinkwrap.json": writePackageLock,
 }
 
-// WriteLock writes package-lock.json (or npm-shrinkwrap.json) as npm
-// install --package-lock-only would after changes, with moves made as npm
-// update makes them (arbor). It asks the registries .npmrc configures, for
-// each package's document and the manifest of each version it picks, and
-// runs no npm. A lockfile older than version 2, a dependency from git, a
-// tarball, or a directory that has to be resolved again, nested
-// overrides, and a workspace the lockfile does not list yet are left to
-// npm.
+// WriteLock writes an existing lockfile after changes, with moves made
+// (lockFormats). It never creates one: a lockfile that is not there is
+// left to the tool.
 func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
-	if !writesLock(lockfile) {
+	write := lockFormats[filepath.Base(lockfile)]
+	if write == nil {
 		return edit.Change{}, nil, false, filepath.Base(lockfile) + " is written by its tool", nil
 	}
-	content := func(path string) ([]byte, error) {
+	before, err := os.ReadFile(lockfile)
+	if errors.Is(err, os.ErrNotExist) {
+		return edit.Change{}, nil, false, "", nil
+	}
+	if err != nil {
+		return edit.Change{}, nil, false, "", err
+	}
+	read := func(path string) ([]byte, error) {
 		for i := len(changes) - 1; i >= 0; i-- {
 			if filepath.Clean(changes[i].Path) == filepath.Clean(path) && !changes[i].Delete {
 				return changes[i].After, nil
@@ -50,26 +64,45 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		}
 		return os.ReadFile(path)
 	}
-	before, err := os.ReadFile(lockfile)
+	after, held, ok, why, err := write(ctx, a, lockfile, read, moves)
+	if err != nil || !ok {
+		return edit.Change{}, nil, ok, why, err
+	}
+	if string(after) == string(before) {
+		return edit.Change{}, held, true, "", nil
+	}
+	change, err := edit.NewChange(lockfile, before, after)
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
+	return change, held, true, "", nil
+}
+
+// writePackageLock writes package-lock.json (or npm-shrinkwrap.json) as
+// npm install --package-lock-only would, with moves made as npm update
+// makes them (arbor). It asks the registries .npmrc configures, for each
+// package's document and the manifest of each version it picks, and runs
+// no npm. A lockfile older than version 2, a dependency from git, a
+// tarball, or a directory that has to be resolved again, nested
+// overrides, and a workspace the lockfile does not list yet are left to
+// npm.
+func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	lockData, err := content(lockfile)
 	if err != nil {
-		return edit.Change{}, nil, false, "", err
+		return nil, nil, false, "", err
 	}
 	lock, err := arbor.ParseObject(lockData)
 	if err != nil {
-		return edit.Change{}, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
+		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
 	dir := filepath.Dir(lockfile)
 	rootData, err := content(filepath.Join(dir, "package.json"))
 	if err != nil {
-		return edit.Change{}, nil, false, "", err
+		return nil, nil, false, "", err
 	}
 	rootPkg, err := arbor.ParseObject(rootData)
 	if err != nil {
-		return edit.Change{}, nil, false, "", fmt.Errorf("%s: %w", filepath.Join(dir, "package.json"), err)
+		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Join(dir, "package.json"), err)
 	}
 	var workspaces []arbor.Workspace
 	for _, loc := range lock.Obj("packages").Keys() {
@@ -81,20 +114,20 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		}
 		data, err := content(filepath.Join(dir, filepath.FromSlash(loc), "package.json"))
 		if err != nil {
-			return edit.Change{}, nil, false, fmt.Sprintf("workspace %s has no package.json", loc), nil
+			return nil, nil, false, fmt.Sprintf("workspace %s has no package.json", loc), nil
 		}
 		pkg, err := arbor.ParseObject(data)
 		if err != nil {
-			return edit.Change{}, nil, false, "", fmt.Errorf("%s: %w", filepath.Join(loc, "package.json"), err)
+			return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Join(loc, "package.json"), err)
 		}
 		workspaces = append(workspaces, arbor.Workspace{Dir: loc, Pkg: pkg})
 	}
 	tree, err := arbor.Load(lock, rootPkg, workspaces)
 	if errors.Is(err, arbor.ErrUnsupported) {
-		return edit.Change{}, nil, false, unsupportedWhy(err), nil
+		return nil, nil, false, unsupportedWhy(err), nil
 	}
 	if err != nil {
-		return edit.Change{}, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
+		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
 	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}}
 	for _, m := range moves {
@@ -107,19 +140,15 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	reg := &lockRegistry{c: a.client, cfg: a.client.config(dir, flavorNPM)}
 	res, err := arbor.Build(ctx, reg, tree, req, arbor.DetectFormat(rootData))
 	if errors.Is(err, arbor.ErrUnsupported) {
-		return edit.Change{}, nil, false, unsupportedWhy(err), nil
+		return nil, nil, false, unsupportedWhy(err), nil
 	}
 	if err != nil {
-		return edit.Change{}, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
+		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
 	}
-	if !res.Changed && string(lockData) == string(before) {
-		return edit.Change{}, res.Held, true, "", nil
+	if !res.Changed {
+		return lockData, res.Held, true, "", nil
 	}
-	change, err := edit.NewChange(lockfile, before, res.Lockfile)
-	if err != nil {
-		return edit.Change{}, nil, false, "", err
-	}
-	return change, res.Held, true, "", nil
+	return res.Lockfile, res.Held, true, "", nil
 }
 
 func unsupportedWhy(err error) string {
