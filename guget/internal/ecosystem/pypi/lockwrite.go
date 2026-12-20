@@ -23,8 +23,12 @@ type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read func
 
 // lockFormats are the writers by lockfile name.
 var lockFormats = map[string]lockFormat{
-	"uv.lock": writeUVLock,
+	"uv.lock":     writeUVLock,
+	"poetry.lock": writePoetryLock,
 }
+
+// readFileOnDisk reads a file as it is before the edit.
+var readFileOnDisk = os.ReadFile
 
 // WritesLock reports whether guget writes lockfile itself.
 func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile) }

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -263,4 +264,44 @@ func serveLockIndex(t testing.TB, x *lockIndex) string {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return x.base
+}
+
+// fixedIndexAddr is where the oracle serves an index whose address ends
+// up in a hashed manifest (Poetry's content-hash): recordings name it, and
+// a replay reaches its own server through lockDialer.
+const fixedIndexAddr = "127.0.0.1:38917"
+
+// fixedIndexURL is the index's address as the manifests name it.
+const fixedIndexURL = "http://" + fixedIndexAddr + "/"
+
+// serveFixedIndex serves x at fixedIndexAddr, or skips.
+func serveFixedIndex(t testing.TB, x *lockIndex) {
+	t.Helper()
+	ln, err := net.Listen("tcp", fixedIndexAddr)
+	if err != nil {
+		t.Skipf("%s is taken: %v", fixedIndexAddr, err)
+	}
+	x.base = fixedIndexURL
+	srv := &http.Server{Handler: x}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}
+
+// lockClient is an HTTP client that sends every request to x, served on a
+// free port, whatever address the URL names.
+func lockClient(t testing.TB, x *lockIndex) *http.Client {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.base = fixedIndexURL
+	srv := &http.Server{Handler: x}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	addr := ln.Addr().String()
+	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}}}
 }

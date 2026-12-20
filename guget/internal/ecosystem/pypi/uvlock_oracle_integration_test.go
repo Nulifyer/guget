@@ -92,3 +92,54 @@ func TestRecordUVLock(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordPoetryLock runs Poetry on each scenario: poetry lock, then
+// poetry update NAME... --lock for Refresh moves, or poetry lock after the
+// manifest edit (Poetry 2 keeps the locked versions it can).
+func TestRecordPoetryLock(t *testing.T) {
+	oracleTool(t)
+	only := os.Getenv("GUGET_ORACLE_ONLY")
+	for _, sc := range poetryScenarios() {
+		if only != "" && !strings.Contains(sc.name, only) {
+			continue
+		}
+		t.Run(sc.name, func(t *testing.T) {
+			x := &lockIndex{stages: sc.stages}
+			serveFixedIndex(t, x)
+			env := []string{"POETRY_NO_INTERACTION=1", "POETRY_CACHE_DIR=/tmp/poetry-cache", "POETRY_KEYRING_ENABLED=false"}
+			dir := t.TempDir()
+			putFile(t, filepath.Join(dir, "pyproject.toml"), sc.manifest)
+			if out, err := inOracle(dir, env, "poetry", "lock"); err != nil {
+				t.Fatalf("poetry lock: %v\n%s", err, out)
+			}
+			golden := lockGolden("poetry", sc.name)
+			os.RemoveAll(golden)
+			keep := func(to string) {
+				data, err := os.ReadFile(filepath.Join(dir, "poetry.lock"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				putFile(t, filepath.Join(golden, to), string(data))
+			}
+			keep("lock0")
+			x.setStage(1)
+			argv := []string{"poetry", "lock"}
+			if sc.after != "" {
+				putFile(t, filepath.Join(dir, "pyproject.toml"), sc.after)
+			} else {
+				argv = []string{"poetry", "update"}
+				for _, m := range sc.moves {
+					argv = append(argv, m.Name)
+				}
+				argv = append(argv, "--lock")
+			}
+			out, err := inOracle(dir, env, argv...)
+			t.Logf("%v: %s", argv, out)
+			if err != nil {
+				putFile(t, filepath.Join(golden, "error.txt"), out)
+				return
+			}
+			keep("lock1")
+		})
+	}
+}
