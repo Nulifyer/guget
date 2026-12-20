@@ -41,8 +41,8 @@ func poetryScenarios() []lockScenario {
 	dev := "\n[tool.poetry.group.dev.dependencies]\npytest = \">=8\"\n"
 	legacy := "[tool.poetry]\nname = \"demo\"\nversion = \"0.1.0\"\ndescription = \"\"\nauthors = []\npackage-mode = false\n\n[tool.poetry.dependencies]\npython = \"^3.9\"\nrich = \"^13.7\"\nrequests = {version = \">=2\", extras = [\"socks\"]}\n" + poetryFakeSource
 	return []lockScenario{
-		{name: "move inside range", stages: two, manifest: poetryDeps("rich>=13,<14", "requests>=2"),
-			moves: []ecosystem.LockMove{{Name: "rich", Version: "13.7.1", Refresh: true}}},
+		{name: "move inside range", stages: two, manifest: poetryDeps("certifi>=2024,<2025", "requests>=2"),
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "transitive move", stages: two, manifest: poetryDeps("requests>=2") + dev,
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "move to a new python range", stages: two, manifest: poetryDeps("requests>=2"),

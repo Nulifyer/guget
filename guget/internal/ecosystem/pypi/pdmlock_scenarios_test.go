@@ -1,0 +1,72 @@
+package pypi
+
+import (
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+// pdmFakeSource makes the fake index PDM's PyPI.
+const pdmFakeSource = "\n[[tool.pdm.source]]\nname = \"pypi\"\nurl = \"" + fixedIndexURL + "simple/\"\n\n[tool.pdm]\ndistribution = false\n"
+
+func pdmDeps(deps ...string) string {
+	s := lockDemo + "dependencies = ["
+	for i, d := range deps {
+		if i > 0 {
+			s += ", "
+		}
+		s += "\"" + d + "\""
+	}
+	return s + "]\n" + pdmFakeSource
+}
+
+func pdmScenarios() []lockScenario {
+	b := lockBase()
+	newer := stage1(b, map[string][]lockRelease{
+		"idna":       {{version: "3.8", day: 70}},
+		"certifi":    {{version: "2024.6.2", day: 72}, {version: "2024.7.4", yanked: true, day: 73}, {version: "2025.1.0rc1", day: 74}},
+		"rich":       {{version: "14.0.0", requires: []string{"markdown-it-py>=2.2.0", "pygments<3.0.0,>=2.13.0"}}},
+		"urllib3":    {{version: "2.2.2", python: ">=3.8", sdist: true, day: 71}},
+		"packaging":  {{version: "24.1"}},
+		"markupsafe": {{version: "2.1.6", wheels: []string{"cp38-cp38-manylinux_2_17_x86_64", "cp39-cp39-manylinux_2_17_x86_64", "cp312-cp312-win_amd64", "pp310-pypy310_pp73-win_amd64"}, sdist: true, python: ">=3.7"}},
+	})
+	newer["iniconfig"] = []lockRelease{{version: "2.0.0", wheels: []string{"py3-none-any", "py2-none-any"}}}
+	two := []map[string][]lockRelease{b, newer}
+	dev := "\n[dependency-groups]\ndev = [\"pytest>=8\"]\n"
+	return []lockScenario{
+		{name: "move inside range", stages: two, manifest: pdmDeps("certifi>=2024,<2025", "requests>=2"),
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
+		{name: "transitive move", stages: two, manifest: pdmDeps("requests>=2") + dev,
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
+		{name: "move to a new python range", stages: two, manifest: pdmDeps("requests>=2"),
+			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8", Refresh: true}}},
+		{name: "two moves", stages: two, manifest: pdmDeps("requests>=2", "rich>=13,<14") + dev,
+			moves: []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}, {Name: "packaging", Version: "24.1", Refresh: true}}},
+		{name: "wheel tags", stages: two, manifest: pdmDeps("markupsafe>=2"),
+			moves: []ecosystem.LockMove{{Name: "markupsafe", Version: "2.1.6", Refresh: true}}},
+		{name: "move that changes requirements", stages: two, manifest: pdmDeps("rich>=13"),
+			moves:  []ecosystem.LockMove{{Name: "rich", Version: "14.0.0", Refresh: true}},
+			refuse: "rich 14.0.0 requires other packages than 13.7.1"},
+		{name: "manifest edit past range", stages: two, manifest: pdmDeps("idna>=3.6,<3.8", "rich>=13"), after: pdmDeps("idna>=3.8,<4", "rich>=13"),
+			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
+		{name: "manifest edit the lock already meets", stages: two, manifest: pdmDeps("rich>=13.7.0"), after: pdmDeps("rich>=13.7.1"),
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "13.7.1"}}},
+		{name: "add a leaf dependency", stages: two, manifest: pdmDeps("rich>=13"), after: pdmDeps("rich>=13", "certifi>=2024"),
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2"}}},
+		{name: "add to a dev group", stages: two, manifest: pdmDeps("rich>=13") + "\n[dependency-groups]\ndev = [\"mdurl>=0.1\"]\n",
+			after: pdmDeps("rich>=13") + "\n[dependency-groups]\ndev = [\"mdurl>=0.1\", \"packaging>=23\"]\n",
+			moves: []ecosystem.LockMove{{Name: "packaging", Version: "24.1"}}},
+		{name: "add with dependencies", stages: two, manifest: pdmDeps("certifi"), after: pdmDeps("certifi", "click"),
+			refuse: "pdm.lock needs a full resolution: click requires other packages"},
+		{name: "remove a dependency", stages: two, manifest: pdmDeps("click", "rich>=13"), after: pdmDeps("rich>=13")},
+		{name: "remove a shared dependency", stages: two, manifest: pdmDeps("click", "rich>=13") + dev, after: pdmDeps("rich>=13") + dev,
+			refuse: "pdm.lock needs a full resolution: colorama is also required elsewhere"},
+	}
+}
+
+// TestPDMLockScenarios replays each recorded PDM run.
+func TestPDMLockScenarios(t *testing.T) {
+	for _, sc := range pdmScenarios() {
+		t.Run(sc.name, func(t *testing.T) { replayFixedScenario(t, "pdm", "pdm.lock", sc) })
+	}
+}

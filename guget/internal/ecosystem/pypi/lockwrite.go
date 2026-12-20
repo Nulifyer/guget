@@ -25,6 +25,7 @@ type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read func
 var lockFormats = map[string]lockFormat{
 	"uv.lock":     writeUVLock,
 	"poetry.lock": writePoetryLock,
+	"pdm.lock":    writePDMLock,
 }
 
 // readFileOnDisk reads a file as it is before the edit.
