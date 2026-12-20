@@ -60,10 +60,13 @@ func projectGraphModel(g ecosystem.Graph, id ecosystem.ID) graphModel {
 // graphProject is one project of a workspace graph: its name and graph,
 // and whether the graph could be read.
 type graphProject struct {
-	name   string
-	id     ecosystem.ID
-	graph  ecosystem.Graph
-	unread bool
+	name string
+	id   ecosystem.ID
+	// ecosystemName is how people write the ecosystem's name; a graph of
+	// several ecosystems draws each in a band under it.
+	ecosystemName string
+	graph         ecosystem.Graph
+	unread        bool
 }
 
 // workspaceGraphModel joins the projects' graphs into one: each project
@@ -72,10 +75,24 @@ type graphProject struct {
 // several projects use shows which. A workspace project one graph names
 // (a NuGet ProjectReference, a Cargo workspace member) is that project's
 // node. nodes[p][i] is the joined node of node i of project p's graph.
+// No package joins two ecosystems, so each is a part of its own, drawn
+// in a band under the ecosystem's name when there are several.
 func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 	var src graphModel
+	groupOf := map[ecosystem.ID]int{}
 	for p, project := range projects {
+		g, ok := groupOf[project.id]
+		if !ok {
+			g = len(src.draw.Groups)
+			groupOf[project.id] = g
+			name := project.ecosystemName
+			if name == "" {
+				name = string(project.id)
+			}
+			src.draw.Groups = append(src.draw.Groups, name)
+		}
 		src.add(graphModelNode{name: project.name, ecosystem: project.id, kind: graphKindProject, in: []int{p}}, true)
+		src.draw.Nodes[p].Group = g
 	}
 	src.projects = len(projects)
 	byKey := map[string]int{}
@@ -114,6 +131,7 @@ func workspaceGraphModel(projects []graphProject) (graphModel, [][]int) {
 			k, ok := byKey[key]
 			if !ok {
 				k = src.add(graphModelNode{name: n.Name, version: version, ecosystem: project.id, kind: kind}, false)
+				src.draw.Nodes[k].Group = groupOf[project.id]
 				byKey[key] = k
 			}
 			at[i] = k

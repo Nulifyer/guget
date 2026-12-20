@@ -1143,7 +1143,7 @@ func (m *App) openWorkspaceGraph() ui.Effect {
 		gps := make([]graphProject, len(projects))
 		var wg sync.WaitGroup
 		for i, p := range projects {
-			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, unread: true}
+			gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName, unread: true}
 			pm, err := packageManagerOf(p.adapter)
 			if err != nil {
 				continue
@@ -1285,6 +1285,10 @@ func (m *App) handleEcoTreeReady(msg ecoTreeReadyMsg) ui.Effect {
 	s.refreshContent()
 	if msg.err != nil {
 		return nil
+	}
+	if msg.vulnerable != nil {
+		// The marks widen their names: the view is laid out again.
+		return ui.Batch(msg.next, s.startLayout())
 	}
 	return msg.next
 }

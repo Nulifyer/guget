@@ -133,10 +133,16 @@ func (s *depTreeOverlay) HandleKey(msg ui.KeyEvent) ui.Effect {
 	key := msg.String()
 	if s.showGraph() {
 		if s.gv.handleKey(key, msg.Key()) {
-			return nil
+			return s.startLayout()
 		}
 		switch key {
-		case "esc", "q":
+		case "esc":
+			// Esc goes back through the views, then closes.
+			if s.gv.back() {
+				return s.startLayout()
+			}
+			s.closeOverlay()
+		case "q":
 			s.closeOverlay()
 		}
 		return nil

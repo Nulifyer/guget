@@ -29,6 +29,9 @@ const (
 	ClassCycle
 	// ClassAlert is the ▲ after a package Node.Alert marks.
 	ClassAlert
+	// ClassGroup is a group's name on its band's rule; the rule itself is
+	// ClassLineDim.
+	ClassGroup
 )
 
 // Cell is one terminal cell.
@@ -176,6 +179,21 @@ func (l *Layout) Render(x0, y0, w, h, cursor int, glyphs Glyphs) [][]Cell {
 		for _, r := range s {
 			put(x, y, r, c)
 			x++
+		}
+	}
+	for _, b := range l.Bands {
+		if b.Y < y0 || b.Y >= y0+h {
+			continue
+		}
+		// The rule spans what is shown and its name stays at the left, so
+		// both are there wherever the drawing is panned.
+		for x := x0; x < x0+w; x++ {
+			put(x, b.Y, '─', ClassLineDim)
+		}
+		if b.Label != "" {
+			put(x0+2, b.Y, ' ', ClassNone)
+			text(x0+3, b.Y, b.Label, ClassGroup)
+			put(x0+3+utf8.RuneCountInString(b.Label), b.Y, ' ', ClassNone)
 		}
 	}
 	lit := cursor >= 0 && cursor < l.n

@@ -310,3 +310,42 @@ func TestSampleGraphs(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupsAreDrawnInBandsOfTheirOwn(t *testing.T) {
+	g := &Graph{Groups: []string{"npm", "Cargo"}}
+	add := func(name string, group int) int {
+		g.Nodes = append(g.Nodes, Node{Name: name, Version: "1.0.0", Group: group})
+		return len(g.Nodes) - 1
+	}
+	web, api := add("web", 0), add("api", 1)
+	for _, name := range []string{"react", "vite", "zod"} {
+		g.Edges = append(g.Edges, [2]int{web, add(name, 0)})
+	}
+	for _, name := range []string{"serde", "tokio"} {
+		g.Edges = append(g.Edges, [2]int{api, add(name, 1)})
+	}
+	l := New(Whole(g), Options{})
+	if len(l.Bands) != 2 || l.Bands[0].Label != "npm" || l.Bands[1].Label != "Cargo" {
+		t.Fatalf("bands = %+v", l.Bands)
+	}
+	for i, nd := range g.Nodes {
+		_, y, _ := l.Rect(i)
+		top, bottom := l.Bands[nd.Group].Y, l.H
+		if nd.Group+1 < len(l.Bands) {
+			bottom = l.Bands[nd.Group+1].Y - 1
+		}
+		if y <= top || y >= bottom {
+			t.Errorf("%s on row %d, outside its band %d..%d", nd.Name, y, top, bottom)
+		}
+	}
+	drawn := text(l.Render(0, 0, l.W, l.H, -1, DefaultGlyphs))
+	for _, want := range []string{"── npm ─", "── Cargo ─"} {
+		if !strings.Contains(drawn, want) {
+			t.Errorf("drawing lacks %q:\n%s", want, drawn)
+		}
+	}
+	if one := New(Whole(&Graph{Nodes: g.Nodes[:1], Groups: g.Groups}), Options{}); len(one.Bands) != 0 {
+		t.Errorf("one group drew bands: %+v", one.Bands)
+	}
+	t.Log("\n" + drawn)
+}

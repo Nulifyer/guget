@@ -3,7 +3,6 @@ package graphdraw
 import (
 	"regexp"
 	"strings"
-	"unicode/utf8"
 )
 
 var (
@@ -31,9 +30,6 @@ func shortName(name, version string) (string, string) {
 	v = pseudoVersion.ReplaceAllString(v, "")
 	if strings.HasPrefix(v, "v0.0.0") {
 		v = ""
-	}
-	if utf8.RuneCountInString(v) > 12 {
-		v = string([]rune(v)[:11]) + "…"
 	}
 	return n, v
 }

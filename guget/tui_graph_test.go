@@ -67,7 +67,7 @@ func TestGraphViewOpensAFocusWhenTooWide(t *testing.T) {
 	if f.node < 0 || gv.name(f.node) != "lib-10" || f.hops != graphDefaultHops {
 		t.Fatalf("opened %+v, want lib-10 with %d hops", f, graphDefaultHops)
 	}
-	lay := gv.layout(60)
+	lay := gv.layout()
 	if got := lay.View().Len(); got != 6 {
 		t.Errorf("focus has %d packages, want lib-10, two each way, and shared", got)
 	}
@@ -75,7 +75,7 @@ func TestGraphViewOpensAFocusWhenTooWide(t *testing.T) {
 
 func TestGraphViewKeys(t *testing.T) {
 	gv := projectGraphView(chainGraph(3), "", 200)
-	gv.layout(200)
+	gv.layout()
 	press := func(key string) {
 		k := ui.Key{Text: key}
 		if len([]rune(key)) == 1 {
@@ -84,7 +84,7 @@ func TestGraphViewKeys(t *testing.T) {
 		if !gv.handleKey(key, k) {
 			t.Fatalf("%q not used", key)
 		}
-		gv.layout(200)
+		gv.layout()
 	}
 	press("l")
 	if gv.name(gv.cursor) != "lib-0" {
@@ -103,9 +103,8 @@ func TestGraphViewKeys(t *testing.T) {
 	if gv.top().hops != graphDefaultHops-1 {
 		t.Errorf("- - gave %d hops", gv.top().hops)
 	}
-	press("backspace")
-	if gv.top().node != -1 {
-		t.Errorf("backspace left %+v", gv.top())
+	if !gv.back() || gv.top().node != -1 {
+		t.Errorf("back left %+v", gv.top())
 	}
 	press("/")
 	for _, r := range "shared" {
@@ -122,7 +121,7 @@ func TestGraphMouseDragsClicksAndScrolls(t *testing.T) {
 	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
 	s.gv = projectGraphView(chainGraph(30), "lib-10", 40)
 	gv := s.gv
-	lay := gv.layout(40)
+	lay := gv.layout()
 	gv.areaW, gv.areaH = 20, 3
 	gv.clamp(20, 3)
 	x0, y0 := gv.x0, gv.y0
@@ -229,7 +228,7 @@ func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 		}
 	}
 	gv := newGraphView(src, stj, 200)
-	gv.layout(200)
+	gv.layout()
 	if c := gv.caption(200, ""); !strings.Contains(text.Strip(c), "in 2 projects") {
 		t.Errorf("caption %q", text.Strip(c))
 	}
@@ -238,12 +237,42 @@ func TestWorkspaceGraphJoinsProjects(t *testing.T) {
 	}
 }
 
+// Each ecosystem of an All Projects graph is drawn in a band of its own,
+// under a rule with its name, and the caption names the cursor's.
+func TestWorkspaceGraphBandsEcosystems(t *testing.T) {
+	web := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "react", Version: "19.0.0", Direct: true},
+		{Name: "vite", Version: "6.0.0", Direct: true},
+	}}
+	api := ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+		{Name: "serde", Version: "1.0.200", Direct: true},
+	}}
+	src, _ := workspaceGraphModel([]graphProject{
+		{name: "web", id: ecosystem.NPM, ecosystemName: "npm", graph: web},
+		{name: "api", id: ecosystem.Cargo, ecosystemName: "Cargo", graph: api},
+	})
+	gv := newGraphView(src, 0, 200)
+	lay := gv.layout()
+	var rows []string
+	for _, cells := range lay.Render(0, 0, lay.W, lay.H, -1, graphGlyphs()) {
+		rows = append(rows, text.Strip(renderCells(cells)))
+	}
+	drawn := strings.Join(rows, "\n")
+	npm, cargo := strings.Index(drawn, "npm"), strings.Index(drawn, "Cargo")
+	if npm < 0 || cargo < 0 || npm > strings.Index(drawn, "react") || cargo > strings.Index(drawn, "serde") || strings.Index(drawn, "react") > cargo {
+		t.Errorf("bands out of place:\n%s", drawn)
+	}
+	if c := text.Strip(gv.caption(200, "")); !strings.Contains(c, "web · npm") {
+		t.Errorf("caption %q", c)
+	}
+}
+
 // n goes to the next vulnerable package, and its fix plan shows under the
 // drawing.
 func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	initTheme("auto-dark", false)
 	gv := projectGraphView(chainGraph(3), "", 200)
-	gv.layout(200)
+	gv.layout()
 	finding := ecoTransitiveFinding{name: "shared", version: "2.0.0", severity: "high", paths: []string{"app 1.0.0 > lib-0 1.0.0 > shared 2.0.0"}}
 	gv.setVulnerable(map[int]bool{4: true}, map[int][]graphFix{4: {{file: "app/app.csproj", finding: finding}}})
 	if !gv.handleKey("n", ui.Key{Code: 'n', Text: "n"}) || gv.cursor != 4 {
@@ -257,5 +286,73 @@ func TestGraphNextVulnerableShowsItsPlan(t *testing.T) {
 	}
 	if h := gv.fixHeight(120, 40); h != 2 {
 		t.Errorf("fix rows %d", h)
+	}
+}
+
+// Esc goes back through the views, then closes; the hops have no limit.
+func TestGraphEscGoesBackThenCloses(t *testing.T) {
+	app := newMouseTestApp()
+	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
+	s.gv = projectGraphView(chainGraph(3), "", 200)
+	s.gv.layout()
+	esc := ui.KeyPress(ui.Key{Code: ui.KeyEscape})
+	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+	for range 8 {
+		s.gv.handleKey("+", ui.Key{Code: '+', Text: "+"})
+	}
+	if got := s.gv.top().hops; got != graphDefaultHops+8 {
+		t.Errorf("+ eight times gave %d hops", got)
+	}
+	s.HandleKey(esc)
+	if !s.active || s.gv.top().node != -1 {
+		t.Fatalf("esc: active %v, view %+v", s.active, s.gv.top())
+	}
+	s.HandleKey(esc)
+	if s.active {
+		t.Error("esc on the first view did not close")
+	}
+}
+
+// Shift, ctrl, or alt with an arrow pans without moving the cursor.
+func TestGraphModifiedArrowsPan(t *testing.T) {
+	gv := projectGraphView(chainGraph(30), "lib-10", 200)
+	gv.layout()
+	gv.areaW, gv.areaH = 20, 3
+	cursor := gv.cursor
+	for _, key := range []string{"shift+right", "ctrl+right", "alt+left"} {
+		x0, y0 := gv.x0, gv.y0
+		if !gv.handleKey(key, ui.Key{}) {
+			t.Fatalf("%s not used", key)
+		}
+		gv.clamp(20, 3)
+		if gv.cursor != cursor || (gv.x0 == x0 && gv.y0 == y0) {
+			t.Errorf("%s: cursor %d→%d, window %d,%d→%d,%d", key, cursor, gv.cursor, x0, y0, gv.x0, gv.y0)
+		}
+	}
+}
+
+// A view too large to lay out between frames is laid out off the event
+// loop; the last drawing stays until it is ready.
+func TestLargeGraphViewIsLaidOutOffTheEventLoop(t *testing.T) {
+	app := newMouseTestApp()
+	s := &depTreeOverlay{sectionBase: sectionBase{app: app, active: true}}
+	s.gv = projectGraphView(chainGraph(graphSyncLayout+50), "lib-5", 60)
+	old := s.gv.layout()
+	if f := s.gv.top(); f.node < 0 {
+		t.Fatalf("opened %+v, want a focus", f)
+	}
+	s.gv.handleKey("enter", ui.Key{Code: ui.KeyEnter})
+	s.gv.stack[len(s.gv.stack)-1].hops = graphSyncLayout
+	effect := s.startLayout()
+	if effect == nil || !s.gv.laying || s.gv.layout() != old {
+		t.Fatalf("effect %v laying %v", effect != nil, s.gv.laying)
+	}
+	msg, ok := effect().(graphLayoutMsg)
+	if !ok {
+		t.Fatal("the effect did not lay the view out")
+	}
+	s.handleGraphLayout(msg)
+	if s.gv.laying || s.gv.layout() == old || s.gv.layout().View().Len() <= graphSyncLayout {
+		t.Errorf("laying %v, %d packages", s.gv.laying, s.gv.layout().View().Len())
 	}
 }

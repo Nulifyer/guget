@@ -23,7 +23,7 @@ func init() {
 		Flags: joinFlags(workspaceFlags(), []cliFlagSpec{
 			{Name: "file", Value: "PROJECT", Kind: valueFile, Repeatable: true, Description: "only this discovered project or manifest, relative to --project"},
 			flagEcosystem,
-			{Name: "hops", Value: "N", Default: strconv.Itoa(graphDefaultHops), Description: fmt.Sprintf("with PACKAGE, how many steps each way, 1 to %d", graphMaxHops)},
+			{Name: "hops", Value: "N", Default: strconv.Itoa(graphDefaultHops), Description: "with PACKAGE, how many steps each way"},
 			{Name: "width", Value: "N", Description: "shorten names to fit the drawing in N columns; default the terminal's width, 0 for no limit"},
 		}, outputFlags(), []cliFlagSpec{timeoutFlag("")}, tailFlags()),
 		Topics: []helpTopic{{"Output", "In a terminal the graph is drawn: columns from left to right, each package once, lines from a package to what it requires. With PACKAGE its lines are heavy. Files and pipes get one row per package (TSV); json has the same rows as nodes, each with the ids of what it requires.\n" +
@@ -40,8 +40,8 @@ func validateGraphFlags(inv *cliInvocation) error {
 		if len(inv.args.positionals) == 0 {
 			return fmt.Errorf("--hops needs PACKAGE")
 		}
-		if n, err := strconv.Atoi(raw); err != nil || n < 1 || n > graphMaxHops {
-			return fmt.Errorf("invalid --hops %q (expected 1 to %d)", raw, graphMaxHops)
+		if n, err := strconv.Atoi(raw); err != nil || n < 1 {
+			return fmt.Errorf("invalid --hops %q (expected 1 or more)", raw)
 		}
 	}
 	if raw := inv.args.value("width", ""); raw != "" {
@@ -114,7 +114,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 	errs := make([]error, len(projects))
 	var wg sync.WaitGroup
 	for i, p := range projects {
-		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem}
+		gps[i] = graphProject{name: ecoProjectName(p), id: p.project.Ecosystem, ecosystemName: p.adapter.Info().DisplayName}
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
 			errs[i] = err
@@ -179,7 +179,7 @@ func (r *cliRuntime) runGraph(ctx context.Context, inv *cliInvocation) ExitCode 
 			if matches > 1 {
 				warnings = append(warnings, fmt.Sprintf("%s is at %d versions; the graph is drawn around %s", name, matches, strings.TrimSpace(src.nodes[node].name+" "+src.nodes[node].version)))
 			}
-			view = graphdraw.Focus(&src.draw, node, hops, graphHopLimit)
+			view = graphdraw.Focus(&src.draw, node, hops, 0)
 			cursor = view.Focus
 		}
 	} else {

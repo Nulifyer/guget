@@ -270,21 +270,19 @@ func TestTransitiveDependencyVersionsSurviveNarrowLayouts(t *testing.T) {
 	}}
 	gv := newGraphView(projectGraphModel(graph, ecosystem.NuGet), -1, m.graphWidth())
 	m.HandleEvent(ecoTreeReadyMsg{requestID: m.depTree.requestID, graph: gv})
+	// Names are drawn whole: what does not fit is a pan away.
 	frame := text.Strip(m.depTree.Render())
-	for _, version := range []string{"8.0.5", "9.0.1"} {
-		if !strings.Contains(frame, version) {
-			t.Fatalf("dependency graph hides version %s:\n%s", version, frame)
-		}
+	if !strings.Contains(frame, "Microsoft.Extensions.DependencyInjection.Abstractions 8.0.5") || !strings.Contains(m.depTree.gv.offView(), "→") {
+		t.Fatalf("narrow graph:\n%s", frame)
 	}
 	for _, line := range strings.Split(frame, "\n") {
 		if style.Width(line) > m.ctx.Width {
 			t.Fatalf("dependency graph exceeds the screen:\n%s", frame)
 		}
 	}
-	m.HandleEvent(ui.ResizeEvent{Width: 160, Height: 40})
-	m.HandleEvent(resizeDebounceMsg{id: m.resizeDebounceID})
-	if frame := text.Strip(m.depTree.Render()); !strings.Contains(frame, "Microsoft.Extensions.DependencyInjection.Abstractions") {
-		t.Fatalf("expanded dependency graph retains truncated names:\n%s", frame)
+	m.HandleEvent(ui.KeyPress(ui.Key{Code: ui.KeyEnd}))
+	if frame := text.Strip(m.depTree.Render()); !strings.Contains(frame, "Microsoft.Extensions.Configuration.Abstractions 9.0.1") {
+		t.Fatalf("end does not pan to the right:\n%s", frame)
 	}
 }
 

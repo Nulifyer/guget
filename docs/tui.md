@@ -673,25 +673,28 @@ projects are the first column. A package at one version is one node, so the
 lines into it show which projects use it, and the line under the drawing
 says how many (`in 3 projects`). A project that another project references,
 such as a NuGet `ProjectReference` or a Cargo path crate, is that project's
-node.
+node. With projects of several ecosystems, each ecosystem is drawn in a band
+of its own under a rule with its name, and the line under the drawing names
+the cursor's ecosystem.
 
 A graph that fits the screen opens whole. A larger one opens on the selected
 package with what is two steps from it each way: what requires it on the
 left and what it requires on the right. The cursor's lines are heavy, and the
 line under the drawing names the package and counts what requires it and what
-it requires.
+it requires. Names are drawn whole; pan to see what is off the screen.
 
 | Key | In the graph |
 | --- | --- |
 | `↑↓←→`, `hjkl` | Move to the next package; left and right follow the lines |
 | `Enter` | Focus on the package: it and what is the shown number of steps from it |
-| `+`, `-` | Show more or fewer steps around the focused package |
-| `Backspace` | Go back to the previous view |
-| `Shift`+arrows, `HJKL`, `PgUp`, `PgDn`, `Home`, `End` | Pan the drawing |
+| `+`, `-` | Show more or fewer steps around the focused package, with no limit |
+| `Shift`, `Ctrl` or `Alt`+arrows, `HJKL` | Pan the drawing without moving the cursor |
+| `PgUp`, `PgDn`, `Home`, `End` | Pan a screen up or down, or to the left or right edge |
 | `c` | Center the drawing on the cursor |
 | `/` | Find a package by name |
 | `n`, `N` | Go to the next or previous vulnerable package |
-| `Esc`, `q` | Close |
+| `Esc` | Go back to the previous view; in the first view, close |
+| `q` | Close |
 
 With the mouse, drag to pan, the way a map pans. Click a package to select
 it, and click it again to focus on it. The wheel scrolls up and down;

@@ -21,6 +21,8 @@ type Node struct {
 	// Alert marks a package the caller wants to stand out, such as a
 	// vulnerable one: its name is drawn in ClassAlert, with a ▲ after it.
 	Alert bool
+	// Group is the node's index in Graph.Groups.
+	Group int
 }
 
 // Graph is the input: packages and what requires what (Edges[i] =
@@ -28,6 +30,10 @@ type Node struct {
 type Graph struct {
 	Nodes []Node
 	Edges [][2]int
+	// Groups name parts of the graph that no edge joins, such as one
+	// ecosystem's projects. With two or more in a view, each is drawn in a
+	// band of its own under a rule with its name.
+	Groups []string
 }
 
 // Degrees counts each node's requirers and requirements in g, each
@@ -54,9 +60,10 @@ func (g *Graph) valid(e [2]int) bool {
 // with what is a few hops from it.
 type View struct {
 	// Orig maps each node of the view to its index in the source Graph.
-	Orig  []int
-	nodes []Node
-	edges [][2]int
+	Orig   []int
+	nodes  []Node
+	edges  [][2]int
+	groups []string
 	// fixed is each node's column when the view sets them (a focus).
 	fixed []int
 	// Heads names columns: "required by", "requires · 2".
@@ -97,7 +104,7 @@ func (v *View) Index(i int) int {
 // nodes are marked.
 func Whole(g *Graph) *View {
 	n := len(g.Nodes)
-	v := &View{Focus: -1, Total: n, Cycle: make([]bool, n), Heads: map[int]string{}}
+	v := &View{Focus: -1, Total: n, Cycle: make([]bool, n), Heads: map[int]string{}, groups: g.Groups}
 	v.Orig = make([]int, n)
 	for i := range v.Orig {
 		v.Orig[i] = i
@@ -177,7 +184,7 @@ func Focus(g *Graph, node, hops, limit int) *View {
 		succ[e[0]] = append(succ[e[0]], e[1])
 		pred[e[1]] = append(pred[e[1]], e[0])
 	}
-	v := &View{Focus: -1, Hops: hops, Total: n, Heads: map[int]string{}}
+	v := &View{Focus: -1, Hops: hops, Total: n, Heads: map[int]string{}, groups: g.Groups}
 	walk := func(adj [][]int) (dist map[int]int, beyond int, capped bool) {
 		dist = map[int]int{node: 0}
 		frontier := []int{node}

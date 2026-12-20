@@ -173,9 +173,10 @@ no project installs gives an empty `paths` array and a warning.
 `graph` draws the resolved graph `T` shows in the TUI. Columns run from left
 to right, and lines go from each package to the packages it requires. With
 several projects, the graph starts at the projects. A package at one version
-is one node, so you can see which projects share it. With `--file`, or in a
-workspace of one project, the graph starts at the packages the project
-declares.
+is one node, so you can see which projects share it. Projects of several
+ecosystems are drawn in bands, one per ecosystem under a rule with its name.
+With `--file`, or in a workspace of one project, the graph starts at the
+packages the project declares.
 
 ```bash
 guget graph --project ./src
@@ -194,7 +195,7 @@ All Projects · serde_json · 1 hop · 10 of 356
 ```
 
 With `PACKAGE`, the drawing is that package and what is `--hops` steps from it
-each way (2 by default, at most 6): what requires it on the left and what it
+each way (2 by default): what requires it on the left and what it
 requires on the right, with its own lines heavy. Names are shortened to fit
 `--width` columns, by default the terminal's width; `--width 0` does not
 shorten them.

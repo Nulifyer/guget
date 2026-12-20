@@ -27,6 +27,13 @@ type Layout struct {
 	text []nodeText
 	cy   []int
 
+	// group is every node's group, dummies taking their line's; banded is
+	// set when the view has two or more groups, each drawn in a band.
+	group  []int
+	banded bool
+	// Bands are the groups' bands, top to bottom.
+	Bands []Band
+
 	// X is the first cell of each column, colw its width.
 	X, colw []int
 	gaps    []gap
@@ -38,6 +45,13 @@ type Layout struct {
 	// Crossings counts lines crossing lines; Joins lines joining a bus
 	// another line also uses.
 	Crossings, Joins int
+}
+
+// Band is one group's part of the drawing: row Y holds a rule with the
+// group's name, and its packages are on the rows under it.
+type Band struct {
+	Y     int
+	Label string
 }
 
 type nodeText struct {
@@ -149,6 +163,13 @@ func New(v *View, opt Options) *Layout {
 	}
 	dummies := map[dkey]int{}
 	l.layer = layer
+	l.group = make([]int, n)
+	present := map[int]bool{}
+	for i, nd := range v.nodes {
+		l.group[i] = nd.Group
+		present[nd.Group] = true
+	}
+	l.banded = len(v.groups) > 1 && len(present) > 1
 	l.path = map[[2]int][][2]int{}
 	segs := map[[2]int]bool{}
 	for _, e := range edges {
@@ -170,6 +191,7 @@ func New(v *View, opt Options) *Layout {
 				d = len(l.layer)
 				dummies[key] = d
 				l.layer = append(l.layer, k)
+				l.group = append(l.group, l.group[u])
 			}
 			chain = append(chain, d)
 		}
@@ -202,6 +224,16 @@ func New(v *View, opt Options) *Layout {
 	// 3. Order in a column: depth first so siblings start together, then
 	// barycentre sweeps, then neighbour swaps.
 	l.order(nl)
+	if l.banded {
+		// No line joins two groups, so keeping each together in a column
+		// adds no crossing.
+		for k, col := range l.layers {
+			slices.SortStableFunc(col, func(a, b int) int { return l.group[a] - l.group[b] })
+			for i, a := range col {
+				l.index[a] = [2]int{k, i}
+			}
+		}
+	}
 
 	// 4. Text and rows.
 	l.text = make([]nodeText, n)
@@ -224,6 +256,7 @@ func New(v *View, opt Options) *Layout {
 			}
 		}
 	}
+	l.band()
 
 	// 5. Lines between columns; rows pushed apart where a line entering a
 	// package would run into one leaving another.
@@ -251,22 +284,28 @@ func New(v *View, opt Options) *Layout {
 		for _, a := range l.layers[at[0]][at[1]:] {
 			l.cy[a]++
 		}
+		l.band()
 	}
-	top := math.MaxInt
-	for _, y := range l.cy {
-		top = min(top, y)
-	}
-	for i := range l.cy {
-		l.cy[i] -= top
+	if !l.banded {
+		top := math.MaxInt
+		for _, y := range l.cy {
+			top = min(top, y)
+		}
+		for i := range l.cy {
+			l.cy[i] -= top
+		}
 	}
 
 	// 6. Widths: names are cut, then bus columns packed, until the drawing
 	// fits.
 	fit := opt.FitWidth
+	steps := []struct{ limit, sp int }{{64, 2}, {48, 2}, {40, 2}, {32, 2}, {28, 2}, {26, 2}, {24, 2}, {24, 1}, {22, 1}, {20, 1}, {18, 1}, {16, 1}, {14, 1}, {12, 1}}
 	if fit <= 0 {
 		fit = math.MaxInt
+		steps = steps[:1]
+		steps[0].limit = math.MaxInt
 	}
-	for _, step := range []struct{ limit, sp int }{{64, 2}, {48, 2}, {40, 2}, {32, 2}, {28, 2}, {26, 2}, {24, 2}, {24, 1}, {22, 1}, {20, 1}, {18, 1}, {16, 1}, {14, 1}, {12, 1}} {
+	for _, step := range steps {
 		l.setText(step.limit)
 		l.sp = step.sp
 		l.colw = make([]int, nl)
@@ -313,6 +352,9 @@ func New(v *View, opt Options) *Layout {
 			break
 		}
 	}
+	for _, b := range l.Bands {
+		l.W = max(l.W, utf8.RuneCountInString(b.Label)+6)
+	}
 	l.H = 0
 	for _, y := range l.cy {
 		l.H = max(l.H, y+1)
@@ -328,6 +370,43 @@ func New(v *View, opt Options) *Layout {
 		}
 	}
 	return l
+}
+
+// band moves each group's rows under the one before, with a blank row
+// and the group's rule row between them.
+func (l *Layout) band() {
+	if !l.banded {
+		return
+	}
+	lo, hi := map[int]int{}, map[int]int{}
+	for a, g := range l.group {
+		if y, ok := lo[g]; !ok || l.cy[a] < y {
+			lo[g] = l.cy[a]
+		}
+		if y, ok := hi[g]; !ok || l.cy[a] > y {
+			hi[g] = l.cy[a]
+		}
+	}
+	groups := make([]int, 0, len(lo))
+	for g := range lo {
+		groups = append(groups, g)
+	}
+	slices.Sort(groups)
+	shift := map[int]int{}
+	l.Bands = l.Bands[:0]
+	next := 1
+	for _, g := range groups {
+		shift[g] = next - lo[g]
+		label := ""
+		if g >= 0 && g < len(l.view.groups) {
+			label = l.view.groups[g]
+		}
+		l.Bands = append(l.Bands, Band{Y: next - 1, Label: label})
+		next = hi[g] + shift[g] + 3
+	}
+	for a, g := range l.group {
+		l.cy[a] += shift[g]
+	}
 }
 
 // compare orders nodes for a stable start: dummies first, then by name.
@@ -797,10 +876,14 @@ func (l *Layout) route(k int) (g gap, crossings, joins, clash int) {
 	return gap{nets: nets, ncols: len(cols)}, crossings, joins, clash
 }
 
-// setText shortens names to limit cells, keeping their ends.
+// setText shortens names to limit cells, keeping their ends, and long
+// versions; math.MaxInt shortens neither.
 func (l *Layout) setText(limit int) {
 	for i, nd := range l.view.nodes {
 		name, ver := shortName(nd.Name, nd.Version)
+		if limit < math.MaxInt && utf8.RuneCountInString(ver) > 12 {
+			ver = string([]rune(ver)[:11]) + "…"
+		}
 		if utf8.RuneCountInString(name) > limit {
 			r := []rune(name)
 			tail := limit / 3

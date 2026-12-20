@@ -587,6 +587,9 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			m.sources.loading, m.sources.eco = false, msg.eco
 		}
 
+	case graphLayoutMsg:
+		m.depTree.handleGraphLayout(msg)
+
 	case ecoTreeReadyMsg:
 		cmds = append(cmds, m.handleEcoTreeReady(msg))
 
