@@ -1,0 +1,349 @@
+package npm
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+func pin(name, version string) ecosystem.LockMove {
+	return ecosystem.LockMove{Name: name, Version: version}
+}
+
+func refresh(name, version string) ecosystem.LockMove {
+	return ecosystem.LockMove{Name: name, Version: version, Refresh: true}
+}
+
+func pkgJSON(deps string) string {
+	return `{"name":"app","version":"1.0.0","private":true,` + deps + "}\n"
+}
+
+// yarnScenarios are the changes the yarn writers must write as yarn does,
+// for yarn 1 and yarn 2+ alike; each tool's set adds its own.
+var yarnScenarios = []lockScenario{
+	{
+		name: "edit-inside-range",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0"), rel("1.1.0", 1).with("b", "^1.0.0", "d", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.5.0", 1)),
+			fpkg("d", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		name: "edit-past-range",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0"), rel("2.0.0", 0).with("b", "^2.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("2.0.0", 0)),
+			fpkg("c", rel("1.0.0", 0).with("b", "^1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^2.0.0","c":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "2.0.0")},
+	},
+	{
+		name: "add-dependency",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.2.0", 0)),
+			fpkg("c", rel("2.0.0", 0).with("b", "^1.1.0", "e", "~1.0.0")),
+			fpkg("e", rel("1.0.0", 0), rel("1.0.3", 0), rel("1.1.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("c", "2.0.0")},
+	},
+	{
+		name: "add-takes-the-newest-over-a-locked-version",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.2.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.2.0")},
+	},
+	{
+		name: "remove-dependency-prunes",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0)),
+			fpkg("c", rel("1.0.0", 0).with("b", "^1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"c":"^1.0.0"}`)},
+	},
+	{
+		name: "scoped-dev-optional-and-bin",
+		registry: []fakePkg{
+			fpkg("@scope/tool", rel("1.0.0", 0), rel("1.1.0", 1).with("@scope/util", "^2.0.0")),
+			fpkg("@scope/util", rel("2.0.0", 0), rel("2.3.1", 0)),
+			fpkg("cli", fakeRelease{v: "3.0.0", bin: map[string]string{"cli": "bin/cli.js"}}, fakeRelease{v: "3.1.0", stage: 1, bin: map[string]string{"cli": "bin/cli.js", "cli-two": "./bin/two.js"}, deps: map[string]string{"helper": ">=1.0.0 <2"}}),
+			fpkg("helper", rel("1.0.0", 0), rel("1.0.1", 0)),
+			fpkg("native", fakeRelease{v: "1.0.0", os: []string{"linux"}, cpu: []string{"x64"}}),
+			fpkg("lib", rel("1.0.0", 0).optional("native", "1.0.0"), rel("1.2.0", 1).optional("native", "1.0.0").with("helper", "^1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"lib":"^1.0.0"},"devDependencies":{"@scope/tool":"^1.0.0","cli":"^3.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"lib":"^1.2.0"},"devDependencies":{"@scope/tool":"^1.1.0","cli":"^3.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("lib", "1.2.0"), pin("@scope/tool", "1.1.0"), pin("cli", "3.1.0")},
+	},
+	{
+		name: "shared-entry-splits-and-joins",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("s", "^1.0.0"), rel("1.1.0", 1).with("s", "^1.2.0")),
+			fpkg("b", rel("1.0.0", 0).with("s", "^1.1.0")),
+			fpkg("s", rel("1.0.0", 0), rel("1.1.0", 0), rel("1.2.0", 1), rel("1.3.0-beta.1", 1)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0","s":"1.x"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0","b":"^1.0.0","s":"1.x"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		name: "latest-tag-and-deprecated",
+		registry: []fakePkg{
+			{name: "x", releases: []fakeRelease{rel("1.0.0", 0), rel("1.2.0", 0), {v: "1.3.0", deprecated: "broken"}, rel("1.4.0-beta.1", 0)}, latest: map[int]string{0: "1.2.0"}},
+			fpkg("y", rel("1.0.0", 0), rel("1.1.0", 0), fakeRelease{v: "1.2.0", deprecated: "oops"}),
+			fpkg("old", fakeRelease{v: "0.1.0", noIntegrity: true}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"x":"^1.0.0","y":"^1.0.0","old":"*"}`)},
+		moves: []ecosystem.LockMove{pin("x", "1.2.0"), pin("old", "0.1.0")},
+	},
+	{
+		name: "new-range-joins-an-entry",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("s", "^1.0.0"), rel("1.1.0", 1).with("s", ">=1.0.0", "t", "1")),
+			fpkg("s", rel("1.0.0", 0), rel("1.1.0", 0), rel("2.0.0-rc.1", 0)),
+			fpkg("t", rel("1.0.0", 0).with("s", "~1.1.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","s":"^1.1.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0","s":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		name: "optional-listed-twice-and-alias",
+		registry: []fakePkg{
+			fpkg("watch", rel("2.0.0", 0).with("fsx", "^1.0.0", "glob", "^7.0.0").optional("fsx", "^1.0.0")),
+			fpkg("fsx", fakeRelease{v: "1.2.0", os: []string{"darwin"}}),
+			fpkg("glob", rel("7.0.0", 0), rel("7.1.0", 0)),
+			fpkg("real", rel("1.0.0", 0), rel("2.0.0", 0).with("glob", "7.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"real":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"real":"^1.0.0","real2":"npm:real@^2.0.0","watch":"2"}`)},
+		moves: []ecosystem.LockMove{pin("real2", "2.0.0"), pin("watch", "2.0.0")},
+	},
+	{
+		name: "workspaces",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1), rel("2.0.0", 1)),
+			fpkg("b", rel("1.0.0", 0).with("a", "^1.0.0")),
+		},
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"b":"^1.0.0"}}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.0.0","@w/y-pkg":"^1.0.0"}}` + "\n",
+			"packages/y/package.json": `{"name":"@w/y-pkg","version":"1.0.0","dependencies":{"a":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^2.0.0","@w/y-pkg":"^1.0.0"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("a", "2.0.0")},
+	},
+}
+
+// yarn1Scenarios are yarn 1's own: a lockfile with CRLF line endings.
+var yarn1Scenarios = []lockScenario{
+	{
+		name:     "crlf-line-endings",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1))},
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`),
+			"yarn.lock":    strings.ReplaceAll(yarnV1Header+"\n\n", "\n", "\r\n"),
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+}
+
+// berryScenarios are yarn 2+'s own: yarn up -R, the tool's update of a
+// package wherever it is, and the fields only its lockfile has.
+var berryScenarios = []lockScenario{
+	{
+		name: "up-transitive",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 1), rel("1.2.0", 1).with("d", "^1.0.0")),
+			fpkg("d", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
+		up:    []string{"b"},
+		moves: []ecosystem.LockMove{refresh("b", "1.2.0")},
+	},
+	{
+		name: "up-direct",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.3.0", 1).with("e", "^2.0.0")),
+			fpkg("e", rel("2.0.0", 0), rel("2.1.0", 0)),
+			fpkg("f", rel("1.0.0", 0).with("a", "1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","f":"^1.0.0"}`)},
+		up:    []string{"a"},
+		moves: []ecosystem.LockMove{refresh("a", "1.3.0")},
+	},
+	{
+		name: "peers-and-dependencies-meta",
+		registry: []fakePkg{
+			fpkg("host", rel("1.0.0", 0), rel("1.4.0", 0), rel("2.0.0", 0)),
+			fpkg("plugin", fakeRelease{v: "1.0.0", peer: map[string]string{"host": "^1.0.0", "extra": "*"}, peerOptional: []string{"extra"}, deps: map[string]string{"util": "^1.0.0"}}),
+			fpkg("util", rel("1.0.0", 0).optional("fsx", "^1.0.0")),
+			fpkg("fsx", fakeRelease{v: "1.2.0", os: []string{"darwin"}, cpu: []string{"arm64", "x64"}}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"host":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("plugin", "1.0.0")},
+	},
+}
+
+var berryProbes = []lockScenario{
+	{
+		name: "conditions-and-a-builtin-extension",
+		registry: []fakePkg{
+			fpkg("@tailwindcss/forms", rel("0.3.0", 0)),
+			fpkg("tailwindcss", rel("2.0.2", 0)),
+			fpkg("n1", fakeRelease{v: "1.0.0", os: []string{"!win32"}, cpu: []string{"x64"}, extra: map[string]any{"libc": []string{"glibc"}}}),
+			fpkg("n2", fakeRelease{v: "1.0.0", os: []string{"!win32", "!darwin"}, extra: map[string]any{"libc": []string{"musl", "glibc"}}}),
+			fpkg("n3", fakeRelease{v: "1.0.0", cpu: []string{"arm", "!arm64"}}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"@tailwindcss/forms":"0.3.0","n1":"1","n2":"1","n3":"1"}`)},
+	},
+}
+
+// berryVersions are the yarn 2+ releases the berry sets are recorded
+// with, by set.
+var berryVersions = map[string]string{"berry": "4.19.0", "berry-4.14": "4.14.1", "berry-4.9": "4.9.4"}
+
+// withPackageManager adds packageManager yarn@version to each scenario's
+// root package.json.
+func withPackageManager(scs []lockScenario, version string) []lockScenario {
+	var out []lockScenario
+	for _, sc := range scs {
+		add := func(files map[string]string) map[string]string {
+			c := maps.Clone(files)
+			if pj, ok := c["package.json"]; ok && pj != "" {
+				c["package.json"] = "{" + `"packageManager":"yarn@` + version + `",` + strings.TrimPrefix(pj, "{")
+			}
+			return c
+		}
+		sc.files, sc.after = add(sc.files), add(sc.after)
+		out = append(out, sc)
+	}
+	return out
+}
+
+// lockScenarioSets are the scenarios by tool.
+var lockScenarioSets = map[string][]lockScenario{
+	"yarn1":      append(slices.Clone(yarnScenarios), yarn1Scenarios...),
+	"berry":      withPackageManager(append(append(slices.Clone(yarnScenarios), berryScenarios...), berryProbes...), berryVersions["berry"]),
+	"berry-4.14": withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.14"]),
+	"berry-4.9":  withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.9"]),
+}
+
+func TestLockScenariosMatchTheTools(t *testing.T) {
+	for tool, scs := range lockScenarioSets {
+		for _, sc := range scs {
+			t.Run(tool+"/"+sc.name, func(t *testing.T) {
+				golden := filepath.Join("testdata", "locks", tool, sc.name)
+				got, held, ok, why, err := replayLockScenario(t, golden, sc, nil)
+				wantErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
+				if len(wantErr) > 0 {
+					if err == nil && ok {
+						t.Fatalf("%s failed, the writer did not:\n%s", tool, wantErr)
+					}
+					return
+				}
+				if err != nil || !ok {
+					t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+				}
+				want, _ := os.ReadFile(filepath.Join(golden, "lock1"))
+				if got != string(want) {
+					t.Errorf("differs from %s:\n%s", tool, lockDiff(string(want), got))
+				}
+				if len(held) > 0 {
+					t.Errorf("held %v", held)
+				}
+			})
+		}
+	}
+}
+
+// lockDiff is a short line diff of want and got.
+func lockDiff(want, got string) string {
+	w, g := strings.Split(want, "\n"), strings.Split(got, "\n")
+	var b strings.Builder
+	i, j, shown := 0, 0, 0
+	for (i < len(w) || j < len(g)) && shown < 60 {
+		if i < len(w) && j < len(g) && w[i] == g[j] {
+			i, j = i+1, j+1
+			continue
+		}
+		found := false
+		for d := 1; d < 60 && !found; d++ {
+			for di := 0; di <= d; di++ {
+				dj := d - di
+				if i+di < len(w) && j+dj < len(g) && w[i+di] == g[j+dj] {
+					for k := 0; k < di; k++ {
+						b.WriteString("- " + w[i+k] + "\n")
+						shown++
+					}
+					for k := 0; k < dj; k++ {
+						b.WriteString("+ " + g[j+k] + "\n")
+						shown++
+					}
+					i, j, found = i+di, j+dj, true
+					break
+				}
+			}
+		}
+		if !found {
+			for ; i < len(w); i++ {
+				b.WriteString("- " + w[i] + "\n")
+			}
+			for ; j < len(g); j++ {
+				b.WriteString("+ " + g[j] + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// An unchanged project leaves its lockfile as the tool wrote it.
+func TestLockScenariosRoundTrip(t *testing.T) {
+	for tool, scs := range lockScenarioSets {
+		for _, sc := range scs {
+			t.Run(tool+"/"+sc.name, func(t *testing.T) {
+				if _, own := sc.files[sc.lockName()]; own {
+					t.Skip("the scenario's own lockfile is not the tool's")
+				}
+				golden := filepath.Join("testdata", "locks", tool, sc.name)
+				stage0 := sc
+				stage0.after, stage0.moves = nil, nil
+				lock0, _ := os.ReadFile(filepath.Join(golden, "lock0"))
+				got, _, ok, why, err := replayLockScenario(t, golden, stage0, map[string]string{"stage": "0"})
+				if err != nil || !ok {
+					t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+				}
+				if got != string(lock0) {
+					t.Errorf("round trip differs:\n%s", lockDiff(string(lock0), got))
+				}
+			})
+		}
+	}
+}
