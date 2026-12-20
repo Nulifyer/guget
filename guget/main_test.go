@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm"
 )
 
 // TestMain isolates unit tests from the host's NuGet user and machine
@@ -56,5 +58,7 @@ func runIsolated(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	// Plans name npm for package-lock.json whatever the host has on PATH.
+	npm.LookPath = func(name string) (string, error) { return name, nil }
 	return m.Run()
 }

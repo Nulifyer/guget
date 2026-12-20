@@ -15,6 +15,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/fetch"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 	"github.com/nulifyer/guget/internal/ecosystem/osv"
 )
@@ -46,6 +47,9 @@ type registryClient struct {
 	// docs holds package documents by request (registry, name, abbreviated
 	// or full, credential).
 	docs *fetch.Cache[*packument]
+	// manifests holds version manifests and full documents read whole,
+	// for the lockfiles guget writes (lockRegistry).
+	manifests *fetch.Cache[*arbor.Object]
 }
 
 // packument is the part of a package document guget reads. The abbreviated
@@ -208,7 +212,7 @@ func (d *packument) publishTime(version string) time.Time {
 func newRegistryClient(opts Options) *registryClient {
 	c := &registryClient{fetch: fetch.New(fetch.Options{HTTP: opts.HTTP}), home: opts.Home, env: opts.Env, environ: opts.Environ,
 		runHelper: runTokenHelper, configs: map[string]*registryConfig{}, berry: map[string]bool{}, pnpm: map[string]string{},
-		docs: fetch.NewCache[*packument](docTTL)}
+		docs: fetch.NewCache[*packument](docTTL), manifests: fetch.NewCache[*arbor.Object](docTTL)}
 	if c.env == nil {
 		c.env = os.Getenv
 		if c.environ == nil {

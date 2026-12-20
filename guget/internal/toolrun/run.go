@@ -65,6 +65,9 @@ type Command struct {
 	// variables that change what the tool does, which the user needs to
 	// run the same command. Never a credential.
 	ShownEnv []string
+	// Or are other tools that would do instead of Argv[0], named when none
+	// is found: "neither npm nor bun is installed or on PATH".
+	Or []string
 }
 
 // String is the command as logged: ShownEnv, then Argv.
@@ -179,10 +182,22 @@ func (e *TimeoutError) Error() string {
 	return fmt.Sprintf("%s did not finish within %s and was stopped (the tool-timeout setting sets the limit)", e.Command, FormatDuration(e.Limit))
 }
 
-// NotFoundError is a tool that is not installed or not on PATH.
-type NotFoundError struct{ Tool string }
+// NotFoundError is a tool that is not installed or not on PATH, nor any
+// of the tools Or names, which would do instead.
+type NotFoundError struct {
+	Tool string
+	Or   []string
+}
 
-func (e *NotFoundError) Error() string { return e.Tool + " is not installed or not on PATH" }
+func (e *NotFoundError) Error() string {
+	switch len(e.Or) {
+	case 0:
+		return e.Tool + " is not installed or not on PATH"
+	case 1:
+		return "neither " + e.Tool + " nor " + e.Or[0] + " is installed or on PATH"
+	}
+	return "none of " + strings.Join(append([]string{e.Tool}, e.Or...), ", ") + " is installed or on PATH"
+}
 func (e *NotFoundError) Unwrap() error { return exec.ErrNotFound }
 
 // Run runs c to completion, its time limit, or the end of ctx. The tool
@@ -322,7 +337,7 @@ func Run(ctx context.Context, c Command, o Options) Result {
 		step.End(history.Succeeded, "", nil)
 		return result
 	case errors.Is(err, exec.ErrNotFound):
-		result.Err = &NotFoundError{Tool: c.Argv[0]}
+		result.Err = &NotFoundError{Tool: c.Argv[0], Or: c.Or}
 		failure("%scould not run %s: %v", prefix, name, result.Err)
 		step.End(history.Failed, "not installed or not on PATH", nil)
 		return result

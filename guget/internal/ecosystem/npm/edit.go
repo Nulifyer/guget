@@ -20,15 +20,33 @@ import (
 // the declared range that npm update would pick itself is npm update's own
 // move (lockfileMove), which changes only the lockfile. Every other update
 // is a manifest edit (editVersion). It asks no registry.
+//
+// When guget writes the project's lockfile itself (package-lock.json),
+// the update also names what moves in it (Update.Lock): npm update's move,
+// or the version a manifest edit writes. npm update stays the fallback for
+// a lockfile guget leaves to npm.
 func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	if commands, ok := a.lockfileMove(project, index, version); ok {
-		return ecosystem.Update{Commands: commands}, nil
+		u := ecosystem.Update{Commands: commands}
+		if nativeLock(project) {
+			u.Lock = []ecosystem.LockMove{{Name: project.Dependencies[index].Name, Version: version, Refresh: true}}
+		}
+		return u, nil
 	}
 	change, err := a.editVersion(project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	u := ecosystem.Update{Changes: []edit.Change{change}}
+	if d := project.Dependencies[index]; nativeLock(project) && d.Via == "" {
+		u.Lock = []ecosystem.LockMove{{Name: d.Name, Version: version}}
+	}
+	return u, nil
+}
+
+// nativeLock reports whether guget writes project's lockfile itself.
+func nativeLock(project ecosystem.Project) bool {
+	return project.Tool == "npm" && project.Lockfile != "" && writesLock(project.Lockfile)
 }
 
 // lockfileMove is "npm update name --package-lock-only --ignore-scripts

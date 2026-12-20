@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"os/exec"
 	"path/filepath"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -68,12 +69,31 @@ func installCommands(project ecosystem.Project) ([]ecosystem.Command, bool) {
 	}
 	switch tool {
 	case "", "npm":
+		if project.Lockfile != "" && writesLock(project.Lockfile) {
+			if missingTool("npm") && !missingTool("bun") {
+				// Bun installs what package-lock.json locks; --no-save keeps
+				// it from writing a bun.lock beside it.
+				return []ecosystem.Command{{Dir: dir, Argv: []string{"bun", "install", "--no-save"}}}, true
+			}
+			c := npmCommand(dir, "install")
+			c.Or = []string{"bun"}
+			return []ecosystem.Command{c}, true
+		}
 		return []ecosystem.Command{npmCommand(dir, "install")}, true
 	case "pnpm", "yarn", "bun":
 	default:
 		return nil, false
 	}
 	return []ecosystem.Command{{Dir: dir, Argv: []string{toolName(tool), "install"}, Env: quietEnv(tool)}}, true
+}
+
+// LookPath finds a tool on PATH, for the restore of a package-lock.json
+// project where npm is missing; tests replace it.
+var LookPath = exec.LookPath
+
+func missingTool(name string) bool {
+	_, err := LookPath(name)
+	return err != nil
 }
 
 // quietEnv turns off what pnpm and Yarn ask the network for that guget

@@ -58,12 +58,13 @@ func npmLockedWorkspace(t *testing.T, names ...string) string {
 // update --version inside the declared range asks the registry what npm
 // update would pick, as u knows it from the TUI's assessment: npm's own
 // pick moves package-lock.json alone, any other version edits
-// package.json. A version outside the range asks no registry, and a
-// registry that fails leaves the manifest edit with a warning.
+// package.json. A registry that fails leaves the manifest edit with a
+// warning. The registry gives no tarballs, so package-lock.json is left
+// to the restore.
 func TestUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	resetEcosystemsAfter(t)
-	srv, asked := npmRegistry(t, map[string]string{
+	srv, _ := npmRegistry(t, map[string]string{
 		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":{},"1.2.0":{},"1.3.0":{}}}`,
 		"broken":   "",
 	})
@@ -85,9 +86,8 @@ func TestUpdateVersionMakesNpmsOwnMoveInTheLockfile(t *testing.T) {
 	if got, _ := plan("left-pad", "1.2.0"); got != "package.json update version left-pad 1.2.0" {
 		t.Errorf("below npm's pick: plan %q", got)
 	}
-	before := atomic.LoadInt32(asked)
-	if got, _ := plan("left-pad", "2.0.0"); got != "package.json update version left-pad 2.0.0" || atomic.LoadInt32(asked) != before {
-		t.Errorf("past the range: plan %q, %d more registry requests", got, atomic.LoadInt32(asked)-before)
+	if got, _ := plan("left-pad", "2.0.0"); got != "package.json update version left-pad 2.0.0" {
+		t.Errorf("past the range: plan %q", got)
 	}
 	if got, stderr := plan("broken", "1.3.0"); got != "package.json update version broken 1.3.0" || !strings.Contains(stderr, "the manifest is edited instead") {
 		t.Errorf("failing registry: plan %q, stderr %s", got, stderr)
@@ -174,5 +174,39 @@ func TestUpdateLeavesExactPinsOfEveryEcosystemToInclusion(t *testing.T) {
 	}
 	if data, err := os.ReadFile(pinned); err != nil || !strings.Contains(string(data), `serde = "=1.0.0"`) {
 		t.Errorf("a dry run wrote %s: %s", pinned, data)
+	}
+}
+
+// update writes package-lock.json itself when the registry gives what npm
+// would write: a move inside the range changes the lockfile alone, and the
+// lockfile is not behind.
+func TestUpdateWritesPackageLockItself(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	dist := func(v string) string {
+		return `{"name":"left-pad","version":"` + v + `","dist":{"tarball":"http://registry.test/left-pad/-/left-pad-` + v + `.tgz","integrity":"sha512-` + v + `"}}`
+	}
+	srv, _ := npmRegistry(t, map[string]string{
+		"left-pad": `{"name":"left-pad","dist-tags":{"latest":"1.3.0"},"versions":{"1.0.0":` + dist("1.0.0") + `,"1.3.0":` + dist("1.3.0") + `}}`,
+	})
+	t.Setenv("npm_config_registry", srv.URL+"/")
+	root := npmLockedWorkspace(t, "left-pad")
+	code, stdout, stderr := runHermetic(t, "update", "left-pad", "--project", root, "--file", "web/package.json", "--version", "1.3.0", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if got := planSummary(plan); got != "package-lock.json update lockfile left-pad 1.3.0" {
+		t.Errorf("plan %q", got)
+	}
+	if len(plan.LockfilesBehind) != 0 || strings.Contains(stderr, "inside the declared range") {
+		t.Errorf("lockfiles behind %+v; stderr %s", plan.LockfilesBehind, stderr)
+	}
+	lock, _ := os.ReadFile(filepath.Join(root, "web", "package-lock.json"))
+	if !strings.Contains(string(lock), `"version": "1.3.0"`) || !strings.Contains(string(lock), "left-pad-1.3.0.tgz") {
+		t.Errorf("package-lock.json:\n%s", lock)
+	}
+	if manifest, _ := os.ReadFile(filepath.Join(root, "web", "package.json")); !strings.Contains(string(manifest), `"left-pad": "^1.0.0"`) {
+		t.Errorf("package.json changed:\n%s", manifest)
 	}
 }

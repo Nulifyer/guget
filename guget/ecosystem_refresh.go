@@ -386,7 +386,7 @@ func runRefreshWith(ctx context.Context, step lockfileRefresh, o refreshRun) too
 			if o.starting != nil {
 				o.starting(c)
 			}
-			result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, ShownEnv: c.ShownEnv}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
+			result = toolrun.Run(ctx, toolrun.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, ShownEnv: c.ShownEnv, Or: c.Or}, toolrun.Options{Label: label, Timeout: o.timeout, Output: o.output})
 			if result.Err != nil {
 				return result
 			}

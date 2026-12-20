@@ -443,3 +443,19 @@ func TestSignedExitCode(t *testing.T) {
 		}
 	}
 }
+
+// A missing tool names the tools that would do instead.
+func TestNotFoundNamesTheOtherTools(t *testing.T) {
+	for _, c := range []struct {
+		err  NotFoundError
+		want string
+	}{
+		{NotFoundError{Tool: "npm"}, "npm is not installed or not on PATH"},
+		{NotFoundError{Tool: "npm", Or: []string{"bun"}}, "neither npm nor bun is installed or on PATH"},
+		{NotFoundError{Tool: "a", Or: []string{"b", "c"}}, "none of a, b, c is installed or on PATH"},
+	} {
+		if got := c.err.Error(); got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
+		}
+	}
+}

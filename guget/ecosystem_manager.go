@@ -48,6 +48,46 @@ type ecoChangePlan struct {
 	// the first reason.
 	again, refused int
 	refusal        string
+	// locked are the lockfiles of touched guget wrote with the changes
+	// (ecosystem.LockWriter), and lockLeft say why others were left to r.
+	locked, lockLeft []string
+}
+
+// writeLocks adds to the plan the lockfiles of its projects that their
+// adapters write, brought in line with the changes, with name moved to
+// version when it is not empty (an add's version).
+func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) error {
+	if len(c.changes) == 0 {
+		return nil
+	}
+	merged, _ := edit.Merge(c.changes)
+	var moves []ecosystem.LockMove
+	if version != "" {
+		moves = []ecosystem.LockMove{{Name: name, Version: version}}
+	}
+	var seen []string
+	for _, p := range c.touched {
+		writer, ok := p.adapter.(ecosystem.LockWriter)
+		lockfile := p.project.Lockfile
+		if !ok || lockfile == "" || !writer.WritesLock(lockfile) || slices.Contains(seen, lockfile) {
+			continue
+		}
+		seen = append(seen, lockfile)
+		change, _, left, err := writeLockfile(ctx, writer, lockfile, merged, moves)
+		if err != nil {
+			return err
+		}
+		if left != "" {
+			c.lockLeft = append(c.lockLeft, left)
+			continue
+		}
+		c.locked = append(c.locked, lockfile)
+		if change.Path != "" {
+			c.changes = append(c.changes, change)
+			c.rows = append(c.rows, nuget.PlanRow{Operation: lockfileMoveOperation, Package: name, Version: version, Path: lockfile})
+		}
+	}
+	return nil
 }
 
 // addTo appends one target's changes, unless an earlier target already
@@ -121,7 +161,7 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 		}
 		plan.addTo(p, changes, "add reference", name, version)
 	}
-	return plan, nil
+	return plan, plan.writeLocks(ctx, name, version)
 }
 
 // planEcoRemove plans deleting each declaration in refs. A declaration the
@@ -144,6 +184,9 @@ func planEcoRemove(ctx context.Context, refs []ecoRef) (ecoChangePlan, error) {
 			continue
 		}
 		plan.addTo(ref.project, changes, "remove reference", dep.Name, "")
+	}
+	if len(refs) > 0 {
+		return plan, plan.writeLocks(ctx, refs[0].project.project.Dependencies[refs[0].index].Name, "")
 	}
 	return plan, nil
 }

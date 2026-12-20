@@ -261,3 +261,33 @@ func TestTransitiveTreeShowsTheFixPlan(t *testing.T) {
 		}
 	}
 }
+
+// With tarballs in the registry, the lockfile move is written to
+// package-lock.json at once, and nothing waits for a restore.
+func TestTransitiveLockMoveWritesPackageLock(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	resetEcosystemsAfter(t)
+	dist := func(name, v string) string {
+		return `{"name":"` + name + `","version":"` + v + `","dist":{"tarball":"http://registry.test/` + name + `/-/` + name + `-` + v + `.tgz","integrity":"sha512-` + v + `"}`
+	}
+	srv, _ := transitiveRegistry(t, map[string]string{
+		"express": `{"dist-tags":{"latest":"4.17.1"},"versions":{"4.17.1":` + dist("express", "4.17.1") + `,"dependencies":{"qs":"^6.7.0"}}}}`,
+		"qs":      `{"dist-tags":{"latest":"6.13.0"},"versions":{"6.7.0":` + dist("qs", "6.7.0") + `},"6.7.3":` + dist("qs", "6.7.3") + `},"6.13.0":` + dist("qs", "6.13.0") + `}}}`,
+	}, qsAdvisory)
+	root := transitiveWorkspace(t, srv.URL, "^4.17.0", "^6.7.0")
+	code, stdout, stderr := runHermetic(t, "update", "qs", "--project", root, "--all", "--format", "json")
+	if code != ExitSuccess {
+		t.Fatalf("update: code %d: %s", code, stderr)
+	}
+	plan := decodePlan(t, stdout)
+	if len(plan.Changes) != 1 || plan.Changes[0].Operation != lockMoveOperation || plan.Changes[0].Version != "6.13.0" {
+		t.Errorf("changes = %+v", plan.Changes)
+	}
+	if len(plan.LockfilesBehind) != 0 {
+		t.Errorf("lockfilesBehind = %+v", plan.LockfilesBehind)
+	}
+	lock, _ := os.ReadFile(filepath.Join(root, "web", "package-lock.json"))
+	if !strings.Contains(string(lock), "qs-6.13.0.tgz") {
+		t.Errorf("package-lock.json:\n%s", lock)
+	}
+}

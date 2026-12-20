@@ -1231,7 +1231,7 @@ The move `r` makes:
 | `uv.lock` | Part of the restore: `uv sync --upgrade-package NAME==VERSION` |
 | `poetry.lock` | `poetry update NAME --lock`, one run for every waiting package, before the restore |
 | `pdm.lock` | `pdm update NAME --no-sync`, for a package in the default group, one run for every waiting package, before the restore |
-| `package-lock.json` | Part of the restore: `npm update NAME --no-save --no-audit --no-fund` in place of `npm install` |
+| `package-lock.json` | Written by Guget with the update, as `npm update NAME` would; when Guget leaves the lockfile to npm, part of the restore: `npm update NAME --no-save --no-audit --no-fund` in place of `npm install` |
 
 npm, Poetry, and PDM take no version: they move the package to the newest
 version the range allows (npm stops at the `latest` dist-tag and passes over
@@ -1328,7 +1328,7 @@ install, so the command runs once in the root's directory.
 
 | Project | Command |
 | --- | --- |
-| npm, pnpm, Yarn, Bun | `npm install`, `pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile (npm without one). It fills `node_modules`, updates the lockfile, or creates it, and runs the packages' install scripts that the project allows. When lockfile moves wait, npm runs `npm update NAME... --no-save --no-audit --no-fund` in place of `npm install --no-audit --no-fund`: it installs the whole tree as `npm install` does and moves the named packages, and `--no-save` keeps `package.json` as written. A script the tool skipped is named after the success: `✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs`, and the log says how to allow it ([npm](ecosystems/npm.md#restore-and-update-the-lockfile)). A Deno project has no restore. |
+| npm, pnpm, Yarn, Bun | `npm install`, `pnpm install`, `yarn install`, or `bun install`, chosen by the lockfile (npm without one; `bun install --no-save` for `package-lock.json` when only Bun is on `PATH`). It fills `node_modules`, updates the lockfile, or creates it, and runs the packages' install scripts that the project allows. When lockfile moves wait, npm runs `npm update NAME... --no-save --no-audit --no-fund` in place of `npm install --no-audit --no-fund`: it installs the whole tree as `npm install` does and moves the named packages, and `--no-save` keeps `package.json` as written. A script the tool skipped is named after the success: `✓ Restored web · npm skipped esbuild's install script (allowScripts); l for logs`, and the log says how to allow it ([npm](ecosystems/npm.md#restore-and-update-the-lockfile)). A Deno project has no restore. |
 | uv | `uv sync`, or `uv sync --all-packages` in a uv workspace, so the sync keeps every member's packages. Each waiting move adds `--upgrade-package NAME==VERSION`. |
 | Poetry | `poetry lock` (`poetry lock --no-update` for a Poetry 1 lockfile), then `poetry install`, with `--no-root` when Poetry would find no package for the project. `poetry install` refuses a `poetry.lock` the manifest has moved past ("pyproject.toml changed significantly since poetry.lock was last generated"), so the lock comes first; it keeps every other locked version. Waiting moves run first, as `poetry update NAME... --lock`. |
 | PDM | `pdm install`. Waiting moves run first, as `pdm update NAME... --no-sync`. |
@@ -1367,11 +1367,14 @@ then press r again`.
 
 ### Lockfiles follow a restore
 
-An edit changes manifests only. `u`, `a`, `U`, `A`, `d`, an add (`/`), a
-version chosen with `v`, `Ctrl+U`, and `Ctrl+A` write the manifest, or the
-file holding a shared entry, and run no package manager. The lockfile stays
-behind until you restore the project with `r` or `R`, as a .NET project
-waits for `r` after an edit. The status line says so and names the key:
+`u`, `a`, `U`, `A`, `d`, an add (`/`), a version chosen with `v`, `Ctrl+U`,
+and `Ctrl+A` write the manifest, or the file holding a shared entry, and
+run no package manager. Guget writes npm's `package-lock.json` too, so it
+is not behind, and the status line ends with `; r restores` for
+`node_modules` (see [npm](ecosystems/npm.md#restore-and-update-the-lockfile)).
+Every other lockfile stays behind until you restore the project with `r`
+or `R`, as a .NET project waits for `r` after an edit. The status line says
+so and names the key:
 
 ```text
 ✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores

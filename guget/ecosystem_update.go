@@ -32,6 +32,16 @@ type ecoUpdate struct {
 	moves         []pendingMove
 	moved         []ecoRef
 	movedVersions []string
+	// locks are the lockfiles guget wrote itself (ecosystem.LockWriter),
+	// one change each, and locked their paths; lockRefs[i] is a
+	// declaration one of them moves, to lockVersions[i]. held say what
+	// they could not move ("typescript stays at 5.4.5: ..."), and lockLeft
+	// why a lockfile was left to its tool's restore.
+	locks          []edit.Change
+	locked         []string
+	lockRefs       []ecoRef
+	lockVersions   []string
+	held, lockLeft []string
 	// targets are the distinct versions written, in the order chosen, and
 	// linked those of them projects linked by project references share
 	// where their own would differ (model.UpdateChoice.Linked).
@@ -277,7 +287,30 @@ func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef
 func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
+	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft = nil, nil, nil, nil, nil, nil
 	moveAt := make(map[string]int)
+	addMove := func(ref ecoRef, version string, commands []ecosystem.Command) {
+		up.moved = append(up.moved, ref)
+		up.movedVersions = append(up.movedVersions, version)
+		key := ecosystem.CommandsKey(commands)
+		if at, seen := moveAt[key]; seen {
+			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
+				up.moves[at].manifests = append(up.moves[at].manifests, manifest)
+			}
+			return
+		}
+		moveAt[key] = len(up.moves)
+		lockfile := ref.project.project.Lockfile
+		if lockfile == "" {
+			lockfile = ref.project.project.Manifest
+		}
+		up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
+			version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands})
+	}
+	// What the adapters that write their lockfiles move in each lockfile,
+	// written once the manifest edits are known.
+	var locks []*lockPlan
+	lockAt := map[string]*lockPlan{}
 	// Declarations of one project written in one file go together, when
 	// the adapter writes them in one change (ecosystem.JointUpdater).
 	joint := map[int][]int{}
@@ -318,25 +351,25 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			up.changeRefs = append(up.changeRefs, ref)
 			up.changeVersions = append(up.changeVersions, up.versions[i])
 		}
-		if len(update.Commands) == 0 || len(update.Commands[0].Argv) == 0 {
-			continue
-		}
-		up.moved = append(up.moved, ref)
-		up.movedVersions = append(up.movedVersions, up.versions[i])
-		key := ecosystem.CommandsKey(update.Commands)
-		if at, seen := moveAt[key]; seen {
-			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
-				up.moves[at].manifests = append(up.moves[at].manifests, manifest)
+		hasCommands := len(update.Commands) > 0 && len(update.Commands[0].Argv) > 0
+		if writer, ok := ref.project.adapter.(ecosystem.LockWriter); ok && len(update.Lock) > 0 && ref.project.project.Lockfile != "" && writer.WritesLock(ref.project.project.Lockfile) {
+			lockfile := ref.project.project.Lockfile
+			plan := lockAt[lockfile]
+			if plan == nil {
+				plan = &lockPlan{lockfile: lockfile, writer: writer}
+				lockAt[lockfile] = plan
+				locks = append(locks, plan)
 			}
+			entry := lockEntry{ref: ref, version: up.versions[i], moves: update.Lock}
+			if hasCommands {
+				entry.commands = update.Commands
+			}
+			plan.entries = append(plan.entries, entry)
 			continue
 		}
-		moveAt[key] = len(up.moves)
-		lockfile := ref.project.project.Lockfile
-		if lockfile == "" {
-			lockfile = ref.project.project.Manifest
+		if hasCommands {
+			addMove(ref, up.versions[i], update.Commands)
 		}
-		up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
-			version: up.versions[i], lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: update.Commands})
 	}
 	up.leaveConflicts(func(ref ecoRef) []ecoRef {
 		refs := []ecoRef{ref}
@@ -345,7 +378,103 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		}
 		return refs
 	})
+	return up.writeLocks(ctx, locks, addMove)
+}
+
+// lockPlan is what an update moves in one lockfile its adapter writes.
+type lockPlan struct {
+	lockfile string
+	writer   ecosystem.LockWriter
+	entries  []lockEntry
+}
+
+// lockEntry is one planned update's part of a lockPlan: ref moving to
+// version, and what moves in the lockfile. commands are the tool's move
+// inside the declared spec, made at the next restore instead if the
+// adapter leaves the lockfile to its tool.
+type lockEntry struct {
+	ref      ecoRef
+	version  string
+	moves    []ecosystem.LockMove
+	commands []ecosystem.Command
+}
+
+// writeLocks writes each lockfile of locks after the manifest edits planned,
+// with what the update moves in it. A declaration leaveConflicts left out
+// moves next time. A lockfile its adapter leaves to the tool keeps the
+// tool's moves for the next restore (addMove), and lockLeft says why
+// (writeLockfile).
+func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan, addMove func(ecoRef, string, []ecosystem.Command)) error {
+	for _, plan := range locks {
+		var entries []lockEntry
+		var moves []ecosystem.LockMove
+		for _, e := range plan.entries {
+			if slices.Contains(up.edited, e.ref) {
+				entries = append(entries, e)
+				moves = append(moves, e.moves...)
+			}
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves)
+		if err != nil {
+			return err
+		}
+		if left != "" {
+			up.lockLeft = append(up.lockLeft, left)
+			for _, e := range entries {
+				if len(e.commands) > 0 {
+					addMove(e.ref, e.version, e.commands)
+				}
+			}
+			continue
+		}
+		if change.Path != "" {
+			up.locks = append(up.locks, change)
+		}
+		up.locked = append(up.locked, plan.lockfile)
+		for _, e := range entries {
+			up.lockRefs = append(up.lockRefs, e.ref)
+			up.lockVersions = append(up.lockVersions, e.version)
+		}
+		for _, h := range held {
+			if !slices.Contains(up.held, h) {
+				up.held = append(up.held, h)
+			}
+		}
+	}
 	return nil
+}
+
+// writeLockfile is lockfile as writer writes it after changes, with moves
+// made, and what moves it could not make. left, when not empty, says why
+// the lockfile is left to r instead: the adapter does not write it, a
+// registry did not answer, or the tool would refuse the tree too. Only an
+// ended ctx is an error.
+func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, left string, err error) {
+	change, held, ok, why, err := writer.WriteLock(ctx, lockfile, changes, moves)
+	if err != nil && ctx.Err() != nil {
+		return edit.Change{}, nil, "", err
+	}
+	if err != nil {
+		ok, why = false, err.Error()
+	}
+	if ok {
+		return change, held, "", nil
+	}
+	left = filepath.Base(lockfile) + " is left to r"
+	if why = strings.TrimPrefix(why, filepath.Base(lockfile)+": "); why != "" {
+		left += ": " + why
+	}
+	logging.Info("%s", left)
+	return edit.Change{}, nil, left, nil
+}
+
+// lockedIn reports whether guget wrote p's lockfile, one of locked: it is
+// not behind.
+func lockedIn(p *ecoProject, locked []string) bool {
+	return p.project.Lockfile != "" && slices.Contains(locked, p.project.Lockfile)
 }
 
 // leaveConflicts leaves out, and counts in again, the declarations with a
@@ -383,7 +512,7 @@ func (up *ecoUpdate) leaveConflicts(with func(ref ecoRef) []ecoRef) {
 // writes are the planned changes as one transaction takes them: one for
 // each file, with every edit of it.
 func (up *ecoUpdate) writes() []edit.Change {
-	merged, _ := edit.Merge(up.changes)
+	merged, _ := edit.Merge(append(slices.Clone(up.changes), up.locks...))
 	return merged
 }
 

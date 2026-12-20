@@ -567,6 +567,10 @@ type Step struct {
 	Fix
 	Changes  []edit.Change       `json:"-"`
 	Commands []ecosystem.Command `json:"-"`
+	// Lock is what the fix moves in a lockfile the adapter writes itself
+	// (ecosystem.LockWriter): the caller writes it instead of running
+	// Commands.
+	Lock []ecosystem.LockMove `json:"-"`
 	// Refused says why the package manager cannot make this fix; Changes
 	// and Commands are then empty. Unsupported marks a refusal because the
 	// ecosystem or tool cannot make the kind of fix at all.
@@ -590,6 +594,7 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 		switch {
 		case f.Kind == ecosystem.FixLockMove, f.Kind == ecosystem.FixBumpParent && !f.Direct:
 			s.Commands, err = pm.LockMove(project, f.Package, f.To)
+			s.Lock = []ecosystem.LockMove{{Name: f.Package, Version: f.To, Refresh: true}}
 		case f.Kind == ecosystem.FixBumpParent:
 			dep := -1
 			for i, d := range project.Dependencies {
@@ -604,7 +609,7 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 			}
 			var u ecosystem.Update
 			u, err = pm.UpdateVersion(ctx, project, dep, f.To)
-			s.Changes, s.Commands = u.Changes, u.Commands
+			s.Changes, s.Commands, s.Lock = u.Changes, u.Commands, u.Lock
 		case f.Kind == ecosystem.FixOverride && len(f.Frameworks) > 0:
 			s.Changes, err = OverrideFrameworks(ctx, pm, project, f.Package, []Fix{f})
 		case f.Kind == ecosystem.FixOverride:
@@ -614,7 +619,7 @@ func Prepare(ctx context.Context, pm ecosystem.PackageManager, project ecosystem
 			s.Refused = err.Error()
 			s.Unsupported = errors.Is(err, ecosystem.ErrUnsupportedFix)
 			errors.As(err, &s.Shared)
-			s.Changes, s.Commands = nil, nil
+			s.Changes, s.Commands, s.Lock = nil, nil, nil
 		}
 		steps = append(steps, s)
 	}

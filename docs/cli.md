@@ -1301,17 +1301,19 @@ installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
 `chosen` (the fix applied), `refused` (why the package manager cannot make
 it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
-update `fix: update parent`, and an override `fix: override`. A lockfile move
-is made only with `--restore`, as part of the project's restore, as an
-update inside the declared range is; without it, it changes nothing and
-`lockfilesBehind` names the command that makes it. A manifest edit leaves
-the lockfile behind and suggests `--restore`, as other updates do.
+update `fix: update parent`, and an override `fix: override`. Guget writes
+npm's `package-lock.json` itself with any of them, as `npm update NAME`
+would. Any other lockfile move is made only with `--restore`, as part of
+the project's restore, as an update inside the declared range is; without
+it, it changes nothing and `lockfilesBehind` names the command that makes
+it. A manifest edit leaves any other lockfile behind and suggests
+`--restore`, as other updates do.
 
 What each ecosystem can do:
 
 | Ecosystem | Lockfile move | Parent update | Override |
 | --- | --- | --- | --- |
-| npm | `npm update NAME` (npm), made inside the restore's own `npm update NAME... --no-save --no-audit --no-fund`; `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
+| npm | Written by Guget to `package-lock.json`, as `npm update NAME` would (npm); when Guget leaves the lockfile to npm, `npm update NAME`, made inside the restore's own `npm update NAME... --no-save --no-audit --no-fund`; `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
 | Cargo | `cargo update -p NAME@LOCKED --precise VERSION` | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
 | Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
@@ -1335,8 +1337,12 @@ exits 6.
 
 ### Lockfiles follow a restore
 
-`add`, `update`, and `remove` change manifests only. Without `--restore`
-they run no package manager, as the TUI's edits run none. The plan rows list
+`add`, `update`, and `remove` change manifests, and npm's
+`package-lock.json`, which Guget writes itself with the edit (see
+[npm](ecosystems/npm.md#restore-and-update-the-lockfile)); its plan rows
+are `update lockfile`, and it is not in `lockfilesBehind`. Every other
+lockfile is left to the package manager. Without `--restore` they run no
+package manager, as the TUI's edits run none. The plan rows list
 the manifest edits; an update inside the declared range keeps its
 `update lockfile` row, the move it would make. A dry run runs nothing either
 way.

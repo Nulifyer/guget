@@ -310,7 +310,8 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 // what it leaves behind without it (ecoMutationPlan). pending names the
 // dependencies the edits change.
 func (r *cliRuntime) finishEcoEdit(inv *cliInvocation, doc *planDocument, change ecoChangePlan, projects []*ecoProject, warnings []string, pending pendingChanges) mutationPlan {
-	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes, nil, change.touched, projects, pending, false)
+	warnings = append(warnings, change.lockLeft...)
+	plan, notes := r.ecoMutationPlan(doc, inv.args, change.changes, nil, change.touched, projects, change.locked, pending, false)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)

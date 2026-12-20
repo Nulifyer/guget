@@ -465,8 +465,10 @@ that npm ships:
   and stops at the `latest` tag. It goes past the tag only when the range
   does not allow the tagged version, or the project cannot use it. `u`
   passes over deprecated versions while another one fits. When that version is inside the range and `package-lock.json`
-  records the package, `u` is `npm update`'s own move, which waits for the
-  next restore, and `package.json` keeps its range. A range written at a prerelease, such as
+  records the package, `u` is `npm update`'s own move: Guget writes it to
+  `package-lock.json` (see [restore and update the
+  lockfile](#restore-and-update-the-lockfile)), and `package.json` keeps
+  its range. A range written at a prerelease, such as
   `^2.0.0-beta.1`, takes newer prereleases until a newer stable version is
   published.
 - `a` offers the `latest` tag, or, when that version is deprecated, the
@@ -507,6 +509,12 @@ The install fills `node_modules`, updates the lockfile to match the
 manifests, or creates it, and runs the packages' install scripts, so
 restore only a project you trust. Opening a project runs nothing. A Deno project has no restore.
 
+With `package-lock.json` and no npm on `PATH`, the restore runs
+`bun install --no-save` when Bun is there. Bun installs the versions
+`package-lock.json` locks, and `--no-save` keeps it from writing a
+`bun.lock` beside it. With neither, the restore fails with `neither npm
+nor bun is installed or on PATH`.
+
 Each tool runs only the install scripts the project allows: npm 12 those
 its `allowScripts` approves, pnpm those approved with `pnpm approve-builds`
 (`pnpm approve` in pnpm 12), and Bun its trusted dependencies. A package
@@ -520,16 +528,37 @@ tool's own warning among its output.
 
 Guget edits manifests, catalogs, and overrides itself, and runs nothing
 after an edit. An add, a removal, or an update, in the TUI or with
-`guget add`, `update`, or `remove` without `--restore`, changes the manifest
-only, and the lockfile stays behind until the restore above updates it. The
-TUI's status line says so, `✓ Updated alpha to 2.0.0 (1 file); lockfile
-behind, r restores`, and the CLI's `lockfilesBehind` lists the lockfile. A
-`deno.lock` is not updated; deno updates it on its next run.
+`guget add`, `update`, or `remove`, writes `package-lock.json` (or
+`npm-shrinkwrap.json`) too, as `npm install --package-lock-only` would
+write it after the edit. Guget resolves the tree the way npm 11 does,
+asking the registries `.npmrc` configures, and runs no npm. An update
+inside the declared range is `npm update`'s own move, and changes only the
+lockfile. `node_modules` waits for `r`: `✓ Updated alpha to 2.0.0 (2 files);
+r restores`.
 
-An update inside the range that `package-lock.json` records is `npm
-update`'s own move, which changes only the lockfile. It waits for the next
-restore: in the TUI, `r`; on the command line, `--restore` on the same
-`guget update`. That restore runs one command in place of `npm install`:
+Guget leaves `package-lock.json` to the restore when:
+
+- its `lockfileVersion` is 1;
+- a dependency from git, a tarball URL, or a directory has to be resolved
+  again;
+- `overrides` nest, or a workspace is not in the lockfile yet;
+- a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
+
+`guget update` of a vulnerable transitive package writes its fix the same
+way: a lockfile move, a parent update, or an override, and
+`package-lock.json` with it.
+
+The status line then says why, as in `package-lock.json is left to r:
+package-lock.json version 1 has no packages map`, and the lockfile stays behind until the restore above
+updates it. With pnpm, Yarn, and Bun, every edit leaves the lockfile
+behind: `✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores`,
+and the CLI's `lockfilesBehind` lists it. A `deno.lock` is not updated;
+deno updates it on its next run.
+
+When Guget leaves `package-lock.json` to the restore, an update inside the
+range waits for it: in the TUI, `r`; on the command line, `--restore` on
+the same `guget update`. That restore runs one command in place of `npm
+install`:
 
 ```bash
 npm update react react-dom --no-save --no-audit --no-fund

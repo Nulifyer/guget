@@ -319,8 +319,9 @@ In the other ecosystems, `--restore` runs the same restore as `guget restore`:
 the package manager's own install, such as `npm install` or `uv sync`, which
 also runs the packages' install scripts. It brings the lockfile up to date
 and makes any lockfile moves that wait. In the TUI, `u`, `a`, `Ctrl+U`, and
-`Ctrl+A` edit manifests only and run no package manager; the lockfile stays
-behind until `r` or `R` restores. An update inside the declared range waits
+`Ctrl+A` edit manifests and run no package manager; the lockfile stays
+behind until `r` or `R` restores, except npm's `package-lock.json`, which
+Guget writes with the edit. An update inside the declared range waits
 for that restore too. .NET projects work the same way: the edit, then `r`
 restores.
 

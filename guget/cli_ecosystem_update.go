@@ -185,8 +185,17 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 	}
 	// A move inside the declared spec changes the lockfile alone; list it
-	// once per lockfile and version.
+	// once per lockfile and version, as the lockfiles guget writes list
+	// what moves in them.
 	moveRows := make(map[nuget.PlanRow]bool)
+	for i, ref := range up.lockRefs {
+		dep := ref.project.project.Dependencies[ref.index]
+		row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.lockVersions[i], Path: ref.project.project.Lockfile}
+		if !moveRows[row] {
+			moveRows[row] = true
+			doc.Changes = append(doc.Changes, row)
+		}
+	}
 	for i, ref := range up.moved {
 		dep := ref.project.project.Dependencies[ref.index]
 		row := nuget.PlanRow{Operation: lockfileMoveOperation, Package: dep.Name, Version: up.movedVersions[i], Path: ref.project.project.Lockfile}
@@ -218,8 +227,10 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	doc.Skipped = up.skipped + len(up.pins)
 	pending := pendingChanges{}
-	touched := touchedByUpdate(up.changeRefs, projects, pending.add)
-	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, pending, partial)
+	touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, pending.add)
+	warnings = append(warnings, up.held...)
+	warnings = append(warnings, up.lockLeft...)
+	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)
 	r.emitWarnings(warnings)
@@ -280,8 +291,9 @@ const lockfileMoveOperation = "update lockfile"
 // written, with the edited dependencies (pending) and the moves, which
 // each project's restore makes as part of it. Without --restore nothing
 // runs a tool: doc lists the lockfiles left behind (lockfilesBehind), and
-// the returned warnings say how to bring them along.
-func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []edit.Change, moves []pendingMove, touched, projects []*ecoProject, pending pendingChanges, partial bool) (mutationPlan, []string) {
+// the returned warnings say how to bring them along. locked are the
+// lockfiles the changes write themselves, which are not behind.
+func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []edit.Change, moves []pendingMove, touched, projects []*ecoProject, locked []string, pending pendingChanges, partial bool) (mutationPlan, []string) {
 	plan := mutationPlan{changes: changes, moves: moves, projects: projects, partial: partial}
 	targets := slices.Clone(touched)
 	for _, p := range projects {
@@ -305,7 +317,9 @@ func (r *cliRuntime) ecoMutationPlan(doc *planDocument, args cliArgs, changes []
 	if r.collectMoves != nil && !args.bools["dry-run"] {
 		*r.collectMoves = append(*r.collectMoves, moves...)
 	}
-	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, touched, projects, moves, len(changes) > 0)
+	// The lockfiles guget wrote with the change are not behind.
+	behind := slices.DeleteFunc(slices.Clone(touched), func(p *ecoProject) bool { return lockedIn(p, locked) })
+	doc.LockfilesBehind = lockfilesBehind(doc.Workspace, behind, projects, moves, len(changes) > 0)
 	if r.collectMoves != nil {
 		// An update without PACKAGE says it once for the run.
 		return plan, nil

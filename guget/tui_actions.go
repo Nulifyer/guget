@@ -282,7 +282,7 @@ func runRestoreSteps(ctx context.Context, steps []ecosystem.RestoreStep, covered
 			}
 			command := restoreCommandText(step)
 			report(result.projects, command, step.Label)
-			run := toolrun.Run(ctx, toolrun.Command{Argv: step.Commands[0].Argv, Dir: step.Commands[0].Dir, Env: step.Commands[0].Env, ShownEnv: step.Commands[0].ShownEnv}, toolrun.Options{Label: "Restoring " + step.Label, Timeout: timeout})
+			run := toolrun.Run(ctx, toolrun.Command{Argv: step.Commands[0].Argv, Dir: step.Commands[0].Dir, Env: step.Commands[0].Env, ShownEnv: step.Commands[0].ShownEnv, Or: step.Commands[0].Or}, toolrun.Options{Label: "Restoring " + step.Label, Timeout: timeout})
 			switch {
 			case run.Stopped():
 				result.stopped = true

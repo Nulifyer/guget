@@ -44,7 +44,7 @@ func TestEcoMutationRestoreIsToldTheWrittenFiles(t *testing.T) {
 	}}
 	doc := &planDocument{Workspace: "/w"}
 	args := cliArgs{bools: map[string]bool{"restore": true}}
-	plan, notes := r.ecoMutationPlan(doc, args, nil, nil, projects, projects, nil, false)
+	plan, notes := r.ecoMutationPlan(doc, args, nil, nil, projects, projects, nil, nil, false)
 	if plan.restore == nil || len(notes) > 0 {
 		t.Fatalf("restore %v, notes %q", plan.restore != nil, notes)
 	}

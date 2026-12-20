@@ -133,6 +133,31 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 		}
 		return true
 	}
+	// addMove waits for the restore to make the chosen fix's lockfile move.
+	addMove := func(set *transitiveSet, chosen *remediation.Step) {
+		if len(chosen.Commands) == 0 {
+			return
+		}
+		key := ecosystem.CommandsKey(chosen.Commands)
+		if moved[key] {
+			return
+		}
+		moved[key] = true
+		moves = append(moves, pendingMove{eco: set.owner.project.Ecosystem, name: chosen.Package, version: chosen.To,
+			lockfile: set.owner.project.Lockfile, manifests: []string{set.owner.project.Manifest}, commands: chosen.Commands})
+		doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
+	}
+	// fixLocks are the lockfiles guget writes itself after the fixes'
+	// edits, and locked those it wrote.
+	type fixLock struct {
+		writer   ecosystem.LockWriter
+		lockfile string
+		sets     []*transitiveSet
+		steps    []*remediation.Step
+	}
+	var fixLocks []*fixLock
+	var locked []string
+	lockAt := map[string]*fixLock{}
 	const clashes = "its fix writes a file another fix here writes; run the command again"
 	for _, set := range found {
 		name := ecoProjectName(set.owner)
@@ -189,15 +214,20 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 				warnings = append(warnings, fmt.Sprintf(transitiveNoteFormat, d.Name, d.Resolved, name, clashes))
 				continue
 			}
-			if len(chosen.Commands) > 0 {
-				key := ecosystem.CommandsKey(chosen.Commands)
-				if !moved[key] {
-					moved[key] = true
-					moves = append(moves, pendingMove{eco: set.owner.project.Ecosystem, name: chosen.Package, version: chosen.To,
-						lockfile: set.owner.project.Lockfile, manifests: []string{set.owner.project.Manifest}, commands: chosen.Commands})
-					doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(chosen.Fix), Package: chosen.Package, Version: chosen.To, Path: set.owner.project.Lockfile})
+			if writer, ok := set.owner.adapter.(ecosystem.LockWriter); ok && set.owner.project.Lockfile != "" && writer.WritesLock(set.owner.project.Lockfile) {
+				// The lockfile is written once all the fixes are chosen.
+				lockfile := set.owner.project.Lockfile
+				plan := lockAt[lockfile]
+				if plan == nil {
+					plan = &fixLock{writer: writer, lockfile: lockfile}
+					lockAt[lockfile] = plan
+					fixLocks = append(fixLocks, plan)
 				}
+				plan.sets = append(plan.sets, set)
+				plan.steps = append(plan.steps, chosen)
+				continue
 			}
+			addMove(set, chosen)
 		}
 		if len(byFramework) == 0 {
 			continue
@@ -207,6 +237,40 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 			refusals = append(refusals, fmt.Sprintf("%s in %s: %v", byFramework[0].Package, name, err))
 		} else if !apply(set, byFramework, fileChanges) {
 			warnings = append(warnings, fmt.Sprintf("%s in %s: %s", byFramework[0].Package, name, clashes))
+		}
+	}
+	for _, plan := range fixLocks {
+		var lockMoves []ecosystem.LockMove
+		for _, step := range plan.steps {
+			lockMoves = append(lockMoves, step.Lock...)
+		}
+		merged, _ := edit.Merge(changes)
+		change, held, left, err := writeLockfile(metaCtx, plan.writer, plan.lockfile, merged, lockMoves)
+		if err != nil {
+			break // the context ended; reported below
+		}
+		if left != "" {
+			warnings = append(warnings, left)
+			for i, step := range plan.steps {
+				addMove(plan.sets[i], step)
+			}
+			continue
+		}
+		warnings = append(warnings, held...)
+		locked = append(locked, plan.lockfile)
+		if change.Path != "" {
+			changes = append(changes, change)
+		}
+		for i, step := range plan.steps {
+			if !slices.Contains(touched, plan.sets[i].owner) {
+				touched = append(touched, plan.sets[i].owner)
+			}
+			if len(step.Lock) > 0 {
+				row := nuget.PlanRow{Operation: fixOperation(step.Fix), Package: step.Package, Version: step.To, Path: plan.lockfile}
+				if !slices.Contains(doc.Changes, row) {
+					doc.Changes = append(doc.Changes, row)
+				}
+			}
 		}
 	}
 	if metadataTimedOut(ctx, metaCtx) {
@@ -230,7 +294,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 	// --restore restores the projects whose files a fix wrote, and with
 	// them every project that reads a written file: a central version
 	// pinned for every project using Directory.Packages.props.
-	plan, notes := r.ecoMutationPlan(doc, args, changes, moves, touched, route.projects, nil, partial)
+	plan, notes := r.ecoMutationPlan(doc, args, changes, moves, touched, route.projects, locked, nil, partial)
 	plan.items, plan.columns = doc.Fixes, fixColumns
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)

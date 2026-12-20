@@ -34,12 +34,16 @@ func installWorkspace(t *testing.T, dirs ...string) (*goldenApp, string) {
 			io.WriteString(w, `{}`)
 			return
 		}
+		// Tarballs let guget write package-lock.json itself.
+		dist := func(name, v string) string {
+			return fmt.Sprintf(`{"version":%q,"dist":{"tarball":"http://%s/%s/-/%s-%s.tgz","integrity":"sha512-%s"}}`, v, r.Host, name, name, v, v)
+		}
 		switch strings.TrimPrefix(r.URL.Path, "/") {
 		case "alpha":
-			io.WriteString(w, `{"name":"alpha","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{}}}`)
+			fmt.Fprintf(w, `{"name":"alpha","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("alpha", "1.0.0"), dist("alpha", "2.0.0"))
 			return
 		case "beta": // what an add adds
-			io.WriteString(w, `{"name":"beta","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}`)
+			fmt.Fprintf(w, `{"name":"beta","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":%s}}`, dist("beta", "1.0.0"))
 			return
 		}
 		http.NotFound(w, r)
@@ -102,9 +106,9 @@ func TestRSyncsAUvProject(t *testing.T) {
 	}
 }
 
-// u that rewrites an npm range edits package.json alone and runs no tool;
-// the status says the lockfile is behind and that r restores. The update
-// reloads once.
+// u that rewrites an npm range edits package.json and writes
+// package-lock.json itself, and runs no tool; the status says that r
+// restores. The update reloads once.
 func TestUpdateOfAnNPMRangeRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
@@ -123,12 +127,14 @@ func TestUpdateOfAnNPMRangeRunsNoTool(t *testing.T) {
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores" {
+	if status := g.m.ctx.StatusLine; status != "✓ Updated alpha to 2.0.0 (2 files); r restores" {
 		t.Errorf("status %q", status)
 	}
-	// The row says its lockfile is behind.
-	if frame := g.frame(); !strings.Contains(frame, "lock") {
-		t.Errorf("the row has no lock tag:\n%s", frame)
+	lock := readFile(t, filepath.Join(g.root, "web", "package-lock.json"))
+	for _, want := range []string{`"alpha": "^2.0.0"`, `"version": "2.0.0"`, "/alpha/-/alpha-2.0.0.tgz"} {
+		if !strings.Contains(lock, want) {
+			t.Errorf("web/package-lock.json lacks %s:\n%s", want, lock)
+		}
 	}
 }
 
@@ -233,8 +239,8 @@ func TestTheWatcherIgnoresWhatAnInstallWrites(t *testing.T) {
 	}
 }
 
-// An add to an npm project edits package.json alone and runs no tool, and
-// the add reloads once.
+// An add to an npm project edits package.json, writes package-lock.json
+// itself, and runs no tool, and the add reloads once.
 func TestAddToAnNPMProjectRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
@@ -251,12 +257,16 @@ func TestAddToAnNPMProjectRunsNoTool(t *testing.T) {
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "; lockfile behind, r restores") {
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Added beta 1.0.0") || !strings.HasSuffix(status, "(2 files); r restores") {
 		t.Errorf("status %q", status)
+	}
+	if lock := readFile(t, filepath.Join(g.root, "web", "package-lock.json")); !strings.Contains(lock, `"node_modules/beta"`) {
+		t.Errorf("web/package-lock.json:\n%s", lock)
 	}
 }
 
-// d on an npm package removes it from package.json alone and runs no tool.
+// d on an npm package removes it from package.json and package-lock.json
+// and runs no tool.
 func TestRemoveFromAnNPMProjectRunsNoTool(t *testing.T) {
 	g, calls := installWorkspace(t, "web")
 	g.selectProject("web")
@@ -279,8 +289,11 @@ func TestRemoveFromAnNPMProjectRunsNoTool(t *testing.T) {
 	if got := g.m.workspaceGeneration - reloads; got != 1 {
 		t.Errorf("%d reloads, want 1", got)
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "; lockfile behind, r restores") {
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Removed alpha") || !strings.HasSuffix(status, "(2 files); r restores") {
 		t.Errorf("status %q", status)
+	}
+	if lock := readFile(t, filepath.Join(g.root, "web", "package-lock.json")); strings.Contains(lock, "alpha") {
+		t.Errorf("web/package-lock.json:\n%s", lock)
 	}
 }
 

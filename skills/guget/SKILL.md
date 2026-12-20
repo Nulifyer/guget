@@ -41,7 +41,7 @@ guget restore --project W --file F
 
 Judgment calls:
 
-- **Restore.** No `--restore`: only manifests change, lockfiles stay behind (`lockfilesBehind` names each + fixing command). In-range update changes only lockfile, so without `--restore` writes nothing, exits 0. That move is the asked update/fix: pass `--restore` for Cargo, Go (restore runs no package code). npm-family, Python: restore runs install scripts and builds; only when user asked to install or update lockfiles, else report move not made.
+- **Restore.** npm `package-lock.json`: guget writes it with the edit (`update lockfile` rows), not in `lockfilesBehind`; status/stderr says when left to restore. Others, no `--restore`: only manifests change, lockfiles stay behind (`lockfilesBehind` names each + fixing command). In-range update changes only lockfile, so without `--restore` writes nothing, exits 0. That move is the asked update/fix: pass `--restore` for Cargo, Go (restore runs no package code). npm-family, Python: restore runs install scripts and builds; only when user asked to install or update lockfiles, else report move not made.
 - **Pins.** Exact pins (`[1.2.3]`, `=1.2.3`, `===1.2.3`) and narrowed ranges (`held: true`, e.g. `~1.2.3`) set on purpose. `update --all` skips, `--file` refuses. `--include-pinned` only when user asked to move them.
 - **Linked .NET projects.** `--file` moves only named projects; warning names `ProjectReference`-linked projects left lower, restore can refuse (NU1605). Tell user, suggest `--all`.
 - **Refusals.** Exit 4 = guget declined unsafe edit. Report; no hand-editing around it unless user asks.

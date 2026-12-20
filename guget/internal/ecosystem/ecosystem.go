@@ -491,6 +491,40 @@ type Update struct {
 	// restore the user starts (WithMoves). Empty when Changes are the whole
 	// update; a manifest edit leaves the lockfile to the next restore.
 	Commands []Command
+	// Lock is what the update moves in the lockfile when the adapter
+	// writes its lockfiles itself (LockWriter): the package and version a
+	// manifest edit asks for, or the move Commands would make. The caller
+	// writes every Lock of one lockfile in one WriteLock; Commands are
+	// then not run. Empty for an adapter that does not write lockfiles.
+	Lock []LockMove
+}
+
+// LockMove is one package a lockfile update moves.
+type LockMove struct {
+	Name, Version string
+	// Refresh resolves the name again wherever the lockfile has it, as
+	// npm update name does, with the project's own dependency moved to
+	// Version. Without it, only the project's own dependency moves: the
+	// manifest edit's.
+	Refresh bool
+}
+
+// LockWriter is an adapter that writes its lockfiles itself, so an update
+// needs no package manager: guget resolves what the manifests and the
+// moves ask for, the way the tool would, and the lockfile is one more
+// file of the update's change.
+type LockWriter interface {
+	// WritesLock reports whether the adapter writes lockfile at all: npm's
+	// adapter writes package-lock.json, not pnpm-lock.yaml.
+	WritesLock(lockfile string) bool
+	// WriteLock is the change to lockfile that brings it in line with
+	// its projects' manifests as changes leave them, with moves made.
+	// held lists moves the tree could not make, each "name stays at
+	// version: why". ok is false when the adapter does not write that
+	// lockfile, or not this change of it (a git dependency to resolve
+	// again, for one): the update then keeps to Commands and the next
+	// restore, and why says what was left to the tool.
+	WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []LockMove) (change edit.Change, held []string, ok bool, why string, err error)
 }
 
 // JointUpdater is an Adapter that can write several declarations of one
@@ -1160,6 +1194,9 @@ type Command struct {
 	Argv     []string
 	Env      []string
 	ShownEnv []string
+	// Or are other tools that would do instead of Argv[0], named when
+	// none is installed (Bun for npm's package-lock.json).
+	Or []string
 }
 
 // The interfaces below are what make an adapter a full package manager, as

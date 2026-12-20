@@ -427,10 +427,12 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
-		// The manifest edits leave their lockfiles behind, and a move
-		// inside the declared spec waits for r: nothing runs a tool.
-		touched := touchedByUpdate(up.changeRefs, projects, nil)
-		hint := ecoLockfileHint(touched)
+		// The manifest edits leave their lockfiles behind, unless guget
+		// wrote them too, and a move inside the declared spec that guget
+		// cannot write waits for r: nothing runs a tool.
+		touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, nil)
+		hint := ecoLockfileHint(touched, up.locked...)
+		lockNotes := append(slices.Clone(up.held), up.lockLeft...)
 		again := up.again
 		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
@@ -451,6 +453,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 					summary += fmt.Sprintf("; %d already newer", n)
 				}
 				for _, note := range capped {
+					summary += "; " + note
+				}
+				for _, note := range lockNotes {
 					summary += "; " + note
 				}
 				if loading > 0 {
@@ -594,14 +599,15 @@ func (m *App) writeEcoChanges(refused, start, name string, plan func(context.Con
 // ecoLockfileHint says how to make touched ready to build after an edit,
 // after a status line: r restores (dotnet restore, npm install, uv sync),
 // or R when more than one restore runs. An edit leaves a lockfile behind
-// until then, and the hint says so: "; lockfile behind, r restores".
-func ecoLockfileHint(touched []*ecoProject) string {
+// until then, and the hint says so: "; lockfile behind, r restores". The
+// lockfiles guget wrote itself, locked, are not behind.
+func ecoLockfileHint(touched []*ecoProject, locked ...string) string {
 	if slices.ContainsFunc(touched, workspaceRestore) {
 		// NuGet's projects need a restore to take an edit.
 		return "; r restores"
 	}
 	behind := ""
-	if slices.ContainsFunc(touched, func(p *ecoProject) bool { return p.project.Lockfile != "" }) {
+	if slices.ContainsFunc(touched, func(p *ecoProject) bool { return p.project.Lockfile != "" && !lockedIn(p, locked) }) {
 		behind = " lockfile behind,"
 	}
 	switch steps := restoreRefreshes(touched, nil, nil); {
@@ -697,8 +703,8 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
-		hint := ecoLockfileHint(plan.touched)
-		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
+		hint := ecoLockfileHint(plan.touched, plan.locked...)
+		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, plan.lockLeft
 		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
@@ -707,6 +713,9 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 				}
 				if again > 0 {
 					summary += fmt.Sprintf("; press d again for %d more in the same file", again)
+				}
+				for _, note := range lockLeft {
+					summary += "; " + note
 				}
 				summary += hint
 			}
@@ -769,8 +778,8 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			}
 			return ecoWrite{notice: name + " unchanged"}
 		}
-		hint := ecoLockfileHint(plan.touched)
-		refused, refusal, again, touched := plan.refused, plan.refusal, plan.again, plan.touched
+		hint := ecoLockfileHint(plan.touched, plan.locked...)
+		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, plan.lockLeft
 		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
@@ -779,6 +788,9 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 				}
 				if again > 0 {
 					summary += fmt.Sprintf("; %d more share a file, add them again", again)
+				}
+				for _, note := range lockLeft {
+					summary += "; " + note
 				}
 				summary += hint
 			}
