@@ -24,7 +24,7 @@ func init() {
 }
 
 // bunLockbWhy is why guget leaves bun.lockb to bun.
-const bunLockbWhy = "bun.lockb is bun's binary format; guget writes bun.lock only"
+const bunLockbWhy = "binary format"
 
 // writeBunLockb leaves bun.lockb to bun. The file is bun's lockfile
 // arrays written out as they sit in memory: package ids in the order bun
