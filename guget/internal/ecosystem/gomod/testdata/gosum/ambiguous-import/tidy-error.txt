@@ -1,0 +1,6 @@
+go: downloading example.com/n/sub v1.0.0
+go: downloading example.com/n v1.2.0
+go: example.com/m imports
+	example.com/n/sub/pkg: ambiguous import: found package example.com/n/sub/pkg in multiple modules:
+	example.com/n v1.2.0 (/tmp/modcache/example.com/n@v1.2.0/sub/pkg)
+	example.com/n/sub v1.0.0 (/tmp/modcache/example.com/n/sub@v1.0.0/pkg)

@@ -12,6 +12,9 @@ guget/internal/ecosystem/npm/bunlock/testdata/** -text
 # Cargo.lock files recorded byte for byte; some keep CRLF.
 guget/internal/ecosystem/cargo/testdata/lockfiles/** -text
 
+# go.sum files go mod tidy recorded byte for byte; one keeps a CRLF go.sum.
+guget/internal/ecosystem/gomod/testdata/gosum/** -text
+
 # Use language-aware hunk headers when reviewing source and documentation.
 *.go diff=golang
 *.md diff=markdown

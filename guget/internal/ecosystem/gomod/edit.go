@@ -17,14 +17,18 @@ import (
 
 // UpdateVersion rewrites the version token of project.Dependencies[index]
 // in place: its require line in a go.mod, or the replacement version of its
-// replace line in a go.work. Every other byte of the file is kept. go.sum is
-// not changed; Restore updates it.
+// replace line in a go.work. Every other byte of the file is kept. Lock
+// pins the module at version, for WriteLock to write go.sum.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	up := ecosystem.Update{Changes: []edit.Change{change}}
+	if filepath.Base(change.Path) == "go.mod" {
+		up.Lock = []ecosystem.LockMove{{Name: project.Dependencies[index].Name, Version: version}}
+	}
+	return up, nil
 }
 
 // editVersion is UpdateVersion's manifest edit.

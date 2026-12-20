@@ -66,6 +66,8 @@ const (
 type modSummary struct {
 	require []module.Version
 	pruned  bool
+	// goVersion is the go line's version, or "".
+	goVersion string
 }
 
 // mainModule is a main module: the go.mod of a single-module project, or
@@ -176,6 +178,10 @@ type graphLoader struct {
 
 	mu        sync.Mutex
 	summaries map[module.Version]*summaryCall
+
+	// onGoMod, when set, hears each go.mod read from the module cache or a
+	// proxy: go.sum keeps a hash of it.
+	onGoMod func(m module.Version, data []byte)
 }
 
 type summaryCall struct {
@@ -260,11 +266,17 @@ func (l *graphLoader) readSummary(ctx context.Context, m module.Version) (*modSu
 		if err != nil {
 			return nil, err
 		}
+		if l.onGoMod != nil {
+			l.onGoMod(m, data)
+		}
 		if f, err = modfile.ParseLax(name, data, nil); err != nil {
 			return nil, fmt.Errorf("%s@%s: %w", m.Path, m.Version, err)
 		}
 	}
 	s := &modSummary{pruned: f.Go != nil && goAtLeast(f.Go.Version, 1, 17)}
+	if f.Go != nil {
+		s.goVersion = f.Go.Version
+	}
 	for _, r := range f.Require {
 		if !l.exclude[r.Mod] {
 			s.require = append(s.require, r.Mod)

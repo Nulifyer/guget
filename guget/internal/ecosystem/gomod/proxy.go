@@ -533,10 +533,15 @@ func (c *proxyClient) lookupModule(ctx context.Context, r route, path string) (s
 }
 
 func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
+	return c.getLimit(ctx, target, 0)
+}
+
+// getLimit is get with a body limit other than the client's (0 keeps it).
+func (c *proxyClient) getLimit(ctx context.Context, target string, maxBody int64) ([]byte, error) {
 	if strings.HasPrefix(target, "file:") {
 		return readFileURL(target)
 	}
-	req := fetch.Request{URL: target}
+	req := fetch.Request{URL: target, MaxBody: maxBody}
 	sent, err := c.auth.headers(ctx, target)
 	if err != nil {
 		return nil, err
@@ -546,7 +551,7 @@ func (c *proxyClient) get(ctx context.Context, target string) ([]byte, error) {
 	var fe *fetch.Error
 	if errors.As(err, &fe) && fe.StatusCode >= 400 && fe.StatusCode < 500 {
 		if h, ok := c.auth.retry(ctx, target, fe.StatusCode, fe.Reason, sent); ok {
-			req = fetch.Request{URL: target}
+			req = fetch.Request{URL: target, MaxBody: maxBody}
 			withHeaders(&req, h)
 			resp, err = c.fetch.Do(ctx, req)
 		}

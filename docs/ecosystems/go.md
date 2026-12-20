@@ -4,19 +4,20 @@ Guget manages the requirements in a module's `go.mod` and the `replace`
 versions in a `go.work`. It reads these files and asks module proxies about
 versions over HTTP, the same way the go command does, and builds the module
 graph from `go.mod` files. When you opt in, it also looks up modules no proxy
-serves in their own repositories. It runs the go command only to restore a
-module, which also updates `go.sum`.
+serves in their own repositories. After an edit it writes `go.sum` itself,
+as `go mod tidy` would, when tidy would keep `go.mod` as Guget wrote it. It
+runs the go command only to restore a module.
 
 ## Files Guget reads
 
 | File | What Guget reads |
 | --- | --- |
 | `go.mod` | The module path, the `go` and `toolchain` lines, `require` lines (with `// indirect`), `replace`, `exclude`, and `tool` directives. Each `go.mod` is a project named by its module path. |
-| `go.sum` | Only whether it exists. It is the project's lockfile. |
+| `go.sum` | Its lines, to write it after an edit. It is the project's lockfile. |
 | `go.work` | Its `go`, `toolchain`, `use`, and `replace` directives. A `go.work` is a project of its own, and each module it uses is a member of it. Guget reads the used modules even in folders it would otherwise skip, such as `vendor/`. |
 | `go.work.sum` | Only whether it exists. It is the `go.work` project's lockfile. |
 | `vendor/modules.txt` | Only whether it exists, to know that a module or workspace is vendored. |
-| `.go` files | Their imports, before Guget removes a requirement or updates `go.sum`. |
+| `.go` files | Their imports, before Guget removes a requirement or writes `go.sum`. To write `go.sum`, also the imports of the dependencies' packages, from the module cache or the module's zip (`@v/<version>.zip`). |
 | The go env file | Settings made with `go env -w`, such as `GOPROXY`, `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, and `GOAUTH`. It is the file `GOENV` names, or `go/env` in your user configuration folder. |
 | `$GOROOT/go.env` | The defaults your Go installation ships, such as `GOPROXY=https://proxy.golang.org,direct` and `GOSUMDB=sum.golang.org`. See [Settings](#settings). |
 | `.netrc` | Credentials for module proxies: the file `NETRC` names, or `~/.netrc`. On Windows, `%USERPROFILE%\_netrc`, or `%USERPROFILE%\.netrc` when there is no `_netrc`, as the go command reads them. |
@@ -461,10 +462,11 @@ deprecated module shows its deprecation message.
    module cache so the build needs no network. No code runs.
 
 An add, a removal, or an update, in the TUI or with `guget add`, `update`,
-or `remove` without `--restore`, edits `go.mod` only and runs nothing.
-`go.sum` stays behind until the restore runs these steps. Guget plans them
-from `go.mod` as written, so `go get` fetches the version an update wrote
-and the module an add declared.
+or `remove` without `--restore`, edits `go.mod` and writes `go.sum` (see
+[Guget writes go.sum](#guget-writes-gosum)), and runs nothing. When Guget
+leaves `go.sum` to the restore, it stays behind until the restore runs
+these steps. Guget plans them from `go.mod` as written, so `go get` fetches
+the version an update wrote and the module an add declared.
 
 Every command runs with `GOTOOLCHAIN=local`, so the go command never
 downloads the toolchain a `go.mod` asks for. A module with requirements but
@@ -475,6 +477,32 @@ updates `go.work.sum`.
 `go mod download` alone is not enough after a change: it records only the
 `go.mod` checksums, and the build then fails with `missing go.sum entry`.
 That is why it runs after `go mod tidy`.
+
+### Guget writes go.sum
+
+After an edit, Guget writes an existing `go.sum` byte for byte as
+`go mod tidy` (Go 1.27) would. It never creates one. It loads the packages
+tidy loads: the main module's, with tests and `tool` packages, what they
+import, and what the tests of those packages import. Every file counts
+whatever its build tags, except files that need `ignore`. Kept lines stay
+as they are. New hashes come from the module zip and `go.mod` Guget read,
+and are checked against the checksum database `GOSUMDB` names, unless
+`GOSUMDB=off` or `GONOSUMDB` (or `GOPRIVATE`) matches the module. A hash
+that differs from `go.sum` or the database fails the write.
+
+Guget leaves `go.sum` to the restore, with the reason on the status line,
+as in `go.sum is left to r: go.mod needs golang.org/x/net raised to
+v0.30.0`, when:
+
+- tidy would change `go.mod`: raise a requirement or the `go` line, add or
+  drop one, change `// indirect`, or reformat the file. An added module no
+  `.go` file imports yet is one of these.
+- the `go` line is older than 1.21, or missing.
+- `go.mod` has `replace`, `exclude`, or `ignore` directives.
+- the module is vendored.
+- an import is ambiguous, or no required module provides it.
+
+`go.work.sum` is always left to the go command.
 
 ## Dependency trees
 
@@ -579,8 +607,8 @@ and `go mod tidy` drops unused requirements. Guget's restore puts it back as
 `// indirect`. Import one of its packages to keep it for good.
 
 **`go build` reports `missing go.sum entry`.** `go.sum` is out of date after
-an edit: Guget's edits leave it behind until a restore. Press `r` in the TUI
-or run `guget restore`.
+an edit Guget left to the restore. Press `r` in the TUI or run
+`guget restore`.
 
 **The restore fails with `go.mod requires go >= 1.xx (running go
 1.yy; GOTOOLCHAIN=local)`.** The `go.mod` asks for a newer go than the one

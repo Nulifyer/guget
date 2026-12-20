@@ -1,8 +1,8 @@
 // Package gomod is guget's adapter for Go modules. It reads go.mod and
 // go.work files with golang.org/x/mod and asks module proxies (the GOPROXY
-// protocol) about versions over HTTP. It runs the go command only to read
-// the module graph, which Go keeps in no file, and Restore names the
-// commands that update go.sum.
+// protocol) about versions over HTTP. It builds the module graph from
+// go.mod files and writes go.sum as go mod tidy would (WriteLock); Restore
+// names the go commands a restore runs.
 package gomod
 
 import (
