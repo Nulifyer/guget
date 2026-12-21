@@ -496,6 +496,18 @@ var lockScenarios = []lockScenario{
 		left:     map[string]string{"app/packages.lock.json": "restore would warn: Acme.A 1.0.5 is not found; restore takes 1.1.0 (NU1601)"},
 		fails:    true,
 	},
+	{
+		// A feed lists versions in lowercase; restore writes each
+		// package's version as its .nuspec has it, whatever case the
+		// reference or the dependency asks in.
+		name: "label-case",
+		packages: with(acme, []fakePackage{
+			pkg("Acme.Label", "1.0.0-CI01", group(".NETStandard2.0", dep("Acme.Label.Dep", "1.0.0-ci01"))),
+			pkg("Acme.Label.Dep", "1.0.0-CI01"),
+		}),
+		files: map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after: map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Label", "1.0.0-ci01"))},
+	},
 }
 
 const strict = "    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n"

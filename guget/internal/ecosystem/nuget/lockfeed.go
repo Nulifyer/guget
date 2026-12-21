@@ -536,7 +536,9 @@ func (p *lockProvider) Package(ctx context.Context, name string, rng nugetversio
 	if err != nil {
 		return nil, err
 	}
-	out := &lockgraph.Package{ID: spec.id, Version: at.version}
+	// Restore takes the package's identity from its .nuspec: a feed lists
+	// versions in lowercase, the .nuspec keeps the case of release labels.
+	out := &lockgraph.Package{ID: spec.id, Version: spec.version}
 	if pick >= 0 {
 		out.Dependencies = spec.groups[pick].dependencies
 	}
