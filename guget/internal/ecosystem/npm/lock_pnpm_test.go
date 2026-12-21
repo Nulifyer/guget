@@ -100,3 +100,52 @@ func TestWritePnpmLock(t *testing.T) {
 		t.Errorf("missing lockfile: ok %v, why %q, err %v", ok, why, err)
 	}
 }
+
+// An update of a version a pnpm catalog holds is written into
+// pnpm-lock.yaml too.
+func TestWritePnpmLockCatalog(t *testing.T) {
+	srv := lockRegistryServer(t)
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{
+  "name": "web",
+  "packageManager": "pnpm@10.34.10",
+  "dependencies": {
+    "left-pad": "catalog:"
+  }
+}
+`)
+	write("pnpm-workspace.yaml", "packages:\n  - .\ncatalog:\n  left-pad: ^1.0.0\n")
+	lock := strings.Replace(pnpmLockLeftPad, "        specifier: ^1.0.0\n", "        specifier: 'catalog:'\n", 1)
+	lock = strings.Replace(lock, "importers:", "catalogs:\n  default:\n    left-pad:\n      specifier: ^1.0.0\n      version: 1.0.0\n\nimporters:", 1)
+	write("pnpm-lock.yaml", lock)
+	lockfile := filepath.Join(dir, "pnpm-lock.yaml")
+	a := lockAdapter(t, srv.URL)
+	projects, problems := a.Load(dir, []string{filepath.Join(dir, "package.json"), filepath.Join(dir, "pnpm-workspace.yaml")})
+	if len(problems) > 0 || len(projects) != 1 {
+		t.Fatalf("load: %v, %d projects", problems, len(projects))
+	}
+	p := projects[0]
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
+	up, err := a.UpdateVersion(context.Background(), p, 0, "2.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(up.Lock) != 1 || up.Lock[0].Name != "left-pad" || up.Lock[0].Version != "2.0.0" {
+		t.Fatalf("lock moves %+v", up.Lock)
+	}
+	change, _, ok, why, err := a.WriteLock(context.Background(), lockfile, up.Changes, up.Lock)
+	if err != nil || !ok {
+		t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+	}
+	got := string(change.After)
+	for _, want := range []string{"      specifier: ^2.0.0\n      version: 2.0.0\n", "        specifier: 'catalog:'\n        version: 2.0.0\n", "  left-pad@2.0.0:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lockfile lacks %q:\n%s", want, got)
+		}
+	}
+}
