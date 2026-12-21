@@ -27,8 +27,8 @@ func cmdAB(ctx context.Context, args []string) error {
 	var f benchFlags
 	fs := flag.NewFlagSet("ab", flag.ExitOnError)
 	f.register(fs, root)
-	fs.Parse(args)
-	if fs.NArg() != 2 {
+	revs := parseAll(fs, args)
+	if len(revs) != 2 {
 		return errors.New("ab: want two revisions")
 	}
 	if f.net == "record" {
@@ -52,7 +52,6 @@ func cmdAB(ctx context.Context, args []string) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	revs := fs.Args()
 	var bins, outs []string
 	var results []*Results
 	stamp := time.Now().Format("20060102-150405")

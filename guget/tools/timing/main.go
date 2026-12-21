@@ -71,11 +71,11 @@ func cmdReport(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	top := fs.Int("top", 15, "rows per table")
 	asJSON := fs.Bool("json", false, "print the analysis as JSON")
-	fs.Parse(args)
-	if fs.NArg() == 0 {
+	paths := parseAll(fs, args)
+	if len(paths) == 0 {
 		return fmt.Errorf("report: name a spans.jsonl or a directory holding one")
 	}
-	for i, path := range fs.Args() {
+	for i, path := range paths {
 		t, err := loadTrace(path)
 		if err != nil {
 			return err
@@ -92,7 +92,7 @@ func cmdReport(args []string) error {
 		if i > 0 {
 			fmt.Println()
 		}
-		if fs.NArg() > 1 {
+		if len(paths) > 1 {
 			fmt.Printf("== %s\n", path)
 		}
 		printAnalysis(os.Stdout, a, *top)
@@ -217,4 +217,18 @@ func cmdCompare(args []string) error {
 	}
 	printCompare(os.Stdout, old, cur, args[0], args[1])
 	return nil
+}
+
+// parseAll parses flags placed before, between or after the positional
+// arguments, and returns the positional ones.
+func parseAll(fs *flag.FlagSet, args []string) []string {
+	var positional []string
+	for {
+		fs.Parse(args)
+		if fs.NArg() == 0 {
+			return positional
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
 }
