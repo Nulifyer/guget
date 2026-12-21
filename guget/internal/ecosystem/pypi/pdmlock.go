@@ -720,7 +720,7 @@ func filesSection(text string) (int, int, bool) {
 func (w *pdmWriter) write() (string, error) {
 	python, ok := uvRequiresPythonFloor(w.project.python)
 	if !ok {
-		return "requires-python " + w.project.python + " is not >=X.Y", nil
+		return requiresPythonWhy(w.project.python, ">=X.Y"), nil
 	}
 	type meta struct {
 		requires []string

@@ -59,7 +59,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	}
 	py, ok := parseUVPython(proj.requiresPython)
 	if !ok {
-		return nil, nil, false, "requires-python " + proj.requiresPython + " is not >=X.Y (with an optional <Z)", nil
+		return nil, nil, false, requiresPythonWhy(proj.requiresPython, ">=X.Y or >=X.Y,<Z"), nil
 	}
 	// uv writes requires-python without spaces in a clause, and ", "
 	// between clauses: ">= 3.11,<4" is ">=3.11, <4".
@@ -1517,4 +1517,13 @@ func dropEmptyExtras(pkgs []*uvLockEntry, empty map[string]map[string]bool) {
 			fix(g.deps)
 		}
 	}
+}
+
+// requiresPythonWhy is why a lock writer leaves a project whose
+// requires-python is not of the forms it reads.
+func requiresPythonWhy(spec, forms string) string {
+	if strings.TrimSpace(spec) == "" {
+		return "the project sets no requires-python"
+	}
+	return "requires-python " + spec + " is a form guget does not read; it reads " + forms
 }
