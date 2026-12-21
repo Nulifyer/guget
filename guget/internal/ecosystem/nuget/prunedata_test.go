@@ -3,9 +3,11 @@ package nuget
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 )
 
 // installSDKs makes a dotnet with the SDK versions given, and returns its
@@ -119,5 +121,54 @@ func TestPackagesToPrune(t *testing.T) {
 	}
 	if _, why := sdk.packagesToPrune(framework.ParseTargetFramework("net8.0"), []string{"Microsoft.NETCore.App"}); why != "its data is built into the .NET SDK" {
 		t.Errorf("older framework: %q", why)
+	}
+}
+
+// TestRestoredPrune serves the pruning data in project.assets.json only
+// where restore wrote it with the SDK restore uses now, for the same
+// project and shared frameworks.
+func TestRestoredPrune(t *testing.T) {
+	assets, err := os.ReadFile(filepath.Join("testdata", "lockwrite", "pruning-assets-net8", "lib.assets0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, from, to string
+		refs           []string
+		want           bool
+	}{
+		{name: "same", refs: []string{"Microsoft.NETCore.App"}, want: true},
+		{name: "other sdk", from: "sdk/11.0.101/", to: "sdk/11.0.100/", refs: []string{"Microsoft.NETCore.App"}},
+		{name: "other project", from: "/w/lib/lib.csproj", to: "/w/lib/other.csproj", refs: []string{"Microsoft.NETCore.App"}},
+		{name: "other frameworks", refs: []string{"Microsoft.NETCore.App", "Microsoft.AspNetCore.App"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "lib", "lib.csproj")
+			data := string(assets)
+			if c.from != "" {
+				data = strings.ReplaceAll(data, c.from, c.to)
+			}
+			for name, body := range map[string]string{path: "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net11.0</TargetFrameworks></PropertyGroup></Project>", filepath.Join(dir, "lib", "obj", "project.assets.json"): data} {
+				if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ev := &lockEvaluator{read: os.ReadFile, cache: msbuild.NewParseCache(), projects: map[string]*lockProject{}, dir: dir}
+			p, why, err := ev.project(path)
+			if err != nil || why != "" {
+				t.Fatal(why, err)
+			}
+			prune, ok := restoredPrune(p, 0, &dotnetSDK{name: "11.0.101"}, c.refs)
+			if ok != c.want {
+				t.Fatalf("restoredPrune ok = %v; want %v", ok, c.want)
+			}
+			if ok && prune["system.buffers"].Major != 4 {
+				t.Errorf("System.Buffers = %v", prune["system.buffers"])
+			}
+		})
 	}
 }

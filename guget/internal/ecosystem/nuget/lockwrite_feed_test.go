@@ -212,6 +212,9 @@ type lockScenario struct {
 	left map[string]string
 	// fails is set when restore fails after the edit.
 	fails bool
+	// assets keeps the project section of each project.assets.json restore
+	// wrote before the edit, for the replay.
+	assets bool
 }
 
 const nugetConfig = `<?xml version="1.0" encoding="utf-8"?>
@@ -250,6 +253,12 @@ func writeWorkspace(t testing.TB, dir string, sc lockScenario, feed *fakeFeed, a
 			t.Fatal(err)
 		}
 	}
+}
+
+// recordedAssets is the testdata path of the project section of the
+// project.assets.json next to lockfile before the edit.
+func recordedAssets(sc lockScenario, lockfile string) string {
+	return filepath.Join("testdata", "lockwrite", sc.name, strings.ReplaceAll(filepath.Dir(lockfile), "/", "_")+".assets0.json")
 }
 
 // recorded is the testdata path of lockfile's recording: lock0 before the
@@ -747,6 +756,22 @@ var lockScenarios = []lockScenario{
 		left:     map[string]string{"lib/packages.lock.json": "package pruning in netstandard2.0: its data is built into the .NET SDK"},
 	},
 	{
+		// Where restore recorded that data in project.assets.json, from
+		// the same SDK, it serves.
+		name:     "pruning-assets",
+		packages: with(acme, system, oldSystem, netstandard),
+		files:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Old", "1.0.0"))},
+		after:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Old", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+		assets:   true,
+	},
+	{
+		name:     "pruning-assets-net8",
+		packages: with(acme, system, oldSystem, targetingPack8),
+		files:    map[string]string{"lib/lib.csproj": project("net8.0;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Old", "1.0.0"))},
+		after:    map[string]string{"lib/lib.csproj": project("net8.0;net11.0", ref("Acme.A", "1.1.0"), ref("Acme.Old", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+		assets:   true,
+	},
+	{
 		name:     "pruning-direct",
 		packages: with(acme, system),
 		files:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.0"))},
@@ -837,6 +862,13 @@ var system = []fakePackage{
 	pkg("System.Buffers", "4.5.1"),
 	pkg("System.Memory", "4.5.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"))),
 	pkg("Microsoft.Extensions.Logging.Abstractions", "8.0.0"),
+}
+
+// oldSystem is a package on the System packages of .NET Standard 1.x.
+var oldSystem = []fakePackage{
+	pkg("Acme.Old", "1.0.0", group(".NETStandard1.0", dep("System.Collections", "4.3.0"), dep("System.Runtime", "4.3.0"))),
+	pkg("System.Collections", "4.3.0", group(".NETStandard1.0", dep("System.Runtime", "4.3.0"))),
+	pkg("System.Runtime", "4.3.0"),
 }
 
 // targetingPack10 are the .NET 10 targeting packs an SDK 11 restore

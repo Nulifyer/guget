@@ -3,6 +3,7 @@
 package nuget
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,6 +61,9 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 	}
 	for _, lockfile := range sc.lockFiles() {
 		copyFile(t, filepath.Join(work, lockfile), recorded(sc, lockfile, 0))
+		if sc.assets {
+			recordAssets(t, filepath.Join(work, filepath.Dir(lockfile), "obj", "project.assets.json"), recordedAssets(sc, lockfile))
+		}
 	}
 	writeWorkspace(t, work, sc, feed, true)
 	if sc.fails {
@@ -104,6 +108,27 @@ func oracleRun(work, packages string, sc lockScenario) ([]byte, error) {
 		"-e", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
 		oracleImage, "sh", "-c", strings.Join(script, " && "))
 	return cmd.CombinedOutput()
+}
+
+// recordAssets keeps the version and project sections of a
+// project.assets.json.
+func recordAssets(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := json.MarshalIndent(map[string]json.RawMessage{"version": doc["version"], "project": doc["project"]}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, append(kept, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func copyFile(t *testing.T, from, to string) {

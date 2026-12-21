@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETStandard,Version=v2.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Acme.Old": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "C3TicAsowBRWRLXIgDkWJn87Ul4uTcY4tN/SVElxQ0eLctg8z34EXeadi5dTrGMQo8vb6HZhn2AZzT90IWglhw=="
+      },
+      "NETStandard.Library": {
+        "type": "Direct",
+        "requested": "[2.0.3, )",
+        "resolved": "2.0.3",
+        "contentHash": "Kng/mbV4f/69KxbbOW6kJYwceNUGBP4JbDY0OAxg6UJ0w9e6SDFLcMmt6VJeh2D6nMTErwcaXYfTVwO/rAcTZA==",
+        "dependencies": {
+          "Microsoft.NETCore.Platforms": "1.1.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "Microsoft.NETCore.Platforms": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "XRY6vK3Zszgnjc+86GJkbCusjC2FQPhgXeGcPfY0XIZaJz7gSRdgWVpWaxUSUb/w5iiEpcCTA3kOY0S84ZcDXA=="
+      }
+    },
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Acme.Old": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "C3TicAsowBRWRLXIgDkWJn87Ul4uTcY4tN/SVElxQ0eLctg8z34EXeadi5dTrGMQo8vb6HZhn2AZzT90IWglhw=="
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      }
+    }
+  }
+}

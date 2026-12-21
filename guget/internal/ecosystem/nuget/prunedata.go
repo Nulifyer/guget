@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget/msbuild"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
 )
 
@@ -388,4 +389,77 @@ func stripJSONComments(data []byte) []byte {
 		}
 	}
 	return out
+}
+
+// restoredPrune is the pruning data restore recorded for framework at of
+// p in its project.assets.json: the data the SDK builds in, which guget
+// does not read otherwise. It serves only where the file came from the
+// same .NET SDK, for the same shared frameworks refs.
+func restoredPrune(p *lockProject, at int, sdk *dotnetSDK, refs []string) (map[string]nugetversion.SemVer, bool) {
+	path := msbuild.AssetsFilePath(p.inner[at])
+	if path == "" {
+		path = filepath.Join(filepath.Dir(p.path), "obj", "project.assets.json")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var doc struct {
+		Project struct {
+			Restore struct {
+				ProjectPath string `json:"projectPath"`
+			} `json:"restore"`
+			Frameworks map[string]struct {
+				FrameworkReferences        map[string]json.RawMessage `json:"frameworkReferences"`
+				RuntimeIdentifierGraphPath string                     `json:"runtimeIdentifierGraphPath"`
+				PackagesToPrune            map[string]string          `json:"packagesToPrune"`
+			} `json:"frameworks"`
+		} `json:"project"`
+	}
+	if json.Unmarshal(data, &doc) != nil || !strings.EqualFold(lastElement(doc.Project.Restore.ProjectPath), filepath.Base(p.path)) {
+		return nil, false
+	}
+	for alias, fw := range doc.Project.Frameworks {
+		if !strings.EqualFold(alias, p.frameworks[at]) {
+			continue
+		}
+		// The SDK the restore ran in: .../sdk/<version>/PortableRuntimeIdentifierGraph.json.
+		graph := strings.FieldsFunc(fw.RuntimeIdentifierGraphPath, func(r rune) bool { return r == '/' || r == '\\' })
+		if fw.PackagesToPrune == nil || len(graph) < 3 || !strings.EqualFold(graph[len(graph)-3], "sdk") || graph[len(graph)-2] != sdk.name {
+			return nil, false
+		}
+		var had []string
+		for name := range fw.FrameworkReferences {
+			if slices.ContainsFunc(pruneFrameworks, func(f string) bool { return strings.EqualFold(f, name) }) {
+				had = append(had, strings.ToLower(name))
+			}
+		}
+		var want []string
+		for _, name := range refs {
+			want = append(want, strings.ToLower(name))
+		}
+		slices.Sort(had)
+		slices.Sort(want)
+		if !slices.Equal(had, want) {
+			return nil, false
+		}
+		out := map[string]nugetversion.SemVer{}
+		for name, text := range fw.PackagesToPrune {
+			rng, ok := nugetversion.ParseVersionRange(text)
+			if !ok || rng.HasMin || !rng.HasMax || !rng.IncludeMax {
+				return nil, false
+			}
+			out[strings.ToLower(name)] = rng.Max
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func lastElement(path string) string {
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts[len(parts)-1]
 }

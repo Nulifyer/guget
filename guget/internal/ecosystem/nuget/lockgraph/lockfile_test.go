@@ -10,7 +10,7 @@ import (
 // Every lock file restore wrote for the nuget package's scenarios reads
 // and writes back byte for byte.
 func TestLockfileRoundTrip(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "testdata", "lockwrite", "*", "*.json"))
+	files, err := filepath.Glob(filepath.Join("..", "testdata", "lockwrite", "*", "*.lock[0-9].json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no recorded lock files: %v", err)
 	}

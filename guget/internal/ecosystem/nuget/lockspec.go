@@ -237,14 +237,24 @@ func (ev *lockEvaluator) packagesToPrune(p *lockProject, at int) (map[string]nug
 			return fail(name + " is left to restore")
 		}
 	}
-	if !tf.IsNetCoreApp(10) {
-		return fail("its data is built into the .NET SDK")
-	}
 	refs, why := sharedFrameworks(inner)
 	if why != "" {
 		return fail(why)
 	}
+	if !strings.EqualFold(tf.Framework, ".NETCoreApp") {
+		refs = nil
+	}
 	sdk, why := ev.dotnet()
+	if !tf.IsNetCoreApp(10) {
+		// What restore last recorded serves where it came from the same
+		// SDK for the same frameworks.
+		if why == "" {
+			if prune, ok := restoredPrune(p, at, sdk, refs); ok {
+				return prune, ""
+			}
+		}
+		return fail("its data is built into the .NET SDK")
+	}
 	if why != "" {
 		return fail(why)
 	}

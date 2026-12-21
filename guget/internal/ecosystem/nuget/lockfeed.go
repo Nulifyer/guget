@@ -531,7 +531,7 @@ func (p *lockProvider) Package(ctx context.Context, name string, rng nugetversio
 	}
 	pick, err := framework.NearestWithFallback(p.target, candidates)
 	if errors.Is(err, framework.ErrNearestUnsure) {
-		return nil, unsupportedf("the dependency group of %s for %s", spec.id, p.target.String())
+		return nil, unsupportedf("the dependency group of %s for %s is not covered", spec.id, p.target.String())
 	}
 	if err != nil {
 		return nil, err

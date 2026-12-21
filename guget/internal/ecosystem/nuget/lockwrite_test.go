@@ -69,6 +69,19 @@ func TestWriteLockScenarios(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, lockfile), data, 0o644); err != nil {
 					t.Fatal(err)
 				}
+				if sc.assets {
+					data, err := os.ReadFile(recordedAssets(sc, lockfile))
+					if err != nil {
+						t.Fatal(err)
+					}
+					obj := filepath.Join(dir, filepath.Dir(lockfile), "obj")
+					if err := os.MkdirAll(obj, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(obj, "project.assets.json"), data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			changes := scenarioChanges(t, dir, sc)
 			adapter := New(Options{})
