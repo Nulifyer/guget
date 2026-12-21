@@ -84,13 +84,20 @@ var scenarios = []scenario{
 				f.libc = []string{"musl"}
 				return f
 			}()),
+			pkg("bin-linux-x64-musl", func() fakeVersion {
+				f := v("1.0.0", 0)
+				f.os = []string{"linux"}
+				f.cpu = []string{"x64"}
+				f.libc = []string{"musl"}
+				return f
+			}()),
 			pkg("dirbin", func() fakeVersion { f := v("1.0.0", 0); f.dirBin = "./bin"; f.shasumOnly = true; return f }()),
 			pkg("dep", v("1.0.0", 0)),
 			pkg("fsevents", func() fakeVersion { f := v("2.3.0", 0); f.os = []string{"darwin"}; return f }()),
 			pkg("@scope/pkg", v("1.0.0", 0).with("dep", "^1.0.0")),
 		},
 		pkg:   `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
-		after: `{"name":"app","dependencies":{"a":"^1.0.0","cli":"^1.0.0","one":"1.0.0","named":"~1.0.0","dirbin":"^1.0.0","@scope/pkg":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"a":"^1.0.0","cli":"^1.0.0","one":"1.0.0","named":"~1.0.0","dirbin":"^1.0.0","@scope/pkg":"^1.0.0","bin-linux-x64-musl":"^1.0.0"}}`,
 	},
 	{
 		name: "hoisting-conflicts",
@@ -739,6 +746,72 @@ var scenarios = []scenario{
 		moves:    [][2]string{{"b", "1.1.0"}},
 		refused:  "scoped overrides",
 	},
+	{
+		name:     "root-peer-moves",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"app","devDependencies":{"b":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		after:    `{"name":"app","devDependencies":{"b":"^1.0.0"},"peerDependencies":{"ts":"^5.1.0"}}`,
+		moves:    [][2]string{{"ts", "5.1.0"}},
+	},
+	{
+		name:     "root-peer-moves-shared",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"app","dependencies":{"x":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"x":"^1.0.0"},"peerDependencies":{"ts":"^5.1.0"}}`,
+		moves:    [][2]string{{"ts", "5.1.0"}},
+	},
+	{
+		name:       "root-peer-moves-a-major",
+		registry:   rootPeerRegistry(),
+		refusedFor: map[string]string{"1.4": "the root's peer ts has 2 copies", "1.4 after 1.3": "the root's peer ts has 2 copies"},
+		pkg:        `{"name":"app","dependencies":{"x":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		after:      `{"name":"app","dependencies":{"x":"^1.0.0"},"peerDependencies":{"ts":"^6.0.0"}}`,
+		moves:      [][2]string{{"ts", "6.0.0"}},
+	},
+	{
+		name:     "root-peer-moves-a-major-alone",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"app","devDependencies":{"b":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		after:    `{"name":"app","devDependencies":{"b":"^1.0.0"},"peerDependencies":{"ts":"^6.0.0"}}`,
+		moves:    [][2]string{{"ts", "6.0.0"}},
+	},
+	{
+		name:     "add-a-root-peer",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"app","devDependencies":{"b":"^1.0.0"}}`,
+		after:    `{"name":"app","devDependencies":{"b":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		moves:    [][2]string{{"ts", "5.1.0"}},
+	},
+	{
+		name:     "root-peer-moves-with-a-peer-on-it",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"app","devDependencies":{"lint":"^1.0.0"},"peerDependencies":{"ts":"^5.0.0"}}`,
+		after:    `{"name":"app","devDependencies":{"lint":"^1.0.0"},"peerDependencies":{"ts":"^5.1.0"}}`,
+		moves:    [][2]string{{"ts", "5.1.0"}},
+	},
+	{
+		name:     "workspace-peer-moves",
+		registry: rootPeerRegistry(),
+		pkg:      `{"name":"root","workspaces":["packages/*"],"devDependencies":{"b":"^1.0.0"}}`,
+		workspaces: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","peerDependencies":{"ts":"^5.0.0"}}`,
+		},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","peerDependencies":{"ts":"^5.1.0"}}`,
+		},
+		moves: [][2]string{{"ts", "5.1.0"}},
+	},
+}
+
+// rootPeerRegistry has ts at 5.0.0, with 5.1.0 and 6.0.0 published at
+// stage 1, and x and lint, which want it at ^5.0.0.
+func rootPeerRegistry() []fakePackage {
+	return []fakePackage{
+		pkg("ts", v("5.0.0", 0), v("5.1.0", 1), v("6.0.0", 1)),
+		pkg("x", v("1.0.0", 0).with("ts", "^5.0.0")),
+		pkg("lint", v("1.0.0", 0).peers("ts", "^5.0.0")),
+		pkg("b", v("1.0.0", 0)),
+	}
 }
 
 // optionalPeerRegistry has obug, whose only tie to ms is an optional peer.

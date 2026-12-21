@@ -20,6 +20,13 @@ type Registry interface {
 	Packument(ctx context.Context, name string) (*Packument, error)
 }
 
+// FullDocument reports whether bun 1.4 and later read name's full
+// document rather than the abbreviated one: only the full one has libc,
+// and bun goes by the name alone.
+func FullDocument(name string) bool {
+	return strings.Contains(name, "linux") || strings.Contains(name, "musl") || strings.Contains(name, "glibc")
+}
+
 // Packument is what bun reads of a package document.
 type Packument struct {
 	Latest   string

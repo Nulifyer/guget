@@ -124,7 +124,7 @@ func pairsObj(kv [][2]string) ordered {
 	return o
 }
 
-func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) ordered {
+func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion, full bool) ordered {
 	integrity, shasum := fakeIntegrity(p.name, v.v)
 	dist := ordered{{"shasum", shasum}, {"tarball", r.base + p.name + "/-/" + tarballName(p.name) + "-" + v.v + ".tgz"}}
 	if !v.shasumOnly {
@@ -165,7 +165,8 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) ordered {
 	if v.cpu != nil {
 		m = append(m, [2]any{"cpu", v.cpu})
 	}
-	if v.libc != nil {
+	if v.libc != nil && full {
+		// The abbreviated document has no libc.
 		m = append(m, [2]any{"libc", v.libc})
 	}
 	if v.deprecated != "" {
@@ -178,16 +179,16 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) ordered {
 	return m
 }
 
-// document is the abbreviated package document at the current stage, or
-// nil.
-func (r *fakeRegistry) document(name string) ordered {
+// document is the package document at the current stage, or nil: the
+// full one or the abbreviated one, which has no libc.
+func (r *fakeRegistry) document(name string, full bool) ordered {
 	p := r.packages[name]
 	if p == nil {
 		return nil
 	}
 	versions := ordered{}
 	for _, v := range r.published(p) {
-		versions = append(versions, [2]any{v.v, r.manifestJSON(p, v)})
+		versions = append(versions, [2]any{v.v, r.manifestJSON(p, v, full)})
 	}
 	if len(versions) == 0 {
 		return nil
@@ -202,7 +203,7 @@ func (r *fakeRegistry) document(name string) ordered {
 
 // Packument makes the fake registry the builder's Registry.
 func (r *fakeRegistry) Packument(_ context.Context, name string) (*Packument, error) {
-	doc := r.document(name)
+	doc := r.document(name, FullDocument(name))
 	if doc == nil {
 		return nil, fmt.Errorf("%s: 404 Not Found", name)
 	}

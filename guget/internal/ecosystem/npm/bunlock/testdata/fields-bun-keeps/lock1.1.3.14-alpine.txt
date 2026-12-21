@@ -7,6 +7,7 @@
       "dependencies": {
         "@scope/pkg": "^1.0.0",
         "a": "^1.0.0",
+        "bin-linux-x64-musl": "^1.0.0",
         "cli": "^1.0.0",
         "dirbin": "^1.0.0",
         "named": "~1.0.0",
@@ -18,6 +19,8 @@
     "@scope/pkg": ["@scope/pkg@1.0.0", "http://registry.test/@scope/pkg/-/pkg-1.0.0.tgz", { "dependencies": { "dep": "^1.0.0" } }, "sha512-YYlZPz5uvGDdzO+UZnDfq5BkBgIXsIjbvndnOS2wSUVt2FIqb0IkRJza2d9t1cIvlSTKnGDkpIxWw0wUIZxboA=="],
 
     "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", {}, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "bin-linux-x64-musl": ["bin-linux-x64-musl@1.0.0", "http://registry.test/bin-linux-x64-musl/-/bin-linux-x64-musl-1.0.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-36ZHi7OTArnaIlLEviv4QfEo+6NuZOAEaazyM+YcbHHRV/sFTZn7h3WCBGhyGCcuHBi7tJsJnVQOkyPFp152Jw=="],
 
     "cli": ["cli@1.0.0", "http://registry.test/cli/-/cli-1.0.0.tgz", { "dependencies": { "dep": "^1.0.0" }, "optionalDependencies": { "fsevents": "^2.0.0" }, "bin": { "cli": "./bin/cli.js", "cli2": "bin/two.js" } }, "sha512-gg2GDCaNmrG+u/4LM5ynlFnsBvcTr/4tnr1zDyHTFHkYxLpt/q/BzXbGW0hNc+OfGe0WnfjTrpEvBnhv0IXtTA=="],
 

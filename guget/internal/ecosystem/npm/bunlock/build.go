@@ -887,7 +887,17 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 			}
 			changed = true
 			if d.Behavior&Peer != 0 {
-				return nil, unsupported("%s's peer dependency on %s changed", p.n.label(), d.Name)
+				if d.Behavior.isOptionalPeer() {
+					return nil, unsupported("%s's optional peer dependency on %s changed", p.n.label(), d.Name)
+				}
+				if rel == bun13 && ok && was.d.Behavior == d.Behavior && was.n != nil {
+					// bun 1.3 keeps a project's peer on its package,
+					// in range or not; bun 1.4 resolves it again as it
+					// does any dependency.
+					deps = append(deps, d)
+					res = append(res, was.n)
+					continue
+				}
 			}
 			if strings.HasPrefix(d.Range, "workspace:") {
 				return nil, unsupported("%s's dependency on %s changed to a workspace", p.n.label(), d.Name)

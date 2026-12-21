@@ -601,7 +601,7 @@ lockfile is written only when both releases write the same. Guget leaves
 
 - a peer whose name has more than one copy in the tree, or none for a new
   package's peer;
-- a peer dependency that `package.json` adds or changes;
+- an optional peer dependency that `package.json` adds or changes;
 - overrides other than a package name to a version range, overrides of a
   peer, and overrides that `package.json` changes;
 - patches, catalogs, or bundled dependencies in `package.json`;

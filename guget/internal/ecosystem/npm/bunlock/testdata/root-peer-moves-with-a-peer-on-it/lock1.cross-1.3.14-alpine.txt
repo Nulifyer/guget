@@ -1,0 +1,20 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "devDependencies": {
+        "lint": "^1.0.0",
+      },
+      "peerDependencies": {
+        "ts": "^5.1.0",
+      },
+    },
+  },
+  "packages": {
+    "lint": ["lint@1.0.0", "http://registry.test/lint/-/lint-1.0.0.tgz", { "peerDependencies": { "ts": "^5.0.0" } }, "sha512-9s01YO0kKmKE1GNbrjDwbyNzamvUGfTrD+02HkqW5769+9KxunweZfu91KAcqG+CeXNwGpm4DA1J5eesvkmLzA=="],
+
+    "ts": ["ts@5.1.0", "http://registry.test/ts/-/ts-5.1.0.tgz", {}, "sha512-Sdy+3YuI6uZgeBT5+DKH+ykbVRde1gG271LDjkimY+hV0R3qKtJlftshzSrLZXaSWsjhei0kQLJH2I8YYCwKxA=="],
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "x": "^1.0.0",
+      },
+      "peerDependencies": {
+        "ts": "^6.0.0",
+      },
+    },
+  },
+  "packages": {
+    "ts": ["ts@6.0.0", "http://registry.test/ts/-/ts-6.0.0.tgz", {}, "sha512-DAv01uOjENzBy07yDT+iGaxhzF6W0H1kpEv8pNqUrdsu2r5qu2jIFFeBVY0U7M6Bv5YrorEVELWQFfjbMHkePw=="],
+
+    "x": ["x@1.0.0", "http://registry.test/x/-/x-1.0.0.tgz", { "dependencies": { "ts": "^5.0.0" } }, "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ=="],
+
+    "x/ts": ["ts@5.0.0", "http://registry.test/ts/-/ts-5.0.0.tgz", {}, "sha512-6gbJ1Y7PNFF78UChg9W55l67I5RE29j0P833m3JgsWfvBUIHv6LGnP+JT++ys6r109g+JdmNSPyONYfCpp/oxg=="],
+  }
+}

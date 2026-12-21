@@ -159,8 +159,8 @@ type bunRegistry struct {
 }
 
 // Packument asks for the abbreviated document bun reads, or the full one
-// when a release-age gate needs publish times; versions the gate keeps
-// out are marked Hidden.
+// when a release-age gate needs publish times or bun reads it for libc;
+// versions the gate keeps out are marked Hidden.
 func (r *bunRegistry) Packument(ctx context.Context, name string) (*bunlock.Packument, error) {
 	if err := validatePackageName(name); err != nil {
 		return nil, err
@@ -171,7 +171,7 @@ func (r *bunRegistry) Packument(ctx context.Context, name string) (*bunlock.Pack
 	if r.cfg.gate.active() && !r.cfg.gate.exempt(name, "") {
 		gate = &r.cfg.gate
 	}
-	doc, err := fetch.Get(ctx, r.c.fetch, r.c.manifests, docRequest(registry, auth, name, gate != nil), func(resp *fetch.Response) (*arbor.Object, error) {
+	doc, err := fetch.Get(ctx, r.c.fetch, r.c.manifests, docRequest(registry, auth, name, gate != nil || bunlock.FullDocument(name)), func(resp *fetch.Response) (*arbor.Object, error) {
 		doc, err := arbor.ParseObject(resp.Body)
 		if err != nil {
 			return nil, fmt.Errorf("%s: unreadable answer for %s", fetch.Host(registry), name)

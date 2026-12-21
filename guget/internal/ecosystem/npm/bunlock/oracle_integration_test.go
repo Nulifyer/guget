@@ -52,7 +52,8 @@ func serveRegistry(t *testing.T, reg *fakeRegistry) string {
 			http.NotFound(w, r)
 			return
 		}
-		doc := reg.document(name)
+		// bun asks for the abbreviated document with install-v1.
+		doc := reg.document(name, !strings.Contains(r.Header.Get("Accept"), "install-v1"))
 		if doc == nil {
 			http.NotFound(w, r)
 			return
