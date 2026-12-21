@@ -50,7 +50,7 @@ func TestGraphNodesCarryTheirProxy(t *testing.T) {
 func TestOverrideRequiresTheModule(t *testing.T) {
 	mod := "module example.com/svc\n\ngo 1.24\n\nrequire (\n\tgithub.com/pub/a v1.0.0\n\tgithub.com/pub/b v1.1.0 // indirect\n)\n"
 	dir := writeTree(t, map[string]string{"go.mod": mod})
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	project := loadOne(t, dir, "go.mod")
 	got := planOne(t)(a.Override(context.Background(), project, "github.com/pub/b", "v1.1.4"))
 	if want := strings.Replace(mod, "b v1.1.0", "b v1.1.4", 1); got != want {

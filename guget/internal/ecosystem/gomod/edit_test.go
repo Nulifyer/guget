@@ -111,7 +111,7 @@ func TestUpdateVersionPreservesBytes(t *testing.T) {
 			}
 			dir := writeTree(t, files)
 			project := loadOne(t, dir, tt.file)
-			change, err := manifestChange(testAdapter(nil).UpdateVersion(context.Background(), project, indexOf(t, project, tt.dep, tt.nth), tt.version))
+			change, err := manifestChange(offlineAdapter().UpdateVersion(context.Background(), project, indexOf(t, project, tt.dep, tt.nth), tt.version))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,7 +133,7 @@ func TestUpdateVersionRefuses(t *testing.T) {
 		"go.mod": "module m\n\nrequire (\n\tgithub.com/a/b v1.2.3\n\texample.com/local v0.1.0\n)\n\nreplace example.com/local => ../local\n",
 	})
 	project := loadOne(t, dir, "go.mod")
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	for _, tt := range []struct {
 		dep           int
 		version, want string

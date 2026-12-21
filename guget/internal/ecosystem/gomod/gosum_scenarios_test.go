@@ -89,6 +89,11 @@ type sumScenario struct {
 	edit func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update
 	// why is guget's refusal, "" when it writes go.sum.
 	why string
+	// goget is the argument of the go get that guget's edit stands for,
+	// such as "example.com/a@v1.2.0": the oracle records go.mod and go.sum
+	// after it and go mod tidy, and a scenario that writes go.sum must
+	// match both byte for byte.
+	goget string
 }
 
 func gomodFile(path, goVersion string, requires ...string) string {
@@ -123,14 +128,19 @@ func sumUniverse() map[string]map[string]map[string]string {
 				"a.go": goFile("a", "example.com/b"), "a_test.go": goFile("a", "example.com/t")},
 			"v1.3.0": {"go.mod": gomodFile("example.com/a", "1.23", "example.com/b v1.0.0", "example.com/t v1.0.0"),
 				"a.go": goFile("a", "example.com/b"), "a_test.go": goFile("a", "example.com/t")},
+			// v1.4.0 needs b v1.2.0, which needs a newer go.
+			"v1.4.0": {"go.mod": gomodFile("example.com/a", "1.21", "example.com/b v1.2.0", "example.com/t v1.0.0"),
+				"a.go": goFile("a", "example.com/b"), "a_test.go": goFile("a", "example.com/t")},
 		},
 		"example.com/b": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/b", "1.21"), "b.go": goFile("b")},
 			"v1.1.0": {"go.mod": gomodFile("example.com/b", "1.21"), "b.go": goFile("b"), "ignored.go": "//go:build ignore\n\npackage b\n\nimport _ \"example.com/nowhere\"\n"},
+			"v1.2.0": {"go.mod": gomodFile("example.com/b", "1.23"), "b.go": goFile("b")},
 		},
 		"example.com/t": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/t", "1.21"), "t.go": goFile("t")},
 			"v1.1.0": {"go.mod": gomodFile("example.com/t", "1.21"), "t.go": goFile("t")},
+			"v1.2.0": {"go.mod": gomodFile("example.com/t", "1.21", "example.com/b v1.1.0"), "t.go": goFile("t", "example.com/b")},
 		},
 		"example.com/c": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/c", "1.21"), "c.go": goFile("c"), "cmd/ctool/main.go": goFile("main", "example.com/c")},
@@ -161,6 +171,31 @@ func sumUniverse() map[string]map[string]map[string]string {
 		"example.com/n/sub": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/n/sub", "1.21"), "pkg/p.go": goFile("pkg")},
 			"v1.1.0": {"go.mod": gomodFile("example.com/n/sub", "1.21"), "pkg/p.go": goFile("pkg"), "pkg/q.go": goFile("pkg")},
+		},
+		// p requires q requires r: raising p raises q, and q then r.
+		"example.com/p": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/p", "1.21", "example.com/q v1.0.0"), "p.go": goFile("p", "example.com/q")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/p", "1.21", "example.com/q v1.1.0"), "p.go": goFile("p", "example.com/q")},
+		},
+		"example.com/q": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/q", "1.21", "example.com/r v1.0.0"), "q.go": goFile("q", "example.com/r")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/q", "1.21", "example.com/r v1.1.0"), "q.go": goFile("q", "example.com/r")},
+		},
+		"example.com/r": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/r", "1.21"), "r.go": goFile("r")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/r", "1.21"), "r.go": goFile("r")},
+		},
+		// f v1.1.0 imports x, which no go.mod requires yet.
+		"example.com/f": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/f", "1.21"), "f.go": goFile("f")},
+			"v1.1.0": {"go.mod": gomodFile("example.com/f", "1.21", "example.com/x v1.0.0"), "f.go": goFile("f", "example.com/x")},
+		},
+		"example.com/x": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/x", "1.21"), "x.go": goFile("x")},
+		},
+		// e needs c v1.1.0.
+		"example.com/e": {
+			"v1.0.0": {"go.mod": gomodFile("example.com/e", "1.21", "example.com/c v1.1.0"), "e.go": goFile("e", "example.com/c")},
 		},
 		"example.com/d": {
 			"v1.0.0": {"go.mod": gomodFile("example.com/d", "1.21"), "d.go": goFile("d")},
@@ -227,22 +262,58 @@ var sumScenarios = []sumScenario{
 		edit:    bump("example.com/a", "v1.1.0"),
 	},
 	{
+		// a v1.2.0 needs b v1.1.0: go get raises the // indirect b.
 		name:    "update-needs-raise",
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
 		edit:    bump("example.com/a", "v1.2.0"),
-		why:     "go.mod needs example.com/b raised to v1.1.0",
+		goget:   "example.com/a@v1.2.0",
+	},
+	{
+		name:    "update-raises-direct",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/b v1.0.0"), "main.go": goFile("main", "example.com/a", "example.com/b")},
+		edit:    bump("example.com/a", "v1.2.0"),
+		goget:   "example.com/a@v1.2.0",
+	},
+	{
+		name:    "update-raises-chain",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/p v1.0.0"), "main.go": goFile("main", "example.com/p")},
+		edit:    bump("example.com/p", "v1.1.0"),
+		goget:   "example.com/p@v1.1.0",
+	},
+	{
+		// f v1.1.0's package imports x: go get requires x too.
+		name:    "update-adds-import",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/f v1.0.0"), "main.go": goFile("main", "example.com/a", "example.com/f")},
+		edit:    bump("example.com/f", "v1.1.0"),
+		goget:   "example.com/f@v1.1.0",
+	},
+	{
+		name:    "update-adds-no-block",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/f v1.0.0"), "main.go": goFile("main", "example.com/f")},
+		edit:    bump("example.com/f", "v1.1.0"),
+		goget:   "example.com/f@v1.1.0",
 	},
 	{
 		name:    "update-needs-go",
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
 		edit:    bump("example.com/a", "v1.3.0"),
 		why:     "go.mod needs go raised to 1.23",
+		goget:   "example.com/a@v1.3.0",
+	},
+	{
+		// a v1.4.0 raises b to v1.2.0, which needs go 1.23.
+		name:    "update-raise-needs-go",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
+		edit:    bump("example.com/a", "v1.4.0"),
+		why:     "go.mod needs go raised to 1.23",
+		goget:   "example.com/a@v1.4.0",
 	},
 	{
 		name:    "downgrade-below-requirement",
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.2.0"), "main.go": goFile("main", "example.com/a")},
 		edit:    bump("example.com/b", "v1.0.0"),
 		why:     "go.mod needs example.com/b raised to v1.1.0",
+		goget:   "example.com/b@v1.0.0",
 	},
 	{
 		name:    "transitive-indirect",
@@ -257,6 +328,13 @@ var sumScenarios = []sumScenario{
 		edit:    override("example.com/t", "v1.1.0"),
 	},
 	{
+		// t v1.2.0 needs b v1.1.0: the fix raises b too.
+		name:    "override-raises",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
+		edit:    override("example.com/t", "v1.2.0"),
+		goget:   "example.com/t@v1.2.0",
+	},
+	{
 		name:    "override-indirect-block",
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/d v1.1.0"), "main.go": goFile("main", "example.com/a", "example.com/d")},
 		edit:    override("example.com/t", "v1.1.0"),
@@ -266,6 +344,14 @@ var sumScenarios = []sumScenario{
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
 		later:   map[string]string{"c.go": goFile("main", "example.com/c")},
 		edit:    add("example.com/c", "v1.0.0"),
+		goget:   "example.com/c@v1.0.0",
+	},
+	{
+		name:    "add-raises",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/c v1.0.0"), "main.go": goFile("main", "example.com/a", "example.com/c")},
+		later:   map[string]string{"e.go": goFile("main", "example.com/e")},
+		edit:    add("example.com/e", "v1.0.0"),
+		goget:   "example.com/e@v1.0.0",
 	},
 	{
 		name:    "add-unimported",
@@ -279,6 +365,18 @@ var sumScenarios = []sumScenario{
 			"c.go": goFile("main", "example.com/c")},
 		later: map[string]string{"c.go": ""},
 		edit:  drop("example.com/c"),
+		goget: "example.com/c@none",
+	},
+	{
+		// a requires b: go get b@none would lower a, so the line alone
+		// is not go get's removal.
+		name: "remove-required-elsewhere",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/b v1.0.0"), "main.go": goFile("main", "example.com/a"),
+			"b.go": goFile("main", "example.com/b")},
+		later: map[string]string{"b.go": ""},
+		edit:  drop("example.com/b"),
+		why:   "example.com/a requires example.com/b; go get example.com/b@none would lower it",
+		goget: "example.com/b@none",
 	},
 	{
 		name: "remove-with-requirements",
@@ -452,6 +550,12 @@ func TestGoSumScenarios(t *testing.T) {
 			if recorded, _ := readTestdata(t, rec, "guget.mod"); recorded != gugetMod {
 				t.Fatalf("guget's go.mod edit is not the one recorded:\n%s\nrecorded:\n%s", gugetMod, recorded)
 			}
+			getMod, _ := readTestdata(t, rec, "goget.mod")
+			getSum, _ := readTestdata(t, rec, "goget.sum")
+			getErr, getFailed := readTestdata(t, rec, "goget-error.txt")
+			if sc.goget != "" && getMod == "" {
+				t.Fatal("go get not recorded; run the oracle with GUGET_ORACLE_RECORD=1")
+			}
 			change, _, ok, why, err := a.WriteLock(context.Background(), filepath.Join(dir, "go.sum"), up.Changes, up.Lock)
 			if err != nil {
 				t.Fatal(err)
@@ -460,10 +564,21 @@ func TestGoSumScenarios(t *testing.T) {
 				if ok || why != sc.why {
 					t.Fatalf("WriteLock = ok %v, why %q; want refusal %q", ok, why, sc.why)
 				}
-				if !failed && tidyMod == gugetMod && !strings.HasPrefix(sc.why, "go.mod says go") {
+				if !failed && tidyMod == gugetMod && !strings.HasPrefix(sc.why, "go.mod says go") && sc.goget == "" {
 					t.Fatalf("go mod tidy left go.mod as guget wrote it, yet guget refused: %s", why)
 				}
+				if sc.goget != "" && !getFailed && getMod == gugetMod && tidyMod == gugetMod {
+					t.Fatalf("go get %s and go mod tidy write go.mod as guget did, yet guget refused: %s", sc.goget, why)
+				}
 				return
+			}
+			if sc.goget != "" {
+				if getFailed {
+					t.Fatalf("go get %s failed, yet the scenario expects a write:\n%s", sc.goget, getErr)
+				}
+				if getMod != gugetMod {
+					t.Fatalf("guget's go.mod is not go get %s's after go mod tidy:\n%s\ngo get:\n%s", sc.goget, gugetMod, getMod)
+				}
 			}
 			if failed {
 				t.Fatalf("go mod tidy failed, yet the scenario expects a write:\n%s", tidyErr)
@@ -480,6 +595,9 @@ func TestGoSumScenarios(t *testing.T) {
 			}
 			if got != tidySum {
 				t.Fatalf("go.sum differs from go mod tidy's:\n%s\nwant:\n%s", got, tidySum)
+			}
+			if sc.goget != "" && got != getSum {
+				t.Fatalf("go.sum differs from go get %s's after go mod tidy:\n%s\nwant:\n%s", sc.goget, got, getSum)
 			}
 		})
 	}

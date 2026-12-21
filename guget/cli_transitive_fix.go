@@ -126,6 +126,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 			}
 			for _, s := range steps {
 				doc.Changes = append(doc.Changes, nuget.PlanRow{Operation: fixOperation(s.Fix), Package: s.Package, Version: s.To, Path: c.Path})
+				doc.Changes = append(doc.Changes, raisedRows(set.owner.adapter, c, s.Package)...)
 			}
 		}
 		if len(fileChanges) > 0 && !slices.Contains(touched, set.owner) {

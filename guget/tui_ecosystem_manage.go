@@ -435,6 +435,10 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, nil)
 		hint := ecoLockfileHint(touched, up.locked...)
 		lockNotes := append(slices.Clone(up.held), lockNotesAt(dir, up.lockLeft, up.lockLeftFiles)...)
+		raises := ""
+		if len(up.changeRefs) > 0 {
+			raises = raisesNote(up.changeRefs[0].project.adapter, up.changes, name)
+		}
 		again := up.again
 		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
@@ -451,6 +455,9 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 			// status says what moves them.
 			summary := mutationSummary("update", name, written, changed, pinned)
 			if changed > 0 {
+				if raises != "" {
+					summary += "; " + raises
+				}
 				if n := skipped - len(capped); n > 0 {
 					summary += fmt.Sprintf("; %d already newer", n)
 				}
@@ -783,9 +790,13 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
 		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
+		raises := raisesNote(targets[0].adapter, plan.changes, name)
 		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {
+				if raises != "" {
+					summary += "; " + raises
+				}
 				if refused > 0 {
 					summary += fmt.Sprintf("; %d not added: %s", refused, strings.TrimSuffix(refusal, "."))
 				}

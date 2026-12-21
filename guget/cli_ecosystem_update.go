@@ -184,6 +184,11 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		if !slices.Contains(doc.Changes, row) {
 			doc.Changes = append(doc.Changes, row)
 		}
+		for _, raised := range raisedRows(up.changeRefs[i].project.adapter, change, dep.Name) {
+			if !slices.Contains(doc.Changes, raised) {
+				doc.Changes = append(doc.Changes, raised)
+			}
+		}
 	}
 	// A move inside the declared spec changes the lockfile alone; list it
 	// once per lockfile and version, as the lockfiles guget writes list

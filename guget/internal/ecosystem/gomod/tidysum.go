@@ -81,6 +81,8 @@ type tidyRun struct {
 	g       *mvsGraph
 
 	mainPkgs []string
+	// dropped are the requirements the edit removed.
+	dropped []string
 
 	mu     sync.Mutex
 	goMods map[module.Version][]byte
@@ -88,17 +90,35 @@ type tidyRun struct {
 }
 
 // tidySum is go.sum as go mod tidy writes it for the module in dir whose
-// go.mod is data, from oldSum. A *tidyRefusal says what tidy would do
-// instead.
-func (a *Adapter) tidySum(ctx context.Context, dir string, data, oldSum []byte) ([]byte, error) {
+// go.mod is data, from oldSum. dropped are the requirements the edit
+// removed. A *tidyRefusal says what tidy would do instead.
+func (a *Adapter) tidySum(ctx context.Context, dir string, data, oldSum []byte, dropped []string) ([]byte, error) {
 	r, err := a.newTidyRun(dir, data)
 	if err != nil {
 		return nil, err
 	}
+	r.dropped = dropped
 	return r.run(ctx, oldSum)
 }
 
 func (a *Adapter) newTidyRun(dir string, data []byte) (*tidyRun, error) {
+	r, err := a.newGraphRun(dir, data, "guget writes go.sum")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(r.file.Ignore) > 0:
+		return nil, refuse("go.mod has ignore directives")
+	case fileExists(filepath.Join(dir, "vendor", "modules.txt")):
+		return nil, refuse("vendor/ is written by go mod vendor")
+	}
+	return r, nil
+}
+
+// newGraphRun is a tidyRun that only loads the module graph of the go.mod
+// data: one with a module line, a go line of 1.21 or later (what writes
+// the refusal names), and no replace or exclude directives.
+func (a *Adapter) newGraphRun(dir string, data []byte, what string) (*tidyRun, error) {
 	name := filepath.Join(dir, "go.mod")
 	f, err := modfile.Parse(name, data, nil)
 	if err != nil {
@@ -110,15 +130,11 @@ func (a *Adapter) newTidyRun(dir string, data []byte) (*tidyRun, error) {
 	case f.Go == nil:
 		return nil, refuse("go.mod has no go line")
 	case goversion.Compare("go"+f.Go.Version, "go1.21") < 0:
-		return nil, refuse("go.mod says go %s; guget writes go.sum for go 1.21 and later", f.Go.Version)
+		return nil, refuse("go.mod says go %s; %s for go 1.21 and later", f.Go.Version, what)
 	case len(f.Replace) > 0:
 		return nil, refuse("go.mod has replace directives")
 	case len(f.Exclude) > 0:
 		return nil, refuse("go.mod has exclude directives")
-	case len(f.Ignore) > 0:
-		return nil, refuse("go.mod has ignore directives")
-	case fileExists(filepath.Join(dir, "vendor", "modules.txt")):
-		return nil, refuse("vendor/ is written by go mod vendor")
 	}
 	r := &tidyRun{a: a, dir: dir, file: f, data: data, main: f.Module.Mod.Path, src: newModuleSource(a),
 		local: dirFiles{root: dir, isLocal: true}, rootVer: map[string]string{f.Module.Mod.Path: ""},
@@ -169,6 +185,9 @@ func (r *tidyRun) run(ctx context.Context, oldSum []byte) ([]byte, error) {
 		return nil, err
 	}
 	r.g = g
+	if err := r.checkDropped(); err != nil {
+		return nil, err
+	}
 	if err := r.checkGraph(ctx); err != nil {
 		return nil, err
 	}
@@ -179,6 +198,18 @@ func (r *tidyRun) run(ctx context.Context, oldSum []byte) ([]byte, error) {
 		return nil, err
 	}
 	return r.writeSum(ctx, oldSum)
+}
+
+// checkDropped refuses a removed requirement that another module of the
+// graph still requires: go get path@none would lower that module too,
+// which a removal of the line alone does not.
+func (r *tidyRun) checkDropped() error {
+	for _, p := range r.dropped {
+		if v := selected(r.g, p); v != "none" {
+			return refuse("%s requires %s; go get %s@none would lower it", requirerOf(r.g, r.main, module.Version{Path: p, Version: v}), p, p)
+		}
+	}
+	return nil
 }
 
 // checkGraph refuses a go.mod whose requirements tidy would raise: one the

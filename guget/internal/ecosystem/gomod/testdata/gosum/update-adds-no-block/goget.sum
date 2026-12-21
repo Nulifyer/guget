@@ -1,0 +1,4 @@
+example.com/f v1.1.0 h1:AE91K5zmk8AONnLQY7Lr05Uo4RsUFcqGGCxjGIIo19o=
+example.com/f v1.1.0/go.mod h1:x/gqUM/btiI5G8yDm7ZsIQeQsOIhTA018qHE3ZZUenk=
+example.com/x v1.0.0 h1:e6iAmMc9EX2WcfCmXeEcMGFvrGsoqlQvrJnOKt4czUY=
+example.com/x v1.0.0/go.mod h1:6zIE16KqH3CtlJyqhWAYSDWFutmJWl1SJX3ZyKSIbM0=

@@ -67,12 +67,14 @@ var planColumns = []cliColumn{{"OPERATION", "operation"}, {"PACKAGE", "package"}
 // property an update writes and the other packages it also sets, when an
 // update writes a property.
 func planColumnsFor(rows []nuget.PlanRow) []cliColumn {
-	for _, row := range rows {
-		if row.Property != "" {
-			return append(slices.Clone(planColumns), cliColumn{"PROPERTY", "property"}, cliColumn{"ALSO SETS", "sharedWith"})
-		}
+	columns := planColumns
+	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.Property != "" }) {
+		columns = append(slices.Clone(columns), cliColumn{"PROPERTY", "property"}, cliColumn{"ALSO SETS", "sharedWith"})
 	}
-	return planColumns
+	if slices.ContainsFunc(rows, func(row nuget.PlanRow) bool { return row.RaisedBy != "" }) {
+		columns = append(slices.Clone(columns), cliColumn{"RAISED BY", "raisedBy"})
+	}
+	return columns
 }
 
 // mutationPlan is a planned add, update, or remove in one ecosystem, as

@@ -53,6 +53,10 @@ type PlanRow struct {
 	// comma-separated.
 	Property   string `json:"property,omitempty"`
 	SharedWith string `json:"sharedWith,omitempty"`
+	// RaisedBy names the package whose update or add raises this
+	// declaration with it, as go get raises the requirements a new
+	// version needs.
+	RaisedBy string `json:"raisedBy,omitempty"`
 }
 
 // PinnedSkipOperation marks a plan row for an exact pin that a bulk update left

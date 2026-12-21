@@ -5,6 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -42,7 +45,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
-	after, err := a.tidySum(ctx, dir, data, before)
+	after, err := a.tidySum(ctx, dir, data, before, droppedRequires(gomod, data))
 	var refusal *tidyRefusal
 	if errors.As(err, &refusal) {
 		return edit.Change{}, nil, false, refusal.why, nil
@@ -68,4 +71,29 @@ func readThrough(changes []edit.Change, path string) ([]byte, error) {
 		}
 	}
 	return os.ReadFile(path)
+}
+
+// droppedRequires are the module paths the go.mod on disk at path
+// requires and data no longer does.
+func droppedRequires(path string, data []byte) []string {
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	was, err1 := modfile.Parse(path, old, keepVersion)
+	now, err2 := modfile.Parse(path, data, keepVersion)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	kept := map[string]bool{}
+	for _, r := range now.Require {
+		kept[r.Mod.Path] = true
+	}
+	var out []string
+	for _, r := range was.Require {
+		if !kept[r.Mod.Path] && !slices.Contains(out, r.Mod.Path) {
+			out = append(out, r.Mod.Path)
+		}
+	}
+	return out
 }

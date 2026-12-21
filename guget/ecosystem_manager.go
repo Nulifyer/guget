@@ -145,6 +145,7 @@ func (c *ecoChangePlan) addTo(p *ecoProject, changes []edit.Change, operation, n
 			op = "delete file" // a LibMan library's installed file
 		}
 		c.rows = append(c.rows, nuget.PlanRow{Operation: op, Package: name, Version: version, Path: change.Path})
+		c.rows = append(c.rows, raisedRows(p.adapter, change, name)...)
 	}
 	if !slices.Contains(c.touched, p) {
 		c.touched = append(c.touched, p)

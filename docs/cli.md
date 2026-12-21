@@ -880,6 +880,7 @@ Plan rows, in `changes`, have these fields:
 | `path` | File the operation edits: for `update lockfile`, the lockfile. |
 | `property` | For `update property`, the property that holds the version. Left out otherwise. |
 | `sharedWith` | For `update property`, the other packages of the project whose version that property also sets, separated by commas. Left out otherwise. |
+| `raisedBy` | For an `update version` or `add reference` row that the edit of another package makes too, that package: Go raises and adds the requirements a new version needs, as `go get` does. Left out otherwise. |
 
 The document also has `lockfilesBehind`, the projects whose lockfiles the
 command leaves behind; see

@@ -533,6 +533,21 @@ type LockWriter interface {
 	WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []LockMove) (change edit.Change, held []string, ok bool, why string, err error)
 }
 
+// Raiser is an Adapter whose edit of one package can raise or add other
+// declarations in the same change, as go get raises the requirements a new
+// version needs. The plan lists each one.
+type Raiser interface {
+	// Raised are the declarations change raises or adds besides name's.
+	Raised(change edit.Change, name string) []Raise
+}
+
+// Raise is a declaration an edit raises, or with Added adds, with another
+// package's.
+type Raise struct {
+	Name, Version string
+	Added         bool
+}
+
 // JointUpdater is an Adapter that can write several declarations of one
 // package in one project in a single change: a NuGet project that
 // defines the package once per group of target frameworks, each

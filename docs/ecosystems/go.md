@@ -331,7 +331,11 @@ to that block instead. The requirements are the same either way.
 
 `go get` itself writes a newly added module with `// indirect`, even when your
 code imports it, and `go mod tidy` removes the marker later. Guget writes the
-line `go mod tidy` would leave.
+line `go mod tidy` would leave. With no `// indirect` block, `go get` and
+`go mod tidy` leave the new line as a `require` statement of its own; Guget
+puts it in the direct block. The requirements are the same.
+
+An add, and a fix, raises the other requirements as an update does.
 
 A fix of a module that only other modules require (`guget update MODULE
 --version V`) adds it as `go get` does: with `// indirect`, sorted into the
@@ -371,7 +375,10 @@ its own, is imported.
 
 An `// indirect` requirement can be removed. If another module still needs
 it, the next restore lists it again as `// indirect`, at the version
-that module asks for.
+that module asks for. `go get path@none` would lower that module instead, so
+Guget leaves `go.sum` to the restore, as in `go.sum is left to restore:
+example.com/a requires example.com/b; go get example.com/b@none would lower
+it`.
 
 A `replace` in `go.work` is not a requirement. Guget refuses to remove it and
 suggests `go work edit -dropreplace=<path>`.
@@ -379,8 +386,42 @@ suggests `go work edit -dropreplace=<path>`.
 ## Update a module
 
 `u`, `a`, and `guget update` rewrite the version on the requirement's line,
-or the replacement version of a `go.work` `replace`, and change nothing else.
-`go.mod` names one exact version, so the version replaces the old one.
+or the replacement version of a `go.work` `replace`. `go.mod` names one exact
+version, so the version replaces the old one.
+
+In a `go.mod`, Guget writes the rest of what `go get path@version` writes,
+following the module's own graph, as with `GOWORK=off`:
+
+- Each requirement the new graph selects higher rises to that version, until
+  every requirement is the version minimal version selection picks. A raised
+  line keeps its place and its `// indirect`.
+- When the module has a package at its root, the module of each package that
+  package imports, directly or not, is required too when `go.mod` lacks it:
+  `// indirect`, in the last `// indirect` block, or on a `require` line of
+  its own when `go.mod` has no `// indirect` line.
+
+The status line names them, such as `raises golang.org/x/net to v0.30.0;
+adds golang.org/x/image v0.45.0`. The CLI plan has an `update version` or
+`add reference` row for each, with `raisedBy`.
+
+Guget edits only the module's own line, and leaves `go.sum` to the restore,
+when it cannot match `go get`:
+
+- a module of the new graph requires the module at a higher version, which
+  `go get` meets by lowering other modules;
+- an imported package is missing or ambiguous, which `go get` looks up or
+  fails on;
+- the `go` line is older than 1.21, or missing;
+- `go.mod` has `replace` or `exclude` directives;
+- a `go.mod` or module of the graph cannot be read.
+
+`go mod tidy` can still change what `go get` writes, for example dropping a
+requirement nothing needs any more. Guget then leaves `go.sum` to the
+restore, with tidy's reason.
+
+When the raised graph needs a newer `go` line, Guget writes the raises but
+not the `go` line, and leaves `go.sum` to the restore with
+`go.mod needs go raised to 1.23`.
 
 Guget offers the versions the go command would. `a` writes what
 `go get -u` and `go list -m -u` upgrade to:
@@ -501,7 +542,10 @@ v0.30.0`, when:
 
 - tidy would change `go.mod`: raise a requirement or the `go` line, add or
   drop one, change `// indirect`, or reformat the file. An added module no
-  `.go` file imports yet is one of these.
+  `.go` file imports yet is one of these. A requirement left lower after an
+  edit Guget could not match with `go get` (see
+  [Update a module](#update-a-module)) is another.
+- a removed module is still required by another module of the graph.
 - the `go` line is older than 1.21, or missing.
 - `go.mod` has `replace`, `exclude`, or `ignore` directives.
 - the module is vendored.

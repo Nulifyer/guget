@@ -33,7 +33,7 @@ import (
 // puts it. Every other byte is kept: the go command also reformats the
 // whole file, moves requirements between blocks, and re-sorts blocks, which
 // guget does not. WriteLock writes go.sum, or leaves it to Restore.
-func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
+func (a *Adapter) AddDependency(ctx context.Context, project ecosystem.Project, name, version, kind string) ([]edit.Change, error) {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
 	}
@@ -43,15 +43,16 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	if kind != KindRequire {
 		return nil, fmt.Errorf("Go modules have one kind of requirement, %q; the go command writes // indirect itself", KindRequire)
 	}
-	return addRequirement(project, name, version, false)
+	return a.addRequirement(ctx, project, name, version, false)
 }
 
 // addRequirement plans a new require line for name at version: a direct
 // one where AddDependency puts it, or with indirect, a // indirect line in
 // the last block of indirect requirements, as go get name@version writes a
 // module no package of the main module imports. Without such a statement
-// an indirect one goes where a direct one would.
-func addRequirement(project ecosystem.Project, name, version string, indirect bool) ([]edit.Change, error) {
+// an indirect one goes where a direct one would. What go get raises and
+// adds with the new one is written too (raise.go).
+func (a *Adapter) addRequirement(ctx context.Context, project ecosystem.Project, name, version string, indirect bool) ([]edit.Change, error) {
 	if filepath.Base(project.Manifest) != "go.mod" {
 		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
 	}
@@ -90,12 +91,20 @@ func addRequirement(project ecosystem.Project, name, version string, indirect bo
 		}
 	}
 
+	raised, err := a.withRaises(ctx, path, data, data, module.Version{Path: name, Version: version})
+	if err != nil {
+		return nil, err
+	}
+	if f, err = modfile.Parse(path, raised, keepVersion); err != nil {
+		return nil, err
+	}
+
 	tokens := []string{modfile.AutoQuote(name), version}
 	var after []byte
 	if stmt := lastIndirect(f); indirect && stmt != nil {
-		after = addToStatement(data, stmt, append(tokens, "// indirect"), newline(data))
+		after = addToStatement(raised, stmt, append(tokens, "// indirect"), newline(raised))
 	} else {
-		after = addRequire(data, f, tokens)
+		after = addRequire(raised, f, tokens)
 	}
 	change, err := edit.NewChange(path, data, after)
 	if err != nil {

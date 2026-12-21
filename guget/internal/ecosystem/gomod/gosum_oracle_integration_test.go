@@ -46,10 +46,17 @@ func TestRecordGoSumScenarios(t *testing.T) {
 // goTidy runs go mod tidy in dir, in a fresh module cache, against proxy.
 func goTidy(t *testing.T, dir, proxy string) (string, error) {
 	t.Helper()
+	return goShell(t, dir, proxy, "go mod tidy")
+}
+
+// goShell runs script with sh in dir, in a fresh module cache, against
+// proxy.
+func goShell(t *testing.T, dir, proxy, script string) (string, error) {
+	t.Helper()
 	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/work:Z", "-w", "/work",
 		"-e", "GOPROXY=" + proxy, "-e", "GOSUMDB=off", "-e", "GOFLAGS=-mod=mod", "-e", "GOTOOLCHAIN=local",
 		"-e", "GONOSUMDB=", "-e", "GOPRIVATE=", "-e", "GOMODCACHE=/tmp/modcache", "-e", "GOCACHE=/tmp/gocache",
-		goOracleImage, "go", "mod", "tidy"}
+		goOracleImage, "sh", "-c", script}
 	out, err := exec.Command("podman", argv...).CombinedOutput()
 	return string(out), err
 }
@@ -87,6 +94,14 @@ func recordSumScenario(t *testing.T, sc sumScenario, proxy string) {
 	}
 	save("before.mod", readFile(t, filepath.Join(dir, "go.mod")))
 	save("before.sum", readFile(t, filepath.Join(dir, "go.sum")))
+	if sc.goget != "" {
+		get := copyDir(t, dir)
+		if out, err := goShell(t, get, proxy, "go get "+sc.goget+" && go mod tidy"); err != nil {
+			save("goget-error.txt", out)
+		}
+		save("goget.mod", readFile(t, filepath.Join(get, "go.mod")))
+		save("goget.sum", readFile(t, filepath.Join(get, "go.sum")))
+	}
 
 	a := sumTestAdapter(t, proxy)
 	up := gugetEdit(t, a, sc, dir)

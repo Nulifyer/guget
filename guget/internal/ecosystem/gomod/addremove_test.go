@@ -132,7 +132,7 @@ func planOne(t *testing.T) func([]edit.Change, error) string {
 // golang.org/x/mod/modfile calls the go command makes, for every layout, go
 // version, and sort position.
 func TestAddDependencyMatchesGoCommand(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	for _, goVersion := range []string{"1.16", "1.21", "1.27"} {
 		for _, l := range layouts {
 			for _, path := range []string{"github.com/a/first", "github.com/c/middle", "github.com/zz/last"} {
@@ -167,7 +167,7 @@ func TestAddDependencyMatchesGoCommand(t *testing.T) {
 // TestRemoveDependencyMatchesGoCommand drops each requirement of every
 // layout and compares with `go mod edit -droprequire`.
 func TestRemoveDependencyMatchesGoCommand(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	extra := []struct{ name, body string }{
 		{"comment above a line", "require (\n\tgithub.com/b/b v1.0.0\n\t// Needed for X.\n\tgithub.com/d/d v1.0.0\n\tgithub.com/f/f v1.0.0\n)\n"},
 		{"block of two with comments", "require (\n\t// First.\n\tgithub.com/b/b v1.0.0 // b\n\t// Second.\n\tgithub.com/d/d v1.0.0 // d\n)\n\nexclude github.com/b/b v0.9.0\n"},
@@ -211,7 +211,7 @@ func TestRemoveDependencyMatchesGoCommand(t *testing.T) {
 }
 
 func TestAddDependencyKeepsBytes(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	tests := []struct{ name, before, after string }{
 		{"CRLF",
 			"module m\r\n\r\ngo 1.21\r\n\r\nrequire (\r\n\tgithub.com/b/b v1.0.0\r\n)\r\n",
@@ -241,7 +241,7 @@ func TestAddDependencyKeepsBytes(t *testing.T) {
 }
 
 func TestAddDependencyRefuses(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	dir := writeTree(t, map[string]string{
 		"go.mod":  "module example.com/m\n\ngo 1.21\n\nrequire github.com/b/b v1.0.0\n\nrequire github.com/i/i v1.0.0 // indirect\n",
 		"go.work": "go 1.21\n\nuse .\n",
@@ -281,7 +281,7 @@ func TestAddDependencyRefuses(t *testing.T) {
 }
 
 func TestRemoveDependencyKeepsBytes(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	before := "module m\r\n\r\ngo 1.21\r\n\r\nrequire (\r\n\tgithub.com/b/b v1.0.0 // keep\r\n\tgithub.com/d/d v1.0.0\r\n\tgithub.com/f/f v1.0.0\r\n)\r\n"
 	dir := writeTree(t, map[string]string{"go.mod": before})
 	project := loadOne(t, dir, "go.mod")
@@ -300,7 +300,7 @@ func TestRemoveDependencyKeepsBytes(t *testing.T) {
 }
 
 func TestRemoveDependencyRefusesWhileUsed(t *testing.T) {
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	gomod := "module example.com/m\n\ngo 1.24\n\ntool github.com/t/t/cmd/gen\n\nrequire (\n\tgithub.com/a/a v1.0.0\n\tgithub.com/a/a/sub v1.0.0\n\tgithub.com/t/t v1.0.0\n\tgithub.com/u/u v1.0.0\n\tgithub.com/v/v v1.0.0\n\tgithub.com/w/w v1.0.0\n)\n"
 	dir := writeTree(t, map[string]string{
 		"go.mod":                  gomod,
@@ -339,7 +339,7 @@ func TestRemoveDependencyRefusesGoWorkReplace(t *testing.T) {
 		"m/go.mod": "module example.com/m\n",
 	})
 	project := loadOne(t, dir, "go.work")
-	_, err := testAdapter(nil).RemoveDependency(context.Background(), project, 0)
+	_, err := offlineAdapter().RemoveDependency(context.Background(), project, 0)
 	if err == nil || !strings.Contains(err.Error(), "go work edit -dropreplace=github.com/x/y") {
 		t.Errorf("err = %v", err)
 	}
@@ -350,7 +350,7 @@ func TestRefreshCommandsFetchUnimportedChanges(t *testing.T) {
 		"go.mod":  "module example.com/m\n\ngo 1.21\n\nrequire (\n\tgithub.com/a/a v1.0.0\n\tgithub.com/n/n v1.2.0\n)\n",
 		"main.go": "package main\n\nimport _ \"github.com/a/a\"\n",
 	})
-	a := testAdapter(nil)
+	a := offlineAdapter()
 	project := loadOne(t, dir, "go.mod")
 	if project.Lockfile != "" {
 		t.Fatal("fixture has a go.sum")

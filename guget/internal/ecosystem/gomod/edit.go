@@ -17,8 +17,10 @@ import (
 
 // UpdateVersion rewrites the version token of project.Dependencies[index]
 // in place: its require line in a go.mod, or the replacement version of its
-// replace line in a go.work. Every other byte of the file is kept. Lock
-// pins the module at version, for WriteLock to write go.sum.
+// replace line in a go.work. In a go.mod it also writes what go get
+// raises and adds with it (raise.go). Every other byte of the file is
+// kept. Lock pins the module at version, for WriteLock to write
+// go.sum.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, project, index, version)
 	if err != nil {
@@ -89,6 +91,11 @@ func (a *Adapter) editVersion(ctx context.Context, project ecosystem.Project, in
 	after, err := replaceLastToken(before, lines[nth], version)
 	if err != nil {
 		return edit.Change{}, fmt.Errorf("%s: %w", owner, err)
+	}
+	if filepath.Base(owner) == "go.mod" {
+		if after, err = a.withRaises(ctx, owner, before, after, module.Version{Path: name, Version: version}); err != nil {
+			return edit.Change{}, err
+		}
 	}
 	return edit.NewChange(owner, before, after)
 }

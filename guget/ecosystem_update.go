@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/edit"
 	"github.com/nulifyer/guget/internal/logging"
 	"github.com/nulifyer/guget/internal/model"
@@ -595,6 +596,50 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 	}
 	logging.Info("%s", left)
 	return edit.Change{}, nil, left, nil
+}
+
+// raisedRows are the plan rows of the declarations change raises besides
+// name's (ecosystem.Raiser): an update version row each, raised by name.
+func raisedRows(adapter ecosystem.Adapter, change edit.Change, name string) []nuget.PlanRow {
+	raiser, ok := adapter.(ecosystem.Raiser)
+	if !ok || change.ReadOnly {
+		return nil
+	}
+	var rows []nuget.PlanRow
+	for _, r := range raiser.Raised(change, name) {
+		op := "update version"
+		if r.Added {
+			op = "add reference"
+		}
+		rows = append(rows, nuget.PlanRow{Operation: op, Package: r.Name, Version: r.Version, Path: change.Path, RaisedBy: name})
+	}
+	return rows
+}
+
+// raisesNote is the status's word for what changes raise or add besides
+// name's: "raises golang.org/x/net to v0.30.0; adds golang.org/x/image
+// v0.45.0", or "".
+func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) string {
+	var raised, added []string
+	for _, change := range changes {
+		for _, row := range raisedRows(adapter, change, name) {
+			if row.Operation == "add reference" {
+				if part := row.Package + " " + row.Version; !slices.Contains(added, part) {
+					added = append(added, part)
+				}
+			} else if part := row.Package + " to " + row.Version; !slices.Contains(raised, part) {
+				raised = append(raised, part)
+			}
+		}
+	}
+	var notes []string
+	if len(raised) > 0 {
+		notes = append(notes, "raises "+strings.Join(raised, ", "))
+	}
+	if len(added) > 0 {
+		notes = append(notes, "adds "+strings.Join(added, ", "))
+	}
+	return strings.Join(notes, "; ")
 }
 
 // lockNotesAt are notes, writeLockfile's notes about files, with each

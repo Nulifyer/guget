@@ -36,6 +36,11 @@ func testAdapter(env map[string]string) *Adapter {
 	return New(Options{Env: envOf(env)})
 }
 
+// offlineAdapter reaches no module proxy: an edit raises nothing.
+func offlineAdapter() *Adapter {
+	return testAdapter(map[string]string{"GOPROXY": "off"})
+}
+
 type depSummary struct {
 	Name, Kind, Spec, Resolved, Source string
 	Editable                           bool
