@@ -102,7 +102,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		if why := prunable(current, old, resolved); why != "" {
 			return edit.Change{}, nil, false, why, nil
 		}
-		if valid, why := stillValid(old, current, resolved); !valid || why != "" {
+		// Restore in locked mode runs with --force-evaluate, which
+		// rewrites a lock file it would keep.
+		if valid, why := stillValid(old, current, resolved); current.lockedMode || !valid || why != "" {
 			why = "it is not what guget resolves for the project"
 			if len(current.assumed) > 0 {
 				// An SDK target or a package's props may set what no file
@@ -127,13 +129,15 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if len(warnings) > 0 && next.warningsFail {
 		return edit.Change{}, nil, false, "restore would warn: " + warnings[0], nil
 	}
-	valid, why := stillValid(old, next, lock)
-	if why != "" {
-		return edit.Change{}, nil, false, why, nil
-	}
-	if valid {
-		// Restore keeps a lock file that still matches the project.
-		return edit.Change{}, nil, true, "", nil
+	if !next.lockedMode {
+		valid, why := stillValid(old, next, lock)
+		if why != "" {
+			return edit.Change{}, nil, false, why, nil
+		}
+		if valid {
+			// Restore keeps a lock file that still matches the project.
+			return edit.Change{}, nil, true, "", nil
+		}
 	}
 	if stale {
 		return edit.Change{}, nil, false, "it is out of date with the project", nil

@@ -100,7 +100,11 @@ func oracleRestore(t *testing.T, work, packages string, sc lockScenario) {
 func oracleRun(work, packages string, sc lockScenario) ([]byte, error) {
 	var script []string
 	for _, p := range sc.restoreProjects() {
-		script = append(script, "dotnet restore "+p)
+		command := "dotnet restore " + p
+		if sc.forceEvaluate {
+			command += " --force-evaluate"
+		}
+		script = append(script, command)
 	}
 	cmd := exec.Command("podman", "run", "--rm", "--network=host",
 		"-v", work+":/w:Z", "-v", packages+":/packages:Z", "-w", "/w",

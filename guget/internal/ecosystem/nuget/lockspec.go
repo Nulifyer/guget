@@ -33,6 +33,10 @@ type lockPlan struct {
 	// assumed are the properties conditions read as empty because no file
 	// sets them (msbuild.Evaluation.Assumed).
 	assumed []string
+	// lockedMode is set where RestoreLockedMode is true, or unknown: guget
+	// restores with --force-evaluate there (PlanRestore), which writes the
+	// lock file whether it is still valid or not.
+	lockedMode bool
 }
 
 // lockProject is one project of the graph as restore evaluates it: once,
@@ -79,6 +83,7 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 		return nil, why, err
 	}
 	base := root.base
+	lockedMode := false
 	// Restore uses an existing lock file unless the project turns it off,
 	// which fails (NU1005).
 	if text, known, set := base.Property("RestorePackagesWithLockFile"); set && strings.TrimSpace(text) != "" {
@@ -89,10 +94,18 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 			return nil, "RestorePackagesWithLockFile is false (NU1005)", nil
 		}
 	}
+	locked, known, set := base.Property("RestoreLockedMode")
+	env, inEnv := os.LookupEnv("RestoreLockedMode")
+	switch {
+	case set:
+		lockedMode = !known || strings.EqualFold(strings.TrimSpace(locked), "true")
+	case inEnv:
+		lockedMode = strings.EqualFold(strings.TrimSpace(env), "true")
+	}
 	if !base.CentralPackageManagementKnown {
 		return nil, "central package management needs MSBuild evaluation", nil
 	}
-	plan := &lockPlan{Spec: lockgraph.Spec{CentralManagement: base.CentralPackageManagement}}
+	plan := &lockPlan{Spec: lockgraph.Spec{CentralManagement: base.CentralPackageManagement}, lockedMode: lockedMode}
 	plan.ProjectID = func(name string) string {
 		if p := ev.byName(name); p != nil && sameName(strings.TrimSuffix(filepath.Base(p.path), filepath.Ext(p.path)), name) {
 			return strings.ToLower(name)

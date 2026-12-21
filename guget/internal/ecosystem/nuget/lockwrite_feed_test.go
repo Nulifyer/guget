@@ -215,6 +215,9 @@ type lockScenario struct {
 	// assets keeps the project section of each project.assets.json restore
 	// wrote before the edit, for the replay.
 	assets bool
+	// forceEvaluate restores with --force-evaluate, as guget does in
+	// locked mode.
+	forceEvaluate bool
 }
 
 const nugetConfig = `<?xml version="1.0" encoding="utf-8"?>
@@ -567,6 +570,22 @@ var lockScenarios = []lockScenario{
 		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
 	},
 	{
+		// In locked mode guget restores with --force-evaluate, which
+		// rewrites a lock file restore would keep.
+		name:     "locked-mode",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": projectWith("net11.0", locked, ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": projectWith("net11.0", locked, ref("Acme.Core", "1.0.0")),
+		},
+		restore:       []string{"app/app.csproj"},
+		lockfiles:     []string{"app/packages.lock.json"},
+		forceEvaluate: true,
+	},
+	{
 		// Dropping a project reference keeps the lock file valid.
 		name:     "remove-project-reference",
 		packages: with(acme, netstandard),
@@ -841,6 +860,8 @@ func conditionItems(a string) []string {
 		`<ProjectReference Include="../lib/lib.csproj" Condition="'$(TargetFramework)' == 'netstandard2.0'" />`,
 	}
 }
+
+const locked = "    <RestoreLockedMode>true</RestoreLockedMode>\n"
 
 const noPruning = "    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>\n"
 
