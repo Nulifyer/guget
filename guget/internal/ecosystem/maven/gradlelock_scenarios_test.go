@@ -379,6 +379,17 @@ var lockScenarios = []lockScenario{
 		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
 	},
 	{
+		// signing, maven-publish and application add no configurations
+		// Gradle locks.
+		name: "publishing-plugins",
+		repo: lockBase,
+		files: map[string]string{"settings.gradle": groovySettings,
+			"build.gradle": strings.Replace(groovyBuild("java", "implementation 'com.ex:alpha:1.0'"), "    id 'java'\n", "    id 'java'\n    id 'maven-publish'\n    id 'signing'\n    id 'application'\n", 1)},
+		after:  map[string]string{"build.gradle": strings.Replace(groovyBuild("java", "implementation 'com.ex:alpha:1.1'"), "    id 'java'\n", "    id 'java'\n    id 'maven-publish'\n    id 'signing'\n    id 'application'\n", 1)},
+		update: []string{"com.ex:alpha"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.1"}},
+	},
+	{
 		name:   "jvm-target",
 		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21"))...),
 		files:  groovyJava("\njava {\n    sourceCompatibility = JavaVersion.VERSION_11\n    targetCompatibility = JavaVersion.VERSION_11\n}\n", "implementation 'com.ex:alpha:1.0'"),
@@ -402,9 +413,9 @@ var lockScenarios = []lockScenario{
 		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'")},
 		update: []string{"com.ex:jv"},
 		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
-		// Gradle 8 runs on Java 8 and later.
+		// Gradle 7 and 8 run on Java 8 and later.
 		refuse:   "com.ex:jv:1.0 has variants for Java 11",
-		refuseIn: []string{"8.14.3"},
+		refuseIn: []string{"8.14.3", "7.6.4"},
 	},
 	{
 		name:   "jvm-too-new",

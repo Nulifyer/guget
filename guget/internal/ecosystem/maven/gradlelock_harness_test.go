@@ -26,7 +26,7 @@ import (
 // through WriteLock and wants lock1 byte for byte, or a refusal.
 
 // oracleGradleVersions are the Gradle versions the oracle records.
-var oracleGradleVersions = []string{"9.9.4", "9.0.0", "8.14.3"}
+var oracleGradleVersions = []string{"9.9.4", "9.0.0", "8.14.3", "7.6.4"}
 
 // lockModule is one module version the fake repository publishes: a POM
 // whose body follows the coordinates, and Gradle Module Metadata when

@@ -152,7 +152,8 @@ func TestGradleLockRefusals(t *testing.T) {
 		why                 string
 	}{
 		{"edited lock", "9.9.4", strings.Replace(string(golden), "com.ex:beta:1.0", "com.ex:beta:0.9", 1), sc.moves, "guget's resolution of compileClasspath differs from it"},
-		{"Gradle 7", "7.6.4", string(golden), sc.moves, "guget writes the lockfiles of Gradle 8 and 9, not 7.6.4"},
+		{"Gradle 7.5", "7.5.1", string(golden), sc.moves, "guget writes the lockfiles of Gradle 7.6 to 9, not 7.5.1"},
+		{"Gradle 10", "10.0.0", string(golden), sc.moves, "guget writes the lockfiles of Gradle 7.6 to 9, not 10.0.0"},
 		{"pre-release", "9.10.0-rc-1", string(golden), sc.moves, "Gradle 9.10.0-rc-1 is a pre-release"},
 		{"move held", "9.9.4", string(golden), []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.2"}}, "Gradle would lock com.ex:alpha at 1.1"},
 		{"plugin move", "9.9.4", string(golden), []ecosystem.LockMove{{Name: "java", Version: "1"}}, "plugin java moves"},

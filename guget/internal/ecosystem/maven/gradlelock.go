@@ -136,17 +136,26 @@ func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, c := range lock.confs {
-		if _, ok := lockConfNamed(c); !ok {
-			return nil, nil, refuse("it locks %s, which guget does not resolve", c)
-		}
-	}
-	if newIn.lockAll && len(lock.confs) != len(javaLockConfs) {
-		return nil, nil, refuse("it lacks configurations lockAllConfigurations locks")
-	}
 	gradleVersion, err := wrapperVersion(ref.dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	confs := len(javaLockConfs)
+	for _, c := range lock.confs {
+		if _, ok := lockConfNamed(c); ok {
+			continue
+		}
+		// Gradle 7 locks the signing plugin's signatures, which holds no
+		// dependencies: one declared there is refused as a configuration
+		// guget does not resolve.
+		if c == signaturesConf && gradleCompare(gradleVersion, "8") < 0 && oldIn.signing && newIn.signing && len(lock.entries[c]) == 0 {
+			confs++
+			continue
+		}
+		return nil, nil, refuse("it locks %s, which guget does not resolve", c)
+	}
+	if newIn.lockAll && len(lock.confs) != confs {
+		return nil, nil, refuse("it lacks configurations lockAllConfigurations locks")
 	}
 	minJVM := 17
 	if gradleCompare(gradleVersion, "9") < 0 {
@@ -214,7 +223,11 @@ func (lr *lockResolver) resolveAll(ctx context.Context, lock *gradleLock, decls 
 	results := make([]map[string]string, len(lock.confs))
 	var wg sync.WaitGroup
 	for i, name := range lock.confs {
-		conf, _ := lockConfNamed(name)
+		conf, ok := lockConfNamed(name)
+		if !ok {
+			results[i] = map[string]string{} // signatures
+			continue
+		}
 		var roots []lockEdge
 		for _, d := range decls {
 			if slices.Contains(conf.from, d.conf) {
@@ -385,8 +398,10 @@ func gradleLockHeader(version, path string) []string {
 var wrapperDistribution = regexp.MustCompile(`(?m)^\s*distributionUrl\s*[=:].*?gradle-([0-9][0-9A-Za-z.\-]*?)-(?:bin|all)\.zip\s*$`)
 
 // wrapperVersion is the Gradle version the build's wrapper runs, which
-// decides the lockfile's header. The writer covers Gradle 8 and 9, and
-// refuses a build without a wrapper.
+// decides the lockfile's header. The writer covers Gradle 7.6 to 9, and
+// refuses a build without a wrapper. Before 7.6, Gradle resolves differently
+// (catalogs need a feature preview before 7.4, and options.release on
+// compileJava reaches the test classpaths in 7.0).
 func wrapperVersion(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "gradle", "wrapper", "gradle-wrapper.properties"))
 	if err != nil {
@@ -400,8 +415,8 @@ func wrapperVersion(dir string) (string, error) {
 	switch {
 	case strings.Contains(v, "-"):
 		return "", refuse("Gradle %s is a pre-release", v)
-	case gradleCompare(v, "8") < 0 || gradleCompare(v, "10") >= 0:
-		return "", refuse("guget writes the lockfiles of Gradle 8 and 9, not %s", v)
+	case gradleCompare(v, "7.6") < 0 || gradleCompare(v, "10") >= 0:
+		return "", refuse("guget writes the lockfiles of Gradle 7.6 to 9, not %s", v)
 	}
 	return v, nil
 }
@@ -457,7 +472,12 @@ type lockInputs struct {
 	buildLogic []string
 	jvm        int
 	lockAll    bool
+	signing    bool
 }
+
+// signaturesConf is the signing plugin's configuration, which Gradle 7
+// locks.
+const signaturesConf = "signatures"
 
 // corePlugins are the plugins the writer knows the configurations of:
 // Gradle's Java plugins, plugins that add no dependencies, and the code
@@ -636,6 +656,7 @@ func (a *Adapter) gradleLockInputs(project ecosystem.Project, ref gradleRef, rea
 			return nil, refuse("plugin %s can change dependency resolution", id)
 		}
 		java = java || strings.TrimPrefix(id, "org.gradle.") == "java" || strings.TrimPrefix(id, "org.gradle.") == "java-library"
+		in.signing = in.signing || strings.TrimPrefix(id, "org.gradle.") == "signing"
 	}
 	if settings != nil {
 		for _, d := range settings.decls() {

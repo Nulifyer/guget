@@ -25,11 +25,15 @@ func TestRecordGradleLocks(t *testing.T) {
 		t.Skip("podman is not installed")
 	}
 	only := os.Getenv("GUGET_ORACLE_ONLY")
+	versions := oracleGradleVersions
+	if v := os.Getenv("GUGET_ORACLE_GRADLE"); v != "" {
+		versions = strings.Split(v, ",")
+	}
 	for _, sc := range lockScenarios {
 		if only != "" && !strings.Contains(sc.name, only) {
 			continue
 		}
-		for _, version := range oracleGradleVersions {
+		for _, version := range versions {
 			t.Run(sc.name+"/"+version, func(t *testing.T) {
 				t.Parallel()
 				recordGradleLock(t, sc, version)
@@ -102,13 +106,20 @@ func runGradle(dir, version, task string, args ...string) ([]byte, error) {
 		argv = append(argv, "--mount", "type=image,source=docker.io/library/eclipse-temurin:"+jdk+"-jdk,destination=/jdk"+jdk)
 		paths = append(paths, "/jdk"+jdk+"/opt/java/openjdk")
 	}
-	argv = append(argv, "docker.io/library/gradle:"+version+"-jdk21", "gradle", "-q", "--no-daemon", "--console=plain",
+	jdk := "jdk21"
+	switch {
+	case gradleCompare(version, "7.3") < 0:
+		jdk = "jdk11" // Gradle 7.0 to 7.2 run on Java 16 at most
+	case gradleCompare(version, "8") < 0:
+		jdk = "jdk17" // Gradle 7 does not run on Java 21
+	}
+	argv = append(argv, "docker.io/library/gradle:"+version+"-"+jdk, "gradle", "-q", "--no-daemon", "--console=plain",
 		"-Porg.gradle.java.installations.paths="+strings.Join(paths, ","), "-Porg.gradle.java.installations.auto-download=false", task)
 	return exec.Command("podman", append(argv, args...)...).CombinedOutput()
 }
 
-// oracleToolchains are the JDKs besides Gradle's own 21.
-var oracleToolchains = []string{"8", "11", "17", "25"}
+// oracleToolchains are the JDKs besides the one Gradle runs on.
+var oracleToolchains = []string{"8", "11", "17", "21", "25"}
 
 func writeGolden(t *testing.T, path string, data []byte) {
 	t.Helper()

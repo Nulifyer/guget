@@ -554,7 +554,7 @@ root project may also have a `settings-gradle.lockfile`.
 An update, add, or remove, and the constraint `guget update` adds for a
 vulnerable transitive module, write `gradle.lockfile` too, as
 `./gradlew dependencies --update-locks` with the changed modules would
-write it. Guget resolves each locked configuration as Gradle 8 and 9 do,
+write it. Guget resolves each locked configuration as Gradle 7.6 to 9 do,
 from POMs and Gradle Module Metadata, and runs no Gradle. An update inside
 a dynamic version or range changes only the lockfile. Guget never creates
 a lockfile.
@@ -563,7 +563,7 @@ Guget covers a project that applies `java` or `java-library`, with plain
 coordinates in Groovy or the Kotlin DSL, version catalogs, `platform()`
 BOMs, and `constraints { }`. It leaves the lockfile to the restore when:
 
-- the build has no wrapper naming Gradle 8 or 9;
+- the build has no wrapper naming Gradle 7.6 to 9;
 - it applies a plugin other than `java`, `java-library`, `application`,
   `maven-publish`, `signing`, `idea`, `eclipse`, `base`, `checkstyle`,
   `pmd`, and `jacoco`, or the build has `buildSrc`, included builds,
