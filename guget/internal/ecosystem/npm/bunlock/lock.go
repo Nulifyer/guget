@@ -123,6 +123,9 @@ type Lockfile struct {
 	Version       int
 	ConfigVersion int
 	Workspaces    []*WorkspaceEntry
+	// Trusted is trustedDependencies as bun.lock lists it; nil for none,
+	// empty for "[]".
+	Trusted []string
 	// Keys are the packages object's keys in order, with the package
 	// each holds.
 	Keys     []string
@@ -202,7 +205,7 @@ func Parse(data []byte) (*Lockfile, error) {
 	l := &Lockfile{Packages: map[string]*Package{}}
 	for _, key := range doc.Keys() {
 		switch key {
-		case "lockfileVersion", "configVersion", "workspaces", "packages":
+		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies":
 		default:
 			return nil, unsupported("bun.lock has %s", key)
 		}
@@ -228,6 +231,15 @@ func Parse(data []byte) (*Lockfile, error) {
 			return nil, err
 		}
 		l.Workspaces = append(l.Workspaces, w)
+	}
+	if doc.Has("trustedDependencies") {
+		l.Trusted, err = stringList(doc.Get("trustedDependencies"))
+		if err != nil {
+			return nil, err
+		}
+		if l.Trusted == nil {
+			l.Trusted = []string{}
+		}
 	}
 	pkgs := doc.Obj("packages")
 	if pkgs == nil {

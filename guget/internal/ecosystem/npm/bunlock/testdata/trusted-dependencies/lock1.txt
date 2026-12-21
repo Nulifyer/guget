@@ -1,0 +1,102 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "pd-xxxx": "^1.0.0",
+        "pe-xxxxxx": "^1.0.0",
+        "pf-xxxxxxxxx": "^1.0.0",
+        "pg-xxxxxxxxxxxx": "^1.0.0",
+        "ph-xxxxxxxxxxxxxx": "^1.0.0",
+        "pi-xxxxxxxxxxxxxxxx": "^1.0.0",
+        "pj-xxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pk-xxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pl-xxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "^1.0.0",
+        "q": "^1.0.0",
+        "qrs": "^1.0.0",
+      },
+    },
+  },
+  "trustedDependencies": [
+    "ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pg-xxxxxxxxxxxx",
+    "pe-xxxxxx",
+    "pd-xxxx",
+    "pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pi-xxxxxxxxxxxxxxxx",
+    "po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "ph-xxxxxxxxxxxxxx",
+    "pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "q",
+    "pf-xxxxxxxxx",
+    "qrs",
+    "pj-xxxxxxxxxxxxxxxxx",
+    "pl-xxxxxxxxxxxxxxxxxxxxxxxx",
+    "pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "pk-xxxxxxxxxxxxxxxxxxxxx",
+    "pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  ],
+  "packages": {
+    "pd-xxxx": ["pd-xxxx@1.0.0", "http://registry.test/pd-xxxx/-/pd-xxxx-1.0.0.tgz", {}, "sha512-LcFSJ8ZGMHHEdau4KeCfw3H21a0+bW+oKxMlbxOhXlYP6bv9ROoAasWCxux2YeBwfsaGyWaP1QsBRbJ+baYLLw=="],
+
+    "pe-xxxxxx": ["pe-xxxxxx@1.0.0", "http://registry.test/pe-xxxxxx/-/pe-xxxxxx-1.0.0.tgz", {}, "sha512-gi2Fsyh7qtBnIpzfvNYCYVj2xB212avrDlRrug9SGRuv3mfig3Vk9BgJGq+glG2s9DTLRk2L6YnUnTeFisPoRQ=="],
+
+    "pf-xxxxxxxxx": ["pf-xxxxxxxxx@1.0.0", "http://registry.test/pf-xxxxxxxxx/-/pf-xxxxxxxxx-1.0.0.tgz", {}, "sha512-g69H49OGSncEaa8ZtnMXMZawlwShac0Y9RVaFA/BB/s3kRCp4EIjz0SPy7gTBVM7yia4RRLMA0egfQTi01v/gQ=="],
+
+    "pg-xxxxxxxxxxxx": ["pg-xxxxxxxxxxxx@1.0.0", "http://registry.test/pg-xxxxxxxxxxxx/-/pg-xxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-ITJ5SomQf5ogP3F9ZlBwd+b6J4IxwgDeZTNK2IXBv04Sy/cvwTT+FsPnqRAxk+L/8oBMQ2PRCezEw3nn/IrbvQ=="],
+
+    "ph-xxxxxxxxxxxxxx": ["ph-xxxxxxxxxxxxxx@1.0.0", "http://registry.test/ph-xxxxxxxxxxxxxx/-/ph-xxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-dHLpMkyEUL9EGntNM3NcOvyNKvBgE421lbpAm/1VptMYh0ClAEM6ZqUlWehG3HiLZ1w/4GU+q+f597onKY8FEA=="],
+
+    "pi-xxxxxxxxxxxxxxxx": ["pi-xxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pi-xxxxxxxxxxxxxxxx/-/pi-xxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-+BcAXqDD/iIa1C6BC+0Txke7C7UvfSzxGLcE1CC9MHP73/bQxvWYVcs6I9tBX8jnhVVFdC07mWFstx8N+ef2HQ=="],
+
+    "pj-xxxxxxxxxxxxxxxxx": ["pj-xxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pj-xxxxxxxxxxxxxxxxx/-/pj-xxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-Pf1kQmIpOh9tqWJDq5JDeel0WofH8uzjVoG/p34VLvwWCPTGDJoCUWhGCScrmEHZvO7U2SlZ5JYqIQWwQ2ggTg=="],
+
+    "pk-xxxxxxxxxxxxxxxxxxxxx": ["pk-xxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pk-xxxxxxxxxxxxxxxxxxxxx/-/pk-xxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-JubLcjh22cI4XUL0lo3CIyk5nifDB6eUzoSlEsWdux6g1tbUM6C6yf+cP1m+XlCwVm7Nit8w4k+oAJcGzWxIPA=="],
+
+    "pl-xxxxxxxxxxxxxxxxxxxxxxxx": ["pl-xxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pl-xxxxxxxxxxxxxxxxxxxxxxxx/-/pl-xxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-66imFO6sHC11T4iOUiIjOVac2mcLxYM+UUBWBbSjZHu2dV8q7glCl46UqDhLZqhP023rEu6nymG5bLqI805vMw=="],
+
+    "pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pm-xxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-ekXI53UWsoJuTg69OSoALgHcvUuZ4aT3YK0b4KpHib+ZVo1MVSbL4QGvjpCEq2lRoSGVK+Z0WKqUCmQGpmn72w=="],
+
+    "pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pn-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-NkzWn7LpPcPNkPSzQOD44e+GDLBbzT57Kr7BNre2tWt/q+yA4GITBksjFSG50pPDkqpUKk6vDCUBts9jBHZgAQ=="],
+
+    "po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/po-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-J3exWLmSuglvQuDCbxv70GC12UZu4JDsRe4mdftD9uNyMhzonEnbFgAmg5Rv3a7rg7AOKe/xpl6PN6YF9aDgVA=="],
+
+    "pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pp-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-3NT3NTYICLM5zx4tnIav8X02kGfUI3XwOTJiB2RIT2/KFLXjvTI+nt1fAWNsUrpayrTji7UDc2juUGaBSYxY/A=="],
+
+    "pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pq-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-dOXDykJvELB51fjP3Dw4yPZtWL9h1oYBVT2tMuoE6l+a99AZplvk6mD4lynj9STnl3vuZxPOFc0E/YtjUucTyA=="],
+
+    "pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-ks7qAymq74m73isvv8jEyrOy64JpIzH+0NezV+qJ8XCdwZiUEn/glwo0Ky2ralibIAP4oH4PGzR3dPpD2d5tww=="],
+
+    "ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/ps-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-uu1w3hyZTbKBP0RS5+IH2YQDE7xsXyaf57ppAH77uBLCRbMtUOoae+9ENfSqWawRTx6UqserG8SCt5wHl+s6hQ=="],
+
+    "pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pt-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-d+w1j2epxALk5gWEZCCU9ZTfETGvYPN52DJREXxx8rEak8J7/SID0j1knpm7GNRpNtKvucKV6gWla6rROl8w1w=="],
+
+    "pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pu-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-im3GQwuHN9qsVfuU4epQ45IIEC2o6+ZWjq9LZduKmGS/PLmEUxGdf38dN7LusYp7uxSoT42QUV03VYr7NRad3A=="],
+
+    "pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pv-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-9PaiWzsYZ1qNlmE5xw2IabgOq7trt/Vnyh9bMFXEsZOgKw+aCdKApyu3OUgURkm3KB8ZjF6DPUdGQvNTkiuUHA=="],
+
+    "pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": ["pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0", "http://registry.test/pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/-/pw-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-1.0.0.tgz", {}, "sha512-Cwsgoz9YFoZcEgTEsG9azXhxKUp7E4KtkOjYODRY/TM+1Q6XJwWsv8omWaPaTPNL9/wtwCtU4aAEflBBFdF/Sw=="],
+
+    "q": ["q@1.0.0", "http://registry.test/q/-/q-1.0.0.tgz", {}, "sha512-7q/1qMWfQOsCYXzXuKRn9qXEWGnStFz4JkJ5BT9nKoewl5PudNg2Y/6Fxhj/FNeWnX+Cr2oW4RxnX/rkEQ99tg=="],
+
+    "qrs": ["qrs@1.0.0", "http://registry.test/qrs/-/qrs-1.0.0.tgz", {}, "sha512-XNPcMW591idcuaP3mwPWIUY57gZQtbgXQ1VkID2nq1Don1P6UfemUVFU1bk8rQFtqA/KfKTM002v5JOguCKCNA=="],
+  }
+}

@@ -55,8 +55,9 @@ func recordings(t *testing.T, sc scenario) []recorded {
 }
 
 // bunImageTags are the releases besides bun 1.4.5 that recorded
-// scenarios (oracle_integration_test.go's bunImages).
-var bunImageTags = []string{"1.3.14-alpine"}
+// scenarios (oracle_integration_test.go's bunImages). bun 1.5.0 wrote
+// every scenario as 1.4.5 did, so it has no files of its own.
+var bunImageTags = []string{"1.3.14-alpine", "1.5.0-alpine"}
 
 func members(sc scenario, after bool) map[string][]byte {
 	out := map[string][]byte{}
@@ -107,17 +108,18 @@ func TestScenariosMatchBun(t *testing.T) {
 					}
 					return
 				}
-				if errors.Is(err, ErrUnsupported) && sc.refused != "" {
-					if !strings.Contains(err.Error(), sc.refused) {
-						t.Fatalf("%s: refused with %v, want %q", rec.tag, err, sc.refused)
+				refused := sc.refusal(rec.release)
+				if errors.Is(err, ErrUnsupported) && refused != "" {
+					if !strings.Contains(err.Error(), refused) {
+						t.Fatalf("%s: refused with %v, want %q", rec.tag, err, refused)
 					}
 					continue
 				}
 				if err != nil {
 					t.Fatalf("%s: %v", rec.tag, err)
 				}
-				if sc.refused != "" {
-					t.Fatalf("%s: wrote a lockfile, want refusal %q", rec.tag, sc.refused)
+				if refused != "" {
+					t.Fatalf("%s: wrote a lockfile, want refusal %q", rec.tag, refused)
 				}
 				if string(res.Lockfile) != rec.lock1 {
 					t.Errorf("%s: differs from bun:\n%s", rec.tag, lineDiff(rec.lock1, string(res.Lockfile)))

@@ -410,6 +410,21 @@ func (l *Lockfile) Write() []byte {
 	w.s("\n")
 	w.dec()
 	w.s("},\n")
+	if l.Trusted != nil {
+		w.writeIndent()
+		if len(l.Trusted) == 0 {
+			w.s("\"trustedDependencies\": [],\n")
+		} else {
+			w.s("\"trustedDependencies\": [\n")
+			w.indent++
+			for _, n := range l.Trusted {
+				w.writeIndent()
+				w.s(q(n) + ",\n")
+			}
+			w.dec()
+			w.s("],\n")
+		}
+	}
 	w.writeIndent()
 	w.s(`"packages": {`)
 	for i, key := range l.Keys {
@@ -464,6 +479,9 @@ func (l *Lockfile) checkPlain() error {
 				return err
 			}
 		}
+	}
+	if err := check(l.Trusted...); err != nil {
+		return err
 	}
 	for _, key := range l.Keys {
 		p := l.Packages[key]

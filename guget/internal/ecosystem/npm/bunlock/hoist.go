@@ -39,6 +39,9 @@ type hoister struct {
 	root  *node
 	trees []*tree
 	queue []fill
+	// peerRows are the peer rows placed in a folder of their own: no
+	// copy above served them.
+	peerRows []row
 }
 
 // sortedRows is a package's dependencies in the order bun hoists them:
@@ -107,6 +110,9 @@ func (h *hoister) subtree(parent int, edge *row) {
 		}
 		dest := h.trees[at]
 		dest.rows = append(dest.rows, r)
+		if r.dep().Behavior&Peer != 0 {
+			h.peerRows = append(h.peerRows, r)
+		}
 		if _, exists := dest.placed[r.dep().Name]; !exists {
 			dest.placed[r.dep().Name] = r
 		}
@@ -121,7 +127,7 @@ func (h *hoister) subtree(parent int, edge *row) {
 
 const dependencyLoop = -1
 
-// hoist is bun's hoistDependency without peers and bundles: the folder
+// hoist is bun's hoistDependency without peer probes and bundles: the folder
 // to place row in (ok), or none when the name is already there with the
 // same package. A folder with another package of the name stops the walk
 // up, and the row stays in its own package's folder.
@@ -134,6 +140,11 @@ func (h *hoister) hoist(self int, r row, owner *node, asDefined bool) (int, bool
 		}
 		if placed.owner == owner {
 			// The same package lists the name in another group.
+			return 0, false
+		}
+		// A peer shares a copy in its range, and any copy the root
+		// itself depends on.
+		if d := r.dep(); d.Behavior&Peer != 0 && (placed.owner == h.root || inRange(d, placed.target())) {
 			return 0, false
 		}
 		return dependencyLoop, true
@@ -150,7 +161,7 @@ func (h *hoister) hoist(self int, r row, owner *node, asDefined bool) (int, bool
 // hoist lays the graph out in folders as bun's tree builder does and
 // fills out's packages in bun's order: by folder depth and path, then by
 // name.
-func (g *graph) hoist(out *Lockfile) error {
+func (g *graph) hoist(out *Lockfile) (*hoister, error) {
 	h := &hoister{root: g.root}
 	h.subtree(-1, nil)
 	for len(h.queue) > 0 {
@@ -175,11 +186,20 @@ func (g *graph) hoist(out *Lockfile) error {
 				key = t.path + "/" + key
 			}
 			if _, dup := out.Packages[key]; dup {
-				return unsupported("two packages at %s", key)
+				return nil, unsupported("two packages at %s", key)
 			}
 			out.Keys = append(out.Keys, key)
 			out.Packages[key] = r.target().pkg
 		}
 	}
-	return nil
+	return h, nil
+}
+
+// inRange reports whether registry package n satisfies d's range.
+func inRange(d Dep, n *node) bool {
+	if n == nil || n.pkg == nil || n.pkg.Workspace {
+		return false
+	}
+	r, ok := parseRange(d.Range)
+	return ok && r.Satisfies(n.semver)
 }

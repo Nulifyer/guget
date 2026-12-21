@@ -39,9 +39,9 @@ func writeBunLockb(_ context.Context, _ *Adapter, _ string, _ func(string) ([]by
 // writeBunLock writes bun.lock as bun install --lockfile-only would after
 // the edit (bunlock). It asks the registries bunfig.toml and .npmrc
 // configure for package documents and runs no bun. A version bun would
-// resolve differently from what guget can model (peer dependencies,
-// overrides, patches, catalogs, git or file dependencies, and the rest
-// bunlock lists) is left to bun.
+// resolve differently from what guget can model (a peer with several
+// copies, overrides, patches, catalogs, git or file dependencies, and the
+// rest bunlock lists) is left to bun.
 func writeBunLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	for _, m := range moves {
 		if m.Refresh {

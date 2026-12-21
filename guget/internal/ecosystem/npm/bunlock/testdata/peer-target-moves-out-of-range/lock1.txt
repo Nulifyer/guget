@@ -1,0 +1,18 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "host": "^2.0.0",
+        "plugin": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "host": ["host@2.0.0", "http://registry.test/host/-/host-2.0.0.tgz", {}, "sha512-X1FLZCawIazwQdXjjHxDaAK/0o+snpPsTjdyhXajfzQTCITlWTuwVcJZXFBHRd5blQCnY4ZemmWUQnHhBjMmGA=="],
+
+    "plugin": ["plugin@1.0.0", "http://registry.test/plugin/-/plugin-1.0.0.tgz", { "peerDependencies": { "host": "^1.0.0" } }, "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg=="],
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.0.0",
+        "nest": "1.0.0",
+        "t1": "1.0.0",
+        "t2": "1.0.0",
+        "t3": "1.0.0",
+        "t4": "1.0.0",
+        "t5": "1.0.0",
+        "t6": "1.0.0",
+      },
+    },
+  },
+  "trustedDependencies": [
+    "t4",
+    "t2",
+    "t1",
+    "t5",
+    "t3",
+    "t6",
+  ],
+  "packages": {
+    "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", {}, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "nest": ["nest@1.0.0", "http://registry.test/nest/-/nest-1.0.0.tgz", { "dependencies": { "t5": "^2.0.0" } }, "sha512-kpxfAlozSYvfOHLPETanigNU+o/6oNDZkD3Yc8O/QnqLZpHXQ7936A0xU2dp/v79/Bvl2DPICNRdRLzMBLfH8w=="],
+
+    "t1": ["t1@1.0.0", "http://registry.test/t1/-/t1-1.0.0.tgz", {}, "sha512-WUYgVR6KT7ZwJD12Nmbarb5PWKC7IzNjJo8MkewSDygqaw7DgNW/OxIAxfMPPnic+HY2t7+dg6qNJ4XlriZq8w=="],
+
+    "t2": ["t2@1.0.0", "http://registry.test/t2/-/t2-1.0.0.tgz", {}, "sha512-Ce27YHWp/bmdgus8p3ckA2WjvQH+t0loH1F9zwkL98iHWNoCGtJ9lw38DOt9m4eYO7FtInb7E3Xa8pL591ECFg=="],
+
+    "t3": ["t3@1.0.0", "http://registry.test/t3/-/t3-1.0.0.tgz", {}, "sha512-X/6ZOZZGWSJ2y4VQGLVD3OlLA2ab9gjQFgP72dffBx/zX2ns9eM60zLKQPEtnpzY2YWA6GZ65TOWGFOfgG9LuQ=="],
+
+    "t4": ["t4@1.0.0", "http://registry.test/t4/-/t4-1.0.0.tgz", {}, "sha512-LLIJYMDbIjgf2UOnO2bzhPHQpKCjFeK874H/fazD6ZxgfRywCERj97EJfrGDfHhzuktNhnxgc4bM72UkIznj3A=="],
+
+    "t5": ["t5@1.0.0", "http://registry.test/t5/-/t5-1.0.0.tgz", {}, "sha512-SmrO57wf924fYoj44QXvG68UWY7FzQtVBbMicOVVY8UIapLnFDp9xqoovSoIdvtw3aBsqXG+25kEFqPssganvA=="],
+
+    "t6": ["t6@1.0.0", "http://registry.test/t6/-/t6-1.0.0.tgz", {}, "sha512-kCTqTOc4Zs8FKJVEobN8m2ucF51hMJCiIIYgBAoxUqTJX4XtbK7Mtt1OTpHnrtQNkPgXWFhBCRmLnfvB0MFkMA=="],
+
+    "nest/t5": ["t5@2.0.0", "http://registry.test/t5/-/t5-2.0.0.tgz", {}, "sha512-I7m78KJCEHH7T9FpfqlAzyv7htQPyxlmxQJlT9/DZOJswOmvh6BFkqRam58vypuIcRzgGRxPasM654XYMosnRQ=="],
+  }
+}

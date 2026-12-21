@@ -535,7 +535,7 @@ the package manager would write it after the edit without installing:
 | --- | --- |
 | `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 10 and 11 |
-| `bun.lock` | `bun install --lockfile-only`, bun 1.3 and 1.4 |
+| `bun.lock` | `bun install --lockfile-only`, bun 1.3 to 1.5 |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
 | `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 to 4.19 |
 | `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json`; keeps jsr packages, remote modules, redirects, `deno.json` imports, and peers |
@@ -594,14 +594,15 @@ restore when:
   at a version the lockfile has, and a package's deprecation or `libc`
   changed since the lockfile was written.
 
-Guget follows the bun that `packageManager` names. Without one, a version
-2 `bun.lock` is bun 1.4's, and a version 1 lockfile is written only when
-both releases write the same. Guget leaves `bun.lock` to the restore for:
+Guget follows the bun that `packageManager` names; bun 1.5 writes as 1.4
+does. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
+lockfile is written only when both releases write the same. Guget leaves
+`bun.lock` to the restore for:
 
-- non-optional peer dependencies, or an optional peer the lockfile already
-  has;
-- `overrides`, patches, catalogs, `trustedDependencies`, or bundled
-  dependencies;
+- a peer whose name has more than one copy in the tree, or none for a new
+  package's peer;
+- a peer dependency that `package.json` adds or changes;
+- `overrides`, patches, catalogs, or bundled dependencies;
 - git, file, or tarball dependencies;
 - a release-age gate that holds a version back;
 - `bunfig.toml` install settings that change resolution;

@@ -224,6 +224,16 @@ type scenario struct {
 	// refused is part of the reason the builder must give for leaving
 	// stage 1 to bun.
 	refused string
+	// refusedFor is refused for one bun release ("1.3") only.
+	refusedFor map[string]string
+}
+
+// refusal is what the builder must refuse stage 1 with as release.
+func (s scenario) refusal(release string) string {
+	if r, ok := s.refusedFor[release]; ok {
+		return r
+	}
+	return s.refused
 }
 
 func (s scenario) workspaceDirs() []string {

@@ -24,8 +24,8 @@ type Input struct {
 	Members map[string][]byte
 	// Pins are the versions the edit meant to reach, for Held.
 	Pins map[string]string
-	// Release is the bun release to write as, "1.3" or "1.4"; empty
-	// takes it from package.json's packageManager or the lockfile.
+	// Release is the bun release to write as, "1.3" or "1.4" (also 1.5);
+	// empty takes it from package.json's packageManager or the lockfile.
 	Release string
 }
 
@@ -37,7 +37,7 @@ const (
 	// shared with a moved direct dependency, latest even when deprecated,
 	// and no hasInstallScript or libc in a package's entry.
 	bun13 release = iota
-	// bun14 is bun 1.4.
+	// bun14 is bun 1.4 and 1.5.
 	bun14
 )
 
@@ -202,15 +202,15 @@ func load(l *Lockfile) (*graph, error) {
 				// name already in the tree (checkOptionalPeers).
 				continue
 			}
-			if d.Behavior&Peer != 0 {
-				return unsupported("%s has a peer dependency on %s", n.label(), d.Name)
-			}
 			if d.Behavior&Workspace != 0 {
 				res[i] = g.members[strings.TrimPrefix(d.Range, "workspace:")]
 				continue
 			}
 			res[i] = lookup(keys, key, d.Name)
 			if res[i] == nil && d.Behavior&Optional == 0 {
+				if d.Behavior&Peer != 0 {
+					return unsupported("bun.lock does not resolve %s's peer %s", n.label(), d.Name)
+				}
 				return unsupported("bun.lock does not resolve %s's dependency on %s", n.label(), d.Name)
 			}
 		}
@@ -268,7 +268,7 @@ func manifestDeps(o *arbor.Object, what string) ([]Dep, error) {
 	if meta := o.Obj("peerDependenciesMeta"); meta != nil && meta.Len() > 0 {
 		return nil, unsupported("%s has peerDependenciesMeta", what)
 	}
-	for _, k := range []string{"overrides", "resolutions", "patchedDependencies", "catalog", "catalogs", "trustedDependencies", "bundleDependencies", "bundledDependencies"} {
+	for _, k := range []string{"overrides", "resolutions", "patchedDependencies", "catalog", "catalogs", "bundleDependencies", "bundledDependencies"} {
 		if o.Has(k) {
 			return nil, unsupported("%s has %s", what, k)
 		}
@@ -408,11 +408,6 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 	}
 	if m.Bundled {
 		return nil, unsupported("%s@%s bundles dependencies", d.Name, m.Version)
-	}
-	for _, dep := range m.Info.Deps {
-		if dep.Behavior&Peer != 0 && !dep.Behavior.isOptionalPeer() {
-			return nil, unsupported("%s@%s has a peer dependency on %s", d.Name, m.Version, dep.Name)
-		}
 	}
 	url := m.Tarball
 	if under(url, npmRegistry) {
@@ -584,10 +579,14 @@ func releases(in Input, l *Lockfile) ([]release, error) {
 				return nil, unsupported("packageManager names bun %s", pm)
 			}
 			name = fmt.Sprintf("%d.%d", v.Major, v.Minor)
-			if name != "1.3" && name != "1.4" {
-				return nil, unsupported("packageManager names bun %s; guget writes bun.lock as bun 1.3 and 1.4 do", pm)
+			if name != "1.3" && name != "1.4" && name != "1.5" {
+				return nil, unsupported("packageManager names bun %s; guget writes bun.lock as bun 1.3 to 1.5 do", pm)
 			}
 		}
+	}
+	if name == "1.5" {
+		// bun 1.5 resolves and writes bun.lock as 1.4 does.
+		name = "1.4"
 	}
 	switch {
 	case name == "1.3" && l.Version >= 2:
@@ -621,6 +620,10 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err != nil {
 		return nil, err
 	}
+	trust := &trusted{}
+	if err := trust.add(rootPkg, "package.json"); err != nil {
+		return nil, err
+	}
 	// bun keeps the root's name as the lockfile has it, even when
 	// package.json renames it.
 	projects = append(projects, &project{ws: g.root.ws, n: g.root, deps: rootDeps})
@@ -649,6 +652,9 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		}
 		deps, err := manifestDeps(o, w.Path+"/package.json")
 		if err != nil {
+			return nil, err
+		}
+		if err := trust.add(o, w.Path+"/package.json"); err != nil {
 			return nil, err
 		}
 		projects = append(projects, &project{ws: w, n: g.members[w.Path], deps: deps})
@@ -701,6 +707,9 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 				continue
 			}
 			changed = true
+			if d.Behavior&Peer != 0 {
+				return nil, unsupported("%s's peer dependency on %s changed", p.n.label(), d.Name)
+			}
 			if strings.HasPrefix(d.Range, "workspace:") {
 				return nil, unsupported("%s's dependency on %s changed to a workspace", p.n.label(), d.Name)
 			}
@@ -737,7 +746,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 			var deps []Dep
 			for _, q := range queue {
 				for _, d := range q.deps {
-					if !d.Behavior.isOptionalPeer() {
+					if d.Behavior&Peer == 0 {
 						deps = append(deps, d)
 					}
 				}
@@ -753,7 +762,8 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		}
 		done[n] = true
 		for i, d := range n.deps {
-			if d.Behavior.isOptionalPeer() {
+			// bun resolves peers once the rest is resolved (bindPeers).
+			if d.Behavior&Peer != 0 {
 				continue
 			}
 			r, err := g.resolve(ctx, n, d)
@@ -788,17 +798,22 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 			}
 		}
 	}
+	if err := g.bindPeers(); err != nil {
+		return nil, err
+	}
 	if err := g.checkDedupe(); err != nil {
 		return nil, err
 	}
 
 	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}}
-	if err := g.hoist(out); err != nil {
+	h, err := g.hoist(out)
+	if err != nil {
 		return nil, err
 	}
-	if err := checkOptionalPeers(out); err != nil {
+	if err := g.checkPeers(out, h.peerRows); err != nil {
 		return nil, err
 	}
+	out.Trusted = trust.found(h, rel)
 	data := out.Write()
 	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins)}, nil
 }
@@ -840,7 +855,7 @@ func (g *graph) checkDedupe() error {
 	}
 	for _, n := range g.appended {
 		for i, d := range n.deps {
-			if n.res[i] == nil {
+			if n.res[i] == nil || d.Behavior&Peer != 0 {
 				continue
 			}
 			r, ok := parseRange(d.Range)
@@ -861,25 +876,103 @@ func (g *graph) checkDedupe() error {
 	return nil
 }
 
-// checkOptionalPeers refuses a lockfile where a package's optional peer
-// names a package or workspace the lockfile has: bun binds the peer to
-// that copy as it builds the tree, which can give it a copy of its own.
-// An optional peer with no such package is never installed and changes
-// nothing.
-func checkOptionalPeers(l *Lockfile) error {
-	names := map[string]bool{}
-	for _, w := range l.Workspaces {
-		names[w.Name] = true
+// bindPeers binds each required peer as bun does before it places one.
+// bun 1.4 binds it to the highest version of the name the graph has
+// that satisfies the peer's range, else keeps the package bun.lock gave
+// it; bun 1.3 keeps that package.
+func (g *graph) bindPeers() error {
+	for _, n := range g.all() {
+		for i, d := range n.deps {
+			if d.Behavior&Peer == 0 || d.Behavior.isOptionalPeer() {
+				continue
+			}
+			if g.rel == bun13 && n.res[i] != nil {
+				continue
+			}
+			if c := g.highestSatisfying(d); c != nil {
+				n.res[i] = c
+				continue
+			}
+			if n.res[i] == nil {
+				return unsupported("bun installs %s's peer %s", n.label(), d.Name)
+			}
+		}
 	}
-	for _, p := range l.Packages {
-		names[p.Name] = true
+	return nil
+}
+
+func (g *graph) highestSatisfying(d Dep) *node {
+	r, ok := parseRange(d.Range)
+	if !ok {
+		return nil
+	}
+	for _, c := range g.byName[d.Name] {
+		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) {
+			return c
+		}
+	}
+	return nil
+}
+
+// checkPeers refuses a lockfile where a peer's name has a copy other
+// than one at the top of node_modules. With that one copy, every peer
+// on the name binds to it, in range or not, and bun places packages as
+// if they had no peers; with more, which copy a package keeps decides
+// where it goes.
+func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
+	copies := map[string][]string{}
+	for _, key := range l.Keys {
+		copies[l.Packages[key].Name] = append(copies[l.Packages[key].Name], key)
+	}
+	check := func(n *node) error {
+		for _, d := range n.deps {
+			if d.Behavior&Peer == 0 {
+				continue
+			}
+			keys := copies[d.Name]
+			if len(keys) == 0 && d.Behavior.isOptionalPeer() {
+				continue
+			}
+			if len(keys) != 1 || keys[0] != d.Name || l.Packages[d.Name].Workspace {
+				return unsupported("%s's peer %s has %d copies", n.label(), d.Name, len(keys))
+			}
+		}
+		return nil
+	}
+	if err := check(g.root); err != nil {
+		return err
+	}
+	for _, m := range g.memberList() {
+		if err := check(m); err != nil {
+			return err
+		}
+	}
+	// The packages a dependency other than a peer reaches.
+	regular := map[*Package]bool{}
+	mark := func(n *node) {
+		for i, d := range n.deps {
+			if d.Behavior&Peer == 0 && n.res[i] != nil && n.res[i].pkg != nil {
+				regular[n.res[i].pkg] = true
+			}
+		}
+	}
+	mark(g.root)
+	for _, m := range g.memberList() {
+		mark(m)
 	}
 	for _, key := range l.Keys {
-		p := l.Packages[key]
-		for _, d := range p.Info.Deps {
-			if d.Behavior.isOptionalPeer() && names[d.Name] {
-				return unsupported("%s's optional peer %s is in the lockfile", p.id(), d.Name)
-			}
+		n := g.byID[l.Packages[key].id()]
+		if err := check(n); err != nil {
+			return err
+		}
+		mark(n)
+	}
+	// Under bun 1.3, a new package's peer placed for itself has the
+	// version bun resolved it to, which guget knows only when another
+	// dependency reaches it too.
+	for _, r := range peerRows {
+		if g.rel == bun13 && !r.owner.loaded && !regular[r.target().pkg] {
+			return unsupported("%s's peer %s is installed for the peer alone", r.owner.label(), r.dep().Name)
 		}
 	}
 	return nil

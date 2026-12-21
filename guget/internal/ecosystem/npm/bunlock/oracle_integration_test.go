@@ -16,7 +16,7 @@ import (
 // bunImages are the bun releases the scenarios are recorded with. The
 // first writes testdata/<scenario>; each other one must write the same
 // bytes.
-var bunImages = []string{"docker.io/oven/bun:1.4.5-alpine", "docker.io/oven/bun:1.3.14-alpine"}
+var bunImages = []string{"docker.io/oven/bun:1.4.5-alpine", "docker.io/oven/bun:1.3.14-alpine", "docker.io/oven/bun:1.5.0-alpine"}
 
 // TestRecordScenariosWithBun runs real bun (in containers, through
 // podman) on each scenario against a fake registry, and records the
