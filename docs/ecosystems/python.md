@@ -542,8 +542,10 @@ It also leaves lockfiles it does not write:
   (`PyYAML`) or a pick past a yanked release, which Poetry 1.1 and 1.2
   write differently
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
-  `inherit_metadata` alone, locked for several targets, or a change to a
-  package locked with extras
+  `inherit_metadata` alone, locked for several targets, with no recorded
+  groups or with a locked group the edit removes, or a change to a
+  package locked with extras. A lock of some groups keeps them: an edit
+  in another group changes only its `content_hash`.
 - pip-compile output with line annotations, or header options other than
   the input, `--output-file`, `--resolver=backtracking`,
   `--generate-hashes`, and, for `pyproject.toml`, `--extra` and

@@ -22,7 +22,10 @@ type pdmBlock struct {
 	text          string
 	name, version string
 	extras        bool
-	groups        []string
+	// key is what PDM sorts blocks by: the name, then any extras in
+	// brackets.
+	key    string
+	groups []string
 	// requires are its dependencies, parsed.
 	requires []requirement
 }
@@ -101,7 +104,10 @@ func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 		if !strings.HasPrefix(text, "[[package]]\nname = "+tomlString(p.Name)+"\nversion = "+tomlString(p.Version)+"\n") {
 			return nil, "pdm.lock has tables guget does not write", nil
 		}
-		b := &pdmBlock{text: text, name: normalize(p.Name), version: p.Version, extras: len(p.Extras) > 0, groups: p.Groups}
+		b := &pdmBlock{text: text, name: normalize(p.Name), version: p.Version, extras: len(p.Extras) > 0, groups: p.Groups, key: normalize(p.Name)}
+		if b.extras {
+			b.key += "[" + strings.Join(p.Extras, ",") + "]"
+		}
 		for _, d := range p.Dependencies {
 			r, err := parseRequirement(d)
 			if err != nil || r.url != "" {
@@ -125,9 +131,28 @@ func (l *pdmLockFile) render() string {
 
 // pdmProject is what pdm lock reads from pyproject.toml.
 type pdmProject struct {
-	reqs   []poetryReq
+	reqs []poetryReq
+	// groups are the project's groups, normalized: default, its extras,
+	// and its dependency groups.
+	groups map[string]bool
 	python string
 	hash   string
+}
+
+// only keeps the requirements of groups, which pdm lock locks when the
+// lockfile records them.
+func (p *pdmProject) only(groups []string) {
+	keep := map[string]bool{}
+	for _, g := range groups {
+		keep[normalize(g)] = true
+	}
+	var reqs []poetryReq
+	for _, q := range p.reqs {
+		if keep[q.group] {
+			reqs = append(reqs, q)
+		}
+	}
+	p.reqs = reqs
 }
 
 func readPDMProject(data []byte) (*pdmProject, string, error) {
@@ -151,7 +176,7 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 			}
 		}
 	}
-	p := &pdmProject{}
+	p := &pdmProject{groups: map[string]bool{"default": true}}
 	p.python, _ = project["requires-python"].(string)
 	groups := map[string]any{}
 	if dg, ok := doc["dependency-groups"].(map[string]any); ok {
@@ -218,6 +243,7 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 	}
 	if m, ok := optional.(map[string]any); ok {
 		for extra, v := range m {
+			p.groups[normalize(extra)] = true
 			list, _ := stringList(v)
 			if why := add(list, normalize(extra), "|optional"); why != "" {
 				return nil, why, nil
@@ -225,6 +251,7 @@ func readPDMProject(data []byte) (*pdmProject, string, error) {
 		}
 	}
 	for g, v := range groups {
+		p.groups[g] = true
 		var list []string
 		for _, x := range v.([]any) {
 			list = append(list, x.(string))
@@ -290,6 +317,18 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOl
 	if after.python != before.python || l.python != strings.Join(strings.Fields(before.python), "") {
 		return nil, nil, false, "the project's requires-python changed", nil
 	}
+	// pdm lock, and pdm install, lock the groups the lockfile records,
+	// those the project still has.
+	if len(l.groups) == 0 {
+		return nil, nil, false, "pdm.lock records no groups", nil
+	}
+	for _, g := range l.groups {
+		if !after.groups[normalize(g)] {
+			return nil, nil, false, "pdm.lock needs a full resolution: its groups change", nil
+		}
+	}
+	before.only(l.groups)
+	after.only(l.groups)
 	index, why := a.pdmLockIndex(manifest)
 	if why != "" {
 		return nil, nil, false, why, nil
@@ -392,9 +431,7 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 		old[[2]string{q.name, q.group}] = q
 	}
 	now := map[[2]string]poetryReq{}
-	groups := map[string]bool{}
 	for _, q := range w.project.reqs {
-		groups[q.group] = true
 		now[[2]string{q.name, q.group}] = q
 		o, had := old[[2]string{q.name, q.group}]
 		switch {
@@ -407,20 +444,6 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 			w.added = append(w.added, q)
 		case o.other != q.other:
 			return "pdm.lock needs a full resolution: " + q.name + " changed its markers or extras", nil
-		}
-	}
-	for _, g := range w.lock.groups {
-		if !groups[g] && g != "default" {
-			return "pdm.lock needs a full resolution: its groups change", nil
-		}
-	}
-	for g := range groups {
-		found := false
-		for _, have := range w.lock.groups {
-			found = found || have == g
-		}
-		if !found {
-			return "pdm.lock needs a full resolution: its groups change", nil
 		}
 	}
 	for k, q := range old {
@@ -805,7 +828,7 @@ func (w *pdmWriter) write() (string, error) {
 		if why != "" {
 			return why, nil
 		}
-		out = append(out, &pdmBlock{text: text[:start] + files + text[end:], name: b.name})
+		out = append(out, &pdmBlock{text: text[:start] + files + text[end:], name: b.name, key: b.key})
 	}
 	for _, q := range w.added {
 		m := metas[q.name][0]
@@ -831,9 +854,9 @@ func (w *pdmWriter) write() (string, error) {
 		}
 		fmt.Fprintf(&b, "summary = %s\ngroups = [%s]\n", tomlString(m.summary), tomlString(q.group))
 		b.WriteString(files)
-		out = append(out, &pdmBlock{text: b.String(), name: q.name})
+		out = append(out, &pdmBlock{text: b.String(), name: q.name, key: q.name})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].name < out[j].name })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].key < out[j].key })
 	// Blocks end in a blank line, but the last.
 	for i, b := range out {
 		b.text = strings.TrimRight(b.text, "\n") + "\n"
