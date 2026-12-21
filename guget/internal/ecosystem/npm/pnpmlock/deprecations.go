@@ -9,17 +9,22 @@ import (
 // When pnpm writes a lockfile anew it takes every package's deprecation
 // from the registry, so a package deprecated (or no longer deprecated)
 // since the lockfile was written changes too. pnpm 10 does so on every
-// change; pnpm 11 when it resolves a project's own dependency, and not
-// always when only removals or overrides change, which is refused when it
-// matters.
+// change; pnpm 11 when it resolves a project's own dependency to a
+// version the lockfile does not have yet, and not always when only
+// removals or overrides change, or a dependency is added at a version the
+// lockfile already has, which is refused when it matters.
 
 // resolvesDirect reports whether a project's own dependency is added or
-// changes its spec, section or version.
-func resolvesDirect(projects []*project, direct [][]directDep) bool {
+// changes its spec, section or version, and takes a version the lockfile
+// does not have yet.
+func (b *builder) resolvesDirect(projects []*project, direct [][]directDep) bool {
 	for i, p := range projects {
 		for _, d := range direct[i] {
 			old := p.old.Path(d.section, d.alias)
-			if old == nil || old.Str("specifier") != d.specifier || old.Str("version") != d.ref {
+			if old != nil && old.Str("specifier") == d.specifier && old.Str("version") == d.ref {
+				continue
+			}
+			if d.depPath == "" || b.pkgs.Get(pkgID(d.depPath)) == nil {
 				return true
 			}
 		}

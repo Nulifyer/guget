@@ -90,6 +90,10 @@ func (b *builder) lockfile(projects []*project, direct [][]directDep) (*Node, er
 	if err := b.checkPeers(); err != nil {
 		return nil, err
 	}
+	b.reachEdges(direct)
+	if err := b.checkPeerReached(projects, direct); err != nil {
+		return nil, err
+	}
 
 	packages := NewMap()
 	snapshots := NewMap()
@@ -259,6 +263,7 @@ func sameChildren(s *Node, children []child) bool {
 
 // packageEntry is the packages entry for id: the lockfile's when it has
 // one and pnpm takes it from there, else one written from the manifest.
+// Its libc is written with every other entry's (refreshLibc).
 func (b *builder) packageEntry(n *gnode, id string) (*Node, error) {
 	old := b.pkgs.Get(id)
 	if old != nil && !n.fresh {
@@ -294,9 +299,6 @@ func (b *builder) packageEntry(n *gnode, id string) (*Node, error) {
 	if m.OS != nil {
 		e.Set("os", m.OS.Clone())
 	}
-	if m.Libc != nil {
-		e.Set("libc", m.Libc.Clone())
-	}
 	if m.Deprecated != "" {
 		e.Set("deprecated", NewStr(m.Deprecated))
 	}
@@ -307,6 +309,10 @@ func (b *builder) packageEntry(n *gnode, id string) (*Node, error) {
 		if !n.fresh {
 			return old.Clone(), nil
 		}
+		if b.in.Major >= 11 && !b.resolves {
+			// pnpm 11 may keep the lockfile's entry of a version it has.
+			return nil, unsupported("the registry changed %s since the lockfile was written", id)
+		}
 		// pnpm writes what the registry says now.
 	}
 	return e, nil
@@ -316,6 +322,158 @@ func sorted(n *Node) *Node {
 	c := n.Clone()
 	sortDeep(c, priorityLess(packageFieldOrder))
 	return c
+}
+
+// checkPeerReached refuses a change when a package the lockfile reaches
+// only as another package's resolved peer would get other dependencies
+// now. pnpm resolves such a package again after the rest, with no
+// lockfile entry to keep its dependencies from, so it picks each one from
+// the versions it prefers.
+func (b *builder) checkPeerReached(projects []*project, direct [][]directDep) error {
+	reached := map[string]bool{}
+	var queue []string
+	reach := func(dp string) {
+		if !reached[dp] {
+			reached[dp] = true
+			queue = append(queue, dp)
+		}
+	}
+	for i := range projects {
+		for _, d := range direct[i] {
+			if d.depPath != "" {
+				reach(d.depPath)
+			}
+		}
+	}
+	// Edges to a package its parent lists as a peer, decided once
+	// nothing else reaches the package.
+	type edge struct {
+		parent *gnode
+		c      child
+	}
+	var deferred []edge
+	walk := func() {
+		for len(queue) > 0 {
+			n := b.nodes[queue[0]]
+			queue = queue[1:]
+			if n == nil {
+				continue
+			}
+			var peers *Node
+			if !n.fresh {
+				peers = b.pkgs.Get(pkgID(n.depPath)).Get("peerDependencies")
+			}
+			for _, c := range n.children {
+				if peers.Get(c.alias) != nil {
+					deferred = append(deferred, edge{n, c})
+					continue
+				}
+				reach(c.depPath)
+			}
+		}
+	}
+	walk()
+	for len(deferred) > 0 {
+		edges := deferred
+		deferred = nil
+		var ids [][2]string
+		for _, e := range edges {
+			if !reached[e.c.depPath] {
+				ids = append(ids, [2]string{e.parent.name, e.parent.version})
+			}
+		}
+		b.prefetchManifests(ids)
+		for _, e := range edges {
+			if reached[e.c.depPath] {
+				continue
+			}
+			// A package may list a name as a peer and as a dependency.
+			m, err := b.manifest(e.parent.name, e.parent.version)
+			if err != nil {
+				return fetchError(e.parent.name, err)
+			}
+			if has(m.Dependencies, e.c.alias) || has(m.OptionalDependencies, e.c.alias) {
+				reach(e.c.depPath)
+			}
+		}
+		walk()
+	}
+	var again []string
+	var ids [][2]string
+	for _, dp := range slices.Sorted(maps.Keys(b.nodes)) {
+		if n := b.nodes[dp]; !reached[dp] && !n.fresh && len(n.children) > 0 {
+			again = append(again, dp)
+			ids = append(ids, [2]string{n.name, n.version})
+		}
+	}
+	b.prefetchManifests(ids)
+	type want struct{ dp, alias, spec, version string }
+	var picks []want
+	var names []string
+	for _, dp := range again {
+		n := b.nodes[dp]
+		m, err := b.manifest(n.name, n.version)
+		if err != nil {
+			return fetchError(n.name, err)
+		}
+		for _, c := range n.children {
+			spec, ok := m.Dependencies[c.alias]
+			if !ok {
+				spec, ok = m.OptionalDependencies[c.alias]
+			}
+			if !ok {
+				if has(m.PeerDependencies, c.alias) {
+					continue // its own peer, resolved as peers are
+				}
+				return unsupported("pnpm resolves %s's dependency %s again", dp, c.alias)
+			}
+			name, version, _ := splitDepPath(c.depPath)
+			if name != c.alias {
+				return unsupported("pnpm resolves %s's dependency %s again", dp, c.alias)
+			}
+			spec = b.override(c.alias, spec)
+			if b.onlyLocked(c.alias, spec, version) {
+				continue
+			}
+			picks = append(picks, want{dp, c.alias, spec, version})
+			names = append(names, c.alias)
+		}
+	}
+	b.prefetch(names)
+	for _, w := range picks {
+		v, err := b.pick(w.alias, w.spec, b.static[w.alias])
+		if err != nil {
+			return err
+		}
+		if v != w.version {
+			return unsupported("pnpm resolves %s's dependency %s again, to %s", w.dp, w.alias, v)
+		}
+	}
+	return nil
+}
+
+// onlyLocked reports whether pnpm, resolving a package reached only as a
+// peer again, keeps version for spec of name whatever the registry holds:
+// it is the only version the lockfile has that spec allows, and no
+// project asks for name by range or tag, so it is the version pnpm
+// prefers.
+func (b *builder) onlyLocked(name, spec, version string) bool {
+	p := b.static[name]
+	if p == nil {
+		return false
+	}
+	for _, k := range p.keys {
+		if p.sel[k].kind != kindVersion {
+			return false
+		}
+	}
+	var allowed []string
+	for _, dp := range b.snap.Keys {
+		if n, v, _ := splitDepPath(dp); n == name && satisfies(v, spec) && !slices.Contains(allowed, v) {
+			allowed = append(allowed, v)
+		}
+	}
+	return len(allowed) == 1 && allowed[0] == version
 }
 
 // checkPeers refuses a change that moves a package some package lists as

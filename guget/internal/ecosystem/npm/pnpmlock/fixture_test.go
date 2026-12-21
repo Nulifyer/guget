@@ -23,7 +23,10 @@ type fakeVersion struct {
 	bin          any
 	engines      map[string]any
 	os, cpu      []string
-	deprecated   string
+	// libc is in the full manifest only, as the npm registry has it;
+	// lateLibc is the libc from stage 1 on.
+	libc, lateLibc []string
+	deprecated     string
 	// lateDeprecated deprecates the version from stage 1 on.
 	lateDeprecated string
 	stage          int // the stage it is published at
@@ -113,7 +116,7 @@ func (r *fakeRegistry) latestOf(p *fakePackage) string {
 	return latest
 }
 
-func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) map[string]any {
+func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion, full bool) map[string]any {
 	m := map[string]any{
 		"name":    p.name,
 		"version": v.v,
@@ -150,11 +153,21 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) map[string]an
 	if v.cpu != nil {
 		m["cpu"] = v.cpu
 	}
+	if libc := r.libcOf(v); full && libc != nil {
+		m["libc"] = libc
+	}
 	if d := r.deprecation(v); d != "" {
 		m["deprecated"] = d
 	}
 	maps.Copy(m, v.extra)
 	return m
+}
+
+func (r *fakeRegistry) libcOf(v fakeVersion) []string {
+	if v.lateLibc != nil && r.stage >= 1 {
+		return v.lateLibc
+	}
+	return v.libc
 }
 
 func (r *fakeRegistry) deprecation(v fakeVersion) string {
@@ -164,8 +177,9 @@ func (r *fakeRegistry) deprecation(v fakeVersion) string {
 	return v.deprecated
 }
 
-// document is the full package document at the current stage, or nil.
-func (r *fakeRegistry) document(name string) map[string]any {
+// document is the package document at the current stage, full or
+// abbreviated, or nil.
+func (r *fakeRegistry) document(name string, full bool) map[string]any {
 	p := r.packages[name]
 	if p == nil {
 		return nil
@@ -173,7 +187,7 @@ func (r *fakeRegistry) document(name string) map[string]any {
 	versions := map[string]any{}
 	times := map[string]any{"created": "2020-01-01T00:00:00.000Z", "modified": "2020-06-01T00:00:00.000Z"}
 	for i, v := range r.published(p) {
-		versions[v.v] = r.manifestJSON(p, v)
+		versions[v.v] = r.manifestJSON(p, v, full)
 		times[v.v] = time.Date(2020, 1, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02T15:04:05.000Z")
 	}
 	if len(versions) == 0 {
@@ -220,7 +234,7 @@ func (r *fakeRegistry) Manifest(_ context.Context, name, version string) (*Manif
 	}
 	for _, v := range r.published(p) {
 		if v.v == version {
-			data, _ := json.Marshal(r.manifestJSON(p, v))
+			data, _ := json.Marshal(r.manifestJSON(p, v, true))
 			return ParseManifest(data, r.base)
 		}
 	}
@@ -258,4 +272,18 @@ type scenario struct {
 	majors []int
 	// refused are the majors the writer refuses the change for.
 	refused []int
+	// pnpm is the pnpm 10 release to record with, when not the default.
+	pnpm string
+}
+
+// oracleVersions are the pnpm releases the scenarios are recorded with,
+// run through corepack in a node:24 container.
+var oracleVersions = map[int]string{10: "10.34.10", 11: "11.29.1"}
+
+// pnpmVersion is the pnpm release sc is recorded with under major.
+func (sc scenario) pnpmVersion(major int) string {
+	if sc.pnpm != "" && major == 10 {
+		return sc.pnpm
+	}
+	return oracleVersions[major]
 }

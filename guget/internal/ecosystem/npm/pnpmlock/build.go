@@ -47,6 +47,9 @@ type Input struct {
 	Pins map[string]string
 	// Major is the pnpm major that writes the lockfile.
 	Major int
+	// Version is the exact pnpm version that writes it, when the project
+	// pins one; "" when it does not.
+	Version string
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")
@@ -192,8 +195,11 @@ type builder struct {
 	// the names it resolved afresh (direct[i] for project i's own).
 	updated map[string]bool
 	direct  []map[string]bool
-	// resolves is set when a project's own dependency is added or changes.
+	// resolves is set when a project's own dependency is added or changes
+	// to a version the lockfile does not have yet.
 	resolves bool
+	// edges are how each package is reached, by package id.
+	edges map[string]edgeKinds
 }
 
 type packumentResult struct {
@@ -275,9 +281,12 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	data, err := Write(out)
 	if err == nil && string(data) != string(in.Lockfile) {
-		// pnpm reads every package's deprecation from the registry again
-		// when it writes the lockfile anew.
+		// pnpm reads every package's deprecation and libc from the
+		// registry again when it writes the lockfile anew.
 		if err := b.refreshDeprecations(out); err != nil {
+			return nil, err
+		}
+		if err := b.refreshLibc(out); err != nil {
 			return nil, err
 		}
 		Sort(out)
@@ -356,7 +365,7 @@ func (b *builder) build() (*Node, error) {
 		}
 		names := slices.Sorted(maps.Keys(picked))
 		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
-			b.resolves = resolvesDirect(projects, direct)
+			b.resolves = b.resolvesDirect(projects, direct)
 			return b.lockfile(projects, direct)
 		}
 		updated, keyNames = next, names

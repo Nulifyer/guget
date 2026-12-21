@@ -559,22 +559,26 @@ Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10 or
 later, or pin no version. It follows `catalog:` entries and plain overrides
 (`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
 `package.json` under pnpm 10. Like pnpm, it also updates other packages'
-deprecation notices from the registry. Guget leaves `pnpm-lock.yaml` to the
-restore when:
+deprecation notices from the registry, and their `libc`, which pnpm
+records from 10.28.2 on for packages it reaches as optional. Guget leaves
+`pnpm-lock.yaml` to the restore when:
 
 - its lockfile version is not 9.0, or the project pins pnpm 9 or earlier;
 - a new or moved package has peer dependencies, or is another package's
   peer;
+- a package only another package's peer reaches would get other
+  dependencies, as pnpm resolves it again;
 - pnpm's result would depend on the order its downloads finish;
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
 - a dependency of a dependency has to move without an override;
 - the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
   `resolutions`, a setting that changes the lockfile (such as
-  `resolution-mode` or `auto-install-peers`), or a project the lockfile
-  does not list yet;
-- under pnpm 11, only removals or overrides change and a package's
-  deprecation changed since the lockfile was written.
+  `resolution-mode`, `auto-install-peers`, or `supportedArchitectures.libc`),
+  or a project the lockfile does not list yet;
+- under pnpm 11, only removals or overrides change, or a dependency is added
+  at a version the lockfile has, and a package's deprecation or `libc`
+  changed since the lockfile was written.
 
 Guget follows the bun that `packageManager` names. Without one, a version
 2 `bun.lock` is bun 1.4's, and a version 1 lockfile is written only when

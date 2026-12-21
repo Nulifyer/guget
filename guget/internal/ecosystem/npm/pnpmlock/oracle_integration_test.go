@@ -16,10 +16,6 @@ import (
 	"testing"
 )
 
-// The pnpm versions the scenarios are recorded with, run through corepack
-// in a node:24 container.
-var oracleVersions = map[int]string{10: "10.34.10", 11: "11.29.1"}
-
 // TestRecordScenariosWithPnpm runs real pnpm 10 and 11 (in podman) on each
 // scenario against a fake registry, and records what they write under
 // testdata/scenarios. Set GUGET_ORACLE_RECORD=1 to record, and
@@ -63,7 +59,9 @@ func serveRegistry(t *testing.T, reg *fakeRegistry) string {
 			http.NotFound(w, r)
 			return
 		}
-		doc := reg.document(name)
+		// pnpm asks for the abbreviated document unless it needs the
+		// full one.
+		doc := reg.document(name, !strings.Contains(r.Header.Get("Accept"), "install-v1"))
 		if doc == nil {
 			http.NotFound(w, r)
 			return
@@ -94,11 +92,11 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func runPnpm(t *testing.T, dir, registry string, major int, args ...string) (string, bool) {
+func runPnpm(t *testing.T, dir, registry, version string, args ...string) (string, bool) {
 	t.Helper()
 	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-v", "guget-pnpm-corepack:/corepack",
 		"-e", "COREPACK_HOME=/corepack", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "-e", "COREPACK_ENABLE_STRICT=0",
-		"-w", "/w", "docker.io/library/node:24-alpine", "corepack", "pnpm@" + oracleVersions[major]}
+		"-w", "/w", "docker.io/library/node:24-alpine", "corepack", "pnpm@" + version}
 	argv = append(argv, args...)
 	argv = append(argv, "--lockfile-only", "--ignore-scripts", "--registry="+registry,
 		"--store-dir=/tmp/store", "--cache-dir=/tmp/cache")
@@ -111,7 +109,7 @@ func recordScenario(t *testing.T, sc scenario, major int) {
 	registry := serveRegistry(t, reg)
 	dir := t.TempDir()
 	writeFiles(t, dir, sc.files)
-	out, ok := runPnpm(t, dir, registry, major, "install")
+	out, ok := runPnpm(t, dir, registry, sc.pnpmVersion(major), "install")
 	if !ok {
 		t.Fatalf("pnpm install at stage 0:\n%s", out)
 	}
@@ -143,7 +141,7 @@ func recordScenario(t *testing.T, sc scenario, major int) {
 	if cmd == nil {
 		cmd = []string{"install"}
 	}
-	out, ok = runPnpm(t, dir, registry, major, cmd...)
+	out, ok = runPnpm(t, dir, registry, sc.pnpmVersion(major), cmd...)
 	if !ok {
 		if err := os.WriteFile(filepath.Join(golden, "error."+m+".txt"), []byte(out), 0o644); err != nil {
 			t.Fatal(err)

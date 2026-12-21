@@ -17,9 +17,9 @@ import (
 
 // input is the writer's input for files: every package.json a project,
 // the catalogs and overrides of pnpm-workspace.yaml.
-func input(t *testing.T, lock []byte, files map[string]string, pins map[string]string, major int) Input {
+func input(t *testing.T, lock []byte, files map[string]string, pins map[string]string, major int, version string) Input {
 	t.Helper()
-	in := Input{Lockfile: lock, Pins: pins, Major: major, Catalogs: map[string]map[string]string{}}
+	in := Input{Lockfile: lock, Pins: pins, Major: major, Version: version, Catalogs: map[string]map[string]string{}}
 	var dirs []string
 	for p := range files {
 		if path.Base(p) == "package.json" {
@@ -93,7 +93,7 @@ func TestScenariosUnchanged(t *testing.T) {
 					t.Skipf("not recorded: %v", err)
 				}
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
-				res, err := Build(context.Background(), reg, input(t, lock, sc.files, nil, major))
+				res, err := Build(context.Background(), reg, input(t, lock, sc.files, nil, major, sc.pnpmVersion(major)))
 				if errors.Is(err, ErrUnsupported) {
 					t.Skipf("refused: %v", err)
 				}
@@ -137,7 +137,7 @@ func TestScenariosMatchPnpm(t *testing.T) {
 						}
 					}
 				}
-				res, err := Build(context.Background(), reg, input(t, lock, files, sc.pins, major))
+				res, err := Build(context.Background(), reg, input(t, lock, files, sc.pins, major, sc.pnpmVersion(major)))
 				wantErr, _ := os.ReadFile(filepath.Join(dir, "error."+m+".txt"))
 				if len(wantErr) > 0 {
 					if err == nil {

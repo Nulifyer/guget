@@ -38,7 +38,7 @@ var pnpmWorkspaceKeys = []string{
 	"strictPeerDependencies", "engineStrict", "enablePrePostScripts", "ignoreScripts", "sideEffectsCache",
 	"packageImportMethod", "storeDir", "virtualStoreDir", "modulesDir", "verifyStoreIntegrity",
 	"strictDepBuilds", "dangerouslyAllowAllBuilds", "supportedArchitectures", "blockExoticSubdeps",
-	"registry", "registries",
+	"registry", "registries", "shellEmulator",
 }
 
 // pnpmManifestKeys are the keys of package.json's pnpm field likewise.
@@ -73,7 +73,8 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	case major >= 11:
 		flavor = flavorPnpm11
 	}
-	in := pnpmlock.Input{Lockfile: lockData, Major: major, Catalogs: map[string]map[string]string{}, Pins: map[string]string{}}
+	in := pnpmlock.Input{Lockfile: lockData, Major: major, Version: pnpmPinnedVersion(rootData),
+		Catalogs: map[string]map[string]string{}, Pins: map[string]string{}}
 	if major == pnpmUnpinned {
 		// pnpm 10 and 11 write the same lockfile for every change the
 		// writer covers.
@@ -209,6 +210,11 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 			return "pnpm-workspace.yaml sets " + key, nil
 		}
 	}
+	if n := doc.get("supportedArchitectures"); n != nil && n.values["libc"] != nil {
+		// pnpm then reads every package's full manifest, and records
+		// every libc.
+		return "pnpm-workspace.yaml sets supportedArchitectures.libc", nil
+	}
 	catalog := func(n *yamlNode) (map[string]string, bool) {
 		out := map[string]string{}
 		for _, name := range n.keys {
@@ -252,6 +258,25 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 		}
 	}
 	return "", nil
+}
+
+// pnpmPinnedVersion is the exact pnpm version the root package.json's
+// packageManager names, or "" when it names none.
+func pnpmPinnedVersion(rootData []byte) string {
+	var m struct {
+		PackageManager string `json:"packageManager"`
+	}
+	if json.Unmarshal(rootData, &m) != nil {
+		return ""
+	}
+	v, ok := strings.CutPrefix(m.PackageManager, "pnpm@")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexAny(v, "+("); i >= 0 {
+		v = v[:i]
+	}
+	return v
 }
 
 func kebabToCamel(s string) string {
