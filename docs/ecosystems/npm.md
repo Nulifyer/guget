@@ -536,6 +536,9 @@ the package manager would write it after the edit without installing:
 | `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
 | `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 10 and 11 |
 | `bun.lock` | `bun install --lockfile-only`, bun 1.3 and 1.4 |
+| `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
+| `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 to 4.19 |
+| `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json` |
 
 Guget resolves the tree itself, asks the registries the project's
 configuration names, and runs no package manager. It never creates a
@@ -589,6 +592,26 @@ both releases write the same. Guget leaves `bun.lock` to the restore for:
 
 `bun.lockb` is always left to the restore.
 
+Under yarn 4, a fix of a dependency of a dependency moves as `yarn up -R`
+would, and Guget downloads a new package's tarball for its `checksum`.
+Guget leaves `yarn.lock` to the restore for:
+
+- `resolutions` under yarn 1, and under yarn 4 a form other than a
+  registry range for `name`, `parent/name`, or `name@range`;
+- yarn 4 without a `packageManager` that names its version;
+- a new package under a compressed cache (`compressionLevel` other than 0);
+- `packageExtensions`, `enableTransparentWorkspaces`, `defaultProtocol`, or
+  an age gate in `.yarnrc.yml`;
+- a new patch, including the ones yarn adds to typescript, resolve, and
+  fsevents itself;
+- a dependency from git, a URL, or a directory;
+- a yarn 4 lockfile with CRLF line endings;
+- a case where yarn's own resolution order decides what it writes.
+
+Guget leaves `deno.lock` to the restore when it is not version 5, has jsr,
+remote, workspace, or peer entries, the project has a `deno.json`, or
+deno's own order decides which version it takes.
+
 `guget update` of a vulnerable transitive package writes its fix the same
 way: a lockfile move, a parent update, or an override, and the lockfile
 with it.
@@ -596,9 +619,8 @@ with it.
 The status line then says why, as in `package-lock.json is left to restore:
 package-lock.json version 1 has no packages map`, and the lockfile stays
 behind until the restore above updates it: `lockfile behind, r restores`,
-and the CLI's `lockfilesBehind` lists it. With Yarn, every edit leaves the
-lockfile behind: `✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r
-restores`. A `deno.lock` is not updated; deno updates it on its next run.
+and the CLI's `lockfilesBehind` lists it. A Deno project has no restore:
+deno updates a `deno.lock` Guget left behind on its next run.
 
 When Guget leaves `package-lock.json` to the restore, an update inside the
 range waits for it: in the TUI, `r`; on the command line, `--restore` on

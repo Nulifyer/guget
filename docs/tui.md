@@ -1375,7 +1375,7 @@ edit. They run no package manager. Guget writes these lockfiles:
 
 | Ecosystem | Lockfiles |
 | --- | --- |
-| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` |
+| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `yarn.lock`, `deno.lock` |
 | Cargo | `Cargo.lock` |
 | Go | `go.sum` |
 | Python | `uv.lock`, `poetry.lock`, `pdm.lock`, pip-compile output |
