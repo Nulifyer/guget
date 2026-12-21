@@ -20,8 +20,8 @@ func (a *Adapter) Fixes() []ecosystem.FixKind {
 // package to exactly that version and keeps every other locked version,
 // or poetry update name --lock, which takes no version and moves it to
 // the newest version every requirement allows: the version a fix plan's
-// lock move names. PDM's update moves only the packages a project
-// declares, and pip keeps no lockfile, so they refuse.
+// lock move names, or pdm update name --no-sync, which moves it to the
+// newest version allowed too. pip keeps no lockfile, so it refuses.
 func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]ecosystem.Command, error) {
 	if !validName.MatchString(name) {
 		return nil, fmt.Errorf("%q is not a Python package name", name)

@@ -1307,8 +1307,8 @@ it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
 update `fix: update parent`, and an override `fix: override`. Guget writes
 the lockfile with any of them, as the tool's own move would, for
-`package-lock.json`, yarn 4's `yarn.lock`, `Cargo.lock`, `uv.lock`, and
-`poetry.lock`. In any other lockfile, a move is made only with `--restore`, as
+`package-lock.json`, yarn 4's `yarn.lock`, `Cargo.lock`, `uv.lock`,
+`poetry.lock`, and `pdm.lock`. In any other lockfile, a move is made only with `--restore`, as
 part of the project's restore, as an update inside the declared range is;
 without it, it changes nothing and `lockfilesBehind` names the command that
 makes it. A parent update or an override writes the lockfile as other edits
@@ -1321,12 +1321,12 @@ What each ecosystem can do:
 | npm | Written by Guget to `package-lock.json`, as `npm update NAME` would (npm); when Guget leaves the lockfile to npm, `npm update NAME`, made inside the restore's own `npm update NAME... --no-save --no-audit --no-fund`; written by Guget to `yarn.lock`, as `yarn up -R NAME --mode=update-lockfile` would (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
 | Cargo | Written by Guget to `Cargo.lock`, as `cargo update -p NAME@LOCKED --precise VERSION` would | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
-| Python | Written by Guget, as `uv lock --upgrade-package NAME==VERSION` (uv) or `poetry update NAME --lock` (Poetry) would. PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
+| Python | Written by Guget, as `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry), or `pdm update NAME --no-sync` (PDM) would. pip has no lockfile. | Yes for uv, Poetry, and PDM; declared parents only for pip | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
 | Maven/Gradle | None. Maven keeps no lockfile, and Gradle's lock records its own resolution. | Declared parents only | A `<dependencyManagement>` entry (Maven), a `constraints` block in `dependencies` (Gradle). |
 | NuGet | None. Restore takes the lowest version every requirement allows. | Declared parents only | A direct `PackageReference`, as `add` writes it, with its `PackageVersion` under central package management. With `CentralPackageTransitivePinningEnabled`, the `PackageVersion` alone, which pins the package for every project that uses that `Directory.Packages.props` with pinning on; the version must then be available from each one's sources. When `Directory.Packages.props` already has the package at another version, which every project using it shares, the override is refused with the `update --all` that changes it there. |
 | LibMan | None | None | None. LibMan has no transitive packages. |
 
-`npm update`, `yarn up`, and `poetry update` take no version: each moves the
+`npm update`, `yarn up`, `poetry update`, and `pdm update` take no version: each moves the
 package to the newest version every requirement allows, so their lockfile
 moves (and a transitive parent's update) name that version instead, unless
 the registry publishes a newer one meanwhile. NuGet
