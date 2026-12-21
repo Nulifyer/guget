@@ -3,6 +3,7 @@ package msbuild
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -26,6 +27,9 @@ type scope struct {
 	eval      *evaluator
 	thisFile  string // absolute path of the declaring file
 	condition bool   // expanding a condition
+	// items are the items so far in the item pass, which item functions in
+	// its conditions read; nil elsewhere.
+	items map[string][]*item
 }
 
 // expand replaces $(Name) references and the supported property functions in
@@ -47,7 +51,9 @@ func (s scope) expand(raw string) value {
 				break
 			}
 			inner := raw[i+2 : end]
-			if c != '$' {
+			if v := s.itemFunction(c, inner); v.Known {
+				out.WriteString(v.Text)
+			} else if c != '$' {
 				out.WriteString(raw[i : end+1])
 				known = false
 			} else if v := s.evaluateReference(inner); v.Known {
@@ -67,6 +73,48 @@ func (s scope) expand(raw string) value {
 		i++
 	}
 	return value{Text: out.String(), Known: known}
+}
+
+var anyHaveMetadataValue = regexp.MustCompile(`(?i)^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*->\s*AnyHaveMetadataValue\s*\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)\s*$`)
+
+// implicitPackages are packages the .NET SDK may add as PackageReference
+// items during evaluation, which the item pass does not hold.
+var implicitPackages = []string{"NETStandard.Library", "Microsoft.NETCore.App", "Microsoft.AspNetCore.App", "Microsoft.AspNetCore.All", "FSharp.Core"}
+
+// itemFunction evaluates @(PackageReference->AnyHaveMetadataValue('Identity',
+// 'Id')) in an item-pass condition, the one item function the evaluator
+// models: "true" when a certain item has that ID (case-insensitive, as
+// MSBuild compares), "false" when every item so far is certain and none has
+// it. Anything else is unknown.
+func (s scope) itemFunction(c byte, inner string) value {
+	if c != '@' || s.items == nil {
+		return value{}
+	}
+	m := anyHaveMetadataValue.FindStringSubmatch(inner)
+	if m == nil || packageItemType(m[1]) != typeReference || !strings.EqualFold(m[2], "Identity") {
+		return value{}
+	}
+	want := s.expand(m[3])
+	if !want.Known {
+		return value{}
+	}
+	id := strings.TrimSpace(want.Text)
+	found := false
+	for _, existing := range s.items[typeReference] {
+		if strings.EqualFold(existing.id, id) {
+			if existing.conditional {
+				return value{}
+			}
+			found = true
+		}
+	}
+	if found {
+		return value{Text: "true", Known: true}
+	}
+	if s.eval.itemsIncomplete[typeReference] || s.eval.dotnetSDK && slices.ContainsFunc(implicitPackages, func(p string) bool { return strings.EqualFold(p, id) }) {
+		return value{}
+	}
+	return value{Text: "false", Known: true}
 }
 
 // matchParen returns the index of the parenthesis closing the one at open,

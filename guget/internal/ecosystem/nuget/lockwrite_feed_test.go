@@ -660,6 +660,31 @@ var lockScenarios = []lockScenario{
 		},
 	},
 	{
+		// A Directory.Build.targets condition can ask which packages a
+		// project references so far (AnyHaveMetadataValue on Identity,
+		// case-insensitive).
+		name:     "item-function",
+		packages: acme,
+		files: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.Core", "1.0.0"), pv("Acme.A", "1.0.0"), pv("Acme.C", "1.0.0")),
+			"Directory.Build.targets": `<Project>
+  <ItemGroup Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'acme.core'))">
+    <PackageReference Include="Acme.A" />
+  </ItemGroup>
+  <ItemGroup Condition="!@(PackageReference->AnyHaveMetadataValue('Identity', 'Acme.Core'))">
+    <PackageReference Include="Acme.C" />
+  </ItemGroup>
+</Project>
+`,
+			"app/app.csproj": project("net11.0", cref("Acme.Core")),
+			"lib/lib.csproj": project("net11.0"),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.Core", "1.0.0"), pv("Acme.A", "1.1.0"), pv("Acme.C", "1.5.0")),
+		},
+		lockfiles: []string{"app/packages.lock.json", "lib/packages.lock.json"},
+	},
+	{
 		// Conditions decide as restore does: Configuration is Debug and
 		// Platform AnyCPU, but only after Directory.Build.props; a property
 		// nothing sets is empty; IsTargetFrameworkCompatible is NuGet's.

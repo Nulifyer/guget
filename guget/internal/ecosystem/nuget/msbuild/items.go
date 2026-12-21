@@ -68,6 +68,7 @@ func (e *evaluator) evaluateItems() {
 			continue
 		}
 		s := e.scope(element.file)
+		s.items = lists
 		groupCondition := s.evaluateCondition(element.group.attrValue("Condition"), projectDir)
 		if groupCondition == isFalse {
 			continue
@@ -235,14 +236,22 @@ func (e *evaluator) identities(kind string, element *node, file, attribute strin
 	if kind == typeProjectRef {
 		note = e.reason
 	}
+	incomplete := func() {
+		if e.itemsIncomplete == nil {
+			e.itemsIncomplete = map[string]bool{}
+		}
+		e.itemsIncomplete[kind] = true
+	}
 	expanded := e.scope(file).expand(element.attrValue(attribute))
 	if !expanded.Known {
+		incomplete()
 		note("%s %s %q in %s needs MSBuild evaluation", element.name, attribute, element.attrValue(attribute), filepath.Base(file))
 		return nil, false
 	}
 	ids := splitList(expanded.Text)
 	for _, id := range ids {
 		if strings.ContainsAny(id, "*?") {
+			incomplete()
 			note("wildcard %s %q in %s needs MSBuild evaluation", element.name, id, filepath.Base(file))
 			return nil, false
 		}
@@ -278,6 +287,10 @@ func (e *evaluator) elementMetadata(element *node, file string, conditional bool
 
 func (e *evaluator) includeItems(lists map[string][]*item, kind string, element *node, file string, conditional bool) {
 	if hasAttr(element, "Exclude") {
+		if e.itemsIncomplete == nil {
+			e.itemsIncomplete = map[string]bool{}
+		}
+		e.itemsIncomplete[kind] = true
 		e.gap("%s Exclude in %s needs MSBuild evaluation", element.name, filepath.Base(file))
 	}
 	ids, ok := e.identities(kind, element, file, "Include")

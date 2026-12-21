@@ -609,3 +609,50 @@ func TestRestoreEvaluation(t *testing.T) {
 		t.Errorf("with Configuration=Release in the environment, Release = %+v", pkg)
 	}
 }
+
+func TestAnyHaveMetadataValueReadsItemsSoFar(t *testing.T) {
+	has := func(id string) string {
+		return `@(PackageReference->AnyHaveMetadataValue('Identity', '` + id + `'))`
+	}
+	root := writeTree(t, map[string]string{
+		"Directory.Build.targets": `<Project>` +
+			`<ItemGroup Condition="` + has("ef.sqlite") + `"><PackageReference Include="Sqlite" Version="1.0.0" /></ItemGroup>` +
+			`<ItemGroup Condition="!` + has("Absent") + `"><PackageReference Include="NoAbsent" Version="1.0.0" /></ItemGroup>` +
+			`<ItemGroup Condition="` + has("Maybe") + `"><PackageReference Include="IfMaybe" Version="1.0.0" /></ItemGroup>` +
+			`<ItemGroup Condition="` + has("Later") + `"><PackageReference Include="IfLater" Version="1.0.0" /></ItemGroup>` +
+			`<ItemGroup><PackageReference Include="Later" Version="1.0.0" /></ItemGroup>` +
+			`</Project>`,
+		"App/App.csproj": sdkProject(`<PackageReference Include="EF.Sqlite" Version="1.0.0" />` +
+			`<PackageReference Include="Maybe" Version="1.0.0" Condition="'$(Flag)' == 'true'" />`),
+	})
+	result, err := Evaluate(filepath.Join(root, "App", "App.csproj"), Options{LookupEnv: noEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg := reference(t, result, "Sqlite"); pkg.Conditional {
+		t.Errorf("Sqlite = %+v; want certain", pkg)
+	}
+	if pkg := reference(t, result, "NoAbsent"); pkg.Conditional {
+		t.Errorf("NoAbsent = %+v; want certain", pkg)
+	}
+	if pkg := reference(t, result, "IfMaybe"); !pkg.Conditional {
+		t.Errorf("IfMaybe = %+v; want conditional", pkg)
+	}
+	for _, pkg := range result.References {
+		if pkg.ID == "IfLater" {
+			t.Errorf("IfLater is declared; the condition sees only earlier items")
+		}
+	}
+
+	root = writeTree(t, map[string]string{
+		"Directory.Build.targets": `<Project><ItemGroup Condition="!` + has("Other") + `"><PackageReference Include="NoOther" Version="1.0.0" /></ItemGroup></Project>`,
+		"App/App.csproj":          sdkProject(`<PackageReference Include="$(Unknown)" Version="1.0.0" />`),
+	})
+	result, err = Evaluate(filepath.Join(root, "App", "App.csproj"), Options{LookupEnv: noEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg := reference(t, result, "NoOther"); !pkg.Conditional {
+		t.Errorf("after an Include that cannot be expanded, NoOther = %+v; want conditional", pkg)
+	}
+}

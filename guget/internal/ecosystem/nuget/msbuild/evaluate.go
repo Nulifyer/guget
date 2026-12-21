@@ -408,6 +408,9 @@ type evaluator struct {
 	globals     map[string]string
 	restore     bool               // Options.Restore
 	lists       map[string][]*item // the items after the item pass, by type
+	// itemsIncomplete marks the item types the item pass may hold too few
+	// or too many of: an Include, Exclude or Remove it could not expand.
+	itemsIncomplete map[string]bool
 	// dotnetSDK is set once a .NET SDK flavor's props are imported: its
 	// implicit references apply (implicitReferences).
 	dotnetSDK bool
