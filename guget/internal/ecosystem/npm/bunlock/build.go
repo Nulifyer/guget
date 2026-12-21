@@ -3,6 +3,7 @@ package bunlock
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -853,6 +854,11 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 			}
 		}
 	}
+	if rel == bun13 {
+		if err := g.checkTags13(); err != nil {
+			return nil, err
+		}
+	}
 	if n := g.unreachable(); rel == bun13 && n != nil {
 		return nil, unsupported("bun.lock keeps %s, which only an optional peer reaches", n.label())
 	}
@@ -1393,4 +1399,43 @@ func depKey(d Dep) string {
 		return d.Name + "\x00dev"
 	}
 	return d.Name
+}
+
+// checkTags13 refuses, for bun 1.3, projects whose dist-tag dependencies
+// on one name ("latest") hold two versions: bun 1.3 was seen to resolve
+// some of them again from the registry's tag on an unrelated change.
+func (g *graph) checkTags13() error {
+	held := map[string]*node{}
+	projects := []*node{g.root}
+	for _, path := range slices.Sorted(maps.Keys(g.members)) {
+		projects = append(projects, g.members[path])
+	}
+	for _, p := range projects {
+		for i, d := range p.deps {
+			t := p.res[i]
+			if t == nil || t.pkg == nil || t.pkg.Workspace || !distTag(d.Range) {
+				continue
+			}
+			if o := held[d.Name]; o != nil && o != t {
+				return unsupported("bun 1.3 may resolve %s@%s again: projects hold %s and %s", d.Name, d.Range, o.pkg.Version, t.pkg.Version)
+			}
+			held[d.Name] = t
+		}
+	}
+	return nil
+}
+
+// distTag reports whether a range names a dist-tag, such as latest.
+func distTag(r string) bool {
+	if r == "" || !(r[0] >= 'a' && r[0] <= 'z' || r[0] >= 'A' && r[0] <= 'Z') {
+		return false
+	}
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_') {
+			return false
+		}
+	}
+	_, ok := parseRange(r)
+	return !ok
 }

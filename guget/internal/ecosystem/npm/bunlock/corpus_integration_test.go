@@ -122,10 +122,24 @@ func rehoistOnce(in Input, lock []byte) (class, why string) {
 		return "out of sync", ""
 	case err != nil:
 		return "error", bucket(err.Error())
-	case string(res.Lockfile) == string(lock):
+	case string(res.Lockfile) == string(withConfigVersion(lock)):
 		return "identical", ""
 	}
 	return "mismatch", ""
+}
+
+// withConfigVersion is lock as bun 1.3 and later write a bun 1.2 lockfile:
+// with "configVersion": 0.
+func withConfigVersion(lock []byte) []byte {
+	s := string(lock)
+	if strings.Contains(s, "\n  \"configVersion\": ") {
+		return lock
+	}
+	i := strings.Index(s, "\n  \"workspaces\": ")
+	if i < 0 {
+		return lock
+	}
+	return []byte(s[:i] + "\n  \"configVersion\": 0," + s[i:])
 }
 
 type noRegistry struct{}

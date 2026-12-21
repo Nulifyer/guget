@@ -623,8 +623,10 @@ later write it. Guget leaves
 - a peer bound to a workspace, or one bun would install because no copy
   in the tree fits it;
 - under bun 1.3, a peer the package's folder does not reach, which bun 1.3
-  lists as optional, a new package's peer installed for the peer alone, and
-  a package that only an optional peer keeps in `bun.lock`;
+  lists as optional, a new package's peer installed for the peer alone, a
+  package that only an optional peer keeps in `bun.lock`, and dist-tag
+  dependencies (`latest`) on one name that the projects hold at two
+  versions, which bun 1.3 may resolve again;
 - an optional peer dependency that `package.json` adds or changes;
 - overrides other than a package name to a version range, overrides of a
   peer, and overrides that `package.json` changes;
