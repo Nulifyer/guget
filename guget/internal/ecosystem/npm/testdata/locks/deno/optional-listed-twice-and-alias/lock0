@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:real@1": "1.0.0"
+  },
+  "npm": {
+    "real@1.0.0": {
+      "integrity": "sha512-syRvm7ORBYaA83djy0DAgO5sQ8627FO7amBVJgJ6NZhgqAOX8LOGFfgaulSosG6YgNqAX50pPoNbH6FaVaQ6dg==",
+      "tarball": "http://registry.test/real/-/real-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:real@1"
+      ]
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@scope/tool@1": "1.0.0",
+    "npm:cli@3": "3.0.0",
+    "npm:lib@1": "1.0.0"
+  },
+  "npm": {
+    "@scope/tool@1.0.0": {
+      "integrity": "sha512-8YBtHrfLnjmkDjZR03j5nsEbG70uTZGQeYRx2pUEplAfyxjjpHknzbIu3RsBN4L6DJt0mqHSJfQNrG2AwUC8+A==",
+      "tarball": "http://registry.test/@scope/tool/-/tool-1.0.0.tgz"
+    },
+    "cli@3.0.0": {
+      "integrity": "sha512-cOKoHw04HH4C3c5QQOyqM9lX2Fh/4pQZ+VSCbgo4+GrxUYatB7j0UPfWoh4Qydqe0ROXjGmp+owRbkEgF2tAJQ==",
+      "bin": true,
+      "tarball": "http://registry.test/cli/-/cli-3.0.0.tgz"
+    },
+    "lib@1.0.0": {
+      "integrity": "sha512-erwBemxKzhIACjkhz0yaMtlA4OHQFOWlK+hQk+yBzWqIVcGW+Y9jH7X1Oy2Ebu2XA/1SOqstIvbmCXsXBbVXIw==",
+      "optionalDependencies": [
+        "native"
+      ],
+      "tarball": "http://registry.test/lib/-/lib-1.0.0.tgz"
+    },
+    "native@1.0.0": {
+      "integrity": "sha512-O5LIf0Yns0e0djTxWz21QW9dKEtM1M9QymQ3Cs29aHrWWb7aOXmjlB1FvpKV08973AmEUsrB3LwqW4okgDzZNA==",
+      "os": ["linux"],
+      "cpu": ["x64"],
+      "tarball": "http://registry.test/native/-/native-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@scope/tool@1",
+        "npm:cli@3",
+        "npm:lib@1"
+      ]
+    }
+  }
+}

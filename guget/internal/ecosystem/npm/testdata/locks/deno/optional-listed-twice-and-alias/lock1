@@ -1,0 +1,49 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:real@1": "1.0.0",
+    "npm:real@2": "2.0.0",
+    "npm:watch@2": "2.0.0"
+  },
+  "npm": {
+    "fsx@1.2.0": {
+      "integrity": "sha512-IMXhIbadKDRGYi3hnY7cTinUKmpjQJCwY/G2KzLZNzVDaxYw2+TtJv19nNvTzRkTVMrogDmWQtfYO429/r8Teg==",
+      "os": ["darwin"],
+      "tarball": "http://registry.test/fsx/-/fsx-1.2.0.tgz"
+    },
+    "glob@7.0.0": {
+      "integrity": "sha512-CQHfNLqW8HhAwpaSbt2vAzzke8ISjkxoL37lmatH2lczw5Aoyiyr65fHYyhjDqvmz//q3AClHPnzSD8WTrKv/g==",
+      "tarball": "http://registry.test/glob/-/glob-7.0.0.tgz"
+    },
+    "real@1.0.0": {
+      "integrity": "sha512-syRvm7ORBYaA83djy0DAgO5sQ8627FO7amBVJgJ6NZhgqAOX8LOGFfgaulSosG6YgNqAX50pPoNbH6FaVaQ6dg==",
+      "tarball": "http://registry.test/real/-/real-1.0.0.tgz"
+    },
+    "real@2.0.0": {
+      "integrity": "sha512-bfuxgPccgJuUJloAwGU5D79+HfdMLGwS07nuXiM/9DMkifeb8G8rhoQxoOdZn2N7//Q8A5ImGBHOQI5i6FpvmA==",
+      "dependencies": [
+        "glob"
+      ],
+      "tarball": "http://registry.test/real/-/real-2.0.0.tgz"
+    },
+    "watch@2.0.0": {
+      "integrity": "sha512-RhZAOns5oH2GcQnBlRwFgkRL4mtd2z7X/882cLH8f9pCcuG8T57xusNhHIUFDnV3YvguLzNHO7rrKh/fo1rOKQ==",
+      "dependencies": [
+        "glob"
+      ],
+      "optionalDependencies": [
+        "fsx"
+      ],
+      "tarball": "http://registry.test/watch/-/watch-2.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:real@1",
+        "npm:real@2",
+        "npm:watch@2"
+      ]
+    }
+  }
+}

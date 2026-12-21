@@ -248,12 +248,155 @@ func withPackageManager(scs []lockScenario, version string) []lockScenario {
 	return out
 }
 
+// withLockfile sets each scenario's lockfile.
+func withLockfile(scs []lockScenario, name string) []lockScenario {
+	var out []lockScenario
+	for _, sc := range scs {
+		sc.lockfile = name
+		out = append(out, sc)
+	}
+	return out
+}
+
+// denoProbes find out how deno resolves.
+var denoProbes = []lockScenario{
+	{
+		name:     "probe-new-version-satisfies-a-locked-req",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("q", rel("1.0.0", 1).with("s", "^1.2.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","q":"^1.0.0"}`)},
+	},
+	{
+		name:     "probe-unrelated-add",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("q", rel("1.0.0", 1))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","q":"^1.0.0"}`)},
+	},
+	{
+		name:     "probe-new-req-existing-version",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("q", rel("1.0.0", 1).with("s", "^1.0.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","q":"^1.0.0"}`)},
+	},
+	{
+		name: "probe-transitive-locked-kept",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("p", rel("1.0.0", 0).with("s", "^1.0.0")),
+			fpkg("q", rel("1.0.0", 1).with("s", "^1.2.0"))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","q":"^1.0.0"}`)},
+	},
+	{
+		name: "probe-two-versions-stay",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1), rel("2.0.0", 1)), fpkg("p", rel("1.0.0", 0).with("s", "~1.1.0")),
+			fpkg("q", rel("1.0.0", 1).with("s", "^1.0.0"))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","q":"^1.0.0"}`)},
+	},
+	{
+		name:     "probe-order-of-names-and-versions",
+		registry: []fakePkg{fpkg("a", rel("1.9.0", 0), rel("1.10.0", 0)), fpkg("a-b", rel("1.0.0", 0).with("a", "~1.9.0")), fpkg("a.c", rel("1.0.0", 0))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a.c":"1"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a.c":"1","a":"^1.10.0","a-b":"1"}`)},
+	},
+	{
+		name: "probe-latest-and-deprecated",
+		registry: []fakePkg{
+			{name: "x", releases: []fakeRelease{rel("1.0.0", 0), rel("1.2.0", 0), {v: "1.3.0", deprecated: "broken"}, rel("1.4.0-beta.1", 0)}, latest: map[int]string{0: "1.2.0"}},
+			fpkg("y", rel("1.0.0", 0), rel("1.1.0", 0), fakeRelease{v: "1.2.0", deprecated: "oops"}),
+			{name: "w", releases: []fakeRelease{rel("1.0.0", 0), rel("1.5.0", 0)}, latest: map[int]string{0: "1.0.0"}},
+			fpkg("old", fakeRelease{v: "0.1.0", noIntegrity: true}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"old":"*"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"x":"^1.0.0","y":"^1.0.0","old":"*","w":"^1.0.0"}`)},
+	},
+	{
+		name: "probe-ranges-2",
+		registry: []fakePkg{fpkg("z", rel("0.0.3", 0), rel("0.1.0", 0), rel("0.2.0", 0), rel("0.2.3", 0), rel("0.2.5", 0), rel("1.0.0-beta.1", 0), rel("1.0.0", 0), rel("1.2.3", 0), rel("1.2.4", 0), rel("1.3.0", 0)),
+			fpkg("f", fakeRelease{v: "1.0.0", os: []string{"darwin", "linux"}, cpu: []string{"x64"}, deprecated: "old", bin: map[string]string{"f": "f.js"}, scripts: map[string]string{"postinstall": "node x"}, deps: map[string]string{"z": "^0.2.0", "y": "1.0.0"}, opt: map[string]string{"x": "1.0.0"}}),
+			fpkg("y", rel("1.0.0", 0)), fpkg("x", fakeRelease{v: "1.0.0", extra: map[string]any{"libc": []string{"glibc"}}}),
+			fpkg("o", fakeRelease{v: "1.0.0", scripts: map[string]string{"install": "node x"}, license: "ISC"}),
+			fpkg("pp", fakeRelease{v: "1.0.0", peer: map[string]string{"y": "^1.0.0", "x": "*"}, peerOptional: []string{"x"}}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"z":"^1.0.0"}`)},
+		after: map[string]string{"package.json": `{"name":"app","version":"1.0.0","dependencies":{"z":"^0.2.3","f":"1","o":"1","pp":"1"},"devDependencies":{"z1":"npm:z@^0.2.0","z2":"npm:z@^0.0.3","z3":"npm:z@~1.0.0","z4":"npm:z@~1.2.3","z5":"npm:z@>=1.0.0 <2","z6":"npm:z@1.2","z7":"npm:z@^1.0.0-beta.1","z8":"npm:z@~0.1.0","z9":"npm:z@<1.2.4","z10":"npm:z@>=1.2.0 <1.3.0","z11":"npm:z@1.2.x","z12":"npm:z@~1.2","z13":"npm:z@^1.2","z14":"npm:z@0.x","z15":"npm:z@^0.2","z16":"npm:z@<=1.2.3"}}` + "\n"},
+	},
+	{
+		name: "ranges-deno-writes",
+		registry: []fakePkg{fpkg("z", rel("0.0.3", 0), rel("0.1.0", 0), rel("0.2.0", 0), rel("0.2.3", 0), rel("0.2.5", 0), rel("1.0.0-beta.1", 0), rel("1.0.0", 0), rel("1.2.3", 0), rel("1.2.4", 0), rel("1.3.0", 0), rel("2.0.0", 0)),
+			fpkg("f", fakeRelease{v: "1.0.0", os: []string{"darwin", "linux"}, cpu: []string{"x64"}, deprecated: "old", bin: map[string]string{"f": "f.js"}, scripts: map[string]string{"postinstall": "node x"}, deps: map[string]string{"z": "^0.2.0", "y": "1.0.0"}, opt: map[string]string{"x": "1.0.0"}}),
+			fpkg("y", rel("1.0.0", 0)), fpkg("x", fakeRelease{v: "1.0.0", extra: map[string]any{"libc": []string{"glibc"}}}),
+			fpkg("o", fakeRelease{v: "1.0.0", scripts: map[string]string{"install": "node x"}, license: "ISC"}),
+			fpkg("q", fakeRelease{v: "1.0.0", scripts: map[string]string{"preinstall": "x", "test": "y"}, bin: map[string]string{}}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"z":"^1.0.0"}`)},
+		after: map[string]string{"package.json": `{"name":"app","version":"1.0.0","dependencies":{"z":"^0.2.3","f":"1","o":"1","q":"1"},"devDependencies":{"z1":"npm:z@^0.2.0","z2":"npm:z@^0.0.3","z3":"npm:z@~1.0.0","z4":"npm:z@~1.2.3","z6":"npm:z@1.2","z7":"npm:z@^1.0.0-beta.1","z8":"npm:z@~0.1.0","z9":"npm:z@<1.2.4","z11":"npm:z@1.2.x","z12":"npm:z@~1.2","z13":"npm:z@^1.2","z14":"npm:z@0.x","z15":"npm:z@^0.2","z16":"npm:z@<=1.2.3","z17":"npm:z@*","z18":"npm:z@latest","z19":"npm:z@~1","z20":"npm:z@^0.0.0 || ^1.1.0","z21":"npm:z@=1.2.3","z22":"npm:z@v1.2.3","z23":"npm:z@>1.1.0","z24":"npm:z@1.2.0 - 1.2.3","z25":"npm:z@1.x.x","z26":"npm:z@2"}}` + "\n"},
+	},
+	{
+		// Every new range is allowed by a version the lockfile holds, so
+		// deno adds none and its order does not matter.
+		name: "ranges-over-locked-versions",
+		registry: []fakePkg{fpkg("z", rel("0.0.3", 0), rel("0.1.0", 0), rel("0.2.0", 0), rel("0.2.3", 0), rel("0.2.5", 0), rel("1.0.0-beta.1", 0), rel("1.0.0", 0), rel("1.2.3", 0), rel("1.2.4", 0), rel("1.3.0", 0), rel("2.0.0", 0)),
+			fpkg("f", fakeRelease{v: "1.0.0", os: []string{"darwin", "linux"}, cpu: []string{"x64"}, deprecated: "old", bin: map[string]string{"f": "f.js"}, scripts: map[string]string{"postinstall": "node x"}, deps: map[string]string{"z": "^0.2.0", "y": "1.0.0"}, opt: map[string]string{"x": "1.0.0"}}),
+			fpkg("y", rel("1.0.0", 0)), fpkg("x", fakeRelease{v: "1.0.0", extra: map[string]any{"libc": []string{"glibc"}}}),
+			fpkg("o", fakeRelease{v: "1.0.0", scripts: map[string]string{"install": "node x"}, license: "ISC"}),
+			fpkg("q", fakeRelease{v: "1.0.0", scripts: map[string]string{"preinstall": "x", "test": "y"}, bin: map[string]string{}}),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"z":"^1.0.0","a0":"npm:z@0.0.3","a1":"npm:z@0.1.0","a2":"npm:z@0.2.5","a3":"npm:z@1.0.0","a4":"npm:z@1.2.3","a5":"npm:z@2.0.0"}`)},
+		after: map[string]string{"package.json": `{"name":"app","version":"1.0.0","dependencies":{"z":"^0.2.3","a0":"npm:z@0.0.3","a1":"npm:z@0.1.0","a2":"npm:z@0.2.5","a3":"npm:z@1.0.0","a4":"npm:z@1.2.3","a5":"npm:z@2.0.0","f":"1","o":"1","q":"1"},"devDependencies":{"z1":"npm:z@^0.2.0","z2":"npm:z@^0.0.3","z3":"npm:z@~1.0.0","z4":"npm:z@~1.2.3","z6":"npm:z@1.2","z7":"npm:z@^1.0.0-beta.1","z8":"npm:z@~0.1.0","z9":"npm:z@<1.2.4","z11":"npm:z@1.2.x","z12":"npm:z@~1.2","z13":"npm:z@^1.2","z14":"npm:z@0.x","z15":"npm:z@^0.2","z16":"npm:z@<=1.2.3","z17":"npm:z@*","z19":"npm:z@~1","z20":"npm:z@^0.0.0 || ^1.1.0","z21":"npm:z@=1.2.3","z22":"npm:z@v1.2.3","z23":"npm:z@>1.1.0","z24":"npm:z@1.2.0 - 1.2.3","z25":"npm:z@1.x.x","z26":"npm:z@2"}}` + "\n"},
+	},
+	{
+		name:     "probe-ranges",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 0), rel("2.0.0", 0))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": `{"name":"app","version":"1.0.0","dependencies":{"s":"~1.1.0"},"devDependencies":{"s1":"npm:s@>=1.0.0 <2","s2":"npm:s@1.x","s3":"npm:s@^1.1","s4":"npm:s@1.2.0","s5":"npm:s@*","s6":"npm:s@latest","s7":"npm:s@~1","s8":"npm:s@^0.0.0 || ^1.1.0","s9":"npm:s@=1.2.0","s10":"npm:s@v1.2.0","s11":"npm:s@>1.1.0","s12":"npm:s@1.1.0 - 1.2.0"}}` + "\n"},
+	},
+}
+
+// denoScenarios are the shared ones deno can start from (it writes no
+// lockfile for a project without dependencies), its probes, and what the
+// deno writer leaves to deno.
+func denoScenarios() []lockScenario {
+	var out []lockScenario
+	for _, sc := range yarnScenarios {
+		switch sc.name {
+		case "latest-tag-and-deprecated":
+			continue
+		case "workspaces":
+			sc.why = "deno.lock has workspace members"
+		case "optional-listed-twice-and-alias":
+			// real@2 needs glob 7.0.0 and watch glob ^7.0.0: deno takes
+			// 7.0.0 for both, having come to real first.
+			sc.why = "deno's order decides which glob it takes"
+		case "add-takes-the-newest-over-a-locked-version":
+			// deno keeps b 1.0.0, which a needs, for the new ^1.0.0.
+			sc.held = []string{"b stays at 1.0.0: deno keeps one version where it can"}
+		}
+		out = append(out, sc)
+	}
+	for _, sc := range denoProbes {
+		switch sc.name {
+		case "probe-ranges":
+			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
+		case "probe-ranges-2":
+			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
+		case "ranges-deno-writes":
+			// New z ranges overlap, so the order deno meets them in
+			// picks the versions; ranges-over-locked-versions covers the
+			// same forms.
+			sc.why = "deno's order decides which z it takes"
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
 // lockScenarioSets are the scenarios by tool.
 var lockScenarioSets = map[string][]lockScenario{
 	"yarn1":      append(slices.Clone(yarnScenarios), yarn1Scenarios...),
 	"berry":      withPackageManager(append(append(slices.Clone(yarnScenarios), berryScenarios...), berryProbes...), berryVersions["berry"]),
 	"berry-4.14": withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.14"]),
 	"berry-4.9":  withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.9"]),
+	"deno":       withLockfile(denoScenarios(), "deno.lock"),
 }
 
 func TestLockScenariosMatchTheTools(t *testing.T) {
@@ -262,6 +405,12 @@ func TestLockScenariosMatchTheTools(t *testing.T) {
 			t.Run(tool+"/"+sc.name, func(t *testing.T) {
 				golden := filepath.Join("testdata", "locks", tool, sc.name)
 				got, held, ok, why, err := replayLockScenario(t, golden, sc, nil)
+				if sc.why != "" {
+					if ok || err != nil || why != sc.why {
+						t.Errorf("ok %v, why %q, err %v; want why %q", ok, why, err, sc.why)
+					}
+					return
+				}
 				wantErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
 				if len(wantErr) > 0 {
 					if err == nil && ok {
@@ -276,8 +425,8 @@ func TestLockScenariosMatchTheTools(t *testing.T) {
 				if got != string(want) {
 					t.Errorf("differs from %s:\n%s", tool, lockDiff(string(want), got))
 				}
-				if len(held) > 0 {
-					t.Errorf("held %v", held)
+				if !slices.Equal(held, sc.held) {
+					t.Errorf("held %v, want %v", held, sc.held)
 				}
 			})
 		}
@@ -333,6 +482,9 @@ func TestLockScenariosRoundTrip(t *testing.T) {
 					t.Skip("the scenario's own lockfile is not the tool's")
 				}
 				golden := filepath.Join("testdata", "locks", tool, sc.name)
+				if sc.why != "" {
+					t.Skip("left to the tool")
+				}
 				stage0 := sc
 				stage0.after, stage0.moves = nil, nil
 				lock0, _ := os.ReadFile(filepath.Join(golden, "lock0"))

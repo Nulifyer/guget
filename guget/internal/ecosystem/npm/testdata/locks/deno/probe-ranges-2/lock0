@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:z@1": "1.3.0"
+  },
+  "npm": {
+    "z@1.3.0": {
+      "integrity": "sha512-95j6ZM4vbfikdABTSA9513FMYTuAE2WvLWSS6xU7S2Tw1KGO3Lk901LHQCDkVbyyrT3QnGLxSZyabOIa4IlZDw==",
+      "tarball": "http://registry.test/z/-/z-1.3.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:z@1"
+      ]
+    }
+  }
+}

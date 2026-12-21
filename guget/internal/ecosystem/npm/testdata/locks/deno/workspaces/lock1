@@ -1,0 +1,49 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:a@1": "1.0.0",
+    "npm:a@2": "2.0.0",
+    "npm:b@1": "1.0.0"
+  },
+  "npm": {
+    "a@1.0.0": {
+      "integrity": "sha512-Cld9/KOl9+R/tvY6rdo43B+cgngpcwQ1va9mcepcHyWQYeydfYcpwv5H3xkIw3B+cnIajEYQlyuJNhH5jxwHaw==",
+      "tarball": "http://registry.test/a/-/a-1.0.0.tgz"
+    },
+    "a@2.0.0": {
+      "integrity": "sha512-RTgAVG7n5Hm7qvwNqNgmqovY7TYHHakTHOa+m86D2Qf5n9ZFSAnjZuF9ctNQk/sJO9/Sia5EbT1urIq1BZ4Q8Q==",
+      "tarball": "http://registry.test/a/-/a-2.0.0.tgz"
+    },
+    "b@1.0.0": {
+      "integrity": "sha512-giuLICUIWGM//jSb0gyOFhm+MxmJ/iPtytkEvcFxPtl36AIYniNlP6Gek3Qibu5FSiTRolcAZWyGIE2uucg9kg==",
+      "dependencies": [
+        "a@1.0.0"
+      ],
+      "tarball": "http://registry.test/b/-/b-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:b@1"
+      ]
+    },
+    "members": {
+      "packages/x": {
+        "packageJson": {
+          "dependencies": [
+            "npm:@w/y-pkg@1",
+            "npm:a@2"
+          ]
+        }
+      },
+      "packages/y": {
+        "packageJson": {
+          "dependencies": [
+            "npm:a@1"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -343,6 +343,11 @@ type lockScenario struct {
 	up []string
 	// lockfile is the lockfile's path relative to the project.
 	lockfile string
+	// why is the reason the writer leaves the change to the tool, if it
+	// does.
+	why string
+	// held is what the writer reports it could not move.
+	held []string
 }
 
 func (sc lockScenario) lockName() string {

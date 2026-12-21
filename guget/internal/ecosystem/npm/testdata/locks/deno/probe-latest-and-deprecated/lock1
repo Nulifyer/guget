@@ -1,0 +1,38 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:old@*": "0.1.0",
+    "npm:w@1": "1.0.0",
+    "npm:x@1": "1.2.0",
+    "npm:y@1": "1.2.0"
+  },
+  "npm": {
+    "old@0.1.0": {
+      "integrity": "bc5acd4a9d2e69f3aa7fe94e39a24959b89a7bd3",
+      "tarball": "http://registry.test/old/-/old-0.1.0.tgz"
+    },
+    "w@1.0.0": {
+      "integrity": "sha512-vf0GW6Kqpw49BWANVffCyLTkdDqZCHsLXL34vYTKStBJEnk6OoFlAif8eS0eV9prkRfoupxTm9gNqYTpX21M6Q==",
+      "tarball": "http://registry.test/w/-/w-1.0.0.tgz"
+    },
+    "x@1.2.0": {
+      "integrity": "sha512-aGO9QZ4yXLdJQANYZFIlGJlVn7fX3A1eawlr6UrqXO+KLeJYeWHeQxA/IMbfRpDy4telNHXLbVXm417Ha71srQ==",
+      "tarball": "http://registry.test/x/-/x-1.2.0.tgz"
+    },
+    "y@1.2.0": {
+      "integrity": "sha512-1ZxcmnuRDBKMy28zIBRMvSNA6PjsIsJ3q6MFPCR07QNgZvdEt4xByoH+AxTOBAYujzwZH3PU3ZSUVawmkfs0fQ==",
+      "deprecated": true,
+      "tarball": "http://registry.test/y/-/y-1.2.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:old@*",
+        "npm:w@1",
+        "npm:x@1",
+        "npm:y@1"
+      ]
+    }
+  }
+}

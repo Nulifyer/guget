@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:old@*": "0.1.0"
+  },
+  "npm": {
+    "old@0.1.0": {
+      "integrity": "bc5acd4a9d2e69f3aa7fe94e39a24959b89a7bd3",
+      "tarball": "http://registry.test/old/-/old-0.1.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:old@*"
+      ]
+    }
+  }
+}
