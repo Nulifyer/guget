@@ -59,6 +59,7 @@ func TestWriteLockScenarios(t *testing.T) {
 		t.Run(sc.name, func(t *testing.T) {
 			isolate(t)
 			feed := serveFeed(t, sc.packages)
+			feed.publish(sc.published)
 			dir := t.TempDir()
 			writeWorkspace(t, dir, sc, feed, false)
 			for _, lockfile := range sc.lockFiles() {

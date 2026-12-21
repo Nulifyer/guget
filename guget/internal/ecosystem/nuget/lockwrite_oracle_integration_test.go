@@ -65,6 +65,7 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 			recordAssets(t, filepath.Join(work, filepath.Dir(lockfile), "obj", "project.assets.json"), recordedAssets(sc, lockfile))
 		}
 	}
+	feed.publish(sc.published)
 	writeWorkspace(t, work, sc, feed, true)
 	if sc.fails {
 		output, err := oracleRun(work, packages, sc)

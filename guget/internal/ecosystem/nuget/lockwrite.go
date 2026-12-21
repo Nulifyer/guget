@@ -90,6 +90,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, why, err
 	}
 	current.ContentHash = src.oldHashes
+	// Floating ranges take the versions restore found then; newer ones may
+	// be out since.
+	lockFloats(current, old)
 	resolved, _, err := lockgraph.Build(ctx, current.Spec)
 	if why, err := unsupportedWhy(err); err != nil || why != "" {
 		return edit.Change{}, nil, false, why, err
@@ -123,6 +126,17 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	next.ContentHash = src.contentHash
 	lock, warnings, err := lockgraph.Build(ctx, next.Spec)
 	if why, err := unsupportedWhy(err); err != nil || why != "" {
+		if err == nil && !next.lockedMode {
+			// Restore keeps a lock file that still matches the project
+			// without resolving it again, whatever its floating ranges
+			// match now.
+			lockFloats(next, old)
+			if kept, _, err := lockgraph.Build(ctx, next.Spec); err == nil {
+				if valid, why := stillValid(old, next, kept); valid && why == "" {
+					return edit.Change{}, nil, true, "", nil
+				}
+			}
+		}
 		return edit.Change{}, nil, false, why, err
 	}
 	warnings = append(next.pruneWarnings, warnings...)
@@ -161,6 +175,15 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, "", err
 	}
 	return change, nil, true, "", nil
+}
+
+// lockFloats makes plan's floating ranges take the versions old records.
+func lockFloats(plan *lockPlan, old *lockgraph.Lockfile) {
+	for _, fw := range plan.Frameworks {
+		if p, ok := fw.Provider.(*lockProvider); ok {
+			p.locked = old.Target(fw.Name)
+		}
+	}
 }
 
 // incompatible says which package restore would refuse for a framework

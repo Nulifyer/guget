@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.Core": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      },
+      "Float.N": {
+        "type": "Direct",
+        "requested": "[1.*, )",
+        "resolved": "1.1.0",
+        "contentHash": "200EV2vL3A0QqQ6TermUlGegrBKZH0nZGDreupXp+nngt43OfajUnP2rupxScKoHEW9aJCjoYvD1tL118IzygQ==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      }
+    }
+  }
+}

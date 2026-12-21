@@ -507,6 +507,10 @@ type lockProvider struct {
 	source   *lockSource
 	target   framework.TargetFramework
 	projects map[string]*lockgraph.ProjectNode
+	// locked, when set, is the old lock file's target: a floating range
+	// takes the version it records, which was the best match when restore
+	// wrote it.
+	locked *lockgraph.Target
 }
 
 func (p *lockProvider) Project(name string) (*lockgraph.ProjectNode, error) {
@@ -514,7 +518,10 @@ func (p *lockProvider) Project(name string) (*lockgraph.ProjectNode, error) {
 }
 
 func (p *lockProvider) Package(ctx context.Context, name string, rng nugetversion.VersionRange) (*lockgraph.Package, error) {
-	at, ok, err := p.source.pick(ctx, name, rng)
+	at, ok, err := p.lockedFloat(ctx, name, rng)
+	if err == nil && !ok {
+		at, ok, err = p.source.pick(ctx, name, rng)
+	}
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -548,6 +555,32 @@ func (p *lockProvider) Package(ctx context.Context, name string, rng nugetversio
 }
 
 // prefetch starts the lookups the walk asks next.
+// lockedFloat is the version the old lock file records for a floating
+// range, when the sources still have it and it is in the range.
+func (p *lockProvider) lockedFloat(ctx context.Context, name string, rng nugetversion.VersionRange) (versionAt, bool, error) {
+	if p.locked == nil || !rng.IsFloating() {
+		return versionAt{}, false, nil
+	}
+	e := p.locked.Entry(name)
+	if e == nil || e.Type == lockgraph.TypeProject {
+		return versionAt{}, false, nil
+	}
+	v := nugetversion.ParseSemVer(e.Resolved)
+	if !v.IsValid() || !rng.Satisfies(v) {
+		return versionAt{}, false, nil
+	}
+	versions, err := p.source.versionsOf(name).wait(ctx)
+	if err != nil {
+		return versionAt{}, false, err
+	}
+	for _, at := range versions {
+		if at.version.Equal(v) {
+			return at, true, nil
+		}
+	}
+	return versionAt{}, false, nil
+}
+
 func (p *lockProvider) prefetch(deps []lockgraph.Dependency) {
 	s := p.source
 	for _, d := range deps {

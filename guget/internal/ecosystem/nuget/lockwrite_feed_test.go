@@ -137,6 +137,16 @@ func serveFeed(t testing.TB, packages []fakePackage) *fakeFeed {
 	return feed
 }
 
+// publish adds packages to the feed.
+func (f *fakeFeed) publish(packages []fakePackage) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range packages {
+		key := strings.ToLower(p.id)
+		f.packages[key] = append(f.packages[key], p)
+	}
+}
+
 func (f *fakeFeed) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.URL.Path)
@@ -210,6 +220,9 @@ type lockScenario struct {
 	// left, when set, is why guget leaves a lock file to restore, by lock
 	// file.
 	left map[string]string
+	// published are packages the feed gains after the lock files before
+	// the edit are written.
+	published []fakePackage
 	// fails is set when restore fails after the edit.
 	fails bool
 	// assets keeps the project section of each project.assets.json restore
@@ -531,6 +544,26 @@ var lockScenarios = []lockScenario{
 		}),
 		files: map[string]string{"app/app.csproj": projectWith("net11.0", "    <WarningsAsErrors>NU1601;NU1603</WarningsAsErrors>\n", ref("Gap.X", "1.*"), ref("Gap.Y", "1.2.*"))},
 		after: map[string]string{"app/app.csproj": projectWith("net11.0", "    <WarningsAsErrors>NU1601;NU1603</WarningsAsErrors>\n", ref("Gap.X", "1.*"), ref("Gap.Y", "1.2.*"), ref("Acme.A", "1.0.0"))},
+	},
+	{
+		// A version published inside a floating range after the lock file
+		// was written: a lock file restore keeps stays, and one the edit
+		// makes it rewrite floats to the new version.
+		name: "floating-published",
+		packages: with(acme, []fakePackage{
+			pkg("Float.N", "1.0.0"), pkg("Float.N", "1.1.0", group(".NETStandard2.0", dep("Acme.Core", "1.0.0"))),
+		}),
+		published: []fakePackage{pkg("Float.N", "1.2.0", group(".NETStandard2.0", dep("Acme.Core", "2.0.0")))},
+		files: map[string]string{
+			"lib/lib.csproj":   project("net11.0", ref("Float.N", "1.*")),
+			"app/app.csproj":   project("net11.0", ref("Acme.A", "1.0.0"), pref("../lib/lib.csproj")),
+			"app2/app2.csproj": project("net11.0", ref("Float.N", "1.*"), ref("Acme.Core", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.A", "1.1.0"), pref("../lib/lib.csproj")),
+		},
+		restore:   []string{"app/app.csproj", "app2/app2.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "app2/packages.lock.json", "lib/packages.lock.json"},
 	},
 	{
 		name:     "floating-central",
