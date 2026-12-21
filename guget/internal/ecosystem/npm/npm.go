@@ -256,7 +256,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				// whether declared with workspace: or with a version range.
 				sibling := names[name]
 				linked := strings.HasPrefix(spec, "workspace:") || (sibling != nil && ws != nil && memberOf[sibling.path] == ws)
-				if !linked {
+				// yarn 1 applies no resolution to the dependencies of a
+				// root without workspaces: each keeps its own spec.
+				if !linked && !(ws == nil && a.client.projectFlavor(project) == flavorYarn) {
 					applyOverride(&dep, overrides[overrideKey], project)
 				}
 				if lock != nil {

@@ -135,22 +135,41 @@ overrides:
 func TestYarnResolutions(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"package.json": `{"name":"y","dependencies":{"left-pad":"^1.0.0","is-odd":"^3.0.0"},
+		"package.json": `{"name":"y","private":true,"workspaces":["packages/*"],
 "resolutions":{"**/left-pad":"1.3.0","some-parent/is-odd":"3.0.1"}}`,
-		"yarn.lock": "# yarn lockfile v1\n\n\nleft-pad@1.3.0, left-pad@^1.0.0:\n  version \"1.3.0\"\n",
+		"packages/app/package.json": `{"name":"app","dependencies":{"left-pad":"^1.0.0","is-odd":"^3.0.0"}}`,
+		"yarn.lock":                 "# yarn lockfile v1\n\n\nleft-pad@1.3.0, left-pad@^1.0.0:\n  version \"1.3.0\"\n",
 	})
 	a := New(Options{Home: t.TempDir(), Env: envMap(nil)})
 	projects := loadDir(t, a, root)
+	app := projects["packages/app/package.json"]
 	checkOwned(t, root, projects, []ownedDep{
-		{"package.json", "dependencies", "left-pad", "package.json", "1.3.0", true},
-		{"package.json", "dependencies", "is-odd", "package.json", "^3.0.0", true},
+		{"packages/app/package.json", "dependencies", "left-pad", "package.json", "1.3.0", true},
+		{"packages/app/package.json", "dependencies", "is-odd", "packages/app/package.json", "^3.0.0", true},
 	})
-	if d := findDep(t, projects["package.json"], "dependencies", "left-pad"); d.Resolved != "1.3.0" {
+	if d := findDep(t, app, "dependencies", "left-pad"); d.Resolved != "1.3.0" {
 		t.Errorf("resolved = %q", d.Resolved)
 	}
-	_, changed := applyChange(t, a, projects["package.json"], "left-pad", "1.3.1")
+	_, changed := applyChange(t, a, app, "left-pad", "1.3.1")
 	if len(changed) != 1 || !strings.HasSuffix(changed[0], `=> "resolutions":{"**/left-pad":"1.3.1","some-parent/is-odd":"3.0.1"}}`) {
 		t.Errorf("changed %q", changed)
+	}
+}
+
+// yarn 1 applies no resolution to the dependencies of a root without
+// workspaces (recorded: resolutions-leave-the-roots-own and
+// resolutions-glob-leave-the-roots-own): each keeps its own spec, and an
+// update edits it.
+func TestYarnResolutionsLeaveTheRootsOwn(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"package.json": `{"name":"y","dependencies":{"left-pad":"^1.0.0"},"resolutions":{"**/left-pad":"1.3.0"}}`,
+		"yarn.lock":    "# yarn lockfile v1\n\n\nleft-pad@^1.0.0:\n  version \"1.3.0\"\n",
+	})
+	a := New(Options{Home: t.TempDir(), Env: envMap(nil)})
+	projects := loadDir(t, a, root)
+	if d := findDep(t, projects["package.json"], "dependencies", "left-pad"); d.Via == ecosystem.ViaOverride || d.EffectiveSpec != "^1.0.0" {
+		t.Errorf("left-pad via %q, effective %q", d.Via, d.EffectiveSpec)
 	}
 }
 
@@ -238,8 +257,9 @@ func TestOverrideEditsMoveTheLockfile(t *testing.T) {
 		lock  string
 	}{
 		{"yarn 1", map[string]string{
-			"package.json": `{"name":"y","dependencies":{"a":"^1.0.0"},"resolutions":{"**/a":"1.0.0"}}`,
-			"yarn.lock":    yarnV1Header + "\n\na@1.0.0, a@^1.0.0:\n  version \"1.0.0\"\n",
+			"package.json":              `{"name":"y","private":true,"workspaces":["packages/*"],"resolutions":{"**/a":"1.0.0"}}`,
+			"packages/app/package.json": `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+			"yarn.lock":                 yarnV1Header + "\n\na@1.0.0, a@^1.0.0:\n  version \"1.0.0\"\n",
 		}, "yarn.lock"},
 		{"yarn 2+", map[string]string{
 			"package.json": `{"name":"y","packageManager":"yarn@4.19.0","dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.0.0"}}`,

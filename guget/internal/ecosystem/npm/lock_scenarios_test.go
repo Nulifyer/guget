@@ -259,6 +259,18 @@ var yarn1ResolutionScenarios = []lockScenario{
 		held:  []string{"b stays at 1.5.0: yarn.lock locks b@^1.0.0"},
 	},
 	{
+		// **/b leaves the root's own b as the plain name does.
+		name: "resolutions-glob-leave-the-roots-own",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"**/b":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"**/b":"1.0.5"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.0.5")},
+		held:  []string{"b stays at 1.5.0: yarn.lock locks b@^1.0.0"},
+	},
+	{
 		name: "resolutions-glob-and-parent",
 		registry: []fakePkg{
 			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0", "e", "^1.0.0")),
