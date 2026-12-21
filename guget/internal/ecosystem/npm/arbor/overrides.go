@@ -78,20 +78,30 @@ func newOverrideRule(parent *overrideSet, key string, raw any) (*overrideSet, er
 		}
 		s.keySpec, s.keyRange = spec, r
 	}
+	// A string is the rule's "." value; an empty one changes nothing.
 	var children *Object
+	value, given := "", false
 	switch v := raw.(type) {
 	case string:
-		s.value = v
+		value, given = v, true
 	case *Object:
-		dot, has := v.Get(".").(string)
-		if v.Has(".") && !has {
-			return nil, unsupported("overrides %s . is not a string", key)
+		if v.Has(".") {
+			dot, ok := v.Get(".").(string)
+			if !ok {
+				return nil, unsupported("overrides %s . is not a string", key)
+			}
+			value, given = dot, true
 		}
-		s.value, children = dot, v
+		children = v
 	default:
 		return nil, unsupported("overrides %s is not a string or an object", key)
 	}
-	if s.value == "" {
+	switch {
+	case given && value == "":
+		s.value = "*"
+	case value != "":
+		s.value = value
+	default:
 		s.value = s.keySpec
 	}
 	if children != nil {
