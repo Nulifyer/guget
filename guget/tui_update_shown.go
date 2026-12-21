@@ -373,6 +373,8 @@ type shownUpdate struct {
 	// the moves it left waiting: the lockfiles behind, which r restores.
 	touched []*ecoProject
 	moves   []pendingMove
+	// locked are the lockfiles guget wrote with the edits: not behind.
+	locked []string
 	// capturing is set while a part of the run reports: its status lines
 	// are the run's, not the status row's.
 	capturing bool
@@ -669,6 +671,10 @@ type shownWrittenMsg struct {
 	// by index into the run's items, whose only change they are.
 	moves []pendingMove
 	moved map[int]bool
+	// locked are the lockfiles guget wrote with the edits, which are not
+	// behind; lockNotes say what they could not move and why others were
+	// left to r.
+	locked, lockNotes []string
 }
 
 // shownSave is one transaction the run wrote.
@@ -695,6 +701,10 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 	ups := make([]ecoUpdate, len(items))
 	for i, it := range items {
 		up := it.up
+		// The lockfiles are written below, once for every package of a
+		// transaction.
+		up.deferLocks = true
+		up.sharers = projects
 		if err := up.makeChanges(ctx); err != nil {
 			msg.refused[i] = err.Error()
 			continue
@@ -717,23 +727,48 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 		return p
 	}
 	byFile := map[string]*ecoProject{}
-	for _, c := range changes {
-		path := filepath.Clean(c.change.Path)
+	join := func(path string, p *ecoProject) {
+		path = filepath.Clean(path)
 		if q, ok := byFile[path]; ok {
-			parent[find(c.project)] = find(q)
+			parent[find(p)] = find(q)
 		} else {
-			byFile[path] = c.project
-			find(c.project)
+			byFile[path] = p
+			find(p)
+		}
+	}
+	for _, c := range changes {
+		join(c.change.Path, c.project)
+	}
+	// A lockfile guget writes joins the projects it locks too.
+	type lockedItem struct {
+		item int
+		plan *lockPlan
+	}
+	for i := range ups {
+		for _, plan := range ups[i].lockPlans {
+			for _, e := range plan.entries {
+				join(plan.lockfile, e.ref.project)
+			}
 		}
 	}
 	var order []*ecoProject
 	groups := map[*ecoProject][]planned{}
+	groupLocks := map[*ecoProject][]lockedItem{}
 	for _, c := range changes {
 		root := find(c.project)
 		if _, seen := groups[root]; !seen {
 			order = append(order, root)
 		}
 		groups[root] = append(groups[root], c)
+	}
+	for i := range ups {
+		for _, plan := range ups[i].lockPlans {
+			root := find(plan.entries[0].ref.project)
+			if _, seen := groups[root]; !seen && !slices.Contains(order, root) {
+				order = append(order, root)
+			}
+			groupLocks[root] = append(groupLocks[root], lockedItem{i, plan})
+		}
 	}
 	notDone := func(item int) bool {
 		_, refused := msg.refused[item]
@@ -764,8 +799,12 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 			}
 			group = slices.DeleteFunc(group, func(c planned) bool { return out[c.item] })
 		}
-		if len(group) == 0 {
+		locks := slices.DeleteFunc(slices.Clone(groupLocks[root]), func(l lockedItem) bool { return !notDone(l.item) })
+		if len(group) == 0 && len(locks) == 0 {
 			continue
+		}
+		if len(group) == 0 {
+			merged = nil
 		}
 		var groupItems []int
 		restores := false
@@ -774,6 +813,66 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 				groupItems = append(groupItems, c.item)
 			}
 			restores = restores || workspaceRestore(c.project)
+		}
+		// Each lockfile of the transaction, written once after all its
+		// edits, with every package's moves.
+		var lockfiles []string
+		for _, l := range locks {
+			if !slices.Contains(lockfiles, l.plan.lockfile) {
+				lockfiles = append(lockfiles, l.plan.lockfile)
+			}
+		}
+		manifests := slices.Clone(merged)
+		for _, lockfile := range lockfiles {
+			var writer ecosystem.LockWriter
+			var moves []ecosystem.LockMove
+			var users []lockedItem
+			for _, l := range locks {
+				if l.plan.lockfile == lockfile {
+					writer = l.plan.writer
+					users = append(users, l)
+					for _, e := range l.plan.entries {
+						moves = append(moves, e.moves...)
+					}
+				}
+			}
+			change, held, left, err := writeLockfile(ctx, writer, lockfile, manifests, moves)
+			if err != nil {
+				return msg // the context ended
+			}
+			for _, note := range append(held, left) {
+				if note != "" && !slices.Contains(msg.lockNotes, note) {
+					msg.lockNotes = append(msg.lockNotes, note)
+				}
+			}
+			if left != "" {
+				// The tool's moves wait for the restore, as before.
+				for _, l := range users {
+					for _, e := range l.plan.entries {
+						if len(e.commands) > 0 {
+							ups[l.item].addMove(e.ref, e.version, e.commands)
+						}
+					}
+				}
+				continue
+			}
+			msg.locked = append(msg.locked, lockfile)
+			if change.Path != "" {
+				merged = append(merged, change)
+			}
+			for _, l := range users {
+				if !slices.Contains(groupItems, l.item) {
+					groupItems = append(groupItems, l.item)
+				}
+				for _, e := range l.plan.entries {
+					if !slices.Contains(msg.touched, e.ref.project) {
+						msg.touched = append(msg.touched, e.ref.project)
+					}
+				}
+			}
+		}
+		if len(merged) == 0 {
+			continue
 		}
 		transaction, err := edit.NewPlan(merged...)
 		var result edit.Result
@@ -858,6 +957,10 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	}
 	s.wrote = len(msg.changed) > 0
 	s.touched = msg.touched
+	s.locked = append(s.locked, msg.locked...)
+	for _, note := range msg.lockNotes {
+		s.action.Note(logging.LevelInfo, note)
+	}
 	m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.restoreChanged...)
 	for _, move := range msg.moves {
 		m.eco.moves = m.eco.moves.add(move)
@@ -1177,7 +1280,7 @@ func (m *App) shownHint(s *shownUpdate) string {
 func (m *App) shownLockfilesBehind(s *shownUpdate) int {
 	var paths []string
 	for _, p := range m.shownProjects(s) {
-		if p.project.Lockfile != "" && !workspaceRestore(p) && !slices.Contains(paths, p.project.Lockfile) {
+		if p.project.Lockfile != "" && !workspaceRestore(p) && !lockedIn(p, s.locked) && !slices.Contains(paths, p.project.Lockfile) {
 			paths = append(paths, p.project.Lockfile)
 		}
 	}

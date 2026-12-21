@@ -548,7 +548,7 @@ Guget leaves `package-lock.json` to the restore when:
 way: a lockfile move, a parent update, or an override, and
 `package-lock.json` with it.
 
-The status line then says why, as in `package-lock.json is left to r:
+The status line then says why, as in `package-lock.json is left to restore:
 package-lock.json version 1 has no packages map`, and the lockfile stays behind until the restore above
 updates it. With pnpm, Yarn, and Bun, every edit leaves the lockfile
 behind: `✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores`,

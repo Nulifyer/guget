@@ -573,7 +573,7 @@ BOMs, and `constraints { }`. It leaves the lockfile to the restore when:
 - a module's metadata needs capabilities, rules, or relocations, or
   Guget's resolution of the lockfile as it is differs from it.
 
-The status line then says why, as in `gradle.lockfile is left to r:
+The status line then says why, as in `gradle.lockfile is left to restore:
 buildSrc adds build logic`. `buildscript-gradle.lockfile` and
 `settings-gradle.lockfile` are always left to the restore when the edit
 changes what they lock.

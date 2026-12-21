@@ -491,7 +491,7 @@ and are checked against the checksum database `GOSUMDB` names, unless
 that differs from `go.sum` or the database fails the write.
 
 Guget leaves `go.sum` to the restore, with the reason on the status line,
-as in `go.sum is left to r: go.mod needs golang.org/x/net raised to
+as in `go.sum is left to restore: go.mod needs golang.org/x/net raised to
 v0.30.0`, when:
 
 - tidy would change `go.mod`: raise a requirement or the `go` line, add or

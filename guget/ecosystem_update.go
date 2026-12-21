@@ -20,6 +20,11 @@ import (
 type ecoUpdate struct {
 	edited   []ecoRef // the declarations the update moves
 	versions []string // versions[i] is the version edited[i] moves to
+	// sharers are the workspace's projects: a lockfile guget writes
+	// moves with a file the update writes that its project takes the
+	// version from too (a shared Directory.Packages.props). Nil writes
+	// the edited projects' lockfiles only.
+	sharers []*ecoProject
 	// changes are the manifest edits makeChanges planned; changeRefs[i] is
 	// the declaration changes[i] writes, to changeVersions[i].
 	changes        []edit.Change
@@ -42,6 +47,11 @@ type ecoUpdate struct {
 	lockRefs       []ecoRef
 	lockVersions   []string
 	held, lockLeft []string
+	// deferLocks leaves the lockfiles to the caller, which writes them
+	// for several updates at once (writeShownBatch): makeChanges keeps
+	// what each moves in lockPlans and writes none.
+	deferLocks bool
+	lockPlans  []*lockPlan
 	// targets are the distinct versions written, in the order chosen, and
 	// linked those of them projects linked by project references share
 	// where their own would differ (model.UpdateChoice.Linked).
@@ -288,25 +298,8 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft = nil, nil, nil, nil, nil, nil
-	moveAt := make(map[string]int)
-	addMove := func(ref ecoRef, version string, commands []ecosystem.Command) {
-		up.moved = append(up.moved, ref)
-		up.movedVersions = append(up.movedVersions, version)
-		key := ecosystem.CommandsKey(commands)
-		if at, seen := moveAt[key]; seen {
-			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
-				up.moves[at].manifests = append(up.moves[at].manifests, manifest)
-			}
-			return
-		}
-		moveAt[key] = len(up.moves)
-		lockfile := ref.project.project.Lockfile
-		if lockfile == "" {
-			lockfile = ref.project.project.Manifest
-		}
-		up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
-			version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands})
-	}
+	up.lockPlans = nil
+	addMove := up.addMove
 	// What the adapters that write their lockfiles move in each lockfile,
 	// written once the manifest edits are known.
 	var locks []*lockPlan
@@ -371,6 +364,32 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			addMove(ref, up.versions[i], update.Commands)
 		}
 	}
+	for i, ref := range up.edited {
+		writer, ok := ref.project.adapter.(ecosystem.LockWriter)
+		d := ref.project.project.Dependencies[ref.index]
+		if !ok || d.VersionOwner == "" || d.VersionOwner == ref.project.project.Manifest {
+			continue
+		}
+		for _, p := range up.sharers {
+			if p == ref.project || p.adapter != ref.project.adapter || p.project.Lockfile == "" || !writer.WritesLock(p.project.Lockfile) {
+				continue
+			}
+			at := slices.IndexFunc(p.project.Dependencies, func(o ecosystem.Dependency) bool {
+				return strings.EqualFold(o.Name, d.Name) && o.VersionOwner == d.VersionOwner
+			})
+			if at < 0 || slices.Contains(up.edited, ecoRef{project: p, index: at}) {
+				continue
+			}
+			lockfile := p.project.Lockfile
+			plan := lockAt[lockfile]
+			if plan == nil {
+				plan = &lockPlan{lockfile: lockfile, writer: writer}
+				lockAt[lockfile] = plan
+				locks = append(locks, plan)
+			}
+			plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: at}, via: ref, version: up.versions[i]})
+		}
+	}
 	up.leaveConflicts(func(ref ecoRef) []ecoRef {
 		refs := []ecoRef{ref}
 		for _, j := range joint[slices.Index(up.edited, ref)] {
@@ -378,7 +397,52 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		}
 		return refs
 	})
-	return up.writeLocks(ctx, locks, addMove)
+	if up.deferLocks {
+		up.lockPlans = up.liveLocks(locks)
+		return nil
+	}
+	return up.writeLocks(ctx, locks)
+}
+
+// addMove waits for the next restore to move ref to version with
+// commands, the tool's move inside the declared spec: one pending move per
+// command, naming every manifest it covers.
+func (up *ecoUpdate) addMove(ref ecoRef, version string, commands []ecosystem.Command) {
+	up.moved = append(up.moved, ref)
+	up.movedVersions = append(up.movedVersions, version)
+	key := ecosystem.CommandsKey(commands)
+	for at := range up.moves {
+		if ecosystem.CommandsKey(up.moves[at].commands) == key {
+			if manifest := ref.project.project.Manifest; !slices.Contains(up.moves[at].manifests, manifest) {
+				up.moves[at].manifests = append(up.moves[at].manifests, manifest)
+			}
+			return
+		}
+	}
+	lockfile := ref.project.project.Lockfile
+	if lockfile == "" {
+		lockfile = ref.project.project.Manifest
+	}
+	up.moves = append(up.moves, pendingMove{eco: ref.project.project.Ecosystem, name: ref.project.project.Dependencies[ref.index].Name,
+		version: version, lockfile: lockfile, manifests: []string{ref.project.project.Manifest}, commands: commands})
+}
+
+// liveLocks are locks with only the entries of declarations the update
+// still moves: leaveConflicts may have left some out.
+func (up *ecoUpdate) liveLocks(locks []*lockPlan) []*lockPlan {
+	var out []*lockPlan
+	for _, plan := range locks {
+		live := &lockPlan{lockfile: plan.lockfile, writer: plan.writer}
+		for _, e := range plan.entries {
+			if slices.Contains(up.edited, e.ref) || e.via.project != nil && slices.Contains(up.edited, e.via) {
+				live.entries = append(live.entries, e)
+			}
+		}
+		if len(live.entries) > 0 {
+			out = append(out, live)
+		}
+	}
+	return out
 }
 
 // lockPlan is what an update moves in one lockfile its adapter writes.
@@ -397,6 +461,9 @@ type lockEntry struct {
 	version  string
 	moves    []ecosystem.LockMove
 	commands []ecosystem.Command
+	// via, when set, is the edited declaration whose file ref takes its
+	// version from: ref moves with it.
+	via ecoRef
 }
 
 // writeLocks writes each lockfile of locks after the manifest edits planned,
@@ -404,18 +471,12 @@ type lockEntry struct {
 // moves next time. A lockfile its adapter leaves to the tool keeps the
 // tool's moves for the next restore (addMove), and lockLeft says why
 // (writeLockfile).
-func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan, addMove func(ecoRef, string, []ecosystem.Command)) error {
-	for _, plan := range locks {
-		var entries []lockEntry
+func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
+	for _, plan := range up.liveLocks(locks) {
+		entries := plan.entries
 		var moves []ecosystem.LockMove
-		for _, e := range plan.entries {
-			if slices.Contains(up.edited, e.ref) {
-				entries = append(entries, e)
-				moves = append(moves, e.moves...)
-			}
-		}
-		if len(entries) == 0 {
-			continue
+		for _, e := range entries {
+			moves = append(moves, e.moves...)
 		}
 		change, held, left, err := writeLockfile(ctx, plan.writer, plan.lockfile, up.writes(), moves)
 		if err != nil {
@@ -425,7 +486,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan, addMove 
 			up.lockLeft = append(up.lockLeft, left)
 			for _, e := range entries {
 				if len(e.commands) > 0 {
-					addMove(e.ref, e.version, e.commands)
+					up.addMove(e.ref, e.version, e.commands)
 				}
 			}
 			continue
@@ -449,7 +510,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan, addMove 
 
 // writeLockfile is lockfile as writer writes it after changes, with moves
 // made, and what moves it could not make. left, when not empty, says why
-// the lockfile is left to r instead: the adapter does not write it, a
+// the lockfile is left to restore instead: the adapter does not write it, a
 // registry did not answer, or the tool would refuse the tree too. Only an
 // ended ctx is an error.
 func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (change edit.Change, held []string, left string, err error) {
@@ -463,7 +524,7 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 	if ok {
 		return change, held, "", nil
 	}
-	left = filepath.Base(lockfile) + " is left to r"
+	left = filepath.Base(lockfile) + " is left to restore"
 	if why = strings.TrimPrefix(why, filepath.Base(lockfile)+": "); why != "" {
 		left += ": " + why
 	}

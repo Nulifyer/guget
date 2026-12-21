@@ -263,6 +263,12 @@ func NewPlan(changes ...Change) (Plan, error) {
 	return plan, nil
 }
 
+// With is the plan with changes added, its guards kept.
+func (p Plan) With(changes ...Change) (Plan, error) {
+	all := append(p.Changes(), p.guards...)
+	return NewPlan(append(all, changes...)...)
+}
+
 // Guarded are the paths the plan checks but does not write.
 func (p Plan) Guarded() []string {
 	paths := make([]string, len(p.guards))

@@ -531,7 +531,7 @@ It also leaves lockfiles it does not write:
   removal from one that lists packages pip-compile calls unsafe, and
   `uv pip compile` output
 
-The status line then says why, as in `pdm.lock is left to r: pdm.lock
+The status line then says why, as in `pdm.lock is left to restore: pdm.lock
 lock_version 4.5.1 is not 4.6.0`, and the lockfile stays behind until the
 restore above updates it. When the edit was inside the requirement, that
 restore makes the move:

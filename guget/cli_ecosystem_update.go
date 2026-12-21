@@ -149,6 +149,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		}
 		warnings = append(warnings, pickWarnings...)
 	}
+	up.sharers = projects
 	if err := up.makeChanges(ctx); err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}

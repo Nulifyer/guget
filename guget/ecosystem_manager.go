@@ -49,7 +49,7 @@ type ecoChangePlan struct {
 	again, refused int
 	refusal        string
 	// locked are the lockfiles of touched guget wrote with the changes
-	// (ecosystem.LockWriter), and lockLeft say why others were left to r.
+	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
 }
 

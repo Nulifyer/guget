@@ -439,7 +439,7 @@ Guget leaves `Cargo.lock` to the restore when:
 - a new version needs a Rust newer than Guget knows the toolchain has.
   Setting `rust-version` tells it.
 
-The status line then says why, as in `Cargo.lock is left to r: the
+The status line then says why, as in `Cargo.lock is left to restore: the
 workspace has a [patch] table`, and the lockfile stays behind until the
 restore above updates it. An update inside the requirement then waits for
 the restore: `r` in the TUI, or `--restore` on the same `guget update`.

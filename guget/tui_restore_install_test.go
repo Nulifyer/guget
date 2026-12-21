@@ -42,6 +42,9 @@ func installWorkspace(t *testing.T, dirs ...string) (*goldenApp, string) {
 		case "alpha":
 			fmt.Fprintf(w, `{"name":"alpha","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("alpha", "1.0.0"), dist("alpha", "2.0.0"))
 			return
+		case "gamma": // declared beside alpha by a project named "pair"
+			fmt.Fprintf(w, `{"name":"gamma","dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":%s,"2.0.0":%s}}`, dist("gamma", "1.0.0"), dist("gamma", "2.0.0"))
+			return
 		case "beta": // what an add adds
 			fmt.Fprintf(w, `{"name":"beta","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":%s}}`, dist("beta", "1.0.0"))
 			return
@@ -52,6 +55,11 @@ func installWorkspace(t *testing.T, dirs ...string) (*goldenApp, string) {
 	t.Setenv("npm_config_registry", registry.URL+"/")
 	root := filepath.Join(t.TempDir(), "install")
 	for _, dir := range dirs {
+		if dir == "pair" {
+			mustWriteFile(t, filepath.Join(root, dir, "package.json"), "{\n  \"name\": \"pair\",\n  \"dependencies\": {\"alpha\": \"^1.0.0\", \"gamma\": \"^1.0.0\"}\n}\n")
+			mustWriteFile(t, filepath.Join(root, dir, "package-lock.json"), fmt.Sprintf(`{"name": "pair", "lockfileVersion": 3, "requires": true, "packages": {"": {"name": "pair", "dependencies": {"alpha": "^1.0.0", "gamma": "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0", "resolved": "%[1]s/alpha/-/alpha-1.0.0.tgz"}, "node_modules/gamma": {"version": "1.0.0", "resolved": "%[1]s/gamma/-/gamma-1.0.0.tgz"}}}`, registry.URL))
+			continue
+		}
 		mustWriteFile(t, filepath.Join(root, dir, "package.json"), fmt.Sprintf("{\n  \"name\": %q,\n  \"dependencies\": {\"alpha\": \"^1.0.0\"}\n}\n", dir))
 		mustWriteFile(t, filepath.Join(root, dir, "package-lock.json"), fmt.Sprintf(`{"name": %q, "lockfileVersion": 3, "requires": true, "packages": {"": {"name": %q, "dependencies": {"alpha": "^1.0.0"}}, "node_modules/alpha": {"version": "1.0.0", "resolved": "%s/alpha/-/alpha-1.0.0.tgz"}}}`,
 			dir, dir, registry.URL))
@@ -138,9 +146,9 @@ func TestUpdateOfAnNPMRangeRunsNoTool(t *testing.T) {
 	}
 }
 
-// Ctrl+U over two projects that declare one package writes both edits,
-// runs no tool, says how many lockfiles it left behind, and reloads once.
-func TestCtrlURunsNoToolAndCountsTheLockfilesBehind(t *testing.T) {
+// Ctrl+U over two projects that declare one package writes both edits and
+// both package-lock.json files, runs no tool, and reloads once.
+func TestCtrlURunsNoToolAndWritesTheLockfiles(t *testing.T) {
 	g, calls := installWorkspace(t, "web", "api")
 	g.selectProject("All Projects")
 	g.m.focus = focusPackages
@@ -163,7 +171,39 @@ func TestCtrlURunsNoToolAndCountsTheLockfilesBehind(t *testing.T) {
 			t.Errorf("%s/package.json:\n%s", dir, manifest)
 		}
 	}
-	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 1 package (npm 1) · 2 lockfiles behind") || !strings.HasSuffix(status, "; r restores") {
+	if status := g.m.ctx.StatusLine; status != "✓ Updated 1 package (npm 1); r restores" {
+		t.Errorf("status %q", status)
+	}
+	for _, dir := range []string{"web", "api"} {
+		if lock := readFile(t, filepath.Join(g.root, dir, "package-lock.json")); !strings.Contains(lock, "alpha-2.0.0.tgz") {
+			t.Errorf("%s/package-lock.json:\n%s", dir, lock)
+		}
+	}
+}
+
+// Ctrl+U over two packages of one project writes its package-lock.json
+// once, with both moves.
+func TestCtrlUWritesOneLockfileForTwoPackages(t *testing.T) {
+	g, calls := installWorkspace(t, "pair")
+	g.selectProject("pair")
+	g.m.focus = focusPackages
+	g.handle(ctrl('u'))
+	if !g.m.confirmShown.active {
+		t.Fatalf("ctrl+u did not ask: %q", g.m.ctx.StatusLine)
+	}
+	g.handle(ui.KeyPress(ui.Key{Code: 'y'}))
+	g.pumpUntil("the run", 15*time.Second, func() bool { return g.m.shown == nil })
+	g.settle()
+	if runs := runsIn(t, calls); len(runs) > 0 {
+		t.Fatalf("npm ran:\n%s", strings.Join(runs, "\n"))
+	}
+	lock := readFile(t, filepath.Join(g.root, "pair", "package-lock.json"))
+	for _, want := range []string{"alpha-2.0.0.tgz", "gamma-2.0.0.tgz", `"alpha": "^2.0.0"`, `"gamma": "^2.0.0"`} {
+		if !strings.Contains(lock, want) {
+			t.Errorf("package-lock.json lacks %s:\n%s", want, lock)
+		}
+	}
+	if status := g.m.ctx.StatusLine; !strings.HasPrefix(status, "✓ Updated 2 packages") || strings.Contains(status, "behind") {
 		t.Errorf("status %q", status)
 	}
 }
