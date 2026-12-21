@@ -38,7 +38,9 @@ func (a *Adapter) UpdateVersion(_ context.Context, project ecosystem.Project, in
 		return ecosystem.Update{}, err
 	}
 	u := ecosystem.Update{Changes: []edit.Change{change}}
-	if d := project.Dependencies[index]; nativeLock(project) && (d.Via == "" || d.Via == ecosystem.ViaCatalog && filepath.Base(project.Lockfile) == "pnpm-lock.yaml") {
+	// An edit through an override, a resolution or a catalog moves the
+	// lockfile too: its writer writes it or says why it leaves it.
+	if d := project.Dependencies[index]; nativeLock(project) {
 		u.Lock = []ecosystem.LockMove{{Name: d.Name, Version: version}}
 	}
 	return u, nil

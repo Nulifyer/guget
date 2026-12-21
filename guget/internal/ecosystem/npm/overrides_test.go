@@ -227,3 +227,52 @@ func TestReplaceYAMLEntryNeedsTopLevelHeader(t *testing.T) {
 		t.Error("a nested catalog: key is not the top-level catalog")
 	}
 }
+
+// An edit through an override or a resolution names its move, so the
+// lockfile's writer writes it or says why it leaves it; without the move
+// the front end left the lockfile behind with no why.
+func TestOverrideEditsMoveTheLockfile(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		lock  string
+	}{
+		{"yarn 1", map[string]string{
+			"package.json": `{"name":"y","dependencies":{"a":"^1.0.0"},"resolutions":{"**/a":"1.0.0"}}`,
+			"yarn.lock":    yarnV1Header + "\n\na@1.0.0, a@^1.0.0:\n  version \"1.0.0\"\n",
+		}, "yarn.lock"},
+		{"yarn 2+", map[string]string{
+			"package.json": `{"name":"y","packageManager":"yarn@4.19.0","dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.0.0"}}`,
+			"yarn.lock":    berryLock0,
+		}, "yarn.lock"},
+		{"npm", map[string]string{
+			"package.json":              `{"name":"r","workspaces":["packages/*"],"overrides":{"a":"1.0.0"}}`,
+			"packages/app/package.json": `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+			"package-lock.json":         `{"lockfileVersion":3,"packages":{"":{}}}`,
+		}, "package-lock.json"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, c.files)
+			a := New(Options{Home: t.TempDir(), Env: envMap(nil)})
+			for _, p := range loadDir(t, a, root) {
+				i := slices.IndexFunc(p.Dependencies, func(d ecosystem.Dependency) bool { return d.Name == "a" })
+				if i < 0 {
+					continue
+				}
+				if d := p.Dependencies[i]; d.Via != ecosystem.ViaOverride || filepath.Base(p.Lockfile) != c.lock {
+					t.Fatalf("a via %q, lockfile %s", d.Via, p.Lockfile)
+				}
+				u, err := a.UpdateVersion(context.Background(), p, i, "1.1.0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(u.Lock, []ecosystem.LockMove{{Name: "a", Version: "1.1.0"}}) {
+					t.Errorf("Lock = %v", u.Lock)
+				}
+				return
+			}
+			t.Fatal("no project depends on a")
+		})
+	}
+}
