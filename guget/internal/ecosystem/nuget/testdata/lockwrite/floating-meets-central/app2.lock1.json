@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.1.0, )",
+        "resolved": "1.1.0",
+        "contentHash": "bVl8OoCnzUjhg2Jvg1/lVqAsd2xQCw92tgX3IPjEbIPy0EnSWxXc34TAakO7/z0EeIWd5LSIFUkMK3qM5nqADQ==",
+        "dependencies": {
+          "Acme.B": "1.1.0"
+        }
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      },
+      "lib": {
+        "type": "Project",
+        "dependencies": {
+          "Acme.B": "[1.*, )",
+          "Acme.C": "[1.*, )"
+        }
+      },
+      "Acme.B": {
+        "type": "CentralTransitive",
+        "requested": "[1.*, )",
+        "resolved": "1.1.0",
+        "contentHash": "rutnSD9nwHCmuNx85wV9Ktb9+3UdamK1CUW22SACpYI1tIAfJPLtHBF02Qw9CHYo6neIsDbEwiXagt4TqIgjlg=="
+      },
+      "Acme.C": {
+        "type": "CentralTransitive",
+        "requested": "[1.*, )",
+        "resolved": "1.5.0",
+        "contentHash": "g/LRlQfn2mT+rVQQkqWFVKxorlluz76opytI3hAmN2vK3BVlXK11ebEipp3YSLX8OIhPHMm2DtHpqeT8l9DTUw==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      }
+    }
+  }
+}

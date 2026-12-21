@@ -322,7 +322,7 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 		}
 		resolved = map[int]*chosen{}
 		queue := []queued{{dep: rootDep, depIndex: 0, rangeIndex: 0, parent: -1, supp: set{}}}
-		var direct, floating set
+		var direct set
 		again := false
 	next:
 		for len(queue) > 0 {
@@ -343,11 +343,6 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 			case !exists:
 				c = r.choose(item, cur, nil)
 				resolved[cur.depIndex] = c
-			case c.dep.Range.IsFloating() || cur.dep.Range.IsFloating():
-				// RemoteDependencyWalker compares a floating range with
-				// another, for eviction and for downgrades, by rules guget
-				// does not model.
-				return nil, unsupported("the floating version of %s meets another dependency on it", cur.dep.Name)
 			case c.isRoot:
 				continue
 			case c.dep.Kind == KindProject && cur.dep.Kind.allowsPackage() && item.project != nil:
@@ -431,13 +426,10 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 				}
 			}
 			if isRootProject {
-				direct, floating = set{}, set{}
+				direct = set{}
 				for i, d := range c.lib.deps {
 					if d.Kind.allowsPackage() {
 						direct[c.childDep[i]] = struct{}{}
-						if d.Range.IsFloating() {
-							floating[c.childDep[i]] = struct{}{}
-						}
 					}
 				}
 			}
@@ -469,12 +461,6 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 				isRootPackage := isRootProject && isPackage
 				if child.Kind != KindProject && !child.HasRange {
 					continue
-				}
-				if !(!cur.pinned && supp.has(ci)) && !isRootPackage && direct.has(ci) && (floating.has(ci) || child.Range.IsFloating()) {
-					// Restore checks a reference that eclipses another for a
-					// downgrade by comparing their ranges, floating ones by
-					// rules guget does not model.
-					return nil, unsupported("the floating version of %s meets another dependency on it", child.Name)
 				}
 				if (!cur.pinned && supp.has(ci)) || (!isRootPackage && direct.has(ci)) {
 					continue
@@ -513,8 +499,10 @@ func superset(s, of set) bool {
 	return true
 }
 
-// geq is RemoteDependencyWalker.IsGreaterThanOrEqualTo for ranges that do
-// not float: near's lower bound is at least far's.
+// geq is RemoteDependencyWalker.IsGreaterThanOrEqualTo: near's lower bound
+// is at least far's. A floating range counts as the highest version it can
+// match, so it is above the same range without the float, and of two
+// floating prerelease ranges the shorter prefix matches more.
 func geq(near, far Dependency) bool {
 	if !near.HasRange || !near.Range.HasMin {
 		return true
@@ -522,7 +510,62 @@ func geq(near, far Dependency) bool {
 	if !far.HasRange || !far.Range.HasMin {
 		return false
 	}
-	return near.Range.Min.Compare(far.Range.Min) >= 0
+	n, f := near.Range, far.Range
+	if !n.IsFloating() && !f.IsFloating() {
+		return n.Min.Compare(f.Min) >= 0
+	}
+	if n.IsFloating() && n.Float.Behavior == nugetversion.FloatMajor {
+		return true
+	}
+	if f.IsFloating() && f.Float.Behavior == nugetversion.FloatMajor {
+		return false
+	}
+	nv, nr := floatFloor(n)
+	fv, fr := floatFloor(f)
+	for i := range nv {
+		if nv[i] != fv[i] {
+			return nv[i] > fv[i]
+		}
+	}
+	switch {
+	case nr == "":
+		return true
+	case fr == "":
+		return false
+	}
+	l := min(len(nr), len(fr))
+	if c := strings.Compare(strings.ToUpper(nr[:l]), strings.ToUpper(fr[:l])); c != 0 {
+		return c > 0
+	}
+	if n.IsFloating() != f.IsFloating() {
+		return n.IsFloating()
+	}
+	return len(nr) <= len(fr)
+}
+
+// floatFloor is the version a range compares by in geq, without its
+// release label, and that label: a floating range's segments from the float
+// on are the highest possible.
+func floatFloor(r nugetversion.VersionRange) ([4]int, string) {
+	const top = 1<<31 - 1
+	m := r.Min
+	if !r.IsFloating() {
+		return [4]int{m.Major, m.Minor, m.Patch, m.Revision}, m.PreRelease
+	}
+	v := [4]int{m.Major, m.Minor, m.Patch, m.Revision}
+	switch r.Float.Behavior {
+	case nugetversion.FloatMajor, nugetversion.FloatPrereleaseMajor:
+		v = [4]int{top, top, top, 0}
+	case nugetversion.FloatMinor, nugetversion.FloatPrereleaseMinor:
+		v = [4]int{m.Major, top, top, top}
+	case nugetversion.FloatPatch, nugetversion.FloatPrereleasePatch:
+		v = [4]int{m.Major, m.Minor, top, top}
+	case nugetversion.FloatRevision, nugetversion.FloatPrereleaseRevision:
+		v = [4]int{m.Major, m.Minor, m.Patch, top}
+	case nugetversion.FloatAbsoluteLatest:
+		v = [4]int{top, top, top, top}
+	}
+	return v, r.Float.ReleasePrefix
 }
 
 func preciseEqual(a, b Dependency) bool {

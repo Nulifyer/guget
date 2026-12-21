@@ -478,6 +478,49 @@ var lockScenarios = []lockScenario{
 		after:    map[string]string{"app/app.csproj": project("net11.0", floatRefs("Float.Minor", "2.*")...)},
 	},
 	{
+		// A floating range that meets another dependency on its package
+		// is compared as the highest version it can match: it evicts a
+		// lower bound it can float above, and a direct one eclipses the
+		// rest.
+		name:     "floating-meets",
+		packages: acme,
+		files: map[string]string{
+			"lib/lib.csproj":   project("net11.0", ref("Acme.B", "1.*")),
+			"lib4/lib4.csproj": project("net11.0", ref("Acme.B", "1.0.*")),
+			"app/app.csproj":   project("net11.0", ref("Acme.A", "1.0.0"), pref("../lib/lib.csproj")),
+			"app2/app2.csproj": project("net11.0", pref("../lib/lib.csproj"), ref("Acme.A", "1.0.0")),
+			"app3/app3.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.B", "1.*")),
+			"app4/app4.csproj": project("net11.0", ref("Acme.A", "1.0.0"), pref("../lib4/lib4.csproj")),
+		},
+		after: map[string]string{
+			"app/app.csproj":   project("net11.0", ref("Acme.A", "1.1.0"), pref("../lib/lib.csproj")),
+			"app2/app2.csproj": project("net11.0", pref("../lib/lib.csproj"), ref("Acme.A", "1.1.0")),
+			"app3/app3.csproj": project("net11.0", ref("Acme.A", "1.1.0"), ref("Acme.B", "1.*")),
+			"app4/app4.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0"), pref("../lib4/lib4.csproj")),
+		},
+		restore:   []string{"app/app.csproj", "app2/app2.csproj", "app3/app3.csproj", "app4/app4.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "app2/packages.lock.json", "app3/packages.lock.json", "app4/packages.lock.json", "lib/packages.lock.json", "lib4/packages.lock.json"},
+	},
+	{
+		// Central floating versions across project references, as
+		// solutions that float every package by major version do.
+		name:     "floating-meets-central",
+		packages: acme,
+		files: map[string]string{
+			"Directory.Build.props":    "<Project>\n  <PropertyGroup>\n    <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>\n  </PropertyGroup>\n</Project>\n",
+			"Directory.Packages.props": central(false, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.*"), pv("Acme.C", "1.*")),
+			"lib/lib.csproj":           project("net11.0", cref("Acme.B")),
+			"app/app.csproj":           project("net11.0", cref("Acme.A"), cref("Acme.B"), pref("../lib/lib.csproj")),
+			"app2/app2.csproj":         project("net11.0", cref("Acme.A"), pref("../lib/lib.csproj")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.A", "1.1.0"), pv("Acme.B", "1.*"), pv("Acme.C", "1.*")),
+			"lib/lib.csproj":           project("net11.0", cref("Acme.B"), cref("Acme.C")),
+		},
+		restore:   []string{"app/app.csproj", "app2/app2.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "app2/packages.lock.json", "lib/packages.lock.json"},
+	},
+	{
 		name:     "floating-central",
 		packages: with(acme, floats),
 		files: map[string]string{
@@ -864,6 +907,16 @@ var lockScenarios = []lockScenario{
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"), ref("Acme.B", "1.1.0"))},
 		left:     map[string]string{"app/packages.lock.json": "Acme.A needs Acme.B [2.0.0, ); restore takes 1.1.0"},
+		fails:    true,
+	},
+	{
+		// A floating direct reference eclipses a transitive one, and
+		// restore fails when the version it floats to is below it.
+		name:     "floating-downgrade",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.B", "1.0.*"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.1.0"), ref("Acme.B", "1.0.*"))},
+		left:     map[string]string{"app/packages.lock.json": "Acme.A needs Acme.B [1.1.0, ); restore takes 1.0.0"},
 		fails:    true,
 	},
 	{

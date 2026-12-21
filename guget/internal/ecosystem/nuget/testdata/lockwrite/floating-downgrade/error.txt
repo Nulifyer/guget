@@ -1,0 +1,3 @@
+/w/app/app.csproj : error NU1605: Warning As Error: Detected package downgrade: Acme.B from 1.1.0 to 1.0.0. Reference the package directly from the project to select a different version.
+/w/app/app.csproj : error NU1605:  app -> Acme.A 1.1.0 -> Acme.B (>= 1.1.0)
+/w/app/app.csproj : error NU1605:  app -> Acme.B (>= 1.0.0)
