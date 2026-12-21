@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.Pre": {
+        "type": "Direct",
+        "requested": "[1.0.0-beta.2, )",
+        "resolved": "1.0.0-beta.2",
+        "contentHash": "HUeaxNXpM0FCDFj/Yv9+5kPCnmoR8SNo5NBOHnBNHR4GSxdViu+KVtrNfJ11noqdzO+PSJ2fvpnLCsmTzYx6tw==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      }
+    }
+  }
+}

@@ -21,6 +21,9 @@ guget/internal/ecosystem/npm/pnpmlock/testdata/** -text
 # Python lockfiles recorded byte for byte.
 guget/internal/ecosystem/pypi/testdata/lockwrite/** -text
 
+# packages.lock.json files dotnet restore wrote, kept byte for byte.
+guget/internal/ecosystem/nuget/testdata/lockwrite/** -text
+
 # Use language-aware hunk headers when reviewing source and documentation.
 *.go diff=golang
 *.md diff=markdown

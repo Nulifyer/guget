@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETStandard,Version=v2.0": {
+      "Acme.Multi": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "4AzcjpfUwRRSpWcONddKUuiE47EwJ1dCllkWS/K9sX2BSdIa2AYOaHqf+r00yugYB/ct0drRyzXkySKL10LxNQ==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "NETStandard.Library": {
+        "type": "Direct",
+        "requested": "[2.0.3, )",
+        "resolved": "2.0.3",
+        "contentHash": "Kng/mbV4f/69KxbbOW6kJYwceNUGBP4JbDY0OAxg6UJ0w9e6SDFLcMmt6VJeh2D6nMTErwcaXYfTVwO/rAcTZA==",
+        "dependencies": {
+          "Microsoft.NETCore.Platforms": "1.1.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "Microsoft.NETCore.Platforms": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "XRY6vK3Zszgnjc+86GJkbCusjC2FQPhgXeGcPfY0XIZaJz7gSRdgWVpWaxUSUb/w5iiEpcCTA3kOY0S84ZcDXA=="
+      }
+    },
+    "net11.0": {
+      "Acme.Multi": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "4AzcjpfUwRRSpWcONddKUuiE47EwJ1dCllkWS/K9sX2BSdIa2AYOaHqf+r00yugYB/ct0drRyzXkySKL10LxNQ==",
+        "dependencies": {
+          "Acme.Core": "2.0.0"
+        }
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "2.0.0",
+        "contentHash": "wlGeNTkqEtER+OOjeKVi/cf3iUFHgNWTzZJFjh7BlZPeMC11wsEgOUTrv1kgH7wleQqDGFE/E7YRRVxbKrpHjQ=="
+      }
+    }
+  }
+}

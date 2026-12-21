@@ -1,0 +1,126 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nulifyer/guget/internal/ui"
+)
+
+// lockFeed is a NuGet feed with a flat container, which guget's lock file
+// writer reads: Acme.A 1.0.0 and 1.5.0, without dependencies.
+type lockFeed struct {
+	*httptest.Server
+	versions []string
+}
+
+func newLockFeed(t *testing.T) *lockFeed {
+	t.Helper()
+	f := &lockFeed{versions: []string{"1.0.0", "1.5.0"}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *lockFeed) nuspec(version string) string {
+	return `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd"><metadata><id>Acme.A</id><version>` + version + `</version><authors>acme</authors><description>a</description></metadata></package>`
+}
+
+func (f *lockFeed) nupkg(version string) []byte {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	fw, _ := w.CreateHeader(&zip.FileHeader{Name: "Acme.A.nuspec", Method: zip.Store, Modified: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)})
+	fw.Write([]byte(f.nuspec(version)))
+	w.Close()
+	return buf.Bytes()
+}
+
+func (f *lockFeed) hash(version string) string {
+	sum := sha512.Sum512(f.nupkg(version))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func (f *lockFeed) serve(w http.ResponseWriter, r *http.Request) {
+	switch path := r.URL.Path; {
+	case path == "/v3/index.json":
+		fmt.Fprintf(w, `{"version":"3.0.0","resources":[{"@id":"%[1]s/registration/","@type":"RegistrationsBaseUrl/3.6.0"},{"@id":"%[1]s/flat/","@type":"PackageBaseAddress/3.0.0"}]}`, f.URL)
+	case path == "/registration/acme.a/index.json":
+		var items []map[string]any
+		for _, v := range f.versions {
+			items = append(items, map[string]any{"catalogEntry": map[string]any{"id": "Acme.A", "version": v, "listed": true}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"count": 1, "items": []map[string]any{{"count": len(items), "lower": f.versions[0], "upper": f.versions[len(f.versions)-1], "items": items}}})
+	case path == "/flat/acme.a/index.json":
+		json.NewEncoder(w).Encode(map[string]any{"versions": f.versions})
+	case strings.HasPrefix(path, "/flat/acme.a/"):
+		parts := strings.Split(strings.TrimPrefix(path, "/flat/acme.a/"), "/")
+		if len(parts) == 2 {
+			switch parts[1] {
+			case "acme.a." + parts[0] + ".nupkg":
+				w.Write(f.nupkg(parts[0]))
+				return
+			case "acme.a.nuspec":
+				w.Write([]byte(f.nuspec(parts[0])))
+				return
+			}
+		}
+		http.NotFound(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// lock is the packages.lock.json restore writes for a net8.0 project
+// with Acme.A at version.
+func (f *lockFeed) lock(version int, requested, resolved, kind string) string {
+	return fmt.Sprintf(`{
+  "version": %d,
+  "dependencies": {
+    "net8.0": {
+      "Acme.A": {
+        "type": %q,
+        "requested": %q,
+        "resolved": %q,
+        "contentHash": %q
+      }
+    }
+  }
+}`, version, kind, requested, resolved, f.hash(resolved))
+}
+
+// u writes the packages.lock.json of the project it updates as restore
+// would, and runs no dotnet.
+func TestNuGetUpdateWritesThePackagesLockJSON(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "App", "App.csproj")
+	lockfile := filepath.Join(root, "App", "packages.lock.json")
+	project := `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile></PropertyGroup><ItemGroup><PackageReference Include="Acme.A" Version="1.0.0"/></ItemGroup></Project>`
+	mustWriteFile(t, path, project)
+	mustWriteFile(t, lockfile, feed.lock(1, "[1.0.0, )", "1.0.0", "Direct"))
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.URL+`/v3/index.json" allowInsecureConnections="true"/></packageSources></configuration>`)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+	messages := make(chan ui.Event, 30)
+	m.SetSender(func(msg ui.Event) { messages <- msg })
+	selectProjectFile(t, m, path)
+	m.selectPackageByName("Acme.A")
+	updateWithoutSDK(t, m, messages, 'u')
+	if got := readFile(t, path); got != strings.Replace(project, `Version="1.0.0"`, `Version="1.5.0"`, 1) {
+		t.Fatalf("App.csproj:\n%s", got)
+	}
+	if got, want := readFile(t, lockfile), feed.lock(1, "[1.5.0, )", "1.5.0", "Direct"); got != want {
+		t.Fatalf("packages.lock.json:\n%s\nwant\n%s\nstatus: %s", got, want, m.ctx.StatusLine)
+	}
+}

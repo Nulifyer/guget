@@ -670,7 +670,7 @@ func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, 
 	if problem := a.sharedOwnerProblem(ctx, project, d.Name, version); problem != "" {
 		return ecosystem.Update{}, errors.New(problem)
 	}
-	return ecosystem.Update{Changes: append(changes, a.guards(project, d.Name)...)}, nil
+	return ecosystem.Update{Changes: append(changes, a.guards(project, d.Name)...), Lock: a.lockMoves(project, dep, version)}, nil
 }
 
 // sharedOwnerProblem refuses version when a file the update writes is
@@ -842,7 +842,15 @@ func (a *Adapter) UpdateVersions(ctx context.Context, project ecosystem.Project,
 			return ecosystem.Update{}, errors.New(problem)
 		}
 	}
-	return ecosystem.Update{Changes: append(changes, a.guards(project, name)...)}, nil
+	var lock []ecosystem.LockMove
+	for i, dep := range deps {
+		for _, move := range a.lockMoves(project, dep, versions[i]) {
+			if !slices.Contains(lock, move) {
+				lock = append(lock, move)
+			}
+		}
+	}
+	return ecosystem.Update{Changes: append(changes, a.guards(project, name)...), Lock: lock}, nil
 }
 
 // frameworksKey compares lists of target frameworks as sets.

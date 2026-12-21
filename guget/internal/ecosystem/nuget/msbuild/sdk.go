@@ -322,7 +322,12 @@ func (e *evaluator) implicitReference() (Package, bool) {
 			text = "1.6.1"
 		}
 	}
-	return Package{ID: "NETStandard.Library", Version: text, VersionKnown: true, Implicit: true, SDK: "Microsoft.NET.Sdk"}, true
+	// From .NET Standard 2.0 the SDK makes the reference private.
+	private := ""
+	if compareVersionText(version, "2.0") >= 0 {
+		private = "All"
+	}
+	return Package{ID: "NETStandard.Library", Version: text, VersionKnown: true, PrivateAssets: private, PrivateAssetsKnown: true, Implicit: true, SDK: "Microsoft.NET.Sdk"}, true
 }
 
 // compareVersionText compares dotted version numbers.

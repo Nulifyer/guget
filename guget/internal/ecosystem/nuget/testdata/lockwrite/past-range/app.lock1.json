@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "UCb+P3dAafDUMYLBGMFMNT4R+9z11Z/KTGiKgV4Pgn7AzhEL21E15lq5dgkPy5yoDQ8LVACrdJOdEscK18c4Ew==",
+        "dependencies": {
+          "Acme.B": "2.0.0",
+          "Acme.C": "[1.0.0, 2.0.0)"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "2.0.0",
+        "contentHash": "2DxtDrFjicHY12i3ikKTo2jO/nwssb1uHchNYDyuw8cSRYQ0ulQ5vCJUmjtzMzgRfkNjPX7iJXoWH1AkM+et/g==",
+        "dependencies": {
+          "Acme.Core": "[1.0.0]"
+        }
+      },
+      "Acme.C": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "l4NPLJatGqLQdVcYtRlPv17yoHWRso0F7zyh5aT0aFq2PI41wdPEc8aOe4/UkS5HVsgUxlu+Clfm21MNrH6fKw==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      }
+    }
+  }
+}

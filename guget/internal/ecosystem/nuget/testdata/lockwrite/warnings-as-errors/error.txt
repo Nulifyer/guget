@@ -1,0 +1,1 @@
+/w/app/app.csproj : error NU1601: Warning As Error: Dependency specified was Acme.A (>= 1.0.5) but ended up with Acme.A 1.1.0.

@@ -1,0 +1,530 @@
+package nuget
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
+)
+
+// fakePackage is a package the fake feed serves.
+type fakePackage struct {
+	id, version string
+	// groups are the nuspec's dependency groups, by target framework
+	// ("" for a group without one); plain lists dependencies outside
+	// groups.
+	groups []fakeGroup
+	plain  []fakeDep
+	// lib is the framework folder of its one lib file; "" is
+	// netstandard2.0.
+	lib string
+}
+
+type fakeGroup struct {
+	framework string
+	deps      []fakeDep
+}
+
+type fakeDep struct{ id, version string }
+
+func pkg(id, version string, groups ...fakeGroup) fakePackage {
+	return fakePackage{id: id, version: version, groups: groups}
+}
+
+func group(framework string, deps ...fakeDep) fakeGroup {
+	return fakeGroup{framework: framework, deps: deps}
+}
+
+func dep(id, version string) fakeDep { return fakeDep{id: id, version: version} }
+
+func (p fakePackage) nuspec() string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
+	b.WriteString(`<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">` + "\n")
+	b.WriteString("  <metadata>\n")
+	fmt.Fprintf(&b, "    <id>%s</id>\n    <version>%s</version>\n    <authors>acme</authors>\n    <description>%s</description>\n", p.id, p.version, p.id)
+	if len(p.groups) > 0 || len(p.plain) > 0 {
+		b.WriteString("    <dependencies>\n")
+		for _, d := range p.plain {
+			fmt.Fprintf(&b, "      <dependency id=%q version=%q />\n", d.id, d.version)
+		}
+		for _, g := range p.groups {
+			if g.framework == "" {
+				b.WriteString("      <group>\n")
+			} else {
+				fmt.Fprintf(&b, "      <group targetFramework=%q>\n", g.framework)
+			}
+			for _, d := range g.deps {
+				fmt.Fprintf(&b, "        <dependency id=%q version=%q exclude=\"Build,Analyzers\" />\n", d.id, d.version)
+			}
+			b.WriteString("      </group>\n")
+		}
+		b.WriteString("    </dependencies>\n")
+	}
+	b.WriteString("  </metadata>\n</package>\n")
+	return b.String()
+}
+
+// nupkg is the package, built the same way every time so its hash is
+// stable.
+func (p fakePackage) nupkg() []byte {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	stamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, f := range []struct{ name, body string }{
+		{p.id + ".nuspec", p.nuspec()},
+		{"lib/" + p.libFolder() + "/_._", ""},
+	} {
+		fw, err := w.CreateHeader(&zip.FileHeader{Name: f.name, Method: zip.Store, Modified: stamp})
+		if err != nil {
+			panic(err)
+		}
+		fw.Write([]byte(f.body))
+	}
+	if err := w.Close(); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+func (p fakePackage) libFolder() string {
+	if p.lib == "" {
+		return "netstandard2.0"
+	}
+	return p.lib
+}
+
+// fakeFeed is a NuGet v3 feed: a service index and a flat container.
+type fakeFeed struct {
+	base     string
+	packages map[string][]fakePackage // by lowercase id
+	mu       sync.Mutex
+	requests []string
+}
+
+func normalizedVersion(v string) string {
+	return strings.ToLower(nugetversion.ParseSemVer(v).Normalized())
+}
+
+// serveFeed serves packages on the loopback interface, which a container
+// on the host network reaches too.
+func serveFeed(t testing.TB, packages []fakePackage) *fakeFeed {
+	t.Helper()
+	feed := &fakeFeed{packages: map[string][]fakePackage{}}
+	for _, p := range packages {
+		key := strings.ToLower(p.id)
+		feed.packages[key] = append(feed.packages[key], p)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed.base = "http://" + ln.Addr().String()
+	srv := &http.Server{Handler: http.HandlerFunc(feed.serve)}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return feed
+}
+
+func (f *fakeFeed) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.requests = append(f.requests, r.URL.Path)
+	f.mu.Unlock()
+	path := r.URL.Path
+	switch {
+	case path == "/v3/index.json":
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"version": "3.0.0",
+			"resources": []map[string]string{
+				{"@id": f.base + "/flat/", "@type": "PackageBaseAddress/3.0.0"},
+				{"@id": f.base + "/reg/", "@type": "RegistrationsBaseUrl/3.6.0"},
+				{"@id": f.base + "/query", "@type": "SearchQueryService/3.5.0"},
+			},
+		})
+		return
+	case strings.HasPrefix(path, "/flat/"):
+		parts := strings.Split(strings.TrimPrefix(path, "/flat/"), "/")
+		list := f.packages[parts[0]]
+		if len(parts) == 2 && parts[1] == "index.json" && len(list) > 0 {
+			var versions []string
+			for _, p := range list {
+				versions = append(versions, normalizedVersion(p.version))
+			}
+			sort.Slice(versions, func(i, j int) bool {
+				return nugetversion.ParseSemVer(versions[i]).Compare(nugetversion.ParseSemVer(versions[j])) < 0
+			})
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"versions": versions})
+			return
+		}
+		if len(parts) == 3 {
+			for _, p := range list {
+				v := normalizedVersion(p.version)
+				if v != parts[1] {
+					continue
+				}
+				switch parts[2] {
+				case parts[0] + "." + v + ".nupkg":
+					w.Header().Set("Content-Type", "application/octet-stream")
+					w.Write(p.nupkg())
+					return
+				case parts[0] + ".nuspec":
+					w.Header().Set("Content-Type", "application/xml")
+					w.Write([]byte(p.nuspec()))
+					return
+				}
+			}
+		}
+	}
+	http.NotFound(w, r)
+}
+
+// lockScenario is a workspace before and after an edit, with the lock
+// files restore writes for each.
+type lockScenario struct {
+	name     string
+	packages []fakePackage
+	// files are the workspace before the edit; after replaces or adds
+	// files ("" deletes one).
+	files map[string]string
+	after map[string]string
+	// restore are the projects restore runs on; lockfiles the lock files
+	// compared, both relative to the workspace.
+	restore   []string
+	lockfiles []string
+	// left, when set, is why guget leaves a lock file to restore, by lock
+	// file.
+	left map[string]string
+	// fails is set when restore fails after the edit.
+	fails bool
+}
+
+const nugetConfig = `<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="fake" value="%s/v3/index.json" allowInsecureConnections="true" />
+  </packageSources>
+</configuration>
+`
+
+// writeWorkspace writes sc's files, with after applied when after is set,
+// and a NuGet.Config naming feed.
+func writeWorkspace(t testing.TB, dir string, sc lockScenario, feed *fakeFeed, after bool) {
+	t.Helper()
+	files := map[string]string{}
+	for name, body := range sc.files {
+		files[name] = body
+	}
+	if after {
+		for name, body := range sc.after {
+			files[name] = body
+		}
+	}
+	files["NuGet.Config"] = fmt.Sprintf(nugetConfig, feed.base)
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if body == "" {
+			os.Remove(path)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recorded is the testdata path of lockfile's recording: lock0 before the
+// edit, lock1 after.
+func recorded(sc lockScenario, lockfile string, n int) string {
+	return filepath.Join("testdata", "lockwrite", sc.name, fmt.Sprintf("%s.lock%d.json", strings.ReplaceAll(filepath.Dir(lockfile), "/", "_"), n))
+}
+
+func project(framework string, items ...string) string {
+	return projectWith(framework, "", items...)
+}
+
+func projectWith(framework, properties string, items ...string) string {
+	tf := "TargetFramework"
+	if strings.Contains(framework, ";") {
+		tf = "TargetFrameworks"
+	}
+	var b strings.Builder
+	b.WriteString("<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n")
+	fmt.Fprintf(&b, "    <%s>%s</%s>\n", tf, framework, tf)
+	b.WriteString("    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <NuGetAudit>false</NuGetAudit>\n")
+	b.WriteString(properties)
+	b.WriteString("  </PropertyGroup>\n")
+	if len(items) > 0 {
+		b.WriteString("  <ItemGroup>\n")
+		for _, item := range items {
+			b.WriteString("    " + item + "\n")
+		}
+		b.WriteString("  </ItemGroup>\n")
+	}
+	b.WriteString("</Project>\n")
+	return b.String()
+}
+
+func ref(id, version string) string {
+	return fmt.Sprintf("<PackageReference Include=%q Version=%q />", id, version)
+}
+
+func cref(id string) string { return fmt.Sprintf("<PackageReference Include=%q />", id) }
+
+func pref(path string) string { return fmt.Sprintf("<ProjectReference Include=%q />", path) }
+
+func central(pinning bool, items ...string) string {
+	var b strings.Builder
+	b.WriteString("<Project>\n  <PropertyGroup>\n    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\n")
+	if pinning {
+		b.WriteString("    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>\n")
+	}
+	b.WriteString("  </PropertyGroup>\n  <ItemGroup>\n")
+	for _, item := range items {
+		b.WriteString("    " + item + "\n")
+	}
+	b.WriteString("  </ItemGroup>\n</Project>\n")
+	return b.String()
+}
+
+func pv(id, version string) string {
+	return fmt.Sprintf("<PackageVersion Include=%q Version=%q />", id, version)
+}
+
+// netstandard are the packages a .NET Standard 2.0 project restores.
+var netstandard = []fakePackage{
+	pkg("NETStandard.Library", "2.0.3", group(".NETStandard1.0", dep("Microsoft.NETCore.Platforms", "1.1.0"))),
+	pkg("Microsoft.NETCore.Platforms", "1.1.0"),
+}
+
+var acme = []fakePackage{
+	pkg("Acme.A", "1.0.0", group(".NETStandard2.0", dep("Acme.B", "1.0.0"))),
+	pkg("Acme.A", "1.1.0", group(".NETStandard2.0", dep("Acme.B", "1.1.0"))),
+	pkg("Acme.A", "2.0.0", group(".NETStandard2.0", dep("Acme.B", "2.0.0"), dep("Acme.C", "[1.0.0, 2.0.0)"))),
+	pkg("Acme.B", "1.0.0"),
+	pkg("Acme.B", "1.1.0"),
+	pkg("Acme.B", "2.0.0", group(".NETStandard2.0", dep("Acme.Core", "[1.0.0]"))),
+	pkg("Acme.C", "1.0.0", group(".NETStandard2.0", dep("Acme.Core", "1.0.0"))),
+	pkg("Acme.C", "1.5.0", group(".NETStandard2.0", dep("Acme.Core", "1.0.0"))),
+	pkg("Acme.Core", "1.0.0"),
+	pkg("Acme.Core", "2.0.0"),
+	pkg("acme.lower", "1.0"),
+	pkg("Acme.Pre", "1.0.0-beta.1"),
+	pkg("Acme.Pre", "1.0.0-beta.2", group("", dep("Acme.Core", "1.0.0"))),
+	pkg("Acme.Multi", "1.0.0",
+		group(".NETStandard2.0", dep("Acme.B", "1.0.0")),
+		group("net8.0", dep("Acme.Core", "2.0.0")),
+		group(".NETFramework4.6.2")),
+	pkg("Acme.Cousin", "1.0.0", group(".NETStandard2.0", dep("Acme.Core", "2.0.0"))),
+}
+
+func with(lists ...[]fakePackage) []fakePackage {
+	var out []fakePackage
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	return out
+}
+
+var lockScenarios = []lockScenario{
+	{
+		name:     "in-range",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "[1.1.0, 2.0.0)"))},
+	},
+	{
+		name:     "past-range",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"))},
+	},
+	{
+		name:     "add",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0"), ref("acme.LOWER", "1.0"))},
+	},
+	{
+		name:     "remove",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"), ref("Acme.Pre", "1.0.0-beta.2"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.Pre", "1.0.0-beta.2"))},
+	},
+	{
+		name:     "remove-last",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0")},
+	},
+	{
+		name:     "transitive-pin",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.B", "1.1.0"))},
+	},
+	{
+		name:     "approximate",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.5"))},
+	},
+	{
+		name:     "cousin",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.C", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.C", "1.5.0"), ref("Acme.Cousin", "1.0.0"))},
+	},
+	{
+		name:     "central",
+		packages: acme,
+		files: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.0.0"), pv("Acme.C", "1.0.0")),
+			"app/app.csproj":           project("net11.0", cref("Acme.A")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.A", "2.0.0"), pv("Acme.B", "2.0.0"), pv("Acme.C", "1.0.0")),
+		},
+	},
+	{
+		name:     "central-pinning",
+		packages: acme,
+		files: map[string]string{
+			"Directory.Packages.props": central(true, pv("Acme.A", "1.0.0"), pv("Acme.B", "1.1.0"), pv("Acme.Core", "2.0.0")),
+			"app/app.csproj":           project("net11.0", cref("Acme.A")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(true, pv("Acme.A", "1.1.0"), pv("Acme.B", "1.1.0"), pv("Acme.Core", "2.0.0"), pv("Acme.C", "1.5.0")),
+			"app/app.csproj":           project("net11.0", cref("Acme.A"), cref("Acme.C")),
+		},
+	},
+	{
+		name:     "project-reference",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/Lib.csproj")),
+			"lib/Lib.csproj": project("netstandard2.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/Lib.csproj": project("netstandard2.0", ref("Acme.A", "1.1.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		name:     "multi-target",
+		packages: with(acme, netstandard),
+		files:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.Multi", "1.0.0"))},
+		after:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.Multi", "1.0.0"), ref("Acme.Pre", "1.0.0-beta.1"))},
+	},
+	{
+		name:     "floating",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.*"))},
+		left:     map[string]string{"app/packages.lock.json": "the floating version 1.* of Acme.A is left to restore"},
+	},
+	{
+		name:     "net8-project-reference",
+		packages: with(acme, netstandard, targetingPack8),
+		files: map[string]string{
+			"app/App.csproj": project("net8.0", ref("Acme.Core", "1.0.0"), pref("../lib/Lib.csproj")),
+			"lib/Lib.csproj": project("netstandard2.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/App.csproj": project("net8.0", ref("Acme.Core", "2.0.0"), ref("Acme.Multi", "1.0.0"), pref("../lib/Lib.csproj")),
+		},
+		restore:   []string{"app/App.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		name:     "central-shared",
+		packages: with(acme, targetingPack8),
+		files: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.A", "1.0.0"), pv("Acme.C", "1.0.0")),
+			"one/one.csproj":           project("net11.0", cref("Acme.A")),
+			"two/two.csproj":           project("net8.0", cref("Acme.A"), cref("Acme.C")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, pv("Acme.A", "1.1.0"), pv("Acme.C", "1.0.0")),
+		},
+	},
+	{
+		name:     "pruning",
+		packages: with(acme, []fakePackage{pkg("Acme.Sys", "1.0.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"))), pkg("System.Buffers", "4.5.1")}),
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+		left:     map[string]string{"app/packages.lock.json": "package pruning in net11.0"},
+	},
+	{
+		name:     "incompatible",
+		packages: with(acme, targetingPack8, []fakePackage{{id: "Acme.Net9", version: "1.0.0", lib: "net9.0"}}),
+		files:    map[string]string{"app/app.csproj": project("net8.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net8.0", ref("Acme.A", "1.0.0"), ref("Acme.Net9", "1.0.0"))},
+		left:     map[string]string{"app/packages.lock.json": "Acme.Net9 1.0.0 has no assets for net8.0 (NU1202)"},
+		fails:    true,
+	},
+	{
+		name:     "downgrade",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "2.0.0"), ref("Acme.B", "1.1.0"))},
+		left:     map[string]string{"app/packages.lock.json": "Acme.A needs Acme.B [2.0.0, ); restore takes 1.1.0"},
+		fails:    true,
+	},
+	{
+		name:     "warnings-as-errors",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.5"))},
+		left:     map[string]string{"app/packages.lock.json": "restore would warn: Acme.A 1.0.5 is not found; restore takes 1.1.0 (NU1601)"},
+		fails:    true,
+	},
+}
+
+const strict = "    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n"
+
+// targetingPack8 are the .NET 8 targeting packs an SDK 11 restore downloads
+// for net8.0.
+var targetingPack8 = []fakePackage{pkg("Microsoft.NETCore.App.Ref", "8.0.34"), pkg("Microsoft.AspNetCore.App.Ref", "8.0.34")}
+
+func (sc lockScenario) restoreProjects() []string {
+	if len(sc.restore) > 0 {
+		return sc.restore
+	}
+	var out []string
+	for name := range sc.files {
+		if strings.HasSuffix(name, "proj") {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (sc lockScenario) lockFiles() []string {
+	if len(sc.lockfiles) > 0 {
+		return sc.lockfiles
+	}
+	var out []string
+	for _, p := range sc.restoreProjects() {
+		out = append(out, filepath.ToSlash(filepath.Join(filepath.Dir(p), "packages.lock.json")))
+	}
+	return out
+}

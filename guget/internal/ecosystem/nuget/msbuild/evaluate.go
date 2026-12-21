@@ -135,10 +135,13 @@ type Package struct {
 	VersionOwner   string
 	VersionSource  VersionSource
 	PrivateAssets  string
-	Global         bool // from a GlobalPackageReference
-	Implicit       bool // IsImplicitlyDefined
-	Conditional    bool // depends on a condition the evaluator could not decide
-	Duplicate      bool // other PackageReference items share the ID (NU1504; first wins)
+	// PrivateAssetsKnown is false when PrivateAssets depends on what
+	// static evaluation could not decide.
+	PrivateAssetsKnown bool
+	Global             bool // from a GlobalPackageReference
+	Implicit           bool // IsImplicitlyDefined
+	Conditional        bool // depends on a condition the evaluator could not decide
+	Duplicate          bool // other PackageReference items share the ID (NU1504; first wins)
 	// Problem describes a restore error for this reference, prefixed with its
 	// NuGet code, such as NU1008 for a Version on a centrally managed reference.
 	Problem string
@@ -164,6 +167,16 @@ type CentralVersion struct {
 	Global       bool   // created from a GlobalPackageReference
 	Conditional  bool
 	Duplicate    bool // other PackageVersion items share the ID (NU1506)
+}
+
+// ProjectReference is one ProjectReference item.
+type ProjectReference struct {
+	Path               string // absolute
+	PrivateAssets      string
+	PrivateAssetsKnown bool
+	// Conditional is set when the item or its metadata depends on a
+	// condition the evaluator could not decide.
+	Conditional bool
 }
 
 // Download is a PackageDownload item. Downloads are not dependencies, are
@@ -210,6 +223,9 @@ type Evaluation struct {
 	CentralVersions               []CentralVersion
 	Downloads                     []Download
 	ProjectReferences             []string // absolute paths
+	// ProjectReferenceItems are the ProjectReference items, in order, with
+	// the metadata restore reads.
+	ProjectReferenceItems []ProjectReference
 	// AuditSuppressions are the NuGetAuditSuppress items, in order.
 	AuditSuppressions []AuditSuppression
 	UsesSDK           bool

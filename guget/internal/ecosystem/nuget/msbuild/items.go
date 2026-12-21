@@ -421,8 +421,9 @@ func (e *evaluator) finish(lists map[string][]*item) {
 		pkg := Package{
 			ID: reference.id, ReferenceOwner: reference.file, Global: reference.global,
 			Conditional: reference.conditional || referenceUncertain[reference], Duplicate: referenceDuplicates[reference],
-			PrivateAssets: reference.metadata("PrivateAssets").Text,
-			Implicit:      strings.EqualFold(reference.metadata("IsImplicitlyDefined").Text, "true"),
+			PrivateAssets:      reference.metadata("PrivateAssets").Text,
+			PrivateAssetsKnown: reference.metadata("PrivateAssets").Known && !reference.metadata("PrivateAssets").conditional,
+			Implicit:           strings.EqualFold(reference.metadata("IsImplicitlyDefined").Text, "true"),
 		}
 		if sdk, ok := result.SDKOf(reference.file); ok {
 			pkg.SDK = sdk.Name
@@ -486,6 +487,11 @@ func (e *evaluator) finish(lists map[string][]*item) {
 	}
 	for _, reference := range lists[typeProjectRef] {
 		result.ProjectReferences = appendUnique(result.ProjectReferences, reference.id)
+		private := reference.metadata("PrivateAssets")
+		result.ProjectReferenceItems = append(result.ProjectReferenceItems, ProjectReference{
+			Path: reference.id, PrivateAssets: private.Text, PrivateAssetsKnown: private.Known,
+			Conditional: reference.conditional || private.conditional,
+		})
 	}
 	for _, suppression := range lists[typeSuppress] {
 		result.AuditSuppressions = append(result.AuditSuppressions, AuditSuppression{URL: suppression.id, Owner: suppression.file, Conditional: suppression.conditional})
