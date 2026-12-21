@@ -15,7 +15,10 @@ func RangeString(r nugetversion.VersionRange) string {
 	} else {
 		b.WriteByte('(')
 	}
-	if r.HasMin {
+	switch {
+	case r.HasMin && r.IsFloating():
+		b.WriteString(r.Float.String())
+	case r.HasMin:
 		b.WriteString(r.Min.Normalized())
 	}
 	b.WriteString(", ")

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Float.Latest": {
+        "type": "Direct",
+        "requested": "[*-*, )",
+        "resolved": "2.1.0-rc.1",
+        "contentHash": "l0s7iGFKsyzOHLF5yUNtjGFjbd9NSa7h/6NbJQ4WaL14Xg6Rp6MOBo49f79YZ5cpdQANbboiuraIe9GEpPVpFg=="
+      },
+      "Float.Major": {
+        "type": "Direct",
+        "requested": "[*, )",
+        "resolved": "2.0.0",
+        "contentHash": "dRtBESrdAyBO8umY39+NISFhOkF8pdoN0YAoEmueo7uDuFWAE0ZXiVQJa9zGUHmNJNWueKoXF0w/xFqqy0x27g=="
+      },
+      "Float.Minor": {
+        "type": "Direct",
+        "requested": "[2.*, )",
+        "resolved": "2.0.0",
+        "contentHash": "FxR6gxk1WjpdEDw9pkYIV2JtZLcxrL9xFslTe7+73g2Hqon88bjYeAPf/CQR4QISXVjoDDVbOu4MGL/seYBg0g=="
+      },
+      "Float.Patch": {
+        "type": "Direct",
+        "requested": "[1.2.*, )",
+        "resolved": "1.2.3.4",
+        "contentHash": "vpIOoMrL5JCbk+8S0+6J1vGKD3RBG8dTUhp/fYeco5rNyJSp3xrW8jkHE0V9mBV4Iy09zrOaG8BUNQDBqBvptA=="
+      },
+      "Float.Pre": {
+        "type": "Direct",
+        "requested": "[1.3.0-*, )",
+        "resolved": "1.3.0-rc.1",
+        "contentHash": "Pyk+fG0fjgZrpYzZquvv2nPrbYHYdjy+ztAkZcyjXcF3UIq4ftLQLrTRyCBKhh7vxeEEoodr//0FlzxTawW2VA=="
+      },
+      "Float.PreLabel": {
+        "type": "Direct",
+        "requested": "[1.3.0-beta.*, )",
+        "resolved": "1.3.0-beta.2",
+        "contentHash": "ZR7ev1MtoWAvRf6I/RrCrR+2tqokUd2Hfk1YjmsRlozY4c4lIJZy5d0wQc5yxB4UxNH314KbG+TeC4oB8O6fqg=="
+      },
+      "Float.PreMinor": {
+        "type": "Direct",
+        "requested": "[1.*-*, )",
+        "resolved": "1.3.0-rc.1",
+        "contentHash": "YvsBfpbzfPHMoT7rA3RhfPGX4N5Of2puCU67ZE0fRV3wD52jf3qLO2yxcw4fLEM78+uETfvLoaSlyUKKLk0hUA=="
+      },
+      "Float.Range": {
+        "type": "Direct",
+        "requested": "[1.0.*, 2.0.0)",
+        "resolved": "1.0.0",
+        "contentHash": "1GgaMbNzOPRGi4FnFVhnrdOeQEb3/itiCVNX6L21ohGE49h1e53Npmb88iyiBohLgUxMlNSlt3ncIIml/bAjlw=="
+      },
+      "Float.Revision": {
+        "type": "Direct",
+        "requested": "[1.2.3.*, )",
+        "resolved": "1.2.3.4",
+        "contentHash": "6T3abBC4Io/8C8W5S9B8J9kNW97hI905Jirg85Y4SoYNMtf0wiyHGnGRkZ05sj6A/D5g8mN0zCDtWwltc6Vnww=="
+      }
+    }
+  }
+}

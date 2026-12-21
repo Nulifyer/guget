@@ -1,6 +1,7 @@
 package version
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -79,6 +80,39 @@ func (f FloatRange) Satisfies(v SemVer) bool {
 		return m.Major == v.Major && !v.IsPreRelease()
 	}
 	return false
+}
+
+// String ports FloatRange.ToString: the float as restore writes it in a
+// lock file's version ranges.
+func (f FloatRange) String() string {
+	m := f.Min
+	switch f.Behavior {
+	case FloatPrerelease:
+		v := fmt.Sprintf("%d.%d.%d", m.Major, m.Minor, m.Patch)
+		if m.Revision > 0 {
+			v += fmt.Sprintf(".%d", m.Revision)
+		}
+		return v + "-" + f.ReleasePrefix + "*"
+	case FloatRevision:
+		return fmt.Sprintf("%d.%d.%d.*", m.Major, m.Minor, m.Patch)
+	case FloatPatch:
+		return fmt.Sprintf("%d.%d.*", m.Major, m.Minor)
+	case FloatMinor:
+		return fmt.Sprintf("%d.*", m.Major)
+	case FloatMajor:
+		return "*"
+	case FloatPrereleaseRevision:
+		return fmt.Sprintf("%d.%d.%d.*-%s*", m.Major, m.Minor, m.Patch, f.ReleasePrefix)
+	case FloatPrereleasePatch:
+		return fmt.Sprintf("%d.%d.*-%s*", m.Major, m.Minor, f.ReleasePrefix)
+	case FloatPrereleaseMinor:
+		return fmt.Sprintf("%d.*-%s*", m.Major, f.ReleasePrefix)
+	case FloatPrereleaseMajor:
+		return "*-" + f.ReleasePrefix + "*"
+	case FloatAbsoluteLatest:
+		return "*-*"
+	}
+	return m.Normalized()
 }
 
 func hasPrefixFold(s, prefix string) bool {

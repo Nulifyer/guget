@@ -322,7 +322,7 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 		}
 		resolved = map[int]*chosen{}
 		queue := []queued{{dep: rootDep, depIndex: 0, rangeIndex: 0, parent: -1, supp: set{}}}
-		var direct set
+		var direct, floating set
 		again := false
 	next:
 		for len(queue) > 0 {
@@ -343,6 +343,11 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 			case !exists:
 				c = r.choose(item, cur, nil)
 				resolved[cur.depIndex] = c
+			case c.dep.Range.IsFloating() || cur.dep.Range.IsFloating():
+				// RemoteDependencyWalker compares a floating range with
+				// another, for eviction and for downgrades, by rules guget
+				// does not model.
+				return nil, unsupported("the floating version of %s meets another dependency on it", cur.dep.Name)
 			case c.isRoot:
 				continue
 			case c.dep.Kind == KindProject && cur.dep.Kind.allowsPackage() && item.project != nil:
@@ -426,10 +431,13 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 				}
 			}
 			if isRootProject {
-				direct = set{}
+				direct, floating = set{}, set{}
 				for i, d := range c.lib.deps {
 					if d.Kind.allowsPackage() {
 						direct[c.childDep[i]] = struct{}{}
+						if d.Range.IsFloating() {
+							floating[c.childDep[i]] = struct{}{}
+						}
 					}
 				}
 			}
@@ -461,6 +469,12 @@ func (r *resolver) walk(rootDep Dependency) (map[int]*chosen, error) {
 				isRootPackage := isRootProject && isPackage
 				if child.Kind != KindProject && !child.HasRange {
 					continue
+				}
+				if !(!cur.pinned && supp.has(ci)) && !isRootPackage && direct.has(ci) && (floating.has(ci) || child.Range.IsFloating()) {
+					// Restore checks a reference that eclipses another for a
+					// downgrade by comparing their ranges, floating ones by
+					// rules guget does not model.
+					return nil, unsupported("the floating version of %s meets another dependency on it", child.Name)
 				}
 				if (!cur.pinned && supp.has(ci)) || (!isRootPackage && direct.has(ci)) {
 					continue

@@ -468,7 +468,25 @@ var lockScenarios = []lockScenario{
 		packages: acme,
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.*"))},
-		left:     map[string]string{"app/packages.lock.json": "the floating version 1.* of Acme.A is left to restore"},
+	},
+	{
+		// Each form of floating version takes the version restore does,
+		// and the lock file writes it as restore does.
+		name:     "floating-forms",
+		packages: with(acme, floats),
+		files:    map[string]string{"app/app.csproj": project("net11.0", floatRefs("Float.Minor", "1.*")...)},
+		after:    map[string]string{"app/app.csproj": project("net11.0", floatRefs("Float.Minor", "2.*")...)},
+	},
+	{
+		name:     "floating-central",
+		packages: with(acme, floats),
+		files: map[string]string{
+			"Directory.Packages.props": central(false, `<PackageVersion Include="Float.Minor" Version="1.*" />`, `<PackageVersion Include="Float.Pre" Version="1.3.0-*" />`, `<PackageVersion Include="Acme.A" Version="1.0.0" />`),
+			"app/app.csproj":           projectWith("net11.0", "    <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>\n", cref("Float.Minor"), cref("Float.Pre"), cref("Acme.A")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, `<PackageVersion Include="Float.Minor" Version="1.*" />`, `<PackageVersion Include="Float.Pre" Version="1.3.0-*" />`, `<PackageVersion Include="Acme.A" Version="1.1.0" />`),
+		},
 	},
 	{
 		name:     "net8-project-reference",
@@ -892,6 +910,34 @@ var system = []fakePackage{
 	pkg("System.Buffers", "4.5.1"),
 	pkg("System.Memory", "4.5.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"))),
 	pkg("Microsoft.Extensions.Logging.Abstractions", "8.0.0"),
+}
+
+// floats are packages a version floats over: stable and prerelease
+// versions on two majors.
+var floats = func() []fakePackage {
+	var out []fakePackage
+	for _, id := range []string{"Float.Minor", "Float.Major", "Float.Patch", "Float.Pre", "Float.PreLabel", "Float.PreMinor", "Float.Latest", "Float.Range", "Float.Revision"} {
+		for _, v := range []string{"1.0.0", "1.2.0", "1.2.3", "1.2.3.4", "1.3.0-beta.1", "1.3.0-beta.2", "1.3.0-rc.1", "2.0.0", "2.1.0-rc.1"} {
+			out = append(out, pkg(id, v))
+		}
+	}
+	return out
+}()
+
+// floatRefs references each package of floats with its form of floating
+// version, minor as given.
+func floatRefs(id, minor string) []string {
+	return []string{
+		ref(id, minor),
+		ref("Float.Major", "*"),
+		ref("Float.Patch", "1.2.*"),
+		ref("Float.Pre", "1.3.0-*"),
+		ref("Float.PreLabel", "1.3.0-beta.*"),
+		ref("Float.PreMinor", "1.*-*"),
+		ref("Float.Latest", "*-*"),
+		ref("Float.Range", "[1.0.*, 2.0.0)"),
+		ref("Float.Revision", "1.2.3.*"),
+	}
 }
 
 // oldSystem is a package on the System packages of .NET Standard 1.x.

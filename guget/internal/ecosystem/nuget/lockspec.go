@@ -151,6 +151,7 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 		}
 		fw.Root.Dependencies = deps
 		if base.CentralPackageManagement {
+			floats := false
 			fw.Central = map[string]lockgraph.Central{}
 			for _, c := range inner.CentralVersions {
 				if c.Conditional || !c.VersionKnown {
@@ -160,14 +161,23 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 					return nil, fmt.Sprintf("%s has more than one PackageVersion (NU1506)", c.ID), nil
 				}
 				rng, ok := nugetversion.ParseVersionRange(c.Version)
-				if !ok || rng.IsFloating() {
+				if !ok {
 					return nil, fmt.Sprintf("the central version %q of %s is not covered", c.Version, c.ID), nil
+				}
+				if rng.IsFloating() {
+					floats = true
+					if on, why := boolProperty(inner, "CentralPackageFloatingVersionsEnabled"); !on || why != "" {
+						return nil, fmt.Sprintf("the floating version %s of %s fails restore (NU1011)", c.Version, c.ID), nil
+					}
 				}
 				fw.Central[strings.ToLower(c.ID)] = lockgraph.Central{ID: c.ID, Range: rng}
 			}
 			pinning, why := boolProperty(inner, "CentralPackageTransitivePinningEnabled")
 			if why != "" {
 				return nil, why, nil
+			}
+			if pinning && floats {
+				return nil, "floating central versions with transitive pinning are left to restore", nil
 			}
 			fw.Pinning = pinning
 		}
@@ -627,8 +637,6 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 			return nil, fmt.Sprintf("%s has no version", pkg.ID), nil
 		case !ok:
 			return nil, fmt.Sprintf("the version %q of %s is not valid", pkg.Version, pkg.ID), nil
-		case rng.IsFloating():
-			return nil, fmt.Sprintf("the floating version %s of %s is left to restore", pkg.Version, pkg.ID), nil
 		case !rng.HasMin:
 			return nil, fmt.Sprintf("the version %s of %s has no lower bound (NU1604)", pkg.Version, pkg.ID), nil
 		}

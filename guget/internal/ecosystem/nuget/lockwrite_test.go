@@ -191,6 +191,9 @@ func TestWriteLockRefuses(t *testing.T) {
 		{name: "prune item", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), `<PrunePackageReference Include="Acme.B" Version="1.0.0" />`), want: "PrunePackageReference items are left to restore"},
 		{name: "assumed empty", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), `<PackageReference Include="Acme.Core" Version="1.0.0" Condition="'$(IsTestProject)' != 'true'" />`), want: "it is not what guget resolves for the project with $(IsTestProject) empty"},
 		{name: "reference assemblies root", scenario: "netfx-implicit", project: projectWith("net48", "    <TargetFrameworkRootPath>/opt/ref</TargetFrameworkRootPath>\n", ref("Acme.A", "1.0.0")), after: projectWith("net48", "    <TargetFrameworkRootPath>/opt/ref</TargetFrameworkRootPath>\n", ref("Acme.A", "1.1.0")), want: "TargetFrameworkRootPath is left to restore"},
+		{name: "floating conflict", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), ref("Acme.B", "1.*")), want: "the floating version of Acme.B meets another dependency on it"},
+		{name: "floating central off", scenario: "floating-central", project: project("net11.0", cref("Float.Minor"), cref("Float.Pre"), cref("Acme.A")), want: "Float.Minor: NU1011: floating central versions need CentralPackageFloatingVersionsEnabled=true"},
+		{name: "floating pinned", scenario: "floating-central", project: projectWith("net11.0", "    <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>\n    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>\n", cref("Float.Minor"), cref("Float.Pre"), cref("Acme.A")), want: "floating central versions with transitive pinning are left to restore"},
 		{name: "no dotnet", scenario: "pruning", noDotnet: true, want: "package pruning in net11.0: no dotnet is on PATH"},
 		{name: "windows desktop", scenario: "pruning", project: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0")), after: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0")), want: "package pruning in net11.0: UseWPF is left to restore"},
 		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore", "", "", false},
@@ -225,7 +228,12 @@ func TestWriteLockRefuses(t *testing.T) {
 			feed := serveFeed(t, sc.packages)
 			dir := t.TempDir()
 			if c.project != "" {
-				sc.files = map[string]string{"app/app.csproj": c.project}
+				files := map[string]string{}
+				for name, body := range sc.files {
+					files[name] = body
+				}
+				files["app/app.csproj"] = c.project
+				sc.files = files
 			}
 			if c.after != "" {
 				sc.after = map[string]string{"app/app.csproj": c.after}
