@@ -1,0 +1,73 @@
+package pnpmlock
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// checkPeersOf runs the peer pass on a lockfile pnpm wrote.
+func checkPeersOf(t *testing.T, path string) error {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf, err := Parse(data)
+	if err != nil {
+		return err
+	}
+	_, _, err = selfCheckPeers(lf)
+	return err
+}
+
+// Every lockfile pnpm wrote for the scenarios comes out of the peer pass
+// as it went in.
+func TestPeerPassReproducesRecorded(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join("testdata", "scenarios", "*", "lock*.yaml"))
+	if len(files) == 0 {
+		t.Fatal("no recorded lockfiles")
+	}
+	for _, f := range files {
+		err := checkPeersOf(t, f)
+		if err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+}
+
+// GUGET_PNPM_LOCKS names a folder of real lockfiles (name.<major>.yaml)
+// to run the peer pass on.
+func TestPeerPassOnRealLockfiles(t *testing.T) {
+	dir := os.Getenv("GUGET_PNPM_LOCKS")
+	if dir == "" {
+		t.Skip("set GUGET_PNPM_LOCKS")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	for _, f := range files {
+		err := checkPeersOf(t, f)
+		switch {
+		case err == nil:
+			t.Logf("%s: ok", filepath.Base(f))
+		case errors.Is(err, ErrUnsupported):
+			t.Logf("%s: %v", filepath.Base(f), err)
+		default:
+			t.Errorf("%s: %v", filepath.Base(f), err)
+		}
+	}
+}
+
+func init() {
+	if os.Getenv("GUGET_PEER_DEBUG") == "" {
+		return
+	}
+	debugPeers = func(section string, want, got *Node) {
+		w, g := NewMap(), NewMap()
+		w.Set(section, want)
+		g.Set(section, got)
+		wd, _ := Write(w)
+		gd, _ := Write(g)
+		println(firstDiff(string(wd), string(gd)))
+	}
+}

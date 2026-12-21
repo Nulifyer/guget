@@ -28,6 +28,35 @@ var pnpmLockSettings = []string{
 	"resolve-peers-from-workspace-root", "trust-policy", "ignored-optional-dependencies",
 }
 
+// pnpmLockDefaults are pnpm's defaults for the settings above: one set to
+// its default changes nothing.
+var pnpmLockDefaults = map[string]string{
+	"auto-install-peers": "true", "exclude-links-from-lockfile": "false", "resolution-mode": "highest",
+	"dedupe-peer-dependents": "true", "dedupe-peers": "false", "dedupe-direct-deps": "false",
+	"lockfile-include-tarball-url": "false", "peers-suffix-max-length": "1000",
+	"inject-workspace-packages": "false", "link-workspace-packages": "false",
+	"prefer-workspace-packages": "false", "shared-workspace-lockfile": "true", "lockfile": "true",
+	"resolve-peers-from-workspace-root": "true",
+}
+
+// pnpmLinkSettings link a project's dependency on a workspace project's
+// name to that project when set to true; the writer follows them where no
+// dependency names one (pnpmlock.Input.LinkWorkspace).
+var pnpmLinkSettings = []string{"link-workspace-packages", "prefer-workspace-packages"}
+
+// pnpmLockSetting reports whether the writer follows the setting key (in
+// kebab case) at value.
+func pnpmLockSetting(key, value string, in *pnpmlock.Input) bool {
+	if value == pnpmLockDefaults[key] {
+		return true
+	}
+	if value == "true" && slices.Contains(pnpmLinkSettings, key) {
+		in.LinkWorkspace = true
+		return true
+	}
+	return false
+}
+
 // pnpmWorkspaceKeys are the pnpm-workspace.yaml keys the writer reads or
 // knows to leave the lockfile alone; any other is refused.
 var pnpmWorkspaceKeys = []string{
@@ -38,7 +67,9 @@ var pnpmWorkspaceKeys = []string{
 	"strictPeerDependencies", "engineStrict", "enablePrePostScripts", "ignoreScripts", "sideEffectsCache",
 	"packageImportMethod", "storeDir", "virtualStoreDir", "modulesDir", "verifyStoreIntegrity",
 	"strictDepBuilds", "dangerouslyAllowAllBuilds", "supportedArchitectures", "blockExoticSubdeps",
-	"registry", "registries", "shellEmulator",
+	"registry", "registries", "shellEmulator", "ignoreWorkspaceRootCheck", "ignoreWorkspaceCycles",
+	"updateNotifier", "verifyDepsBeforeRun", "confirmModulesPurge", "fetchRetries", "nodeOptions",
+	"updateConfig", "saveWorkspaceProtocol", "hoistWorkspacePackages", "symlink",
 }
 
 // pnpmManifestKeys are the keys of package.json's pnpm field likewise.
@@ -51,9 +82,9 @@ var pnpmManifestKeys = []string{
 // would after an edit, pnpm 10 and 11 alike (pnpmlock), with pins made as
 // pnpm add name@version makes them. It reads the workspace's projects,
 // catalogs and overrides, and asks the registries the project's
-// configuration names; it runs no pnpm. Peer dependencies it would have to
-// resolve, patches, hooks, and settings that change the lockfile are left
-// to pnpm.
+// configuration names; it runs no pnpm. Patches, hooks, settings off
+// pnpm's defaults that change the lockfile, and peers it cannot resolve as
+// pnpm does are left to pnpm.
 func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	lockData, err := read(lockfile)
 	if err != nil {
@@ -150,15 +181,19 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 	for _, path := range npmrcs {
 		f := a.client.readNpmrc(path)
 		for _, key := range pnpmLockSettings {
-			if f.last(key) != "" {
-				return fmt.Sprintf("%s sets %s", filepath.Base(path), key), nil
+			if v := f.last(key); v != "" {
+				if !pnpmLockSetting(key, v, in) {
+					return fmt.Sprintf("%s sets %s", filepath.Base(path), key), nil
+				}
 			}
 		}
 	}
 	if global := a.client.pnpmGlobalConfig(); global != nil {
 		for _, key := range pnpmLockSettings {
-			if global.get(kebabToCamel(key)) != nil {
-				return "pnpm's config.yaml sets " + kebabToCamel(key), nil
+			if n := global.get(kebabToCamel(key)); n != nil {
+				if n.isMap || n.items != nil || !pnpmLockSetting(key, n.scalar, in) {
+					return "pnpm's config.yaml sets " + kebabToCamel(key), nil
+				}
 			}
 		}
 	}
@@ -206,6 +241,13 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 	}
 	doc := parseYAMLite(data)
 	for _, key := range doc.keys {
+		if i := slices.IndexFunc(pnpmLockSettings, func(k string) bool { return kebabToCamel(k) == key }); i >= 0 {
+			n := doc.get(key)
+			if n.isMap || n.items != nil || !pnpmLockSetting(pnpmLockSettings[i], n.scalar, in) {
+				return "pnpm-workspace.yaml sets " + key, nil
+			}
+			continue
+		}
 		if !slices.Contains(pnpmWorkspaceKeys, key) {
 			return "pnpm-workspace.yaml sets " + key, nil
 		}

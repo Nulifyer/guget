@@ -1,0 +1,120 @@
+package pnpmlock
+
+import "slices"
+
+// peersRegistry has packages that take peers: pp takes b; w and w2 reach
+// pp, so their snapshots carry pp's peer; op takes b and sc as optional
+// peers, and om names sc in peerDependenciesMeta alone; pa and pz take
+// each other; pr takes r, which no project depends on.
+var peersRegistry = append(slices.Clone(baseRegistry),
+	pkg("pp", fakeVersion{v: "1.0.0", peer: map[string]string{"b": "^1.0.0"}},
+		fakeVersion{v: "1.1.0", peer: map[string]string{"b": "^1.1.0"}, stage: 1}),
+	pkg("w", ver("1.0.0", "pp", "^1.0.0")),
+	pkg("w2", ver("1.0.0", "w", "^1.0.0", "d", "^1.0.0")),
+	pkg("op", fakeVersion{v: "1.0.0", deps: map[string]string{"d": "^1.0.0"},
+		peer: map[string]string{"b": "^1.0.0", "sc": "^1.0.0"}, peerOptional: []string{"b", "sc"}}),
+	pkg("om", fakeVersion{v: "1.0.0", peerOptional: []string{"sc"}}),
+	pkg("sc", ver("1.0.0")),
+	pkg("pa", fakeVersion{v: "1.0.0", peer: map[string]string{"pz": "^1.0.0"}}),
+	pkg("pz", fakeVersion{v: "1.0.0", peer: map[string]string{"pa": "^1.0.0"}}),
+	pkg("pr", fakeVersion{v: "1.0.0", peer: map[string]string{"r": "^1.0.0"}}),
+	pkg("r", ver("1.0.0"), ver("1.1.0").at(1)),
+)
+
+func init() {
+	scenarios = append(scenarios,
+		scenario{
+			name:     "peer-nested-new",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"b":"^1.0.0","w2":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "peer-nested-update",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0","w2":"^1.0.0"`)},
+			command:  []string{"add", "b@1.2.0"},
+			pins:     map[string]string{"b": "1.2.0"},
+		},
+		scenario{
+			name:     "peer-moves-with-parent",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.1.0","pp":"^1.0.0"`)},
+			command:  []string{"add", "pp@1.1.0"},
+			pins:     map[string]string{"pp": "1.1.0"},
+		},
+		scenario{
+			name:     "peer-optional-new",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"b":"^1.0.0","om":"^1.0.0","op":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "peer-optional-present",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0","sc":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"b":"^1.0.0","om":"^1.0.0","op":"^1.0.0","sc":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "peer-missing-kept",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"pr":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"c":"^1.0.0","pr":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "peer-missing-new",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"b":"^1.0.0","pr":"^1.0.0"`)},
+			// pnpm installs r for pr from the registry; guget does not
+			// resolve that yet.
+			refused: []int{10, 11},
+		},
+		scenario{
+			name:     "peer-cycle-new",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"b":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"b":"^1.0.0","pa":"^1.0.0","pz":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "peer-from-workspace-root",
+			registry: peersRegistry,
+			files: map[string]string{
+				"package.json":            `{"name":"root","private":true,"dependencies":{"b":"^1.0.0"}}` + "\n",
+				"pnpm-workspace.yaml":     "packages:\n  - packages/*\n",
+				"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"e":"^1.0.0"}}` + "\n",
+			},
+			after: map[string]string{"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"e":"^1.0.0","w":"^1.0.0"}}` + "\n"},
+		},
+		scenario{
+			name:     "peer-remove-provider",
+			registry: peersRegistry,
+			files:    map[string]string{"package.json": app(`"a":"^1.0.0","b":"^1.0.0","w":"^1.0.0"`)},
+			after:    map[string]string{"package.json": app(`"a":"^1.0.0","w":"^1.0.0"`)},
+		},
+		scenario{
+			// Lockfile settings at pnpm's defaults change nothing.
+			name:     "settings-at-defaults-npmrc",
+			registry: peersRegistry,
+			files: map[string]string{
+				"package.json": app(`"b":"^1.0.0","w":"^1.0.0"`),
+				".npmrc": "auto-install-peers=true\nresolution-mode=highest\ndedupe-peer-dependents=true\n" +
+					"resolve-peers-from-workspace-root=true\ndedupe-direct-deps=false\nlink-workspace-packages=true\n",
+			},
+			after: map[string]string{"package.json": app(`"b":"^1.0.0","c":"^1.0.0","w":"^1.0.0"`)},
+		},
+		scenario{
+			name:     "settings-at-defaults-workspace",
+			registry: peersRegistry,
+			files: map[string]string{
+				"package.json": `{"name":"root","private":true,"dependencies":{"b":"^1.0.0"}}` + "\n",
+				"pnpm-workspace.yaml": "packages:\n  - packages/*\nautoInstallPeers: true\ndedupePeerDependents: true\n" +
+					"resolvePeersFromWorkspaceRoot: true\nlinkWorkspacePackages: true\npreferWorkspacePackages: true\n" +
+					"ignoreWorkspaceRootCheck: true\nignoreWorkspaceCycles: true\nverifyDepsBeforeRun: false\n",
+				"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"w":"^1.0.0"}}` + "\n",
+				"packages/y/package.json": `{"name":"y","version":"1.0.0","dependencies":{"x":"workspace:*"}}` + "\n",
+			},
+			after: map[string]string{"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"c":"^1.0.0","w":"^1.0.0"}}` + "\n"},
+		},
+	)
+}

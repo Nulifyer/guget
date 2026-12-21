@@ -90,6 +90,14 @@ func (b *builder) round(projects []*project, updated map[string]bool, keyNames [
 				return nil, nil, nil, err
 			}
 		}
+		// The missing peers pnpm installed for the project, as kept; the
+		// peer pass decides whether pnpm still installs them.
+		hoisted := b.peers.hoisted[projects[i].id]
+		for _, name := range slices.Sorted(maps.Keys(hoisted)) {
+			if err := b.visit(ws, hoisted[name][0], reachKept, "", sc, 0, i); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 	}
 	return all, ws.next, ws.picked, nil
 }
@@ -419,8 +427,13 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 	if m.Unsupported != "" {
 		return nil, nil, nil, unsupported("%s: %s", n.depPath, m.Unsupported)
 	}
-	if len(m.PeerDependencies) > 0 || len(m.PeerMeta) > 0 {
-		return nil, nil, nil, unsupported("%s has peer dependencies", n.depPath)
+	for peer, rng := range m.PeerDependencies {
+		if has(m.Dependencies, peer) {
+			return nil, nil, nil, unsupported("%s lists %s as a peer and as a dependency", n.depPath, peer)
+		}
+		if strings.HasPrefix(rng, "catalog:") {
+			return nil, nil, nil, unsupported("%s takes its peer %s from a catalog", n.depPath, peer)
+		}
 	}
 	if m.Bundled {
 		return nil, nil, nil, unsupported("%s bundles dependencies", n.depPath)

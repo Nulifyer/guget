@@ -1,0 +1,1752 @@
+package pnpmlock
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// shortHash is the hash pnpm writes for a peers suffix longer than 1000
+// characters.
+var shortHash = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// pnpm resolves peer dependencies after the rest of the tree, from the
+// whole graph, on every install: a package with peers gets one snapshot
+// for each set of providers it sees, keyed by its id and the dependency
+// paths of those providers ("pv@1.0.0(pp@1.0.0)"). The writer does the
+// same in two steps. unpeer takes the peers out of the lockfile read, so
+// the builder works on packages and their own dependencies alone; the
+// peer pass (peerLockfile) then resolves the peers of the graph the
+// builder made. The lockfile read must come out of the peer pass as it
+// was (checkPeers), or the change is left to pnpm: that proves the pass
+// resolves this workspace's peers as pnpm did.
+
+// peerDecl is a peer dependency as a package declares it.
+type peerDecl struct {
+	rng      string
+	optional bool
+}
+
+// declaredPeers are the peers a packages entry records.
+func declaredPeers(entry *Node) map[string]peerDecl {
+	out := map[string]peerDecl{}
+	peers := entry.Get("peerDependencies")
+	for i, name := range peers.KeyList() {
+		out[name] = peerDecl{rng: peers.Vals[i].S}
+	}
+	meta := entry.Get("peerDependenciesMeta")
+	for i, name := range meta.KeyList() {
+		if o := meta.Vals[i].Get("optional"); o != nil && o.S == "true" {
+			d, ok := out[name]
+			if !ok {
+				d.rng = "*"
+			}
+			d.optional = true
+			out[name] = d
+		}
+	}
+	return out
+}
+
+// splitPeers splits a peers suffix, "(a@1.0.0(b@2.0.0))(b@2.0.0)", into
+// its dependency paths.
+func splitPeers(suffix string) ([]string, bool) {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(suffix); i++ {
+		switch suffix[i] {
+		case '(':
+			if depth == 0 {
+				start = i + 1
+			}
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return nil, false
+			}
+			if depth == 0 {
+				out = append(out, suffix[start:i])
+			}
+		default:
+			if depth == 0 {
+				return nil, false
+			}
+		}
+	}
+	return out, depth == 0
+}
+
+// stripRef is a reference without its peers suffix.
+func stripRef(ref, alias string) string {
+	dp := refDepPath(ref, alias)
+	if dp == "" {
+		return ref
+	}
+	return depPathRef(pkgID(dp), alias)
+}
+
+// unpeer is lf with the peers taken out: importers and snapshots refer to
+// package ids, each package has one snapshot with the dependencies it
+// declares itself, and no snapshot records transitive peers.
+func unpeer(lf *Node) (*Node, error) {
+	out := lf.Clone()
+	pkgIndex := index(lf.Get("packages"))
+	snaps := lf.Get("snapshots")
+	// Which declared peers each package takes as a regular dependency.
+	regular := map[string]map[string]bool{}
+	taken := map[string]map[string]bool{}
+	maybe := map[string]map[string]bool{}
+	for i, dp := range snaps.KeyList() {
+		id := pkgID(dp)
+		_, _, suffix := splitDepPath(dp)
+		entries, ok := splitPeers(suffix)
+		if !ok {
+			return nil, unsupported("snapshot %s has a peers suffix guget does not read", dp)
+		}
+		inSuffix := map[string]bool{}
+		hashed := false
+		for _, e := range entries {
+			if strings.HasPrefix(e, "patch_hash=") {
+				return nil, unsupported("snapshot %s is patched", dp)
+			}
+			name, _, _ := splitDepPath(e)
+			if name == "" {
+				if len(entries) != 1 || !shortHash.MatchString(e) {
+					return nil, unsupported("snapshot %s has a peers suffix guget does not read", dp)
+				}
+				hashed = true
+				continue
+			}
+			inSuffix[name] = true
+		}
+		declared := declaredPeers(pkgIndex[id])
+		s := snaps.Vals[i]
+		if regular[id] == nil {
+			regular[id], taken[id] = map[string]bool{}, map[string]bool{}
+		}
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			for _, alias := range s.Get(sec).KeyList() {
+				if _, ok := declared[alias]; !ok {
+					continue
+				}
+				if sec == "optionalDependencies" && !declared[alias].optional {
+					return nil, unsupported("snapshot %s lists its peer %s as optional", dp, alias)
+				}
+				switch {
+				case hashed:
+					// Peers whose names the hash hides: taken, unless
+					// another snapshot shows the name as a dependency.
+					if maybe[id] == nil {
+						maybe[id] = map[string]bool{}
+					}
+					maybe[id][alias] = true
+				case inSuffix[alias]:
+					taken[id][alias] = true
+				default:
+					regular[id][alias] = true
+				}
+			}
+		}
+	}
+	for id, names := range maybe {
+		for name := range names {
+			if !regular[id][name] {
+				taken[id][name] = true
+			}
+		}
+	}
+	for id, names := range regular {
+		for name := range names {
+			if taken[id][name] {
+				return nil, unsupported("%s takes %s as a peer in one snapshot and as a dependency in another", id, name)
+			}
+		}
+	}
+	newSnaps := NewMap()
+	newIndex := map[string]*Node{}
+	for i, dp := range snaps.KeyList() {
+		id := pkgID(dp)
+		s := snaps.Vals[i]
+		u := NewMap()
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			m := s.Get(sec)
+			um := NewMap()
+			for j, alias := range m.KeyList() {
+				if taken[id][alias] {
+					continue
+				}
+				ref := m.Vals[j].S
+				if strings.HasPrefix(ref, "link:") {
+					return nil, unsupported("%s links %s", dp, alias)
+				}
+				um.Set(alias, NewStr(stripRef(ref, alias)))
+			}
+			if um.Len() > 0 {
+				u.Set(sec, um)
+			}
+		}
+		for j, k := range s.KeyList() {
+			switch k {
+			case "dependencies", "optionalDependencies", "transitivePeerDependencies":
+			case "optional":
+				u.Set(k, s.Vals[j].Clone())
+			default:
+				return nil, unsupported("snapshot %s has %s", dp, k)
+			}
+		}
+		if prev := newIndex[id]; prev != nil {
+			a, b := sorted(prev), sorted(u)
+			a.Delete("optional")
+			b.Delete("optional")
+			if !Equal(a, b) {
+				return nil, unsupported("the snapshots of %s have different dependencies", id)
+			}
+			continue
+		}
+		newIndex[id] = u
+		newSnaps.Keys = append(newSnaps.Keys, id)
+		newSnaps.Vals = append(newSnaps.Vals, u)
+	}
+	if newSnaps.Len() > 0 {
+		out.Set("snapshots", newSnaps)
+	}
+	importers := out.Get("importers")
+	for _, im := range importers.Vals {
+		for _, sec := range sections {
+			m := im.Get(sec)
+			for j, alias := range m.KeyList() {
+				e := m.Vals[j]
+				if v := e.Get("version"); v != nil {
+					v.S = stripRef(v.S, alias)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// pgPkg is a package of the peer pass: its own dependencies and the peers
+// it takes.
+type pgPkg struct {
+	id, name, version string
+	kids              []pgKid
+	taken             map[string]peerDecl
+	takenNames        []string
+}
+
+type pgKid struct {
+	alias, id string
+	optional  bool
+}
+
+// prov is a package that provides a name to the packages below it: a
+// project's dependency, or a package's.
+type prov struct {
+	id      string
+	link    string // a project's link: dependency
+	hoisted bool   // a missing peer pnpm installed for the project
+	v       *variant
+	in      map[string]*prov // the scope it resolves its peers in
+	busy    bool
+	old     string // its dependency path in the lockfile read
+	// broken is set when it is in a cycle of peers among its siblings:
+	// pnpm breaks the cycle by naming it by name and version, and every
+	// package below that waits for its dependency path gets that name.
+	broken bool
+	// kid is set for a package's own dependency.
+	kid bool
+}
+
+// variant is a package with the providers of every name its peers, or its
+// dependencies' peers, look up above it.
+type variant struct {
+	n       int
+	pkg     *pgPkg
+	binding map[string]*prov // nil: missing; selfProv: the variant itself
+	// kept are the providers above it that pnpm keeps for names its own
+	// dependencies provide too: the same package.
+	kept  map[string]*prov
+	old   string
+	state int
+	kids  []*variant
+	// resolved are the peers resolved for it and below it whose providers
+	// are above it; own those it takes itself; missing the peers no
+	// provider was found for, its own and its dependencies'.
+	resolved    map[string]*variant
+	own         map[string]*variant
+	ownOptional map[string]bool
+	ownMissing  map[string]peerDecl
+	kidsMissing map[string]bool
+	transitive  []string
+	depPath     string
+	// plain are the resolved peers pnpm names by name and version alone
+	// (see groupCycles).
+	plain map[string]bool
+	// uses are the providers of its binding in each place it is reached;
+	// ownProv the providers of the peers it takes.
+	uses    []map[string]*prov
+	ownProv map[string]*prov
+}
+
+var selfProv = &prov{}
+
+// peerPass resolves the peers of a graph of packages.
+type peerPass struct {
+	pkgs map[string]*pgPkg
+	rel  map[string][]string
+	// shadow are the names of a package's dependencies that it or a
+	// package below it looks up.
+	shadow   map[string][]string
+	interned map[string]*variant
+	count    int
+	err      error
+	// optionalPeerSection is whether a resolved optional peer is recorded
+	// under optionalDependencies (pnpm 11) or dependencies.
+	optionalPeerSection bool
+}
+
+func (g *peerPass) fail(format string, args ...any) {
+	if g.err == nil {
+		g.err = unsupported(format, args...)
+	}
+}
+
+// newPeerPass reads the packages of an unpeered lockfile.
+func newPeerPass(u *Node) (*peerPass, error) {
+	g := &peerPass{pkgs: map[string]*pgPkg{}, rel: map[string][]string{}, shadow: map[string][]string{}, interned: map[string]*variant{}}
+	pkgs := u.Get("packages")
+	snaps := u.Get("snapshots")
+	allPeers := map[string]bool{}
+	pkgIndex := index(pkgs)
+	for _, e := range pkgIndex {
+		for name := range declaredPeers(e) {
+			allPeers[name] = true
+		}
+	}
+	for i, id := range snaps.KeyList() {
+		s := snaps.Vals[i]
+		name, version, _ := splitDepPath(id)
+		p := &pgPkg{id: id, name: name, version: version, taken: map[string]peerDecl{}}
+		deps := map[string]bool{}
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			m := s.Get(sec)
+			for j, alias := range m.KeyList() {
+				dp := refDepPath(m.Vals[j].S, alias)
+				kidName, _, _ := splitDepPath(dp)
+				if kidName != alias && (allPeers[alias] || allPeers[kidName]) {
+					return nil, unsupported("%s depends on %s under the alias %s, and a package takes one of them as a peer", id, kidName, alias)
+				}
+				p.kids = append(p.kids, pgKid{alias: alias, id: dp, optional: sec == "optionalDependencies"})
+				deps[alias] = true
+			}
+		}
+		entry := pkgIndex[id]
+		if entry == nil {
+			return nil, unsupported("the lockfile has no package %s", id)
+		}
+		for peer, d := range declaredPeers(entry) {
+			if peer == name {
+				continue
+			}
+			if m := s.Get("dependencies"); m.Get(peer) != nil {
+				continue
+			}
+			if m := s.Get("optionalDependencies"); m.Get(peer) != nil {
+				return nil, unsupported("%s takes %s as a peer and an optional dependency", id, peer)
+			}
+			d.rng = peerVersionRange(d.rng)
+			p.taken[peer] = d
+		}
+		p.takenNames = slices.Sorted(maps.Keys(p.taken))
+		g.pkgs[id] = p
+	}
+	for _, p := range g.pkgs {
+		for _, k := range p.kids {
+			if g.pkgs[k.id] == nil {
+				return nil, unsupported("the lockfile has no snapshot %s", k.id)
+			}
+		}
+	}
+	g.relevant()
+	return g, nil
+}
+
+// relevant finds, for every package, the names its peers or its
+// dependencies' peers look up above it: those its own dependencies do not
+// provide.
+func (g *peerPass) relevant() {
+	sets := map[string]map[string]bool{}
+	for id, p := range g.pkgs {
+		s := map[string]bool{}
+		for _, name := range p.takenNames {
+			if !p.hasKid(name) {
+				s[name] = true
+			}
+		}
+		sets[id] = s
+	}
+	for changed := true; changed; {
+		changed = false
+		for id, p := range g.pkgs {
+			s := sets[id]
+			for _, k := range p.kids {
+				for name := range sets[k.id] {
+					if !s[name] && !p.hasKid(name) {
+						s[name] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	for id, s := range sets {
+		g.rel[id] = slices.Sorted(maps.Keys(s))
+	}
+	for id, p := range g.pkgs {
+		looked := map[string]bool{}
+		for _, name := range p.takenNames {
+			looked[name] = true
+		}
+		for _, k := range p.kids {
+			for name := range sets[k.id] {
+				looked[name] = true
+			}
+		}
+		var names []string
+		for _, k := range p.kids {
+			if looked[k.alias] {
+				names = append(names, k.alias)
+			}
+		}
+		g.shadow[id] = names
+	}
+}
+
+func (p *pgPkg) kid(alias string) pgKid {
+	for _, k := range p.kids {
+		if k.alias == alias {
+			return k
+		}
+	}
+	return pgKid{}
+}
+
+func (p *pgPkg) hasKid(alias string) bool {
+	for _, k := range p.kids {
+		if k.alias == alias {
+			return true
+		}
+	}
+	return false
+}
+
+// variantIn is the variant of package id in scope sc, where self is the
+// provider that names it there.
+func (g *peerPass) variantIn(id string, sc map[string]*prov, self *prov) *variant {
+	p := g.pkgs[id]
+	var key strings.Builder
+	key.WriteString(id)
+	binding := map[string]*prov{}
+	for _, name := range g.rel[id] {
+		pr := sc[name]
+		key.WriteString("|" + name + "=")
+		switch {
+		case pr == nil:
+			key.WriteString("-")
+			continue
+		case pr == self:
+			key.WriteString("@")
+			binding[name] = selfProv
+			continue
+		case pr.link != "":
+			g.fail("a peer of %s resolves to the workspace package %s", id, pr.link)
+			return nil
+		}
+		pv := g.resolveProv(pr)
+		if pv == nil {
+			return nil
+		}
+		key.WriteString(strconv.Itoa(pv.n))
+		if pr.hoisted {
+			key.WriteString("h")
+		}
+		binding[name] = pr
+	}
+	// A dependency that is also the provider above of a name looked up
+	// below: pnpm keeps the provider above when it is the same package.
+	var kept map[string]*prov
+	for _, name := range g.shadow[id] {
+		k := p.kid(name)
+		pr := sc[name]
+		key.WriteString("|" + name + "~")
+		if pr == nil || pr == self || pr.link != "" || pr.id != k.id {
+			continue
+		}
+		pv := g.resolveProv(pr)
+		if pv == nil {
+			return nil
+		}
+		if g.diamond(p, k, pv, sc) {
+			// pnpm takes its own dependency then.
+			continue
+		}
+		if g.err != nil {
+			return nil
+		}
+		key.WriteString(strconv.Itoa(pv.n))
+		if kept == nil {
+			kept = map[string]*prov{}
+		}
+		kept[name] = pr
+	}
+	use := map[string]*prov{}
+	for name, pr := range binding {
+		use[name] = pr
+	}
+	for name, pr := range kept {
+		use[name] = pr
+	}
+	if self.v != nil {
+		// It looked itself up on the way: it is a variant of its own.
+		self.v.binding, self.v.kept = binding, kept
+		self.v.uses = append(self.v.uses, use)
+		return self.v
+	}
+	if v := g.interned[key.String()]; v != nil {
+		if v.old == "" {
+			v.old = self.old
+		}
+		v.uses = append(v.uses, use)
+		return v
+	}
+	g.count++
+	v := &variant{n: g.count, pkg: p, binding: binding, kept: kept, old: self.old, uses: []map[string]*prov{use}}
+	g.interned[key.String()] = v
+	return v
+}
+
+// diamond reports whether pnpm takes p's own dependency k rather than the
+// same package above it (inherited, in p's scope sc): when a peer of k's
+// resolves to another package above inherited than below p, and a package
+// below p takes k and that peer as peers.
+func (g *peerPass) diamond(p *pgPkg, k pgKid, inherited *variant, sc map[string]*prov) bool {
+	kp := g.pkgs[k.id]
+	conflicting := map[string]bool{}
+	for _, q := range kp.takenNames {
+		if kp.hasKid(q) {
+			g.fail("%s takes %s as a peer and depends on it too", kp.id, q)
+			return false
+		}
+		was := inherited.binding[q]
+		if was == nil {
+			continue
+		}
+		wasID := was.id
+		if was == selfProv {
+			wasID = kp.id
+		}
+		nowID := ""
+		if p.hasKid(q) {
+			nowID = p.kid(q).id
+		} else if pr := sc[q]; pr != nil {
+			nowID = pr.id
+			if pr.link != "" {
+				nowID = pr.link
+			}
+		} else {
+			continue
+		}
+		if wasID != nowID {
+			conflicting[q] = true
+		}
+	}
+	if len(conflicting) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	pending := []string{}
+	for _, c := range p.kids {
+		pending = append(pending, c.id)
+	}
+	for len(pending) > 0 {
+		id := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[id] {
+			continue
+		}
+		d := g.pkgs[id]
+		if _, ok := d.taken[kp.name]; ok {
+			for q := range conflicting {
+				if _, ok := d.taken[q]; ok {
+					return true
+				}
+			}
+		}
+		if d.hasKid(kp.name) {
+			continue
+		}
+		seen[id] = true
+		for _, c := range d.kids {
+			pending = append(pending, c.id)
+		}
+	}
+	return false
+}
+
+// resolveProv is the variant pr provides. A provider whose variant
+// depends on itself, through the providers of the names it looks up, is a
+// variant of its own: its place in the tree tells it apart.
+func (g *peerPass) resolveProv(pr *prov) *variant {
+	if pr.v != nil || g.err != nil {
+		return pr.v
+	}
+	if pr.busy {
+		g.count++
+		pr.v = &variant{n: g.count, pkg: g.pkgs[pr.id], old: pr.old}
+		return pr.v
+	}
+	pr.busy = true
+	v := g.variantIn(pr.id, pr.in, pr)
+	pr.busy = false
+	if pr.v == nil {
+		pr.v = v
+	}
+	return pr.v
+}
+
+// resolve resolves the peers of v and of everything below it.
+func (g *peerPass) resolve(v *variant, oldSnaps map[string]*Node) {
+	if v == nil || g.err != nil || v.state == 2 {
+		return
+	}
+	if v.state == 1 {
+		if len(g.rel[v.pkg.id]) > 0 {
+			g.fail("%s resolves peers in a dependency cycle", v.pkg.id)
+		}
+		return
+	}
+	v.state = 1
+	v.resolved, v.own, v.ownOptional = map[string]*variant{}, map[string]*variant{}, map[string]bool{}
+	v.ownProv = map[string]*prov{}
+	v.ownMissing, v.kidsMissing = map[string]peerDecl{}, map[string]bool{}
+	sc := map[string]*prov{}
+	for name, pr := range v.binding {
+		if pr == selfProv {
+			sc[name] = &prov{id: v.pkg.id, v: v}
+			continue
+		}
+		sc[name] = pr
+	}
+	var oldSnap *Node
+	if v.old != "" {
+		oldSnap = oldSnaps[v.old]
+	}
+	kidProvs := make([]*prov, len(v.pkg.kids))
+	for i, k := range v.pkg.kids {
+		pr := &prov{id: k.id, in: sc, kid: true}
+		if oldSnap != nil {
+			sec := "dependencies"
+			if k.optional {
+				sec = "optionalDependencies"
+			}
+			if ref := oldSnap.Get(sec).Get(k.alias); ref != nil {
+				pr.old = refDepPath(ref.S, k.alias)
+			}
+		}
+		kidProvs[i] = pr
+		sc[k.alias] = pr
+	}
+	for name, pr := range v.kept {
+		sc[name] = pr
+	}
+	for i := range v.pkg.kids {
+		kv := g.resolveProv(kidProvs[i])
+		if g.err != nil {
+			return
+		}
+		v.kids = append(v.kids, kv)
+		g.resolve(kv, oldSnaps)
+		if g.err != nil {
+			return
+		}
+		for name, pv := range kv.resolved {
+			if v.pkg.hasKid(name) {
+				continue
+			}
+			if prev, ok := v.resolved[name]; ok && prev != pv {
+				g.fail("%s's dependencies resolve the peer %s to different packages", v.pkg.id, name)
+				return
+			}
+			v.resolved[name] = pv
+		}
+		for name := range kv.ownMissing {
+			v.kidsMissing[name] = true
+		}
+		for name := range kv.kidsMissing {
+			v.kidsMissing[name] = true
+		}
+	}
+	aliases := make([]string, len(v.pkg.kids))
+	for i, k := range v.pkg.kids {
+		aliases[i] = k.alias
+	}
+	g.groupCycles(aliases, kidProvs, v.kids, v.kept)
+	for _, name := range v.pkg.takenNames {
+		d := v.pkg.taken[name]
+		pr := sc[name]
+		if pr != nil && pr.hoisted && d.optional {
+			ok, sure := peerSatisfies(g.pkgs[pr.id].version, d.rng)
+			if !sure {
+				g.fail("guget does not compare %s with %s's peer range %s", pr.id, v.pkg.id, d.rng)
+				return
+			}
+			if !ok {
+				pr = nil
+			}
+		}
+		if pr == nil {
+			v.ownMissing[name] = d
+			continue
+		}
+		if pr.link != "" {
+			g.fail("%s's peer %s resolves to the workspace package %s", v.pkg.id, name, pr.link)
+			return
+		}
+		pv := g.resolveProv(pr)
+		if pv == nil {
+			return
+		}
+		v.own[name] = pv
+		v.ownProv[name] = pr
+		v.ownOptional[name] = d.optional
+		v.resolved[name] = pv
+	}
+	if pv, ok := v.resolved[v.pkg.name]; ok && pv.pkg.id == v.pkg.id {
+		delete(v.resolved, v.pkg.name)
+	}
+	ts := map[string]bool{}
+	for name := range v.resolved {
+		ts[name] = true
+	}
+	for name := range v.kidsMissing {
+		ts[name] = true
+	}
+	for name := range v.pkg.taken {
+		delete(ts, name)
+	}
+	v.transitive = slices.Sorted(maps.Keys(ts))
+	v.state = 2
+}
+
+// paths finds the dependency path of every variant in vs: its id, and
+// the dependency paths of the providers of its resolved peers, sorted. A
+// provider whose own path depends on the variant's, through the peers of
+// the two, counts as its name and version, as pnpm breaks such a cycle.
+func (g *peerPass) paths(vs []*variant) {
+	// Tarjan's strongly connected components over the provider edges;
+	// a component is done after every component it reaches.
+	idx := map[*variant]int{}
+	low := map[*variant]int{}
+	on := map[*variant]bool{}
+	var stack []*variant
+	counter := 0
+	var connect func(v *variant)
+	connect = func(v *variant) {
+		idx[v], low[v] = counter, counter
+		counter++
+		stack = append(stack, v)
+		on[v] = true
+		for _, name := range slices.Sorted(maps.Keys(v.resolved)) {
+			if v.plain[name] {
+				continue
+			}
+			w := v.resolved[name]
+			if _, seen := idx[w]; !seen {
+				connect(w)
+				low[v] = min(low[v], low[w])
+			} else if on[w] {
+				low[v] = min(low[v], idx[w])
+			}
+		}
+		if low[v] != idx[v] {
+			return
+		}
+		var comp []*variant
+		for {
+			w := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			on[w] = false
+			comp = append(comp, w)
+			if w == v {
+				break
+			}
+		}
+		in := map[*variant]bool{}
+		for _, w := range comp {
+			in[w] = true
+		}
+		for _, w := range comp {
+			g.pathOf(w, in)
+		}
+	}
+	for _, v := range vs {
+		if _, seen := idx[v]; !seen {
+			connect(v)
+		}
+	}
+}
+
+// pathOf sets v's dependency path, where cycle is the component of
+// variants whose paths depend on each other with v.
+func (g *peerPass) pathOf(v *variant, cycle map[*variant]bool) {
+	if len(v.resolved) == 0 {
+		v.depPath = v.pkg.id
+		return
+	}
+	var ids []string
+	for name, pv := range v.resolved {
+		if v.plain[name] {
+			ids = append(ids, pv.pkg.id)
+			continue
+		}
+		if len(cycle) > 1 && cycle[pv] {
+			g.fail("the peers of %s depend on each other", v.pkg.id)
+			return
+		}
+		ids = append(ids, pv.depPath)
+	}
+	slices.Sort(ids)
+	suffix := strings.Join(ids, ")(")
+	if len(suffix) > 1000 {
+		sum := sha256.Sum256([]byte(suffix))
+		suffix = hex.EncodeToString(sum[:])[:32]
+	}
+	v.depPath = v.pkg.id + "(" + suffix + ")"
+}
+
+// groupCycles finds, among siblings (members, by alias), those whose peers
+// form a cycle: each member names a sibling of the cycle it resolves as a
+// peer by name and version. pnpm finds these cycles among the packages it
+// resolves together, and writes the peers of the cycle so.
+func (g *peerPass) groupCycles(aliases []string, provs []*prov, members []*variant, kept map[string]*prov) {
+	at := map[string]int{}
+	for i, a := range aliases {
+		if kept[a] == nil {
+			at[a] = i
+		}
+	}
+	edges := make([][]int, len(aliases))
+	for i, m := range members {
+		for _, name := range slices.Sorted(maps.Keys(m.resolved)) {
+			if j, ok := at[name]; ok {
+				edges[i] = append(edges[i], j)
+			}
+		}
+	}
+	inCycle := make([]bool, len(aliases))
+	idx := make([]int, len(aliases))
+	low := make([]int, len(aliases))
+	on := make([]bool, len(aliases))
+	for i := range idx {
+		idx[i] = -1
+	}
+	var stack []int
+	counter := 0
+	var connect func(i int)
+	connect = func(i int) {
+		idx[i], low[i] = counter, counter
+		counter++
+		stack = append(stack, i)
+		on[i] = true
+		for _, j := range edges[i] {
+			if j == i {
+				inCycle[i] = true
+			}
+			if idx[j] < 0 {
+				connect(j)
+				low[i] = min(low[i], low[j])
+			} else if on[j] {
+				low[i] = min(low[i], idx[j])
+			}
+		}
+		if low[i] != idx[i] {
+			return
+		}
+		var comp []int
+		for {
+			j := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			on[j] = false
+			comp = append(comp, j)
+			if j == i {
+				break
+			}
+		}
+		if len(comp) > 1 {
+			for _, j := range comp {
+				inCycle[j] = true
+			}
+		}
+	}
+	for i := range aliases {
+		if idx[i] < 0 {
+			connect(i)
+		}
+	}
+	for i, pr := range provs {
+		if inCycle[i] {
+			pr.broken = true
+		}
+	}
+}
+
+// plainPeers finds which of v's resolved peers pnpm names by name and
+// version: those whose providers are broken out of a cycle of peers.
+func (g *peerPass) plainPeers(v *variant) {
+	v.plain = map[string]bool{}
+	for i, use := range v.uses {
+		plain := map[string]bool{}
+		for name := range v.resolved {
+			pr := v.ownProv[name]
+			if pr == nil {
+				pr = use[name]
+			}
+			if pr == nil || pr == selfProv {
+				continue
+			}
+			if pr.broken {
+				if pr.kid && v.ownProv[name] == pr {
+					g.fail("%s takes as a peer its own dependency %s, which is in a cycle of peers", v.pkg.id, name)
+					return
+				}
+				plain[name] = true
+			}
+		}
+		if i > 0 && !maps.Equal(plain, v.plain) {
+			g.fail("pnpm names the peers of %s differently in different places", v.pkg.id)
+			return
+		}
+		v.plain = plain
+	}
+}
+
+// peerSatisfies is pnpm's test of a peer's provider, which takes
+// prereleases into account; sure is false where guget cannot tell.
+func peerSatisfies(version, rng string) (ok, sure bool) {
+	if strings.Contains(version, "-") {
+		return false, false
+	}
+	return satisfies(version, rng), true
+}
+
+// peerProject is a project as the peer pass sees it.
+type peerProject struct {
+	id   string
+	im   *Node            // its unpeered importer
+	root map[string]*prov // what it provides to its dependencies
+	deps []string         // its own dependencies' aliases, in order
+	// hoisted are the missing peers pnpm installed for it: name to
+	// package id, with its old dependency path.
+	hoisted map[string][2]string
+}
+
+// peerResult is what the peer pass resolved.
+type peerResult struct {
+	g        *peerPass
+	projects []*peerProject
+	// missing are the required peers each project's tree lacks, with the
+	// ranges asked for them.
+	missing map[string]map[string][]string
+	// missingOptional are the optional peers it lacks.
+	missingOptional map[string]map[string][]string
+}
+
+// runPeers resolves the peers of u's importers. hoisted are the missing
+// peers pnpm installed for each project; old, when set, is the lockfile
+// read, whose dependency paths are followed alongside.
+func runPeers(u *Node, hoisted map[string]map[string][2]string, old *Node, optionalPeerSection bool) (*peerResult, error) {
+	g, err := newPeerPass(u)
+	if err != nil {
+		return nil, err
+	}
+	g.optionalPeerSection = optionalPeerSection
+	var oldSnaps map[string]*Node
+	var oldImporters *Node
+	if old != nil {
+		oldSnaps, oldImporters = index(old.Get("snapshots")), old.Get("importers")
+	}
+	importers := u.Get("importers")
+	res := &peerResult{g: g, missing: map[string]map[string][]string{}, missingOptional: map[string]map[string][]string{}}
+	byID := map[string]*peerProject{}
+	for i, id := range importers.KeyList() {
+		p := &peerProject{id: id, im: importers.Vals[i], root: map[string]*prov{}, hoisted: hoisted[id]}
+		res.projects = append(res.projects, p)
+		byID[id] = p
+	}
+	build := func(p *peerProject) error {
+		for name, h := range p.hoisted {
+			if g.pkgs[h[0]] == nil {
+				return unsupported("the lockfile has no snapshot %s", h[0])
+			}
+			p.root[name] = &prov{id: h[0], hoisted: true, in: p.root, old: h[1]}
+		}
+		for _, sec := range sections {
+			m := p.im.Get(sec)
+			for j, alias := range m.KeyList() {
+				ref := m.Vals[j].Str("version")
+				pr := &prov{in: p.root}
+				if strings.HasPrefix(ref, "link:") {
+					pr.link = ref
+				} else {
+					pr.id = refDepPath(ref, alias)
+					if name, _, _ := splitDepPath(pr.id); name != alias {
+						return unsupported("%s's dependency %s is an alias", p.id, alias)
+					}
+					if g.pkgs[pr.id] == nil {
+						return unsupported("the lockfile has no snapshot %s", pr.id)
+					}
+					if oldImporters != nil {
+						if e := oldImporters.Get(p.id).Path(sec, alias); e != nil {
+							pr.old = refDepPath(e.Str("version"), alias)
+						}
+					}
+				}
+				p.root[alias] = pr
+				p.deps = append(p.deps, alias)
+			}
+		}
+		return nil
+	}
+	root := byID["."]
+	if root != nil {
+		if err := build(root); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range res.projects {
+		if p == root {
+			continue
+		}
+		if root != nil && len(res.projects) > 1 {
+			// pnpm resolves peers from the workspace root's dependencies
+			// too (resolve-peers-from-workspace-root).
+			for name, pr := range root.root {
+				p.root[name] = pr
+			}
+		}
+		if err := build(p); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range res.projects {
+		for _, alias := range p.deps {
+			pr := p.root[alias]
+			if pr.link != "" {
+				continue
+			}
+			g.resolve(g.resolveProv(pr), oldSnaps)
+		}
+		var aliases, hoistedNames []string
+		var members, hoistedMembers []*variant
+		var provs, hoistedProvs []*prov
+		for _, alias := range p.deps {
+			if pr := p.root[alias]; pr.link == "" {
+				aliases = append(aliases, alias)
+				members = append(members, pr.v)
+				provs = append(provs, pr)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(p.hoisted)) {
+			g.resolve(g.resolveProv(p.root[name]), oldSnaps)
+			hoistedNames = append(hoistedNames, name)
+			hoistedMembers = append(hoistedMembers, p.root[name].v)
+			hoistedProvs = append(hoistedProvs, p.root[name])
+		}
+		if g.err != nil {
+			return nil, g.err
+		}
+		g.groupCycles(aliases, provs, members, nil)
+		g.groupCycles(hoistedNames, hoistedProvs, hoistedMembers, nil)
+		if g.err != nil {
+			return nil, g.err
+		}
+		res.missing[p.id] = map[string][]string{}
+		res.missingOptional[p.id] = map[string][]string{}
+		for _, v := range res.reachable(p) {
+			for name, d := range v.ownMissing {
+				if d.optional {
+					res.missingOptional[p.id][name] = append(res.missingOptional[p.id][name], d.rng)
+				} else {
+					res.missing[p.id][name] = append(res.missing[p.id][name], d.rng)
+				}
+			}
+		}
+	}
+	return res, nil
+}
+
+// reachable are the variants project p reaches, in a fixed order.
+func (r *peerResult) reachable(p *peerProject) []*variant {
+	var out []*variant
+	seen := map[*variant]bool{}
+	var walk func(v *variant)
+	walk = func(v *variant) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
+		for _, k := range v.kids {
+			walk(k)
+		}
+		for _, name := range slices.Sorted(maps.Keys(v.own)) {
+			walk(v.own[name])
+		}
+	}
+	for _, alias := range p.deps {
+		if pr := p.root[alias]; pr.link == "" {
+			walk(pr.v)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.hoisted)) {
+		walk(p.root[name].v)
+	}
+	return out
+}
+
+// lockfile writes u again with the peers resolved: importers refer to
+// dependency paths, and every variant reached has a snapshot.
+func (r *peerResult) lockfile(u *Node) (*Node, error) {
+	g := r.g
+	out := u.Clone()
+	newSnaps := NewMap()
+	newIndex := map[string]*Node{}
+	byID := map[string][]string{}
+	var all []*variant
+	for _, p := range r.projects {
+		all = append(all, r.reachable(p)...)
+	}
+	for _, v := range all {
+		g.plainPeers(v)
+	}
+	if g.err != nil {
+		return nil, g.err
+	}
+	g.paths(all)
+	if g.err != nil {
+		return nil, g.err
+	}
+	for _, p := range r.projects {
+		for _, v := range r.reachable(p) {
+			dp := v.depPath
+			s := NewMap()
+			deps, opt := NewMap(), NewMap()
+			for i, k := range v.pkg.kids {
+				ref := NewStr(depPathRef(v.kids[i].depPath, k.alias))
+				if k.optional {
+					opt.Set(k.alias, ref)
+				} else {
+					deps.Set(k.alias, ref)
+				}
+			}
+			for _, name := range slices.Sorted(maps.Keys(v.own)) {
+				ref := NewStr(depPathRef(v.own[name].depPath, name))
+				if v.ownOptional[name] && g.optionalPeerSection {
+					opt.Set(name, ref)
+				} else {
+					deps.Set(name, ref)
+				}
+			}
+			if g.err != nil {
+				return nil, g.err
+			}
+			if deps.Len() > 0 {
+				s.Set("dependencies", deps)
+			}
+			if opt.Len() > 0 {
+				s.Set("optionalDependencies", opt)
+			}
+			if len(v.transitive) > 0 {
+				seq := &Node{Kind: Seq}
+				for _, name := range v.transitive {
+					seq.Items = append(seq.Items, NewStr(name))
+				}
+				s.Set("transitivePeerDependencies", seq)
+			}
+			if prev := newIndex[dp]; prev != nil {
+				if !Equal(sorted(prev), sorted(s)) {
+					return nil, unsupported("%s resolves its peers in two ways that pnpm writes as one", dp)
+				}
+				continue
+			}
+			newIndex[dp] = s
+			newSnaps.Keys = append(newSnaps.Keys, dp)
+			newSnaps.Vals = append(newSnaps.Vals, s)
+			byID[v.pkg.id] = append(byID[v.pkg.id], dp)
+		}
+	}
+	for id, dps := range byID {
+		if len(dps) > 1 && dedupable(newIndex, dps) {
+			return nil, unsupported("pnpm may merge the snapshots of %s (dedupe-peer-dependents)", id)
+		}
+	}
+	importers := out.Get("importers")
+	for _, p := range r.projects {
+		im := importers.Get(p.id)
+		for _, sec := range sections {
+			m := im.Get(sec)
+			for j, alias := range m.KeyList() {
+				pr := p.root[alias]
+				if pr.link != "" {
+					continue
+				}
+				m.Vals[j].Get("version").S = depPathRef(pr.v.depPath, alias)
+			}
+		}
+	}
+	markOptional(importers, newIndex)
+	if newSnaps.Len() > 0 {
+		out.Set("snapshots", newSnaps)
+	} else {
+		out.Delete("snapshots")
+	}
+	// Packages no snapshot is left for.
+	if pkgs := out.Get("packages"); pkgs != nil {
+		keep := NewMap()
+		for i, id := range pkgs.KeyList() {
+			if len(byID[id]) > 0 {
+				keep.Set(id, pkgs.Vals[i])
+			}
+		}
+		if keep.Len() > 0 {
+			out.Set("packages", keep)
+		} else {
+			out.Delete("packages")
+		}
+	}
+	Sort(out)
+	return out, g.err
+}
+
+// dedupable reports whether pnpm's dedupe-peer-dependents could merge one
+// of the snapshots dps of one package into another: one has every
+// dependency of the other, each the same package, and every peer.
+func dedupable(snaps map[string]*Node, dps []string) bool {
+	children := func(dp string) map[string]string {
+		out := map[string]string{}
+		s := snaps[dp]
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			m := s.Get(sec)
+			for i, alias := range m.KeyList() {
+				out[alias] = refDepPath(m.Vals[i].S, alias)
+			}
+		}
+		return out
+	}
+	peerNames := func(dp string) map[string]bool {
+		_, _, suffix := splitDepPath(dp)
+		out := map[string]bool{}
+		entries, _ := splitPeers(suffix)
+		for _, e := range entries {
+			name, _, _ := splitDepPath(e)
+			out[name] = true
+		}
+		return out
+	}
+	for _, a := range dps {
+		for _, b := range dps {
+			if a == b {
+				continue
+			}
+			ka, kb := children(a), children(b)
+			pa, pb := peerNames(a), peerNames(b)
+			if len(ka)+len(pa) < len(kb)+len(pb) {
+				continue
+			}
+			ok := true
+			for name := range pb {
+				if !pa[name] {
+					ok = false
+				}
+			}
+			for alias, dp := range kb {
+				other, has := ka[alias]
+				if !has || pkgID(other) != pkgID(dp) {
+					ok = false
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hoistedPeers finds the missing peers pnpm installed for each project of
+// the lockfile read: where a package's required peer has no provider in
+// its tree, the snapshot names the package pnpm installed for it. It also
+// returns the pass that found them, run without any.
+func hoistedPeers(old, u *Node, optionalPeerSection bool) (map[string]map[string][2]string, *peerResult, error) {
+	res, err := runPeers(u, nil, old, optionalPeerSection)
+	if err != nil {
+		return nil, nil, err
+	}
+	oldSnaps := index(old.Get("snapshots"))
+	out := map[string]map[string][2]string{}
+	for _, p := range res.projects {
+		found := map[string]map[string]bool{}
+		for _, v := range res.reachable(p) {
+			for name, d := range v.ownMissing {
+				if v.old == "" || oldSnaps[v.old] == nil {
+					if d.optional {
+						continue
+					}
+					return nil, nil, unsupported("guget does not find which %s pnpm installed for %s's missing peer", name, p.id)
+				}
+				s := oldSnaps[v.old]
+				ref := s.Get("dependencies").Get(name)
+				if ref == nil {
+					ref = s.Get("optionalDependencies").Get(name)
+				}
+				if ref == nil {
+					if d.optional {
+						continue
+					}
+					return nil, nil, unsupported("pnpm left %s's peer %s missing", v.pkg.id, name)
+				}
+				if found[name] == nil {
+					found[name] = map[string]bool{}
+				}
+				found[name][refDepPath(ref.S, name)] = true
+			}
+		}
+		for name, dps := range found {
+			if len(dps) != 1 {
+				return nil, nil, unsupported("pnpm installed more than one %s for %s's missing peers", name, p.id)
+			}
+			dp := slices.Collect(maps.Keys(dps))[0]
+			if out[p.id] == nil {
+				out[p.id] = map[string][2]string{}
+			}
+			out[p.id][name] = [2]string{pkgID(dp), dp}
+		}
+	}
+	return out, res, nil
+}
+
+// oldPeers is what the lockfile read says of peers.
+type oldPeers struct {
+	lf *Node // the lockfile read, with its peers
+	// hoisted are the missing peers pnpm installed for each project.
+	hoisted map[string]map[string][2]string
+	// first is the peer pass on it without those.
+	first *peerResult
+}
+
+// selfCheckPeers runs the peer pass on the lockfile read and reports why
+// the writer leaves it to pnpm when the pass does not give it back as it
+// is. It returns the lockfile without its peers, which the builder works
+// on, and what it read of them.
+func selfCheckPeers(lf *Node) (*Node, *oldPeers, error) {
+	u, err := unpeer(lf)
+	if err != nil {
+		return nil, nil, err
+	}
+	hoisted, first, err := hoistedPeers(lf, u, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := runPeers(u, hoisted, nil, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	again, err := res.lockfile(u)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, key := range []string{"importers", "snapshots", "packages"} {
+		if !Equal(again.Get(key), lf.Get(key)) {
+			if debugPeers != nil {
+				debugPeers(key, lf.Get(key), again.Get(key))
+			}
+			return nil, nil, unsupported("guget does not resolve its peer dependencies as pnpm did (%s)", firstDifference(key, lf.Get(key), again.Get(key)))
+		}
+	}
+	return u, &oldPeers{lf: lf, hoisted: hoisted, first: first}, nil
+}
+
+// peerLockfile resolves the peers of out, the builder's lockfile without
+// peers, as pnpm does once it has resolved every package.
+func (b *builder) peerLockfile(out *Node) (*Node, error) {
+	first, err := runPeers(out, nil, b.peers.lf, true)
+	if err != nil {
+		return nil, err
+	}
+	hoisted, err := b.carryHoists(out, first)
+	if err != nil {
+		return nil, err
+	}
+	res, err := runPeers(out, hoisted, b.peers.lf, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range res.projects {
+		for _, name := range slices.Sorted(maps.Keys(res.missing[p.id])) {
+			// pnpm hoists again for what the installed peers lack.
+			return nil, unsupported("pnpm installs %s for %s's missing peer", name, p.id)
+		}
+	}
+	final, err := res.lockfile(out)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.checkPinned(res); err != nil {
+		return nil, err
+	}
+	b.peerEdges(res, final)
+	return final, nil
+}
+
+// carryHoists are the missing peers pnpm installs for each project of out.
+// pnpm picks them from the versions the whole graph holds, the ranges asked
+// for and the projects' specs; guget keeps the lockfile's picks where none
+// of those changed, and refuses where they did.
+func (b *builder) carryHoists(out *Node, first *peerResult) (map[string]map[string][2]string, error) {
+	oldFirst := b.peers.first
+	oldV, newV := oldFirst.versions(), first.versions()
+	oldSpecs, newSpecs := specsByName(b.peers.lf.Get("importers")), specsByName(out.Get("importers"))
+	unchanged := func(name string) bool {
+		_, pinned := b.in.Pins[name]
+		return !pinned && slices.Equal(oldV[name], newV[name]) && slices.Equal(oldSpecs[name], newSpecs[name])
+	}
+	known := func(name string) bool {
+		if len(newV[name]) > 0 {
+			return true
+		}
+		for _, dp := range b.snap.Keys {
+			if n, _, _ := splitDepPath(dp); n == name {
+				return true
+			}
+		}
+		return false
+	}
+	hoisted := map[string]map[string][2]string{}
+	for _, p := range first.projects {
+		was := b.peers.hoisted[p.id]
+		keep := func(name string) {
+			if hoisted[p.id] == nil {
+				hoisted[p.id] = map[string][2]string{}
+			}
+			hoisted[p.id][name] = was[name]
+		}
+		for _, name := range slices.Sorted(maps.Keys(first.missing[p.id])) {
+			ranges := first.missing[p.id][name]
+			if _, ok := was[name]; !ok {
+				id, err := pickHoist(name, p.id, ranges, newV[name], newSpecs[name])
+				if err != nil {
+					return nil, err
+				}
+				if hoisted[p.id] == nil {
+					hoisted[p.id] = map[string][2]string{}
+				}
+				hoisted[p.id][name] = [2]string{id, ""}
+				continue
+			}
+			if !unchanged(name) || !sameRanges(ranges, oldFirst.missing[p.id][name]) {
+				return nil, unsupported("pnpm picks %s again for %s's missing peer", name, p.id)
+			}
+			keep(name)
+		}
+		for _, name := range slices.Sorted(maps.Keys(first.missingOptional[p.id])) {
+			_, had := was[name]
+			_, wasMissing := oldFirst.missingOptional[p.id][name]
+			same := wasMissing && unchanged(name) &&
+				sameRanges(first.missingOptional[p.id][name], oldFirst.missingOptional[p.id][name])
+			switch {
+			case had && same:
+				keep(name)
+			case had:
+				return nil, unsupported("pnpm picks %s again for %s's optional peer", name, p.id)
+			case same || !known(name):
+				// pnpm leaves it missing, as it did.
+			default:
+				return nil, unsupported("pnpm may install %s for %s's optional peer", name, p.id)
+			}
+		}
+	}
+	// One package per name: pnpm picks for each project in turn, and a
+	// pick for one is a version the next may prefer.
+	ids := map[string]string{}
+	for _, m := range hoisted {
+		for name, h := range m {
+			if id, ok := ids[name]; ok && id != h[0] {
+				return nil, unsupported("pnpm installs %s for more than one project's missing peers", name)
+			}
+			ids[name] = h[0]
+		}
+	}
+	return hoisted, nil
+}
+
+// pickHoist is the package pnpm installs for project's missing peer name,
+// which ranges ask for, where the lockfile had none: the highest version
+// the graph already holds that every range allows. guget refuses where
+// pnpm would go to the registry or weigh a project's spec of name too.
+func pickHoist(name, project string, ranges, versions, specs []string) (string, error) {
+	if len(specs) > 0 {
+		return "", unsupported("pnpm installs %s for %s's missing peer", name, project)
+	}
+	var allowed []string
+	for _, v := range versions {
+		ok := true
+		for _, rng := range ranges {
+			sat, sure := peerSatisfies(v, rng)
+			if !sure {
+				return "", unsupported("pnpm installs %s for %s's missing peer", name, project)
+			}
+			ok = ok && sat
+		}
+		if ok {
+			allowed = append(allowed, v)
+		}
+	}
+	best := maxSatisfying(allowed, "*")
+	if best == "" {
+		return "", unsupported("pnpm installs %s from the registry for %s's missing peer", name, project)
+	}
+	return name + "@" + best, nil
+}
+
+// versions are the versions of each name the pass reaches, sorted.
+func (r *peerResult) versions() map[string][]string {
+	out := map[string][]string{}
+	for _, p := range r.projects {
+		for _, v := range r.reachable(p) {
+			if !slices.Contains(out[v.pkg.name], v.pkg.version) {
+				out[v.pkg.name] = append(out[v.pkg.name], v.pkg.version)
+			}
+		}
+	}
+	for _, vs := range out {
+		slices.Sort(vs)
+	}
+	return out
+}
+
+// specsByName are the specifiers the projects give each name, sorted.
+func specsByName(importers *Node) map[string][]string {
+	out := map[string][]string{}
+	for i, id := range importers.KeyList() {
+		for _, sec := range sections {
+			m := importers.Vals[i].Get(sec)
+			for j, alias := range m.KeyList() {
+				out[alias] = append(out[alias], id+"\x00"+sec+"\x00"+m.Vals[j].Str("specifier"))
+			}
+		}
+	}
+	for _, s := range out {
+		slices.Sort(s)
+	}
+	return out
+}
+
+func sameRanges(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// checkPinned refuses where pnpm 11 may keep a peer at the provider the
+// lockfile names (lockfile pinning): a package pnpm takes from the
+// lockfile, whose peer now resolves to another provider while the old
+// one, a package with no dependencies or peers of its own, is still in
+// the graph.
+func (b *builder) checkPinned(res *peerResult) error {
+	oldSnaps := index(b.peers.lf.Get("snapshots"))
+	leaves := map[string]bool{}
+	var all []*variant
+	for _, p := range res.projects {
+		for _, v := range res.reachable(p) {
+			all = append(all, v)
+			if len(v.pkg.kids) == 0 && len(v.pkg.taken) == 0 {
+				leaves[v.depPath] = true
+			}
+		}
+	}
+	for _, v := range all {
+		s := oldSnaps[v.old]
+		if s == nil || v.depPath == v.old {
+			continue
+		}
+		for _, name := range v.pkg.takenNames {
+			ref := s.Get("dependencies").Get(name)
+			if ref == nil {
+				ref = s.Get("optionalDependencies").Get(name)
+			}
+			if ref == nil {
+				continue
+			}
+			was := refDepPath(ref.S, name)
+			now := ""
+			if w := v.own[name]; w != nil {
+				now = w.depPath
+			}
+			if was != now && leaves[was] {
+				return unsupported("pnpm may keep %s's peer %s at %s", v.pkg.id, name, pkgID(was))
+			}
+		}
+	}
+	return nil
+}
+
+// peerEdges records how each package of the final lockfile is reached,
+// for libc: through a regular or optional dependency, or as a peer.
+func (b *builder) peerEdges(res *peerResult, final *Node) {
+	b.edges = map[string]edgeKinds{}
+	add := func(dp string, optional, peer bool) {
+		id := pkgID(dp)
+		k := b.edges[id]
+		switch {
+		case peer:
+			k.peer = true
+		case optional:
+			k.optional = true
+		default:
+			k.regular = true
+		}
+		b.edges[id] = k
+	}
+	for _, p := range res.projects {
+		for _, sec := range sections {
+			m := p.im.Get(sec)
+			for _, alias := range m.KeyList() {
+				if pr := p.root[alias]; pr != nil && pr.link == "" {
+					add(pr.id, sec == "optionalDependencies", false)
+				}
+			}
+		}
+		for _, h := range p.hoisted {
+			add(h[0], false, true)
+		}
+	}
+	snaps := final.Get("snapshots")
+	for i, dp := range snaps.KeyList() {
+		pkg := res.g.pkgs[pkgID(dp)]
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			m := snaps.Vals[i].Get(sec)
+			for j, alias := range m.KeyList() {
+				_, peer := pkg.taken[alias]
+				add(refDepPath(m.Vals[j].S, alias), sec == "optionalDependencies", peer)
+			}
+		}
+	}
+}
+
+// firstDifference names the first entry of a lockfile section that
+// differs between want and got.
+func firstDifference(section string, want, got *Node) string {
+	for i, k := range want.KeyList() {
+		if !Equal(want.Vals[i], got.Get(k)) {
+			return fmt.Sprintf("%s %s", section, k)
+		}
+	}
+	for _, k := range got.KeyList() {
+		if want.Get(k) == nil {
+			return fmt.Sprintf("%s %s", section, k)
+		}
+	}
+	return section
+}
+
+// index maps the keys of m to their values.
+func index(m *Node) map[string]*Node {
+	out := make(map[string]*Node, m.Len())
+	for i, k := range m.KeyList() {
+		out[k] = m.Vals[i]
+	}
+	return out
+}
+
+// markOptional marks the snapshots only optional dependencies reach, as
+// pnpm does when it writes the lockfile: optional unless an importer's
+// dependencies or devDependencies reach it through dependencies alone.
+func markOptional(importers *Node, snaps map[string]*Node) {
+	required := map[string]bool{}
+	var queue []string
+	reach := func(m *Node) {
+		for i, alias := range m.KeyList() {
+			dp := refDepPath(m.Vals[i].S, alias)
+			if snaps[dp] != nil && !required[dp] {
+				required[dp] = true
+				queue = append(queue, dp)
+			}
+		}
+	}
+	for _, im := range importers.Vals {
+		for _, sec := range []string{"dependencies", "devDependencies"} {
+			m := im.Get(sec)
+			for i, alias := range m.KeyList() {
+				dp := refDepPath(m.Vals[i].Str("version"), alias)
+				if snaps[dp] != nil && !required[dp] {
+					required[dp] = true
+					queue = append(queue, dp)
+				}
+			}
+		}
+	}
+	for len(queue) > 0 {
+		dp := queue[0]
+		queue = queue[1:]
+		reach(snaps[dp].Get("dependencies"))
+	}
+	for dp, s := range snaps {
+		s.Delete("optional")
+		if !required[dp] {
+			s.Set("optional", NewBool(true))
+		}
+	}
+}
+
+// debugPeers, when set, is told where the peer pass differs from the
+// lockfile read.
+var debugPeers func(section string, want, got *Node)
+
+// peerVersionRange is the range pnpm checks a peer's provider against:
+// the version part of an npm: alias or a named registry's spec, and "*"
+// for what has none.
+func peerVersionRange(rng string) string {
+	if strings.Contains(rng, "||") {
+		parts := strings.Split(rng, "||")
+		for i, part := range parts {
+			parts[i] = peerVersionRange(strings.TrimSpace(part))
+		}
+		return strings.Join(parts, " || ")
+	}
+	if !strings.Contains(rng, ":") {
+		return rng
+	}
+	if body, ok := strings.CutPrefix(rng, "workspace:"); ok {
+		if kind, _ := selectorKind(body); body != "" && (kind == kindRange || kind == kindVersion) {
+			return body
+		}
+		return "*"
+	}
+	body := rng[strings.Index(rng, ":")+1:]
+	if kind, _ := selectorKind(body); kind == kindRange || kind == kindVersion {
+		return body
+	}
+	if at := strings.LastIndex(body, "@"); at > 0 {
+		if kind, _ := selectorKind(body[at+1:]); kind == kindRange || kind == kindVersion {
+			return body[at+1:]
+		}
+	}
+	return "*"
+}

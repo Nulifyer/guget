@@ -560,21 +560,32 @@ later, or pin no version. It follows `catalog:` entries and plain overrides
 (`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
 `package.json` under pnpm 10. Like pnpm, it also updates other packages'
 deprecation notices from the registry, and their `libc`, which pnpm
-records from 10.28.2 on for packages it reaches as optional. Guget leaves
-`pnpm-lock.yaml` to the restore when:
+records from 10.28.2 on for packages it reaches as optional. It resolves
+peer dependencies as pnpm does: suffixes such as `pp@1.0.0(react@18.2.0)`,
+nested and optional peers, peers from the workspace root, and missing peers
+pnpm installs from a version already in the tree. Settings at pnpm's
+defaults are followed, and so is `link-workspace-packages=true` when no
+dependency names a workspace project. Guget leaves `pnpm-lock.yaml` to the
+restore when:
 
 - its lockfile version is not 9.0, or the project pins pnpm 9 or earlier;
-- a new or moved package has peer dependencies, or is another package's
-  peer;
-- a package only another package's peer reaches would get other
-  dependencies, as pnpm resolves it again;
+- the lockfile read does not come out of Guget's peer resolution as it is,
+  or has patched or linked snapshots;
+- pnpm would install a missing peer from the registry, or pick a missing
+  peer again because its versions or ranges changed;
+- pnpm may merge peer variants (`dedupe-peer-dependents`), keep a peer at
+  the version the lockfile had, or resolve peers through an alias;
+- a new package lists a name as both a peer and a dependency;
+- a package only a missing peer reaches would get other dependencies, as
+  pnpm resolves it again;
 - pnpm's result would depend on the order its downloads finish;
 - an override names a parent (`a>b`) or a version, changes to a range, or
   is removed;
 - a dependency of a dependency has to move without an override;
 - the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
-  `resolutions`, a setting that changes the lockfile (such as
-  `resolution-mode`, `auto-install-peers`, or `supportedArchitectures.libc`),
+  `resolutions`, a setting off its default that changes the lockfile (such
+  as `auto-install-peers=false`, `dedupe-peers`, or
+  `supportedArchitectures.libc`),
   or a project the lockfile does not list yet;
 - under pnpm 11, only removals or overrides change, or a dependency is added
   at a version the lockfile has, and a package's deprecation or `libc`

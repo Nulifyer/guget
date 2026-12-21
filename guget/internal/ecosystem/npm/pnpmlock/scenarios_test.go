@@ -384,9 +384,8 @@ func moreScenarios() []scenario {
 			name: "peer-of-new-dependency",
 			registry: append(slices.Clone(baseRegistry),
 				pkg("pp", fakeVersion{v: "1.0.0", peer: map[string]string{"b": "^1.0.0"}, stage: 1})),
-			files:   map[string]string{"package.json": app(`"b":"^1.0.0"`)},
-			after:   map[string]string{"package.json": app(`"b":"^1.0.0","pp":"^1.0.0"`)},
-			refused: []int{10, 11},
+			files: map[string]string{"package.json": app(`"b":"^1.0.0"`)},
+			after: map[string]string{"package.json": app(`"b":"^1.0.0","pp":"^1.0.0"`)},
 		},
 		{
 			name: "update-of-a-peer",
@@ -395,7 +394,6 @@ func moreScenarios() []scenario {
 			files:   map[string]string{"package.json": app(`"b":"^1.0.0","pp":"^1.0.0"`)},
 			command: []string{"add", "b@1.2.0"},
 			pins:    map[string]string{"b": "1.2.0"},
-			refused: []int{10, 11},
 		},
 		{
 			name: "optional-peer-unrelated",

@@ -149,3 +149,30 @@ func TestWritePnpmLockCatalog(t *testing.T) {
 		}
 	}
 }
+
+// pnpm's lockfile settings at their defaults change nothing, and the
+// writer follows them; at other values it leaves the lockfile to pnpm.
+func TestWritePnpmLockSettingsAtDefaults(t *testing.T) {
+	srv := lockRegistryServer(t)
+	cases := []struct{ file, content, why string }{
+		{".npmrc", "auto-install-peers = true\nresolution-mode=highest\ndedupe-peer-dependents=true\n", ""},
+		{".npmrc", "link-workspace-packages=true\n", ""},
+		{".npmrc", "auto-install-peers=false\n", ".npmrc sets auto-install-peers"},
+		{".npmrc", "dedupe-direct-deps=true\n", ".npmrc sets dedupe-direct-deps"},
+		{"pnpm-workspace.yaml", "packages:\n  - .\nautoInstallPeers: true\nignoreWorkspaceRootCheck: true\nlinkWorkspacePackages: true\n", ""},
+		{"pnpm-workspace.yaml", "packages:\n  - .\nautoInstallPeers: false\n", "pnpm-workspace.yaml sets autoInstallPeers"},
+		{"pnpm-workspace.yaml", "packages:\n  - .\nlinkWorkspacePackages: deep\n", "pnpm-workspace.yaml sets linkWorkspacePackages"},
+	}
+	for _, c := range cases {
+		dir := pnpmProject(t)
+		if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a := lockAdapter(t, srv.URL)
+		_, _, ok, why, err := a.WriteLock(context.Background(), filepath.Join(dir, "pnpm-lock.yaml"), nil,
+			[]ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}})
+		if err != nil || ok != (c.why == "") || why != c.why {
+			t.Errorf("%s %q: ok %v, why %q, err %v; want why %q", c.file, c.content, ok, why, err, c.why)
+		}
+	}
+}

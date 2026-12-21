@@ -1,0 +1,6 @@
+{
+  "package.json": "{\"name\":\"root\",\"private\":true,\"dependencies\":{\"b\":\"^1.0.0\"}}\n",
+  "packages/x/package.json": "{\"name\":\"x\",\"version\":\"1.0.0\",\"dependencies\":{\"c\":\"^1.0.0\",\"w\":\"^1.0.0\"}}\n",
+  "packages/y/package.json": "{\"name\":\"y\",\"version\":\"1.0.0\",\"dependencies\":{\"x\":\"workspace:*\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - packages/*\nautoInstallPeers: true\ndedupePeerDependents: true\nresolvePeersFromWorkspaceRoot: true\nlinkWorkspacePackages: true\npreferWorkspacePackages: true\nignoreWorkspaceRootCheck: true\nignoreWorkspaceCycles: true\nverifyDepsBeforeRun: false\n"
+}

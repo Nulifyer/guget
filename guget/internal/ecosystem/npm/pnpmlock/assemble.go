@@ -87,10 +87,6 @@ func (b *builder) lockfile(projects []*project, direct [][]directDep) (*Node, er
 		}
 	}
 
-	if err := b.checkPeers(); err != nil {
-		return nil, err
-	}
-	b.reachEdges(direct)
 	if err := b.checkPeerReached(projects, direct); err != nil {
 		return nil, err
 	}
@@ -130,8 +126,8 @@ func pkgID(dp string) string {
 	return name + "@" + version
 }
 
-// snapshot is n's snapshots entry: the lockfile's own when n keeps its
-// dependencies, else one written from them.
+// snapshot is n's snapshots entry, without peers: the lockfile's own
+// when n keeps its dependencies, else one written from them.
 func (b *builder) snapshot(n *gnode, optional bool) (*Node, error) {
 	if n.old != nil && sameChildren(n.old, n.children) {
 		s := n.old.Clone()
@@ -141,19 +137,9 @@ func (b *builder) snapshot(n *gnode, optional bool) (*Node, error) {
 		}
 		return s, nil
 	}
-	_, _, suffix := splitDepPath(n.depPath)
-	if n.old != nil && (suffix != "" || n.old.Get("transitivePeerDependencies") != nil) {
-		return b.patchSnapshot(n, optional)
-	}
 	s := NewMap()
 	deps, opt := NewMap(), NewMap()
 	for _, c := range n.children {
-		if cn := b.nodes[c.depPath]; cn != nil && cn.old != nil && cn.old.Get("transitivePeerDependencies") != nil {
-			return nil, unsupported("%s's dependency %s has transitive peer dependencies", n.depPath, c.depPath)
-		}
-		if b.peerPackage(c.depPath) {
-			return nil, unsupported("%s's dependency %s has peer dependencies", n.depPath, c.depPath)
-		}
 		if c.optional {
 			opt.Set(c.alias, NewStr(depPathRef(c.depPath, c.alias)))
 		} else {
@@ -170,75 +156,6 @@ func (b *builder) snapshot(n *gnode, optional bool) (*Node, error) {
 		s.Set("optional", NewBool(true))
 	}
 	return s, nil
-}
-
-// patchSnapshot is the snapshot of n, whose peers pnpm resolved, when
-// only dependencies that take no part in peer resolution move: each is
-// the same name, at another version, with no peers of its own or below
-// it, and not one of n's peers. pnpm then keeps n's peers as they were.
-func (b *builder) patchSnapshot(n *gnode, optional bool) (*Node, error) {
-	refuse := func() (*Node, error) {
-		return nil, unsupported("%s has peer dependencies resolved, and its dependencies change", n.depPath)
-	}
-	now := map[string]child{}
-	for _, c := range n.children {
-		now[c.alias] = c
-	}
-	peers := b.pkgs.Get(pkgID(n.depPath)).Get("peerDependencies")
-	s := n.old.Clone()
-	count := 0
-	for _, sec := range []string{"dependencies", "optionalDependencies"} {
-		m := s.Get(sec)
-		for i, alias := range m.KeyList() {
-			c, ok := now[alias]
-			if !ok || c.optional != (sec == "optionalDependencies") {
-				return refuse()
-			}
-			count++
-			was := refDepPath(m.Vals[i].S, alias)
-			if was == c.depPath {
-				continue
-			}
-			if peers.Get(alias) != nil || !b.peerFree(was) || !b.peerFree(c.depPath) {
-				return refuse()
-			}
-			m.Vals[i] = NewStr(depPathRef(c.depPath, alias))
-		}
-	}
-	if count != len(n.children) {
-		return refuse()
-	}
-	s.Delete("optional")
-	if optional {
-		s.Set("optional", NewBool(true))
-	}
-	return s, nil
-}
-
-// peerFree reports whether the package at dp has no peers, resolved or
-// transitive, as the lockfile or the new tree has it.
-func (b *builder) peerFree(dp string) bool {
-	name, _, suffix := splitDepPath(dp)
-	if name == "" || suffix != "" || b.peerPackage(dp) {
-		return false
-	}
-	if old := b.snap.Get(dp); old != nil && old.Get("transitivePeerDependencies") != nil {
-		return false
-	}
-	if n := b.nodes[dp]; n != nil && n.fresh {
-		m, err := b.manifest(n.name, n.version)
-		if err != nil || len(m.PeerDependencies) > 0 || len(m.PeerMeta) > 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// peerPackage reports whether the lockfile's packages entry for dp lists
-// peer dependencies.
-func (b *builder) peerPackage(dp string) bool {
-	e := b.pkgs.Get(pkgID(dp))
-	return e != nil && (e.Get("peerDependencies") != nil || e.Get("peerDependenciesMeta") != nil)
 }
 
 // sameChildren reports whether snapshot s records exactly children.
@@ -305,6 +222,7 @@ func (b *builder) packageEntry(n *gnode, id string) (*Node, error) {
 	if m.HasBin {
 		e.Set("hasBin", NewBool(true))
 	}
+	setPeers(e, n.name, m)
 	if old != nil && !Equal(sorted(old), sorted(e)) {
 		if !n.fresh {
 			return old.Clone(), nil
@@ -324,79 +242,34 @@ func sorted(n *Node) *Node {
 	return c
 }
 
-// checkPeerReached refuses a change when a package the lockfile reaches
-// only as another package's resolved peer would get other dependencies
-// now. pnpm resolves such a package again after the rest, with no
-// lockfile entry to keep its dependencies from, so it picks each one from
-// the versions it prefers.
+// checkPeerReached refuses a change when a package only a project's
+// missing peer reaches (one pnpm installed for it, auto-install-peers)
+// would get other dependencies now. pnpm resolves such a package after the
+// rest, with no lockfile entry to keep its dependencies from, so it picks
+// each one from the versions it prefers.
 func (b *builder) checkPeerReached(projects []*project, direct [][]directDep) error {
 	reached := map[string]bool{}
 	var queue []string
-	reach := func(dp string) {
-		if !reached[dp] {
-			reached[dp] = true
-			queue = append(queue, dp)
-		}
-	}
 	for i := range projects {
 		for _, d := range direct[i] {
-			if d.depPath != "" {
-				reach(d.depPath)
+			if d.depPath != "" && !reached[d.depPath] {
+				reached[d.depPath] = true
+				queue = append(queue, d.depPath)
 			}
 		}
 	}
-	// Edges to a package its parent lists as a peer, decided once
-	// nothing else reaches the package.
-	type edge struct {
-		parent *gnode
-		c      child
-	}
-	var deferred []edge
-	walk := func() {
-		for len(queue) > 0 {
-			n := b.nodes[queue[0]]
-			queue = queue[1:]
-			if n == nil {
-				continue
-			}
-			var peers *Node
-			if !n.fresh {
-				peers = b.pkgs.Get(pkgID(n.depPath)).Get("peerDependencies")
-			}
-			for _, c := range n.children {
-				if peers.Get(c.alias) != nil {
-					deferred = append(deferred, edge{n, c})
-					continue
-				}
-				reach(c.depPath)
+	for len(queue) > 0 {
+		n := b.nodes[queue[0]]
+		queue = queue[1:]
+		if n == nil {
+			continue
+		}
+		for _, c := range n.children {
+			if !reached[c.depPath] {
+				reached[c.depPath] = true
+				queue = append(queue, c.depPath)
 			}
 		}
-	}
-	walk()
-	for len(deferred) > 0 {
-		edges := deferred
-		deferred = nil
-		var ids [][2]string
-		for _, e := range edges {
-			if !reached[e.c.depPath] {
-				ids = append(ids, [2]string{e.parent.name, e.parent.version})
-			}
-		}
-		b.prefetchManifests(ids)
-		for _, e := range edges {
-			if reached[e.c.depPath] {
-				continue
-			}
-			// A package may list a name as a peer and as a dependency.
-			m, err := b.manifest(e.parent.name, e.parent.version)
-			if err != nil {
-				return fetchError(e.parent.name, err)
-			}
-			if has(m.Dependencies, e.c.alias) || has(m.OptionalDependencies, e.c.alias) {
-				reach(e.c.depPath)
-			}
-		}
-		walk()
 	}
 	var again []string
 	var ids [][2]string
@@ -476,45 +349,32 @@ func (b *builder) onlyLocked(name, spec, version string) bool {
 	return len(allowed) == 1 && allowed[0] == version
 }
 
-// checkPeers refuses a change that moves a package some package lists as
-// a peer dependency: pnpm would resolve that peer again.
-func (b *builder) checkPeers() error {
-	oldVersions := map[string]map[string]bool{}
-	for _, dp := range b.snap.Keys {
-		name, version, _ := splitDepPath(dp)
-		if oldVersions[name] == nil {
-			oldVersions[name] = map[string]bool{}
-		}
-		oldVersions[name][version] = true
-	}
-	newVersions := map[string]map[string]bool{}
-	for dp, n := range b.nodes {
-		if newVersions[n.name] == nil {
-			newVersions[n.name] = map[string]bool{}
-		}
-		_, version, _ := splitDepPath(dp)
-		newVersions[n.name][version] = true
-	}
-	changed := map[string]bool{}
-	for name, vs := range oldVersions {
-		if !maps.Equal(vs, newVersions[name]) {
-			changed[name] = true
+// setPeers writes the peers manifest m declares into packages entry e, as
+// pnpm records them: every peer but the package itself and its optional
+// dependencies, an optional one only peerDependenciesMeta names at "*".
+func setPeers(e *Node, name string, m *Manifest) {
+	peers, meta := NewMap(), NewMap()
+	skip := func(peer string) bool { return peer == name || has(m.OptionalDependencies, peer) }
+	for _, peer := range slices.Sorted(maps.Keys(m.PeerDependencies)) {
+		if !skip(peer) {
+			peers.Set(peer, NewStr(m.PeerDependencies[peer]))
 		}
 	}
-	for name := range newVersions {
-		if oldVersions[name] == nil {
-			changed[name] = true
+	for _, peer := range slices.Sorted(maps.Keys(m.PeerOptional)) {
+		if !m.PeerOptional[peer] || skip(peer) {
+			continue
 		}
-	}
-	for i, id := range b.pkgs.Keys {
-		e := b.pkgs.Vals[i]
-		for _, f := range []string{"peerDependencies", "peerDependenciesMeta"} {
-			for _, peer := range e.Get(f).KeyList() {
-				if changed[peer] {
-					return unsupported("%s is a peer dependency of %s", peer, id)
-				}
-			}
+		if peers.Get(peer) == nil {
+			peers.Set(peer, NewStr("*"))
 		}
+		opt := NewMap()
+		opt.Set("optional", NewBool(true))
+		meta.Set(peer, opt)
 	}
-	return nil
+	if peers.Len() > 0 {
+		e.Set("peerDependencies", peers)
+	}
+	if meta.Len() > 0 {
+		e.Set("peerDependenciesMeta", meta)
+	}
 }

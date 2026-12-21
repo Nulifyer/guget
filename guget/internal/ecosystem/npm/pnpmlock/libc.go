@@ -47,40 +47,6 @@ func (in Input) libcMode() libcMode {
 // optional, regular, or as another package's resolved peer.
 type edgeKinds struct{ optional, regular, peer bool }
 
-// reachEdges records how each package of the walk is reached.
-func (b *builder) reachEdges(direct [][]directDep) {
-	b.edges = map[string]edgeKinds{}
-	add := func(dp string, optional, peer bool) {
-		id := pkgID(dp)
-		k := b.edges[id]
-		switch {
-		case peer:
-			k.peer = true
-		case optional:
-			k.optional = true
-		default:
-			k.regular = true
-		}
-		b.edges[id] = k
-	}
-	for _, deps := range direct {
-		for _, d := range deps {
-			if d.depPath != "" {
-				add(d.depPath, d.section == "optionalDependencies", false)
-			}
-		}
-	}
-	for _, n := range b.nodes {
-		var peers *Node
-		if !n.fresh {
-			peers = b.pkgs.Get(pkgID(n.depPath)).Get("peerDependencies")
-		}
-		for _, c := range n.children {
-			add(c.depPath, c.optional, peers.Get(c.alias) != nil)
-		}
-	}
-}
-
 // libcOf is the libc pnpm records for package id (nil for none), as mode
 // has it.
 func (b *builder) libcOf(id string, mode libcMode) (*Node, error) {

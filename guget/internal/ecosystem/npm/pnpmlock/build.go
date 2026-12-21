@@ -1,9 +1,9 @@
 // Package pnpmlock writes pnpm-lock.yaml (lockfile version 9.0, as pnpm 10
 // and 11 write it) after an edit, as pnpm install --lockfile-only would:
-// the parts the edit leaves alone stay as they are, and what it changes
-// is resolved as pnpm resolves it. What it does not reproduce exactly
-// (peer dependencies it would have to resolve, settings it does not
-// model) it refuses with ErrUnsupported.
+// the parts the edit leaves alone stay as they are, what it changes is
+// resolved as pnpm resolves it, and peer dependencies are resolved again
+// over the whole graph (peers.go). What it does not reproduce exactly it
+// refuses with ErrUnsupported.
 package pnpmlock
 
 import (
@@ -50,6 +50,9 @@ type Input struct {
 	// Version is the exact pnpm version that writes it, when the project
 	// pins one; "" when it does not.
 	Version string
+	// LinkWorkspace is set when pnpm links a project's dependency on a
+	// workspace project's name to that project (link-workspace-packages).
+	LinkWorkspace bool
 }
 
 // Override is one overrides entry: a selector ("name", "parent>name")
@@ -200,6 +203,8 @@ type builder struct {
 	resolves bool
 	// edges are how each package is reached, by package id.
 	edges map[string]edgeKinds
+	// peers is what the lockfile read says of peers.
+	peers *oldPeers
 }
 
 type packumentResult struct {
@@ -260,9 +265,15 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if settings.Len() != 2 {
 		return nil, unsupported("its settings are not pnpm's defaults")
 	}
+	// The builder works on the lockfile without its peers; the peer pass
+	// resolves them again at the end, as pnpm does.
+	unpeered, peers, err := selfCheckPeers(lf)
+	if err != nil {
+		return nil, err
+	}
 	b := &builder{
-		ctx: ctx, reg: reg, in: in, lf: lf,
-		snap: lf.Get("snapshots"), pkgs: lf.Get("packages"),
+		ctx: ctx, reg: reg, in: in, lf: unpeered, peers: peers,
+		snap: unpeered.Get("snapshots"), pkgs: unpeered.Get("packages"),
 		packuments: map[string]*packumentResult{}, manifests: map[string]*manifestResult{},
 		deprecated: map[string]*deprecationsResult{},
 	}
@@ -277,6 +288,9 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	}
 	out, err := b.build()
 	if err != nil {
+		return nil, err
+	}
+	if out, err = b.peerLockfile(out); err != nil {
 		return nil, err
 	}
 	data, err := Write(out)
@@ -339,6 +353,23 @@ func (b *builder) build() (*Node, error) {
 		}
 		projects = append(projects, &project{id: p.Dir, m: m, old: old})
 		seen[p.Dir] = true
+	}
+	if b.in.LinkWorkspace {
+		names := map[string]bool{}
+		for _, p := range projects {
+			if p.m.Name != "" {
+				names[p.m.Name] = true
+			}
+		}
+		for _, p := range projects {
+			for _, s := range sections {
+				for name, spec := range p.m.section(s) {
+					if names[name] && !strings.HasPrefix(spec, "workspace:") {
+						return nil, unsupported("%s depends on %s, which link-workspace-packages links to the workspace", p.id, name)
+					}
+				}
+			}
+		}
 	}
 	for _, id := range importers.KeyList() {
 		if !seen[id] {
