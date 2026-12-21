@@ -15,13 +15,43 @@ import (
 // behind the same proxy reuse connections as they do without one.
 var proxyTransports sync.Map // nugetconfig.Proxy → http.RoundTripper
 
+// idleConnsPerHost is how many idle connections a transport keeps per
+// host. A lockfile write asks a feed for dozens of packages at once;
+// with the default of 2, the connections past it close after one request
+// and the next ones pay a TLS handshake each.
+const idleConnsPerHost = 64
+
+// direct holds the transport of sources without a NuGet.Config proxy:
+// a clone of http.DefaultTransport, which takes the proxy from
+// HTTP_PROXY, HTTPS_PROXY, and NO_PROXY, keeping idleConnsPerHost. It is
+// cloned again when http.DefaultTransport is replaced.
+var direct struct {
+	sync.Mutex
+	base, transport http.RoundTripper
+}
+
+func directTransport() http.RoundTripper {
+	base := http.DefaultTransport
+	t, ok := base.(*http.Transport)
+	if !ok {
+		return base
+	}
+	direct.Lock()
+	defer direct.Unlock()
+	if direct.base != base {
+		clone := t.Clone()
+		clone.MaxIdleConnsPerHost = idleConnsPerHost
+		direct.base, direct.transport = base, clone
+	}
+	return direct.transport
+}
+
 // sourceTransport returns the base transport for a source. Without a
-// NuGet.Config proxy it is http.DefaultTransport, which takes the proxy
-// from HTTP_PROXY, HTTPS_PROXY, and NO_PROXY. With one, every request goes
+// NuGet.Config proxy it is directTransport. With one, every request goes
 // through it unless no_proxy bypasses the host, as in NuGet's WebProxy.
 func sourceTransport(proxy nugetconfig.Proxy) http.RoundTripper {
 	if proxy.URL == "" {
-		return http.DefaultTransport
+		return directTransport()
 	}
 	if cached, ok := proxyTransports.Load(proxy); ok {
 		return cached.(http.RoundTripper)
@@ -29,9 +59,10 @@ func sourceTransport(proxy nugetconfig.Proxy) http.RoundTripper {
 	choose, err := nugetProxyFunc(proxy)
 	if err != nil {
 		logging.Warn("NuGet.Config http_proxy is not a valid URL; using the environment's proxy: %v", err)
-		return http.DefaultTransport
+		return directTransport()
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = idleConnsPerHost
 	transport.Proxy = choose
 	actual, _ := proxyTransports.LoadOrStore(proxy, http.RoundTripper(transport))
 	return actual.(http.RoundTripper)

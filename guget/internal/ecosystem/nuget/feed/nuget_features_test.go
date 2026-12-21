@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -43,8 +44,12 @@ func TestNuGetProxyFollowsWebProxyRules(t *testing.T) {
 			t.Errorf("%s: proxy %v, want %q", test.url, got, test.want)
 		}
 	}
-	if sourceTransport(nugetconfig.Proxy{}) != http.DefaultTransport {
+	direct, ok := sourceTransport(nugetconfig.Proxy{}).(*http.Transport)
+	if !ok || reflect.ValueOf(direct.Proxy).Pointer() != reflect.ValueOf(http.ProxyFromEnvironment).Pointer() {
 		t.Fatal("without a NuGet.Config proxy the environment's proxy applies")
+	}
+	if direct.MaxIdleConnsPerHost != idleConnsPerHost || sourceTransport(nugetconfig.Proxy{}) != direct {
+		t.Fatal("sources without a proxy should share a transport that keeps its connections")
 	}
 	proxy := nugetconfig.Proxy{URL: "http://proxy.example:3128"}
 	if sourceTransport(proxy) != sourceTransport(proxy) {
