@@ -250,12 +250,15 @@ type uvLockEntry struct {
 	sourceKind, source string
 	// forks are the resolution-markers of a package locked at several
 	// versions: the forks that took this one.
-	forks    []string
-	deps     []uvLockDepEntry
-	optional []uvLockGroup // [package.optional-dependencies]
-	dev      []uvLockGroup // [package.dev-dependencies]
-	sdist    *uvLockDist
-	wheels   []uvLockDist
+	forks []string
+	// defaultGroups is [tool.uv] default-groups, on the project's own
+	// entry when it is not ["dev"].
+	defaultGroups []string
+	deps          []uvLockDepEntry
+	optional      []uvLockGroup // [package.optional-dependencies]
+	dev           []uvLockGroup // [package.dev-dependencies]
+	sdist         *uvLockDist
+	wheels        []uvLockDist
 	// meta is [package.metadata], for a local project.
 	meta *uvLockMeta
 }
@@ -413,6 +416,12 @@ func parseUVLockEntry(m map[string]any) (*uvLockEntry, string) {
 				return nil, bad
 			}
 			e.forks = list
+		case "default-groups":
+			list, ok := stringList(v)
+			if !ok || len(list) == 0 {
+				return nil, bad
+			}
+			e.defaultGroups = list
 		case "dependencies":
 			deps, ok := parseUVLockDeps(v)
 			if !ok {
@@ -652,6 +661,9 @@ func renderUVLock(f *uvLockFile) string {
 			fmt.Fprintf(&b, "version = %s\n", tomlString(p.version))
 		}
 		fmt.Fprintf(&b, "source = { %s = %s }\n", p.sourceKind, tomlString(p.source))
+		if len(p.defaultGroups) > 0 {
+			b.WriteString("default-groups = " + inlineStrings(p.defaultGroups) + "\n")
+		}
 		renderUVLockForks(&b, p.forks)
 		if len(p.deps) > 0 {
 			b.WriteString("dependencies = [\n")

@@ -373,6 +373,45 @@ func parseWheelTag(tag string) (wheelTag, bool) {
 	case tag == "win_ia64":
 		return wheelTag{"windows", ""}, true
 	}
+	// pyodide_<major>_<minor>_wasm32 and pyemscripten_<major>_<minor>_wasm32:
+	// uv has no marker set for them, so nothing rules them out.
+	for _, prefix := range []string{"pyodide_", "pyemscripten_"} {
+		rest, ok := strings.CutPrefix(tag, prefix)
+		if !ok {
+			continue
+		}
+		f := strings.Split(rest, "_")
+		if len(f) != 3 || f[2] != "wasm32" {
+			return wheelTag{}, false
+		}
+		for _, n := range f[:2] {
+			if _, err := strconv.Atoi(n); err != nil {
+				return wheelTag{}, false
+			}
+		}
+		return wheelTag{"wasm", "wasm32"}, true
+	}
+	// ios_<major>_<minor>_<multiarch>: uv has no iOS platform marker,
+	// so only the architecture rules a wheel out.
+	if rest, ok := strings.CutPrefix(tag, "ios_"); ok {
+		f := strings.SplitN(rest, "_", 3)
+		if len(f) != 3 {
+			return wheelTag{}, false
+		}
+		if _, err := strconv.Atoi(f[0]); err != nil {
+			return wheelTag{}, false
+		}
+		if _, err := strconv.Atoi(f[1]); err != nil {
+			return wheelTag{}, false
+		}
+		switch f[2] {
+		case "arm64_iphoneos", "arm64_iphonesimulator":
+			return wheelTag{"ios", "arm"}, true
+		case "x86_64_iphonesimulator":
+			return wheelTag{"ios", "x86_64"}, true
+		}
+		return wheelTag{}, false
+	}
 	f := strings.Split(tag, "_")
 	switch f[0] {
 	case "manylinux1", "manylinux2010", "manylinux2014", "linux":

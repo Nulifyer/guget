@@ -444,15 +444,15 @@ func uvKeepsWheelIn(filename string, python Version, maxMinor int) (keep, ok boo
 					if n <= maxMinor {
 						return true, true
 					}
-				case strings.HasPrefix(py, "cp3"):
-					n, ok := cpMinor(py, "cp")
+				case strings.HasPrefix(py, "cp3"), strings.HasPrefix(py, "pp3"):
+					n, ok := cpMinor(py, py[:2])
 					if !ok {
 						return false, false
 					}
 					if n >= minor && n <= maxMinor {
 						return true, true
 					}
-				case strings.HasPrefix(py, "cp2"):
+				case strings.HasPrefix(py, "cp2"), strings.HasPrefix(py, "pp2"):
 					continue
 				default:
 					return false, false

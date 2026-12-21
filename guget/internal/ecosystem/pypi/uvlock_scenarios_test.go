@@ -111,9 +111,17 @@ func uvScenarios() []lockScenario {
 	})
 	platform := []map[string][]lockRelease{pb, stage1(pb, map[string][]lockRelease{"dep": {{version: "1.1"}}})}
 	wb := stage1(b, map[string][]lockRelease{
-		"winonly":  {{version: "1.0", wheels: []string{"cp39-cp39-win_amd64", "cp39-cp39-win32", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-macosx_11_0_arm64", "cp39-abi3-macosx_10_9_universal2"}, sdist: true}},
-		"linuxarm": {{version: "1.0", wheels: []string{"cp39-cp39-manylinux_2_17_aarch64", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "cp39-cp39-macosx_11_0_arm64"}, sdist: true}},
+		"winonly":  {{version: "1.0", wheels: []string{"cp39-cp39-win_amd64", "cp39-cp39-win32", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-macosx_11_0_arm64", "cp39-abi3-macosx_10_9_universal2", "cp39-cp39-ios_13_0_arm64_iphoneos", "cp39-cp39-ios_13_0_x86_64_iphonesimulator"}, sdist: true}},
+		"linuxarm": {{version: "1.0", wheels: []string{"cp39-cp39-manylinux_2_17_aarch64", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "cp39-cp39-macosx_11_0_arm64", "cp39-cp39-ios_13_0_arm64_iphonesimulator", "cp39-cp39-ios_13_0_x86_64_iphonesimulator", "cp39-cp39-pyemscripten_2026_0_wasm32", "cp39-cp39-pyodide_2024_0_wasm32"}, sdist: true}},
 	})
+	// cov[toml] brings in tomli below Python 3.10 only, so its extra is
+	// empty in the >=3.10 fork.
+	fx := stage1(fb, map[string][]lockRelease{
+		"cov":    {{version: "7.0", requires: []string{`tomli; python_version < "3.10" and extra == "toml"`}}},
+		"pponly": {{version: "1.0", wheels: []string{"pp38-none-any", "pp39.pp310-none-any", "pp311-pypy311_pp73-manylinux_2_17_x86_64"}, sdist: true}},
+	})
+	forkedExtra := []map[string][]lockRelease{fx, stage1(fx, nil)}
+	twoExtras := lockDemo + "dependencies = [\"rich\"]\n\n[project.optional-dependencies]\ntest = [\"pytest\", \"packaging\"]\ntype = [\"pytest\"]\n\n[tool.uv.build-backend]\nmodule-name = \"demo\"\n"
 	upper := strings.Replace(lockDemo, `">=3.9"`, `">=3.9,<3.13"`, 1)
 	// exclude-newer: idna 3.8 is from 2024-03-11, 3.9 from 2024-03-21.
 	eb := stage1(b, map[string][]lockRelease{"idna": {{version: "3.8", day: 70}, {version: "3.9", day: 80}}})
@@ -149,6 +157,13 @@ func uvScenarios() []lockScenario {
 		{name: "wheels by platform", stages: []map[string][]lockRelease{wb, stage1(wb, nil)},
 			manifest: deps("rich", "winonly; sys_platform == 'win32'", "linuxarm; platform_machine == 'aarch64' and sys_platform == 'linux'"),
 			after:    deps("click", "rich", "winonly; sys_platform == 'win32'", "linuxarm; platform_machine == 'aarch64' and sys_platform == 'linux'")},
+		{name: "forked extra empty in one fork", stages: forkedExtra, manifest: deps("cov[toml]", "idna"),
+			after: deps("cov[toml]", "idna", "pponly")},
+		{name: "one requirement in two extras", stages: two, manifest: twoExtras,
+			after: strings.Replace(twoExtras, `"rich"`, `"click", "rich"`, 1)},
+		{name: "default groups", stages: two,
+			manifest: deps("rich") + "\n[dependency-groups]\ndev = [\"pytest\"]\ndocs = [\"pygments\"]\n\n[tool.uv]\ndefault-groups = [\"docs\", \"dev\"]\n",
+			after:    deps("click", "rich") + "\n[dependency-groups]\ndev = [\"pytest\"]\ndocs = [\"pygments\"]\n\n[tool.uv]\ndefault-groups = [\"docs\", \"dev\"]\n"},
 		{name: "upper-bounded python", stages: two,
 			manifest: upper + "dependencies = [\"markupsafe\", \"requests\"]\n",
 			moves:    []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},

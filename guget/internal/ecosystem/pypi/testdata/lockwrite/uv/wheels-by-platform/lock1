@@ -47,7 +47,10 @@ version = "1.0"
 source = { registry = "http://index.test/simple/" }
 sdist = { url = "http://index.test/files/linuxarm-1.0.tar.gz", hash = "sha256:efe8cc34b5054cbddfad99ea5556903c0743366a7ba70f0787e319dc6dd05a70", size = 214, upload-time = "2024-01-01T12:00:00Z" }
 wheels = [
+    { url = "http://index.test/files/linuxarm-1.0-cp39-cp39-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:41d587eee5fe210d6f8069485c34f8eeeffbae88adcca791cc7ba8bf9fc182b3", size = 837, upload-time = "2024-01-01T12:00:00Z" },
     { url = "http://index.test/files/linuxarm-1.0-cp39-cp39-manylinux_2_17_aarch64.whl", hash = "sha256:8b82c844b853799014fdc869acf10ad1762734d28b5b7c3c40cf121f90b1a3c4", size = 829, upload-time = "2024-01-01T12:00:00Z" },
+    { url = "http://index.test/files/linuxarm-1.0-cp39-cp39-pyemscripten_2026_0_wasm32.whl", hash = "sha256:03b54c57def91eb6fc578a197494db558b02c71c59706a38d53ed5ec32a76e5f", size = 833, upload-time = "2024-01-01T12:00:00Z" },
+    { url = "http://index.test/files/linuxarm-1.0-cp39-cp39-pyodide_2024_0_wasm32.whl", hash = "sha256:580677bf068d342ac4998fead131408501eabb7b410bf14013d4a3990e62205a", size = 828, upload-time = "2024-01-01T12:00:00Z" },
 ]
 
 [[package]]
@@ -104,6 +107,8 @@ version = "1.0"
 source = { registry = "http://index.test/simple/" }
 sdist = { url = "http://index.test/files/winonly-1.0.tar.gz", hash = "sha256:695b2927b9bf7eb38a400032e04b4a622baa69382416fe31062c1f194bb4327d", size = 214, upload-time = "2024-01-01T12:00:00Z" }
 wheels = [
+    { url = "http://index.test/files/winonly-1.0-cp39-cp39-ios_13_0_arm64_iphoneos.whl", hash = "sha256:d4559c69d03f30a0c09283230f58f009d73f116f84cdb9a1c39d291cb9ac798c", size = 819, upload-time = "2024-01-01T12:00:00Z" },
+    { url = "http://index.test/files/winonly-1.0-cp39-cp39-ios_13_0_x86_64_iphonesimulator.whl", hash = "sha256:397500942fc7db636b876fe191e552c34b41780ec6cede9f6967a00814f9542e", size = 827, upload-time = "2024-01-01T12:00:00Z" },
     { url = "http://index.test/files/winonly-1.0-cp39-cp39-win32.whl", hash = "sha256:5bdf7060376db352fedb84a11665e9beb8a7ebdc86e354e99da05fa22fc83344", size = 801, upload-time = "2024-01-01T12:00:00Z" },
     { url = "http://index.test/files/winonly-1.0-cp39-cp39-win_amd64.whl", hash = "sha256:b42dc6750cd486a45f2627d22af2447d499bf91a583782ad81127a671dfc4b3f", size = 805, upload-time = "2024-01-01T12:00:00Z" },
 ]

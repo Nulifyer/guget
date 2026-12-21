@@ -264,6 +264,9 @@ type uvManifest struct {
 	deps                          []string
 	extras                        []uvNamedList // [project.optional-dependencies], as declared
 	groups                        []uvNamedList // [dependency-groups], sorted
+	// defaultGroups is [tool.uv] default-groups, normalized, sorted
+	// and deduplicated.
+	defaultGroups []string
 }
 
 type uvNamedList struct {
@@ -367,7 +370,22 @@ func readUVProject(data []byte) (*uvManifest, string, error) {
 					}
 				}
 				p.groups = append(p.groups, uvNamedList{"dev", reqs})
-			case "package", "managed":
+			case "package", "managed", "build-backend":
+				// build-backend configures uv_build only; uv lock reads
+				// the static metadata.
+			case "default-groups":
+				// uv resolves every group; it records the defaults
+				// for uv sync.
+				list, ok := stringList(v)
+				if !ok {
+					return nil, "[tool.uv] sets default-groups to all", nil
+				}
+				p.defaultGroups = nil
+				for _, g := range list {
+					p.defaultGroups = append(p.defaultGroups, normalize(g))
+				}
+				slices.Sort(p.defaultGroups)
+				p.defaultGroups = slices.Compact(p.defaultGroups)
 			case "exclude-newer", "exclude-newer-package":
 				// Read with the project's other uv settings, and
 				// checked against uv.lock's [options].
@@ -578,6 +596,14 @@ func metaReqs(reqs []string, extra string) ([]uvLockReq, string) {
 // lists, which come from the resolution.
 func (p *uvManifest) lockEntry(old *uvLockEntry) (*uvLockEntry, string) {
 	e := &uvLockEntry{name: old.name, version: old.version, sourceKind: old.sourceKind, source: old.source, meta: &uvLockMeta{}}
+	if !slices.Equal(p.defaultGroups, []string{"dev"}) {
+		e.defaultGroups = p.defaultGroups
+	}
+	// uv writes the groups sorted and deduplicated; guget keeps them only
+	// when uv.lock already agrees.
+	if !slices.Equal(e.defaultGroups, old.defaultGroups) {
+		return nil, "default-groups changed since uv.lock was written"
+	}
 	var all []uvLockReq
 	reqs, why := metaReqs(p.deps, "")
 	if why != "" {
@@ -593,17 +619,24 @@ func (p *uvManifest) lockEntry(old *uvLockEntry) (*uvLockEntry, string) {
 		e.meta.providesExtra = append(e.meta.providesExtra, x.name)
 	}
 	e.meta.hasProvides = len(p.extras) > 0
-	// uv orders requires-dist by name, then extras, then marker: the
-	// same name twice is written only when the extras tell them apart.
+	// uv orders requires-dist by name, then extras, then marker. The
+	// same name and extras twice is written only when each marker is a
+	// bare extra, which uv orders by the extra's name.
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].name != all[j].name {
 			return all[i].name < all[j].name
 		}
-		return slices.Compare(all[i].extras, all[j].extras) < 0
+		if c := slices.Compare(all[i].extras, all[j].extras); c != 0 {
+			return c < 0
+		}
+		return bareExtra(all[i].marker) < bareExtra(all[j].marker)
 	})
 	for i := 1; i < len(all); i++ {
 		if all[i].name == all[i-1].name && slices.Equal(all[i].extras, all[i-1].extras) {
-			return nil, all[i].name + " is required twice"
+			a, b := bareExtra(all[i-1].marker), bareExtra(all[i].marker)
+			if a == "" || b == "" || a == b {
+				return nil, all[i].name + " is required twice"
+			}
 		}
 	}
 	e.meta.requiresDist = all
@@ -615,6 +648,15 @@ func (p *uvManifest) lockEntry(old *uvLockEntry) (*uvLockEntry, string) {
 		e.meta.requiresDev = append(e.meta.requiresDev, uvLockReqGroup{g.name, reqs})
 	}
 	return e, ""
+}
+
+// bareExtra is N when marker is exactly extra == 'N', else "".
+func bareExtra(marker string) string {
+	n, ok := strings.CutPrefix(marker, "extra == '")
+	if !ok || !strings.HasSuffix(n, "'") || strings.ContainsAny(n[:len(n)-1], "' ") {
+		return ""
+	}
+	return n[:len(n)-1]
 }
 
 // uvNode is one package resolved in a fork.
@@ -778,7 +820,7 @@ func (r *uvResolver) within(reqs []uvReq, owner string) ([]uvReq, string) {
 			if owner == "" {
 				return nil, q.name + " is required twice"
 			}
-			return nil, q.name + " is required twice by one package"
+			return nil, owner + " requires " + q.name + " twice"
 		}
 		seen[q.name] = true
 		// uv forks on a marker that raises the lowest Python, unless the
@@ -1243,8 +1285,9 @@ func (g *uvGraph) reach(roots []uvVertex) map[uvVertex]mref {
 // dependency lists, and every package version of the graph.
 func (g *uvGraph) lock(out *uvLockFile, rootEntry *uvLockEntry, proj *uvManifest, registry string) (*uvLockFile, string) {
 	a, c := g.c.alg, g.c
-	// An extra that brings in nothing is left off every edge to it, which
-	// guget follows only when that holds in every fork that asks for it.
+	// An extra that brings in nothing in every fork is left off every
+	// edge to it. One that brings in packages in some forks keeps its
+	// edges in all of them.
 	empty := map[string]map[string]bool{}
 	for k, extras := range g.brings {
 		for x, list := range extras {
@@ -1254,8 +1297,6 @@ func (g *uvGraph) lock(out *uvLockFile, rootEntry *uvLockEntry, proj *uvManifest
 					empty[name] = map[string]bool{}
 				}
 				empty[name][x] = true
-			} else if slices.Contains(list, false) {
-				return nil, "needs a split resolution: " + g.nodes[k].name + "[" + x + "] brings in packages in some forks only"
 			}
 		}
 	}
