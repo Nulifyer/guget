@@ -68,6 +68,8 @@ func poetryScenarios() []lockScenario {
 			refuse: "poetry.lock needs a full resolution: colorama is also required elsewhere"},
 		{name: "legacy tool.poetry project", stages: two, manifest: legacy,
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
+		{name: "caret python and a new requires-python", stages: two, manifest: legacy,
+			moves: []ecosystem.LockMove{{Name: "mdurl", Version: "0.1.3", Refresh: true}}},
 	}
 }
 

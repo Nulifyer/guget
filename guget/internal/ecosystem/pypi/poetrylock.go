@@ -958,11 +958,43 @@ func (w *poetryWriter) pythonFits(name, requires string) string {
 		return ""
 	}
 	floor, ok := uvRequiresPythonFloor(requires)
-	project, pok := uvRequiresPythonFloor(w.project.python)
+	project, pok := poetryPythonFloor(w.project.python)
 	if !ok || !pok || lessRelease(project, floor) {
 		return "poetry.lock needs a full resolution: " + name + " needs Python " + requires
 	}
 	return ""
+}
+
+// poetryPythonFloor is the lowest Python of the project's constraint, in
+// Poetry's forms as well as PEP 440's: ^3.8, ~3.8, ~=3.8, or >=3.8 with
+// upper bounds (>=3.8,<4.0). Only a lower bound is compared with a
+// Requires-Python of the same kind, so the upper bound does not matter.
+func poetryPythonFloor(s string) (Version, bool) {
+	s = strings.TrimSpace(s)
+	var lower string
+	switch {
+	case strings.HasPrefix(s, "^"):
+		lower = s[1:]
+	case strings.HasPrefix(s, "~="):
+		lower = s[2:]
+	case strings.HasPrefix(s, "~"):
+		lower = s[1:]
+	default:
+		for _, c := range strings.Split(s, ",") {
+			c = strings.TrimSpace(c)
+			switch {
+			case strings.HasPrefix(c, ">="):
+				if lower != "" {
+					return Version{}, false
+				}
+				lower = c[2:]
+			case strings.HasPrefix(c, "<"):
+			default:
+				return Version{}, false
+			}
+		}
+	}
+	return uvRequiresPythonFloor(">=" + strings.TrimSpace(lower))
 }
 
 // poetryPython is a Requires-Python as poetry.lock writes it.
