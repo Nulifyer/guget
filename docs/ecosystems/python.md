@@ -532,8 +532,8 @@ lowest, or when Guget cannot tell which single index the project uses.
 It also leaves lockfiles it does not write:
 
 - `uv.lock` older than revision 2, or with `[manifest]`, `[options]`
-  other than an `exclude-newer` timestamp, workspace members, or git, URL,
-  or path sources
+  other than `exclude-newer`, workspace members, or git, URL, or path
+  sources
 - `poetry.lock` other than lock version 2.1, or behind the manifest
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
   `inherit_metadata` alone, locked for several targets, or a change to a

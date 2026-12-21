@@ -120,9 +120,13 @@ func uvScenarios() []lockScenario {
 	excluded := []map[string][]lockRelease{eb, stage1(eb, map[string][]lockRelease{"idna": {{version: "3.10", day: 90}}})}
 	cutoff := "\n[tool.uv]\nexclude-newer = \"2024-03-15T00:00:00Z\"\n"
 	perPackage := "\n[tool.uv]\nexclude-newer = \"2024-03-12T00:00:00Z\"\n\n[tool.uv.exclude-newer-package]\nidna = false\ncertifi = \"2024-04-01T00:00:00Z\"\n"
+	spans := "\n[tool.uv]\nexclude-newer = \"1 week\"\n\n[tool.uv.exclude-newer-package]\ncertifi = \"2 days\"\nidna = \"2024-03-15T00:00:00Z\"\n"
 	return []lockScenario{
 		{name: "exclude-newer add", stages: excluded, manifest: deps("rich") + cutoff, after: deps("idna", "rich") + cutoff,
 			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
+		{name: "exclude-newer as an age", stages: two,
+			manifest: deps("requests") + spans, after: deps("requests", "rich") + spans,
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},
 		{name: "exclude-newer per package", stages: []map[string][]lockRelease{b, stage1(newer, map[string][]lockRelease{"idna": {{version: "3.10", day: 90}}})},
 			manifest: deps("requests") + perPackage, after: deps("requests", "rich") + perPackage,
 			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},

@@ -140,16 +140,22 @@ func (a *Adapter) uvOptionsFor(cfgs []uvConfig, forPip bool) uvOptions {
 		return c.excludeNewer, c.pipExcludeNewer
 	}); v != "" && v != "false" {
 		o.limit.cutoff, _ = parseUVCutoff(v, now)
+		o.limit.text = v
 	}
 	for i := len(cfgs) - 1; i >= 0; i-- {
 		for name, v := range cfgs[i].excludeNewerPackage {
 			if o.limit.packages == nil {
 				o.limit.packages = map[string]time.Time{}
 			}
+			if o.limit.texts == nil {
+				o.limit.texts = map[string]string{}
+			}
 			if v == "false" {
 				o.limit.packages[name] = time.Time{}
+				o.limit.texts[name] = v
 			} else if t, ok := parseUVCutoff(v, now); ok {
 				o.limit.packages[name] = t
+				o.limit.texts[name] = v
 			}
 		}
 	}

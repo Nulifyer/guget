@@ -120,7 +120,8 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	}
 	// uv resolves afresh, without the lock's versions, once exclude-newer
 	// differs from the lock's [options].
-	if !old.options.matches(limit) {
+	limit, ok = old.options.limitFor(limit, timeNow())
+	if !ok {
 		return nil, nil, false, "exclude-newer changed since uv.lock was written", nil
 	}
 	upgrade := map[string]string{}

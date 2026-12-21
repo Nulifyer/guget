@@ -20,6 +20,9 @@ type uploadLimit struct {
 	// packages override cutoff by normalized name; a zero time exempts the
 	// package (uv's exclude-newer-package = { name = false }).
 	packages map[string]time.Time
+	// text and texts are uv's settings as written, which uv.lock records.
+	text  string
+	texts map[string]string
 }
 
 // cutoffFor is the cutoff that applies to name, or zero when none does.

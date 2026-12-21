@@ -3,6 +3,7 @@ package pypi
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,19 +25,22 @@ type uvLockFile struct {
 	packages []*uvLockEntry
 }
 
-// uvLockOptions is the part of [options] guget writes: exclude-newer as a
-// timestamp, globally and per package.
+// uvLockOptions is the part of [options] guget writes: exclude-newer,
+// globally and per package, as a timestamp or an age (a span).
 type uvLockOptions struct {
-	excludeNewer string
-	packages     []uvLockExclude
+	excludeNewer, span string
+	packages           []uvLockExclude
 }
 
 // uvLockExclude is one [options.exclude-newer-package] entry: a
-// timestamp, or off (false).
+// timestamp, an age, or off (false).
 type uvLockExclude struct {
-	name, at string
-	off      bool
+	name, at, span string
+	off            bool
 }
+
+// uvSpanPlaceholder is the timestamp uv writes beside an age.
+const uvSpanPlaceholder = "0001-01-01T00:00:00Z"
 
 // uvStamp is a cutoff as uv writes it, or "" for one guget does not write.
 func uvStamp(t time.Time) string {
@@ -46,21 +50,119 @@ func uvStamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// matches reports whether uv.lock's [options] record limit.
-func (o uvLockOptions) matches(l uploadLimit) bool {
-	if (o.excludeNewer == "") != l.cutoff.IsZero() || o.excludeNewer != "" && o.excludeNewer != uvStamp(l.cutoff) {
-		return false
+// uvSpan reads an exclude-newer age as uv records it: the ISO 8601 span,
+// units kept as written, and its length. ok is false for a value that is
+// not an age, or one guget does not write.
+func uvSpan(s string) (string, time.Duration, bool) {
+	s = strings.TrimSpace(s)
+	if _, ok := parseTimestamp(s); ok {
+		return "", 0, false
+	}
+	d, ok := parseDuration(s)
+	if !ok {
+		return "", 0, false
+	}
+	units := []struct {
+		names []string
+		iso   string
+		n     int
+		set   bool
+	}{
+		{[]string{"w", "week", "weeks"}, "W", 0, false},
+		{[]string{"d", "day", "days"}, "D", 0, false},
+		{[]string{"h", "hr", "hrs", "hour", "hours"}, "H", 0, false},
+		{[]string{"m", "min", "mins", "minute", "minutes"}, "M", 0, false},
+		{[]string{"s", "sec", "secs", "second", "seconds"}, "S", 0, false},
+	}
+	if m := isoDuration.FindStringSubmatch(strings.ToUpper(s)); m != nil {
+		for i := range units {
+			if m[i+1] == "" {
+				continue
+			}
+			n, err := strconv.Atoi(m[i+1])
+			if err != nil {
+				return "", 0, false
+			}
+			units[i].n, units[i].set = n, true
+		}
+	} else {
+		for _, m := range friendlyDuration.FindAllStringSubmatch(strings.ToLower(s), -1) {
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				return "", 0, false
+			}
+			found := false
+			for i := range units {
+				if slices.Contains(units[i].names, m[2]) {
+					if units[i].set {
+						return "", 0, false
+					}
+					units[i].n, units[i].set, found = n, true, true
+				}
+			}
+			if !found {
+				return "", 0, false
+			}
+		}
+	}
+	out := "P"
+	for i, u := range units {
+		if i == 2 && (units[2].set || units[3].set || units[4].set) {
+			out += "T"
+		}
+		if u.set {
+			out += strconv.Itoa(u.n) + u.iso
+		}
+	}
+	if out == "P" {
+		return "", 0, false
+	}
+	return out, d, true
+}
+
+// limitFor checks uv.lock's [options] against the project's exclude-newer
+// and gives the limit to resolve with: an age counts back from now, as uv
+// counts it on each run. ok is false when they differ.
+func (o uvLockOptions) limitFor(l uploadLimit, now time.Time) (uploadLimit, bool) {
+	out := uploadLimit{}
+	one := func(text string, cutoff time.Time, at, span string) (time.Time, bool) {
+		if s, d, isSpan := uvSpan(text); isSpan {
+			return now.Add(-d), at == uvSpanPlaceholder && span == s
+		}
+		return cutoff, span == "" && at != "" && at == uvStamp(cutoff)
+	}
+	if (o.excludeNewer == "") != (l.text == "") {
+		return out, false
+	}
+	if l.text != "" {
+		c, ok := one(l.text, l.cutoff, o.excludeNewer, o.span)
+		if !ok {
+			return out, false
+		}
+		out.cutoff = c
 	}
 	if len(o.packages) != len(l.packages) {
-		return false
+		return out, false
 	}
 	for _, p := range o.packages {
 		t, ok := l.packages[p.name]
-		if !ok || p.off != t.IsZero() || !p.off && p.at != uvStamp(t) {
-			return false
+		if !ok || p.off != t.IsZero() {
+			return out, false
 		}
+		if out.packages == nil {
+			out.packages = map[string]time.Time{}
+		}
+		if p.off {
+			out.packages[p.name] = time.Time{}
+			continue
+		}
+		c, ok := one(l.texts[p.name], t, p.at, p.span)
+		if !ok {
+			return out, false
+		}
+		out.packages[p.name] = c
 	}
-	return true
+	return out, true
 }
 
 func parseUVLockOptions(v any) (uvLockOptions, string) {
@@ -73,6 +175,10 @@ func parseUVLockOptions(v any) (uvLockOptions, string) {
 		switch k {
 		case "exclude-newer":
 			if o.excludeNewer, ok = m[k].(string); !ok {
+				return o, errUVLockForm.Error()
+			}
+		case "exclude-newer-span":
+			if o.span, ok = m[k].(string); !ok {
 				return o, errUVLockForm.Error()
 			}
 		case "exclude-newer-package":
@@ -89,15 +195,23 @@ func parseUVLockOptions(v any) (uvLockOptions, string) {
 						return o, errUVLockForm.Error()
 					}
 					o.packages = append(o.packages, uvLockExclude{name: name, off: true})
+				case map[string]any:
+					at, ok1 := x["timestamp"].(string)
+					span, ok2 := x["span"].(string)
+					if !ok1 || !ok2 || len(x) != 2 {
+						return o, errUVLockForm.Error()
+					}
+					o.packages = append(o.packages, uvLockExclude{name: name, at: at, span: span})
 				default:
-					return o, "uv.lock's exclude-newer is relative (a span)"
+					return o, errUVLockForm.Error()
 				}
 			}
-		case "exclude-newer-span":
-			return o, "uv.lock's exclude-newer is relative (a span)"
 		default:
 			return o, "uv.lock has resolver [options]"
 		}
+	}
+	if o.span != "" && o.excludeNewer != uvSpanPlaceholder {
+		return o, errUVLockForm.Error()
 	}
 	return o, ""
 }
@@ -107,14 +221,20 @@ func renderUVLockOptions(b *strings.Builder, o uvLockOptions) {
 		return
 	}
 	b.WriteString("\n[options]\n")
-	if o.excludeNewer != "" {
+	if o.span != "" {
+		b.WriteString("exclude-newer = " + tomlString(o.excludeNewer) + " # This has no effect and is included for backwards compatibility when using relative exclude-newer values.\n")
+		b.WriteString("exclude-newer-span = " + tomlString(o.span) + "\n")
+	} else if o.excludeNewer != "" {
 		b.WriteString("exclude-newer = " + tomlString(o.excludeNewer) + "\n")
 	}
 	if len(o.packages) > 0 {
 		b.WriteString("\n[options.exclude-newer-package]\n")
 		for _, p := range o.packages {
 			v := "false"
-			if !p.off {
+			switch {
+			case p.span != "":
+				v = "{ timestamp = " + tomlString(p.at) + ", span = " + tomlString(p.span) + " }"
+			case !p.off:
 				v = tomlString(p.at)
 			}
 			b.WriteString(tomlKey(p.name) + " = " + v + "\n")
