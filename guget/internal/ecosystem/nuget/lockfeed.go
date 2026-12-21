@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
@@ -31,11 +32,68 @@ type lockSource struct {
 	folder   string
 	old      *lockgraph.Lockfile
 
+	mu     sync.Mutex
+	hashes map[string]*future[string]
+	cache  *lockCache
+}
+
+// lockCache is what the sources answer, shared by the lock files that use
+// the same sources and packages folder for a while: restore's HTTP cache
+// keeps answers for 30 minutes too. A failure is asked again.
+type lockCache struct {
 	mu       sync.Mutex
+	made     time.Time
 	versions map[string]*future[[]versionAt]
 	nuspecs  map[string]*future[*nuspec]
-	hashes   map[string]*future[string]
 	remote   map[string]*future[remotePackage]
+}
+
+const lockCacheTTL = 10 * time.Minute
+
+func newLockCache() *lockCache {
+	return &lockCache{
+		made:     time.Now(),
+		versions: map[string]*future[[]versionAt]{},
+		nuspecs:  map[string]*future[*nuspec]{},
+		remote:   map[string]*future[remotePackage]{},
+	}
+}
+
+// cached returns f unless it failed.
+func cached[T any](m map[string]*future[T], key string) (*future[T], bool) {
+	f, ok := m[key]
+	if !ok {
+		return nil, false
+	}
+	select {
+	case <-f.done:
+		if f.err != nil {
+			delete(m, key)
+			return nil, false
+		}
+	default:
+	}
+	return f, true
+}
+
+// lockCacheFor is the cache for these sources, their mapping and the
+// packages folder.
+func (a *Adapter) lockCacheFor(mapping *nugetconfig.PackageSourceMapping, scope int, folder string, services []*feed.NugetService) *lockCache {
+	key := fmt.Sprintf("%p|%d|%s", mapping, scope, folder)
+	for _, service := range services {
+		key += fmt.Sprintf("|%p", service)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lockCaches == nil {
+		a.lockCaches = map[string]*lockCache{}
+	}
+	c, ok := a.lockCaches[key]
+	if !ok || time.Since(c.made) > lockCacheTTL {
+		c = newLockCache()
+		a.lockCaches[key] = c
+	}
+	return c
 }
 
 // remotePackage is what a downloaded .nupkg tells: its content hash and
@@ -119,10 +177,8 @@ func (a *Adapter) lockSource(ctx context.Context, owner *msbuild.ParsedProject, 
 		scope:    scopes[0],
 		folder:   folder,
 		old:      old,
-		versions: map[string]*future[[]versionAt]{},
-		nuspecs:  map[string]*future[*nuspec]{},
 		hashes:   map[string]*future[string]{},
-		remote:   map[string]*future[remotePackage]{},
+		cache:    a.lockCacheFor(workspace.Mapping, scopes[0], folder, services),
 	}, "", nil
 }
 
@@ -175,9 +231,10 @@ func (s *lockSource) eligible(id string) []*feed.NugetService {
 // versionsOf lists id's versions on the eligible sources.
 func (s *lockSource) versionsOf(id string) *future[[]versionAt] {
 	key := strings.ToLower(id)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.versions[key]; ok {
+	c := s.cache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f, ok := cached(c.versions, key); ok {
 		return f
 	}
 	f := start(func() ([]versionAt, error) {
@@ -211,7 +268,7 @@ func (s *lockSource) versionsOf(id string) *future[[]versionAt] {
 		}
 		return out, nil
 	})
-	s.versions[key] = f
+	c.versions[key] = f
 	return f
 }
 
@@ -257,9 +314,13 @@ type nuspecGroup struct {
 
 func (s *lockSource) nuspecOf(id string, at versionAt) *future[*nuspec] {
 	key := strings.ToLower(id) + "/" + at.version.VersionKey()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.nuspecs[key]; ok {
+	if at.service != nil {
+		key += "@" + at.service.SourceName()
+	}
+	c := s.cache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f, ok := cached(c.nuspecs, key); ok {
 		return f
 	}
 	f := start(func() (*nuspec, error) {
@@ -283,7 +344,7 @@ func (s *lockSource) nuspecOf(id string, at versionAt) *future[*nuspec] {
 		}
 		return parseNuspec(body)
 	})
-	s.nuspecs[key] = f
+	c.nuspecs[key] = f
 	return f
 }
 
@@ -401,8 +462,9 @@ func (s *lockSource) contentHash(ctx context.Context, id string, version nugetve
 // download reads version's .nupkg of id from the first source that has it.
 func (s *lockSource) download(ctx context.Context, id string, version nugetversion.SemVer) (remotePackage, error) {
 	key := strings.ToLower(id) + "/" + version.VersionKey()
-	s.mu.Lock()
-	f, ok := s.remote[key]
+	c := s.cache
+	c.mu.Lock()
+	f, ok := cached(c.remote, key)
 	if !ok {
 		f = start(func() (remotePackage, error) {
 			versions, err := s.versionsOf(id).wait(ctx)
@@ -417,9 +479,9 @@ func (s *lockSource) download(ctx context.Context, id string, version nugetversi
 			}
 			return remotePackage{}, fmt.Errorf("no source has %s %s", id, version.Normalized())
 		})
-		s.remote[key] = f
+		c.remote[key] = f
 	}
-	s.mu.Unlock()
+	c.mu.Unlock()
 	return f.wait(ctx)
 }
 

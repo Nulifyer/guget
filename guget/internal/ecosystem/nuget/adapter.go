@@ -66,6 +66,8 @@ type Adapter struct {
 	// sources stay the same (sourcesKey), so a service index is read once.
 	services    []*feed.NugetService
 	servicesKey string
+	// lockCaches are the source answers lock files share (lockCache).
+	lockCaches map[string]*lockCache
 	// metadata caches each package's metadata, audited, by package ID and
 	// scope configuration (metadataKey). Only answers are kept: a failure
 	// is asked again next time.
