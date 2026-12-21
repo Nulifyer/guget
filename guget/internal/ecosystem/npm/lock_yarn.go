@@ -52,6 +52,17 @@ type yarnManifest struct {
 // yarnManifests reads the root package.json beside lockfile and the
 // workspaces its workspaces field selects, each through read.
 func yarnManifests(lockfile string, read func(string) ([]byte, error)) ([]yarnManifest, error) {
+	return readYarnManifests(lockfile, read, false)
+}
+
+// yarnV1Manifests are the manifests yarn 1 reads: each workspaces pattern
+// adds what it matches, so a negated one ("!dir") takes nothing away, and
+// a workspace without a name or a version is skipped.
+func yarnV1Manifests(lockfile string, read func(string) ([]byte, error)) ([]yarnManifest, error) {
+	return readYarnManifests(lockfile, read, true)
+}
+
+func readYarnManifests(lockfile string, read func(string) ([]byte, error), yarn1 bool) ([]yarnManifest, error) {
 	dir := filepath.Dir(lockfile)
 	path := filepath.Join(dir, "package.json")
 	data, err := read(path)
@@ -63,7 +74,11 @@ func yarnManifests(lockfile string, read func(string) ([]byte, error)) ([]yarnMa
 		return nil, err
 	}
 	out := []yarnManifest{{m: root, data: data}}
-	for _, p := range expandWorkspaceGlobs(dir, root.workspaces().Packages) {
+	patterns := root.workspaces().Packages
+	if yarn1 {
+		patterns = slices.DeleteFunc(slices.Clone(patterns), func(p string) bool { return strings.HasPrefix(p, "!") })
+	}
+	for _, p := range expandWorkspaceGlobs(dir, patterns) {
 		data, err := read(p)
 		if err != nil {
 			return nil, err
@@ -71,6 +86,9 @@ func yarnManifests(lockfile string, read func(string) ([]byte, error)) ([]yarnMa
 		m, err := parseManifest(p, data)
 		if err != nil {
 			return nil, err
+		}
+		if yarn1 && (m.Name == "" || m.Version == "") {
+			continue
 		}
 		rel, _ := filepath.Rel(dir, filepath.Dir(p))
 		out = append(out, yarnManifest{dir: filepath.ToSlash(rel), m: m, data: data})
@@ -478,6 +496,26 @@ func utf16Units(s string) []uint16 {
 
 var yarnV1Priority = map[string]int{"name": 1, "version": 2, "uid": 3, "resolved": 4, "integrity": 5, "registry": 6, "dependencies": 7}
 
+// yarnV1KeyOrder is the order yarn 1 writes an object's keys in, at every
+// level: its field names first, then the rest by yarnSortAlpha. A
+// dependency named uid comes first among its entry's dependencies.
+func yarnV1KeyOrder(x, y string) int {
+	px, py := yarnV1Priority[x], yarnV1Priority[y]
+	if px == 0 && py == 0 {
+		return yarnSortAlpha(x, y)
+	}
+	if px == 0 {
+		px = 100
+	}
+	if py == 0 {
+		py = 100
+	}
+	if px > py {
+		return 1
+	}
+	return -1
+}
+
 // stringifyYarnV1 writes entries as yarn 1 writes its lockfile.
 func stringifyYarnV1(entries []*yarnV1Entry) string {
 	sorted := slices.Clone(entries)
@@ -505,22 +543,7 @@ func stringifyYarnV1(entries []*yarnV1Entry) string {
 		if len(e.optional) > 0 {
 			keys = append(keys, "optionalDependencies")
 		}
-		slices.SortFunc(keys, func(x, y string) int {
-			px, py := yarnV1Priority[x], yarnV1Priority[y]
-			if px != 0 || py != 0 {
-				if px == 0 {
-					px = 100
-				}
-				if py == 0 {
-					py = 100
-				}
-				if px > py {
-					return 1
-				}
-				return -1
-			}
-			return yarnSortAlpha(x, y)
-		})
+		slices.SortFunc(keys, yarnV1KeyOrder)
 		for _, k := range keys {
 			var obj map[string]string
 			switch k {
@@ -533,7 +556,7 @@ func stringifyYarnV1(entries []*yarnV1Entry) string {
 				continue
 			}
 			fmt.Fprintf(&b, "  %s:\n", yarnV1Wrap(k))
-			names := slices.SortedFunc(maps.Keys(obj), yarnSortAlpha)
+			names := slices.SortedFunc(maps.Keys(obj), yarnV1KeyOrder)
 			for _, n := range names {
 				fmt.Fprintf(&b, "    %s %s\n", yarnV1Wrap(n), yarnV1Wrap(obj[n]))
 			}
@@ -594,7 +617,7 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			locked[p] = e
 		}
 	}
-	manifests, err := yarnManifests(lockfile, read)
+	manifests, err := yarnV1Manifests(lockfile, read)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -632,8 +655,8 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		own       bool
 		parent    string
 		parentTop bool
-		// echo is a workspace root's dependency requested again below
-		// the workspaces' package, after the root's own request.
+		// echo is a workspace root's own dependency requested again
+		// below the workspaces' package, after the root's own request.
 		echo bool
 	}
 	var queue []want
@@ -699,12 +722,12 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			for _, name := range m.m.order[section] {
 				rng := m.m.sections[section][name]
 				// The root's own dependencies: yarn's first request, and,
-				// in a workspace root, its dependencies again below the
-				// workspaces' package. A workspace's are below it.
+				// in a workspace root, again below the workspaces' package,
+				// which has the root's sections. A workspace's are below it.
 				if err := push(name, rng, want{top: m.dir == "", own: true, parent: m.m.Name}, m.dir != ""); err != nil {
 					return nil, nil, err
 				}
-				if m.dir == "" && workspaceRoot && section == "dependencies" {
+				if m.dir == "" && workspaceRoot {
 					if err := push(name, rng, want{echo: true}, true); err != nil {
 						return nil, nil, err
 					}
@@ -854,8 +877,9 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		if locked[p] != e {
 			changed = true
 		}
-		spec, _ := parseYarnSpec(nameOfPattern(p), p[len(nameOfPattern(p))+1:])
-		key := spec.name + "@" + e.fields["version"]
+		// yarn writes one entry for the patterns of one name (an alias's
+		// own, not its package's) that resolved to one package.
+		key := nameOfPattern(p) + "@" + e.fields["version"]
 		if g := groups[key]; g == nil || (locked[p] == e && !isLockedEntry(locked, g)) {
 			if g == nil {
 				keys = append(keys, key)
@@ -870,8 +894,7 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 	// depends on yarn's order.
 	for _, p := range patterns {
 		e := resolvedOf[p]
-		spec, _ := parseYarnSpec(nameOfPattern(p), p[len(nameOfPattern(p))+1:])
-		key := spec.name + "@" + e.fields["version"]
+		key := nameOfPattern(p) + "@" + e.fields["version"]
 		if g := groups[key]; g != e && !sameYarnV1Entry(g, e) {
 			return nil, nil, refuse("yarn's order decides how yarn.lock writes %s", key)
 		}

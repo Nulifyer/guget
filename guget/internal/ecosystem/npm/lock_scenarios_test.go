@@ -141,6 +141,22 @@ var yarnScenarios = []lockScenario{
 		moves: []ecosystem.LockMove{pin("real2", "2.0.0"), pin("watch", "2.0.0")},
 	},
 	{
+		// yarn writes its own field names first in every object, a
+		// dependencies list too.
+		name: "dependencies-named-like-fields",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0"), rel("1.1.0", 1).with("uid", "^1.0.0", "b", "^1.0.0", "version", "1.0.0", "registry", "^1.0.0", "zz", "1")),
+			fpkg("b", rel("1.0.0", 0)),
+			fpkg("uid", rel("1.0.0", 0)),
+			fpkg("version", rel("1.0.0", 0)),
+			fpkg("registry", rel("1.0.0", 0)),
+			fpkg("zz", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
 		name: "workspaces",
 		registry: []fakePkg{
 			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1), rel("2.0.0", 1)),
@@ -189,6 +205,29 @@ var yarn1Scenarios = []lockScenario{
 		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
 		moves:    []ecosystem.LockMove{pin("c", "1.0.0")},
 		why:      "yarn's order decides how yarn.lock writes a@1.0.0",
+	},
+	{
+		// An alias has an entry of its own beside its package's at the
+		// same version.
+		name:     "alias-beside-its-package",
+		registry: []fakePkg{fpkg("real", rel("1.0.0", 0), rel("1.1.0", 1)), fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1).with("real-cjs", "npm:real@^1.0.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","real":"^1.0.0","real-old":"npm:real@^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0","real":"^1.1.0","real-old":"npm:real@^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "1.1.0"), pin("real", "1.1.0")},
+	},
+	{
+		// yarn 1 reads each workspaces pattern on its own, so "!dir"
+		// excludes nothing, and skips a workspace with no version.
+		name:     "workspaces-negated-and-unversioned",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1)), fpkg("b", rel("1.0.0", 0)), fpkg("c", rel("1.0.0", 0))},
+		files: map[string]string{
+			"package.json":     `{"name":"root","version":"1.0.0","private":true,"workspaces":["p/*","!p/y"]}` + "\n",
+			"p/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.0.0"}}` + "\n",
+			"p/y/package.json": `{"name":"y","version":"1.0.0","dependencies":{"b":"^1.0.0"}}` + "\n",
+			"p/z/package.json": `{"name":"z","dependencies":{"c":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{"p/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.1.0"}}` + "\n"},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
 	},
 }
 
@@ -319,18 +358,19 @@ var yarn1ResolutionScenarios = []lockScenario{
 		why:   "yarn's order decides what resolutions a/b match",
 	},
 	{
-		// A workspace root's dependencies are requested again below the
-		// workspaces' package, where resolutions match them.
+		// A workspace root's dependencies, dev ones too, are requested
+		// again below the workspaces' package, where resolutions match
+		// them.
 		name: "resolutions-workspace-roots-dependency",
 		registry: []fakePkg{
 			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 0), rel("2.0.0", 0)),
 		},
 		files: map[string]string{
-			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.0.0"}}` + "\n",
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.0.0"}}` + "\n",
 			"packages/x/package.json": `{"name":"x","version":"1.0.0"}` + "\n",
 		},
 		after: map[string]string{
-			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.1.0"}}` + "\n",
+			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.1.0"}}` + "\n",
 		},
 		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
 		why:   "yarn's order decides a@^1.0.0 under resolutions",
