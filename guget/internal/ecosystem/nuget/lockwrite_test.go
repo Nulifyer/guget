@@ -176,7 +176,7 @@ func TestWriteLockRefuses(t *testing.T) {
 		{name: "windows desktop", scenario: "pruning", project: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0")), after: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0")), want: "package pruning in net11.0: UseWPF is left to restore"},
 		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore", "", "", false},
 		{"runtime identifier", "", projectWith("net11.0", "    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "runtime identifiers are left to restore", "", "", false},
-		{"stale", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is not what guget resolves for the project", "", "", false},
+		{"stale", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is out of date with the project", "", "", false},
 		{"version 3", strings.Replace(string(lock0), `"version": 1`, `"version": 3`, 1), "", "its format is not covered", "", "", false},
 		{"frameworks", "", project("net8.0", ref("Acme.A", "[1.0.0, 2.0.0)")), "the project's target frameworks changed", "", "", false},
 		{"lock file off", "", projectWith("net11.0", "    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "RestorePackagesWithLockFile is false (NU1005)", "", "", false},

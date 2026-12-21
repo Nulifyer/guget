@@ -509,7 +509,7 @@ var lockScenarios = []lockScenario{
 		},
 		restore:   []string{"app/app.csproj"},
 		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
-		left:      map[string]string{"app/packages.lock.json": "it is not what guget resolves for the project"},
+		left:      map[string]string{"app/packages.lock.json": "it is out of date with the project"},
 	},
 	{
 		name:     "pruning-stale-kept",

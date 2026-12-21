@@ -130,7 +130,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, true, "", nil
 	}
 	if stale {
-		return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
+		return edit.Change{}, nil, false, "it is out of date with the project", nil
 	}
 	if why := prunable(next, old, lock); why != "" {
 		return edit.Change{}, nil, false, why, nil
