@@ -133,6 +133,8 @@ type Lockfile struct {
 	// Trusted is trustedDependencies as bun.lock lists it; nil for none,
 	// empty for "[]".
 	Trusted []string
+	// Overrides are bun.lock's overrides, name to range, in its order.
+	Overrides []Dep
 	// Keys are the packages object's keys in order, with the package
 	// each holds.
 	Keys     []string
@@ -214,7 +216,7 @@ func Parse(data []byte) (*Lockfile, error) {
 	l := &Lockfile{Packages: map[string]*Package{}, Bundled: map[string]bool{}}
 	for _, key := range doc.Keys() {
 		switch key {
-		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies":
+		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies", "overrides":
 		default:
 			return nil, unsupported("bun.lock has %s", key)
 		}
@@ -248,6 +250,19 @@ func Parse(data []byte) (*Lockfile, error) {
 		}
 		if l.Trusted == nil {
 			l.Trusted = []string{}
+		}
+	}
+	if doc.Has("overrides") {
+		o := doc.Obj("overrides")
+		if o == nil {
+			return nil, errors.New("bun.lock: overrides is not an object")
+		}
+		for _, k := range o.Keys() {
+			v, ok := o.Get(k).(string)
+			if !ok {
+				return nil, unsupported("bun.lock has scoped overrides")
+			}
+			l.Overrides = append(l.Overrides, Dep{Name: k, Range: v})
 		}
 	}
 	pkgs := doc.Obj("packages")

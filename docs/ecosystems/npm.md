@@ -602,13 +602,17 @@ lockfile is written only when both releases write the same. Guget leaves
 - a peer whose name has more than one copy in the tree, or none for a new
   package's peer;
 - a peer dependency that `package.json` adds or changes;
-- `overrides`, patches, catalogs, or bundled dependencies in `package.json`;
+- overrides other than a package name to a version range, overrides of a
+  peer, and overrides that `package.json` changes;
+- patches, catalogs, or bundled dependencies in `package.json`;
+- a package that only an optional peer keeps in `bun.lock`;
 - a package that bundles only some of its dependencies, or bundles a peer;
 - git, file, or tarball dependencies;
 - a release-age gate that holds a version back;
 - `bunfig.toml` install settings that change resolution;
 - a dependency of a dependency that has to move;
-- a lockfile version other than 1 or 2.
+- a lockfile version other than 1 or 2 (bun writes 3 only for scoped
+  overrides).
 
 `bun.lockb` is always left to the restore.
 

@@ -68,10 +68,16 @@ func Members(lock []byte) ([]string, error) {
 // node is one package of bun's graph: the root, a workspace, or a
 // registry package at a version.
 type node struct {
-	pkg    *Package // nil for the root
-	ws     *WorkspaceEntry
-	deps   []Dep
-	res    []*node
+	pkg  *Package // nil for the root
+	ws   *WorkspaceEntry
+	deps []Dep
+	res  []*node
+	// optRes are the packages bun.lock's path walk gives an optional
+	// peer, which res leaves out, by dependency index.
+	optRes map[int]*node
+	// split marks peers whose path walk differs from key to key; bun
+	// keeps one binding for them (bindPeers).
+	split  map[int]bool
 	loaded bool
 	semver npmsemver.Version
 }
@@ -91,6 +97,8 @@ type graph struct {
 	reg     Registry
 	docs    map[string]*Packument
 	rel     release
+	// overrides are package.json's overrides, name to range.
+	overrides map[string]string
 	// appended counts the packages resolved in this build.
 	appended []*node
 }
@@ -202,7 +210,15 @@ func load(l *Lockfile) (*graph, error) {
 		for i, d := range n.deps {
 			if d.Behavior.isOptionalPeer() && n.pkg != nil && !n.pkg.Workspace {
 				// bun binds an optional peer only to a package of the
-				// name already in the tree (checkOptionalPeers).
+				// name already in the tree.
+				if t := lookup(keys, key, d.Name); t != nil {
+					if n.optRes == nil {
+						n.optRes = map[int]*node{}
+					}
+					if n.optRes[i] == nil {
+						n.optRes[i] = t
+					}
+				}
 				continue
 			}
 			if d.Behavior&Workspace != 0 {
@@ -221,8 +237,18 @@ func load(l *Lockfile) (*graph, error) {
 			n.res = res
 			return nil
 		}
-		if !slices.Equal(n.res, res) {
-			return unsupported("%s resolves its dependencies differently at %s", n.label(), key)
+		for i := range res {
+			if res[i] == n.res[i] {
+				continue
+			}
+			d := n.deps[i]
+			if d.Behavior&Peer == 0 || d.Behavior.isOptionalPeer() {
+				return unsupported("%s resolves its dependencies differently at %s", n.label(), key)
+			}
+			if n.split == nil {
+				n.split = map[int]bool{}
+			}
+			n.split[i] = true
 		}
 		return nil
 	}
@@ -311,7 +337,7 @@ func (n *node) label() string {
 }
 
 // manifestDeps reads a package.json's dependencies as bun lists them.
-func manifestDeps(o *arbor.Object, what string) ([]Dep, error) {
+func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 	var deps []Dep
 	seen := map[string]bool{}
 	for _, g := range groupKeys {
@@ -337,7 +363,14 @@ func manifestDeps(o *arbor.Object, what string) ([]Dep, error) {
 	if meta := o.Obj("peerDependenciesMeta"); meta != nil && meta.Len() > 0 {
 		return nil, unsupported("%s has peerDependenciesMeta", what)
 	}
-	for _, k := range []string{"overrides", "resolutions", "patchedDependencies", "catalog", "catalogs", "bundleDependencies", "bundledDependencies"} {
+	if !root {
+		for _, k := range []string{"overrides", "resolutions"} {
+			if o.Has(k) {
+				return nil, unsupported("%s has %s", what, k)
+			}
+		}
+	}
+	for _, k := range []string{"patchedDependencies", "catalog", "catalogs", "bundleDependencies", "bundledDependencies"} {
 		if o.Has(k) {
 			return nil, unsupported("%s has %s", what, k)
 		}
@@ -346,6 +379,64 @@ func manifestDeps(o *arbor.Object, what string) ([]Dep, error) {
 		return nil, unsupported("%s has workspace catalogs", what)
 	}
 	return deps, nil
+}
+
+// manifestOverrides reads the root package.json's overrides, or its
+// resolutions when it has no overrides, as bun does: a package name to
+// a range. Anything else is refused.
+func manifestOverrides(o *arbor.Object) ([]Dep, error) {
+	key := "overrides"
+	if !o.Has(key) {
+		key = "resolutions"
+	} else if o.Has("resolutions") {
+		return nil, unsupported("package.json has both overrides and resolutions")
+	}
+	if !o.Has(key) {
+		return nil, nil
+	}
+	obj := o.Obj(key)
+	if obj == nil {
+		return nil, unsupported("package.json %s is not an object", key)
+	}
+	var out []Dep
+	for _, k := range obj.Keys() {
+		v, ok := obj.Get(k).(string)
+		if !ok {
+			return nil, unsupported("package.json has scoped %s", key)
+		}
+		if !packageName(k) {
+			return nil, unsupported("package.json %s key %q is not a package name", key, k)
+		}
+		if _, ok := parseRange(v); !ok || !plain(v) {
+			return nil, unsupported("package.json %s %s to %q, not a version range", key, k, v)
+		}
+		out = append(out, Dep{Name: k, Range: v})
+	}
+	return out, nil
+}
+
+// packageName reports whether s is a plain package name, "name" or
+// "@scope/name".
+func packageName(s string) bool {
+	if !plain(s) || s == "" || strings.ContainsAny(s, " >*:") {
+		return false
+	}
+	scope, name, scoped := strings.Cut(s, "/")
+	if scoped {
+		return strings.HasPrefix(scope, "@") && len(scope) > 1 && name != "" && !strings.ContainsAny(scope[1:]+name, "@/")
+	}
+	return !strings.Contains(s, "@") && !strings.HasPrefix(s, ".")
+}
+
+// want is the range bun resolves d with: the override of its name, if
+// any, for all but a workspace's own edges.
+func (g *graph) want(d Dep) string {
+	if d.Behavior&Workspace == 0 {
+		if r, ok := g.overrides[d.Name]; ok {
+			return r
+		}
+	}
+	return d.Range
 }
 
 // parseRange reads a range bun resolves from the registry; ok is false
@@ -442,10 +533,11 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 	if !plain(d.Name) || !plain(d.Range) {
 		return nil, unsupported("%s needs escaping", d.Name)
 	}
-	r, ok := parseRange(d.Range)
-	if !ok {
+	if _, ok := parseRange(d.Range); !ok {
 		return nil, unsupported("%s's range %q is not a version range", d.Name, d.Range)
 	}
+	want := g.want(d)
+	r, _ := parseRange(want)
 	if g.members[d.Name] != nil || g.memberNamed(d.Name) {
 		return nil, unsupported("%s is also a workspace", d.Name)
 	}
@@ -456,15 +548,15 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 		}
 		return nil, err
 	}
-	m, err := pick(doc, d.Range, g.rel)
+	m, err := pick(doc, want, g.rel)
 	if err != nil {
 		return nil, err
 	}
 	if m == nil {
 		if d.Behavior&Optional != 0 {
-			return nil, unsupported("no version of optional %s matches %s", d.Name, d.Range)
+			return nil, unsupported("no version of optional %s matches %s", d.Name, want)
 		}
-		return nil, fmt.Errorf("no version of %s matches %s", d.Name, d.Range)
+		return nil, fmt.Errorf("no version of %s matches %s", d.Name, want)
 	}
 	mv, _ := npmsemver.Parse(m.Version)
 	for _, c := range g.byName[d.Name] {
@@ -587,7 +679,7 @@ func (g *graph) prefetch(ctx context.Context, deps []Dep) {
 		if _, ok := g.docs[d.Name]; ok || d.Behavior&Workspace != 0 || !plain(d.Name) {
 			continue
 		}
-		if _, ok := parseRange(d.Range); !ok || g.members[d.Name] != nil || g.memberNamed(d.Name) {
+		if _, ok := parseRange(g.want(d)); !ok || g.members[d.Name] != nil || g.memberNamed(d.Name) {
 			continue
 		}
 		names = append(names, d.Name)
@@ -680,6 +772,9 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 	g.reg, g.rel = reg, rel
+	if n := g.unreachable(); n != nil {
+		return nil, unsupported("bun.lock keeps %s, which only an optional peer reaches", n.label())
+	}
 
 	// The projects as their manifests now read.
 	var projects []*project
@@ -687,9 +782,22 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err != nil {
 		return nil, fmt.Errorf("package.json: %w", err)
 	}
-	rootDeps, err := manifestDeps(rootPkg, "package.json")
+	rootDeps, err := manifestDeps(rootPkg, "package.json", true)
 	if err != nil {
 		return nil, err
+	}
+	over, err := manifestOverrides(rootPkg)
+	if err != nil {
+		return nil, err
+	}
+	// bun.lock lists them sorted by name.
+	slices.SortFunc(over, func(a, b Dep) int { return strings.Compare(a.Name, b.Name) })
+	if !slices.Equal(over, l.Overrides) {
+		return nil, unsupported("package.json's overrides differ from bun.lock's")
+	}
+	g.overrides = map[string]string{}
+	for _, d := range over {
+		g.overrides[d.Name] = d.Range
 	}
 	trust := &trusted{}
 	if err := trust.add(rootPkg, "package.json"); err != nil {
@@ -721,7 +829,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		if !sameJSON(o.Get("bin"), w.Bin) {
 			return nil, unsupported("workspace %s's bin changed", w.Path)
 		}
-		deps, err := manifestDeps(o, w.Path+"/package.json")
+		deps, err := manifestDeps(o, w.Path+"/package.json", false)
 		if err != nil {
 			return nil, err
 		}
@@ -750,7 +858,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		}
 		for _, d := range p.deps {
 			was, ok := old[d.Name]
-			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || outOfRange(oldRes[d.Name], d) {
+			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || g.outOfRange(oldRes[d.Name], d) {
 				direct = append(direct, d)
 			}
 		}
@@ -772,7 +880,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		var res []*node
 		for _, d := range p.deps {
 			was, ok := old[d.Name]
-			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && !outOfRange(was.n, d) {
+			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && !g.outOfRange(was.n, d) {
 				deps = append(deps, d)
 				res = append(res, was.n)
 				continue
@@ -863,7 +971,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 				if to == nil || d.Behavior&Workspace != 0 {
 					continue
 				}
-				if r, ok := parseRange(d.Range); ok && r.Satisfies(to.semver) {
+				if r, ok := parseRange(g.want(d)); ok && r.Satisfies(to.semver) {
 					n.res[i] = to
 				}
 			}
@@ -876,7 +984,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 
-	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}}
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides}
 	h, err := g.hoist(out)
 	if err != nil {
 		return nil, err
@@ -884,18 +992,72 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err := g.checkPeers(out, h.peerRows); err != nil {
 		return nil, err
 	}
+	if rel == bun13 {
+		if err := g.checkOptionalPeerTargets(out); err != nil {
+			return nil, err
+		}
+	}
 	out.Trusted = trust.found(h, rel)
 	data := out.Write()
 	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins)}, nil
 }
 
+// unreachable returns a package of the loaded graph that no edge but an
+// optional peer reaches, which bun 1.3 keeps: bun 1.4 keeps it too while
+// it stays so, which the builder does not follow.
+func (g *graph) unreachable() *node {
+	seen := map[*node]bool{}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		for _, r := range n.res {
+			walk(r)
+		}
+	}
+	walk(g.root)
+	for _, m := range g.memberList() {
+		walk(m)
+	}
+	var out *node
+	for _, n := range g.byID {
+		if !seen[n] && (out == nil || n.label() < out.label()) {
+			out = n
+		}
+	}
+	return out
+}
+
+// checkOptionalPeerTargets refuses, for bun 1.3, a package the lockfile
+// drops that an optional peer of a package it keeps was bound to: bun 1.3
+// keeps the edge from the lockfile and with it the package.
+func (g *graph) checkOptionalPeerTargets(out *Lockfile) error {
+	placed := map[string]bool{}
+	for _, p := range out.Packages {
+		placed[p.id()] = true
+	}
+	for _, n := range g.all() {
+		if n.pkg == nil || !placed[n.pkg.id()] {
+			continue
+		}
+		for i, t := range n.optRes {
+			if !placed[t.pkg.id()] {
+				return unsupported("bun 1.3 keeps %s for %s's optional peer %s", t.label(), n.label(), n.deps[i].Name)
+			}
+		}
+	}
+	return nil
+}
+
 // outOfRange reports whether a kept dependency's package no longer
 // satisfies its range, which bun resolves again.
-func outOfRange(n *node, d Dep) bool {
+func (g *graph) outOfRange(n *node, d Dep) bool {
 	if n == nil || n.pkg == nil || n.pkg.Workspace || d.Behavior&(Optional|Peer) != 0 || n.semver.IsPrerelease() {
 		return false
 	}
-	r, ok := parseRange(d.Range)
+	r, ok := parseRange(g.want(d))
 	return ok && !r.Satisfies(n.semver)
 }
 
@@ -929,7 +1091,7 @@ func (g *graph) checkDedupe() error {
 			if n.res[i] == nil || d.Behavior&Peer != 0 {
 				continue
 			}
-			r, ok := parseRange(d.Range)
+			r, ok := parseRange(g.want(d))
 			if !ok {
 				continue
 			}
@@ -954,8 +1116,19 @@ func (g *graph) checkDedupe() error {
 func (g *graph) bindPeers() error {
 	for _, n := range g.all() {
 		for i, d := range n.deps {
-			if d.Behavior&Peer == 0 || d.Behavior.isOptionalPeer() {
+			if d.Behavior&Peer == 0 {
 				continue
+			}
+			if _, ok := g.overrides[d.Name]; ok {
+				// bun binds an overridden peer by the override, apart
+				// from the copies already installed.
+				return unsupported("%s's peer %s is overridden", n.label(), d.Name)
+			}
+			if d.Behavior.isOptionalPeer() {
+				continue
+			}
+			if g.rel == bun13 && n.split[i] {
+				return unsupported("bun 1.3 binds %s's peer %s to one of its copies", n.label(), d.Name)
 			}
 			if g.rel == bun13 && n.res[i] != nil {
 				continue
@@ -963,6 +1136,9 @@ func (g *graph) bindPeers() error {
 			if c := g.highestSatisfying(d); c != nil {
 				n.res[i] = c
 				continue
+			}
+			if n.split[i] {
+				return unsupported("%s's peer %s has no copy in range", n.label(), d.Name)
 			}
 			if n.res[i] == nil {
 				return unsupported("bun installs %s's peer %s", n.label(), d.Name)
@@ -977,8 +1153,10 @@ func (g *graph) highestSatisfying(d Dep) *node {
 	if !ok {
 		return nil
 	}
+	// A pre-release satisfies a range that names one of its version, as
+	// in node-semver.
 	for _, c := range g.byName[d.Name] {
-		if !c.semver.IsPrerelease() && r.Satisfies(c.semver) {
+		if r.Satisfies(c.semver) {
 			return c
 		}
 	}
@@ -1080,7 +1258,11 @@ func held(g *graph, pins map[string]string) []string {
 			if !ok || n.res[i] == nil || n.res[i].pkg.Workspace || n.res[i].pkg.Version == want {
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s stays at %s: bun resolves %s to it", d.Name, n.res[i].pkg.Version, d.Range))
+			why := "bun resolves " + d.Range + " to it"
+			if r := g.want(d); r != d.Range {
+				why = "overrides set it to " + r
+			}
+			out = append(out, fmt.Sprintf("%s stays at %s: %s", d.Name, n.res[i].pkg.Version, why))
 		}
 	}
 	slices.Sort(out)

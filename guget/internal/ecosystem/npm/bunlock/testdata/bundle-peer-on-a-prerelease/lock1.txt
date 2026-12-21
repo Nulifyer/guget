@@ -1,0 +1,28 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.1.0",
+        "core": "2.0.0-beta.2",
+        "rt": "^1.0.0",
+        "wasm": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.1.0", "http://registry.test/a/-/a-1.1.0.tgz", {}, "sha512-EbgsGONmWY3y7Ko7HQkGRS1fGTGmFsgsrSpFbi6svlNAXyfenBLkmCd9Hd3fUbQHZ4oRu2mvM5gabdJwUdAx+A=="],
+
+    "core": ["core@2.0.0-beta.2", "http://registry.test/core/-/core-2.0.0-beta.2.tgz", {}, "sha512-/yMTLo14471HrT0nQsGwTQfXQznxKRM6/EY4IhNxzLqoqfdwvTdJhcZScY7PHwov7jQ2XpI+pwymQtRm2hXUeQ=="],
+
+    "rt": ["rt@1.0.0", "http://registry.test/rt/-/rt-1.0.0.tgz", { "peerDependencies": { "core": "^1.0.0 || ^2.0.0-alpha.1" } }, "sha512-V9eueEWX25gfzZqvJWt8tOZU5XO3K3PRCm/zdc9h96QZOUUsY49hhlOYA+quzfKj6SrwpH6yQ7FHw4oIpkws6g=="],
+
+    "wasm": ["wasm@1.0.0", "http://registry.test/wasm/-/wasm-1.0.0.tgz", { "dependencies": { "core": "^1.0.0", "rt": "^1.0.0" } }, "sha512-dBfN6Mr1fVdt0R2UgGpPnCrNh3JZlNJzd0jQh/bEd5YGqph18JcV7Fq1KZtif9t3ZwdniR1BIOZKBfhIGNqATg=="],
+
+    "wasm/core": ["core@1.1.0", "http://registry.test/core/-/core-1.1.0.tgz", { "bundled": true }, "sha512-FWz/aMadiA2zY/NCO38iSpRPv8yvUAmALE/cNFDmNXdnZzchPoMqroloIKdU7DLr4runHv+Xxd5uw+p/B5xcDw=="],
+
+    "wasm/rt": ["rt@1.0.0", "http://registry.test/rt/-/rt-1.0.0.tgz", { "peerDependencies": { "core": "^1.0.0 || ^2.0.0-alpha.1" }, "bundled": true }, "sha512-V9eueEWX25gfzZqvJWt8tOZU5XO3K3PRCm/zdc9h96QZOUUsY49hhlOYA+quzfKj6SrwpH6yQ7FHw4oIpkws6g=="],
+  }
+}

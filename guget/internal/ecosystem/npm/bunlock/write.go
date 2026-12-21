@@ -429,6 +429,17 @@ func (l *Lockfile) Write() []byte {
 			w.s("],\n")
 		}
 	}
+	if len(l.Overrides) > 0 {
+		w.writeIndent()
+		w.s("\"overrides\": {\n")
+		w.indent++
+		for _, d := range l.Overrides {
+			w.writeIndent()
+			w.s(q(d.Name) + ": " + q(d.Range) + ",\n")
+		}
+		w.dec()
+		w.s("},\n")
+	}
 	w.writeIndent()
 	w.s(`"packages": {`)
 	for i, key := range l.Keys {
@@ -486,6 +497,11 @@ func (l *Lockfile) checkPlain() error {
 	}
 	if err := check(l.Trusted...); err != nil {
 		return err
+	}
+	for _, d := range l.Overrides {
+		if err := check(d.Name, d.Range); err != nil {
+			return err
+		}
 	}
 	for _, key := range l.Keys {
 		p := l.Packages[key]

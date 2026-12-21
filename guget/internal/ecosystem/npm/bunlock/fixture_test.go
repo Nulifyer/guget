@@ -216,8 +216,10 @@ func (r *fakeRegistry) Packument(_ context.Context, name string) (*Packument, er
 // scenario is a project at stage 0, then a change at stage 1: edited
 // package.json files.
 type scenario struct {
-	name       string
-	registry   []fakePackage
+	name     string
+	registry []fakePackage
+	// before, if set, is installed first: stage 0 starts from its lockfile.
+	before     string
 	pkg        string
 	workspaces map[string]string
 	after      string
@@ -228,13 +230,18 @@ type scenario struct {
 	// refused is part of the reason the builder must give for leaving
 	// stage 1 to bun.
 	refused string
-	// refusedFor is refused for one bun release ("1.3") only.
+	// refusedFor is refused for one bun release ("1.3") only, or for
+	// one release after another wrote lock0 ("1.4 after 1.3").
 	refusedFor map[string]string
 }
 
 // refusal is what the builder must refuse stage 1 with as release.
-func (s scenario) refusal(release string) string {
-	if r, ok := s.refusedFor[release]; ok {
+func (s scenario) refusal(rec recorded) string {
+	key := rec.release
+	if rec.from != "" {
+		key += " after " + rec.from
+	}
+	if r, ok := s.refusedFor[key]; ok {
 		return r
 	}
 	return s.refused

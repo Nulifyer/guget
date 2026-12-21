@@ -1,0 +1,23 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.0.0",
+        "ms": "^2.0.0",
+        "obug": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", {}, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "dep-of-ms": ["dep-of-ms@1.0.0", "http://registry.test/dep-of-ms/-/dep-of-ms-1.0.0.tgz", {}, "sha512-ZDCH8ZmVFHTcOgNlVquTkb7w1IzZajfVvpIueBvmWJ3wIYidC6U+6ZLFIYFZiZusPClBW0/FYfImjdrOrSlP6A=="],
+
+    "ms": ["ms@2.1.3", "http://registry.test/ms/-/ms-2.1.3.tgz", { "dependencies": { "dep-of-ms": "^1.0.0" } }, "sha512-SNPMCfwMJciLloOwk1dR7uiNbEGq+2NV3Dxrg760V/KNK+Uq4w5U2vcmL31cswWNU1Fht3QgPY4jDq3ysrp7FQ=="],
+
+    "obug": ["obug@1.0.0", "http://registry.test/obug/-/obug-1.0.0.tgz", { "peerDependencies": { "ms": "^2.0.0" }, "optionalPeers": ["ms"] }, "sha512-muSXy4oIgyqt0DAG0SNC3AU8kA5CClhWhQ7PRmyRRwRWKQjusGyJ9wcW5jJ4fh6ogrfP6XB5FThyMtCYmKI9YQ=="],
+  }
+}

@@ -102,6 +102,12 @@ func record(t *testing.T, sc scenario, image0, image1 string) (lock0, lock1, fai
 	reg := newFakeRegistry("", sc.registry...)
 	registry := serveRegistry(t, reg)
 	dir := t.TempDir()
+	if sc.before != "" {
+		writeProject(t, dir, sc.before, sc.workspaces)
+		if out, ok := runBun(t, image0, dir, registry); !ok {
+			t.Fatalf("%s: bun install before stage 0:\n%s", image0, out)
+		}
+	}
 	writeProject(t, dir, sc.pkg, sc.workspaces)
 	out, ok := runBun(t, image0, dir, registry)
 	if !ok {

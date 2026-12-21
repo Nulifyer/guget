@@ -614,6 +614,157 @@ var scenarios = []scenario{
 		moves:   [][2]string{{"wasm", "1.0.0"}},
 		refused: "bundles some of its dependencies",
 	},
+	{
+		name:     "override-unrelated-update",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.1.0"},"overrides":{"c":"1.0.0"}}`,
+		moves:    [][2]string{{"b", "1.1.0"}},
+	},
+	{
+		name:     "resolutions-unrelated-update",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.1.0"},"resolutions":{"c":"1.0.0"}}`,
+		moves:    [][2]string{{"b", "1.1.0"}},
+	},
+	{
+		name:     "override-for-a-new-package",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","d":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		moves:    [][2]string{{"d", "1.0.0"}},
+	},
+	{
+		name:     "override-out-of-range",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","d":"^1.0.0"},"overrides":{"c":"2.0.0"}}`,
+		moves:    [][2]string{{"d", "1.0.0"}},
+	},
+	{
+		name:     "override-a-name-not-installed",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"b":"^1.0.0"},"overrides":{"c":"~1.0.0","zz":"1.0.0","@s/e":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"b":"^1.0.0","d":"^1.0.0","@s/e":"^1.0.0"},"overrides":{"c":"~1.0.0","zz":"1.0.0","@s/e":"1.0.0"}}`,
+		moves:    [][2]string{{"d", "1.0.0"}, {"@s/e", "1.1.0"}},
+	},
+	{
+		name:     "override-a-direct-dependency",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"c":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"c":"^1.1.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		moves:    [][2]string{{"c", "1.1.0"}},
+	},
+	{
+		name:     "override-changes",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.1.0"},"overrides":{"c":"1.1.0"}}`,
+		moves:    [][2]string{{"b", "1.1.0"}},
+		refused:  "overrides differ",
+	},
+	{
+		name:     "override-a-peer",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0","b":"^1.0.0"},"overrides":{"c":"1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"plugin":"^1.0.0","c":"^1.0.0","b":"^1.1.0"},"overrides":{"c":"1.0.0"}}`,
+		moves:    [][2]string{{"b", "1.1.0"}},
+		refused:  "peer c is overridden",
+	},
+	{
+		name:       "remove-an-optional-peer-target",
+		registry:   optionalPeerRegistry(),
+		refusedFor: map[string]string{"1.3": "bun 1.3 keeps ms@2.1.3 for obug@1.0.0's optional peer ms"},
+		pkg:        `{"name":"app","dependencies":{"obug":"^1.0.0","ms":"^2.0.0","a":"^1.0.0"}}`,
+		after:      `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.1.0"}}`,
+		moves:      [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "optional-peer-keeps-a-package",
+		registry:   optionalPeerRegistry(),
+		refusedFor: map[string]string{"1.3": "only an optional peer reaches", "1.4 after 1.3": "only an optional peer reaches"},
+		before:     `{"name":"app","dependencies":{"obug":"^1.0.0","ms":"^2.0.0","a":"^1.0.0"}}`,
+		pkg:        `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.0.0"}}`,
+		after:      `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.1.0"}}`,
+		moves:      [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "optional-peer-keeps-a-package-out-of-range",
+		registry:   optionalPeerRegistry(),
+		refusedFor: map[string]string{"1.3": "only an optional peer reaches", "1.4 after 1.3": "only an optional peer reaches"},
+		before:     `{"name":"app","dependencies":{"obug":"^1.0.0","ms":"^1.0.0","a":"^1.0.0"}}`,
+		pkg:        `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.0.0"}}`,
+		after:      `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.1.0"}}`,
+		moves:      [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "optional-peer-keeps-a-nested-package",
+		registry:   optionalPeerRegistry(),
+		refusedFor: map[string]string{"1.3": "only an optional peer reaches", "1.4 after 1.3": "only an optional peer reaches"},
+		before:     `{"name":"app","dependencies":{"obug":"^1.0.0","holder":"^1.0.0","a":"^1.0.0"}}`,
+		pkg:        `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.0.0"}}`,
+		after:      `{"name":"app","dependencies":{"obug":"^1.0.0","a":"^1.1.0"}}`,
+		moves:      [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "bundle-peer-on-a-prerelease",
+		refusedFor: map[string]string{"1.3": "bun 1.3 binds rt@1.0.0's peer core to one of its copies"},
+		registry: []fakePackage{
+			pkg("core", v("1.1.0", 0), v("2.0.0-beta.2", 0)),
+			pkg("rt", v("1.0.0", 0).peers("core", "^1.0.0 || ^2.0.0-alpha.1")),
+			pkg("wasm", v("1.0.0", 0).with("core", "^1.0.0", "rt", "^1.0.0").bundles("core", "rt")),
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:   `{"name":"app","dependencies":{"wasm":"^1.0.0","core":"2.0.0-beta.2","rt":"^1.0.0","a":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"wasm":"^1.0.0","core":"2.0.0-beta.2","rt":"^1.0.0","a":"^1.1.0"}}`,
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name: "peer-on-a-prerelease",
+		registry: []fakePackage{
+			pkg("core", v("1.1.0", 0), v("2.0.0-beta.2", 0)),
+			pkg("rt", v("1.0.0", 0).peers("core", "^1.0.0 || ^2.0.0-alpha.1")),
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:   `{"name":"app","dependencies":{"core":"2.0.0-beta.2","rt":"^1.0.0","a":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"core":"2.0.0-beta.2","rt":"^1.0.0","a":"^1.1.0"}}`,
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:     "scoped-override",
+		registry: overrideRegistry(),
+		pkg:      `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.0.0"},"overrides":{"a":{"c":"1.0.0"}}}`,
+		after:    `{"name":"app","dependencies":{"a":"^1.0.0","b":"^1.1.0"},"overrides":{"a":{"c":"1.0.0"}}}`,
+		moves:    [][2]string{{"b", "1.1.0"}},
+		refused:  "scoped overrides",
+	},
+}
+
+// optionalPeerRegistry has obug, whose only tie to ms is an optional peer.
+func optionalPeerRegistry() []fakePackage {
+	obug := v("1.0.0", 0).peers("ms", "^2.0.0")
+	obug.peerOptional = []string{"ms"}
+	return []fakePackage{
+		pkg("obug", obug),
+		pkg("ms", v("1.0.0", 0), v("2.1.3", 0).with("dep-of-ms", "^1.0.0")),
+		pkg("dep-of-ms", v("1.0.0", 0)),
+		pkg("holder", v("1.0.0", 0).with("ms", "^2.0.0")),
+		pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+	}
+}
+
+// overrideRegistry has c at several versions, wanted at ^1 by a and d.
+func overrideRegistry() []fakePackage {
+	return []fakePackage{
+		pkg("a", v("1.0.0", 0).with("c", "^1.0.0")),
+		pkg("b", v("1.0.0", 0), v("1.1.0", 1)),
+		pkg("c", v("1.0.0", 0), v("1.0.5", 0), v("1.1.0", 0), v("2.0.0", 0)),
+		pkg("d", v("1.0.0", 0).with("c", "^1.0.0", "@s/e", "^1.0.0")),
+		pkg("@s/e", v("1.0.0", 0), v("1.1.0", 0)),
+		pkg("zz", v("1.0.0", 0)),
+		pkg("plugin", v("1.0.0", 0).peers("c", "^1.0.0")),
+	}
 }
 
 // bundleRegistry is shaped like tailwind's oxide: an optional wasm

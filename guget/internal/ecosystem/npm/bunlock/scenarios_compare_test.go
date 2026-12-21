@@ -12,8 +12,10 @@ import (
 
 // recorded is one bun release's pair of lockfiles for a scenario.
 type recorded struct {
-	tag                 string
-	release             string
+	tag     string
+	release string
+	// from is the release that wrote lock0 when another writes lock1.
+	from                string
 	lock0, lock1, error string
 }
 
@@ -46,7 +48,7 @@ func recordings(t *testing.T, sc scenario) []recorded {
 			r.lock1, r.error = base.lock1, base.error
 		}
 		out = append(out, r)
-		cross := recorded{tag: "1.4.5 after " + image, release: "1.4", lock0: r.lock0, lock1: read("lock1.cross-" + image + ".txt"), error: read("error.cross-" + image + ".txt")}
+		cross := recorded{tag: "1.4.5 after " + image, release: "1.4", from: r.release, lock0: r.lock0, lock1: read("lock1.cross-" + image + ".txt"), error: read("error.cross-" + image + ".txt")}
 		if cross.lock1 != "" || cross.error != "" {
 			out = append(out, cross)
 		}
@@ -77,7 +79,7 @@ func TestScenariosRoundTrip(t *testing.T) {
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(sc.pkg), Members: members(sc, false), Release: rec.release})
 				// A lockfile refused as it loads is refused unchanged too.
-				if refused := sc.refusal(rec.release); errors.Is(err, ErrUnsupported) && refused != "" && strings.Contains(err.Error(), refused) {
+				if refused := sc.refusal(rec); errors.Is(err, ErrUnsupported) && refused != "" && strings.Contains(err.Error(), refused) {
 					continue
 				}
 				if err != nil {
@@ -112,7 +114,7 @@ func TestScenariosMatchBun(t *testing.T) {
 					}
 					return
 				}
-				refused := sc.refusal(rec.release)
+				refused := sc.refusal(rec)
 				if errors.Is(err, ErrUnsupported) && refused != "" {
 					if !strings.Contains(err.Error(), refused) {
 						t.Fatalf("%s: refused with %v, want %q", rec.tag, err, refused)
@@ -165,6 +167,9 @@ func TestScenariosWithoutRelease(t *testing.T) {
 				same := !slices.ContainsFunc(outs, func(s string) bool { return s != outs[0] })
 				switch {
 				case v2 || same:
+					if err != nil && errors.Is(err, ErrUnsupported) && refusedFrom(sc, recs, rec.lock0, err) {
+						continue
+					}
 					if err != nil {
 						t.Fatalf("%s: %v", rec.tag, err)
 					}
@@ -177,6 +182,17 @@ func TestScenariosWithoutRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusedFrom reports whether err is the refusal the scenario expects of
+// some release building from lock0.
+func refusedFrom(sc scenario, recs []recorded, lock0 string, err error) bool {
+	for _, o := range recs {
+		if r := sc.refusal(o); o.lock0 == lock0 && r != "" && strings.Contains(err.Error(), r) {
+			return true
+		}
+	}
+	return false
 }
 
 // lineDiff is a short line diff of want and got.
