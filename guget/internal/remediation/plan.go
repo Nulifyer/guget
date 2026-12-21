@@ -236,14 +236,44 @@ func Plan(req Request) (fixes []Fix, notes []string) {
 			// downgrade them.
 			fix.Frameworks = target.Frameworks
 		}
-		if len(blockers) > 0 {
-			var names []string
-			for _, p := range blockers {
-				names = append(names, fmt.Sprintf("%s (%s)", label(g.Nodes[p.node]), p.spec))
-			}
-			fix.Note = "forces a version " + strings.Join(names, ", ") + " does not ask for"
+		var names []string
+		for _, p := range blockers {
+			names = append(names, fmt.Sprintf("%s (%s)", label(g.Nodes[p.node]), p.spec))
 		}
-		fixes = append(fixes, fix)
+		// One override sets every copy of the package, so a copy at
+		// another version moves too: never down, and its parents count
+		// as the target's do.
+		var down []string
+		for i, n := range g.Nodes {
+			if i == req.Node || n.Local || !same(n.Name, target.Name) || n.Version == to || len(fix.Frameworks) > 0 {
+				continue
+			}
+			if c, ok := v.Compare(n.Version, to); !ok || c > 0 {
+				down = append(down, n.Version)
+				continue
+			}
+			for _, pn := range g.Nodes {
+				for _, e := range pn.Requires {
+					if e.Node != i || e.Spec == "" {
+						continue
+					}
+					if match, ok := admits(e.Spec, to); !match || !ok {
+						if name := fmt.Sprintf("%s (%s)", label(pn), e.Spec); !slices.Contains(names, name) {
+							names = append(names, name)
+						}
+					}
+				}
+			}
+		}
+		switch {
+		case len(down) > 0:
+			notes = append(notes, fmt.Sprintf("an override of %s would move %s %s down to %s too", target.Name, target.Name, strings.Join(down, ", "), to))
+		default:
+			if len(names) > 0 {
+				fix.Note = "forces a version " + strings.Join(names, ", ") + " does not ask for"
+			}
+			fixes = append(fixes, fix)
+		}
 	}
 	return fixes, notes
 }

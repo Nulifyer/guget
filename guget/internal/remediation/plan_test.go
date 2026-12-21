@@ -211,6 +211,37 @@ func TestPlanOverrideStaysInsideTheMajorVersion(t *testing.T) {
 	}
 }
 
+// An override sets every copy of the package: one that would move a copy
+// at a higher version down is left out, and a copy moved past what its
+// parents ask is named.
+func TestPlanOverrideMovesEveryCopy(t *testing.T) {
+	graph := func(other string) ecosystem.Graph {
+		return ecosystem.Graph{Nodes: []ecosystem.GraphNode{
+			{Name: "mm3", Version: "3.1.2", Direct: true, Requires: []ecosystem.Edge{{Node: 1, Spec: "^1.1.7"}}},
+			{Name: "be", Version: "1.1.11"},
+			{Name: "mm9", Version: "9.0.5", Direct: true, Requires: []ecosystem.Edge{{Node: 3, Spec: other}}},
+			{Name: "be", Version: "1.1.5"},
+		}}
+	}
+	reg := registry{"be": {{version: "2.0.2"}, {version: "1.1.12"}, {version: "1.1.11"}, {version: "1.1.5"}}}
+	fixes, _ := remediation.Plan(remediation.Request{
+		Graph: graph("1.1.5"), V: npm.Versioning{}, Node: 1, Fixed: "1.1.12",
+		Supports: []ecosystem.FixKind{ecosystem.FixOverride}, Lookup: reg.lookup(),
+	})
+	if len(fixes) != 1 || fixes[0].Note != "forces a version mm9 9.0.5 (1.1.5) does not ask for" {
+		t.Errorf("a copy moved up: %+v", fixes)
+	}
+	g := graph("^2.0.1")
+	g.Nodes[3].Version = "2.0.1"
+	fixes, notes := remediation.Plan(remediation.Request{
+		Graph: g, V: npm.Versioning{}, Node: 1, Fixed: "1.1.12",
+		Supports: []ecosystem.FixKind{ecosystem.FixOverride}, Lookup: reg.lookup(),
+	})
+	if len(fixes) != 0 || !strings.Contains(strings.Join(notes, "; "), "an override of be would move be 2.0.1 down to 1.1.12 too") {
+		t.Errorf("a copy moved down: fixes %+v, notes %q", fixes, notes)
+	}
+}
+
 func TestFixedVersionIsTheHighestFix(t *testing.T) {
 	v := npm.Versioning{}
 	fixed, unfixed := remediation.FixedVersion(v, []ecosystem.Advisory{{ID: "A", Fixed: "1.2.3"}, {ID: "B", Fixed: "1.10.0"}, {ID: "C", Informational: "unmaintained"}})
