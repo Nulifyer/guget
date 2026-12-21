@@ -312,8 +312,9 @@ In the TUI and with `guget add`, `update`, and `remove`, an edit writes the
 `packages.lock.json` of each project that reads the edited file too, as
 restore would write it, and runs no `dotnet`. Guget never creates a
 `packages.lock.json`. It leaves the lockfile to restore, and says why, for
-runtime identifiers, floating versions, package pruning, and other cases it
-cannot match.
+runtime identifiers, package pruning whose data Guget cannot read (a
+framework before .NET 10 without a `project.assets.json` from the same SDK,
+`PrunePackageReference` items), and other cases it cannot match.
 
 Restore with a `packages.lock.json` in locked mode (`RestoreLockedMode`)
 fails with NU1004 when a lockfile Guget left behind no longer matches. For
