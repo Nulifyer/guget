@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/gitignore"
+	"github.com/nulifyer/guget/internal/gitrepo"
 	"github.com/nulifyer/guget/internal/logging"
 )
 
@@ -378,11 +379,17 @@ var (
 
 func loadGitRepoConfig(root string) gitRepoConfig {
 	var config gitRepoConfig
-	if _, err := exec.LookPath("git"); err == nil {
-		// One process for both keys. --path expands "~/" in core.excludesFile.
-		// Exit status 1 means neither key is set.
-		out, _ := exec.Command("git", "-C", root, "config", "-z", "--path", "--get-regexp", `^core\.(excludesfile|ignorecase)$`).Output()
-		config = parseGitRepoConfig(root, out)
+	if gitPath, err := exec.LookPath("git"); err == nil {
+		native, err := nativeGitRepoConfig(root, gitPath)
+		if err == nil {
+			config = native
+		} else {
+			logging.Debug("Asking git for the ignore settings of %s: %v", root, err)
+			// One process for both keys. --path expands "~/" in core.excludesFile.
+			// Exit status 1 means neither key is set.
+			out, _ := exec.Command("git", "-C", root, "config", "-z", "--path", "--get-regexp", `^core\.(excludesfile|ignorecase)$`).Output()
+			config = parseGitRepoConfig(root, out)
+		}
 	}
 	if config.ExcludesFile == "" {
 		// git's default when core.excludesFile is unset.
@@ -395,20 +402,51 @@ func loadGitRepoConfig(root string) gitRepoConfig {
 	return config
 }
 
+// nativeGitRepoConfig reads what "git config --path --get-regexp" would
+// print for the two keys without running git. Values git would reject (a
+// key without "=") are left to git, which reports them.
+func nativeGitRepoConfig(root, gitPath string) (gitRepoConfig, error) {
+	repo, err := gitrepo.Open(root)
+	if err != nil {
+		return gitRepoConfig{}, err
+	}
+	entries, err := repo.Config(gitPath, "core.excludesfile", "core.ignorecase")
+	if err != nil {
+		return gitRepoConfig{}, err
+	}
+	for i, entry := range entries {
+		if !entry.HasValue {
+			return gitRepoConfig{}, fmt.Errorf("%s has no value", entry.Key)
+		}
+		if entries[i].Value, err = gitrepo.InterpolatePath(entry.Value); err != nil {
+			return gitRepoConfig{}, err
+		}
+	}
+	return gitConfigFromEntries(root, entries), nil
+}
+
 // parseGitRepoConfig reads "git config -z --get-regexp" output: entries end in
 // NUL, and a newline separates each key from its value. A key without a value
 // is a boolean true. Later entries override earlier ones, as in git.
 func parseGitRepoConfig(root string, out []byte) gitRepoConfig {
-	var config gitRepoConfig
+	var entries []gitrepo.ConfigEntry
 	for _, entry := range strings.Split(string(out), "\x00") {
 		key, value, hasValue := strings.Cut(entry, "\n")
-		switch strings.ToLower(key) {
+		entries = append(entries, gitrepo.ConfigEntry{Key: strings.ToLower(key), Value: value, HasValue: hasValue})
+	}
+	return gitConfigFromEntries(root, entries)
+}
+
+func gitConfigFromEntries(root string, entries []gitrepo.ConfigEntry) gitRepoConfig {
+	var config gitRepoConfig
+	for _, entry := range entries {
+		switch entry.Key {
 		case "core.excludesfile":
-			if value != "" {
-				config.ExcludesFile = resolveRelative(root, value)
+			if entry.Value != "" {
+				config.ExcludesFile = resolveRelative(root, entry.Value)
 			}
 		case "core.ignorecase":
-			config.IgnoreCase = !hasValue || gitConfigBool(value)
+			config.IgnoreCase = !entry.HasValue || gitConfigBool(entry.Value)
 		}
 	}
 	return config
@@ -473,22 +511,31 @@ func trackedGitPaths(repo *gitRepo) *gitTrackedSet {
 }
 
 // listTrackedPaths lower-cases the paths when fold is set, so lookups match the
-// case-insensitive ignore rules.
+// case-insensitive ignore rules. It reads the index itself and asks git only
+// for an index or repository it can't read the same way.
 func listTrackedPaths(root string, fold bool) *gitTrackedSet {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil
 	}
-	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached").Output()
-	if err != nil {
-		logging.Debug("Couldn't list tracked files in %s; ignore rules apply to tracked files too: %v", root, err)
-		return nil
+	var paths []string
+	repo, err := gitrepo.Open(root)
+	if err == nil {
+		paths, err = repo.TrackedPaths()
 	}
-	set := &gitTrackedSet{files: map[string]struct{}{}, dirs: map[string]struct{}{}}
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
+	if err != nil {
+		logging.Debug("Asking git for the tracked files in %s: %v", root, err)
+		out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached").Output()
+		if err != nil {
+			logging.Debug("Couldn't list tracked files in %s; ignore rules apply to tracked files too: %v", root, err)
+			return nil
+		}
+		paths = strings.Split(string(out), "\x00")
+	}
+	set := &gitTrackedSet{files: make(map[string]struct{}, len(paths)), dirs: map[string]struct{}{}}
+	for _, rel := range paths {
+		if rel == "" {
 			continue
 		}
-		rel := string(raw)
 		if fold {
 			rel = strings.ToLower(rel)
 		}
