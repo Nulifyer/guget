@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
 )
 
 // bun's os, cpu, and libc names with their bits, in the order bun prints
@@ -297,6 +299,7 @@ func (w *writer) workspace(ws *WorkspaceEntry) {
 			w.writeIndent()
 			w.s(`"version": ` + q(ws.Version))
 		}
+		w.workspaceBin(ws.Bin)
 		any = true
 	}
 	var optionalPeers []string
@@ -355,6 +358,28 @@ func (w *writer) workspace(ws *WorkspaceEntry) {
 		w.dec()
 	}
 	w.s("},")
+}
+
+// workspaceBin prints a workspace's bin after its name and version: a
+// string, or an object over several lines.
+func (w *writer) workspaceBin(bin any) {
+	switch b := bin.(type) {
+	case string:
+		w.s(",\n")
+		w.writeIndent()
+		w.s(`"bin": ` + q(b))
+	case *arbor.Object:
+		w.s(",\n")
+		w.writeIndent()
+		w.s("\"bin\": {\n")
+		w.indent++
+		for _, k := range b.Keys() {
+			w.writeIndent()
+			w.s(q(k) + ": " + q(b.String(k)) + ",\n")
+		}
+		w.dec()
+		w.s("}")
+	}
 }
 
 func (p *Package) json() string {
@@ -421,6 +446,18 @@ func (l *Lockfile) checkPlain() error {
 	for _, ws := range l.Workspaces {
 		if err := check(ws.Path, ws.Name, ws.Version); err != nil {
 			return err
+		}
+		switch b := ws.Bin.(type) {
+		case string:
+			if err := check(b); err != nil {
+				return err
+			}
+		case *arbor.Object:
+			for _, k := range b.Keys() {
+				if err := check(k, b.String(k)); err != nil {
+					return err
+				}
+			}
 		}
 		for _, d := range ws.Deps {
 			if err := check(d.Name, d.Range); err != nil {

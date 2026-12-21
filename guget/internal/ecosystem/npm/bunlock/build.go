@@ -639,8 +639,13 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		if o.String("name") != w.Name || o.String("version") != w.Version {
 			return nil, unsupported("workspace %s's name or version changed", w.Path)
 		}
-		if o.Has("bin") || o.Has("directories") {
-			return nil, unsupported("workspace %s has a bin", w.Path)
+		if o.Has("directories") {
+			return nil, unsupported("workspace %s has directories", w.Path)
+		}
+		// bun copies a workspace's bin as package.json has it; guget
+		// keeps the lockfile's when package.json still says the same.
+		if !sameJSON(o.Get("bin"), w.Bin) {
+			return nil, unsupported("workspace %s's bin changed", w.Path)
 		}
 		deps, err := manifestDeps(o, w.Path+"/package.json")
 		if err != nil {
@@ -907,4 +912,13 @@ func (g *graph) memberList() []*node {
 		out = append(out, g.members[p])
 	}
 	return out
+}
+
+// sameJSON reports whether a and b, values as arbor parses them, print
+// the same: a missing value is nil.
+func sameJSON(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return string(arbor.Stringify(a, nil, arbor.Format{})) == string(arbor.Stringify(b, nil, arbor.Format{}))
 }

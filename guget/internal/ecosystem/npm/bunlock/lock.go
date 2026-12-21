@@ -112,7 +112,10 @@ type WorkspaceEntry struct {
 	Path    string // "" for the root
 	Name    string
 	Version string
-	Deps    []Dep
+	// Bin is the workspace's bin as package.json has it: a string, or an
+	// object of strings in its own order; nil for none.
+	Bin  any
+	Deps []Dep
 }
 
 // Lockfile is a parsed bun.lock.
@@ -273,6 +276,21 @@ func parseWorkspace(path string, o *arbor.Object) (*WorkspaceEntry, error) {
 			b := groupBehavior(key)
 			for _, d := range deps {
 				w.Deps = append(w.Deps, Dep{Name: d[0], Range: d[1], Behavior: b})
+			}
+		case "bin":
+			if path == "" {
+				return nil, unsupported("workspace %q has %s", path, key)
+			}
+			switch b := o.Get(key).(type) {
+			case string:
+				w.Bin = b
+			case *arbor.Object:
+				if _, err := stringMap(b); err != nil || b.Len() == 0 {
+					return nil, unsupported("workspace %q has a bin that is not a string map", path)
+				}
+				w.Bin = b
+			default:
+				return nil, unsupported("workspace %q has a bin that is not a string map", path)
 			}
 		case "optionalPeers":
 			names, err := stringList(o.Get(key))

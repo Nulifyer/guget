@@ -206,6 +206,34 @@ var scenarios = []scenario{
 		},
 	},
 	{
+		name: "workspace-bins",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg: `{"name":"root","bin":{"r":"r.js"},"workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"}}`,
+		workspaces: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","bin":"dist/one.js","dependencies":{"a":"^1.0.0"}}`,
+			"packages/two": `{"name":"two","version":"1.0.0","bin":{"z":"./z.js","b":"b.js"}}`,
+		},
+		after: `{"name":"root","bin":{"r":"r.js"},"workspaces":["packages/*"],"dependencies":{"a":"^1.1.0"}}`,
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name: "workspace-bin-changes",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg: `{"name":"root","workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"}}`,
+		workspaces: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","bin":"dist/one.js"}`,
+		},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","bin":{"one":"dist/one.js"},"dependencies":{"a":"^1.1.0"}}`,
+		},
+		moves:   [][2]string{{"a", "1.1.0"}},
+		refused: "bin changed",
+	},
+	{
 		name: "add-in-a-workspace-nests",
 		registry: []fakePackage{
 			pkg("a", v("1.0.0", 0), v("2.0.0", 0).with("e", "^1.0.0")),
