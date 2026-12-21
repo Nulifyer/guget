@@ -100,6 +100,9 @@ func sdkProps(name string) (before, after map[string]string) {
 // the common props, then its defaults.
 func (e *evaluator) builtInProps(name string) {
 	e.dotnetSDK = true
+	if !slices.ContainsFunc(e.result.BuiltInSDKs, func(s string) bool { return strings.EqualFold(s, name) }) {
+		e.result.BuiltInSDKs = append(e.result.BuiltInSDKs, name)
+	}
 	before, after := sdkProps(name)
 	for property, text := range before {
 		e.setSDKProperty(property, text, true)

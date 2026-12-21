@@ -94,7 +94,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, why, err
 	}
 	if !sameLock(resolved, old) {
-		if why := prunable(current.Spec, old, resolved); why != "" {
+		if why := prunable(current, old, resolved); why != "" {
 			return edit.Change{}, nil, false, why, nil
 		}
 		return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
@@ -109,6 +109,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if why, err := unsupportedWhy(err); err != nil || why != "" {
 		return edit.Change{}, nil, false, why, err
 	}
+	warnings = append(next.pruneWarnings, warnings...)
 	if len(warnings) > 0 && next.warningsFail {
 		return edit.Change{}, nil, false, "restore would warn: " + warnings[0], nil
 	}
@@ -116,7 +117,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		// Restore keeps a lock file that still matches the project.
 		return edit.Change{}, nil, true, "", nil
 	}
-	if why := prunable(next.Spec, old, lock); why != "" {
+	if why := prunable(next, old, lock); why != "" {
 		return edit.Change{}, nil, false, why, nil
 	}
 	if why, err := incompatible(ctx, src, next, old, lock); err != nil || why != "" {
@@ -294,12 +295,12 @@ func entriesOf(t lockgraph.Target, kind string) []lockgraph.Entry {
 }
 
 // prunable refuses a lock file restore may write differently because it
-// prunes packages the framework provides (.NET 10 and later): a package
-// whose name the framework could provide, or one depending on such a
-// package, must be in the old lock file as it is in the new one. guget does
-// not read the SDK's pruning data.
-func prunable(spec lockgraph.Spec, old, lock *lockgraph.Lockfile) string {
-	for i, fw := range spec.Frameworks {
+// prunes packages a framework provides with data guget does not read
+// (lockPlan.pruneWhy): a package whose name the framework could provide,
+// or one depending on such a package, must be in the old lock file as it
+// is in the new one.
+func prunable(plan *lockPlan, old, lock *lockgraph.Lockfile) string {
+	for i, fw := range plan.Frameworks {
 		if !fw.Pruning {
 			continue
 		}
@@ -317,11 +318,11 @@ func prunable(spec lockgraph.Spec, old, lock *lockgraph.Lockfile) string {
 			}
 			o := ot.Entry(e.ID)
 			if o == nil || o.Resolved != e.Resolved || len(o.Dependencies) != len(e.Dependencies) {
-				return "package pruning in " + fw.Name
+				return plan.pruneWhy[i]
 			}
 			for k := range e.Dependencies {
 				if o.Dependencies[k] != e.Dependencies[k] {
-					return "package pruning in " + fw.Name
+					return plan.pruneWhy[i]
 				}
 			}
 		}

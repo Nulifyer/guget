@@ -22,7 +22,29 @@ func isolate(t *testing.T) string {
 	t.Setenv("NUGET_COMMON_APPLICATION_DATA", t.TempDir())
 	packages := t.TempDir()
 	t.Setenv("NUGET_PACKAGES", packages)
+	fakeDotnet(t, filepath.Join("testdata", "lockwrite", "dotnet"))
 	return packages
+}
+
+// fakeDotnet makes a copy of root the dotnet restore runs from: SDK
+// folders with their pruning data only, as
+// TestRecordLockScenariosWithDotnet copies them from the oracle's SDK,
+// each with the dotnet.dll that marks an installed SDK.
+func fakeDotnet(t *testing.T, root string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(root)); err != nil {
+		t.Fatal(err)
+	}
+	sdks, _ := os.ReadDir(filepath.Join(dir, "sdk"))
+	for _, sdk := range sdks {
+		if err := os.WriteFile(filepath.Join(dir, "sdk", sdk.Name(), "dotnet.dll"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := dotnetRoot
+	dotnetRoot = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { dotnetRoot = saved })
 }
 
 // TestWriteLockScenarios writes each scenario's lock file after its edit
@@ -143,37 +165,65 @@ func TestWriteLockRefuses(t *testing.T) {
 		lock    string
 		project string
 		want    string
+		// scenario, when set, is the scenario the case starts from in
+		// place of in-range, with its lock files and edit.
+		scenario string
+		after    string
+		noDotnet bool
 	}{
-		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore"},
-		{"runtime identifier", "", projectWith("net11.0", "    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "runtime identifiers are left to restore"},
-		{"stale", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is not what guget resolves for the project"},
-		{"version 3", strings.Replace(string(lock0), `"version": 1`, `"version": 3`, 1), "", "its format is not covered"},
-		{"frameworks", "", project("net8.0", ref("Acme.A", "[1.0.0, 2.0.0)")), "the project's target frameworks changed"},
-		{"lock file off", "", projectWith("net11.0", "    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "RestorePackagesWithLockFile is false (NU1005)"},
+		{name: "prune item", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), `<PrunePackageReference Include="Acme.B" Version="1.0.0" />`), want: "PrunePackageReference items are left to restore"},
+		{name: "no dotnet", scenario: "pruning", noDotnet: true, want: "package pruning in net11.0: no dotnet is on PATH"},
+		{name: "windows desktop", scenario: "pruning", project: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0")), after: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0")), want: "package pruning in net11.0: UseWPF is left to restore"},
+		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore", "", "", false},
+		{"runtime identifier", "", projectWith("net11.0", "    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "runtime identifiers are left to restore", "", "", false},
+		{"stale", strings.Replace(string(lock0), `"resolved": "1.0.0",`, `"resolved": "1.0.1",`, 1), "", "it is not what guget resolves for the project", "", "", false},
+		{"version 3", strings.Replace(string(lock0), `"version": 1`, `"version": 3`, 1), "", "its format is not covered", "", "", false},
+		{"frameworks", "", project("net8.0", ref("Acme.A", "[1.0.0, 2.0.0)")), "the project's target frameworks changed", "", "", false},
+		{"lock file off", "", projectWith("net11.0", "    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>\n", ref("Acme.A", "[1.0.0, 2.0.0)")), "RestorePackagesWithLockFile is false (NU1005)", "", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			isolate(t)
-			feed := serveFeed(t, base.packages)
-			dir := t.TempDir()
 			sc := base
-			if c.project != "" {
-				sc.files = map[string]string{"app/app.csproj": c.project}
-			}
-			writeWorkspace(t, dir, sc, feed, false)
 			lock := c.lock
 			if lock == "" {
 				lock = string(lock0)
 			}
+			if c.scenario != "" {
+				for _, named := range lockScenarios {
+					if named.name == c.scenario {
+						sc = named
+					}
+				}
+				data, err := os.ReadFile(recorded(sc, "app/packages.lock.json", 0))
+				if err != nil {
+					t.Fatal(err)
+				}
+				lock = string(data)
+			}
+			if c.noDotnet {
+				dotnetRoot = func() (string, error) { return "", os.ErrNotExist }
+			}
+			feed := serveFeed(t, sc.packages)
+			dir := t.TempDir()
+			if c.project != "" {
+				sc.files = map[string]string{"app/app.csproj": c.project}
+			}
+			if c.after != "" {
+				sc.after = map[string]string{"app/app.csproj": c.after}
+			}
+			writeWorkspace(t, dir, sc, feed, false)
 			path := filepath.Join(dir, "app", "packages.lock.json")
 			if err := os.WriteFile(path, []byte(lock), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			adapter := New(Options{})
 			adapter.Load(dir, []string{filepath.Join(dir, "app", "app.csproj")})
-			change, _, ok, why, err := adapter.WriteLock(context.Background(), path, scenarioChanges(t, dir, base), nil)
+			change, _, ok, why, err := adapter.WriteLock(context.Background(), path, scenarioChanges(t, dir, sc), nil)
 			if err != nil || ok || why != c.want || change.Path != "" {
 				t.Fatalf("WriteLock = %v, %q, %v, change %q; want left to restore: %q", ok, why, err, change.Path, c.want)
 			}
 		})
 	}
 }
+
+const wpf = "    <UseWPF>true</UseWPF>\n"

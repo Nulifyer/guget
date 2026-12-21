@@ -188,6 +188,15 @@ type Download struct {
 	Conditional bool
 }
 
+// NamedItem is a FrameworkReference or PrunePackageReference item of the
+// project's own files.
+type NamedItem struct {
+	ID           string
+	Version      string
+	VersionKnown bool
+	Conditional  bool
+}
+
 // AbsentInput is the Inputs digest of a path evaluation checked and found
 // missing, such as a Directory.Build.props candidate or an import skipped by
 // its Exists() condition. Creating that file would change the result, so it
@@ -228,10 +237,20 @@ type Evaluation struct {
 	ProjectReferenceItems []ProjectReference
 	// AuditSuppressions are the NuGetAuditSuppress items, in order.
 	AuditSuppressions []AuditSuppression
-	UsesSDK           bool
+	// FrameworkReferences and PrunePackageReferences are those items as
+	// the project's files declare them, without the SDK's own.
+	FrameworkReferences    []NamedItem
+	PrunePackageReferences []NamedItem
+	// ItemsUnknown names the item types of FrameworkReferences and
+	// PrunePackageReferences that static evaluation could not decide.
+	ItemsUnknown map[string]bool
+	UsesSDK      bool
 	// SDKs are the SDKs from NuGet packages whose files were read, in the
 	// order they were first imported.
 	SDKs []SDK
+	// BuiltInSDKs are the .NET SDK flavors imported (Microsoft.NET.Sdk,
+	// Microsoft.NET.Sdk.Web, ...), as the project names them.
+	BuiltInSDKs []string
 	// Reasons explains why MSBuild evaluation could differ from this result.
 	// It is conservative: using an SDK, a condition, or an import is a reason.
 	Reasons []string
@@ -633,7 +652,7 @@ func (e *evaluator) walk(file string, root *node, context truth) {
 			e.choose(file, child, context)
 		case "ItemDefinitionGroup":
 			for _, definition := range child.children {
-				if packageItemType(definition.name) != "" {
+				if kind := packageItemType(definition.name); kind != "" && kind != typeFramework && kind != typePrune {
 					e.gap("ItemDefinitionGroup in %s defines package metadata", filepath.Base(file))
 				}
 			}

@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETStandard,Version=v2.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Acme.Sys": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "rxTSNEQHzZcLP/of++Vo6tc1Q1BMja23ZmutZ0q+Ujc6xnsA3f0Qlx7V15JhOqN3CAyU4Wpax7tcxf1JzLsw2Q==",
+        "dependencies": {
+          "Acme.Core": "1.0.0",
+          "System.Buffers": "4.5.1"
+        }
+      },
+      "NETStandard.Library": {
+        "type": "Direct",
+        "requested": "[2.0.3, )",
+        "resolved": "2.0.3",
+        "contentHash": "Kng/mbV4f/69KxbbOW6kJYwceNUGBP4JbDY0OAxg6UJ0w9e6SDFLcMmt6VJeh2D6nMTErwcaXYfTVwO/rAcTZA==",
+        "dependencies": {
+          "Microsoft.NETCore.Platforms": "1.1.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      },
+      "Microsoft.NETCore.Platforms": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "XRY6vK3Zszgnjc+86GJkbCusjC2FQPhgXeGcPfY0XIZaJz7gSRdgWVpWaxUSUb/w5iiEpcCTA3kOY0S84ZcDXA=="
+      },
+      "System.Buffers": {
+        "type": "Transitive",
+        "resolved": "4.5.1",
+        "contentHash": "bRjTU+/qsnw/uBY/2RanMjWr7pD7I4r/596h9CTHdteAYk3CNEZ8kRKOBeigZYLYrRqPpPf4TQHkX7X9GJRz/w=="
+      }
+    },
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Acme.Sys": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "rxTSNEQHzZcLP/of++Vo6tc1Q1BMja23ZmutZ0q+Ujc6xnsA3f0Qlx7V15JhOqN3CAyU4Wpax7tcxf1JzLsw2Q==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      }
+    }
+  }
+}

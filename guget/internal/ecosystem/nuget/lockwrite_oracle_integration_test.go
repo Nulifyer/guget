@@ -30,6 +30,7 @@ func TestRecordLockScenariosWithDotnet(t *testing.T) {
 	if _, err := exec.LookPath("podman"); err != nil {
 		t.Skip("podman is not installed")
 	}
+	recordPruneData(t)
 	only := os.Getenv("GUGET_ORACLE_ONLY")
 	for _, sc := range lockScenarios {
 		if only != "" && !strings.Contains(sc.name, only) {
@@ -109,5 +110,34 @@ func copyFile(t *testing.T, from, to string) {
 	}
 	if err := os.WriteFile(to, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// recordPruneData copies the oracle SDK's package pruning data, its
+// PrunePackageData folder and the PackageOverrides.txt of its targeting
+// packs, to testdata/lockwrite/dotnet, the dotnet the scenarios replay
+// with (fakeDotnet).
+func recordPruneData(t *testing.T) {
+	out, err := filepath.Abs(filepath.Join("testdata", "lockwrite", "dotnet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(out)
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := `set -e; cd /usr/share/dotnet
+for sdk in sdk/*/; do
+  [ -f "$sdk/dotnet.dll" ] || continue
+  mkdir -p "/out/$sdk"
+  [ -d "$sdk/PrunePackageData" ] && cp -r "$sdk/PrunePackageData" "/out/$sdk"
+done
+for f in packs/*.Ref/*/data/PackageOverrides.txt; do
+  [ -f "$f" ] || continue
+  mkdir -p "/out/$(dirname "$f")"; cp "$f" "/out/$f"
+done`
+	cmd := exec.Command("podman", "run", "--rm", "-v", out+":/out:Z", oracleImage, "sh", "-c", script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("copying the pruning data: %v\n%s", err, output)
 	}
 }

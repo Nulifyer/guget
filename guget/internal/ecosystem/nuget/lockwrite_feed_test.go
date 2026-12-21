@@ -467,10 +467,76 @@ var lockScenarios = []lockScenario{
 	},
 	{
 		name:     "pruning",
-		packages: with(acme, []fakePackage{pkg("Acme.Sys", "1.0.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"))), pkg("System.Buffers", "4.5.1")}),
+		packages: with(acme, system),
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
-		left:     map[string]string{"app/packages.lock.json": "package pruning in net11.0"},
+	},
+	{
+		// net10.0 takes its data from the SDK's PrunePackageData folder.
+		name:     "pruning-net10",
+		packages: with(acme, system, targetingPack10),
+		files:    map[string]string{"app/app.csproj": project("net10.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net10.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+	},
+	{
+		// A range that does not hold the framework's version is not pruned.
+		name:     "pruning-range",
+		packages: with(acme, system),
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.Sys", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.Sys", "1.0.0"), ref("Acme.SysRange", "1.0.0"))},
+	},
+	{
+		name:     "pruning-off",
+		packages: with(acme, system),
+		files:    map[string]string{"app/app.csproj": projectWith("net11.0", noPruning, ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": projectWith("net11.0", noPruning, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+	},
+	{
+		// The ASP.NET Core shared framework prunes its own packages.
+		name:     "pruning-web",
+		packages: with(acme, system, targetingPack10),
+		files:    map[string]string{"app/app.csproj": web(project("net10.0", ref("Acme.A", "1.0.0")))},
+		after:    map[string]string{"app/app.csproj": web(project("net10.0", ref("Acme.A", "1.0.0"), ref("Acme.Ext", "1.0.0")))},
+	},
+	{
+		name:     "pruning-framework-reference",
+		packages: with(acme, system, targetingPack10),
+		files:    map[string]string{"app/app.csproj": project("net10.0", ref("Acme.A", "1.0.0"), aspnet)},
+		after:    map[string]string{"app/app.csproj": project("net10.0", ref("Acme.A", "1.0.0"), ref("Acme.Ext", "1.0.0"), aspnet)},
+	},
+	{
+		// A referenced project prunes its own references, and the
+		// project restoring prunes what the referenced one brings.
+		name:     "pruning-project",
+		packages: with(acme, system, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), pref("../lib/lib.csproj"), pref("../std/std.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("System.Buffers", "4.5.1"), ref("Acme.B", "1.0.0")),
+			"std/std.csproj": project("netstandard2.0", ref("System.Memory", "4.5.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": project("net11.0", ref("System.Buffers", "4.5.1"), ref("Acme.B", "1.0.0"), ref("Acme.Sys", "1.0.0")),
+			"std/std.csproj": project("netstandard2.0", ref("System.Memory", "4.5.0"), ref("Acme.Sys", "1.0.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "std/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		// The other frameworks of a project targeting .NET 10 prune too,
+		// with data built into the SDK.
+		name:     "pruning-multi",
+		packages: with(acme, system, netstandard),
+		files:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"lib/lib.csproj": project("netstandard2.0;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+		left:     map[string]string{"lib/packages.lock.json": "package pruning in netstandard2.0: its data is built into the .NET SDK"},
+	},
+	{
+		name:     "pruning-direct",
+		packages: with(acme, system),
+		files:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.0"), ref("System.Buffers", "4.5.1"))},
+		left:     map[string]string{"app/packages.lock.json": "restore would warn: System.Buffers is pruned (NU1510)"},
+		fails:    true,
 	},
 	{
 		name:     "incompatible",
@@ -511,6 +577,32 @@ var lockScenarios = []lockScenario{
 }
 
 const strict = "    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n"
+
+const noPruning = "    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>\n"
+
+// aspnet is a reference to the ASP.NET Core shared framework.
+const aspnet = `<FrameworkReference Include="Microsoft.AspNetCore.App" />`
+
+// web makes a project a Microsoft.NET.Sdk.Web one.
+func web(project string) string {
+	project = strings.Replace(project, "  </PropertyGroup>", "    <UseAppHost>false</UseAppHost>\n  </PropertyGroup>", 1)
+	return strings.Replace(project, `Sdk="Microsoft.NET.Sdk"`, `Sdk="Microsoft.NET.Sdk.Web"`, 1)
+}
+
+// system are packages the .NET shared frameworks provide, and packages
+// depending on them.
+var system = []fakePackage{
+	pkg("Acme.Sys", "1.0.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"), dep("Acme.Core", "1.0.0"))),
+	pkg("Acme.SysRange", "1.0.0", group(".NETStandard2.0", dep("System.Memory", "[4.5.0, 5.0.0)"))),
+	pkg("Acme.Ext", "1.0.0", group(".NETStandard2.0", dep("Microsoft.Extensions.Logging.Abstractions", "8.0.0"))),
+	pkg("System.Buffers", "4.5.1"),
+	pkg("System.Memory", "4.5.0", group(".NETStandard2.0", dep("System.Buffers", "4.5.1"))),
+	pkg("Microsoft.Extensions.Logging.Abstractions", "8.0.0"),
+}
+
+// targetingPack10 are the .NET 10 targeting packs an SDK 11 restore
+// downloads for net10.0.
+var targetingPack10 = []fakePackage{pkg("Microsoft.NETCore.App.Ref", "10.0.16"), pkg("Microsoft.AspNetCore.App.Ref", "10.0.16")}
 
 // targetingPack8 are the .NET 8 targeting packs an SDK 11 restore downloads
 // for net8.0.

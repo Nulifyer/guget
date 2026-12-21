@@ -232,7 +232,7 @@ func (r *resolver) item(q queued) (*lib, error) {
 			return nil, unsupported("project %s is not found", q.dep.Name)
 		}
 		r.projects[strings.ToLower(project.Name)] = true
-		l = &lib{name: project.Name, project: project, deps: project.Dependencies}
+		l = &lib{name: project.Name, project: project, deps: r.pruned(project.Dependencies)}
 	} else {
 		if r.projects[strings.ToLower(q.dep.Name)] {
 			return nil, unsupported("%s is both a project and a package", q.dep.Name)
@@ -253,8 +253,9 @@ func (r *resolver) item(q queued) (*lib, error) {
 	return l, nil
 }
 
-// pruned leaves out the dependencies restore prunes: a package the
-// framework provides, at a version the range allows.
+// pruned leaves out the dependencies restore prunes from a package or a
+// referenced project: a package the framework provides, at a version the
+// range allows.
 func (r *resolver) pruned(deps []Dependency) []Dependency {
 	if len(r.req.Prune) == 0 {
 		return deps
@@ -535,12 +536,18 @@ func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
 			added[di] = struct{}{}
 			if di != 0 {
 				if c.lib.pkg != nil {
-					out.Packages = append(out.Packages, c.lib.pkg)
+					// The lock file lists what is left of its
+					// dependencies once pruned.
+					pkg := *c.lib.pkg
+					pkg.Dependencies = c.lib.deps
+					out.Packages = append(out.Packages, &pkg)
 					if c.lib.pkg.Above && c.isRoot {
 						out.Warnings = append(out.Warnings, fmt.Sprintf("%s %s is not found; restore takes %s (NU1601)", c.lib.pkg.ID, c.dep.Range.Min.Normalized(), c.lib.pkg.Version.Normalized()))
 					}
 				} else {
-					out.Projects = append(out.Projects, c.lib.project)
+					project := *c.lib.project
+					project.Dependencies = c.lib.deps
+					out.Projects = append(out.Projects, &project)
 				}
 			}
 		}

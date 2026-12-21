@@ -24,6 +24,12 @@ type lockPlan struct {
 	warningsFail bool
 	// targets are the frameworks of Frameworks, in order.
 	targets []framework.TargetFramework
+	// pruneWhy, by framework of Frameworks, says why guget does not know
+	// what restore prunes where it may prune (FrameworkSpec.Pruning).
+	pruneWhy []string
+	// pruneWarnings are the warnings restore raises for references it
+	// would prune (NU1510, NU1511).
+	pruneWarnings []string
 }
 
 // lockProject is one project of the graph as restore evaluates it: once,
@@ -41,13 +47,19 @@ type lockEvaluator struct {
 	read     func(string) ([]byte, error)
 	cache    *msbuild.ParseCache
 	projects map[string]*lockProject
+	// dir is where dotnet looks for global.json: the restored project's
+	// folder.
+	dir      string
+	sdk      *dotnetSDK
+	sdkWhy   string
+	sdkFound bool
 }
 
 // lockSpec evaluates the project at path, and the projects it references,
 // reading files through read, into the restore its lock file comes from.
 // why says what guget does not evaluate as restore does.
 func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) ([]byte, error), src *lockSource, old *lockgraph.Lockfile) (*lockPlan, string, error) {
-	ev := &lockEvaluator{read: read, cache: msbuild.NewParseCache(), projects: map[string]*lockProject{}}
+	ev := &lockEvaluator{read: read, cache: msbuild.NewParseCache(), projects: map[string]*lockProject{}, dir: filepath.Dir(path)}
 	root, why, err := ev.project(path)
 	if err != nil || why != "" {
 		return nil, why, err
@@ -73,10 +85,6 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 	}
 	if len(old.Targets) != len(root.frameworks) {
 		return nil, "the project's target frameworks changed", nil
-	}
-	pruningProject := false
-	for _, tf := range root.parsed {
-		pruningProject = pruningProject || tf.IsNetCoreApp(10)
 	}
 	used := make([]bool, len(root.frameworks))
 	for _, target := range old.Targets {
@@ -126,15 +134,18 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 			}
 			fw.Pinning = pinning
 		}
-		pruning, set, known := false, false, true
-		if text, k, s := inner.Property("RestoreEnablePackagePruning"); s {
-			set, known = true, k
-			pruning = strings.EqualFold(strings.TrimSpace(text), "true")
+		pruning, why := ev.pruningEnabled(root, at)
+		if why != "" {
+			return nil, why, nil
 		}
-		if !known {
-			return nil, "RestoreEnablePackagePruning needs MSBuild evaluation", nil
+		pruneWhy := ""
+		if pruning {
+			if why := pruneItems(inner); why != "" {
+				return nil, why, nil
+			}
+			fw.Prune, pruneWhy = ev.packagesToPrune(root, at)
+			fw.Pruning = pruneWhy != ""
 		}
-		fw.Pruning = pruning || !set && pruningProject
 		projects, why, err := ev.graphProjects(root, at)
 		if err != nil || why != "" {
 			return nil, why, err
@@ -142,8 +153,187 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 		fw.Provider = src.provider(root.parsed[at], projects)
 		plan.Frameworks = append(plan.Frameworks, fw)
 		plan.targets = append(plan.targets, root.parsed[at])
+		plan.pruneWhy = append(plan.pruneWhy, pruneWhy)
 	}
+	plan.pruneWarnings = pruneWarnings(plan)
 	return plan, "", ctx.Err()
+}
+
+// pruningEnabled is NuGet's RestoreEnablePackagePruning for p's framework
+// at: as the project sets it, else on when any of its frameworks is .NET
+// 10 or later (RestorePackagePruningDefault).
+func (ev *lockEvaluator) pruningEnabled(p *lockProject, at int) (bool, string) {
+	inner := p.inner[at]
+	if text, known, set := inner.Property("RestoreEnablePackagePruning"); set && strings.TrimSpace(text) != "" {
+		if !known {
+			return false, "RestoreEnablePackagePruning needs MSBuild evaluation"
+		}
+		return strings.EqualFold(strings.TrimSpace(text), "true"), ""
+	}
+	if text, known, set := inner.Property("SdkAnalysisLevel"); set {
+		if !known {
+			return false, "SdkAnalysisLevel needs MSBuild evaluation"
+		}
+		if v := nugetversion.ParseSemVer(strings.TrimSpace(text)); !v.IsValid() || v.Compare(nugetversion.ParseSemVer("10.0.100")) < 0 {
+			return false, "SdkAnalysisLevel is left to restore"
+		}
+	}
+	for _, tf := range p.parsed {
+		if tf.IsNetCoreApp(10) {
+			return true, ""
+		}
+	}
+	return false, ""
+}
+
+// pruneItems refuses PrunePackageReference items of the project's own:
+// they may name any package, so the SDK's data alone does not tell what
+// restore prunes.
+func pruneItems(inner *msbuild.Evaluation) string {
+	if len(inner.PrunePackageReferences) > 0 || inner.ItemsUnknown["PrunePackageReference"] {
+		return "PrunePackageReference items are left to restore"
+	}
+	return ""
+}
+
+// pruneSettings are properties that change where the SDK finds its
+// pruning data.
+var pruneSettings = []string{"PrunePackageDataRoot", "PrunePackageTargetingPackRoots", "NetCoreTargetingPackRoot", "NetCoreRoot", "AllowMissingPrunePackageData", "LoadPrunePackageDataFromNearestFramework", "NETCoreSdkVersion"}
+
+// packagesToPrune is what restore prunes for p's framework at, where
+// pruning is on, or why guget does not know.
+func (ev *lockEvaluator) packagesToPrune(p *lockProject, at int) (map[string]nugetversion.SemVer, string) {
+	inner, tf := p.inner[at], p.parsed[at]
+	fail := func(why string) (map[string]nugetversion.SemVer, string) {
+		return nil, fmt.Sprintf("package pruning in %s: %s", tf.String(), why)
+	}
+	for _, name := range pruneSettings {
+		if _, _, set := inner.Property(name); set || os.Getenv(name) != "" {
+			return fail(name + " is left to restore")
+		}
+	}
+	if !tf.IsNetCoreApp(10) {
+		return fail("its data is built into the .NET SDK")
+	}
+	refs, why := sharedFrameworks(inner)
+	if why != "" {
+		return fail(why)
+	}
+	if !ev.sdkFound {
+		ev.sdk, ev.sdkWhy = pruneSDK(ev.dir)
+		ev.sdkFound = true
+	}
+	if ev.sdkWhy != "" {
+		return fail(ev.sdkWhy)
+	}
+	prune, why := ev.sdk.packagesToPrune(tf, refs)
+	if why != "" {
+		return fail(why)
+	}
+	return prune, ""
+}
+
+// sharedFrameworks are the shared frameworks a .NET project references
+// that the SDK prunes for: Microsoft.NETCore.App, and
+// Microsoft.AspNetCore.App from Microsoft.NET.Sdk.Web or a
+// FrameworkReference.
+func sharedFrameworks(inner *msbuild.Evaluation) ([]string, string) {
+	disabled, why := boolProperty(inner, "DisableImplicitFrameworkReferences")
+	if why != "" {
+		return nil, why
+	}
+	for _, name := range []string{"UseWPF", "UseWindowsForms"} {
+		if on, why := boolProperty(inner, name); on || why != "" {
+			return nil, name + " is left to restore"
+		}
+	}
+	if inner.ItemsUnknown["FrameworkReference"] {
+		return nil, "a FrameworkReference needs MSBuild evaluation"
+	}
+	var refs []string
+	add := func(name string) {
+		if !slices.Contains(refs, name) {
+			refs = append(refs, name)
+		}
+	}
+	if !disabled {
+		add("Microsoft.NETCore.App")
+		for _, sdk := range inner.BuiltInSDKs {
+			switch strings.ToLower(sdk) {
+			case "microsoft.net.sdk.web":
+				add("Microsoft.AspNetCore.App")
+			case "microsoft.net.sdk.windowsdesktop":
+				return nil, sdk + " is left to restore"
+			}
+		}
+	}
+	for _, ref := range inner.FrameworkReferences {
+		if ref.Conditional {
+			return nil, "the FrameworkReference to " + ref.ID + " needs MSBuild evaluation"
+		}
+		switch {
+		case strings.EqualFold(ref.ID, "Microsoft.NETCore.App"):
+			add("Microsoft.NETCore.App")
+		case strings.EqualFold(ref.ID, "Microsoft.AspNetCore.App"):
+			add("Microsoft.AspNetCore.App")
+		default:
+			return nil, "the FrameworkReference to " + ref.ID + " is left to restore"
+		}
+	}
+	for _, pkg := range inner.References {
+		if strings.EqualFold(pkg.ID, "Microsoft.AspNetCore.App") {
+			return nil, "the PackageReference to Microsoft.AspNetCore.App is left to restore"
+		}
+	}
+	return refs, ""
+}
+
+// prunes reports whether restore prunes a dependency on name with rng.
+func prunes(prune map[string]nugetversion.SemVer, name string, rng nugetversion.VersionRange) bool {
+	max, ok := prune[strings.ToLower(name)]
+	return ok && rng.Satisfies(max)
+}
+
+// pruneWarnings are restore's warnings for the project's own references
+// that pruning covers, when one of its frameworks is .NET 10 or later: a
+// PackageReference pruned in every framework that has it (NU1510), and a
+// ProjectReference named like a pruned package (NU1511).
+func pruneWarnings(plan *lockPlan) []string {
+	newer := slices.ContainsFunc(plan.targets, func(tf framework.TargetFramework) bool { return tf.IsNetCoreApp(10) })
+	if !newer {
+		return nil
+	}
+	var out []string
+	pruned := map[string]bool{}
+	kept := map[string]bool{}
+	var order []string
+	for i, fw := range plan.Frameworks {
+		known := plan.pruneWhy[i] == ""
+		for _, d := range fw.Root.Dependencies {
+			key := strings.ToLower(d.Name)
+			switch {
+			case d.Kind == lockgraph.KindProject:
+				if _, ok := fw.Prune[key]; ok {
+					out = append(out, fmt.Sprintf("project %s is named like a pruned package (NU1511)", d.Name))
+				}
+			case d.HasRange && prunes(fw.Prune, d.Name, d.Range):
+				if !pruned[key] {
+					order = append(order, d.Name)
+				}
+				pruned[key] = true
+			case known:
+				// A framework whose pruning guget does not know may
+				// prune it too.
+				kept[key] = true
+			}
+		}
+	}
+	for _, name := range order {
+		if !kept[strings.ToLower(name)] {
+			out = append(out, name+" is pruned (NU1510)")
+		}
+	}
+	return out
 }
 
 func sameName(a, b string) bool {
@@ -399,6 +589,9 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 			return nil, why, err
 		}
 		if p != root {
+			if why := ev.pruneReferenced(p, pick, deps); why != "" {
+				return nil, why, nil
+			}
 			out[strings.ToLower(p.name)] = &lockgraph.ProjectNode{Name: p.name, Dependencies: deps}
 		}
 		for _, ref := range p.inner[pick].ProjectReferenceItems {
@@ -412,4 +605,32 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 		}
 	}
 	return out, "", nil
+}
+
+// pruneReferenced marks the PackageReferences of a referenced project p
+// that its own pruning covers for its framework at: restore suppresses
+// them, so they do not flow to the project restoring.
+func (ev *lockEvaluator) pruneReferenced(p *lockProject, at int, deps []lockgraph.Dependency) string {
+	on, why := ev.pruningEnabled(p, at)
+	if why != "" || !on {
+		return why
+	}
+	if why := pruneItems(p.inner[at]); why != "" {
+		return p.name + ": " + why
+	}
+	prune, why := ev.packagesToPrune(p, at)
+	if why != "" {
+		for _, d := range deps {
+			if d.Kind == lockgraph.KindPackage && !d.Suppress && frameworkProvided(d.Name) {
+				return p.name + ": " + why
+			}
+		}
+		return ""
+	}
+	for i, d := range deps {
+		if d.Kind == lockgraph.KindPackage && d.HasRange && prunes(prune, d.Name, d.Range) {
+			deps[i].Suppress = true
+		}
+	}
+	return ""
 }

@@ -15,12 +15,20 @@
         "type": "Direct",
         "requested": "[1.0.0, )",
         "resolved": "1.0.0",
-        "contentHash": "kKv6Tc96Qf9eZVV0doc7SgIIZcc7NrPnc237MP5bisLv+pA9xnIe0Po2dWAoj3SivudW71ennXnGDhsLbAUmiw=="
+        "contentHash": "rxTSNEQHzZcLP/of++Vo6tc1Q1BMja23ZmutZ0q+Ujc6xnsA3f0Qlx7V15JhOqN3CAyU4Wpax7tcxf1JzLsw2Q==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
       },
       "Acme.B": {
         "type": "Transitive",
         "resolved": "1.0.0",
         "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
       }
     }
   }

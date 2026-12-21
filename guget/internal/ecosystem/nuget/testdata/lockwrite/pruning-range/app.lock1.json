@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.Sys": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "rxTSNEQHzZcLP/of++Vo6tc1Q1BMja23ZmutZ0q+Ujc6xnsA3f0Qlx7V15JhOqN3CAyU4Wpax7tcxf1JzLsw2Q==",
+        "dependencies": {
+          "Acme.Core": "1.0.0"
+        }
+      },
+      "Acme.SysRange": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "GDZkZeMEsR+n5gKp67kVoDqauyKHu6/LKfDcbmPyfYZ9gaTLoUdOfHFGs0SFS3nS0THwcFWDWdjOCiW4lTsQkA==",
+        "dependencies": {
+          "System.Memory": "[4.5.0, 5.0.0)"
+        }
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "b67mXKHb6EbIMuPU4JOS3v9BTsngLBtImaemfQCt9/d2IuMqP363y7cBtmnGDLdNDZUBewJAEuOkoG+PiCtxog=="
+      },
+      "System.Memory": {
+        "type": "Transitive",
+        "resolved": "4.5.0",
+        "contentHash": "moYB1gLr8LLT6R1ZDQmvT6ap5z6Q3RiaD2z9VtCKte2iKKvs/Hx4g5MngSYyIOq/+rabnoyDfZ8VvpOleJ16kw=="
+      }
+    }
+  }
+}

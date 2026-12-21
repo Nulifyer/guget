@@ -1,0 +1,1 @@
+/w/app/app.csproj : error NU1510: Warning As Error: PackageReference System.Buffers will not be pruned. This package is automatically available and does not need to be referenced explicitly. Remove the PackageReference item.

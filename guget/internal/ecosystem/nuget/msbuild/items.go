@@ -13,13 +13,15 @@ const (
 	typeDownload   = "packagedownload"
 	typeProjectRef = "projectreference"
 	typeSuppress   = "nugetauditsuppress"
+	typeFramework  = "frameworkreference"
+	typePrune      = "prunepackagereference"
 )
 
 // packageItemType returns the lowercase item type when name is one the
 // evaluator models. MSBuild item types are case-insensitive.
 func packageItemType(name string) string {
 	switch lower := strings.ToLower(name); lower {
-	case typeReference, typeVersion, typeGlobal, typeDownload, typeProjectRef, typeSuppress:
+	case typeReference, typeVersion, typeGlobal, typeDownload, typeProjectRef, typeSuppress, typeFramework, typePrune:
 		return lower
 	}
 	return ""
@@ -84,6 +86,10 @@ func (e *evaluator) evaluateItems() {
 				e.suppressionItem(lists, child, element.file, conditional)
 				continue
 			}
+			if kind == typeFramework || kind == typePrune {
+				e.namedItem(lists, kind, child, element.file, conditional)
+				continue
+			}
 			// The items a condition might add, change or remove are marked
 			// conditional, and so is every declaration they reach, so the
 			// condition decides nothing for other packages. An item whose
@@ -144,6 +150,65 @@ func (e *evaluator) suppressionItem(lists map[string][]*item, element *node, fil
 			}
 		}
 		lists[typeSuppress] = kept
+	}
+}
+
+// namedItem applies a FrameworkReference or PrunePackageReference Include,
+// Update or Remove. These decide no package declaration, so what static
+// evaluation cannot decide about one is not a gap: the item type is
+// marked unknown (Evaluation.ItemsUnknown) for the readers that need it.
+func (e *evaluator) namedItem(lists map[string][]*item, kind string, element *node, file string, conditional bool) {
+	unknown := func() {
+		if e.result.ItemsUnknown == nil {
+			e.result.ItemsUnknown = map[string]bool{}
+		}
+		e.result.ItemsUnknown[element.name] = true
+	}
+	if hasAttr(element, "Exclude") {
+		unknown()
+		return
+	}
+	attribute := ""
+	for _, name := range []string{"Include", "Update", "Remove"} {
+		if hasAttr(element, name) {
+			attribute = name
+			break
+		}
+	}
+	if attribute == "" {
+		return
+	}
+	expanded := e.scope(file).expand(element.attrValue(attribute))
+	if !expanded.Known || strings.ContainsAny(expanded.Text, "*?@") {
+		unknown()
+		return
+	}
+	for _, id := range splitList(expanded.Text) {
+		switch attribute {
+		case "Include":
+			lists[kind] = append(lists[kind], &item{kind: kind, id: id, file: file, meta: e.elementMetadata(element, file, conditional), conditional: conditional})
+		case "Update":
+			for _, existing := range lists[kind] {
+				if strings.EqualFold(existing.id, id) {
+					for name, m := range e.elementMetadata(element, file, conditional) {
+						existing.meta[name] = m
+					}
+					existing.conditional = existing.conditional || conditional
+				}
+			}
+		case "Remove":
+			kept := lists[kind][:0]
+			for _, existing := range lists[kind] {
+				switch {
+				case !strings.EqualFold(existing.id, id):
+					kept = append(kept, existing)
+				case conditional:
+					existing.conditional = true
+					kept = append(kept, existing)
+				}
+			}
+			lists[kind] = kept
+		}
 	}
 }
 
@@ -492,6 +557,17 @@ func (e *evaluator) finish(lists map[string][]*item) {
 			Path: reference.id, PrivateAssets: private.Text, PrivateAssetsKnown: private.Known,
 			Conditional: reference.conditional || private.conditional,
 		})
+	}
+	for _, kind := range []string{typeFramework, typePrune} {
+		for _, i := range lists[kind] {
+			m := i.metadata("Version")
+			named := NamedItem{ID: i.id, Version: m.Text, VersionKnown: m.Known && !m.conditional, Conditional: i.conditional}
+			if kind == typeFramework {
+				result.FrameworkReferences = append(result.FrameworkReferences, named)
+			} else {
+				result.PrunePackageReferences = append(result.PrunePackageReferences, named)
+			}
+		}
 	}
 	for _, suppression := range lists[typeSuppress] {
 		result.AuditSuppressions = append(result.AuditSuppressions, AuditSuppression{URL: suppression.id, Owner: suppression.file, Conditional: suppression.conditional})
