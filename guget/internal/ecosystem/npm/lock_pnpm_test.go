@@ -1,0 +1,102 @@
+package npm
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
+
+const pnpmLockLeftPad = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      left-pad:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  left-pad@1.0.0:
+    resolution: {integrity: sha512-1.0.0}
+
+snapshots:
+
+  left-pad@1.0.0: {}
+`
+
+// pnpmProject writes a pnpm 10 project locking left-pad ^1.0.0 at 1.0.0.
+func pnpmProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{
+  "name": "web",
+  "packageManager": "pnpm@10.34.10",
+  "dependencies": {
+    "left-pad": "^1.0.0"
+  }
+}
+`)
+	write("pnpm-lock.yaml", pnpmLockLeftPad)
+	return dir
+}
+
+// An update guget makes is written into pnpm-lock.yaml as pnpm writes it;
+// what the writer does not cover is left to pnpm with the reason.
+func TestWritePnpmLock(t *testing.T) {
+	srv := lockRegistryServer(t)
+	dir := pnpmProject(t)
+	lockfile := filepath.Join(dir, "pnpm-lock.yaml")
+	a := lockAdapter(t, srv.URL)
+	if !a.WritesLock(lockfile) {
+		t.Fatal("pnpm-lock.yaml is not written")
+	}
+	projects, problems := a.Load(dir, []string{filepath.Join(dir, "package.json")})
+	if len(problems) > 0 || len(projects) != 1 {
+		t.Fatalf("load: %v, %d projects", problems, len(projects))
+	}
+	p := projects[0]
+	ecosystem.AssessAll(context.Background(), a, []ecosystem.Project{p})
+	for _, version := range []string{"1.1.0", "2.0.0"} {
+		up, err := a.UpdateVersion(context.Background(), p, 0, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change, held, ok, why, err := a.WriteLock(context.Background(), lockfile, up.Changes, up.Lock)
+		if err != nil || !ok || len(held) > 0 {
+			t.Fatalf("%s: ok %v, why %q, held %v, err %v", version, ok, why, held, err)
+		}
+		spec := "^1.0.0"
+		if len(up.Changes) > 0 {
+			spec = "^" + version
+		}
+		want := strings.NewReplacer("specifier: ^1.0.0", "specifier: "+spec, "1.0.0", version).Replace(pnpmLockLeftPad)
+		if got := string(change.After); got != want {
+			t.Errorf("%s wrote:\n%s\nwant:\n%s", version, got, want)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".pnpmfile.cjs"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, why, err := a.WriteLock(context.Background(), lockfile, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}}); ok || why != "it has .pnpmfile.cjs" || err != nil {
+		t.Errorf("pnpmfile: ok %v, why %q, err %v", ok, why, err)
+	}
+	if _, _, ok, why, err := a.WriteLock(context.Background(), filepath.Join(t.TempDir(), "pnpm-lock.yaml"), nil, nil); ok || why != "" || err != nil {
+		t.Errorf("missing lockfile: ok %v, why %q, err %v", ok, why, err)
+	}
+}

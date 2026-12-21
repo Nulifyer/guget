@@ -117,7 +117,21 @@ func (b *builder) directDeps(p *project, ws *walkState) ([]directDep, error) {
 				return nil, unsupported("%s declares %s in both %s and %s", p.id, alias, other, s)
 			}
 			declared[alias] = s
-			spec := sec[alias]
+			spec := b.override(alias, sec[alias])
+			if b.changedOverrides[alias] {
+				before := sec[alias]
+				if o, ok := b.oldOverrides[alias]; ok {
+					before = o
+				}
+				if before != spec {
+					if _, ok := b.overrides[alias]; !ok {
+						return nil, unsupported("the override of %s is removed", alias)
+					}
+					if kind, _ := selectorKind(spec); kind != kindVersion {
+						return nil, unsupported("the override of %s is not an exact version", alias)
+					}
+				}
+			}
 			d := directDep{section: s, alias: alias, specifier: spec}
 			ref := locked[alias]
 			eff, err := b.effectiveSpec(alias, spec)
@@ -303,7 +317,7 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 			c := child{alias: alias, depPath: dp, optional: sec == "optionalDependencies"}
 			how := reachKept
 			prev := ""
-			if b.isUpdated(ws, alias) {
+			if b.changedOverrides[alias] || b.isUpdated(ws, alias) {
 				if m == nil {
 					var err error
 					m, err = b.manifest(n.name, n.version)
@@ -322,6 +336,24 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 				if name != alias || suffix != "" {
 					return nil, nil, nil, unsupported("%s's dependency %s would be resolved again", n.depPath, alias)
 				}
+				if v, err := b.overrideMove(alias, spec, version); err != nil {
+					return nil, nil, nil, err
+				} else if v != "" {
+					ws.picked[alias] = true
+					ws.next[alias] = true
+					c.depPath = alias + "@" + v
+					kids = append(kids, c)
+					reaches = append(reaches, reachMoved)
+					prevs = append(prevs, dp)
+					continue
+				}
+				if !b.isUpdated(ws, alias) {
+					kids = append(kids, c)
+					reaches = append(reaches, how)
+					prevs = append(prevs, prev)
+					continue
+				}
+				spec = b.override(alias, spec)
 				v, err := b.pick(alias, spec, b.prefsFor(alias, sc))
 				if err != nil {
 					return nil, nil, nil, err
@@ -402,7 +434,7 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 	var reaches []reach
 	var prevs []string
 	for _, alias := range names {
-		spec := wanted[alias]
+		spec := b.override(alias, wanted[alias])
 		c := child{alias: alias, optional: has(m.OptionalDependencies, alias)}
 		kind, _ := selectorKind(spec)
 		if kind == "" {

@@ -60,8 +60,8 @@ func (b *builder) lockfile(projects []*project, direct [][]directDep) (*Node, er
 	if catalogs.Len() > 0 {
 		out.Set("catalogs", catalogs)
 	}
-	if ov := b.lf.Get("overrides"); ov != nil {
-		out.Set("overrides", ov.Clone())
+	if ov := b.overridesNode(); ov != nil {
+		out.Set("overrides", ov)
 	}
 	out.Set("importers", importers)
 
@@ -137,11 +137,9 @@ func (b *builder) snapshot(n *gnode, optional bool) (*Node, error) {
 		}
 		return s, nil
 	}
-	if n.old != nil && n.old.Get("transitivePeerDependencies") != nil {
-		return nil, unsupported("%s has transitive peer dependencies, and its dependencies change", n.depPath)
-	}
-	if _, _, suffix := splitDepPath(n.depPath); suffix != "" {
-		return nil, unsupported("%s has peer dependencies resolved, and its dependencies change", n.depPath)
+	_, _, suffix := splitDepPath(n.depPath)
+	if n.old != nil && (suffix != "" || n.old.Get("transitivePeerDependencies") != nil) {
+		return b.patchSnapshot(n, optional)
 	}
 	s := NewMap()
 	deps, opt := NewMap(), NewMap()
@@ -168,6 +166,68 @@ func (b *builder) snapshot(n *gnode, optional bool) (*Node, error) {
 		s.Set("optional", NewBool(true))
 	}
 	return s, nil
+}
+
+// patchSnapshot is the snapshot of n, whose peers pnpm resolved, when
+// only dependencies that take no part in peer resolution move: each is
+// the same name, at another version, with no peers of its own or below
+// it, and not one of n's peers. pnpm then keeps n's peers as they were.
+func (b *builder) patchSnapshot(n *gnode, optional bool) (*Node, error) {
+	refuse := func() (*Node, error) {
+		return nil, unsupported("%s has peer dependencies resolved, and its dependencies change", n.depPath)
+	}
+	now := map[string]child{}
+	for _, c := range n.children {
+		now[c.alias] = c
+	}
+	peers := b.pkgs.Get(pkgID(n.depPath)).Get("peerDependencies")
+	s := n.old.Clone()
+	count := 0
+	for _, sec := range []string{"dependencies", "optionalDependencies"} {
+		m := s.Get(sec)
+		for i, alias := range m.KeyList() {
+			c, ok := now[alias]
+			if !ok || c.optional != (sec == "optionalDependencies") {
+				return refuse()
+			}
+			count++
+			was := refDepPath(m.Vals[i].S, alias)
+			if was == c.depPath {
+				continue
+			}
+			if peers.Get(alias) != nil || !b.peerFree(was) || !b.peerFree(c.depPath) {
+				return refuse()
+			}
+			m.Vals[i] = NewStr(depPathRef(c.depPath, alias))
+		}
+	}
+	if count != len(n.children) {
+		return refuse()
+	}
+	s.Delete("optional")
+	if optional {
+		s.Set("optional", NewBool(true))
+	}
+	return s, nil
+}
+
+// peerFree reports whether the package at dp has no peers, resolved or
+// transitive, as the lockfile or the new tree has it.
+func (b *builder) peerFree(dp string) bool {
+	name, _, suffix := splitDepPath(dp)
+	if name == "" || suffix != "" || b.peerPackage(dp) {
+		return false
+	}
+	if old := b.snap.Get(dp); old != nil && old.Get("transitivePeerDependencies") != nil {
+		return false
+	}
+	if n := b.nodes[dp]; n != nil && n.fresh {
+		m, err := b.manifest(n.name, n.version)
+		if err != nil || len(m.PeerDependencies) > 0 || len(m.PeerMeta) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // peerPackage reports whether the lockfile's packages entry for dp lists

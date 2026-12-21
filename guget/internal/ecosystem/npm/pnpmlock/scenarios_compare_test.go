@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -32,6 +33,18 @@ func input(t *testing.T, lock []byte, files map[string]string, pins map[string]s
 			name = d + "/package.json"
 		}
 		in.Projects = append(in.Projects, Project{Dir: d, Manifest: []byte(files[name])})
+	}
+	if major < 11 {
+		var root struct {
+			Pnpm struct {
+				Overrides map[string]string `json:"overrides"`
+			} `json:"pnpm"`
+		}
+		if err := json.Unmarshal([]byte(files["package.json"]), &root); err == nil {
+			for _, k := range slices.Sorted(maps.Keys(root.Pnpm.Overrides)) {
+				in.Overrides = append(in.Overrides, Override{Key: k, Spec: root.Pnpm.Overrides[k]})
+			}
+		}
 	}
 	if ws, ok := files["pnpm-workspace.yaml"]; ok {
 		doc, err := Parse([]byte(ws))

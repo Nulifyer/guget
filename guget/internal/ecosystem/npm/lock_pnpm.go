@@ -1,0 +1,328 @@
+package npm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
+	"github.com/nulifyer/guget/internal/ecosystem/npm/pnpmlock"
+)
+
+func init() {
+	lockFormats["pnpm-lock.yaml"] = writePnpmLock
+}
+
+// pnpmLockSettings are .npmrc and config.yaml settings that change what
+// pnpm writes in its lockfile; the writer models none of them.
+var pnpmLockSettings = []string{
+	"auto-install-peers", "exclude-links-from-lockfile", "resolution-mode", "dedupe-peer-dependents",
+	"dedupe-peers", "dedupe-direct-deps", "lockfile-include-tarball-url", "peers-suffix-max-length",
+	"inject-workspace-packages", "link-workspace-packages", "prefer-workspace-packages",
+	"shared-workspace-lockfile", "lockfile", "pnpmfile", "global-pnpmfile",
+	"resolve-peers-from-workspace-root", "trust-policy", "ignored-optional-dependencies",
+}
+
+// pnpmWorkspaceKeys are the pnpm-workspace.yaml keys the writer reads or
+// knows to leave the lockfile alone; any other is refused.
+var pnpmWorkspaceKeys = []string{
+	"packages", "catalog", "catalogs", "overrides", "onlyBuiltDependencies", "onlyBuiltDependenciesFile",
+	"neverBuiltDependencies", "ignoredBuiltDependencies", "allowBuilds", "allowedDeprecatedVersions",
+	"minimumReleaseAge", "minimumReleaseAgeExclude", "catalogMode", "saveCatalogName", "savePrefix",
+	"saveExact", "nodeLinker", "shamefullyHoist", "hoist", "hoistPattern", "publicHoistPattern",
+	"strictPeerDependencies", "engineStrict", "enablePrePostScripts", "ignoreScripts", "sideEffectsCache",
+	"packageImportMethod", "storeDir", "virtualStoreDir", "modulesDir", "verifyStoreIntegrity",
+	"strictDepBuilds", "dangerouslyAllowAllBuilds", "supportedArchitectures", "blockExoticSubdeps",
+	"registry", "registries",
+}
+
+// pnpmManifestKeys are the keys of package.json's pnpm field likewise.
+var pnpmManifestKeys = []string{
+	"overrides", "onlyBuiltDependencies", "onlyBuiltDependenciesFile", "neverBuiltDependencies",
+	"ignoredBuiltDependencies", "allowedDeprecatedVersions",
+}
+
+// writePnpmLock writes pnpm-lock.yaml as pnpm install --lockfile-only
+// would after an edit, pnpm 10 and 11 alike (pnpmlock), with pins made as
+// pnpm add name@version makes them. It reads the workspace's projects,
+// catalogs and overrides, and asks the registries the project's
+// configuration names; it runs no pnpm. Peer dependencies it would have to
+// resolve, patches, hooks, and settings that change the lockfile are left
+// to pnpm.
+func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
+	lockData, err := read(lockfile)
+	if err != nil {
+		return nil, nil, false, "", err
+	}
+	dir := filepath.Dir(lockfile)
+	rootManifest := filepath.Join(dir, "package.json")
+	rootData, err := read(rootManifest)
+	if err != nil {
+		return nil, nil, false, "the workspace root has no package.json", nil
+	}
+	major := pnpmMajor(ecosystem.Project{Manifest: rootManifest})
+	flavor := flavorPnpm
+	switch {
+	case major == pnpmUnpinned:
+		flavor = flavorPnpmUnpinned
+	case major >= 11:
+		flavor = flavorPnpm11
+	}
+	in := pnpmlock.Input{Lockfile: lockData, Major: major, Catalogs: map[string]map[string]string{}, Pins: map[string]string{}}
+	if major == pnpmUnpinned {
+		// pnpm 10 and 11 write the same lockfile for every change the
+		// writer covers.
+		in.Major = 11
+	}
+	for _, m := range moves {
+		if m.Refresh {
+			return nil, nil, false, "pnpm moves a dependency of a dependency only through an override", nil
+		}
+		if v, ok := in.Pins[m.Name]; ok && v != m.Version {
+			return nil, nil, false, fmt.Sprintf("%s is pinned to two versions", m.Name), nil
+		}
+		in.Pins[m.Name] = m.Version
+	}
+
+	why, err := pnpmLockConfig(a, dir, rootData, flavor, read, &in)
+	if err != nil || why != "" {
+		return nil, nil, false, why, err
+	}
+
+	doc, err := pnpmlock.Parse(lockData)
+	if err != nil {
+		return nil, nil, false, strings.TrimPrefix(err.Error(), "yaml: "), nil
+	}
+	ids := doc.Get("importers").KeyList()
+	for _, id := range ids {
+		path := filepath.Join(dir, filepath.FromSlash(id), "package.json")
+		data, err := read(path)
+		if err != nil {
+			return nil, nil, false, fmt.Sprintf("workspace %s has no package.json", id), nil
+		}
+		in.Projects = append(in.Projects, pnpmlock.Project{Dir: id, Manifest: data})
+	}
+	if ws, err := read(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
+		for _, manifest := range expandWorkspaceGlobs(dir, parseYAMLite(ws).list("packages")) {
+			rel, err := filepath.Rel(dir, filepath.Dir(manifest))
+			if err != nil {
+				continue
+			}
+			if id := filepath.ToSlash(rel); !slices.Contains(ids, id) {
+				return nil, nil, false, fmt.Sprintf("workspace %s is not in the lockfile yet", id), nil
+			}
+		}
+	}
+
+	cfg := a.client.config(dir, flavor)
+	reg := &pnpmRegistry{lr: &lockRegistry{c: a.client, cfg: cfg}}
+	res, err := pnpmlock.Build(ctx, reg, in)
+	if errors.Is(err, pnpmlock.ErrUnsupported) {
+		return nil, nil, false, strings.TrimPrefix(err.Error(), pnpmlock.ErrUnsupported.Error()+": "), nil
+	}
+	if err != nil {
+		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
+	}
+	if !res.Changed {
+		return lockData, res.Held, true, "", nil
+	}
+	return res.Lockfile, res.Held, true, "", nil
+}
+
+// pnpmLockConfig reads into in the catalogs and overrides pnpm reads for
+// the workspace at dir, and why the writer leaves it to pnpm, if it does.
+func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read func(string) ([]byte, error), in *pnpmlock.Input) (string, error) {
+	for _, hook := range []string{".pnpmfile.cjs", ".pnpmfile.mjs"} {
+		if fileExists(filepath.Join(dir, hook)) {
+			return "it has " + hook, nil
+		}
+	}
+	npmrcs := []string{filepath.Join(dir, ".npmrc")}
+	if user := a.client.npmUserconfig(); user != "" {
+		npmrcs = append(npmrcs, user)
+	}
+	for _, path := range npmrcs {
+		f := a.client.readNpmrc(path)
+		for _, key := range pnpmLockSettings {
+			if f.last(key) != "" {
+				return fmt.Sprintf("%s sets %s", filepath.Base(path), key), nil
+			}
+		}
+	}
+	if global := a.client.pnpmGlobalConfig(); global != nil {
+		for _, key := range pnpmLockSettings {
+			if global.get(kebabToCamel(key)) != nil {
+				return "pnpm's config.yaml sets " + kebabToCamel(key), nil
+			}
+		}
+	}
+
+	var root struct {
+		Resolutions json.RawMessage            `json:"resolutions"`
+		Pnpm        map[string]json.RawMessage `json:"pnpm"`
+	}
+	if err := json.Unmarshal(rootData, &root); err != nil {
+		return "", fmt.Errorf("package.json: %w", err)
+	}
+	if len(root.Resolutions) > 0 && string(root.Resolutions) != "null" {
+		return "package.json sets resolutions", nil
+	}
+	var manifestOverrides []pnpmlock.Override
+	if flavor != flavorPnpm11 {
+		for key, raw := range root.Pnpm {
+			if !slices.Contains(pnpmManifestKeys, key) {
+				return "package.json sets pnpm." + key, nil
+			}
+			if key != "overrides" {
+				continue
+			}
+			obj, err := arbor.ParseObject(raw)
+			if err != nil {
+				return "package.json's pnpm.overrides is not a map of versions", nil
+			}
+			for _, name := range obj.Keys() {
+				spec, ok := obj.Get(name).(string)
+				if !ok {
+					return "package.json's pnpm.overrides is not a map of versions", nil
+				}
+				manifestOverrides = append(manifestOverrides, pnpmlock.Override{Key: name, Spec: spec})
+			}
+		}
+		if len(manifestOverrides) > 0 && flavor == flavorPnpmUnpinned {
+			return "package.json sets pnpm.overrides, which only pnpm 10 reads", nil
+		}
+	}
+	in.Overrides = manifestOverrides
+
+	data, err := read(filepath.Join(dir, "pnpm-workspace.yaml"))
+	if err != nil {
+		return "", nil
+	}
+	doc := parseYAMLite(data)
+	for _, key := range doc.keys {
+		if !slices.Contains(pnpmWorkspaceKeys, key) {
+			return "pnpm-workspace.yaml sets " + key, nil
+		}
+	}
+	catalog := func(n *yamlNode) (map[string]string, bool) {
+		out := map[string]string{}
+		for _, name := range n.keys {
+			v := n.values[name]
+			if v.isMap || v.items != nil {
+				return nil, false
+			}
+			out[name] = v.scalar
+		}
+		return out, true
+	}
+	if n := doc.get("catalog"); n != nil {
+		c, ok := catalog(n)
+		if !ok {
+			return "pnpm-workspace.yaml's catalog is not a map of versions", nil
+		}
+		in.Catalogs["default"] = c
+	}
+	if n := doc.get("catalogs"); n != nil {
+		for _, name := range n.keys {
+			c, ok := catalog(n.values[name])
+			if !ok {
+				return "pnpm-workspace.yaml's catalogs are not maps of versions", nil
+			}
+			if _, dup := in.Catalogs[name]; dup && name == "default" {
+				return "pnpm-workspace.yaml has catalog and catalogs.default", nil
+			}
+			in.Catalogs[name] = c
+		}
+	}
+	if n := doc.get("overrides"); n != nil {
+		if len(manifestOverrides) > 0 {
+			return "overrides are set in both pnpm-workspace.yaml and package.json", nil
+		}
+		for _, name := range n.keys {
+			v := n.values[name]
+			if v.isMap || v.items != nil {
+				return "pnpm-workspace.yaml's overrides are not a map of versions", nil
+			}
+			in.Overrides = append(in.Overrides, pnpmlock.Override{Key: name, Spec: v.scalar})
+		}
+	}
+	return "", nil
+}
+
+func kebabToCamel(s string) string {
+	parts := strings.Split(s, "-")
+	for i := 1; i < len(parts); i++ {
+		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+	}
+	return strings.Join(parts, "")
+}
+
+// pnpmRegistry is pnpmlock's Registry over lockRegistry.
+type pnpmRegistry struct{ lr *lockRegistry }
+
+func (r *pnpmRegistry) Packument(ctx context.Context, name string) (*pnpmlock.Packument, error) {
+	doc, err := r.lr.Packument(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	out := &pnpmlock.Packument{DistTags: doc.DistTags}
+	for _, v := range doc.Versions {
+		out.Versions = append(out.Versions, pnpmlock.PackumentVersion{Version: v.Version, Deprecated: v.Deprecated, Hidden: v.Hidden})
+	}
+	return out, nil
+}
+
+// Deprecations reads the abbreviated document, which carries each
+// version's deprecation and is much smaller than the full one.
+func (r *pnpmRegistry) Deprecations(ctx context.Context, name string) (map[string]string, error) {
+	if err := validatePackageName(name); err != nil {
+		return nil, err
+	}
+	doc, err := r.lr.c.packument(ctx, r.lr.cfg, r.lr.cfg.registryFor(name), name, false)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	out := map[string]string{}
+	for v, meta := range doc.Versions {
+		if meta.isDeprecated() {
+			out[v] = meta.deprecation()
+		}
+	}
+	return out, nil
+}
+
+func (r *pnpmRegistry) Manifest(ctx context.Context, name, version string) (*pnpmlock.Manifest, error) {
+	m, err := r.lr.Manifest(ctx, name, version)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(plainJSON(m))
+	if err != nil {
+		return nil, err
+	}
+	return pnpmlock.ParseManifest(data, r.lr.cfg.registryFor(name))
+}
+
+// plainJSON is v with arbor's objects turned into maps, for encoding/json.
+func plainJSON(v any) any {
+	switch t := v.(type) {
+	case *arbor.Object:
+		out := make(map[string]any, t.Len())
+		for _, k := range t.Keys() {
+			out[k] = plainJSON(t.Get(k))
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = plainJSON(e)
+		}
+		return out
+	}
+	return v
+}

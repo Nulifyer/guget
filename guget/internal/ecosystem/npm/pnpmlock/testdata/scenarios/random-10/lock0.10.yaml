@@ -1,0 +1,87 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      p0:
+        specifier: ^1.0.0
+        version: 1.1.0
+      p2:
+        specifier: ^1.0.0
+        version: 1.1.0
+      p3:
+        specifier: ^1.0.0
+        version: 1.1.0
+
+packages:
+
+  p0@1.1.0:
+    resolution: {integrity: sha512-+NadKxsdjBWGOnyXdQMVLc5LOAihY/6ttfCctDq0qe5qBmEZ9j+QDwPwAaQxgJK5A1WiNORqxrSgb9qndqXPdQ==}
+
+  p2@1.1.0:
+    resolution: {integrity: sha512-QIZUxzbXT4pQG0ygN7lW2NSiAzn25CAe5srBtHBkWqpFcYvrylBVPYU4r9EOOlTkobJa+b7Nvgkz2mtmYbTWHw==}
+
+  p3@1.1.0:
+    resolution: {integrity: sha512-V/+VEbaXeiS8Pr/Ta9L8ZEgeHZKDkr1YI9sodmS1CwLBKrjFG8Zo4pDp4XZCAzk0l2qt2UFxfqby6SSwhPfjtg==}
+
+  p4@1.1.0:
+    resolution: {integrity: sha512-T88xpKwgr5FRM7zgwIGQKFFvfg7H0ZTAM+vpXQbEsRNzu67/BDCK5HpnZj6E0YTbZAy88q+eKBZPwYVG5QOOog==}
+
+  p5@1.0.0:
+    resolution: {integrity: sha512-97j3NHY/XBtUbDY8/pvUkQVZrQFWor0+6K6H71s6XGdvX/rrRBMDXFWT8iw5rtH2DB5QjuFvhZXAQ4lJ4OAdew==}
+
+  p6@1.0.0:
+    resolution: {integrity: sha512-+Rjn5gdEWIbn7EDTAk7u6jb2UuCwOP64F+yxIyP4wQdfBwuzQUuji9aI0UQxf93uVot6AKZnsJIPLpz7YN0Y5w==}
+
+  p6@2.0.0:
+    resolution: {integrity: sha512-81TAZMIsd9JA+JyG286CxZZQG5LfHZNFc832j9b9+4lNXWs6sx7p92+AKCoaQYJiMUGkKhLSljZAtX1iPGqkYQ==}
+
+  p7@2.0.0:
+    resolution: {integrity: sha512-0T3itjc7xJFr6E16Cxr60j1fnzIDuQdef+L58XiLaIrKnKAwzqBqQzAeXl7z7LZoDkyGWHqPEQ0+fNxQ1tlIZw==}
+
+  p8@1.0.0:
+    resolution: {integrity: sha512-lwNbQXOHLTPTHo1xNiuhVhSWOrGxz4HfnhRUScPvhC4w91eEseKEIh6S6/wibTBmC9ihLScKDKllozKQPq89Uw==}
+
+  p8@1.1.0:
+    resolution: {integrity: sha512-dlilCYxdEVISzb5RVNLVFh7vLNE597BzyLkq94kN31o2wOccUYyRLLJn13L5KgZYiT7qmL/zjWltAsLSP1sstA==}
+
+snapshots:
+
+  p0@1.1.0:
+    dependencies:
+      p4: 1.1.0
+      p8: 1.1.0
+
+  p2@1.1.0:
+    dependencies:
+      p3: 1.1.0
+      p6: 1.0.0
+
+  p3@1.1.0:
+    dependencies:
+      p5: 1.0.0
+      p6: 2.0.0
+
+  p4@1.1.0:
+    dependencies:
+      p7: 2.0.0
+      p8: 1.1.0
+
+  p5@1.0.0:
+    dependencies:
+      p8: 1.0.0
+
+  p6@1.0.0: {}
+
+  p6@2.0.0: {}
+
+  p7@2.0.0: {}
+
+  p8@1.0.0: {}
+
+  p8@1.1.0: {}

@@ -24,8 +24,10 @@ type fakeVersion struct {
 	engines      map[string]any
 	os, cpu      []string
 	deprecated   string
-	stage        int // the stage it is published at
-	extra        map[string]any
+	// lateDeprecated deprecates the version from stage 1 on.
+	lateDeprecated string
+	stage          int // the stage it is published at
+	extra          map[string]any
 }
 
 type fakePackage struct {
@@ -148,11 +150,18 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) map[string]an
 	if v.cpu != nil {
 		m["cpu"] = v.cpu
 	}
-	if v.deprecated != "" {
-		m["deprecated"] = v.deprecated
+	if d := r.deprecation(v); d != "" {
+		m["deprecated"] = d
 	}
 	maps.Copy(m, v.extra)
 	return m
+}
+
+func (r *fakeRegistry) deprecation(v fakeVersion) string {
+	if v.lateDeprecated != "" && r.stage >= 1 {
+		return v.lateDeprecated
+	}
+	return v.deprecated
 }
 
 // document is the full package document at the current stage, or nil.
@@ -185,9 +194,23 @@ func (r *fakeRegistry) Packument(_ context.Context, name string) (*Packument, er
 	}
 	doc := &Packument{DistTags: map[string]string{"latest": r.latestOf(p)}}
 	for _, v := range r.published(p) {
-		doc.Versions = append(doc.Versions, PackumentVersion{Version: v.v, Deprecated: v.deprecated != ""})
+		doc.Versions = append(doc.Versions, PackumentVersion{Version: v.v, Deprecated: r.deprecation(v) != ""})
 	}
 	return doc, nil
+}
+
+func (r *fakeRegistry) Deprecations(_ context.Context, name string) (map[string]string, error) {
+	p := r.packages[name]
+	if p == nil {
+		return nil, fmt.Errorf("%s: 404 Not Found", name)
+	}
+	out := map[string]string{}
+	for _, v := range r.published(p) {
+		if d := r.deprecation(v); d != "" {
+			out[v.v] = d
+		}
+	}
+	return out, nil
 }
 
 func (r *fakeRegistry) Manifest(_ context.Context, name, version string) (*Manifest, error) {

@@ -177,8 +177,14 @@ type builder struct {
 
 	static map[string]*prefs
 
+	// overrides are the overrides pnpm reads now, oldOverrides those the
+	// lockfile records; changedOverrides the names whose override differs.
+	overrides, oldOverrides map[string]string
+	changedOverrides        map[string]bool
+
 	mu         sync.Mutex
 	packuments map[string]*packumentResult
+	deprecated map[string]*deprecationsResult
 	manifests  map[string]*manifestResult
 
 	nodes map[string]*gnode
@@ -186,6 +192,8 @@ type builder struct {
 	// the names it resolved afresh (direct[i] for project i's own).
 	updated map[string]bool
 	direct  []map[string]bool
+	// resolves is set when a project's own dependency is added or changes.
+	resolves bool
 }
 
 type packumentResult struct {
@@ -250,6 +258,7 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 		ctx: ctx, reg: reg, in: in, lf: lf,
 		snap: lf.Get("snapshots"), pkgs: lf.Get("packages"),
 		packuments: map[string]*packumentResult{}, manifests: map[string]*manifestResult{},
+		deprecated: map[string]*deprecationsResult{},
 	}
 	if b.snap == nil {
 		b.snap = NewMap()
@@ -257,11 +266,23 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if b.pkgs == nil {
 		b.pkgs = NewMap()
 	}
+	if err := b.readOverrides(); err != nil {
+		return nil, err
+	}
 	out, err := b.build()
 	if err != nil {
 		return nil, err
 	}
 	data, err := Write(out)
+	if err == nil && string(data) != string(in.Lockfile) {
+		// pnpm reads every package's deprecation from the registry again
+		// when it writes the lockfile anew.
+		if err := b.refreshDeprecations(out); err != nil {
+			return nil, err
+		}
+		Sort(out)
+		data, err = Write(out)
+	}
 	if errors.Is(err, errUnwritable) {
 		return nil, unsupported("a new entry has a value pnpm would escape")
 	}
@@ -335,6 +356,7 @@ func (b *builder) build() (*Node, error) {
 		}
 		names := slices.Sorted(maps.Keys(picked))
 		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
+			b.resolves = resolvesDirect(projects, direct)
 			return b.lockfile(projects, direct)
 		}
 		updated, keyNames = next, names
@@ -360,7 +382,7 @@ func (b *builder) staticPrefs(projects []*project) map[string]*prefs {
 		maps.Copy(all, p.m.Dependencies)
 		maps.Copy(all, p.m.OptionalDependencies)
 		for _, name := range slices.Sorted(maps.Keys(all)) {
-			spec := all[name]
+			spec := b.override(name, all[name])
 			kind, _ := selectorKind(spec)
 			if kind == "" {
 				continue

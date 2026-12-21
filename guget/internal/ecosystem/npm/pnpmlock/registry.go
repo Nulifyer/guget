@@ -12,6 +12,10 @@ import (
 type Registry interface {
 	Packument(ctx context.Context, name string) (*Packument, error)
 	Manifest(ctx context.Context, name, version string) (*Manifest, error)
+	// Deprecations are the deprecated versions of name, each with its
+	// message ("" when the registry gives none), as the registry has them
+	// now.
+	Deprecations(ctx context.Context, name string) (map[string]string, error)
 }
 
 // Packument is a package's document as pnpm picks a version from it.
