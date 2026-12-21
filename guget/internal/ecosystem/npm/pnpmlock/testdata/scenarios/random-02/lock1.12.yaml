@@ -1,0 +1,84 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      p0:
+        specifier: ^1.0.0
+        version: 1.1.0
+      p1:
+        specifier: ^1.0.0
+        version: 1.1.0
+      p3:
+        specifier: 1.2.0
+        version: 1.2.0
+
+packages:
+
+  p0@1.1.0:
+    resolution: {integrity: sha512-+NadKxsdjBWGOnyXdQMVLc5LOAihY/6ttfCctDq0qe5qBmEZ9j+QDwPwAaQxgJK5A1WiNORqxrSgb9qndqXPdQ==}
+
+  p1@1.0.0:
+    resolution: {integrity: sha512-0Vce/vG8gTZI6ICYiikkw/S7y5ZGz9WcEGnl+CGJOWRpzxa1/9gf5UBB8pgbd1Pa8RccY5tCoLh/bq/5MOfQkw==}
+
+  p1@1.1.0:
+    resolution: {integrity: sha512-+luKUQizzWwXvbM4xsnfHIXXstydF77zxdUOlLE5Oji+Sph0OamcYb0ep7LpI1HJPG9pmhg64mwLWBt8HTkGKg==}
+
+  p3@1.2.0:
+    resolution: {integrity: sha512-01BNPzgeBiwIDDlho1gv/dl1FWB6kdElAQgvoqRf0a0jc6jSht4gJPdEuw9M1qRr12VMM1QDuQ66MCA38szCfw==}
+
+  p4@1.0.0:
+    resolution: {integrity: sha512-FWBvKABwed3qVEEnhWUCUn0/J5Pe286R5y8w2jKWIPtfprZUb1a4J2V++V1dfinKjfIMJipnGCajD9bTKzt95g==}
+
+  p5@1.0.0:
+    resolution: {integrity: sha512-97j3NHY/XBtUbDY8/pvUkQVZrQFWor0+6K6H71s6XGdvX/rrRBMDXFWT8iw5rtH2DB5QjuFvhZXAQ4lJ4OAdew==}
+
+  p7@1.1.0:
+    resolution: {integrity: sha512-6TTHx9klbNcmiWXfPk3chzzrpw6E6uxEoqdPRm9hyFboKJzGdL92JsHV+9RbT2ORsKlcPqn+PkgatgdlP5i3Jw==}
+
+  p8@1.1.0:
+    resolution: {integrity: sha512-dlilCYxdEVISzb5RVNLVFh7vLNE597BzyLkq94kN31o2wOccUYyRLLJn13L5KgZYiT7qmL/zjWltAsLSP1sstA==}
+
+  p8@2.1.0:
+    resolution: {integrity: sha512-FXDnQ06MuAeXniMYfLCnc5dxxROs4L+mc+Q/9kC1sxfM5Ivxe6ELJinnrXDeJfCFPTTozOL1x1ktFH1DWilcXw==}
+
+snapshots:
+
+  p0@1.1.0:
+    dependencies:
+      p1: 1.0.0
+      p4: 1.0.0
+
+  p1@1.0.0:
+    dependencies:
+      p8: 1.1.0
+
+  p1@1.1.0:
+    dependencies:
+      p3: 1.2.0
+
+  p3@1.2.0:
+    dependencies:
+      p4: 1.0.0
+      p5: 1.0.0
+      p7: 1.1.0
+      p8: 2.1.0
+
+  p4@1.0.0:
+    dependencies:
+      p7: 1.1.0
+
+  p5@1.0.0:
+    dependencies:
+      p7: 1.1.0
+
+  p7@1.1.0: {}
+
+  p8@1.1.0: {}
+
+  p8@2.1.0: {}

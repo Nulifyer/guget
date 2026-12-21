@@ -80,7 +80,7 @@ func majorsOf(sc scenario) []int {
 	if sc.majors != nil {
 		return sc.majors
 	}
-	return []int{10, 11}
+	return oracleMajors
 }
 
 func TestScenariosUnchanged(t *testing.T) {

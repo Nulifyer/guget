@@ -71,7 +71,9 @@ func init() {
 			files:    map[string]string{"package.json": app(`"a":"^1.0.0","zp":"^1.0.0"`)},
 			after:    map[string]string{"package.json": app(`"a":"^1.0.0","zp":"^1.0.0","zt":"^1.0.0"`)},
 			// pnpm 11 does not always read deprecations again here.
-			refused: []int{11},
+			// pnpm 12 reuses zt through zp and resolves it afresh as a
+			// project's own.
+			refused: []int{11, 12},
 		},
 		scenario{
 			name:     "peer-reached-again",
@@ -79,7 +81,7 @@ func init() {
 			files:    map[string]string{"package.json": app(`"pc":"^1.0.0","r":"^1.0.0"`)},
 			after:    map[string]string{"package.json": app(`"c":"^1.0.0","pc":"^1.0.0","r":"^1.0.0"`)},
 			// pnpm resolves pm again, and its q moves to 1.1.0.
-			refused: []int{10, 11},
+			refused: []int{10, 11, 12},
 		},
 	)
 }

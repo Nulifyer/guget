@@ -101,7 +101,13 @@ func (b *builder) refreshLibc(out *Node) error {
 		if equalNodes(entry.Get("libc"), want) {
 			continue
 		}
-		if b.pkgs.Get(id) != nil && b.in.Major >= 11 && !b.resolves {
+		if b.pkgs.Get(id) != nil && b.in.Major >= 12 {
+			if keep, err := b.keepsLocked(id, "libc"); err != nil {
+				return err
+			} else if keep {
+				continue
+			}
+		} else if b.pkgs.Get(id) != nil && b.in.Major == 11 && !b.resolves {
 			return unsupported("pnpm 11 may not record %s's libc again", id)
 		}
 		if want == nil {

@@ -368,6 +368,9 @@ func (b *builder) keptChildren(ws *walkState, n *gnode, sc *scope, depth, imp in
 				}
 				ws.picked[alias] = true
 				if v != version {
+					if err := b.keepsHigher(n.depPath, alias, version, v); err != nil {
+						return nil, nil, nil, err
+					}
 					if !b.seesUpdate(alias, depth+1, imp) {
 						return nil, nil, nil, unsupported("pnpm moves %s under %s depending on the order it resolves packages", alias, n.depPath)
 					}
@@ -465,6 +468,9 @@ func (b *builder) freshChildren(ws *walkState, n *gnode, prevDeps map[string]str
 					}
 					ws.picked[alias] = true
 					if v != version {
+						if err := b.keepsHigher(n.depPath, alias, version, v); err != nil {
+							return nil, nil, nil, err
+						}
 						if !b.seesUpdate(alias, depth+1, imp) {
 							return nil, nil, nil, unsupported("pnpm moves %s under %s depending on the order it resolves packages", alias, n.depPath)
 						}

@@ -14,6 +14,9 @@ func randomScenarios() []scenario {
 	// Seeds where a name pnpm resolved afresh in one branch is met in
 	// another, so the outcome depends on which fetch returns first.
 	racy := map[int]bool{4: true, 20: true}
+	// Seeds where a project now names a version below the one locked
+	// under another package, which pnpm 12 may keep.
+	keepsHigher := map[int]bool{29: true, 34: true, 37: true}
 	var out []scenario
 	ranges := []string{"^1.0.0", "^1.1.0", "~1.0.0", "~1.1.0", "1.0.0", ">=1.0.0", "*", "^2.0.0", "1.x || 2.x"}
 	for seed := 1; seed <= 48; seed++ {
@@ -95,7 +98,10 @@ func randomScenarios() []scenario {
 			sc.pins = map[string]string{d: "1.2.0"}
 		}
 		if racy[seed] {
-			sc.refused = []int{10, 11}
+			sc.refused = []int{10, 11, 12}
+		}
+		if keepsHigher[seed] {
+			sc.refused = []int{12}
 		}
 		out = append(out, sc)
 	}

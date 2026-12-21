@@ -81,8 +81,8 @@ var pnpmManifestKeys = []string{
 }
 
 // writePnpmLock writes pnpm-lock.yaml as pnpm install --lockfile-only
-// would after an edit, pnpm 10 and 11 alike (pnpmlock), with pins made as
-// pnpm add name@version makes them. It reads the workspace's projects,
+// would after an edit, pnpm 10 to 12 (pnpmlock), with pins made as pnpm
+// add name@version makes them. It reads the workspace's projects,
 // catalogs and overrides, and asks the registries the project's
 // configuration names; it runs no pnpm. Patches, hooks, settings off
 // pnpm's defaults that change the lockfile, and peers it cannot resolve as
@@ -110,7 +110,7 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		Catalogs: map[string]map[string]string{}, Pins: map[string]string{}}
 	if major == pnpmUnpinned {
 		// pnpm 10 and 11 write the same lockfile for every change the
-		// writer covers.
+		// writer covers; pnpm 12 is compared below.
 		in.Major = 11
 	}
 	for _, m := range moves {
@@ -161,6 +161,17 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
+	}
+	if major == pnpmUnpinned {
+		// Whichever pnpm runs next must write the same.
+		in.Major, in.Version = 12, pnpmlock.Newest12
+		res12, err := pnpmlock.Build(ctx, reg, in)
+		if err != nil && !errors.Is(err, pnpmlock.ErrUnsupported) {
+			return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Base(lockfile), err)
+		}
+		if err != nil || string(res12.Lockfile) != string(res.Lockfile) {
+			return nil, nil, false, "the project does not pin pnpm, and pnpm 12 may write it otherwise", nil
+		}
 	}
 	if ws, err := read(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
 		if why := pnpmExcludePrune(parseYAMLite(ws), res.Lockfile); why != "" {

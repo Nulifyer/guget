@@ -534,7 +534,7 @@ the package manager would write it after the edit without installing:
 | Lockfile | Written as |
 | --- | --- |
 | `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
-| `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 10 and 11 |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 10, 11, and 12.15 to 12.30 |
 | `bun.lock` | `bun install --lockfile-only`, bun 1.3 to 1.5 |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
 | `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 to 4.19 |
@@ -560,8 +560,10 @@ Guget leaves `package-lock.json` to the restore when:
 - a workspace is not in the lockfile yet;
 - a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
 
-Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10 or
-later, or pin no version. It follows `catalog:` entries and plain overrides
+Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10,
+11, or 12.15.0 to 12.30.1, or pin no version. Without a pin it writes only
+what pnpm 11 and 12 both would. pnpm 12 keeps the deprecation and `libc`
+of packages whose parent it does not resolve again, and so does Guget. It follows `catalog:` entries and plain overrides
 (`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
 `package.json` under pnpm 10. Like pnpm, it also updates other packages'
 deprecation notices from the registry, and their `libc`, which pnpm
@@ -574,7 +576,9 @@ defaults are followed, and so is `link-workspace-packages=true` when no
 dependency names a workspace project. Guget leaves `pnpm-lock.yaml` to the
 restore when:
 
-- its lockfile version is not 9.0, or the project pins pnpm 9 or earlier;
+- its lockfile version is not 9.0, or the project pins pnpm 9 or earlier,
+  pnpm 12 before 12.15.0 or after 12.30.1, or pnpm 12 without an exact
+  version;
 - the lockfile read does not come out of Guget's peer resolution as it is,
   or has patched or linked snapshots;
 - pnpm would install a missing peer from the registry, or pick a missing
@@ -597,7 +601,11 @@ restore when:
   or a project the lockfile does not list yet;
 - under pnpm 11, only removals or overrides change, or a dependency is added
   at a version the lockfile has, and a package's deprecation or `libc`
-  changed since the lockfile was written.
+  changed since the lockfile was written;
+- under pnpm 12, a catalog or override changes, or a package is both kept
+  and resolved again, and its deprecation or `libc` changed since; a
+  project names a version below one locked for another package; or a
+  package links to the workspace root.
 
 Guget follows the bun that `packageManager` names; bun 1.5 writes as 1.4
 does. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1

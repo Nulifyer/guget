@@ -63,7 +63,13 @@ func (b *builder) refreshDeprecations(out *Node) error {
 		if entry.Str("deprecated") == message {
 			continue
 		}
-		if b.in.Major >= 11 && !b.resolves {
+		if b.in.Major >= 12 && b.pkgs.Get(id) != nil {
+			if keep, err := b.keepsLocked(id, "deprecation"); err != nil {
+				return err
+			} else if keep {
+				continue
+			}
+		} else if b.in.Major == 11 && !b.resolves {
 			return unsupported("the registry changed %s's deprecation since the lockfile was written", id)
 		}
 		if message == "" {

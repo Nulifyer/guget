@@ -201,6 +201,11 @@ type builder struct {
 	// resolves is set when a project's own dependency is added or changes
 	// to a version the lockfile does not have yet.
 	resolves bool
+	// reread and reused are the packages pnpm 12 reads again and those it
+	// reuses, by package id (markReread); wholesale is set when a catalog
+	// or override changes.
+	reread, reused map[string]bool
+	wholesale      bool
 	// edges are how each package is reached, by package id.
 	edges map[string]edgeKinds
 	// peers is what the lockfile read says of peers.
@@ -222,9 +227,14 @@ type manifestResult struct {
 // Build writes the lockfile in.Lockfile again for the projects as they are
 // now, resolving what changed with reg.
 func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
-	if in.Major < 10 || in.Major > 11 {
+	if in.Major < 10 || in.Major > 12 {
 		// A later pnpm is not compared with yet.
-		return nil, unsupported("pnpm %d is not covered (only pnpm 10 and 11)", in.Major)
+		return nil, unsupported("pnpm %d is not covered (only pnpm 10 to 12)", in.Major)
+	}
+	if in.Major == 12 {
+		if why := pnpm12Covered(in.Version); why != "" {
+			return nil, unsupported("%s", why)
+		}
 	}
 	lf, err := Parse(in.Lockfile)
 	if err != nil {
@@ -294,6 +304,7 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	if out, err = b.peerLockfile(out); err != nil {
 		return nil, err
 	}
+	b.wholesale = len(b.changedOverrides) > 0 || !equalNodes(lf.Get("catalogs"), out.Get("catalogs"))
 	data, err := Write(out)
 	if err == nil && string(data) != string(in.Lockfile) {
 		// pnpm reads every package's deprecation and libc from the
@@ -398,6 +409,7 @@ func (b *builder) build() (*Node, error) {
 		names := slices.Sorted(maps.Keys(picked))
 		if updated != nil && maps.Equal(next, updated) && slices.Equal(names, keyNames) {
 			b.resolves = b.resolvesDirect(projects, direct)
+			b.markReread(projects, direct)
 			return b.lockfile(projects, direct)
 		}
 		updated, keyNames = next, names

@@ -227,7 +227,10 @@ func (b *builder) packageEntry(n *gnode, id string) (*Node, error) {
 		if !n.fresh {
 			return old.Clone(), nil
 		}
-		if b.in.Major >= 11 && !b.resolves {
+		if b.in.Major >= 12 && b.reused[id] {
+			return nil, unsupported("pnpm 12 reads %s again in one place and keeps it in another", id)
+		}
+		if b.in.Major == 11 && !b.resolves {
 			// pnpm 11 may keep the lockfile's entry of a version it has.
 			return nil, unsupported("the registry changed %s since the lockfile was written", id)
 		}

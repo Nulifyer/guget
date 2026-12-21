@@ -1399,6 +1399,18 @@ type oldPeers struct {
 // is. It returns the lockfile without its peers, which the builder works
 // on, and what it read of them.
 func selfCheckPeers(lf *Node) (*Node, *oldPeers, error) {
+	snaps := lf.Get("snapshots")
+	for i, id := range snaps.KeyList() {
+		for _, sec := range []string{"dependencies", "optionalDependencies"} {
+			deps := snaps.Vals[i].Get(sec)
+			for j, alias := range deps.KeyList() {
+				if deps.Vals[j].S == "link:." {
+					// pnpm 12 writes a link to the workspace root so.
+					return nil, nil, unsupported("%s links %s to the workspace root", id, alias)
+				}
+			}
+		}
+	}
 	u, err := unpeer(lf)
 	if err != nil {
 		return nil, nil, err

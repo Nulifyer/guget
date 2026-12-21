@@ -1,0 +1,68 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      p1:
+        specifier: 1.2.0
+        version: 1.2.0
+      p2:
+        specifier: ^1.0.0
+        version: 1.1.0
+      p3:
+        specifier: ^1.0.0
+        version: 1.1.0
+
+packages:
+
+  p1@1.2.0:
+    resolution: {integrity: sha512-DtYMnOND2RYqdx5n/NylwpANZ8eZFptq6gC/fnzyKO3S019soNBqLczNI5lda9shnlRENYBPcCt5/TSsrgs5RA==}
+
+  p2@1.1.0:
+    resolution: {integrity: sha512-QIZUxzbXT4pQG0ygN7lW2NSiAzn25CAe5srBtHBkWqpFcYvrylBVPYU4r9EOOlTkobJa+b7Nvgkz2mtmYbTWHw==}
+
+  p3@1.1.0:
+    resolution: {integrity: sha512-V/+VEbaXeiS8Pr/Ta9L8ZEgeHZKDkr1YI9sodmS1CwLBKrjFG8Zo4pDp4XZCAzk0l2qt2UFxfqby6SSwhPfjtg==}
+
+  p5@2.1.0:
+    resolution: {integrity: sha512-EK6E2g8gcaTX+pRLgdbiVoIXeECwluXNvSxLeNEa5VWt0bJNFrzO7eUioPKNu25odf6j/VXxF143H0fRX/R9SA==}
+
+  p6@1.1.0:
+    resolution: {integrity: sha512-tkr3CFxSFf0xv0KH2HCmVgmW86WLepI54jBcHfBw9b329jEW1FSssaphxTYAVY6KvARdnV6jYOpTYft4N2bCjA==}
+
+  p7@2.0.0:
+    resolution: {integrity: sha512-0T3itjc7xJFr6E16Cxr60j1fnzIDuQdef+L58XiLaIrKnKAwzqBqQzAeXl7z7LZoDkyGWHqPEQ0+fNxQ1tlIZw==}
+
+  p8@2.0.0:
+    resolution: {integrity: sha512-edDymX4pTcaYFOG0iFbZjTlazDHKcYVFOAv5WXk16ZTaGEgcEhp1K/OJGelQM6TlraPjBMjPlNRuqUZW0xW34g==}
+
+snapshots:
+
+  p1@1.2.0:
+    dependencies:
+      p3: 1.1.0
+      p5: 2.1.0
+      p8: 2.0.0
+
+  p2@1.1.0:
+    dependencies:
+      p6: 1.1.0
+
+  p3@1.1.0:
+    dependencies:
+      p7: 2.0.0
+
+  p5@2.1.0: {}
+
+  p6@1.1.0:
+    dependencies:
+      p7: 2.0.0
+
+  p7@2.0.0: {}
+
+  p8@2.0.0: {}

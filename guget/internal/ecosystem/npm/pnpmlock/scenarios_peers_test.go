@@ -71,7 +71,7 @@ func init() {
 			after:    map[string]string{"package.json": app(`"b":"^1.0.0","pr":"^1.0.0"`)},
 			// pnpm installs r for pr from the registry; guget does not
 			// resolve that yet.
-			refused: []int{10, 11},
+			refused: []int{10, 11, 12},
 		},
 		scenario{
 			name:     "peer-cycle-new",
@@ -116,6 +116,8 @@ func init() {
 				"pnpm-workspace.yaml": "packages:\n  - .\n",
 			},
 			after: map[string]string{"package.json": `{"name":"selfplug","version":"1.0.0","devDependencies":{"c":"^1.0.0","cfgp":"^1.0.0","selfplug":"workspace:*"}}` + "\n"},
+			// pnpm 12 writes the link to the project itself otherwise.
+			refused: []int{12},
 		},
 		scenario{
 			// Lockfile settings at pnpm's defaults change nothing.

@@ -1,0 +1,50 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      un:
+        specifier: ^1.1.0
+        version: 1.1.0
+
+packages:
+
+  nat-gnu@1.0.0:
+    resolution: {integrity: sha512-TmYyjkQth0RfTHLJRkiXS9EEEqYhRotkCY9mwSMqdid6n8POOZ3+MbzK2OM1hN8qezVgIojurgu4HCXRGUhKRg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  nat-musl@1.0.0:
+    resolution: {integrity: sha512-wHKkay052p7kMSvlbQo4mgeL4UT3E07uYhmKeNrnIfI2TekRYtBhDOwZmEMZHG65ceTUVt+jOEOK3kS71qhGwA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  nat@1.0.0:
+    resolution: {integrity: sha512-yjtHdi4nGBqiOILobTODRMgiMvdTtNi58QTMDy7YZuDb8CJFj6+iDwk7r6M+mXJWb2J7lYXpvXXmXOhH0JyJaA==}
+
+  un@1.1.0:
+    resolution: {integrity: sha512-3Qflz40AV/Eip3O8tWbpop42UwM+V2mf+GGnTsGeB9iG+AvvnL40TUeu4VJ7DseoxECNbdg2KPzLwbh1g2rePg==}
+
+snapshots:
+
+  nat-gnu@1.0.0:
+    optional: true
+
+  nat-musl@1.0.0:
+    optional: true
+
+  nat@1.0.0:
+    optionalDependencies:
+      nat-gnu: 1.0.0
+      nat-musl: 1.0.0
+
+  un@1.1.0:
+    dependencies:
+      nat: 1.0.0

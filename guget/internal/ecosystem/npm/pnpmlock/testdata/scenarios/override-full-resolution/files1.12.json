@@ -1,0 +1,4 @@
+{
+  "package.json": "{\"name\":\"app\",\"version\":\"1.0.0\",\"dependencies\":{\"c\":\"^1.0.0\",\"r\":\"^1.0.0\",\"x\":\"^1.0.0\"}}\n",
+  "pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: 1.0.1\n"
+}

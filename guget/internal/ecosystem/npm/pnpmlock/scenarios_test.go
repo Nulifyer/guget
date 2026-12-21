@@ -198,7 +198,7 @@ func moreScenarios() []scenario {
 			pins:  map[string]string{"b": "1.2.0"},
 			// pnpm resolves the projects at once: whether e's b moves
 			// depends on which gets there first.
-			refused: []int{10, 11},
+			refused: []int{10, 11, 12},
 		},
 		{
 			name:     "catalog-change",
@@ -236,7 +236,7 @@ func moreScenarios() []scenario {
 				"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: 1.0.0\n",
 			},
 			after:   map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\n"},
-			refused: []int{10, 11},
+			refused: []int{10, 11, 12},
 		},
 		{
 			name:     "override-range",
@@ -246,7 +246,7 @@ func moreScenarios() []scenario {
 				"pnpm-workspace.yaml": "packages:\n  - .\n",
 			},
 			after:   map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: ^1.0.0\n  b: ~1.1.0\n"},
-			refused: []int{10, 11},
+			refused: []int{10, 11, 12},
 		},
 		{
 			name:     "override-direct",
@@ -306,7 +306,8 @@ func moreScenarios() []scenario {
 			},
 			after: map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: 1.0.1\n"},
 			// pnpm 11 does not always read deprecations again here.
-			refused: []int{11},
+			// pnpm 12 may resolve everything again after an override change.
+			refused: []int{11, 12},
 		},
 		{
 			name:     "late-deprecation-catalog",
@@ -317,6 +318,8 @@ func moreScenarios() []scenario {
 			},
 			after: map[string]string{"pnpm-workspace.yaml": "catalog:\n  a: ^2.0.0\n"},
 			pins:  map[string]string{"a": "2.0.0"},
+			// pnpm 12 may resolve everything again after a catalog change.
+			refused: []int{12},
 		},
 		{
 			name:     "late-deprecation-remove",

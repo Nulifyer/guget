@@ -16,10 +16,11 @@ import (
 	"testing"
 )
 
-// TestRecordScenariosWithPnpm runs real pnpm 10 and 11 (in podman) on each
-// scenario against a fake registry, and records what they write under
-// testdata/scenarios. Set GUGET_ORACLE_RECORD=1 to record, and
-// GUGET_ORACLE_ONLY to a part of a scenario name to record only those; the
+// TestRecordScenariosWithPnpm runs real pnpm 10, 11 and 12 (in podman) on
+// each scenario against a fake registry, and records what they write under
+// testdata/scenarios. Set GUGET_ORACLE_RECORD=1 to record, GUGET_ORACLE_ONLY
+// to parts of scenario names (comma-separated) to record only those, and
+// GUGET_ORACLE_MAJORS to a comma-separated list of majors to record; the
 // unit tests compare the writer with what was recorded.
 func TestRecordScenariosWithPnpm(t *testing.T) {
 	if os.Getenv("GUGET_ORACLE_RECORD") == "" {
@@ -30,11 +31,11 @@ func TestRecordScenariosWithPnpm(t *testing.T) {
 	}
 	only := os.Getenv("GUGET_ORACLE_ONLY")
 	for _, sc := range scenarios {
-		if only != "" && !strings.Contains(sc.name, only) {
+		if only != "" && !slices.ContainsFunc(strings.Split(only, ","), func(part string) bool { return strings.Contains(sc.name, part) }) {
 			continue
 		}
-		for _, major := range []int{10, 11} {
-			if sc.majors != nil && !slices.Contains(sc.majors, major) {
+		for _, major := range majorsOf(sc) {
+			if m := os.Getenv("GUGET_ORACLE_MAJORS"); m != "" && !slices.Contains(strings.Split(m, ","), strconv.Itoa(major)) {
 				continue
 			}
 			t.Run(sc.name+"/"+strconv.Itoa(major), func(t *testing.T) {
@@ -98,8 +99,12 @@ func runPnpm(t *testing.T, dir, registry, version string, args ...string) (strin
 		"-e", "COREPACK_HOME=/corepack", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "-e", "COREPACK_ENABLE_STRICT=0",
 		"-w", "/w", "docker.io/library/node:24-alpine", "corepack", "pnpm@" + version}
 	argv = append(argv, args...)
-	argv = append(argv, "--lockfile-only", "--ignore-scripts", "--registry="+registry,
-		"--store-dir=/tmp/store", "--cache-dir=/tmp/cache")
+	argv = append(argv, "--lockfile-only", "--ignore-scripts", "--registry="+registry, "--store-dir=/tmp/store")
+	if !strings.HasPrefix(version, "12.") {
+		// pnpm 12 before 12.20 has no --cache-dir; the container's own
+		// cache is thrown away with it.
+		argv = append(argv, "--cache-dir=/tmp/cache")
+	}
 	out, err := exec.Command("podman", argv...).CombinedOutput()
 	return string(out), err == nil
 }
