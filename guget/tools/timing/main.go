@@ -177,6 +177,9 @@ func cmdBench(ctx context.Context, args []string, mode string) error {
 	if out == "" {
 		out = filepath.Join(f.cache, "results", time.Now().Format("20060102-150405")+"-"+short(commit))
 	}
+	if err := b.probe(bin, bin); err != nil {
+		return err
+	}
 	results := b.newResults(bin, commit, dirty)
 	if err := b.runAll(ctx, []string{bin}, []*Results{results}, []string{out}); err != nil {
 		return err

@@ -29,6 +29,7 @@ type benchFlags struct {
 	bin       string
 	out       string
 	timeout   time.Duration
+	keepWork  bool
 }
 
 func (f *benchFlags) register(fs *flag.FlagSet, root string) {
@@ -43,6 +44,7 @@ func (f *benchFlags) register(fs *flag.FlagSet, root string) {
 	fs.StringVar(&f.bin, "bin", "", "guget built with -tags profile; default: build this tree")
 	fs.StringVar(&f.out, "out", "", "results directory; default: a new one under the cache")
 	fs.DurationVar(&f.timeout, "timeout", 5*time.Minute, "limit of one run")
+	fs.BoolVar(&f.keepWork, "keep-work", false, "keep the copy a writing scenario ran on, beside its spans")
 }
 
 // bench holds what a run of scenarios needs.
@@ -53,6 +55,7 @@ type bench struct {
 	scenarios []Scenario
 	dirs      map[string]string // target → workspace
 	pathDir   string            // the PATH guget runs with: git alone
+	recorder  map[string]bool   // binary → whether it records spans
 }
 
 func newBench(f benchFlags, root string) (*bench, error) {
@@ -78,7 +81,7 @@ func newBench(f benchFlags, root string) (*bench, error) {
 	default:
 		return nil, fmt.Errorf("-net %q: want replay, live or record", f.net)
 	}
-	b := &bench{flags: f, root: root, cfg: cfg, scenarios: scenarios, dirs: map[string]string{}}
+	b := &bench{flags: f, root: root, cfg: cfg, scenarios: scenarios, dirs: map[string]string{}, recorder: map[string]bool{}}
 	return b, b.prepare()
 }
 
@@ -127,6 +130,32 @@ func (b *bench) prepare() error {
 		default:
 			return fmt.Errorf("target %s has neither fixture nor repo", t.Name)
 		}
+	}
+	return nil
+}
+
+// probe finds out whether bin records spans, from a run of guget version.
+// One that does not predates internal/timing: it cannot replay or record,
+// and it runs without GUGET_PROFILE_DIR, so the CPU profile and trace its
+// profiling build would write do not slow it down.
+func (b *bench) probe(bin, label string) error {
+	dir, err := os.MkdirTemp("", "guget-timing-probe-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	cmd := exec.Command(bin, "version")
+	cmd.Env = []string{"PATH=" + b.pathDir, "HOME=" + dir, "GUGET_PROFILE_DIR=" + dir, "GUGET_PROFILE=spans"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s version: %v\n%s", bin, err, out)
+	}
+	_, err = os.Stat(filepath.Join(dir, "spans.jsonl"))
+	b.recorder[bin] = err == nil
+	if !b.recorder[bin] {
+		if b.flags.net != "live" {
+			return fmt.Errorf("%s records no spans, so it cannot %s the network; use -net live", label, b.flags.net)
+		}
+		fmt.Fprintf(os.Stderr, "%s records no spans: only its outside wall time compares\n", label)
 	}
 	return nil
 }
@@ -234,6 +263,9 @@ func (b *bench) runOnce(ctx context.Context, bin string, s Scenario, home, out s
 	case "record":
 		env = append(env, "GUGET_TIMING_NET=record:"+b.store(s.Target))
 	}
+	if !b.recorder[bin] {
+		env = slices.DeleteFunc(env, func(v string) bool { return strings.HasPrefix(v, "GUGET_PROFILE=") })
+	}
 	steps := s.Steps
 	if s.Spec.TUI {
 		steps = [][]string{{"--no-update-check", "--no-mouse", "--theme", "dracula"}}
@@ -244,7 +276,10 @@ func (b *bench) runOnce(ctx context.Context, bin string, s Scenario, home, out s
 			return run, err
 		}
 		argv := append(slices.Clone(step), "--project", workspace)
-		stepEnv := append(slices.Clone(env), "GUGET_PROFILE_DIR="+dir)
+		stepEnv := slices.Clone(env)
+		if b.recorder[bin] {
+			stepEnv = append(stepEnv, "GUGET_PROFILE_DIR="+dir)
+		}
 		runCtx, cancel := context.WithTimeout(ctx, b.flags.timeout)
 		var ext time.Duration
 		var code int
@@ -363,6 +398,9 @@ func (b *bench) runAll(ctx context.Context, bins []string, results []*Results, o
 					return err
 				}
 				run, err := b.runOnce(ctx, bins[i], s, home, out)
+				if !b.flags.keepWork {
+					os.RemoveAll(filepath.Join(out, "work"))
+				}
 				if err != nil {
 					return err
 				}
@@ -469,7 +507,6 @@ func printSummary(w io.Writer, r *Results) {
 		if _, ok := m["mark/loaded"]; ok && s.Command == "tui" {
 			// The TUI waits for the network to go quiet before it quits.
 			key, name = "mark/loaded", s.Name+" (loaded)"
-			wall = m[key]
 		}
 		var misses int64
 		for _, run := range s.Runs {

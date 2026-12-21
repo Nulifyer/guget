@@ -70,6 +70,9 @@ func cmdAB(ctx context.Context, args []string) error {
 		if err := buildProfile(filepath.Join(src, sub), bin); err != nil {
 			return err
 		}
+		if err := b.probe(bin, rev); err != nil {
+			return err
+		}
 		out := f.out
 		if out == "" {
 			out = filepath.Join(f.cache, "results", "ab-"+stamp)

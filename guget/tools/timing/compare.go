@@ -21,9 +21,9 @@ func readResults(path string) (*Results, error) {
 	return &r, nil
 }
 
-// noiseFloor is the smallest change compare reports, in µs: a change
-// under a millisecond is a measurement's jitter.
-const noiseFloor = 1000
+// noiseFloor is the smallest change compare reports, in µs: runs of one
+// binary on one recording differ by up to 2ms in small span groups.
+const noiseFloor = 2000
 
 // Delta is one value's change between two results.
 type Delta struct {
@@ -42,7 +42,7 @@ func (d Delta) Percent() float64 {
 }
 
 // Flagged reports a change above the noise: max(5% of the old median,
-// 3× the larger median absolute deviation, 1ms).
+// 3× the larger median absolute deviation, 2ms).
 func (d Delta) Flagged() bool { return abs(d.Change()) > d.Noise }
 
 func deltas(old, cur *Results) []Delta {
@@ -56,12 +56,13 @@ func deltas(old, cur *Results) []Delta {
 		if o == nil || len(o.Runs) == 0 || len(s.Runs) == 0 {
 			continue
 		}
+		// Only what both measured: a revision without the recorder has
+		// its outside wall time alone.
 		keys := map[string]bool{}
 		for k := range o.Median {
-			keys[k] = true
-		}
-		for k := range s.Median {
-			keys[k] = true
+			if _, ok := s.Median[k]; ok {
+				keys[k] = true
+			}
 		}
 		sorted := make([]string, 0, len(keys))
 		for k := range keys {
@@ -111,7 +112,7 @@ func printCompare(w io.Writer, old, cur *Results, oldName, newName string) {
 		}
 	}
 	slices.SortFunc(flagged, func(a, b Delta) int { return int(abs(b.Change()) - abs(a.Change())) })
-	fmt.Fprintf(w, "\nSpan groups above the noise (max(5%%, 3×MAD, 1ms)): %d\n", len(flagged))
+	fmt.Fprintf(w, "\nSpan groups above the noise (max(5%%, 3×MAD, 2ms)): %d\n", len(flagged))
 	for i, d := range flagged {
 		if i == 40 {
 			fmt.Fprintf(w, "  … %d more\n", len(flagged)-40)

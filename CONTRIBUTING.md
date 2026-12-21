@@ -130,12 +130,15 @@ go run ./tools/timing ab main HEAD            # both built, runs interleaved
 
 Record again when a registry's answers have moved on, or when a change makes
 guget ask for something new: replay reports those requests as missing.
+A recording holds one sample of each request's latency, so compare results
+made from the same recording; `-latency none` leaves guget's own work alone.
 `bench -warm` keeps one HOME across a scenario's runs; `bench -net live`
 measures the real network. `results.json` records the commit, Go version,
 CPU and mode, and each run's spans stay beside it. `compare` flags a change
-only above the noise: max(5%, 3×MAD, 1ms). `ab` builds each revision from
-`git archive` in a temporary directory; a revision older than the spans has
-only its outside wall time.
+only above the noise: max(5%, 3×MAD, 2ms). `ab` builds each revision from
+`git archive` in a temporary directory. A revision older than the spans
+cannot replay: run it with `-net live`, where only its outside wall time
+compares.
 
 ## Check extension changes
 
