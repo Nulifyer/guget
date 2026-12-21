@@ -236,6 +236,25 @@ func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 			return nil, unsupported("%s", why)
 		}
 	}
+	env, main := SplitEnv(in.Lockfile)
+	if env == nil {
+		return build(ctx, reg, in)
+	}
+	if err := checkEnv(env, in); err != nil {
+		return nil, err
+	}
+	full := in.Lockfile
+	in.Lockfile = main
+	res, err := build(ctx, reg, in)
+	if err != nil {
+		return nil, err
+	}
+	data := append(slices.Clip(env), res.Lockfile...)
+	return &Result{Lockfile: data, Changed: string(data) != string(full), Held: res.Held}, nil
+}
+
+// build is Build on the lockfile document itself.
+func build(ctx context.Context, reg Registry, in Input) (*Result, error) {
 	lf, err := Parse(in.Lockfile)
 	if err != nil {
 		return nil, unsupported("%v", err)

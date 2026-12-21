@@ -15,6 +15,7 @@ func checkPeersOf(t *testing.T, path string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, data = SplitEnv(data)
 	lf, err := Parse(data)
 	if err != nil {
 		return err

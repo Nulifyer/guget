@@ -191,3 +191,42 @@ func TestPnpmExcludePrune(t *testing.T) {
 		}
 	}
 }
+
+// pnpm 12 writes itself in a document ahead of the lockfile when the
+// project pins it; an update keeps that document as it is.
+func TestWritePnpmLockPnpm12Document(t *testing.T) {
+	srv := lockRegistryServer(t)
+	dir := pnpmProject(t)
+	doc := "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n" +
+		"    packageManagerDependencies:\n      pnpm:\n        specifier: 12.30.1\n        version: 12.30.1\n\n" +
+		"packages:\n\n  pnpm@12.30.1:\n    resolution: {integrity: sha512-pnpm}\n\n" +
+		"snapshots:\n\n  pnpm@12.30.1: {}\n\n---\n"
+	manifest := filepath.Join(dir, "package.json")
+	data, _ := os.ReadFile(manifest)
+	os.WriteFile(manifest, []byte(strings.Replace(string(data), "pnpm@10.34.10", "pnpm@12.30.1", 1)), 0o644)
+	lockfile := filepath.Join(dir, "pnpm-lock.yaml")
+	os.WriteFile(lockfile, []byte(doc+pnpmLockLeftPad), 0o644)
+	a := New(Options{Home: t.TempDir(), Env: envMap(map[string]string{"pnpm_config_registry": srv.URL})})
+	projects, problems := a.Load(dir, []string{manifest})
+	if len(problems) > 0 || len(projects) != 1 {
+		t.Fatalf("load: %v, %d projects", problems, len(projects))
+	}
+	ecosystem.AssessAll(context.Background(), a, projects)
+	up, err := a.UpdateVersion(context.Background(), projects[0], 0, "1.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, _, ok, why, err := a.WriteLock(context.Background(), lockfile, up.Changes, up.Lock)
+	if err != nil || !ok {
+		t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+	}
+	want := doc + strings.NewReplacer("specifier: ^1.0.0", "specifier: ^1.1.0", "1.0.0", "1.1.0").Replace(pnpmLockLeftPad)
+	if got := string(change.After); got != want {
+		t.Errorf("wrote:\n%s\nwant:\n%s", got, want)
+	}
+
+	os.WriteFile(manifest, []byte(strings.Replace(string(data), "pnpm@10.34.10", "pnpm@12.29.0", 1)), 0o644)
+	if _, _, ok, why, _ := a.WriteLock(context.Background(), lockfile, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0"}}); ok || why != "its pnpm document records pnpm 12.30.1, not the pinned 12.29.0" {
+		t.Errorf("other pnpm: ok %v, why %q", ok, why)
+	}
+}

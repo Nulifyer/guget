@@ -1,0 +1,3 @@
+{
+  "package.json": "{\"name\":\"app\",\"version\":\"1.0.0\",\"packageManager\":\"pnpm@10.34.10\",\"dependencies\":{\"a\":\"^1.0.0\",\"c\":\"1.1.0\"}}\n"
+}

@@ -71,7 +71,7 @@ var pnpmWorkspaceKeys = []string{
 	"registry", "registries", "shellEmulator", "ignoreWorkspaceRootCheck", "ignoreWorkspaceCycles",
 	"updateNotifier", "verifyDepsBeforeRun", "confirmModulesPurge", "fetchRetries", "nodeOptions",
 	"updateConfig", "saveWorkspaceProtocol", "hoistWorkspacePackages", "symlink",
-	"minimumReleaseAgeExcludePrune",
+	"minimumReleaseAgeExcludePrune", "dlxCacheMaxAge", "permissions",
 }
 
 // pnpmManifestKeys are the keys of package.json's pnpm field likewise.
@@ -128,7 +128,8 @@ func writePnpmLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		return nil, nil, false, why, err
 	}
 
-	doc, err := pnpmlock.Parse(lockData)
+	_, lockDoc := pnpmlock.SplitEnv(lockData)
+	doc, err := pnpmlock.Parse(lockDoc)
 	if err != nil {
 		return nil, nil, false, strings.TrimPrefix(err.Error(), "yaml: "), nil
 	}
@@ -199,7 +200,8 @@ func pnpmExcludePrune(ws *yamlNode, lockfile []byte) string {
 	if n == nil {
 		return ""
 	}
-	doc, err := pnpmlock.Parse(lockfile)
+	_, lockDoc := pnpmlock.SplitEnv(lockfile)
+	doc, err := pnpmlock.Parse(lockDoc)
 	if err != nil {
 		return "pnpm-workspace.yaml sets minimumReleaseAgeExcludePrune"
 	}

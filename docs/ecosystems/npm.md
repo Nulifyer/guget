@@ -563,7 +563,10 @@ Guget leaves `package-lock.json` to the restore when:
 Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10,
 11, or 12.15.0 to 12.30.1, or pin no version. Without a pin it writes only
 what pnpm 11 and 12 both would. pnpm 12 keeps the deprecation and `libc`
-of packages whose parent it does not resolve again, and so does Guget. It follows `catalog:` entries and plain overrides
+of packages whose parent it does not resolve again, and so does Guget. The
+document pnpm 12 writes for itself ahead of the lockfile
+(`packageManagerDependencies`) is kept as it is when it records the pinned
+pnpm. It follows `catalog:` entries and plain overrides
 (`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
 `package.json` under pnpm 10. Like pnpm, it also updates other packages'
 deprecation notices from the registry, and their `libc`, which pnpm

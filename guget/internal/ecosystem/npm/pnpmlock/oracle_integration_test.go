@@ -4,6 +4,7 @@ package pnpmlock
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -63,6 +64,11 @@ func serveRegistry(t *testing.T, reg *fakeRegistry) string {
 		// pnpm asks for the abbreviated document unless it needs the
 		// full one.
 		doc := reg.document(name, !strings.Contains(r.Header.Get("Accept"), "install-v1"))
+		if doc == nil && (name == "pnpm" || strings.HasPrefix(name, "@pnpm/")) {
+			// pnpm itself, which pnpm records when the project pins it.
+			proxyNpmjs(w, r, name)
+			return
+		}
 		if doc == nil {
 			http.NotFound(w, r)
 			return
@@ -74,6 +80,25 @@ func serveRegistry(t *testing.T, reg *fakeRegistry) string {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return base
+}
+
+// proxyNpmjs answers with npmjs's document of name.
+func proxyNpmjs(w http.ResponseWriter, r *http.Request, name string) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://registry.npmjs.org/"+strings.Replace(url.PathEscape(name), "%40", "@", 1), nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	req.Header.Set("Accept", r.Header.Get("Accept"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
 }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -113,7 +138,7 @@ func recordScenario(t *testing.T, sc scenario, major int) {
 	reg := newFakeRegistry("", sc.registry...)
 	registry := serveRegistry(t, reg)
 	dir := t.TempDir()
-	writeFiles(t, dir, sc.files)
+	writeFiles(t, dir, sc.filesAt(sc.files, major))
 	out, ok := runPnpm(t, dir, registry, sc.pnpmVersion(major), "install")
 	if !ok {
 		t.Fatalf("pnpm install at stage 0:\n%s", out)
@@ -141,7 +166,7 @@ func recordScenario(t *testing.T, sc scenario, major int) {
 	}
 	copyLock("lock0." + m + ".yaml")
 	reg.stage = 1
-	writeFiles(t, dir, sc.after)
+	writeFiles(t, dir, sc.filesAt(sc.after, major))
 	cmd := sc.command
 	if cmd == nil {
 		cmd = []string{"install"}

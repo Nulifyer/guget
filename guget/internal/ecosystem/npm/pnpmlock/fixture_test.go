@@ -284,6 +284,20 @@ var oracleVersions = map[int]string{10: "10.34.10", 11: "11.29.1", 12: "12.30.1"
 // oracleMajors are the pnpm majors the scenarios are recorded with.
 var oracleMajors = []int{10, 11, 12}
 
+// pnpmPlaceholder in a scenario's files is the pnpm release it is
+// recorded with.
+const pnpmPlaceholder = "{{pnpm}}"
+
+// filesAt are files with the pnpm release of major in place of
+// pnpmPlaceholder.
+func (sc scenario) filesAt(files map[string]string, major int) map[string]string {
+	out := map[string]string{}
+	for k, v := range files {
+		out[k] = strings.ReplaceAll(v, pnpmPlaceholder, sc.pnpmVersion(major))
+	}
+	return out
+}
+
 // pnpmVersion is the pnpm release sc is recorded with under major.
 func (sc scenario) pnpmVersion(major int) string {
 	if sc.pnpm != "" && major == 10 {

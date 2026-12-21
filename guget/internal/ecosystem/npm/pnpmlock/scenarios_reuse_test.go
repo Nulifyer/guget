@@ -16,6 +16,16 @@ func init() {
 		pkg("zz", ver("1.0.0", "z", "^1.0.0", "d", "^1.0.0"), ver("1.1.0", "z", "^1.0.0").at(1)))
 	scenarios = append(scenarios,
 		scenario{
+			// The project pins pnpm, which pnpm 12 records in a document of
+			// its own.
+			name:     "pnpm-document",
+			registry: baseRegistry,
+			files: map[string]string{"package.json": `{"name":"app","version":"1.0.0","packageManager":"pnpm@` + pnpmPlaceholder +
+				`","dependencies":{"a":"^1.0.0"}}` + "\n"},
+			command: []string{"add", "c@1.1.0"},
+			pins:    map[string]string{"c": "1.1.0"},
+		},
+		scenario{
 			// Below the moved u: zz and b have newer versions, z a late
 			// deprecation, d a newer version a level down.
 			name:     "late-deprecation-deep-under-moved",

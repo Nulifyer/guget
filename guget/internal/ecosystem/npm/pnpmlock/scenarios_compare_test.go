@@ -93,7 +93,7 @@ func TestScenariosUnchanged(t *testing.T) {
 					t.Skipf("not recorded: %v", err)
 				}
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
-				res, err := Build(context.Background(), reg, input(t, lock, sc.files, nil, major, sc.pnpmVersion(major)))
+				res, err := Build(context.Background(), reg, input(t, lock, sc.filesAt(sc.files, major), nil, major, sc.pnpmVersion(major)))
 				if errors.Is(err, ErrUnsupported) {
 					t.Skipf("refused: %v", err)
 				}
@@ -126,10 +126,10 @@ func TestScenariosMatchPnpm(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					for k, v := range sc.files {
+					for k, v := range sc.filesAt(sc.files, major) {
 						files[k] = v
 					}
-					for k, v := range sc.after {
+					for k, v := range sc.filesAt(sc.after, major) {
 						if v == "" {
 							delete(files, k)
 						} else {
