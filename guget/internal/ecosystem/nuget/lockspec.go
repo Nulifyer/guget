@@ -649,6 +649,9 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 	if implicit != nil {
 		deps = append(deps, *implicit)
 	}
+	if inner.ItemsUnknown["ProjectReference"] {
+		return nil, "a ProjectReference needs MSBuild evaluation", nil
+	}
 	var seen []string
 	for _, ref := range inner.ProjectReferenceItems {
 		if ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown {

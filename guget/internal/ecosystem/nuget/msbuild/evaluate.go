@@ -252,7 +252,8 @@ type Evaluation struct {
 	FrameworkReferences    []NamedItem
 	PrunePackageReferences []NamedItem
 	// ItemsUnknown names the item types of FrameworkReferences and
-	// PrunePackageReferences that static evaluation could not decide.
+	// PrunePackageReferences that static evaluation could not decide, and
+	// "ProjectReference" when a project reference could not be expanded.
 	ItemsUnknown map[string]bool
 	UsesSDK      bool
 	// SDKs are the SDKs from NuGet packages whose files were read, in the

@@ -236,22 +236,16 @@ func (e *evaluator) identities(kind string, element *node, file, attribute strin
 	if kind == typeProjectRef {
 		note = e.reason
 	}
-	incomplete := func() {
-		if e.itemsIncomplete == nil {
-			e.itemsIncomplete = map[string]bool{}
-		}
-		e.itemsIncomplete[kind] = true
-	}
 	expanded := e.scope(file).expand(element.attrValue(attribute))
 	if !expanded.Known {
-		incomplete()
+		e.incomplete(kind)
 		note("%s %s %q in %s needs MSBuild evaluation", element.name, attribute, element.attrValue(attribute), filepath.Base(file))
 		return nil, false
 	}
 	ids := splitList(expanded.Text)
 	for _, id := range ids {
 		if strings.ContainsAny(id, "*?") {
-			incomplete()
+			e.incomplete(kind)
 			note("wildcard %s %q in %s needs MSBuild evaluation", element.name, id, filepath.Base(file))
 			return nil, false
 		}
@@ -263,6 +257,20 @@ func (e *evaluator) identities(kind string, element *node, file, attribute strin
 		}
 	}
 	return ids, true
+}
+
+// incomplete marks kind as holding items the item pass could not expand.
+func (e *evaluator) incomplete(kind string) {
+	if e.itemsIncomplete == nil {
+		e.itemsIncomplete = map[string]bool{}
+	}
+	e.itemsIncomplete[kind] = true
+	if kind == typeProjectRef {
+		if e.result.ItemsUnknown == nil {
+			e.result.ItemsUnknown = map[string]bool{}
+		}
+		e.result.ItemsUnknown["ProjectReference"] = true
+	}
 }
 
 func (e *evaluator) elementMetadata(element *node, file string, conditional bool) map[string]*metadata {
@@ -287,10 +295,7 @@ func (e *evaluator) elementMetadata(element *node, file string, conditional bool
 
 func (e *evaluator) includeItems(lists map[string][]*item, kind string, element *node, file string, conditional bool) {
 	if hasAttr(element, "Exclude") {
-		if e.itemsIncomplete == nil {
-			e.itemsIncomplete = map[string]bool{}
-		}
-		e.itemsIncomplete[kind] = true
+		e.incomplete(kind)
 		e.gap("%s Exclude in %s needs MSBuild evaluation", element.name, filepath.Base(file))
 	}
 	ids, ok := e.identities(kind, element, file, "Include")
