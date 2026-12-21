@@ -97,7 +97,11 @@ func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want
 	x := &lockIndex{stages: sc.stages[len(sc.stages)-1:]}
 	client := lockClient(t, x)
 	dir := filepath.Join(t.TempDir(), "demo")
-	manifest := filepath.Join(dir, "pyproject.toml")
+	input := sc.input
+	if input == "" {
+		input = "pyproject.toml"
+	}
+	manifest := filepath.Join(dir, input)
 	putFile(t, manifest, sc.manifest)
 	lockfile := filepath.Join(dir, lockName)
 	putFile(t, lockfile, string(lock0))

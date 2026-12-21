@@ -25,6 +25,10 @@ type lockScenario struct {
 	moves    []ecosystem.LockMove
 	// refuse is the writer's why, for a change it leaves to the tool.
 	refuse string
+	// input is the manifest's file name; "" is pyproject.toml.
+	input string
+	// compile is the pip-compile command line after the input, for pip-tools.
+	compile []string
 }
 
 const lockDemo = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\n"

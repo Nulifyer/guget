@@ -194,3 +194,45 @@ func TestRecordPDMLock(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordPipCompile runs pip-compile on each scenario's requirements.in,
+// then again after the edit, which keeps the pins the edit still allows.
+func TestRecordPipCompile(t *testing.T) {
+	oracleTool(t)
+	only := os.Getenv("GUGET_ORACLE_ONLY")
+	for _, sc := range pipScenarios() {
+		if only != "" && !strings.Contains(sc.name, only) {
+			continue
+		}
+		t.Run(sc.name, func(t *testing.T) {
+			x := &lockIndex{stages: sc.stages}
+			serveFixedIndex(t, x)
+			env := []string{"PIP_NO_CACHE_DIR=1", "PIP_DISABLE_PIP_VERSION_CHECK=1"}
+			dir := t.TempDir()
+			putFile(t, filepath.Join(dir, sc.input), sc.manifest)
+			argv := append(append([]string{"pip-compile"}, sc.compile...), sc.input)
+			if out, err := inOracle(dir, env, argv...); err != nil {
+				t.Fatalf("pip-compile: %v\n%s", err, out)
+			}
+			golden := lockGolden("pip-tools", sc.name)
+			os.RemoveAll(golden)
+			keep := func(to string) {
+				data, err := os.ReadFile(filepath.Join(dir, "requirements.txt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				putFile(t, filepath.Join(golden, to), string(data))
+			}
+			keep("lock0")
+			x.setStage(1)
+			putFile(t, filepath.Join(dir, sc.input), sc.after)
+			out, err := inOracle(dir, env, argv...)
+			t.Logf("%v: %s", argv, out)
+			if err != nil {
+				putFile(t, filepath.Join(golden, "error.txt"), out)
+				return
+			}
+			keep("lock1")
+		})
+	}
+}

@@ -16,7 +16,8 @@ import (
 
 // TestRealWorldLockWrite writes the lockfile of the project in
 // GUGET_REALWORLD_DIR against the live PyPI, as an edit would: the
-// manifest GUGET_REALWORLD_AFTER (a file) when set, and the moves in
+// manifest (GUGET_REALWORLD_MANIFEST, else pyproject.toml) becomes
+// GUGET_REALWORLD_AFTER (a file) when set, and the moves in
 // GUGET_REALWORLD_MOVES ("name==version" Refresh moves, "name=version"
 // pins, comma-separated). The lockfile is written in place.
 func TestRealWorldLockWrite(t *testing.T) {
@@ -25,7 +26,11 @@ func TestRealWorldLockWrite(t *testing.T) {
 		t.Skip("set GUGET_REALWORLD_DIR")
 	}
 	lockName := os.Getenv("GUGET_REALWORLD_LOCK")
-	manifest := filepath.Join(dir, "pyproject.toml")
+	input := os.Getenv("GUGET_REALWORLD_MANIFEST")
+	if input == "" {
+		input = "pyproject.toml"
+	}
+	manifest := filepath.Join(dir, input)
 	a := New(Options{Env: func(string) string { return "" }, Home: filepath.Join(dir, ".nohome"), SystemConfigDir: filepath.Join(dir, ".noetc"), GOOS: "linux"})
 	if _, warnings := a.Load(dir, []string{manifest}); len(warnings) > 0 {
 		t.Logf("warnings: %v", warnings)

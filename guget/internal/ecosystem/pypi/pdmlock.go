@@ -514,14 +514,18 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 func pdmPlainRequires(requires []string) []string {
 	var out []string
 	for _, r := range requires {
-		_, marker, _ := strings.Cut(r, ";")
-		m := strings.ReplaceAll(marker, " ", "")
-		if strings.Contains(m, "extra==") && !strings.Contains(m, "extra!=") && !strings.Contains(marker, " or ") && !strings.Contains(m, ")or") && !strings.Contains(m, "or(") {
-			continue
+		if !extraOnly(r) {
+			out = append(out, pdmRequireKey(r))
 		}
-		out = append(out, pdmRequireKey(r))
 	}
 	return out
+}
+
+// extraOnly reports whether only an extra brings requirement r in.
+func extraOnly(r string) bool {
+	_, marker, _ := strings.Cut(r, ";")
+	m := strings.ReplaceAll(marker, " ", "")
+	return strings.Contains(m, "extra==") && !strings.Contains(m, "extra!=") && !strings.Contains(marker, " or ") && !strings.Contains(m, ")or") && !strings.Contains(m, "or(")
 }
 
 // pdmRequireKey is a requirement as PDM writes it in dependencies: the

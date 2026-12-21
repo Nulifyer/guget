@@ -151,7 +151,7 @@ func rewriteSpec(spec, version string) (string, int, int, bool) {
 // (lockfileMove), which changes only the lockfile. Every other update is a
 // manifest edit (editVersion). It asks no index.
 //
-// When guget writes the project's lockfile itself (uv.lock), the update
+// When guget writes the project's lockfile itself (lockFormatOf), the update
 // also names what moves in it (Update.Lock): the tool's own move, or the
 // version a manifest edit writes. The tool's command stays the fallback
 // for a lockfile guget leaves to the tool.

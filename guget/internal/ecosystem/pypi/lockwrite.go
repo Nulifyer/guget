@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
@@ -34,7 +35,20 @@ var readFileOnDisk = os.ReadFile
 // WritesLock reports whether guget writes lockfile itself.
 func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile) }
 
-func writesLock(lockfile string) bool { return lockFormats[filepath.Base(lockfile)] != nil }
+func writesLock(lockfile string) bool { return lockFormatOf(lockfile) != nil }
+
+// lockFormatOf is lockfile's writer: by name, or pip-compile's for the
+// .txt file of a pip-tools .in file (Load).
+func lockFormatOf(lockfile string) lockFormat {
+	base := filepath.Base(lockfile)
+	if write := lockFormats[base]; write != nil {
+		return write
+	}
+	if in := strings.TrimSuffix(lockfile, ".txt") + ".in"; in != lockfile && isRequirementsName(filepath.Base(in)) && fileExists(in) {
+		return writePipCompiled
+	}
+	return nil
+}
 
 // nativeLock reports whether guget writes project's lockfile itself.
 func nativeLock(project ecosystem.Project) bool {
@@ -45,7 +59,7 @@ func nativeLock(project ecosystem.Project) bool {
 // (lockFormats). It never creates one: a lockfile that is not there is
 // left to the tool.
 func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
-	write := lockFormats[filepath.Base(lockfile)]
+	write := lockFormatOf(lockfile)
 	if write == nil {
 		return edit.Change{}, nil, false, filepath.Base(lockfile) + " is written by its tool", nil
 	}
