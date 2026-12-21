@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +208,39 @@ func TestCLINuGetUpdateWritesTheLockFileOfAReferencingProject(t *testing.T) {
 	}
 	if got, want := readFile(t, filepath.Join(root, "app", "packages.lock.json")), feed.dependentLock("1.5.0"); got != want {
 		t.Errorf("app/packages.lock.json:\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A removal from lib writes the lock file of app, which references lib,
+// too.
+func TestNuGetRemoveWritesTheLockFileOfAReferencingProject(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root, lib, _ := dependentWorkspace(t, feed)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+	var refs []ecoRef
+	for _, p := range m.eco.projects {
+		for i, d := range p.project.Dependencies {
+			if samePath(p.project.Manifest, lib) && d.Name == "Acme.A" {
+				refs = append(refs, ecoRef{project: p, index: i})
+			}
+		}
+	}
+	if len(refs) != 1 {
+		t.Fatalf("refs %d", len(refs))
+	}
+	plan, err := planEcoRemove(context.Background(), refs, m.eco.projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appLock := filepath.Join(root, "app", "packages.lock.json")
+	if !slices.Contains(plan.locked, appLock) || len(plan.lockLeft) > 0 {
+		t.Fatalf("locked %v, left %v", plan.locked, plan.lockLeft)
+	}
+	for _, c := range plan.changes {
+		if c.Path == appLock && strings.Contains(string(c.After), "Acme.A") {
+			t.Errorf("app/packages.lock.json keeps Acme.A:\n%s", c.After)
+		}
 	}
 }

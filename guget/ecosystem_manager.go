@@ -62,7 +62,8 @@ type ecoChangePlan struct {
 // adapters write, brought in line with the changes, with name moved to
 // version when it is not empty (an add's version). The lockfile of a
 // sharer that resolves a touched project's packages too
-// (Project.LockIncludes) is written as its restore resolves the changes,
+// (Project.LockIncludes, or References: NuGet's ProjectReference) is
+// written as its restore resolves the changes,
 // with nothing moved.
 func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) error {
 	if len(c.changes) == 0 {
@@ -76,7 +77,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 	targets := slices.Clone(c.touched)
 	for _, p := range c.sharers {
 		if !slices.Contains(targets, p) && slices.ContainsFunc(c.touched, func(t *ecoProject) bool {
-			return t.adapter == p.adapter && resolvesWith(p, t.project.Manifest, false)
+			return t.adapter == p.adapter && resolvesWith(p, t.project.Manifest, true)
 		}) {
 			targets = append(targets, p)
 		}
