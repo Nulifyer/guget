@@ -544,4 +544,96 @@ var scenarios = []scenario{
 		after: `{"name":"root","workspaces":["packages/*"],"dependencies":{"a":"^1.1.0","c":"^1.0.0"},"trustedDependencies":["c"]}`,
 		moves: [][2]string{{"a", "1.1.0"}},
 	},
+	{
+		name:     "bundle-unrelated-update",
+		registry: bundleRegistry(),
+		pkg:      `{"name":"app","dependencies":{"oxide":"^1.0.0","other":"^1.0.0","a":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"oxide":"^1.0.0","other":"^1.0.0","a":"^1.1.0"}}`,
+		moves:    [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:     "add-a-bundling-package",
+		registry: bundleRegistry(),
+		pkg:      `{"name":"app","dependencies":{"other":"^1.0.0","a":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"other":"^1.0.0","a":"^1.0.0","oxide":"^1.0.0"}}`,
+		moves:    [][2]string{{"oxide", "1.0.0"}},
+	},
+	{
+		name:     "bundling-package-moves",
+		registry: bundleRegistry(),
+		pkg:      `{"name":"app","dependencies":{"oxide":"1.0.0","other":"^1.0.0"}}`,
+		after:    `{"name":"app","dependencies":{"oxide":"^1.1.0","other":"^1.0.0"}}`,
+		moves:    [][2]string{{"oxide", "1.1.0"}},
+	},
+	{
+		name: "bundle-nests-a-conflict",
+		registry: []fakePackage{
+			pkg("wasm", v("1.0.0", 0).with("core", "^1.0.0", "lib", "^2.0.0").bundles("core", "lib")),
+			pkg("core", v("1.0.0", 0).with("lib", "^1.0.0")),
+			pkg("lib", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:   `{"name":"app","dependencies":{"wasm":"^1.0.0","lib":"^1.0.0","a":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"wasm":"^1.0.0","lib":"^1.0.0","a":"^1.1.0"}}`,
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name: "bundle-everything",
+		registry: []fakePackage{
+			pkg("wasm", func() fakeVersion { f := v("1.0.0", 0).with("core", "^1.0.0"); f.bundleAll = true; return f }()),
+			pkg("core", v("1.0.0", 0)),
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:   `{"name":"app","dependencies":{"wasm":"^1.0.0","a":"^1.0.0"}}`,
+		after: `{"name":"app","dependencies":{"wasm":"^1.0.0","a":"^1.1.0"}}`,
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name: "bundle-some-dependencies",
+		registry: []fakePackage{
+			pkg("wasm", v("1.0.0", 0).with("core", "^1.0.0", "lib", "^1.0.0").bundles("core")),
+			pkg("core", v("1.0.0", 0)),
+			pkg("lib", v("1.0.0", 0)),
+			pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:     `{"name":"app","dependencies":{"wasm":"^1.0.0","a":"^1.0.0"}}`,
+		after:   `{"name":"app","dependencies":{"wasm":"^1.0.0","a":"^1.1.0"}}`,
+		moves:   [][2]string{{"a", "1.1.0"}},
+		refused: "bundles some of its dependencies",
+	},
+	{
+		name: "add-a-package-bundling-some",
+		registry: []fakePackage{
+			pkg("wasm", v("1.0.0", 0).with("core", "^1.0.0", "lib", "^1.0.0").bundles("core")),
+			pkg("core", v("1.0.0", 0)),
+			pkg("lib", v("1.0.0", 0)),
+			pkg("a", v("1.0.0", 0)),
+		},
+		pkg:     `{"name":"app","dependencies":{"a":"^1.0.0"}}`,
+		after:   `{"name":"app","dependencies":{"a":"^1.0.0","wasm":"^1.0.0"}}`,
+		moves:   [][2]string{{"wasm", "1.0.0"}},
+		refused: "bundles some of its dependencies",
+	},
+}
+
+// bundleRegistry is shaped like tailwind's oxide: an optional wasm
+// build that bundles its runtime, whose helper has the runtime as peers,
+// next to copies of the same packages outside the bundle.
+func bundleRegistry() []fakePackage {
+	wasm := func(ver string, stage int) fakeVersion {
+		f := v(ver, stage).with("core", "^1.0.0", "rt", "^1.0.0", "helper", "^1.0.0", "lib", "^2.0.0").bundles("core", "rt", "helper", "lib")
+		f.cpu = []string{"wasm32"}
+		return f
+	}
+	return []fakePackage{
+		pkg("oxide", v("1.0.0", 0).optional("oxide-wasm", "1.0.0"), v("1.1.0", 0).optional("oxide-wasm", "1.1.0")),
+		pkg("oxide-wasm", wasm("1.0.0", 0), wasm("1.1.0", 0)),
+		pkg("core", v("1.0.0", 0).with("lib", "^2.0.0", "threads", "1.0.0"), v("1.2.0", 0).with("lib", "^2.0.0", "threads", "1.0.0")),
+		pkg("threads", v("1.0.0", 0).with("lib", "^2.0.0")),
+		pkg("rt", v("1.0.0", 0).with("lib", "^2.0.0")),
+		pkg("helper", v("1.0.0", 0).with("lib", "^2.0.0").peers("core", "^1.0.0", "rt", "^1.0.0")),
+		pkg("lib", v("2.0.0", 0), v("2.1.0", 0)),
+		pkg("other", v("1.0.0", 0).with("core", "1.0.0", "rt", "^1.0.0", "helper", "^1.0.0")),
+		pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+	}
 }

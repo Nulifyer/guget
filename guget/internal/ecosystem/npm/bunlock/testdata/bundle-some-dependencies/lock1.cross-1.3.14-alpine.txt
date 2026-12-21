@@ -1,0 +1,22 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.1.0",
+        "wasm": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.1.0", "http://registry.test/a/-/a-1.1.0.tgz", {}, "sha512-EbgsGONmWY3y7Ko7HQkGRS1fGTGmFsgsrSpFbi6svlNAXyfenBLkmCd9Hd3fUbQHZ4oRu2mvM5gabdJwUdAx+A=="],
+
+    "lib": ["lib@1.0.0", "http://registry.test/lib/-/lib-1.0.0.tgz", {}, "sha512-q/B3W0vfhFe64id5ZMtHbi95/RAAzR3Z/w7/la01NC+NaA6sMDhm716+IliJ61r/vWnSbq1Hib7FaSZyJavpyQ=="],
+
+    "wasm": ["wasm@1.0.0", "http://registry.test/wasm/-/wasm-1.0.0.tgz", { "dependencies": { "core": "^1.0.0", "lib": "^1.0.0" } }, "sha512-dBfN6Mr1fVdt0R2UgGpPnCrNh3JZlNJzd0jQh/bEd5YGqph18JcV7Fq1KZtif9t3ZwdniR1BIOZKBfhIGNqATg=="],
+
+    "wasm/core": ["core@1.0.0", "http://registry.test/core/-/core-1.0.0.tgz", { "bundled": true }, "sha512-eX1MnNrHyKJHP9u3siCCiZf2Pu0DwVoP1acLfZ5Z0UxlHPruH6RH3DeRo/ZY1OWtBplSQh/Tr+lo7KPIwuzq8A=="],
+  }
+}

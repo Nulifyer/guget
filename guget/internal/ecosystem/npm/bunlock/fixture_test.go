@@ -30,6 +30,7 @@ type fakeVersion struct {
 	shasumOnly      bool
 	stage           int
 	bundle          []string
+	bundleAll       bool
 }
 
 type fakePackage struct {
@@ -149,6 +150,9 @@ func (r *fakeRegistry) manifestJSON(p *fakePackage, v fakeVersion) ordered {
 	if v.bundle != nil {
 		m = append(m, [2]any{"bundleDependencies", v.bundle})
 	}
+	if v.bundleAll {
+		m = append(m, [2]any{"bundleDependencies", true})
+	}
 	if v.bin != nil {
 		m = append(m, [2]any{"bin", v.bin})
 	}
@@ -267,4 +271,9 @@ func kvPairs(kv []string) [][2]string {
 
 func pkg(name string, versions ...fakeVersion) fakePackage {
 	return fakePackage{name: name, versions: versions}
+}
+
+func (f fakeVersion) bundles(names ...string) fakeVersion {
+	f.bundle = names
+	return f
 }

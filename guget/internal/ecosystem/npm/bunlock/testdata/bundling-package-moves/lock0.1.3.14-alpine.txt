@@ -1,0 +1,40 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "other": "^1.0.0",
+        "oxide": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "core": ["core@1.0.0", "http://registry.test/core/-/core-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0", "threads": "1.0.0" } }, "sha512-eX1MnNrHyKJHP9u3siCCiZf2Pu0DwVoP1acLfZ5Z0UxlHPruH6RH3DeRo/ZY1OWtBplSQh/Tr+lo7KPIwuzq8A=="],
+
+    "helper": ["helper@1.0.0", "http://registry.test/helper/-/helper-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" }, "peerDependencies": { "core": "^1.0.0", "rt": "^1.0.0" } }, "sha512-gVK68XpRNvv9YKcAjwAF9ki9856+KWH0PxWLqk+i7B2Uzh432COdI3BrTiZGwv4NcmUIsVJYGjMlhQtkylv5zg=="],
+
+    "lib": ["lib@2.1.0", "http://registry.test/lib/-/lib-2.1.0.tgz", {}, "sha512-K423QRe8wpF+aMDWlF91ccY+Hh1OX3UnqpD8kcqDQ8B2/0HRUU+CaqgYRKSL2TyEY9VQsxNJbdn8U3xbntyiuA=="],
+
+    "other": ["other@1.0.0", "http://registry.test/other/-/other-1.0.0.tgz", { "dependencies": { "core": "1.0.0", "helper": "^1.0.0", "rt": "^1.0.0" } }, "sha512-BnYw1Xos1Acg8heIGNJdqa4TOW+hIR3WfyUj2mkF23oLrxHAfdH96Jc2xdjL4y1r/jcjsHgADAaHTYPTj5ZvBw=="],
+
+    "oxide": ["oxide@1.0.0", "http://registry.test/oxide/-/oxide-1.0.0.tgz", { "optionalDependencies": { "oxide-wasm": "1.0.0" } }, "sha512-7acb+10ytlZ5cyQNE+ygZ4dV8UjvKyj/jnr3AnNYkwbGT9Bs25N7BC0nBnyGk3U60JG58xKGT/dc6dL80KeArQ=="],
+
+    "oxide-wasm": ["oxide-wasm@1.0.0", "http://registry.test/oxide-wasm/-/oxide-wasm-1.0.0.tgz", { "dependencies": { "core": "^1.0.0", "helper": "^1.0.0", "lib": "^2.0.0", "rt": "^1.0.0" }, "cpu": "none" }, "sha512-Byv+tQucSxg2fj/5kNbGMWoA+fZRD8l6ARCzsedb2LFu8KRFxWdq/R1P0iGOo6wJYavckeNRzdtTNVlyYrGNKg=="],
+
+    "rt": ["rt@1.0.0", "http://registry.test/rt/-/rt-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" } }, "sha512-V9eueEWX25gfzZqvJWt8tOZU5XO3K3PRCm/zdc9h96QZOUUsY49hhlOYA+quzfKj6SrwpH6yQ7FHw4oIpkws6g=="],
+
+    "threads": ["threads@1.0.0", "http://registry.test/threads/-/threads-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" } }, "sha512-fisBAD7S9ys0ZRrh+LR2G2j9TkuWXCkpNI2YcAFST7ccU/MRjv7EMmKwJR/lNpSPnSwBKic4F+RKDwLNjiOC7g=="],
+
+    "oxide-wasm/core": ["core@1.0.0", "http://registry.test/core/-/core-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0", "threads": "1.0.0" }, "bundled": true }, "sha512-eX1MnNrHyKJHP9u3siCCiZf2Pu0DwVoP1acLfZ5Z0UxlHPruH6RH3DeRo/ZY1OWtBplSQh/Tr+lo7KPIwuzq8A=="],
+
+    "oxide-wasm/helper": ["helper@1.0.0", "http://registry.test/helper/-/helper-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" }, "peerDependencies": { "core": "^1.0.0", "rt": "^1.0.0" }, "bundled": true }, "sha512-gVK68XpRNvv9YKcAjwAF9ki9856+KWH0PxWLqk+i7B2Uzh432COdI3BrTiZGwv4NcmUIsVJYGjMlhQtkylv5zg=="],
+
+    "oxide-wasm/lib": ["lib@2.1.0", "http://registry.test/lib/-/lib-2.1.0.tgz", { "bundled": true }, "sha512-K423QRe8wpF+aMDWlF91ccY+Hh1OX3UnqpD8kcqDQ8B2/0HRUU+CaqgYRKSL2TyEY9VQsxNJbdn8U3xbntyiuA=="],
+
+    "oxide-wasm/rt": ["rt@1.0.0", "http://registry.test/rt/-/rt-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" }, "bundled": true }, "sha512-V9eueEWX25gfzZqvJWt8tOZU5XO3K3PRCm/zdc9h96QZOUUsY49hhlOYA+quzfKj6SrwpH6yQ7FHw4oIpkws6g=="],
+
+    "oxide-wasm/threads": ["threads@1.0.0", "http://registry.test/threads/-/threads-1.0.0.tgz", { "dependencies": { "lib": "^2.0.0" } }, "sha512-fisBAD7S9ys0ZRrh+LR2G2j9TkuWXCkpNI2YcAFST7ccU/MRjv7EMmKwJR/lNpSPnSwBKic4F+RKDwLNjiOC7g=="],
+  }
+}

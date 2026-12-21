@@ -32,6 +32,9 @@ func (r row) target() *node { return r.owner.res[r.index] }
 type fill struct {
 	tree int
 	row  row
+	// hoistRoot is the highest folder the subtree's rows may go to: the
+	// root's, or the folder of the package that bundles them.
+	hoistRoot int
 }
 
 type hoister struct {
@@ -63,7 +66,7 @@ func sortedRows(n *node) []row {
 // subtree is bun's processSubtree: it opens the folder of the package
 // that edge places in parent and places each of its dependencies there
 // or higher up.
-func (h *hoister) subtree(parent int, edge *row) {
+func (h *hoister) subtree(parent int, edge *row, hoistRoot int) {
 	var pkg *node
 	t := &tree{id: len(h.trees), parent: parent, placed: map[string]row{}}
 	if edge == nil {
@@ -104,7 +107,14 @@ func (h *hoister) subtree(parent int, edge *row) {
 		if target == nil {
 			continue
 		}
-		at, ok := h.hoist(t.id, r, n, true)
+		// A bundled dependency stays in its bundler's folder, and its own
+		// dependencies go no higher.
+		bundled := r.dep().Behavior&Bundled != 0
+		at, ok, root := t.id, true, t.id
+		if !bundled {
+			at, ok = h.hoist(t.id, r, n, true, hoistRoot)
+			root = hoistRoot
+		}
 		if !ok {
 			continue
 		}
@@ -117,7 +127,7 @@ func (h *hoister) subtree(parent int, edge *row) {
 			dest.placed[r.dep().Name] = r
 		}
 		if len(target.deps) > 0 {
-			h.queue = append(h.queue, fill{at, r})
+			h.queue = append(h.queue, fill{at, r, root})
 		}
 	}
 	if len(t.rows) == 0 && t.id == len(h.trees)-1 {
@@ -127,11 +137,11 @@ func (h *hoister) subtree(parent int, edge *row) {
 
 const dependencyLoop = -1
 
-// hoist is bun's hoistDependency without peer probes and bundles: the folder
+// hoist is bun's hoistDependency without peer probes: the folder
 // to place row in (ok), or none when the name is already there with the
 // same package. A folder with another package of the name stops the walk
 // up, and the row stays in its own package's folder.
-func (h *hoister) hoist(self int, r row, owner *node, asDefined bool) (int, bool) {
+func (h *hoister) hoist(self int, r row, owner *node, asDefined bool, hoistRoot int) (int, bool) {
 	t := h.trees[self]
 	name := r.dep().Name
 	if placed, ok := t.placed[name]; ok {
@@ -149,11 +159,15 @@ func (h *hoister) hoist(self int, r row, owner *node, asDefined bool) (int, bool
 		}
 		return dependencyLoop, true
 	}
-	if t.parent >= 0 {
-		at, ok := h.hoist(t.parent, r, owner, false)
+	if t.parent >= 0 && self != hoistRoot {
+		at, ok := h.hoist(t.parent, r, owner, false, hoistRoot)
 		if !asDefined || at != dependencyLoop {
 			return at, ok
 		}
+	}
+	// A bundle does not hold a copy of the package that bundles it.
+	if self == hoistRoot && t.owner != nil && t.owner.res[t.index] == r.target() && t.owner.deps[t.index].Name == name {
+		return 0, false
 	}
 	return self, true
 }
@@ -163,12 +177,12 @@ func (h *hoister) hoist(self int, r row, owner *node, asDefined bool) (int, bool
 // name.
 func (g *graph) hoist(out *Lockfile) (*hoister, error) {
 	h := &hoister{root: g.root}
-	h.subtree(-1, nil)
+	h.subtree(-1, nil, 0)
 	for len(h.queue) > 0 {
 		f := h.queue[0]
 		h.queue = h.queue[1:]
 		r := f.row
-		h.subtree(f.tree, &r)
+		h.subtree(f.tree, &r, f.hoistRoot)
 	}
 	trees := slices.Clone(h.trees)
 	slices.SortStableFunc(trees, func(a, b *tree) int {
@@ -190,6 +204,9 @@ func (g *graph) hoist(out *Lockfile) (*hoister, error) {
 			}
 			out.Keys = append(out.Keys, key)
 			out.Packages[key] = r.target().pkg
+			if r.dep().Behavior&Bundled != 0 {
+				out.Bundled[key] = true
+			}
 		}
 	}
 	return h, nil

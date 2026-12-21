@@ -76,6 +76,10 @@ func TestScenariosRoundTrip(t *testing.T) {
 			for _, rec := range recordings(t, sc) {
 				reg := newFakeRegistry("http://registry.test/", sc.registry...)
 				res, err := Build(context.Background(), reg, Input{Lock: []byte(rec.lock0), Root: []byte(sc.pkg), Members: members(sc, false), Release: rec.release})
+				// A lockfile refused as it loads is refused unchanged too.
+				if refused := sc.refusal(rec.release); errors.Is(err, ErrUnsupported) && refused != "" && strings.Contains(err.Error(), refused) {
+					continue
+				}
 				if err != nil {
 					t.Fatalf("%s: %v", rec.tag, err)
 				}

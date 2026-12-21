@@ -185,8 +185,9 @@ func sortedDeps(deps []Dep) []Dep {
 	return out
 }
 
-// infoJSON is bun's one-line package info object.
-func (info Info) json() string {
+// infoJSON is bun's one-line package info object, of a package its
+// dependent bundles when bundled.
+func (info Info) json(bundled bool) string {
 	var w strings.Builder
 	w.WriteString("{")
 	any := false
@@ -238,6 +239,9 @@ func (info Info) json() string {
 		}
 		any = true
 		w.WriteString(s)
+	}
+	if bundled {
+		key(` "bundled": true`)
 	}
 	if info.OS != osAll {
 		key(` "os": ` + osSet.json(info.OS))
@@ -382,11 +386,11 @@ func (w *writer) workspaceBin(bin any) {
 	}
 }
 
-func (p *Package) json() string {
+func (p *Package) json(bundled bool) string {
 	if p.Workspace {
 		return `["` + p.Name + "@workspace:" + p.Version + `"]`
 	}
-	return `["` + p.Name + "@" + p.Version + `", ` + q(p.URL) + ", " + p.Info.json() + ", " + q(p.Integrity) + "]"
+	return `["` + p.Name + "@" + p.Version + `", ` + q(p.URL) + ", " + p.Info.json(bundled) + ", " + q(p.Integrity) + "]"
 }
 
 // Write prints l as bun's Stringifier does.
@@ -435,7 +439,7 @@ func (l *Lockfile) Write() []byte {
 			w.s(",\n\n")
 			w.writeIndent()
 		}
-		w.s(q(key) + ": " + l.Packages[key].json())
+		w.s(q(key) + ": " + l.Packages[key].json(l.Bundled[key]))
 	}
 	if len(l.Keys) > 0 {
 		w.s(",\n")

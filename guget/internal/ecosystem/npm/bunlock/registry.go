@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/npm/arbor"
@@ -34,8 +35,8 @@ type Manifest struct {
 	Tarball   string
 	Integrity string
 	Info      Info
-	// Bundled marks a version that bundles dependencies; the writer
-	// refuses it.
+	// Bundled marks a version that bundles dependencies, whose
+	// dependencies carry the Bundled bit.
 	Bundled bool
 }
 
@@ -105,11 +106,20 @@ func parseManifest(ver string, o *arbor.Object) (*Manifest, error) {
 	case bool:
 		m.Deprecated = d
 	}
-	if b := o.Get("bundleDependencies"); b != nil && b != false {
-		m.Bundled = true
+	// bun reads bundleDependencies, else bundledDependencies: true
+	// bundles every dependency, a list the ones it names.
+	bundle := o.Get("bundleDependencies")
+	if bundle == nil {
+		bundle = o.Get("bundledDependencies")
 	}
-	if b := o.Get("bundledDependencies"); b != nil && b != false {
-		m.Bundled = true
+	bundleAll := bundle == true
+	var bundleNames []string
+	if list, ok := bundle.([]any); ok {
+		for _, e := range list {
+			if s, ok := e.(string); ok {
+				bundleNames = append(bundleNames, s)
+			}
+		}
 	}
 	info := &m.Info
 	info.OS, info.CPU = osAll, cpuAll
@@ -193,6 +203,12 @@ func parseManifest(ver string, o *arbor.Object) (*Manifest, error) {
 	}
 	for _, k := range metaOnly {
 		add(k, "*", Peer|Optional)
+	}
+	for i, d := range info.Deps {
+		if bundleAll || slices.Contains(bundleNames, d.Name) {
+			info.Deps[i].Behavior |= Bundled
+			m.Bundled = true
+		}
 	}
 	return m, nil
 }

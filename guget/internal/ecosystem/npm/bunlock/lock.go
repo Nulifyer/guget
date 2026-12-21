@@ -35,6 +35,9 @@ const (
 	Dev       Behavior = 1 << 3
 	Peer      Behavior = 1 << 4
 	Workspace Behavior = 1 << 5
+	// Bundled marks a dependency its package ships inside its tarball;
+	// it orders as its other bits do.
+	Bundled Behavior = 1 << 6
 )
 
 func (b Behavior) isOptionalPeer() bool { return b&Peer != 0 && b&Optional != 0 }
@@ -42,6 +45,10 @@ func (b Behavior) isOptionalPeer() bool { return b&Peer != 0 && b&Optional != 0 
 // cmpBehavior is bun's order for hoisting a package's dependencies:
 // workspaces, then dev, optional, prod, peer.
 func cmpBehavior(l, r Behavior) int {
+	if l == r {
+		return 0
+	}
+	l, r = l&^Bundled, r&^Bundled
 	if l == r {
 		return 0
 	}
@@ -130,6 +137,8 @@ type Lockfile struct {
 	// each holds.
 	Keys     []string
 	Packages map[string]*Package
+	// Bundled are the keys of packages their dependent bundles.
+	Bundled map[string]bool
 }
 
 // stripTrailingCommas removes commas that directly precede a closing
@@ -202,7 +211,7 @@ func Parse(data []byte) (*Lockfile, error) {
 	if !ok {
 		return nil, errors.New("bun.lock is not an object")
 	}
-	l := &Lockfile{Packages: map[string]*Package{}}
+	l := &Lockfile{Packages: map[string]*Package{}, Bundled: map[string]bool{}}
 	for _, key := range doc.Keys() {
 		switch key {
 		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies":
@@ -250,9 +259,12 @@ func Parse(data []byte) (*Lockfile, error) {
 		if !ok {
 			return nil, fmt.Errorf("bun.lock: package %s is not an array", key)
 		}
-		p, err := parsePackage(key, arr)
+		p, bundled, err := parsePackage(key, arr)
 		if err != nil {
 			return nil, err
+		}
+		if bundled {
+			l.Bundled[key] = true
 		}
 		l.Keys = append(l.Keys, key)
 		l.Packages[key] = p
@@ -376,48 +388,52 @@ func splitID(id string) (name, res string, ok bool) {
 	return id[:at], id[at+1:], true
 }
 
-func parsePackage(key string, arr []any) (*Package, error) {
+// parsePackage reads one entry of the packages object, and whether its
+// key's dependent bundles it.
+func parsePackage(key string, arr []any) (*Package, bool, error) {
 	if len(arr) == 0 {
-		return nil, fmt.Errorf("bun.lock: package %s is empty", key)
+		return nil, false, fmt.Errorf("bun.lock: package %s is empty", key)
 	}
 	id, _ := arr[0].(string)
 	name, res, ok := splitID(id)
 	if !ok {
-		return nil, fmt.Errorf("bun.lock: package %s has no name@version", key)
+		return nil, false, fmt.Errorf("bun.lock: package %s has no name@version", key)
 	}
 	p := &Package{Name: name}
 	if path, ok := strings.CutPrefix(res, "workspace:"); ok {
 		if len(arr) != 1 {
-			return nil, unsupported("workspace package %s has more than its path", key)
+			return nil, false, unsupported("workspace package %s has more than its path", key)
 		}
 		p.Workspace, p.Version = true, path
-		return p, nil
+		return p, false, nil
 	}
 	for _, prefix := range []string{"file:", "link:", "git+", "github:", "root:", "http:", "https:"} {
 		if strings.HasPrefix(res, prefix) {
-			return nil, unsupported("%s is not from a registry (%s)", key, id)
+			return nil, false, unsupported("%s is not from a registry (%s)", key, id)
 		}
 	}
 	if len(arr) != 4 {
-		return nil, unsupported("%s is not from a registry (%s)", key, id)
+		return nil, false, unsupported("%s is not from a registry (%s)", key, id)
 	}
 	p.Version = res
 	url, ok1 := arr[1].(string)
 	info, ok2 := arr[2].(*arbor.Object)
 	integrity, ok3 := arr[3].(string)
 	if !ok1 || !ok2 || !ok3 {
-		return nil, fmt.Errorf("bun.lock: package %s is malformed", key)
+		return nil, false, fmt.Errorf("bun.lock: package %s is malformed", key)
 	}
 	p.URL, p.Integrity = url, integrity
 	var err error
-	if p.Info, err = parseInfo(key, info); err != nil {
-		return nil, err
+	var bundled bool
+	if p.Info, bundled, err = parseInfo(key, info); err != nil {
+		return nil, false, err
 	}
-	return p, nil
+	return p, bundled, nil
 }
 
-func parseInfo(key string, o *arbor.Object) (Info, error) {
-	var info Info
+// parseInfo reads a package's info object, and whether it says the
+// package is bundled.
+func parseInfo(key string, o *arbor.Object) (info Info, bundled bool, err error) {
 	var optionalPeers []string
 	info.OS, info.CPU = osAll, cpuAll
 	for _, k := range o.Keys() {
@@ -425,7 +441,7 @@ func parseInfo(key string, o *arbor.Object) (Info, error) {
 		case "dependencies", "optionalDependencies", "peerDependencies":
 			deps, err := stringMap(o.Obj(k))
 			if err != nil {
-				return info, fmt.Errorf("bun.lock: %s %s: %w", key, k, err)
+				return info, false, fmt.Errorf("bun.lock: %s %s: %w", key, k, err)
 			}
 			for _, d := range deps {
 				info.Deps = append(info.Deps, Dep{Name: d[0], Range: d[1], Behavior: groupBehavior(k)})
@@ -433,19 +449,19 @@ func parseInfo(key string, o *arbor.Object) (Info, error) {
 		case "optionalPeers":
 			names, err := stringList(o.Get(k))
 			if err != nil {
-				return info, err
+				return info, false, err
 			}
 			optionalPeers = names
 		case "os":
 			m, err := parseNegatable(o.Get(k), osNames)
 			if err != nil {
-				return info, fmt.Errorf("bun.lock: %s os: %w", key, err)
+				return info, false, fmt.Errorf("bun.lock: %s os: %w", key, err)
 			}
 			info.OS = m
 		case "cpu":
 			m, err := parseNegatable(o.Get(k), cpuNames)
 			if err != nil {
-				return info, fmt.Errorf("bun.lock: %s cpu: %w", key, err)
+				return info, false, fmt.Errorf("bun.lock: %s cpu: %w", key, err)
 			}
 			info.CPU = m
 		case "libc":
@@ -456,31 +472,34 @@ func parseInfo(key string, o *arbor.Object) (Info, error) {
 				}
 			}
 			if info.Libc == 0 {
-				return info, fmt.Errorf("bun.lock: %s libc %q", key, s)
+				return info, false, fmt.Errorf("bun.lock: %s libc %q", key, s)
 			}
 		case "hasInstallScript":
 			info.HasInstallScript = o.Bool(k)
 		case "bin":
 			b, err := parseBin(o.Get(k))
 			if err != nil {
-				return info, fmt.Errorf("bun.lock: %s bin: %w", key, err)
+				return info, false, fmt.Errorf("bun.lock: %s bin: %w", key, err)
 			}
 			info.Bin = b
 		case "binDir":
 			s, ok := o.Get(k).(string)
 			if !ok {
-				return info, fmt.Errorf("bun.lock: %s binDir is not a string", key)
+				return info, false, fmt.Errorf("bun.lock: %s binDir is not a string", key)
 			}
 			info.Bin = Bin{Dir: s, set: true}
 		case "bundled":
-			return info, unsupported("%s is bundled in its dependent", key)
+			if o.Get(k) != true {
+				return info, false, fmt.Errorf("bun.lock: %s bundled is not true", key)
+			}
+			bundled = true
 		default:
-			return info, unsupported("%s has %s", key, k)
+			return info, false, unsupported("%s has %s", key, k)
 		}
 	}
 	markOptionalPeers(info.Deps, optionalPeers)
 	slices.SortStableFunc(info.Deps, func(a, b Dep) int { return strings.Compare(a.Name, b.Name) })
-	return info, nil
+	return info, bundled, nil
 }
 
 func parseBin(v any) (Bin, error) {

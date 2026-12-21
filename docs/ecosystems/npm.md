@@ -602,7 +602,8 @@ lockfile is written only when both releases write the same. Guget leaves
 - a peer whose name has more than one copy in the tree, or none for a new
   package's peer;
 - a peer dependency that `package.json` adds or changes;
-- `overrides`, patches, catalogs, or bundled dependencies;
+- `overrides`, patches, catalogs, or bundled dependencies in `package.json`;
+- a package that bundles only some of its dependencies, or bundles a peer;
 - git, file, or tarball dependencies;
 - a release-age gate that holds a version back;
 - `bunfig.toml` install settings that change resolution;

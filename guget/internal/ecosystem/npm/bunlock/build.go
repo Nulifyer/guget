@@ -188,6 +188,9 @@ func load(l *Lockfile) (*graph, error) {
 			return nil, unsupported("workspace %s has no package entry", path)
 		}
 	}
+	if err := markBundled(l, keys); err != nil {
+		return nil, err
+	}
 	g.root = &node{ws: wsByPath[""], deps: wsByPath[""].Deps, loaded: true}
 	for _, w := range l.Workspaces {
 		if w.Path != "" {
@@ -232,6 +235,72 @@ func load(l *Lockfile) (*graph, error) {
 		}
 	}
 	return g, nil
+}
+
+// markBundled marks the dependencies a package bundles: those whose
+// package bun.lock keys under the package's own key as bundled.
+func markBundled(l *Lockfile, keys map[string]*node) error {
+	bundles := map[*node][]string{}
+	for _, key := range l.Keys {
+		if !l.Bundled[key] {
+			continue
+		}
+		parent := keys[parentKey(key)]
+		if parent == nil || parentKey(key) == "" {
+			return unsupported("%s is bundled by no package", key)
+		}
+		bundles[parent] = append(bundles[parent], key[len(parentKey(key))+1:])
+	}
+	// Each placement of a package bundles the same.
+	seen := map[*node]string{}
+	for _, key := range l.Keys {
+		n := keys[key]
+		if n.pkg.Workspace {
+			continue
+		}
+		var names []string
+		for _, d := range n.deps {
+			if l.Bundled[key+"/"+d.Name] {
+				names = append(names, d.Name)
+			}
+		}
+		sig := strings.Join(names, " ")
+		if was, ok := seen[n]; ok && was != sig {
+			return unsupported("%s bundles differently at %s", n.label(), key)
+		}
+		seen[n] = sig
+	}
+	for n, names := range bundles {
+		for _, name := range names {
+			if !slices.ContainsFunc(n.deps, func(d Dep) bool { return d.Name == name }) {
+				return unsupported("%s bundles %s, which it does not depend on", n.label(), name)
+			}
+		}
+		for i := range n.deps {
+			if slices.Contains(names, n.deps[i].Name) {
+				n.deps[i].Behavior |= Bundled
+			}
+		}
+		if err := closedBundle(n.label(), n.deps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// closedBundle refuses a bundle other packages could reach into: guget
+// writes a package that bundles all its dependencies but optional peers,
+// and bundles no peer.
+func closedBundle(label string, deps []Dep) error {
+	for _, d := range deps {
+		switch {
+		case d.Behavior&Bundled != 0 && d.Behavior&Peer != 0:
+			return unsupported("%s bundles its peer %s", label, d.Name)
+		case d.Behavior&Bundled == 0 && !d.Behavior.isOptionalPeer():
+			return unsupported("%s bundles some of its dependencies", label)
+		}
+	}
+	return nil
 }
 
 func (n *node) label() string {
@@ -407,7 +476,9 @@ func (g *graph) resolve(ctx context.Context, owner *node, d Dep) (*node, error) 
 		}
 	}
 	if m.Bundled {
-		return nil, unsupported("%s@%s bundles dependencies", d.Name, m.Version)
+		if err := closedBundle(d.Name+"@"+m.Version, m.Info.Deps); err != nil {
+			return nil, err
+		}
 	}
 	url := m.Tarball
 	if under(url, npmRegistry) {
@@ -805,7 +876,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 
-	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}}
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}}
 	h, err := g.hoist(out)
 	if err != nil {
 		return nil, err
@@ -920,30 +991,37 @@ func (g *graph) highestSatisfying(d Dep) *node {
 // if they had no peers; with more, which copy a package keeps decides
 // where it goes.
 func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
-	copies := map[string][]string{}
+	// Copies count within a bundle, which hoists apart from the rest:
+	// by scope (the bundler's key, or "" for the top) and name.
+	copies := map[[2]string][]string{}
 	for _, key := range l.Keys {
-		copies[l.Packages[key].Name] = append(copies[l.Packages[key].Name], key)
+		k := [2]string{bundleScope(l, key), l.Packages[key].Name}
+		copies[k] = append(copies[k], key)
 	}
-	check := func(n *node) error {
+	check := func(n *node, scope string) error {
+		top := ""
+		if scope != "" {
+			top = scope + "/"
+		}
 		for _, d := range n.deps {
 			if d.Behavior&Peer == 0 {
 				continue
 			}
-			keys := copies[d.Name]
+			keys := copies[[2]string{scope, d.Name}]
 			if len(keys) == 0 && d.Behavior.isOptionalPeer() {
 				continue
 			}
-			if len(keys) != 1 || keys[0] != d.Name || l.Packages[d.Name].Workspace {
+			if len(keys) != 1 || keys[0] != top+d.Name || l.Packages[keys[0]].Workspace {
 				return unsupported("%s's peer %s has %d copies", n.label(), d.Name, len(keys))
 			}
 		}
 		return nil
 	}
-	if err := check(g.root); err != nil {
+	if err := check(g.root, ""); err != nil {
 		return err
 	}
 	for _, m := range g.memberList() {
-		if err := check(m); err != nil {
+		if err := check(m, ""); err != nil {
 			return err
 		}
 	}
@@ -962,7 +1040,7 @@ func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
 	}
 	for _, key := range l.Keys {
 		n := g.byID[l.Packages[key].id()]
-		if err := check(n); err != nil {
+		if err := check(n, bundleScope(l, key)); err != nil {
 			return err
 		}
 		mark(n)
@@ -976,6 +1054,21 @@ func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
 		}
 	}
 	return nil
+}
+
+// bundleScope is the key of the package whose bundle holds key, or ""
+// for none.
+func bundleScope(l *Lockfile, key string) string {
+	for k := key; ; {
+		p := parentKey(k)
+		if p == "" {
+			return ""
+		}
+		if l.Bundled[k] {
+			return p
+		}
+		k = p
+	}
 }
 
 // held lists pins whose name a project's dependency does not resolve to.
