@@ -82,12 +82,10 @@ func parseSpec(name, spec string) parsedSpec {
 func (p parsedSpec) registry() bool { return p.kind == specRange || p.kind == specTag }
 
 // depValid is Arborist's depValid: whether child meets spec, asked by
-// requestor.
+// requestor. An alias (npm:name@range) is met by its range alone: npm
+// does not compare the package's name.
 func depValid(child *Node, spec string, requestor *Node) bool {
 	p := parseSpec(child.Name, spec)
-	if p.alias && child.PackageName() != p.name {
-		return false
-	}
 	switch p.kind {
 	case specRange:
 		if p.fetch == "*" {

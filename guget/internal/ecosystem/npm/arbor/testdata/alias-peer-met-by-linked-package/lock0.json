@@ -1,0 +1,48 @@
+{
+  "name": "root",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "root",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ],
+      "devDependencies": {
+        "@t/native": "file:./packages/ts",
+        "par": "^1.0.0"
+      }
+    },
+    "node_modules/@t/native": {
+      "resolved": "packages/ts",
+      "link": true
+    },
+    "node_modules/@t/ts": {
+      "resolved": "packages/ts",
+      "link": true
+    },
+    "node_modules/est": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/est/-/est-1.0.0.tgz",
+      "integrity": "sha512-Tb9XEnX/9o4YVdo9XfComIPNdiGv/j0I649+5/jS0943Ov4U3YAtbo+ECjbB8XJO6KPbAV9P+wP2s/8DVPiy9g==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/par": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/par/-/par-1.0.0.tgz",
+      "integrity": "sha512-imSVizGEkQc7V9e3CXXny4cYJjU4JsJV6s6wupgFAcMHlP4w1Duwz7lkk7nx8+zG9O3V/oPryQy3dq2mJZgwAw==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "est": "^1.0.0"
+      }
+    },
+    "packages/ts": {
+      "name": "@t/ts",
+      "version": "1.0.0"
+    }
+  }
+}

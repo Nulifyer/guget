@@ -1,0 +1,79 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "devDependencies": {
+        "tse": "^1.0.0",
+        "type-utils": "^1.0.0",
+        "utils": "^1.0.0"
+      }
+    },
+    "node_modules/estree": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/estree/-/estree-1.1.0.tgz",
+      "integrity": "sha512-Ub8vddMSr5GJy5k+DFCIh2fG2hCv0NZwC33AHKYMY+C/vGeC/pux1yYa4kHhTAOD3uLF03sdtH2G3sQITaqTqg==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/parser": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/parser/-/parser-1.1.0.tgz",
+      "integrity": "sha512-AddQPaIpc45oqawWAK9fGgvCFkrD+CmKhsMdHuknLK4TdEOwzqR39GnhNd8TbdRzzwikm+EyF8YBQNRAXjcb+w==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.1.0"
+      }
+    },
+    "node_modules/plugin": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/plugin/-/plugin-1.1.0.tgz",
+      "integrity": "sha512-Pz49beKtT5CZqb/k1XULU01lvVhnU7PdsV4BCox4+2oonQ/6xuJM73QquUWlUboFGPrBOP56oO4yHLVnupJ4SQ==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "type-utils": "1.1.0",
+        "utils": "1.1.0"
+      }
+    },
+    "node_modules/tse": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/tse/-/tse-1.1.0.tgz",
+      "integrity": "sha512-OKsZcUDMjuucYkjA/Z02gaGs9TdwVDkMiu/CtgLG43ezyDSTuyY/35PekL/snx3WqetPGcRmQS6wxbNzxTeiEw==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.1.0",
+        "parser": "1.1.0",
+        "plugin": "1.1.0",
+        "utils": "1.1.0"
+      }
+    },
+    "node_modules/type-utils": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/type-utils/-/type-utils-1.1.0.tgz",
+      "integrity": "sha512-kgHInGax2l8bCKhbXd1Koi5foDifIdjz8ne4XpjGsQ6clHQB9HtAxjJe9KItVq5QlYqwe4qWw8dsvEawQOkRgA==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.1.0",
+        "utils": "1.1.0"
+      }
+    },
+    "node_modules/utils": {
+      "version": "1.1.0",
+      "resolved": "http://registry.test/utils/-/utils-1.1.0.tgz",
+      "integrity": "sha512-FTd+Py7GB+OVlawwz/0PivsHmu3dsGN8Ftbff2jwBVuqmnjlJxIo+0Vfi1NPgyTLT8DPrESnSILZUxQoIKAX8A==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.1.0"
+      }
+    }
+  }
+}

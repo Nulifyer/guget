@@ -22,6 +22,48 @@ func (f fakeVersion) devs(deps ...string) fakeVersion {
 
 var moreScenarios = []scenario{
 	{
+		name: "pinned-family-update-hoists",
+		registry: []fakePackage{
+			pkg("tse", v("1.0.0", 0).with("plugin", "1.0.0", "parser", "1.0.0", "estree", "1.0.0", "utils", "1.0.0"),
+				v("1.1.0", 1).with("plugin", "1.1.0", "parser", "1.1.0", "estree", "1.1.0", "utils", "1.1.0")),
+			pkg("plugin", v("1.0.0", 0).with("type-utils", "1.0.0", "utils", "1.0.0"), v("1.1.0", 1).with("type-utils", "1.1.0", "utils", "1.1.0")),
+			pkg("parser", v("1.0.0", 0).with("estree", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0")),
+			pkg("type-utils", v("1.0.0", 0).with("estree", "1.0.0", "utils", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0", "utils", "1.1.0")),
+			pkg("utils", v("1.0.0", 0).with("estree", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0")),
+			pkg("estree", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","devDependencies":{"tse":"^1.0.0","type-utils":"^1.0.0","utils":"^1.0.0"}}`,
+		update: []string{"tse"},
+	},
+	{
+		name: "pinned-family-update-hoists-nested-dep",
+		registry: []fakePackage{
+			pkg("tse", v("1.0.0", 0).with("plugin", "1.0.0", "parser", "1.0.0", "estree", "1.0.0", "utils", "1.0.0"),
+				v("1.1.0", 1).with("plugin", "1.1.0", "parser", "1.1.0", "estree", "1.1.0", "utils", "1.1.0")),
+			pkg("plugin", v("1.0.0", 0).with("type-utils", "1.0.0", "utils", "1.0.0"), v("1.1.0", 1).with("type-utils", "1.1.0", "utils", "1.1.0")),
+			pkg("parser", v("1.0.0", 0).with("estree", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0")),
+			pkg("type-utils", v("1.0.0", 0).with("estree", "1.0.0", "utils", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0", "utils", "1.1.0")),
+			pkg("utils", v("1.0.0", 0).with("estree", "1.0.0"), v("1.1.0", 1).with("estree", "1.1.0")),
+			pkg("estree", v("1.0.0", 0).with("mm", "^2.0.0"), v("1.1.0", 1).with("mm", "^2.0.0")),
+			pkg("mm", v("1.0.0", 0), v("2.0.0", 0), v("2.1.0", 1)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","devDependencies":{"tse":"^1.0.0","type-utils":"^1.0.0","utils":"^1.0.0","mm":"^1.0.0"}}`,
+		update: []string{"tse"},
+	},
+	{
+		name: "alias-peer-met-by-linked-package",
+		registry: []fakePackage{
+			pkg("est", v("1.0.0", 0), fakeVersion{v: "1.1.0", stage: 1, peer: map[string]string{"@t/native": "npm:ts@>=1.0.0-dev.1 || >=1.0.0-beta <1.0.0-dev"}, peerOptional: []string{"@t/native"}}),
+			pkg("ts", v("1.0.0", 0), v("1.2.0", 0)),
+			pkg("par", v("1.0.0", 0).with("est", "^1.0.0")),
+		},
+		pkg: `{"name":"root","version":"1.0.0","workspaces":["packages/*"],"devDependencies":{"@t/native":"file:./packages/ts","par":"^1.0.0"}}`,
+		workspaces: map[string]string{
+			"packages/ts": `{"name":"@t/ts","version":"1.0.0"}`,
+		},
+		update: []string{"est"},
+	},
+	{
 		name: "add-package-the-tree-has",
 		registry: []fakePackage{
 			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),

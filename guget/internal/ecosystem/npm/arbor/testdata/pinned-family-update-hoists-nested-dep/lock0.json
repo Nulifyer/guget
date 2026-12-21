@@ -1,0 +1,97 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "devDependencies": {
+        "mm": "^1.0.0",
+        "tse": "^1.0.0",
+        "type-utils": "^1.0.0",
+        "utils": "^1.0.0"
+      }
+    },
+    "node_modules/estree": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/estree/-/estree-1.0.0.tgz",
+      "integrity": "sha512-xuhv6/qwr5Y8NF3xQnggjJqu9NZA3tIVtzFZE9avg8sRkwWW0NwW6lTV8YR45cDPvTLS673TwAmYdcVej2lMYg==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "mm": "^2.0.0"
+      }
+    },
+    "node_modules/estree/node_modules/mm": {
+      "version": "2.0.0",
+      "resolved": "http://registry.test/mm/-/mm-2.0.0.tgz",
+      "integrity": "sha512-lln8jUHtf29WbGrDZ5EWvf7xaV3wTAOSh2VrosL7K/OEUpNC7Jq5oAhxdkls0LK7AicqeImHDr2dvq+cJSsmgw==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/mm": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/mm/-/mm-1.0.0.tgz",
+      "integrity": "sha512-ITOILtcRD/cBmoDsulEuHwsFg+Tv8g91X6OpUqZYpbYJz5fsDYld2Am3zHKMA56GvlVzcplQFICHzdnX3dc7Cw==",
+      "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/parser": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/parser/-/parser-1.0.0.tgz",
+      "integrity": "sha512-uNTNL37UkKvjoAWgiMnmJvrUpMS762uTzn/OxCPOwwwm11xfpICnzND7dhJskSvkDsO324aiRxOf53YiVF7tfA==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.0.0"
+      }
+    },
+    "node_modules/plugin": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/plugin/-/plugin-1.0.0.tgz",
+      "integrity": "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "type-utils": "1.0.0",
+        "utils": "1.0.0"
+      }
+    },
+    "node_modules/tse": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/tse/-/tse-1.0.0.tgz",
+      "integrity": "sha512-KIKyAqSW+tOdkxydMLp3T0CZBAvuUNelpQpHJ7w8fTs24wCRgUXwYZycnMiJ1KdswWvEIhi+sneJ+9Y7On6SEg==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.0.0",
+        "parser": "1.0.0",
+        "plugin": "1.0.0",
+        "utils": "1.0.0"
+      }
+    },
+    "node_modules/type-utils": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/type-utils/-/type-utils-1.0.0.tgz",
+      "integrity": "sha512-Uwmup/n0C8p0pRp/LwR/b+YftVbPYIutISwbleuWsTdVENNILuAw1+09nGZqq0w4Qp+95tZcAsJexpGNy5+I3Q==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.0.0",
+        "utils": "1.0.0"
+      }
+    },
+    "node_modules/utils": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/utils/-/utils-1.0.0.tgz",
+      "integrity": "sha512-ZP9ckqFLv3txrYjtz7rlOioXmcxgajYgg2Xo6Snqof54I/rknMeqN0E5WvNiqm1AU9wwHH2R1hr+uaeuU7bMag==",
+      "dev": true,
+      "license": "MIT",
+      "dependencies": {
+        "estree": "1.0.0"
+      }
+    }
+  }
+}
