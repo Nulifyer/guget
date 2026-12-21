@@ -432,7 +432,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// The manifest edits leave their lockfiles behind, unless guget
 		// wrote them too, and a move inside the declared spec that guget
 		// cannot write waits for r: nothing runs a tool.
-		touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, nil)
+		touched := up.touched(projects, nil)
 		hint := ecoLockfileHint(touched, up.locked...)
 		lockNotes := append(slices.Clone(up.held), lockNotesAt(dir, up.lockLeft, up.lockLeftFiles)...)
 		raises := ""

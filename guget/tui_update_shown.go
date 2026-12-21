@@ -857,6 +857,11 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 						if len(e.commands) > 0 {
 							ups[l.item].addMove(e.ref, e.version, e.commands)
 						}
+						// A dependent whose lockfile only followed the
+						// edit is left to its restore too.
+						if e.ref.index < 0 && !slices.Contains(msg.touched, e.ref.project) {
+							msg.touched = append(msg.touched, e.ref.project)
+						}
 					}
 				}
 				continue

@@ -101,6 +101,11 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		if left != "" {
 			c.lockLeft = append(c.lockLeft, left)
 			c.lockLeftFiles = append(c.lockLeftFiles, lockfile)
+			// A sharer left to restore is touched: its restore is named
+			// and run.
+			if !slices.Contains(c.touched, p) {
+				c.touched = append(c.touched, p)
+			}
 			continue
 		}
 		c.locked = append(c.locked, lockfile)

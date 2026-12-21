@@ -50,6 +50,10 @@ type ecoUpdate struct {
 	held, lockLeft []string
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
+	// lockLeftDependents are the projects whose lockfiles only follow the
+	// edit (planDependentLocks) and were left to restore: the update
+	// touches them too, so their restore is named and run.
+	lockLeftDependents []*ecoProject
 	// deferLocks leaves the lockfiles to the caller, which writes them
 	// for several updates at once (writeShownBatch): makeChanges keeps
 	// what each moves in lockPlans and writes none.
@@ -301,7 +305,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
 	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
-	up.lockPlans = nil
+	up.lockPlans, up.lockLeftDependents = nil, nil
 	addMove := up.addMove
 	// What the adapters that write their lockfiles move in each lockfile,
 	// written once the manifest edits are known.
@@ -551,6 +555,9 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 				if len(e.commands) > 0 {
 					up.addMove(e.ref, e.version, e.commands)
 				}
+				if e.ref.index < 0 && !slices.Contains(up.lockLeftDependents, e.ref.project) {
+					up.lockLeftDependents = append(up.lockLeftDependents, e.ref.project)
+				}
 			}
 			continue
 		}
@@ -709,6 +716,19 @@ func (up *ecoUpdate) leaveConflicts(with func(ref ecoRef) []ecoRef) {
 func (up *ecoUpdate) writes() []edit.Change {
 	merged, _ := edit.Merge(append(slices.Clone(up.changes), up.locks...))
 	return merged
+}
+
+// touched are the projects whose lockfiles the update changes
+// (touchedByUpdate) and the dependents whose lockfiles it left to
+// restore.
+func (up *ecoUpdate) touched(projects []*ecoProject, mark func(*ecoProject, int)) []*ecoProject {
+	touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, mark)
+	for _, p := range up.lockLeftDependents {
+		if !slices.Contains(touched, p) {
+			touched = append(touched, p)
+		}
+	}
+	return touched
 }
 
 // touchedByUpdate returns the projects whose lockfiles an update changes:

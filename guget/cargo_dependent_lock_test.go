@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -176,5 +178,67 @@ func TestCargoTUIUpdateNamesAPathDependentItLeaves(t *testing.T) {
 	updateWithoutSDK(t, m, messages, 'u')
 	if !strings.Contains(m.ctx.StatusLine, "fuzz/Cargo.lock is left to restore: the workspace has a [patch] table") {
 		t.Errorf("status %q", m.ctx.StatusLine)
+	}
+	// r restores app alone; R restores fuzz too.
+	if !strings.HasSuffix(m.ctx.StatusLine, "lockfile behind, R restores") {
+		t.Errorf("status %q", m.ctx.StatusLine)
+	}
+}
+
+// add and remove name the restore of a path dependent whose Cargo.lock
+// guget leaves, as update does.
+func TestCargoAddAndRemoveListAPathDependentTheyLeave(t *testing.T) {
+	for _, args := range [][]string{{"add", "itoa", "--version", "1.0.0"}, {"remove", "log"}} {
+		t.Run(args[0], func(t *testing.T) {
+			root := cargoDependentWorkspace(t, "\n[patch.crates-io]\nlog = { path = \"log\" }\n")
+			_, stdout, stderr := runHermetic(t, append(args, "--file", "Cargo.toml", "--project", root, "--format", "json")...)
+			doc := decodePlan(t, stdout)
+			if len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].ProjectPath != filepath.Join(root, "fuzz", "Cargo.toml") {
+				t.Fatalf("lockfilesBehind %+v: %s", doc.LockfilesBehind, stderr)
+			}
+		})
+	}
+}
+
+// A path dependent whose Cargo.lock guget leaves is behind the edit:
+// lockfilesBehind lists it, and --restore runs its restore.
+func TestCargoUpdateRestoresAPathDependentItLeaves(t *testing.T) {
+	patch := "\n[patch.crates-io]\nlog = { path = \"log\" }\n"
+	root := cargoDependentWorkspace(t, patch)
+	fuzz := filepath.Join(root, "fuzz", "Cargo.toml")
+	_, stdout, stderr := runHermetic(t, "update", "log", "--file", "Cargo.toml", "--version", "0.4.0", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].ProjectPath != fuzz || !doc.LockfilesBehind[0].Edited {
+		t.Fatalf("lockfilesBehind %+v: %s", doc.LockfilesBehind, stderr)
+	}
+	if !strings.Contains(stderr, "guget restore --file "+filepath.Join("fuzz", "Cargo.toml")) {
+		t.Errorf("no restore hint:\n%s", stderr)
+	}
+
+	root = cargoDependentWorkspace(t, patch)
+	var dirs []string
+	runtime := &cliRuntime{refresh: func(_ context.Context, step lockfileRefresh, _ io.Writer) error {
+		for _, c := range step.commands {
+			dirs = append(dirs, c.Dir)
+		}
+		return nil
+	}}
+	code, _, stderr := runCLIWith(t, runtime, "update", "log", "--file", "Cargo.toml", "--version", "0.4.0", "--project", root, "--format", "json", "--restore")
+	if code != ExitSuccess || !slices.Contains(dirs, filepath.Join(root, "fuzz")) {
+		t.Errorf("code %d, restored in %q: %s", code, dirs, stderr)
+	}
+}
+
+// update --all lists a path dependent whose Cargo.lock guget leaves as
+// behind, as an update of one package does.
+func TestCargoUpdateAllListsAPathDependentItLeaves(t *testing.T) {
+	root := cargoDependentWorkspace(t, "\n[patch.crates-io]\nlog = { path = \"log\" }\n")
+	_, stdout, stderr := runHermetic(t, "update", "--all", "--latest", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].ProjectPath != filepath.Join(root, "fuzz", "Cargo.toml") {
+		t.Fatalf("lockfilesBehind %+v: %s", doc.LockfilesBehind, stderr)
+	}
+	if !strings.Contains(stderr, "fuzz/Cargo.lock is left to restore") {
+		t.Errorf("stderr:\n%s", stderr)
 	}
 }

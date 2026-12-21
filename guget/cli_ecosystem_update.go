@@ -249,7 +249,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	}
 	doc.Skipped = up.skipped + len(up.pins)
 	pending := pendingChanges{}
-	touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, pending.add)
+	touched := up.touched(projects, pending.add)
 	warnings = append(warnings, up.held...)
 	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
