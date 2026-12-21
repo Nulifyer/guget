@@ -632,12 +632,19 @@ func raisesNote(adapter ecosystem.Adapter, changes []edit.Change, name string) s
 			}
 		}
 	}
+	// The status line names two at most; the plan lists every one.
+	short := func(parts []string) string {
+		if len(parts) <= 2 {
+			return strings.Join(parts, ", ")
+		}
+		return fmt.Sprintf("%s (+%d more)", parts[0], len(parts)-1)
+	}
 	var notes []string
 	if len(raised) > 0 {
-		notes = append(notes, "raises "+strings.Join(raised, ", "))
+		notes = append(notes, "raises "+short(raised))
 	}
 	if len(added) > 0 {
-		notes = append(notes, "adds "+strings.Join(added, ", "))
+		notes = append(notes, "adds "+short(added))
 	}
 	return strings.Join(notes, "; ")
 }
