@@ -355,8 +355,8 @@ and Poetry choose versions:
   past the requirement and across major versions, keeping its style:
   `>=2.0` becomes `>=3.1.0`. A constraints file (`-c`) still limits it,
   because pip refuses any version it rules out. Inside the requirement, with a uv, Poetry, or PDM
-  lockfile, `u` is the tool's own update, which waits for the next restore,
-  and the manifest stays as it is.
+  lockfile, `u` is the tool's own update: Guget writes the lockfile and
+  the manifest stays as it is.
   A requirement written at a prerelease, such as `>=3.0.0b1`, takes newer prereleases
   until a final release newer than it is published. Other requirements
   take prereleases only when no final release fits that Guget could offer.
@@ -486,14 +486,55 @@ or options it does not know, because anyone can edit that text. A
 requirements file Guget found no compile command for has no restore.
 
 Guget edits manifests itself and runs nothing after an edit. An add, a
-removal, or an update, in the TUI or with `guget add`, `update`, or `remove`
-without `--restore`, changes the manifest only, and the lockfile stays
-behind until the restore above updates it.
+removal, or an update, in the TUI or with `guget add`, `update`, or
+`remove`, writes the lockfile too, byte for byte as the tool would write it
+after the edit:
 
-An update inside the requirement that the lockfile records is the tool's own
-move, which changes only the lockfile. Guget writes nothing, and the move
-waits for the next restore: `r` in the TUI, or `--restore` on the same
-`guget update`. That restore makes it:
+| Lockfile | Written as |
+| --- | --- |
+| `uv.lock` | `uv lock` 0.14 |
+| `poetry.lock` | `poetry lock` 2, keeping the header's Poetry version |
+| `pdm.lock` | `pdm lock --update-reuse` 2 |
+| a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file |
+
+Guget asks the project's index and runs no tool. An update inside the
+requirement is the tool's own move and changes only the lockfile: `uv lock
+--upgrade-package NAME==VERSION`, `poetry update NAME --lock`, or `pdm
+update NAME --no-sync`. The environment waits for `r`. Guget never creates
+a lockfile that is not there.
+
+Guget resolves `uv.lock` again the way uv does, without backtracking. It
+leaves `uv.lock` to the restore when a version it picked is ruled out
+later, or when the resolution would split by Python version.
+
+For the other three, Guget writes only changes that keep the shape of the
+dependency graph. It leaves the lockfile to the restore when:
+
+- a new version requires other packages than the old one did
+- an added package requires anything
+- in `poetry.lock` or `pdm.lock`, a removed package leaves behind one that
+  something else still needs.
+
+All four are left when a version needs a newer Python than the project's
+lowest, or when Guget cannot tell which single index the project uses.
+
+It also leaves lockfiles it does not write:
+
+- `uv.lock` other than revision 5, or with forks, `[manifest]` or
+  `[options]`, workspace members, or git, URL, or path sources
+- `poetry.lock` other than lock version 2.1, or behind the manifest
+- `pdm.lock` other than lock version 4.6.0 with the `inherit_metadata`
+  strategy alone, locked for several targets, or a change to a package
+  locked with extras
+- pip-compile output with hashes, line annotations, or header options
+  other than the input, `--output-file`, and `--resolver=backtracking`, a
+  removal from one that lists packages pip-compile calls unsafe, and
+  `uv pip compile` output
+
+The status line then says why, as in `pdm.lock is left to r: pdm.lock
+lock_version 4.5.1 is not 4.6.0`, and the lockfile stays behind until the
+restore above updates it. When the edit was inside the requirement, that
+restore makes the move:
 
 | Tool | What the restore runs |
 | --- | --- |
@@ -617,6 +658,6 @@ package's dependencies on its own page.
 `pdm lock`, or compile your `requirements.in` with `pip-compile` or `uv pip
 compile`.
 
-**`uv lock --locked` or `poetry check --lock` fails after a change.** The
-lockfile was not updated: Guget's edits leave it behind until a restore.
-Run `guget restore --file <manifest>`, or the tool's lock command.
+**`uv lock --locked` or `poetry check --lock` fails after a change.** Guget
+left the lockfile to the restore, and the status line said why. Run
+`guget restore --file <manifest>`, or the tool's lock command.
