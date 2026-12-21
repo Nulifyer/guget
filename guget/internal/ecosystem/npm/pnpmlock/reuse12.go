@@ -86,25 +86,20 @@ func (b *builder) keepsHigher(parent, alias, version, v string) error {
 	return unsupported("pnpm 12 may keep %s's %s at %s", parent, alias, version)
 }
 
-// pnpm12Compared are the pnpm 12 releases the writer was compared with:
-// those before write some lockfiles otherwise, those after are not known.
-var pnpm12Compared = [2]string{"12.15.0", Newest12}
+// Oldest12 is the oldest pnpm 12 the writer was compared with: older ones
+// write some lockfiles otherwise.
+const Oldest12 = "12.15.0"
 
-// Newest12 is the newest pnpm 12 the writer was compared with.
+// Newest12 is the newest pnpm 12 the writer was compared with. A newer pnpm
+// 12, or one the project does not pin exactly, is written as this one.
 const Newest12 = "12.30.1"
 
 // pnpm12Covered reports why the writer leaves pnpm 12 release version to
 // pnpm, or "".
 func pnpm12Covered(version string) string {
 	v, ok := parseVersion(version)
-	if !ok || int(v.Major) != 12 {
-		return "pnpm 12 is covered only when the project pins its exact version"
-	}
-	if npmsemver.Compare(v, npmsemver.MustParse(pnpm12Compared[0])) < 0 {
-		return fmt.Sprintf("pnpm %s is not covered (pnpm 12 only from %s)", version, pnpm12Compared[0])
-	}
-	if npmsemver.Compare(v, npmsemver.MustParse(pnpm12Compared[1])) > 0 {
-		return fmt.Sprintf("pnpm %s is newer than guget compared with (%s)", version, pnpm12Compared[1])
+	if ok && int(v.Major) == 12 && npmsemver.Compare(v, npmsemver.MustParse(Oldest12)) < 0 {
+		return fmt.Sprintf("pnpm %s is not covered (pnpm 12 only from %s)", version, Oldest12)
 	}
 	return ""
 }

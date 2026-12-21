@@ -86,7 +86,7 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 	case loc[2] >= 0:
 		major = s[loc[2]:loc[3]]
 		minor, _ = strconv.Atoi(s[loc[4]:loc[5]])
-		if major == "1" && (minor < 3 || minor > 8) {
+		if major == "1" && minor < 3 {
 			return nil, "guget does not write poetry.lock as Poetry 1." + s[loc[4]:loc[5]] + " does", nil
 		}
 	}

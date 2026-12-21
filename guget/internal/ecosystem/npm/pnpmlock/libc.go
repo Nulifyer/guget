@@ -33,6 +33,9 @@ func (in Input) libcMode() libcMode {
 	if in.Major >= 11 {
 		return libcOptional
 	}
+	if in.Major < 10 {
+		return libcNever
+	}
 	v, err := npmsemver.Parse(in.Version)
 	if err != nil || int(v.Major) != in.Major {
 		return libcUnknown

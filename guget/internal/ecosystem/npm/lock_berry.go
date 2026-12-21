@@ -224,8 +224,8 @@ func writeSyml(b *strings.Builder, key string, v *symlNode, indent string) error
 
 // ---- yarn 2+ ----
 
-// berryLockVersions maps the yarn releases guget has compared with to the
-// lockfile version each writes.
+// berryLockVersion maps a yarn 4 release to the lockfile version it
+// writes; one after those guget compared with writes as the newest (4.19).
 func berryLockVersion(yarn string) (string, bool) {
 	v, err := npmsemver.Parse(yarn)
 	if err != nil || v.Major != 4 || v.IsPrerelease() {
@@ -238,10 +238,8 @@ func berryLockVersion(yarn string) (string, bool) {
 		return "8", true
 	case v.Minor == 14:
 		return "9", true
-	case v.Minor <= 19:
-		return "10", true
 	}
-	return "", false
+	return "10", true
 }
 
 // berryPatched are the packages yarn patches itself (its builtin compat
@@ -290,8 +288,8 @@ type berryEntry struct {
 // new packages' tarballs, and runs no yarn.
 //
 // It writes the lockfile version the packageManager field's yarn writes
-// (4.1 to 4.19). Locked patches stay as they are, with the packages they
-// patch, and resolutions give the descriptors yarn locks in place of the
+// (4.1 and later; a 4.x after 4.19 writes as 4.19). Locked patches stay
+// as they are, with the packages they patch, and resolutions give the descriptors yarn locks in place of the
 // ones they replace (berryResolutions). It leaves to yarn: no
 // packageManager, new packages under a cacheKey other than 10c0 (a
 // compressed cache), other resolutions, package extensions, new patches
@@ -330,6 +328,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	want, ok := berryLockVersion(yarn)
 	if !ok {
 		return nil, nil, refuse("yarn %s is a version guget has not compared with", yarn)
+	}
+	if n, err := strconv.Atoi(lockVersion); err == nil && n > 10 {
+		return nil, nil, refuse("lockfile version %s is newer than guget writes (10)", lockVersion)
 	}
 	if want != lockVersion {
 		return nil, nil, refuse("yarn %s writes lockfile version %s, not %s", yarn, want, lockVersion)

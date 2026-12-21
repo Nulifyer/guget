@@ -534,10 +534,10 @@ the package manager would write it after the edit without installing:
 | Lockfile | Written as |
 | --- | --- |
 | `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
-| `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 9, 10, 11, and 12.15 to 12.30 |
-| `bun.lock` | `bun install --lockfile-only`, bun 1.3 to 1.5 |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 9 to 12 (12 from 12.15) |
+| `bun.lock` | `bun install --lockfile-only`, bun 1.3 and later 1.x |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
-| `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 to 4.19 |
+| `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 and later 4.x |
 | `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json`; keeps jsr packages, remote modules, redirects, `deno.json` imports, and peers |
 
 Guget resolves the tree itself, asks the registries the project's
@@ -561,8 +561,9 @@ Guget leaves `package-lock.json` to the restore when:
 - a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
 
 Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 9,
-10, 11, or 12.15.0 to 12.30.1, or pin no version. Without a pin it writes only
-what pnpm 11 and 12 both would. pnpm 12 keeps the deprecation and `libc`
+10, 11, or 12 from 12.15.0, or pin no version. A release newer than the
+ones Guget was compared with, or a range, is written as the newest compared.
+Without a pin it writes only what pnpm 11 and 12 both would. pnpm 12 keeps the deprecation and `libc`
 of packages whose parent it does not resolve again, and so does Guget. The
 document pnpm 12 writes for itself ahead of the lockfile
 (`packageManagerDependencies`) is kept as it is when it records the pinned
@@ -580,8 +581,7 @@ dependency names a workspace project. Guget leaves `pnpm-lock.yaml` to the
 restore when:
 
 - its lockfile version is not 9.0, or the project pins pnpm 8 or earlier,
-  pnpm 12 before 12.15.0 or after 12.30.1, or pnpm 9 or 12 without an
-  exact version;
+  13 or later, or pnpm 12 before 12.15.0;
 - under pnpm 9, `pnpm-workspace.yaml` sets `overrides` or
   `minimumReleaseAge`, which pnpm 9 does not read, or a catalog is used
   before pnpm 9.5.0;
@@ -613,8 +613,8 @@ restore when:
   project names a version below one locked for another package; or a
   package links to the workspace root.
 
-Guget follows the bun that `packageManager` names; bun 1.5 writes as 1.4
-does. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
+Guget follows the bun that `packageManager` names; bun 1.5 and later 1.x
+write as 1.4 does, and bun before 1.3 is left to the restore. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
 lockfile is written only when both releases write the same. A lockfile from
 bun 1.2, without `configVersion`, gets `"configVersion": 0`, as bun 1.3 and
 later write it. Guget leaves

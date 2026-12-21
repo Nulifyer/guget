@@ -149,7 +149,8 @@ func TestYarnLockRefusals(t *testing.T) {
 		{"yarn 1 flat", map[string]string{"package.json": `{"name":"app","flat":true}`, "yarn.lock": v1}, nil, "package.json sets flat"},
 		{"yarn 1 unknown field", map[string]string{"package.json": `{"name":"app"}`, "yarn.lock": v1 + "a@1:\n  version \"1\"\n  permissions:\n    x y\n"}, nil, "yarn.lock has a permissions field guget does not write"},
 		{"berry without packageManager", map[string]string{"package.json": `{"name":"app"}`, "yarn.lock": berryLock0}, nil, "no packageManager names the yarn version"},
-		{"berry newer yarn", map[string]string{"package.json": `{"name":"app","packageManager":"yarn@4.20.0"}`, "yarn.lock": berryLock0}, nil, "yarn 4.20.0 is a version guget has not compared with"},
+		{"berry other major", map[string]string{"package.json": `{"name":"app","packageManager":"yarn@5.0.0"}`, "yarn.lock": berryLock0}, nil, "yarn 5.0.0 is a version guget has not compared with"},
+		{"berry newer lockfile", map[string]string{"package.json": `{"name":"app","packageManager":"yarn@4.25.0"}`, "yarn.lock": strings.Replace(berryLock0, "version: 10", "version: 11", 1)}, nil, "lockfile version 11 is newer than guget writes (10)"},
 		{"berry version mismatch", map[string]string{"package.json": `{"name":"app","packageManager":"yarn@4.9.4"}`, "yarn.lock": berryLock0}, nil, "yarn 4.9.4 writes lockfile version 8, not 10"},
 		{"berry cacheKey", map[string]string{"package.json": berryPkg(""), "yarn.lock": strings.Replace(berryLock0, "10c0", "8", 1)}, nil, "yarn.lock cacheKey 8; yarn's settings give 10c0"},
 		{"berry resolutions glob", map[string]string{"package.json": berryPkg(`,"resolutions":{"**/a":"1.0.0"}`), "yarn.lock": berryLock0}, nil, "resolutions **/a is a form guget does not read"},
@@ -167,6 +168,16 @@ func TestYarnLockRefusals(t *testing.T) {
 				t.Errorf("ok %v, why %q, err %v; want why %q", ok, why, err, c.why)
 			}
 		})
+	}
+}
+
+// A yarn 4 after those compared writes as the newest compared (4.19).
+func TestYarnBerryNewerMinorWrites(t *testing.T) {
+	for _, yarn := range []string{"4.19.0", "4.20.0", "4.31.2"} {
+		files := map[string]string{"package.json": `{"name":"app","packageManager":"yarn@` + yarn + `","dependencies":{"a":"^1.0.0"}}`, "yarn.lock": berryLock0}
+		if ok, why, err := writeLockTest(t, files, nil); !ok || err != nil {
+			t.Errorf("yarn %s: ok %v, why %q, err %v", yarn, ok, why, err)
+		}
 	}
 }
 

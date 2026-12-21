@@ -20,19 +20,18 @@ var rootOrder9 = map[string]int{
 	"devDependencies": 9, "dependenciesMeta": 10, "importers": 11, "packages": 12,
 }
 
-// pnpm9Compared are the pnpm 9 releases the writer was compared with.
-var pnpm9Compared = [2]string{"9.0.0", "9.15.9"}
+// Oldest9 is the oldest pnpm 9 the writer was compared with. A newer pnpm
+// 9, or one the project does not pin exactly, is written as the newest
+// compared (9.15.9).
+const Oldest9 = "9.0.0"
 
 // catalogsSince9 is the first pnpm 9 that reads catalogs.
 const catalogsSince9 = "9.5.0"
 
 func pnpm9Covered(version string) string {
 	v, ok := parseVersion(version)
-	if !ok || int(v.Major) != 9 {
-		return "pnpm 9 is covered only when the project pins its exact version"
-	}
-	if npmsemver.Compare(v, npmsemver.MustParse(pnpm9Compared[0])) < 0 || npmsemver.Compare(v, npmsemver.MustParse(pnpm9Compared[1])) > 0 {
-		return fmt.Sprintf("pnpm %s is not covered (pnpm 9 only from %s to %s)", version, pnpm9Compared[0], pnpm9Compared[1])
+	if ok && int(v.Major) == 9 && npmsemver.Compare(v, npmsemver.MustParse(Oldest9)) < 0 {
+		return fmt.Sprintf("pnpm %s is not covered (pnpm 9 only from %s)", version, Oldest9)
 	}
 	return ""
 }
@@ -44,7 +43,7 @@ func catalogs9(version string, catalogs map[string]map[string]string) string {
 		if len(c) == 0 {
 			continue
 		}
-		if v, _ := parseVersion(version); npmsemver.Compare(v, npmsemver.MustParse(catalogsSince9)) < 0 {
+		if v, ok := parseVersion(version); ok && npmsemver.Compare(v, npmsemver.MustParse(catalogsSince9)) < 0 {
 			return fmt.Sprintf("pnpm %s reads no catalogs (pnpm 9 only from %s)", version, catalogsSince9)
 		}
 	}

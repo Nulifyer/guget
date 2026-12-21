@@ -41,7 +41,7 @@ const (
 	// shared with a moved direct dependency, latest even when deprecated,
 	// and no hasInstallScript or libc in a package's entry.
 	bun13 release = iota
-	// bun14 is bun 1.4 and 1.5.
+	// bun14 is bun 1.4 and later 1.x.
 	bun14
 )
 
@@ -804,14 +804,19 @@ func releases(in Input, l *Lockfile) ([]release, error) {
 			if err != nil {
 				return nil, unsupported("packageManager names bun %s", pm)
 			}
-			name = fmt.Sprintf("%d.%d", v.Major, v.Minor)
-			if name != "1.3" && name != "1.4" && name != "1.5" {
-				return nil, unsupported("packageManager names bun %s; guget writes bun.lock as bun 1.3 to 1.5 do", pm)
+			switch {
+			case v.Major != 1 || v.Minor < 3:
+				return nil, unsupported("packageManager names bun %s; guget writes bun.lock as bun 1.3 and later 1.x do", pm)
+			case v.Minor == 3:
+				name = "1.3"
+			default:
+				// bun 1.5 resolves and writes bun.lock as 1.4 does, and a
+				// later 1.x is written as 1.5.
+				name = "1.4"
 			}
 		}
 	}
 	if name == "1.5" {
-		// bun 1.5 resolves and writes bun.lock as 1.4 does.
 		name = "1.4"
 	}
 	switch {
