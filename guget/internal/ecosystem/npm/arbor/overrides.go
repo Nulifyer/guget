@@ -139,7 +139,7 @@ func (s *overrideSet) edgeRule(e *Edge) *overrideSet {
 		p := parseSpec(e.Name, e.rawSpec)
 		switch p.kind {
 		case specRange:
-			r, err := npmsemver.ParseRange(p.fetch)
+			r, err := strictRange(p.fetch)
 			if err != nil {
 				s.troubled("npm cannot compare %s@%s with overrides key %s", e.Name, e.rawSpec, rule.key)
 				continue
@@ -185,8 +185,8 @@ func conflicting(a, b *overrideSet) bool {
 		if p.kind != specRange || q.kind != specRange {
 			continue
 		}
-		x, err1 := npmsemver.ParseRange(p.fetch)
-		y, err2 := npmsemver.ParseRange(q.fetch)
+		x, err1 := strictRange(p.fetch)
+		y, err2 := strictRange(q.fetch)
 		if err1 != nil || err2 != nil {
 			continue
 		}

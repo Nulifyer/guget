@@ -57,7 +57,7 @@ func pick(doc *Packument, p parsedSpec) (string, bool) {
 		// version up to it, as pick-manifest does with before.
 		return pick(doc, parsedSpec{kind: specRange, name: p.name, fetch: "<=" + v})
 	}
-	r, err := npmsemver.ParseRangeLoose(p.fetch)
+	r, err := looseRange(p.fetch)
 	if err != nil {
 		return "", false
 	}

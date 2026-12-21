@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem/npm/npmsemver"
 )
@@ -69,7 +70,7 @@ func parseSpec(name, spec string) parsedSpec {
 		}
 		return parsedSpec{kind: specRemote, name: name, fetch: spec}
 	}
-	if _, err := npmsemver.ParseRangeLoose(spec); err == nil {
+	if _, err := looseRange(spec); err == nil {
 		return parsedSpec{kind: specRange, name: name, fetch: spec}
 	}
 	if url.PathEscape(spec) == spec {
@@ -95,7 +96,7 @@ func depValid(child *Node, spec string, requestor *Node) bool {
 		if err != nil {
 			return false
 		}
-		r, err := npmsemver.ParseRangeLoose(p.fetch)
+		r, err := looseRange(p.fetch)
 		return err == nil && r.Satisfies(v)
 	case specTag:
 		return urlPrefix.MatchString(child.Resolved)
@@ -110,4 +111,32 @@ func depValid(child *Node, spec string, requestor *Node) bool {
 	}
 	// Git, tarball, and remote specs: what the lockfile resolved stands.
 	return true
+}
+
+type parsedRange struct {
+	r   npmsemver.Range
+	err error
+}
+
+// The ranges a build parses, which it asks for again on every check.
+var looseRanges, strictRanges sync.Map
+
+// looseRange is npmsemver.ParseRangeLoose, remembered.
+func looseRange(s string) (npmsemver.Range, error) {
+	return cachedRange(&looseRanges, s, npmsemver.ParseRangeLoose)
+}
+
+// strictRange is npmsemver.ParseRange, remembered.
+func strictRange(s string) (npmsemver.Range, error) {
+	return cachedRange(&strictRanges, s, npmsemver.ParseRange)
+}
+
+func cachedRange(m *sync.Map, s string, parse func(string) (npmsemver.Range, error)) (npmsemver.Range, error) {
+	if v, ok := m.Load(s); ok {
+		p := v.(parsedRange)
+		return p.r, p.err
+	}
+	r, err := parse(s)
+	m.Store(s, parsedRange{r, err})
+	return r, err
 }
