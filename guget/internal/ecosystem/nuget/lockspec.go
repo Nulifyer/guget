@@ -649,6 +649,7 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 	if implicit != nil {
 		deps = append(deps, *implicit)
 	}
+	var seen []string
 	for _, ref := range inner.ProjectReferenceItems {
 		if ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown {
 			return nil, fmt.Sprintf("the reference to %s needs MSBuild evaluation", filepath.Base(ref.Path)), nil
@@ -656,6 +657,12 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 		if !restored(ref) {
 			continue
 		}
+		// Restore keeps the first reference to each project
+		// (MSBuildRestoreUtility.AddProjectReferences).
+		if slices.ContainsFunc(seen, func(path string) bool { return sameFile(path, ref.Path) }) {
+			continue
+		}
+		seen = append(seen, ref.Path)
 		target, why, err := ev.project(ref.Path)
 		if err != nil || why != "" {
 			return nil, why, err

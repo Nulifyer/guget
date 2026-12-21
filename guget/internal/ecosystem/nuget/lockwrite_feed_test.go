@@ -809,6 +809,21 @@ var lockScenarios = []lockScenario{
 		lockfiles: []string{"app/packages.lock.json", "mid/packages.lock.json", "lib2/packages.lock.json"},
 	},
 	{
+		// A project referenced more than once counts once.
+		name:     "project-reference-twice",
+		packages: acme,
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../mid/mid.csproj"), pref("../lib/lib.csproj"), pref("../lib/./lib.csproj")),
+			"mid/mid.csproj": project("net11.0", pref("../lib/lib.csproj"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "2.0.0"), pref("../mid/mid.csproj"), pref("../lib/lib.csproj"), pref("../lib/./lib.csproj")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "mid/packages.lock.json"},
+	},
+	{
 		// Where restore prunes, a referenced project's new dependency
 		// that is pruned keeps the lock file valid.
 		name:     "pruning-project-add-pruned",
