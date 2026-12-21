@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -169,7 +170,31 @@ var yarn1Scenarios = []lockScenario{
 		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
 		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
 	},
+	{
+		// yarn before 1.10 wrote no integrity; yarn keeps such entries.
+		name:     "entries-without-integrity",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1)), fpkg("b", rel("1.0.0", 0)), fpkg("c", rel("1.0.0", 0))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"}`)},
+		edit0:    withoutIntegrity,
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0","b":"^1.0.0","c":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "1.1.0"), pin("c", "1.0.0")},
+	},
+	{
+		// c's a@1.0.0 joins the old entry: yarn writes it from whichever
+		// pattern it resolved first.
+		name:     "new-pattern-joins-an-entry-without-integrity",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0)), fpkg("c", rel("1.0.0", 0).with("a", "1.0.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		edit0:    withoutIntegrity,
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("c", "1.0.0")},
+		why:      "yarn's order decides how yarn.lock writes a@1.0.0",
+	},
 }
+
+var integrityLine = regexp.MustCompile(`(?m)^  integrity .*\n`)
+
+func withoutIntegrity(lock string) string { return integrityLine.ReplaceAllString(lock, "") }
 
 // berryScenarios are yarn 2+'s own: yarn up -R, the tool's update of a
 // package wherever it is, and the fields only its lockfile has.
@@ -209,7 +234,122 @@ var berryScenarios = []lockScenario{
 		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"host":"^1.0.0","plugin":"^1.0.0"}`)},
 		moves: []ecosystem.LockMove{pin("plugin", "1.0.0")},
 	},
+	{
+		// A patch of the project's own and dependenciesMeta stay as they
+		// are while other packages move.
+		name: "own-patch-and-workspace-meta",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1)),
+			fpkg("b", rel("1.0.0", 0).with("d", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0)), fpkg("d", rel("1.0.0", 0)), fpkg("e", rel("1.0.0", 0)),
+		},
+		files: map[string]string{
+			"package.json":          pkgJSON(`"dependencies":{"a":"^1.0.0","b":"patch:b@npm%3A1.0.0#~/.yarn/patches/b.patch"},"optionalDependencies":{"c":"^1.0.0"},"dependenciesMeta":{"c":{"unplugged":true},"a":{"built":false},"zz":{"built":true,"unplugged":false}}`),
+			".yarn/patches/b.patch": berryPatchOfB,
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0","b":"patch:b@npm%3A1.0.0#~/.yarn/patches/b.patch","e":"^1.0.0"},"optionalDependencies":{"c":"^1.0.0"},"dependenciesMeta":{"c":{"unplugged":true},"a":{"built":false},"zz":{"built":true,"unplugged":false}}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0"), pin("e", "1.0.0")},
+	}, {
+		// yarn's own fsevents patch, reached only through an optional
+		// dependency, has no checksum, but the package it patches has.
+		name: "optional-builtin-patch-keeps-its-source",
+		registry: []fakePkg{
+			fpkg("v", rel("1.0.0", 0).optional("fsevents", "~2.3.3")),
+			fpkg("fsevents", fakeRelease{v: "2.3.3", os: []string{"darwin"}}),
+			fpkg("x", rel("1.0.0", 1)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"v":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"v":"^1.0.0","x":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("x", "1.0.0")},
+	},
 }
+
+// berryWorkspaceBins: a workspace's bin is in its entry.
+var berryWorkspaceBins = []lockScenario{
+	{
+		name:     "workspace-bins",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1))},
+		files: map[string]string{
+			"package.json":       `{"name":"@me/app","version":"1.0.0","private":true,"bin":"./cli.js","workspaces":["tools"],"dependencies":{"a":"^1.0.0"}}` + "\n",
+			"tools/package.json": `{"name":"tools","version":"1.0.0","bin":{"zeta":"z.js","alpha":"./bin/a.js"},"dependencies":{"a":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{"package.json": `{"name":"@me/app","version":"1.0.0","private":true,"bin":"./cli.js","workspaces":["tools"],"dependencies":{"a":"^1.1.0"}}` + "\n"},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+		// tools keeps its locked a.
+		held: []string{"a stays at 1.0.0: yarn.lock locks a@npm:^1.0.0"},
+	},
+}
+
+// berryCompressed are projects whose yarn compresses its cache (cacheKey
+// 10): guget writes them while no new package needs a checksum.
+var berryCompressed = []lockScenario{
+	{
+		name:     "compressed-cache-without-new-packages",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0)), fpkg("b", rel("1.0.0", 0).with("a", "^1.0.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"}`), ".yarnrc.yml": "compressionLevel: mixed\n"},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1","a2":"npm:a@^1.0.0"}`)},
+	},
+	{
+		name:     "compressed-cache-with-a-new-package",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0)), fpkg("c", rel("1.0.0", 0))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`), ".yarnrc.yml": "compressionLevel: mixed\n"},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("c", "1.0.0")},
+		why:      "yarn.lock cacheKey 10; guget makes checksums for 10c0",
+	},
+}
+
+// berryOverrideScenarios: yarn locks the descriptor a resolution gives, in
+// place of the one it replaces.
+var berryOverrideScenarios = []lockScenario{
+	{
+		name: "resolutions-everywhere-and-under-a-parent",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.5.0", 0)),
+			fpkg("c", rel("1.0.0", 0).with("d", "^1.0.0"), rel("1.1.0", 1).with("d", "^1.0.0")),
+			fpkg("d", rel("1.0.0", 0), rel("1.2.0", 0)),
+			fpkg("e", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"},"resolutions":{"b":"1.0.0","c/d":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.1.0","e":"^1.0.0"},"resolutions":{"b":"1.0.0","c/d":"1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("c", "1.1.0"), pin("e", "1.0.0")},
+	},
+	{
+		name: "resolutions-for-one-descriptor",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0", "d", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("b", "~1.0.0", "d", "1.x")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 0), rel("1.5.0", 0)),
+			fpkg("d", rel("1.0.0", 0), rel("1.2.0", 0)),
+			fpkg("e", rel("1.0.0", 0).with("b", "^1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"},"resolutions":{"b@npm:^1.0.0":"1.0.0","d@^1.0.0":"npm:1.0.0","d@1.x":"1.2.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0","e":"^1.0.0"},"resolutions":{"b@npm:^1.0.0":"1.0.0","d@^1.0.0":"npm:1.0.0","d@1.x":"1.2.0"}`)},
+		moves: []ecosystem.LockMove{pin("e", "1.0.0")},
+	},
+	{
+		name: "resolutions-on-a-direct-dependency-change",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0", "s", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.5.0", 0), rel("2.0.0", 0)),
+			fpkg("@x/p", rel("1.0.0", 0).with("@x/q", "^1.0.0", "b", "^1.0.0")),
+			fpkg("@x/q", rel("1.0.0", 0), rel("1.3.0", 0)),
+			fpkg("s", rel("1.0.0", 0), rel("1.1.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0","@x/p":"^1.0.0"},"resolutions":{"b":"1.0.0","@x/p/@x/q":"1.0.0","s":"npm:1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0","@x/p":"^1.0.0"},"resolutions":{"b":"^1.5.0","@x/p/@x/q":"1.0.0"}`)},
+	},
+}
+
+const berryPatchOfB = `diff --git a/index.js b/index.js
+index 5f9ab69..c1d2e3f 100644
+--- a/index.js
++++ b/index.js
+@@ -1 +1 @@
+-module.exports = "b@1.0.0";
++module.exports = "patched";
+`
 
 var berryProbes = []lockScenario{
 	{
@@ -393,9 +533,9 @@ func denoScenarios() []lockScenario {
 // lockScenarioSets are the scenarios by tool.
 var lockScenarioSets = map[string][]lockScenario{
 	"yarn1":      append(slices.Clone(yarnScenarios), yarn1Scenarios...),
-	"berry":      withPackageManager(append(append(slices.Clone(yarnScenarios), berryScenarios...), berryProbes...), berryVersions["berry"]),
-	"berry-4.14": withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.14"]),
-	"berry-4.9":  withPackageManager(append(slices.Clone(yarnScenarios), berryScenarios...), berryVersions["berry-4.9"]),
+	"berry":      withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
+	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
+	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
 	"deno":       withLockfile(denoScenarios(), "deno.lock"),
 }
 

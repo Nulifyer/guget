@@ -203,7 +203,7 @@ func (f *lockFetcher) manifests(ctx context.Context, keys []string) (map[string]
 // parallel runs do for each item, a few at a time, and returns the first
 // error.
 func parallel[T any](ctx context.Context, items []T, do func(T) error) error {
-	const width = 16
+	const width = 32
 	sem := make(chan struct{}, width)
 	var (
 		wg    sync.WaitGroup
@@ -581,8 +581,10 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 	}
 	locked := map[string]*yarnV1Entry{}
 	for _, e := range entries {
-		if e.fields["version"] == "" || e.fields["resolved"] == "" || e.fields["integrity"] == "" {
-			return nil, nil, refuse("yarn.lock has an entry without a version, resolved or integrity")
+		// Entries from yarn before 1.10 have no integrity; yarn keeps
+		// them so.
+		if e.fields["version"] == "" || e.fields["resolved"] == "" {
+			return nil, nil, refuse("yarn.lock has an entry without a version or resolved")
 		}
 		for _, p := range e.patterns {
 			locked[p] = e
@@ -666,42 +668,59 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		if len(pending) == 0 {
 			break
 		}
+		// Each name's document, its picks and their manifests in one
+		// step, so no name waits for another's document.
+		byName := map[string][]int{}
 		var names []string
-		for _, p := range pending {
-			if !slices.Contains(names, p.spec.name) {
+		for i, p := range pending {
+			if byName[p.spec.name] == nil {
 				names = append(names, p.spec.name)
 			}
+			byName[p.spec.name] = append(byName[p.spec.name], i)
 		}
-		docs, err := reg.packuments(ctx, names)
-		if err != nil {
-			return nil, nil, err
-		}
-		picks := map[string]string{}
-		var keys []string
-		for _, p := range pending {
-			doc := docs[p.spec.name]
-			v, ok := yarnPick(doc, p.spec.rng)
-			if !ok {
-				return nil, nil, fmt.Errorf("no version of %s matches %q", p.spec.name, p.spec.rng)
+		picks := make([]string, len(pending))
+		notes := make([]string, len(pending))
+		mans := map[string]*arbor.Object{}
+		var mu sync.Mutex
+		err := parallel(ctx, names, func(name string) error {
+			doc, err := reg.reg.Packument(ctx, name)
+			if err != nil {
+				return err
 			}
-			if p.forced != "" && p.forced != v {
-				if satisfiesRange(p.spec.rng, p.forced) && hasVersion(doc, p.forced) {
-					v = p.forced
-				} else {
-					held = append(held, fmt.Sprintf("%s stays at %s: %s does not allow %s", nameOfPattern(p.pattern), v, p.pattern, p.forced))
+			for _, i := range byName[name] {
+				p := pending[i]
+				v, ok := yarnPick(doc, p.spec.rng)
+				if !ok {
+					return fmt.Errorf("no version of %s matches %q", name, p.spec.rng)
 				}
+				if p.forced != "" && p.forced != v {
+					if satisfiesRange(p.spec.rng, p.forced) && hasVersion(doc, p.forced) {
+						v = p.forced
+					} else {
+						notes[i] = fmt.Sprintf("%s stays at %s: %s does not allow %s", nameOfPattern(p.pattern), v, p.pattern, p.forced)
+					}
+				}
+				picks[i] = v
+				m, err := reg.reg.Manifest(ctx, name, v)
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				mans[name+"@"+v] = m
+				mu.Unlock()
 			}
-			picks[p.pattern] = v
-			if k := p.spec.name + "@" + v; !slices.Contains(keys, k) {
-				keys = append(keys, k)
-			}
-		}
-		mans, err := reg.manifests(ctx, keys)
+			return nil
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, p := range pending {
-			v := picks[p.pattern]
+		for _, n := range notes {
+			if n != "" {
+				held = append(held, n)
+			}
+		}
+		for i, p := range pending {
+			v := picks[i]
 			e, err := yarnV1Fresh(mans[p.spec.name+"@"+v], rewrite)
 			if err != nil {
 				return nil, nil, err
@@ -740,6 +759,18 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		}
 		members[key] = append(members[key], p)
 	}
+	// yarn writes a shared entry from whichever of its patterns it
+	// resolved first, so a new pattern joining a locked entry that the
+	// registry would write differently (an old one without integrity)
+	// depends on yarn's order.
+	for _, p := range patterns {
+		e := resolvedOf[p]
+		spec, _ := parseYarnSpec(nameOfPattern(p), p[len(nameOfPattern(p))+1:])
+		key := spec.name + "@" + e.fields["version"]
+		if g := groups[key]; g != e && !sameYarnV1Entry(g, e) {
+			return nil, nil, refuse("yarn's order decides how yarn.lock writes %s", key)
+		}
+	}
 	var out []*yarnV1Entry
 	for _, key := range keys {
 		e := groups[key]
@@ -758,6 +789,10 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		text = strings.ReplaceAll(text, "\n", "\r\n")
 	}
 	return []byte(text), held, nil
+}
+
+func sameYarnV1Entry(a, b *yarnV1Entry) bool {
+	return maps.Equal(a.fields, b.fields) && maps.Equal(a.deps, b.deps) && maps.Equal(a.optional, b.optional)
 }
 
 func isLockedEntry(locked map[string]*yarnV1Entry, e *yarnV1Entry) bool {

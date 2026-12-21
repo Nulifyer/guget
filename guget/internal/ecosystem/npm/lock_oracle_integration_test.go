@@ -117,6 +117,16 @@ func recordLockScenario(t *testing.T, tool string, sc lockScenario) {
 			t.Fatal(err)
 		}
 	}
+	if sc.edit0 != nil {
+		path := filepath.Join(dir, filepath.FromSlash(sc.lockName()))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(sc.edit0(string(data))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	copyLock("lock0")
 	reg.setStage(1)
 	writeScenarioFiles(t, dir, sc.after)

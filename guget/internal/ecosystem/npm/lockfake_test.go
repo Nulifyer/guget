@@ -348,6 +348,9 @@ type lockScenario struct {
 	why string
 	// held is what the writer reports it could not move.
 	held []string
+	// edit0 changes the tool's stage 0 lockfile before stage 1, for
+	// lockfiles an older tool wrote.
+	edit0 func(string) string
 }
 
 func (sc lockScenario) lockName() string {

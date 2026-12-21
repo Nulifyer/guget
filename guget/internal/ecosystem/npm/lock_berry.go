@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -289,11 +290,14 @@ type berryEntry struct {
 // new packages' tarballs, and runs no yarn.
 //
 // It writes the lockfile version the packageManager field's yarn writes
-// (4.1 to 4.19), and leaves to yarn: no packageManager, a cacheKey other
-// than 10c0, resolutions, package extensions, patches and the packages
-// yarn patches itself (typescript, resolve, fsevents), dependencies from
-// git, a tarball or a directory, and a workspace the lockfile does not
-// list.
+// (4.1 to 4.19). Locked patches stay as they are, with the packages they
+// patch, and resolutions give the descriptors yarn locks in place of the
+// ones they replace (berryResolutions). It leaves to yarn: no
+// packageManager, new packages under a cacheKey other than 10c0 (a
+// compressed cache), other resolutions, package extensions, new patches
+// and new packages yarn patches itself (typescript, resolve, fsevents),
+// dependencies from git, a tarball or a directory, and a workspace the
+// lockfile does not list.
 func writeBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byte, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	out, held, err := buildBerryLock(ctx, a, lockfile, data, read, moves)
 	if err != nil {
@@ -310,9 +314,6 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	}
 	meta := doc.get("__metadata")
 	cacheKey, lockVersion := meta.str("cacheKey"), meta.str("version")
-	if cacheKey != "10c0" {
-		return nil, nil, refuse("yarn.lock cacheKey %s; guget writes 10c0", cacheKey)
-	}
 	manifests, err := yarnManifests(lockfile, read)
 	if err != nil {
 		return nil, nil, err
@@ -333,23 +334,39 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	if want != lockVersion {
 		return nil, nil, refuse("yarn %s writes lockfile version %s, not %s", yarn, want, lockVersion)
 	}
-	for _, field := range []string{"resolutions", "dependenciesMeta"} {
-		if _, ok := rootRaw[field]; ok {
-			return nil, nil, refuse("%s", field)
-		}
+	overrides, err := berryResolutions(rootRaw["resolutions"])
+	if err != nil {
+		return nil, nil, err
 	}
 	dir := filepath.Dir(lockfile)
+	compression := "0"
 	for _, rc := range a.client.yarnrcYMLFiles(dir) {
 		data, err := os.ReadFile(rc)
 		if err != nil {
 			continue
 		}
 		yml := parseYAMLite(data)
-		for _, key := range []string{"packageExtensions", "enableTransparentWorkspaces", "compressionLevel", "defaultProtocol", "npmMinimalAgeGate"} {
+		for _, key := range []string{"packageExtensions", "enableTransparentWorkspaces", "defaultProtocol"} {
 			if yml.get(key) != nil {
 				return nil, nil, refuse(".yarnrc.yml sets %s", key)
 			}
 		}
+		if yml.get("npmMinimalAgeGate") != nil && parseYarnDuration(yml.str("npmMinimalAgeGate")) != 0 {
+			return nil, nil, refuse(".yarnrc.yml sets npmMinimalAgeGate")
+		}
+		if yml.get("compressionLevel") != nil {
+			compression = yml.str("compressionLevel")
+		}
+	}
+	// yarn's cache key: its cache version, then c and the compression
+	// level unless that is mixed. Another key in the lockfile means yarn
+	// fetches every package again.
+	wantKey := "10c" + compression
+	if compression == "mixed" {
+		wantKey = "10"
+	}
+	if cacheKey != wantKey {
+		return nil, nil, refuse("yarn.lock cacheKey %s; yarn's settings give %s", cacheKey, wantKey)
 	}
 
 	// The lockfile's entries by descriptor, and the patches by the
@@ -371,13 +388,11 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		for _, d := range strings.Split(key, ", ") {
 			locked[d] = entry
 			name, rng := splitDescriptor(d)
-			if inner, ok := strings.CutPrefix(rng, "patch:"); ok {
-				inner, _, _ = strings.Cut(inner, "#")
-				inner, err := url.PathUnescape(inner)
-				if err == nil {
-					patches[inner] = append(patches[inner], d)
+			if source, ok := berryPatchSource(rng); ok {
+				if overrides.names[name] {
+					return nil, nil, refuse("resolutions and a patch both change %s", name)
 				}
-				_ = name
+				patches[source] = append(patches[source], d)
 			}
 		}
 		if _, rng := splitDescriptor(res); strings.HasPrefix(rng, "workspace:") {
@@ -388,6 +403,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	pins := map[string]string{}
 	refreshed := map[string]string{}
 	for _, m := range moves {
+		if m.Refresh && overrides.names[m.Name] {
+			return nil, nil, refuse("resolutions decide %s", m.Name)
+		}
 		if m.Refresh {
 			refreshed[m.Name] = m.Version
 		} else {
@@ -402,6 +420,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		descriptor string
 		top        bool
 		optional   bool
+		parent     string // the package whose dependency this is
 	}
 	var queue []edge
 	for _, ws := range manifests {
@@ -425,7 +444,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		workspaceByName[ws.m.Name] = locator
 		workspaceVersion[ws.m.Name] = ws.m.Version
 		for _, d := range deps {
-			queue = append(queue, edge{descriptor: d.descriptor, top: true, optional: d.optional})
+			queue = append(queue, edge{descriptor: d.descriptor, top: true, optional: d.optional, parent: ws.m.Name})
 		}
 	}
 	if len(lockedWorkspaces) > 0 {
@@ -447,7 +466,9 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			requiredEdge[d] = true
 		}
 	}
-	push := func(dd string, opt bool) { queue = append(queue, edge{descriptor: dd, optional: opt}) }
+	pushFrom := func(parent string) func(string, bool) {
+		return func(dd string, opt bool) { queue = append(queue, edge{descriptor: dd, optional: opt, parent: parent}) }
+	}
 	var visit func(e edge) (*freshDesc, error)
 	addLocked := func(d string, node *symlNode, optional bool) error {
 		locator := node.str("resolution")
@@ -457,9 +478,19 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			name, _ := splitDescriptor(locator)
 			e = &berryEntry{node: node, name: name, version: node.str("version")}
 			entries[locator] = e
-			queueDeps(node, push)
+			queueDeps(node, pushFrom(name))
 		}
 		e.descriptors = append(e.descriptors, d)
+		if _, rng := splitDescriptor(d); strings.HasPrefix(rng, "patch:") {
+			// A patch keeps the package it patches, which yarn fetches
+			// to apply it even where the patch is optional.
+			if source, ok := berryPatchSource(rng); ok {
+				note(source, false)
+				if _, err := visit(edge{descriptor: source}); err != nil {
+					return err
+				}
+			}
+		}
 		for _, p := range patches[d] {
 			note(p, optional)
 			if _, err := visit(edge{descriptor: p, optional: optional}); err != nil {
@@ -470,10 +501,15 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 	}
 	visit = func(e edge) (*freshDesc, error) {
 		d := e.descriptor
+		name, rng := splitDescriptor(d)
+		if to, ok := overrides.apply(e.parent, name, rng); ok {
+			// yarn locks the resolution's descriptor in place of this one.
+			d, rng = name+"@"+to, to
+			e.top = false
+		}
 		if _, done := resolvedOf[d]; done {
 			return nil, nil
 		}
-		name, rng := splitDescriptor(d)
 		if strings.HasPrefix(rng, "workspace:") {
 			locator := workspaceByName[name]
 			if locator == "" {
@@ -520,7 +556,13 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 		for len(queue) > 0 {
 			e := queue[0]
 			queue = queue[1:]
-			note(e.descriptor, e.optional)
+			key := e.descriptor
+			if n, r := splitDescriptor(key); n != "" {
+				if to, ok := overrides.apply(e.parent, n, r); ok {
+					key = n + "@" + to
+				}
+			}
+			note(key, e.optional)
 			f, err := visit(e)
 			if err != nil {
 				return nil, nil, err
@@ -583,7 +625,7 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 					return nil, nil, err
 				}
 				entries[locator] = &berryEntry{node: node, name: p.name, version: v, fresh: true}
-				queueDeps(node, push)
+				queueDeps(node, pushFrom(p.name))
 			}
 			resolvedOf[p.descriptor] = locator
 			entries[locator].descriptors = append(entries[locator].descriptors, p.descriptor)
@@ -625,6 +667,10 @@ func buildBerryLock(ctx context.Context, a *Adapter, lockfile string, data []byt
 			}
 		}
 		fetches = append(fetches, e)
+	}
+	if len(fetches) > 0 && cacheKey != "10c0" {
+		// guget makes only yarn's uncompressed cache archives.
+		return nil, nil, refuse("yarn.lock cacheKey %s; guget makes checksums for 10c0", cacheKey)
 	}
 	err = parallel(ctx, fetches, func(e *berryEntry) error {
 		sum, err := berryTarballChecksum(ctx, a, reg.reg.cfg, e, cacheKey)
@@ -716,9 +762,23 @@ func berryWorkspaceNode(ws yarnManifest, locator string) (*symlNode, []berryDep,
 	if err := json.Unmarshal(ws.data, &raw); err != nil {
 		return nil, nil, err
 	}
-	for _, field := range []string{"bin", "dependenciesMeta", "peerDependenciesMeta"} {
-		if _, ok := raw[field]; ok {
-			return nil, nil, refuse("workspace %s has %s", ws.m.Name, field)
+	if _, ok := raw["peerDependenciesMeta"]; ok {
+		return nil, nil, refuse("workspace %s has peerDependenciesMeta", ws.m.Name)
+	}
+	var userMeta map[string]map[string]bool
+	if m, ok := raw["dependenciesMeta"]; ok {
+		if err := json.Unmarshal(m, &userMeta); err != nil {
+			return nil, nil, refuse("workspace %s has dependenciesMeta guget does not read", ws.m.Name)
+		}
+		for name, fields := range userMeta {
+			if strings.Contains(name[min(1, len(name)):], "@") {
+				return nil, nil, refuse("workspace %s has dependenciesMeta for one version", ws.m.Name)
+			}
+			for f := range fields {
+				if f != "built" && f != "unplugged" {
+					return nil, nil, refuse("workspace %s has dependenciesMeta %s", ws.m.Name, f)
+				}
+			}
 		}
 	}
 	node := newSymlMap()
@@ -749,6 +809,16 @@ func berryWorkspaceNode(ws yarnManifest, locator string) (*symlNode, []berryDep,
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		out = append(out, byName[name])
 	}
+	for _, name := range slices.Sorted(maps.Keys(userMeta)) {
+		m := metaNode.get(name)
+		if m == nil {
+			m = newSymlMap()
+			metaNode.set(name, m)
+		}
+		for _, f := range slices.Sorted(maps.Keys(userMeta[name])) {
+			m.setString(f, strconv.FormatBool(userMeta[name][f]))
+		}
+	}
 	if len(deps.keys) > 0 {
 		node.set("dependencies", deps)
 	}
@@ -761,6 +831,26 @@ func berryWorkspaceNode(ws yarnManifest, locator string) (*symlNode, []berryDep,
 	}
 	if len(metaNode.keys) > 0 {
 		node.set("dependenciesMeta", metaNode)
+	}
+	if b, ok := raw["bin"]; ok {
+		var bin any
+		if err := json.Unmarshal(b, &bin); err != nil {
+			return nil, nil, err
+		}
+		if m, ok := bin.(map[string]any); ok {
+			o := arbor.NewObject()
+			for _, k := range slices.Sorted(maps.Keys(m)) {
+				o.Set(k, m[k])
+			}
+			bin = o
+		}
+		b, ok := berryBin(ws.m.Name, bin)
+		if !ok {
+			return nil, nil, refuse("workspace %s has a bin guget does not read", ws.m.Name)
+		}
+		if b != nil {
+			node.set("bin", b)
+		}
 	}
 	node.setString("languageName", "unknown")
 	node.setString("linkType", "soft")
@@ -838,27 +928,10 @@ func berryPackageNode(m *arbor.Object, locator string) (*symlNode, error) {
 			node.set("peerDependenciesMeta", meta)
 		}
 	}
-	switch bin := m.Get("bin").(type) {
-	case nil:
-	case string:
-		b := newSymlMap()
-		_, base := splitScope(name)
-		b.setString(base, bin)
-		node.set("bin", b)
-	case *arbor.Object:
-		b := newSymlMap()
-		for _, k := range bin.Keys() {
-			v, ok := bin.Get(k).(string)
-			if !ok || strings.Contains(v, "\\") || strings.HasPrefix(k, "@") {
-				return nil, refuse("%s@%s has a bin guget does not read", name, version)
-			}
-			b.setString(k, v)
-		}
-		if len(b.keys) > 0 {
-			node.set("bin", b)
-		}
-	default:
+	if b, ok := berryBin(name, m.Get("bin")); !ok {
 		return nil, refuse("%s@%s has a bin guget does not read", name, version)
+	} else if b != nil {
+		node.set("bin", b)
 	}
 	var conds []string
 	for _, field := range []string{"os", "cpu", "libc"} {
@@ -938,4 +1011,149 @@ func berryTarballChecksum(ctx context.Context, a *Adapter, cfg *registryConfig, 
 		}
 		return berryChecksum(resp.Body, e.name, cacheKey)
 	})
+}
+
+// berryPatchSource is the descriptor a patch: range patches, as the
+// lockfile keys it.
+func berryPatchSource(rng string) (string, bool) {
+	inner, ok := strings.CutPrefix(rng, "patch:")
+	if !ok {
+		return "", false
+	}
+	inner, _, _ = strings.Cut(inner, "#")
+	inner, err := url.PathUnescape(inner)
+	return inner, err == nil
+}
+
+// berryOverrides are the root workspace's resolutions: a name everywhere,
+// a name under one parent, or one descriptor, to a registry range.
+type berryOverrides struct {
+	global      map[string]string            // name -> npm:range
+	under       map[string]map[string]string // parent -> name -> npm:range
+	descriptors map[string]string            // name@npm:range -> npm:range
+	names       map[string]bool
+}
+
+func (o berryOverrides) apply(parent, name, rng string) (string, bool) {
+	if !strings.HasPrefix(rng, "npm:") {
+		return "", false
+	}
+	if to, ok := o.descriptors[name+"@"+rng]; ok {
+		return to, true
+	}
+	if to, ok := o.under[parent][name]; ok {
+		return to, true
+	}
+	to, ok := o.global[name]
+	return to, ok
+}
+
+// berryKeyName is a package name as a resolutions key spells it.
+var berryKeyName = regexp.MustCompile(`^(@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$`)
+
+// berryResolutions reads resolutions of the forms guget has compared with
+// yarn: "name", "parent/name" and "name@range" keys, registry ranges for
+// values.
+func berryResolutions(raw json.RawMessage) (berryOverrides, error) {
+	o := berryOverrides{global: map[string]string{}, under: map[string]map[string]string{}, descriptors: map[string]string{}, names: map[string]bool{}}
+	if raw == nil {
+		return o, nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return o, refuse("resolutions guget does not read")
+	}
+	byDescriptor := map[string]bool{}
+	for key, value := range m {
+		rng := strings.TrimPrefix(value, "npm:")
+		if strings.Contains(rng, ":") || strings.Contains(rng[min(1, len(rng)):], "@") {
+			return o, refuse("resolutions %s is not a registry range", key)
+		}
+		if _, err := npmsemver.ParseRangeLoose(rng); err != nil {
+			return o, refuse("resolutions %s is not a registry range", key)
+		}
+		if at := strings.Index(key[min(1, len(key)):], "@"); at >= 0 && !strings.Contains(key[at+1:], "/") {
+			// One descriptor: yarn matches its range as written, with
+			// npm: added.
+			name, from := key[:at+1], strings.TrimPrefix(key[at+2:], "npm:")
+			if !berryKeyName.MatchString(name) || from == "" || strings.Contains(from, ":") {
+				return o, refuse("resolutions %s is a form guget does not read", key)
+			}
+			o.descriptors[name+"@npm:"+from] = "npm:" + rng
+			o.names[name] = true
+			byDescriptor[name] = true
+			continue
+		}
+		var names []string
+		for rest := key; rest != ""; {
+			seg, after, _ := strings.Cut(rest, "/")
+			if strings.HasPrefix(seg, "@") {
+				name, after2, _ := strings.Cut(after, "/")
+				seg, after = seg+"/"+name, after2
+			}
+			names = append(names, seg)
+			rest = after
+		}
+		for _, n := range names {
+			if !berryKeyName.MatchString(n) {
+				return o, refuse("resolutions %s is a form guget does not read", key)
+			}
+		}
+		switch len(names) {
+		case 1:
+			o.global[names[0]] = "npm:" + rng
+		case 2:
+			if o.under[names[0]] == nil {
+				o.under[names[0]] = map[string]string{}
+			}
+			o.under[names[0]][names[1]] = "npm:" + rng
+		default:
+			return o, refuse("resolutions %s is a form guget does not read", key)
+		}
+		o.names[names[len(names)-1]] = true
+	}
+	for _, under := range o.under {
+		for name := range under {
+			if _, ok := o.global[name]; ok || byDescriptor[name] {
+				return o, refuse("resolutions name %s in more than one form", name)
+			}
+		}
+	}
+	for name := range byDescriptor {
+		if _, ok := o.global[name]; ok {
+			return o, refuse("resolutions name %s in more than one form", name)
+		}
+	}
+	return o, nil
+}
+
+// berryBin is the bin field yarn 2+ locks: a string names a command after
+// the package, without its scope. nil when there is none; false for a form
+// guget does not read.
+func berryBin(name string, bin any) (*symlNode, bool) {
+	b := newSymlMap()
+	switch bin := bin.(type) {
+	case nil:
+		return nil, true
+	case string:
+		if strings.Contains(bin, "\\") {
+			return nil, false
+		}
+		_, base := splitScope(name)
+		b.setString(base, bin)
+	case *arbor.Object:
+		for _, k := range bin.Keys() {
+			v, ok := bin.Get(k).(string)
+			if !ok || strings.Contains(v, "\\") || strings.HasPrefix(k, "@") {
+				return nil, false
+			}
+			b.setString(k, v)
+		}
+	default:
+		return nil, false
+	}
+	if len(b.keys) == 0 {
+		return nil, true
+	}
+	return b, true
 }
