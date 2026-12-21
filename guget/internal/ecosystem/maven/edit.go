@@ -17,12 +17,31 @@ import (
 // <properties> entry of a POM, a version catalog entry, a gradle.properties
 // value, a variable in a build script, or the version inside a
 // "group:artifact:version" string. Every other byte of the file is kept.
+//
+// For a Gradle project with dependency locks, the update also names what
+// moves in the lock (Update.Lock), as --update-locks would be given it: the
+// library and every other one sharing its version entry, pinned to version;
+// a dynamic version that already takes version ("1.+" to 1.4) refreshes
+// instead, the others sharing it to whatever it takes for them. Plugins and buildscript classpath dependencies name nothing:
+// their lockfiles are Gradle's.
 func (a *Adapter) UpdateVersion(ctx context.Context, project ecosystem.Project, index int, version string) (ecosystem.Update, error) {
 	change, err := a.editVersion(ctx, project, index, version)
 	if err != nil {
 		return ecosystem.Update{}, err
 	}
-	return ecosystem.Update{Changes: []edit.Change{change}}, nil
+	u := ecosystem.Update{Changes: []edit.Change{change}}
+	if d := project.Dependencies[index]; project.Tool == "gradle" && project.Lockfile != "" && a.WritesLock(project.Lockfile) &&
+		strings.Contains(d.Name, ":") && d.Kind != "classpath" && d.Kind != "plugin" {
+		refresh := string(change.Before) == string(change.After)
+		for _, name := range lockCoordinates(project, []int{index}) {
+			move := ecosystem.LockMove{Name: name, Version: version, Refresh: refresh}
+			if refresh && name != d.Name {
+				move.Version = "" // what the shared dynamic version takes for it
+			}
+			u.Lock = append(u.Lock, move)
+		}
+	}
+	return u, nil
 }
 
 // editVersion is UpdateVersion's manifest edit.

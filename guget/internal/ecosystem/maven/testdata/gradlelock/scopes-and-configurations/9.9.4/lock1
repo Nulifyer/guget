@@ -1,0 +1,17 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# To regenerate this file, run: ./gradlew :dependencies --write-locks
+com.ex:alpha:1.0=testCompileClasspath,testRuntimeClasspath
+com.ex:beta:1.0=testCompileClasspath,testRuntimeClasspath
+com.ex:c1:1.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+com.ex:cap:1.0=compileClasspath,testCompileClasspath
+com.ex:delta:1.0=annotationProcessor,compileClasspath
+com.ex:gamma:3.0=compileClasspath
+com.ex:proc:1.0=annotationProcessor
+com.ex:r1:1.0=runtimeClasspath,testRuntimeClasspath
+com.ex:rt:1.0=runtimeClasspath,testRuntimeClasspath
+com.ex:scoped:1.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+com.ex:tco:1.0=testCompileClasspath
+com.ex:tro:1.0=testRuntimeClasspath
+empty=testAnnotationProcessor

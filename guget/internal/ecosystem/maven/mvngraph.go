@@ -41,6 +41,9 @@ type mavenResolver struct {
 	// version each has.
 	reactor        map[string]*pomFile
 	reactorVersion map[string]string
+	// gradle reads POMs as Gradle does for the lock writer (gradlePOM):
+	// it activates no profile and refuses what Gradle reads differently.
+	gradle bool
 
 	mu     sync.Mutex
 	models map[string]*modelEntry
@@ -205,10 +208,18 @@ func (r *mavenResolver) parentPOM(ctx context.Context, child *pomFile, local boo
 // being imported, against cycles.
 func (r *mavenResolver) build(ctx context.Context, p *pomFile, local bool, repos []string, project bool, seen map[string]bool) (*model, error) {
 	var lineage []*model
+	var rawManaged [][]modelDep // each level's own, for gradle
 	cur, curLocal := p, local
 	for depth := 0; ; depth++ {
 		m := readModel(cur, curLocal)
-		r.act.injectProfiles(m, project && curLocal)
+		if r.gradle {
+			if err := gradlePOMCheck(m); err != nil {
+				return nil, err
+			}
+			rawManaged = append(rawManaged, slices.Clone(m.managed))
+		} else {
+			r.act.injectProfiles(m, project && curLocal)
+		}
 		lineage = append(lineage, m)
 		if m.parent == nil {
 			break
@@ -233,6 +244,9 @@ func (r *mavenResolver) build(ctx context.Context, p *pomFile, local bool, repos
 		m = lineage[i]
 	}
 	r.act.interpolate(m)
+	if r.gradle {
+		return m, r.gradleImports(ctx, m, rawManaged, repos, seen)
+	}
 	if err := r.importBOMs(ctx, m, r.declaredRepos(repos, m.repos), seen); err != nil {
 		return nil, err
 	}

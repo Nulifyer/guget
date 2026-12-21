@@ -22,16 +22,28 @@ import (
 const gmmMarker = "published-with-gradle-metadata"
 
 type gmmFile struct {
-	FormatVersion string       `json:"formatVersion"`
-	Variants      []gmmVariant `json:"variants"`
+	FormatVersion string `json:"formatVersion"`
+	Component     struct {
+		Attributes map[string]any `json:"attributes"`
+	} `json:"component"`
+	Variants []gmmVariant `json:"variants"`
 }
 
 type gmmVariant struct {
-	Name        string          `json:"name"`
-	Attributes  map[string]any  `json:"attributes"`
-	AvailableAt *gmmAvailableAt `json:"available-at"`
-	Deps        []gmmDep        `json:"dependencies"`
-	Constraints []gmmDep        `json:"dependencyConstraints"`
+	Name         string          `json:"name"`
+	Attributes   map[string]any  `json:"attributes"`
+	AvailableAt  *gmmAvailableAt `json:"available-at"`
+	Deps         []gmmDep        `json:"dependencies"`
+	Constraints  []gmmDep        `json:"dependencyConstraints"`
+	Capabilities []gmmCapability `json:"capabilities"`
+}
+
+// gmmCapability is one capability a variant declares; a variant that
+// declares none has its module's own.
+type gmmCapability struct {
+	Group   string `json:"group"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 type gmmAvailableAt struct {
@@ -44,12 +56,17 @@ type gmmDep struct {
 	Group   string `json:"group"`
 	Module  string `json:"module"`
 	Version struct {
-		Requires string `json:"requires"`
-		Strictly string `json:"strictly"`
-		Prefers  string `json:"prefers"`
+		Requires string   `json:"requires"`
+		Strictly string   `json:"strictly"`
+		Prefers  string   `json:"prefers"`
+		Rejects  []string `json:"rejects"`
 	} `json:"version"`
 	Excludes   []struct{ Group, Module string } `json:"excludes"`
 	Attributes map[string]any                   `json:"attributes"`
+	// What the lock writer does not resolve, and refuses when present.
+	RequestedCapabilities []json.RawMessage `json:"requestedCapabilities"`
+	EndorseStrictVersions bool              `json:"endorseStrictVersions"`
+	ThirdParty            json.RawMessage   `json:"thirdPartyCompatibility"`
 }
 
 // spec is the version a dependency or constraint asks for: the strict

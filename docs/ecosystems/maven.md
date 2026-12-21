@@ -6,8 +6,8 @@ and Gradle builds written in Groovy or the Kotlin DSL, with version catalogs,
 Android projects.
 
 Guget reads POMs and build scripts as files. It does not run Maven or Gradle
-to list or update packages, or to show a dependency tree. It runs Gradle only
-when you restore, to update a Gradle lockfile.
+to list or update packages, to write a `gradle.lockfile` it covers, or to show
+a dependency tree. It runs Gradle only when you restore.
 
 ## Files Guget reads
 
@@ -549,10 +549,37 @@ Maven has no lockfile. Guget runs nothing after a Maven change.
 
 A Gradle project with dependency locking has a `gradle.lockfile`, and a
 `buildscript-gradle.lockfile` when it locks its build script's classpath. The
-root project may also have a `settings-gradle.lockfile`. An update, add, or
-remove edits the build files only and runs nothing, so the lockfile stays
-behind until you restore. Then `r` in the TUI, `guget restore`, and
-`--restore` run, in the build's directory:
+root project may also have a `settings-gradle.lockfile`.
+
+An update, add, or remove, and the constraint `guget update` adds for a
+vulnerable transitive module, write `gradle.lockfile` too, as
+`./gradlew dependencies --update-locks` with the changed modules would
+write it. Guget resolves each locked configuration as Gradle 8 and 9 do,
+from POMs and Gradle Module Metadata, and runs no Gradle. An update inside
+a dynamic version or range changes only the lockfile. Guget never creates
+a lockfile.
+
+Guget covers a project that applies `java` or `java-library`, with plain
+coordinates in Groovy or the Kotlin DSL, version catalogs, `platform()`
+BOMs, and `constraints { }`. It leaves the lockfile to the restore when:
+
+- the build has no wrapper naming Gradle 8 or 9;
+- it applies a plugin other than `java`, `java-library`, `application`,
+  `maven-publish`, `signing`, `idea`, `eclipse`, and `base`, or the build
+  has `buildSrc`, included builds, script plugins, or `project(...)`
+  dependencies;
+- the build sets resolution rules, exclusions, strict or rich versions,
+  or a Java version for single tasks;
+- a module's metadata needs capabilities, rules, or relocations, or
+  Guget's resolution of the lockfile as it is differs from it.
+
+The status line then says why, as in `gradle.lockfile is left to r:
+buildSrc adds build logic`. `buildscript-gradle.lockfile` and
+`settings-gradle.lockfile` are always left to the restore when the edit
+changes what they lock.
+
+Then `r` in the TUI, `guget restore`, and `--restore` run, in the build's
+directory:
 
 ```bash
 ./gradlew :app:dependencies --update-locks com.example:lib
