@@ -71,7 +71,7 @@ func init() {
 			after:    map[string]string{"package.json": app(`"b":"^1.0.0","pr":"^1.0.0"`)},
 			// pnpm installs r for pr from the registry; guget does not
 			// resolve that yet.
-			refused: []int{10, 11, 12},
+			refused: []int{9, 10, 11, 12},
 		},
 		scenario{
 			name:     "peer-cycle-new",

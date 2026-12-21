@@ -198,7 +198,7 @@ func moreScenarios() []scenario {
 			pins:  map[string]string{"b": "1.2.0"},
 			// pnpm resolves the projects at once: whether e's b moves
 			// depends on which gets there first.
-			refused: []int{10, 11, 12},
+			refused: []int{9, 10, 11, 12},
 		},
 		{
 			name:     "catalog-change",
@@ -209,6 +209,8 @@ func moreScenarios() []scenario {
 			},
 			after: map[string]string{"pnpm-workspace.yaml": "catalog:\n  a: ^2.0.0\n  b: ^1.0.0\n"},
 			pins:  map[string]string{"a": "2.0.0"},
+			// pnpm 9 reads catalogs only with a packages list.
+			majors: []int{10, 11, 12},
 		},
 		{
 			name:     "override-added",
@@ -235,7 +237,8 @@ func moreScenarios() []scenario {
 				"package.json":        app(`"a":"^1.0.0","c":"^1.0.0"`),
 				"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: 1.0.0\n",
 			},
-			after:   map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\n"},
+			after: map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\n"},
+			// pnpm 9 reads no overrides from pnpm-workspace.yaml.
 			refused: []int{10, 11, 12},
 		},
 		{
@@ -245,7 +248,8 @@ func moreScenarios() []scenario {
 				"package.json":        app(`"a":"^1.0.0","c":"^1.0.0"`),
 				"pnpm-workspace.yaml": "packages:\n  - .\n",
 			},
-			after:   map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: ^1.0.0\n  b: ~1.1.0\n"},
+			after: map[string]string{"pnpm-workspace.yaml": "packages:\n  - .\noverrides:\n  d: ^1.0.0\n  b: ~1.1.0\n"},
+			// pnpm 9 reads no overrides from pnpm-workspace.yaml.
 			refused: []int{10, 11, 12},
 		},
 		{
@@ -266,6 +270,8 @@ func moreScenarios() []scenario {
 			},
 			command: []string{"add", "c@1.1.0"},
 			pins:    map[string]string{"c": "1.1.0"},
+			// pnpm 9 refuses to add to the workspace root without -w.
+			majors: []int{10, 11, 12},
 		},
 		{
 			name: "peer-parent-child-moves",
@@ -320,6 +326,8 @@ func moreScenarios() []scenario {
 			pins:  map[string]string{"a": "2.0.0"},
 			// pnpm 12 may resolve everything again after a catalog change.
 			refused: []int{12},
+			// pnpm 9 reads catalogs only with a packages list.
+			majors: []int{10, 11, 12},
 		},
 		{
 			name:     "late-deprecation-remove",

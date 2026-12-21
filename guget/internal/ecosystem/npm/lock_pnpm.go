@@ -81,7 +81,7 @@ var pnpmManifestKeys = []string{
 }
 
 // writePnpmLock writes pnpm-lock.yaml as pnpm install --lockfile-only
-// would after an edit, pnpm 10 to 12 (pnpmlock), with pins made as pnpm
+// would after an edit, pnpm 9 to 12 (pnpmlock), with pins made as pnpm
 // add name@version makes them. It reads the workspace's projects,
 // catalogs and overrides, and asks the registries the project's
 // configuration names; it runs no pnpm. Patches, hooks, settings off
@@ -324,6 +324,15 @@ func pnpmLockConfig(a *Adapter, dir string, rootData []byte, flavor string, read
 		}
 		if !slices.Contains(pnpmWorkspaceKeys, key) {
 			return "pnpm-workspace.yaml sets " + key, nil
+		}
+	}
+	if in.Major == 9 {
+		// pnpm 9 reads only packages and catalogs from it; these would
+		// change what guget resolves.
+		for _, key := range []string{"overrides", "minimumReleaseAge", "minimumReleaseAgeExclude"} {
+			if doc.get(key) != nil {
+				return "pnpm 9 does not read " + key + " from pnpm-workspace.yaml", nil
+			}
 		}
 	}
 	if n := doc.get("supportedArchitectures"); n != nil && n.values["libc"] != nil {

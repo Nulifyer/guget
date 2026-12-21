@@ -1,0 +1,62 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      a:
+        specifier: ^1.2.0
+        version: 1.2.0
+      nat:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  a@1.2.0:
+    resolution: {integrity: sha512-fRIWPGGQHUrnHwDsH8ciMETVtJ4m/Dk2/uDBqbqJU59WWIe0DSTaNB4qDPb9KBVE9nSPgERs0y88I5P9ZMuicw==}
+
+  b@1.1.0:
+    resolution: {integrity: sha512-wMmG5cvmpgOFomB63YOwvIT3IY0qqHgLsrxnv9NZCglq4zS8yiIpesvfvFfz6CmcqgPPtb6Ne80SdE3CPXwwEg==}
+
+  d@1.0.1:
+    resolution: {integrity: sha512-aZOnhRPUZP+x07RYLj+DWg0Eiyb/oAbmLiwSPGKA/idN2SPy2FdlnADTdL+DFC4zMHluzrZWjKdxjmJEW1O4BQ==}
+
+  nat-gnu@1.0.0:
+    resolution: {integrity: sha512-TmYyjkQth0RfTHLJRkiXS9EEEqYhRotkCY9mwSMqdid6n8POOZ3+MbzK2OM1hN8qezVgIojurgu4HCXRGUhKRg==}
+    cpu: [x64]
+    os: [linux]
+
+  nat-musl@1.0.0:
+    resolution: {integrity: sha512-wHKkay052p7kMSvlbQo4mgeL4UT3E07uYhmKeNrnIfI2TekRYtBhDOwZmEMZHG65ceTUVt+jOEOK3kS71qhGwA==}
+    cpu: [x64]
+    os: [linux]
+
+  nat@1.0.0:
+    resolution: {integrity: sha512-yjtHdi4nGBqiOILobTODRMgiMvdTtNi58QTMDy7YZuDb8CJFj6+iDwk7r6M+mXJWb2J7lYXpvXXmXOhH0JyJaA==}
+
+snapshots:
+
+  a@1.2.0:
+    dependencies:
+      b: 1.1.0
+      d: 1.0.1
+
+  b@1.1.0: {}
+
+  d@1.0.1: {}
+
+  nat-gnu@1.0.0:
+    optional: true
+
+  nat-musl@1.0.0:
+    optional: true
+
+  nat@1.0.0:
+    optionalDependencies:
+      nat-gnu: 1.0.0
+      nat-musl: 1.0.0

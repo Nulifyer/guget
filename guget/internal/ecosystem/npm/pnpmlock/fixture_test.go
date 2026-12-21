@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -279,10 +280,10 @@ type scenario struct {
 
 // oracleVersions are the pnpm releases the scenarios are recorded with,
 // run through corepack in a node:24 container.
-var oracleVersions = map[int]string{10: "10.34.10", 11: "11.29.1", 12: "12.30.1"}
+var oracleVersions = map[int]string{9: "9.15.9", 10: "10.34.10", 11: "11.29.1", 12: "12.30.1"}
 
 // oracleMajors are the pnpm majors the scenarios are recorded with.
-var oracleMajors = []int{10, 11, 12}
+var oracleMajors = []int{9, 10, 11, 12}
 
 // pnpmPlaceholder in a scenario's files is the pnpm release it is
 // recorded with.
@@ -303,9 +304,9 @@ func (sc scenario) pnpmVersion(major int) string {
 	if sc.pnpm != "" && major == 10 {
 		return sc.pnpm
 	}
-	// GUGET_ORACLE_PNPM12 records and compares another pnpm 12 release,
-	// to widen the releases the writer covers (pnpm12Compared).
-	if v := os.Getenv("GUGET_ORACLE_PNPM12"); v != "" && major == 12 {
+	// GUGET_ORACLE_PNPM<major> records and compares another release of
+	// that major, to widen the releases the writer covers.
+	if v := os.Getenv("GUGET_ORACLE_PNPM" + strconv.Itoa(major)); v != "" {
 		return v
 	}
 	return oracleVersions[major]

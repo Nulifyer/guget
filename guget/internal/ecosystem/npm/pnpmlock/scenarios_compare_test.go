@@ -59,7 +59,8 @@ func input(t *testing.T, lock []byte, files map[string]string, pins map[string]s
 				in.Catalogs[name] = scalars(cs.Vals[i])
 			}
 		}
-		if ov := doc.Get("overrides"); ov != nil {
+		// pnpm 9 reads overrides from package.json alone.
+		if ov := doc.Get("overrides"); ov != nil && major != 9 {
 			for i, k := range ov.Keys {
 				in.Overrides = append(in.Overrides, Override{Key: k, Spec: ov.Vals[i].S})
 			}

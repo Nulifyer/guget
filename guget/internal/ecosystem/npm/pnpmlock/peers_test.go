@@ -20,6 +20,10 @@ func checkPeersOf(t *testing.T, path string) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasSuffix(path, ".9.yaml") {
+		// The peer pass works on the layout of pnpm 10.
+		sortImporters(lf, rootOrder)
+	}
 	_, _, err = selfCheckPeers(lf)
 	return err
 }

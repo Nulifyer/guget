@@ -98,7 +98,7 @@ func randomScenarios() []scenario {
 			sc.pins = map[string]string{d: "1.2.0"}
 		}
 		if racy[seed] {
-			sc.refused = []int{10, 11, 12}
+			sc.refused = []int{9, 10, 11, 12}
 		}
 		if keepsHigher[seed] {
 			sc.refused = []int{12}

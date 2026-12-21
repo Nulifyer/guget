@@ -81,7 +81,7 @@ func init() {
 			files:    map[string]string{"package.json": app(`"pc":"^1.0.0","r":"^1.0.0"`)},
 			after:    map[string]string{"package.json": app(`"c":"^1.0.0","pc":"^1.0.0","r":"^1.0.0"`)},
 			// pnpm resolves pm again, and its q moves to 1.1.0.
-			refused: []int{10, 11, 12},
+			refused: []int{9, 10, 11, 12},
 		},
 	)
 }

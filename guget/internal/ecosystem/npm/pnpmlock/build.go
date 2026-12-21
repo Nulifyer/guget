@@ -227,17 +227,28 @@ type manifestResult struct {
 // Build writes the lockfile in.Lockfile again for the projects as they are
 // now, resolving what changed with reg.
 func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
-	if in.Major < 10 || in.Major > 12 {
-		// A later pnpm is not compared with yet.
-		return nil, unsupported("pnpm %d is not covered (only pnpm 10 to 12)", in.Major)
+	if in.Major < 9 || in.Major > 12 {
+		// Another pnpm is not compared with yet.
+		return nil, unsupported("pnpm %d is not covered (only pnpm 9 to 12)", in.Major)
 	}
-	if in.Major == 12 {
+	switch in.Major {
+	case 9:
+		if why := pnpm9Covered(in.Version); why != "" {
+			return nil, unsupported("%s", why)
+		}
+		if why := catalogs9(in.Version, in.Catalogs); why != "" {
+			return nil, unsupported("%s", why)
+		}
+	case 12:
 		if why := pnpm12Covered(in.Version); why != "" {
 			return nil, unsupported("%s", why)
 		}
 	}
 	env, main := SplitEnv(in.Lockfile)
 	if env == nil {
+		if in.Major == 9 {
+			return build9(ctx, reg, in)
+		}
 		return build(ctx, reg, in)
 	}
 	if err := checkEnv(env, in); err != nil {
