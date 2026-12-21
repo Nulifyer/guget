@@ -1,10 +1,12 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -167,5 +169,42 @@ func TestMemoSharesARequestInFlight(t *testing.T) {
 		if want := map[bool]int32{false: 1, true: 4}[failing]; hits.Load() != want {
 			t.Errorf("failing %v: %d requests, want %d", failing, hits.Load(), want)
 		}
+	}
+}
+
+// A body the Memo keeps deflated comes back as it was received.
+func TestMemoReturnsAKeptBodyAsReceived(t *testing.T) {
+	body := []byte(strings.Repeat(`{"version":"1.2.3","deprecated":false},`, 4000) + "\x00\xff")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write(body)
+	}))
+	defer srv.Close()
+	ctx := WithMemo(context.Background(), NewMemo())
+	c := New(Options{HTTP: srv.Client()})
+	transport := &http.Client{Transport: MemoTransport(http.DefaultTransport)}
+	for range 2 {
+		resp, err := c.Do(ctx, Request{URL: srv.URL + "/doc"})
+		if err != nil || !bytes.Equal(resp.Body, body) {
+			t.Fatalf("client: %v, %d bytes", err, len(resp.Body))
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/raw", nil)
+		raw, err := transport.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(raw.Body)
+		raw.Body.Close()
+		if !bytes.Equal(got, body) || raw.ContentLength != int64(len(body)) {
+			t.Fatalf("transport: %d bytes, length %d", len(got), raw.ContentLength)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("%d requests, want 2", hits.Load())
+	}
+	m := MemoFrom(ctx)
+	if m.size >= int64(len(body)) {
+		t.Fatalf("kept %d bytes for two bodies of %d: not deflated", m.size, len(body))
 	}
 }

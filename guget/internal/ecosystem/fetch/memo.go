@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -32,14 +33,62 @@ type Memo struct {
 type memoEntry struct {
 	status int
 	header http.Header
+	// body is the answer's body, deflated when packed; size is its length
+	// as received.
 	body   []byte
+	packed bool
+	size   int
+}
+
+// flateWriters are deflate writers to reuse: each holds a large window.
+var flateWriters = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(nil, flate.BestSpeed)
+	return w
+}}
+
+// pack makes e's body the Memo's own copy, deflated when that is smaller:
+// registry answers are mostly JSON, which deflates to a fraction.
+func (e *memoEntry) pack() {
+	e.size = len(e.body)
+	if len(e.body) >= 1<<10 {
+		var buf bytes.Buffer
+		w := flateWriters.Get().(*flate.Writer)
+		w.Reset(&buf)
+		_, err := w.Write(e.body)
+		if err == nil {
+			err = w.Close()
+		}
+		flateWriters.Put(w)
+		if err == nil && buf.Len() < len(e.body) {
+			// Only the deflated bytes stay, not the buffer's spare room.
+			e.body, e.packed = bytes.Clone(buf.Bytes()), true
+			return
+		}
+	}
+	e.body = bytes.Clone(e.body)
+}
+
+// data is a copy of e's body as received.
+func (e memoEntry) data() []byte {
+	if !e.packed {
+		return bytes.Clone(e.body)
+	}
+	out := bytes.NewBuffer(make([]byte, 0, e.size))
+	r := flate.NewReader(bytes.NewReader(e.body))
+	_, err := io.Copy(out, r)
+	r.Close()
+	if err != nil {
+		// The Memo wrote it; it cannot be corrupt.
+		panic("fetch: memo entry: " + err.Error())
+	}
+	return out.Bytes()
 }
 
 const (
-	// memoBudget bounds the bytes a Memo keeps; past it, answers are no
-	// longer kept and requests go to the network as before.
-	memoBudget = 1 << 30
-	// memoEntryLimit is the largest body a Memo keeps.
+	// memoBudget bounds the bytes a Memo keeps, deflated; past it,
+	// answers are no longer kept and requests go to the network as before.
+	memoBudget = 128 << 20
+	// memoEntryLimit is the largest body a Memo keeps, as received.
 	memoEntryLimit = 32 << 20
 )
 
@@ -98,6 +147,9 @@ func (m *Memo) lookup(ctx context.Context, key [sha256.Size]byte) (e memoEntry, 
 			m.inflight[key] = done
 			m.mu.Unlock()
 			return memoEntry{}, false, func(e *memoEntry) {
+				if e != nil && len(e.body) <= memoEntryLimit {
+					e.pack()
+				}
 				m.mu.Lock()
 				defer m.mu.Unlock()
 				if e != nil && len(e.body) <= memoEntryLimit && m.size+int64(len(e.body)) <= memoBudget {
@@ -164,7 +216,7 @@ func clientMemoKey(method string, r Request, limit int64) (key [sha256.Size]byte
 }
 
 func (e memoEntry) response() *Response {
-	return &Response{StatusCode: e.status, Header: e.header.Clone(), Body: bytes.Clone(e.body)}
+	return &Response{StatusCode: e.status, Header: e.header.Clone(), Body: e.data()}
 }
 
 // MemoTransport is base answering a GET from the Memo the request's
@@ -184,11 +236,12 @@ func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	key := memoKey(req.Method, req.URL.String(), req.Header, nil)
 	e, ok, finish := m.lookup(req.Context(), key)
 	if ok {
+		data := e.data()
 		return &http.Response{
 			Status: strconv.Itoa(e.status) + " " + http.StatusText(e.status), StatusCode: e.status,
 			Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-			Header: e.header.Clone(), Body: io.NopCloser(bytes.NewReader(e.body)),
-			ContentLength: int64(len(e.body)), Request: req,
+			Header: e.header.Clone(), Body: io.NopCloser(bytes.NewReader(data)),
+			ContentLength: int64(len(data)), Request: req,
 		}, nil
 	}
 	resp, err := t.base.RoundTrip(req)

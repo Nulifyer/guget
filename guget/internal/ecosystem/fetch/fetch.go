@@ -212,7 +212,7 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 				finish(nil)
 				return resp, nil
 			}
-			finish(&memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: bytes.Clone(resp.Body)})
+			finish(&memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: resp.Body})
 			return resp, nil
 		}
 	}
