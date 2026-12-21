@@ -379,17 +379,15 @@ var (
 
 func loadGitRepoConfig(root string) gitRepoConfig {
 	var config gitRepoConfig
-	if gitPath, err := exec.LookPath("git"); err == nil {
-		native, err := nativeGitRepoConfig(root, gitPath)
-		if err == nil {
-			config = native
-		} else {
-			logging.Debug("Asking git for the ignore settings of %s: %v", root, err)
-			// One process for both keys. --path expands "~/" in core.excludesFile.
-			// Exit status 1 means neither key is set.
-			out, _ := exec.Command("git", "-C", root, "config", "-z", "--path", "--get-regexp", `^core\.(excludesfile|ignorecase)$`).Output()
-			config = parseGitRepoConfig(root, out)
-		}
+	gitPath, _ := exec.LookPath("git")
+	if native, err := nativeGitRepoConfig(root, gitPath); err == nil {
+		config = native
+	} else if gitPath != "" {
+		logging.Debug("Asking git for the ignore settings of %s: %v", root, err)
+		// One process for both keys. --path expands "~/" in core.excludesFile.
+		// Exit status 1 means neither key is set.
+		out, _ := exec.Command("git", "-C", root, "config", "-z", "--path", "--get-regexp", `^core\.(excludesfile|ignorecase)$`).Output()
+		config = parseGitRepoConfig(root, out)
 	}
 	if config.ExcludesFile == "" {
 		// git's default when core.excludesFile is unset.
@@ -514,15 +512,16 @@ func trackedGitPaths(repo *gitRepo) *gitTrackedSet {
 // case-insensitive ignore rules. It reads the index itself and asks git only
 // for an index or repository it can't read the same way.
 func listTrackedPaths(root string, fold bool) *gitTrackedSet {
-	if _, err := exec.LookPath("git"); err != nil {
-		return nil
-	}
 	var paths []string
 	repo, err := gitrepo.Open(root)
 	if err == nil {
 		paths, err = repo.TrackedPaths()
 	}
 	if err != nil {
+		if _, lookErr := exec.LookPath("git"); lookErr != nil {
+			logging.Debug("Couldn't read the tracked files in %s; ignore rules apply to tracked files too: %v", root, err)
+			return nil
+		}
 		logging.Debug("Asking git for the tracked files in %s: %v", root, err)
 		out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached").Output()
 		if err != nil {

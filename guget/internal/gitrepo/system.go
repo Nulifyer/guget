@@ -12,7 +12,8 @@ import (
 // systemConfigFiles returns the system config files git reads. Where git
 // was built decides the location, so only known installs are read: their
 // own file, plus files such installs may also read, which must say nothing
-// about the requested keys or includes.
+// about the requested keys or includes. An empty gitPath means no git is
+// installed.
 func systemConfigFiles(gitPath string, c *configReader) ([]string, error) {
 	if raw, ok := os.LookupEnv("GIT_CONFIG_NOSYSTEM"); ok {
 		skip, valid := parseBool(&raw)
@@ -28,6 +29,13 @@ func systemConfigFiles(gitPath string, c *configReader) ([]string, error) {
 			return nil, nil
 		}
 		return []string{path}, nil
+	}
+	if gitPath == "" {
+		// No git is installed: read the file other git readers take.
+		if runtime.GOOS == "windows" {
+			return nil, nil
+		}
+		return []string{"/etc/gitconfig"}, nil
 	}
 	real, err := filepath.EvalSymlinks(gitPath)
 	if err != nil {

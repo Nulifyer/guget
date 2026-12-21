@@ -347,3 +347,34 @@ func TestWalkEntersPackagesBesideAWorkspaceRootForMembersOnly(t *testing.T) {
 		t.Errorf("project files = %v, want none", relPaths(t, root, tree.ProjectFiles))
 	}
 }
+
+// Without git on PATH, the index is still read.
+func TestTrackedPathsWithoutGit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is needed to make the repository")
+	}
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(git, args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+t.TempDir())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "keep.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "bin/keep.txt")
+	t.Setenv("PATH", t.TempDir())
+	set := listTrackedPaths(root, false)
+	if !set.contains("bin/keep.txt", false) || !set.contains("bin", true) {
+		t.Errorf("tracked set misses bin/keep.txt: %+v", set)
+	}
+}
