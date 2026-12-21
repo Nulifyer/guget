@@ -665,8 +665,9 @@ would, and makes the moves inside declared ranges. After `--all` it restores
 every project of the edited ecosystems. After `--file` it restores the named
 projects, those that share their lockfile or a file the run changed, and for
 .NET every project the edit affects. Without `--restore` the run changes
-manifests and runs no package manager; it writes the lockfiles it can and
-prints one summary
+manifests and runs no package manager. It writes each lockfile it can once,
+at the end, with every update in it, so a lockfile Guget cannot write for
+one update is left as it was rather than half updated. It prints one summary
 of the lockfiles left behind and the moves that did not run, described in
 [lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
 prints once for the run.

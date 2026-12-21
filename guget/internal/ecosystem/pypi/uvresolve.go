@@ -21,7 +21,7 @@ import (
 // lock --upgrade-package name==version, and the file lists read from the
 // index again. It covers one project (no workspace) whose packages come
 // from one index, with markers uv writes as they are, and refuses the rest.
-func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
+func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	before, err := read(lockfile)
 	if err != nil {
 		return nil, nil, false, "", err

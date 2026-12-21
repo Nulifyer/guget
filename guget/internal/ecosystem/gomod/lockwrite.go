@@ -45,7 +45,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if err != nil {
 		return edit.Change{}, nil, false, "", err
 	}
-	after, err := a.tidySum(ctx, dir, data, before, droppedRequires(gomod, data))
+	after, err := a.tidySum(ctx, dir, data, before, droppedRequires(changes, gomod, data))
 	var refusal *tidyRefusal
 	if errors.As(err, &refusal) {
 		return edit.Change{}, nil, false, refusal.why, nil
@@ -73,10 +73,10 @@ func readThrough(changes []edit.Change, path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// droppedRequires are the module paths the go.mod on disk at path
-// requires and data no longer does.
-func droppedRequires(path string, data []byte) []string {
-	old, err := os.ReadFile(path)
+// droppedRequires are the module paths the go.mod at path required before
+// changes and data no longer does.
+func droppedRequires(changes []edit.Change, path string, data []byte) []string {
+	old, err := edit.ReadBefore(changes, path)
 	if err != nil {
 		return nil
 	}

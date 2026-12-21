@@ -628,8 +628,20 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 		// Without --restore the lock files of the projects the write
 		// touches stay behind, as other ecosystems' lockfiles do.
 		behind := nugetLockfilesBehind(doc.Workspace, snapshot.ParsedProjects, rows, packageID)
+		if r.deferLocks != nil {
+			// An update without PACKAGE writes them once at the end.
+			r.deferLocks.planned(plan.Changes())
+		}
 		// guget writes the lock files it can itself, as restore would.
-		locks, kept, left, err := writeNuGetLockfiles(ctx, snapshot, plan.Changes(), behind)
+		var locks []edit.Change
+		var kept []lockfileBehindRow
+		var left []string
+		var err error
+		if r.deferLocks != nil {
+			kept = behind
+		} else {
+			locks, kept, left, err = writeNuGetLockfiles(ctx, snapshot, plan.Changes(), behind)
+		}
 		if err != nil {
 			return mutationPlan{}, ExitInterrupted
 		}

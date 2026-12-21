@@ -150,8 +150,24 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 		warnings = append(warnings, pickWarnings...)
 	}
 	up.sharers = projects
+	up.deferLocks = r.deferLocks != nil
 	if err := up.makeChanges(ctx); err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
+	}
+	if r.deferLocks != nil {
+		// The run writes the lockfiles at the end; until then the tool's
+		// moves wait, as for a lockfile left to restore.
+		for _, plan := range up.lockPlans {
+			var moves []ecosystem.LockMove
+			for _, e := range plan.entries {
+				moves = append(moves, e.moves...)
+				if len(e.commands) > 0 {
+					up.addMove(e.ref, e.version, e.commands)
+				}
+			}
+			r.deferLocks.lock(plan.lockfile, moves)
+		}
+		r.deferLocks.planned(up.writes())
 	}
 	if up.readOnly > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d read-only declaration(s) of %s left unchanged: %s", up.readOnly, packageID, strings.TrimSuffix(up.readOnlyReason, ".")))

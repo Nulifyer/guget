@@ -188,6 +188,15 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 	var moves pendingMoves
 	r.collectMoves = &moves
 	defer func() { r.collectMoves = nil }()
+	// Without --restore the nested updates leave their lockfiles to the
+	// end, which writes each once (writeDeferredLocks): a later update
+	// guget cannot write a lockfile for never leaves it half updated.
+	var deferred *deferredLocks
+	if !args.bools["restore"] {
+		deferred = &deferredLocks{}
+		r.deferLocks = deferred
+		defer func() { r.deferLocks = nil }()
+	}
 	stable := args.bools["latest-stable"]
 	policy := cliUpdateTarget(args)
 	doc.UpdateTarget = stringPtr(string(policy))
@@ -543,6 +552,9 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		argv = append(argv, common...)
 		sub := &planDocument{}
 		code, failure := r.nestedRun(ctx, "update", argv, sub)
+		if deferred != nil {
+			deferred.commit(code == ExitSuccess || code == ExitPartial)
+		}
 		doc.Changes = append(doc.Changes, sub.Changes...)
 		doc.Skipped += sub.Skipped
 		doc.Changed = append(doc.Changed, sub.Changed...)
@@ -675,6 +687,22 @@ func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, 
 		doc.Error = &message
 	case failed > 0 || partial:
 		result = ExitPartial
+	}
+	if deferred != nil {
+		r.deferLocks = nil
+		lockWarnings, err := r.writeDeferredLocks(ctx, doc, deferred, projects, snapshot, dryRun)
+		if err != nil {
+			if ctx.Err() != nil {
+				return stop(ExitInterrupted, err.Error())
+			}
+			return stop(ExitWrite, err.Error())
+		}
+		for _, warning := range lockWarnings {
+			if !slices.Contains(doc.Warnings, warning) {
+				doc.Warnings = append(doc.Warnings, logging.RedactCredentials(warning))
+			}
+		}
+		r.emitWarnings(lockWarnings)
 	}
 	if !args.bools["restore"] {
 		// One summary of what the run leaves behind, dry run or not.

@@ -163,7 +163,7 @@ func parsePipInput(data []byte) (*pipInput, string) {
 
 // writePipCompiled writes a pip-compile output file after its .in file is
 // edited, with moves the pins the edit writes.
-func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
+func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	base := filepath.Base(lockfile)
 	refuse := func(why string) ([]byte, []string, bool, string, error) {
 		return nil, nil, false, strings.ReplaceAll(why, "requirements.txt", base), nil
@@ -196,7 +196,7 @@ func writePipCompiled(ctx context.Context, a *Adapter, lockfile string, read fun
 	if err != nil {
 		return refuse("requirements.txt has a header guget does not read")
 	}
-	oldData, err := readFileOnDisk(manifest)
+	oldData, err := readOld(manifest)
 	if err != nil {
 		return nil, nil, false, "", err
 	}

@@ -400,6 +400,11 @@ type cliRuntime struct {
 	// lockfile warnings to the run's one summary.
 	collectMoves *pendingMoves
 	restoreMoves pendingMoves
+	// deferLocks, set for an update without PACKAGE's nested runs without
+	// --restore, gathers what each nested update moves in the lockfiles
+	// guget writes, instead of writing them: the run writes each once at
+	// the end, with every move, as Ctrl+U does (writeDeferredLocks).
+	deferLocks *deferredLocks
 	// restored, when set, gathers the manifests of the projects each
 	// restore brought up to date, so the run knows them when another
 	// project's restore failed.

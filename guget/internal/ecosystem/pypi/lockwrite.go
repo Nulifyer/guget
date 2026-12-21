@@ -15,12 +15,13 @@ var _ ecosystem.LockWriter = (*Adapter)(nil)
 
 // A lockFormat writes one kind of lockfile after an edit: its content
 // once the manifests read as read returns them (the edit's files, else
-// the disk), with moves made, as the format's tool would write it. held
+// the disk), with moves made, as the format's tool would write it; readOld
+// reads them as they were with the lockfile (edit.ReadBefore). held
 // lists moves it could not make, "name stays at version: why". ok is
 // false, with why, when the writer does not cover this lockfile or this
 // change of it; the lockfile is then left to the tool's restore. A writer
 // never guesses: what it does not write as the tool does, it refuses.
-type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) (after []byte, held []string, ok bool, why string, err error)
+type lockFormat func(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) (after []byte, held []string, ok bool, why string, err error)
 
 // lockFormats are the writers by lockfile name.
 var lockFormats = map[string]lockFormat{
@@ -28,9 +29,6 @@ var lockFormats = map[string]lockFormat{
 	"poetry.lock": writePoetryLock,
 	"pdm.lock":    writePDMLock,
 }
-
-// readFileOnDisk reads a file as it is before the edit.
-var readFileOnDisk = os.ReadFile
 
 // WritesLock reports whether guget writes lockfile itself.
 func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile) }
@@ -81,7 +79,8 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		}
 		return os.ReadFile(path)
 	}
-	after, held, ok, why, err := write(ctx, a, lockfile, read, moves)
+	readOld := func(path string) ([]byte, error) { return edit.ReadBefore(changes, path) }
+	after, held, ok, why, err := write(ctx, a, lockfile, read, readOld, moves)
 	if err != nil || !ok {
 		return edit.Change{}, nil, ok, why, err
 	}

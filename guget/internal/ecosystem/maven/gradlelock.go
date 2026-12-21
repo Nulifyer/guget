@@ -90,7 +90,7 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return os.ReadFile(path)
 	}
 	project := ecosystem.Project{Ecosystem: ecosystem.Maven, Manifest: manifest, Tool: "gradle", Lockfile: lockfile}
-	after, held, err := a.writeGradleLock(ctx, project, lockfile, before, read, moves)
+	after, held, err := a.writeGradleLock(ctx, project, lockfile, before, read, func(path string) ([]byte, error) { return edit.ReadBefore(changes, path) }, moves)
 	if why, ok := refusalOf(err); ok {
 		return edit.Change{}, nil, false, why, nil
 	}
@@ -107,9 +107,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	return change, held, true, "", nil
 }
 
-func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project, lockfile string, before []byte, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, error) {
+func (a *Adapter) writeGradleLock(ctx context.Context, project ecosystem.Project, lockfile string, before []byte, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, error) {
 	ref := a.gradleTarget(project)
-	oldIn, err := a.gradleLockInputs(project, ref, os.ReadFile)
+	oldIn, err := a.gradleLockInputs(project, ref, readOld)
 	if err != nil {
 		return nil, nil, err
 	}

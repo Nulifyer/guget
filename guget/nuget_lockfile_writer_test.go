@@ -244,3 +244,56 @@ func TestNuGetRemoveWritesTheLockFileOfAReferencingProject(t *testing.T) {
 		}
 	}
 }
+
+// guget update --all writes lib's and app's lock files at the end, once
+// each, and lists neither as behind.
+func TestCLINuGetUpdateAllWritesTheLockFilesOnce(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root, _, _ := dependentWorkspace(t, feed)
+	_, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if doc.Status != "changed" || len(doc.LockfilesBehind) != 0 {
+		t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
+	}
+	libLock, appLock := filepath.Join(root, "lib", "packages.lock.json"), filepath.Join(root, "app", "packages.lock.json")
+	if got, want := readFile(t, libLock), feed.lock(1, "[1.5.0, )", "1.5.0", "Direct"); got != want {
+		t.Errorf("lib/packages.lock.json:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := readFile(t, appLock), feed.dependentLock("1.5.0"); got != want {
+		t.Errorf("app/packages.lock.json:\n%s\nwant\n%s", got, want)
+	}
+	for _, lock := range []string{libLock, appLock} {
+		if n := strings.Count(stderr, "changed "+lock); n != 1 {
+			t.Errorf("%s written %d times:\n%s", lock, n, stderr)
+		}
+	}
+}
+
+// guget update --all writes lib's lock file and leaves app's, which guget
+// would not have written as it is, behind, named by its path.
+func TestCLINuGetUpdateAllLeavesALockFileItDoesNotMatch(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root, _, app := dependentWorkspace(t, feed)
+	appLock := filepath.Join(root, "app", "packages.lock.json")
+	stale := strings.Replace(feed.dependentLock("1.0.0"), `"lib": {`, `"Acme.Old": {"type": "Transitive", "resolved": "1.0.0", "contentHash": "x"},
+      "lib": {`, 1)
+	mustWriteFile(t, appLock, stale)
+	_, stdout, stderr := runHermetic(t, "update", "--all", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].ProjectPath != app {
+		t.Fatalf("lockfilesBehind %+v: %s", doc.LockfilesBehind, stderr)
+	}
+	if got, want := readFile(t, filepath.Join(root, "lib", "packages.lock.json")), feed.lock(1, "[1.5.0, )", "1.5.0", "Direct"); got != want {
+		t.Errorf("lib/packages.lock.json:\n%s\nwant\n%s", got, want)
+	}
+	if readFile(t, appLock) != stale {
+		t.Errorf("app/packages.lock.json changed")
+	}
+	if want := filepath.Join("app", "packages.lock.json") + " is left to restore: "; !strings.Contains(stderr, want) {
+		t.Errorf("no %q:\n%s", want, stderr)
+	}
+}

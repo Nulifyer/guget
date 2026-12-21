@@ -1,0 +1,170 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/edit"
+)
+
+// deferredLocks is what an update without PACKAGE's nested updates leave
+// for the run to write at the end: the moves in each lockfile guget
+// writes, and the file changes each planned. A nested update's part counts
+// only once it succeeded (commit).
+type deferredLocks struct {
+	step, done deferredStep
+}
+
+type deferredStep struct {
+	// lockfiles are in the order the updates named them; moves holds what
+	// moves in each.
+	lockfiles []string
+	moves     map[string][]ecosystem.LockMove
+	changes   []edit.Change
+}
+
+func (d *deferredLocks) lock(lockfile string, moves []ecosystem.LockMove) {
+	if d.step.moves == nil {
+		d.step.moves = map[string][]ecosystem.LockMove{}
+	}
+	if _, seen := d.step.moves[lockfile]; !seen {
+		d.step.lockfiles = append(d.step.lockfiles, lockfile)
+	}
+	d.step.moves[lockfile] = append(d.step.moves[lockfile], moves...)
+}
+
+func (d *deferredLocks) planned(changes []edit.Change) {
+	d.step.changes = append(d.step.changes, changes...)
+}
+
+// commit keeps the running nested update's part when it succeeded, and
+// drops it otherwise.
+func (d *deferredLocks) commit(ok bool) {
+	step := d.step
+	d.step = deferredStep{}
+	if !ok {
+		return
+	}
+	if d.done.moves == nil {
+		d.done.moves = map[string][]ecosystem.LockMove{}
+	}
+	for _, lockfile := range step.lockfiles {
+		if _, seen := d.done.moves[lockfile]; !seen {
+			d.done.lockfiles = append(d.done.lockfiles, lockfile)
+		}
+		d.done.moves[lockfile] = append(d.done.moves[lockfile], step.moves[lockfile]...)
+	}
+	d.done.changes = append(d.done.changes, step.changes...)
+}
+
+// changes are the run's file changes as one set from the files as the run
+// loaded them: a dry run's, which no update wrote, merged; otherwise each
+// file from its content before the first update to what is on disk now.
+func (d *deferredLocks) changes(dryRun bool) []edit.Change {
+	if dryRun {
+		merged, _ := edit.Merge(d.done.changes)
+		return merged
+	}
+	var out []edit.Change
+	seen := map[string]bool{}
+	for _, c := range d.done.changes {
+		if seen[c.Path] || c.ReadOnly {
+			continue
+		}
+		seen[c.Path] = true
+		after, err := os.ReadFile(c.Path)
+		if err != nil {
+			continue
+		}
+		if change, err := edit.NewChange(c.Path, c.Before, after); err == nil && string(c.Before) != string(after) {
+			out = append(out, change)
+		}
+	}
+	return out
+}
+
+// writeDeferredLocks writes each lockfile the run's updates moved, once,
+// from the workspace as the run loaded it (projects, snapshot) with every
+// change the updates made, as Ctrl+U writes its lockfiles. A lockfile
+// written is no longer behind, and its moves are made; one guget leaves to
+// restore stays behind, with its moves waiting, and a warning says why. A
+// dry run plans the same and writes nothing. Only an ended ctx is an
+// error.
+func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, d *deferredLocks, projects []*ecoProject, snapshot *workspaceSnapshot, dryRun bool) ([]string, error) {
+	changes := d.changes(dryRun)
+	if len(changes) == 0 && len(d.done.lockfiles) == 0 {
+		return nil, nil
+	}
+	var warnings []string
+	var written []edit.Change
+	wrote := func(lockfile string) {
+		doc.LockfilesBehind = slices.DeleteFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool { return row.Lockfile == lockfile })
+	}
+	for _, lockfile := range d.done.lockfiles {
+		at := slices.IndexFunc(projects, func(p *ecoProject) bool { return p.project.Lockfile == lockfile })
+		if at < 0 {
+			continue
+		}
+		p := projects[at]
+		writer, ok := p.adapter.(ecosystem.LockWriter)
+		if !ok {
+			continue
+		}
+		change, held, left, err := writeLockfile(ctx, writer, lockfile, changes, d.done.moves[lockfile])
+		if err != nil {
+			return nil, err
+		}
+		if left != "" {
+			warnings = append(warnings, lockNotesAt(doc.Workspace, []string{left}, []string{lockfile})...)
+			if !slices.ContainsFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool { return row.Lockfile == lockfile }) {
+				doc.LockfilesBehind = mergeLockfilesBehind(doc.LockfilesBehind, lockfilesBehind(doc.Workspace, []*ecoProject{p}, projects, nil, true))
+			}
+			continue
+		}
+		warnings = append(warnings, held...)
+		wrote(lockfile)
+		if change.Path != "" {
+			written = append(written, change)
+		}
+	}
+	var nugetRows []lockfileBehindRow
+	for _, row := range doc.LockfilesBehind {
+		if row.Ecosystem == string(ecosystem.NuGet) && row.Lockfile != "" {
+			// The nested updates' rows came through JSON, without what.
+			row.what = relOrAbs(doc.Workspace, row.Lockfile)
+			nugetRows = append(nugetRows, row)
+		}
+	}
+	if len(nugetRows) > 0 && snapshot != nil {
+		locks, kept, left, err := writeNuGetLockfiles(ctx, snapshot, changes, nugetRows)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, left...)
+		for _, row := range nugetRows {
+			if !slices.ContainsFunc(kept, func(k lockfileBehindRow) bool { return k.Lockfile == row.Lockfile }) {
+				wrote(row.Lockfile)
+			}
+		}
+		written = append(written, locks...)
+	}
+	if dryRun || len(written) == 0 {
+		return warnings, nil
+	}
+	plan, err := edit.NewPlan(written...)
+	if err != nil {
+		return nil, fmt.Errorf("write lockfiles: %w", err)
+	}
+	result, err := plan.ApplyContext(ctx)
+	doc.Changed = append(doc.Changed, result.Changed...)
+	for _, path := range result.Changed {
+		fmt.Fprintf(r.stderr, "update: changed %s\n", path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("write lockfiles: %w", err)
+	}
+	return warnings, nil
+}

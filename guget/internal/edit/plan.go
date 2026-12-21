@@ -543,3 +543,21 @@ func checkRevision(path string, expected [sha256.Size]byte) error {
 	}
 	return nil
 }
+
+// ReadBefore reads path as it was before changes: the Before of the first
+// change that writes it, or the file on disk when none does. A file a
+// change creates did not exist. A lockfile writer checks the lockfile
+// against the files as they were with it, which is the disk until the
+// changes are applied, and their Before once they are.
+func ReadBefore(changes []Change, path string) ([]byte, error) {
+	for _, c := range changes {
+		if c.ReadOnly || c.identity() != (Change{Path: path}).identity() {
+			continue
+		}
+		if c.Create {
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+		}
+		return append([]byte(nil), c.Before...), nil
+	}
+	return os.ReadFile(path)
+}

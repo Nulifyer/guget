@@ -476,7 +476,7 @@ func pyJSON(b *strings.Builder, v any) bool {
 // to a version that requires what the old one did, a new package that
 // requires nothing, and a removed package whose dependencies nothing else
 // needs. Every other change is left to Poetry.
-func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
+func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
 		return nil, nil, false, "", err
@@ -489,7 +489,7 @@ func writePoetryLock(ctx context.Context, a *Adapter, lockfile string, read func
 		return nil, nil, false, why, nil
 	}
 	manifest := filepath.Join(filepath.Dir(lockfile), "pyproject.toml")
-	oldManifest, err := readFileOnDisk(manifest)
+	oldManifest, err := readOld(manifest)
 	if err != nil {
 		return nil, nil, false, "", err
 	}

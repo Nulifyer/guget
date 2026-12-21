@@ -43,8 +43,8 @@ func (a *Adapter) lockMoves(project ecosystem.Project, dep int, version string) 
 // dotnet. It never creates one. moves need no handling of their own: the
 // lock file follows from the project files as changes leave them.
 //
-// It first resolves the project files as they are on disk and checks the
-// result against the lock file; a lock file guget would not have written
+// It first resolves the project files as they were before changes and
+// checks the result against the lock file; a lock file guget would not have written
 // the same way is left to restore.
 func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit.Change, moves []ecosystem.LockMove) (edit.Change, []string, bool, string, error) {
 	// The lookups started ahead of the walk end with the write.
@@ -81,8 +81,10 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 		return edit.Change{}, nil, false, why, err
 	}
 
-	// The lock file must be what guget resolves for the files on disk.
-	current, why, err := a.lockSpec(ctx, owner.FilePath, os.ReadFile, src, old)
+	// The lock file must be what guget resolves for the files as they
+	// were with it.
+	readOld := func(path string) ([]byte, error) { return edit.ReadBefore(changes, path) }
+	current, why, err := a.lockSpec(ctx, owner.FilePath, readOld, src, old)
 	if err != nil || why != "" {
 		return edit.Change{}, nil, false, why, err
 	}

@@ -253,7 +253,7 @@ func anyStrings(list []string) []any {
 // As for poetry.lock, guget writes only what keeps the shape of the
 // graph: a version that requires what the old one did, a new package that
 // requires nothing, a removal whose dependencies nothing else needs.
-func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
+func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read, readOld func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	data, err := read(lockfile)
 	if err != nil {
 		return nil, nil, false, "", err
@@ -266,7 +266,7 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 		return nil, nil, false, why, nil
 	}
 	manifest := filepath.Join(filepath.Dir(lockfile), "pyproject.toml")
-	oldManifest, err := readFileOnDisk(manifest)
+	oldManifest, err := readOld(manifest)
 	if err != nil {
 		return nil, nil, false, "", err
 	}
