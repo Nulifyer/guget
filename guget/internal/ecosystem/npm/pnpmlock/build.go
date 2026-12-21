@@ -222,7 +222,8 @@ type manifestResult struct {
 // Build writes the lockfile in.Lockfile again for the projects as they are
 // now, resolving what changed with reg.
 func Build(ctx context.Context, reg Registry, in Input) (*Result, error) {
-	if in.Major < 10 {
+	if in.Major < 10 || in.Major > 11 {
+		// A later pnpm is not compared with yet.
 		return nil, unsupported("pnpm %d is not covered (only pnpm 10 and 11)", in.Major)
 	}
 	lf, err := Parse(in.Lockfile)
