@@ -1,0 +1,58 @@
+[[package]]
+name = "idna"
+version = "3.8"
+description = "The idna package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "packaging"
+version = "24.1"
+description = "The packaging package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "solo"
+version = "1.0"
+description = "The solo package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.dependencies]
+idna = ">=3"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "260c1ec6e2358731e4faa163a9a085f0d1da6f4cd39663210275bb6665bb20a0"
+
+[metadata.files]
+idna = [
+    {file = "idna-3.8-py3-none-any.whl", hash = "sha256:8dc585fd1db99efd116242d329e5eeeddc4f94e9f6e93511102c5e87345d4642"},
+]
+packaging = [
+    {file = "packaging-24.1-py3-none-any.whl", hash = "sha256:d18d7cd102a1a8eea53110e76749d4f230c419ad83068a6432dafbb1a4e7d12b"},
+]
+solo = [
+    {file = "solo-1.0-py3-none-any.whl", hash = "sha256:64c85b088360e341aed0004139c77305fceee1653c462ad31d0848c329fb3350"},
+    {file = "solo-1.0.tar.gz", hash = "sha256:b3ab9ca9b55c40d0a2c8387c120bec0ffd6de759fe4ae9ed15709a9f808d1264"},
+]

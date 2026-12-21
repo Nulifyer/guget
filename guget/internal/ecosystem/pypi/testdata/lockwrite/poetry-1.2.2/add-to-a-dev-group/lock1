@@ -1,0 +1,116 @@
+[[package]]
+name = "markdown-it-py"
+version = "3.0.0"
+description = "The markdown-it-py package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.dependencies]
+mdurl = ">=0.1,<1.0"
+
+[package.extras]
+testing = ["pytest"]
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "mdurl"
+version = "0.1.2"
+description = "The mdurl package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "packaging"
+version = "24.1"
+description = "The packaging package"
+category = "dev"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "pygments"
+version = "2.17.2"
+description = "The Pygments package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.extras]
+windows-terminal = ["colorama (>=0.4.6)"]
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "rich"
+version = "13.7.1"
+description = "The rich package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.dependencies]
+markdown-it-py = ">=2.2.0"
+pygments = ">=2.13.0,<3.0.0"
+typing-extensions = {version = ">=4.0.0,<5.0", markers = "python_version < \"3.11\""}
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[[package]]
+name = "typing-extensions"
+version = "4.10.0"
+description = "The typing_extensions package"
+category = "main"
+optional = false
+python-versions = ">=3.8"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "983a3ebc39b00902f4243913bcc6106a2376d9eb0e7ef2d166d3709351c0f0d4"
+
+[metadata.files]
+markdown-it-py = [
+    {file = "markdown_it_py-3.0.0-py3-none-any.whl", hash = "sha256:125e8c0e1040c4c1c762cfd6486a0e8ca3fe5fbad28cf831a5b2084bcba14905"},
+]
+mdurl = [
+    {file = "mdurl-0.1.2-py3-none-any.whl", hash = "sha256:4e2e7baf49894838eaaa77fa6bda14fed7b2b0d03a6fd35309d0c9c95ff44cca"},
+]
+packaging = [
+    {file = "packaging-24.1-py3-none-any.whl", hash = "sha256:d18d7cd102a1a8eea53110e76749d4f230c419ad83068a6432dafbb1a4e7d12b"},
+]
+pygments = [
+    {file = "Pygments-2.17.2-py3-none-any.whl", hash = "sha256:b3e93e46cda4ea9a34d679a9fc8c879aa1e2f7a8ec22cd581cae1ebe8a231adc"},
+]
+rich = [
+    {file = "rich-13.7.1-py3-none-any.whl", hash = "sha256:84c4a51c1004ba29925111c6428b315c6e85c6d3b611332898f55be7687924c9"},
+]
+typing-extensions = [
+    {file = "typing_extensions-4.10.0-py3-none-any.whl", hash = "sha256:9d0a447b2fe82da090672f5d48656ae4ea06cf10d33d9d6c1a38a30ddcef01a6"},
+]

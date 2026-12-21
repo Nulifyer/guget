@@ -503,7 +503,7 @@ after the edit:
 | Lockfile | Written as |
 | --- | --- |
 | `uv.lock` | `uv lock` 0.14, as revision 5 |
-| `poetry.lock` | `poetry lock` 2, keeping the header's Poetry version |
+| `poetry.lock` | `poetry lock` 2, or `poetry lock --no-update` of the Poetry 1.1 to 1.8 that wrote it, keeping the header's Poetry version |
 | `pdm.lock` | `pdm lock --update-reuse` 2, as lock version 4.6.0 |
 | a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file or `pyproject.toml` |
 
@@ -534,7 +534,13 @@ It also leaves lockfiles it does not write:
 - `uv.lock` older than revision 2, or with `[manifest]`, `[options]`
   other than `exclude-newer`, workspace members, or git, URL, or path
   sources
-- `poetry.lock` other than lock version 2.1, or behind the manifest
+- `poetry.lock` other than lock version 2.1 of Poetry 2, 2.0 of Poetry 1.3
+  to 1.8, or 1.1 of Poetry 1.1 and 1.2; behind the manifest, its Python
+  requirement included; with Windows line endings; of Poetry 1 with
+  `[project]` dependencies; with a first wheel for a version locked from
+  its sdist; and of lock version 1.1, names as the index displays them
+  (`PyYAML`) or a pick past a yanked release, which Poetry 1.1 and 1.2
+  write differently
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
   `inherit_metadata` alone, locked for several targets, or a change to a
   package locked with extras

@@ -1,0 +1,22 @@
+[[package]]
+name = "certifi"
+version = "2024.2.2"
+description = "The certifi package"
+category = "main"
+optional = false
+python-versions = "*"
+
+[package.source]
+type = "legacy"
+url = "http://127.0.0.1:38917/simple"
+reference = "fake"
+
+[metadata]
+lock-version = "1.1"
+python-versions = "^3.9"
+content-hash = "5793287092cdaa927e8fbbed7352527cb1d32754fce03676732b76d59c2d1d66"
+
+[metadata.files]
+certifi = [
+    {file = "certifi-2024.2.2-py3-none-any.whl", hash = "sha256:e65bd0fc12f35a013ae9485d4021be90e10110b1f4b89c1f01d83da8eb722e73"},
+]
