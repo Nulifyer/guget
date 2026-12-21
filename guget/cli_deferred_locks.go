@@ -8,6 +8,7 @@ import (
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/parallel"
 )
 
 // deferredLocks is what an update without PACKAGE's nested updates leave
@@ -103,19 +104,41 @@ func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, 
 	wrote := func(lockfile string) {
 		doc.LockfilesBehind = slices.DeleteFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool { return row.Lockfile == lockfile })
 	}
-	for _, lockfile := range d.done.lockfiles {
+	// Each lockfile is written from the same changes, none from another's
+	// result: they are worked out at the same time and taken in order.
+	type lockWrite struct {
+		project *ecoProject
+		writer  ecosystem.LockWriter
+		change  edit.Change
+		held    []string
+		left    string
+		err     error
+	}
+	writes := make([]lockWrite, len(d.done.lockfiles))
+	for i, lockfile := range d.done.lockfiles {
 		at := slices.IndexFunc(projects, func(p *ecoProject) bool { return p.project.Lockfile == lockfile })
 		if at < 0 {
 			continue
 		}
-		p := projects[at]
-		writer, ok := p.adapter.(ecosystem.LockWriter)
-		if !ok {
+		if writer, ok := projects[at].adapter.(ecosystem.LockWriter); ok {
+			writes[i] = lockWrite{project: projects[at], writer: writer}
+		}
+	}
+	parallel.For(len(writes), func(i int) {
+		w := &writes[i]
+		if w.writer != nil {
+			lockfile := d.done.lockfiles[i]
+			w.change, w.held, w.left, w.err = writeLockfile(ctx, w.writer, lockfile, changes, d.done.moves[lockfile])
+		}
+	})
+	for i, lockfile := range d.done.lockfiles {
+		w := writes[i]
+		if w.writer == nil {
 			continue
 		}
-		change, held, left, err := writeLockfile(ctx, writer, lockfile, changes, d.done.moves[lockfile])
-		if err != nil {
-			return nil, err
+		p, change, held, left := w.project, w.change, w.held, w.left
+		if w.err != nil {
+			return nil, w.err
 		}
 		if left != "" {
 			warnings = append(warnings, lockNotesAt(doc.Workspace, []string{left}, []string{lockfile})...)

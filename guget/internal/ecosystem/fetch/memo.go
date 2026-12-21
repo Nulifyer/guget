@@ -24,6 +24,9 @@ type Memo struct {
 	entries map[[sha256.Size]byte]memoEntry
 	size    int64
 	values  map[string]any
+	// inflight holds the keys whose request is on its way; a request for
+	// one waits for it rather than asking too.
+	inflight map[[sha256.Size]byte]chan struct{}
 }
 
 type memoEntry struct {
@@ -42,7 +45,7 @@ const (
 
 // NewMemo returns an empty Memo.
 func NewMemo() *Memo {
-	return &Memo{entries: map[[sha256.Size]byte]memoEntry{}, values: map[string]any{}}
+	return &Memo{entries: map[[sha256.Size]byte]memoEntry{}, values: map[string]any{}, inflight: map[[sha256.Size]byte]chan struct{}{}}
 }
 
 // Keep stores v under key, for an answer that is not one request's own,
@@ -79,21 +82,40 @@ func MemoFrom(ctx context.Context) *Memo {
 	return m
 }
 
-func (m *Memo) get(key [sha256.Size]byte) (memoEntry, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e, ok := m.entries[key]
-	return e, ok
-}
-
-func (m *Memo) put(key [sha256.Size]byte, e memoEntry) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.entries[key]; ok || m.size+int64(len(e.body)) > memoBudget {
-		return
+// lookup is the answer kept for key, once a request in flight for it is
+// done. Without one, the caller asks: it owns key until it calls finish,
+// with the answer to keep or nil, and requests for key wait until then.
+func (m *Memo) lookup(ctx context.Context, key [sha256.Size]byte) (e memoEntry, ok bool, finish func(*memoEntry)) {
+	for {
+		m.mu.Lock()
+		if e, ok := m.entries[key]; ok {
+			m.mu.Unlock()
+			return e, true, nil
+		}
+		wait, busy := m.inflight[key]
+		if !busy {
+			done := make(chan struct{})
+			m.inflight[key] = done
+			m.mu.Unlock()
+			return memoEntry{}, false, func(e *memoEntry) {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				if e != nil && len(e.body) <= memoEntryLimit && m.size+int64(len(e.body)) <= memoBudget {
+					m.entries[key] = *e
+					m.size += int64(len(e.body))
+				}
+				delete(m.inflight, key)
+				close(done)
+			}
+		}
+		m.mu.Unlock()
+		select {
+		case <-wait:
+			// Kept, or failed: then this request asks itself.
+		case <-ctx.Done():
+			return memoEntry{}, false, func(*memoEntry) {}
+		}
 	}
-	m.entries[key] = e
-	m.size += int64(len(e.body))
 }
 
 // memoKey digests everything that may change an answer: the method, the
@@ -160,7 +182,8 @@ func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(req)
 	}
 	key := memoKey(req.Method, req.URL.String(), req.Header, nil)
-	if e, ok := m.get(key); ok {
+	e, ok, finish := m.lookup(req.Context(), key)
+	if ok {
 		return &http.Response{
 			Status: strconv.Itoa(e.status) + " " + http.StatusText(e.status), StatusCode: e.status,
 			Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
@@ -170,20 +193,23 @@ func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusOK || resp.ContentLength > memoEntryLimit {
+		finish(nil)
 		return resp, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, memoEntryLimit+1))
 	if err != nil {
+		finish(nil)
 		resp.Body.Close()
 		return nil, err
 	}
 	if len(data) > memoEntryLimit {
 		// Too large to keep: hand on what was read and the rest.
+		finish(nil)
 		resp.Body = readCloser{io.MultiReader(bytes.NewReader(data), resp.Body), resp.Body}
 		return resp, nil
 	}
 	resp.Body.Close()
-	m.put(key, memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: data})
+	finish(&memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: data})
 	resp.Body = io.NopCloser(bytes.NewReader(data))
 	resp.ContentLength = int64(len(data))
 	return resp, nil

@@ -199,14 +199,21 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 			limit = r.MaxBody
 		}
 		if key, ok := clientMemoKey(method, r, limit); ok {
-			if e, ok := memo.get(key); ok {
+			e, ok, finish := memo.lookup(ctx, key)
+			if ok {
 				return e.response(), nil
 			}
 			resp, err := c.do(ctx, method, r)
-			if err == nil && len(resp.Body) <= memoEntryLimit {
-				memo.put(key, memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: bytes.Clone(resp.Body)})
+			if err != nil {
+				finish(nil)
+				return nil, err
 			}
-			return resp, err
+			if len(resp.Body) > memoEntryLimit {
+				finish(nil)
+				return resp, nil
+			}
+			finish(&memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: bytes.Clone(resp.Body)})
+			return resp, nil
 		}
 	}
 	return c.do(ctx, method, r)

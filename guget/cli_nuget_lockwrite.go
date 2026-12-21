@@ -8,6 +8,7 @@ import (
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/edit"
+	"github.com/nulifyer/guget/internal/parallel"
 )
 
 // writeNuGetLockfiles writes each lock file of behind as restore would
@@ -26,8 +27,19 @@ func writeNuGetLockfiles(ctx context.Context, snapshot *workspaceSnapshot, chang
 		files = append(files, p.FilePath)
 	}
 	adapter.Load(snapshot.ProjectDir, files)
-	for _, row := range behind {
-		change, _, why, err := writeLockfile(ctx, adapter, row.Lockfile, changes, nil)
+	// Each lock file is worked out from the same changes, at the same
+	// time, and taken in order.
+	type lockWrite struct {
+		change edit.Change
+		why    string
+		err    error
+	}
+	writes := make([]lockWrite, len(behind))
+	parallel.For(len(behind), func(i int) {
+		writes[i].change, _, writes[i].why, writes[i].err = writeLockfile(ctx, adapter, behind[i].Lockfile, changes, nil)
+	})
+	for i, row := range behind {
+		change, why, err := writes[i].change, writes[i].why, writes[i].err
 		if err != nil {
 			return nil, nil, nil, err
 		}

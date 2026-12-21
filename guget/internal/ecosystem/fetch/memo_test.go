@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A request asked again in a context with a Memo is answered from it, by
@@ -126,5 +128,44 @@ func TestMemoTransportKeepsOK(t *testing.T) {
 	get(context.Background(), "/a", "")
 	if hits.Load() != 5 {
 		t.Fatalf("%d requests, want 5", hits.Load())
+	}
+}
+
+// Requests for one URL at the same time share the first one's answer;
+// when it fails, each other asks for itself.
+func TestMemoSharesARequestInFlight(t *testing.T) {
+	var hits atomic.Int32
+	release := make(chan struct{})
+	fail := atomic.Bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			<-release
+		}
+		if fail.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	for _, failing := range []bool{false, true} {
+		hits.Store(0)
+		fail.Store(failing)
+		release = make(chan struct{})
+		ctx := WithMemo(context.Background(), NewMemo())
+		c := New(Options{HTTP: srv.Client()})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { c.Do(ctx, Request{URL: srv.URL + "/x"}) })
+		}
+		for hits.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+		wg.Wait()
+		if want := map[bool]int32{false: 1, true: 4}[failing]; hits.Load() != want {
+			t.Errorf("failing %v: %d requests, want %d", failing, hits.Load(), want)
+		}
 	}
 }
