@@ -419,13 +419,27 @@ func restoredPrune(p *lockProject, at int, sdk *dotnetSDK, refs []string) (map[s
 	if json.Unmarshal(data, &doc) != nil || !strings.EqualFold(lastElement(doc.Project.Restore.ProjectPath), filepath.Base(p.path)) {
 		return nil, false
 	}
+	// Restore records no data where it prunes nothing, as for .NET
+	// Framework; where it pruned other frameworks of the project, and no
+	// file turns pruning on or off by framework, it did prune this one.
+	pruned := false
+	for _, fw := range doc.Project.Frameworks {
+		pruned = pruned || fw.PackagesToPrune != nil
+	}
+	_, _, explicit := p.inner[at].Property("RestoreEnablePackagePruning")
+	if _, env := os.LookupEnv("RestoreEnablePackagePruning"); env {
+		explicit = true
+	}
 	for alias, fw := range doc.Project.Frameworks {
 		if !strings.EqualFold(alias, p.frameworks[at]) {
 			continue
 		}
 		// The SDK the restore ran in: .../sdk/<version>/PortableRuntimeIdentifierGraph.json.
 		graph := strings.FieldsFunc(fw.RuntimeIdentifierGraphPath, func(r rune) bool { return r == '/' || r == '\\' })
-		if fw.PackagesToPrune == nil || len(graph) < 3 || !strings.EqualFold(graph[len(graph)-3], "sdk") || graph[len(graph)-2] != sdk.name {
+		if len(graph) < 3 || !strings.EqualFold(graph[len(graph)-3], "sdk") || graph[len(graph)-2] != sdk.name {
+			return nil, false
+		}
+		if fw.PackagesToPrune == nil && (!pruned || explicit) {
 			return nil, false
 		}
 		var had []string

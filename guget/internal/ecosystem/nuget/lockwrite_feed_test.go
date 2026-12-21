@@ -791,6 +791,15 @@ var lockScenarios = []lockScenario{
 		assets:   true,
 	},
 	{
+		// Restore records nothing for .NET Framework, where it prunes
+		// nothing.
+		name:     "pruning-assets-netfx",
+		packages: with(acme, system, oldSystem, netfx),
+		files:    map[string]string{"lib/lib.csproj": project("net48;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Old", "1.0.0"))},
+		after:    map[string]string{"lib/lib.csproj": project("net48;net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Old", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+		assets:   true,
+	},
+	{
 		name:     "pruning-direct",
 		packages: with(acme, system),
 		files:    map[string]string{"app/app.csproj": projectWith("net11.0", strict, ref("Acme.A", "1.0.0"))},

@@ -141,6 +141,7 @@ func TestRestoredPrune(t *testing.T) {
 		{name: "other sdk", from: "sdk/11.0.101/", to: "sdk/11.0.100/", refs: []string{"Microsoft.NETCore.App"}},
 		{name: "other project", from: "/w/lib/lib.csproj", to: "/w/lib/other.csproj", refs: []string{"Microsoft.NETCore.App"}},
 		{name: "other frameworks", refs: []string{"Microsoft.NETCore.App", "Microsoft.AspNetCore.App"}},
+		{name: "not recorded", from: `"packagesToPrune"`, to: `"other"`, refs: []string{"Microsoft.NETCore.App"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
