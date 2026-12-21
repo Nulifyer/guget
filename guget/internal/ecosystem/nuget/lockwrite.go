@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -93,11 +94,18 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if why, err := unsupportedWhy(err); err != nil || why != "" {
 		return edit.Change{}, nil, false, why, err
 	}
+	// A lock file restore keeps although it no longer matches the
+	// project's graph (a referenced project dropped a reference) is
+	// written only if restore keeps it after the edit too.
+	stale := false
 	if !sameLock(resolved, old) {
 		if why := prunable(current, old, resolved); why != "" {
 			return edit.Change{}, nil, false, why, nil
 		}
-		return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
+		if valid, why := stillValid(old, current, resolved); !valid || why != "" {
+			return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
+		}
+		stale = true
 	}
 
 	next, why, err := a.lockSpec(ctx, owner.FilePath, read, src, old)
@@ -113,9 +121,16 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 	if len(warnings) > 0 && next.warningsFail {
 		return edit.Change{}, nil, false, "restore would warn: " + warnings[0], nil
 	}
-	if stillValid(old, next.Spec, lock) {
+	valid, why := stillValid(old, next, lock)
+	if why != "" {
+		return edit.Change{}, nil, false, why, nil
+	}
+	if valid {
 		// Restore keeps a lock file that still matches the project.
 		return edit.Change{}, nil, true, "", nil
+	}
+	if stale {
+		return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
 	}
 	if why := prunable(next, old, lock); why != "" {
 		return edit.Change{}, nil, false, why, nil
@@ -229,25 +244,27 @@ func sameLock(a, b *lockgraph.Lockfile) bool {
 
 // stillValid is restore's check that a lock file still matches the
 // project (PackagesLockFileUtilities.IsLockFileValid): the same frameworks,
-// direct references, central versions and project references. Restore
-// then keeps the lock file as it is.
-func stillValid(old *lockgraph.Lockfile, spec lockgraph.Spec, lock *lockgraph.Lockfile) bool {
+// direct references, central versions, and the dependencies of the
+// projects it references. Restore then keeps the lock file as it is.
+// why is set when guget cannot tell, where restore prunes with data guget
+// does not read.
+func stillValid(old *lockgraph.Lockfile, plan *lockPlan, lock *lockgraph.Lockfile) (bool, string) {
 	if len(old.Targets) != len(lock.Targets) {
-		return false
+		return false, ""
 	}
-	for i, fw := range spec.Frameworks {
+	for i, fw := range plan.Frameworks {
 		ot, nt := old.Targets[i], lock.Targets[i]
 		if ot.Name != nt.Name {
-			return false
+			return false, ""
 		}
 		of, nf := entriesOf(ot, lockgraph.TypeDirect), entriesOf(nt, lockgraph.TypeDirect)
 		if len(of) != len(nf) {
-			return false
+			return false, ""
 		}
 		for _, e := range nf {
 			o := ot.Entry(e.ID)
 			if o == nil || o.Type != lockgraph.TypeDirect || o.Requested != e.Requested {
-				return false
+				return false, ""
 			}
 		}
 		for _, e := range ot.Entries {
@@ -255,30 +272,98 @@ func stillValid(old *lockgraph.Lockfile, spec lockgraph.Spec, lock *lockgraph.Lo
 			case lockgraph.TypeCentralTransitive:
 				c, ok := fw.Central[strings.ToLower(e.ID)]
 				if !ok || lockgraph.RangeString(c.Range) != e.Requested {
-					return false
+					return false, ""
 				}
 			case lockgraph.TypeTransitive:
 				if _, ok := fw.Central[strings.ToLower(e.ID)]; ok {
-					return false
+					return false, ""
 				}
 			}
 		}
-		op, np := entriesOf(ot, lockgraph.TypeProject), entriesOf(nt, lockgraph.TypeProject)
-		if len(op) != len(np) {
-			return false
+		if valid, why := projectsValid(ot, fw, plan.pruneWhy[i]); !valid || why != "" {
+			return valid, why
 		}
-		for k := range np {
-			if !strings.EqualFold(op[k].ID, np[k].ID) || len(op[k].Dependencies) != len(np[k].Dependencies) {
-				return false
+	}
+	return true, ""
+}
+
+// projectsValid is restore's check of the projects a framework
+// references (HasP2PDependencyChanged): each one the project reaches, its
+// own references and those of the projects it reaches without
+// PrivateAssets="All", has an entry whose dependencies hold every
+// package reference that flows from it at the same range, and every
+// project reference. A package the framework prunes may be missing. Only
+// where restore prunes nothing must the counts match too, so a reference
+// a project drops, or a project reference the project drops, leaves the
+// lock file valid.
+func projectsValid(ot lockgraph.Target, fw lockgraph.FrameworkSpec, pruneWhy string) (bool, string) {
+	var queue []string
+	seen := map[string]bool{}
+	for _, d := range fw.Root.Dependencies {
+		if d.Kind == lockgraph.KindProject && !seen[strings.ToLower(d.Name)] {
+			seen[strings.ToLower(d.Name)] = true
+			queue = append(queue, d.Name)
+		}
+	}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		var entry *lockgraph.Entry
+		for k, e := range ot.Entries {
+			if e.Type == lockgraph.TypeProject && strings.EqualFold(e.ID, name) {
+				entry = &ot.Entries[k]
+				break
 			}
-			for d := range np[k].Dependencies {
-				if !strings.EqualFold(op[k].Dependencies[d].ID, np[k].Dependencies[d].ID) || op[k].Dependencies[d].Range != np[k].Dependencies[d].Range {
-					return false
+		}
+		if entry == nil {
+			return false, ""
+		}
+		node, err := fw.Provider.Project(name)
+		if err != nil || node == nil {
+			return false, ""
+		}
+		var packages, projects []lockgraph.Dependency
+		for _, d := range node.Dependencies {
+			switch {
+			case d.Suppress:
+			case d.Kind == lockgraph.KindPackage:
+				packages = append(packages, d)
+			case d.Kind == lockgraph.KindProject:
+				projects = append(projects, d)
+				if !seen[strings.ToLower(d.Name)] {
+					seen[strings.ToLower(d.Name)] = true
+					queue = append(queue, d.Name)
 				}
+			}
+		}
+		if len(packages)+len(projects) != len(entry.Dependencies) && len(fw.Prune) == 0 && !fw.Pruning {
+			return false, ""
+		}
+		for _, d := range packages {
+			var match *lockgraph.Pair
+			for k, p := range entry.Dependencies {
+				if strings.EqualFold(p.ID, d.Name) {
+					match = &entry.Dependencies[k]
+					break
+				}
+			}
+			if match == nil && fw.Pruning && frameworkProvided(d.Name) {
+				return false, pruneWhy
+			}
+			if match == nil && d.HasRange && prunes(fw.Prune, d.Name, d.Range) {
+				continue
+			}
+			if match == nil || !d.HasRange || match.Range != lockgraph.RangeString(d.Range) {
+				return false, ""
+			}
+		}
+		for _, d := range projects {
+			if !slices.ContainsFunc(entry.Dependencies, func(p lockgraph.Pair) bool { return strings.EqualFold(p.ID, d.Name) }) {
+				return false, ""
 			}
 		}
 	}
-	return true
+	return true, ""
 }
 
 func entriesOf(t lockgraph.Target, kind string) []lockgraph.Entry {

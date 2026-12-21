@@ -47,6 +47,10 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 	if err := os.MkdirAll(packages, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if sc.prior != nil {
+		writeWorkspace(t, work, lockScenario{files: sc.prior}, feed, false)
+		oracleRestore(t, work, packages, sc)
+	}
 	writeWorkspace(t, work, sc, feed, false)
 	oracleRestore(t, work, packages, sc)
 	out := filepath.Join("testdata", "lockwrite", sc.name)

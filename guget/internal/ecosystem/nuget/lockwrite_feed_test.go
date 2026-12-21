@@ -199,6 +199,9 @@ type lockScenario struct {
 	// files are the workspace before the edit; after replaces or adds
 	// files ("" deletes one).
 	files map[string]string
+	// prior, when set, is restored before files are written over it, so
+	// the lock files before the edit are what restore keeps from it.
+	prior map[string]string
 	after map[string]string
 	// restore are the projects restore runs on; lockfiles the lock files
 	// compared, both relative to the workspace.
@@ -470,6 +473,103 @@ var lockScenarios = []lockScenario{
 		packages: with(acme, system),
 		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
+	},
+	{
+		// Where restore prunes, a referenced project losing a reference
+		// keeps the lock file valid, so restore leaves it as it is.
+		name:     "pruning-project-remove",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		// A lock file restore keeps for a referenced project's dropped
+		// reference stays as it is through an edit that keeps it valid,
+		// and is left to restore through one that does not.
+		name:     "pruning-stale",
+		packages: with(acme, netstandard),
+		prior: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0")),
+		},
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.1.0")),
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), ref("Acme.Pre", "1.0.0-beta.2"), pref("../lib/lib.csproj")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+		left:      map[string]string{"app/packages.lock.json": "it is not what guget resolves for the project"},
+	},
+	{
+		name:     "pruning-stale-kept",
+		packages: with(acme, netstandard),
+		prior: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0")),
+		},
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": project("net11.0"),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		// Without pruning, it does not.
+		name:     "project-remove",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": projectWith("net11.0", noPruning, ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.C", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
+	},
+	{
+		// Dropping a project reference keeps the lock file valid.
+		name:     "remove-project-reference",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net11.0", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json"},
+	},
+	{
+		// Where restore prunes, a referenced project's new dependency
+		// that is pruned keeps the lock file valid.
+		name:     "pruning-project-add-pruned",
+		packages: with(acme, system),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.Core", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": projectWith("netstandard2.0", "    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>\n", ref("Acme.A", "1.0.0")),
+		},
+		after: map[string]string{
+			"lib/lib.csproj": projectWith("netstandard2.0", "    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>\n", ref("Acme.A", "1.0.0"), ref("System.Buffers", "4.5.1")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"lib/packages.lock.json", "app/packages.lock.json"},
 	},
 	{
 		// Restore skips a project reference that does not reference its
