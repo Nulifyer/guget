@@ -161,7 +161,10 @@ type WorkspaceEntry struct {
 type Lockfile struct {
 	Version       int
 	ConfigVersion int
-	Workspaces    []*WorkspaceEntry
+	// NoConfigVersion is set for a lockfile without configVersion (bun
+	// 1.2), which bun 1.3 and later read as 0 and write so.
+	NoConfigVersion bool
+	Workspaces      []*WorkspaceEntry
 	// Trusted is trustedDependencies as bun.lock lists it; nil for none,
 	// empty for "[]".
 	Trusted []string
@@ -262,12 +265,12 @@ func Parse(data []byte) (*Lockfile, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !doc.Has("configVersion") {
-		return nil, unsupported("bun.lock has no configVersion (bun 1.2 or older)")
-	}
-	l.ConfigVersion, err = intField(doc, "configVersion")
-	if err != nil {
-		return nil, err
+	if doc.Has("configVersion") {
+		if l.ConfigVersion, err = intField(doc, "configVersion"); err != nil {
+			return nil, err
+		}
+	} else {
+		l.NoConfigVersion = true
 	}
 	ws := doc.Obj("workspaces")
 	if ws == nil {

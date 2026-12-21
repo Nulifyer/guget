@@ -131,6 +131,13 @@ func record(t *testing.T, sc scenario, image0, image1 string) (lock0, lock1, fai
 		return strings.ReplaceAll(string(data), registry, "http://registry.test/")
 	}
 	lock0 = read()
+	if sc.noConfigVersion {
+		lock0 = strings.Replace(lock0, "  \"configVersion\": 1,\n", "", 1)
+		data := strings.ReplaceAll(lock0, "http://registry.test/", registry)
+		if err := os.WriteFile(filepath.Join(dir, "bun.lock"), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	reg.stage = 1
 	after := sc.after
 	if after == "" {

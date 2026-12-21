@@ -615,7 +615,9 @@ restore when:
 
 Guget follows the bun that `packageManager` names; bun 1.5 writes as 1.4
 does. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
-lockfile is written only when both releases write the same. Guget leaves
+lockfile is written only when both releases write the same. A lockfile from
+bun 1.2, without `configVersion`, gets `"configVersion": 0`, as bun 1.3 and
+later write it. Guget leaves
 `bun.lock` to the restore for:
 
 - a peer bound to a workspace, or one bun would install because no copy

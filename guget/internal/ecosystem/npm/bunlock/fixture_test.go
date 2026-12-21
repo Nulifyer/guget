@@ -228,6 +228,9 @@ type scenario struct {
 	afterWorkspace map[string]string
 	// files are other files of the project, such as patches, by path.
 	files map[string]string
+	// noConfigVersion drops configVersion from stage 0's lockfile, as
+	// bun 1.2 wrote it.
+	noConfigVersion bool
 	// moves are what guget would pass: pins of the edited dependencies.
 	moves [][2]string
 	// refused is part of the reason the builder must give for leaving

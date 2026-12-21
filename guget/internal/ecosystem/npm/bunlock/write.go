@@ -399,8 +399,10 @@ func (l *Lockfile) Write() []byte {
 	w.s("{\n")
 	w.inc()
 	w.s(`"lockfileVersion": ` + strconv.Itoa(l.Version) + ",\n")
-	w.writeIndent()
-	w.s(`"configVersion": ` + strconv.Itoa(l.ConfigVersion) + ",\n")
+	if !l.NoConfigVersion {
+		w.writeIndent()
+		w.s(`"configVersion": ` + strconv.Itoa(l.ConfigVersion) + ",\n")
+	}
 	w.writeIndent()
 	w.s("\"workspaces\": {\n")
 	w.inc()

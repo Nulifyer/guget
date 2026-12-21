@@ -956,6 +956,23 @@ var scenarios = []scenario{
 		},
 		moves: [][2]string{{"b", "1.0.0"}},
 	},
+	{
+		name:            "no-config-version",
+		registry:        peerCopiesRegistry(">=1.0.0"),
+		pkg:             `{"name":"app","dependencies":{"host":"^1.0.0","tool":"^1.0.0","plugin":"^1.0.0","a":"^1.0.0"}}`,
+		after:           `{"name":"app","dependencies":{"host":"^1.0.0","tool":"^1.0.0","plugin":"^1.0.0","a":"^1.1.0"}}`,
+		moves:           [][2]string{{"a", "1.1.0"}},
+		noConfigVersion: true,
+	},
+	{
+		name:            "no-config-version-workspaces",
+		registry:        catalogRegistry(),
+		pkg:             `{"name":"root","workspaces":["packages/*"],"dependencies":{"b":"^1.0.0"}}`,
+		workspaces:      map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"c":"^1.0.0","a":"^1.0.0"}}`},
+		afterWorkspace:  map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"c":"^1.0.0","a":"^1.1.0"}}`},
+		moves:           [][2]string{{"a", "1.1.0"}},
+		noConfigVersion: true,
+	},
 }
 
 // catalogRegistry has b at 1 and 2, and c with a newer 1.x published at
