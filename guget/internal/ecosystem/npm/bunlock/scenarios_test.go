@@ -884,6 +884,50 @@ var scenarios = []scenario{
 		},
 		moves: [][2]string{{"a", "1.1.0"}},
 	},
+	{
+		name:     "patches-kept",
+		registry: patchRegistry(),
+		pkg:      `{"name":"app","dependencies":{"b":"1.0.0","c":"^1.0.0","e":"^1.0.0","a":"^1.0.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","c@1.0.0":"patches/c.patch","d@2.0.0":"patches/d.patch","e@1.0.0":"patches/e.patch"}}`,
+		after:    `{"name":"app","dependencies":{"b":"1.0.0","c":"^1.0.0","e":"^1.0.0","a":"^1.1.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","c@1.0.0":"patches/c.patch","d@2.0.0":"patches/d.patch","e@1.0.0":"patches/e.patch"}}`,
+		files:    patchFiles("b@1.0.0.patch", "c.patch", "d.patch", "e.patch"),
+		moves:    [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:     "patches-add-a-patched-package",
+		registry: patchRegistry(),
+		pkg:      `{"name":"app","dependencies":{"b":"1.0.0","a":"^1.0.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","d@2.0.0":"patches/d.patch"}}`,
+		after:    `{"name":"app","dependencies":{"b":"1.0.0","a":"^1.0.0","d":"^2.0.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","d@2.0.0":"patches/d.patch"}}`,
+		files:    patchFiles("b@1.0.0.patch", "d.patch"),
+		moves:    [][2]string{{"d", "2.0.0"}},
+	},
+	{
+		name:     "patches-the-patched-package-moves",
+		registry: patchRegistry(),
+		pkg:      `{"name":"app","dependencies":{"b":"1.0.0","c":"^1.0.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","c@1.0.0":"patches/c.patch"}}`,
+		after:    `{"name":"app","dependencies":{"b":"1.1.0","c":"^1.0.0"},"patchedDependencies":{"b@1.0.0":"patches/b@1.0.0.patch","c@1.0.0":"patches/c.patch"}}`,
+		files:    patchFiles("b@1.0.0.patch", "c.patch"),
+		moves:    [][2]string{{"b", "1.1.0"}},
+	},
+}
+
+// patchRegistry has packages to patch, a nested copy of c, and a.
+func patchRegistry() []fakePackage {
+	return []fakePackage{
+		pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		pkg("b", v("1.0.0", 0), v("1.1.0", 1)),
+		pkg("c", v("1.0.0", 0), v("2.0.0", 0)),
+		pkg("d", v("2.0.0", 0).with("c", "^2.0.0")),
+		pkg("e", v("1.0.0", 0).with("c", "^2.0.0")),
+	}
+}
+
+// patchFiles are patches under patches/ that add a file to a package.
+func patchFiles(names ...string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		out["patches/"+n] = "diff --git a/patched.txt b/patched.txt\nnew file mode 100644\nindex 0000000..2ba2bd4\n--- /dev/null\n+++ b/patched.txt\n@@ -0,0 +1 @@\n+patched\n"
+	}
+	return out
 }
 
 // peerCopiesRegistry has host at 1 and 2, tool, which wants host ^2 and

@@ -103,6 +103,14 @@ func record(t *testing.T, sc scenario, image0, image1 string) (lock0, lock1, fai
 	reg := newFakeRegistry("", sc.registry...)
 	registry := serveRegistry(t, reg)
 	dir := t.TempDir()
+	for path, data := range sc.files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if sc.before != "" {
 		writeProject(t, dir, sc.before, sc.workspaces)
 		if out, ok := runBun(t, image0, dir, registry); !ok {

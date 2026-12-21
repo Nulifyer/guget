@@ -429,6 +429,17 @@ func (l *Lockfile) Write() []byte {
 			w.s("],\n")
 		}
 	}
+	if len(l.Patched) > 0 {
+		w.writeIndent()
+		w.s("\"patchedDependencies\": {\n")
+		w.indent++
+		for _, d := range l.Patched {
+			w.writeIndent()
+			w.s(q(d.Name) + ": " + q(d.Range) + ",\n")
+		}
+		w.dec()
+		w.s("},\n")
+	}
 	if len(l.Overrides) > 0 {
 		w.writeIndent()
 		w.s("\"overrides\": {\n")
@@ -498,7 +509,7 @@ func (l *Lockfile) checkPlain() error {
 	if err := check(l.Trusted...); err != nil {
 		return err
 	}
-	for _, d := range l.Overrides {
+	for _, d := range append(slices.Clone(l.Patched), l.Overrides...) {
 		if err := check(d.Name, d.Range); err != nil {
 			return err
 		}

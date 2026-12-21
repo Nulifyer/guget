@@ -433,6 +433,9 @@ func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 		}
 	}
 	for _, k := range []string{"patchedDependencies", "catalog", "catalogs", "bundleDependencies", "bundledDependencies"} {
+		if root && k == "patchedDependencies" {
+			continue
+		}
 		if o.Has(k) {
 			return nil, unsupported("%s has %s", what, k)
 		}
@@ -879,6 +882,13 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err := trust.add(rootPkg, "package.json"); err != nil {
 		return nil, err
 	}
+	patch, err := readPatches(rootPkg)
+	if err != nil {
+		return nil, err
+	}
+	if err := patch.check(l); err != nil {
+		return nil, err
+	}
 	// bun keeps the root's name as the lockfile has it, even when
 	// package.json renames it.
 	projects = append(projects, &project{ws: g.root.ws, n: g.root, deps: rootDeps})
@@ -1095,6 +1105,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		}
 	}
 	out.Trusted = trust.found(h, rel)
+	out.Patched = patch.found(h)
 	data := out.Write()
 	return &Result{Lockfile: data, Changed: string(data) != string(in.Lock), Held: held(g, in.Pins)}, nil
 }

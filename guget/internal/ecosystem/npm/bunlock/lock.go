@@ -141,6 +141,9 @@ type Lockfile struct {
 	// Trusted is trustedDependencies as bun.lock lists it; nil for none,
 	// empty for "[]".
 	Trusted []string
+	// Patched is patchedDependencies, name@version to the patch's path,
+	// in its order.
+	Patched []Dep
 	// Overrides are bun.lock's overrides, name to range, in its order.
 	Overrides []Dep
 	// Keys are the packages object's keys in order, with the package
@@ -224,7 +227,7 @@ func Parse(data []byte) (*Lockfile, error) {
 	l := &Lockfile{Packages: map[string]*Package{}, Bundled: map[string]bool{}}
 	for _, key := range doc.Keys() {
 		switch key {
-		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies", "overrides":
+		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies", "patchedDependencies", "overrides":
 		default:
 			return nil, unsupported("bun.lock has %s", key)
 		}
@@ -258,6 +261,19 @@ func Parse(data []byte) (*Lockfile, error) {
 		}
 		if l.Trusted == nil {
 			l.Trusted = []string{}
+		}
+	}
+	if doc.Has("patchedDependencies") {
+		o := doc.Obj("patchedDependencies")
+		if o == nil {
+			return nil, errors.New("bun.lock: patchedDependencies is not an object")
+		}
+		for _, k := range o.Keys() {
+			v, ok := o.Get(k).(string)
+			if !ok {
+				return nil, errors.New("bun.lock: a patchedDependencies path is not a string")
+			}
+			l.Patched = append(l.Patched, Dep{Name: k, Range: v})
 		}
 	}
 	if doc.Has("overrides") {

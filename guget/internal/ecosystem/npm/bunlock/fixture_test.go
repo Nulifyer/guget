@@ -226,6 +226,8 @@ type scenario struct {
 	after      string
 	// afterWorkspace replaces workspaces' package.json at stage 1.
 	afterWorkspace map[string]string
+	// files are other files of the project, such as patches, by path.
+	files map[string]string
 	// moves are what guget would pass: pins of the edited dependencies.
 	moves [][2]string
 	// refused is part of the reason the builder must give for leaving
