@@ -184,6 +184,27 @@ func (t *Tree) commit() *Object {
 	return doc
 }
 
+// topEntriesChanged reports whether the lockfile's entries for the root
+// and the workspaces, as read, differ from what their package.json files
+// say now. The tree is loaded with the edited files, so an edit that
+// changes only those entries, such as an added package the tree already
+// has, shows only here; npm writes them.
+func (t *Tree) topEntriesChanged(f Format) bool {
+	orig, cur := t.lock.Obj("packages"), t.commit().Obj("packages")
+	top := func(loc string) bool { return !strings.Contains("/"+loc, "/node_modules/") }
+	for _, loc := range cur.Keys() {
+		if top(loc) && string(Stringify(cur.Obj(loc), nil, f)) != string(Stringify(orig.Obj(loc), nil, f)) {
+			return true
+		}
+	}
+	for _, loc := range orig.Keys() {
+		if top(loc) && !cur.Has(loc) {
+			return true
+		}
+	}
+	return false
+}
+
 // legacyDependencies is the dependencies tree a version 2 lockfile keeps
 // for npm 6 (Shrinkwrap's buildLegacyLockfile), under root.
 func legacyDependencies(root *Node) *Object {
@@ -254,6 +275,8 @@ func legacyEntry(n *Node, ancestors []*Node) *Object {
 		}
 	}
 	if len(target.EdgesOut) > 0 {
+		// npm leaves peers out but keeps requires, empty for a package
+		// whose dependencies are all peers.
 		req := NewObject()
 		for _, e := range sortedEdgesByLoad(target) {
 			if e.peer() {
@@ -261,9 +284,7 @@ func legacyEntry(n *Node, ancestors []*Node) *Object {
 			}
 			req.Set(e.Name, e.Spec)
 		}
-		if req.Len() > 0 {
-			lock.Set("requires", req)
-		}
+		lock.Set("requires", req)
 	}
 	kids := sortedChildren(target)
 	if len(kids) > 0 {

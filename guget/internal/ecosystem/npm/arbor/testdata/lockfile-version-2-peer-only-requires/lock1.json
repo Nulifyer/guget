@@ -1,0 +1,72 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "host": "^1.0.0",
+        "opt": "^1.0.0",
+        "plugin": "^1.0.0",
+        "x": "^1.0.0"
+      }
+    },
+    "node_modules/host": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/host/-/host-1.0.0.tgz",
+      "integrity": "sha512-Y7D4Md5f/aKseFgs3/rddNyS+bsPlD5K3680XX+UAia6ikYgomAvJy69elfH1SM1rgEBHuIibXHpgHlQwLVv5g==",
+      "license": "MIT"
+    },
+    "node_modules/opt": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/opt/-/opt-1.0.0.tgz",
+      "integrity": "sha512-5kt/Ju44pKJcXFf7HWPr8pzJ83N+nl5SQrTciVqQFQhWUqytVCW2Si6Kd3dEi0qbmt7nQxiseuqeG3/ROWBt5g==",
+      "license": "MIT",
+      "peerDependencies": {
+        "host": "^1.0.0"
+      }
+    },
+    "node_modules/plugin": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/plugin/-/plugin-1.0.0.tgz",
+      "integrity": "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg==",
+      "license": "MIT",
+      "peerDependencies": {
+        "host": "^1.0.0"
+      }
+    },
+    "node_modules/x": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/x/-/x-1.0.0.tgz",
+      "integrity": "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ==",
+      "license": "MIT"
+    }
+  },
+  "dependencies": {
+    "host": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/host/-/host-1.0.0.tgz",
+      "integrity": "sha512-Y7D4Md5f/aKseFgs3/rddNyS+bsPlD5K3680XX+UAia6ikYgomAvJy69elfH1SM1rgEBHuIibXHpgHlQwLVv5g=="
+    },
+    "opt": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/opt/-/opt-1.0.0.tgz",
+      "integrity": "sha512-5kt/Ju44pKJcXFf7HWPr8pzJ83N+nl5SQrTciVqQFQhWUqytVCW2Si6Kd3dEi0qbmt7nQxiseuqeG3/ROWBt5g==",
+      "requires": {}
+    },
+    "plugin": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/plugin/-/plugin-1.0.0.tgz",
+      "integrity": "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg==",
+      "requires": {}
+    },
+    "x": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/x/-/x-1.0.0.tgz",
+      "integrity": "sha512-25JoNW+CIZc1x2LkPSJTKYdqOpSXHzFY9MTvJmOi3LDIwscDDYih/cNAd4euEzVpJw3kGHISXrO6YbYGW5gcCQ=="
+    }
+  }
+}

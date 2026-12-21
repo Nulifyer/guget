@@ -90,6 +90,10 @@ func TestScenariosMatchNpm(t *testing.T) {
 			if string(res.Lockfile) != string(want) {
 				t.Errorf("differs from npm:\n%s", lineDiff(string(want), string(res.Lockfile)))
 			}
+			before, _ := os.ReadFile(filepath.Join("testdata", sc.name, "lock0.json"))
+			if npmChanged := string(want) != string(before); res.Changed != npmChanged {
+				t.Errorf("Changed = %v; npm changed the lockfile: %v", res.Changed, npmChanged)
+			}
 		})
 	}
 }

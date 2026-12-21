@@ -69,7 +69,7 @@ func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format)
 	}
 	b.fixDepFlags()
 	out := Stringify(tree.commit(), swKeyOrder, f)
-	res := Result{Lockfile: out, Changed: string(out) != string(before)}
+	res := Result{Lockfile: out, Changed: string(out) != string(before) || tree.topEntriesChanged(f)}
 	res.Held = b.held()
 	return res, nil
 }
@@ -503,7 +503,7 @@ func (b *builder) nodeFromSpec(name, spec, version string) (*Node, error) {
 	if n.Pkg.String("name") == "" {
 		n.Pkg.Set("name", p.name)
 	}
-	n.loadDeps(b.tree.overrides)
+	n.loadRegistryDeps(b.tree.overrides)
 	return n, nil
 }
 

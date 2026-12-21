@@ -13,7 +13,57 @@ func init() {
 	}
 }
 
+// devs gives a version devDependencies, which its manifest lists but npm
+// installs only for a project's own packages.
+func (f fakeVersion) devs(deps ...string) fakeVersion {
+	f.extra = map[string]any{"devDependencies": pairs(deps)}
+	return f
+}
+
 var moreScenarios = []scenario{
+	{
+		name: "add-package-the-tree-has",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0"}}`,
+	},
+	{
+		name: "remove-package-still-needed",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"},"devDependencies":{"b":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+	},
+	{
+		name: "workspace-adds-package-the-tree-has",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0)),
+		},
+		pkg: `{"name":"root","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"}}`,
+		workspaces: map[string]string{
+			"packages/x": `{"name":"x","version":"1.0.0"}`,
+		},
+		afterWorkspace: map[string]string{
+			"packages/x": `{"name":"x","version":"1.0.0","dependencies":{"b":"^1.0.0"}}`,
+		},
+	},
+	{
+		name: "registry-dev-dependencies-not-installed",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).devs("d", "^1.0.0"), v("1.1.0", 1).with("b", "^1.0.0").devs("d", "^1.0.0", "e", "git+https://example.invalid/e.git")),
+			pkg("b", v("1.0.0", 0).devs("d", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).devs("e", "file:.", "d", "^1.0.0")),
+			pkg("d", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.1.0","c":"^1.0.0"}}`,
+	},
 	{
 		name: "peer-meets-root-dependency",
 		registry: []fakePackage{
@@ -127,6 +177,18 @@ var moreScenarios = []scenario{
 		},
 		pkg:   `{"name":"app","version":"1.0.0","dependencies":{}}`,
 		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+	},
+	{
+		name:            "lockfile-version-2-peer-only-requires",
+		lockfileVersion: 2,
+		registry: []fakePackage{
+			pkg("plugin", v("1.0.0", 0).peers("host", "^1.0.0")),
+			pkg("opt", v("1.0.0", 0).peers("host", "^1.0.0")),
+			pkg("host", v("1.0.0", 0)),
+			pkg("x", v("1.0.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"plugin":"^1.0.0","host":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"plugin":"^1.0.0","host":"^1.0.0","opt":"^1.0.0","x":"^1.0.0"}}`,
 	},
 	{
 		name:            "lockfile-version-2",

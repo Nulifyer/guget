@@ -280,6 +280,17 @@ func (n *Node) canDedupe(preferDedupe bool) bool {
 // then dependencies, optionalDependencies, and, for a top node,
 // devDependencies, a later kind replacing an earlier one of the same name.
 func (n *Node) loadDeps(overrides map[string]string) {
+	n.loadEdges(overrides, n.isTop() && !n.virtual)
+}
+
+// loadRegistryDeps is loadDeps for a package from the registry, which is
+// made before it has a place in the tree but is never a top node: its
+// devDependencies are not edges, as npm builds the node with its parent.
+func (n *Node) loadRegistryDeps(overrides map[string]string) {
+	n.loadEdges(overrides, false)
+}
+
+func (n *Node) loadEdges(overrides map[string]string, dev bool) {
 	n.EdgesOut = map[string]*Edge{}
 	if n.Link {
 		return
@@ -306,7 +317,7 @@ func (n *Node) loadDeps(overrides map[string]string) {
 	add("peerDependencies", edgePeerOptional, optionalPeer)
 	add("dependencies", edgeProd, nil)
 	add("optionalDependencies", edgeOptional, nil)
-	if n.isTop() && !n.virtual {
+	if dev {
 		add("devDependencies", edgeDev, nil)
 	}
 }
