@@ -250,7 +250,7 @@ func (r *cliRuntime) planTransitiveFixCommand(ctx context.Context, inv *cliInvoc
 			break // the context ended; reported below
 		}
 		if left != "" {
-			warnings = append(warnings, left)
+			warnings = append(warnings, lockNotesAt(doc.Workspace, []string{left}, []string{plan.lockfile})...)
 			for i, step := range plan.steps {
 				addMove(plan.sets[i], step)
 			}

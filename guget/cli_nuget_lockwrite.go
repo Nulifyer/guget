@@ -33,7 +33,7 @@ func writeNuGetLockfiles(ctx context.Context, snapshot *workspaceSnapshot, chang
 		}
 		if why != "" {
 			// Every project's lock file is a packages.lock.json: name it by
-			// its path, as writeLockfile names it by its base.
+			// its path.
 			kept = append(kept, row)
 			left = append(left, row.what+strings.TrimPrefix(why, filepath.Base(row.Lockfile)))
 			continue

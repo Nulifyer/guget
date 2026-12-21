@@ -230,7 +230,7 @@ func (r *cliRuntime) planEcoUpdateCommand(ctx context.Context, inv *cliInvocatio
 	pending := pendingChanges{}
 	touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, pending.add)
 	warnings = append(warnings, up.held...)
-	warnings = append(warnings, up.lockLeft...)
+	warnings = append(warnings, lockNotesAt(doc.Workspace, up.lockLeft, up.lockLeftFiles)...)
 	plan, notes := r.ecoMutationPlan(doc, args, up.writes(), up.moves, touched, projects, up.locked, pending, partial)
 	warnings = append(warnings, notes...)
 	doc.Warnings = append(doc.Warnings, redactAll(warnings)...)

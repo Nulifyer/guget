@@ -51,6 +51,8 @@ type ecoChangePlan struct {
 	// locked are the lockfiles of touched guget wrote with the changes
 	// (ecosystem.LockWriter), and lockLeft say why others were left to restore.
 	locked, lockLeft []string
+	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
+	lockLeftFiles []string
 }
 
 // writeLocks adds to the plan the lockfiles of its projects that their
@@ -79,6 +81,7 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 		}
 		if left != "" {
 			c.lockLeft = append(c.lockLeft, left)
+			c.lockLeftFiles = append(c.lockLeftFiles, lockfile)
 			continue
 		}
 		c.locked = append(c.locked, lockfile)

@@ -47,6 +47,8 @@ type ecoUpdate struct {
 	lockRefs       []ecoRef
 	lockVersions   []string
 	held, lockLeft []string
+	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
+	lockLeftFiles []string
 	// deferLocks leaves the lockfiles to the caller, which writes them
 	// for several updates at once (writeShownBatch): makeChanges keeps
 	// what each moves in lockPlans and writes none.
@@ -297,7 +299,7 @@ func ecoRefsOf(refs []model.Ref, owners map[*model.Project]*ecoProject) []ecoRef
 func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 	up.changes, up.changeRefs, up.changeVersions = nil, nil, nil
 	up.moves, up.moved, up.movedVersions = nil, nil, nil
-	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft = nil, nil, nil, nil, nil, nil
+	up.locks, up.locked, up.lockRefs, up.lockVersions, up.held, up.lockLeft, up.lockLeftFiles = nil, nil, nil, nil, nil, nil, nil
 	up.lockPlans = nil
 	addMove := up.addMove
 	// What the adapters that write their lockfiles move in each lockfile,
@@ -533,6 +535,7 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		}
 		if left != "" {
 			up.lockLeft = append(up.lockLeft, left)
+			up.lockLeftFiles = append(up.lockLeftFiles, plan.lockfile)
 			for _, e := range entries {
 				if len(e.commands) > 0 {
 					up.addMove(e.ref, e.version, e.commands)
@@ -582,6 +585,23 @@ func writeLockfile(ctx context.Context, writer ecosystem.LockWriter, lockfile st
 	}
 	logging.Info("%s", left)
 	return edit.Change{}, nil, left, nil
+}
+
+// lockNotesAt are notes, writeLockfile's notes about files, with each
+// lockfile named by its path from workspace instead of its base: a CLI
+// warning tells fuzz/Cargo.lock from Cargo.lock, and one .NET project's
+// packages.lock.json from another's.
+func lockNotesAt(workspace string, notes, files []string) []string {
+	out := make([]string, len(notes))
+	for i, note := range notes {
+		out[i] = note
+		if i < len(files) {
+			if base := filepath.Base(files[i]); strings.HasPrefix(note, base+" ") {
+				out[i] = relOrAbs(workspace, files[i]) + strings.TrimPrefix(note, base)
+			}
+		}
+	}
+	return out
 }
 
 // lockedIn reports whether guget wrote p's lockfile, one of locked: it is
