@@ -601,7 +601,7 @@ func (r *resolver) flatten(resolved map[int]*chosen) (*Result, error) {
 					pkg := *c.lib.pkg
 					pkg.Dependencies = c.lib.deps
 					out.Packages = append(out.Packages, &pkg)
-					if c.lib.pkg.Above && c.isRoot {
+					if c.lib.pkg.Above && c.isRoot && !c.dep.Range.IsFloating() {
 						out.Warnings = append(out.Warnings, fmt.Sprintf("%s %s is not found; restore takes %s (NU1601)", c.lib.pkg.ID, c.dep.Range.Min.Normalized(), c.lib.pkg.Version.Normalized()))
 					}
 				} else {

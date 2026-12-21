@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "HhySuueBezgF33/cc/PPdTAt5t0psd4RiePigIe/e6J58NALTMnGQsBeNrNtJcbydMr5xDzbW6pRVASub9hIjg==",
+        "dependencies": {
+          "Acme.B": "1.0.0"
+        }
+      },
+      "Gap.X": {
+        "type": "Direct",
+        "requested": "[1.*, )",
+        "resolved": "1.4.0",
+        "contentHash": "eIl0E3FC1qgHiPPFWylsG/6cR/BcQUj0ylPxeCj+qYQbORhrGEbpPJYp1VftgKILcSc4g/DPxRLhTyLSVSE47g=="
+      },
+      "Gap.Y": {
+        "type": "Direct",
+        "requested": "[1.2.*, )",
+        "resolved": "1.3.0",
+        "contentHash": "u5vrnuyMSj6VADGANaq+8LNaj+H8ynV8vfOxI4DauHk3iM0h1RypPkvJwKN+5WRGeUaC5Qgxb/752Bb2qqGw2g=="
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "7hD/K1stCwY7FnpD2pNLL0NmLmviY/+vEhTLw/byFfrHDGHJEp4KlQ2UcQZdffUd3pJoK2eozpXByvFJYa8Nww=="
+      }
+    }
+  }
+}

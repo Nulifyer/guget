@@ -521,6 +521,18 @@ var lockScenarios = []lockScenario{
 		lockfiles: []string{"app/packages.lock.json", "app2/packages.lock.json", "lib/packages.lock.json"},
 	},
 	{
+		// A floating range whose lower bound has no version is no
+		// warning (restore's NU1601 skips floating ranges); one with no
+		// version in its float takes the lowest above it.
+		name: "floating-gap",
+		packages: with(acme, []fakePackage{
+			pkg("Gap.X", "1.3.0"), pkg("Gap.X", "1.4.0"),
+			pkg("Gap.Y", "1.3.0"), pkg("Gap.Y", "2.0.0"),
+		}),
+		files: map[string]string{"app/app.csproj": projectWith("net11.0", "    <WarningsAsErrors>NU1601;NU1603</WarningsAsErrors>\n", ref("Gap.X", "1.*"), ref("Gap.Y", "1.2.*"))},
+		after: map[string]string{"app/app.csproj": projectWith("net11.0", "    <WarningsAsErrors>NU1601;NU1603</WarningsAsErrors>\n", ref("Gap.X", "1.*"), ref("Gap.Y", "1.2.*"), ref("Acme.A", "1.0.0"))},
+	},
+	{
 		name:     "floating-central",
 		packages: with(acme, floats),
 		files: map[string]string{
