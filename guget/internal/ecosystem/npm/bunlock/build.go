@@ -433,15 +433,12 @@ func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 		}
 	}
 	for _, k := range []string{"patchedDependencies", "catalog", "catalogs", "bundleDependencies", "bundledDependencies"} {
-		if root && k == "patchedDependencies" {
+		if root && (k == "patchedDependencies" || k == "catalog" || k == "catalogs") {
 			continue
 		}
 		if o.Has(k) {
 			return nil, unsupported("%s has %s", what, k)
 		}
-	}
-	if w := o.Obj("workspaces"); w != nil && (w.Has("catalog") || w.Has("catalogs")) {
-		return nil, unsupported("%s has workspace catalogs", what)
 	}
 	return deps, nil
 }
@@ -832,6 +829,11 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err != nil {
 		return nil, err
 	}
+	for _, w := range l.Workspaces {
+		if w.Deps, err = l.Catalogs.apply(w.Deps, "bun.lock"); err != nil {
+			return nil, err
+		}
+	}
 	g, err := load(l)
 	if err != nil {
 		return nil, err
@@ -865,6 +867,15 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err != nil {
 		return nil, err
 	}
+	cats, err := manifestCatalogs(rootPkg)
+	if err != nil {
+		return nil, err
+	}
+	if rootDeps, err = cats.apply(rootDeps, "package.json"); err != nil {
+		return nil, err
+	}
+	// bun resolves every catalog dependency again when a catalog changes.
+	catChanged := !cats.equal(l.Catalogs)
 	over, err := manifestOverrides(rootPkg)
 	if err != nil {
 		return nil, err
@@ -919,6 +930,9 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		if err != nil {
 			return nil, err
 		}
+		if deps, err = cats.apply(deps, w.Path+"/package.json"); err != nil {
+			return nil, err
+		}
 		if err := trust.add(o, w.Path+"/package.json"); err != nil {
 			return nil, err
 		}
@@ -944,7 +958,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		}
 		for _, d := range p.deps {
 			was, ok := old[depKey(d)]
-			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || g.outOfRange(oldRes[depKey(d)], d) {
+			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || was.Catalog != d.Catalog || catChanged && d.Catalog != "" || g.outOfRange(oldRes[depKey(d)], d) {
 				direct = append(direct, d)
 			}
 		}
@@ -966,7 +980,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		var res []*node
 		for _, d := range p.deps {
 			was, ok := old[depKey(d)]
-			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && !g.outOfRange(was.n, d) {
+			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && was.d.Catalog == d.Catalog && (!catChanged || d.Catalog == "") && !g.outOfRange(was.n, d) {
 				deps = append(deps, d)
 				res = append(res, was.n)
 				continue
@@ -1083,7 +1097,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 
-	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides}
+	out := &Lockfile{Version: l.Version, ConfigVersion: l.ConfigVersion, Workspaces: l.Workspaces, Packages: map[string]*Package{}, Bundled: map[string]bool{}, Overrides: l.Overrides, Catalogs: cats}
 	h, err := g.hoist(out)
 	if err != nil {
 		return nil, err

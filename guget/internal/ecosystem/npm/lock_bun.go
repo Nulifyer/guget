@@ -40,8 +40,7 @@ func writeBunLockb(_ context.Context, _ *Adapter, _ string, _ func(string) ([]by
 // the edit (bunlock). It asks the registries bunfig.toml and .npmrc
 // configure for package documents and runs no bun. A version bun would
 // resolve differently from what guget can model (overrides of peers,
-// catalogs, git or file dependencies, and the rest bunlock lists) is left
-// to bun.
+// git or file dependencies, and the rest bunlock lists) is left to bun.
 func writeBunLock(ctx context.Context, a *Adapter, lockfile string, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	for _, m := range moves {
 		if m.Refresh {

@@ -908,6 +908,65 @@ var scenarios = []scenario{
 		files:    patchFiles("b@1.0.0.patch", "c.patch"),
 		moves:    [][2]string{{"b", "1.1.0"}},
 	},
+	{
+		name:       "catalog-kept",
+		registry:   catalogRegistry(),
+		pkg:        `{"name":"root","workspaces":["packages/*"],"catalog":{"c":"^1.0.0","b":"^1.0.0"}}`,
+		workspaces: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:","a":"^1.0.0"}}`},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:","a":"^1.1.0"}}`,
+		},
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "catalog-entry-moves",
+		registry:   catalogRegistry(),
+		pkg:        `{"name":"root","workspaces":["packages/*"],"catalog":{"c":"^1.0.0","b":"^1.0.0"}}`,
+		after:      `{"name":"root","workspaces":["packages/*"],"catalog":{"c":"^1.0.0","b":"^2.0.0"}}`,
+		workspaces: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:","a":"^1.0.0"}}`},
+		moves:      [][2]string{{"b", "2.0.0"}},
+	},
+	{
+		name:       "catalog-add-a-dependency",
+		registry:   catalogRegistry(),
+		pkg:        `{"name":"root","workspaces":["packages/*"],"catalog":{"c":"^1.0.0","b":"^1.0.0","d":"^1.0.0"}}`,
+		workspaces: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:","a":"^1.0.0"}}`},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:","a":"^1.0.0","d":"catalog:"}}`,
+		},
+		moves: [][2]string{{"d", "1.0.0"}},
+	},
+	{
+		name:       "catalog-named-under-workspaces",
+		registry:   catalogRegistry(),
+		pkg:        `{"name":"root","workspaces":{"packages":["packages/*"],"catalog":{"b":"^1.0.0"},"catalogs":{"old":{"c":"^1.0.0"},"empty":{}}},"catalog":{"b":"^2.0.0"},"dependencies":{"c":"catalog:old"}}`,
+		workspaces: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","a":"^1.0.0"}}`},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","a":"^1.1.0"}}`,
+		},
+		moves: [][2]string{{"a", "1.1.0"}},
+	},
+	{
+		name:       "catalog-replaces-a-range",
+		registry:   catalogRegistry(),
+		pkg:        `{"name":"root","workspaces":["packages/*"],"catalog":{"c":"^1.0.0","b":"^1.0.0"}}`,
+		workspaces: map[string]string{"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"^1.0.0","c":"catalog:"}}`},
+		afterWorkspace: map[string]string{
+			"packages/one": `{"name":"one","version":"1.0.0","dependencies":{"b":"catalog:","c":"catalog:"}}`,
+		},
+		moves: [][2]string{{"b", "1.0.0"}},
+	},
+}
+
+// catalogRegistry has b at 1 and 2, and c with a newer 1.x published at
+// stage 1, which bun takes when it resolves catalog dependencies again.
+func catalogRegistry() []fakePackage {
+	return []fakePackage{
+		pkg("a", v("1.0.0", 0), v("1.1.0", 1)),
+		pkg("b", v("1.0.0", 0), v("2.0.0", 0)),
+		pkg("c", v("1.0.0", 0), v("1.1.0", 1)),
+		pkg("d", v("1.0.0", 0)),
+	}
 }
 
 // patchRegistry has packages to patch, a nested copy of c, and a.

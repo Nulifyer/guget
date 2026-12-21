@@ -626,8 +626,9 @@ lockfile is written only when both releases write the same. Guget leaves
 - an optional peer dependency that `package.json` adds or changes;
 - overrides other than a package name to a version range, overrides of a
   peer, and overrides that `package.json` changes;
-- catalogs or bundled dependencies in `package.json`, and
-  `patchedDependencies` outside the root's;
+- bundled dependencies in `package.json`; catalogs and
+  `patchedDependencies` outside the root's; `catalog:default`, and catalog
+  entries other than a version range;
 - a package that bundles only some of its dependencies, or bundles a peer;
 - git, file, or tarball dependencies;
 - a release-age gate that holds a version back;

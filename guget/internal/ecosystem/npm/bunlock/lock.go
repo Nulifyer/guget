@@ -76,6 +76,30 @@ func cmpBehavior(l, r Behavior) int {
 type Dep struct {
 	Name, Range string
 	Behavior    Behavior
+	// Catalog is the "catalog:" literal a workspace's dependency names,
+	// whose entry Range then holds.
+	Catalog string
+}
+
+// literal is the range as the manifest writes it.
+func (d Dep) literal() string {
+	if d.Catalog != "" {
+		return d.Catalog
+	}
+	return d.Range
+}
+
+// Catalogs are a project's catalogs: the default one and named groups,
+// each name to range.
+type Catalogs struct {
+	Default []Dep
+	Groups  []CatalogGroup
+}
+
+// CatalogGroup is a named catalog.
+type CatalogGroup struct {
+	Name    string
+	Entries []Dep
 }
 
 // Bin is a package's bin as bun stores it: one file (File), one named
@@ -144,6 +168,8 @@ type Lockfile struct {
 	// Patched is patchedDependencies, name@version to the patch's path,
 	// in its order.
 	Patched []Dep
+	// Catalogs are bun.lock's catalog and catalogs, in its order.
+	Catalogs Catalogs
 	// Overrides are bun.lock's overrides, name to range, in its order.
 	Overrides []Dep
 	// Keys are the packages object's keys in order, with the package
@@ -227,7 +253,7 @@ func Parse(data []byte) (*Lockfile, error) {
 	l := &Lockfile{Packages: map[string]*Package{}, Bundled: map[string]bool{}}
 	for _, key := range doc.Keys() {
 		switch key {
-		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies", "patchedDependencies", "overrides":
+		case "lockfileVersion", "configVersion", "workspaces", "packages", "trustedDependencies", "patchedDependencies", "overrides", "catalog", "catalogs":
 		default:
 			return nil, unsupported("bun.lock has %s", key)
 		}
@@ -261,6 +287,24 @@ func Parse(data []byte) (*Lockfile, error) {
 		}
 		if l.Trusted == nil {
 			l.Trusted = []string{}
+		}
+	}
+	if doc.Has("catalog") {
+		if l.Catalogs.Default, err = catalogEntries(doc.Get("catalog"), "catalog"); err != nil {
+			return nil, err
+		}
+	}
+	if doc.Has("catalogs") {
+		o := doc.Obj("catalogs")
+		if o == nil {
+			return nil, errors.New("bun.lock: catalogs is not an object")
+		}
+		for _, k := range o.Keys() {
+			e, err := catalogEntries(o.Get(k), "catalogs."+k)
+			if err != nil {
+				return nil, err
+			}
+			l.Catalogs.Groups = append(l.Catalogs.Groups, CatalogGroup{Name: k, Entries: e})
 		}
 	}
 	if doc.Has("patchedDependencies") {
@@ -561,4 +605,21 @@ func parseBin(v any) (Bin, error) {
 		return b, nil
 	}
 	return Bin{}, errors.New("not a string or an object")
+}
+
+// catalogEntries reads a catalog object, name to range, in its order.
+func catalogEntries(v any, what string) ([]Dep, error) {
+	o, ok := v.(*arbor.Object)
+	if !ok {
+		return nil, unsupported("%s is not an object", what)
+	}
+	var out []Dep
+	for _, k := range o.Keys() {
+		r, ok := o.Get(k).(string)
+		if !ok {
+			return nil, unsupported("%s.%s is not a string", what, k)
+		}
+		out = append(out, Dep{Name: k, Range: r})
+	}
+	return out, nil
 }

@@ -337,7 +337,7 @@ func (w *writer) workspace(ws *WorkspaceEntry) {
 				w.s(",\n")
 				w.writeIndent()
 			}
-			w.s(q(d.Name) + ": " + q(d.Range))
+			w.s(q(d.Name) + ": " + q(d.literal()))
 		}
 		if !first {
 			w.s(",\n")
@@ -451,6 +451,36 @@ func (l *Lockfile) Write() []byte {
 		w.dec()
 		w.s("},\n")
 	}
+	if len(l.Catalogs.Default) > 0 {
+		w.writeIndent()
+		w.s("\"catalog\": {\n")
+		w.indent++
+		for _, d := range l.Catalogs.Default {
+			w.writeIndent()
+			w.s(q(d.Name) + ": " + q(d.Range) + ",\n")
+		}
+		w.dec()
+		w.s("},\n")
+	}
+	if len(l.Catalogs.Groups) > 0 {
+		w.writeIndent()
+		w.s("\"catalogs\": {\n")
+		w.indent++
+		for _, g := range l.Catalogs.Groups {
+			w.writeIndent()
+			w.s(q(g.Name) + ": {\n")
+			w.indent++
+			for _, d := range g.Entries {
+				w.writeIndent()
+				w.s(q(d.Name) + ": " + q(d.Range) + ",\n")
+			}
+			w.dec()
+			w.s("},\n")
+		}
+		w.dec()
+		w.s("},\n")
+	}
+
 	w.writeIndent()
 	w.s(`"packages": {`)
 	for i, key := range l.Keys {
@@ -509,7 +539,15 @@ func (l *Lockfile) checkPlain() error {
 	if err := check(l.Trusted...); err != nil {
 		return err
 	}
-	for _, d := range append(slices.Clone(l.Patched), l.Overrides...) {
+	all := append(slices.Clone(l.Patched), l.Overrides...)
+	all = append(all, l.Catalogs.Default...)
+	for _, g := range l.Catalogs.Groups {
+		if err := check(g.Name); err != nil {
+			return err
+		}
+		all = append(all, g.Entries...)
+	}
+	for _, d := range all {
 		if err := check(d.Name, d.Range); err != nil {
 			return err
 		}
