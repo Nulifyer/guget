@@ -428,6 +428,10 @@ their versions; crates nothing needs any more are dropped. An update inside
 the requirement is `cargo update -p serde@1.0.193 --precise 1.0.200`, and
 changes only `Cargo.lock`. Cargo's cache waits for `r`.
 
+An edit of a crate that another workspace depends on by path, such as the
+crate a `fuzz/` workspace tests, writes that workspace's `Cargo.lock` too,
+as `cargo update --workspace` would there.
+
 Guget leaves `Cargo.lock` to the restore when:
 
 - it is format version 1, or newer than 4;
@@ -442,8 +446,8 @@ Guget leaves `Cargo.lock` to the restore when:
 - a new version needs a Rust newer than Guget knows the toolchain has.
   Setting `rust-version` tells it.
 
-The status line then says why, as in `Cargo.lock is left to restore: the
-workspace has a [patch] table`, and the lockfile stays behind until the
+The status line then says why, as in `fuzz/Cargo.lock is left to restore:
+the workspace has a [patch] table`, and the lockfile stays behind until the
 restore above updates it. An update inside the requirement then waits for
 the restore: `r` in the TUI, or `--restore` on the same `guget update`.
 That restore runs the move first, one per crate:

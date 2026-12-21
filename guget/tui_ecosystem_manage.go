@@ -424,6 +424,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 	}
 	start := fmt.Sprintf("Updating %s%s (%s)", name, toWritten(written), plural(len(up.edited), "declaration"))
 	up.sharers = projects
+	dir := m.projectDir
 	return m.writeEcoChanges("Not updated", start, name, func(ctx context.Context) ecoWrite {
 		if err := up.makeChanges(ctx); err != nil {
 			return ecoWrite{problem: err.Error()}
@@ -433,7 +434,7 @@ func (m *App) applyEcoUpdate(up ecoUpdate, name, written, key string, follow boo
 		// cannot write waits for r: nothing runs a tool.
 		touched := touchedByUpdate(append(slices.Clone(up.changeRefs), up.lockRefs...), projects, nil)
 		hint := ecoLockfileHint(touched, up.locked...)
-		lockNotes := append(slices.Clone(up.held), up.lockLeft...)
+		lockNotes := append(slices.Clone(up.held), lockNotesAt(dir, up.lockLeft, up.lockLeftFiles)...)
 		again := up.again
 		w := ecoWrite{changes: up.writes(), moves: up.moves, restores: slices.ContainsFunc(touched, workspaceRestore), touched: touched, eco: id}
 		if follow {
@@ -693,8 +694,9 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 	}
 	start := fmt.Sprintf("Removing %s (%s)", name, plural(len(refs), "declaration"))
 	m.editKey, m.editTitle = "d", "remove "+name
+	projects, dir := m.eco.projects, m.projectDir
 	return m.writeEcoChanges("Not removed", start, name, func(ctx context.Context) ecoWrite {
-		plan, err := planEcoRemove(ctx, refs)
+		plan, err := planEcoRemove(ctx, refs, projects)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -705,7 +707,7 @@ func (m *App) removeEcoPackage(name string, refs []ecoRef) ui.Effect {
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, plan.lockLeft
+		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
 		return ecoWrite{changes: plan.changes, restores: slices.ContainsFunc(touched, workspaceRestore), eco: refs[0].project.project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("remove", name, "", changed, 0)
 			if changed > 0 {
@@ -764,12 +766,12 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 	}
 	start := fmt.Sprintf("Adding %s %s (%s)", name, written, plural(len(targets), "project"))
 	m.editKey, m.editTitle = "/", "add "+name
-	source, sourceName := m.eco.addSource, m.eco.addSourceName
+	source, sourceName, projects, dir := m.eco.addSource, m.eco.addSourceName, m.eco.projects, m.projectDir
 	return m.writeEcoChanges("Not added", start, name, func(ctx context.Context) ecoWrite {
 		if problem := ecoAddSourceProblem(targets, source, sourceName, name, version); problem != "" {
 			return ecoWrite{problem: problem}
 		}
-		plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, from)
+		plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, from, projects)
 		if err != nil {
 			return ecoWrite{problem: err.Error()}
 		}
@@ -780,7 +782,7 @@ func (m *App) addEcoPackageKinds(name, version string, kinds []string, targets [
 			return ecoWrite{notice: name + " unchanged"}
 		}
 		hint := ecoLockfileHint(plan.touched, plan.locked...)
-		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, plan.lockLeft
+		refused, refusal, again, touched, lockLeft := plan.refused, plan.refusal, plan.again, plan.touched, lockNotesAt(dir, plan.lockLeft, plan.lockLeftFiles)
 		return ecoWrite{changes: plan.changes, selects: name, restores: slices.ContainsFunc(touched, workspaceRestore), eco: targets[0].project.Ecosystem, touched: touched, summary: func(changed int) string {
 			summary := mutationSummary("add", name, written, changed, 0)
 			if changed > 0 {

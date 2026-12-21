@@ -250,6 +250,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 	}
 
 	var projects []ecosystem.Project
+	var projectLocks []*lockfile
 	for _, path := range sortedKeys(all) {
 		m := load(path)
 		if m == nil || (!m.hasPackage && !m.hasWorkspace) {
@@ -304,6 +305,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			project.Dependencies = []ecosystem.Dependency{}
 		}
 		projects = append(projects, project)
+		projectLocks = append(projectLocks, lock)
 
 		lockDir := dir
 		if ws != nil {
@@ -331,6 +333,7 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 			}
 		}
 	}
+	setLockIncludes(projects, projectLocks, load, memberOf)
 	return projects, warnings
 }
 

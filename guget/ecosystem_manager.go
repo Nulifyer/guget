@@ -53,11 +53,17 @@ type ecoChangePlan struct {
 	locked, lockLeft []string
 	// lockLeftFiles are the lockfiles lockLeft speaks of, in order.
 	lockLeftFiles []string
+	// sharers are the workspace's projects, whose lockfiles may resolve a
+	// touched project's packages too (Project.LockIncludes).
+	sharers []*ecoProject
 }
 
 // writeLocks adds to the plan the lockfiles of its projects that their
 // adapters write, brought in line with the changes, with name moved to
-// version when it is not empty (an add's version).
+// version when it is not empty (an add's version). The lockfile of a
+// sharer that resolves a touched project's packages too
+// (Project.LockIncludes) is written as its restore resolves the changes,
+// with nothing moved.
 func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) error {
 	if len(c.changes) == 0 {
 		return nil
@@ -67,14 +73,26 @@ func (c *ecoChangePlan) writeLocks(ctx context.Context, name, version string) er
 	if version != "" {
 		moves = []ecosystem.LockMove{{Name: name, Version: version}}
 	}
+	targets := slices.Clone(c.touched)
+	for _, p := range c.sharers {
+		if !slices.Contains(targets, p) && slices.ContainsFunc(c.touched, func(t *ecoProject) bool {
+			return t.adapter == p.adapter && resolvesWith(p, t.project.Manifest, false)
+		}) {
+			targets = append(targets, p)
+		}
+	}
 	var seen []string
-	for _, p := range c.touched {
+	for _, p := range targets {
 		writer, ok := p.adapter.(ecosystem.LockWriter)
 		lockfile := p.project.Lockfile
 		if !ok || lockfile == "" || !writer.WritesLock(lockfile) || slices.Contains(seen, lockfile) {
 			continue
 		}
 		seen = append(seen, lockfile)
+		moves := moves
+		if !slices.Contains(c.touched, p) {
+			moves = nil
+		}
 		change, _, left, err := writeLockfile(ctx, writer, lockfile, merged, moves)
 		if err != nil {
 			return err
@@ -143,8 +161,8 @@ func (c *ecoChangePlan) refuse(err error) {
 // kinds[i] for targets[i], taking the package from source, a name
 // AddSources lists; the empty source is the default. A target the adapter
 // refuses is counted, not fatal; the caller decides.
-func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string) (ecoChangePlan, error) {
-	var plan ecoChangePlan
+func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, name, version, source string, sharers []*ecoProject) (ecoChangePlan, error) {
+	plan := ecoChangePlan{sharers: sharers}
 	for i, p := range targets {
 		pm, err := packageManagerOf(p.adapter)
 		if err != nil {
@@ -170,8 +188,8 @@ func planEcoAddFrom(ctx context.Context, targets []*ecoProject, kinds []string, 
 // planEcoRemove plans deleting each declaration in refs. A declaration the
 // adapter refuses (inherited, vendored) is counted, not fatal. One that the
 // same removal takes care of is left out (removedWith).
-func planEcoRemove(ctx context.Context, refs []ecoRef) (ecoChangePlan, error) {
-	var plan ecoChangePlan
+func planEcoRemove(ctx context.Context, refs []ecoRef, sharers []*ecoProject) (ecoChangePlan, error) {
+	plan := ecoChangePlan{sharers: sharers}
 	for i, ref := range refs {
 		if removedWith(refs, i) {
 			continue

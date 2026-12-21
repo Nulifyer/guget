@@ -169,7 +169,7 @@ func (r *cliRuntime) planEcoAddCommand(ctx context.Context, inv *cliInvocation, 
 		}
 	}
 
-	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source)
+	plan, err := planEcoAddFrom(ctx, targets, kinds, name, version, source, projects)
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}
@@ -291,7 +291,7 @@ func (r *cliRuntime) planEcoRemoveCommand(ctx context.Context, inv *cliInvocatio
 	if len(refs) == 0 {
 		return mutationPlan{}, inv.fail(ExitRefused, "%s is not declared by any project in the selected scope", packageID)
 	}
-	plan, err := planEcoRemove(ctx, refs)
+	plan, err := planEcoRemove(ctx, refs, route.projects)
 	if err != nil {
 		return mutationPlan{}, inv.fail(ExitRefused, "edit refused: %v", err)
 	}

@@ -91,6 +91,12 @@ type Project struct {
 	// is restored together, so u gives them one version where it can.
 	// Empty when it has none or the ecosystem does not say.
 	References []string `json:"-"`
+	// LockIncludes are the manifests of other projects of the workspace
+	// whose packages this project's lockfile resolves too, directly or
+	// through another, as absolute paths: a crate another Cargo workspace
+	// depends on by path. An edit of one changes this lockfile; unlike
+	// References, the projects keep versions of their own.
+	LockIncludes []string `json:"-"`
 }
 
 // Dependency is one declared dependency of a project.

@@ -410,8 +410,10 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 // planDependentLocks adds to locks the lockfile of each project that
 // references, through a project reference (Project.References, NuGet's
 // ProjectReference), a project the update edits or whose lockfile it
-// writes: that project's restore takes the edit too, so its lockfile is
-// written with the same changes. Its entry moves nothing (index -1) and
+// writes, or whose lockfile resolves that project's packages too
+// (Project.LockIncludes, Cargo's path dependencies): that project's
+// restore takes the edit too, so its lockfile is written with the same
+// changes. Its entry moves nothing (index -1) and
 // lives as long as the edit it follows (via).
 func (up *ecoUpdate) planDependentLocks(locks []*lockPlan, lockAt map[string]*lockPlan, add func(*lockPlan)) {
 	type source struct {
@@ -439,7 +441,7 @@ func (up *ecoUpdate) planDependentLocks(locks []*lockPlan, lockAt map[string]*lo
 		for _, p := range up.sharers {
 			lockfile := p.project.Lockfile
 			if p == s.project || p.adapter != s.project.adapter || lockfile == "" || !writer.WritesLock(lockfile) ||
-				!slices.ContainsFunc(p.project.References, func(path string) bool { return samePath(path, s.project.project.Manifest) }) {
+				!resolvesWith(p, s.project.project.Manifest, true) {
 				continue
 			}
 			plan := lockAt[lockfile]
@@ -453,6 +455,14 @@ func (up *ecoUpdate) planDependentLocks(locks []*lockPlan, lockAt map[string]*lo
 			}
 		}
 	}
+}
+
+// resolvesWith reports whether p's lockfile resolves the project whose
+// manifest is manifest too: p lists it in LockIncludes, or, with
+// references, in References.
+func resolvesWith(p *ecoProject, manifest string, references bool) bool {
+	same := func(path string) bool { return samePath(path, manifest) }
+	return slices.ContainsFunc(p.project.LockIncludes, same) || references && slices.ContainsFunc(p.project.References, same)
 }
 
 // addMove waits for the next restore to move ref to version with
