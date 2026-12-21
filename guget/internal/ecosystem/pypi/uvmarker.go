@@ -158,7 +158,14 @@ func uvTermOf(n *markerNode, python *Version) (t uvTerm, keep, holds, ok bool) {
 // turned into full-version ones.
 func uvPythonTerm(variable, op, value string, python *Version) (t uvTerm, keep, holds, ok bool) {
 	v, err := ParseVersion(value)
-	if err != nil || v.IsPrerelease() || v.hasPost || len(v.local) > 0 || v.epoch != 0 {
+	if err != nil || v.epoch != 0 {
+		return t, false, false, false
+	}
+	if variable == "python_full_version" {
+		// uv compares Python versions in markers by their release alone,
+		// trailing zeros trimmed: <= "3.11.0a6" is written <= '3.11'.
+		v = Version{release: trimRelease(v.release)}
+	} else if v.IsPrerelease() || v.hasPost || len(v.local) > 0 {
 		return t, false, false, false
 	}
 	if variable == "python_version" {
@@ -184,7 +191,7 @@ func uvPythonTerm(variable, op, value string, python *Version) (t uvTerm, keep, 
 		default:
 			return t, false, false, false
 		}
-	} else if op != "<" && op != ">=" {
+	} else if op != "<" && op != ">=" && op != "<=" && op != ">" {
 		return t, false, false, false
 	}
 	t = uvTerm{variable: "python_full_version", op: op, value: releaseText(v), version: v}
@@ -197,6 +204,17 @@ func uvPythonTerm(variable, op, value string, python *Version) (t uvTerm, keep, 
 			return t, false, false, true // no supported Python is below v
 		}
 		return t, true, true, true
+	case "<=":
+		if lessRelease(v, *python) {
+			return t, false, false, true // every supported Python is above v
+		}
+		return t, true, true, true
+	case ">":
+		if lessRelease(v, *python) {
+			return t, false, true, true // every supported Python is above v
+		}
+		// uv splits the resolution at v.
+		return t, false, false, false
 	default: // >=
 		if !lessRelease(*python, v) {
 			return t, false, true, true // every supported Python is at least v
@@ -204,6 +222,15 @@ func uvPythonTerm(variable, op, value string, python *Version) (t uvTerm, keep, 
 		// uv splits the resolution at v.
 		return t, false, false, false
 	}
+}
+
+// trimRelease is release without trailing zeros, keeping one part.
+func trimRelease(release []int) []int {
+	n := len(release)
+	for n > 1 && release[n-1] == 0 {
+		n--
+	}
+	return append([]int(nil), release[:n]...)
 }
 
 // lessRelease compares release numbers alone, zero-padded.
@@ -441,6 +468,23 @@ func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
 				if n >= minor {
 					return true, true
 				}
+			}
+		case strings.HasPrefix(abi, "graalpy"):
+			// graalpy<impl>_<python>_native: uv reads the Python
+			// version from the ABI tag, as for cp and pp.
+			f := strings.Split(strings.TrimPrefix(abi, "graalpy"), "_")
+			if len(f) != 3 || f[2] != "native" {
+				return false, false
+			}
+			if _, err := strconv.Atoi(f[0]); err != nil {
+				return false, false
+			}
+			n, ok := cpMinor("cp"+f[1], "cp")
+			if !ok {
+				return false, false
+			}
+			if n >= minor {
+				return true, true
 			}
 		default:
 			return false, false

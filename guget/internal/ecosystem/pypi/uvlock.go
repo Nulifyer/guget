@@ -83,7 +83,15 @@ func parseUVLock(data []byte) (*uvLockFile, string, error) {
 		return nil, "", err
 	}
 	f := &uvLockFile{}
-	for k, v := range doc {
+	// The first key that refuses gives the reason, so keys are taken in
+	// one order: the reason does not change from run to run.
+	keys := make([]string, 0, len(doc))
+	for k := range doc {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := doc[k]
 		switch k {
 		case "version":
 			f.version = intOf(v)
@@ -135,7 +143,8 @@ func intOf(v any) int {
 func parseUVLockEntry(m map[string]any) (*uvLockEntry, string) {
 	e := &uvLockEntry{}
 	bad := errUVLockForm.Error()
-	for k, v := range m {
+	for _, k := range sortedKeys(m) {
+		v := m[k]
 		switch k {
 		case "name":
 			e.name, _ = v.(string)
@@ -146,7 +155,8 @@ func parseUVLockEntry(m map[string]any) (*uvLockEntry, string) {
 			if !ok || len(src) != 1 {
 				return nil, bad
 			}
-			for kind, val := range src {
+			for _, kind := range sortedKeys(src) {
+				val := src[kind]
 				s, ok := val.(string)
 				if !ok {
 					return nil, bad
@@ -238,7 +248,8 @@ func parseUVLockDeps(v any) ([]uvLockDepEntry, bool) {
 			return nil, false
 		}
 		var d uvLockDepEntry
-		for k, v := range m {
+		for _, k := range sortedKeys(m) {
+			v := m[k]
 			switch k {
 			case "name":
 				d.name, ok = v.(string)
@@ -265,7 +276,8 @@ func parseUVLockGroups(v any) ([]uvLockGroup, bool) {
 		return nil, false
 	}
 	var out []uvLockGroup
-	for name, raw := range m {
+	for _, name := range sortedKeys(m) {
+		raw := m[name]
 		deps, ok := parseUVLockDeps(raw)
 		if !ok {
 			return nil, false
@@ -282,7 +294,8 @@ func parseUVLockDist(v any) (uvLockDist, bool) {
 		return uvLockDist{}, false
 	}
 	d := uvLockDist{size: -1}
-	for k, v := range m {
+	for _, k := range sortedKeys(m) {
+		v := m[k]
 		switch k {
 		case "url":
 			d.url, ok = v.(string)
@@ -315,7 +328,8 @@ func parseUVLockReqs(v any) ([]uvLockReq, bool) {
 			return nil, false
 		}
 		var r uvLockReq
-		for k, v := range m {
+		for _, k := range sortedKeys(m) {
+			v := m[k]
 			switch k {
 			case "name":
 				r.name, ok = v.(string)
@@ -343,7 +357,8 @@ func parseUVLockMeta(v any) (*uvLockMeta, bool) {
 		return nil, false
 	}
 	meta := &uvLockMeta{}
-	for k, v := range m {
+	for _, k := range sortedKeys(m) {
+		v := m[k]
 		switch k {
 		case "requires-dist":
 			meta.requiresDist, ok = parseUVLockReqs(v)
@@ -355,7 +370,8 @@ func parseUVLockMeta(v any) (*uvLockMeta, bool) {
 			if !isMap {
 				return nil, false
 			}
-			for name, raw := range groups {
+			for _, name := range sortedKeys(groups) {
+				raw := groups[name]
 				reqs, ok := parseUVLockReqs(raw)
 				if !ok {
 					return nil, false

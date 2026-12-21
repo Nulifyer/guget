@@ -22,6 +22,8 @@ import (
 type lockRelease struct {
 	version  string
 	requires []string // Requires-Dist lines
+	// provides are extras it declares beyond those requires names.
+	provides []string
 	// python is the Requires-Python of every file, or empty.
 	python string
 	// wheels are the wheel tags it has ("py3-none-any" when nil and not
@@ -92,6 +94,9 @@ func lockMetadata(name string, r lockRelease) []byte {
 				}
 			}
 		}
+	}
+	for _, e := range r.provides {
+		extras[e] = true
 	}
 	var names []string
 	for e := range extras {

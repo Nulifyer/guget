@@ -1,0 +1,25 @@
+version = 1
+revision = 5
+requires-python = ">=3.9"
+
+[[package]]
+name = "demo"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "fastcore" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "fastcore" }]
+
+[[package]]
+name = "fastcore"
+version = "2.0"
+source = { registry = "http://index.test/simple/" }
+sdist = { url = "http://index.test/files/fastcore-2.0.tar.gz", hash = "sha256:41dcfb1da59d99e274d6a099f1622725df121b6f942851bbdc9fc9045ebbb2cf", size = 212, upload-time = "2024-01-01T12:00:00Z" }
+wheels = [
+    { url = "http://index.test/files/fastcore-2.0-cp39-cp39-manylinux_2_17_x86_64.whl", hash = "sha256:df60a54ee8037476992e2d1bc7771041e0dae67e3e14252ba99eb8e0897e5644", size = 828, upload-time = "2024-01-01T12:00:00Z" },
+    { url = "http://index.test/files/fastcore-2.0-graalpy311-graalpy242_311_native-manylinux_2_17_x86_64.whl", hash = "sha256:4da1e3152e62d83aae24e7417060f0f85aa4186d044f89606def50a4c6c7bf7f", size = 851, upload-time = "2024-01-01T12:00:00Z" },
+    { url = "http://index.test/files/fastcore-2.0-graalpy312-graalpy250_312_native-macosx_10_12_x86_64.whl", hash = "sha256:841f64e1244f361ae3479c357305fc71241b5d34670cb5fa2865dc70b0031d23", size = 849, upload-time = "2024-01-01T12:00:00Z" },
+]

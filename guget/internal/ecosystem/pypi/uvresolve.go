@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,12 +33,16 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read func(str
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
+	// uv 0.14 writes revision 5, and moves an older lockfile to it
+	// whenever it resolves again, as after an edit or a move. Revisions 2
+	// to 4 already record what uv writes for the packages guget keeps
+	// (upload times since 2), so only the number changes; older ones lack
+	// upload times uv would have to fetch.
+	if old.revision < 2 || old.revision > 5 {
+		return nil, nil, false, fmt.Sprintf("uv.lock revision %d is not one guget writes (2 to 5)", old.revision), nil
+	}
 	if renderUVLock(old) != string(before) {
 		return nil, nil, false, errUVLockForm.Error(), nil
-	}
-	// uv 0.14 writes revision 5, and moves an older lockfile to it.
-	if old.revision != 5 {
-		return nil, nil, false, fmt.Sprintf("uv.lock revision %d is not the one guget writes (5)", old.revision), nil
 	}
 	manifest := filepath.Join(filepath.Dir(lockfile), "pyproject.toml")
 	data, err := read(manifest)
@@ -51,7 +56,8 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read func(str
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	if proj.requiresPython != old.requiresPython {
+	// uv writes requires-python without spaces: ">= 3.11" is ">=3.11".
+	if strings.Join(strings.Fields(proj.requiresPython), "") != old.requiresPython {
 		return nil, nil, false, "requires-python changed since uv.lock was written", nil
 	}
 	python, ok := uvRequiresPythonFloor(proj.requiresPython)
@@ -109,7 +115,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read func(str
 	if err != nil || why != "" {
 		return nil, nil, false, why, err
 	}
-	out := &uvLockFile{version: old.version, revision: old.revision, requiresPython: old.requiresPython}
+	out := &uvLockFile{version: old.version, revision: 5, requiresPython: old.requiresPython}
 	rootEntry, why := proj.lockEntry(root, &python)
 	if why != "" {
 		return nil, nil, false, why, nil
@@ -122,6 +128,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read func(str
 		}
 		out.packages = append(out.packages, e)
 	}
+	dropEmptyExtras(out.packages, r.emptyExtras)
 	sort.Slice(out.packages, func(i, j int) bool { return out.packages[i].name < out.packages[j].name })
 	var held []string
 	for name, v := range r.upgrade {
@@ -194,7 +201,9 @@ func readUVProject(data []byte) (*uvManifest, string, error) {
 	p.requiresPython, _ = project["requires-python"].(string)
 	if dyn, ok := project["dynamic"].([]any); ok {
 		for _, d := range dyn {
-			if d == "dependencies" || d == "optional-dependencies" || d == "version" {
+			// A dynamic version is fine: uv leaves it out of uv.lock,
+			// and a root that still records one is refused below.
+			if d == "dependencies" || d == "optional-dependencies" {
 				return nil, "the project's " + d.(string) + " are dynamic", nil
 			}
 		}
@@ -240,17 +249,27 @@ func readUVProject(data []byte) (*uvManifest, string, error) {
 		if !isMap {
 			return nil, "", fmt.Errorf("[dependency-groups] is not a table")
 		}
-		for name, v := range m {
-			reqs, ok := stringList(v)
+		raw := map[string][]any{}
+		for _, name := range sortedKeys(m) {
+			v := m[name]
+			list, ok := v.([]any)
 			if !ok {
-				return nil, "dependency group " + name + " includes another group", nil
+				return nil, "dependency group " + name + " is not a list", nil
 			}
-			p.groups = append(p.groups, uvNamedList{normalize(name), reqs})
+			raw[normalize(name)] = list
+		}
+		for name := range raw {
+			reqs, why := flattenGroup(raw, name, nil)
+			if why != "" {
+				return nil, why, nil
+			}
+			p.groups = append(p.groups, uvNamedList{name, reqs})
 		}
 	}
 	tool, _ := doc["tool"].(map[string]any)
 	if uv, ok := tool["uv"].(map[string]any); ok {
-		for k, v := range uv {
+		for _, k := range sortedKeys(uv) {
+			v := uv[k]
 			switch k {
 			case "dev-dependencies":
 				reqs, ok := stringList(v)
@@ -330,6 +349,53 @@ func parseUVReq(s string, python *Version) (uvReq, bool, string) {
 	}
 	q.marker = marker
 	return q, applies, ""
+}
+
+// flattenGroup is the requirements of dependency group name with each
+// { include-group = "..." } replaced by that group's requirements, as uv
+// locks them. A requirement repeated letter for letter (spaces aside)
+// is kept once, as uv does; other repeats are refused later.
+func flattenGroup(groups map[string][]any, name string, stack []string) ([]string, string) {
+	for _, s := range stack {
+		if s == name {
+			return nil, "dependency group " + name + " includes itself"
+		}
+	}
+	list, ok := groups[name]
+	if !ok {
+		return nil, "dependency group " + name + " is not declared"
+	}
+	stack = append(stack, name)
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		key := strings.Join(strings.Fields(s), "")
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, s)
+		}
+	}
+	for _, x := range list {
+		switch v := x.(type) {
+		case string:
+			add(v)
+		case map[string]any:
+			inc, isStr := v["include-group"].(string)
+			if !isStr || len(v) != 1 {
+				return nil, "dependency group " + name + " has an entry guget does not read"
+			}
+			reqs, why := flattenGroup(groups, normalize(inc), stack)
+			if why != "" {
+				return nil, why
+			}
+			for _, s := range reqs {
+				add(s)
+			}
+		default:
+			return nil, "dependency group " + name + " has an entry guget does not read"
+		}
+	}
+	return out, ""
 }
 
 // allRequirements are what the project asks for: its dependencies, every
@@ -459,9 +525,16 @@ func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry,
 	}
 	sort.Slice(e.optional, func(i, j int) bool { return e.optional[i].name < e.optional[j].name })
 	e.meta.hasProvides = len(p.extras) > 0
-	sort.SliceStable(all, func(i, j int) bool { return all[i].name < all[j].name })
+	// uv orders requires-dist by name, then extras, then marker: the
+	// same name twice is written only when the extras tell them apart.
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].name != all[j].name {
+			return all[i].name < all[j].name
+		}
+		return slices.Compare(all[i].extras, all[j].extras) < 0
+	})
 	for i := 1; i < len(all); i++ {
-		if all[i].name == all[i-1].name {
+		if all[i].name == all[i-1].name && slices.Equal(all[i].extras, all[i-1].extras) {
 			return nil, all[i].name + " is required twice"
 		}
 	}
@@ -513,6 +586,9 @@ type uvResolver struct {
 	nodes map[string]*uvNode
 	// specs are every requirement on each name.
 	specs map[string][]uvReq
+	// emptyExtras are the extras of each package that require nothing
+	// on the project's Pythons, which entry finds.
+	emptyExtras map[string]map[string]bool
 }
 
 func (r *uvResolver) resolve(roots []uvReq) (string, error) {
@@ -905,11 +981,55 @@ func (r *uvResolver) entry(n *uvNode, registry string) (*uvLockEntry, string) {
 			return nil, why
 		}
 		if len(deps) == 0 {
-			return nil, fmt.Sprintf("%s has no requirements for its extra %s", n.name, x)
+			// Nothing the extra asks for applies to the project's
+			// Pythons: uv writes no entry for it and leaves it off
+			// every edge (see dropEmptyExtras).
+			if r.emptyExtras == nil {
+				r.emptyExtras = map[string]map[string]bool{}
+			}
+			if r.emptyExtras[n.name] == nil {
+				r.emptyExtras[n.name] = map[string]bool{}
+			}
+			r.emptyExtras[n.name][x] = true
+			continue
 		}
 		e.optional = append(e.optional, uvLockGroup{x, deps})
 	}
 	return e, ""
+}
+
+// dropEmptyExtras takes the extras in empty off the dependency entries
+// of pkgs. uv records an extra on an edge only when the extra brings in
+// a package, so coverage[toml] under requires-python >=3.11 is written
+// { name = "coverage" }. [package.metadata] keeps the extras as declared.
+func dropEmptyExtras(pkgs []*uvLockEntry, empty map[string]map[string]bool) {
+	if len(empty) == 0 {
+		return
+	}
+	fix := func(deps []uvLockDepEntry) {
+		for i := range deps {
+			drop := empty[deps[i].name]
+			if drop == nil {
+				continue
+			}
+			var keep []string
+			for _, x := range deps[i].extras {
+				if !drop[x] {
+					keep = append(keep, x)
+				}
+			}
+			deps[i].extras = keep
+		}
+	}
+	for _, p := range pkgs {
+		fix(p.deps)
+		for _, g := range p.optional {
+			fix(g.deps)
+		}
+		for _, g := range p.dev {
+			fix(g.deps)
+		}
+	}
 }
 
 func lockDeps(reqs []uvReq) ([]uvLockDepEntry, string) {

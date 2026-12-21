@@ -142,6 +142,21 @@ func uvScenarios() []lockScenario {
 		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
 		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'"),
 			refuse: "idna has a marker guget does not resolve as uv does"},
+		{name: "included groups", stages: two,
+			manifest: lockDemo + "dependencies = [\"rich>=13\"]\n\n[dependency-groups]\ndev = [\n    { include-group = \"test\" },\n    \"click\",\n]\ntest = [\"pytest>=8\", \"click\"]\n",
+			moves:    []ecosystem.LockMove{{Name: "packaging", Version: "24.1", Refresh: true}}},
+		{name: "extra that brings nothing", stages: []map[string][]lockRelease{stage1(b, map[string][]lockRelease{
+			"cov": {{version: "7.0", provides: []string{"toml"}}},
+		})}, manifest: lockDemo + "dependencies = [\"cov[toml]\", \"requests>=2\"]\n\n[project.optional-dependencies]\nsocks = [\"requests[socks]\"]\n\n[dependency-groups]\ndev = [\"cov[toml]\"]\n"},
+		{name: "extra ruled out by python", stages: []map[string][]lockRelease{stage1(b, map[string][]lockRelease{
+			"cov": {{version: "7.0", requires: []string{`tomli; python_version < "3.11" and extra == "toml"`}}},
+		})}, manifest: strings.Replace(lockDemo, ">=3.9", ">=3.11", 1) + "dependencies = [\"cov[toml]\"]\n"},
+		{name: "python bounds uv trims", stages: []map[string][]lockRelease{stage1(b, map[string][]lockRelease{
+			"cov": {{version: "7.0", requires: []string{`tomli; python_full_version <= "3.11.0a6" and extra == "toml"`, `exceptiongroup; python_full_version < "3.11.0"`, `iniconfig; python_full_version > "3.8"`}}},
+		})}, manifest: deps("cov[toml]")},
+		{name: "graalpy wheels", stages: []map[string][]lockRelease{stage1(b, map[string][]lockRelease{
+			"fastcore": {{version: "2.0", wheels: []string{"cp39-cp39-manylinux_2_17_x86_64", "graalpy38-graalpy240_38_native-manylinux_2_17_x86_64", "graalpy311-graalpy242_311_native-manylinux_2_17_x86_64", "graalpy312-graalpy250_312_native-macosx_10_12_x86_64"}, sdist: true}},
+		})}, manifest: deps("fastcore")},
 		{name: "move that conflicts", stages: two, manifest: deps("requests>=2", "urllib3<2.2.2"),
 			moves:  []ecosystem.LockMove{{Name: "urllib3", Version: "2.2.2", Refresh: true}},
 			refuse: "needs a full resolution: no version of urllib3 fits"},
@@ -173,6 +188,12 @@ func replayLockScenario(t *testing.T, tool, lockName string, sc lockScenario) {
 	}
 	want, wantErr := os.ReadFile(filepath.Join(golden, "lock1"))
 	toolErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
+	replayLock(t, lockName, sc, lock0, want, wantErr, toolErr)
+}
+
+// replayLock is replayLockScenario with the recordings given: lock0, and
+// want (or wantErr when the tool refused, with toolErr its output).
+func replayLock(t *testing.T, lockName string, sc lockScenario, lock0, want []byte, wantErr error, toolErr []byte) {
 	x := &lockIndex{stages: sc.stages[len(sc.stages)-1:]}
 	base := serveLockIndex(t, x)
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -214,6 +235,44 @@ func replayLockScenario(t *testing.T, tool, lockName string, sc lockScenario) {
 	if string(got) != string(want) {
 		t.Errorf("held %v\n%s", held, lineDiff(string(want), string(got)))
 	}
+}
+
+// TestUVLockDynamicVersion replays "included groups" with the project's
+// version dynamic. uv leaves a dynamic version out of uv.lock (as in
+// fastapi/sqlmodel's), so the recordings lose the demo version line; a
+// uv.lock that still records one is refused.
+func TestUVLockDynamicVersion(t *testing.T) {
+	var sc lockScenario
+	for _, s := range uvScenarios() {
+		if s.name == "included groups" {
+			sc = s
+		}
+	}
+	golden := lockGolden("uv", sc.name)
+	lock0, err := os.ReadFile(filepath.Join(golden, "lock0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(golden, "lock1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const static = "name = \"demo\"\nversion = \"0.1.0\"\n"
+	sc.manifest = strings.Replace(sc.manifest, "version = \"0.1.0\"\n", "dynamic = [\"version\"]\n", 1)
+	unversioned := func(b []byte) []byte {
+		if !strings.Contains(string(b), static) {
+			t.Fatalf("no demo version in %s", b)
+		}
+		return []byte(strings.Replace(string(b), static, "name = \"demo\"\n", 1))
+	}
+	t.Run("left out", func(t *testing.T) {
+		replayLock(t, "uv.lock", sc, unversioned(lock0), unversioned(want), nil, nil)
+	})
+	t.Run("still recorded", func(t *testing.T) {
+		sc := sc
+		sc.refuse = "the project's version changed since uv.lock was written"
+		replayLock(t, "uv.lock", sc, lock0, nil, nil, nil)
+	})
 }
 
 // lineDiff shows the first lines where want and got part.

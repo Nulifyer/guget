@@ -520,7 +520,7 @@ lowest, or when Guget cannot tell which single index the project uses.
 
 It also leaves lockfiles it does not write:
 
-- `uv.lock` other than revision 5, or with forks, `[manifest]` or
+- `uv.lock` older than revision 2, or with forks, `[manifest]` or
   `[options]`, workspace members, or git, URL, or path sources
 - `poetry.lock` other than lock version 2.1, or behind the manifest
 - `pdm.lock` other than lock version 4.6.0 with the `inherit_metadata`
