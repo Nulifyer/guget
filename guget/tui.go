@@ -119,6 +119,9 @@ type App struct {
 	// successful restore has covered yet. The restore planner uses them to
 	// restore affected consumers and regenerate locked lock files.
 	pendingRestoreChanges []string
+	// pendingLocksBehind are the packages.lock.json files those edits left
+	// behind: guget did not write them with the edit.
+	pendingLocksBehind []string
 	// restoringProjects is how many projects the running restore covers.
 	restoringProjects int
 	// savingSince is when the latest save started.
@@ -428,7 +431,7 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 			cmds = append(cmds, m.noticeStatus(msg.movesDone))
 			m.refreshDetail()
 		} else {
-			m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.changed...)
+			m.notePendingRestore(msg.changed)
 			status := "✓ Saved"
 			if msg.written > 0 && msg.skipped > 0 {
 				status = fmt.Sprintf("✓ Saved %d, %d pinned skipped", msg.written, msg.skipped)
@@ -470,6 +473,8 @@ func (m *App) HandleEvent(msg ui.Event) ui.Effect {
 		m.ctx.Restoring = false
 		endToolJob(&m.restoreJob)
 		if msg.err == nil && !msg.stopped {
+			covered := m.lockfilesBehindEdits(msg.covered)
+			m.pendingLocksBehind = slices.DeleteFunc(m.pendingLocksBehind, func(lock string) bool { return slices.Contains(covered, lock) })
 			m.pendingRestoreChanges = slices.DeleteFunc(m.pendingRestoreChanges, func(path string) bool { return slices.Contains(msg.covered, path) })
 		}
 		m.restoringProjects = 0

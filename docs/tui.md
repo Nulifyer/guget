@@ -129,9 +129,8 @@ update them all at once, use [`Ctrl+U`](#update-every-package-shown).
 
 An update that edits the manifest shows on its row at once, and you can
 update the next package straight away. In other ecosystems an update changes
-the manifest only and runs no package manager: the lockfile stays behind
-until `r` restores the project, and an update inside the declared range
-waits for `r` without writing anything (see
+the manifest and the lockfile and runs no package manager. A lockfile
+Guget cannot write stays behind until `r` restores the project (see
 [lockfiles follow a restore](#lockfiles-follow-a-restore)). An update that
 waited in the [queue](#queued-changes) leaves the cursor on the package it
 is on, even if that package moves, so the next key acts on the package you
@@ -375,9 +374,10 @@ project's files as they were and the other projects' edits in place. A
 package whose edit overlaps another package's in the same file is left for
 the next press.
 
-The run writes the edits and runs no tool. An update inside the declared
-range writes nothing and waits for `r`, as with `u`, and a manifest edit
-leaves its lockfile behind until `r` or `R` restores the project (see
+The run writes the edits and each project's lockfile, once for all its
+packages, and runs no tool. A lockfile Guget cannot write stays behind
+until `r` or `R` restores the project, and an update inside the declared
+range then waits for `r`, as with `u` (see
 [lockfiles follow a restore](#lockfiles-follow-a-restore)). While the run
 writes, the status row shows `ctrl+u · 24 packages`, and a key pressed
 meanwhile is answered on that line, such as `ctrl+u is already running;
@@ -561,9 +561,9 @@ seconds, such as the answer to a key.
 
 After a NuGet update, add, or remove, the status line ends with `; r restores`,
 and the right of the status row keeps a reminder, `1 edited file not restored ·
-r`, until a restore that covers the edit succeeds. When a project that reads
-the edited file has a `packages.lock.json`, the reminder counts it too: `1
-edited file not restored, 1 lockfile behind · r`. When the edited file feeds
+r`, until a restore that covers the edit succeeds. Guget writes the `packages.lock.json` of each project that reads the
+edited file. One it leaves to the restore counts too: `1 edited file not
+restored, 1 lockfile behind · r`. When the edited file feeds
 other projects too, such as a shared `Directory.Packages.props` with one
 project selected, both say `R`, which restores them all. A run that takes
 under a second states no time.
@@ -1220,10 +1220,12 @@ Guget leaves out versions the package manager would refuse:
 
 When the new version is inside the declared range and the project's
 lockfile records the package, the update is the package manager's own
-one-package move in the lockfile, and the manifest stays as it is. `u` and
-`a` write nothing then: the move waits for the project's next restore, and
-`r` makes it (see [lockfiles follow a restore](#lockfiles-follow-a-restore)).
-The move `r` makes:
+one-package move in the lockfile, and the manifest stays as it is. Guget
+writes that move into the lockfile itself. When it leaves the lockfile to
+the package manager, `u` and `a` write nothing: the move waits for the
+project's next restore, and `r` makes it (see
+[lockfiles follow a restore](#lockfiles-follow-a-restore)). The move `r`
+makes then:
 
 | Lockfile | Move |
 | --- | --- |
@@ -1231,7 +1233,7 @@ The move `r` makes:
 | `uv.lock` | Part of the restore: `uv sync --upgrade-package NAME==VERSION` |
 | `poetry.lock` | `poetry update NAME --lock`, one run for every waiting package, before the restore |
 | `pdm.lock` | `pdm update NAME --no-sync`, for a package in the default group, one run for every waiting package, before the restore |
-| `package-lock.json` | Written by Guget with the update, as `npm update NAME` would; when Guget leaves the lockfile to npm, part of the restore: `npm update NAME --no-save --no-audit --no-fund` in place of `npm install` |
+| `package-lock.json` | Part of the restore: `npm update NAME --no-save --no-audit --no-fund` in place of `npm install` |
 
 npm, Poetry, and PDM take no version: they move the package to the newest
 version the range allows (npm stops at the `latest` dist-tag and passes over
@@ -1241,9 +1243,8 @@ otherwise.
 
 Otherwise, and for pnpm, Yarn, Bun, Go, Maven, Gradle, LibMan, and
 pip-tools, Guget edits the manifest, or the file holding the shared entry,
-and runs nothing. The status line says the lockfile is behind and which key
-restores, for example `✓ Updated alpha to 2.0.0 (1 file); lockfile behind,
-r restores`. A `u` or `a` pressed while a restore of the project runs,
+and the lockfile, and runs nothing. The status line says which key
+restores, for example `✓ Updated alpha to 2.0.0 (2 files); r restores`. A `u` or `a` pressed while a restore of the project runs,
 `libman restore` included, waits in the [queue](#queued-changes).
 
 An exact pin, such as Cargo's `=1.2.3` or Python's `===1.2.3`, moves only
@@ -1274,7 +1275,7 @@ the results.
 
 | Key | On another ecosystem's project or row |
 | --- | --- |
-| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (1 file); lockfile behind, r restores`. |
+| `/` | Searches the selected project's registries. Choose a result, a version, the section to add it to when the project has more than one (`dependencies` or `devDependencies`, for example), and, from All Projects, the projects. Guget writes the declaration the way the package manager would and reports `✓ Added left-pad 1.3.0 (2 files); r restores`. |
 | `v` | Lists the versions the registry publishes, newest first, with `pre` for prereleases, `~` for deprecated or yanked versions, `current` for the installed one, and the publication age. `Enter` or `u` writes the chosen version into the selected row's declarations, `U` into every declaration of the package in that ecosystem. The range keeps its style: `^18.2.0` becomes `^19.0.0`. |
 | `d` | Asks for confirmation, then deletes the declaration from the selected project, or from every project of that ecosystem in All Projects. Shared entries, such as a catalog entry or a version property, stay while other declarations use them. |
 | `t` | Shows what the installed version declares, grouped by section, with conditions such as markers or targets. |
@@ -1308,11 +1309,11 @@ jsdelivr (1 file)`. From All Projects, a project that cannot use the chosen
 source cannot be chosen as a target. Other ecosystems pick their registries
 from their configuration, so their search has no source choice.
 
-Adding, removing, and choosing a version with `v` change the manifest only
-and run nothing, as `u` does: see
+Adding, removing, and choosing a version with `v` change the manifest and
+the lockfile and run nothing, as `u` does: see
 [lockfiles follow a restore](#lockfiles-follow-a-restore). The status line
-then says which key restores, which updates the lockfile and installs the
-packages, or, for LibMan, restores the library files. The pages for
+then says which key restores, which installs the packages and updates a
+lockfile Guget left behind, or, for LibMan, restores the library files. The pages for
 [npm](ecosystems/npm.md), [LibMan](ecosystems/libman.md),
 [Go](ecosystems/go.md), [Cargo](ecosystems/cargo.md),
 [Python](ecosystems/python.md), and [Maven/Gradle](ecosystems/maven.md)
@@ -1369,27 +1370,41 @@ then press r again`.
 
 `u`, `a`, `U`, `A`, `d`, an add (`/`), a version chosen with `v`, `Ctrl+U`,
 and `Ctrl+A` write the manifest, or the file holding a shared entry, and
-run no package manager. Guget writes npm's `package-lock.json` too, so it
-is not behind, and the status line ends with `; r restores` for
-`node_modules` (see [npm](ecosystems/npm.md#restore-and-update-the-lockfile)).
-Every other lockfile stays behind until you restore the project with `r`
-or `R`, as a .NET project waits for `r` after an edit. The status line says
-so and names the key:
+the project's lockfile, as its package manager would write it after the
+edit. They run no package manager. Guget writes these lockfiles:
+
+| Ecosystem | Lockfiles |
+| --- | --- |
+| npm | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` |
+| Cargo | `Cargo.lock` |
+| Go | `go.sum` |
+| Python | `uv.lock`, `poetry.lock`, `pdm.lock`, pip-compile output |
+| Gradle | `gradle.lockfile` |
+| NuGet | `packages.lock.json` |
+
+Guget never creates a lockfile. The status line ends with `; r restores`
+for what only the restore does, such as `node_modules` or a .NET restore.
+
+When Guget cannot write a lockfile the way its tool would, it leaves the
+lockfile to the restore, and the log says why, as in `bun.lockb is left to
+restore: binary format`. Each ecosystem's page lists those cases. That
+lockfile, and every other one, stays behind until you restore the project
+with `r` or `R`. The status line says so and names the key:
 
 ```text
 ✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores
 ```
 
-It says `R restores` when the edit touched several projects. A NuGet or
-LibMan edit ends with `; r restores`. Until the restore, the row has the
-yellow `lock` tag and describes the requested version (see
-[read the package list](#read-the-package-list)).
+It says `R restores` when the edit touched several projects. Until the
+restore, the row has the yellow `lock` tag and describes the requested
+version (see [read the package list](#read-the-package-list)).
 
 An update inside the declared range is the package manager's own lockfile
 move (see [Update a package in another
-ecosystem](#update-a-package-in-another-ecosystem)). Only the lockfile
-changes, so Guget writes nothing at all: the move waits for the project's
-next restore. The status line and the log say so:
+ecosystem](#update-a-package-in-another-ecosystem)). Guget writes it into
+the lockfile. When it leaves that lockfile to the tool, only the lockfile
+would change, so Guget writes nothing at all: the move waits for the
+project's next restore. The status line and the log say so:
 
 ```text
 serde 1.0.200 waits for r: only Cargo.lock moves, the manifest stays; nothing ran yet

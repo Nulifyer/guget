@@ -308,9 +308,17 @@ directly or through other projects.
 Guget prints each added project and the reason. In the TUI, `r` and `R`
 include those projects until a restore succeeds.
 
-Restore with a `packages.lock.json` in locked mode (`RestoreLockedMode`) fails
-with NU1004 once an edit changes a dependency. For such a project, Guget runs
-`dotnet restore --force-evaluate`, which regenerates the lockfile. It also
+In the TUI and with `guget add`, `update`, and `remove`, an edit writes the
+`packages.lock.json` of each project that reads the edited file too, as
+restore would write it, and runs no `dotnet`. Guget never creates a
+`packages.lock.json`. It leaves the lockfile to restore, and says why, for
+runtime identifiers, floating versions, package pruning, and other cases it
+cannot match.
+
+Restore with a `packages.lock.json` in locked mode (`RestoreLockedMode`)
+fails with NU1004 when a lockfile Guget left behind no longer matches. For
+such a project, Guget runs `dotnet restore --force-evaluate`, which
+regenerates the lockfile. It also
 does so when locked mode depends on a condition it cannot evaluate, such as
 `$(ContinuousIntegrationBuild)`. Commit the regenerated lockfiles with the
 edit. A restore without edits never adds `--force-evaluate`.
@@ -319,11 +327,11 @@ In the other ecosystems, `--restore` runs the same restore as `guget restore`:
 the package manager's own install, such as `npm install` or `uv sync`, which
 also runs the packages' install scripts. It brings the lockfile up to date
 and makes any lockfile moves that wait. In the TUI, `u`, `a`, `Ctrl+U`, and
-`Ctrl+A` edit manifests and run no package manager; the lockfile stays
-behind until `r` or `R` restores, except npm's `package-lock.json`, which
-Guget writes with the edit. An update inside the declared range waits
-for that restore too. .NET projects work the same way: the edit, then `r`
-restores.
+`Ctrl+A` edit manifests and lockfiles and run no package manager. A
+lockfile Guget cannot write stays behind until `r` or `R` restores, and an
+update inside the declared range then waits for that restore too (see
+[lockfiles follow a restore](tui.md#lockfiles-follow-a-restore)). .NET
+projects work the same way: the edit, then `r` restores.
 
 ## Editing limits
 
@@ -339,7 +347,7 @@ restores.
 | `GlobalPackageReference` | Version edits go to its file; removal is a shared-file edit. |
 | `PackageDownload` | Listed as read-only (`download: true`); it is restore-only and not a dependency. |
 | `Directory.Build.targets` declarations | Listed and edited where written. |
-| `packages.lock.json` | Restore regenerates it after an edit, with `--force-evaluate` in locked mode; Guget has no direct lock-file editor. |
+| `packages.lock.json` | Written by Guget with the edit, as restore would; when Guget leaves it to restore, restore regenerates it, with `--force-evaluate` in locked mode. |
 | `packages.config`, `packages.<ProjectName>.config` | Detected as unsupported; Guget does not edit them. |
 | .NET tools | Manage through .NET tool commands; Guget's package commands target project references. |
 

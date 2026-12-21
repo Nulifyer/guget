@@ -279,12 +279,13 @@ selected project's ecosystem.
 - The package is declared in more than one ecosystem, such as a NuGet
   package and an npm package with the same name. Pass `--ecosystem`.
 
-An add, update, or remove changes manifests only. It runs no package
-manager, so the lockfile stays behind and nothing is installed. To update
-the lockfile and install, press `r` in the TUI, run `guget restore`, or pass
-`--restore`. An update inside the declared range changes only the lockfile,
-so it waits for that restore: in the TUI, `r` makes it; on the command line,
-run the update again with `--restore`. See
+An add, update, or remove changes the manifest and the lockfile. It runs
+no package manager, so nothing is installed. A lockfile Guget cannot write
+as its tool would stays behind, and the status line or a warning says why.
+To install and update such a lockfile, press `r` in the TUI, run `guget
+restore`, or pass `--restore`. An update inside the declared range in such
+a lockfile waits for that restore: in the TUI, `r` makes it; on the command
+line, run the update again with `--restore`. See
 [lockfiles follow a restore](tui.md#lockfiles-follow-a-restore).
 
 ## JSON listing is partial or has no restored version

@@ -591,19 +591,37 @@ func npmConflict(tail []string) string {
 // pendingRestoreNote is the status row's reminder of package edits no
 // restore has covered yet: "2 edited files not restored · r", and the .NET
 // lock files they leave behind: "1 edited file not restored, 1 lockfile
-// behind · r".
+// behind · r". A lock file guget wrote with the edit is neither.
 func (m *App) pendingRestoreNote() string {
-	files := slices.Clone(m.pendingRestoreChanges)
+	locks := m.lockfilesBehindEdits(m.pendingRestoreChanges)
+	files := slices.DeleteFunc(slices.Clone(m.pendingRestoreChanges), func(file string) bool { return slices.Contains(locks, file) })
 	slices.Sort(files)
 	files = slices.Compact(files)
 	if len(files) == 0 {
 		return ""
 	}
 	what := plural(len(files), "edited file") + " not restored"
-	if n := len(m.lockfilesBehindEdits(files)); n > 0 {
+	if n := len(m.pendingLocksBehind); n > 0 {
 		what += ", " + plural(n, "lockfile") + " behind"
 	}
 	return styleYellow.Render(what) + styleMuted.Render(" · ") + styleAccentBold.Render(m.restoreKeyFor(files))
+}
+
+// notePendingRestore adds changed, the files an edit wrote, to the edits
+// no restore has covered yet. The packages.lock.json of each .NET project
+// that reads them is behind unless the edit wrote it too.
+func (m *App) notePendingRestore(changed []string) {
+	m.pendingRestoreChanges = append(m.pendingRestoreChanges, changed...)
+	for _, lock := range m.lockfilesBehindEdits(changed) {
+		written := slices.Contains(changed, lock)
+		at := slices.Index(m.pendingLocksBehind, lock)
+		switch {
+		case written && at >= 0:
+			m.pendingLocksBehind = slices.Delete(m.pendingLocksBehind, at, at+1)
+		case !written && at < 0:
+			m.pendingLocksBehind = append(m.pendingLocksBehind, lock)
+		}
+	}
 }
 
 // lockfilesBehindEdits are the packages.lock.json files of the .NET

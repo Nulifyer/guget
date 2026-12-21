@@ -4,8 +4,8 @@ Guget manages the packages a JavaScript or TypeScript project declares in
 `package.json`, whichever of npm, pnpm, yarn, or bun installs it. It reads
 manifests, workspaces, catalogs, lockfiles, and each tool's configuration
 itself, the binary `bun.lockb` included, and asks registries over HTTP. It
-runs the package manager only to restore a project, which also updates the
-lockfile.
+writes the lockfiles it can after an edit, and runs the package manager
+only to restore a project.
 
 ## Which package manager Guget follows
 
@@ -528,13 +528,21 @@ tool's own warning among its output.
 
 Guget edits manifests, catalogs, and overrides itself, and runs nothing
 after an edit. An add, a removal, or an update, in the TUI or with
-`guget add`, `update`, or `remove`, writes `package-lock.json` (or
-`npm-shrinkwrap.json`) too, as `npm install --package-lock-only` would
-write it after the edit. Guget resolves the tree the way npm 11 does,
-asking the registries `.npmrc` configures, and runs no npm. An update
-inside the declared range is `npm update`'s own move, and changes only the
-lockfile. `node_modules` waits for `r`: `✓ Updated alpha to 2.0.0 (2 files);
-r restores`.
+`guget add`, `update`, or `remove`, also writes the project's lockfile, as
+the package manager would write it after the edit without installing:
+
+| Lockfile | Written as |
+| --- | --- |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm install --package-lock-only`, npm 11 |
+| `pnpm-lock.yaml` | `pnpm install --lockfile-only`, pnpm 10 and 11 |
+| `bun.lock` | `bun install --lockfile-only`, bun 1.3 and 1.4 |
+
+Guget resolves the tree itself, asks the registries the project's
+configuration names, and runs no package manager. It never creates a
+lockfile: a project without one gets none. With `package-lock.json`, an
+update inside the declared range is `npm update`'s own move, and changes
+only the lockfile. `node_modules` waits for `r`: `✓ Updated alpha to 2.0.0
+(2 files); r restores`.
 
 Guget leaves `package-lock.json` to the restore when:
 
@@ -544,16 +552,53 @@ Guget leaves `package-lock.json` to the restore when:
 - `overrides` nest, or a workspace is not in the lockfile yet;
 - a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
 
+Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10 or
+later, or pin no version. It follows `catalog:` entries and plain overrides
+(`name: version`) in `pnpm-workspace.yaml`, or `pnpm.overrides` in
+`package.json` under pnpm 10. Like pnpm, it also updates other packages'
+deprecation notices from the registry. Guget leaves `pnpm-lock.yaml` to the
+restore when:
+
+- its lockfile version is not 9.0, or the project pins pnpm 9 or earlier;
+- a new or moved package has peer dependencies, or is another package's
+  peer;
+- pnpm's result would depend on the order its downloads finish;
+- an override names a parent (`a>b`) or a version, changes to a range, or
+  is removed;
+- a dependency of a dependency has to move without an override;
+- the workspace has a `.pnpmfile.cjs`, `patchedDependencies`,
+  `resolutions`, a setting that changes the lockfile (such as
+  `resolution-mode` or `auto-install-peers`), or a project the lockfile
+  does not list yet;
+- under pnpm 11, only removals or overrides change and a package's
+  deprecation changed since the lockfile was written.
+
+Guget follows the bun that `packageManager` names. Without one, a version
+2 `bun.lock` is bun 1.4's, and a version 1 lockfile is written only when
+both releases write the same. Guget leaves `bun.lock` to the restore for:
+
+- non-optional peer dependencies, or an optional peer the lockfile already
+  has;
+- `overrides`, patches, catalogs, `trustedDependencies`, or bundled
+  dependencies;
+- git, file, or tarball dependencies;
+- a release-age gate that holds a version back;
+- `bunfig.toml` install settings that change resolution;
+- a dependency of a dependency that has to move;
+- a lockfile version other than 1 or 2.
+
+`bun.lockb` is always left to the restore.
+
 `guget update` of a vulnerable transitive package writes its fix the same
-way: a lockfile move, a parent update, or an override, and
-`package-lock.json` with it.
+way: a lockfile move, a parent update, or an override, and the lockfile
+with it.
 
 The status line then says why, as in `package-lock.json is left to restore:
-package-lock.json version 1 has no packages map`, and the lockfile stays behind until the restore above
-updates it. With pnpm, Yarn, and Bun, every edit leaves the lockfile
-behind: `✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r restores`,
-and the CLI's `lockfilesBehind` lists it. A `deno.lock` is not updated;
-deno updates it on its next run.
+package-lock.json version 1 has no packages map`, and the lockfile stays
+behind until the restore above updates it: `lockfile behind, r restores`,
+and the CLI's `lockfilesBehind` lists it. With Yarn, every edit leaves the
+lockfile behind: `✓ Updated alpha to 2.0.0 (1 file); lockfile behind, r
+restores`. A `deno.lock` is not updated; deno updates it on its next run.
 
 When Guget leaves `package-lock.json` to the restore, an update inside the
 range waits for it: in the TUI, `r`; on the command line, `--restore` on
@@ -644,6 +689,6 @@ manager refuses or cannot do that move. Remove the package from that
 section first, then add it.
 
 **A frozen install fails after a change.** The lockfile was not updated:
-Guget's edits leave it behind until a restore. Run
+Guget left it to the restore, and the status line said why. Run
 `guget restore --file <manifest>`, or the command in
 [restore and update the lockfile](#restore-and-update-the-lockfile).

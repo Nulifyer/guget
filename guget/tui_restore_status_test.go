@@ -170,8 +170,12 @@ func TestPendingRestoreNoteCountsALockFileBehind(t *testing.T) {
 	}
 	m, _, root := newActionTestAppFiles(t, files, actionTestPackages())
 	selectAllProjectsForTest(t, m)
-	note := func(changed string) string {
-		m.pendingRestoreChanges = []string{filepath.Join(root, filepath.FromSlash(changed))}
+	note := func(changed ...string) string {
+		m.pendingRestoreChanges, m.pendingLocksBehind = nil, nil
+		for i := range changed {
+			changed[i] = filepath.Join(root, filepath.FromSlash(changed[i]))
+		}
+		m.notePendingRestore(changed)
 		return text.Strip(m.pendingRestoreNote())
 	}
 	for _, changed := range []string{"App/App.csproj", "Directory.Packages.props"} {
@@ -181,5 +185,15 @@ func TestPendingRestoreNoteCountsALockFileBehind(t *testing.T) {
 	}
 	if got := note("Other/Other.csproj"); got != "1 edited file not restored · r" {
 		t.Errorf("a project without a lock file: %q", got)
+	}
+	// guget wrote the lock file with the edit: it is neither behind nor
+	// an edited file to restore.
+	if got := note("App/App.csproj", "App/packages.lock.json"); got != "1 edited file not restored · r" {
+		t.Errorf("a lock file written with the edit: %q", got)
+	}
+	// A later edit guget left the lock file behind for counts it again.
+	m.notePendingRestore([]string{filepath.Join(root, "Directory.Packages.props")})
+	if got := text.Strip(m.pendingRestoreNote()); got != "2 edited files not restored, 1 lockfile behind · r" {
+		t.Errorf("a later edit leaves it behind: %q", got)
 	}
 }

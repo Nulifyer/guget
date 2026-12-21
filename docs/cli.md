@@ -665,8 +665,8 @@ would, and makes the moves inside declared ranges. After `--all` it restores
 every project of the edited ecosystems. After `--file` it restores the named
 projects, those that share their lockfile or a file the run changed, and for
 .NET every project the edit affects. Without `--restore` the run changes manifests only and runs
-no package manager; it prints one summary of the lockfiles left behind and
-the moves that did not run, described in
+no package manager; it writes the lockfiles it can and prints one summary
+of the lockfiles left behind and the moves that did not run, described in
 [lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
 prints once for the run.
 
@@ -697,7 +697,8 @@ Go and LibMan have no pinned ranges.
 Without a version selector, `update` moves a pinned range only inside
 itself, to the newest version there the project can use, and keeps its form:
 `~5.4.2` becomes `~5.4.5`. A form that already allows that version, such as
-`5.4.x`, moves only the lockfile, which waits for `--restore` (see
+`5.4.x`, moves only the lockfile, which Guget writes or leaves for
+`--restore` (see
 [lockfiles follow a restore](#lockfiles-follow-a-restore)), and has nothing
 to do when the project has no lockfile. A NuGet range takes its lowest version at restore, so its lower
 bound moves instead: `[1.0.0,2.0.0)` becomes `[1.5.0,2.0.0)`.
@@ -827,12 +828,13 @@ message names the newest one. When no registry answers, the command exits 3. A
 deprecated, yanked, or retracted version is added with a warning. A package
 already declared in that section exits 4.
 
-`add` edits the manifest only and runs no package manager, as `update` and
-`remove` do; see [lockfiles follow a restore](#lockfiles-follow-a-restore).
+`add` edits the manifest and the lockfile and runs no package manager, as
+`update` and `remove` do; see
+[lockfiles follow a restore](#lockfiles-follow-a-restore).
 `--restore` then restores the project with its package manager, as
-`guget restore` does: `npm install`, for example, which updates the lockfile
-and installs. Without it, a warning names the `guget restore` command that
-brings the lockfile up to date later. LibMan has no lockfile: `--restore`
+`guget restore` does: `npm install`, for example, which installs and updates
+a lockfile Guget left behind. Without it, a warning names the `guget
+restore` command that brings such a lockfile up to date later. LibMan has no lockfile: `--restore`
 runs `libman restore`, which puts the library files the manifest names on
 disk.
 
@@ -1239,13 +1241,14 @@ locked one; if the registry does not answer, the manifest is edited instead,
 with a warning. The
 [TUI](tui.md#update-a-package-in-another-ecosystem) lists the commands. The
 plan lists such a move with the operation `update lockfile` and the lockfile
-as its path. Guget makes the move only with `--restore`, as part of the
-project's restore; without it the move changes nothing and the command
-exits 0. See [lockfiles follow a restore](#lockfiles-follow-a-restore).
+as its path. Guget writes the move into a lockfile it writes; in one it
+leaves to the package manager, the move is made only with `--restore`, as
+part of the project's restore, and without it changes nothing and the
+command exits 0. See [lockfiles follow a restore](#lockfiles-follow-a-restore).
 
-Every other `update` edits the manifest only and runs no package manager, as
-the TUI's `u` and `a` do; see
-[lockfiles follow a restore](#lockfiles-follow-a-restore). A warning names the
+Every other `update` edits the manifest and the lockfile and runs no package
+manager, as the TUI's `u` and `a` do; see
+[lockfiles follow a restore](#lockfiles-follow-a-restore). A warning names a
 lockfile left behind and suggests `--restore`, which restores the project
 after the edit, as `r` does: `npm install`, for example. A failed restore
 exits 6 after the edit. When no
@@ -1302,21 +1305,22 @@ installed version), `kind` (`lock-move`, `bump-parent`, or `override`),
 it, or `null`), and `note`. The table lists the same rows. An applied
 lockfile move is a change with the operation `fix: move in lockfile`, a parent
 update `fix: update parent`, and an override `fix: override`. Guget writes
-npm's `package-lock.json` itself with any of them, as `npm update NAME`
-would. Any other lockfile move is made only with `--restore`, as part of
-the project's restore, as an update inside the declared range is; without
-it, it changes nothing and `lockfilesBehind` names the command that makes
-it. A manifest edit leaves any other lockfile behind and suggests
-`--restore`, as other updates do.
+the lockfile with any of them, as the tool's own move would, for
+`package-lock.json`, `Cargo.lock`, `uv.lock`, and `poetry.lock`. In any
+other lockfile, a move is made only with `--restore`, as
+part of the project's restore, as an update inside the declared range is;
+without it, it changes nothing and `lockfilesBehind` names the command that
+makes it. A parent update or an override writes the lockfile as other edits
+do (see [lockfiles follow a restore](#lockfiles-follow-a-restore)).
 
 What each ecosystem can do:
 
 | Ecosystem | Lockfile move | Parent update | Override |
 | --- | --- | --- | --- |
 | npm | Written by Guget to `package-lock.json`, as `npm update NAME` would (npm); when Guget leaves the lockfile to npm, `npm update NAME`, made inside the restore's own `npm update NAME... --no-save --no-audit --no-fund`; `yarn up -R NAME --mode=update-lockfile` (yarn 2+). pnpm, bun, and yarn 1 update only declared packages. | Yes | `overrides` (npm, bun), `resolutions` (yarn), `pnpm.overrides` or the `overrides` of `pnpm-workspace.yaml` (pnpm). pnpm 11 reads only `pnpm-workspace.yaml`, which must exist. |
-| Cargo | `cargo update -p NAME@LOCKED --precise VERSION` | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
+| Cargo | Written by Guget to `Cargo.lock`, as `cargo update -p NAME@LOCKED --precise VERSION` would | Yes | None. `[patch]` replaces where a crate comes from, and the replacement must still match every requirement. |
 | Go | None. `go.sum` only checks module contents. | Declared parents only | A `require` in `go.mod`, as `go get MODULE@VERSION` writes it. Minimal version selection then takes it everywhere. |
-| Python | `uv lock --upgrade-package NAME==VERSION` (uv), `poetry update NAME --lock` (Poetry). PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
+| Python | Written by Guget, as `uv lock --upgrade-package NAME==VERSION` (uv) or `poetry update NAME --lock` (Poetry) would. PDM updates only declared packages; pip has no lockfile. | Yes for uv and Poetry; declared parents only otherwise | `override-dependencies` in `[tool.uv]` (uv), `[tool.pdm.resolution.overrides]` (PDM). Poetry and pip have none; pin the package in a constraints file. |
 | Maven/Gradle | None. Maven keeps no lockfile, and Gradle's lock records its own resolution. | Declared parents only | A `<dependencyManagement>` entry (Maven), a `constraints` block in `dependencies` (Gradle). |
 | NuGet | None. Restore takes the lowest version every requirement allows. | Declared parents only | A direct `PackageReference`, as `add` writes it, with its `PackageVersion` under central package management. With `CentralPackageTransitivePinningEnabled`, the `PackageVersion` alone, which pins the package for every project that uses that `Directory.Packages.props` with pinning on; the version must then be available from each one's sources. When `Directory.Packages.props` already has the package at another version, which every project using it shares, the override is refused with the `update --all` that changes it there. |
 | LibMan | None | None | None. LibMan has no transitive packages. |
@@ -1337,18 +1341,18 @@ exits 6.
 
 ### Lockfiles follow a restore
 
-`add`, `update`, and `remove` change manifests, and npm's
-`package-lock.json`, which Guget writes itself with the edit (see
-[npm](ecosystems/npm.md#restore-and-update-the-lockfile)); its plan rows
-are `update lockfile`, and it is not in `lockfilesBehind`. Every other
-lockfile is left to the package manager. Without `--restore` they run no
-package manager, as the TUI's edits run none. The plan rows list
-the manifest edits; an update inside the declared range keeps its
-`update lockfile` row, the move it would make. A dry run runs nothing either
-way.
+`add`, `update`, and `remove` change manifests and write each edited
+project's lockfile, as its package manager would after the edit; the
+[TUI](tui.md#lockfiles-follow-a-restore) lists the lockfiles Guget writes.
+Guget never creates a lockfile. Without `--restore` they run no package
+manager, as the TUI's edits run none. A written lockfile's plan rows are
+`update lockfile`, and it is not in `lockfilesBehind`. A dry run writes and
+runs nothing.
 
-Without `--restore`, the lockfile of each edited project stays behind, and
-a warning on stderr names it and how to bring it up to date:
+When Guget cannot write a lockfile the way its tool would, a warning says
+why, as in `bun.lockb is left to restore: binary format`, and the
+lockfile is left to the package manager. Without `--restore` it stays
+behind, and a warning on stderr names it and how to bring it up to date:
 
 ```text
 Guget changes manifests only and runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later
@@ -1357,9 +1361,10 @@ Guget changes manifests only and runs no package manager; to bring web/package-l
 A .NET edit says `Guget changes project files only; restore App, Other with
 --restore, or later with guget restore --file …`.
 
-An update inside the declared range is a move in the lockfile alone, which
-only the package manager makes, so without `--restore` it writes nothing. A
-warning names the command that makes it:
+An update inside the declared range is a move in the lockfile alone. Guget
+writes it into a lockfile it writes. In one it leaves to the package
+manager, only the tool makes the move, so without `--restore` it writes
+nothing. A warning names the command that makes it:
 
 ```text
 serde 1.0.200 is inside the declared range, so only Cargo.lock moves; Guget runs the package manager only with --restore, so nothing changed for it. Make the move with: guget update serde --version 1.0.200 --file Cargo.toml --restore

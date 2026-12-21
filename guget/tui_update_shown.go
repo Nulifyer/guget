@@ -961,7 +961,7 @@ func (m *App) handleShownWritten(msg shownWrittenMsg) ui.Effect {
 	for _, note := range msg.lockNotes {
 		s.action.Note(logging.LevelInfo, note)
 	}
-	m.pendingRestoreChanges = append(m.pendingRestoreChanges, msg.restoreChanged...)
+	m.notePendingRestore(msg.restoreChanged)
 	for _, move := range msg.moves {
 		m.eco.moves = m.eco.moves.add(move)
 		s.moves = append(s.moves, move)

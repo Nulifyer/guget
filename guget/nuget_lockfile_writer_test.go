@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nulifyer/guget/internal/ui"
+	text "github.com/nulifyer/guget/internal/ui/text"
 )
 
 // lockFeed is a NuGet feed with a flat container, which guget's lock file
@@ -122,5 +123,8 @@ func TestNuGetUpdateWritesThePackagesLockJSON(t *testing.T) {
 	}
 	if got, want := readFile(t, lockfile), feed.lock(1, "[1.5.0, )", "1.5.0", "Direct"); got != want {
 		t.Fatalf("packages.lock.json:\n%s\nwant\n%s\nstatus: %s", got, want, m.ctx.StatusLine)
+	}
+	if got := text.Strip(m.pendingRestoreNote()); got != "1 edited file not restored · r" {
+		t.Errorf("reminder %q", got)
 	}
 }
