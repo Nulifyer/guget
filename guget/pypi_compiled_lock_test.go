@@ -90,7 +90,8 @@ func TestPipCompiledAddWritesTheOutput(t *testing.T) {
 	if code != ExitSuccess {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
-	if doc := decodePlan(t, stdout); doc.Status != "changed" || len(doc.LockfilesBehind) != 0 {
+	// requirements-dev.txt, whose dev extra names idna again, is left.
+	if doc := decodePlan(t, stdout); doc.Status != "changed" || len(doc.LockfilesBehind) != 1 || filepath.Base(doc.LockfilesBehind[0].Lockfile) != "requirements-dev.txt" {
 		t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
 	}
 	if got := readFile(t, filepath.Join(root, "requirements.txt")); !strings.Contains(got, "certifi==2024.2.2\n    # via demo (pyproject.toml)\nidna==3.7\n") {
@@ -111,8 +112,9 @@ func TestPipCompiledUpdateWarnsAboutAnOutputItLeaves(t *testing.T) {
 	if !strings.Contains(stderr, "requirements-dev.txt is left to restore: pyproject.toml has requirements guget does not compile") {
 		t.Errorf("stderr:\n%s", stderr)
 	}
-	if doc := decodePlan(t, stdout); doc.Status != "changed" {
-		t.Errorf("status %q", doc.Status)
+	// The output is behind the edit: its restore reruns pip-compile.
+	if doc := decodePlan(t, stdout); doc.Status != "changed" || len(doc.LockfilesBehind) != 1 || doc.LockfilesBehind[0].Lockfile != dev {
+		t.Errorf("status %q, lockfilesBehind %+v", doc.Status, doc.LockfilesBehind)
 	}
 	if got := readFile(t, dev); got != before {
 		t.Errorf("requirements-dev.txt changed:\n%s", got)
@@ -148,7 +150,7 @@ func TestPipCompiledTUIUpdateNamesAnOutputItLeaves(t *testing.T) {
 	selectProjectFile(t, m, filepath.Join(root, "pyproject.toml"))
 	m.selectPackageByName("idna")
 	updateWithoutSDK(t, m, messages, 'u')
-	if !strings.Contains(m.ctx.StatusLine, "requirements-dev.txt is left to restore: pyproject.toml has requirements") {
+	if !strings.Contains(m.ctx.StatusLine, "requirements-dev.txt is left to restore") || !strings.HasSuffix(m.ctx.StatusLine, "R restores") {
 		t.Errorf("status %q", m.ctx.StatusLine)
 	}
 }
