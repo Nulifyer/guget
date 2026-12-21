@@ -88,6 +88,9 @@ func parsePipCompiled(data []byte) (*pipCompiled, string) {
 	if strings.Contains(text, "\r") {
 		return nil, "requirements.txt has line endings guget does not write"
 	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n" // pip-compile ends the file with a line break
+	}
 	lines := strings.SplitAfter(text, "\n")
 	c := &pipCompiled{}
 	i := 0

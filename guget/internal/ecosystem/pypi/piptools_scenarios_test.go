@@ -1,6 +1,8 @@
 package pypi
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -224,5 +226,18 @@ func TestPipPythonFits(t *testing.T) {
 		if got := pipPythonFits(spec, py); got != want {
 			t.Errorf("%q: %v, want %v", spec, got, want)
 		}
+	}
+}
+
+// TestPipCompiledFinalLineBreak reads output that lost its final line
+// break as pip-compile writes it again, with one.
+func TestPipCompiledFinalLineBreak(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "lockwrite", "pip-tools", "pip-compile-add-a-leaf", "lock0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, why := parsePipCompiled([]byte(strings.TrimSuffix(string(data), "\n")))
+	if why != "" || c.render() != string(data) {
+		t.Fatalf("why %q", why)
 	}
 }
