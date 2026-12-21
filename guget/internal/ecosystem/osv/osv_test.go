@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 )
 
 func semverish(a, b string) (int, bool) {
@@ -303,5 +304,42 @@ func TestAdvisoriesMergeRecordsThatShareAnyName(t *testing.T) {
 	}
 	if got[1].ID != "GHSA-else" || len(got[1].Aliases) != 0 {
 		t.Errorf("other = %+v", got[1])
+	}
+}
+
+// Clients of one command share their answers through its fetch.Memo: a
+// version one client asked about is not asked again by another.
+func TestAdvisoriesShareAnswersThroughTheMemo(t *testing.T) {
+	var batches atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/querybatch" {
+			w.Write([]byte(`{"id":"` + strings.TrimPrefix(r.URL.Path, "/v1/vulns/") + `","summary":"x"}`))
+			return
+		}
+		batches.Add(1)
+		var body struct {
+			Queries []json.RawMessage `json:"queries"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		results := strings.TrimSuffix(strings.Repeat(`{"vulns":[{"id":"A"}]},`, len(body.Queries)), ",")
+		w.Write([]byte(`{"results":[` + results + `]}`))
+	}))
+	defer srv.Close()
+	ctx := fetch.WithMemo(context.Background(), fetch.NewMemo())
+	x := Query{Ecosystem: EcosystemNPM, Name: "x", Version: "1.0.0"}
+	y := Query{Ecosystem: EcosystemNPM, Name: "y", Version: "1.0.0"}
+	if _, err := New(Options{API: srv.URL}).Advisories(ctx, []Query{x, y}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(Options{API: srv.URL}).Advisories(ctx, []Query{y}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batches.Load() != 1 || len(got[0]) != 1 || got[0][0].ID != "A" {
+		t.Fatalf("%d batches, %+v", batches.Load(), got)
+	}
+	New(Options{API: srv.URL}).Advisories(context.Background(), []Query{y}, nil)
+	if batches.Load() != 2 {
+		t.Fatalf("a client without the memo did not ask")
 	}
 }

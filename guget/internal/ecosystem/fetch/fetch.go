@@ -192,6 +192,27 @@ func BasicAuth(user, password string) string {
 // ctx is done.
 func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 	method := r.method()
+	memo := MemoFrom(ctx)
+	if memo != nil {
+		limit := c.maxBody
+		if r.MaxBody > 0 {
+			limit = r.MaxBody
+		}
+		if key, ok := clientMemoKey(method, r, limit); ok {
+			if e, ok := memo.get(key); ok {
+				return e.response(), nil
+			}
+			resp, err := c.do(ctx, method, r)
+			if err == nil && len(resp.Body) <= memoEntryLimit {
+				memo.put(key, memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: bytes.Clone(resp.Body)})
+			}
+			return resp, err
+		}
+	}
+	return c.do(ctx, method, r)
+}
+
+func (c *Client) do(ctx context.Context, method string, r Request) (*Response, error) {
 	attempts := c.maxAttempts
 	if !r.Retry && !idempotent(method) {
 		attempts = 1

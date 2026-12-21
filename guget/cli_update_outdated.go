@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/feed"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
@@ -171,6 +172,12 @@ type outdatedPackage struct {
 // reported and the rest go on, except a failed write, a timeout, or an
 // interrupt, which stop the run.
 func (r *cliRuntime) runUpdateOutdated(ctx context.Context, inv *cliInvocation, doc *planDocument) ExitCode {
+	if fetch.MemoFrom(ctx) == nil {
+		// Each nested update loads the workspace afresh, with adapters of
+		// its own, as when run alone; what the registries answered stays
+		// for the run, so each is asked once.
+		ctx = fetch.WithMemo(ctx, fetch.NewMemo())
+	}
 	if r.warned == nil {
 		// The nested runs copy r and share this set.
 		r.warned = map[string]bool{}

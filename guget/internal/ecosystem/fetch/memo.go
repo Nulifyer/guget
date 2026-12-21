@@ -1,0 +1,195 @@
+package fetch
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+)
+
+// Memo keeps the successful answers of one command, so a request it sends
+// again, with the same method, URL, headers, credential, and body, is
+// answered from memory instead of the network. A command that runs others
+// inside it (update without a package runs an update per package) carries
+// one Memo in its context: each inner command still starts with caches of
+// its own, as when run alone, and asks the network only once. A failure is
+// never kept, so a later request asks again. Safe for concurrent use.
+type Memo struct {
+	mu      sync.Mutex
+	entries map[[sha256.Size]byte]memoEntry
+	size    int64
+	values  map[string]any
+}
+
+type memoEntry struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+const (
+	// memoBudget bounds the bytes a Memo keeps; past it, answers are no
+	// longer kept and requests go to the network as before.
+	memoBudget = 1 << 30
+	// memoEntryLimit is the largest body a Memo keeps.
+	memoEntryLimit = 32 << 20
+)
+
+// NewMemo returns an empty Memo.
+func NewMemo() *Memo {
+	return &Memo{entries: map[[sha256.Size]byte]memoEntry{}, values: map[string]any{}}
+}
+
+// Keep stores v under key, for an answer that is not one request's own,
+// such as OSV's answer for one package version, which a batch query
+// carries among others. The caller owns the key space and keeps no
+// credential in a key. A value already kept stays.
+func (m *Memo) Keep(key string, v any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.values[key]; !ok {
+		m.values[key] = v
+	}
+}
+
+// Kept is the value Keep stored under key.
+func (m *Memo) Kept(key string) (any, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.values[key]
+	return v, ok
+}
+
+type memoContextKey struct{}
+
+// WithMemo returns ctx carrying m: requests sent with it, through a Client
+// or a MemoTransport, are answered from m when it has the answer.
+func WithMemo(ctx context.Context, m *Memo) context.Context {
+	return context.WithValue(ctx, memoContextKey{}, m)
+}
+
+// MemoFrom returns the Memo ctx carries, or nil.
+func MemoFrom(ctx context.Context) *Memo {
+	m, _ := ctx.Value(memoContextKey{}).(*Memo)
+	return m
+}
+
+func (m *Memo) get(key [sha256.Size]byte) (memoEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.entries[key]
+	return e, ok
+}
+
+func (m *Memo) put(key [sha256.Size]byte, e memoEntry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.entries[key]; ok || m.size+int64(len(e.body)) > memoBudget {
+		return
+	}
+	m.entries[key] = e
+	m.size += int64(len(e.body))
+}
+
+// memoKey digests everything that may change an answer: the method, the
+// URL as sent, every header (credentials included, so no two credentials
+// share an answer, and none is kept in the key), the body, and parts of
+// the request that decide what counts as an answer.
+func memoKey(method, rawURL string, header http.Header, body []byte, extra ...string) [sha256.Size]byte {
+	h := sha256.New()
+	field := func(s string) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+		h.Write(n[:])
+		h.Write([]byte(s))
+	}
+	field(method)
+	field(rawURL)
+	names := make([]string, 0, len(header))
+	for name := range header {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		field(http.CanonicalHeaderKey(name))
+		field(strconv.Itoa(len(header[name])))
+		for _, v := range header[name] {
+			field(v)
+		}
+	}
+	field(string(body))
+	for _, s := range extra {
+		field(s)
+	}
+	var key [sha256.Size]byte
+	copy(key[:], h.Sum(nil))
+	return key
+}
+
+// clientMemoKey is the key of r as the client sends it, or ok false when
+// r is not one a Memo answers: only a request a retry may repeat (GET,
+// HEAD, or a query marked Retry) is.
+func clientMemoKey(method string, r Request, limit int64) (key [sha256.Size]byte, ok bool) {
+	if !r.Retry && method != http.MethodGet && method != http.MethodHead {
+		return key, false
+	}
+	return memoKey(method, r.URL, r.Header, r.Body, "auth="+r.Auth, "partial="+strconv.FormatBool(r.Partial), "limit="+strconv.FormatInt(limit, 10)), true
+}
+
+func (e memoEntry) response() *Response {
+	return &Response{StatusCode: e.status, Header: e.header.Clone(), Body: bytes.Clone(e.body)}
+}
+
+// MemoTransport is base answering a GET from the Memo the request's
+// context carries, when it has a 200 for it, and keeping each 200 it gets.
+// Requests without a Memo go to base as they are.
+func MemoTransport(base http.RoundTripper) http.RoundTripper {
+	return memoTransport{base: base}
+}
+
+type memoTransport struct{ base http.RoundTripper }
+
+func (t memoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m := MemoFrom(req.Context())
+	if m == nil || req.Method != http.MethodGet || req.Body != nil && req.Body != http.NoBody {
+		return t.base.RoundTrip(req)
+	}
+	key := memoKey(req.Method, req.URL.String(), req.Header, nil)
+	if e, ok := m.get(key); ok {
+		return &http.Response{
+			Status: strconv.Itoa(e.status) + " " + http.StatusText(e.status), StatusCode: e.status,
+			Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+			Header: e.header.Clone(), Body: io.NopCloser(bytes.NewReader(e.body)),
+			ContentLength: int64(len(e.body)), Request: req,
+		}, nil
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusOK || resp.ContentLength > memoEntryLimit {
+		return resp, err
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, memoEntryLimit+1))
+	if err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	if len(data) > memoEntryLimit {
+		// Too large to keep: hand on what was read and the rest.
+		resp.Body = readCloser{io.MultiReader(bytes.NewReader(data), resp.Body), resp.Body}
+		return resp, nil
+	}
+	resp.Body.Close()
+	m.put(key, memoEntry{status: resp.StatusCode, header: resp.Header.Clone(), body: data})
+	resp.Body = io.NopCloser(bytes.NewReader(data))
+	resp.ContentLength = int64(len(data))
+	return resp, nil
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}

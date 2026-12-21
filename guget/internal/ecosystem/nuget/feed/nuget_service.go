@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nulifyer/guget/internal/ecosystem/fetch"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget/framework"
 	nugetversion "github.com/nulifyer/guget/internal/ecosystem/nuget/version"
@@ -274,7 +275,8 @@ func newAuthTransport(source nugetconfig.Source) *authTransport {
 		username = "nobody"
 	}
 	return &authTransport{
-		base:       sourceTransport(source.Proxy),
+		// A command that runs updates inside it asks each URL once.
+		base:       fetch.MemoTransport(sourceTransport(source.Proxy)),
 		sourceURL:  source.URL,
 		sourceName: source.Name,
 		username:   username,

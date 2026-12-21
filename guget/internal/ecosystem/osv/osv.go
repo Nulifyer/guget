@@ -125,11 +125,19 @@ func (c *Client) Advisories(ctx context.Context, queries []Query, compare Compar
 func (c *Client) queryIDs(ctx context.Context, queries []Query) ([][]string, error) {
 	out := make([][]string, len(queries))
 	var pending []int
+	memo := fetch.MemoFrom(ctx)
 	c.mu.Lock()
 	for i, q := range queries {
 		if hit, ok := c.queries[q]; ok && time.Since(hit.at) < queryCacheTTL {
 			out[i] = hit.ids
 			continue
+		}
+		if memo != nil {
+			// Another client of the command asked already.
+			if ids, ok := memo.Kept(c.memoKey(q)); ok {
+				out[i] = ids.([]string)
+				continue
+			}
 		}
 		pending = append(pending, i)
 	}
@@ -168,9 +176,17 @@ func (c *Client) queryIDs(ctx context.Context, queries []Query) ([][]string, err
 			out[i] = []string{}
 		}
 		c.queries[q] = cachedIDs{ids: out[i], at: now}
+		if memo != nil {
+			memo.Keep(c.memoKey(q), out[i])
+		}
 	}
 	c.mu.Unlock()
 	return out, nil
+}
+
+// memoKey is q's key in a command's fetch.Memo.
+func (c *Client) memoKey(q Query) string {
+	return "osv\x00" + c.api + "\x00" + q.Ecosystem + "\x00" + q.Name + "\x00" + q.Version
 }
 
 type batchResult struct {
