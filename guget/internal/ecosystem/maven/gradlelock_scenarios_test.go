@@ -486,6 +486,27 @@ var lockScenarios = []lockScenario{
 		moves:  []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.1"}},
 		refuse: "buildSrc adds build logic",
 	},
+	{
+		// The code quality plugins resolve only configurations of their
+		// own, which this build does not lock.
+		name: "quality-plugins",
+		repo: with(lockBase, mod("com.puppycrawl.tools", "checkstyle", "1.0"), mod("net.sourceforge.pmd", "pmd-java", "6.55.0"),
+			mod("org.jacoco", "org.jacoco.agent", "1.0"), mod("org.jacoco", "org.jacoco.ant", "1.0")),
+		files:  map[string]string{"settings.gradle": groovySettings, "build.gradle": qualityBuild("implementation 'com.ex:alpha:1.0'", "testImplementation 'com.ex:gamma:3.0'")},
+		after:  map[string]string{"build.gradle": qualityBuild("implementation 'com.ex:alpha:1.1'", "testImplementation 'com.ex:gamma:3.0'")},
+		update: []string{"com.ex:alpha"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:alpha", Version: "1.1"}},
+	},
+}
+
+// qualityBuild applies java with checkstyle, pmd, and jacoco, and locks
+// the Java classpaths alone.
+func qualityBuild(deps ...string) string {
+	return "plugins {\n    id 'java'\n    id 'checkstyle'\n    id 'pmd'\n    id 'jacoco'\n}\n\nrepositories {\n    maven {\n        url '{{repo}}'\n        allowInsecureProtocol = true\n    }\n}\n\n" +
+		"configurations {\n    compileClasspath.resolutionStrategy.activateDependencyLocking()\n    runtimeClasspath.resolutionStrategy.activateDependencyLocking()\n" +
+		"    testCompileClasspath.resolutionStrategy.activateDependencyLocking()\n    testRuntimeClasspath.resolutionStrategy.activateDependencyLocking()\n}\n\n" +
+		"checkstyle {\n    toolVersion = '1.0'\n}\n\npmd {\n    toolVersion = '6.55.0'\n}\n\njacoco {\n    toolVersion = '1.0'\n}\n\n" +
+		"dependencies {\n" + indentLines(deps) + "}\n"
 }
 
 // TestGradleLockScenarios replays each recorded scenario through the

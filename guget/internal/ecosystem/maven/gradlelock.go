@@ -460,12 +460,16 @@ type lockInputs struct {
 }
 
 // corePlugins are the plugins the writer knows the configurations of:
-// Gradle's Java plugins, and plugins that add no dependencies.
+// Gradle's Java plugins, plugins that add no dependencies, and the code
+// quality plugins, which resolve only configurations of their own
+// (checkstyle, pmd, jacocoAgent): a lockfile that locks those is refused
+// as a configuration guget does not resolve.
 var corePlugins = map[string]bool{
 	"java": true, "java-library": true, "application": true, "maven-publish": true, "signing": true,
-	"idea": true, "eclipse": true, "base": true,
+	"idea": true, "eclipse": true, "base": true, "checkstyle": true, "pmd": true, "jacoco": true,
 	"org.gradle.java": true, "org.gradle.java-library": true, "org.gradle.application": true,
 	"org.gradle.maven-publish": true, "org.gradle.signing": true, "org.gradle.idea": true, "org.gradle.eclipse": true,
+	"org.gradle.checkstyle": true, "org.gradle.pmd": true, "org.gradle.jacoco": true,
 }
 
 // settingsPlugins are settings plugins that do not change dependency

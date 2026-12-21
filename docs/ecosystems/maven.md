@@ -565,9 +565,11 @@ BOMs, and `constraints { }`. It leaves the lockfile to the restore when:
 
 - the build has no wrapper naming Gradle 8 or 9;
 - it applies a plugin other than `java`, `java-library`, `application`,
-  `maven-publish`, `signing`, `idea`, `eclipse`, and `base`, or the build
-  has `buildSrc`, included builds, script plugins, or `project(...)`
-  dependencies;
+  `maven-publish`, `signing`, `idea`, `eclipse`, `base`, `checkstyle`,
+  `pmd`, and `jacoco`, or the build has `buildSrc`, included builds,
+  script plugins, or `project(...)` dependencies;
+- it locks a configuration other than the Java classpaths and annotation
+  processors, such as `checkstyle` under `lockAllConfigurations()`;
 - the build sets resolution rules, exclusions, strict or rich versions,
   or a Java version for single tasks;
 - a module's metadata needs capabilities, rules, or relocations, or
