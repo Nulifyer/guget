@@ -65,6 +65,16 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 		return nil, why, err
 	}
 	base := root.base
+	// Restore uses an existing lock file unless the project turns it off,
+	// which fails (NU1005).
+	if text, known, set := base.Property("RestorePackagesWithLockFile"); set && strings.TrimSpace(text) != "" {
+		if !known {
+			return nil, "RestorePackagesWithLockFile needs MSBuild evaluation", nil
+		}
+		if !strings.EqualFold(strings.TrimSpace(text), "true") {
+			return nil, "RestorePackagesWithLockFile is false (NU1005)", nil
+		}
+	}
 	if !base.CentralPackageManagementKnown {
 		return nil, "central package management needs MSBuild evaluation", nil
 	}

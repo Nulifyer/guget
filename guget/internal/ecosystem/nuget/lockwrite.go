@@ -198,9 +198,6 @@ func (a *Adapter) lockOwner(lockfile string) (*msbuild.ParsedProject, string) {
 	if owner == nil {
 		return nil, "no project restores with it"
 	}
-	if owner.LockFile.WithLockFile == msbuild.LockSettingFalse {
-		return nil, "RestorePackagesWithLockFile is false (NU1005)"
-	}
 	return owner, ""
 }
 

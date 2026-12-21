@@ -472,6 +472,14 @@ var lockScenarios = []lockScenario{
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
 	},
 	{
+		// A lock file is used where it exists, unless the project turns it
+		// off.
+		name:     "lock-file-unset",
+		packages: acme,
+		files:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"))},
+		after:    map[string]string{"app/app.csproj": strings.Replace(project("net11.0", ref("Acme.A", "1.1.0")), "    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n", "", 1)},
+	},
+	{
 		// net10.0 takes its data from the SDK's PrunePackageData folder.
 		name:     "pruning-net10",
 		packages: with(acme, system, targetingPack10),
