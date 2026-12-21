@@ -128,3 +128,83 @@ func TestNuGetUpdateWritesThePackagesLockJSON(t *testing.T) {
 		t.Errorf("reminder %q", got)
 	}
 }
+
+// dependentLock is the packages.lock.json restore writes for a net8.0
+// project with only a ProjectReference to lib, which references Acme.A at
+// version.
+func (f *lockFeed) dependentLock(version string) string {
+	return fmt.Sprintf(`{
+  "version": 1,
+  "dependencies": {
+    "net8.0": {
+      "Acme.A": {
+        "type": "Transitive",
+        "resolved": %[1]q,
+        "contentHash": %[2]q
+      },
+      "lib": {
+        "type": "Project",
+        "dependencies": {
+          "Acme.A": "[%[1]s, )"
+        }
+      }
+    }
+  }
+}`, version, f.hash(version))
+}
+
+// dependentWorkspace is lib, with Acme.A 1.0.0 and a lock file, and app,
+// which references lib through ProjectReference and has a lock file too.
+func dependentWorkspace(t *testing.T, feed *lockFeed) (root, lib, app string) {
+	t.Helper()
+	root = t.TempDir()
+	lib = filepath.Join(root, "lib", "lib.csproj")
+	app = filepath.Join(root, "app", "app.csproj")
+	mustWriteFile(t, lib, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile></PropertyGroup><ItemGroup><PackageReference Include="Acme.A" Version="1.0.0"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "lib", "packages.lock.json"), feed.lock(1, "[1.0.0, )", "1.0.0", "Direct"))
+	mustWriteFile(t, app, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile></PropertyGroup><ItemGroup><ProjectReference Include="../lib/lib.csproj"/></ItemGroup></Project>`)
+	mustWriteFile(t, filepath.Join(root, "app", "packages.lock.json"), feed.dependentLock("1.0.0"))
+	mustWriteFile(t, filepath.Join(root, "NuGet.Config"), `<configuration><packageSources><clear/><add key="local" value="`+feed.URL+`/v3/index.json" allowInsecureConnections="true"/></packageSources></configuration>`)
+	return root, lib, app
+}
+
+// u on a package of lib writes the lock file of app, which references lib,
+// too: app's restore takes the edit.
+func TestNuGetUpdateWritesTheLockFileOfAReferencingProject(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root, lib, _ := dependentWorkspace(t, feed)
+	m := loadTestApp(t, root, BuiltFlags{SortBy: "status:asc", NoUpdateCheck: true})
+	messages := make(chan ui.Event, 30)
+	m.SetSender(func(msg ui.Event) { messages <- msg })
+	selectProjectFile(t, m, lib)
+	m.selectPackageByName("Acme.A")
+	updateWithoutSDK(t, m, messages, 'u')
+	if got, want := readFile(t, filepath.Join(root, "lib", "packages.lock.json")), feed.lock(1, "[1.5.0, )", "1.5.0", "Direct"); got != want {
+		t.Fatalf("lib/packages.lock.json:\n%s\nwant\n%s\nstatus: %s", got, want, m.ctx.StatusLine)
+	}
+	if got, want := readFile(t, filepath.Join(root, "app", "packages.lock.json")), feed.dependentLock("1.5.0"); got != want {
+		t.Errorf("app/packages.lock.json:\n%s\nwant\n%s\nstatus: %s", got, want, m.ctx.StatusLine)
+	}
+	if got := text.Strip(m.pendingRestoreNote()); got != "1 edited file not restored · r" {
+		t.Errorf("reminder %q", got)
+	}
+}
+
+// guget update on lib writes app's lock file too, and lists neither as
+// behind.
+func TestCLINuGetUpdateWritesTheLockFileOfAReferencingProject(t *testing.T) {
+	isolateNuGetUser(t)
+	t.Setenv("NUGET_PACKAGES", t.TempDir())
+	feed := newLockFeed(t)
+	root, lib, _ := dependentWorkspace(t, feed)
+	_, stdout, stderr := runHermetic(t, "update", "Acme.A", "--file", lib, "--version", "1.5.0", "--project", root, "--format", "json")
+	doc := decodePlan(t, stdout)
+	if doc.Status != "changed" || len(doc.LockfilesBehind) != 0 {
+		t.Fatalf("status %q, lockfilesBehind %+v: %s", doc.Status, doc.LockfilesBehind, stderr)
+	}
+	if got, want := readFile(t, filepath.Join(root, "app", "packages.lock.json")), feed.dependentLock("1.5.0"); got != want {
+		t.Errorf("app/packages.lock.json:\n%s\nwant\n%s", got, want)
+	}
+}

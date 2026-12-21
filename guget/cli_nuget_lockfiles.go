@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
@@ -11,7 +12,9 @@ import (
 // nugetLockfilesBehind lists the .NET projects whose packages.lock.json a
 // write of packageID leaves behind: each project with a lock file that
 // takes the package's version from a file the plan's rows write, its own
-// project file or a shared Directory.Packages.props. The lock file keeps
+// project file or a shared Directory.Packages.props, and each project that
+// references one of those through ProjectReference, directly or through
+// others (Edited false), whose restore takes the edit too. The lock file keeps
 // the old version until a restore, as other ecosystems' lockfiles do;
 // --restore brings it along (in locked mode too, as the restore plan
 // says).
@@ -27,17 +30,27 @@ func nugetLockfilesBehind(workspace string, projects []*msbuild.ParsedProject, r
 	if len(written) == 0 {
 		return out
 	}
+	edited := map[string]bool{}
+	for _, p := range projects {
+		if written[nuget.OwnerKey(filepath.Clean(p.FilePath))] || written[nuget.PackageOwner(p, packageID)] {
+			edited[nuget.OwnerKey(filepath.Clean(p.FilePath))] = true
+		}
+	}
+	// A project that builds against an edited one, through its
+	// ProjectReferences, restores the edit too.
+	references := nuget.ProjectReferences(projects)
 	for _, p := range projects {
 		lock := p.LockFile
 		if !lock.Exists || lock.Path == "" {
 			continue
 		}
-		if !written[nuget.OwnerKey(filepath.Clean(p.FilePath))] && !written[nuget.PackageOwner(p, packageID)] {
+		own := edited[nuget.OwnerKey(filepath.Clean(p.FilePath))]
+		if !own && !slices.ContainsFunc(references[p.FilePath], func(path string) bool { return edited[nuget.OwnerKey(filepath.Clean(path))] }) {
 			continue
 		}
 		out = append(out, lockfileBehindRow{
 			Ecosystem: string(ecosystem.NuGet), Project: p.FileName, ProjectPath: p.FilePath, Lockfile: lock.Path,
-			Edited: true, PendingMoves: []pendingMoveRow{}, Restore: "guget restore --file " + relOrAbs(workspace, p.FilePath),
+			Edited: own, PendingMoves: []pendingMoveRow{}, Restore: "guget restore --file " + relOrAbs(workspace, p.FilePath),
 			what: relOrAbs(workspace, lock.Path),
 		})
 	}

@@ -625,18 +625,29 @@ func (m *App) notePendingRestore(changed []string) {
 }
 
 // lockfilesBehindEdits are the packages.lock.json files of the .NET
-// projects that read files: a restore brings them along.
+// projects that read files, or reference one that does through
+// ProjectReference: a restore brings them along.
 func (m *App) lockfilesBehindEdits(files []string) []string {
+	projects := m.nugetProjects()
+	var readers []string
+	for _, p := range projects {
+		if slices.ContainsFunc(files, func(file string) bool {
+			return samePath(file, p.project.Manifest) || slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) })
+		}) {
+			readers = append(readers, p.project.Manifest)
+		}
+	}
 	var locks []string
-	for _, p := range m.nugetProjects() {
+	for _, p := range projects {
 		locker, ok := p.adapter.(interface{ LockFileOf(string) string })
 		if !ok {
 			continue
 		}
-		reads := slices.ContainsFunc(files, func(file string) bool {
-			return samePath(file, p.project.Manifest) || slices.ContainsFunc(p.project.Inputs, func(in string) bool { return samePath(in, file) })
-		})
-		if lock := locker.LockFileOf(p.project.Manifest); reads && lock != "" && !slices.Contains(locks, lock) {
+		affected := slices.Contains(readers, p.project.Manifest) ||
+			slices.ContainsFunc(p.project.References, func(ref string) bool {
+				return slices.ContainsFunc(readers, func(r string) bool { return samePath(r, ref) })
+			})
+		if lock := locker.LockFileOf(p.project.Manifest); affected && lock != "" && !slices.Contains(locks, lock) {
 			locks = append(locks, lock)
 		}
 	}

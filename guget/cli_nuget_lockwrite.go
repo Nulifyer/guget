@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 
 	"github.com/nulifyer/guget/internal/ecosystem/nuget"
 	nugetconfig "github.com/nulifyer/guget/internal/ecosystem/nuget/config"
@@ -30,8 +32,10 @@ func writeNuGetLockfiles(ctx context.Context, snapshot *workspaceSnapshot, chang
 			return nil, nil, nil, err
 		}
 		if why != "" {
+			// Every project's lock file is a packages.lock.json: name it by
+			// its path, as writeLockfile names it by its base.
 			kept = append(kept, row)
-			left = append(left, why)
+			left = append(left, row.what+strings.TrimPrefix(why, filepath.Base(row.Lockfile)))
 			continue
 		}
 		if change.Path != "" {

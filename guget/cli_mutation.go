@@ -637,7 +637,9 @@ func (r *cliRuntime) planNuGetMutation(ctx context.Context, verb string, inv *cl
 			}
 		}
 		doc.LockfilesBehind = kept
-		if r.collectMoves == nil && len(left) > 0 {
+		if len(left) > 0 {
+			// An update without PACKAGE's nested runs say it too: the
+			// summary at the end counts the lockfiles, not why.
 			doc.Warnings = append(doc.Warnings, redactAll(left)...)
 			r.emitWarnings(left)
 		}

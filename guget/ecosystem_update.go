@@ -390,6 +390,7 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 			plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: at}, via: ref, version: up.versions[i]})
 		}
 	}
+	up.planDependentLocks(locks, lockAt, func(plan *lockPlan) { locks = append(locks, plan) })
 	up.leaveConflicts(func(ref ecoRef) []ecoRef {
 		refs := []ecoRef{ref}
 		for _, j := range joint[slices.Index(up.edited, ref)] {
@@ -402,6 +403,54 @@ func (up *ecoUpdate) makeChanges(ctx context.Context) error {
 		return nil
 	}
 	return up.writeLocks(ctx, locks)
+}
+
+// planDependentLocks adds to locks the lockfile of each project that
+// references, through a project reference (Project.References, NuGet's
+// ProjectReference), a project the update edits or whose lockfile it
+// writes: that project's restore takes the edit too, so its lockfile is
+// written with the same changes. Its entry moves nothing (index -1) and
+// lives as long as the edit it follows (via).
+func (up *ecoUpdate) planDependentLocks(locks []*lockPlan, lockAt map[string]*lockPlan, add func(*lockPlan)) {
+	type source struct {
+		project *ecoProject
+		via     ecoRef
+	}
+	var sources []source
+	for _, ref := range up.edited {
+		sources = append(sources, source{ref.project, ref})
+	}
+	for _, plan := range locks {
+		for _, e := range plan.entries {
+			via := e.ref
+			if e.via.project != nil {
+				via = e.via
+			}
+			sources = append(sources, source{e.ref.project, via})
+		}
+	}
+	for _, s := range sources {
+		writer, ok := s.project.adapter.(ecosystem.LockWriter)
+		if !ok {
+			continue
+		}
+		for _, p := range up.sharers {
+			lockfile := p.project.Lockfile
+			if p == s.project || p.adapter != s.project.adapter || lockfile == "" || !writer.WritesLock(lockfile) ||
+				!slices.ContainsFunc(p.project.References, func(path string) bool { return samePath(path, s.project.project.Manifest) }) {
+				continue
+			}
+			plan := lockAt[lockfile]
+			if plan == nil {
+				plan = &lockPlan{lockfile: lockfile, writer: writer}
+				lockAt[lockfile] = plan
+				add(plan)
+			}
+			if !slices.ContainsFunc(plan.entries, func(e lockEntry) bool { return e.ref.project == p && e.ref.index < 0 && e.via == s.via }) {
+				plan.entries = append(plan.entries, lockEntry{ref: ecoRef{project: p, index: -1}, via: s.via, version: up.versions[slices.Index(up.edited, s.via)]})
+			}
+		}
+	}
 }
 
 // addMove waits for the next restore to move ref to version with
@@ -496,6 +545,9 @@ func (up *ecoUpdate) writeLocks(ctx context.Context, locks []*lockPlan) error {
 		}
 		up.locked = append(up.locked, plan.lockfile)
 		for _, e := range entries {
+			if e.ref.index < 0 {
+				continue // a dependent's lockfile: nothing of it moves
+			}
 			up.lockRefs = append(up.lockRefs, e.ref)
 			up.lockVersions = append(up.lockVersions, e.version)
 		}

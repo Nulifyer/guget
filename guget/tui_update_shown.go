@@ -748,6 +748,11 @@ func writeShownBatch(ctx context.Context, key string, items []shownItem, project
 		for _, plan := range ups[i].lockPlans {
 			for _, e := range plan.entries {
 				join(plan.lockfile, e.ref.project)
+				if e.via.project != nil {
+					// A sharer's or a dependent's lockfile follows the
+					// edit's project.
+					join(plan.lockfile, e.via.project)
+				}
 			}
 		}
 	}
