@@ -538,7 +538,7 @@ the package manager would write it after the edit without installing:
 | `bun.lock` | `bun install --lockfile-only`, bun 1.3 and 1.4 |
 | `yarn.lock` (yarn 1) | `yarn install`, yarn 1.22 |
 | `yarn.lock` (yarn 4) | `yarn install --mode=update-lockfile`, for the yarn `packageManager` names, 4.1 to 4.19 |
-| `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json` |
+| `deno.lock` | `deno install`, deno 2.9, lockfile version 5, for the `npm:` packages of `package.json`; keeps jsr packages, remote modules, redirects, `deno.json` imports, and peers |
 
 Guget resolves the tree itself, asks the registries the project's
 configuration names, and runs no package manager. It never creates a
@@ -612,9 +612,16 @@ Guget leaves `yarn.lock` to the restore for:
 - a yarn 4 lockfile with CRLF line endings;
 - a case where yarn's own resolution order decides what it writes.
 
-Guget leaves `deno.lock` to the restore when it is not version 5, has jsr,
-remote, workspace, or peer entries, the project has a `deno.json`, or
-deno's own order decides which version it takes.
+Guget leaves `deno.lock` to the restore when:
+
+- it is not version 5, or has workspace members or `packageJson` fields
+  other than `dependencies`;
+- `deno.json` sets `workspace`, `links`, `patch`, `scopes`, `lock`, or
+  `importMap`, its imports differ from the lock, or both `deno.json` and
+  `deno.jsonc` exist;
+- the edit makes deno resolve again an `npm:` package that `package.json`
+  does not name, one a jsr package needs, or a package's peers;
+- deno's own order decides which version it takes.
 
 `guget update` of a vulnerable transitive package writes its fix the same
 way: a lockfile move, a parent update, or an override, and the lockfile
