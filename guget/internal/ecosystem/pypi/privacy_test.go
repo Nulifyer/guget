@@ -269,20 +269,23 @@ func TestUncheckedReasons(t *testing.T) {
 func TestCompileCommand(t *testing.T) {
 	dir := t.TempDir()
 	manifest, lockfile := filepath.Join(dir, "requirements.in"), filepath.Join(dir, "requirements.txt")
-	abs := func(extra ...string) []string { return append(extra, "-o", lockfile, manifest) }
 	cases := []struct {
 		header []string
 		want   []string // nil: refused
 	}{
 		{[]string{"pip-compile", "--generate-hashes", "--output-file=requirements.txt", "--upgrade", "requirements.in"},
-			abs("pip-compile", "--generate-hashes")},
-		{[]string{"pip-compile", "requirements.in"}, abs("pip-compile")},
+			[]string{"pip-compile", "--generate-hashes", "--output-file=requirements.txt", "requirements.in"}},
+		{[]string{"pip-compile", "requirements.in"}, []string{"pip-compile", "requirements.in"}},
 		{[]string{"pip-compile", "-P", "django", "--resolver", "backtracking", "-o", "./requirements.txt", "./requirements.in"},
-			abs("pip-compile", "--resolver=backtracking")},
+			[]string{"pip-compile", "--resolver=backtracking", "-o", "./requirements.txt", "./requirements.in"}},
 		{[]string{"uv", "pip", "compile", "requirements.in", "--universal", "--python-version", "3.12", "-o", "requirements.txt"},
-			abs("uv", "pip", "compile", "--universal", "--python-version=3.12")},
+			[]string{"uv", "pip", "compile", "requirements.in", "--universal", "--python-version=3.12", "-o", "requirements.txt"}},
+		{[]string{"uv", "pip", "compile", "requirements.in"}, []string{"uv", "pip", "compile", "requirements.in", "-o", "requirements.txt"}},
 		{[]string{"pip-compile", "--index-url=https://mirror.test/simple", "requirements.in"},
-			abs("pip-compile", "--index-url=https://mirror.test/simple")},
+			[]string{"pip-compile", "--index-url=https://mirror.test/simple", "requirements.in"}},
+		{[]string{"pip-compile", "-i", "https://mirror.test/simple", "requirements.in"},
+			[]string{"pip-compile", "-i", "https://mirror.test/simple", "requirements.in"}},
+		{[]string{"pip-compile", "--output-file=" + lockfile, manifest}, []string{"pip-compile", "--output-file=" + lockfile, manifest}},
 		{[]string{"pip-compile", "--output-file=/elsewhere/requirements.txt", "requirements.in"}, nil},
 		{[]string{"pip-compile", "--output-file=../requirements.txt", "requirements.in"}, nil},
 		{[]string{"pip-compile", "other.in"}, nil},
@@ -292,14 +295,45 @@ func TestCompileCommand(t *testing.T) {
 		{[]string{"pip-compile", "--index-url=https://u:****@mirror.test/simple", "requirements.in"}, nil},
 		{[]string{"pip-compile", "--extra=$(rm -rf ~)", "requirements.in"}, nil},
 		{[]string{"pip-compile", "--generate-hashes=yes", "requirements.in"}, nil},
+		{[]string{"pip-compile", "--", "requirements.in"}, nil},
+		{[]string{"pip-compile", "--constraint=constraints.txt", "requirements.in"}, nil},
 		{[]string{"rm", "-rf", "/"}, nil},
 		{nil, nil},
 	}
 	for _, tc := range cases {
-		got, ok := compileCommand(tc.header, manifest, lockfile)
-		if ok != (tc.want != nil) || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("compileCommand(%q) = %q, %v; want %q", tc.header, got, ok, tc.want)
+		gotDir, got, ok := compileCommand(tc.header, manifest, lockfile)
+		if ok != (tc.want != nil) || !reflect.DeepEqual(got, tc.want) || ok && gotDir != dir {
+			t.Errorf("compileCommand(%q) = %s %q, %v; want %q", tc.header, gotDir, got, ok, tc.want)
 		}
+	}
+}
+
+// pip-compile given no input reads the first of requirements.in, setup.py,
+// pyproject.toml, and setup.cfg in its directory, and writes
+// requirements.txt there; an output in a folder ran one folder up.
+func TestCompileRunDefaults(t *testing.T) {
+	dir := writeTree(t, map[string]string{"pyproject.toml": "", "setup.cfg": "", "reqs/requirements-dev.txt": ""})
+	lockfile := filepath.Join(dir, "requirements.txt")
+	run, ok := readCompileRun([]string{"pip-compile", "--extra=dev"}, lockfile)
+	if !ok || run.dir != dir || run.input != filepath.Join(dir, "pyproject.toml") || run.arg != "" {
+		t.Errorf("default input: %+v %v", run, ok)
+	}
+	if _, ok := readCompileRun([]string{"pip-compile"}, filepath.Join(dir, "dev.txt")); ok {
+		t.Error("default output read as dev.txt")
+	}
+	sub := filepath.Join(dir, "reqs", "requirements-dev.txt")
+	run, ok = readCompileRun([]string{"pip-compile", "--output-file=reqs/requirements-dev.txt", "pyproject.toml"}, sub)
+	if !ok || run.dir != dir || run.input != filepath.Join(dir, "pyproject.toml") {
+		t.Errorf("output in a folder: %+v %v", run, ok)
+	}
+	if _, ok := readCompileRun([]string{"pip-compile", "--output-file=other/requirements-dev.txt", "pyproject.toml"}, sub); ok {
+		t.Error("an output elsewhere read as this file")
+	}
+	// pip-compile writes options as --name=value: one guget does not know
+	// still leaves the input and output readable.
+	run, ok = readCompileRun([]string{"pip-compile", "--constraint=requirements.txt", "--extra=dev", "--output-file=reqs/requirements-dev.txt"}, sub)
+	if !ok || !run.unknown || run.input != filepath.Join(dir, "pyproject.toml") {
+		t.Errorf("an unknown option: %+v %v", run, ok)
 	}
 }
 

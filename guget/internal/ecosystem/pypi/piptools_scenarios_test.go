@@ -56,10 +56,76 @@ func pipScenarios() []lockScenario {
 	}
 }
 
+// pipProject is a pyproject.toml with deps and, in each extras line
+// ("dev = [...]"), an optional-dependencies table entry.
+func pipProject(deps []string, extras ...string) string {
+	quoted := make([]string, len(deps))
+	for i, d := range deps {
+		quoted[i] = `"` + d + `"`
+	}
+	s := "[project]\nname = \"Demo_App\"\nversion = \"0.1.0\"\ndependencies = [" + strings.Join(quoted, ", ") + "]\n"
+	if len(extras) > 0 {
+		s += "\n[project.optional-dependencies]\n" + strings.Join(extras, "\n") + "\n"
+	}
+	return s + "\n[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n"
+}
+
+// pyprojectScenarios compile pyproject.toml: pip-compile reads its
+// [project] table itself, without the build backend.
+func pyprojectScenarios() []lockScenario {
+	b := lockBase()
+	newer := stage1(b, map[string][]lockRelease{
+		"idna":       {{version: "3.8", day: 70}},
+		"certifi":    {{version: "2024.6.2", day: 72}},
+		"setuptools": {{version: "75.1.0", python: ">=3.8"}},
+	})
+	two := []map[string][]lockRelease{b, newer}
+	py := "pyproject.toml"
+	pin := func(name, v string) []ecosystem.LockMove { return []ecosystem.LockMove{{Name: name, Version: v}} }
+	dev := []string{"--extra=dev", "--output-file=requirements-dev.txt"}
+	return []lockScenario{
+		{name: "pyproject edit past range", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", "rich>=13"}),
+			after: pipProject([]string{"idna>=3.8,<4", "rich>=13"}), moves: pin("idna", "3.8")},
+		{name: "pyproject edit past range with the default input", stages: two, input: py, noInput: true,
+			manifest: pipProject([]string{"idna>=3.6,<3.8", "requests>=2"}), after: pipProject([]string{"idna>=3.8,<4", "requests>=2"}), moves: pin("idna", "3.8")},
+		{name: "pyproject add a leaf", stages: two, input: py, manifest: pipProject([]string{"rich>=13"}),
+			after: pipProject([]string{"rich>=13", "certifi>=2024"}), moves: pin("certifi", "2024.6.2")},
+		{name: "pyproject remove a dependency", stages: two, input: py, manifest: pipProject([]string{"requests>=2", "rich>=13"}),
+			after: pipProject([]string{"rich>=13"})},
+		{name: "pyproject edit an extra the header selects", stages: two, input: py, compile: dev, output: "requirements-dev.txt",
+			manifest: pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6,<3.8"]`, `docs = ["certifi"]`),
+			after:    pipProject([]string{"rich>=13"}, `dev = ["idna>=3.8,<4"]`, `docs = ["certifi"]`), moves: pin("idna", "3.8")},
+		{name: "pyproject add to an extra the header selects", stages: two, input: py, compile: dev, output: "requirements-dev.txt",
+			manifest: pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6"]`),
+			after:    pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6", "certifi>=2024"]`), moves: pin("certifi", "2024.6.2")},
+		{name: "pyproject edit an extra the header does not select", stages: two, input: py, compile: dev, output: "requirements-dev.txt",
+			manifest: pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6,<3.8"]`, `docs = ["certifi<2024.6"]`),
+			after:    pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6,<3.8"]`, `docs = ["certifi>=2024.6"]`)},
+		{name: "pyproject edit with all extras", stages: two, input: py, compile: []string{"--all-extras"},
+			manifest: pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6,<3.8"]`, `docs = ["certifi"]`),
+			after:    pipProject([]string{"rich>=13"}, `dev = ["idna>=3.8,<4"]`, `docs = ["certifi"]`), moves: pin("idna", "3.8")},
+		{name: "pyproject with an extras requirement", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", "requests[socks]>=2"}),
+			after: pipProject([]string{"idna>=3.8,<4", "requests[socks]>=2"}), moves: pin("idna", "3.8"),
+			refuse: "requirements.txt has entries guget does not write"},
+		{name: "pyproject with a marker", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", `tomli; python_version < '3.11'`}),
+			after: pipProject([]string{"idna>=3.8,<4", `tomli; python_version < '3.11'`}), moves: pin("idna", "3.8"),
+			refuse: "pyproject.toml has requirements guget does not compile"},
+		{name: "pyproject add setuptools", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6"}),
+			after: pipProject([]string{"idna>=3.6", "setuptools"}), refuse: "pip-compile lists setuptools as an unsafe package"},
+		{name: "pyproject with hashes", stages: two, input: py, compile: []string{"--generate-hashes"},
+			manifest: pipProject([]string{"idna>=3.6,<3.8"}), after: pipProject([]string{"idna>=3.8,<4"}), moves: pin("idna", "3.8"),
+			refuse: "requirements.txt has hashes, which guget does not write"},
+	}
+}
+
 // TestPipToolsLockScenarios replays each recorded pip-compile run.
 func TestPipToolsLockScenarios(t *testing.T) {
-	for _, sc := range pipScenarios() {
-		t.Run(sc.name, func(t *testing.T) { replayFixedScenario(t, "pip-tools", "requirements.txt", sc) })
+	for _, sc := range append(pipScenarios(), pyprojectScenarios()...) {
+		output := sc.output
+		if output == "" {
+			output = "requirements.txt"
+		}
+		t.Run(sc.name, func(t *testing.T) { replayFixedScenario(t, "pip-tools", output, sc) })
 	}
 }
 

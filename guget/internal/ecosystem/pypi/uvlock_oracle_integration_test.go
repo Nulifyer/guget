@@ -200,7 +200,7 @@ func TestRecordPDMLock(t *testing.T) {
 func TestRecordPipCompile(t *testing.T) {
 	oracleTool(t)
 	only := os.Getenv("GUGET_ORACLE_ONLY")
-	for _, sc := range pipScenarios() {
+	for _, sc := range append(pipScenarios(), pyprojectScenarios()...) {
 		if only != "" && !strings.Contains(sc.name, only) {
 			continue
 		}
@@ -208,16 +208,26 @@ func TestRecordPipCompile(t *testing.T) {
 			x := &lockIndex{stages: sc.stages}
 			serveFixedIndex(t, x)
 			env := []string{"PIP_NO_CACHE_DIR=1", "PIP_DISABLE_PIP_VERSION_CHECK=1"}
+			if sc.input == "pyproject.toml" {
+				env = append(env, "PIP_INDEX_URL="+fixedIndexURL+"simple/")
+			}
 			dir := t.TempDir()
 			putFile(t, filepath.Join(dir, sc.input), sc.manifest)
-			argv := append(append([]string{"pip-compile"}, sc.compile...), sc.input)
+			argv := append([]string{"pip-compile"}, sc.compile...)
+			if !sc.noInput {
+				argv = append(argv, sc.input)
+			}
 			if out, err := inOracle(dir, env, argv...); err != nil {
 				t.Fatalf("pip-compile: %v\n%s", err, out)
 			}
 			golden := lockGolden("pip-tools", sc.name)
 			os.RemoveAll(golden)
+			output := sc.output
+			if output == "" {
+				output = "requirements.txt"
+			}
 			keep := func(to string) {
-				data, err := os.ReadFile(filepath.Join(dir, "requirements.txt"))
+				data, err := os.ReadFile(filepath.Join(dir, output))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -27,8 +27,12 @@ type lockScenario struct {
 	refuse string
 	// input is the manifest's file name; "" is pyproject.toml.
 	input string
-	// compile is the pip-compile command line after the input, for pip-tools.
+	// compile is the pip-compile command line before the input, for pip-tools.
 	compile []string
+	// noInput runs pip-compile without naming the input; output is the
+	// file it writes, "" for requirements.txt.
+	noInput bool
+	output  string
 }
 
 const lockDemo = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\n"

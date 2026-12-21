@@ -502,7 +502,7 @@ asgiref==3.7.2 \
 		t.Errorf("dep %+v", d)
 	}
 	dirOut, argv, ok := refreshOne(a, p)
-	want := []string{"pip-compile", "--generate-hashes", "-o", filepath.Join(dir, "requirements.txt"), filepath.Join(dir, "requirements.in")}
+	want := []string{"pip-compile", "--generate-hashes", "--output-file=requirements.txt", "requirements.in"}
 	if !ok || dirOut != dir || !reflect.DeepEqual(argv, want) {
 		t.Errorf("RefreshCommand = %s %v %v", dirOut, argv, ok)
 	}

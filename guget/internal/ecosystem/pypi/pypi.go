@@ -303,6 +303,10 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 	}
 
+	outputs := compiledOutputs(paths, reqPaths, readPyproject)
+	// compiledAlone are the compiled files of a pyproject.toml that are
+	// projects of their own, by path: the pyproject.toml.
+	compiledAlone := map[string]compiledOutput{}
 	ownedReqs := map[string]bool{}
 	var projects []ecosystem.Project
 	for _, path := range paths {
@@ -332,6 +336,24 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 				lk = readLock(project.Lockfile)
 			}
 		}
+		if outs := outputs[path]; len(outs) > 0 {
+			// A pip-compile output of the project is its lockfile when it
+			// has none other: the only output, or the one that selects no
+			// extras. Every other output is a project of its own, whose
+			// lockfile guget writes after an edit of pyproject.toml.
+			primary := ""
+			if project.Lockfile == "" && ws == nil {
+				primary = primaryOutput(outs)
+			}
+			for _, out := range outs {
+				if out.path != primary {
+					compiledAlone[out.path] = out
+					continue
+				}
+				ownedReqs[out.path] = true
+				project.Tool, project.Lockfile, lk = "pip-tools", out.path, out.pins
+			}
+		}
 		var wsRoot *pyproject
 		if ws != nil {
 			wsRoot = ws.root
@@ -347,6 +369,14 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		uvCfgs := projectUVConfigs(warn, p, wsRoot)
 		refs := a.projectPlan(project.Tool, p, uvCfgs, machine, warn)
+		if project.Tool == "pip-tools" {
+			// pip-compile's output names the indexes it used, as for a .in file.
+			out := outputs[path][slices.IndexFunc(outputs[path], func(o compiledOutput) bool { return o.path == project.Lockfile })]
+			refs = a.pipPlan(machine, out.path, out.index, nil)
+			for _, e := range out.extraIndexes {
+				refs = append(refs, indexRef{url: e, from: out.path})
+			}
+		}
 		rules, ask := a.projectRules(project.Tool, p, uvCfgs, machine)
 		if rules.merge {
 			refs = privateFirstRefs(refs)
@@ -415,6 +445,9 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		if project.Tool == "pdm" {
 			inputs = append(inputs, a.pdmConfigFiles(p.dir)...)
+		}
+		for _, out := range outputs[path] {
+			inputs = append(inputs, out.path)
 		}
 		for _, rel := range p.dynamicDeps {
 			inputs = append(inputs, filepath.Join(p.dir, filepath.FromSlash(rel)))
@@ -538,6 +571,12 @@ func (a *Adapter) Load(root string, files []string) ([]ecosystem.Project, []stri
 		}
 		if project.Dependencies == nil {
 			project.Dependencies = []ecosystem.Dependency{}
+		}
+		if out, ok := compiledAlone[path]; ok {
+			project.Lockfile, project.LockIncludes = path, []string{out.pyproject}
+			if out.pip() {
+				project.Tool = "pip-tools"
+			}
 		}
 		inputs := append([]string{path, filepath.Join(filepath.Dir(path), "uv.toml")}, tree.inputs...)
 		if strings.HasSuffix(path, ".in") {

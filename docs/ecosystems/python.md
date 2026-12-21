@@ -22,6 +22,7 @@ lockfile:
 | no lockfile, but a `[tool.pdm]` table with settings other than `build` or `version` | PDM |
 | anything else | pip |
 | a `requirements.in` with a compiled `requirements.txt` beside it | pip-tools, or uv when the file's header shows `uv pip compile` |
+| no lockfile, and a `requirements*.txt` that `pip-compile` compiled from the `pyproject.toml` | pip-tools |
 | a requirements file on its own | pip |
 
 A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
@@ -36,6 +37,13 @@ A lockfile wins over a `[tool.*]` table. Guget does not read Pipenv's
 | Files named by `-r` and `-c` | Whatever their names, as part of the file that includes them. |
 | `uv.lock`, `poetry.lock`, `pdm.lock` | The installed version of each package, which index served it (uv and Poetry record this), and the dependency graph. |
 | A compiled `requirements.txt` beside a `.in` | The pinned versions, the `# via` lines, and the command in its header. |
+| A requirements file `pip-compile` compiled from `pyproject.toml` | The same. Its header names the input, or names none when `pip-compile` took its default (the first of `requirements.in`, `setup.py`, `pyproject.toml`, `setup.cfg` beside it). Output from `setup.py` or `setup.cfg` counts only when the `pyproject.toml` has a `[project]` table. |
+
+A `pyproject.toml` without another lockfile takes its only compiled
+output as its lockfile, or the one that selects no extras. Each other
+output, and every output of a project with `uv.lock`, `poetry.lock`, or
+`pdm.lock`, stays a project of its own: an edit of `pyproject.toml` writes
+it too, and restoring the `pyproject.toml` reruns its command.
 | `uv.toml` | Beside the project and at the workspace root, then `UV_CONFIG_FILE`, the user's (`$XDG_CONFIG_HOME/uv/uv.toml`, or `~/.config/uv/uv.toml`), and the system's (`/etc/xdg/uv/uv.toml`, `/etc/uv/uv.toml`). On Windows, `%APPDATA%\uv\uv.toml` and `%ProgramData%\uv\uv.toml`. |
 | `.netrc` | `NETRC`, else `~/.netrc`, else `~/_netrc`, for every tool. |
 | uv's credentials store | The `credentials.toml` that `uv auth login` writes: in `UV_CREDENTIALS_DIR`, or in `credentials` under uv's data directory (`$XDG_DATA_HOME/uv` or `~/.local/share/uv`; `%APPDATA%\uv` on Windows). uv projects only. |
@@ -478,9 +486,11 @@ refuses a `poetry.lock` the manifest has moved past ("pyproject.toml changed
 significantly since poetry.lock was last generated"). Opening a project
 runs nothing.
 
-A project with requirements files only gets its lockfile update: the
-`pip-compile` or `uv pip compile` command in the compiled file's header.
-Guget reruns it with upgrade options such as `--upgrade` left out, so it
+A project with requirements files only, or a `pyproject.toml` whose
+lockfile is pip-compile output, gets its lockfile update: the
+`pip-compile` or `uv pip compile` command in the compiled file's header,
+run in the folder it ran in, with the input and output as written. Guget
+reruns it with upgrade options such as `--upgrade` left out, so it
 keeps the other pinned versions. It refuses a header that names other files
 or options it does not know, because anyone can edit that text. A
 requirements file Guget found no compile command for has no restore.
@@ -495,7 +505,7 @@ after the edit:
 | `uv.lock` | `uv lock` 0.14, as revision 5 |
 | `poetry.lock` | `poetry lock` 2, keeping the header's Poetry version |
 | `pdm.lock` | `pdm lock --update-reuse` 2, as lock version 4.6.0 |
-| a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file |
+| a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file or `pyproject.toml` |
 
 Guget asks the project's index and runs no tool. An update inside the
 requirement is the tool's own move and changes only the lockfile: `uv lock
@@ -527,9 +537,15 @@ It also leaves lockfiles it does not write:
   `inherit_metadata` alone, locked for several targets, or a change to a
   package locked with extras
 - pip-compile output with hashes, line annotations, or header options
-  other than the input, `--output-file`, and `--resolver=backtracking`, a
-  removal from one that lists packages pip-compile calls unsafe, and
-  `uv pip compile` output
+  other than the input, `--output-file`, `--resolver=backtracking`, and,
+  for `pyproject.toml`, `--extra` and `--all-extras`; a removal from one
+  that lists packages pip-compile calls unsafe, or a move of `pip`,
+  `setuptools`, or `distribute`; and `uv pip compile` output
+- pip-compile output of a `pyproject.toml` whose requirements have
+  extras, markers, or URLs, whose dependencies are dynamic, or that
+  pip-compile reads through the build backend (no `[project]` name, or
+  `setup.py` or `setup.cfg` input). An edit that leaves the `[project]`
+  and `[build-system]` tables as they were leaves such output as it is.
 
 The status line then says why, as in `pdm.lock is left to restore: pdm.lock
 locks for several targets`, and the lockfile stays behind until the

@@ -447,7 +447,11 @@ func ownerDecls(path string, data []byte) ([]decl, error) {
 // that uv, Poetry, or PDM manages gets installCommands instead; one with
 // only requirements files keeps its refresh, since there is no
 // environment guget knows to install into.
+//
+// A pyproject.toml's compiled files that are projects of their own (Load)
+// are refreshed with it: an edit of pyproject.toml leaves them behind too.
 func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep {
+	req.Requested = withCompiledOutputs(req.Projects, req.Requested)
 	if req.Install {
 		return ecosystem.PerProject(req, func(project ecosystem.Project, edited []int) (ecosystem.RestoreStep, bool) {
 			if commands, ok := installCommands(project); ok {
@@ -467,6 +471,23 @@ func (a *Adapter) Restore(req ecosystem.RestoreRequest) []ecosystem.RestoreStep 
 		})
 	}
 	return ecosystem.RestoreLockfiles(req, a.refreshCommands)
+}
+
+// withCompiledOutputs adds to requested the compiled files whose
+// lockfiles resolve a requested project's pyproject.toml too.
+func withCompiledOutputs(projects []ecosystem.Project, requested []int) []int {
+	out := slices.Clone(requested)
+	for _, i := range requested {
+		if i < 0 || i >= len(projects) {
+			continue
+		}
+		for j, q := range projects {
+			if q.Lockfile != "" && q.Lockfile == q.Manifest && slices.Contains(q.LockIncludes, projects[i].Manifest) && !slices.Contains(out, j) {
+				out = append(out, j)
+			}
+		}
+	}
+	return out
 }
 
 // refreshCommands updates the lockfile to the edited manifest while keeping
@@ -494,19 +515,28 @@ func (a *Adapter) refreshCommands(project ecosystem.Project, _ []int) ([]ecosyst
 	case "pdm.lock":
 		return one("pdm", "lock", "--update-reuse")
 	}
-	if !strings.HasSuffix(project.Manifest, ".in") {
-		return nil, false
-	}
 	data, err := os.ReadFile(project.Lockfile)
 	if err != nil {
 		return nil, false
 	}
 	header := parseRequirements(data, func(string) string { return "" }).compile
-	argv, ok := compileCommand(header, project.Manifest, project.Lockfile)
+	manifest := project.Manifest
+	if manifest == project.Lockfile {
+		// A compiled file that is a project of its own: its input is a
+		// pyproject.toml that has another lockfile (Load).
+		run, ok := readCompileRun(header, project.Lockfile)
+		if !ok || !metadataInput(run.input) {
+			return nil, false
+		}
+		manifest = run.input
+	} else if !strings.HasSuffix(manifest, ".in") && !metadataInput(manifest) {
+		return nil, false
+	}
+	dir, argv, ok := compileCommand(header, manifest, project.Lockfile)
 	if !ok {
 		return nil, false
 	}
-	return one(argv...)
+	return []ecosystem.Command{{Dir: dir, Argv: argv}}, true
 }
 
 // compileFlag describes one option guget passes on from a compile header.
@@ -556,7 +586,7 @@ var pipCompileFlags = flagSet(
 	[]string{"--generate-hashes", "--allow-unsafe", "--strip-extras", "--no-strip-extras", "--emit-index-url",
 		"--no-emit-index-url", "--emit-trusted-host", "--no-emit-trusted-host", "--annotate", "--no-annotate",
 		"--header", "--no-header", "--pre", "--emit-options", "--no-emit-options", "--reuse-hashes",
-		"--no-reuse-hashes", "--emit-find-links", "--no-emit-find-links", "--all-extras", "--no-config",
+		"--no-reuse-hashes", "--emit-find-links", "--no-emit-find-links", "--all-extras", "--no-config", "--no-index",
 		"-q", "--quiet", "-v", "--verbose"},
 	map[string]func(string) bool{"--resolver": anyName, "--annotation-style": anyName, "--newline": anyName,
 		"--extra": anyName, "--unsafe-package": anyName, "--index-url": indexURL, "-i": indexURL,
@@ -575,85 +605,16 @@ var uvCompileFlags = flagSet(
 	map[string]bool{"--upgrade": false, "-U": false, "--upgrade-package": true, "-P": true, "--refresh": false},
 )
 
-// compileCommand rebuilds a pip-compile or uv pip compile command from the
-// one a compiled file's header records. Only known options with plain
-// values are kept, upgrade options are dropped, and the input and output
-// are given as absolute paths. ok is false when the header names another
-// input or output, or an option guget does not know: the command is not
-// run as written, since the header is text anyone could have edited.
-func compileCommand(header []string, manifest, lockfile string) ([]string, bool) {
-	var tool []string
-	var flags map[string]compileFlag
-	switch {
-	case len(header) > 0 && header[0] == "pip-compile":
-		tool, flags = []string{"pip-compile"}, pipCompileFlags
-	case len(header) > 2 && header[0] == "uv" && header[1] == "pip" && header[2] == "compile":
-		tool, flags = []string{"uv", "pip", "compile"}, uvCompileFlags
-	default:
-		return nil, false
+// compileCommand is the pip-compile or uv pip compile command a compiled
+// file's header records, to run in dir: the input and output as written,
+// known options with plain values, and no upgrade options. ok is false
+// when the header names another input or output than manifest and
+// lockfile, or an option guget does not know: the command is not run as
+// written, since the header is text anyone could have edited.
+func compileCommand(header []string, manifest, lockfile string) (dir string, argv []string, ok bool) {
+	run, ok := readCompileRun(header, lockfile)
+	if !ok || run.unknown || filepath.Clean(run.input) != filepath.Clean(manifest) {
+		return "", nil, false
 	}
-	base := filepath.Dir(lockfile)
-	same := func(arg, want string) bool {
-		if !filepath.IsAbs(arg) {
-			arg = filepath.Join(base, arg)
-		}
-		return filepath.Clean(arg) == filepath.Clean(want)
-	}
-	argv := append([]string(nil), tool...)
-	inputs := 0
-	args := header[len(tool):]
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "-") {
-			if !same(arg, manifest) {
-				return nil, false
-			}
-			inputs++
-			continue
-		}
-		name, value, hasValue := strings.Cut(arg, "=")
-		if name == "-o" || name == "--output-file" {
-			if !hasValue {
-				if i+1 >= len(args) {
-					return nil, false
-				}
-				i++
-				value = args[i]
-			}
-			if !same(value, lockfile) {
-				return nil, false
-			}
-			continue
-		}
-		f, known := flags[name]
-		if !known {
-			return nil, false
-		}
-		if f.value == nil {
-			if hasValue {
-				return nil, false
-			}
-			if !f.drop {
-				argv = append(argv, name)
-			}
-			continue
-		}
-		if !hasValue {
-			if i+1 >= len(args) {
-				return nil, false
-			}
-			i++
-			value = args[i]
-		}
-		if !f.value(value) {
-			return nil, false
-		}
-		if !f.drop {
-			argv = append(argv, name+"="+value)
-		}
-	}
-	if inputs != 1 {
-		return nil, false
-	}
-	return append(argv, "-o", lockfile, manifest), true
+	return run.dir, run.command(), true
 }

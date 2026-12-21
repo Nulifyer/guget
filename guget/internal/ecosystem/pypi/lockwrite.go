@@ -36,7 +36,8 @@ func (a *Adapter) WritesLock(lockfile string) bool { return writesLock(lockfile)
 func writesLock(lockfile string) bool { return lockFormatOf(lockfile) != nil }
 
 // lockFormatOf is lockfile's writer: by name, or pip-compile's for the
-// .txt file of a pip-tools .in file (Load).
+// .txt file of a pip-tools .in file, or for one compiled from a project's
+// pyproject.toml, setup.py, or setup.cfg (Load).
 func lockFormatOf(lockfile string) lockFormat {
 	base := filepath.Base(lockfile)
 	if write := lockFormats[base]; write != nil {
@@ -44,6 +45,11 @@ func lockFormatOf(lockfile string) lockFormat {
 	}
 	if in := strings.TrimSuffix(lockfile, ".txt") + ".in"; in != lockfile && isRequirementsName(filepath.Base(in)) && fileExists(in) {
 		return writePipCompiled
+	}
+	if filepath.Ext(lockfile) == ".txt" {
+		if run, ok := compiledRun(lockfile); ok && metadataInput(run.input) {
+			return writePipCompiled
+		}
 	}
 	return nil
 }
