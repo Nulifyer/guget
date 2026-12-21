@@ -183,7 +183,12 @@ func parsePoetryLock(data []byte) (*poetryLockFile, string, error) {
 		l.blocks = append(l.blocks, b)
 	}
 	if legacy {
+		seen := map[string]bool{}
 		for _, b := range l.blocks {
+			if seen[b.name] {
+				return nil, "poetry.lock has several versions of " + b.name, nil
+			}
+			seen[b.name] = true
 			if _, ok := l.files[b.name]; !ok {
 				return nil, "poetry.lock has no files for " + b.name, nil
 			}
