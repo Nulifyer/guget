@@ -105,7 +105,9 @@ func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, 
 		doc.LockfilesBehind = slices.DeleteFunc(doc.LockfilesBehind, func(row lockfileBehindRow) bool { return row.Lockfile == lockfile })
 	}
 	// Each lockfile is written from the same changes, none from another's
-	// result: they are worked out at the same time and taken in order.
+	// result, and taken in order. Adapters work at the same time; the
+	// lockfiles of one adapter one after another, since a writer is not
+	// known to be safe to run twice at once on the same adapter.
 	type lockWrite struct {
 		project *ecoProject
 		writer  ecosystem.LockWriter
@@ -124,9 +126,23 @@ func (r *cliRuntime) writeDeferredLocks(ctx context.Context, doc *planDocument, 
 			writes[i] = lockWrite{project: projects[at], writer: writer}
 		}
 	}
-	parallel.For(len(writes), func(i int) {
-		w := &writes[i]
-		if w.writer != nil {
+	var groups [][]int
+	groupOf := map[ecosystem.LockWriter]int{}
+	for i, w := range writes {
+		if w.writer == nil {
+			continue
+		}
+		g, ok := groupOf[w.writer]
+		if !ok {
+			g = len(groups)
+			groupOf[w.writer] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], i)
+	}
+	parallel.For(len(groups), func(g int) {
+		for _, i := range groups[g] {
+			w := &writes[i]
 			lockfile := d.done.lockfiles[i]
 			w.change, w.held, w.left, w.err = writeLockfile(ctx, w.writer, lockfile, changes, d.done.moves[lockfile])
 		}
