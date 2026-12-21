@@ -190,6 +190,16 @@ func bump(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ec
 	}
 }
 
+func override(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
+	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
+		changes, err := a.Override(context.Background(), p, name, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ecosystem.Update{Changes: changes, Lock: []ecosystem.LockMove{{Name: name, Version: version}}}
+	}
+}
+
 func add(name, version string) func(*testing.T, *Adapter, ecosystem.Project) ecosystem.Update {
 	return func(t *testing.T, a *Adapter, p ecosystem.Project) ecosystem.Update {
 		changes, err := a.AddDependency(context.Background(), p, name, version, "")
@@ -238,6 +248,18 @@ var sumScenarios = []sumScenario{
 		name:    "transitive-indirect",
 		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
 		edit:    bump("example.com/b", "v1.1.0"),
+	},
+	{
+		// A fix of a module no go.mod requires: a's tests import t, so
+		// tidy keeps the raised t as an indirect requirement.
+		name:    "override-indirect-line",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0"), "main.go": goFile("main", "example.com/a")},
+		edit:    override("example.com/t", "v1.1.0"),
+	},
+	{
+		name:    "override-indirect-block",
+		project: map[string]string{"go.mod": gomodFile("example.com/m", "1.22", "example.com/a v1.0.0", "example.com/d v1.1.0"), "main.go": goFile("main", "example.com/a", "example.com/d")},
+		edit:    override("example.com/t", "v1.1.0"),
 	},
 	{
 		name:    "add-imported",

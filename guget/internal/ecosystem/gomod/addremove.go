@@ -43,6 +43,18 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	if kind != KindRequire {
 		return nil, fmt.Errorf("Go modules have one kind of requirement, %q; the go command writes // indirect itself", KindRequire)
 	}
+	return addRequirement(project, name, version, false)
+}
+
+// addRequirement plans a new require line for name at version: a direct
+// one where AddDependency puts it, or with indirect, a // indirect line in
+// the last block of indirect requirements, as go get name@version writes a
+// module no package of the main module imports. Without such a statement
+// an indirect one goes where a direct one would.
+func addRequirement(project ecosystem.Project, name, version string, indirect bool) ([]edit.Change, error) {
+	if filepath.Base(project.Manifest) != "go.mod" {
+		return nil, fmt.Errorf("%s declares no requirements; add the module to the go.mod of a module the workspace uses", filepath.Base(project.Manifest))
+	}
 	if err := module.CheckPath(name); err != nil {
 		return nil, fmt.Errorf("%q is not a module path: %v", name, err)
 	}
@@ -79,7 +91,12 @@ func (a *Adapter) AddDependency(_ context.Context, project ecosystem.Project, na
 	}
 
 	tokens := []string{modfile.AutoQuote(name), version}
-	after := addRequire(data, f, tokens)
+	var after []byte
+	if stmt := lastIndirect(f); indirect && stmt != nil {
+		after = addToStatement(data, stmt, append(tokens, "// indirect"), newline(data))
+	} else {
+		after = addRequire(data, f, tokens)
+	}
 	change, err := edit.NewChange(path, data, after)
 	if err != nil {
 		return nil, err
@@ -195,6 +212,39 @@ func addRequire(data []byte, f *modfile.File, tokens []string) []byte {
 		return splice(data, at, at, nl+line+nl)
 	}
 	return appendStatement(data, line, nl)
+}
+
+// lastIndirect is the last require statement of only uncommented
+// // indirect lines, a block or a single line, from go 1.17 on, when the
+// go command keeps them apart; nil when there is none.
+func lastIndirect(f *modfile.File) modfile.Expr {
+	if !separateIndirect(f) {
+		return nil
+	}
+	var last modfile.Expr
+	for _, stmt := range f.Syntax.Stmt {
+		switch stmt := stmt.(type) {
+		case *modfile.Line:
+			if isRequire(stmt.Token) && !hasComments(stmt.Comments) && isIndirect(stmt) {
+				last = stmt
+			}
+		case *modfile.LineBlock:
+			if !isRequire(stmt.Token) || len(stmt.Line) == 0 || hasComments(stmt.Comments) {
+				continue
+			}
+			all := true
+			for _, line := range stmt.Line {
+				if hasComments(line.Comments) || !isIndirect(line) {
+					all = false
+					break
+				}
+			}
+			if all {
+				last = stmt
+			}
+		}
+	}
+	return last
 }
 
 // addToStatement adds a line with tokens to a require block in sorted

@@ -23,7 +23,8 @@ func (a *Adapter) LockMove(ecosystem.Project, string, string) ([]ecosystem.Comma
 
 // Override requires name at version in the project's go.mod, as go get
 // name@version does: it rewrites the module's require line when the
-// go.mod has one, // indirect or not, and adds one otherwise.
+// go.mod has one, // indirect or not, and adds a // indirect one
+// otherwise, among the indirect requirements.
 func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name, version string) ([]edit.Change, error) {
 	for i, d := range project.Dependencies {
 		if d.Name == name && d.VersionOwner == project.Manifest && d.Edit.Supported {
@@ -31,5 +32,5 @@ func (a *Adapter) Override(ctx context.Context, project ecosystem.Project, name,
 			return u.Changes, err
 		}
 	}
-	return a.AddDependency(ctx, project, name, version, KindRequire)
+	return addRequirement(project, name, version, true)
 }

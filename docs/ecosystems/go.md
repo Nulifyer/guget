@@ -333,6 +333,11 @@ to that block instead. The requirements are the same either way.
 code imports it, and `go mod tidy` removes the marker later. Guget writes the
 line `go mod tidy` would leave.
 
+A fix of a module that only other modules require (`guget update MODULE
+--version V`) adds it as `go get` does: with `// indirect`, sorted into the
+last block of `// indirect` requirements. A single `// indirect` line becomes
+a block of two. With neither, the line goes where a direct one would.
+
 Guget refuses to add a module that `go.mod` already requires, directly or
 `// indirect`. Change its version instead. A `go.work` has no requirements;
 add the module to the `go.mod` of a module the workspace uses. Guget also
