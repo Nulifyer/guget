@@ -24,6 +24,24 @@ func pipScenarios() []lockScenario {
 		"six":       {{version: "1.17.0", python: ">=2.7, !=3.0.*, !=3.1.*, <4"}},
 	})
 	two := []map[string][]lockRelease{b, newer}
+	// A new wheel for a version already pinned, and a newer idna.
+	newWheel := stage1(b, nil)
+	newWheel["iniconfig"] = []lockRelease{{version: "2.0.0", wheels: []string{"py3-none-any", "py2-none-any"}}}
+	// A package with extras, and one that asks for another of them.
+	web := stage1(b, map[string][]lockRelease{
+		"web": {{version: "1.0", requires: []string{`idna; extra == "a"`, `certifi; extra == "b"`}}},
+		"app": {{version: "1.0", requires: []string{"web[a]>=1"}}},
+	})
+	webNewer := stage1(web, nil)
+	newer["multi"] = []lockRelease{{version: "1.0", python: ">=3.8", sdist: true,
+		wheels: []string{"cp312-cp312-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "py3-none-any", "cp313-cp313t-macosx_11_0_arm64", "pp310-pypy310_pp73-win_amd64"}}}
+	// A package that requires setuptools, which pip-compile calls unsafe.
+	tool := stage1(b, map[string][]lockRelease{
+		"tool":       {{version: "1.0", requires: []string{"setuptools>=40"}}},
+		"setuptools": {{version: "75.1.0", python: ">=3.8"}},
+	})
+	toolNewer := stage1(tool, map[string][]lockRelease{"idna": {{version: "3.8", day: 70}}})
+	hashes := []string{"--generate-hashes"}
 	in := "requirements.in"
 	pin := func(name, v string) []ecosystem.LockMove { return []ecosystem.LockMove{{Name: name, Version: v}} }
 	return []lockScenario{
@@ -50,7 +68,43 @@ func pipScenarios() []lockScenario {
 		{name: "pip-compile remove one another package needs", stages: two, input: in, manifest: pipIn("rich>=13", "markdown-it-py>=3"), after: pipIn("rich>=13")},
 		{name: "pip-compile remove the last dependency", stages: two, input: in, manifest: pipIn("certifi"), after: pipIn()},
 		{name: "pip-compile with hashes", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
-			compile: []string{"--generate-hashes"}, moves: pin("idna", "3.8"), refuse: "requirements.txt has hashes, which guget does not write"},
+			compile: []string{"--generate-hashes"}, moves: pin("idna", "3.8")},
+		{name: "pip-compile with hashes add a package with many files", stages: two, input: in, manifest: pipIn("idna"), after: pipIn("idna", "multi"),
+			compile: hashes, moves: pin("multi", "1.0")},
+		{name: "pip-compile with hashes and a new file for a pinned version", stages: []map[string][]lockRelease{b, newWheel}, input: in,
+			manifest: pipIn("iniconfig", "idna>=3.6,<3.7"), after: pipIn("iniconfig", "idna>=3.7"), compile: hashes, moves: pin("idna", "3.7")},
+		{name: "pip-compile with hashes remove a dependency", stages: two, input: in, manifest: pipIn("requests>=2", "rich>=13"), after: pipIn("rich>=13"),
+			compile: hashes},
+		{name: "pip-compile with hashes and extras", stages: two, input: in, manifest: pipIn("requests[socks]>=2", "idna>=3.6,<3.8"),
+			after: pipIn("requests[socks]>=2", "idna>=3.8"), compile: hashes, moves: pin("idna", "3.8")},
+		{name: "pip-compile with hashes and a constraint on a transitive package", stages: two, input: in, manifest: pipIn("requests>=2"),
+			after: pipIn("requests>=2", "idna>=3.7"), compile: hashes, moves: pin("idna", "3.7")},
+		{name: "pip-compile edit beside an extras pin", stages: two, input: in, manifest: pipIn("requests[socks]>=2", "idna>=3.6,<3.8"),
+			after: pipIn("requests[socks]>=2", "idna>=3.8"), moves: pin("idna", "3.8")},
+		{name: "pip-compile edit an extras pin", stages: two, input: in, manifest: pipIn("requests[socks]>=2,<2.31"),
+			after: pipIn("requests[socks]>=2.31"), moves: pin("requests", "2.31.0")},
+		{name: "pip-compile add with extras", stages: two, input: in, manifest: pipIn("idna"), after: pipIn("idna", "requests[socks]>=2"),
+			refuse: "requirements.txt needs a full resolution: requests is asked for with extras"},
+		{name: "pip-compile ask for extras", stages: two, input: in, manifest: pipIn("requests>=2"), after: pipIn("requests[socks]>=2"),
+			refuse: "requirements.txt needs a full resolution: requests is asked for with other extras"},
+		{name: "pip-compile remove a requirement with extras", stages: two, input: in, manifest: pipIn("requests[socks]>=2", "rich>=13"),
+			after: pipIn("rich>=13")},
+		{name: "pip-compile extras from a dependency", stages: []map[string][]lockRelease{web, webNewer}, input: in,
+			manifest: pipIn("web[B]", "app", "packaging>=23,<24"), after: pipIn("web[B]", "app", "packaging>=24"), moves: pin("packaging", "24.0")},
+		{name: "pip-compile remove the package that asks for extras", stages: []map[string][]lockRelease{web, webNewer}, input: in,
+			manifest: pipIn("web", "app"), after: pipIn("web"), refuse: "requirements.txt needs a full resolution: web is pinned with extras"},
+		{name: "pip-compile edit a package named twice", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8", "rich>=13", "IDNA>=3.6"),
+			after: pipIn("idna>=3.8,<4", "rich>=13", "IDNA>=3.6"), moves: pin("idna", "3.8")},
+		{name: "pip-compile edit beside a package named twice", stages: two, input: in, manifest: pipIn("certifi", "idna>=3.6,<3.8", "certifi"),
+			after: pipIn("certifi", "idna>=3.8,<4", "certifi"), moves: pin("idna", "3.8")},
+		{name: "pip-compile with hashes and an unsafe package", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
+			manifest: pipIn("tool", "idna>=3.6,<3.8"), after: pipIn("tool", "idna>=3.8"), compile: hashes, moves: pin("idna", "3.8")},
+		{name: "pip-compile with hashes and setuptools asked for", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
+			manifest: pipIn("setuptools", "idna>=3.6,<3.8"), after: pipIn("setuptools", "idna>=3.8"), compile: hashes, moves: pin("idna", "3.8")},
+		{name: "pip-compile with setuptools asked for", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
+			manifest: pipIn("setuptools", "idna>=3.6,<3.8"), after: pipIn("setuptools", "idna>=3.8"), moves: pin("idna", "3.8")},
+		{name: "pip-compile remove setuptools", stages: []map[string][]lockRelease{tool, toolNewer}, input: in,
+			manifest: pipIn("setuptools", "idna"), after: pipIn("idna"), refuse: "pip-compile lists setuptools as an unsafe package"},
 		{name: "pip-compile line annotations", stages: two, input: in, manifest: pipIn("idna>=3.6,<3.8"), after: pipIn("idna>=3.8,<4"),
 			compile: []string{"--annotation-style=line"}, moves: pin("idna", "3.8"), refuse: "requirements.txt was compiled with options guget does not write"},
 	}
@@ -117,16 +171,14 @@ func pyprojectScenarios() []lockScenario {
 			manifest: pipProject([]string{"rich>=13"}, `dev = ["idna>=3.6,<3.8"]`, `docs = ["idna"]`),
 			after:    pipProject([]string{"rich>=13"}, `dev = ["idna>=3.8"]`, `docs = ["idna"]`), moves: pin("idna", "3.8")},
 		{name: "pyproject with an extras requirement", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", "requests[socks]>=2"}),
-			after: pipProject([]string{"idna>=3.8,<4", "requests[socks]>=2"}), moves: pin("idna", "3.8"),
-			refuse: "requirements.txt has entries guget does not write"},
+			after: pipProject([]string{"idna>=3.8,<4", "requests[socks]>=2"}), moves: pin("idna", "3.8")},
 		{name: "pyproject with a marker", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6,<3.8", `tomli; python_version < '3.11'`}),
 			after: pipProject([]string{"idna>=3.8,<4", `tomli; python_version < '3.11'`}), moves: pin("idna", "3.8"),
 			refuse: "pyproject.toml has requirements guget does not compile"},
 		{name: "pyproject add setuptools", stages: two, input: py, manifest: pipProject([]string{"idna>=3.6"}),
 			after: pipProject([]string{"idna>=3.6", "setuptools"}), refuse: "pip-compile lists setuptools as an unsafe package"},
 		{name: "pyproject with hashes", stages: two, input: py, compile: []string{"--generate-hashes"},
-			manifest: pipProject([]string{"idna>=3.6,<3.8"}), after: pipProject([]string{"idna>=3.8,<4"}), moves: pin("idna", "3.8"),
-			refuse: "requirements.txt has hashes, which guget does not write"},
+			manifest: pipProject([]string{"idna>=3.6,<3.8"}), after: pipProject([]string{"idna>=3.8,<4"}), moves: pin("idna", "3.8")},
 	}
 }
 

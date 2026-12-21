@@ -538,13 +538,18 @@ It also leaves lockfiles it does not write:
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
   `inherit_metadata` alone, locked for several targets, or a change to a
   package locked with extras
-- pip-compile output with hashes, line annotations, or header options
-  other than the input, `--output-file`, `--resolver=backtracking`, and,
-  for `pyproject.toml`, `--extra` and `--all-extras`; a removal from one
-  that lists packages pip-compile calls unsafe, or a move of `pip`,
-  `setuptools`, or `distribute`; and `uv pip compile` output
+- pip-compile output with line annotations, or header options other than
+  the input, `--output-file`, `--resolver=backtracking`,
+  `--generate-hashes`, and, for `pyproject.toml`, `--extra` and
+  `--all-extras`; a removal from one that lists packages pip-compile calls
+  unsafe, or a move of `pip`, `setuptools`, or `distribute`; and `uv pip
+  compile` output
+- in pip-compile output, a package added with extras, a change to the
+  extras a package is asked for, a removal that leaves a package pinned
+  with extras, and, with hashes, a new pin whose files guget cannot list
+  as pip does (a local version, files for other Pythons, no sha256)
 - pip-compile output of a `pyproject.toml` whose requirements have
-  extras, markers, or URLs, whose dependencies are dynamic, or that
+  markers or URLs, whose dependencies are dynamic, or that
   pip-compile reads through the build backend (no `[project]` name, or
   `setup.py` or `setup.cfg` input). An edit that leaves the `[project]`
   and `[build-system]` tables as they were leaves such output as it is.

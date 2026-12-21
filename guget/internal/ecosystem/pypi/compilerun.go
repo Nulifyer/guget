@@ -389,7 +389,7 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 	for _, e := range extras {
 		selected[normalize(e)] = true
 	}
-	in = &pipInput{reqs: map[string]string{}, names: map[string]string{}}
+	in = newPipInput()
 	add := func(list any) string {
 		items, ok := list.([]any)
 		if list != nil && !ok {
@@ -401,17 +401,10 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 				return "pyproject.toml has requirements guget does not compile"
 			}
 			r, err := parseRequirement(s)
-			if err != nil || r.url != "" || len(r.extras) > 0 || strings.TrimSpace(r.marker) != "" || normalize(r.name) == normalize(name) {
+			if err != nil || r.url != "" || strings.TrimSpace(r.marker) != "" || normalize(r.name) == normalize(name) {
 				return "pyproject.toml has requirements guget does not compile"
 			}
-			// pip-compile combines the requirements on one package, from
-			// the dependencies and the extras selected, into one.
-			key := normalize(r.name)
-			if old, dup := in.reqs[key]; dup {
-				in.reqs[key] = strings.Join(append(nonEmpty(old), nonEmpty(r.spec)...), ",")
-				continue
-			}
-			in.reqs[key], in.names[key] = r.spec, r.name
+			in.add(r) // with those of the dependencies and other extras
 		}
 		return ""
 	}
