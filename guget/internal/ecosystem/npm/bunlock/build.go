@@ -27,6 +27,9 @@ type Input struct {
 	// Release is the bun release to write as, "1.3" or "1.4" (also 1.5);
 	// empty takes it from package.json's packageManager or the lockfile.
 	Release string
+	// rehoist hoists and writes the lockfile even when the manifests
+	// did not change it, to check the hoister against bun's own output.
+	rehoist bool
 }
 
 // release is a bun line whose resolver and writer the builder follows.
@@ -75,9 +78,15 @@ type node struct {
 	// optRes are the packages bun.lock's path walk gives an optional
 	// peer, which res leaves out, by dependency index.
 	optRes map[int]*node
+	// optLast is the walk from the package's last key that finds one,
+	// which bun 1.3 binds an optional peer to.
+	optLast map[int]*node
 	// split marks peers whose path walk differs from key to key; bun
 	// keeps one binding for them (bindPeers).
-	split  map[int]bool
+	split map[int]bool
+	// last is what the walk from the package's last key gives a split
+	// peer, which bun 1.3 keeps.
+	last   map[int]*node
 	loaded bool
 	semver npmsemver.Version
 }
@@ -101,6 +110,11 @@ type graph struct {
 	overrides map[string]string
 	// appended counts the packages resolved in this build.
 	appended []*node
+	// held are the packages a dependency other than a weak peer reached
+	// as the lockfile loaded (bun 1.4).
+	held map[*node]bool
+	// alive are the packages bun's clean keeps (bun 1.4); nil before it.
+	alive map[*node]bool
 }
 
 func (g *graph) index(n *node) {
@@ -218,6 +232,10 @@ func load(l *Lockfile) (*graph, error) {
 					if n.optRes[i] == nil {
 						n.optRes[i] = t
 					}
+					if n.optLast == nil {
+						n.optLast = map[int]*node{}
+					}
+					n.optLast[i] = t
 				}
 				continue
 			}
@@ -249,6 +267,12 @@ func load(l *Lockfile) (*graph, error) {
 				n.split = map[int]bool{}
 			}
 			n.split[i] = true
+		}
+		for i := range n.split {
+			if n.last == nil {
+				n.last = map[int]*node{}
+			}
+			n.last[i] = res[i]
 		}
 		return nil
 	}
@@ -340,6 +364,7 @@ func (n *node) label() string {
 func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 	var deps []Dep
 	seen := map[string]bool{}
+	seenPeer, seenDev, seenOptional := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, g := range groupKeys {
 		obj := o.Obj(g.key)
 		if o.Has(g.key) && obj == nil {
@@ -353,15 +378,52 @@ func manifestDeps(o *arbor.Object, what string, root bool) ([]Dep, error) {
 			if !ok {
 				return nil, unsupported("%s %s.%s is not a string", what, g.key, k)
 			}
-			if seen[k] {
+			// bun keeps a name in dependencies and devDependencies, or
+			// in one of them and peerDependencies, as two dependencies.
+			in := seen
+			switch g.b {
+			case Peer:
+				in = seenPeer
+			case Dev:
+				in = seenDev
+			}
+			if in[k] || (g.b == Optional || seenOptional[k]) && (seen[k] || seenDev[k]) {
 				return nil, unsupported("%s lists %s in two groups", what, k)
 			}
-			seen[k] = true
+			in[k] = true
+			if g.b == Optional {
+				seenOptional[k] = true
+			}
 			deps = append(deps, Dep{Name: k, Range: s, Behavior: g.b})
 		}
 	}
-	if meta := o.Obj("peerDependenciesMeta"); meta != nil && meta.Len() > 0 {
-		return nil, unsupported("%s has peerDependenciesMeta", what)
+	if o.Has("peerDependenciesMeta") {
+		meta := o.Obj("peerDependenciesMeta")
+		if meta == nil {
+			return nil, unsupported("%s peerDependenciesMeta is not an object", what)
+		}
+		for _, k := range meta.Keys() {
+			m := meta.Obj(k)
+			if m == nil || !seenPeer[k] {
+				return nil, unsupported("%s has peerDependenciesMeta for %s", what, k)
+			}
+			for _, f := range m.Keys() {
+				if f != "optional" {
+					return nil, unsupported("%s peerDependenciesMeta %s has %s", what, k, f)
+				}
+			}
+			switch m.Get("optional") {
+			case true:
+				for i := range deps {
+					if deps[i].Name == k && deps[i].Behavior == Peer {
+						deps[i].Behavior |= Optional
+					}
+				}
+			case false, nil:
+			default:
+				return nil, unsupported("%s peerDependenciesMeta %s.optional is not a boolean", what, k)
+			}
+		}
 	}
 	if !root {
 		for _, k := range []string{"overrides", "resolutions"} {
@@ -772,7 +834,21 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		return nil, err
 	}
 	g.reg, g.rel = reg, rel
-	if n := g.unreachable(); n != nil {
+	if rel == bun14 {
+		g.loadPeers14()
+	} else {
+		// bun 1.3 binds each dependency by the walk from the package's
+		// last key.
+		for _, n := range g.all() {
+			for i, t := range n.last {
+				n.res[i] = t
+			}
+			for i, t := range n.optLast {
+				n.res[i] = t
+			}
+		}
+	}
+	if n := g.unreachable(); rel == bun13 && n != nil {
 		return nil, unsupported("bun.lock keeps %s, which only an optional peer reaches", n.label())
 	}
 
@@ -854,11 +930,11 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		old := map[string]Dep{}
 		oldRes := map[string]*node{}
 		for i, d := range p.n.deps {
-			old[d.Name], oldRes[d.Name] = d, p.n.res[i]
+			old[depKey(d)], oldRes[depKey(d)] = d, p.n.res[i]
 		}
 		for _, d := range p.deps {
-			was, ok := old[d.Name]
-			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || g.outOfRange(oldRes[d.Name], d) {
+			was, ok := old[depKey(d)]
+			if !ok || was.Behavior != d.Behavior || was.Range != d.Range || g.outOfRange(oldRes[depKey(d)], d) {
 				direct = append(direct, d)
 			}
 		}
@@ -874,12 +950,12 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 				workspaceRes = append(workspaceRes, p.n.res[i])
 				continue
 			}
-			old[d.Name] = before{d, p.n.res[i]}
+			old[depKey(d)] = before{d, p.n.res[i]}
 		}
 		var deps []Dep
 		var res []*node
 		for _, d := range p.deps {
-			was, ok := old[d.Name]
+			was, ok := old[depKey(d)]
 			if ok && was.d.Behavior == d.Behavior && was.d.Range == d.Range && !g.outOfRange(was.n, d) {
 				deps = append(deps, d)
 				res = append(res, was.n)
@@ -922,7 +998,7 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 		p.n.res = append(workspaceRes, res...)
 		p.ws.Deps = deps
 	}
-	if !changed {
+	if !changed && !in.rehoist {
 		return &Result{Lockfile: in.Lock, Held: held(g, in.Pins)}, nil
 	}
 
@@ -987,6 +1063,9 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 			}
 		}
 	}
+	if rel == bun14 {
+		g.clean14()
+	}
 	if err := g.bindPeers(); err != nil {
 		return nil, err
 	}
@@ -999,12 +1078,20 @@ func build(ctx context.Context, reg Registry, in Input, rel release) (*Result, e
 	if err != nil {
 		return nil, err
 	}
-	if err := g.checkPeers(out, h.peerRows); err != nil {
+	if rel == bun14 {
+		if err := g.checkPeers14(); err != nil {
+			return nil, err
+		}
+	} else if err := g.checkPeers(out, h.peerRows); err != nil {
 		return nil, err
 	}
 	if rel == bun13 {
 		if err := g.checkOptionalPeerTargets(out); err != nil {
 			return nil, err
+		}
+		// bun 1.3 neither reads nor writes these.
+		for _, p := range out.Packages {
+			p.Info.HasInstallScript, p.Info.Libc = false, 0
 		}
 	}
 	out.Trusted = trust.found(h, rel)
@@ -1137,9 +1224,6 @@ func (g *graph) bindPeers() error {
 			if d.Behavior.isOptionalPeer() {
 				continue
 			}
-			if g.rel == bun13 && n.split[i] {
-				return unsupported("bun 1.3 binds %s's peer %s to one of its copies", n.label(), d.Name)
-			}
 			if g.rel == bun13 && n.res[i] != nil {
 				continue
 			}
@@ -1166,6 +1250,9 @@ func (g *graph) highestSatisfying(d Dep) *node {
 	// A pre-release satisfies a range that names one of its version, as
 	// in node-semver.
 	for _, c := range g.byName[d.Name] {
+		if g.alive != nil && !g.alive[c] {
+			continue
+		}
 		if r.Satisfies(c.semver) {
 			return c
 		}
@@ -1173,71 +1260,41 @@ func (g *graph) highestSatisfying(d Dep) *node {
 	return nil
 }
 
-// checkPeers refuses a lockfile where a peer's name has a copy other
-// than one at the top of node_modules. With that one copy, every peer
-// on the name binds to it, in range or not, and bun places packages as
-// if they had no peers; with more, which copy a package keeps decides
-// where it goes.
+// checkPeers refuses, for bun 1.3, what the builder cannot write as bun
+// 1.3 does: a peer bound to a workspace; a peer of a package no copy
+// above its key serves, which bun 1.3 prints as optional; and a new
+// package's peer placed for itself, whose version bun chose.
 func (g *graph) checkPeers(l *Lockfile, peerRows []row) error {
-	// Copies count within a bundle, which hoists apart from the rest:
-	// by scope (the bundler's key, or "" for the top) and name.
-	copies := map[[2]string][]string{}
+	keys := map[string]*node{}
 	for _, key := range l.Keys {
-		k := [2]string{bundleScope(l, key), l.Packages[key].Name}
-		copies[k] = append(copies[k], key)
+		keys[key] = g.byID[l.Packages[key].id()]
 	}
-	check := func(n *node, scope string) error {
-		top := ""
-		if scope != "" {
-			top = scope + "/"
+	for _, n := range g.live() {
+		for i, d := range n.deps {
+			if d.Behavior&Peer != 0 && n.res[i] != nil && n.res[i].pkg != nil && n.res[i].pkg.Workspace {
+				return unsupported("%s's peer %s is a workspace", n.label(), d.Name)
+			}
 		}
+	}
+	for _, key := range l.Keys {
+		n := keys[key]
 		for _, d := range n.deps {
-			if d.Behavior&Peer == 0 {
-				continue
+			if d.Behavior&Peer != 0 && !d.Behavior.isOptionalPeer() && lookup(keys, key, d.Name) == nil {
+				return unsupported("bun 1.3 lists %s's peer %s as optional", n.label(), d.Name)
 			}
-			keys := copies[[2]string{scope, d.Name}]
-			if len(keys) == 0 && d.Behavior.isOptionalPeer() {
-				continue
-			}
-			if len(keys) != 1 || keys[0] != top+d.Name || l.Packages[keys[0]].Workspace {
-				return unsupported("%s's peer %s has %d copies", n.label(), d.Name, len(keys))
-			}
-		}
-		return nil
-	}
-	if err := check(g.root, ""); err != nil {
-		return err
-	}
-	for _, m := range g.memberList() {
-		if err := check(m, ""); err != nil {
-			return err
 		}
 	}
 	// The packages a dependency other than a peer reaches.
 	regular := map[*Package]bool{}
-	mark := func(n *node) {
+	for _, n := range g.live() {
 		for i, d := range n.deps {
 			if d.Behavior&Peer == 0 && n.res[i] != nil && n.res[i].pkg != nil {
 				regular[n.res[i].pkg] = true
 			}
 		}
 	}
-	mark(g.root)
-	for _, m := range g.memberList() {
-		mark(m)
-	}
-	for _, key := range l.Keys {
-		n := g.byID[l.Packages[key].id()]
-		if err := check(n, bundleScope(l, key)); err != nil {
-			return err
-		}
-		mark(n)
-	}
-	// Under bun 1.3, a new package's peer placed for itself has the
-	// version bun resolved it to, which guget knows only when another
-	// dependency reaches it too.
 	for _, r := range peerRows {
-		if g.rel == bun13 && !r.owner.loaded && !regular[r.target().pkg] {
+		if !r.owner.loaded && !regular[r.target().pkg] {
 			return unsupported("%s's peer %s is installed for the peer alone", r.owner.label(), r.dep().Name)
 		}
 	}
@@ -1299,4 +1356,16 @@ func sameJSON(a, b any) bool {
 		return a == nil && b == nil
 	}
 	return string(arbor.Stringify(a, nil, arbor.Format{})) == string(arbor.Stringify(b, nil, arbor.Format{}))
+}
+
+// depKey tells a project's dependencies apart: by name, and by group
+// where dependencies, devDependencies, and peerDependencies share a name.
+func depKey(d Dep) string {
+	switch {
+	case d.Behavior&Peer != 0:
+		return d.Name + "\x00peer"
+	case d.Behavior&Dev != 0:
+		return d.Name + "\x00dev"
+	}
+	return d.Name
 }

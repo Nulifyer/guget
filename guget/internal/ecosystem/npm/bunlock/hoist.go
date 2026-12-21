@@ -176,13 +176,21 @@ func (h *hoister) hoist(self int, r row, owner *node, asDefined bool, hoistRoot 
 // fills out's packages in bun's order: by folder depth and path, then by
 // name.
 func (g *graph) hoist(out *Lockfile) (*hoister, error) {
-	h := &hoister{root: g.root}
-	h.subtree(-1, nil, 0)
-	for len(h.queue) > 0 {
-		f := h.queue[0]
-		h.queue = h.queue[1:]
-		r := f.row
-		h.subtree(f.tree, &r, f.hoistRoot)
+	var h *hoister
+	if g.rel == bun14 {
+		var err error
+		if h, err = g.hoist14(); err != nil {
+			return nil, err
+		}
+	} else {
+		h = &hoister{root: g.root}
+		h.subtree(-1, nil, 0)
+		for len(h.queue) > 0 {
+			f := h.queue[0]
+			h.queue = h.queue[1:]
+			r := f.row
+			h.subtree(f.tree, &r, f.hoistRoot)
+		}
 	}
 	trees := slices.Clone(h.trees)
 	slices.SortStableFunc(trees, func(a, b *tree) int {
@@ -195,6 +203,10 @@ func (g *graph) hoist(out *Lockfile) (*hoister, error) {
 		rows := slices.Clone(t.rows)
 		slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.dep().Name, b.dep().Name) })
 		for _, r := range rows {
+			if r.target() == nil {
+				// A peer that never resolved.
+				continue
+			}
 			key := r.dep().Name
 			if t.path != "" {
 				key = t.path + "/" + key

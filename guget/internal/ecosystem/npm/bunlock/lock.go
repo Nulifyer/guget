@@ -52,9 +52,17 @@ func cmpBehavior(l, r Behavior) int {
 	if l == r {
 		return 0
 	}
+	// An optional peer orders with the peers, not the optional
+	// dependencies.
+	has := func(b, bit Behavior) bool {
+		if bit == Optional {
+			return b&Optional != 0 && b&Peer == 0
+		}
+		return b&bit != 0
+	}
 	for _, bit := range []Behavior{Workspace, Dev, Optional, Prod, Peer} {
-		if (l&bit != 0) != (r&bit != 0) {
-			if l&bit != 0 {
+		if has(l, bit) != has(r, bit) {
+			if has(l, bit) {
 				return -1
 			}
 			return 1

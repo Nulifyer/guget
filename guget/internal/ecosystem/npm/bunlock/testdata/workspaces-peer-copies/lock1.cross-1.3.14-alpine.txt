@@ -1,0 +1,45 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+      "dependencies": {
+        "host": "^1.0.0",
+      },
+    },
+    "packages/one": {
+      "name": "one",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.1.0",
+        "host": "^2.0.0",
+        "plugin": "^1.0.0",
+      },
+    },
+    "packages/two": {
+      "name": "two",
+      "version": "1.0.0",
+      "dependencies": {
+        "plugin": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.1.0", "http://registry.test/a/-/a-1.1.0.tgz", {}, "sha512-EbgsGONmWY3y7Ko7HQkGRS1fGTGmFsgsrSpFbi6svlNAXyfenBLkmCd9Hd3fUbQHZ4oRu2mvM5gabdJwUdAx+A=="],
+
+    "host": ["host@1.0.0", "http://registry.test/host/-/host-1.0.0.tgz", { "dependencies": { "util": "^1.0.0" } }, "sha512-Y7D4Md5f/aKseFgs3/rddNyS+bsPlD5K3680XX+UAia6ikYgomAvJy69elfH1SM1rgEBHuIibXHpgHlQwLVv5g=="],
+
+    "one": ["one@workspace:packages/one"],
+
+    "plugin": ["plugin@1.0.0", "http://registry.test/plugin/-/plugin-1.0.0.tgz", { "dependencies": { "util": "^1.0.0" }, "peerDependencies": { "host": ">=1.0.0" } }, "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg=="],
+
+    "two": ["two@workspace:packages/two"],
+
+    "util": ["util@1.0.0", "http://registry.test/util/-/util-1.0.0.tgz", {}, "sha512-9eMcwq1BOORoToSHcFn+Y4kW1k38jYO7nYG/Z70A5WwMPhP845eZDptIUaq6UWklhxcRPU3Cj3LlcSb8kYM/2g=="],
+
+    "one/host": ["host@2.0.0", "http://registry.test/host/-/host-2.0.0.tgz", { "dependencies": { "util": "^2.0.0" } }, "sha512-X1FLZCawIazwQdXjjHxDaAK/0o+snpPsTjdyhXajfzQTCITlWTuwVcJZXFBHRd5blQCnY4ZemmWUQnHhBjMmGA=="],
+
+    "one/host/util": ["util@2.0.0", "http://registry.test/util/-/util-2.0.0.tgz", {}, "sha512-8YEcVFE8ZLT8vFm1nq7ar+g9GsAxI4UD+EX8aZjt4fC5L+o3TXuAriI1Z5znGYVGyRXATh68yYtqYl3yMaC05g=="],
+  }
+}

@@ -618,13 +618,15 @@ does. Without one, a version 2 `bun.lock` is bun 1.4's, and a version 1
 lockfile is written only when both releases write the same. Guget leaves
 `bun.lock` to the restore for:
 
-- a peer whose name has more than one copy in the tree, or none for a new
-  package's peer;
+- a peer bound to a workspace, or one bun would install because no copy
+  in the tree fits it;
+- under bun 1.3, a peer the package's folder does not reach, which bun 1.3
+  lists as optional, a new package's peer installed for the peer alone, and
+  a package that only an optional peer keeps in `bun.lock`;
 - an optional peer dependency that `package.json` adds or changes;
 - overrides other than a package name to a version range, overrides of a
   peer, and overrides that `package.json` changes;
 - patches, catalogs, or bundled dependencies in `package.json`;
-- a package that only an optional peer keeps in `bun.lock`;
 - a package that bundles only some of its dependencies, or bundles a peer;
 - git, file, or tarball dependencies;
 - a release-age gate that holds a version back;

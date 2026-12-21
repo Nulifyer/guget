@@ -1,0 +1,32 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "a": "^1.0.0",
+        "host": "^1.0.0",
+        "plugin": "^1.0.0",
+        "tool": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@1.0.0", "http://registry.test/a/-/a-1.0.0.tgz", {}, "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg=="],
+
+    "host": ["host@1.0.0", "http://registry.test/host/-/host-1.0.0.tgz", { "dependencies": { "util": "^1.0.0" } }, "sha512-Y7D4Md5f/aKseFgs3/rddNyS+bsPlD5K3680XX+UAia6ikYgomAvJy69elfH1SM1rgEBHuIibXHpgHlQwLVv5g=="],
+
+    "plugin": ["plugin@1.0.0", "http://registry.test/plugin/-/plugin-1.0.0.tgz", { "dependencies": { "util": "^1.0.0" }, "peerDependencies": { "host": "^2.0.0" } }, "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg=="],
+
+    "tool": ["tool@1.0.0", "http://registry.test/tool/-/tool-1.0.0.tgz", { "dependencies": { "host": "^2.0.0", "plugin": "^1.0.0" } }, "sha512-IMbHKrLOx8BBnU5Sxjg2Uuh7WfGuxBas9eUf//mf5oCzY1a+6q1hP9trMolE1fgen2Utq7Gp6vF1QODJEQ0MHQ=="],
+
+    "util": ["util@1.0.0", "http://registry.test/util/-/util-1.0.0.tgz", {}, "sha512-9eMcwq1BOORoToSHcFn+Y4kW1k38jYO7nYG/Z70A5WwMPhP845eZDptIUaq6UWklhxcRPU3Cj3LlcSb8kYM/2g=="],
+
+    "tool/host": ["host@2.0.0", "http://registry.test/host/-/host-2.0.0.tgz", { "dependencies": { "util": "^2.0.0" } }, "sha512-X1FLZCawIazwQdXjjHxDaAK/0o+snpPsTjdyhXajfzQTCITlWTuwVcJZXFBHRd5blQCnY4ZemmWUQnHhBjMmGA=="],
+
+    "tool/plugin": ["plugin@1.0.0", "http://registry.test/plugin/-/plugin-1.0.0.tgz", { "dependencies": { "util": "^1.0.0" }, "peerDependencies": { "host": "^2.0.0" } }, "sha512-EFB2y2ohvCTlL9sbLCoufc5hmXKEXBBSWe5QOo51pN0C9iBeM/UC09eOO6oe/dl0ZJ0Vf4wvXF06nQJoQ0g1Xg=="],
+
+    "tool/host/util": ["util@2.0.0", "http://registry.test/util/-/util-2.0.0.tgz", {}, "sha512-8YEcVFE8ZLT8vFm1nq7ar+g9GsAxI4UD+EX8aZjt4fC5L+o3TXuAriI1Z5znGYVGyRXATh68yYtqYl3yMaC05g=="],
+  }
+}

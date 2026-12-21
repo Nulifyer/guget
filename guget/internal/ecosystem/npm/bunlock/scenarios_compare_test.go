@@ -125,7 +125,10 @@ func TestScenariosMatchBun(t *testing.T) {
 					t.Fatalf("%s: %v", rec.tag, err)
 				}
 				if refused != "" {
-					t.Fatalf("%s: wrote a lockfile, want refusal %q", rec.tag, refused)
+					if string(res.Lockfile) == rec.lock1 {
+						t.Fatalf("%s: wrote bun's lockfile, want refusal %q", rec.tag, refused)
+					}
+					t.Fatalf("%s: wrote a lockfile, want refusal %q:\n%s", rec.tag, refused, lineDiff(rec.lock1, string(res.Lockfile)))
 				}
 				if string(res.Lockfile) != rec.lock1 {
 					t.Errorf("%s: differs from bun:\n%s", rec.tag, lineDiff(rec.lock1, string(res.Lockfile)))
