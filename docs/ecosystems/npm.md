@@ -552,7 +552,12 @@ Guget leaves `package-lock.json` to the restore when:
 - its `lockfileVersion` is 1;
 - a dependency from git, a tarball URL, or a directory has to be resolved
   again;
-- `overrides` nest, or a workspace is not in the lockfile yet;
+- npm's order would decide which `overrides` apply to a package (two
+  nested rules reach it), or an `overrides` key has a range npm cannot
+  compare;
+- an override changes a root dependency (npm's `EOVERRIDE`);
+- `.npmrc` sets `legacy-peer-deps`;
+- a workspace is not in the lockfile yet;
 - a registry does not answer, or npm would refuse the tree (`ERESOLVE`).
 
 Guget writes `pnpm-lock.yaml` version 9.0 for projects that pin pnpm 10 or

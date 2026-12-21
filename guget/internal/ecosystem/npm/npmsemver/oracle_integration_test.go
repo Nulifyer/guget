@@ -19,7 +19,7 @@ const oracleScript = `
 const fs = require('fs')
 const semver = require(process.argv[4])
 const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-const out = { semverVersion: require(process.argv[4] + '/package.json').version, ranges: [], loose: [], clean: [], compare: [] }
+const out = { semverVersion: require(process.argv[4] + '/package.json').version, ranges: [], loose: [], clean: [], compare: [], intersects: [] }
 const evaluate = (r, opts) => {
   let range = null
   try { range = new semver.Range(r, opts).range } catch (e) {}
@@ -39,6 +39,9 @@ for (const v of input.cleanInputs) out.clean.push(semver.clean(v))
 for (const a of input.versions) {
   out.compare.push(input.versions.map(b => ({ '-1': '<', '0': '=', '1': '>' })[semver.compare(a, b)]).join(''))
 }
+for (const a of input.intersectRanges) {
+  out.intersects.push(input.intersectRanges.map(b => semver.intersects(a, b) ? '1' : '0').join(''))
+}
 fs.writeFileSync(process.argv[3], JSON.stringify(out))
 `
 
@@ -46,6 +49,8 @@ type oracleCorpus struct {
 	Ranges      []string `json:"ranges"`
 	Versions    []string `json:"versions"`
 	CleanInputs []string `json:"cleanInputs"`
+	// IntersectRanges are valid strict ranges, compared pairwise.
+	IntersectRanges []string `json:"intersectRanges"`
 }
 
 type oracleRange struct {
@@ -61,6 +66,7 @@ type oracleResult struct {
 	Loose         []oracleRange `json:"loose"`
 	Clean         []*string     `json:"clean"`
 	Compare       []string      `json:"compare"`
+	Intersects    []string      `json:"intersects"`
 }
 
 // NpmSemver finds the node-semver inside the npm on PATH, so the oracle
@@ -192,6 +198,16 @@ func TestOracleMatchesNodeSemver(t *testing.T) {
 		}
 	}
 
+	for i, a := range corpus.IntersectRanges {
+		ra := MustParseRange(a)
+		for j, b := range corpus.IntersectRanges {
+			checks++
+			if got := ra.Intersects(MustParseRange(b)); got != (result.Intersects[i][j] == '1') {
+				report("intersects(%q, %q) = %v, node-semver %v", a, b, got, !got)
+			}
+		}
+	}
+
 	t.Logf("node-semver %s: %d ranges x %d versions, %d clean inputs, %d checks, %d mismatches",
 		result.SemverVersion, len(corpus.Ranges), len(corpus.Versions), len(corpus.CleanInputs), checks, len(mismatches))
 	for i, m := range mismatches {
@@ -312,6 +328,13 @@ func buildOracleCorpus() oracleCorpus {
 		"1.2.3-", "1.2.3+", "1.2.3+a", "1.2.3+a.b-c", "1.2.3+01", "1.2.3-a+b+c", "1.2.3.4", "a.b.c", "",
 		"\t1.2.3\n", "1.2.3 ", "9007199254740991.0.0", "9007199254740992.0.0", "1.2.3-" + strings.Repeat("a", 300),
 		"V1.2.3", "1.2.3-α",
+	}
+	c.IntersectRanges = []string{
+		"*", "", "1.2.3", "=1.2.3", "^1", "^1.0.0", "^1.2.0", "~1.2.3", "1.x", "1.2.x", "^2", "^2.0.0", "2.1.0",
+		">1.2.3", ">=1.2.3", "<1.2.3", "<=1.2.3", ">=1.0.0 <1.2.3", ">1.2.3 <2", "<1 || >2", "^0.0.3", "^0.2.3",
+		"~0.2", "1.2.3-beta.2", "^1.2.3-beta.2", ">=1.2.3-alpha <1.2.3", "<0.0.0-0", "<0.0.0", ">=0.0.0",
+		"1 - 2", "1.2.3 - 1.2.9", "^18.2.0 || ^19.0.0", "19.0.0-rc.1", ">=2.0.0 <=2.0.0", ">2 <2", "<1.2.3 >1.2.3",
+		"=1.2.3 >1.2.3", "1.2.3 <=1.2.3", ">=1.2.3 <=1.2.3", "3.x || 1.2.3",
 	}
 	return c
 }

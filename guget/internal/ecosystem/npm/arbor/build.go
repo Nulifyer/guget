@@ -41,9 +41,8 @@ type builder struct {
 	tree *Tree
 	req  Request
 
-	queue   []*Node
-	seen    map[*Node]bool
-	mutated bool
+	queue []*Node
+	seen  map[*Node]bool
 
 	mu        sync.Mutex
 	docs      map[string]*Packument
@@ -65,9 +64,15 @@ func Build(ctx context.Context, reg Registry, tree *Tree, req Request, f Format)
 	before := Stringify(tree.commit(), swKeyOrder, f)
 	b.initQueue()
 	if err := b.run(); err != nil {
+		if trouble := tree.overrideTrouble(); trouble != nil {
+			return Result{}, trouble
+		}
 		return Result{}, err
 	}
 	b.fixDepFlags()
+	if err := tree.overrideTrouble(); err != nil {
+		return Result{}, err
+	}
 	out := Stringify(tree.commit(), swKeyOrder, f)
 	res := Result{Lockfile: out, Changed: string(out) != string(before) || tree.topEntriesChanged(f)}
 	res.Held = b.held()
@@ -237,7 +242,6 @@ func (b *builder) visitPlaced(pd *placeDep) {
 		if placed == nil {
 			continue
 		}
-		b.mutated = true
 		for _, in := range sortedEdgesIn(placed) {
 			if in == child.edge || in.valid() || in.PeerConflicted {
 				continue
@@ -322,8 +326,10 @@ func (b *builder) virtualRoot(source *Node, reuse bool) *Node {
 	vr.dir = source.Location()
 	vr.EdgesOut = map[string]*Edge{}
 	for name, e := range source.EdgesOut {
-		vr.EdgesOut[name] = &Edge{From: vr, Name: name, Spec: e.Spec, Type: e.Type}
+		vr.EdgesOut[name] = &Edge{From: vr, Name: name, Spec: e.rawSpec, rawSpec: e.rawSpec, Type: e.Type}
 	}
+	vr.ov = slices.Clone(source.ov)
+	reload(vr)
 	b.virtualRoots[source] = vr
 	return vr
 }
@@ -503,7 +509,7 @@ func (b *builder) nodeFromSpec(name, spec, version string) (*Node, error) {
 	if n.Pkg.String("name") == "" {
 		n.Pkg.Set("name", p.name)
 	}
-	n.loadRegistryDeps(b.tree.overrides)
+	n.loadRegistryDeps()
 	return n, nil
 }
 
@@ -577,12 +583,10 @@ func (b *builder) prefetch(edges []*Edge) {
 	wg.Wait()
 }
 
-// fixDepFlags recomputes the dev, optional, and peer flags of a tree that
-// changed, and drops what nothing needs any more.
+// fixDepFlags recomputes the dev, optional, and peer flags and drops what
+// nothing needs any more. npm install does so on every run, as it passes
+// its (empty) list of packages to add, and npm update names packages.
 func (b *builder) fixDepFlags() {
-	if !b.mutated && !b.tree.flagsSuspect {
-		return
-	}
 	for _, n := range inventory(b.tree.Root) {
 		if n.isRoot {
 			n.Dev, n.Optional, n.DevOptional, n.Peer, n.Extraneous = false, false, false, false, false

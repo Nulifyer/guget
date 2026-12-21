@@ -132,6 +132,13 @@ func TestWriteLockLeavesWhatItCannotWrite(t *testing.T) {
 	if err == nil {
 		t.Errorf("a version the registry lacks: no error")
 	}
+	legacy := lockProject(t, srv.URL, "^1.0.0", 3)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(legacy), ".npmrc"), []byte("legacy-peer-deps=true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, why, err := a.WriteLock(context.Background(), legacy, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0", Refresh: true}}); ok || why != "legacy-peer-deps is set" || err != nil {
+		t.Errorf("legacy-peer-deps: ok %v, why %q, err %v", ok, why, err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, _, _, _, err := a.WriteLock(ctx, lockfile, nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0", Refresh: true}}); !errors.Is(err, context.Canceled) {
@@ -193,5 +200,66 @@ func TestInstallFallsBackToBunWithoutNPM(t *testing.T) {
 		if c.want != "bun install --no-save" && strings.Join(commands[0].Or, " ") != "bun" {
 			t.Errorf("with %v: Or %v", c.have, commands[0].Or)
 		}
+	}
+}
+
+// A file: dependency's directory is not a workspace: its lockfile entry,
+// flags included, stays as npm keeps it. A root without a name is named
+// after its folder.
+func TestWriteLockKeepsFileDependencyAndFolderName(t *testing.T) {
+	srv := lockRegistryServer(t)
+	dir := filepath.Join(t.TempDir(), "web")
+	if err := os.MkdirAll(filepath.Join(dir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{"dependencies":{"left-pad":"^1.0.0"},"devDependencies":{"local-rules":"file:rules"}}`)
+	write("rules/package.json", `{"name":"local-rules","version":"0.0.0"}`)
+	write("package-lock.json", fmt.Sprintf(`{
+  "name": "web",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "left-pad": "^1.0.0"
+      },
+      "devDependencies": {
+        "local-rules": "file:rules"
+      }
+    },
+    "node_modules/left-pad": {
+      "version": "1.0.0",
+      "resolved": "%s/left-pad/-/left-pad-1.0.0.tgz",
+      "integrity": "sha512-1.0.0",
+      "license": "MIT"
+    },
+    "node_modules/local-rules": {
+      "resolved": "rules",
+      "link": true
+    },
+    "rules": {
+      "name": "local-rules",
+      "version": "0.0.0",
+      "dev": true
+    }
+  }
+}
+`, srv.URL))
+	a := lockAdapter(t, srv.URL)
+	change, _, ok, why, err := a.WriteLock(context.Background(), filepath.Join(dir, "package-lock.json"), nil, []ecosystem.LockMove{{Name: "left-pad", Version: "1.1.0", Refresh: true}})
+	if err != nil || !ok {
+		t.Fatalf("ok %v, why %q, err %v", ok, why, err)
+	}
+	got := string(change.After)
+	if !strings.HasPrefix(got, "{\n  \"name\": \"web\",\n") {
+		t.Errorf("name not the folder's:\n%.60s", got)
+	}
+	if !strings.Contains(got, "\"version\": \"0.0.0\",\n      \"dev\": true\n") {
+		t.Errorf("the file: dependency lost its dev flag:\n%s", got)
 	}
 }

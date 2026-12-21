@@ -8,10 +8,25 @@ import (
 
 func init() {
 	scenarios = append(scenarios, moreScenarios...)
+	scenarios = append(scenarios, overrideScenarios...)
+	scenarios = append(scenarios, flagScenarios...)
 	for seed := range 40 {
 		scenarios = append(scenarios, randomScenario(uint64(seed)))
 	}
+	// npm install with nothing changed still recomputes the flags and
+	// drops what is extraneous: these lockfiles of npm's own first install
+	// change on a rerun.
+	for _, seed := range rerunChanges {
+		sc := randomScenario(seed)
+		sc.name = "rerun-" + sc.name
+		sc.after, sc.afterWorkspace, sc.update = "", nil, nil
+		scenarios = append(scenarios, sc)
+	}
 }
+
+// rerunChanges are the random scenarios whose first lockfile npm changes
+// when it runs again on the same package.json.
+var rerunChanges = []uint64{29, 35}
 
 // devs gives a version devDependencies, which its manifest lists but npm
 // installs only for a project's own packages.
@@ -366,4 +381,167 @@ func randomScenario(seed uint64) scenario {
 		sc.after = rootDeps(pick, 1, true)
 	}
 	return sc
+}
+
+// overrideScenarios: npm's nested and versioned overrides.
+var overrideScenarios = []scenario{
+	{
+		name: "overrides-nested-under-a-parent",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("1.2.0", 1)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"b":"1.0.0"}}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"b":"1.1.0"}}}`,
+	},
+	{
+		name: "overrides-nested-deep-and-dot",
+		registry: []fakePackage{
+			pkg("x", v("1.0.0", 0).with("a", "^1.0.0")),
+			pkg("a", v("1.0.0", 0).with("m", "^1.0.0"), v("1.1.0", 0).with("m", "^1.0.0"), v("1.2.0", 0).with("m", "^1.0.0")),
+			pkg("m", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("1.2.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.0.0"},"overrides":{"a":{".":"1.1.0","b":"1.0.0"}}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.0.0"},"overrides":{"a":{".":"1.0.0","b":"1.1.0"}}}`,
+	},
+	{
+		name: "overrides-versioned-key",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("b", "^2.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("2.0.0", 0), v("2.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"b@^1":"1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"b@^1":"1.1.0","b@^2":"2.0.0"}}`,
+	},
+	{
+		name: "overrides-nested-reference-for-a-peer",
+		registry: []fakePackage{
+			pkg("r", v("1.0.0", 0), v("2.0.0", 0)),
+			pkg("p", v("1.0.0", 0).peers("r", "^1.0.0")),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"r":"^2.0.0"},"overrides":{"p":{"r":"$r"}}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"r":"^2.0.0","p":"^1.0.0"},"overrides":{"p":{"r":"$r"}}}`,
+	},
+	{
+		name: "overrides-nested-reach-a-shared-package",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("s", v("1.0.0", 0).with("d", "^1.0.0")),
+			pkg("d", v("1.0.0", 0), v("1.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"d":"1.0.0"}}}`,
+	},
+	{
+		name: "overrides-nested-reach-a-shared-package-reversed",
+		registry: []fakePackage{
+			pkg("z", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("s", v("1.0.0", 0).with("d", "^1.0.0")),
+			pkg("d", v("1.0.0", 0), v("1.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"z":"^1.0.0","c":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"z":"^1.0.0","c":"^1.0.0"},"overrides":{"z":{"d":"1.0.0"}}}`,
+	},
+	{
+		name: "overrides-nested-new-parent-reaches-a-shared-package",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("s", v("1.0.0", 0).with("d", "^1.0.0")),
+			pkg("d", v("1.0.0", 0), v("1.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"c":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"d":"1.0.0"}}}`,
+	},
+	{
+		name: "overrides-nested-two-parents-reach-a-shared-package",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("s", "^1.0.0")),
+			pkg("s", v("1.0.0", 0).with("d", "^1.0.0")),
+			pkg("d", v("1.0.0", 0), v("1.1.0", 0), v("1.2.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"d":"1.0.0"},"c":{"d":"1.1.0"}}}`,
+		// npm keeps the set of whichever edge reached s first.
+		refuses: "npm's order decides what node_modules/s asks for d",
+	},
+	{
+		name: "overrides-nested-in-a-workspace",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("1.2.0", 0)),
+		},
+		pkg:        `{"name":"app","version":"1.0.0","workspaces":["w"],"overrides":{"a":{"b":"1.0.0"}}}`,
+		workspaces: map[string]string{"w": `{"name":"w","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`},
+		after:      `{"name":"app","version":"1.0.0","workspaces":["w"],"overrides":{"a":{"b":"1.1.0"}}}`,
+	},
+	{
+		name: "overrides-nested-update-below",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("c", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 1)),
+		},
+		pkg:    `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0","c":"^1.0.0"},"overrides":{"a":{"b":"1.0.0"}}}`,
+		update: []string{"b"},
+	},
+	{
+		name: "overrides-versioned-key-with-children",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0"), v("2.0.0", 0).with("b", "^1.0.0")),
+			pkg("x", v("1.0.0", 0).with("a", "^1.0.0")),
+			pkg("y", v("1.0.0", 0).with("a", "^2.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.0.0","y":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"x":"^1.0.0","y":"^1.0.0"},"overrides":{"a@^1":{"b":"1.0.0"}}}`,
+	},
+	{
+		name: "overrides-plain-in-a-workspace",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0), v("1.2.0", 0)),
+		},
+		pkg:        `{"name":"app","version":"1.0.0","workspaces":["w"],"overrides":{"b":"1.0.0"}}`,
+		workspaces: map[string]string{"w": `{"name":"w","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`},
+		after:      `{"name":"app","version":"1.0.0","workspaces":["w"],"overrides":{"b":"1.1.0"}}`,
+	},
+	{
+		name: "overrides-versioned-key-on-a-root-dependency",
+		registry: []fakePackage{
+			pkg("a", v("1.0.0", 0).with("b", "^1.0.0")),
+			pkg("b", v("1.0.0", 0), v("1.1.0", 0)),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"a":"^1.0.0"},"overrides":{"a@^1":{"b":"1.0.0"}}}`,
+	},
+	{
+		name: "overrides-nested-reference-below-a-dependency",
+		registry: []fakePackage{
+			pkg("r", v("1.0.0", 0), v("2.0.0", 0), v("2.1.0", 0)),
+			pkg("n", v("1.0.0", 0).with("r", "^1.0.0")),
+			pkg("x", v("1.0.0", 0).with("n", "^1.0.0")),
+		},
+		pkg:   `{"name":"app","version":"1.0.0","dependencies":{"r":"~2.0.0","x":"^1.0.0"}}`,
+		after: `{"name":"app","version":"1.0.0","dependencies":{"r":"~2.0.0","x":"^1.0.0"},"overrides":{"n":{"r":"$r"}}}`,
+	},
+}
+
+// flagScenarios change what a package's flags are without moving it.
+var flagScenarios = []scenario{
+	{
+		name: "workspace-takes-a-dev-package",
+		registry: []fakePackage{
+			pkg("b", v("1.0.0", 0)),
+		},
+		pkg:            `{"name":"app","version":"1.0.0","workspaces":["w"],"devDependencies":{"b":"^1.0.0"}}`,
+		workspaces:     map[string]string{"w": `{"name":"w","version":"1.0.0"}`},
+		afterWorkspace: map[string]string{"w": `{"name":"w","version":"1.0.0","dependencies":{"b":"^1.0.0"}}`},
+	},
 }

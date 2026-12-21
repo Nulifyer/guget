@@ -329,7 +329,7 @@ func (b *builder) placeDep(edge *Edge, dep *Node, parent *placeDep) (*placeDep, 
 	vr := dep.Parent
 	placed := newNode(dep.Name, dep.Pkg)
 	placed.Resolved, placed.Integrity = dep.Resolved, dep.Integrity
-	placed.loadRegistryDeps(b.tree.overrides)
+	placed.loadRegistryDeps()
 	pd.placed = placed
 	if old := target.Children[dep.Name]; old != nil {
 		pd.replaceOldDep(old, placed)

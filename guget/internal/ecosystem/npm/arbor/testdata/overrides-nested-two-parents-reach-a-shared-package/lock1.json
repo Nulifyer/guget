@@ -1,0 +1,49 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.0.0",
+        "c": "^1.0.0"
+      }
+    },
+    "node_modules/a": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/a/-/a-1.0.0.tgz",
+      "integrity": "sha512-BoNad5L/AoiQ5aOjDnUAY0ryCxN8zOi6YSuUHEMhVvvYo75DCXXfcPVm5+zH4S5OLhTBSy6pzl7nRPif5HJ+zg==",
+      "license": "MIT",
+      "dependencies": {
+        "s": "^1.0.0"
+      }
+    },
+    "node_modules/c": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/c/-/c-1.0.0.tgz",
+      "integrity": "sha512-ObXzerp5P7Wsp/SBKNv5K74UM23XjAQTnx6tx+bCxo0e8Fop2acX9hA+JvCu0V+YMPPj2/2nYy1TEnV5Z55lsg==",
+      "license": "MIT",
+      "dependencies": {
+        "s": "^1.0.0"
+      }
+    },
+    "node_modules/s": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/s/-/s-1.0.0.tgz",
+      "integrity": "sha512-lAye40kx/sFbYBpP9AXqg/6w4m1mPLkAFIIWscedZ0G79fch4o4nW0Jh2gt2tNVz+kCNnE6zeWWx+TUbCfNo0w==",
+      "license": "MIT",
+      "dependencies": {
+        "d": "^1.0.0"
+      }
+    },
+    "node_modules/s/node_modules/d": {
+      "version": "1.0.0",
+      "resolved": "http://registry.test/d/-/d-1.0.0.tgz",
+      "integrity": "sha512-pHAt2hhm/IV6KZb3HYUL63fxQXl5RYntxZwqhnTm80uhCiIy2kSYmLCDyaCwqvqQ54aey85ncczRyI33BkFUNg==",
+      "license": "MIT"
+    }
+  }
+}

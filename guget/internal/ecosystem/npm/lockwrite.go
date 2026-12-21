@@ -83,9 +83,9 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 // makes them (arbor). It asks the registries .npmrc configures, for each
 // package's document and the manifest of each version it picks, and runs
 // no npm. A lockfile older than version 2, a dependency from git, a
-// tarball, or a directory that has to be resolved again, nested
-// overrides, and a workspace the lockfile does not list yet are left to
-// npm.
+// tarball, or a directory that has to be resolved again, overrides whose
+// result depends on the order npm walks the tree in, and a workspace the
+// lockfile does not list yet are left to npm.
 func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	lockData, err := content(lockfile)
 	if err != nil {
@@ -104,9 +104,19 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("%s: %w", filepath.Join(dir, "package.json"), err)
 	}
+	// The workspaces package.json declares; a directory package outside
+	// them, such as a file: dependency, keeps its lockfile entry.
+	declared := map[string]bool{}
+	if m, err := parseManifest(filepath.Join(dir, "package.json"), rootData); err == nil {
+		for _, manifest := range expandWorkspaceGlobs(dir, m.workspaces().Packages) {
+			if rel, err := filepath.Rel(dir, filepath.Dir(manifest)); err == nil {
+				declared[filepath.ToSlash(rel)] = true
+			}
+		}
+	}
 	var workspaces []arbor.Workspace
 	for _, loc := range lock.Obj("packages").Keys() {
-		if loc == "" || strings.Contains("/"+loc, "/node_modules/") {
+		if loc == "" || strings.Contains("/"+loc, "/node_modules/") || !declared[loc] {
 			continue
 		}
 		if lock.Obj("packages").Obj(loc).Bool("link") {
@@ -129,6 +139,7 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("%s: %w", lockfile, err)
 	}
+	tree.Folder = folderName(dir)
 	req := arbor.Request{Update: map[string]string{}, Pin: map[string]string{}}
 	for _, m := range moves {
 		if m.Refresh {
@@ -137,7 +148,12 @@ func writePackageLock(ctx context.Context, a *Adapter, lockfile string, content 
 			req.Pin[m.Name] = m.Version
 		}
 	}
-	reg := &lockRegistry{c: a.client, cfg: a.client.config(dir, flavorNPM)}
+	cfg := a.client.config(dir, flavorNPM)
+	if cfg.peers.legacy {
+		// npm then leaves peerDependencies out of the tree it resolves.
+		return nil, nil, false, "legacy-peer-deps is set", nil
+	}
+	reg := &lockRegistry{c: a.client, cfg: cfg}
 	res, err := arbor.Build(ctx, reg, tree, req, arbor.DetectFormat(rootData))
 	if errors.Is(err, arbor.ErrUnsupported) {
 		return nil, nil, false, unsupportedWhy(err), nil
@@ -238,4 +254,18 @@ func (r *lockRegistry) Manifest(ctx context.Context, name, version string) (*arb
 		return nil, fmt.Errorf("%s@%s: %s lists no such version", name, version, fetch.Host(registry))
 	}
 	return v, nil
+}
+
+// folderName is Arborist's nameFromFolder for the project directory: its
+// base name, under its scope folder when the parent is one.
+func folderName(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	base, parent := filepath.Base(abs), filepath.Base(filepath.Dir(abs))
+	if strings.HasPrefix(parent, "@") {
+		return parent + "/" + base
+	}
+	return base
 }

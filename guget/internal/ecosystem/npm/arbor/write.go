@@ -145,6 +145,8 @@ func (t *Tree) commit() *Object {
 	root := t.Root
 	if name := root.PackageName(); name != "" {
 		doc.Set("name", name)
+	} else if t.Folder != "" {
+		doc.Set("name", t.Folder)
 	}
 	if v := root.Version(); v != "" {
 		doc.Set("version", v)

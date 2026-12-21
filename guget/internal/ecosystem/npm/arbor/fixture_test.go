@@ -223,6 +223,8 @@ type scenario struct {
 	update         []string
 	// lockfileVersion makes npm write that version at stage 0.
 	lockfileVersion int
+	// refuses is the why the builder gives for leaving stage 1 to npm.
+	refuses string
 }
 
 func (s scenario) workspaceDirs() []string {

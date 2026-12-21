@@ -13,7 +13,8 @@ import (
 // ErrUnsupported marks a lockfile or a change guget does not write itself:
 // a dependency from git, a tarball URL, or a directory that would have to
 // be resolved again, bundled dependencies that would have to change,
-// overrides beyond plain ones, or a lockfile older than version 2.
+// overrides whose result depends on npm's order, or a lockfile older than
+// version 2.
 var ErrUnsupported = errors.New("not supported")
 
 func unsupported(format string, args ...any) error {
@@ -37,10 +38,14 @@ const (
 type Edge struct {
 	From *Node
 	Name string
-	// Spec is what the dependency asks for, after any override.
-	Spec string
-	Type edgeType
-	To   *Node
+	// Spec is what the dependency asks for, after any override; rawSpec,
+	// what the manifest asks for.
+	Spec, rawSpec string
+	Type          edgeType
+	// ov is the override set the edge carries: one, or every one npm
+	// could have given it.
+	ov []*overrideSet
+	To *Node
 	// PeerConflicted marks a peer edge npm gave up on: a warning, not a
 	// problem to solve again.
 	PeerConflicted bool
@@ -60,7 +65,7 @@ func (e *Edge) errorKind() string {
 		return "MISSING"
 	case e.peer() && e.From == e.To.Parent && !e.From.isTop():
 		return "PEER LOCAL"
-	case !e.satisfiedBy(e.To):
+	case !e.satisfiedBy(e.To), e.overridesConflict():
 		return "INVALID"
 	}
 	return ""
@@ -68,8 +73,39 @@ func (e *Edge) errorKind() string {
 
 func (e *Edge) valid() bool { return e.errorKind() == "" }
 
+// satisfiedBy is Edge.satisfiedBy: n meets the spec after any override,
+// or the manifest's own spec when the rule's key range leaves n out.
 func (e *Edge) satisfiedBy(n *Node) bool {
-	return n.Name == e.Name && depValid(n, e.Spec, e.From)
+	if n.Name != e.Name {
+		return false
+	}
+	if n.HasShrinkwrap || n.InBundle {
+		return depValid(n, e.rawSpec, e.From)
+	}
+	if len(e.ov) == 0 {
+		return depValid(n, e.Spec, e.From)
+	}
+	got := e.satisfiedUnder(n, e.ov[0])
+	for _, s := range e.ov[1:] {
+		if e.satisfiedUnder(n, s) != got {
+			s.troubled("npm's order decides whether %s meets %s", n.Location(), e.From.Location())
+		}
+	}
+	return got
+}
+
+func (e *Edge) satisfiedUnder(n *Node, s *overrideSet) bool {
+	keySpec := overrideKeySpec(s)
+	if keySpec == "" {
+		return depValid(n, e.Spec, e.From)
+	}
+	if depValid(n, e.Spec, e.From) {
+		return true
+	}
+	if !depValid(n, e.rawSpec, e.From) {
+		return false
+	}
+	return !depValid(n, keySpec, e.From)
 }
 
 // Node is a package at a place in node_modules, the project root, a
@@ -100,6 +136,9 @@ type Node struct {
 
 	EdgesOut map[string]*Edge
 	EdgesIn  map[*Edge]bool
+	// ov is the node's override set: one, or every one npm could have
+	// given it.
+	ov []*overrideSet
 
 	isRoot bool
 	// virtual marks a node of a virtual root, where npm loads a package
@@ -235,6 +274,9 @@ func (n *Node) canReplace(o *Node, ignorePeers []string) bool {
 	if n.Name != o.Name || n.PackageName() != o.PackageName() {
 		return false
 	}
+	if len(o.EdgesOut) > 0 && !sameOverrides(n, o) {
+		return false
+	}
 	depSet := gatherDepSet([]*Node{o}, func(e *Edge) bool { return e.To != o && e.valid() })
 	for _, e := range sortedEdgesIn(o) {
 		if !o.isTop() && e.From.Parent == o.Parent && e.peer() && slices.Contains(ignorePeers, e.From.Name) {
@@ -273,24 +315,26 @@ func (n *Node) canDedupe(preferDedupe bool) bool {
 	if preferDedupe || versionCompare(other.Version(), n.Version()) == 0 {
 		return true
 	}
-	return versionCompare(other.Version(), n.Version()) > 0
+	return versionCompare(other.Version(), n.Version()) > 0 && !n.isOverridden()
 }
 
 // loadDeps makes n's edges from its manifest, in Arborist's order: peers,
 // then dependencies, optionalDependencies, and, for a top node,
 // devDependencies, a later kind replacing an earlier one of the same name.
-func (n *Node) loadDeps(overrides map[string]string) {
-	n.loadEdges(overrides, n.isTop() && !n.virtual)
+func (n *Node) loadDeps() {
+	n.loadEdges(n.isTop() && !n.virtual)
 }
 
 // loadRegistryDeps is loadDeps for a package from the registry, which is
 // made before it has a place in the tree but is never a top node: its
 // devDependencies are not edges, as npm builds the node with its parent.
-func (n *Node) loadRegistryDeps(overrides map[string]string) {
-	n.loadEdges(overrides, false)
+func (n *Node) loadRegistryDeps() {
+	n.loadEdges(false)
 }
 
-func (n *Node) loadEdges(overrides map[string]string, dev bool) {
+// loadEdges makes n's edges with the specs its manifest asks for; reload
+// applies the overrides.
+func (n *Node) loadEdges(dev bool) {
 	n.EdgesOut = map[string]*Edge{}
 	if n.Link {
 		return
@@ -305,10 +349,7 @@ func (n *Node) loadEdges(overrides map[string]string, dev bool) {
 				continue
 			}
 			spec := specs[name]
-			if o, ok := overrides[name]; ok && !n.isRoot {
-				spec = o
-			}
-			n.EdgesOut[name] = &Edge{From: n, Name: name, Spec: spec, Type: typ}
+			n.EdgesOut[name] = &Edge{From: n, Name: name, Spec: spec, rawSpec: spec, Type: typ}
 		}
 	}
 	meta := n.Pkg.Obj("peerDependenciesMeta")
@@ -329,12 +370,11 @@ type Tree struct {
 	LockfileVersion int
 	// lock is the document as read, for the fields beside packages.
 	lock *Object
-	// overrides are the root's plain overrides: name to spec.
-	overrides map[string]string
-	// flagsSuspect is set when the root's dependencies differ from what
-	// the lockfile recorded for them, so the dependency flags are
-	// recomputed even when nothing else changes.
-	flagsSuspect bool
+	// overrides is the root's override set, nil without overrides.
+	overrides *overrideSet
+	// Folder is the name npm gives a root whose package.json has no name:
+	// its folder's, with the scope folder above it when that is one.
+	Folder string
 }
 
 // Workspace is one workspace of a project: its directory relative to the
@@ -367,6 +407,9 @@ func Load(lock *Object, rootPkg *Object, workspaces []Workspace) (*Tree, error) 
 	normalize(rootPkg)
 	root := newNode("", rootPkg)
 	root.isRoot = true
+	if t.overrides != nil {
+		root.ov = []*overrideSet{t.overrides}
+	}
 	t.Root = root
 
 	wsByDir := map[string]Workspace{}
@@ -473,91 +516,53 @@ func Load(lock *Object, rootPkg *Object, workspaces []Workspace) (*Tree, error) 
 	for _, loc := range links {
 		l := nodes[loc]
 		if l.Parent == root && l.Target.FsParent != nil && wsByDir[l.Target.dir].Pkg != nil {
-			root.EdgesOut[l.Name] = &Edge{From: root, Name: l.Name, Spec: "file:" + l.Target.dir, Type: edgeWorkspace}
+			spec := "file:" + l.Target.dir
+			root.EdgesOut[l.Name] = &Edge{From: root, Name: l.Name, Spec: spec, rawSpec: spec, Type: edgeWorkspace}
 		}
 	}
 	reload(root)
-	t.flagsSuspect = !rootEdgesMatch(packages.Obj(""), root)
+	if err := t.overrideTrouble(); err != nil {
+		return nil, err
+	}
+	// assertRootOverrides: an override may not change what the root itself
+	// asks for.
+	for _, e := range sortedEdges(root) {
+		if e.Spec != e.rawSpec {
+			return nil, unsupported("npm stops: override for %s@%s conflicts with direct dependency", e.Name, e.rawSpec)
+		}
+	}
 	return t, nil
 }
 
 func (t *Tree) readOverrides(rootPkg *Object) error {
 	ov := rootPkg.Obj("overrides")
 	if ov.Len() == 0 {
+		if rootPkg.Has("overrides") && ov == nil {
+			return unsupported("overrides is not an object")
+		}
 		return nil
 	}
-	t.overrides = map[string]string{}
-	_, deps := rootPkg.Strings("dependencies")
-	_, dev := rootPkg.Strings("devDependencies")
-	_, opt := rootPkg.Strings("optionalDependencies")
-	_, peer := rootPkg.Strings("peerDependencies")
-	for _, name := range ov.Keys() {
-		spec, ok := ov.Get(name).(string)
-		if !ok || strings.Contains(name[1:], "@") {
-			return unsupported("overrides with nested rules or versioned keys (%s)", name)
-		}
-		if ref, ok := strings.CutPrefix(spec, "$"); ok {
-			spec = ""
-			for _, m := range []map[string]string{deps, dev, opt, peer} {
-				if s, ok := m[ref]; ok {
-					spec = s
-					break
-				}
-			}
-			if spec == "" {
-				return unsupported("override %s refers to $%s, which the root does not depend on", name, ref)
-			}
-		}
-		t.overrides[name] = spec
+	set, err := parseOverrides(ov)
+	if err != nil {
+		return err
+	}
+	t.overrides = set
+	return nil
+}
+
+// overrideTrouble is the first case found where npm's overrides depend on
+// the order it walks the tree in.
+func (t *Tree) overrideTrouble() error {
+	if t.overrides != nil && t.overrides.state.trouble != "" {
+		return unsupported("%s", t.overrides.state.trouble)
 	}
 	return nil
 }
 
 func (t *Tree) loadAllDeps() {
 	for _, n := range inventory(t.Root) {
-		n.loadDeps(t.overrides)
+		n.loadDeps()
 	}
-}
-
-// rootEdgesMatch is loadVirtual's check that the lockfile's root entry
-// lists the dependencies package.json does, of the same kinds and specs.
-func rootEdgesMatch(lockRoot *Object, root *Node) bool {
-	if lockRoot == nil {
-		return false
-	}
-	seen := map[string]bool{}
-	check := func(key string, want edgeType) bool {
-		names, specs := lockRoot.Strings(key)
-		for _, name := range names {
-			typ := want
-			if key == "peerDependencies" && lockRoot.Obj("peerDependenciesMeta").Obj(name).Bool("optional") {
-				typ = edgePeerOptional
-			}
-			if key == "dependencies" && lockRoot.Obj("optionalDependencies").Has(name) {
-				continue
-			}
-			e := root.EdgesOut[name]
-			if e == nil || e.Type != typ || e.Spec != specs[name] {
-				return false
-			}
-			seen[name] = true
-		}
-		return true
-	}
-	for _, k := range []struct {
-		key string
-		typ edgeType
-	}{{"dependencies", edgeProd}, {"devDependencies", edgeDev}, {"optionalDependencies", edgeOptional}, {"peerDependencies", edgePeer}} {
-		if !check(k.key, k.typ) {
-			return false
-		}
-	}
-	for name, e := range root.EdgesOut {
-		if !seen[name] && e.Type != edgeWorkspace {
-			return false
-		}
-	}
-	return true
 }
 
 // nameFromLocation is the folder name at the end of a location:
@@ -647,6 +652,7 @@ func reload(root *Node) {
 			}
 		}
 	}
+	computeOverrides(root, nodes)
 }
 
 // setParent moves n under parent's node_modules, in place of any node

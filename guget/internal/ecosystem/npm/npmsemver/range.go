@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -548,4 +549,79 @@ func (r Range) MinVersion() (Version, bool) {
 		return min, true
 	}
 	return Version{}, false
+}
+
+// Intersects reports whether some version could satisfy both r and o, as
+// node-semver's Range.intersects decides it.
+func (r Range) Intersects(o Range) bool {
+	for _, a := range r.set {
+		if !satisfiable(a) {
+			continue
+		}
+		for _, b := range o.set {
+			if satisfiable(b) && setsIntersect(a, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func setsIntersect(a, b []comparator) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if !x.intersects(y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func satisfiable(set []comparator) bool {
+	rest := slices.Clone(set)
+	for len(rest) > 1 {
+		test := rest[len(rest)-1]
+		rest = rest[:len(rest)-1]
+		for _, o := range rest {
+			if !test.intersects(o) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// intersects is node-semver's Comparator.intersects, without
+// includePrerelease.
+func (c comparator) intersects(o comparator) bool {
+	if c.operator == "" {
+		if c.value == "" {
+			return true
+		}
+		return Range{set: [][]comparator{{o}}}.Satisfies(c.version)
+	}
+	if o.operator == "" {
+		if o.value == "" {
+			return true
+		}
+		return Range{set: [][]comparator{{c}}}.Satisfies(o.version)
+	}
+	if strings.HasPrefix(c.value, "<0.0.0") || strings.HasPrefix(o.value, "<0.0.0") {
+		return false
+	}
+	cGreater, oGreater := strings.HasPrefix(c.operator, ">"), strings.HasPrefix(o.operator, ">")
+	cLess, oLess := strings.HasPrefix(c.operator, "<"), strings.HasPrefix(o.operator, "<")
+	cmp := Compare(c.version, o.version)
+	switch {
+	case cGreater && oGreater, cLess && oLess:
+		return true
+	case cmp == 0 && strings.Contains(c.operator, "=") && strings.Contains(o.operator, "="):
+		return true
+	case cmp < 0 && cGreater && oLess:
+		return true
+	case cmp > 0 && cLess && oGreater:
+		return true
+	}
+	return false
 }

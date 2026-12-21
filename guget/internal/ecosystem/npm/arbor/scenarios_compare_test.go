@@ -2,6 +2,7 @@ package arbor
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,16 @@ import (
 )
 
 func loadScenario(t *testing.T, sc scenario, lockName, pkg string, workspaces map[string]string) *Tree {
+	t.Helper()
+	tree, err := tryLoadScenario(t, sc, lockName, pkg, workspaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// tryLoadScenario is loadScenario that returns Load's error.
+func tryLoadScenario(t *testing.T, sc scenario, lockName, pkg string, workspaces map[string]string) (*Tree, error) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", sc.name, lockName))
 	if err != nil {
@@ -34,11 +45,7 @@ func loadScenario(t *testing.T, sc scenario, lockName, pkg string, workspaces ma
 		}
 		ws = append(ws, Workspace{Dir: dir, Pkg: o})
 	}
-	tree, err := Load(lock, root, ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tree
+	return Load(lock, root, ws)
 }
 
 func TestScenariosRoundTrip(t *testing.T) {
@@ -51,11 +58,16 @@ func TestScenariosRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			want, _ := os.ReadFile(filepath.Join("testdata", sc.name, "lock0.json"))
+			rerunName := "rerun-" + strings.TrimPrefix(sc.name, "rerun-")
+			if rerun, err := os.ReadFile(filepath.Join("testdata", rerunName, "lock1.json")); err == nil {
+				// npm itself changes this lockfile when it runs again.
+				want = rerun
+			}
 			if string(res.Lockfile) != string(want) {
 				t.Errorf("round trip differs:\n%s", lineDiff(string(want), string(res.Lockfile)))
 			}
-			if res.Changed {
-				t.Errorf("Changed = true for an unchanged project")
+			if before, _ := os.ReadFile(filepath.Join("testdata", sc.name, "lock0.json")); res.Changed != (string(want) != string(before)) {
+				t.Errorf("Changed = %v; npm changes the lockfile: %v", res.Changed, string(want) != string(before))
 			}
 		})
 	}
@@ -68,14 +80,23 @@ func TestScenariosMatchNpm(t *testing.T) {
 			if after == "" {
 				after = sc.pkg
 			}
-			tree := loadScenario(t, sc, "lock0.json", after, sc.afterWorkspace)
-			reg := newFakeRegistry("http://registry.test/", sc.registry...)
-			reg.stage = 1
-			req := Request{Update: map[string]string{}}
-			for _, name := range sc.update {
-				req.Update[name] = ""
+			tree, err := tryLoadScenario(t, sc, "lock0.json", after, sc.afterWorkspace)
+			var res Result
+			if err == nil {
+				reg := newFakeRegistry("http://registry.test/", sc.registry...)
+				reg.stage = 1
+				req := Request{Update: map[string]string{}}
+				for _, name := range sc.update {
+					req.Update[name] = ""
+				}
+				res, err = Build(context.Background(), reg, tree, req, DetectFormat([]byte(after)))
 			}
-			res, err := Build(context.Background(), reg, tree, req, DetectFormat([]byte(after)))
+			if sc.refuses != "" {
+				if err == nil || !strings.Contains(err.Error(), sc.refuses) {
+					t.Fatalf("err = %v; want a refusal: %s", err, sc.refuses)
+				}
+				return
+			}
 			wantErr, _ := os.ReadFile(filepath.Join("testdata", sc.name, "error.txt"))
 			if len(wantErr) > 0 {
 				if err == nil {
@@ -140,4 +161,26 @@ func lineDiff(want, got string) string {
 		}
 	}
 	return b.String()
+}
+
+// A root package.json without a name is named after its folder, as npm
+// names the root node.
+func TestRootWithoutNameTakesFolderName(t *testing.T) {
+	sc := scenarios[0]
+	var pkg map[string]any
+	if err := json.Unmarshal([]byte(sc.pkg), &pkg); err != nil {
+		t.Fatal(err)
+	}
+	delete(pkg, "name")
+	data, _ := json.Marshal(pkg)
+	tree := loadScenario(t, sc, "lock0.json", string(data), nil)
+	tree.Folder = "@team/web"
+	reg := newFakeRegistry("http://registry.test/", sc.registry...)
+	res, err := Build(context.Background(), reg, tree, Request{}, DetectFormat(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(res.Lockfile), "{\n  \"name\": \"@team/web\",\n") {
+		t.Errorf("lockfile starts:\n%.80s", res.Lockfile)
+	}
 }
