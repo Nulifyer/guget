@@ -174,6 +174,10 @@ type ProjectReference struct {
 	Path               string // absolute
 	PrivateAssets      string
 	PrivateAssetsKnown bool
+	// ReferenceOutputAssembly is the metadata as written: restore skips
+	// a reference where it is set to anything but true.
+	ReferenceOutputAssembly      string
+	ReferenceOutputAssemblyKnown bool
 	// Conditional is set when the item or its metadata depends on a
 	// condition the evaluator could not decide.
 	Conditional bool

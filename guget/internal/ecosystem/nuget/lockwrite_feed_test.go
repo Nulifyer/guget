@@ -472,6 +472,21 @@ var lockScenarios = []lockScenario{
 		after:    map[string]string{"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0"))},
 	},
 	{
+		// Restore skips a project reference that does not reference its
+		// output, such as an analyzer project.
+		name:     "analyzer-reference",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.A", "1.0.0"), `<ProjectReference Include="../gen/gen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />`),
+			"gen/gen.csproj": project("netstandard2.0", ref("Acme.Core", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net11.0", ref("Acme.A", "1.1.0"), `<ProjectReference Include="../gen/gen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />`),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json"},
+	},
+	{
 		// A lock file is used where it exists, unless the project turns it
 		// off.
 		name:     "lock-file-unset",

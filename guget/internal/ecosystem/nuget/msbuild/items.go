@@ -553,8 +553,10 @@ func (e *evaluator) finish(lists map[string][]*item) {
 	for _, reference := range lists[typeProjectRef] {
 		result.ProjectReferences = appendUnique(result.ProjectReferences, reference.id)
 		private := reference.metadata("PrivateAssets")
+		output := reference.metadata("ReferenceOutputAssembly")
 		result.ProjectReferenceItems = append(result.ProjectReferenceItems, ProjectReference{
 			Path: reference.id, PrivateAssets: private.Text, PrivateAssetsKnown: private.Known,
+			ReferenceOutputAssembly: output.Text, ReferenceOutputAssemblyKnown: output.Known && !output.conditional,
 			Conditional: reference.conditional || private.conditional,
 		})
 	}

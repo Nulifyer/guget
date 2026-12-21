@@ -561,8 +561,11 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 		deps = append(deps, lockgraph.Dependency{Name: pkg.ID, Range: rng, HasRange: true, Kind: lockgraph.KindPackage, Suppress: privateAll(pkg.PrivateAssets)})
 	}
 	for _, ref := range inner.ProjectReferenceItems {
-		if ref.Conditional || !ref.PrivateAssetsKnown {
+		if ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown {
 			return nil, fmt.Sprintf("the reference to %s needs MSBuild evaluation", filepath.Base(ref.Path)), nil
+		}
+		if !restored(ref) {
+			continue
 		}
 		target, why, err := ev.project(ref.Path)
 		if err != nil || why != "" {
@@ -571,6 +574,14 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 		deps = append(deps, lockgraph.Dependency{Name: target.name, Kind: lockgraph.KindProject, Suppress: privateAll(ref.PrivateAssets)})
 	}
 	return deps, "", nil
+}
+
+// restored reports whether restore follows a project reference: unless
+// ReferenceOutputAssembly is set to anything but true
+// (GetRestoreProjectReferencesTask).
+func restored(ref msbuild.ProjectReference) bool {
+	text := strings.TrimSpace(ref.ReferenceOutputAssembly)
+	return text == "" || strings.EqualFold(text, "true")
 }
 
 // graphProjects are the projects root's framework at reaches through
@@ -605,6 +616,9 @@ func (ev *lockEvaluator) graphProjects(root *lockProject, at int) (map[string]*l
 			out[strings.ToLower(p.name)] = &lockgraph.ProjectNode{Name: p.name, Dependencies: deps}
 		}
 		for _, ref := range p.inner[pick].ProjectReferenceItems {
+			if !restored(ref) {
+				continue
+			}
 			next, why, err := ev.project(ref.Path)
 			if err != nil || why != "" {
 				return nil, why, err
