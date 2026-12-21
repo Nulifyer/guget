@@ -18,13 +18,12 @@ import (
 	"github.com/nulifyer/guget/internal/toolrun"
 )
 
-// guget edits manifests itself but cannot resolve a lockfile without the
-// package manager's resolver, so the TUI's r and R and the CLI's restore run
-// the tool: its own install (npm install, uv sync), which makes the project
-// ready to build and brings its lockfile up to date. Nothing else runs a
-// tool: an edit changes manifests only, and leaves the lockfile behind until
-// the user restores. An update inside the declared spec changes no manifest
-// at all; it waits as a pendingMove and runs with the project's restore.
+// guget edits manifests and writes the lockfiles it can itself; the TUI's r
+// and R and the CLI's restore run the tool: its own install (npm install,
+// uv sync), which makes the project ready to build and brings a lockfile
+// guget left behind up to date. Nothing else runs a tool. An update inside
+// the declared spec of such a lockfile changes no manifest at all; it waits
+// as a pendingMove and runs with the project's restore.
 // Workspace members share their root's lockfile, so each command runs once
 // however many projects need it.
 

@@ -465,7 +465,7 @@ func lockfileWarnings(workspace string, rows []lockfileBehindRow, moves []pendin
 		if len(restore) > 3 {
 			command = "guget restore --all"
 		}
-		warnings = append(warnings, fmt.Sprintf("Guget changes manifests only and runs no package manager; to bring %s up to date, pass --restore, or run %s later",
+		warnings = append(warnings, fmt.Sprintf("Guget runs no package manager; to bring %s up to date, pass --restore, or run %s later",
 			strings.Join(lockfiles, ", "), command))
 	}
 	for _, row := range rows {

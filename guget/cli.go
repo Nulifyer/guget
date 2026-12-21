@@ -193,7 +193,7 @@ func init() {
 
 // mutationLockfileNote is what add, update, and remove do to lockfiles,
 // as the TUI's edits do.
-var mutationLockfileTopic = helpTopic{"Lockfiles", "Without --restore, guget edits manifests only and runs no package manager: the lockfiles of the projects it edits stay behind until a restore, and the JSON's lockfilesBehind lists them. An update inside the declared range (npm update, cargo update --precise, uv lock --upgrade-package) changes only the lockfile, so without --restore it writes nothing, exits 0, and lockfilesBehind names the command that makes it.\n" +
+var mutationLockfileTopic = helpTopic{"Lockfiles", "Without --restore, guget runs no package manager: it edits manifests and writes each edited project's existing lockfile as the tool would, and never creates one. A lockfile it cannot write that way is left to restore, with a warning that says why; it stays behind until a restore, and the JSON's lockfilesBehind lists it. In such a lockfile, an update inside the declared range (npm update, cargo update --precise, uv lock --upgrade-package) is the tool's own move, so without --restore it writes nothing, exits 0, and lockfilesBehind names the command that makes it.\n" +
 	"With --restore, guget runs each edited project's restore once, which updates its lockfile and makes those moves: npm install (or one npm update naming the moved packages), uv sync, poetry lock and poetry install, cargo update --workspace and cargo fetch, and so on. A .NET project restores with dotnet restore."}
 
 // mutationOutputTopic is what add, update, and remove print.

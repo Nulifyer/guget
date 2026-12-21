@@ -179,7 +179,7 @@ func TestLibManRestoresLibrariesRatherThanALockfile(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	warnings := lockfileWarnings(ws, rows, nil, true)
-	if want := "Guget changes manifests only and runs no package manager; to bring Web's LibMan libraries up to date, pass --restore, or run guget restore --file Web/libman.json later"; len(warnings) != 1 || warnings[0] != want {
+	if want := "Guget runs no package manager; to bring Web's LibMan libraries up to date, pass --restore, or run guget restore --file Web/libman.json later"; len(warnings) != 1 || warnings[0] != want {
 		t.Errorf("warnings = %q", warnings)
 	}
 }

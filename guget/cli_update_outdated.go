@@ -851,7 +851,7 @@ func outdatedLockfileWarnings(rows []lockfileBehindRow) []string {
 	if without > 0 {
 		waits = append(waits, plural(without, "project")+" without a lockfile"+number(without, " needs", " need")+" a restore")
 	}
-	notes := []string{fmt.Sprintf("Guget changes manifests only and runs no package manager: %s; pass --restore, or run guget restore --all later", strings.Join(waits, " and "))}
+	notes := []string{fmt.Sprintf("Guget runs no package manager: %s; pass --restore, or run guget restore --all later", strings.Join(waits, " and "))}
 	if len(moves) > 0 {
 		notes = append(notes, fmt.Sprintf("%s inside the declared range move only the lockfile and did not change: %s; run the command again with --restore to make them", plural(len(moves), "update"), strings.Join(moves, ", ")))
 	}

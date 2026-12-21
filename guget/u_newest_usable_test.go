@@ -284,7 +284,7 @@ func TestCLIUpdateAllPrintsEachRestoreHintOnce(t *testing.T) {
 	}
 	hints := 0
 	for _, line := range strings.Split(stderr, "\n") {
-		if !strings.Contains(line, "Guget changes manifests only") {
+		if !strings.Contains(line, "Guget runs no package manager") {
 			continue
 		}
 		hints++

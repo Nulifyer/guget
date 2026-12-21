@@ -664,8 +664,9 @@ the run. With `--restore`, one restore runs at the end, as `guget restore`
 would, and makes the moves inside declared ranges. After `--all` it restores
 every project of the edited ecosystems. After `--file` it restores the named
 projects, those that share their lockfile or a file the run changed, and for
-.NET every project the edit affects. Without `--restore` the run changes manifests only and runs
-no package manager; it writes the lockfiles it can and prints one summary
+.NET every project the edit affects. Without `--restore` the run changes
+manifests and runs no package manager; it writes the lockfiles it can and
+prints one summary
 of the lockfiles left behind and the moves that did not run, described in
 [lockfiles follow a restore](#lockfiles-follow-a-restore). Each warning
 prints once for the run.
@@ -1355,7 +1356,7 @@ lockfile is left to the package manager. Without `--restore` it stays
 behind, and a warning on stderr names it and how to bring it up to date:
 
 ```text
-Guget changes manifests only and runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later
+Guget runs no package manager; to bring web/package-lock.json up to date, pass --restore, or run guget restore --file web/package.json later
 ```
 
 A .NET edit says `Guget changes project files only; restore App, Other with
@@ -1409,7 +1410,7 @@ version.
 prints one summary for the run, dry run or not:
 
 ```text
-Guget changes manifests only and runs no package manager: 2 lockfiles are behind and 1 project without a lockfile needs a restore; pass --restore, or run guget restore --all later
+Guget runs no package manager: 2 lockfiles are behind and 1 project without a lockfile needs a restore; pass --restore, or run guget restore --all later
 3 updates inside the declared range move only the lockfile and did not change: a 1.2, b 3.4, c 5.6; run the command again with --restore to make them
 ```
 
