@@ -492,9 +492,9 @@ after the edit:
 
 | Lockfile | Written as |
 | --- | --- |
-| `uv.lock` | `uv lock` 0.14 |
+| `uv.lock` | `uv lock` 0.14, as revision 5 |
 | `poetry.lock` | `poetry lock` 2, keeping the header's Poetry version |
-| `pdm.lock` | `pdm lock --update-reuse` 2 |
+| `pdm.lock` | `pdm lock --update-reuse` 2, as lock version 4.6.0 |
 | a pip-tools `.txt` | `pip-compile` 7, run on its `.in` file |
 
 Guget asks the project's index and runs no tool. An update inside the
@@ -523,16 +523,16 @@ It also leaves lockfiles it does not write:
 - `uv.lock` older than revision 2, or with forks, `[manifest]` or
   `[options]`, workspace members, or git, URL, or path sources
 - `poetry.lock` other than lock version 2.1, or behind the manifest
-- `pdm.lock` other than lock version 4.6.0 with the `inherit_metadata`
-  strategy alone, locked for several targets, or a change to a package
-  locked with extras
+- `pdm.lock` older than lock version 4.5.0, with a strategy other than
+  `inherit_metadata` alone, locked for several targets, or a change to a
+  package locked with extras
 - pip-compile output with hashes, line annotations, or header options
   other than the input, `--output-file`, and `--resolver=backtracking`, a
   removal from one that lists packages pip-compile calls unsafe, and
   `uv pip compile` output
 
 The status line then says why, as in `pdm.lock is left to restore: pdm.lock
-lock_version 4.5.1 is not 4.6.0`, and the lockfile stays behind until the
+locks for several targets`, and the lockfile stays behind until the
 restore above updates it. When the edit was inside the requirement, that
 restore makes the move:
 

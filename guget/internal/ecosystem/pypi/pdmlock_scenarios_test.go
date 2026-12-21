@@ -133,3 +133,31 @@ func TestPDMPlainRequires(t *testing.T) {
 		}
 	}
 }
+
+// TestPDMLockOlderLockVersion moves a package in a lock written as lock
+// version 4.5.x: PDM 2.29 writes it back as 4.6.0 and changes nothing else.
+// Older lock versions are refused.
+func TestPDMLockOlderLockVersion(t *testing.T) {
+	var sc lockScenario
+	for _, s := range pdmScenarios() {
+		if s.name == "move inside range" {
+			sc = s
+		}
+	}
+	golden := lockGolden("pdm", sc.name)
+	lock0, err := os.ReadFile(filepath.Join(golden, "lock0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(filepath.Join(golden, "lock1"))
+	for _, v := range []string{"4.5.0", "4.5.1"} {
+		older := strings.Replace(string(lock0), `lock_version = "4.6.0"`, `lock_version = "`+v+`"`, 1)
+		if older == string(lock0) {
+			t.Fatal("lock0 is not lock version 4.6.0")
+		}
+		t.Run(v, func(t *testing.T) { replayFixedLock(t, "pdm.lock", sc, []byte(older), want, nil) })
+	}
+	sc.refuse = "pdm.lock lock_version 4.4.1 is not one guget writes (4.5.0 to 4.6.0)"
+	older := strings.Replace(string(lock0), `lock_version = "4.6.0"`, `lock_version = "4.4.1"`, 1)
+	replayFixedLock(t, "pdm.lock", sc, []byte(older), want, nil)
+}

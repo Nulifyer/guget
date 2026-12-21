@@ -39,14 +39,16 @@ func (a *Adapter) LockMove(project ecosystem.Project, name, version string) ([]e
 	case "poetry.lock":
 		return []ecosystem.Command{{Dir: dir, Argv: []string{"poetry", "update", name, "--lock"}}}, nil
 	case "pdm.lock":
-		return nil, ecosystem.UnsupportedFix("pdm update moves only the packages a project declares; use a resolution override")
+		return []ecosystem.Command{{Dir: dir, Argv: []string{"pdm", "update", name, "--no-sync"}}}, nil
 	}
 	return nil, ecosystem.UnsupportedFix("%s is compiled from its .in file; pin %s there or in a constraints file", filepath.Base(project.Lockfile), name)
 }
 
-// LockMovesToNewest is true for poetry, whose update takes no version.
+// LockMovesToNewest is true for poetry and PDM, whose update takes no
+// version.
 func (a *Adapter) LockMovesToNewest(project ecosystem.Project) bool {
-	return filepath.Base(project.Lockfile) == "poetry.lock"
+	base := filepath.Base(project.Lockfile)
+	return base == "poetry.lock" || base == "pdm.lock"
 }
 
 // Override forces name to version for the whole resolution, in the

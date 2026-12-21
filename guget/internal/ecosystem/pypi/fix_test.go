@@ -104,7 +104,7 @@ func TestLockMoveByTool(t *testing.T) {
 	}{
 		{"uv.lock", "uv lock --upgrade-package idna==3.7", false},
 		{"poetry.lock", "poetry update idna --lock", false},
-		{"pdm.lock", "", true},
+		{"pdm.lock", "pdm update idna --no-sync", false},
 		{"requirements.txt", "", true},
 		{"", "", true},
 	} {

@@ -29,13 +29,15 @@ type pdmBlock struct {
 
 type pdmLockFile struct {
 	header string // up to the first [[package]]
-	blocks []*pdmBlock
-	hash   string
-	groups []string
-	python string // [[metadata.targets]] requires_python
+	// lockVersion is the header's lock_version, which a write makes 4.6.0.
+	lockVersion string
+	blocks      []*pdmBlock
+	hash        string
+	groups      []string
+	python      string // [[metadata.targets]] requires_python
 }
 
-// parsePDMLock reads a pdm.lock of lock_version 4.6.0 with the
+// parsePDMLock reads a pdm.lock of lock_version 4.5.0 to 4.6.0 with the
 // inherit_metadata strategy into blocks.
 func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 	s := string(data)
@@ -65,8 +67,15 @@ func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 		return nil, "", err
 	}
 	m := doc.Metadata
-	if m.LockVersion != "4.6.0" {
-		return nil, "pdm.lock lock_version " + m.LockVersion + " is not 4.6.0", nil
+	// PDM 2.29 writes 4.6.0, and rewrites a 4.5.0 or 4.5.1 lockfile
+	// whenever it locks, changing that line alone.
+	switch m.LockVersion {
+	case "4.6.0", "4.5.1", "4.5.0":
+	default:
+		return nil, "pdm.lock lock_version " + m.LockVersion + " is not one guget writes (4.5.0 to 4.6.0)", nil
+	}
+	if want := "\nlock_version = " + tomlString(m.LockVersion) + "\n"; !strings.Contains(s, want) {
+		return nil, "pdm.lock has a header guget does not write", nil
 	}
 	if len(m.Strategy) != 1 || m.Strategy[0] != "inherit_metadata" {
 		return nil, "pdm.lock uses a lock strategy guget does not write", nil
@@ -77,7 +86,7 @@ func parsePDMLock(data []byte) (*pdmLockFile, string, error) {
 	if !strings.HasPrefix(m.ContentHash, "sha256:") {
 		return nil, "pdm.lock has a content_hash guget does not compute", nil
 	}
-	l := &pdmLockFile{hash: strings.TrimPrefix(m.ContentHash, "sha256:"), groups: m.Groups, python: m.Targets[0].RequiresPython}
+	l := &pdmLockFile{hash: strings.TrimPrefix(m.ContentHash, "sha256:"), groups: m.Groups, python: m.Targets[0].RequiresPython, lockVersion: m.LockVersion}
 	first := strings.Index(s, "\n[[package]]\n")
 	if first < 0 {
 		return nil, "pdm.lock locks no package", nil
@@ -276,7 +285,9 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 	if err != nil || why != "" {
 		return nil, nil, false, why, err
 	}
-	if after.python != before.python || l.python != before.python {
+	// PDM writes the target without spaces: ">=3.10, <3.14" is
+	// ">=3.10,<3.14".
+	if after.python != before.python || l.python != strings.Join(strings.Fields(before.python), "") {
 		return nil, nil, false, "the project's requires-python changed", nil
 	}
 	index, why := a.pdmLockIndex(manifest)
@@ -300,6 +311,7 @@ func writePDMLock(ctx context.Context, a *Adapter, lockfile string, read func(st
 		return nil, nil, false, why, err
 	}
 	l.header = strings.Replace(l.header, "content_hash = \"sha256:"+l.hash+"\"", "content_hash = \"sha256:"+after.hash+"\"", 1)
+	l.header = strings.Replace(l.header, "\nlock_version = "+tomlString(l.lockVersion)+"\n", "\nlock_version = \"4.6.0\"\n", 1)
 	return []byte(l.render()), nil, true, "", nil
 }
 
