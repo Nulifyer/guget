@@ -1,0 +1,197 @@
+package npm
+
+import "github.com/nulifyer/guget/internal/ecosystem"
+
+// denoJsr is a fake jsr registry: @std/a needs @std/b, and @x/n needs the
+// npm package s.
+var denoJsr = []fakeJsrPkg{
+	{name: "@std/a", releases: []fakeJsrRelease{jsrRel("1.0.0", 0, "jsr:@std/b@^1.0.0")}},
+	{name: "@std/b", releases: []fakeJsrRelease{jsrRel("1.0.0", 0), jsrRel("1.0.10", 0), jsrRel("1.0.9", 0), jsrRel("1.1.0", 1)}},
+	{name: "@x/n", releases: []fakeJsrRelease{jsrRel("1.0.0", 0, "npm:s@^1.0.0")}},
+}
+
+const denoMain = `import "jsr:@std/a@^1.0.0";
+import "npm:s@^1.0.0";
+`
+
+// denoAuto lets the code import npm packages package.json does not name.
+const denoAuto = `{"nodeModulesDir":"auto"}` + "\n"
+
+// denoJsrScenarios are deno.lock files with jsr packages, remote modules
+// and npm packages that package.json does not name, from deno.json or
+// from the code.
+var denoJsrScenarios = []lockScenario{
+	{
+		name:     "jsr-config-npm-edit",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1))},
+		jsr:      denoJsr,
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`),
+			"deno.json":    `{"imports":{"@std/a":"jsr:@std/a@^1.0.0","@std/b":"jsr:@std/b@1.0.9"}}` + "\n",
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		// The code's npm:s@^1.0.0 moves to the new s 1.2.0 q needs.
+		name: "jsr-code-npm-moves",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("p", rel("1.0.0", 0)),
+			fpkg("q", rel("1.0.0", 1).with("s", "^1.2.0"))},
+		jsr:   denoJsr,
+		deno0: "deno install && deno cache main.ts",
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`), "main.ts": denoMain, "deno.json": denoAuto},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","q":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("q", "1.0.0")},
+	},
+	{
+		// deno.jsonc with comments, subpaths, a local path and an npm
+		// import: deno.json's npm:s@1 moves to the s 1.2.0 q brings, and
+		// package.json's s, also in deno.json, stays when it goes.
+		name: "jsr-config-npm-imports",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("p", rel("1.0.0", 0)),
+			fpkg("q", rel("1.0.0", 1).with("s", "^1.2.0"))},
+		jsr: denoJsr,
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","s":"^1.0.0"}`),
+			"deno.jsonc": `{
+  // the import map
+  "imports": {
+    "@std/a/": "jsr:/@std/a@^1.0.0/", /* a subpath */
+    "@std/b": "jsr:@std/b@~1.0.9/mod.ts",
+    "s": "npm:s@^1.0.0",
+    "local/": "./src/",
+  },
+  "nodeModulesDir": "auto"
+}
+`,
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","q":"^1.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("q", "1.0.0")},
+	},
+	{
+		// jsr packages only the code imports, with no deno.json.
+		name:     "jsr-code-only",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1))},
+		jsr:      denoJsr,
+		deno0:    "deno install && deno cache main.ts",
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`), "main.ts": `import "jsr:@std/a@^1.0.0";` + "\n"},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		// A jsr package's npm dependency, and package.json names the same
+		// package: the jsr entry then writes its range.
+		name:     "jsr-npm-dependency-named-twice",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("p", rel("1.0.0", 0))},
+		jsr:      denoJsr,
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`),
+			"deno.json":    `{"imports":{"@x/n":"jsr:@x/n@^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","s":"~1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("s", "1.1.0")},
+	},
+	{
+		// The same, back: package.json drops its s.
+		name:     "jsr-npm-dependency-named-once-again",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1)), fpkg("p", rel("1.0.0", 0))},
+		jsr:      denoJsr,
+		files: map[string]string{
+			"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","s":"~1.1.0"}`),
+			"deno.json":    `{"imports":{"@x/n":"jsr:@x/n@^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`)},
+	},
+	{
+		// package.json drops the npm requirement the code also has.
+		name:     "jsr-code-npm-removed-from-package-json",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0)), fpkg("p", rel("1.0.0", 0))},
+		jsr:      denoJsr,
+		deno0:    "deno install && deno cache main.ts",
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0","s":"^1.0.0"}`), "main.ts": denoMain, "deno.json": denoAuto},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"p":"^1.0.0"}`)},
+	},
+	{
+		name:     "remote-and-redirects",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1))},
+		remote: map[string]fakeRemote{
+			"x.ts":   {redirect: "x@1.ts"},
+			"x@1.ts": {body: "import \"./y.ts\";\nexport const x = 1;\n"},
+			"y.ts":   {body: "export const y = 1;\n"},
+		},
+		deno0: `printf 'import "%sx.ts";\n' "$REMOTE" > main.ts && deno install && deno cache --allow-import main.ts`,
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+}
+
+// denoRemoveProbes find out what deno re-resolves when a requirement goes.
+var denoRemoveProbes = []lockScenario{
+	{
+		// s and s2 share s 1.1.0; dropping s2 takes s's lock too.
+		name:     "remove-unlocks-a-shared-version",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","s2":"npm:s@~1.1.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0"}`)},
+	},
+	{
+		// The same for an edit: s2 moves past s's version.
+		name:     "edit-unlocks-a-shared-version",
+		registry: []fakePkg{fpkg("s", rel("1.1.0", 0), rel("1.2.0", 1), rel("1.3.0", 1)), fpkg("t", rel("1.0.0", 0).with("s", "^1.0.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","s2":"npm:s@~1.1.0","t":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"s":"^1.0.0","s2":"npm:s@~1.2.0","t":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("s2", "1.2.0")},
+	},
+}
+
+// deno22Scenarios show deno 2.2, which writes deno.lock version 4,
+// resolving otherwise than 2.9: it keeps s 1.1.0 for p where 2.9 moves
+// every s to 1.2.0. Which deno a version 4 lockfile meets is not known, so
+// guget leaves it to deno.
+func deno22Scenarios() []lockScenario {
+	var out []lockScenario
+	for _, sc := range denoScenarios() {
+		if sc.name == "edit-inside-range" || sc.name == "probe-transitive-locked-kept" {
+			sc.why = "deno.lock version 4; guget writes 5"
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+// denoV4Probes: deno 2.9 keeps a version 4 deno.lock it has nothing to
+// change in.
+var denoV4Probes = []lockScenario{
+	{
+		name:     "probe-v4-unchanged",
+		registry: []fakePkg{fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")), fpkg("b", rel("1.0.0", 0))},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"}`), "deno.lock": `{
+  "version": "4",
+  "specifiers": {
+    "npm:a@1": "1.0.0"
+  },
+  "npm": {
+    "a@1.0.0": {
+      "integrity": "sha512-kpBBhpaC1xsDQhgXZO5N3HFV9SHR7ktuAm/InyxJY0rcrhTR6+RWqL6EFY2JS7QNHKI4PnWGGC0NPbgboeSVmQ==",
+      "dependencies": [
+        "b"
+      ]
+    },
+    "b@1.0.0": {
+      "integrity": "sha512-vsp7cXM3PL9an5ZqWCzx3aAAlUqX7nsdvqRF+RWYXv+1bDx8af7vLrskx6pYeYXJfcC5WyqoHh74KAms+qDqTg=="
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:a@1"
+      ]
+    }
+  }
+}
+`},
+		after: map[string]string{"main.ts": "console.log(1);\n"},
+		why:   "deno.lock version 4; guget writes 5",
+	},
+}

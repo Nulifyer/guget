@@ -1,11 +1,13 @@
 package npm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -67,22 +69,35 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		return nil, nil, refuse("deno.lock version %s; guget writes 5", v)
 	}
 	for _, k := range lock.Keys() {
-		if k != "version" && k != "specifiers" && k != "npm" && k != "workspace" {
+		if !slices.Contains([]string{"version", "specifiers", "jsr", "npm", "redirects", "remote", "workspace"}, k) {
 			return nil, nil, refuse("deno.lock has %s", k)
 		}
 	}
-	if ws := lock.Obj("workspace"); ws != nil {
+	ws := lock.Obj("workspace")
+	var configDeps []string // deno.json's, as deno.lock has them
+	if ws != nil {
 		for _, k := range ws.Keys() {
-			if k != "packageJson" {
+			switch k {
+			case "packageJson":
+				for _, k := range ws.Obj(k).Keys() {
+					if k != "dependencies" {
+						return nil, nil, refuse("deno.lock has workspace packageJson %s", k)
+					}
+				}
+			case "dependencies":
+				configDeps = lockStrings(ws.Get(k))
+			default:
 				return nil, nil, refuse("deno.lock has workspace %s", k)
 			}
 		}
 	}
 	dir := filepath.Dir(lockfile)
-	for _, name := range []string{"deno.json", "deno.jsonc"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return nil, nil, refuse("%s", name)
-		}
+	if err := denoConfigMatches(dir, read, configDeps); err != nil {
+		return nil, nil, err
+	}
+	extra, err := denoExtras(lock)
+	if err != nil {
+		return nil, nil, err
 	}
 	pkgPath := filepath.Join(dir, "package.json")
 	pkgData, err := read(pkgPath)
@@ -111,7 +126,10 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 
 	// The root's requirements, as deno writes them.
-	type rootReq struct{ name, rng, pin string }
+	type rootReq struct {
+		name, rng, pin string
+		extra          bool // from deno.json, a jsr package or the code
+	}
 	roots := map[string]rootReq{}
 	for _, section := range []string{"dependencies", "devDependencies"} {
 		for _, dep := range m.order[section] {
@@ -133,6 +151,47 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 			roots[req] = rootReq{name: spec.name, rng: spec.rng, pin: pins[dep]}
 		}
+	}
+
+	pkgReqs := slices.Sorted(maps.Keys(roots))
+	specs := lock.Obj("specifiers")
+
+	// A requirement package.json no longer has unlocks the version it had,
+	// and with it every requirement locked to that version: deno resolves
+	// those again.
+	removed := map[string]bool{}
+	for _, req := range lockStrings(ws.Obj("packageJson").Get("dependencies")) {
+		if _, ok := roots[req]; !ok && !slices.Contains(configDeps, req) {
+			removed[req] = true
+		}
+	}
+	unlocked := map[string]bool{}
+	for req := range removed {
+		if v := specs.String(req); v != "" {
+			name, _ := splitDescriptor(strings.TrimPrefix(req, "npm:"))
+			unlocked[name+"@"+v] = true
+		}
+	}
+	lockedTo := func(req, name string) string {
+		if v := specs.String(req); v != "" && !unlocked[name+"@"+v] {
+			return v
+		}
+		return ""
+	}
+	// npm requirements package.json does not have stay as they are.
+	for _, req := range specs.Keys() {
+		rest, ok := strings.CutPrefix(req, "npm:")
+		if _, root := roots[req]; !ok || root || removed[req] {
+			continue
+		}
+		name, rng := splitDescriptor(rest)
+		if lockedTo(req, name) == "" {
+			return nil, nil, refuse("deno resolves %s again, which package.json does not name", req)
+		}
+		if _, err := npmsemver.ParseRangeLoose(rng); err != nil || berryTag.MatchString(rng) && !denoPartial.MatchString(rng) {
+			return nil, nil, refuse("guget does not read %s in deno.lock", req)
+		}
+		roots[req] = rootReq{name: name, rng: rng, extra: true}
 	}
 
 	// The lockfile's packages, and what its requirements still reach.
@@ -171,7 +230,6 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 		}
 	}
-	specs := lock.Obj("specifiers")
 	versions := map[string]map[string]bool{} // name -> versions in the graph
 	have := func(name, version string) {
 		if versions[name] == nil {
@@ -193,7 +251,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		}
 	}
 	for req, r := range roots {
-		if v := specs.String(req); v != "" {
+		if v := lockedTo(req, r.name); v != "" {
 			if locked[r.name+"@"+v] == nil {
 				return nil, nil, fmt.Errorf("deno.lock: %s is %s, which it does not lock", req, v)
 			}
@@ -212,7 +270,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	var queue []need
 	for _, req := range slices.Sorted(maps.Keys(roots)) {
 		r := roots[req]
-		if specs.String(req) == "" {
+		if lockedTo(req, r.name) == "" {
 			queue = append(queue, need{name: r.name, rng: r.rng, pin: r.pin})
 		}
 	}
@@ -396,7 +454,19 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			held = append(held, fmt.Sprintf("%s stays at %s: deno keeps one version where it can", r.name, v))
 		}
 	}
-	text, err := denoStringify(resolved, final, slices.Sorted(maps.Keys(roots)), reg.reg.cfg)
+	for _, req := range specs.Keys() {
+		if strings.HasPrefix(req, "jsr:") {
+			resolved[req] = specs.String(req)
+		}
+	}
+	for _, p := range extra.jsr {
+		for _, dep := range p.deps {
+			if _, ok := resolved[dep]; !ok {
+				return nil, nil, refuse("deno resolves %s again, which a jsr package needs", dep)
+			}
+		}
+	}
+	text, err := denoStringify(resolved, final, pkgReqs, configDeps, extra, reg.reg.cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -580,9 +650,10 @@ func denoRange(rng string) (string, bool) {
 }
 
 // denoStringify writes deno.lock version 5 as deno does.
-func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, roots []string, cfg *registryConfig) (string, error) {
+func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, pkgReqs, configDeps []string, extra *denoExtra, cfg *registryConfig) (string, error) {
 	var b strings.Builder
 	b.WriteString("{\n  \"version\": \"5\"")
+	specNames := map[string]int{}
 	if len(specifiers) > 0 {
 		b.WriteString(",\n  \"specifiers\": {\n")
 		for i, req := range slices.Sorted(maps.Keys(specifiers)) {
@@ -590,6 +661,37 @@ func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, r
 				b.WriteString(",\n")
 			}
 			b.WriteString("    " + jsonString(req) + ": " + jsonString(specifiers[req]))
+			specNames[denoReqName(req)]++
+		}
+		b.WriteString("\n  }")
+	}
+	if len(extra.jsr) > 0 {
+		b.WriteString(",\n  \"jsr\": {\n")
+		for i, p := range extra.jsr {
+			if i > 0 {
+				b.WriteString(",\n")
+			}
+			b.WriteString("    " + jsonString(p.nv) + ": {\n      \"integrity\": " + jsonString(p.integrity))
+			var deps []string
+			for _, dep := range p.deps {
+				if specNames[denoReqName(dep)] == 1 {
+					kind, _, _ := strings.Cut(dep, ":")
+					dep = kind + ":" + denoReqName(dep)
+				}
+				deps = append(deps, dep)
+			}
+			slices.Sort(deps)
+			if len(deps) > 0 {
+				b.WriteString(",\n      \"dependencies\": [\n")
+				for j, dep := range deps {
+					if j > 0 {
+						b.WriteString(",\n")
+					}
+					b.WriteString("        " + jsonString(dep))
+				}
+				b.WriteString("\n      ]")
+			}
+			b.WriteString("\n    }")
 		}
 		b.WriteString("\n  }")
 	}
@@ -612,15 +714,272 @@ func denoStringify(specifiers map[string]string, pkgs map[string]*denoPackage, r
 		}
 		b.WriteString("\n  }")
 	}
-	b.WriteString(",\n  \"workspace\": {\n    \"packageJson\": {\n      \"dependencies\": [\n")
-	for i, r := range roots {
-		if i > 0 {
-			b.WriteString(",\n")
+	for _, m := range []struct {
+		key  string
+		keys []string
+		vals map[string]string
+	}{{"redirects", extra.redirectKeys, extra.redirects}, {"remote", extra.remoteKeys, extra.remote}} {
+		if len(m.keys) == 0 {
+			continue
 		}
-		b.WriteString("        " + jsonString(r))
+		b.WriteString(",\n  " + jsonString(m.key) + ": {\n")
+		for i, k := range m.keys {
+			if i > 0 {
+				b.WriteString(",\n")
+			}
+			b.WriteString("    " + jsonString(k) + ": " + jsonString(m.vals[k]))
+		}
+		b.WriteString("\n  }")
 	}
-	b.WriteString("\n      ]\n    }\n  }\n}\n")
+	list := func(indent string, items []string) string {
+		var b strings.Builder
+		b.WriteString("[\n")
+		for i, r := range items {
+			if i > 0 {
+				b.WriteString(",\n")
+			}
+			b.WriteString(indent + "  " + jsonString(r))
+		}
+		b.WriteString("\n" + indent + "]")
+		return b.String()
+	}
+	var ws []string
+	if len(configDeps) > 0 {
+		ws = append(ws, "    \"dependencies\": "+list("    ", configDeps))
+	}
+	if len(pkgReqs) > 0 {
+		ws = append(ws, "    \"packageJson\": {\n      \"dependencies\": "+list("      ", pkgReqs)+"\n    }")
+	}
+	if len(ws) > 0 {
+		b.WriteString(",\n  \"workspace\": {\n" + strings.Join(ws, ",\n") + "\n  }")
+	}
+	b.WriteString("\n}\n")
 	return b.String(), nil
+}
+
+// denoReqName is the package a deno.lock requirement (kind:name@range)
+// names.
+func denoReqName(req string) string {
+	_, rest, _ := strings.Cut(req, ":")
+	name, _ := splitDescriptor(rest)
+	return name
+}
+
+// lockStrings is a JSON list's strings.
+func lockStrings(v any) []string {
+	list, _ := v.([]any)
+	var out []string
+	for _, x := range list {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// denoExtra is what deno.lock has besides npm packages, which an edit to
+// package.json leaves as it is.
+type denoExtra struct {
+	jsr                      []denoJsrPackage
+	redirectKeys, remoteKeys []string
+	redirects, remote        map[string]string
+}
+
+type denoJsrPackage struct {
+	nv, integrity string
+	deps          []string // requirements in full, kind:name@range
+}
+
+// denoExtras reads deno.lock's jsr packages, redirects and remote modules.
+func denoExtras(lock *arbor.Object) (*denoExtra, error) {
+	specs := lock.Obj("specifiers")
+	byName := map[string][]string{}
+	for _, req := range specs.Keys() {
+		if !strings.HasPrefix(req, "jsr:") && !strings.HasPrefix(req, "npm:") {
+			return nil, refuse("guget does not read %s in deno.lock", req)
+		}
+		byName[denoReqName(req)] = append(byName[denoReqName(req)], req)
+	}
+	x := &denoExtra{}
+	jsr := lock.Obj("jsr")
+	if v := lock.Get("jsr"); v != nil && jsr == nil {
+		return nil, fmt.Errorf("deno.lock: jsr is not an object")
+	}
+	for _, nv := range jsr.Keys() {
+		p := jsr.Obj(nv)
+		for _, k := range p.Keys() {
+			if k != "integrity" && k != "dependencies" {
+				return nil, refuse("deno.lock has a jsr %s field guget does not write", k)
+			}
+		}
+		pkg := denoJsrPackage{nv: nv, integrity: p.String("integrity")}
+		if pkg.integrity == "" {
+			return nil, fmt.Errorf("deno.lock: %s has no integrity", nv)
+		}
+		for _, dep := range lockStrings(p.Get("dependencies")) {
+			kind, rest, _ := strings.Cut(dep, ":")
+			if kind != "jsr" && kind != "npm" {
+				return nil, refuse("guget does not read %s in deno.lock", dep)
+			}
+			if _, rng := splitDescriptor(rest); rng == "" {
+				// Written short: the one requirement of that name.
+				reqs := byName[rest]
+				if len(reqs) != 1 || !strings.HasPrefix(reqs[0], kind+":") {
+					return nil, fmt.Errorf("deno.lock: %s needs %s, which it does not lock", nv, dep)
+				}
+				dep = reqs[0]
+			}
+			if specs.String(dep) == "" {
+				return nil, fmt.Errorf("deno.lock: %s needs %s, which it does not lock", nv, dep)
+			}
+			pkg.deps = append(pkg.deps, dep)
+		}
+		x.jsr = append(x.jsr, pkg)
+	}
+	for _, m := range []struct {
+		key  string
+		keys *[]string
+		vals *map[string]string
+	}{{"redirects", &x.redirectKeys, &x.redirects}, {"remote", &x.remoteKeys, &x.remote}} {
+		obj := lock.Obj(m.key)
+		keys, vals := lock.Strings(m.key)
+		if len(keys) != obj.Len() || lock.Has(m.key) && obj == nil {
+			return nil, fmt.Errorf("deno.lock: %s is not a map of strings", m.key)
+		}
+		*m.keys, *m.vals = keys, vals
+	}
+	return x, nil
+}
+
+// denoConfigKeys are the deno.json fields that change what deno resolves
+// or where it locks it; guget leaves such a project to deno.
+var denoConfigKeys = []string{"workspace", "links", "patch", "scopes", "lock", "importMap"}
+
+// denoConfigMatches checks that deno.json's imports are what deno.lock
+// has as the workspace's dependencies, so an install changes nothing but
+// what package.json asks for.
+func denoConfigMatches(dir string, read func(string) ([]byte, error), locked []string) error {
+	var deps []string
+	found := false
+	for _, name := range []string{"deno.json", "deno.jsonc"} {
+		data, err := read(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if found {
+			return refuse("deno.json and deno.jsonc")
+		}
+		found = true
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(stripJSONCTrailingCommas(stripJSONComments(data)), &cfg); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for _, k := range denoConfigKeys {
+			if _, ok := cfg[k]; ok {
+				return refuse("%s has %s", name, k)
+			}
+		}
+		var imports map[string]any
+		if raw, ok := cfg["imports"]; ok {
+			if err := json.Unmarshal(raw, &imports); err != nil {
+				return fmt.Errorf("%s: imports: %w", name, err)
+			}
+		}
+		for _, v := range imports {
+			target, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("%s: imports: %v is not a string", name, v)
+			}
+			req, ok, err := denoImportReq(target)
+			if err != nil {
+				return err
+			}
+			if ok && !slices.Contains(deps, req) {
+				deps = append(deps, req)
+			}
+		}
+	}
+	slices.Sort(deps)
+	if !slices.Equal(deps, locked) {
+		return refuse("deno.lock does not match deno.json")
+	}
+	return nil
+}
+
+// denoImportReq is an import map target's requirement as deno.lock writes
+// it; ok is false for a target that is not a jsr or npm package.
+func denoImportReq(target string) (string, bool, error) {
+	kind, rest, ok := strings.Cut(target, ":")
+	if !ok || kind != "jsr" && kind != "npm" {
+		return "", false, nil
+	}
+	rest = strings.TrimPrefix(rest, "/")
+	// name[@range][/subpath]
+	slash := strings.IndexByte(rest, '/')
+	if strings.HasPrefix(rest, "@") && slash >= 0 {
+		if next := strings.IndexByte(rest[slash+1:], '/'); next >= 0 {
+			slash += 1 + next
+		} else {
+			slash = -1
+		}
+	}
+	at := strings.IndexByte(rest[min(1, len(rest)):], '@')
+	if at >= 0 {
+		at++
+	}
+	name, rng := rest, ""
+	switch {
+	case at > 0 && (slash < 0 || at < slash):
+		name, rng = rest[:at], rest[at+1:]
+		if i := strings.IndexByte(rng, '/'); i >= 0 {
+			rng = rng[:i]
+		}
+	case slash >= 0:
+		name = rest[:slash]
+	}
+	norm, ok := denoRange(rng)
+	if !ok || name == "" {
+		return "", false, refuse("guget does not know how deno writes %s", target)
+	}
+	return kind + ":" + name + "@" + norm, true, nil
+}
+
+// stripJSONComments blanks // and /* */ comments outside strings.
+func stripJSONComments(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		switch {
+		case c == '"':
+			j := i + 1
+			for ; j < len(data) && data[j] != '"'; j++ {
+				if data[j] == '\\' {
+					j++
+				}
+			}
+			end := min(j+1, len(data))
+			out = append(out, data[i:end]...)
+			i = end - 1
+		case c == '/' && i+1 < len(data) && data[i+1] == '/':
+			for i < len(data) && data[i] != '\n' {
+				i++
+			}
+			out = append(out, '\n')
+		case c == '/' && i+1 < len(data) && data[i+1] == '*':
+			end := strings.Index(string(data[i+2:]), "*/")
+			if end < 0 {
+				return append(out, ' ')
+			}
+			i += 2 + end + 1
+			out = append(out, ' ')
+		default:
+			out = append(out, c)
+		}
+	}
+	return bytes.TrimPrefix(out, []byte("\xEF\xBB\xBF"))
 }
 
 // denoFields are a package's lines in deno.lock.

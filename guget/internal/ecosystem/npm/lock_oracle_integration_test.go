@@ -3,6 +3,9 @@
 package npm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +22,10 @@ const (
 	oracleDeno = "docker.io/denoland/deno:2.9.9"
 	oracleYarn = "yarn@1.22.22"
 )
+
+// denoImages are the deno versions by scenario set: 2.2 is the last that
+// writes deno.lock version 4.
+var denoImages = map[string]string{"deno": oracleDeno, "deno-v4": oracleDeno, "deno-2.2": "docker.io/denoland/deno:2.2.15"}
 
 // TestRecordLockScenarios runs the real tool on each scenario and records
 // the lockfiles it writes under testdata/locks/<tool>/<scenario>: lock0
@@ -43,7 +50,7 @@ func TestRecordLockScenarios(t *testing.T) {
 	}
 }
 
-func serveFakeNpm(t *testing.T, reg *fakeNpm) string {
+func serveFakeNpm(t *testing.T, reg *fakeNpm, extra ...*fakeDeno) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -51,10 +58,98 @@ func serveFakeNpm(t *testing.T, reg *fakeNpm) string {
 	}
 	base := "http://" + ln.Addr().String() + "/"
 	reg.base = base
-	srv := &http.Server{Handler: reg}
+	var h http.Handler = reg
+	if len(extra) > 0 {
+		extra[0].npm, extra[0].base = reg, base
+		h = extra[0]
+	}
+	srv := &http.Server{Handler: h}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return base
+}
+
+// fakeDeno serves the fake jsr registry under jsr/ and remote modules
+// under remote/, and the fake npm registry for the rest.
+type fakeDeno struct {
+	npm    *fakeNpm
+	base   string
+	jsr    []fakeJsrPkg
+	remote map[string]fakeRemote
+}
+
+func (d *fakeDeno) jsrModule(r fakeJsrRelease) string {
+	var b strings.Builder
+	for _, imp := range r.imports {
+		b.WriteString("import " + strconvQuote(imp) + ";\n")
+	}
+	b.WriteString("export const version = " + strconvQuote(r.v) + ";\n")
+	return b.String()
+}
+
+func (d *fakeDeno) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	path := strings.TrimPrefix(req.URL.Path, "/")
+	stage := func() int { d.npm.mu.Lock(); defer d.npm.mu.Unlock(); return d.npm.stage }()
+	if rest, ok := strings.CutPrefix(path, "remote/"); ok {
+		m, ok := d.remote[rest]
+		switch {
+		case !ok:
+			http.NotFound(w, req)
+		case m.redirect != "":
+			http.Redirect(w, req, d.base+"remote/"+m.redirect, http.StatusFound)
+		default:
+			w.Header().Set("Content-Type", "application/typescript")
+			w.Write([]byte(m.body))
+		}
+		return
+	}
+	rest, ok := strings.CutPrefix(path, "jsr/")
+	if !ok {
+		d.npm.ServeHTTP(w, req)
+		return
+	}
+	for _, p := range d.jsr {
+		file, ok := strings.CutPrefix(rest, p.name+"/")
+		if !ok {
+			continue
+		}
+		var published []fakeJsrRelease
+		for _, r := range p.releases {
+			if r.stage <= stage {
+				published = append(published, r)
+			}
+		}
+		if file == "meta.json" {
+			versions := map[string]any{}
+			latest := ""
+			for _, r := range published {
+				versions[r.v] = map[string]any{}
+				if latest == "" || compareVersions(r.v, latest) > 0 {
+					latest = r.v
+				}
+			}
+			scope, name, _ := strings.Cut(strings.TrimPrefix(p.name, "@"), "/")
+			json.NewEncoder(w).Encode(map[string]any{"scope": scope, "name": name, "latest": latest, "versions": versions})
+			return
+		}
+		for _, r := range published {
+			mod := d.jsrModule(r)
+			switch file {
+			case r.v + "_meta.json":
+				sum := sha256.Sum256([]byte(mod))
+				json.NewEncoder(w).Encode(map[string]any{
+					"manifest": map[string]any{"/mod.ts": map[string]any{"size": len(mod), "checksum": "sha256-" + hex.EncodeToString(sum[:])}},
+					"exports":  map[string]any{".": "./mod.ts"},
+				})
+				return
+			case r.v + "/mod.ts":
+				w.Header().Set("Content-Type", "application/typescript")
+				w.Write([]byte(mod))
+				return
+			}
+		}
+	}
+	http.NotFound(w, req)
 }
 
 // runTool runs the tool's command for stage in dir.
@@ -67,6 +162,9 @@ func runTool(t *testing.T, tool, dir, registry string, sc lockScenario, stage in
 	kind := tool
 	if strings.HasPrefix(tool, "berry") {
 		kind = "berry"
+	}
+	if strings.HasPrefix(tool, "deno") {
+		kind = "deno"
 	}
 	switch kind {
 	case "yarn1":
@@ -84,8 +182,12 @@ func runTool(t *testing.T, tool, dir, registry string, sc lockScenario, stage in
 		}
 		cmd = append(cmd, "--mode=update-lockfile")
 	case "deno":
-		argv = append(argv, "-e", "NPM_CONFIG_REGISTRY="+registry, "-e", "DENO_NO_UPDATE_CHECK=1", oracleDeno)
+		image := denoImages[tool]
+		argv = append(argv, "-e", "NPM_CONFIG_REGISTRY="+registry, "-e", "JSR_URL="+registry+"jsr/", "-e", "DENO_NO_UPDATE_CHECK=1", image)
 		cmd = []string{"deno", "install"}
+		if stage == 0 && sc.deno0 != "" {
+			cmd = []string{"sh", "-c", strings.ReplaceAll(sc.deno0, "$REMOTE", registry+"remote/")}
+		}
 	}
 	out, err := exec.Command("podman", append(argv, cmd...)...).CombinedOutput()
 	return string(out), err == nil
@@ -93,7 +195,12 @@ func runTool(t *testing.T, tool, dir, registry string, sc lockScenario, stage in
 
 func recordLockScenario(t *testing.T, tool string, sc lockScenario) {
 	reg := newFakeNpm("", sc.registry...)
-	registry := serveFakeNpm(t, reg)
+	var registry string
+	if strings.HasPrefix(tool, "deno") {
+		registry = serveFakeNpm(t, reg, &fakeDeno{jsr: sc.jsr, remote: sc.remote})
+	} else {
+		registry = serveFakeNpm(t, reg)
+	}
 	dir := t.TempDir()
 	writeScenarioFiles(t, dir, sc.files)
 	golden := filepath.Join("testdata", "locks", tool, sc.name)

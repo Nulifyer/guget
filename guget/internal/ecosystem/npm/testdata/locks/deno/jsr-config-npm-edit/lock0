@@ -1,0 +1,37 @@
+{
+  "version": "5",
+  "specifiers": {
+    "jsr:@std/a@1": "1.0.0",
+    "jsr:@std/b@1": "1.0.9",
+    "jsr:@std/b@1.0.9": "1.0.9",
+    "npm:a@1": "1.0.0"
+  },
+  "jsr": {
+    "@std/a@1.0.0": {
+      "integrity": "9a80444e8ef96786d8b3a2b557ab5e830831a0d35c74acd125f4eab98548d7b8",
+      "dependencies": [
+        "jsr:@std/b@1"
+      ]
+    },
+    "@std/b@1.0.9": {
+      "integrity": "c702a123a6e5b88bd74353d2ae091feaa4ab3fc4c238f136a351bc92e65ee7a4"
+    }
+  },
+  "npm": {
+    "a@1.0.0": {
+      "integrity": "sha512-Cld9/KOl9+R/tvY6rdo43B+cgngpcwQ1va9mcepcHyWQYeydfYcpwv5H3xkIw3B+cnIajEYQlyuJNhH5jxwHaw==",
+      "tarball": "http://registry.test/a/-/a-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "jsr:@std/a@1",
+      "jsr:@std/b@1.0.9"
+    ],
+    "packageJson": {
+      "dependencies": [
+        "npm:a@1"
+      ]
+    }
+  }
+}

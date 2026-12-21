@@ -1,0 +1,26 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:a@^1.1.0": "1.1.0"
+  },
+  "npm": {
+    "a@1.1.0": {
+      "integrity": "sha512-YrGmjL43xroN2bZaoKQ08AKsRalfrTX47M/LSfcdzpsOYssMxJLogOrBZiXxtc9hVJH81eXOQM5V0QVSCEFFgg==",
+      "tarball": "http://registry.test/a/-/a-1.1.0.tgz"
+    }
+  },
+  "redirects": {
+    "http://registry.test/remote/x.ts": "http://registry.test/remote/x@1.ts"
+  },
+  "remote": {
+    "http://registry.test/remote/x@1.ts": "225c306bc3e8ca8d4d985fd0b807f7842618ef50349e38c6c68852055d35fa1b",
+    "http://registry.test/remote/y.ts": "642703ea05d8ba118502ccd955eb0f12a6a8e4e667f48f52669025799f3ac4a1"
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:a@^1.1.0"
+      ]
+    }
+  }
+}

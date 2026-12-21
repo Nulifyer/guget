@@ -1,0 +1,19 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:s@1": "1.2.0"
+  },
+  "npm": {
+    "s@1.2.0": {
+      "integrity": "sha512-8vuBm0Sr/XaJTSw3HpRpyIOgX5+qxJGYUt43fuAJ1djivQlJk7M5buj6ksWiHSl1Xv3HCASGOKjrPr6REfTTYg==",
+      "tarball": "http://registry.test/s/-/s-1.2.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:s@1"
+      ]
+    }
+  }
+}

@@ -532,7 +532,7 @@ func denoScenarios() []lockScenario {
 		}
 		out = append(out, sc)
 	}
-	for _, sc := range denoProbes {
+	for _, sc := range slices.Concat(denoProbes, denoJsrScenarios, denoRemoveProbes) {
 		switch sc.name {
 		case "probe-ranges":
 			sc.why = `guget does not know how deno writes ">=1.0.0 <2"`
@@ -543,6 +543,10 @@ func denoScenarios() []lockScenario {
 			// picks the versions; ranges-over-locked-versions covers the
 			// same forms.
 			sc.why = "deno's order decides which z it takes"
+		case "jsr-npm-dependency-named-once-again":
+			// Dropping s@1.1 unlocks s 1.1.0, which @x/n's npm:s@1 had
+			// too: deno resolves it again, to 1.2.0.
+			sc.why = "deno resolves npm:s@1 again, which package.json does not name"
 		}
 		out = append(out, sc)
 	}
@@ -556,6 +560,8 @@ var lockScenarioSets = map[string][]lockScenario{
 	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
 	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),
 	"deno":       withLockfile(denoScenarios(), "deno.lock"),
+	"deno-2.2":   withLockfile(deno22Scenarios(), "deno.lock"),
+	"deno-v4":    withLockfile(denoV4Probes, "deno.lock"),
 }
 
 func TestLockScenariosMatchTheTools(t *testing.T) {

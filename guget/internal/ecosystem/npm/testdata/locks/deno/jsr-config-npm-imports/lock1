@@ -1,0 +1,52 @@
+{
+  "version": "5",
+  "specifiers": {
+    "jsr:@std/a@1": "1.0.0",
+    "jsr:@std/b@1": "1.0.10",
+    "jsr:@std/b@~1.0.9": "1.0.10",
+    "npm:p@1": "1.0.0",
+    "npm:q@1": "1.0.0",
+    "npm:s@1": "1.2.0"
+  },
+  "jsr": {
+    "@std/a@1.0.0": {
+      "integrity": "9a80444e8ef96786d8b3a2b557ab5e830831a0d35c74acd125f4eab98548d7b8",
+      "dependencies": [
+        "jsr:@std/b@1"
+      ]
+    },
+    "@std/b@1.0.10": {
+      "integrity": "a7c282800ec3275d937a51a521b24566aa658eee74ffb4bd9100fb04a1f24974"
+    }
+  },
+  "npm": {
+    "p@1.0.0": {
+      "integrity": "sha512-oykinbp8SqAtf4adycF7B196csixByQ+k6sH88jaanMf7NdlcSMQ72UTk1x/ZwAJKr1HaPvOwM9vXrZRsBOQ/A==",
+      "tarball": "http://registry.test/p/-/p-1.0.0.tgz"
+    },
+    "q@1.0.0": {
+      "integrity": "sha512-4BAXyB3lPBBo1AlGZkGBqu0j7fiQ9SKOioZpLMsYd6KG5b7M1o3A8/LrdbgAOauvjFrc+qSDl7OxY3cvEYYrPg==",
+      "dependencies": [
+        "s"
+      ],
+      "tarball": "http://registry.test/q/-/q-1.0.0.tgz"
+    },
+    "s@1.2.0": {
+      "integrity": "sha512-8vuBm0Sr/XaJTSw3HpRpyIOgX5+qxJGYUt43fuAJ1djivQlJk7M5buj6ksWiHSl1Xv3HCASGOKjrPr6REfTTYg==",
+      "tarball": "http://registry.test/s/-/s-1.2.0.tgz"
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "jsr:@std/a@1",
+      "jsr:@std/b@~1.0.9",
+      "npm:s@1"
+    ],
+    "packageJson": {
+      "dependencies": [
+        "npm:p@1",
+        "npm:q@1"
+      ]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "version": "4",
+  "specifiers": {
+    "npm:a@^1.1.0": "1.1.0"
+  },
+  "npm": {
+    "a@1.1.0": {
+      "integrity": "sha512-Q9UFlJp60PdGm8S00OGxDVyVgKm+qhUP21WrrZbigGtIzjQiHjrMB/OM2z9KD1GLwr3o89neib+KNOpBlMDI8A==",
+      "dependencies": [
+        "b",
+        "d"
+      ]
+    },
+    "b@1.5.0": {
+      "integrity": "sha512-OvJ9QlWJoRqmneLZk1WJukRJcZ9W+unR5jDEeV2fC/9vkxMS6F++rBkLXQ/BNttTlXXr7iaBUMz7yY9Y/hUUaA=="
+    },
+    "d@1.0.0": {
+      "integrity": "sha512-LCQWXhdrYVmXvCR3ANYXu/Ij+J3/W104/KHWIhh+yUNK6THxtqb79aFzmRI6gSutbTjdzyFO8ZIi46kvQbaGpw=="
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:a@^1.1.0"
+      ]
+    }
+  }
+}

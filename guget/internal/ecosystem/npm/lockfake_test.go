@@ -351,6 +351,34 @@ type lockScenario struct {
 	// edit0 changes the tool's stage 0 lockfile before stage 1, for
 	// lockfiles an older tool wrote.
 	edit0 func(string) string
+	// For deno: the fake jsr registry and remote modules the tool reads,
+	// and what it runs at stage 0 (sh -c) in place of deno install.
+	jsr    []fakeJsrPkg
+	remote map[string]fakeRemote
+	deno0  string
+}
+
+// fakeJsrPkg is a package of the fake jsr registry. Each version has one
+// module, mod.ts, which imports what imports names.
+type fakeJsrPkg struct {
+	name     string // @scope/name
+	releases []fakeJsrRelease
+}
+
+type fakeJsrRelease struct {
+	v       string
+	stage   int
+	imports []string
+}
+
+func jsrRel(v string, stage int, imports ...string) fakeJsrRelease {
+	return fakeJsrRelease{v: v, stage: stage, imports: imports}
+}
+
+// fakeRemote is a module served at remote/<path>, or a redirect to
+// another path.
+type fakeRemote struct {
+	body, redirect string
 }
 
 func (sc lockScenario) lockName() string {

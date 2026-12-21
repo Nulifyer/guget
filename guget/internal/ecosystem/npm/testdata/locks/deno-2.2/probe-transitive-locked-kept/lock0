@@ -1,0 +1,24 @@
+{
+  "version": "4",
+  "specifiers": {
+    "npm:p@1": "1.0.0"
+  },
+  "npm": {
+    "p@1.0.0": {
+      "integrity": "sha512-fR/Q3scvvRvB2gsFPNjpQujtPhYhWv0Ei3TPB/OMXoevQY7vz3AR+k74beL7ydLpD28FIjr3ApNhq5iQGza7tQ==",
+      "dependencies": [
+        "s"
+      ]
+    },
+    "s@1.1.0": {
+      "integrity": "sha512-nQ5ODgZxgtDSuA7mHzBEXj+1c8vRHVjtZ0n5Pmcp186LzcEX2n1lPR/cFhQB3VY9qwvkXqLXsmeIpB+ez7MWJg=="
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:p@1"
+      ]
+    }
+  }
+}
