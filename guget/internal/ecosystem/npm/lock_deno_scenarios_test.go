@@ -126,6 +126,36 @@ var denoJsrScenarios = []lockScenario{
 	},
 }
 
+// denoNameScenarios have names deno.lock could mistake for peer suffixes.
+var denoNameScenarios = []lockScenario{
+	{
+		name:     "underscore-names",
+		registry: []fakePkg{fpkg("string_decoder", rel("1.1.1", 0)), fpkg("@x/std__fmt", rel("1.0.0", 0).with("string_decoder", "^1.1.0"), rel("1.1.0", 1).with("string_decoder", "^1.1.0"))},
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"@std/fmt":"npm:@x/std__fmt@^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"@std/fmt":"npm:@x/std__fmt@^1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("@std/fmt", "1.1.0")},
+	},
+}
+
+// denoRefreshScenarios: after any change deno reads every package again
+// and writes deprecated as the registry has it now. A package's
+// dependencies are in the order of the names it gives them.
+var denoRefreshScenarios = []lockScenario{
+	{
+		name: "deprecated-follows-the-registry",
+		registry: []fakePkg{
+			fpkg("y", fakeRelease{v: "1.0.0", deprecated: "old", deprecatedFrom: 1}),
+			fpkg("z", fakeRelease{v: "1.0.0", deprecated: "oops", deprecatedUntil: 1}),
+			fpkg("w", rel("1.0.0", 0).with("y", "^1.0.0")),
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1)),
+			fpkg("string-width", rel("1.0.0", 0), rel("2.0.0", 0)), fpkg("t", rel("1.0.0", 0).with("string-width-cjs", "npm:string-width@^1.0.0", "string-width", "^1.0.0", "strip", "npm:string-width@1.0.0")),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","z":"^1.0.0","a":"^1.0.0","t":"^1.0.0","sw":"npm:string-width@^2.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"w":"^1.0.0","z":"^1.0.0","a":"^1.1.0","t":"^1.0.0","sw":"npm:string-width@^2.0.0"}`)},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+}
+
 // denoRemoveProbes find out what deno re-resolves when a requirement goes.
 var denoRemoveProbes = []lockScenario{
 	{

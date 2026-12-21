@@ -381,6 +381,11 @@ func (c *registryClient) config(dir, flavor string) *registryConfig {
 			c.applyBunfig(cfg, dir)
 		}
 	}
+	// deno asks npm.jsr.io for the @jsr scope unless .npmrc names a
+	// registry for it.
+	if _, ok := cfg.scopes["@jsr"]; flavor == "deno" && !ok {
+		cfg.setScope("@jsr", "https://npm.jsr.io/", "deno")
+	}
 	// legacy-peer-deps is npm's setting alone: the other tools that read
 	// .npmrc do not act on it.
 	if flavor != flavorNPM {

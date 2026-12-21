@@ -35,20 +35,23 @@ import (
 
 // fakeRelease is one version of a fake package.
 type fakeRelease struct {
-	v              string
-	stage          int
-	deps, opt      map[string]string
-	peer           map[string]string
-	peerOptional   []string
-	bin            map[string]string
-	os, cpu        []string
-	deprecated     string
-	license        string
-	noIntegrity    bool // an old package: dist has no integrity
-	scripts        map[string]string
-	extraFiles     map[string]string
-	executableMain bool
-	extra          map[string]any // more package.json fields
+	v            string
+	stage        int
+	deps, opt    map[string]string
+	peer         map[string]string
+	peerOptional []string
+	bin          map[string]string
+	os, cpu      []string
+	deprecated   string
+	// deprecatedFrom and deprecatedUntil limit deprecated to the stages
+	// from the one and before the other, when set.
+	deprecatedFrom, deprecatedUntil int
+	license                         string
+	noIntegrity                     bool // an old package: dist has no integrity
+	scripts                         map[string]string
+	extraFiles                      map[string]string
+	executableMain                  bool
+	extra                           map[string]any // more package.json fields
 }
 
 func rel(v string, stage int) fakeRelease { return fakeRelease{v: v, stage: stage} }
@@ -242,7 +245,7 @@ func (r *fakeNpm) manifest(p *fakePkg, v fakeRelease) map[string]any {
 	}
 	m["dist"] = dist
 	m["_id"] = p.name + "@" + v.v
-	if v.deprecated != "" {
+	if v.deprecated != "" && r.stage >= v.deprecatedFrom && (v.deprecatedUntil == 0 || r.stage < v.deprecatedUntil) {
 		m["deprecated"] = v.deprecated
 	}
 	return m

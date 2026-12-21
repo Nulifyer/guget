@@ -91,6 +91,24 @@ func TestNpmEnvironmentBeatsProjectNpmrc(t *testing.T) {
 	}
 }
 
+// deno asks npm.jsr.io for @jsr packages, even with npm_config_registry
+// set, unless .npmrc names a registry for the scope.
+func TestDenoJsrScopeDefault(t *testing.T) {
+	dir := t.TempDir()
+	c := newRegistryClient(Options{Home: t.TempDir(), Env: envMap(map[string]string{"npm_config_registry": "https://env.example"})})
+	if got := c.config(dir, "deno").registryFor("@jsr/std__fmt"); got != "https://npm.jsr.io/" {
+		t.Errorf("deno @jsr registry = %s, want npm.jsr.io", got)
+	}
+	if got := c.config(dir, flavorNPM).registryFor("@jsr/std__fmt"); got != "https://env.example/" {
+		t.Errorf("npm @jsr registry = %s, want the default", got)
+	}
+	writeFiles(t, dir, map[string]string{".npmrc": "@jsr:registry=https://mirror.example/\n"})
+	c = newRegistryClient(Options{Home: t.TempDir()})
+	if got := c.config(dir, "deno").registryFor("@jsr/std__fmt"); got != "https://mirror.example/" {
+		t.Errorf("deno @jsr registry with .npmrc = %s, want the .npmrc's", got)
+	}
+}
+
 // A registry on a port, like Verdaccio's //localhost:4873/, keys its token
 // with the port: the setting name follows the last colon.
 func TestNpmrcCredentialForARegistryWithAPort(t *testing.T) {

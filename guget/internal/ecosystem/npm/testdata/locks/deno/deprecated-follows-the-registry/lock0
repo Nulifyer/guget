@@ -1,0 +1,60 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:a@1": "1.0.0",
+    "npm:string-width@2": "2.0.0",
+    "npm:t@1": "1.0.0",
+    "npm:w@1": "1.0.0",
+    "npm:z@1": "1.0.0"
+  },
+  "npm": {
+    "a@1.0.0": {
+      "integrity": "sha512-Cld9/KOl9+R/tvY6rdo43B+cgngpcwQ1va9mcepcHyWQYeydfYcpwv5H3xkIw3B+cnIajEYQlyuJNhH5jxwHaw==",
+      "tarball": "http://registry.test/a/-/a-1.0.0.tgz"
+    },
+    "string-width@1.0.0": {
+      "integrity": "sha512-B1Nw10GVgPihHW1lUFWXrXo+r59GIgbqpp11xHAd1tOl8Y8+o8XbpXfpTM5yVEOcYhHZosnDk7pWJImIkGamyw==",
+      "tarball": "http://registry.test/string-width/-/string-width-1.0.0.tgz"
+    },
+    "string-width@2.0.0": {
+      "integrity": "sha512-1NOXWciGO/6XtRmWXRg4ecaFr3nwwHv/pMhYBgkMYKdJGIqJxuc+MN/lFmeBRQAPVkyoBdxfvHfIEcudOnthSA==",
+      "tarball": "http://registry.test/string-width/-/string-width-2.0.0.tgz"
+    },
+    "t@1.0.0": {
+      "integrity": "sha512-7JYbgRFFHF7Qei1kazS720V4kiA17/71xRxeNd/EAiqj7bGuht85lQqm8jT4Ph1N6wYETvab3+8I4jQ5lPkoMA==",
+      "dependencies": [
+        "string-width@1.0.0",
+        "string-width-cjs@npm:string-width@1.0.0",
+        "strip@npm:string-width@1.0.0"
+      ],
+      "tarball": "http://registry.test/t/-/t-1.0.0.tgz"
+    },
+    "w@1.0.0": {
+      "integrity": "sha512-kdzQy1IbOKLU/FtJX+htZmT8PbPeKbxg1RQUKZRMzjwB66wMrDPypPzLLKDaGaHzEuyZAtc3GCWzUMq+VjlNIA==",
+      "dependencies": [
+        "y"
+      ],
+      "tarball": "http://registry.test/w/-/w-1.0.0.tgz"
+    },
+    "y@1.0.0": {
+      "integrity": "sha512-iBPMYHll46sIasXjHyPyd3iwDuCtpRZuCKjkRs50eWwUMQxypUST49pcmImmhPuYkzMrEuaUf8wv6BIsEh6QLg==",
+      "tarball": "http://registry.test/y/-/y-1.0.0.tgz"
+    },
+    "z@1.0.0": {
+      "integrity": "sha512-WGu3r7PvqpHAgiDiPF9SCO9DKyAEIH6X5g7RMnZqC98BeSZBp7aVQoPJacSnNOQwNye3IsSTQj7cD4QGgr/qZw==",
+      "deprecated": true,
+      "tarball": "http://registry.test/z/-/z-1.0.0.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:a@1",
+        "npm:string-width@2",
+        "npm:t@1",
+        "npm:w@1",
+        "npm:z@1"
+      ]
+    }
+  }
+}

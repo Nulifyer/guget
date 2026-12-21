@@ -26,6 +26,7 @@ type denoPackage struct {
 	fields        *arbor.Object // as locked; nil for a new one
 	manifest      *arbor.Object
 	deps          []denoEdge
+	deprecated    *bool // a locked package's, as the registry has it now
 }
 
 type denoEdge struct {
@@ -188,7 +189,7 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		if lockedTo(req, name) == "" {
 			return nil, nil, refuse("deno resolves %s again, which package.json does not name", req)
 		}
-		if _, err := npmsemver.ParseRangeLoose(rng); err != nil || berryTag.MatchString(rng) && !denoPartial.MatchString(rng) {
+		if _, err := npmsemver.ParseRangeLoose(rng); err != nil {
 			return nil, nil, refuse("guget does not read %s in deno.lock", req)
 		}
 		roots[req] = rootReq{name: name, rng: rng, extra: true}
@@ -199,10 +200,10 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	byName := map[string][]string{}
 	npm := lock.Obj("npm")
 	for _, id := range npm.Keys() {
-		if strings.Contains(id, "_") {
+		name, version := splitDescriptor(id)
+		if strings.Contains(version, "_") {
 			return nil, nil, refuse("deno.lock has peer dependencies")
 		}
-		name, version := splitDescriptor(id)
 		locked[id] = &denoPackage{name: name, version: version, fields: npm.Obj(id)}
 		byName[name] = append(byName[name], id)
 	}
@@ -463,6 +464,40 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		for _, dep := range p.deps {
 			if _, ok := resolved[dep]; !ok {
 				return nil, nil, refuse("deno resolves %s again, which a jsr package needs", dep)
+			}
+		}
+	}
+	// After a change deno reads every package again, and writes deprecated
+	// as the registry has it now.
+	if !slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
+		var names []string
+		for _, p := range final {
+			if p.fields != nil && docs[p.name] == nil && !slices.Contains(names, p.name) {
+				names = append(names, p.name)
+			}
+		}
+		got, err := reg.packuments(ctx, names)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(docs, got)
+		for _, p := range final {
+			if p.fields == nil {
+				continue
+			}
+			found := false
+			doc := docs[p.name]
+			if doc == nil {
+				return nil, nil, refuse("%s is no longer in the registry", p.id())
+			}
+			for _, pv := range doc.Versions {
+				if pv.Version == p.version {
+					d := pv.Deprecated
+					p.deprecated, found = &d, true
+				}
+			}
+			if !found {
+				return nil, nil, refuse("%s is no longer in the registry", p.id())
 			}
 		}
 	}
@@ -1004,8 +1039,17 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 		}
 		return in + jsonString(key) + ": [" + strings.Join(quoted, ", ") + "]"
 	}
+	// Dependencies are in the order of the names the package gives them.
+	edges := slices.Clone(p.deps)
+	key := func(e denoEdge) string {
+		if e.alias != "" {
+			return e.alias
+		}
+		return e.name
+	}
+	slices.SortFunc(edges, func(a, b denoEdge) int { return strings.Compare(key(a), key(b)) })
 	var deps, opt []string
-	for _, e := range p.deps {
+	for _, e := range edges {
 		s := e.name
 		switch {
 		case e.alias != "":
@@ -1019,14 +1063,31 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 			deps = append(deps, s)
 		}
 	}
-	slices.Sort(deps)
-	slices.Sort(opt)
 	var out []string
 	if p.fields != nil {
-		// A locked package keeps its fields; its dependencies are written
-		// again, since how they are named depends on the graph.
+		// A locked package keeps its fields, in deno's order; its
+		// dependencies are written again, since how they are named depends
+		// on the graph, and deprecated as the registry has it now.
+		order := []string{"integrity", "dependencies", "optionalDependencies", "os", "cpu", "deprecated", "scripts", "bin", "tarball"}
+		var keys []string
+		for _, k := range order {
+			if k == "deprecated" && p.deprecated != nil {
+				if *p.deprecated {
+					keys = append(keys, k)
+				}
+			} else if p.fields.Has(k) {
+				keys = append(keys, k)
+			}
+		}
 		for _, k := range p.fields.Keys() {
+			if !slices.Contains(order, k) {
+				return nil, refuse("deno.lock has a %s field guget does not write", k)
+			}
+		}
+		for _, k := range keys {
 			switch k {
+			case "deprecated":
+				out = append(out, in+`"deprecated": true`)
 			case "dependencies":
 				out = append(out, list(k, deps))
 			case "optionalDependencies":

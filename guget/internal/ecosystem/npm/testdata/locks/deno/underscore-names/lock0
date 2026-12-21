@@ -1,0 +1,26 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:@x/std__fmt@1": "1.0.0"
+  },
+  "npm": {
+    "@x/std__fmt@1.0.0": {
+      "integrity": "sha512-gpMZmuRtQe/+enymhMXw5uRVAPkL+lXMjOTOlQ96+/1DzhH5MmrQO/9iJcFaQrtYoTcfgYaLjhrtqa+Fy48Xig==",
+      "dependencies": [
+        "string_decoder"
+      ],
+      "tarball": "http://registry.test/@x/std__fmt/-/std__fmt-1.0.0.tgz"
+    },
+    "string_decoder@1.1.1": {
+      "integrity": "sha512-g6RQ0PAzCyeeHvihjYMtjw3YLOTNE0LJbcHEFv7WDmZzBptBjPjK/Jufu96tNly70kodc2TtX2+uY7Ap5SVlZA==",
+      "tarball": "http://registry.test/string_decoder/-/string_decoder-1.1.1.tgz"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@x/std__fmt@1"
+      ]
+    }
+  }
+}
