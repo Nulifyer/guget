@@ -10,13 +10,16 @@ import (
 	"github.com/nulifyer/guget/internal/toml"
 )
 
-// uvLockFile is the part of uv.lock guget writes: one project, its
-// packages from one index, no forks. parseUVLock refuses anything else,
-// and renderUVLock writes it back as uv does.
+// uvLockFile is the part of uv.lock guget writes: one project and its
+// packages from one index. parseUVLock refuses anything else, and
+// renderUVLock writes it back as uv does.
 type uvLockFile struct {
 	version, revision int
 	requiresPython    string
-	packages          []*uvLockEntry
+	// forks are the resolution-markers: the environments uv resolved
+	// apart, in the order it solved them.
+	forks    []string
+	packages []*uvLockEntry
 }
 
 // uvLockEntry is one [[package]] of uv.lock.
@@ -25,19 +28,25 @@ type uvLockEntry struct {
 	// source is the registry URL, or the path of a local project, which
 	// sourceKind ("registry", "virtual", "editable") says.
 	sourceKind, source string
-	deps               []uvLockDepEntry
-	optional           []uvLockGroup // [package.optional-dependencies]
-	dev                []uvLockGroup // [package.dev-dependencies]
-	sdist              *uvLockDist
-	wheels             []uvLockDist
+	// forks are the resolution-markers of a package locked at several
+	// versions: the forks that took this one.
+	forks    []string
+	deps     []uvLockDepEntry
+	optional []uvLockGroup // [package.optional-dependencies]
+	dev      []uvLockGroup // [package.dev-dependencies]
+	sdist    *uvLockDist
+	wheels   []uvLockDist
 	// meta is [package.metadata], for a local project.
 	meta *uvLockMeta
 }
 
 type uvLockDepEntry struct {
-	name   string
-	extras []string
-	marker string
+	name string
+	// version and registry name the package when uv.lock has it at
+	// several versions.
+	version, registry string
+	extras            []string
+	marker            string
 }
 
 type uvLockGroup struct {
@@ -101,7 +110,11 @@ func parseUVLock(data []byte) (*uvLockFile, string, error) {
 			f.requiresPython, _ = v.(string)
 		case "package":
 		case "resolution-markers":
-			return nil, "uv.lock forks the resolution by environment", nil
+			list, ok := stringList(v)
+			if !ok || len(list) == 0 {
+				return nil, errUVLockForm.Error(), nil
+			}
+			f.forks = list
 		case "manifest":
 			return nil, "uv.lock has a [manifest] (workspace, constraints or overrides)", nil
 		case "options":
@@ -170,6 +183,12 @@ func parseUVLockEntry(m map[string]any) (*uvLockEntry, string) {
 					return nil, bad
 				}
 			}
+		case "resolution-markers":
+			list, ok := stringList(v)
+			if !ok || len(list) == 0 {
+				return nil, bad
+			}
+			e.forks = list
 		case "dependencies":
 			deps, ok := parseUVLockDeps(v)
 			if !ok {
@@ -257,8 +276,15 @@ func parseUVLockDeps(v any) ([]uvLockDepEntry, bool) {
 				d.extras, ok = stringList(v)
 			case "marker":
 				d.marker, ok = v.(string)
+			case "version":
+				d.version, ok = v.(string)
+			case "source":
+				src, isMap := v.(map[string]any)
+				if !isMap || len(src) != 1 {
+					return nil, false
+				}
+				d.registry, ok = src["registry"].(string)
 			default:
-				// version and source name one of several versions.
 				return nil, false
 			}
 			if !ok {
@@ -393,6 +419,7 @@ func parseUVLockMeta(v any) (*uvLockMeta, bool) {
 func renderUVLock(f *uvLockFile) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "version = %d\nrevision = %d\nrequires-python = %s\n", f.version, f.revision, tomlString(f.requiresPython))
+	renderUVLockForks(&b, f.forks)
 	for _, p := range f.packages {
 		b.WriteString("\n[[package]]\n")
 		fmt.Fprintf(&b, "name = %s\n", tomlString(p.name))
@@ -400,6 +427,7 @@ func renderUVLock(f *uvLockFile) string {
 			fmt.Fprintf(&b, "version = %s\n", tomlString(p.version))
 		}
 		fmt.Fprintf(&b, "source = { %s = %s }\n", p.sourceKind, tomlString(p.source))
+		renderUVLockForks(&b, p.forks)
 		if len(p.deps) > 0 {
 			b.WriteString("dependencies = [\n")
 			for _, d := range p.deps {
@@ -452,8 +480,22 @@ func renderUVLock(f *uvLockFile) string {
 	return b.String()
 }
 
+func renderUVLockForks(b *strings.Builder, forks []string) {
+	if len(forks) == 0 {
+		return
+	}
+	b.WriteString("resolution-markers = [\n")
+	for _, m := range forks {
+		b.WriteString("    " + tomlString(m) + ",\n")
+	}
+	b.WriteString("]\n")
+}
+
 func renderUVLockDep(d uvLockDepEntry) string {
 	s := "{ name = " + tomlString(d.name)
+	if d.version != "" {
+		s += ", version = " + tomlString(d.version) + ", source = { registry = " + tomlString(d.registry) + " }"
+	}
 	if len(d.extras) > 0 {
 		s += ", extra = " + inlineStrings(d.extras)
 	}

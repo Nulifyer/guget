@@ -16,11 +16,12 @@ import (
 )
 
 // writeUVLock writes uv.lock after an edit as uv lock would: every package
-// resolved again from the index, the locked versions kept where the
-// requirements still allow them (uv's preferences), a Refresh move as uv
-// lock --upgrade-package name==version, and the file lists read from the
-// index again. It covers one project (no workspace) whose packages come
-// from one index, with markers uv writes as they are, and refuses the rest.
+// resolved again from the index in each fork the lock records, the locked
+// versions kept where the requirements still allow them (uv's
+// preferences), a Refresh move as uv lock --upgrade-package name==version,
+// and the file lists read from the index again. It covers one project (no
+// workspace) whose packages come from one index, and refuses a change
+// that would make uv split the resolution further.
 func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	before, err := read(lockfile)
 	if err != nil {
@@ -56,17 +57,24 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	// uv writes requires-python without spaces: ">= 3.11" is ">=3.11".
-	if strings.Join(strings.Fields(proj.requiresPython), "") != old.requiresPython {
+	py, ok := parseUVPython(proj.requiresPython)
+	if !ok {
+		return nil, nil, false, "requires-python " + proj.requiresPython + " is not >=X.Y (with an optional <Z)", nil
+	}
+	// uv writes requires-python without spaces in a clause, and ", "
+	// between clauses: ">= 3.11,<4" is ">=3.11, <4".
+	if py.text != old.requiresPython {
 		return nil, nil, false, "requires-python changed since uv.lock was written", nil
 	}
-	python, ok := uvRequiresPythonFloor(proj.requiresPython)
-	if !ok {
-		return nil, nil, false, "requires-python " + proj.requiresPython + " is not >=X.Y", nil
+	c := newUVCtx(py)
+	forks, why := c.lockForks(old.forks)
+	if why != "" {
+		return nil, nil, false, why, nil
 	}
 	var root *uvLockEntry
 	registry := ""
-	locked := map[string]string{}
+	prefs := map[string][]uvPref{}
+	seen := map[string]bool{}
 	for _, p := range old.packages {
 		switch p.sourceKind {
 		case "registry":
@@ -74,10 +82,25 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 				return nil, nil, false, "uv.lock takes packages from several indexes", nil
 			}
 			registry = p.source
-			if _, dup := locked[p.name]; dup {
-				return nil, nil, false, "uv.lock has several versions of " + p.name, nil
+			v, err := ParseVersion(p.version)
+			if err != nil || seen[p.name+"@"+p.version] {
+				return nil, nil, false, errUVLockForm.Error(), nil
 			}
-			locked[p.name] = p.version
+			seen[p.name+"@"+p.version] = true
+			markers := []mref{mTrue}
+			if len(p.forks) > 0 {
+				markers = nil
+				for _, s := range p.forks {
+					m, ok := c.readFork(s)
+					if !ok {
+						return nil, nil, false, "uv.lock forks on markers guget does not read", nil
+					}
+					markers = append(markers, m)
+				}
+			}
+			for _, m := range markers {
+				prefs[p.name] = append(prefs[p.name], uvPref{v: v, marker: m, lock: true})
+			}
 		default:
 			if root != nil || p.source != "." {
 				return nil, nil, false, "uv.lock has several local projects", nil
@@ -95,51 +118,108 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	r := &uvResolver{a: a, ctx: ctx, index: index, python: python, locked: locked,
-		upgrade: map[string]string{}, nodes: map[string]*uvNode{}}
+	upgrade := map[string]string{}
 	for _, m := range moves {
 		if m.Refresh {
-			r.upgrade[normalize(m.Name)] = m.Version
+			upgrade[normalize(m.Name)] = m.Version
 		}
 	}
-	rootReqs, why := proj.allRequirements(&python)
+	rootReqs, why := proj.allRequirements(c)
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	for name := range r.upgrade {
-		if _, ok := locked[name]; !ok {
+	for name := range upgrade {
+		if _, ok := prefs[name]; !ok {
 			return nil, nil, false, name + " is not in uv.lock", nil
 		}
 	}
-	why, err = r.resolve(rootReqs)
-	if err != nil || why != "" {
-		return nil, nil, false, why, err
+	g := &uvGraph{c: c, forked: len(old.forks) > 0}
+	earlier := map[string][]uvPref{}
+	for _, f := range orderForks(forks) {
+		r := &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
+			upgrade: upgrade, nodes: map[string]*uvNode{}}
+		why, err := r.resolve(rootReqs)
+		if err != nil || why != "" {
+			return nil, nil, false, why, err
+		}
+		for _, name := range sortedKeys(r.nodes) {
+			earlier[name] = append(earlier[name], uvPref{v: r.nodes[name].version, marker: f.m})
+		}
+		if why := g.add(r); why != "" {
+			return nil, nil, false, why, nil
+		}
 	}
-	out := &uvLockFile{version: old.version, revision: 5, requiresPython: old.requiresPython}
-	rootEntry, why := proj.lockEntry(root, &python)
+	rootEntry, why := proj.lockEntry(root)
 	if why != "" {
 		return nil, nil, false, why, nil
 	}
-	out.packages = append(out.packages, rootEntry)
-	for _, n := range r.nodes {
-		e, why := r.entry(n, registry)
-		if why != "" {
-			return nil, nil, false, why, nil
-		}
-		out.packages = append(out.packages, e)
+	out, why := g.lock(r0(old), rootEntry, proj, registry)
+	if why != "" {
+		return nil, nil, false, why, nil
 	}
-	dropEmptyExtras(out.packages, r.emptyExtras)
-	sort.Slice(out.packages, func(i, j int) bool { return out.packages[i].name < out.packages[j].name })
 	var held []string
-	for name, v := range r.upgrade {
-		if n := r.nodes[name]; n == nil {
+	for name, v := range upgrade {
+		got := g.versions[name]
+		if len(got) == 0 {
 			held = append(held, fmt.Sprintf("%s stays out of uv.lock: nothing requires it now", name))
-		} else if n.version.String() != v {
-			held = append(held, fmt.Sprintf("%s stays at %s: uv lock picks it", name, n.version.String()))
+		} else if len(got) != 1 || got[0].String() != v {
+			var vs []string
+			for _, x := range got {
+				vs = append(vs, x.String())
+			}
+			held = append(held, fmt.Sprintf("%s stays at %s: uv lock picks it", name, strings.Join(vs, ", ")))
 		}
 	}
 	sort.Strings(held)
 	return []byte(renderUVLock(out)), held, true, "", nil
+}
+
+// r0 is the new lock's header: uv.lock's version, revision 5, and the
+// same requires-python.
+func r0(old *uvLockFile) *uvLockFile {
+	return &uvLockFile{version: old.version, revision: 5, requiresPython: old.requiresPython}
+}
+
+// readFork reads a marker uv.lock records for a fork, which uv writes
+// simplified by requires-python: the marker within requires-python. ok is
+// false for one guget does not read back as uv writes it.
+func (c *uvCtx) readFork(s string) (mref, bool) {
+	m, ok := c.alg.parse(s)
+	if !ok || c.show(m) != s {
+		return 0, false
+	}
+	return c.cplx(m), true
+}
+
+// lockForks are the forks uv resolves uv.lock in again: its
+// resolution-markers, or the whole Python range for a lock without.
+func (c *uvCtx) lockForks(markers []string) ([]uvForkEnv, string) {
+	const unread = "uv.lock forks on markers guget does not read"
+	if len(markers) == 0 {
+		f, ok := c.forkEnv(c.pyNode)
+		if !ok {
+			return nil, unread
+		}
+		return []uvForkEnv{f}, ""
+	}
+	var out []uvForkEnv
+	for _, s := range markers {
+		m, ok := c.readFork(s)
+		if !ok {
+			return nil, unread
+		}
+		f, ok := c.forkEnv(m)
+		if !ok {
+			return nil, unread
+		}
+		for _, o := range out {
+			if !c.alg.disjoint(o.m, m) {
+				return nil, "uv.lock's forks overlap"
+			}
+		}
+		out = append(out, f)
+	}
+	return out, ""
 }
 
 // uvLockIndex is the index URL guget asks for uv.lock's packages:
@@ -316,39 +396,41 @@ type uvReq struct {
 	extras []string
 	spec   string
 	c      constraint
-	// marker is uv's simplified marker for the lock's dependency lists.
-	marker string
-	// direct marks the project's own requirement.
-	direct bool
+	// m is the requirement's marker, extras taken out.
+	m mref
+	// direct marks the project's own requirement; section is the list it
+	// is in: "" for its dependencies, "x:" and an extra, "g:" and a group.
+	direct  bool
+	section string
 }
 
-// parseUVReq reads one requirement string. applies is false when no
-// supported Python meets its marker.
-func parseUVReq(s string, python *Version) (uvReq, bool, string) {
+// parseReq reads one requirement string.
+func (c *uvCtx) parseReq(s string) (uvReq, string) {
 	r, err := parseRequirement(s)
 	if err != nil {
-		return uvReq{}, false, err.Error()
+		return uvReq{}, err.Error()
 	}
 	if r.url != "" {
-		return uvReq{}, false, r.name + " comes from a URL"
+		return uvReq{}, r.name + " comes from a URL"
 	}
 	q := uvReq{name: normalize(r.name), spec: r.spec}
 	for _, e := range r.extras {
 		q.extras = append(q.extras, normalize(e))
 	}
 	sort.Strings(q.extras)
+	q.extras = slices.Compact(q.extras)
 	if q.c, err = parseConstraint(r.spec); err != nil {
-		return uvReq{}, false, fmt.Sprintf("%s has a specifier guget does not read", r.name)
+		return uvReq{}, fmt.Sprintf("%s has a specifier guget does not read", r.name)
 	}
 	if _, ok := uvSpecifier(r.spec); !ok {
-		return uvReq{}, false, fmt.Sprintf("%s has a specifier guget does not write as uv does", r.name)
+		return uvReq{}, fmt.Sprintf("%s has a specifier guget does not write as uv does", r.name)
 	}
-	marker, applies, ok := uvMarker(r.marker, python)
-	if !ok {
-		return uvReq{}, false, fmt.Sprintf("%s has a marker guget does not resolve as uv does", r.name)
+	m, ok := c.alg.parse(r.marker)
+	if !ok || c.alg.withoutExtras(m) != m {
+		return uvReq{}, fmt.Sprintf("%s has a marker guget does not resolve as uv does", r.name)
 	}
-	q.marker = marker
-	return q, applies, ""
+	q.m = m
+	return q, ""
 }
 
 // flattenGroup is the requirements of dependency group name with each
@@ -399,53 +481,42 @@ func flattenGroup(groups map[string][]any, name string, stack []string) ([]strin
 }
 
 // allRequirements are what the project asks for: its dependencies, every
-// extra, and every group, which uv lock resolves together.
-func (p *uvManifest) allRequirements(python *Version) ([]uvReq, string) {
+// extra, and every group, which uv lock resolves together. Those no
+// Python of the project meets are left out.
+func (p *uvManifest) allRequirements(c *uvCtx) ([]uvReq, string) {
 	var out []uvReq
-	lists := [][]string{p.deps}
+	type list struct {
+		section string
+		reqs    []string
+	}
+	lists := []list{{"", p.deps}}
 	for _, e := range p.extras {
-		lists = append(lists, e.reqs)
+		lists = append(lists, list{"x:" + e.name, e.reqs})
 	}
 	for _, g := range p.groups {
-		lists = append(lists, g.reqs)
+		lists = append(lists, list{"g:" + g.name, g.reqs})
 	}
-	for _, list := range lists {
-		for _, s := range list {
-			q, applies, why := parseUVReq(s, python)
+	for _, l := range lists {
+		seen := map[string]bool{}
+		for _, s := range l.reqs {
+			q, why := c.parseReq(s)
 			if why != "" {
 				return nil, why
 			}
 			if q.name == normalize(p.name) {
 				return nil, "the project requires itself"
 			}
-			if applies {
-				q.direct = true
-				out = append(out, q)
+			if c.alg.disjoint(q.m, c.pyNode) {
+				continue
 			}
+			if seen[q.name] {
+				return nil, q.name + " is required twice"
+			}
+			seen[q.name] = true
+			q.direct, q.section = true, l.section
+			out = append(out, q)
 		}
 	}
-	return out, ""
-}
-
-// depEntries are the lock's dependency entries for reqs.
-func depEntries(reqs []string, python *Version) ([]uvLockDepEntry, string) {
-	var out []uvLockDepEntry
-	seen := map[string]bool{}
-	for _, s := range reqs {
-		q, applies, why := parseUVReq(s, python)
-		if why != "" {
-			return nil, why
-		}
-		if !applies {
-			continue
-		}
-		if seen[q.name] {
-			return nil, q.name + " is required twice"
-		}
-		seen[q.name] = true
-		out = append(out, uvLockDepEntry{name: q.name, extras: q.extras, marker: q.marker})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, ""
 }
 
@@ -495,13 +566,10 @@ func metaReqs(reqs []string, extra string) ([]uvLockReq, string) {
 	return out, ""
 }
 
-// lockEntry is the project's own [[package]].
-func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry, string) {
+// lockEntry is the project's own [[package]] without its dependency
+// lists, which come from the resolution.
+func (p *uvManifest) lockEntry(old *uvLockEntry) (*uvLockEntry, string) {
 	e := &uvLockEntry{name: old.name, version: old.version, sourceKind: old.sourceKind, source: old.source, meta: &uvLockMeta{}}
-	var why string
-	if e.deps, why = depEntries(p.deps, python); why != "" {
-		return nil, why
-	}
 	var all []uvLockReq
 	reqs, why := metaReqs(p.deps, "")
 	if why != "" {
@@ -509,13 +577,6 @@ func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry,
 	}
 	all = append(all, reqs...)
 	for _, x := range p.extras {
-		deps, why := depEntries(x.reqs, python)
-		if why != "" {
-			return nil, why
-		}
-		if len(deps) > 0 {
-			e.optional = append(e.optional, uvLockGroup{x.name, deps})
-		}
 		reqs, why := metaReqs(x.reqs, x.name)
 		if why != "" {
 			return nil, why
@@ -523,7 +584,6 @@ func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry,
 		all = append(all, reqs...)
 		e.meta.providesExtra = append(e.meta.providesExtra, x.name)
 	}
-	sort.Slice(e.optional, func(i, j int) bool { return e.optional[i].name < e.optional[j].name })
 	e.meta.hasProvides = len(p.extras) > 0
 	// uv orders requires-dist by name, then extras, then marker: the
 	// same name twice is written only when the extras tell them apart.
@@ -540,13 +600,6 @@ func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry,
 	}
 	e.meta.requiresDist = all
 	for _, g := range p.groups {
-		deps, why := depEntries(g.reqs, python)
-		if why != "" {
-			return nil, why
-		}
-		if len(deps) > 0 {
-			e.dev = append(e.dev, uvLockGroup{g.name, deps})
-		}
 		reqs, why := metaReqs(g.reqs, "")
 		if why != "" {
 			return nil, why
@@ -556,42 +609,49 @@ func (p *uvManifest) lockEntry(old *uvLockEntry, python *Version) (*uvLockEntry,
 	return e, ""
 }
 
-// uvNode is one resolved package.
+// uvNode is one package resolved in a fork.
 type uvNode struct {
 	name    string
 	version Version
 	page    *projectPage
+	files   uvFiles
 	// requires are its Requires-Dist, read once chosen.
 	requires []string
 	read     bool
 	// extras are the extras something requires of it.
 	extras map[string]bool
-	// applied are the extras whose requirements are in the resolution.
+	// applied are the extras whose requirements are in the resolution,
+	// and reqs those requirements ("" for its own) within the fork.
 	applied map[string]bool
+	reqs    map[string][]uvReq
 }
 
-// uvResolver resolves as uv lock does with the old lock as preferences,
-// one layer of newly required packages at a time. It never backtracks:
-// a requirement that rules out a version already picked ends with a
-// refusal.
+func (n *uvNode) key() string { return n.name + "@" + n.version.String() }
+
+// uvResolver resolves one fork as uv lock does with the old lock as
+// preferences, one layer of newly required packages at a time. It never
+// backtracks: a requirement that rules out a version already picked ends
+// with a refusal.
 type uvResolver struct {
-	a       *Adapter
-	ctx     context.Context
-	index   string
-	python  Version
-	locked  map[string]string
-	upgrade map[string]string
+	a     *Adapter
+	ctx   context.Context
+	index string
+	c     *uvCtx
+	fork  uvForkEnv
+	// locked are the lock's versions with the forks that took them;
+	// earlier the versions forks solved before this one took.
+	locked, earlier map[string][]uvPref
+	upgrade         map[string]string
 
 	mu    sync.Mutex
 	nodes map[string]*uvNode
 	// specs are every requirement on each name.
 	specs map[string][]uvReq
-	// emptyExtras are the extras of each package that require nothing
-	// on the project's Pythons, which entry finds.
-	emptyExtras map[string]map[string]bool
+	// roots are the project's requirements within the fork.
+	roots []uvReq
 }
 
-func (r *uvResolver) resolve(roots []uvReq) (string, error) {
+func (r *uvResolver) resolve(all []uvReq) (string, error) {
 	r.specs = map[string][]uvReq{}
 	pending := map[string]bool{}
 	add := func(q uvReq) string {
@@ -608,17 +668,24 @@ func (r *uvResolver) resolve(roots []uvReq) (string, error) {
 		pending[q.name] = true
 		return ""
 	}
-	for _, q := range roots {
-		if why := add(q); why != "" {
+	sections := map[string][]uvReq{}
+	for _, q := range all {
+		sections[q.section] = append(sections[q.section], q)
+	}
+	for _, s := range sortedKeys(sections) {
+		reqs, why := r.within(sections[s], "")
+		if why != "" {
 			return why, nil
+		}
+		r.roots = append(r.roots, reqs...)
+		for _, q := range reqs {
+			if why := add(q); why != "" {
+				return why, nil
+			}
 		}
 	}
 	for len(pending) > 0 {
-		names := make([]string, 0, len(pending))
-		for n := range pending {
-			names = append(names, n)
-		}
-		sort.Strings(names)
+		names := sortedKeys(pending)
 		pending = map[string]bool{}
 		pages, err := r.pages(names)
 		if err != nil {
@@ -637,6 +704,7 @@ func (r *uvResolver) resolve(roots []uvReq) (string, error) {
 				}
 			}
 			n.applied = map[string]bool{}
+			n.reqs = map[string][]uvReq{}
 			r.nodes[name] = n
 			chosen = append(chosen, n)
 		}
@@ -647,12 +715,7 @@ func (r *uvResolver) resolve(roots []uvReq) (string, error) {
 		// can ask for an extra of a package already resolved.
 		for changed := true; changed; {
 			changed = false
-			keys := make([]string, 0, len(r.nodes))
-			for k := range r.nodes {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
+			for _, k := range sortedKeys(r.nodes) {
 				n := r.nodes[k]
 				if !n.read {
 					continue
@@ -674,6 +737,10 @@ func (r *uvResolver) resolve(roots []uvReq) (string, error) {
 					if why != "" {
 						return why, nil
 					}
+					if reqs, why = r.within(reqs, n.name); why != "" {
+						return why, nil
+					}
+					n.reqs[extra] = reqs
 					for _, q := range reqs {
 						if why := add(q); why != "" {
 							return why, nil
@@ -686,8 +753,35 @@ func (r *uvResolver) resolve(roots []uvReq) (string, error) {
 	return "", nil
 }
 
-// requirementsOf are n's requirements that apply for extra ("" for its
-// own), with markers as the lock writes them.
+// within keeps the requirements of one list (of owner, "" for the
+// project) that apply in the fork. A requirement uv would split the fork
+// on is refused.
+func (r *uvResolver) within(reqs []uvReq, owner string) ([]uvReq, string) {
+	var out []uvReq
+	seen := map[string]bool{}
+	for _, q := range reqs {
+		if r.c.alg.disjoint(q.m, r.fork.m) {
+			continue
+		}
+		if seen[q.name] {
+			if owner == "" {
+				return nil, q.name + " is required twice"
+			}
+			return nil, q.name + " is required twice by one package"
+		}
+		seen[q.name] = true
+		// uv forks on a marker that raises the lowest Python, unless the
+		// fork already lies within it.
+		if lo, _, has := r.c.alg.pythonRange(q.m); has && lowerLess(mvVersion, lo, r.fork.lo) > 0 &&
+			r.c.alg.and(r.fork.m, r.c.alg.not(q.m)) != mFalse {
+			return nil, "needs a split resolution: " + q.name + " is required on newer Pythons only"
+		}
+		out = append(out, q)
+	}
+	return out, ""
+}
+
+// requirementsOf are n's requirements for extra ("" for its own).
 func (r *uvResolver) requirementsOf(n *uvNode, extra string) ([]uvReq, string) {
 	var out []uvReq
 	for _, line := range n.requires {
@@ -720,7 +814,7 @@ func (r *uvResolver) requirementsOf(n *uvNode, extra string) ([]uvReq, string) {
 		if rest != "" {
 			s += " ; " + rest
 		}
-		q, applies, why := parseUVReq(s, &r.python)
+		q, why := r.c.parseReq(s)
 		if why != "" {
 			return nil, why
 		}
@@ -730,9 +824,7 @@ func (r *uvResolver) requirementsOf(n *uvNode, extra string) ([]uvReq, string) {
 			}
 			continue
 		}
-		if applies {
-			out = append(out, q)
-		}
+		out = append(out, q)
 	}
 	return out, ""
 }
@@ -783,8 +875,10 @@ func (r *uvResolver) readRequires(nodes []*uvNode) error {
 	return nil
 }
 
-// choose picks name's version as uv does: the locked one when every
-// requirement known so far allows it, else the newest they allow.
+// choose picks name's version in the fork as uv does: the preferred
+// versions first (those of the lock and of earlier forks, the ones whose
+// fork meets this one first, the highest first), then the newest the
+// requirements known so far allow.
 func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 	specs := r.specs[name]
 	var cs []constraint
@@ -794,10 +888,11 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		}
 		cs = append(cs, q.c)
 	}
-	if v, ok := r.upgrade[name]; ok {
-		c, err := parseConstraint("==" + v)
+	up, upgraded := r.upgrade[name]
+	if upgraded {
+		c, err := parseConstraint("==" + up)
 		if err != nil {
-			return nil, name + " " + v + " is not a version"
+			return nil, name + " " + up + " is not a version"
 		}
 		cs = append(cs, c)
 	}
@@ -809,34 +904,73 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		}
 		return true
 	}
-	usable := func(v Version) (bool, string) {
+	// try reports the version's files when the fork can take it; why is
+	// set when guget cannot follow uv from here.
+	try := func(v Version) (*uvNode, string) {
 		if _, yanked := page.yanked[v.String()]; yanked {
-			return false, ""
+			return nil, ""
 		}
 		files, why := r.files(name, page, v)
 		if why != "" {
-			return false, why
+			return nil, why
 		}
-		if files.newerPython {
-			// uv splits the resolution by Python version to take it
-			// where it can.
-			return false, "needs a split resolution: " + name + " " + v.String() + " needs a newer Python"
+		if len(files.wheels) == 0 && files.sdist == nil {
+			return nil, ""
 		}
-		return len(files.wheels) > 0 || files.sdist != nil, ""
+		fit, ok := fitPython(files.requiresPython, r.fork)
+		if !ok {
+			return nil, name + " " + v.String() + " has a Requires-Python guget does not read"
+		}
+		switch fit {
+		case pythonSplits:
+			// uv splits the fork by Python version to take it where it
+			// can.
+			return nil, "needs a split resolution: " + name + " " + v.String() + " needs a newer Python"
+		case pythonAbove:
+			return nil, ""
+		}
+		if below, ok := wheelBelow(files, r.fork.hi); !ok || !below {
+			return nil, name + " " + v.String() + " has wheels guget cannot place in the fork"
+		}
+		return &uvNode{name: name, version: v, page: page, files: files}, ""
 	}
-	if pref, ok := r.locked[name]; ok && r.upgrade[name] == "" {
-		if v, err := ParseVersion(pref); err == nil && allowed(v) {
-			if v.IsPrerelease() {
+	var prefs []uvPref
+	if !upgraded {
+		prefs = append(prefs, r.locked[name]...)
+	}
+	prefs = append(prefs, r.earlier[name]...)
+	matches := make([]bool, len(prefs))
+	for i, p := range prefs {
+		matches[i] = !r.c.alg.disjoint(p.marker, r.fork.m)
+	}
+	order := make([]int, len(prefs))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := order[i], order[j]
+		if matches[a] != matches[b] {
+			return matches[a]
+		}
+		return CompareVersions(prefs[a].v, prefs[b].v) > 0
+	})
+	for _, i := range order {
+		p := prefs[i]
+		if !allowed(p.v) {
+			continue
+		}
+		if p.v.IsPrerelease() {
+			if p.lock {
 				return nil, name + " is locked at a pre-release"
 			}
-			ok, why := usable(v)
-			if why != "" {
-				return nil, why
-			}
-			if ok {
-				return &uvNode{name: name, version: v, page: page}, ""
-			}
-			return nil, name + " " + pref + " is no longer on the index"
+			continue
+		}
+		n, why := try(p.v)
+		if why != "" || n != nil {
+			return n, why
+		}
+		if p.lock {
+			return nil, name + " " + p.v.String() + " is no longer on the index"
 		}
 	}
 	for i := len(page.versions) - 1; i >= 0; i-- {
@@ -849,12 +983,9 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 			// one is asked for; guget leaves both to uv.
 			continue
 		}
-		ok, why := usable(v)
-		if why != "" {
-			return nil, why
-		}
-		if ok {
-			return &uvNode{name: name, version: v, page: page}, ""
+		n, why := try(v)
+		if why != "" || n != nil {
+			return n, why
 		}
 	}
 	return nil, "needs a full resolution: no version of " + name + " fits"
@@ -864,16 +995,21 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 type uvFiles struct {
 	sdist  *uvLockDist
 	wheels []uvLockDist
-	// newerPython is set when the files need a newer Python than the
-	// project's lowest.
-	newerPython bool
+	// names are the wheels' file names.
+	names          []string
+	requiresPython string
 }
 
-// files lists version v's sdist and the wheels uv keeps. why is set for a
-// version guget cannot list as uv does.
+// files lists version v's sdist and the wheels uv keeps under
+// requires-python. why is set for a version guget cannot list as uv does.
 func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, string) {
 	var out uvFiles
-	rp, first := "", true
+	first := true
+	type wheel struct {
+		d    uvLockDist
+		name string
+	}
+	var wheels []wheel
 	for _, f := range page.files {
 		if f.version != v.String() {
 			continue
@@ -882,8 +1018,8 @@ func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, 
 			return out, name + " " + v.String() + " has yanked files"
 		}
 		if first {
-			rp, first = f.requiresPython, false
-		} else if rp != f.requiresPython {
+			out.requiresPython, first = f.requiresPython, false
+		} else if out.requiresPython != f.requiresPython {
 			return out, name + " " + v.String() + " has files for different Pythons"
 		}
 		d, why := uvDist(f)
@@ -892,12 +1028,12 @@ func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, 
 		}
 		switch {
 		case strings.HasSuffix(f.filename, ".whl"):
-			keep, ok := uvKeepsWheel(f.filename, r.python)
+			keep, ok := uvKeepsWheelIn(f.filename, r.c.py.floor, r.c.py.maxMinor)
 			if !ok {
 				return out, name + " has a wheel tag guget does not know: " + f.filename
 			}
 			if keep {
-				out.wheels = append(out.wheels, d)
+				wheels = append(wheels, wheel{d, f.filename})
 			}
 		case strings.HasSuffix(f.filename, ".tar.gz") || strings.HasSuffix(f.filename, ".zip"):
 			if out.sdist != nil {
@@ -908,16 +1044,11 @@ func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, 
 			return out, name + " " + v.String() + " has a file guget does not lock: " + f.filename
 		}
 	}
-	if !first {
-		supports, ok := fileSupports(rp, r.python)
-		if !ok {
-			return out, name + " " + v.String() + " has a Requires-Python guget does not read"
-		}
-		if !supports {
-			return uvFiles{newerPython: true}, ""
-		}
+	sort.Slice(wheels, func(i, j int) bool { return path.Base(wheels[i].d.url) < path.Base(wheels[j].d.url) })
+	for _, w := range wheels {
+		out.wheels = append(out.wheels, w.d)
+		out.names = append(out.names, w.name)
 	}
-	sort.Slice(out.wheels, func(i, j int) bool { return path.Base(out.wheels[i].url) < path.Base(out.wheels[j].url) })
 	return out, ""
 }
 
@@ -952,50 +1083,334 @@ func uvTime(t time.Time) string {
 	return s + "Z"
 }
 
-// entry is n's [[package]].
-func (r *uvResolver) entry(n *uvNode, registry string) (*uvLockEntry, string) {
-	files, why := r.files(n.name, n.page, n.version)
-	if why != "" {
-		return nil, why
+// uvVertex is one node of uv's resolution graph: a package version (""
+// for the project) and a section of it: "" for the package itself, "x:"
+// and an extra, "g:" and a group.
+type uvVertex struct{ node, section string }
+
+// uvEdge is a requirement in the merged graph: from a vertex to a package
+// version, with the extras asked for and the marker of the forks that
+// took it.
+type uvEdge struct {
+	from    uvVertex
+	to      string
+	name    string
+	version Version
+	extras  []string
+	m       mref
+}
+
+// uvGraph merges the forks' resolutions as uv does.
+type uvGraph struct {
+	c      *uvCtx
+	forked bool
+	forks  []uvForkEnv
+	nodes  map[string]*uvNode
+	// versions are the versions of each name, lowest first.
+	versions map[string][]Version
+	edges    map[string]*uvEdge
+	order    []string
+	// requested are the extras asked of each package version; brings
+	// records, per fork, whether an extra brings in anything.
+	requested map[string]map[string]bool
+	brings    map[string]map[string][]bool
+}
+
+func (g *uvGraph) add(r *uvResolver) string {
+	if g.nodes == nil {
+		g.nodes, g.versions, g.edges = map[string]*uvNode{}, map[string][]Version{}, map[string]*uvEdge{}
+		g.requested, g.brings = map[string]map[string]bool{}, map[string]map[string][]bool{}
 	}
-	e := &uvLockEntry{name: n.name, version: n.version.String(), sourceKind: "registry", source: registry, sdist: files.sdist, wheels: files.wheels}
-	deps, why := r.requirementsOf(n, "")
-	if why != "" {
-		return nil, why
-	}
-	if e.deps, why = lockDeps(deps); why != "" {
-		return nil, why
-	}
-	var extras []string
-	for x := range n.extras {
-		extras = append(extras, x)
-	}
-	sort.Strings(extras)
-	for _, x := range extras {
-		reqs, why := r.requirementsOf(n, x)
-		if why != "" {
-			return nil, why
+	g.forks = append(g.forks, r.fork)
+	f := r.fork.m
+	edge := func(from uvVertex, q uvReq) {
+		to := r.nodes[q.name]
+		key := from.node + "\x00" + from.section + "\x00" + to.key()
+		m := g.c.alg.and(q.m, f)
+		if e := g.edges[key]; e != nil {
+			e.m = g.c.alg.or(e.m, m)
+			return
 		}
-		deps, why := lockDeps(reqs)
-		if why != "" {
-			return nil, why
+		g.edges[key] = &uvEdge{from: from, to: to.key(), name: q.name, version: to.version, extras: q.extras, m: m}
+		g.order = append(g.order, key)
+	}
+	for _, q := range r.roots {
+		edge(uvVertex{"", q.section}, q)
+	}
+	for _, name := range sortedKeys(r.nodes) {
+		n := r.nodes[name]
+		k := n.key()
+		if g.nodes[k] == nil {
+			g.nodes[k] = n
+			g.versions[name] = append(g.versions[name], n.version)
+			slices.SortFunc(g.versions[name], CompareVersions)
+			g.requested[k], g.brings[k] = map[string]bool{}, map[string][]bool{}
 		}
-		if len(deps) == 0 {
-			// Nothing the extra asks for applies to the project's
-			// Pythons: uv writes no entry for it and leaves it off
-			// every edge (see dropEmptyExtras).
-			if r.emptyExtras == nil {
-				r.emptyExtras = map[string]map[string]bool{}
+		for _, extra := range sortedKeys(n.reqs) {
+			sec := ""
+			if extra != "" {
+				sec = "x:" + extra
+				g.requested[k][extra] = true
+				g.brings[k][extra] = append(g.brings[k][extra], len(n.reqs[extra]) > 0)
 			}
-			if r.emptyExtras[n.name] == nil {
-				r.emptyExtras[n.name] = map[string]bool{}
+			for _, q := range n.reqs[extra] {
+				edge(uvVertex{k, sec}, q)
 			}
-			r.emptyExtras[n.name][x] = true
+		}
+	}
+	return ""
+}
+
+// reach is the marker under which each vertex is in the graph: the
+// project's are the union of the forks (true for a lock without forks),
+// and a requirement carries its parent's on along its edge.
+func (g *uvGraph) reach(roots []uvVertex) map[uvVertex]mref {
+	a := g.c.alg
+	top := mTrue
+	if g.forked {
+		top = mFalse
+		for _, f := range g.forks {
+			top = a.or(top, f.m)
+		}
+	}
+	out := map[uvVertex]mref{}
+	from := map[uvVertex][]*uvEdge{}
+	for _, k := range g.order {
+		e := g.edges[k]
+		from[e.from] = append(from[e.from], e)
+	}
+	queue := slices.Clone(roots)
+	for _, v := range roots {
+		out[v] = top
+	}
+	for len(queue) > 0 {
+		v := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		for _, e := range from[v] {
+			m := a.and(e.m, out[v])
+			targets := []uvVertex{{e.to, ""}}
+			for _, x := range e.extras {
+				targets = append(targets, uvVertex{e.to, "x:" + x})
+			}
+			for _, t := range targets {
+				old, seen := out[t]
+				next := m
+				if seen {
+					next = a.or(m, old)
+				}
+				if !seen || next != old {
+					out[t] = next
+					queue = append(queue, t)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// lock is the new uv.lock: out's header, the project's entry with its
+// dependency lists, and every package version of the graph.
+func (g *uvGraph) lock(out *uvLockFile, rootEntry *uvLockEntry, proj *uvManifest, registry string) (*uvLockFile, string) {
+	a, c := g.c.alg, g.c
+	// An extra that brings in nothing is left off every edge to it, which
+	// guget follows only when that holds in every fork that asks for it.
+	empty := map[string]map[string]bool{}
+	for k, extras := range g.brings {
+		for x, list := range extras {
+			if !slices.Contains(list, true) {
+				name := g.nodes[k].name
+				if empty[name] == nil {
+					empty[name] = map[string]bool{}
+				}
+				empty[name][x] = true
+			} else if slices.Contains(list, false) {
+				return nil, "needs a split resolution: " + g.nodes[k].name + "[" + x + "] brings in packages in some forks only"
+			}
+		}
+	}
+	for name, vs := range g.versions {
+		if len(vs) > 1 && empty[name] != nil {
+			return nil, "needs a split resolution: an empty extra of " + name + ", locked at several versions"
+		}
+	}
+	roots := []uvVertex{{"", ""}}
+	for _, x := range proj.extras {
+		roots = append(roots, uvVertex{"", "x:" + x.name})
+	}
+	for _, gr := range proj.groups {
+		roots = append(roots, uvVertex{"", "g:" + gr.name})
+	}
+	reach := g.reach(roots)
+	// uv drops what no environment reaches: a package required only
+	// where its parent is never installed.
+	alive := func(k string) bool {
+		m, ok := reach[uvVertex{k, ""}]
+		return ok && m != mFalse
+	}
+	for k, n := range g.nodes {
+		if alive(k) {
+			for x := range g.requested[k] {
+				if m, ok := reach[uvVertex{k, "x:" + x}]; !ok || m == mFalse {
+					return nil, "needs a split resolution: " + n.name + "[" + x + "] is reached nowhere"
+				}
+			}
 			continue
 		}
-		e.optional = append(e.optional, uvLockGroup{x, deps})
+		delete(g.nodes, k)
+		g.versions[n.name] = slices.DeleteFunc(g.versions[n.name], func(v Version) bool { return CompareVersions(v, n.version) == 0 })
 	}
-	return e, ""
+	envMarker := c.pyNode
+	if g.forked {
+		envMarker = mFalse
+		for _, f := range g.forks {
+			envMarker = a.or(envMarker, f.m)
+		}
+		for _, f := range g.forks {
+			if s := c.show(f.m); s != "" {
+				out.forks = append(out.forks, s)
+			}
+		}
+	}
+	env := c.simp(envMarker)
+	byFrom := map[uvVertex][]*uvEdge{}
+	for _, k := range g.order {
+		e := g.edges[k]
+		byFrom[e.from] = append(byFrom[e.from], e)
+	}
+	deps := func(v uvVertex) ([]uvLockDepEntry, string) {
+		parent := c.simp(reach[v])
+		var list []uvLockDepEntry
+		var versions []Version
+		for _, e := range byFrom[v] {
+			if g.nodes[e.to] == nil {
+				continue
+			}
+			s := c.simp(a.restrict(c.simp(e.m), parent))
+			s = a.and(s, env)
+			d := uvLockDepEntry{name: e.name, marker: a.str(a.restrict(s, env))}
+			for _, x := range e.extras {
+				if !empty[e.name][x] {
+					d.extras = append(d.extras, x)
+				}
+			}
+			if len(g.versions[e.name]) > 1 {
+				d.version, d.registry = e.version.String(), registry
+			}
+			list = append(list, d)
+			versions = append(versions, e.version)
+		}
+		idx := make([]int, len(list))
+		for i := range idx {
+			idx[i] = i
+		}
+		cmp := func(i, j int) int {
+			if list[i].name != list[j].name {
+				return strings.Compare(list[i].name, list[j].name)
+			}
+			if c := CompareVersions(versions[i], versions[j]); c != 0 {
+				return c
+			}
+			return slices.Compare(list[i].extras, list[j].extras)
+		}
+		slices.SortFunc(idx, cmp)
+		sorted := make([]uvLockDepEntry, len(list))
+		for i, j := range idx {
+			if i > 0 && cmp(idx[i-1], j) == 0 {
+				return nil, list[j].name + " is required twice under different markers"
+			}
+			sorted[i] = list[j]
+		}
+		return sorted, ""
+	}
+	var why string
+	if rootEntry.deps, why = deps(uvVertex{"", ""}); why != "" {
+		return nil, why
+	}
+	for _, x := range proj.extras {
+		d, why := deps(uvVertex{"", "x:" + x.name})
+		if why != "" {
+			return nil, why
+		}
+		if len(d) > 0 {
+			rootEntry.optional = append(rootEntry.optional, uvLockGroup{x.name, d})
+		}
+	}
+	sort.Slice(rootEntry.optional, func(i, j int) bool { return rootEntry.optional[i].name < rootEntry.optional[j].name })
+	for _, gr := range proj.groups {
+		d, why := deps(uvVertex{"", "g:" + gr.name})
+		if why != "" {
+			return nil, why
+		}
+		if len(d) > 0 {
+			rootEntry.dev = append(rootEntry.dev, uvLockGroup{gr.name, d})
+		}
+	}
+	out.packages = append(out.packages, rootEntry)
+	type entry struct {
+		e *uvLockEntry
+		v Version
+	}
+	var entries []entry
+	for _, k := range sortedKeys(g.nodes) {
+		n := g.nodes[k]
+		r := reach[uvVertex{k, ""}]
+		e := &uvLockEntry{name: n.name, version: n.version.String(), sourceKind: "registry", source: registry, sdist: n.files.sdist}
+		if len(g.versions[n.name]) > 1 {
+			seen := map[string]bool{}
+			for _, f := range g.forks {
+				if a.disjoint(f.m, r) {
+					continue
+				}
+				if s := c.show(f.m); s != "" && !seen[s] {
+					seen[s] = true
+					e.forks = append(e.forks, s)
+				}
+			}
+		}
+		if e.deps, why = deps(uvVertex{k, ""}); why != "" {
+			return nil, why
+		}
+		for _, x := range sortedKeys(g.requested[k]) {
+			if empty[n.name][x] {
+				continue
+			}
+			d, why := deps(uvVertex{k, "x:" + x})
+			if why != "" {
+				return nil, why
+			}
+			e.optional = append(e.optional, uvLockGroup{x, d})
+		}
+		entries = append(entries, entry{e, n.version})
+	}
+	if a.mixed {
+		return nil, "markers pair platform values uv rules out together"
+	}
+	// The wheel filter tests uv's platform markers, which pair such
+	// values on purpose.
+	for _, x := range entries {
+		k := x.e.name + "@" + x.v.String()
+		n := g.nodes[k]
+		for i, w := range n.files.wheels {
+			keep, ok := c.wheelReachable(n.files.names[i], reach[uvVertex{k, ""}])
+			if !ok {
+				return nil, n.name + " has wheels guget cannot place by platform"
+			}
+			if keep {
+				x.e.wheels = append(x.e.wheels, w)
+			}
+		}
+	}
+	slices.SortStableFunc(entries, func(x, y entry) int {
+		if x.e.name != y.e.name {
+			return strings.Compare(x.e.name, y.e.name)
+		}
+		return CompareVersions(x.v, y.v)
+	})
+	for _, x := range entries {
+		out.packages = append(out.packages, x.e)
+	}
+	sort.SliceStable(out.packages, func(i, j int) bool { return out.packages[i].name < out.packages[j].name })
+	return out, ""
 }
 
 // dropEmptyExtras takes the extras in empty off the dependency entries
@@ -1030,18 +1445,4 @@ func dropEmptyExtras(pkgs []*uvLockEntry, empty map[string]map[string]bool) {
 			fix(g.deps)
 		}
 	}
-}
-
-func lockDeps(reqs []uvReq) ([]uvLockDepEntry, string) {
-	var out []uvLockDepEntry
-	seen := map[string]bool{}
-	for _, q := range reqs {
-		if seen[q.name] {
-			return nil, q.name + " is required twice by one package"
-		}
-		seen[q.name] = true
-		out = append(out, uvLockDepEntry{name: q.name, extras: q.extras, marker: q.marker})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	return out, ""
 }

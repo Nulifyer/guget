@@ -1,0 +1,7 @@
+Using CPython 3.12.16 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies for split (markers: python_full_version == '3.9.*')
+  cause: Because the requested Python version (>=3.9) does not satisfy Python>=3.10 and idna==3.10 depends on Python>=3.10, we can conclude that idna==3.10 cannot be used.
+         And because only idna<=3.10 is available and your project depends on idna==3.10, we can conclude that your project's requirements are unsatisfiable.
+
+hint: While the active Python version is 3.12, the resolution failed for other Python versions supported by your project. Consider limiting your project's supported Python versions using `requires-python`.
+hint: The `requires-python` value (>=3.9) includes Python versions that are not supported by your dependencies (e.g., idna==3.10 only supports >=3.10). Consider using a more restrictive `requires-python` value (like >=3.10).

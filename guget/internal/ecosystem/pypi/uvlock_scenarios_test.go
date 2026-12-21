@@ -96,7 +96,48 @@ func uvScenarios() []lockScenario {
 		return lockDemo + "dependencies = [\n    \"" + strings.Join(list, "\",\n    \"") + "\",\n]\n"
 	}
 	two := []map[string][]lockRelease{b, newer}
+	// forked locks: idna's newest needs Python 3.10, so uv solves >=3.10
+	// and <3.10 apart.
+	fb := stage1(b, map[string][]lockRelease{"idna": {{version: "3.8", day: 70}, {version: "3.9", python: ">=3.10", day: 80}}})
+	forked := []map[string][]lockRelease{fb, stage1(fb, map[string][]lockRelease{
+		"certifi": {{version: "2024.6.2", day: 72}},
+		"idna":    {{version: "3.10", python: ">=3.10", day: 90}},
+		"rich":    {{version: "14.0.0", requires: []string{"markdown-it-py>=2.2.0", "pygments<3.0.0,>=2.13.0"}}},
+	})}
+	// a fork by platform: plat needs dep 2 on Windows only.
+	pb := stage1(b, map[string][]lockRelease{
+		"plat": {{version: "1.0", requires: []string{`dep>=2; sys_platform == "win32"`, `dep<2; sys_platform != "win32"`}}},
+		"dep":  {{version: "1.0"}, {version: "2.0"}},
+	})
+	platform := []map[string][]lockRelease{pb, stage1(pb, map[string][]lockRelease{"dep": {{version: "1.1"}}})}
+	wb := stage1(b, map[string][]lockRelease{
+		"winonly":  {{version: "1.0", wheels: []string{"cp39-cp39-win_amd64", "cp39-cp39-win32", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-macosx_11_0_arm64", "cp39-abi3-macosx_10_9_universal2"}, sdist: true}},
+		"linuxarm": {{version: "1.0", wheels: []string{"cp39-cp39-manylinux_2_17_aarch64", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "cp39-cp39-macosx_11_0_arm64"}, sdist: true}},
+	})
+	upper := strings.Replace(lockDemo, `">=3.9"`, `">=3.9,<3.13"`, 1)
 	return []lockScenario{
+		{name: "forked transitive move", stages: forked, manifest: deps("idna", "requests"),
+			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
+		{name: "forked add", stages: forked, manifest: deps("idna"), after: deps("click>=8", "idna"),
+			moves: []ecosystem.LockMove{{Name: "click", Version: "8.1.7"}}},
+		{name: "forked move inside a fork", stages: forked, manifest: deps("idna", "rich"),
+			moves:  []ecosystem.LockMove{{Name: "idna", Version: "3.10", Refresh: true}},
+			refuse: "needs a full resolution: no version of idna fits"},
+		{name: "forked manifest edit", stages: forked, manifest: deps("idna", "rich>=13,<14"), after: deps("idna", "rich>=14,<15"),
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},
+		{name: "forked remove the fork's cause", stages: forked, manifest: deps("idna", "rich"), after: deps("rich")},
+		{name: "forked remove a dependency", stages: forked, manifest: deps("idna", "requests", "rich"), after: deps("idna", "rich")},
+		{name: "platform fork add", stages: platform, manifest: deps("plat"), after: deps("click>=8", "plat"),
+			moves: []ecosystem.LockMove{{Name: "click", Version: "8.1.7"}}},
+		{name: "platform fork move", stages: platform, manifest: deps("plat"),
+			moves:  []ecosystem.LockMove{{Name: "dep", Version: "1.1", Refresh: true}},
+			refuse: "needs a full resolution: no version of dep fits"},
+		{name: "wheels by platform", stages: []map[string][]lockRelease{wb, stage1(wb, nil)},
+			manifest: deps("rich", "winonly; sys_platform == 'win32'", "linuxarm; platform_machine == 'aarch64' and sys_platform == 'linux'"),
+			after:    deps("click", "rich", "winonly; sys_platform == 'win32'", "linuxarm; platform_machine == 'aarch64' and sys_platform == 'linux'")},
+		{name: "upper-bounded python", stages: two,
+			manifest: upper + "dependencies = [\"markupsafe\", \"requests\"]\n",
+			moves:    []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
 		{name: "move inside range", stages: two, manifest: deps("requests>=2", "rich>=13"),
 			moves: []ecosystem.LockMove{{Name: "requests", Version: "2.32.0", Refresh: true}}},
 		{name: "move to an older version than newest", stages: two, manifest: deps("idna>=3"),
@@ -145,7 +186,7 @@ func uvScenarios() []lockScenario {
 			"idna": {{version: "3.8", day: 70}, {version: "3.9", yanked: true, day: 80}, {version: "4.0b1", day: 81}},
 		})}, manifest: deps("rich"), after: deps("idna", "rich"), moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
 		{name: "fork on a python marker", stages: two, manifest: deps("rich"), after: deps("rich", "idna; python_version >= '3.10'"),
-			refuse: "idna has a marker guget does not resolve as uv does"},
+			refuse: "needs a split resolution: idna is required on newer Pythons only"},
 		{name: "included groups", stages: two,
 			manifest: lockDemo + "dependencies = [\"rich>=13\"]\n\n[dependency-groups]\ndev = [\n    { include-group = \"test\" },\n    \"click\",\n]\ntest = [\"pytest>=8\", \"click\"]\n",
 			moves:    []ecosystem.LockMove{{Name: "packaging", Version: "24.1", Refresh: true}}},

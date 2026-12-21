@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -396,6 +397,13 @@ func fileSupports(requiresPython string, python Version) (supports, ok bool) {
 // whose lowest Python is python: wheels for older Pythons only are left
 // out. ok is false for a tag guget does not know.
 func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
+	return uvKeepsWheelIn(filename, python, math.MaxInt)
+}
+
+// uvKeepsWheelIn is uvKeepsWheel under a requires-python whose upper
+// bound leaves maxMinor the newest 3.x: wheels for newer Pythons only are
+// left out too.
+func uvKeepsWheelIn(filename string, python Version, maxMinor int) (keep, ok bool) {
 	stem := strings.TrimSuffix(filename, ".whl")
 	parts := strings.Split(stem, "-")
 	if len(parts) != 5 && len(parts) != 6 {
@@ -429,16 +437,19 @@ func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
 				case strings.HasPrefix(py, "py2"):
 					continue
 				case strings.HasPrefix(py, "py3"):
-					if _, ok := cpMinor(py, "py"); !ok {
+					n, ok := cpMinor(py, "py")
+					if !ok {
 						return false, false
 					}
-					return true, true
+					if n <= maxMinor {
+						return true, true
+					}
 				case strings.HasPrefix(py, "cp3"):
 					n, ok := cpMinor(py, "cp")
 					if !ok {
 						return false, false
 					}
-					if n >= minor {
+					if n >= minor && n <= maxMinor {
 						return true, true
 					}
 				case strings.HasPrefix(py, "cp2"):
@@ -453,7 +464,7 @@ func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
 				if !ok {
 					return false, false
 				}
-				if n >= minor {
+				if n >= minor && n <= maxMinor {
 					return true, true
 				}
 			}
@@ -465,7 +476,7 @@ func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
 				if !ok {
 					return false, false
 				}
-				if n >= minor {
+				if n >= minor && n <= maxMinor {
 					return true, true
 				}
 			}
@@ -483,7 +494,7 @@ func uvKeepsWheel(filename string, python Version) (keep, ok bool) {
 			if !ok {
 				return false, false
 			}
-			if n >= minor {
+			if n >= minor && n <= maxMinor {
 				return true, true
 			}
 		default:

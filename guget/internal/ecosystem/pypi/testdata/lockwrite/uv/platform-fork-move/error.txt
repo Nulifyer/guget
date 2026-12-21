@@ -1,0 +1,6 @@
+Using CPython 3.12.16 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.9' and sys_platform == 'win32')
+  cause: Because all versions of plat depend on dep{sys_platform == 'win32'}>=2 and dep{sys_platform == 'win32'}==1.1, we can conclude that all versions of plat cannot be used.
+         And because your project depends on plat, we can conclude that your project's requirements are unsatisfiable.
+
+hint: The resolution failed for an environment that is not the current one, consider limiting the environments with `tool.uv.environments`.
