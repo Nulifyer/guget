@@ -47,11 +47,13 @@ func (w *lockWriter) newQueryer(prev *lockPrev, keepPrev func(*prevPkg) bool, mo
 			addDeps(p)
 		}
 	}
-	// A member requirement nothing in the lockfile matches unlocks its
-	// whole source: the manifest changed.
-	for _, m := range w.members {
+	// A requirement of a path package nothing in the lockfile matches
+	// unlocks its whole source: the manifest changed. A path package
+	// that is not a member counts only its non-optional, non-dev ones.
+	paths := append(append([]*pkgSummary(nil), w.members...), w.outside...)
+	for i, m := range paths {
 		for _, d := range m.deps {
-			if strings.HasPrefix(d.source, "path+") {
+			if strings.HasPrefix(d.source, "path+") || i >= len(w.members) && (d.optional || d.dev) {
 				continue
 			}
 			matched := false
@@ -92,6 +94,10 @@ func (w *lockWriter) newQueryer(prev *lockPrev, keepPrev func(*prevPkg) bool, mo
 		lm := q.lock(m)
 		q.members = append(q.members, lm)
 		q.byDir[lm.source] = lm
+	}
+	for _, s := range w.outside {
+		ls := q.lock(s)
+		q.byDir[ls.source] = ls
 	}
 	return q
 }

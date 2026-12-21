@@ -117,6 +117,8 @@ type lockWriter struct {
 	a       *Adapter
 	dir     string
 	members []*pkgSummary
+	// outside are the path packages that are not members (lockWorkspace).
+	outside []*pkgSummary
 	byDir   map[string]*pkgSummary
 	// infos is how to reach each registry source.
 	infos map[string]registryInfo
@@ -179,6 +181,17 @@ func (a *Adapter) newLockWriter(ctx context.Context, dir string, read readFunc) 
 			rv := *s.rust
 			w.lowest = &rv
 		}
+	}
+	for _, o := range ws.outside {
+		s, err := memberSummary(o.m, o.root, sourceOf)
+		if err != nil {
+			return nil, err
+		}
+		if w.byDir[s.source] != nil {
+			return nil, refuse("two packages in %s", s.source)
+		}
+		w.byDir[s.source] = s
+		w.outside = append(w.outside, s)
 	}
 	setting := cfg.incompatibleRustVersions
 	var rust []rustVersion
@@ -289,16 +302,16 @@ func (w *lockWriter) previous(doc *lockDoc) (*lockPrev, error) {
 		p := &prevPkg{name: e.name, version: e.version, source: e.source, checksum: e.checksum, v: v, build: build}
 		switch {
 		case e.source == "":
-			for _, m := range w.members {
+			for _, m := range append(append([]*pkgSummary(nil), w.members...), w.outside...) {
 				if m.name == e.name {
 					if p.member != nil {
-						return nil, refuse("two members are named %s", e.name)
+						return nil, refuse("two path packages are named %s", e.name)
 					}
 					p.member = m
 				}
 			}
 			if p.member == nil {
-				return nil, refuse("Cargo.lock lists %s, which is not a workspace member", e.name)
+				return nil, refuse("Cargo.lock lists %s, which is not a path package of the workspace", e.name)
 			}
 			p.source = p.member.source
 		case strings.HasPrefix(e.source, "git+"):
@@ -550,7 +563,7 @@ func (w *lockWriter) prefetch(ctx context.Context, prev *lockPrev) error {
 			want[fileKey(p.source, p.name)] = true
 		}
 	}
-	for _, m := range w.members {
+	for _, m := range append(append([]*pkgSummary(nil), w.members...), w.outside...) {
 		for _, d := range m.deps {
 			if !strings.HasPrefix(d.source, "path+") {
 				want[fileKey(d.source, d.pkgName)] = true

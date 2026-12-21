@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,6 +52,15 @@ type lockWorkspace struct {
 	dir     string
 	root    *rawManifest
 	members []*rawManifest
+	// outside are path packages the workspace depends on that are not
+	// members: outside its folder, or excluded from it.
+	outside []outsidePkg
+}
+
+// outsidePkg is a path package that is not a member, with the root of its
+// own workspace when it is that root (nil otherwise).
+type outsidePkg struct {
+	m, root *rawManifest
 }
 
 // readFunc reads a file as the planned changes leave it.
@@ -78,16 +88,69 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 		return nil, err
 	}
 	ws := &lockWorkspace{dir: dir, root: root}
-	if !root.hasWorkspace() {
-		if !root.hasPackage() {
-			return nil, refuse("%s has no [package]", rootPath)
-		}
-		ws.members = []*rawManifest{root}
-		return ws, nil
+	hasWS := root.hasWorkspace()
+	if !hasWS && !root.hasPackage() {
+		return nil, refuse("%s has no [package]", rootPath)
 	}
 	members := stringList(root.table("workspace")["members"])
 	exclude := stringList(root.table("workspace")["exclude"])
 	seen := map[string]bool{}
+	var outside func(path string) error
+	outside = func(path string) error {
+		if seen[path] {
+			return nil
+		}
+		seen[path] = true
+		mdir := filepath.Dir(path)
+		m, err := decodeManifest(read, path)
+		if err != nil || !m.hasPackage() {
+			return refuse("path dependency %s is not a package guget reads", relOr(dir, mdir))
+		}
+		var own *rawManifest
+		if m.hasWorkspace() {
+			own = m
+		} else if inheritsFromWorkspace(m) {
+			if own = memberOf(read, path); own == nil {
+				return refuse("path dependency %s inherits from a workspace guget does not find", relOr(dir, mdir))
+			}
+		}
+		ws.outside = append(ws.outside, outsidePkg{m: m, root: own})
+		decls, err := memberDecls(m, own)
+		if err != nil {
+			return err
+		}
+		for _, d := range decls {
+			if d.path == "" || d.dev {
+				continue
+			}
+			next := filepath.Join(d.path, "Cargo.toml")
+			if hasWS && within(dir, d.path) && !isExcluded(dir, next, members, exclude) {
+				return refuse("path dependency %s depends on %s in the workspace", relOr(dir, mdir), relOr(dir, d.path))
+			}
+			if err := outside(filepath.Clean(next)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !hasWS {
+		// A package without [workspace] is the only member; its path
+		// dependencies are packages of their own.
+		seen[rootPath] = true
+		ws.members = []*rawManifest{root}
+		decls, err := memberDecls(root, root)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range decls {
+			if d.path != "" {
+				if err := outside(filepath.Clean(filepath.Join(d.path, "Cargo.toml"))); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return ws, nil
+	}
 	var find func(path string, pathDep bool) error
 	find = func(path string, pathDep bool) error {
 		path = filepath.Clean(path)
@@ -95,8 +158,9 @@ func loadLockWorkspace(dir string, read readFunc) (*lockWorkspace, error) {
 			return nil
 		}
 		mdir := filepath.Dir(path)
-		if pathDep && !within(dir, mdir) {
-			return nil // outside the workspace: not a member
+		if pathDep && (!within(dir, mdir) || isExcluded(dir, path, members, exclude)) {
+			// Not a member: a path package of its own.
+			return outside(path)
 		}
 		if isExcluded(dir, path, members, exclude) {
 			return nil
@@ -251,6 +315,67 @@ type memberDecl struct {
 // [dev-dependencies], [build-dependencies], then each [target.X] table
 // in key order with its dependencies, build- and dev-dependencies; each
 // table by key.
+// memberOf is the root manifest of the workspace the package at path is a
+// member of, as Cargo finds it: the nearest folder above with a
+// [workspace] whose members list the package and whose exclude does not.
+// Nil when that root does not list it, or the package names its root.
+func memberOf(read readFunc, path string) *rawManifest {
+	m, err := decodeManifest(read, path)
+	if err != nil || m.table("package")["workspace"] != nil {
+		return nil
+	}
+	pdir := filepath.Dir(path)
+	for d := filepath.Dir(pdir); ; d = filepath.Dir(d) {
+		if root, err := decodeManifest(read, filepath.Join(d, "Cargo.toml")); err == nil && root.hasWorkspace() {
+			members := stringList(root.table("workspace")["members"])
+			exclude := stringList(root.table("workspace")["exclude"])
+			if isExcluded(d, path, members, exclude) {
+				return nil
+			}
+			for _, pattern := range members {
+				dirs, err := expandMemberGlob(d, pattern)
+				if err != nil {
+					return nil
+				}
+				if slices.Contains(dirs, pdir) {
+					return root
+				}
+			}
+			return nil
+		}
+		if filepath.Dir(d) == d {
+			return nil
+		}
+	}
+}
+
+// inheritsFromWorkspace reports whether m takes a field or a dependency
+// from a workspace root ("workspace = true"), lints aside.
+func inheritsFromWorkspace(m *rawManifest) bool {
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		t, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		if t["workspace"] == true {
+			return true
+		}
+		for _, child := range t {
+			if walk(child) {
+				return true
+			}
+		}
+		return false
+	}
+	for key, v := range m.doc {
+		if key != "lints" && walk(v) {
+			return true
+		}
+	}
+	return false
+}
+
 func memberDecls(m, root *rawManifest) ([]memberDecl, error) {
 	edition := packageField(m, root, "edition")
 	var out []memberDecl

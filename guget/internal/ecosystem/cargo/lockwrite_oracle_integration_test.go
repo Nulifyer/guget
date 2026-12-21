@@ -5,6 +5,7 @@ package cargo
 import (
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,12 +36,12 @@ func TestRecordLockScenarios(t *testing.T) {
 	}
 }
 
-// runCargo runs cargo in the container with project at /work and home as
-// CARGO_HOME.
-func runCargo(t *testing.T, project, home string, env []string, args ...string) (string, error) {
+// runCargo runs cargo in the container with project at /work, in its
+// folder sub, and home as CARGO_HOME.
+func runCargo(t *testing.T, project, sub, home string, env []string, args ...string) (string, error) {
 	t.Helper()
 	argv := []string{"run", "--rm", "--network=host", "-v", project + ":/work:Z", "-v", home + ":/cargo-home:Z",
-		"-e", "CARGO_HOME=/cargo-home", "-e", "CARGO_TERM_COLOR=never", "-w", "/work"}
+		"-e", "CARGO_HOME=/cargo-home", "-e", "CARGO_TERM_COLOR=never", "-w", path.Join("/work", sub)}
 	for _, kv := range env {
 		argv = append(argv, "-e", kv)
 	}
@@ -58,10 +59,10 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 	}
 	project := t.TempDir()
 	writeLockTree(t, project, sc.files)
-	if out, err := runCargo(t, project, home, sc.env, "generate-lockfile"); err != nil {
+	if out, err := runCargo(t, project, sc.lockDir, home, sc.env, "generate-lockfile"); err != nil {
 		t.Fatalf("cargo generate-lockfile: %v\n%s", err, out)
 	}
-	lockPath := filepath.Join(project, "Cargo.lock")
+	lockPath := filepath.Join(project, filepath.FromSlash(sc.lockDir), "Cargo.lock")
 	lock0, err := os.ReadFile(lockPath)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +79,7 @@ func recordLockScenario(t *testing.T, sc lockScenario) {
 	if args == nil {
 		args = []string{"update", "--workspace"}
 	}
-	out, cerr := runCargo(t, project, home, append(slices.Clone(sc.env), sc.restoreEnv...), args...)
+	out, cerr := runCargo(t, project, sc.lockDir, home, append(slices.Clone(sc.env), sc.restoreEnv...), args...)
 	dir := filepath.Join("testdata", "lockfiles", sc.name)
 	os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

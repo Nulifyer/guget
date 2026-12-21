@@ -433,6 +433,9 @@ Guget leaves `Cargo.lock` to the restore when:
 - it is format version 1, or newer than 4;
 - the workspace or a Cargo config has `[patch]`, `[replace]`, or `paths`;
 - a crate comes from git, or a source other than crates.io is replaced;
+- a path dependency outside the workspace, such as the crate a `fuzz/`
+  workspace tests, inherits from a workspace whose `members` do not list
+  it;
 - a registry, or what replaces crates.io, is not a sparse index;
 - a `min-publish-age` is set;
 - the resolution needs Cargo's backtracking;

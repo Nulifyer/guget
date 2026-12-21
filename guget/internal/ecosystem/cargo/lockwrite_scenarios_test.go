@@ -35,6 +35,9 @@ type lockScenario struct {
 	lock0 func(string) string
 	// refuse is the why guget gives when it leaves the lockfile to Cargo.
 	refuse string
+	// lockDir is the folder of the workspace and its Cargo.lock in the
+	// project, "" for the project itself.
+	lockDir string
 }
 
 func pkgToml(name, version string, extra string) string {
@@ -78,7 +81,7 @@ func replayScenario(t *testing.T, sc lockScenario) {
 	}
 	project := t.TempDir()
 	writeLockTree(t, project, sc.files)
-	lockPath := filepath.Join(project, "Cargo.lock")
+	lockPath := filepath.Join(project, filepath.FromSlash(sc.lockDir), "Cargo.lock")
 	unplace := func(b []byte) []byte { return []byte(strings.ReplaceAll(string(b), registryPlaceholder, reg.base)) }
 	if err := os.WriteFile(lockPath, unplace(lock0), 0o644); err != nil {
 		t.Fatal(err)
