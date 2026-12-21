@@ -404,9 +404,12 @@ func pyprojectStatic(data []byte, extras []string, all bool) (name string, in *p
 			if err != nil || r.url != "" || len(r.extras) > 0 || strings.TrimSpace(r.marker) != "" || normalize(r.name) == normalize(name) {
 				return "pyproject.toml has requirements guget does not compile"
 			}
+			// pip-compile combines the requirements on one package, from
+			// the dependencies and the extras selected, into one.
 			key := normalize(r.name)
-			if _, dup := in.reqs[key]; dup {
-				return "pyproject.toml names " + r.name + " twice"
+			if old, dup := in.reqs[key]; dup {
+				in.reqs[key] = strings.Join(append(nonEmpty(old), nonEmpty(r.spec)...), ",")
+				continue
 			}
 			in.reqs[key], in.names[key] = r.spec, r.name
 		}
