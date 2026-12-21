@@ -1,6 +1,11 @@
 package pypi
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/nulifyer/guget/internal/ecosystem"
@@ -68,5 +73,63 @@ func pdmScenarios() []lockScenario {
 func TestPDMLockScenarios(t *testing.T) {
 	for _, sc := range pdmScenarios() {
 		t.Run(sc.name, func(t *testing.T) { replayFixedScenario(t, "pdm", "pdm.lock", sc) })
+	}
+}
+
+// TestPDMLockOlderFileList moves a package whose entry lists every wheel,
+// as older PDM versions locked them: the move still matches PDM's output.
+func TestPDMLockOlderFileList(t *testing.T) {
+	var sc lockScenario
+	for _, s := range pdmScenarios() {
+		if s.name == "wheel tags" {
+			sc = s
+		}
+	}
+	golden := lockGolden("pdm", sc.name)
+	lock0, err := os.ReadFile(filepath.Join(golden, "lock0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(filepath.Join(golden, "lock1"))
+	x := &lockIndex{}
+	var lines []string
+	for _, r := range sc.stages[0]["markupsafe"] {
+		for _, f := range x.files("markupsafe", r) {
+			lines = append(lines, fmt.Sprintf("    {file = %q, hash = \"sha256:%s\"},\n", f.filename, sha(f.data)))
+		}
+	}
+	sort.Strings(lines)
+	text := string(lock0)
+	i := strings.Index(text, "name = \"markupsafe\"")
+	start := i + strings.Index(text[i:], "files = [\n") + len("files = [\n")
+	end := start + strings.Index(text[start:], "]\n")
+	older := text[:start] + strings.Join(lines, "") + text[end:]
+	if older == text || !strings.Contains(older, "cp38-cp38") {
+		t.Fatal("the older file list adds no wheel")
+	}
+	replayFixedLock(t, "pdm.lock", sc, []byte(older), want, nil)
+}
+
+func TestPDMPlainRequires(t *testing.T) {
+	same := [][2][]string{
+		{{"MarkupSafe (>=2.0)", "Babel (>=2.7) ; extra == 'i18n'"}, {"MarkupSafe>=2.0", `Babel>=2.7; extra == "i18n"`}},
+		{{"foo (<2,>=1)"}, {"foo>=1, <2"}},
+		{{"foo; python_version < '3.9'"}, {`foo ; python_version < "3.9"`}},
+	}
+	for _, c := range same {
+		if !sameStrings(pdmPlainRequires(c[0]), pdmPlainRequires(c[1])) {
+			t.Errorf("%q and %q differ: %q %q", c[0], c[1], pdmPlainRequires(c[0]), pdmPlainRequires(c[1]))
+		}
+	}
+	differ := [][2][]string{
+		{{"MarkupSafe>=2.0"}, {"markupsafe>=2.0"}},
+		{{"foo; extra == 'a' or python_version < '3.9'"}, {}},
+		{{"foo; extra != 'a'"}, {}},
+		{{"foo>=1"}, {"foo>=1.0"}},
+	}
+	for _, c := range differ {
+		if sameStrings(pdmPlainRequires(c[0]), pdmPlainRequires(c[1])) {
+			t.Errorf("%q and %q match", c[0], c[1])
+		}
 	}
 }

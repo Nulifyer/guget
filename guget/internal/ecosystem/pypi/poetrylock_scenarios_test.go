@@ -88,6 +88,12 @@ func replayFixedScenario(t *testing.T, tool, lockName string, sc lockScenario) {
 	}
 	want, _ := os.ReadFile(filepath.Join(golden, "lock1"))
 	toolErr, _ := os.ReadFile(filepath.Join(golden, "error.txt"))
+	replayFixedLock(t, lockName, sc, lock0, want, toolErr)
+}
+
+// replayFixedLock writes lockName from lock0 as sc's edit would and
+// checks it against want, or against sc.refuse.
+func replayFixedLock(t *testing.T, lockName string, sc lockScenario, lock0, want, toolErr []byte) {
 	x := &lockIndex{stages: sc.stages[len(sc.stages)-1:]}
 	client := lockClient(t, x)
 	dir := filepath.Join(t.TempDir(), "demo")

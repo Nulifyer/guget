@@ -508,6 +508,45 @@ func (w *pdmWriter) plan(before *pdmProject, moves []ecosystem.LockMove) (string
 	return "", nil
 }
 
+// pdmPlainRequires drops the requirements only an extra brings in, which
+// PDM leaves out of an entry locked without extras. A marker that could
+// hold without the extra keeps its requirement.
+func pdmPlainRequires(requires []string) []string {
+	var out []string
+	for _, r := range requires {
+		_, marker, _ := strings.Cut(r, ";")
+		m := strings.ReplaceAll(marker, " ", "")
+		if strings.Contains(m, "extra==") && !strings.Contains(m, "extra!=") && !strings.Contains(marker, " or ") && !strings.Contains(m, ")or") && !strings.Contains(m, "or(") {
+			continue
+		}
+		out = append(out, pdmRequireKey(r))
+	}
+	return out
+}
+
+// pdmRequireKey is a requirement as PDM writes it in dependencies: the
+// name as given, specifiers sorted without spaces, the marker with double
+// quotes. Two spellings of one requirement share a key; anything guget
+// does not parse stays as written.
+func pdmRequireKey(r string) string {
+	q, err := parseRequirement(r)
+	if err != nil || q.url != "" {
+		return r
+	}
+	var specs []string
+	for _, c := range strings.Split(strings.ReplaceAll(q.spec, " ", ""), ",") {
+		if c != "" {
+			specs = append(specs, c)
+		}
+	}
+	sort.Strings(specs)
+	key := q.name + "[" + strings.Join(q.extras, ",") + "]" + strings.Join(specs, ",")
+	if m := strings.Join(strings.Fields(q.marker), " "); m != "" {
+		key += "; " + strings.ReplaceAll(m, "'", "\"")
+	}
+	return key
+}
+
 // newestAllowed is the newest version every specifier allows, not yanked
 // and not a pre-release.
 func newestAllowed(name string, page *projectPage, specs []string) (Version, string) {
@@ -560,7 +599,8 @@ func (w *pdmWriter) fetchPages(names map[string]bool) error {
 
 // pdmFiles is a version's files = [...] as PDM writes it: the files whose
 // Python the project's lowest one can use, by name.
-func pdmFiles(name string, page *projectPage, v Version, python Version) (string, string) {
+// With all, every wheel is listed, as older PDM versions locked them.
+func pdmFiles(name string, page *projectPage, v Version, python Version, all bool) (string, string) {
 	type file struct{ name, hash string }
 	var files []file
 	for _, f := range page.files {
@@ -571,7 +611,7 @@ func pdmFiles(name string, page *projectPage, v Version, python Version) (string
 			return "", name + " " + v.String() + " has yanked files"
 		}
 		switch {
-		case strings.HasSuffix(f.filename, ".whl"):
+		case strings.HasSuffix(f.filename, ".whl") && !all:
 			keep, ok := uvKeepsWheel(f.filename, python)
 			if !ok {
 				return "", name + " has a wheel tag guget does not know: " + f.filename
@@ -579,7 +619,7 @@ func pdmFiles(name string, page *projectPage, v Version, python Version) (string
 			if !keep {
 				continue
 			}
-		case strings.HasSuffix(f.filename, ".tar.gz") || strings.HasSuffix(f.filename, ".zip"):
+		case strings.HasSuffix(f.filename, ".whl"), strings.HasSuffix(f.filename, ".tar.gz"), strings.HasSuffix(f.filename, ".zip"):
 		default:
 			return "", name + " " + v.String() + " has a file guget does not lock: " + f.filename
 		}
@@ -704,7 +744,7 @@ func (w *pdmWriter) write() (string, error) {
 			continue
 		}
 		m, old := metas[b.name][0], metas[b.name][1]
-		if !sameStrings(m.requires, old.requires) {
+		if !sameStrings(pdmPlainRequires(m.requires), pdmPlainRequires(old.requires)) {
 			return fmt.Sprintf("%s %s requires other packages than %s", b.name, nv.String(), b.version), nil
 		}
 		ov, _ := ParseVersion(b.version)
@@ -733,16 +773,19 @@ func (w *pdmWriter) write() (string, error) {
 		if !ok {
 			return "pdm.lock has a package without files: " + b.name, nil
 		}
-		// The old version's files, listed as guget lists them, must be
-		// what the lockfile has.
-		was, why := pdmFiles(b.name, w.pages[b.name], ov, python)
+		// The old version's files, listed as guget lists them or as an
+		// older PDM listed them, must be what the lockfile has.
+		was, why := pdmFiles(b.name, w.pages[b.name], ov, python, false)
 		if why != "" {
 			return why, nil
 		}
-		if oldStart, oldEnd, _ := filesSection(b.text); b.text[oldStart:oldEnd] != was {
-			return b.name + " has files guget does not list as PDM does", nil
+		oldStart, oldEnd, _ := filesSection(b.text)
+		if had := b.text[oldStart:oldEnd]; had != was {
+			if every, _ := pdmFiles(b.name, w.pages[b.name], ov, python, true); had != every {
+				return b.name + " has files guget does not list as PDM does", nil
+			}
 		}
-		files, why := pdmFiles(b.name, w.pages[b.name], nv, python)
+		files, why := pdmFiles(b.name, w.pages[b.name], nv, python, false)
 		if why != "" {
 			return why, nil
 		}
@@ -751,7 +794,7 @@ func (w *pdmWriter) write() (string, error) {
 	for _, q := range w.added {
 		m := metas[q.name][0]
 		v := w.to[q.name]
-		if len(m.requires) > 0 {
+		if len(pdmPlainRequires(m.requires)) > 0 {
 			return "pdm.lock needs a full resolution: " + q.name + " requires other packages", nil
 		}
 		py := w.requiresPython(q.name, v)
@@ -761,7 +804,7 @@ func (w *pdmWriter) write() (string, error) {
 		if !plainTOML(m.summary) || !plainTOML(py) {
 			return q.name + " has a summary guget does not write as PDM does", nil
 		}
-		files, why := pdmFiles(q.name, w.pages[q.name], v, python)
+		files, why := pdmFiles(q.name, w.pages[q.name], v, python, false)
 		if why != "" {
 			return why, nil
 		}
