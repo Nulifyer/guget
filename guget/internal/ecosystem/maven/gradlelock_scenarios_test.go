@@ -2,6 +2,7 @@ package maven
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -114,6 +115,17 @@ func jvmModule(artifact, v string, jvms ...string) lockModule {
 }
 
 var onJava = []lockModule{mod("com.ex", "on-8", "1.0"), mod("com.ex", "on-11", "1.0"), mod("com.ex", "on-17", "1.0"), mod("com.ex", "on-21", "1.0"), mod("com.ex", "on-25", "1.0")}
+
+func toolchain(n int) string {
+	return fmt.Sprintf("\njava {\n    toolchain {\n        languageVersion = JavaLanguageVersion.of(%d)\n    }\n}\n", n)
+}
+
+// ktsJavaToolchain is a Kotlin DSL build with java and a toolchain.
+func ktsJavaToolchain(n int, deps ...string) string {
+	return "plugins {\n    java\n}\n\nrepositories {\n    maven {\n        url = uri(\"{{repo}}\")\n        isAllowInsecureProtocol = true\n    }\n}\n\n" +
+		fmt.Sprintf("java {\n    toolchain {\n        languageVersion = JavaLanguageVersion.of(%d)\n    }\n}\n\n", n) +
+		"dependencyLocking {\n    lockAllConfigurations()\n}\n\ndependencies {\n" + indentLines(deps) + "}\n"
+}
 
 func groovyJava(java string, deps ...string) map[string]string {
 	return map[string]string{"settings.gradle": groovySettings, "build.gradle": groovyBuild("java", deps...) + java}
@@ -308,6 +320,61 @@ var lockScenarios = []lockScenario{
 		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
 		files:  groovyJava("\njava {\n    toolchain {\n        languageVersion = JavaLanguageVersion.of(21)\n    }\n}\n", "implementation 'com.ex:alpha:1.0'"),
 		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + "\njava {\n    toolchain {\n        languageVersion = JavaLanguageVersion.of(21)\n    }\n}\n"},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// The toolchain picks the variant for its Java.
+		name:   "jvm-toolchain-8",
+		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
+		files:  groovyJava(toolchain(8), "implementation 'com.ex:alpha:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + toolchain(8)},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// The toolchain picks the variant for its Java.
+		name:   "jvm-toolchain-11",
+		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
+		files:  groovyJava(toolchain(11), "implementation 'com.ex:alpha:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + toolchain(11)},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// The toolchain picks the variant for its Java.
+		name:   "jvm-toolchain-17",
+		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
+		files:  groovyJava(toolchain(17), "implementation 'com.ex:alpha:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + toolchain(17)},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// The toolchain picks the variant for its Java.
+		name:   "jvm-toolchain-25",
+		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
+		files:  groovyJava(toolchain(25), "implementation 'com.ex:alpha:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + toolchain(25)},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// Java 11 takes the newest variant it runs: Java 8's.
+		name:   "jvm-toolchain-between",
+		repo:   with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "17", "21"))...),
+		files:  groovyJava(toolchain(11), "implementation 'com.ex:alpha:1.0'"),
+		after:  map[string]string{"build.gradle": groovyBuild("java", "implementation 'com.ex:alpha:1.0'", "implementation 'com.ex:jv:1.0'") + toolchain(11)},
+		update: []string{"com.ex:jv"},
+		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
+	},
+	{
+		// The Kotlin DSL's toolchain.
+		name: "jvm-toolchain-kts",
+		repo: with(lockBase, append(onJava, jvmModule("jv", "1.0", "8", "11", "17", "21", "25"))...),
+		files: map[string]string{"settings.gradle.kts": "rootProject.name = \"app\"\n",
+			"build.gradle.kts": ktsJavaToolchain(17, "implementation(\"com.ex:alpha:1.0\")")},
+		after:  map[string]string{"build.gradle.kts": ktsJavaToolchain(17, "implementation(\"com.ex:alpha:1.0\")", "implementation(\"com.ex:jv:1.0\")")},
 		update: []string{"com.ex:jv"},
 		moves:  []ecosystem.LockMove{{Name: "com.ex:jv", Version: "1.0"}},
 	},

@@ -93,13 +93,22 @@ func recordGradleLock(t *testing.T, sc lockScenario, version string) {
 
 // runGradle runs gradle in a throwaway container with the build at dir,
 // on the host network so it reaches the repository on 127.0.0.1.
+// The other JDKs, mounted from their images, are the toolchains Gradle
+// finds without downloading one.
 func runGradle(dir, version, task string, args ...string) ([]byte, error) {
-	cmd := exec.Command("podman", append([]string{"run", "--rm", "--network=host",
-		"-v", dir + ":/w:Z", "-w", "/w", "-e", "GRADLE_USER_HOME=/tmp/gh",
-		"docker.io/library/gradle:" + version + "-jdk21",
-		"gradle", "-q", "--no-daemon", "--console=plain", task}, args...)...)
-	return cmd.CombinedOutput()
+	argv := []string{"run", "--rm", "--network=host", "-v", dir + ":/w:Z", "-w", "/w", "-e", "GRADLE_USER_HOME=/tmp/gh"}
+	var paths []string
+	for _, jdk := range oracleToolchains {
+		argv = append(argv, "--mount", "type=image,source=docker.io/library/eclipse-temurin:"+jdk+"-jdk,destination=/jdk"+jdk)
+		paths = append(paths, "/jdk"+jdk+"/opt/java/openjdk")
+	}
+	argv = append(argv, "docker.io/library/gradle:"+version+"-jdk21", "gradle", "-q", "--no-daemon", "--console=plain",
+		"-Porg.gradle.java.installations.paths="+strings.Join(paths, ","), "-Porg.gradle.java.installations.auto-download=false", task)
+	return exec.Command("podman", append(argv, args...)...).CombinedOutput()
 }
+
+// oracleToolchains are the JDKs besides Gradle's own 21.
+var oracleToolchains = []string{"8", "11", "17", "25"}
 
 func writeGolden(t *testing.T, path string, data []byte) {
 	t.Helper()
