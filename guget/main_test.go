@@ -17,17 +17,31 @@ import (
 // The isolated user config matches the one dotnet creates on first use.
 // Guget's own settings file and variables are isolated the same way.
 // Integration builds keep the real environment because they restore packages.
+// isolatedEnv names the isolated folder to the processes a test starts.
+const isolatedEnv = "GUGET_TEST_ISOLATED"
+
 func TestMain(m *testing.M) {
 	os.Exit(runIsolated(m))
 }
 
 func runIsolated(m *testing.M) int {
+	// A test binary a test runs again (a helper process, which may end in
+	// os.Exit) inherits the isolated environment: it makes no folder of its
+	// own, which nothing would remove.
+	if os.Getenv(isolatedEnv) != "" {
+		npm.LookPath = func(name string) (string, error) { return name, nil }
+		return m.Run()
+	}
 	dir, err := os.MkdirTemp("", "guget-nuget-env-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer os.RemoveAll(dir)
+	if err := os.Setenv(isolatedEnv, dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	home := filepath.Join(dir, "home")
 	userConfig := filepath.Join(home, ".nuget", "NuGet", "NuGet.Config")
 	if err := os.MkdirAll(filepath.Dir(userConfig), 0o755); err != nil {
