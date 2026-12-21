@@ -1,0 +1,58 @@
+{
+  "repos": [
+    {"name": "ripgrep", "url": "https://github.com/BurntSushi/ripgrep", "sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f"},
+    {"name": "fzf", "url": "https://github.com/junegunn/fzf", "sha": "9438a918fbdefe05b1ead1fcfe598d906c3011f1"},
+    {"name": "express", "url": "https://github.com/expressjs/express", "sha": "43fca52d28a422c8be48fd489cbd4f2d6152bab6"},
+    {"name": "clean-architecture", "url": "https://github.com/jasontaylordev/CleanArchitecture", "sha": "daf46a6d250f85cf27e0489229f05cd3ccdde891"},
+    {"name": "flask", "url": "https://github.com/pallets/flask", "sha": "49943b5a94413a530761350f04e896f76e8d620e"},
+    {"name": "spring-petclinic", "url": "https://github.com/spring-projects/spring-petclinic", "sha": "3be767b4d6ebde5e331302c546d31a3e6884737c"}
+  ],
+  "commands": {
+    "list": {"steps": [["list", "--format", "json"]]},
+    "outdated": {"steps": [["list", "--outdated", "--format", "json"]]},
+    "update-dry": {"steps": [["update", "--all", "--dry-run", "--format", "json"]]},
+    "update": {"steps": [["update", "--all", "--format", "json"]], "writes": true},
+    "add-remove": {"steps": [
+      ["add", "{add}", "--ecosystem", "{eco}", "--file", "{file}", "--format", "json"],
+      ["remove", "{add}", "--ecosystem", "{eco}", "--file", "{file}", "--format", "json"]
+    ], "writes": true},
+    "why": {"steps": [["why", "{why}", "--format", "json"]]},
+    "graph": {"steps": [["graph", "--format", "json"]]},
+    "tui": {"tui": true}
+  },
+  "targets": [
+    {"name": "npm-workspaces", "fixture": "internal/ecosystem/testdata/scenarios/npm-workspaces",
+      "commands": ["list", "outdated", "update-dry", "update", "add-remove", "why", "graph", "tui"],
+      "vars": {"why": "minimist", "add": "left-pad", "eco": "npm", "file": "package.json"}},
+    {"name": "pnpm-workspace", "fixture": "internal/ecosystem/testdata/scenarios/pnpm-workspace",
+      "commands": ["outdated", "update-dry", "update", "graph"]},
+    {"name": "yarn-classic", "fixture": "internal/ecosystem/testdata/scenarios/yarn-classic",
+      "commands": ["outdated", "update-dry", "update", "why"], "vars": {"why": "lodash"}},
+    {"name": "bun-workspaces", "fixture": "internal/ecosystem/testdata/scenarios/bun-workspaces",
+      "commands": ["outdated", "update-dry", "update"]},
+    {"name": "aspnet-react", "fixture": "internal/ecosystem/testdata/scenarios/aspnet-react",
+      "commands": ["list", "outdated", "update-dry", "update", "tui"]},
+    {"name": "maven-multimodule", "fixture": "internal/ecosystem/testdata/scenarios/maven-multimodule",
+      "commands": ["outdated", "update-dry", "graph"]},
+    {"name": "gradle-catalog", "fixture": "internal/ecosystem/testdata/scenarios/gradle-catalog",
+      "commands": ["outdated", "update-dry"]},
+    {"name": "standalone-libman", "fixture": "internal/ecosystem/testdata/scenarios/standalone-libman",
+      "commands": ["outdated", "update-dry"]},
+    {"name": "go-module", "fixture": "tools/timing/fixtures/go-module",
+      "commands": ["list", "outdated", "update-dry", "update", "add-remove", "why", "graph"],
+      "vars": {"why": "github.com/spf13/pflag", "add": "github.com/pkg/errors", "eco": "go", "file": "go.mod"}},
+    {"name": "cargo-crate", "fixture": "tools/timing/fixtures/cargo-crate",
+      "commands": ["outdated", "update-dry", "update", "add-remove", "why", "graph"],
+      "vars": {"why": "memchr", "add": "itoa", "eco": "cargo", "file": "Cargo.toml"}},
+    {"name": "python-project", "fixture": "tools/timing/fixtures/python-project",
+      "commands": ["outdated", "update-dry", "update"]},
+    {"name": "ripgrep", "repo": "ripgrep",
+      "commands": ["list", "outdated", "update-dry", "update", "why", "graph", "tui"], "vars": {"why": "memchr"}},
+    {"name": "fzf", "repo": "fzf",
+      "commands": ["outdated", "update-dry", "update", "why", "tui"], "vars": {"why": "golang.org/x/sys"}},
+    {"name": "express", "repo": "express", "commands": ["outdated", "update-dry", "update", "tui"]},
+    {"name": "clean-architecture", "repo": "clean-architecture", "commands": ["outdated", "update-dry", "update", "tui"]},
+    {"name": "flask", "repo": "flask", "commands": ["outdated", "update-dry"]},
+    {"name": "spring-petclinic", "repo": "spring-petclinic", "commands": ["outdated", "update-dry"]}
+  ]
+}

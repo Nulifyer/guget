@@ -79,6 +79,64 @@ each key read since the frame before, ms from reading the key to the frame).
 A key press should reach a frame within a few milliseconds; a long handler or
 render on the event loop is a bug.
 
+`GUGET_PROFILE=cpu,trace,latency,spans` picks which files it writes (all by
+default).
+
+### Timing spans
+
+The profiling build also writes `spans.jsonl`: one span per CLI command,
+workspace walk and parse, adapter load and assess, package lookup, HTTP
+request (host, path without the query, status, bytes, time to first byte,
+memo hit), OSV query, update plan, lockfile write, edit apply, file read and
+write, tool run and TUI action, plus the TUI's `first-frame` and `loaded`
+marks. The same spans are tasks in `trace.out`. In a release build the calls
+compile to nothing: `internal/timing`'s tests check that it allocates nothing
+and that the release binary has no recorder in it.
+
+Run from `guget/`:
+
+```bash
+go run ./tools/timing report /tmp/guget-profile
+```
+
+It prints wall time split into network, CPU, disk and subprocess (at each
+moment, a subprocess if one runs, else the network if a request is in flight,
+else the disk, else CPU), the spans with the most covered and self time, HTTP
+per host (count, p50/p90/max, bytes, memo hits, most at once), GETs sent more
+than once, stretches with one request in flight, and where to improve.
+
+### Record, replay and bench
+
+`GUGET_TIMING_NET=record:DIR` saves every answer and how long it took;
+`replay:DIR` answers from DIR alone, waiting as long as the recording did
+(`GUGET_TIMING_LATENCY=none` answers at once). A request DIR has no answer
+for fails and is counted. DIR keeps no credential.
+
+`tools/timing/scenarios.json` lists the bench's scenarios: commands on the
+committed fixtures and on public repositories pinned to a commit. The bench
+copies fixtures and clones the repositories into `~/.cache/guget-timing`
+(`GUGET_TIMING_CACHE` or `-cache` moves it), with git's own and the user's
+configuration off and symlinks checked out as files. Each run gets an empty
+HOME and a PATH holding only git: guget reads the clones and runs nothing
+from them. Recordings stay in the cache, under `net/`.
+
+```bash
+go run ./tools/timing record                  # once, against the registries
+go run ./tools/timing bench                   # replay; warm-up + 5 runs each
+go run ./tools/timing bench -only 'ripgrep/' -latency none -n 10
+go run ./tools/timing compare OLD/results.json NEW/results.json
+go run ./tools/timing ab main HEAD            # both built, runs interleaved
+```
+
+Record again when a registry's answers have moved on, or when a change makes
+guget ask for something new: replay reports those requests as missing.
+`bench -warm` keeps one HOME across a scenario's runs; `bench -net live`
+measures the real network. `results.json` records the commit, Go version,
+CPU and mode, and each run's spans stay beside it. `compare` flags a change
+only above the noise: max(5%, 3×MAD, 1ms). `ab` builds each revision from
+`git archive` in a temporary directory; a revision older than the spans has
+only its outside wall time.
+
 ## Check extension changes
 
 Run from `vscode-guget/`:
