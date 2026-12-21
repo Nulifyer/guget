@@ -115,7 +115,17 @@ func uvScenarios() []lockScenario {
 		"linuxarm": {{version: "1.0", wheels: []string{"cp39-cp39-manylinux_2_17_aarch64", "cp39-cp39-manylinux_2_17_x86_64", "cp39-cp39-win_amd64", "cp39-cp39-macosx_11_0_arm64"}, sdist: true}},
 	})
 	upper := strings.Replace(lockDemo, `">=3.9"`, `">=3.9,<3.13"`, 1)
+	// exclude-newer: idna 3.8 is from 2024-03-11, 3.9 from 2024-03-21.
+	eb := stage1(b, map[string][]lockRelease{"idna": {{version: "3.8", day: 70}, {version: "3.9", day: 80}}})
+	excluded := []map[string][]lockRelease{eb, stage1(eb, map[string][]lockRelease{"idna": {{version: "3.10", day: 90}}})}
+	cutoff := "\n[tool.uv]\nexclude-newer = \"2024-03-15T00:00:00Z\"\n"
+	perPackage := "\n[tool.uv]\nexclude-newer = \"2024-03-12T00:00:00Z\"\n\n[tool.uv.exclude-newer-package]\nidna = false\ncertifi = \"2024-04-01T00:00:00Z\"\n"
 	return []lockScenario{
+		{name: "exclude-newer add", stages: excluded, manifest: deps("rich") + cutoff, after: deps("idna", "rich") + cutoff,
+			moves: []ecosystem.LockMove{{Name: "idna", Version: "3.8"}}},
+		{name: "exclude-newer per package", stages: []map[string][]lockRelease{b, stage1(newer, map[string][]lockRelease{"idna": {{version: "3.10", day: 90}}})},
+			manifest: deps("requests") + perPackage, after: deps("requests", "rich") + perPackage,
+			moves: []ecosystem.LockMove{{Name: "rich", Version: "14.0.0"}}},
 		{name: "forked transitive move", stages: forked, manifest: deps("idna", "requests"),
 			moves: []ecosystem.LockMove{{Name: "certifi", Version: "2024.6.2", Refresh: true}}},
 		{name: "forked add", stages: forked, manifest: deps("idna"), after: deps("click>=8", "idna"),

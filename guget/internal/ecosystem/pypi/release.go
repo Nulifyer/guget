@@ -55,6 +55,11 @@ var (
 // https://docs.astral.sh/uv/reference/settings/#exclude-newer
 func parseUVCutoff(s string, now time.Time) (time.Time, bool) {
 	s = strings.TrimSpace(s)
+	// uv takes a date as the whole day: files up to the next local
+	// midnight count.
+	if d, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
+		return d.AddDate(0, 0, 1), true
+	}
 	if t, ok := parseTimestamp(s); ok {
 		return t, true
 	}

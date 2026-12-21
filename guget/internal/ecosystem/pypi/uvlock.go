@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nulifyer/guget/internal/toml"
 )
@@ -19,7 +20,106 @@ type uvLockFile struct {
 	// forks are the resolution-markers: the environments uv resolved
 	// apart, in the order it solved them.
 	forks    []string
+	options  uvLockOptions
 	packages []*uvLockEntry
+}
+
+// uvLockOptions is the part of [options] guget writes: exclude-newer as a
+// timestamp, globally and per package.
+type uvLockOptions struct {
+	excludeNewer string
+	packages     []uvLockExclude
+}
+
+// uvLockExclude is one [options.exclude-newer-package] entry: a
+// timestamp, or off (false).
+type uvLockExclude struct {
+	name, at string
+	off      bool
+}
+
+// uvStamp is a cutoff as uv writes it, or "" for one guget does not write.
+func uvStamp(t time.Time) string {
+	if t.Nanosecond() != 0 {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// matches reports whether uv.lock's [options] record limit.
+func (o uvLockOptions) matches(l uploadLimit) bool {
+	if (o.excludeNewer == "") != l.cutoff.IsZero() || o.excludeNewer != "" && o.excludeNewer != uvStamp(l.cutoff) {
+		return false
+	}
+	if len(o.packages) != len(l.packages) {
+		return false
+	}
+	for _, p := range o.packages {
+		t, ok := l.packages[p.name]
+		if !ok || p.off != t.IsZero() || !p.off && p.at != uvStamp(t) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseUVLockOptions(v any) (uvLockOptions, string) {
+	var o uvLockOptions
+	m, ok := v.(map[string]any)
+	if !ok {
+		return o, errUVLockForm.Error()
+	}
+	for _, k := range sortedKeys(m) {
+		switch k {
+		case "exclude-newer":
+			if o.excludeNewer, ok = m[k].(string); !ok {
+				return o, errUVLockForm.Error()
+			}
+		case "exclude-newer-package":
+			pkgs, ok := m[k].(map[string]any)
+			if !ok {
+				return o, errUVLockForm.Error()
+			}
+			for _, name := range sortedKeys(pkgs) {
+				switch x := pkgs[name].(type) {
+				case string:
+					o.packages = append(o.packages, uvLockExclude{name: name, at: x})
+				case bool:
+					if x {
+						return o, errUVLockForm.Error()
+					}
+					o.packages = append(o.packages, uvLockExclude{name: name, off: true})
+				default:
+					return o, "uv.lock's exclude-newer is relative (a span)"
+				}
+			}
+		case "exclude-newer-span":
+			return o, "uv.lock's exclude-newer is relative (a span)"
+		default:
+			return o, "uv.lock has resolver [options]"
+		}
+	}
+	return o, ""
+}
+
+func renderUVLockOptions(b *strings.Builder, o uvLockOptions) {
+	if o.excludeNewer == "" && len(o.packages) == 0 {
+		return
+	}
+	b.WriteString("\n[options]\n")
+	if o.excludeNewer != "" {
+		b.WriteString("exclude-newer = " + tomlString(o.excludeNewer) + "\n")
+	}
+	if len(o.packages) > 0 {
+		b.WriteString("\n[options.exclude-newer-package]\n")
+		for _, p := range o.packages {
+			v := "false"
+			if !p.off {
+				v = tomlString(p.at)
+			}
+			b.WriteString(tomlKey(p.name) + " = " + v + "\n")
+		}
+	}
 }
 
 // uvLockEntry is one [[package]] of uv.lock.
@@ -118,7 +218,11 @@ func parseUVLock(data []byte) (*uvLockFile, string, error) {
 		case "manifest":
 			return nil, "uv.lock has a [manifest] (workspace, constraints or overrides)", nil
 		case "options":
-			return nil, "uv.lock has resolver [options]", nil
+			o, why := parseUVLockOptions(v)
+			if why != "" {
+				return nil, why, nil
+			}
+			f.options = o
 		case "supported-markers", "required-markers", "conflicts":
 			return nil, "uv.lock limits the environments it resolves", nil
 		default:
@@ -420,6 +524,7 @@ func renderUVLock(f *uvLockFile) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "version = %d\nrevision = %d\nrequires-python = %s\n", f.version, f.revision, tomlString(f.requiresPython))
 	renderUVLockForks(&b, f.forks)
+	renderUVLockOptions(&b, f.options)
 	for _, p := range f.packages {
 		b.WriteString("\n[[package]]\n")
 		fmt.Fprintf(&b, "name = %s\n", tomlString(p.name))

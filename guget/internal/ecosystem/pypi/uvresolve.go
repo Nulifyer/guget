@@ -114,9 +114,14 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	if proj.version != "" && root.version != proj.version || proj.version == "" && root.version != "" {
 		return nil, nil, false, "the project's version changed since uv.lock was written", nil
 	}
-	index, why := a.uvLockIndex(manifest, registry)
+	index, limit, why := a.uvLockIndex(manifest, registry)
 	if why != "" {
 		return nil, nil, false, why, nil
+	}
+	// uv resolves afresh, without the lock's versions, once exclude-newer
+	// differs from the lock's [options].
+	if !old.options.matches(limit) {
+		return nil, nil, false, "exclude-newer changed since uv.lock was written", nil
 	}
 	upgrade := map[string]string{}
 	for _, m := range moves {
@@ -137,7 +142,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 	earlier := map[string][]uvPref{}
 	for _, f := range orderForks(forks) {
 		r := &uvResolver{a: a, ctx: ctx, index: index, c: c, fork: f, locked: prefs, earlier: earlier,
-			upgrade: upgrade, nodes: map[string]*uvNode{}}
+			upgrade: upgrade, limit: limit, nodes: map[string]*uvNode{}}
 		why, err := r.resolve(rootReqs)
 		if err != nil || why != "" {
 			return nil, nil, false, why, err
@@ -177,7 +182,7 @@ func writeUVLock(ctx context.Context, a *Adapter, lockfile string, read, _ func(
 // r0 is the new lock's header: uv.lock's version, revision 5, and the
 // same requires-python.
 func r0(old *uvLockFile) *uvLockFile {
-	return &uvLockFile{version: old.version, revision: 5, requiresPython: old.requiresPython}
+	return &uvLockFile{version: old.version, revision: 5, requiresPython: old.requiresPython, options: old.options}
 }
 
 // readFork reads a marker uv.lock records for a fork, which uv writes
@@ -223,18 +228,17 @@ func (c *uvCtx) lockForks(markers []string) ([]uvForkEnv, string) {
 }
 
 // uvLockIndex is the index URL guget asks for uv.lock's packages:
-// registry, which must be the one index the project resolves from.
-func (a *Adapter) uvLockIndex(manifest, registry string) (string, string) {
+// registry, which must be the one index the project resolves from, and
+// the project's exclude-newer.
+func (a *Adapter) uvLockIndex(manifest, registry string) (string, uploadLimit, string) {
 	a.mu.Lock()
 	refs, loaded := a.plans[manifest]
 	rules := a.rules[manifest]
 	a.mu.Unlock()
 	if !loaded {
-		return "", "the project is not loaded"
+		return "", uploadLimit{}, "the project is not loaded"
 	}
-	if !rules.limit.cutoff.IsZero() || len(rules.limit.packages) > 0 {
-		return "", "uv's exclude-newer is set"
-	}
+	limit := rules.limit
 	var urls []string
 	for _, ref := range refs {
 		if !ref.explicit {
@@ -242,15 +246,15 @@ func (a *Adapter) uvLockIndex(manifest, registry string) (string, string) {
 		}
 	}
 	if len(urls) != 1 || len(refs) != 1 {
-		return "", "the project resolves from several indexes"
+		return "", limit, "the project resolves from several indexes"
 	}
 	if registry == "" {
-		return cleanIndex(urls[0]), ""
+		return cleanIndex(urls[0]), limit, ""
 	}
 	if strings.TrimSuffix(cleanIndex(urls[0]), "/") != strings.TrimSuffix(cleanIndex(registry), "/") {
-		return "", "uv.lock was resolved from another index"
+		return "", limit, "uv.lock was resolved from another index"
 	}
-	return cleanIndex(urls[0]), ""
+	return cleanIndex(urls[0]), limit, ""
 }
 
 // uvManifest is what uv reads from pyproject.toml to lock it.
@@ -363,6 +367,9 @@ func readUVProject(data []byte) (*uvManifest, string, error) {
 				}
 				p.groups = append(p.groups, uvNamedList{"dev", reqs})
 			case "package", "managed":
+			case "exclude-newer", "exclude-newer-package":
+				// Read with the project's other uv settings, and
+				// checked against uv.lock's [options].
 			default:
 				return nil, "[tool.uv] sets " + k, nil
 			}
@@ -642,6 +649,9 @@ type uvResolver struct {
 	// earlier the versions forks solved before this one took.
 	locked, earlier map[string][]uvPref
 	upgrade         map[string]string
+	// limit is exclude-newer: files uploaded at its cutoff or later are
+	// left out.
+	limit uploadLimit
 
 	mu    sync.Mutex
 	nodes map[string]*uvNode
@@ -969,7 +979,7 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 		if why != "" || n != nil {
 			return n, why
 		}
-		if p.lock {
+		if p.lock && !onIndex(page, p.v) {
 			return nil, name + " " + p.v.String() + " is no longer on the index"
 		}
 	}
@@ -991,6 +1001,20 @@ func (r *uvResolver) choose(name string, page *projectPage) (*uvNode, string) {
 	return nil, "needs a full resolution: no version of " + name + " fits"
 }
 
+// onIndex reports whether the index still has files of v, yanked or not
+// aside.
+func onIndex(page *projectPage, v Version) bool {
+	if _, yanked := page.yanked[v.String()]; yanked {
+		return false
+	}
+	for _, f := range page.files {
+		if f.version == v.String() {
+			return true
+		}
+	}
+	return false
+}
+
 // uvFiles are a version's files as uv.lock lists them.
 type uvFiles struct {
 	sdist  *uvLockDist
@@ -1010,8 +1034,14 @@ func (r *uvResolver) files(name string, page *projectPage, v Version) (uvFiles, 
 		name string
 	}
 	var wheels []wheel
+	cutoff := r.limit.cutoffFor(name)
 	for _, f := range page.files {
 		if f.version != v.String() {
+			continue
+		}
+		// uv compares upload times to the millisecond, and leaves out a
+		// file without one.
+		if !cutoff.IsZero() && (f.uploaded.IsZero() || f.uploaded.UnixMilli() >= cutoff.UnixMilli()) {
 			continue
 		}
 		if f.yanked {

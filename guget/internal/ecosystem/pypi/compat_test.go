@@ -224,7 +224,7 @@ func TestParseCutoffs(t *testing.T) {
 		ok   bool
 	}{
 		{"2006-12-02T02:07:43Z", time.Date(2006, 12, 2, 2, 7, 43, 0, time.UTC), true},
-		{"2006-12-02", time.Date(2006, 12, 2, 0, 0, 0, 0, time.Local), true},
+		{"2006-12-02", time.Date(2006, 12, 3, 0, 0, 0, 0, time.Local), true},
 		{"24 hours", now.Add(-24 * time.Hour), true},
 		{"1 week", now.Add(-7 * 24 * time.Hour), true},
 		{"30 days", now.Add(-30 * 24 * time.Hour), true},

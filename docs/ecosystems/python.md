@@ -513,9 +513,10 @@ requirement is the tool's own move and changes only the lockfile: `uv lock
 update NAME --no-sync`. The environment waits for `r`. Guget never creates
 a lockfile that is not there.
 
-Guget resolves `uv.lock` again the way uv does, without backtracking. It
-leaves `uv.lock` to the restore when a version it picked is ruled out
-later, or when the resolution would split by Python version.
+Guget resolves `uv.lock` again the way uv does, without backtracking, in
+each fork the lock records (`resolution-markers`). It leaves `uv.lock` to
+the restore when a version it picked is ruled out later, or when the
+resolution would split further.
 
 For the other three, Guget writes only changes that keep the shape of the
 dependency graph. It leaves the lockfile to the restore when:
@@ -530,8 +531,9 @@ lowest, or when Guget cannot tell which single index the project uses.
 
 It also leaves lockfiles it does not write:
 
-- `uv.lock` older than revision 2, or with forks, `[manifest]` or
-  `[options]`, workspace members, or git, URL, or path sources
+- `uv.lock` older than revision 2, or with `[manifest]`, `[options]`
+  other than an `exclude-newer` timestamp, workspace members, or git, URL,
+  or path sources
 - `poetry.lock` other than lock version 2.1, or behind the manifest
 - `pdm.lock` older than lock version 4.5.0, with a strategy other than
   `inherit_metadata` alone, locked for several targets, or a change to a
