@@ -1,6 +1,10 @@
 package npm
 
-import "github.com/nulifyer/guget/internal/ecosystem"
+import (
+	"slices"
+
+	"github.com/nulifyer/guget/internal/ecosystem"
+)
 
 // denoJsr is a fake jsr registry: @std/a needs @std/b, and @x/n needs the
 // npm package s.
@@ -223,5 +227,96 @@ var denoV4Probes = []lockScenario{
 `},
 		after: map[string]string{"main.ts": "console.log(1);\n"},
 		why:   "deno.lock version 4; guget writes 5",
+	},
+}
+
+// denoPeerProbes: what deno does with packages locked with their peers
+// (name@version_peer@version) when package.json changes.
+var denoPeerRegistry = []fakePkg{
+	fpkg("r", rel("1.0.0", 0), rel("1.1.0", 1), rel("2.0.0", 0)),
+	fpkg("rd", fakeRelease{v: "1.0.0", peer: map[string]string{"r": "^1.0.0"}, deps: map[string]string{"sch": "^1.0.0"}}, fakeRelease{v: "1.0.0-x", peer: map[string]string{"r": "*"}}),
+	fpkg("sch", rel("1.0.0", 0), rel("1.1.0", 1)),
+	fpkg("plug", fakeRelease{v: "1.0.0", peer: map[string]string{"rd": "^1.0.0", "x": "*"}, peerOptional: []string{"x"}}),
+	fpkg("x", rel("1.0.0", 0)),
+	fpkg("a", rel("1.0.0", 0), rel("1.1.0", 1)),
+	fpkg("b", rel("1.0.0", 1).with("sch", "^1.0.0")),
+	fpkg("c", rel("1.0.0", 1).with("r", "^1.0.0")),
+	fpkg("pd", fakeRelease{v: "1.0.0", peer: map[string]string{"r": "^1.0.0"}, deprecated: "old", deprecatedFrom: 1}),
+	fpkg("op", fakeRelease{v: "1.0.0", peer: map[string]string{"x": "^1.0.0"}, peerOptional: []string{"x"}, deps: map[string]string{"sch": "^1.0.0"}}),
+}
+
+const denoPeerDeps = `"r":"^1.0.0","rd":"^1.0.0","plug":"^1.0.0","pd":"^1.0.0"`
+
+var denoPeerProbes = []lockScenario{
+	{
+		name:     "peers-untouched-edit",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"a":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"a":"^1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		name:     "peers-untouched-remove",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"a":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `}`)},
+	},
+	{
+		// b needs sch, which rd, locked with its peer, needs too.
+		name:     "peers-shared-dependency-moves",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"b":"^1.0.0","sch":"^1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("b", "1.0.0"), pin("sch", "1.1.0")},
+	},
+	{
+		name:     "peers-user-removed",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"r":"^1.0.0","rd":"^1.0.0","pd":"^1.0.0"}`)},
+	},
+	{
+		name:     "peers-target-moves",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"r":"^1.1.0","rd":"^1.0.0","plug":"^1.0.0","pd":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("r", "1.1.0")},
+	},
+	{
+		// op's optional peer x joins.
+		name:     "peers-optional-joins",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"op":"^1.0.0","a":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"op":"^1.0.0","a":"^1.0.0","x":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("x", "1.0.0")},
+	},
+	{
+		// op locked with its optional peer x, which deno lists again as
+		// optionalPeers; sch moves under it.
+		name:     "peers-optional-present",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{"op":"^1.0.0","x":"^1.0.0","a":"^1.0.0"}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{"op":"^1.0.0","x":"^1.0.0","a":"^1.1.0","sch":"^1.1.0"}`)},
+		moves:    []ecosystem.LockMove{pin("a", "1.1.0"), pin("sch", "1.1.0")},
+	},
+	{
+		// tl's optional peer @n/native, which the root names as an alias
+		// of ts, is left unresolved; oo has optional dependencies alone,
+		// and sch moves under it.
+		name: "peers-optional-alias",
+		registry: append(slices.Clone(denoPeerRegistry), fpkg("ts", rel("1.0.0", 0)),
+			fpkg("tl", fakeRelease{v: "1.0.0", peer: map[string]string{"@n/native": "*"}, peerOptional: []string{"@n/native"}, deps: map[string]string{"sch": "^1.0.0"}}),
+			fpkg("oo", fakeRelease{v: "1.0.0", opt: map[string]string{"sch": "^1.0.0"}})),
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"@n/native":"npm:ts@^1.0.0","tl":"^1.0.0","oo":"^1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"@n/native":"npm:ts@^1.0.0","tl":"^1.0.0","oo":"^1.0.0","sch":"^1.1.0"}`)},
+		moves: []ecosystem.LockMove{pin("sch", "1.1.0")},
+	},
+	{
+		// c needs r, a peer of rd: the r deno has already.
+		name:     "peers-new-user-of-the-target",
+		registry: denoPeerRegistry,
+		files:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `}`)},
+		after:    map[string]string{"package.json": pkgJSON(`"dependencies":{` + denoPeerDeps + `,"c":"^1.0.0"}`)},
+		moves:    []ecosystem.LockMove{pin("c", "1.0.0")},
 	},
 }

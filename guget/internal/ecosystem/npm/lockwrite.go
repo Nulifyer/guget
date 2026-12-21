@@ -163,6 +163,29 @@ type lockRegistry struct {
 	cfg *registryConfig
 }
 
+// peers are the peer dependencies of name at version, optional ones too,
+// from its package document.
+func (r *lockRegistry) peers(ctx context.Context, name, version string) (map[string]bool, error) {
+	registry := r.cfg.registryFor(name)
+	gate := r.cfg.gate.active() && !r.cfg.gate.exempt(name, "")
+	doc, err := r.c.packument(ctx, r.cfg, registry, name, gate)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	meta, ok := doc.Versions[version]
+	if !ok {
+		return nil, fmt.Errorf("%s@%s is not in the registry", name, version)
+	}
+	out := map[string]bool{}
+	for n := range meta.PeerDependencies {
+		out[n] = true
+	}
+	for n := range meta.PeerDependenciesMeta {
+		out[n] = true
+	}
+	return out, nil
+}
+
 func (r *lockRegistry) Packument(ctx context.Context, name string) (*arbor.Packument, error) {
 	if err := validatePackageName(name); err != nil {
 		return nil, err

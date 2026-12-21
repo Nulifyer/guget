@@ -26,7 +26,15 @@ type denoPackage struct {
 	fields        *arbor.Object // as locked; nil for a new one
 	manifest      *arbor.Object
 	deps          []denoEdge
-	deprecated    *bool // a locked package's, as the registry has it now
+	optPeers      []denoEdge // optional peers deno found, also in deps
+	deprecated    *bool      // a locked package's, as the registry has it now
+	peers         map[string]bool
+}
+
+// denoBase is a version without the peers deno appends to it.
+func denoBase(version string) string {
+	v, _, _ := strings.Cut(version, "_")
+	return v
 }
 
 type denoEdge struct {
@@ -201,14 +209,11 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	npm := lock.Obj("npm")
 	for _, id := range npm.Keys() {
 		name, version := splitDescriptor(id)
-		if strings.Contains(version, "_") {
-			return nil, nil, refuse("deno.lock has peer dependencies")
-		}
 		locked[id] = &denoPackage{name: name, version: version, fields: npm.Obj(id)}
 		byName[name] = append(byName[name], id)
 	}
 	for _, p := range locked {
-		for _, field := range []string{"dependencies", "optionalDependencies"} {
+		for _, field := range []string{"dependencies", "optionalDependencies", "optionalPeers"} {
 			list, _ := p.fields.Get(field).([]any)
 			for _, x := range list {
 				s, _ := x.(string)
@@ -227,7 +232,12 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 				if locked[name+"@"+version] == nil {
 					return nil, nil, fmt.Errorf("deno.lock: %s needs %s, which it does not lock", p.id(), s)
 				}
-				p.deps = append(p.deps, denoEdge{name: name, alias: alias, optional: field == "optionalDependencies", to: version})
+				e := denoEdge{name: name, alias: alias, optional: field == "optionalDependencies", to: version}
+				if field == "optionalPeers" {
+					p.optPeers = append(p.optPeers, e)
+				} else {
+					p.deps = append(p.deps, e)
+				}
 			}
 		}
 	}
@@ -265,6 +275,54 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	}
 
 	reg := &lockFetcher{reg: &lockRegistry{c: a.client, cfg: a.client.config(dir, "deno")}}
+	if slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
+		// What deno resolves is as it was.
+		return data, nil, nil
+	}
+	// After a change deno reads every package again: guget reads their
+	// documents for deprecated and peer dependencies.
+	docs := map[string]*arbor.Packument{}
+	var lockedNames []string
+	for _, p := range inGraph {
+		if !slices.Contains(lockedNames, p.name) {
+			lockedNames = append(lockedNames, p.name)
+		}
+	}
+	got, err := reg.packuments(ctx, lockedNames)
+	if err != nil {
+		return nil, nil, err
+	}
+	maps.Copy(docs, got)
+	// A package with peers keeps the versions deno resolved them to, and
+	// so does every package such a package is locked with: deno resolves
+	// peers again when one of those changes, which guget leaves to deno.
+	peerFixed := map[string]bool{}
+	peerPkgs := map[string]bool{}    // names of packages with peers
+	peerIDs := map[string][]string{} // name -> its ids, as locked
+	for _, p := range inGraph {
+		peers, err := reg.reg.peers(ctx, p.name, denoBase(p.version))
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(peers) == 0 && !strings.Contains(p.version, "_") {
+			continue
+		}
+		p.peers = peers
+		peerFixed[p.name], peerPkgs[p.name] = true, true
+		for n := range peers {
+			peerFixed[n] = true
+		}
+		for _, e := range p.deps {
+			if peers[e.alias] {
+				peerFixed[e.name] = true // an aliased peer
+			}
+		}
+	}
+	for id, p := range inGraph {
+		if peerFixed[p.name] {
+			peerIDs[p.name] = append(peerIDs[p.name], id)
+		}
+	}
 	type need struct {
 		name, rng, pin string
 	}
@@ -281,7 +339,11 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 		v string
 	}
 	var additions []addition
-	docs := map[string]*arbor.Packument{}
+	for _, n := range queue {
+		if peerFixed[n.name] {
+			return nil, nil, refuse("deno resolves the peers of %s again", n.name)
+		}
+	}
 	for len(queue) > 0 {
 		var round []need
 		for _, n := range queue {
@@ -346,6 +408,9 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			fresh[id] = p
 			inGraph[id] = p
 			for _, e := range p.deps {
+				if peerPkgs[e.name] {
+					return nil, nil, refuse("deno resolves the peers of %s again", e.name)
+				}
 				queue = append(queue, need{name: e.name, rng: e.rng})
 			}
 		}
@@ -388,23 +453,34 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 		}
 	}
-	mans, err := reg.manifests(ctx, manifestNeeded)
+	manifestKey := func(id string) string { p := inGraph[id]; return p.name + "@" + denoBase(p.version) }
+	var manifestKeys []string
+	for _, id := range manifestNeeded {
+		manifestKeys = append(manifestKeys, manifestKey(id))
+	}
+	mans, err := reg.manifests(ctx, manifestKeys)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, id := range manifestNeeded {
 		p := inGraph[id]
-		deps, err := stringMap(mans[id], "dependencies")
+		deps, err := stringMap(mans[manifestKey(id)], "dependencies")
 		if err != nil {
 			return nil, nil, err
 		}
-		opt, err := stringMap(mans[id], "optionalDependencies")
+		opt, err := stringMap(mans[manifestKey(id)], "optionalDependencies")
 		if err != nil {
 			return nil, nil, err
+		}
+		if deps == nil {
+			deps = map[string]string{}
 		}
 		maps.Copy(deps, opt)
 		for i := range p.deps {
 			e := &p.deps[i]
+			if p.peers[e.name] || p.peers[e.alias] || peerPkgs[e.name] {
+				continue // a peer, or a package with peers, stays
+			}
 			if e.alias == "" {
 				e.rng = deps[e.name]
 			} else if spec, ok := parseYarnSpec(e.alias, deps[e.alias]); ok && spec.alias && spec.name == e.name {
@@ -446,7 +522,11 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 	resolved := map[string]string{}
 	var held []string
 	for req, r := range roots {
-		v, err := visit(r.name, r.rng, "")
+		rng, fixed := r.rng, ""
+		if peerPkgs[r.name] {
+			rng, fixed = "", lockedTo(req, r.name)
+		}
+		v, err := visit(r.name, rng, fixed)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -467,38 +547,30 @@ func buildDenoLock(ctx context.Context, a *Adapter, lockfile string, read func(s
 			}
 		}
 	}
-	// After a change deno reads every package again, and writes deprecated
-	// as the registry has it now.
-	if !slices.Equal(pkgReqs, lockStrings(ws.Obj("packageJson").Get("dependencies"))) {
-		var names []string
-		for _, p := range final {
-			if p.fields != nil && docs[p.name] == nil && !slices.Contains(names, p.name) {
-				names = append(names, p.name)
+	// Packages with peers, and those they are locked with, keep their ids.
+	for id, p := range final {
+		if peerFixed[p.name] && !slices.Contains(peerIDs[p.name], id) {
+			return nil, nil, refuse("deno resolves the peers of %s again", p.name)
+		}
+	}
+	// deprecated as the registry has it now.
+	for _, p := range final {
+		if p.fields == nil {
+			continue
+		}
+		doc := docs[p.name]
+		if doc == nil {
+			return nil, nil, refuse("%s is no longer in the registry", p.id())
+		}
+		found := false
+		for _, pv := range doc.Versions {
+			if pv.Version == denoBase(p.version) {
+				d := pv.Deprecated
+				p.deprecated, found = &d, true
 			}
 		}
-		got, err := reg.packuments(ctx, names)
-		if err != nil {
-			return nil, nil, err
-		}
-		maps.Copy(docs, got)
-		for _, p := range final {
-			if p.fields == nil {
-				continue
-			}
-			found := false
-			doc := docs[p.name]
-			if doc == nil {
-				return nil, nil, refuse("%s is no longer in the registry", p.id())
-			}
-			for _, pv := range doc.Versions {
-				if pv.Version == p.version {
-					d := pv.Deprecated
-					p.deprecated, found = &d, true
-				}
-			}
-			if !found {
-				return nil, nil, refuse("%s is no longer in the registry", p.id())
-			}
+		if !found {
+			return nil, nil, refuse("%s is no longer in the registry", p.id())
 		}
 	}
 	text, err := denoStringify(resolved, final, pkgReqs, configDeps, extra, reg.reg.cfg)
@@ -1048,7 +1120,19 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 		return e.name
 	}
 	slices.SortFunc(edges, func(a, b denoEdge) int { return strings.Compare(key(a), key(b)) })
-	var deps, opt []string
+	var deps, opt, optPeers []string
+	peerEdges := slices.Clone(p.optPeers)
+	slices.SortFunc(peerEdges, func(a, b denoEdge) int { return strings.Compare(key(a), key(b)) })
+	for _, e := range peerEdges {
+		s := e.name
+		switch {
+		case e.alias != "":
+			s = e.alias + "@npm:" + e.name + "@" + e.to
+		case versionsOf[e.name] > 1:
+			s += "@" + e.to
+		}
+		optPeers = append(optPeers, s)
+	}
 	for _, e := range edges {
 		s := e.name
 		switch {
@@ -1068,7 +1152,7 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 		// A locked package keeps its fields, in deno's order; its
 		// dependencies are written again, since how they are named depends
 		// on the graph, and deprecated as the registry has it now.
-		order := []string{"integrity", "dependencies", "optionalDependencies", "os", "cpu", "deprecated", "scripts", "bin", "tarball"}
+		order := []string{"integrity", "dependencies", "optionalDependencies", "optionalPeers", "os", "cpu", "deprecated", "scripts", "bin", "tarball"}
 		var keys []string
 		for _, k := range order {
 			if k == "deprecated" && p.deprecated != nil {
@@ -1092,6 +1176,8 @@ func denoFields(p *denoPackage, versionsOf map[string]int, cfg *registryConfig) 
 				out = append(out, list(k, deps))
 			case "optionalDependencies":
 				out = append(out, list(k, opt))
+			case "optionalPeers":
+				out = append(out, list(k, optPeers))
 			default:
 				v, err := json.Marshal(p.fields.Get(k))
 				if err != nil {
