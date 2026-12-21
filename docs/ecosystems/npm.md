@@ -620,8 +620,10 @@ Under yarn 4, a fix of a dependency of a dependency moves as `yarn up -R`
 would, and Guget downloads a new package's tarball for its `checksum`.
 Guget leaves `yarn.lock` to the restore for:
 
-- `resolutions` under yarn 1, and under yarn 4 a form other than a
-  registry range for `name`, `parent/name`, or `name@range`;
+- `resolutions` other than a registry range for `name`, `**/name` (yarn 1),
+  `parent/name`, or `name@range` (yarn 4); under yarn 1, also a
+  `parent/name` whose parent another package depends on, a pattern both a
+  resolution and the root (or another parent) ask for, and `flat`;
 - yarn 4 without a `packageManager` that names its version;
 - a new package under a compressed cache (`compressionLevel` other than 0);
 - `packageExtensions`, `enableTransparentWorkspaces`, `defaultProtocol`, or

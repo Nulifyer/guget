@@ -192,6 +192,151 @@ var yarn1Scenarios = []lockScenario{
 	},
 }
 
+// yarn1ResolutionScenarios: yarn 1's resolutions, which give the
+// dependencies they match the resolution's own entry.
+var yarn1ResolutionScenarios = []lockScenario{
+	{
+		name: "resolutions-name-moves",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 0), rel("1.5.0", 0).with("d", "^1.0.0")),
+			fpkg("d", rel("1.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"},"resolutions":{"b":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0"},"resolutions":{"b":"1.5.0"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.5.0")},
+	},
+	{
+		// The root's own dependency is not one a resolution changes.
+		name: "resolutions-leave-the-roots-own",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"b":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"b":"1.0.5"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.0.5")},
+		held:  []string{"b stays at 1.5.0: yarn.lock locks b@^1.0.0"},
+	},
+	{
+		name: "resolutions-glob-and-parent",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0", "e", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("b", "~1.0.0", "e", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.2", 0), rel("1.2.0", 0), rel("1.5.0", 0)),
+			fpkg("e", rel("1.0.0", 0), rel("1.1.0", 0)),
+			fpkg("@x/p", rel("1.0.0", 0).with("@x/q", "^1.0.0")),
+			fpkg("@x/q", rel("1.0.0", 0), rel("1.3.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0","@x/p":"^1.0.0"},"resolutions":{"a/b":"1.0.0","**/e":"1.0.0","@x/p/@x/q":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","c":"^1.0.0","@x/p":"^1.0.0"},"resolutions":{"a/b":"1.2.0","**/e":"^1.0.0","@x/p/@x/q":"1.3.0"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.2.0")},
+	},
+	{
+		// **/a/b matches a's b wherever a is, and a workspace's.
+		name: "resolutions-under-any-parent",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("a", "^1.0.0", "b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.2", 0), rel("1.2.0", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"**/a/b":"1.0.0","**/x/b":"1.0.2"}}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"b":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{
+			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"**/a/b":"1.2.0","**/x/b":"1.0.2"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("b", "1.2.0")},
+		why:   "yarn's order decides b@^1.0.0 under resolutions",
+	},
+	{
+		name: "resolutions-under-any-parent-apart",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("a", "^1.0.0", "b", "~1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.2", 0), rel("1.2.0", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"**/a/b":"1.0.0","**/x/b":"1.0.2"}}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"b":"1.x"}}` + "\n",
+		},
+		after: map[string]string{
+			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"**/a/b":"1.2.0","**/x/b":"1.0.2"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("b", "1.2.0")},
+	},
+	{
+		name: "resolutions-unused-and-removed",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.5.0", 0)),
+			fpkg("z", rel("1.0.0", 0), rel("2.0.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"},"resolutions":{"b":"1.0.0","z":"2.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0"},"resolutions":{"z":"1.0.0"}`)},
+	},
+	{
+		name: "resolutions-workspace-dependency",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 0), rel("2.0.0", 0)),
+			fpkg("b", rel("1.0.0", 0).with("a", "^1.0.0")),
+		},
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"b":"^1.0.0"},"resolutions":{"a":"1.0.0"}}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0","dependencies":{"a":"^1.0.0"}}` + "\n",
+		},
+		after: map[string]string{
+			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"devDependencies":{"b":"^1.0.0"},"resolutions":{"a":"1.1.0"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+	},
+	{
+		// a's b@^1.0.0 takes the resolution, the root's resolves itself:
+		// the one yarn writes last wins.
+		name: "resolutions-pattern-also-the-roots",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.0.5", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"b":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"a":"^1.0.0","b":"^1.0.0"},"resolutions":{"b":"1.0.5"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.0.5")},
+		why:   "yarn's order decides b@^1.0.0 under resolutions",
+	},
+	{
+		// c's a reads its dependencies before or after the root's a.
+		name: "resolutions-parent-also-below",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0).with("b", "^1.0.0")),
+			fpkg("c", rel("1.0.0", 0).with("a", "^1.0.0")),
+			fpkg("b", rel("1.0.0", 0), rel("1.2.0", 0), rel("1.5.0", 0)),
+		},
+		files: map[string]string{"package.json": pkgJSON(`"dependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"a/b":"1.0.0"}`)},
+		after: map[string]string{"package.json": pkgJSON(`"dependencies":{"c":"^1.0.0","a":"^1.0.0"},"resolutions":{"a/b":"1.2.0"}`)},
+		moves: []ecosystem.LockMove{pin("b", "1.2.0")},
+		why:   "yarn's order decides what resolutions a/b match",
+	},
+	{
+		// A workspace root's dependencies are requested again below the
+		// workspaces' package, where resolutions match them.
+		name: "resolutions-workspace-roots-dependency",
+		registry: []fakePkg{
+			fpkg("a", rel("1.0.0", 0), rel("1.1.0", 0), rel("2.0.0", 0)),
+		},
+		files: map[string]string{
+			"package.json":            `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.0.0"}}` + "\n",
+			"packages/x/package.json": `{"name":"x","version":"1.0.0"}` + "\n",
+		},
+		after: map[string]string{
+			"package.json": `{"name":"root","version":"1.0.0","private":true,"workspaces":["packages/*"],"dependencies":{"a":"^1.0.0"},"resolutions":{"a":"1.1.0"}}` + "\n",
+		},
+		moves: []ecosystem.LockMove{pin("a", "1.1.0")},
+		why:   "yarn's order decides a@^1.0.0 under resolutions",
+	},
+}
+
 var integrityLine = regexp.MustCompile(`(?m)^  integrity .*\n`)
 
 func withoutIntegrity(lock string) string { return integrityLine.ReplaceAllString(lock, "") }
@@ -561,7 +706,7 @@ func denoScenarios() []lockScenario {
 
 // lockScenarioSets are the scenarios by tool.
 var lockScenarioSets = map[string][]lockScenario{
-	"yarn1":      append(slices.Clone(yarnScenarios), yarn1Scenarios...),
+	"yarn1":      slices.Concat(yarnScenarios, yarn1Scenarios, yarn1ResolutionScenarios),
 	"berry":      withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryProbes, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry"]),
 	"berry-4.14": withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.14"]),
 	"berry-4.9":  withPackageManager(slices.Concat(yarnScenarios, berryScenarios, berryCompressed, berryOverrideScenarios, berryWorkspaceBins), berryVersions["berry-4.9"]),

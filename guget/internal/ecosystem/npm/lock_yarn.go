@@ -547,6 +547,7 @@ type yarnV1Pending struct {
 	pattern string
 	spec    yarnSpec
 	forced  string // a pin's version
+	want    int    // its request
 }
 
 // writeYarnV1 writes a yarn 1 lockfile as yarn install (1.22) writes it
@@ -555,9 +556,12 @@ type yarnV1Pending struct {
 // allows it, else the newest version it allows, and shares the entry of a
 // pattern that resolved to the same package; patterns nothing reaches are
 // dropped. Pins force a new pattern of the root's or a workspace's own to
-// their version. It asks the registries .npmrc and .yarnrc name, and runs
-// no yarn. resolutions, git, tarball and directory dependencies, and
-// packages with bundled dependencies are left to yarn.
+// their version. resolutions (parseYarnV1Resolutions) lock their own
+// patterns, and a package's or workspace's dependency one matches takes
+// that entry; the root's own dependencies are not matched. It asks the
+// registries .npmrc and .yarnrc name, and runs no yarn. Where yarn's order
+// decides what a resolution matches, git, tarball and directory
+// dependencies, and packages with bundled dependencies are left to yarn.
 func writeYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, read func(string) ([]byte, error), moves []ecosystem.LockMove) ([]byte, []string, bool, string, error) {
 	out, held, err := buildYarnV1(ctx, a, lockfile, data, read, moves)
 	if err != nil {
@@ -594,24 +598,85 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 	if err != nil {
 		return nil, nil, err
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(manifests[0].data, &raw); err == nil {
-		if _, ok := raw["resolutions"]; ok {
-			return nil, nil, refuse("resolutions")
-		}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(manifests[0].data, &raw); err != nil {
+		return nil, nil, err
+	}
+	if _, ok := raw["flat"]; ok {
+		return nil, nil, refuse("package.json sets flat")
+	}
+	resolutions, err := parseYarnV1Resolutions(manifests[0].data)
+	if err != nil {
+		return nil, nil, err
 	}
 	workspaceVersion := map[string]string{}
 	for _, m := range manifests[1:] {
 		workspaceVersion[m.m.Name] = m.m.Version
 	}
+	for _, r := range resolutions {
+		if _, ok := workspaceVersion[r.name]; ok {
+			return nil, nil, refuse("resolutions %s names a workspace", r.key)
+		}
+	}
 
+	// A want is one request yarn makes for a pattern. top is the root's
+	// own request, or a resolution's, which yarn makes before any
+	// package's and no resolution changes; own marks the root's and the
+	// workspaces' own dependencies, which pins move. parent is the
+	// package or workspace whose dependency it is, parentTop whether that
+	// is a top pattern.
 	type want struct {
-		pattern string
-		spec    yarnSpec
-		top     bool
+		pattern   string
+		spec      yarnSpec
+		top       bool
+		own       bool
+		parent    string
+		parentTop bool
+		// echo is a workspace root's dependency requested again below
+		// the workspaces' package, after the root's own request.
+		echo bool
 	}
 	var queue []want
-	push := func(name, rng string, top bool) error {
+	// What each pattern resolves to depends on which requests reach it:
+	// a request a resolution matches takes the resolution's entry, one it
+	// does not match resolves the pattern itself. When both reach one
+	// pattern, yarn's order decides.
+	plain := map[string]bool{}
+	viaResolution := map[string]string{} // pattern -> the resolution's pattern
+	belowRoot := map[string]bool{}       // names a package or workspace depends on
+	record := func(pattern, to string) error {
+		if to == "" || to == pattern {
+			plain[pattern] = true
+		}
+		if to != "" {
+			if prev, ok := viaResolution[pattern]; ok && prev != to {
+				return refuse("yarn's order decides %s under resolutions", pattern)
+			}
+			viaResolution[pattern] = to
+		}
+		if plain[pattern] && viaResolution[pattern] != "" && viaResolution[pattern] != pattern {
+			return refuse("yarn's order decides %s under resolutions", pattern)
+		}
+		return nil
+	}
+	// push queues w's request for name@rng; below is false for the
+	// root's own requests, which no resolution matches.
+	push := func(name, rng string, w want, below bool) error {
+		pattern := name + "@" + rng
+		if below {
+			if !w.echo {
+				belowRoot[name] = true
+			}
+			if r, ok := yarnV1Match(resolutions, name, w.parent, w.parentTop); ok {
+				if _, alias := strings.CutPrefix(strings.TrimSpace(rng), "npm:"); alias {
+					return refuse("resolutions %s match an alias", r.key)
+				}
+				return record(pattern, r.pattern())
+			}
+		}
+		if err := record(pattern, ""); err != nil || w.echo {
+			return err
+		}
 		if v, ok := workspaceVersion[name]; ok && satisfiesRange(rng, v) {
 			return nil // the workspace
 		}
@@ -619,22 +684,55 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 		if !ok {
 			return refuse("%s@%s is not from the registry", name, rng)
 		}
-		queue = append(queue, want{pattern: name + "@" + rng, spec: spec, top: top})
+		w.pattern, w.spec = pattern, spec
+		queue = append(queue, w)
 		return nil
 	}
+	for _, r := range resolutions {
+		if err := push(r.name, r.rng, want{top: true, own: true}, false); err != nil {
+			return nil, nil, err
+		}
+	}
+	_, workspaceRoot := raw["workspaces"]
 	for _, m := range manifests {
 		for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
 			for _, name := range m.m.order[section] {
-				if err := push(name, m.m.sections[section][name], true); err != nil {
+				rng := m.m.sections[section][name]
+				// The root's own dependencies: yarn's first request, and,
+				// in a workspace root, its dependencies again below the
+				// workspaces' package. A workspace's are below it.
+				if err := push(name, rng, want{top: m.dir == "", own: true, parent: m.m.Name}, m.dir != ""); err != nil {
 					return nil, nil, err
+				}
+				if m.dir == "" && workspaceRoot && section == "dependencies" {
+					if err := push(name, rng, want{echo: true}, true); err != nil {
+						return nil, nil, err
+					}
 				}
 			}
 		}
+	}
+	// A child's parent: the package whose dependencies yarn reads, which
+	// is a top pattern's only when no package or workspace depends on it
+	// too.
+	childOf := func(w want) want {
+		return want{parent: nameOfPattern(w.pattern), parentTop: w.top}
+	}
+	pushDeps := func(w want, e *yarnV1Entry) error {
+		for _, deps := range []map[string]string{e.deps, e.optional} {
+			for _, n := range slices.Sorted(maps.Keys(deps)) {
+				if err := push(n, deps[n], childOf(w), true); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
 
 	reg := &lockFetcher{reg: &lockRegistry{c: a.client, cfg: a.client.config(filepath.Dir(lockfile), flavorYarn)}}
 	rewrite := yarnRegistryRewrite(reg.reg.cfg)
 	resolvedOf := map[string]*yarnV1Entry{} // pattern -> entry
+	var wants []want                        // the requests of pending patterns
 	var held []string
 	for len(queue) > 0 {
 		var pending []yarnV1Pending
@@ -646,20 +744,17 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			}
 			if e := locked[w.pattern]; e != nil && !yarnV1Outdated(e, w.spec) {
 				resolvedOf[w.pattern] = e
-				if v, ok := pins[nameOfPattern(w.pattern)]; ok && w.top && v != e.fields["version"] && satisfiesRange(w.spec.rng, v) {
+				if v, ok := pins[nameOfPattern(w.pattern)]; ok && w.own && v != e.fields["version"] && satisfiesRange(w.spec.rng, v) {
 					held = append(held, fmt.Sprintf("%s stays at %s: yarn.lock locks %s", nameOfPattern(w.pattern), e.fields["version"], w.pattern))
 				}
-				for _, deps := range []map[string]string{e.deps, e.optional} {
-					for _, n := range slices.Sorted(maps.Keys(deps)) {
-						if err := push(n, deps[n], false); err != nil {
-							return nil, nil, err
-						}
-					}
+				if err := pushDeps(w, e); err != nil {
+					return nil, nil, err
 				}
 				continue
 			}
-			p := yarnV1Pending{pattern: w.pattern, spec: w.spec}
-			if w.top {
+			p := yarnV1Pending{pattern: w.pattern, spec: w.spec, want: len(wants)}
+			wants = append(wants, w)
+			if w.own {
 				p.forced = pins[nameOfPattern(w.pattern)]
 			}
 			resolvedOf[w.pattern] = nil
@@ -727,13 +822,23 @@ func buildYarnV1(ctx context.Context, a *Adapter, lockfile string, data []byte, 
 			}
 			e.patterns = []string{p.pattern}
 			resolvedOf[p.pattern] = e
-			for _, deps := range []map[string]string{e.deps, e.optional} {
-				for _, n := range slices.Sorted(maps.Keys(deps)) {
-					if err := push(n, deps[n], false); err != nil {
-						return nil, nil, err
-					}
-				}
+			if err := pushDeps(wants[p.want], e); err != nil {
+				return nil, nil, err
 			}
+		}
+	}
+	// A "parent/name" resolution matches only below the parent's own
+	// pattern, which yarn reads first as the root's; when a package
+	// depends on the parent too, yarn's order decides.
+	for _, r := range resolutions {
+		if r.parent != "" && !r.any && belowRoot[r.parent] {
+			return nil, nil, refuse("yarn's order decides what resolutions %s match", r.key)
+		}
+	}
+	// A request a resolution matched takes the resolution's entry.
+	for pattern, to := range viaResolution {
+		if pattern != to {
+			resolvedOf[pattern] = resolvedOf[to]
 		}
 	}
 

@@ -237,6 +237,14 @@ func recordLockScenario(t *testing.T, tool string, sc lockScenario) {
 	copyLock("lock0")
 	reg.setStage(1)
 	writeScenarioFiles(t, dir, sc.after)
+	if tool == "yarn1" {
+		// With node_modules there, yarn 1 takes a change its integrity
+		// check does not see (resolutions) as up to date and writes
+		// nothing: the lockfile is the one a fresh install writes.
+		if err := os.RemoveAll(filepath.Join(dir, "node_modules")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	out, ok := runTool(t, tool, dir, registry, sc, 1)
 	if !ok {
 		if err := os.WriteFile(filepath.Join(golden, "error.txt"), []byte(strings.ReplaceAll(out, registry, fakeRegistryURL)), 0o644); err != nil {
