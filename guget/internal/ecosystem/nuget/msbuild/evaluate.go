@@ -45,6 +45,12 @@ type Options struct {
 	// os.ReadFile. A workspace scan passes one that reads each file once
 	// for all its projects; it must return what os.ReadFile would.
 	ReadFile func(string) ([]byte, error)
+	// Restore evaluates as dotnet restore does with no arguments:
+	// Configuration and Platform take the SDK's defaults, and a property no
+	// file, environment variable or global property sets is empty, where
+	// otherwise it is unknown. Evaluation.Assumed lists those conditions
+	// read.
+	Restore bool
 }
 
 // ParseCache keeps parsed project files by path and content digest. Every
@@ -255,6 +261,10 @@ type Evaluation struct {
 	// BuiltInSDKs are the .NET SDK flavors imported (Microsoft.NET.Sdk,
 	// Microsoft.NET.Sdk.Web, ...), as the project names them.
 	BuiltInSDKs []string
+	// Assumed are the properties a condition read as empty because no
+	// file set them, under Options.Restore: the SDK's targets or a
+	// package's props may still set them for restore.
+	Assumed []string
 	// Reasons explains why MSBuild evaluation could differ from this result.
 	// It is conservative: using an SDK, a condition, or an import is a reason.
 	Reasons []string
@@ -396,6 +406,7 @@ type evaluator struct {
 	cpm         truth
 	strict      bool // only reserved properties are known (ImportPath)
 	globals     map[string]string
+	restore     bool               // Options.Restore
 	lists       map[string][]*item // the items after the item pass, by type
 	// dotnetSDK is set once a .NET SDK flavor's props are imported: its
 	// implicit references apply (implicitReferences).
@@ -430,6 +441,7 @@ func runEvaluation(projectPath string, options Options) (*evaluator, error) {
 		readFile:    options.ReadFile,
 		imported:    map[string]bool{abs: true},
 		globals:     map[string]string{},
+		restore:     options.Restore,
 	}
 	for name, value := range options.GlobalProperties {
 		e.globals[strings.ToLower(name)] = value

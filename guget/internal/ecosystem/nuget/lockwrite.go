@@ -103,7 +103,13 @@ func (a *Adapter) WriteLock(ctx context.Context, lockfile string, changes []edit
 			return edit.Change{}, nil, false, why, nil
 		}
 		if valid, why := stillValid(old, current, resolved); !valid || why != "" {
-			return edit.Change{}, nil, false, "it is not what guget resolves for the project", nil
+			why = "it is not what guget resolves for the project"
+			if len(current.assumed) > 0 {
+				// An SDK target or a package's props may set what no file
+				// does.
+				why += " with $(" + current.assumed[0] + ") empty"
+			}
+			return edit.Change{}, nil, false, why, nil
 		}
 		stale = true
 	}

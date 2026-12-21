@@ -316,6 +316,21 @@ var netstandard = []fakePackage{
 	pkg("Microsoft.NETCore.Platforms", "1.1.0"),
 }
 
+// netfx are the packages the SDK references for .NET Framework targets
+// where the machine has no reference assemblies.
+var netfx = []fakePackage{
+	pkg("Microsoft.NETFramework.ReferenceAssemblies", "1.0.0",
+		group(".NETFramework4.7.2", dep("Microsoft.NETFramework.ReferenceAssemblies.net472", "1.0.0")),
+		group(".NETFramework4.8", dep("Microsoft.NETFramework.ReferenceAssemblies.net48", "1.0.0"))),
+	pkg("Microsoft.NETFramework.ReferenceAssemblies", "1.0.3",
+		group(".NETFramework4.7.2", dep("Microsoft.NETFramework.ReferenceAssemblies.net472", "1.0.3")),
+		group(".NETFramework4.8", dep("Microsoft.NETFramework.ReferenceAssemblies.net48", "1.0.3"))),
+	pkg("Microsoft.NETFramework.ReferenceAssemblies.net472", "1.0.0"),
+	pkg("Microsoft.NETFramework.ReferenceAssemblies.net472", "1.0.3"),
+	pkg("Microsoft.NETFramework.ReferenceAssemblies.net48", "1.0.0"),
+	pkg("Microsoft.NETFramework.ReferenceAssemblies.net48", "1.0.3"),
+}
+
 var acme = []fakePackage{
 	pkg("Acme.A", "1.0.0", group(".NETStandard2.0", dep("Acme.B", "1.0.0"))),
 	pkg("Acme.A", "1.1.0", group(".NETStandard2.0", dep("Acme.B", "1.1.0"))),
@@ -557,6 +572,65 @@ var lockScenarios = []lockScenario{
 		lockfiles: []string{"app/packages.lock.json"},
 	},
 	{
+		// For .NET Framework the SDK references
+		// Microsoft.NETFramework.ReferenceAssemblies, which does not flow
+		// to projects that reference it.
+		name:     "netfx-implicit",
+		packages: with(acme, netfx),
+		files: map[string]string{
+			"app/app.csproj": project("net48", ref("Acme.A", "1.0.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net472", ref("Acme.Core", "1.0.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net48", ref("Acme.A", "1.1.0"), pref("../lib/lib.csproj")),
+			"lib/lib.csproj": project("net472", ref("Acme.Core", "2.0.0")),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "lib/packages.lock.json"},
+	},
+	{
+		// A project's own reference replaces it; with pruning on for
+		// .NET Framework next to .NET 11.
+		name:     "netfx-explicit",
+		packages: with(acme, netfx, netstandard),
+		files: map[string]string{
+			"app/app.csproj": project("net472;net11.0", ref("Acme.A", "1.0.0"), `<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.0" PrivateAssets="all" />`),
+		},
+		after: map[string]string{
+			"app/app.csproj": project("net472;net11.0", ref("Acme.A", "1.1.0"), `<PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.0" PrivateAssets="all" />`),
+		},
+	},
+	{
+		// Under central package management the implicit reference keeps
+		// the SDK's version.
+		name:     "netfx-central",
+		packages: with(acme, netfx),
+		files: map[string]string{
+			"Directory.Packages.props": central(false, `<PackageVersion Include="Acme.A" Version="1.0.0" />`),
+			"app/app.csproj":           project("net48", cref("Acme.A")),
+		},
+		after: map[string]string{
+			"Directory.Packages.props": central(false, `<PackageVersion Include="Acme.A" Version="1.1.0" />`),
+		},
+	},
+	{
+		// Conditions decide as restore does: Configuration is Debug and
+		// Platform AnyCPU, but only after Directory.Build.props; a property
+		// nothing sets is empty; IsTargetFrameworkCompatible is NuGet's.
+		name:     "conditions",
+		packages: with(acme, netstandard),
+		files: map[string]string{
+			"Directory.Build.props": conditionProps,
+			"app/app.csproj":        projectWith("netstandard2.0;net11.0", noPruning, conditionItems("1.0.0")...),
+			"lib/lib.csproj":        project("netstandard2.0", ref("Acme.C", "1.5.0")),
+		},
+		after: map[string]string{
+			"app/app.csproj": projectWith("netstandard2.0;net11.0", noPruning, conditionItems("1.1.0")...),
+		},
+		restore:   []string{"app/app.csproj"},
+		lockfiles: []string{"app/packages.lock.json", "lib/packages.lock.json"},
+	},
+	{
 		// A project that references another requires at least its
 		// version: PackageVersion, else Version, else VersionPrefix and
 		// VersionSuffix.
@@ -719,6 +793,29 @@ var lockScenarios = []lockScenario{
 }
 
 const strict = "    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n"
+
+const conditionProps = `<Project>
+  <PropertyGroup>
+    <UsePre Condition="'$(Configuration)' == ''">yes</UsePre>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <PackageReference Include="Acme.C" Version="1.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <PackageReference Include="Acme.Core" Version="2.0.0" />
+  </ItemGroup>
+</Project>
+`
+
+func conditionItems(a string) []string {
+	return []string{
+		`<PackageReference Include="Acme.A" Version="` + a + `" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))" />`,
+		`<PackageReference Include="Acme.Cousin" Version="1.0.0" Condition="'$(MyFlag)' != 'true'" />`,
+		`<PackageReference Include="acme.lower" Version="1.0" Condition="'$(MyFlag)' == 'true'" />`,
+		`<PackageReference Include="Acme.Pre" Version="1.0.0-beta.2" Condition="'$(UsePre)' == 'yes'" />`,
+		`<ProjectReference Include="../lib/lib.csproj" Condition="'$(TargetFramework)' == 'netstandard2.0'" />`,
+	}
+}
 
 const noPruning = "    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>\n"
 

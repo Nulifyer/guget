@@ -54,6 +54,7 @@ func (s scope) evaluateCondition(condition, baseDir string) truth {
 	if strings.TrimSpace(condition) == "" {
 		return isTrue
 	}
+	s.condition = true
 	parser := conditionParser{scope: s, baseDir: baseDir, tokens: tokenizeCondition(condition)}
 	result, ok := parser.parseOr()
 	if !ok || parser.pos != len(parser.tokens) {

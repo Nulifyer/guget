@@ -30,6 +30,9 @@ type lockPlan struct {
 	// pruneWarnings are the warnings restore raises for references it
 	// would prune (NU1510, NU1511).
 	pruneWarnings []string
+	// assumed are the properties conditions read as empty because no file
+	// sets them (msbuild.Evaluation.Assumed).
+	assumed []string
 }
 
 // lockProject is one project of the graph as restore evaluates it: once,
@@ -54,6 +57,16 @@ type lockEvaluator struct {
 	sdk      *dotnetSDK
 	sdkWhy   string
 	sdkFound bool
+	assumed  []string
+}
+
+// assume records the properties e read as empty.
+func (ev *lockEvaluator) assume(e *msbuild.Evaluation) {
+	for _, name := range e.Assumed {
+		if !slices.ContainsFunc(ev.assumed, func(n string) bool { return strings.EqualFold(n, name) }) {
+			ev.assumed = append(ev.assumed, name)
+		}
+	}
 }
 
 // lockSpec evaluates the project at path, and the projects it references,
@@ -167,6 +180,7 @@ func (a *Adapter) lockSpec(ctx context.Context, path string, read func(string) (
 		plan.pruneWhy = append(plan.pruneWhy, pruneWhy)
 	}
 	plan.pruneWarnings = pruneWarnings(plan)
+	plan.assumed = ev.assumed
 	return plan, "", ctx.Err()
 }
 
@@ -230,14 +244,11 @@ func (ev *lockEvaluator) packagesToPrune(p *lockProject, at int) (map[string]nug
 	if why != "" {
 		return fail(why)
 	}
-	if !ev.sdkFound {
-		ev.sdk, ev.sdkWhy = pruneSDK(ev.dir)
-		ev.sdkFound = true
+	sdk, why := ev.dotnet()
+	if why != "" {
+		return fail(why)
 	}
-	if ev.sdkWhy != "" {
-		return fail(ev.sdkWhy)
-	}
-	prune, why := ev.sdk.packagesToPrune(tf, refs)
+	prune, why := sdk.packagesToPrune(tf, refs)
 	if why != "" {
 		return fail(why)
 	}
@@ -379,11 +390,12 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 		}
 		return nil, "", err
 	}
-	options := msbuild.Options{ReadFile: ev.read, Cache: ev.cache}
+	options := msbuild.Options{ReadFile: ev.read, Cache: ev.cache, Restore: true}
 	base, err := msbuild.Evaluate(path, options)
 	if err != nil {
 		return nil, "", err
 	}
+	ev.assume(base)
 	if why := evaluationGaps(base); why != "" {
 		return nil, why, nil
 	}
@@ -425,6 +437,7 @@ func (ev *lockEvaluator) project(path string) (*lockProject, string, error) {
 			if inner, err = msbuild.Evaluate(path, options); err != nil {
 				return nil, "", err
 			}
+			ev.assume(inner)
 			if why := evaluationGaps(inner); why != "" {
 				return nil, why, nil
 			}
@@ -597,6 +610,13 @@ func (ev *lockEvaluator) dependencies(p *lockProject, at int) ([]lockgraph.Depen
 			return nil, fmt.Sprintf("the version %s of %s has no lower bound (NU1604)", pkg.Version, pkg.ID), nil
 		}
 		deps = append(deps, lockgraph.Dependency{Name: pkg.ID, Range: rng, HasRange: true, Kind: lockgraph.KindPackage, Suppress: privateAll(pkg.PrivateAssets)})
+	}
+	implicit, why := ev.referenceAssemblies(p, at)
+	if why != "" {
+		return nil, why, nil
+	}
+	if implicit != nil {
+		deps = append(deps, *implicit)
 	}
 	for _, ref := range inner.ProjectReferenceItems {
 		if ref.Conditional || !ref.PrivateAssetsKnown || !ref.ReferenceOutputAssemblyKnown {

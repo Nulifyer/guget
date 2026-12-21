@@ -111,6 +111,15 @@ func (e *evaluator) builtInProps(name string) {
 	for property, text := range after {
 		e.setSDKProperty(property, text, true)
 	}
+	if e.restore {
+		// Microsoft.NET.Sdk.props, after Directory.Build.props: restore
+		// with no arguments evaluates Debug|AnyCPU.
+		for _, d := range [][2]string{{"Configuration", "Debug"}, {"Platform", "AnyCPU"}} {
+			if _, env := e.lookupEnv(d[0]); !env {
+				e.setSDKProperty(d[0], d[1], false)
+			}
+		}
+	}
 	// Microsoft.NET.Sdk.props: OutputType defaults to Library.
 	e.setSDKProperty("OutputType", "Library", false)
 }

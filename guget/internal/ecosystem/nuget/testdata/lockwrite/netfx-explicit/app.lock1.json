@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.7.2": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.1.0, )",
+        "resolved": "1.1.0",
+        "contentHash": "bVl8OoCnzUjhg2Jvg1/lVqAsd2xQCw92tgX3IPjEbIPy0EnSWxXc34TAakO7/z0EeIWd5LSIFUkMK3qM5nqADQ==",
+        "dependencies": {
+          "Acme.B": "1.1.0"
+        }
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "mYYsKHyYWfqT6CcFCCrdn8fEMnSgv+b3gLKrJlKf/ki7TCSO6bVJGfsUfYQYebJT0iTYXdFspRRZSiQjV6ERug==",
+        "dependencies": {
+          "Microsoft.NETFramework.ReferenceAssemblies.net472": "1.0.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "rutnSD9nwHCmuNx85wV9Ktb9+3UdamK1CUW22SACpYI1tIAfJPLtHBF02Qw9CHYo6neIsDbEwiXagt4TqIgjlg=="
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies.net472": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "MQ+1AhwxNkdveJrvwMBZhthtoduwIYa4fXd5hfXoyGs0vQXBCVB858VXlVqHCnUfXj0TtlSpSG0LzOyvAZEilw=="
+      }
+    },
+    "net11.0": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.1.0, )",
+        "resolved": "1.1.0",
+        "contentHash": "bVl8OoCnzUjhg2Jvg1/lVqAsd2xQCw92tgX3IPjEbIPy0EnSWxXc34TAakO7/z0EeIWd5LSIFUkMK3qM5nqADQ==",
+        "dependencies": {
+          "Acme.B": "1.1.0"
+        }
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "mYYsKHyYWfqT6CcFCCrdn8fEMnSgv+b3gLKrJlKf/ki7TCSO6bVJGfsUfYQYebJT0iTYXdFspRRZSiQjV6ERug==",
+        "dependencies": {
+          "Microsoft.NETFramework.ReferenceAssemblies.net472": "1.0.0"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "rutnSD9nwHCmuNx85wV9Ktb9+3UdamK1CUW22SACpYI1tIAfJPLtHBF02Qw9CHYo6neIsDbEwiXagt4TqIgjlg=="
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies.net472": {
+        "type": "Transitive",
+        "resolved": "1.0.0",
+        "contentHash": "MQ+1AhwxNkdveJrvwMBZhthtoduwIYa4fXd5hfXoyGs0vQXBCVB858VXlVqHCnUfXj0TtlSpSG0LzOyvAZEilw=="
+      }
+    }
+  }
+}

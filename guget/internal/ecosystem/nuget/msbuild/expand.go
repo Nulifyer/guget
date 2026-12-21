@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,8 +23,9 @@ type value struct {
 // scope is what an expression can see: the properties defined so far, the
 // file declaring the expression, and the project being evaluated.
 type scope struct {
-	eval     *evaluator
-	thisFile string // absolute path of the declaring file
+	eval      *evaluator
+	thisFile  string // absolute path of the declaring file
+	condition bool   // expanding a condition
 }
 
 // expand replaces $(Name) references and the supported property functions in
@@ -196,6 +198,15 @@ func (s scope) property(name string) value {
 		// defaults: a property no file set is empty there.
 		return value{Text: "", Known: true}
 	}
+	if s.eval.restore {
+		// Configuration and Platform are empty until Microsoft.NET.Sdk.props
+		// sets them, after Directory.Build.props (builtInProps).
+		modeled := strings.EqualFold(name, "Configuration") || strings.EqualFold(name, "Platform")
+		if s.condition && !modeled && !slices.ContainsFunc(s.eval.result.Assumed, func(n string) bool { return strings.EqualFold(n, name) }) {
+			s.eval.result.Assumed = append(s.eval.result.Assumed, name)
+		}
+		return value{Text: "", Known: true}
+	}
 	return value{}
 }
 
@@ -351,6 +362,17 @@ func (s scope) callStatic(call string) value {
 	case "msbuild::gettargetframeworkidentifier", "msbuild::gettargetframeworkversion",
 		"msbuild::gettargetplatformidentifier", "msbuild::gettargetplatformversion":
 		return frameworkFunction(method, args)
+	case "msbuild::istargetframeworkcompatible":
+		// NuGet's DefaultCompatibilityProvider.IsCompatible: whether a
+		// project targeting the first framework can use the second.
+		if len(args) != 2 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" {
+			return value{}
+		}
+		target, candidate := nugetframework.ParseTargetFramework(args[0]), nugetframework.ParseTargetFramework(args[1])
+		if target.IsUnsupported() || candidate.IsUnsupported() {
+			return value{}
+		}
+		return boolValue(target.IsCompatibleWith(candidate))
 	case "msbuild::isosunixlike":
 		if len(args) != 0 {
 			return value{}

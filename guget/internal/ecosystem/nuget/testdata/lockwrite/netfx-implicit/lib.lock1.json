@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.7.2": {
+      "Acme.Core": {
+        "type": "Direct",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "wlGeNTkqEtER+OOjeKVi/cf3iUFHgNWTzZJFjh7BlZPeMC11wsEgOUTrv1kgH7wleQqDGFE/E7YRRVxbKrpHjQ=="
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies": {
+        "type": "Direct",
+        "requested": "[1.0.3, )",
+        "resolved": "1.0.3",
+        "contentHash": "ksVJXzHpnUZrF1TVGa+yHg90fB2eCbsnoJNwpCDfFwEacvwwP1R7MdAer5PreLccy1cs6NUTuI3DpWDZXHSERQ==",
+        "dependencies": {
+          "Microsoft.NETFramework.ReferenceAssemblies.net472": "1.0.3"
+        }
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies.net472": {
+        "type": "Transitive",
+        "resolved": "1.0.3",
+        "contentHash": "M2KCbuF0RtHirRGjjG/nHEEXM8KmDzQtBXjYdAZVLccOjIeIegQfMPHv144yHOW1wAVPjnySZCNM9dNHv3bOOA=="
+      }
+    }
+  }
+}

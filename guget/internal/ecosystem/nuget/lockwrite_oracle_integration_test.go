@@ -135,6 +135,8 @@ for sdk in sdk/*/; do
   [ -f "$sdk/dotnet.dll" ] || continue
   mkdir -p "/out/$sdk"
   [ -d "$sdk/PrunePackageData" ] && cp -r "$sdk/PrunePackageData" "/out/$sdk"
+  props="$sdk/Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.props"
+  mkdir -p "/out/$(dirname "$props")"; cp "$props" "/out/$props"
 done
 for f in packs/*.Ref/*/data/PackageOverrides.txt; do
   [ -f "$f" ] || continue

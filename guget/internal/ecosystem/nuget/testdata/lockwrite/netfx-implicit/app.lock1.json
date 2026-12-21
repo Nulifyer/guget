@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.8": {
+      "Acme.A": {
+        "type": "Direct",
+        "requested": "[1.1.0, )",
+        "resolved": "1.1.0",
+        "contentHash": "bVl8OoCnzUjhg2Jvg1/lVqAsd2xQCw92tgX3IPjEbIPy0EnSWxXc34TAakO7/z0EeIWd5LSIFUkMK3qM5nqADQ==",
+        "dependencies": {
+          "Acme.B": "1.1.0"
+        }
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies": {
+        "type": "Direct",
+        "requested": "[1.0.3, )",
+        "resolved": "1.0.3",
+        "contentHash": "ksVJXzHpnUZrF1TVGa+yHg90fB2eCbsnoJNwpCDfFwEacvwwP1R7MdAer5PreLccy1cs6NUTuI3DpWDZXHSERQ==",
+        "dependencies": {
+          "Microsoft.NETFramework.ReferenceAssemblies.net48": "1.0.3"
+        }
+      },
+      "Acme.B": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "rutnSD9nwHCmuNx85wV9Ktb9+3UdamK1CUW22SACpYI1tIAfJPLtHBF02Qw9CHYo6neIsDbEwiXagt4TqIgjlg=="
+      },
+      "Acme.Core": {
+        "type": "Transitive",
+        "resolved": "2.0.0",
+        "contentHash": "wlGeNTkqEtER+OOjeKVi/cf3iUFHgNWTzZJFjh7BlZPeMC11wsEgOUTrv1kgH7wleQqDGFE/E7YRRVxbKrpHjQ=="
+      },
+      "Microsoft.NETFramework.ReferenceAssemblies.net48": {
+        "type": "Transitive",
+        "resolved": "1.0.3",
+        "contentHash": "m7znlCogn/trCg4lC2KJuet31av6mXT5hNx7Vxpx5c3uCzVlCc6sOotd+o2UUdpe01NJm9V2daLMIcExyPX0dA=="
+      },
+      "lib": {
+        "type": "Project",
+        "dependencies": {
+          "Acme.Core": "[2.0.0, )"
+        }
+      }
+    }
+  }
+}

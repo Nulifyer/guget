@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -553,5 +554,58 @@ func TestGetDirectoryNameOfFileAboveWithASubdirectory(t *testing.T) {
 	result := evaluate(t, root, "src/App/App.csproj")
 	if got := reference(t, result, "A"); got.ReferenceOwner != path(root, "eng/Versions.props") {
 		t.Fatalf("A = %+v", got)
+	}
+}
+
+// TestRestoreEvaluation decides conditions as dotnet restore does:
+// Debug|AnyCPU after Directory.Build.props, an unset property empty, and
+// IsTargetFrameworkCompatible by NuGet's compatibility.
+func TestRestoreEvaluation(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"Directory.Build.props": `<Project><PropertyGroup><Early Condition="'$(Configuration)' == ''">yes</Early></PropertyGroup></Project>`,
+		"App/App.csproj": sdkProject(`<PackageReference Include="Debug" Version="1.0.0" Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'" />` +
+			`<PackageReference Include="Release" Version="1.0.0" Condition="'$(Configuration)' == 'Release'" />` +
+			`<PackageReference Include="Early" Version="1.0.0" Condition="'$(Early)' == 'yes'" />` +
+			`<PackageReference Include="Unset" Version="1.0.0" Condition="'$(Flag)' != 'true'" />` +
+			`<PackageReference Include="Net6" Version="1.0.0" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))" />` +
+			`<PackageReference Include="Net9" Version="1.0.0" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))" />`),
+	})
+	project := filepath.Join(root, "App", "App.csproj")
+	plain, err := Evaluate(project, Options{LookupEnv: noEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg := reference(t, plain, "Unset"); !pkg.Conditional {
+		t.Errorf("without Restore, Unset = %+v; want conditional", pkg)
+	}
+	result, err := Evaluate(project, Options{LookupEnv: noEnv, Restore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, pkg := range result.References {
+		if pkg.Conditional {
+			t.Errorf("%s is conditional", pkg.ID)
+		}
+		got = append(got, pkg.ID)
+	}
+	if want := []string{"Debug", "Early", "Unset", "Net6"}; !slices.Equal(got, want) {
+		t.Errorf("references = %v; want %v", got, want)
+	}
+	if !slices.Equal(result.Assumed, []string{"Flag"}) {
+		t.Errorf("Assumed = %v; want [Flag]", result.Assumed)
+	}
+	env := func(name string) (string, bool) {
+		if name == "Configuration" {
+			return "Release", true
+		}
+		return "", false
+	}
+	result, err = Evaluate(project, Options{LookupEnv: env, Restore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg := reference(t, result, "Release"); pkg.Conditional {
+		t.Errorf("with Configuration=Release in the environment, Release = %+v", pkg)
 	}
 }

@@ -23,6 +23,10 @@ func isolate(t *testing.T) string {
 	packages := t.TempDir()
 	t.Setenv("NUGET_PACKAGES", packages)
 	fakeDotnet(t, filepath.Join("testdata", "lockwrite", "dotnet"))
+	// Restore ran where .NET Framework reference assemblies are missing.
+	saved := referenceAssembliesFound
+	referenceAssembliesFound = func(string) (bool, string) { return false, "" }
+	t.Cleanup(func() { referenceAssembliesFound = saved })
 	return packages
 }
 
@@ -172,6 +176,8 @@ func TestWriteLockRefuses(t *testing.T) {
 		noDotnet bool
 	}{
 		{name: "prune item", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), `<PrunePackageReference Include="Acme.B" Version="1.0.0" />`), want: "PrunePackageReference items are left to restore"},
+		{name: "assumed empty", project: project("net11.0", ref("Acme.A", "[1.0.0, 2.0.0)"), `<PackageReference Include="Acme.Core" Version="1.0.0" Condition="'$(IsTestProject)' != 'true'" />`), want: "it is not what guget resolves for the project with $(IsTestProject) empty"},
+		{name: "reference assemblies root", scenario: "netfx-implicit", project: projectWith("net48", "    <TargetFrameworkRootPath>/opt/ref</TargetFrameworkRootPath>\n", ref("Acme.A", "1.0.0")), after: projectWith("net48", "    <TargetFrameworkRootPath>/opt/ref</TargetFrameworkRootPath>\n", ref("Acme.A", "1.1.0")), want: "TargetFrameworkRootPath is left to restore"},
 		{name: "no dotnet", scenario: "pruning", noDotnet: true, want: "package pruning in net11.0: no dotnet is on PATH"},
 		{name: "windows desktop", scenario: "pruning", project: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0")), after: projectWith("net11.0", wpf, ref("Acme.A", "1.0.0"), ref("Acme.Sys", "1.0.0")), want: "package pruning in net11.0: UseWPF is left to restore"},
 		{"runtime section", strings.Replace(string(lock0), `"net11.0": {`, `"net11.0": {}, "net11.0/linux-x64": {`, 1), "", "runtime identifiers are left to restore", "", "", false},
